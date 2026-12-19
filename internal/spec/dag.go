@@ -1191,6 +1191,11 @@ func validateHarnessMCPServers(dag *ir.DAG) ir.ErrorList {
 			for _, key := range ir.HarnessMCPSwitchValues(attempt) {
 				add(prefix+key, ir.HarnessMCPSwitchValue(key))
 			}
+			// A malformed args fails the load elsewhere.
+			args, _ := ir.HarnessArgs(attempt)
+			for _, option := range harness.RefusedArgs(args) {
+				add(prefix+ir.HarnessArgsKey, agentcli.MCPArgConflict(option))
+			}
 		}
 		if step.HarnessMCPServers != nil && (step.Container != nil || dag.Container != nil) {
 			add("container", ir.ErrHarnessMCPContainer)
@@ -3795,6 +3800,9 @@ func buildHarness(ctx buildContext, d *dag) (*ir.HarnessConfig, error) {
 	if _, ok := config["session_config"]; ok {
 		return nil, ir.NewValidationError("harness.session_config", nil, fmt.Errorf("declare session_config on each harness.run step with with.session_config"))
 	}
+	if err := validateHarnessArgs("harness.", config); err != nil {
+		return nil, err
+	}
 	fallbacks, err := extractHarnessFallback(config)
 	if err != nil {
 		return nil, ir.NewValidationError("harness", d.Harness, err)
@@ -4083,15 +4091,11 @@ func validateHarnessProviderConfig(defs ir.HarnessDefinitions, cfg map[string]an
 	if strings.Contains(providerName, "${") {
 		return nil
 	}
-	if defs != nil {
-		if def, ok := defs[providerName]; ok && def != nil {
-			return nil
-		}
+	provider := agentcli.Resolve(providerName, defs)
+	if provider.Definition == nil && provider.CLI == nil {
+		return fmt.Errorf("harness: unknown provider %q", providerName)
 	}
-	if _, ok := agentcli.Lookup(providerName); ok {
-		return nil
-	}
-	return fmt.Errorf("harness: unknown provider %q", providerName)
+	return provider.ArgsError(cfg)
 }
 
 func buildDotenv(_ buildContext, d *dag) ([]string, error) {

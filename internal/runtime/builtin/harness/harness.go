@@ -1126,6 +1126,9 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		return nil, err
 	}
 	dropInheritedRemoteOptions(&configs[0], step.ExecutorConfig.Metadata)
+	if err := checkArgs(configs); err != nil {
+		return nil, err
+	}
 	for _, use := range uses {
 		useModelConnection(&configs[use.Attempt], use)
 	}
@@ -1222,6 +1225,9 @@ func buildProviderConfigs(cfg map[string]any, defs ir.HarnessDefinitions) ([]pro
 	configs := make([]providerConfig, 0, len(attempts))
 	for i := range attempts {
 		resolved, err := resolveProvider(attempts[i], defs)
+		if err == nil {
+			err = takeArgs(attempts[i])
+		}
 		if err != nil {
 			if i == 0 {
 				return nil, err
@@ -1251,6 +1257,36 @@ func buildProviderConfigs(cfg map[string]any, defs ir.HarnessDefinitions) ([]pro
 	}
 
 	return configs, nil
+}
+
+// checkArgs fails when an attempt of configs holds args beside a key that
+// its provider cannot take (Spec 067 "Arguments"). It runs once the
+// provider of each attempt has resolved and the options that a remote ACP
+// agent does not inherit are gone.
+func checkArgs(configs []providerConfig) error {
+	for i, cfg := range configs {
+		if err := cfg.provider().ArgsError(cfg.flags); err != nil {
+			if i == 0 {
+				return err
+			}
+			return fmt.Errorf("harness: invalid fallback[%d]: %w", i-1, err)
+		}
+	}
+	return nil
+}
+
+// takeArgs replaces args in attempt with its strings, which Invocation.Flags
+// passes as written.
+func takeArgs(attempt map[string]any) error {
+	if _, ok := attempt[ir.HarnessArgsKey]; !ok {
+		return nil
+	}
+	args, err := ir.HarnessArgs(attempt)
+	if err != nil {
+		return fmt.Errorf("harness: %w", err)
+	}
+	attempt[ir.HarnessArgsKey] = args
+	return nil
 }
 
 func extractFallbackConfigs(cfg map[string]any) (map[string]any, []map[string]any, error) {
@@ -1330,8 +1366,9 @@ func normalizeConfigMap(cfg map[string]any) map[string]any {
 
 	normalized := make(map[string]any, len(cfg))
 	for key, value := range cfg {
-		// ACP session IDs and option values are opaque strings: "001" stays "001".
-		if key == acpSessionKey || key == acpSessionConfigKey {
+		// ACP session IDs and option values are opaque strings: "001" stays
+		// "001". So is each argument of args, which the CLI gets as written.
+		if key == acpSessionKey || key == acpSessionConfigKey || key == ir.HarnessArgsKey {
 			normalized[key] = cloneConfigValue(value)
 			continue
 		}

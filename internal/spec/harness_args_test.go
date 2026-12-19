@@ -1,0 +1,170 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package spec_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/spec"
+)
+
+func TestHarnessArgs(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(context.Background(), []byte(`
+harness:
+  provider: claude
+  model: sonnet
+  args: ["--verbose"]
+harnesses:
+  my_agent:
+    binary: my-agent
+    option_flags: {model: --llm}
+steps:
+  - id: inherit
+    action: harness.run
+    with:
+      prompt: Review.
+  - id: replace
+    action: harness.run
+    with:
+      prompt: Review.
+      args: ["--max-turns", "007"]
+  - id: custom
+    action: harness.run
+    with:
+      provider: my_agent
+      model: small
+      prompt: Review.
+      args: []
+`))
+	require.NoError(t, err)
+	require.Len(t, dag.Steps, 3)
+
+	assert.Equal(t, []any{"--verbose"}, dag.Steps[0].ExecutorConfig.Config["args"])
+	assert.Equal(t, "sonnet", dag.Steps[0].ExecutorConfig.Config["model"])
+	// The step's own args replace those of the defaults, as written.
+	assert.Equal(t, []any{"--max-turns", "007"}, dag.Steps[1].ExecutorConfig.Config["args"])
+	assert.Equal(t, "sonnet", dag.Steps[1].ExecutorConfig.Config["model"])
+	assert.Equal(t, "small", dag.Steps[2].ExecutorConfig.Config["model"])
+}
+
+func TestHarnessArgsErrors(t *testing.T) {
+	t.Parallel()
+
+	const secret = "dummy-secret"
+	tests := []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{
+			name: "FlagKey",
+			want: "field 'with.api_key': beside args, pass each option of the CLI in args",
+			yaml: `
+steps:
+  - action: harness.run
+    with: {provider: claude, prompt: Review., api_key: dummy-secret, args: ["--verbose"]}
+`,
+		},
+		{
+			name: "FallbackFlagKey",
+			want: "field 'with.fallback[0].api_key': beside args",
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review.
+      fallback: [{provider: codex, api_key: dummy-secret, args: []}]
+`,
+		},
+		{
+			name: "DefaultsFlagKey",
+			want: "field 'harness.api_key': beside args",
+			yaml: `
+harness: {provider: claude, api_key: dummy-secret, args: []}
+steps:
+  - action: harness.run
+    with: {prompt: Review.}
+`,
+		},
+		{
+			name: "NotList",
+			want: "field 'with.args': args must be a list of strings",
+			yaml: `
+steps:
+  - action: harness.run
+    with: {provider: claude, prompt: Review., args: dummy-secret}
+`,
+		},
+		{
+			name: "NotString",
+			want: "field 'with.args': args[1] must be a string; quote it",
+			yaml: `
+steps:
+  - action: harness.run
+    with: {provider: claude, prompt: Review., args: ["--max-turns", 5]}
+`,
+		},
+		{
+			name: "CustomModel",
+			want: `the harnesses entry "my_agent" maps no flag for model`,
+			yaml: `
+harnesses:
+  my_agent: {binary: my-agent}
+steps:
+  - action: harness.run
+    with: {provider: my_agent, model: dummy-secret, prompt: Review., args: []}
+`,
+		},
+		{
+			name: "CustomConnection",
+			want: `provider "my_agent" is an entry of harnesses, which has no model adapter`,
+			yaml: `
+harnesses:
+  my_agent: {binary: my-agent, option_flags: {connection: --connection}}
+steps:
+  - action: harness.run
+    with: {provider: my_agent, connection: dummy-secret, prompt: Review., args: []}
+`,
+		},
+		{
+			name: "SessionOnCLI",
+			want: `session is an option of an ACP agent, which provider "claude" is not`,
+			yaml: `
+steps:
+  - action: harness.run
+    with: {provider: claude, session: dummy-secret, prompt: Review., args: []}
+`,
+		},
+		{
+			// An attempt follows the rules of args also when the defaults
+			// give it args.
+			name: "InheritedArgs",
+			want: `the harnesses entry "my_agent" maps no flag for effort`,
+			yaml: `
+harness: {provider: my_agent, args: []}
+harnesses:
+  my_agent: {binary: my-agent}
+steps:
+  - action: harness.run
+    with: {effort: dummy-secret, prompt: Review.}
+`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := spec.LoadYAML(context.Background(), []byte(tt.yaml))
+			require.ErrorContains(t, err, tt.want)
+			assert.NotContains(t, err.Error(), secret)
+		})
+	}
+}

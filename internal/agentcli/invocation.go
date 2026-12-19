@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
@@ -67,6 +68,7 @@ func (p Prompt) arg(prompt string) string {
 // Attempt is one attempt of a CLI in a harness.run step.
 type Attempt struct {
 	// Options are the keys of the attempt, the defaults of the CLI included.
+	// The key args, when present, holds a []string.
 	Options map[string]any
 	// Args go after the prefix arguments of the CLI, before every other
 	// argument.
@@ -125,8 +127,9 @@ func (inv Invocation) Args(a Attempt, prompt, script string) ([]string, []byte, 
 }
 
 // Flags returns the options as arguments of the CLI: those of LeadingKeys
-// first, then the others in the order of their keys. A key that Dagu reads
-// itself passes nothing. Each value becomes:
+// first, then the others in the order of their keys, then the strings of
+// args as written. A key that Dagu reads itself passes nothing. Each value
+// becomes:
 //   - true: the flag alone; false: nothing
 //   - a string: the flag and the string; "": nothing
 //   - a number: the flag and the number
@@ -134,7 +137,7 @@ func (inv Invocation) Args(a Attempt, prompt, script string) ([]string, []byte, 
 func (inv Invocation) Flags(options map[string]any) []string {
 	var rest []string
 	for key := range options {
-		if !IsReservedKey(key) && !slices.Contains(inv.LeadingKeys, key) {
+		if !IsReservedKey(key) && key != ir.HarnessArgsKey && !slices.Contains(inv.LeadingKeys, key) {
 			rest = append(rest, key)
 		}
 	}
@@ -197,7 +200,8 @@ func (inv Invocation) Flags(options map[string]any) []string {
 			}
 		}
 	}
-	return args
+	literal, _ := options[ir.HarnessArgsKey].([]string)
+	return append(args, literal...)
 }
 
 func (inv Invocation) flagOf(key string) string {
@@ -220,6 +224,61 @@ var reservedKeys = []string{"provider", "fallback", "skills", managedKey, "acp_p
 // the option provider of the CLI.
 func IsReservedKey(key string) bool {
 	return slices.Contains(reservedKeys, key)
+}
+
+// harnessKeys are the keys of harness.run that are no option of the CLI:
+// the inputs of the step, the keys that Dagu reads itself, the keys of the
+// model and of an ACP session, and args.
+var harnessKeys = []string{
+	"prompt", "prompt_files", "stdin",
+	"provider", "fallback", "skills", managedKey, "acp_permission", ir.HarnessMCPServersKey,
+	ir.HarnessConnectionKey, "model", "effort", "session", "session_config", ir.HarnessArgsKey,
+}
+
+// FlagKeys returns the sorted keys of block, the with of a harness.run step,
+// one of its fallback entries, or the harness defaults, that pass to the CLI
+// as flags: those that are no key of harness.run. A block with args may
+// have none (Spec 067 "Arguments").
+func FlagKeys(block map[string]any) []string {
+	var keys []string
+	for key := range block {
+		if !slices.Contains(harnessKeys, key) {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// argOption returns the option that arg, an argument of args, names, as
+// written before an "=": "--name" for a long option, "-x" for a short one,
+// and "--", which ends the options. ok is false for an argument that names
+// no option, such as a value, "-" or a negative number.
+func argOption(arg string) (option string, ok bool) {
+	switch {
+	case strings.HasPrefix(arg, "--"):
+		option, _, _ = strings.Cut(arg, "=")
+		return option, true
+	case len(arg) > 1 && arg[0] == '-' && unicode.IsLetter(rune(arg[1])):
+		// Only the letter: the rest can be a value, joined to it.
+		return arg[:2], true
+	}
+	return "", false
+}
+
+// SetsWorkDir reports whether args, the arguments of args of an attempt,
+// hold WorkDirOption, the option that sets the working directory of the CLI.
+func (inv Invocation) SetsWorkDir(args []string) bool {
+	return inv.WorkDirOption != "" && slices.ContainsFunc(args, func(arg string) bool {
+		option, ok := argOption(arg)
+		return ok && option == "--"+inv.WorkDirOption
+	})
+}
+
+// isShortOption reports whether option, which argOption returns, is a short
+// option, whose long name Dagu cannot know.
+func isShortOption(option string) bool {
+	return !strings.HasPrefix(option, "--")
 }
 
 // optionName returns the name of the option of a built-in CLI that key, a

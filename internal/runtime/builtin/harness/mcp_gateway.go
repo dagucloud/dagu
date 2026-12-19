@@ -177,6 +177,10 @@ func checkMCPServers(step ir.Step, dag *ir.DAG, configs []providerConfig, prompt
 		if keys := ir.HarnessMCPSwitchValues(cfg.flags); len(keys) > 0 {
 			return fmt.Errorf("step %q: %w", step.Name, ir.HarnessMCPSwitchValue(keys[0]))
 		}
+		args, _ := cfg.flags[ir.HarnessArgsKey].([]string)
+		if options := harness.RefusedArgs(args); len(options) > 0 {
+			return fmt.Errorf("step %q: %w", step.Name, agentcli.MCPArgConflict(options[0]))
+		}
 	}
 	// An ACP agent takes the prompt in a message, not in its arguments.
 	cliPrompt := slices.ContainsFunc(configs, func(cfg providerConfig) bool { return cfg.cli != nil })

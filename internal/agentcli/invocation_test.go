@@ -72,6 +72,14 @@ func TestFlags(t *testing.T) {
 		}, flags)
 	})
 
+	t.Run("args_follow_as_written", func(t *testing.T) {
+		flags := Invocation{}.Flags(map[string]any{
+			"model": "sonnet",
+			"args":  []string{"--max-turns", "007", "--model=x y"},
+		})
+		assert.Equal(t, []string{"--model", "sonnet", "--max-turns", "007", "--model=x y"}, flags)
+	})
+
 	t.Run("definition_overrides_flag_tokens", func(t *testing.T) {
 		flags := Custom(&ir.HarnessDefinition{
 			FlagStyle:   ir.HarnessFlagStyleSingleDash,
@@ -86,4 +94,69 @@ func TestFlags(t *testing.T) {
 			"-model", "gemini-2.5-pro",
 		}, flags)
 	})
+}
+
+func TestFlagKeys(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, []string{"max_turns", "mcp-servers"}, FlagKeys(map[string]any{
+		"provider": "claude", "prompt": "hi", "model": "sonnet", "session": "s", "args": []any{},
+		"mcp_servers": []any{}, "mcp-servers": "x", "max_turns": 5,
+	}))
+}
+
+// The arguments of args are no options for the checks of a model connection,
+// of MCP servers and of skills, except by the names they spell.
+func TestArgOptions(t *testing.T) {
+	t.Parallel()
+	args := []string{"--config=model_provider=x", "--profile", "work", "-cx=y", "--json", "-", "-5", "--", "--cd", "/tmp"}
+
+	codex := ModelConnection{Provider: "codex", Name: "openai"}
+	assert.Equal(t, []string{"--config", "--profile", "-c"}, codex.ConflictingArgs(args))
+	assert.ErrorContains(t, codex.ArgConflict("-c"), `Dagu cannot tell whether the short option "-c" changes`)
+	assert.ErrorContains(t, codex.ArgConflict("--config"), `option_conflict: option "--config" changes`)
+	// An adapter that lists no option leaves every argument alone.
+	assert.Empty(t, ModelConnection{Provider: "gemini"}.ConflictingArgs(args))
+
+	claude, err := Provider{Name: "claude", CLI: registry["claude"]}.HarnessMCP()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"--allowed-tools", "-d", "--"}, claude.RefusedArgs([]string{"--allowed-tools=Bash", "-d", "--verbose", "--"}))
+	assert.Equal(t, []string{"--"}, (&MCPHarness{}).RefusedArgs([]string{"-d", "--"}))
+
+	assert.True(t, registry["codex"].Harness.SetsWorkDir(args))
+	assert.True(t, registry["codex"].Harness.SetsWorkDir([]string{"--cd=/tmp"}))
+	assert.False(t, registry["codex"].Harness.SetsWorkDir([]string{"--json", "--cd-x"}))
+	assert.False(t, registry["claude"].Harness.SetsWorkDir(args))
+}
+
+func TestArgsError(t *testing.T) {
+	t.Parallel()
+	custom := Provider{Name: "mine", Definition: &ir.HarnessDefinition{Binary: "mine", OptionFlags: map[string]string{"model": "--llm"}}}
+	acp := Provider{Name: "agent", Definition: &ir.HarnessDefinition{Binary: "agent", Protocol: ir.HarnessProtocolACP}}
+	claude := Provider{Name: "claude", CLI: registry["claude"]}
+	withArgs := func(keys ...string) map[string]any {
+		attempt := map[string]any{"args": []string{}}
+		for _, key := range keys {
+			attempt[key] = "x"
+		}
+		return attempt
+	}
+
+	for _, ok := range []struct {
+		provider Provider
+		attempt  map[string]any
+	}{
+		{custom, map[string]any{"connection": "x", "effort": "x", "session": "x"}},
+		{custom, withArgs("model")},
+		{acp, withArgs("session", "session_config")},
+		{claude, withArgs("connection", "model", "effort")},
+		{Provider{Name: "unknown"}, withArgs("session")},
+	} {
+		assert.NoError(t, ok.provider.ArgsError(ok.attempt))
+	}
+	assert.ErrorContains(t, custom.ArgsError(withArgs("effort")), `the harnesses entry "mine" maps no flag for effort`)
+	assert.ErrorContains(t, custom.ArgsError(withArgs("connection")), "cannot use a model connection")
+	assert.ErrorContains(t, custom.ArgsError(withArgs("session_config")), "session_config is an option of an ACP agent")
+	assert.ErrorContains(t, claude.ArgsError(withArgs("session")), `session is an option of an ACP agent, which provider "claude" is not`)
+	remote := Provider{Name: "remote", Definition: &ir.HarnessDefinition{Protocol: ir.HarnessProtocolACP, Transport: ir.HarnessTransportHTTP}}
+	assert.ErrorContains(t, remote.ArgsError(withArgs("session")), `provider "remote" is a remote ACP agent, which takes no args`)
 }
