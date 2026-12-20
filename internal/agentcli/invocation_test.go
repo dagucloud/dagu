@@ -114,6 +114,8 @@ func TestArgOptions(t *testing.T) {
 	assert.Equal(t, []string{"--config", "--profile", "-c"}, codex.ConflictingArgs(args))
 	assert.ErrorContains(t, codex.ArgConflict("-c"), `Dagu cannot tell whether the short option "-c" changes`)
 	assert.ErrorContains(t, codex.ArgConflict("--config"), `option_conflict: option "--config" changes`)
+	// --provider would replace the provider dagu of the connection.
+	assert.Equal(t, []string{"--provider"}, ModelConnection{Provider: "pi", Name: "openai"}.ConflictingArgs([]string{"--provider", "other"}))
 	// An adapter that lists no option leaves every argument alone.
 	assert.Empty(t, ModelConnection{Provider: "gemini"}.ConflictingArgs(args))
 
