@@ -573,10 +573,15 @@ func (oc *OutputCoordinator) closeResources() error {
 		}
 	}
 	// Capture readers are pipes; syncing them fails and hides capture errors.
-	for _, reader := range []*os.File{oc.outputReader, oc.stderrOutputReader} {
-		if reader != nil {
-			_ = reader.Close()
-		}
+	// They are released, so a node that runs again does not take a closed
+	// reader for the unread capture of an earlier attempt.
+	if oc.outputReader != nil {
+		_ = oc.outputReader.Close()
+		oc.outputReader = nil
+	}
+	if oc.stderrOutputReader != nil {
+		_ = oc.stderrOutputReader.Close()
+		oc.stderrOutputReader = nil
 	}
 	return lastErr
 }
@@ -866,12 +871,16 @@ func createRedirectParent(raw, absPath string) error {
 	return nil
 }
 
+// finishStdoutCaptureLocked ends the stdout capture and returns what it read.
+// The caller holds oc.mu.
 func (oc *OutputCoordinator) finishStdoutCaptureLocked(ctx context.Context) (string, error) {
 	output, err := finishCapture(ctx, oc.outputReader, oc.outputWriter, oc.outputCapture)
 	oc.outputReader, oc.outputWriter = nil, nil
 	return output, err
 }
 
+// finishStderrCaptureLocked ends the stderr capture and returns what it read.
+// The caller holds oc.mu.
 func (oc *OutputCoordinator) finishStderrCaptureLocked(ctx context.Context) (string, error) {
 	output, err := finishCapture(ctx, oc.stderrOutputReader, oc.stderrOutputWriter, oc.stderrCapture)
 	oc.stderrOutputReader, oc.stderrOutputWriter = nil, nil
