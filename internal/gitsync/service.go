@@ -2886,8 +2886,13 @@ func (s *serviceImpl) GetSyncItemDiff(ctx context.Context, itemID string) (*Sync
 		// A local file that no status scan has recorded yet.
 		itemState = &SyncItemState{Status: StatusUntracked, Kind: local.kind, FileExtension: local.extension}
 	} else if local != nil && local.status != itemState.Status {
-		// The recorded status can predate the file's last edit.
+		// The recorded status can predate the file's last edit. A file
+		// deleted since then keeps what it was, as a status scan records,
+		// so a deleted conflict stays one.
 		current := *itemState
+		if local.status == StatusMissing {
+			current.PreviousStatus = string(itemState.Status)
+		}
 		current.Status = local.status
 		itemState = &current
 	}

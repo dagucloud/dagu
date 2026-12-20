@@ -259,6 +259,24 @@ func TestPullKeepsDeletionOfRemoteEditAsConflict(t *testing.T) {
 	assertPullExternalHeadFileMissing(t, env.remoteRepo, "a.yaml")
 }
 
+// The diff of a conflicted item whose file was deleted since the last
+// status scan still shows the conflict and its remote version.
+func TestSyncItemDiffOfConflictDeletedSinceScan(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t)
+	remote := env.conflict(t)
+	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "a.yaml")))
+
+	diff, err := env.svc.GetSyncItemDiff(env.ctx, "a")
+
+	require.NoError(t, err)
+	assert.True(t, diff.Conflict)
+	assert.Equal(t, gitsync.StatusMissing, diff.Status)
+	assert.Equal(t, remote, diff.RemoteCommit)
+	assert.Equal(t, "steps: [remote edit]\n", diff.RemoteContent)
+}
+
 // A server that cannot publish follows the branch: nothing could publish a
 // local deletion, so a pull writes the file back, the branch's newer
 // version too, which loses nothing.
