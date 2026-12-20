@@ -1401,6 +1401,9 @@ func (s *dagBuildState) validateResult() {
 				fmt.Errorf("DAG with approval steps cannot be dispatched to workers"),
 			))
 		}
+		if len(s.result.WorkerSelector) > 0 && s.result.HasChatSteps() {
+			s.errs = append(s.errs, ir.NewValidationError("worker_selector", s.result.WorkerSelector, ir.ErrWorkerSelectorChat))
+		}
 
 		s.errs = append(s.errs, validateDAGOutputs(s.result)...)
 
@@ -3435,6 +3438,14 @@ func buildLLM(ctx buildContext, d *dag) (*ir.LLMConfig, error) {
 	if cfg.MCPServers != nil {
 		return nil, ir.NewValidationError("llm.mcp_servers", nil, errMCPServersChatOnly)
 	}
+	// Every step would share them.
+	if cfg.Chat != nil {
+		return nil, ir.NewValidationError("llm.chat", *cfg.Chat,
+			fmt.Errorf("chat is not valid in a DAG-level llm block; set it on a chat.completion step, under with"))
+	}
+	if cfg.Conversation != nil {
+		return nil, ir.NewValidationError("llm.conversation", nil, errChatCompletionConversation)
+	}
 
 	thinking, err := buildThinkingConfig(cfg.Thinking)
 	if err != nil {
@@ -4195,6 +4206,15 @@ func buildStepDefaults(ctx buildContext, d *dag) (*defaults, error) {
 	return mergeDefaults(ctx.baseDefaults, localDefs, d.defaultsRaw), nil
 }
 
+// hasChatStep reports whether step, or a step of its foreach bodies, is a
+// chat step.
+func hasChatStep(step ir.Step) bool {
+	if step.Chat {
+		return true
+	}
+	return step.Foreach != nil && slices.ContainsFunc(step.Foreach.Steps, hasChatStep)
+}
+
 // buildHandlers builds the handler_on steps of d with defs applied.
 func buildHandlers(ctx buildContext, d *dag, result *ir.DAG, defs *defaults) (ir.HandlerOn, error) {
 	buildCtx := stepBuildContext{buildContext: ctx, dag: result}
@@ -4216,6 +4236,9 @@ func buildHandlers(ctx buildContext, d *dag, result *ir.DAG, defs *defaults) (ir
 		}
 		if handler.HumanTask != nil {
 			return nil, fmt.Errorf("action human.task cannot be used in handler_on.%s", handlerFieldName(name))
+		}
+		if hasChatStep(*handler) {
+			return nil, fmt.Errorf("chat steps cannot be used in handler_on.%s", handlerFieldName(name))
 		}
 		return handler, nil
 	}

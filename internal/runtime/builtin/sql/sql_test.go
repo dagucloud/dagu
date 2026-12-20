@@ -16,6 +16,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -583,6 +584,30 @@ func TestSQLiteExecutor_FileDB(t *testing.T) {
 	// Verify file was created
 	_, err = os.Stat(dbPath)
 	assert.NoError(t, err)
+}
+
+func TestSQLiteExecutor_RelativeScriptFile(t *testing.T) {
+	t.Parallel()
+
+	workDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "query.sql"), []byte("SELECT 42 AS value;"), 0o600))
+	ctx := runtime.WithEnv(context.Background(), runtime.Env{WorkingDir: workDir})
+
+	exec, err := newSQLiteExecutor(t, ctx, ir.Step{
+		Name: "test-sqlite-script-file",
+		ExecutorConfig: ir.ExecutorConfig{
+			Type:   "sqlite",
+			Config: map[string]any{"dsn": ":memory:"},
+		},
+		Script: "file://query.sql",
+	})
+	require.NoError(t, err)
+
+	var stdout bytes.Buffer
+	exec.SetStdout(&stdout)
+
+	require.NoError(t, exec.Run(ctx))
+	assert.Contains(t, stdout.String(), "42")
 }
 
 func TestSQLiteExecutor_Transaction(t *testing.T) {

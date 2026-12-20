@@ -173,6 +173,24 @@ func TestNodeEmptyChatMessages(t *testing.T) {
 	assert.Nil(t, result.ChatMessages)
 }
 
+// A status record of a chat step leaves out its conversation, which its
+// messages store keeps; its pending message stays.
+func TestNodeChatStepStatus(t *testing.T) {
+	step := ir.Step{Name: "plan", Chat: true}
+	state := runtime.NodeState{
+		Status:       ir.NodeNotStarted,
+		ChatMessages: []ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "Propose a plan."}},
+		Chat:         &ir.NodeChat{Message: &ir.ChatMessage{Content: "Take plan B."}},
+	}
+
+	dag := &ir.DAG{Name: "test", Steps: []ir.Step{step}}
+	status := ir.NewStatusBuilder(dag).Create("run-1", ir.Waiting, 0, time.Now(),
+		transform.WithNodes([]runtime.NodeData{{Step: step, State: state}}))
+
+	assert.Nil(t, status.Nodes[0].ChatMessages)
+	assert.Equal(t, "Take plan B.", status.Nodes[0].Chat.PendingMessage().Content)
+}
+
 func TestNodeUnsettledRoundTrip(t *testing.T) {
 	t.Run("WithError", func(t *testing.T) {
 		original := &ir.Node{

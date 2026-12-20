@@ -177,6 +177,8 @@ type NodeState struct {
 	// PushBackPreviousStdout stores the stdout log path from the execution that
 	// was reset by the latest push-back.
 	PushBackPreviousStdout string
+	// Chat is the state of a chat step between its turns.
+	Chat *ir.NodeChat
 }
 
 // Parallel represents the evaluated parallel execution configuration for a node.
@@ -948,8 +950,26 @@ func (d *Data) clearStateForRetry(s ir.Step) {
 		PushBackPreviousStdout: previous.PushBackPreviousStdout,
 		ModelUsage:             previous.ModelUsage,
 		RetryNodeRunsDir:       nodeRunsToRetry(d.inner.Step, previous),
+		Chat:                   chatToRetry(previous.Chat),
 	}
 	d.inner.Step = s
+}
+
+// chatToRetry returns the chat state that a retry of a chat step keeps: the
+// message that its failed turn answered, which the retry answers again.
+func chatToRetry(chat *ir.NodeChat) *ir.NodeChat {
+	message := chat.PendingMessage()
+	if message == nil {
+		return nil
+	}
+	return &ir.NodeChat{Message: message}
+}
+
+// finishChatTurn records that a turn of a chat step answered its message.
+func (d *Data) finishChatTurn() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inner.State.Chat = nil
 }
 
 func (d *Data) MarkError(err error) {

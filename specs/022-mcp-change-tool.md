@@ -253,7 +253,7 @@ Rules:
   another writer in between is in it, and the `dagu_sync` preview shows the
   content each revision publishes.
 - Passing `git.items` to `dagu_sync` `action: publish` commits the change
-  ([Spec 114](114-mcp-sync-tool.md)).
+  ([Spec 115](115-mcp-sync-tool.md)).
 - Previews, profile changes, and applies while git sync is off have no
   `git` field. An apply does not commit, push, or pull.
 

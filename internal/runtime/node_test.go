@@ -1145,13 +1145,14 @@ func TestRetryPolicyShouldRetry(t *testing.T) {
 			shouldRetry: true,
 		},
 		{
-			name: "NoRetryOnZeroWhenNoExitCodesSpecified",
+			// A step failed by fail_on keeps the exit code 0 of its command.
+			name: "RetryOnZeroWhenNoExitCodesSpecified",
 			policy: runtime.RetryPolicy{
 				Limit:    3,
 				Interval: time.Second,
 			},
 			exitCode:    0,
-			shouldRetry: false,
+			shouldRetry: true,
 		},
 		{
 			name: "RetryOnlyOnSpecificExitCodes",

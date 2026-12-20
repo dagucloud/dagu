@@ -13,14 +13,17 @@ function showValue(id, value, placeholder) {
 
 // Shows whether the OS shows the app's notifications, and what turns them
 // on: the OS's question while the user was never asked, else its settings.
-// A page with a switch for each status of a run shows which are on, and
-// Settings scrolls to them when a notice opened it there.
+// A page with a switch for each kind of notice, the statuses of a run and
+// updates, shows which are on, and Settings scrolls to them when a notice
+// opened it there. The switch of updates shows only where the app checks
+// for them.
 function showNotifications({
   permission,
   settings,
   muted,
   mutedWorkflows,
   mutedWorkspaces,
+  updates,
 }) {
   const hint = element('notifications-hint');
   const button = element('notifications');
@@ -40,6 +43,8 @@ function showNotifications({
   for (const status of switches) {
     status.checked = !muted.includes(status.dataset.status);
   }
+  const updateNotices = element('update-notices');
+  if (updateNotices) updateNotices.hidden = !updates;
   showMuted(mutedWorkflows, mutedWorkspaces);
   revealNotifications();
 }

@@ -140,6 +140,7 @@ export const STEP_KEY_ORDER: readonly string[] = [
   'retry_policy',
   'repeat_policy',
   'continue_on',
+  'fail_on',
   'timeout_sec',
   'signal_on_stop',
   'mail_on_error',

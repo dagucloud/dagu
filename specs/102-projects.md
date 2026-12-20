@@ -677,8 +677,9 @@ Rules:
   reads each row once more.
 - At each heartbeat of a stream, every 10 seconds by default, the server
   authenticates the stream's credentials again and checks the caller's
-  access to the stream's project. The first snapshots of a stream that
-  took longer than a heartbeat to read are checked so before any is sent.
+  access to the stream's project. The heartbeats sent while the first
+  snapshots are read check nothing, so first snapshots that took longer
+  than a heartbeat to read are checked so before any is sent.
   - When the caller lost that access, no snapshot that the check held back
     is sent, and each project topic ends with a `topic_error` event, code
     `invalid_project`, whose message says that access ended and how to
