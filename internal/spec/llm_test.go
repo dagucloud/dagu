@@ -422,3 +422,106 @@ steps:
 		})
 	}
 }
+
+// with.chat makes a chat.completion step a chat step (RFC 040). The keys of
+// conversations are refused where a chat.completion step cannot take them.
+func TestChatStep(t *testing.T) {
+	t.Parallel()
+
+	t.Run("chat", func(t *testing.T) {
+		t.Parallel()
+		dag, err := LoadYAML(context.Background(), []byte(`
+steps:
+  - id: plan
+    action: chat.completion
+    with:
+      provider: openai
+      model: gpt-4o
+      prompt: Propose a plan.
+      chat: true
+  - id: summary
+    action: chat.completion
+    depends: [plan]
+    with:
+      provider: openai
+      model: gpt-4o
+      prompt: Summarize the plan.
+`))
+		require.NoError(t, err)
+		assert.True(t, dag.Steps[0].Chat)
+		assert.False(t, dag.Steps[1].Chat)
+		assert.True(t, dag.HasChatSteps())
+	})
+
+	for _, tc := range []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{
+			name: "DAG-level chat",
+			yaml: `
+llm:
+  provider: openai
+  model: gpt-4o
+  chat: true
+steps:
+  - action: chat.completion
+    with:
+      prompt: Hello.
+`,
+			want: "chat is not valid in a DAG-level llm block",
+		},
+		{
+			name: "conversation",
+			yaml: `
+steps:
+  - action: chat.completion
+    with:
+      provider: openai
+      model: gpt-4o
+      prompt: Hello.
+      conversation: main
+`,
+			want: "conversation is not valid in a chat.completion step",
+		},
+		{
+			name: "output_schema",
+			yaml: `
+steps:
+  - action: chat.completion
+    with:
+      provider: openai
+      model: gpt-4o
+      prompt: Hello.
+      chat: true
+    output_schema:
+      type: object
+      properties:
+        answer: {type: string}
+`,
+			want: "output_schema is not valid in a chat step",
+		},
+		{
+			name: "worker_selector",
+			yaml: `
+worker_selector:
+  gpu: "true"
+steps:
+  - action: chat.completion
+    with:
+      provider: openai
+      model: gpt-4o
+      prompt: Hello.
+      chat: true
+`,
+			want: "DAG with chat steps cannot be dispatched to workers",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := LoadYAML(context.Background(), []byte(tc.yaml))
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}

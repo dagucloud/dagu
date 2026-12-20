@@ -8949,6 +8949,10 @@
         "mcp_servers": {
           "$ref": "#/definitions/mcpServers"
         },
+        "chat": {
+          "type": "boolean",
+          "description": "Makes the step a chat step: after each turn it waits for a person's message, and it succeeds with the outputs of its last turn when a person ends the chat. Not valid with output_schema or in a DAG-level llm block."
+        },
         "provider": {
           "$ref": "#/definitions/llmConfig/properties/provider"
         },

@@ -1401,6 +1401,9 @@ func (s *dagBuildState) validateResult() {
 				fmt.Errorf("DAG with approval steps cannot be dispatched to workers"),
 			))
 		}
+		if len(s.result.WorkerSelector) > 0 && s.result.HasChatSteps() {
+			s.errs = append(s.errs, ir.NewValidationError("worker_selector", s.result.WorkerSelector, ir.ErrWorkerSelectorChat))
+		}
 
 		s.errs = append(s.errs, validateDAGOutputs(s.result)...)
 
@@ -3434,6 +3437,14 @@ func buildLLM(ctx buildContext, d *dag) (*ir.LLMConfig, error) {
 	}
 	if cfg.MCPServers != nil {
 		return nil, ir.NewValidationError("llm.mcp_servers", nil, errMCPServersChatOnly)
+	}
+	// Every step would share them.
+	if cfg.Chat {
+		return nil, ir.NewValidationError("llm.chat", true,
+			fmt.Errorf("chat is not valid in a DAG-level llm block; set it on a chat.completion step, under with"))
+	}
+	if cfg.Conversation != nil {
+		return nil, ir.NewValidationError("llm.conversation", nil, errChatCompletionConversation)
 	}
 
 	thinking, err := buildThinkingConfig(cfg.Thinking)

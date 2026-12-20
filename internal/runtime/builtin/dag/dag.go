@@ -85,6 +85,7 @@ func (e *dagExecutor) GetOutputs() map[string]any {
 var (
 	ErrWorkingDirNotExist      = fmt.Errorf("working directory does not exist")
 	ErrApprovalStepsWithWorker = fmt.Errorf("sub-DAG with approval steps cannot be dispatched to workers")
+	errChatStepsWithWorker     = fmt.Errorf("sub-DAG with chat steps cannot be dispatched to workers")
 	ErrHumanTaskStepsInSubDAG  = fmt.Errorf("human task steps are not allowed in sub-DAGs")
 )
 
@@ -97,6 +98,9 @@ func errTargetRunMissing(runID, stepName string) error {
 func validateSubDAG(childDAG *ir.DAG, name string, workerSelector map[string]string) error {
 	if len(workerSelector) > 0 && childDAG.HasApprovalSteps() {
 		return fmt.Errorf("%w: %s", ErrApprovalStepsWithWorker, name)
+	}
+	if len(workerSelector) > 0 && childDAG.HasChatSteps() {
+		return fmt.Errorf("%w: %s", errChatStepsWithWorker, name)
 	}
 	if childDAG.HasHumanTaskSteps() {
 		return fmt.Errorf("%w: %s", ErrHumanTaskStepsInSubDAG, name)
