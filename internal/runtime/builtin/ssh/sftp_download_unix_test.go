@@ -112,6 +112,30 @@ func TestDownloadDirAgain(t *testing.T) {
 	assertOwnerPerm(t, filepath.Join(dest, "locked"), 0o500)
 }
 
+// A download replaces a read-only local file that an earlier download left,
+// and the file takes the remote mode again.
+func TestDownloadFileReadOnlyLocalFile(t *testing.T) {
+	t.Parallel()
+	skipAsRoot(t)
+
+	remote := filepath.Join(t.TempDir(), "a.txt")
+	require.NoError(t, os.WriteFile(remote, []byte("new"), 0o644))
+	require.NoError(t, os.Chmod(remote, 0o444))
+	local := filepath.Join(t.TempDir(), "a.txt")
+	require.NoError(t, os.WriteFile(local, []byte("old"), 0o644))
+	require.NoError(t, os.Chmod(local, 0o444))
+
+	e := &sftpExecutor{stdout: io.Discard, stderr: io.Discard}
+	require.NoError(t, e.downloadFile(t.Context(), newTestSFTPClient(t), remote, local))
+
+	got, err := os.ReadFile(local)
+	require.NoError(t, err)
+	assert.Equal(t, "new", string(got))
+	info, err := os.Stat(local)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o444), info.Mode().Perm())
+}
+
 // assertOwnerPerm asserts the owner permissions of path. Its group and other
 // permissions follow the umask.
 func assertOwnerPerm(t *testing.T, path string, want os.FileMode) {

@@ -351,6 +351,14 @@ func (e *sftpExecutor) downloadFile(ctx context.Context, sftpClient *sftp.Client
 		return fmt.Errorf("failed to create local directory %s: %w", localDir, err)
 	}
 
+	// An earlier download may have left the file read-only. It is replaced
+	// like any other file, and takes the remote mode again below.
+	if existing, err := os.Stat(localPath); err == nil && existing.Mode().Perm()&0o200 == 0 {
+		if err := os.Chmod(localPath, existing.Mode()|0o200); err != nil {
+			return fmt.Errorf("failed to make local file %s writable: %w", localPath, err)
+		}
+	}
+
 	// Create local file
 	localFile, err := os.Create(localPath) //nolint:gosec // localPath is the step's configured destination or an entry joined under it
 	if err != nil {
