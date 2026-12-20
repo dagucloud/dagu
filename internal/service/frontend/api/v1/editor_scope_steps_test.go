@@ -408,6 +408,10 @@ steps:
     action: mail.search
     with:
       mailbox: ops@example.com
+  # The executor matches the operation case-insensitively.
+  - id: cleanup
+    type: git
+    command: Worktree.Remove
 `)
 	got := scopeStepsByName(t, dag)
 	assert.Equal(t, api.ReferenceScopeStepOutputsKnownStatic, got["worktree"].OutputsKnown)
@@ -423,6 +427,12 @@ steps:
 		"action ${steps.find.outputs.messages}",
 		"action ${steps.find.outputs.truncated}",
 	}, outputRefs(got["find"].Outputs))
+	assert.Equal(t, []string{
+		"action ${steps.cleanup.outputs.branch}",
+		"action ${steps.cleanup.outputs.branch_deleted}",
+		"action ${steps.cleanup.outputs.path}",
+		"action ${steps.cleanup.outputs.worktree_removed}",
+	}, outputRefs(got["cleanup"].Outputs))
 }
 
 // Steps whose output names only a run reveals are marked runtime. A static

@@ -124,7 +124,7 @@ func fixedActionOutputs(step *ir.Step) []ir.StepOutputDeclaration {
 	if len(step.Commands) == 0 {
 		return nil
 	}
-	operation := strings.TrimSpace(step.Commands[0].Command)
+	operation := strings.ToLower(strings.TrimSpace(step.Commands[0].Command))
 	switch step.ExecutorConfig.Type {
 	case "git":
 		return gitActionOutputs(operation)
