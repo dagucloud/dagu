@@ -83,10 +83,15 @@ type Provider struct {
 
 // New returns a provider.
 func New() *Provider {
-	base, _ := http.DefaultTransport.(*http.Transport)
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok || base == nil {
+		base = &http.Transport{Proxy: http.ProxyFromEnvironment}
+	} else {
+		base = base.Clone()
+	}
 	return &Provider{
 		Provider: generic.New(),
-		base:     base.Clone(),
+		base:     base,
 		lookup: func(ctx context.Context, host string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		},
@@ -304,12 +309,13 @@ func protectedResource(ctx context.Context, client *http.Client, resource, metad
 		return nil, failed("parse the MCP server URL: %v", err)
 	}
 	wellKnown, origin := *u, *u
-	origin.Path, origin.RawPath, origin.RawQuery = "", "", ""
-	if u.Path != "" {
+	origin.Path, origin.RawPath, origin.RawQuery, origin.ForceQuery, origin.Fragment = "", "", "", false, ""
+	wellKnown.RawQuery, wellKnown.ForceQuery, wellKnown.Fragment = "", false, ""
+	if u.Path != "" && u.Path != "/" {
 		wellKnown.Path, wellKnown.RawPath = "/.well-known/oauth-protected-resource"+u.Path, ""
 		candidates = append(candidates, candidate{wellKnown.String(), resource})
 	}
-	wellKnown.Path, wellKnown.RawPath, wellKnown.RawQuery = "/.well-known/oauth-protected-resource", "", ""
+	wellKnown.Path, wellKnown.RawPath = "/.well-known/oauth-protected-resource", ""
 	candidates = append(candidates, candidate{wellKnown.String(), origin.String()})
 
 	var last error
@@ -426,7 +432,7 @@ func (p *Provider) client(r reach, follow bool) *http.Client {
 	plain := &net.Dialer{Timeout: requestTimeout}
 	guarded := &net.Dialer{Timeout: requestTimeout, Control: refuseInternal}
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
-		if _, ok := proxies.Load(address); ok {
+		if _, ok := proxies.Load(normalHostPort(address)); ok {
 			return plain.DialContext(ctx, network, address)
 		}
 		dialer := guarded
@@ -480,19 +486,33 @@ func refuseInternal(_, address string, _ syscall.RawConn) error {
 // proxyPorts are the ports of proxy and server URLs that name none.
 var proxyPorts = map[string]string{"http": "80", "https": "443", "socks5": "1080", "socks5h": "1080"}
 
-// proxyAddr returns the host:port that a transport dials to reach u, a
-// proxy or a server.
+// proxyAddr returns the canonical host:port that a transport dials to reach u,
+// a proxy or a server.
 func proxyAddr(u *url.URL) string {
 	port := u.Port()
 	if port == "" {
-		port = proxyPorts[u.Scheme]
+		port = proxyPorts[strings.ToLower(u.Scheme)]
 	}
-	return net.JoinHostPort(u.Hostname(), port)
+	return net.JoinHostPort(normalHost(u.Hostname()), port)
 }
 
-// normalHost returns host in lower case without one trailing dot.
+// normalHostPort returns address with its host in canonical form.
+func normalHostPort(address string) string {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return address
+	}
+	return net.JoinHostPort(normalHost(host), port)
+}
+
+// normalHost returns host in lower case without one trailing dot, and with IP
+// addresses in canonical unmapped form.
 func normalHost(host string) string {
-	return strings.ToLower(strings.TrimSuffix(host, "."))
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return addr.Unmap().String()
+	}
+	return host
 }
 
 // requireHTTPS fails unless raw is an absolute HTTPS URL without user
