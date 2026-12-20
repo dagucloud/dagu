@@ -148,8 +148,8 @@ const (
 
 // Messages of NoProjectWorkerConditions.
 const (
-	NoProjectWorkerRunnableMessage = "The DAG-run cannot start because it belongs to another project than the default one, and every healthy matching worker runs a Dagu version without projects, or has projects off. Upgrade the matching workers and turn projects on."
-	NoProjectWorkerReadyMessage    = "No healthy matching worker runs other projects' runs. Upgrade the matching workers and turn projects on."
+	NoProjectWorkerRunnableMessage = "The DAG-run cannot start because it belongs to another namespace than the default one, and every healthy matching worker runs a Dagu version without namespaces, or has namespaces off. Upgrade the matching workers and turn namespaces on."
+	NoProjectWorkerReadyMessage    = "No healthy matching worker runs other namespaces' runs. Upgrade the matching workers and turn namespaces on."
 )
 
 // Messages of NoConnectionWorkerConditions.

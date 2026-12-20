@@ -36,33 +36,33 @@ const (
 )
 
 type dispatchAdmissionAttemptPayload struct {
-	Version          int                    `json:"version"`
-	QueueName        string                 `json:"queueName"`
-	Namespace        dispatch.ProjectScope  `json:"namespace,omitzero"`
-	AttemptKey       string                 `json:"attemptKey"`
-	AttemptID        string                 `json:"attemptId"`
-	DAGRun           ir.DAGRunRef           `json:"dagRun"`
-	State            dispatchAdmissionState `json:"state"`
-	ReservationToken string                 `json:"reservationToken"`
-	SlotID           string                 `json:"slotId,omitempty"`
-	PendingRecordID  string                 `json:"pendingRecordId"`
-	PendingFileName  string                 `json:"pendingFileName"`
-	TaskFingerprint  string                 `json:"taskFingerprint,omitempty"`
-	CreatedAt        int64                  `json:"createdAt"`
-	UpdatedAt        int64                  `json:"updatedAt"`
-	BindStartedAt    int64                  `json:"bindStartedAt,omitempty"`
-	BoundAt          int64                  `json:"boundAt,omitempty"`
+	Version          int                     `json:"version"`
+	QueueName        string                  `json:"queueName"`
+	Namespace        dispatch.NamespaceScope `json:"namespace,omitzero"`
+	AttemptKey       string                  `json:"attemptKey"`
+	AttemptID        string                  `json:"attemptId"`
+	DAGRun           ir.DAGRunRef            `json:"dagRun"`
+	State            dispatchAdmissionState  `json:"state"`
+	ReservationToken string                  `json:"reservationToken"`
+	SlotID           string                  `json:"slotId,omitempty"`
+	PendingRecordID  string                  `json:"pendingRecordId"`
+	PendingFileName  string                  `json:"pendingFileName"`
+	TaskFingerprint  string                  `json:"taskFingerprint,omitempty"`
+	CreatedAt        int64                   `json:"createdAt"`
+	UpdatedAt        int64                   `json:"updatedAt"`
+	BindStartedAt    int64                   `json:"bindStartedAt,omitempty"`
+	BoundAt          int64                   `json:"boundAt,omitempty"`
 }
 
 type dispatchAdmissionSlotPayload struct {
-	Version          int                   `json:"version"`
-	QueueName        string                `json:"queueName"`
-	Namespace        dispatch.ProjectScope `json:"namespace,omitzero"`
-	AttemptKey       string                `json:"attemptKey"`
-	AttemptID        string                `json:"attemptId"`
-	DAGRun           ir.DAGRunRef          `json:"dagRun"`
-	ReservationToken string                `json:"reservationToken"`
-	CreatedAt        int64                 `json:"createdAt"`
+	Version          int                     `json:"version"`
+	QueueName        string                  `json:"queueName"`
+	Namespace        dispatch.NamespaceScope `json:"namespace,omitzero"`
+	AttemptKey       string                  `json:"attemptKey"`
+	AttemptID        string                  `json:"attemptId"`
+	DAGRun           ir.DAGRunRef            `json:"dagRun"`
+	ReservationToken string                  `json:"reservationToken"`
+	CreatedAt        int64                   `json:"createdAt"`
 }
 
 type dispatchAdmissionTokenPayload struct {
@@ -86,7 +86,7 @@ func (s *DispatchTaskStore) ReserveAdmission(
 		return nil, err
 	}
 
-	queue := admissionQueue{scope: req.Project, name: req.QueueName}
+	queue := admissionQueue{scope: req.Namespace, name: req.QueueName}
 	occupied, err := s.dispatchAdmissionOccupancy(ctx, queue, req.NonAdmissionOccupancy, staleThreshold)
 	if err != nil {
 		return nil, err
@@ -107,7 +107,7 @@ func (s *DispatchTaskStore) ReserveAdmission(
 	attemptPayload := dispatchAdmissionAttemptPayload{
 		Version:          dispatchAdmissionStoreVersion,
 		QueueName:        req.QueueName,
-		Namespace:        req.Project,
+		Namespace:        req.Namespace,
 		AttemptKey:       req.AttemptKey,
 		AttemptID:        req.AttemptID,
 		DAGRun:           req.DAGRun,
@@ -157,7 +157,7 @@ func (s *DispatchTaskStore) ReserveAdmission(
 			slotPayload := dispatchAdmissionSlotPayload{
 				Version:          dispatchAdmissionStoreVersion,
 				QueueName:        req.QueueName,
-				Namespace:        req.Project,
+				Namespace:        req.Namespace,
 				AttemptKey:       req.AttemptKey,
 				AttemptID:        req.AttemptID,
 				DAGRun:           req.DAGRun,
@@ -245,7 +245,7 @@ func (s *DispatchTaskStore) BindAdmission(ctx context.Context, req dispatch.Disp
 			return dispatch.ErrDispatchAdmissionConflict
 		}
 		if attemptPayload.QueueName != req.Task.QueueName ||
-			attemptPayload.Namespace != req.Task.Project ||
+			attemptPayload.Namespace != req.Task.Namespace ||
 			attemptPayload.AttemptKey != req.Task.AttemptKey ||
 			attemptPayload.AttemptID != "" && req.Task.AttemptID != "" && attemptPayload.AttemptID != req.Task.AttemptID {
 			return dispatch.ErrDispatchAdmissionConflict
@@ -469,7 +469,7 @@ func (s *DispatchTaskStore) dispatchLegacyAdmissionOccupancy(
 	}
 	now := time.Now().UTC()
 	for _, lease := range leases {
-		if lease.AttemptKey == "" || lease.Project != queue.scope || !lease.IsFresh(now, staleThreshold) {
+		if lease.AttemptKey == "" || lease.Namespace != queue.scope || !lease.IsFresh(now, staleThreshold) {
 			continue
 		}
 		if s.admissionAttemptExists(ctx, lease.AttemptKey) {
@@ -497,7 +497,7 @@ func (s *DispatchTaskStore) addLegacyDispatchRecords(
 		if err != nil {
 			return err
 		}
-		if payload.Task == nil || payload.Task.QueueName != queue.name || payload.Task.Project != queue.scope {
+		if payload.Task == nil || payload.Task.QueueName != queue.name || payload.Task.Namespace != queue.scope {
 			continue
 		}
 		if payload.AdmissionReservationToken != "" {
@@ -931,7 +931,7 @@ func dispatchAdmissionAttemptRecordID(attemptKey string) string {
 // admissionQueue is a queue of one namespace's runs. Two namespaces' queues of
 // the same name hold separate slots.
 type admissionQueue struct {
-	scope dispatch.ProjectScope
+	scope dispatch.NamespaceScope
 	name  string
 }
 
@@ -939,7 +939,7 @@ type admissionQueue struct {
 // of the queue name alone, which earlier releases sharing the store use. The
 // key is persisted, so its "project" prefix is part of the stored format.
 func (q admissionQueue) key() string {
-	if q.scope == (dispatch.ProjectScope{}) {
+	if q.scope == (dispatch.NamespaceScope{}) {
 		return q.name
 	}
 	return strings.Join([]string{"project", q.scope.ID, strconv.FormatBool(q.scope.Library), q.name}, "\x00")

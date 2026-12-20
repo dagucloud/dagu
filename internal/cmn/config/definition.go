@@ -294,11 +294,11 @@ type TrustedProxyRoleMappingDef struct {
 
 	NamespaceMappings      map[string][]NamespaceMappingGrant `mapstructure:"namespace_mappings" yaml:"namespace_mappings"`
 	DefaultNamespaceAccess *string                            `mapstructure:"default_namespace_access" yaml:"default_namespace_access"`
-	// ProjectMappings and DefaultProjectAccess are the deprecated names of
-	// NamespaceMappings and DefaultNamespaceAccess, which Load reads in
-	// their place.
-	ProjectMappings      map[string][]NamespaceMappingGrant `mapstructure:"project_mappings" yaml:"project_mappings"`
-	DefaultProjectAccess *string                            `mapstructure:"default_project_access" yaml:"default_project_access"`
+	// LegacyNamespaceMappings and LegacyDefaultNamespaceAccess hold the
+	// deprecated keys of NamespaceMappings and DefaultNamespaceAccess, which
+	// Load reads in their place.
+	LegacyNamespaceMappings      map[string][]NamespaceMappingGrant `mapstructure:"project_mappings" yaml:"project_mappings"`
+	LegacyDefaultNamespaceAccess *string                            `mapstructure:"default_project_access" yaml:"default_project_access"`
 }
 
 // AuthExternalDef configures the external authorization hook.

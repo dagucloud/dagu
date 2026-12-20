@@ -18,13 +18,13 @@ func (p *dispatchAdmissionAttemptPayload) UnmarshalJSON(data []byte) error {
 	type plain dispatchAdmissionAttemptPayload
 	var decoded struct {
 		plain
-		LegacyNamespace *dispatch.ProjectScope `json:"project"`
+		LegacyNamespace *dispatch.NamespaceScope `json:"project"`
 	}
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return err
 	}
 	*p = dispatchAdmissionAttemptPayload(decoded.plain)
-	if p.Namespace == (dispatch.ProjectScope{}) && decoded.LegacyNamespace != nil {
+	if p.Namespace == (dispatch.NamespaceScope{}) && decoded.LegacyNamespace != nil {
 		p.Namespace = *decoded.LegacyNamespace
 	}
 	return nil
@@ -34,13 +34,13 @@ func (p *dispatchAdmissionSlotPayload) UnmarshalJSON(data []byte) error {
 	type plain dispatchAdmissionSlotPayload
 	var decoded struct {
 		plain
-		LegacyNamespace *dispatch.ProjectScope `json:"project"`
+		LegacyNamespace *dispatch.NamespaceScope `json:"project"`
 	}
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return err
 	}
 	*p = dispatchAdmissionSlotPayload(decoded.plain)
-	if p.Namespace == (dispatch.ProjectScope{}) && decoded.LegacyNamespace != nil {
+	if p.Namespace == (dispatch.NamespaceScope{}) && decoded.LegacyNamespace != nil {
 		p.Namespace = *decoded.LegacyNamespace
 	}
 	return nil

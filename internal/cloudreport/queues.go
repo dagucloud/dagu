@@ -338,13 +338,13 @@ func (l queueLines) running(ctx context.Context, now time.Time) (map[queueKey]in
 		}
 		// Leases are kept per attempt, so a run can hold more than one.
 		for _, lease := range leases {
-			key := runKey{scope: lease.Project.ID, run: lease.DAGRun}
+			key := runKey{scope: lease.Namespace.ID, run: lease.DAGRun}
 			if _, seen := counted[key]; seen || !lease.IsFresh(now, dagrun.DefaultStaleLeaseThreshold) {
 				continue
 			}
 			counted[key] = struct{}{}
 			name := cmp.Or(lease.QueueName, lease.DAGRun.Name)
-			if owner, ok := l.owner(lease.Project.ID, name); ok {
+			if owner, ok := l.owner(lease.Namespace.ID, name); ok {
 				counts[queueKey{project: owner, name: name}]++
 			}
 		}

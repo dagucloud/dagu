@@ -4,10 +4,12 @@
 package dispatch_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestDispatchOperationStringUsesDomainNames(t *testing.T) {
@@ -30,5 +32,24 @@ func TestDispatchOperationStringUsesDomainNames(t *testing.T) {
 
 			assert.Equal(t, tt.want, tt.op.String())
 		})
+	}
+}
+
+// Stored tasks and the records of workers, leases, and active runs keep the
+// keys of namespaces that releases with projects read and wrote.
+func TestNamespaceKeysKeepTheirOldNames(t *testing.T) {
+	t.Parallel()
+
+	scope := dispatch.NamespaceScope{ID: "weather-id", Library: true}
+	for record, want := range map[any]string{
+		&dispatch.DispatchTask{Namespace: scope}:          `"Project":{"id":"weather-id","library":true}`,
+		&dispatch.RunningTask{Namespace: scope}:           `"project":{"id":"weather-id","library":true}`,
+		&dispatch.DAGRunLease{Namespace: scope}:           `"project":{"id":"weather-id","library":true}`,
+		&dispatch.ActiveDistributedRun{Namespace: scope}:  `"project":{"id":"weather-id","library":true}`,
+		&dispatch.WorkerHeartbeatRecord{Namespaces: true}: `"projects":true`,
+	} {
+		data, err := json.Marshal(record)
+		require.NoError(t, err)
+		assert.Contains(t, string(data), want)
 	}
 }

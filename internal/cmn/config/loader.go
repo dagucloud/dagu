@@ -1413,11 +1413,11 @@ func (l *ConfigLoader) mergeTrustedProxyMappingsFile(filename string) error {
 		maps.Copy(l.trustedProxyNamespaceMappings, cloneNamespaceMappings(roleMapping.NamespaceMappings))
 		l.trustedProxyNamespaceMappingsSet = true
 	}
-	if roleMapping.ProjectMappings != nil {
+	if roleMapping.LegacyNamespaceMappings != nil {
 		if l.trustedProxyLegacyNamespaceMappings == nil {
-			l.trustedProxyLegacyNamespaceMappings = make(map[string][]NamespaceMappingGrant, len(roleMapping.ProjectMappings))
+			l.trustedProxyLegacyNamespaceMappings = make(map[string][]NamespaceMappingGrant, len(roleMapping.LegacyNamespaceMappings))
 		}
-		maps.Copy(l.trustedProxyLegacyNamespaceMappings, cloneNamespaceMappings(roleMapping.ProjectMappings))
+		maps.Copy(l.trustedProxyLegacyNamespaceMappings, cloneNamespaceMappings(roleMapping.LegacyNamespaceMappings))
 		l.trustedProxyLegacyNamespaceMappingsSet = true
 	}
 	return nil

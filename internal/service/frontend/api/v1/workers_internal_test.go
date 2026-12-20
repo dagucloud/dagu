@@ -201,8 +201,8 @@ func TestAPIGetWorkers_NamesTaskProjects(t *testing.T) {
 		WorkerId: "worker-1", LastHeartbeatAt: 1710000000,
 		RunningTasks: []*coordinatorv1.RunningTask{
 			{DagRunId: "run-default", DagName: "etl"},
-			{DagRunId: "run-weather", DagName: "etl", Project: &coordinatorv1.ProjectScope{ProjectId: weather.ID}},
-			{DagRunId: "run-hidden", DagName: "etl", Project: &coordinatorv1.ProjectScope{ProjectId: hidden.ID}},
+			{DagRunId: "run-weather", DagName: "etl", Namespace: &coordinatorv1.NamespaceScope{NamespaceId: weather.ID}},
+			{DagRunId: "run-hidden", DagName: "etl", Namespace: &coordinatorv1.NamespaceScope{NamespaceId: hidden.ID}},
 		},
 	}}}}
 	api.projectRequests = namespaceaccess.New(registry)

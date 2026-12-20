@@ -190,7 +190,7 @@ steps:
 			AttemptID:  "attempt-1",
 			WorkerID:   "worker-1",
 			Status:     ir.Running,
-			Project:    dispatch.ProjectScope{ID: "weather-id"},
+			Namespace:  dispatch.NamespaceScope{ID: "weather-id"},
 		}))
 
 		th.RunCommand(t, cmd.Rm(), test.CmdTest{

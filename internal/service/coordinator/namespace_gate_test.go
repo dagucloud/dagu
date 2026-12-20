@@ -19,20 +19,20 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// newProjectGateHandler returns a handler with projects on that serves
-// project weather, and dispatches a weather task with dispatch.
-func newProjectGateHandler(t *testing.T) (*Handler, func(dagRunID string) error) {
+// newNamespaceGateHandler returns a handler with namespaces on that serves
+// namespace weather, and dispatches a weather task with dispatch.
+func newNamespaceGateHandler(t *testing.T) (*Handler, func(dagRunID string) error) {
 	t.Helper()
 	registerCommandExecutorCapsForCoordinatorTest()
 	baseDir := t.TempDir()
-	weather := dispatch.ProjectScope{ID: "weather-id"}
+	weather := dispatch.NamespaceScope{ID: "weather-id"}
 	weatherRuns := newMockDAGRunStore()
 	h := NewHandler(HandlerConfig{
 		DAGRunRepository:     newMockDAGRunStore().repository,
 		DispatchTaskStore:    newTestDispatchTaskStore(baseDir),
 		DAGRunLeaseStore:     newTestDAGRunLeaseStore(baseDir),
 		WorkerHeartbeatStore: newTestWorkerHeartbeatStore(baseDir),
-		Projects:             stubProjects{scope: weather, stores: &ProjectStores{DAGRunRepository: weatherRuns.repository}},
+		Namespaces:           stubNamespaces{scope: weather, stores: &NamespaceStores{DAGRunRepository: weatherRuns.repository}},
 	})
 	t.Cleanup(func() { h.Close(context.Background()) })
 	dispatchTask := func(dagRunID string) error {
@@ -44,29 +44,29 @@ func newProjectGateHandler(t *testing.T) (*Handler, func(dagRunID string) error)
 			DagRunId:   dagRunID,
 			Target:     "forecast",
 			Definition: "steps:\n  - name: wait\n    run: sleep 2\n",
-			Project:    convert.ProjectScopeToProto(weather),
+			Namespace:  convert.NamespaceScopeToProto(weather),
 		}})
 		return err
 	}
 	return h, dispatchTask
 }
 
-// A worker whose heartbeat and polls do not say it has projects gets no
-// task of another project, the workers page says so, and a dispatch with
-// no other matching worker says why. A worker with projects gets the task
-// and learns that the coordinator serves every project.
+// A worker whose heartbeat and polls do not say it has namespaces gets no
+// task of another namespace, the workers page says so, and a dispatch with
+// no other matching worker says why. A worker with namespaces gets the task
+// and learns that the coordinator serves every namespace.
 func TestHandlerGivesOlderWorkersDefaultTasks(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	h, dispatchTask := newProjectGateHandler(t)
+	h, dispatchTask := newNamespaceGateHandler(t)
 
 	_, err := h.Heartbeat(ctx, &coordinatorv1.HeartbeatRequest{WorkerId: "older"})
 	require.NoError(t, err)
 	err = dispatchTask("run-1")
 	require.Equal(t, codes.FailedPrecondition, status.Code(err), err)
-	assert.Contains(t, err.Error(), "no matching worker has projects on: older (a Dagu version that reports none); upgrade them to Dagu "+config.Version)
+	assert.Contains(t, err.Error(), "no matching worker has namespaces on: older (a Dagu version that reports none); upgrade them to Dagu "+config.Version)
 
-	_, err = h.Heartbeat(ctx, &coordinatorv1.HeartbeatRequest{WorkerId: "current", Projects: true})
+	_, err = h.Heartbeat(ctx, &coordinatorv1.HeartbeatRequest{WorkerId: "current", Namespaces: true})
 	require.NoError(t, err)
 	require.NoError(t, dispatchTask("run-1"))
 
@@ -75,40 +75,40 @@ func TestHandlerGivesOlderWorkersDefaultTasks(t *testing.T) {
 	_, err = h.Poll(pollCtx, &coordinatorv1.PollRequest{WorkerId: "older", PollerId: "poller-older"})
 	require.Error(t, err, "the older worker got the weather task")
 
-	polled, err := h.Poll(ctx, &coordinatorv1.PollRequest{WorkerId: "current", PollerId: "poller-current", Projects: true})
+	polled, err := h.Poll(ctx, &coordinatorv1.PollRequest{WorkerId: "current", PollerId: "poller-current", Namespaces: true})
 	require.NoError(t, err)
-	assert.True(t, polled.Projects)
+	assert.True(t, polled.Namespaces)
 	require.Equal(t, "run-1", polled.Task.GetDagRunId())
 
 	workers, err := h.GetWorkers(ctx, &coordinatorv1.GetWorkersRequest{})
 	require.NoError(t, err)
 	defaultOnly := map[string]bool{}
 	for _, worker := range workers.Workers {
-		defaultOnly[worker.WorkerId] = worker.DefaultProjectOnly
+		defaultOnly[worker.WorkerId] = worker.DefaultNamespaceOnly
 	}
 	assert.Equal(t, map[string]bool{"older": true, "current": false}, defaultOnly)
 }
 
-// A coordinator without projects does not list a worker with projects as
+// A coordinator without namespaces does not list a worker with namespaces as
 // available: the worker takes no task from it.
-func TestHandlerWithoutProjectsSkipsProjectWorkers(t *testing.T) {
+func TestHandlerWithoutNamespacesSkipsNamespaceWorkers(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	h := NewHandler(HandlerConfig{WorkerHeartbeatStore: newTestWorkerHeartbeatStore(t.TempDir())})
 	t.Cleanup(func() { h.Close(context.Background()) })
 
-	resp, err := h.Heartbeat(ctx, &coordinatorv1.HeartbeatRequest{WorkerId: "current", Projects: true})
+	resp, err := h.Heartbeat(ctx, &coordinatorv1.HeartbeatRequest{WorkerId: "current", Namespaces: true})
 	require.NoError(t, err)
-	assert.False(t, resp.Projects)
+	assert.False(t, resp.Namespaces)
 	workers, err := h.GetWorkers(ctx, &coordinatorv1.GetWorkersRequest{})
 	require.NoError(t, err)
 	assert.Empty(t, workers.Workers)
 }
 
-// The worker list says whether the coordinator serves projects, as a poll
+// The worker list says whether the coordinator serves namespaces, as a poll
 // does, whether it keeps worker heartbeats in memory or in a store, so the
-// check of a worker with projects on reads it there.
-func TestGetWorkersSaysWhetherItServesProjects(t *testing.T) {
+// check of a worker with namespaces on reads it there.
+func TestGetWorkersSaysWhetherItServesNamespaces(t *testing.T) {
 	t.Parallel()
 
 	for name, cfg := range map[string]HandlerConfig{
@@ -118,12 +118,12 @@ func TestGetWorkersSaysWhetherItServesProjects(t *testing.T) {
 		h := NewHandler(cfg)
 		resp, err := h.GetWorkers(t.Context(), &coordinatorv1.GetWorkersRequest{})
 		require.NoError(t, err, name)
-		assert.False(t, resp.Projects, name)
+		assert.False(t, resp.Namespaces, name)
 
-		h.projects = stubProjects{}
+		h.namespaces = stubNamespaces{}
 		resp, err = h.GetWorkers(t.Context(), &coordinatorv1.GetWorkersRequest{})
 		require.NoError(t, err, name)
-		assert.True(t, resp.Projects, name)
+		assert.True(t, resp.Namespaces, name)
 		h.Close(context.Background())
 	}
 }
