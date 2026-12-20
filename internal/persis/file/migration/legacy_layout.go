@@ -1,0 +1,175 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package migration
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+)
+
+// The names a release with projects gave the state of each project, and the
+// names of namespaces that replace them:
+//
+//	<data_dir>/projects.json              -> namespaces.json
+//	<data_dir>/projects/                  -> namespaces/
+//	<data_dir>/projects/*/project.json    -> namespace.json
+//	<data_dir>/projects-removing/         -> namespaces-removing/
+//	<root>/.projects/                     -> .namespaces/, for each path set apart
+//	<config_dir>/projects/                -> namespaces/, while paths.namespaces_dir is not set
+//
+// The registry is renamed last: while it keeps its old name, the layout is
+// the old one, and a migration killed partway renames the rest. The locks of
+// that release are removed. State that a link keeps on another disk stays in
+// the .projects folder there, where the link leads.
+const (
+	legacyRegistryFile  = "projects.json"
+	legacyStatesDir     = "projects"
+	legacyRecordFile    = "project.json"
+	legacyRemovalDir    = "projects-removing"
+	legacySetApartDir   = ".projects"
+	legacyDAGsDir       = "projects"
+	legacyRegistryLock  = "projects.lock"
+	legacyLifecycleLock = "projects-lifecycle.lock"
+
+	registryFile = "namespaces.json"
+	statesDir    = "namespaces"
+	recordFile   = "namespace.json"
+	removalDir   = "namespaces-removing"
+)
+
+// legacyLayout reports whether dataDir keeps the names of a release with
+// projects.
+func legacyLayout(dataDir string) (bool, error) {
+	for _, name := range []string{legacyRegistryFile, legacyStatesDir} {
+		_, err := os.Lstat(filepath.Join(dataDir, name))
+		if err == nil {
+			return true, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return false, fmt.Errorf("check the layout of %s: %w", dataDir, err)
+		}
+	}
+	return false, nil
+}
+
+// renameLegacyLayout gives the state that a release with projects left the
+// names of namespaces. Each step is skipped once made. held reports whether
+// this process still holds the migration lock.
+func renameLegacyLayout(ctx context.Context, cfg *config.Config, held func() error) error {
+	dataDir := cfg.Paths.DataDir
+	legacy, err := legacyLayout(dataDir)
+	if err != nil || !legacy {
+		return err
+	}
+	logger.Info(ctx, "Renaming the state of projects to namespaces", slog.String("dir", dataDir))
+
+	var renames [][2]string
+	if !cfg.Paths.Explicit.NamespacesDir && cfg.Paths.NamespacesDir != "" {
+		dagsDir := filepath.Join(filepath.Dir(cfg.Paths.NamespacesDir), legacyDAGsDir)
+		renames = append(renames, [2]string{dagsDir, cfg.Paths.NamespacesDir})
+	}
+	setApartRoots := legacySetApartRoots(cfg)
+	for _, root := range setApartRoots {
+		renames = append(renames, [2]string{filepath.Join(root, legacySetApartDir), filepath.Join(root, setApartDirName)})
+	}
+	for _, rename := range renames {
+		if err := renameIfPresent(held, rename[0], rename[1]); err != nil {
+			return err
+		}
+	}
+
+	// The records go before the state directory, which marks the layout
+	// when no registry exists.
+	recordParents := []string{filepath.Join(dataDir, legacyStatesDir)}
+	for _, root := range setApartRoots {
+		recordParents = append(recordParents, filepath.Join(root, setApartDirName))
+	}
+	for _, parent := range recordParents {
+		records, err := filepath.Glob(filepath.Join(parent, "*", legacyRecordFile))
+		if err != nil {
+			return err
+		}
+		for _, record := range records {
+			if err := renameIfPresent(held, record, filepath.Join(filepath.Dir(record), recordFile)); err != nil {
+				return err
+			}
+		}
+	}
+
+	for _, rename := range [][2]string{
+		{legacyRemovalDir, removalDir},
+		{legacyStatesDir, statesDir},
+		{legacyRegistryFile, registryFile},
+	} {
+		if err := renameIfPresent(held, filepath.Join(dataDir, rename[0]), filepath.Join(dataDir, rename[1])); err != nil {
+			return err
+		}
+	}
+	for _, lock := range []string{legacyRegistryLock, legacyLifecycleLock} {
+		if err := fileutil.RemoveAll(filepath.Join(dataDir, lock)); err != nil {
+			return fmt.Errorf("remove the lock %s: %w", filepath.Join(dataDir, lock), err)
+		}
+	}
+	return nil
+}
+
+// legacySetApartRoots returns each path that the configuration sets apart,
+// once.
+func legacySetApartRoots(cfg *config.Config) []string {
+	explicit := cfg.Paths.Explicit
+	var roots []string
+	for _, root := range []struct {
+		set bool
+		dir string
+	}{
+		{explicit.LogDir, cfg.Paths.LogDir},
+		{explicit.ArtifactDir, cfg.Paths.ArtifactDir},
+		{explicit.DAGRunsDir, cfg.Paths.DAGRunsDir},
+		{explicit.DAGRunWorkDir, cfg.Paths.DAGRunWorkDir},
+	} {
+		if root.set && root.dir != "" && !slices.Contains(roots, filepath.Clean(root.dir)) {
+			roots = append(roots, filepath.Clean(root.dir))
+		}
+	}
+	return roots
+}
+
+// renameIfPresent renames from to to when from exists. An empty directory
+// at to gives way; anything else there is an error, since both hold state.
+func renameIfPresent(held func() error, from, to string) error {
+	if _, err := os.Lstat(from); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if entries, err := os.ReadDir(to); err == nil && len(entries) == 0 {
+		if err := fileutil.Remove(to); err != nil {
+			return err
+		}
+	} else if _, err := os.Lstat(to); err == nil {
+		return fmt.Errorf("both %s and %s exist; move what %s holds into %s, then remove it", from, to, from, to)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := held(); err != nil {
+		return err
+	}
+	if err := fileutil.MkdirAll(filepath.Dir(to), dirPerm); err != nil {
+		return err
+	}
+	if err := fileutil.Rename(from, to); err != nil {
+		return fmt.Errorf("rename %s to %s: %w", from, to, err)
+	}
+	return nil
+}
