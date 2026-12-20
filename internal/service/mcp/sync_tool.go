@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -354,11 +355,8 @@ func plannedItemsData(items []gitsync.PlannedItem) []map[string]any {
 func countOperations(items []gitsync.PlannedItem, operations ...gitsync.ItemOperation) int {
 	count := 0
 	for _, item := range items {
-		for _, operation := range operations {
-			if item.Operation == operation {
-				count++
-				break
-			}
+		if slices.Contains(operations, item.Operation) {
+			count++
 		}
 	}
 	return count
