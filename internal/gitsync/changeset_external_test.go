@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -346,6 +347,49 @@ func TestPublishChangesConflictNeedsResolves(t *testing.T) {
 	require.True(t, result.Committed)
 	assert.Equal(t, "steps: [local edit]\n", pullExternalFileContent(t, env.remoteRepo, "a.yaml"))
 	assert.Equal(t, gitsync.StatusSynced, env.statuses(t, "a")["a"])
+}
+
+// A preview names each listed item whose file the branch changed since the
+// clone's commit, also one the publish would leave as it is.
+func TestPlanChangesNamesRemoteChanges(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t)
+	env.writeDAG(t, "a", "steps: [a]\n")
+	items := env.revisions(t, "a", "b")
+	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "a.yaml", "steps: [remote a]\n", "edit a")
+	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "b.yaml", "steps: [remote b]\n", "edit b")
+	env.push(t)
+
+	plan, err := env.svc.PlanChanges(env.ctx, gitsync.ChangeSet{Items: items, Message: "Update a"})
+
+	require.NoError(t, err)
+	assert.True(t, plan.Behind)
+	assert.Equal(t, []string{"a", "b"}, plan.RemoteChanged)
+}
+
+// A push that the remote refuses, as a server-side hook does, is reported
+// as refused, and leaves the branch and the item as they were.
+func TestPublishChangesReportsRejectedPush(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the refusing hook is a shell script")
+	}
+	t.Parallel()
+
+	env := newChangeSetTest(t)
+	remote, err := env.seedRepo.Remote("upstream")
+	require.NoError(t, err)
+	hook := filepath.Join(remote.Config().URLs[0], "hooks", "pre-receive")
+	require.NoError(t, os.MkdirAll(filepath.Dir(hook), 0o750))
+	require.NoError(t, os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o700))
+	env.writeDAG(t, "a", "steps: [a]\n")
+
+	_, err = env.svc.PublishChanges(env.ctx, gitsync.ChangeSet{Items: env.revisions(t, "a"), Message: "Update a"})
+
+	_, rejected := errors.AsType[*gitsync.PushRejectedError](err)
+	assert.True(t, rejected, "error = %v", err)
+	assert.Equal(t, env.baseHead, env.remoteHead(t).Hash)
+	assert.Equal(t, gitsync.StatusModified, env.statuses(t, "a")["a"])
 }
 
 // A preview keeps only the sizes of an item over the preview limit, and the
