@@ -102,7 +102,7 @@ type docker struct {
 	cancel    func()
 	cfg       *Config
 	container *Client
-	mu        sync.Mutex
+	mu        sync.Mutex // guards context, cancel, container, killed, done, exitCode
 	exitCode  int
 	killed    bool
 	done      chan struct{}
@@ -140,29 +140,21 @@ func (e *docker) Kill(sig os.Signal) error {
 		sig = syscall.Signal(signal.GetSignalNum(e.step.SignalOnStop))
 	}
 
-	var cleanupTime time.Duration
-	if runCtx != nil {
-		if env := runtime.GetEnv(runCtx); env.DAG != nil {
-			cleanupTime = env.DAG.MaxCleanUpTime
+	// Wait for max clean up time before forcefully killing the container,
+	// unless Run returns first.
+	go func() {
+		env := runtime.GetEnv(runCtx)
+		timer := time.NewTimer(env.DAG.MaxCleanUpTime)
+		defer timer.Stop()
+		select {
+		case <-done:
+		case <-timer.C:
+			logger.Warn(runCtx, "Forcefully stopping container after max clean up time",
+				slog.String("container", e.step.Name),
+			)
+			_ = container.Stop(syscall.SIGKILL)
 		}
-	}
-	if cleanupTime > 0 {
-		// Wait for max clean up time before forcefully killing the container,
-		// exiting early if Run finishes before the deadline.
-		go func() {
-			timer := time.NewTimer(cleanupTime)
-			defer timer.Stop()
-			select {
-			case <-done:
-				return
-			case <-timer.C:
-				logger.Warn(runCtx, "Forcefully stopping container after max clean up time",
-					slog.String("container", e.step.Name),
-				)
-				_ = container.Stop(syscall.SIGKILL)
-			}
-		}()
-	}
+	}()
 
 	return container.Stop(sig)
 }
@@ -174,31 +166,20 @@ func (e *docker) Run(ctx context.Context) error {
 	)
 
 	ctx, cancelFunc := context.WithCancel(ctx)
+	defer cancelFunc()
 	done := make(chan struct{})
 
+	// A Kill that arrives before Run has nothing to cancel, so Run honors it.
 	e.mu.Lock()
 	if e.killed {
 		e.mu.Unlock()
-		cancelFunc()
 		return context.Canceled
 	}
 	e.context = ctx
 	e.cancel = cancelFunc
 	e.done = done
 	e.mu.Unlock()
-
-	var containerToClose *Client
-	defer func() {
-		close(done)
-		e.mu.Lock()
-		e.cancel = nil
-		e.container = nil
-		e.mu.Unlock()
-		if containerToClose != nil {
-			containerToClose.Close(ctx)
-		}
-		cancelFunc()
-	}()
+	defer close(done)
 
 	// Wrap stderr with a tail writer to capture recent output for inclusion in
 	// error messages. Use encoding from DAGContext to properly decode non-UTF-8 output.
@@ -225,9 +206,7 @@ func (e *docker) Run(ctx context.Context) error {
 	if e.step.SignalOnStop != "" {
 		e.cfg.StopSignal = e.step.SignalOnStop
 	}
-	if env.DAG != nil {
-		e.cfg.StopGrace = env.DAG.MaxCleanUpTime
-	}
+	e.cfg.StopGrace = env.DAG.MaxCleanUpTime
 
 	logger.Debug(ctx, "Docker executor: initializing new container client",
 		slog.String("image", e.cfg.Image),
@@ -243,6 +222,8 @@ func (e *docker) Run(ctx context.Context) error {
 	}
 	logger.Debug(ctx, "Docker executor: container client initialized")
 
+	// Publishing the client under the lock that checks killed makes each Kill
+	// either stop this container or keep it from starting.
 	e.mu.Lock()
 	if e.killed {
 		e.mu.Unlock()
@@ -251,9 +232,9 @@ func (e *docker) Run(ctx context.Context) error {
 	}
 	e.container = cli
 	e.mu.Unlock()
-	containerToClose = cli
+	defer cli.Close(ctx)
 
-	return e.runInNewContainer(ctx, tw)
+	return e.runInNewContainer(ctx, cli, tw)
 }
 
 // runInExistingContainer executes commands in an existing container from context.
@@ -302,10 +283,10 @@ func (e *docker) runInExistingContainer(ctx context.Context, cli *Client, tw *ex
 }
 
 // runInNewContainer executes commands in a newly created container.
-func (e *docker) runInNewContainer(ctx context.Context, tw *executor.TailWriter) error {
+func (e *docker) runInNewContainer(ctx context.Context, cli *Client, tw *executor.TailWriter) error {
 	// If no step-level commands, use container.command (StartCmd) if specified
 	if len(e.step.Commands) == 0 {
-		exitCode, err := e.container.Run(ctx, e.cfg.StartCmd, nil, e.stdout, e.stderr)
+		exitCode, err := cli.Run(ctx, e.cfg.StartCmd, nil, e.stdout, e.stderr)
 		e.setExitCode(exitCode)
 		if err != nil {
 			logger.Error(ctx, "Docker executor: Run completed with error", slog.Any("error", err))
@@ -325,7 +306,7 @@ func (e *docker) runInNewContainer(ctx context.Context, tw *executor.TailWriter)
 			slog.Any("cmd", cmd),
 		)
 
-		exitCode, err := e.container.Run(ctx, cmd, nil, e.stdout, e.stderr)
+		exitCode, err := cli.Run(ctx, cmd, nil, e.stdout, e.stderr)
 		e.setExitCode(exitCode)
 
 		if err != nil {
@@ -344,7 +325,7 @@ func (e *docker) runInNewContainer(ctx context.Context, tw *executor.TailWriter)
 
 	// Start container in background - this will use startup:command mode if configured,
 	// otherwise the default keepalive. The container stays running while we exec commands.
-	if err := e.container.StartBackground(ctx); err != nil {
+	if err := cli.StartBackground(ctx); err != nil {
 		logger.Error(ctx, "Docker executor: failed to start container in background", slog.Any("error", err))
 		if tail := tw.Tail(); tail != "" {
 			return fmt.Errorf("failed to start container: %w\nrecent stderr (tail):\n%s", err, tail)
@@ -369,7 +350,7 @@ func (e *docker) runInNewContainer(ctx context.Context, tw *executor.TailWriter)
 			slog.Any("cmd", cmd),
 		)
 
-		exitCode, err := e.container.Exec(ctx, cmd, nil, e.stdout, e.stderr, nativeExecOptions())
+		exitCode, err := cli.Exec(ctx, cmd, nil, e.stdout, e.stderr, nativeExecOptions())
 		e.setExitCode(exitCode)
 
 		if err != nil {
