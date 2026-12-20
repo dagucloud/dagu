@@ -66,6 +66,13 @@ func checkModelConnections(ctx context.Context, step ir.Step, dag *ir.DAG) ([]ag
 		if keys := use.ConflictingOptions(attempts[use.Attempt]); len(keys) > 0 {
 			return nil, fmt.Errorf("step %q: %w", step.Name, use.OptionConflict(keys[0]))
 		}
+		args, err := ir.HarnessArgs(attempts[use.Attempt])
+		if err != nil {
+			return nil, fmt.Errorf("step %q: %w", step.Name, err)
+		}
+		if options := use.ConflictingArgs(args); len(options) > 0 {
+			return nil, fmt.Errorf("step %q: %w", step.Name, use.ArgConflict(options[0]))
+		}
 		if inContainer {
 			return nil, fmt.Errorf("step %q: %w", step.Name, use.ContainerConflict())
 		}

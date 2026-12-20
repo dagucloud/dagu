@@ -2927,6 +2927,108 @@ steps:
 			wantErr: "actions",
 		},
 		{
+			name: "Args",
+			spec: `
+harness:
+  provider: claude
+  args: ["--verbose"]
+steps:
+  - action: harness.run
+    with:
+      prompt: Review
+      stdin: diff
+      model: sonnet
+      args: ["--max-turns", "5"]
+      fallback:
+        - provider: codex
+          args: []
+`,
+		},
+		{
+			name: "ArgsBesideFlagKey",
+			spec: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review
+      verbose: true
+      args: ["--max-turns", "5"]
+`,
+			wantErr: "steps",
+		},
+		{
+			name: "ArgsBesideFlagKeyInFallback",
+			spec: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review
+      fallback:
+        - provider: codex
+          full_auto: true
+          args: []
+`,
+			wantErr: "steps",
+		},
+		{
+			// prompt and stdin are inputs only in the with of a harness.run
+			// step; elsewhere they pass to the CLI as flags.
+			name: "ArgsBesideInputInFallback",
+			spec: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review
+      fallback:
+        - provider: codex
+          stdin: diff
+          args: []
+`,
+			wantErr: "steps",
+		},
+		{
+			name: "ArgsBesideInputInDefaults",
+			spec: `
+harness:
+  provider: claude
+  prompt: Review
+  args: []
+steps:
+  - action: harness.run
+    with:
+      prompt: Review
+`,
+			wantErr: "harness",
+		},
+		{
+			name: "ArgsBesideInputOfTypeHarness",
+			spec: `
+steps:
+  - type: harness
+    command: Review
+    with:
+      provider: claude
+      prompt: Review
+      args: []
+`,
+			wantErr: "steps",
+		},
+		{
+			name: "ArgsNotStrings",
+			spec: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review
+      args: ["--max-turns", 5]
+`,
+			wantErr: "steps",
+		},
+		{
 			// Defaults reach only the harness steps that run them, which
 			// dagu validate checks; mcp-servers is a raw CLI flag.
 			name: "AcceptMCPServersInDefaultsAndRawFlag",

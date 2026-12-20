@@ -155,12 +155,43 @@ type HarnessDefinitions map[string]*HarnessDefinition
 
 // HarnessConnectionKey is the key of a harness attempt that names a model
 // connection. A provider with an adapter reserves it; a custom harness
-// passes it to its CLI as a flag (Spec 093 "Keys").
+// passes it to its CLI as a flag (Spec 093 "Keys") in an attempt without
+// args, and cannot take it in one with args (Spec 067 "Arguments").
 const HarnessConnectionKey = "connection"
 
 // HarnessMCPServersKey is the key of a harness.run step that names its MCP
 // servers (Spec 067 "MCP servers"). It never becomes a CLI flag.
 const HarnessMCPServersKey = "mcp_servers"
+
+// HarnessArgsKey is the key of a harness attempt whose list of strings the
+// CLI gets as arguments, each as written (Spec 067 "Arguments").
+const HarnessArgsKey = "args"
+
+// HarnessArgs returns the arguments of the key args of attempt, or nil when
+// attempt has none. It fails when the key holds anything but a list of
+// strings, and names the item at fault without its value.
+func HarnessArgs(attempt map[string]any) ([]string, error) {
+	raw, ok := attempt[HarnessArgsKey]
+	if !ok {
+		return nil, nil
+	}
+	switch v := raw.(type) {
+	case []string:
+		return slices.Clone(v), nil
+	case []any:
+		args := make([]string, len(v))
+		for i, item := range v {
+			arg, ok := item.(string)
+			if !ok {
+				return nil, fmt.Errorf("args[%d] must be a string; quote it", i)
+			}
+			args[i] = arg
+		}
+		return args, nil
+	default:
+		return nil, errors.New("args must be a list of strings")
+	}
+}
 
 // ErrHarnessMCPContainer refuses mcp_servers on a harness.run step that runs
 // in a container, its own or the DAG's.
@@ -175,7 +206,8 @@ func HarnessMCPOptionConflict(key string) error {
 // HarnessMCPSwitchValues returns the sorted keys of attempt, an attempt in a
 // harness.run step with mcp_servers, with a string value, or a string in a
 // list, that starts with "-". The CLI would read such a value as an option
-// of its own when the option of the key takes no value.
+// of its own when the option of the key takes no value. The arguments of
+// args are options as written, which the check of their names covers.
 func HarnessMCPSwitchValues(attempt map[string]any) []string {
 	switchLike := func(value any) bool {
 		text, ok := value.(string)
@@ -183,6 +215,9 @@ func HarnessMCPSwitchValues(attempt map[string]any) []string {
 	}
 	var keys []string
 	for key, value := range attempt {
+		if key == HarnessArgsKey {
+			continue
+		}
 		switch v := value.(type) {
 		case []any:
 			if slices.ContainsFunc(v, switchLike) {
@@ -257,14 +292,20 @@ func canonicalBuiltinHarnessFlagKey(key string) string {
 	if isBuiltinHarnessReservedKey(key) {
 		return key
 	}
-	return strings.ReplaceAll(key, "_", "-")
+	canonical := strings.ReplaceAll(key, "_", "-")
+	// session_config is a key of harness.run, which the flag of either
+	// spelling sets on a CLI, so the step overrides a default of either.
+	if canonical == "session-config" {
+		return "session_config"
+	}
+	return canonical
 }
 
 // isBuiltinHarnessReservedKey reports keys that Dagu reads itself, so their
 // spelling is kept: mcp_servers stays distinct from a raw mcp-servers flag.
 func isBuiltinHarnessReservedKey(key string) bool {
 	switch key {
-	case "provider", "fallback", "acp_permission", "mcp_servers":
+	case "provider", "fallback", "acp_permission", "mcp_servers", "session_config":
 		return true
 	default:
 		return false

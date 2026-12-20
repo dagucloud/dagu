@@ -63,8 +63,9 @@ func init() {
 // openCodeHarness is how harness.run runs opencode.
 var openCodeHarness = Invocation{
 	Binary: "opencode", PrefixArgs: []string{"run"},
-	Prompt:  Prompt{Mode: ir.HarnessPromptModeArg},
-	Managed: openCodeManaged,
+	Prompt:      Prompt{Mode: ir.HarnessPromptModeArg},
+	Managed:     openCodeManaged,
+	ManagedKeys: openCodeServerKeys,
 }
 
 // ManagedMode is how harness.run runs an attempt of a CLI that has a managed
@@ -122,6 +123,13 @@ func openCodeManaged(options map[string]any) (ManagedMode, error) {
 	for key := range options {
 		if slices.Contains(openCodeServerKeys, key) {
 			continue
+		}
+		// An empty args gives the CLI no option. The load and the host read
+		// args as a list of any, the attempt as a list of strings.
+		if key == ir.HarnessArgsKey {
+			if args, _ := ir.HarnessArgs(options); len(args) == 0 {
+				continue
+			}
 		}
 		mode.Reason = fmt.Sprintf("option %q requires the CLI integration", key)
 		if mode.Required {

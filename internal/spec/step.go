@@ -2237,6 +2237,11 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 	}
 	stepConfig := s.executorConfig()
 	if result.ExecutorConfig.Type == "harness" {
+		if result.AgentRun == nil {
+			if err := validateHarnessArgs(s.executorConfigFieldName()+".", stepConfig); err != nil {
+				return err
+			}
+		}
 		if raw, ok := stepConfig["prompt_files"]; ok {
 			files, err := parseHarnessPromptFiles(raw)
 			if err != nil {
@@ -2345,6 +2350,39 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 	}
 
 	return nil
+}
+
+// validateHarnessArgs checks args in block, the with of a harness.run step
+// or the harness defaults, and in each of its fallback entries, whose keys
+// field prefixes: args is a list of strings, and a block with args has no
+// flag key beside it (Spec 067 "Arguments").
+func validateHarnessArgs(field string, block map[string]any) error {
+	for i, attempt := range ir.HarnessAttempts(block) {
+		prefix := field
+		if i > 0 {
+			prefix = fmt.Sprintf("%sfallback[%d].", field, i-1)
+		}
+		if _, ok := attempt[ir.HarnessArgsKey]; !ok {
+			continue
+		}
+		if _, err := ir.HarnessArgs(attempt); err != nil {
+			return ir.NewValidationError(prefix+ir.HarnessArgsKey, nil, err)
+		}
+		if keys := agentcli.FlagKeys(attempt); len(keys) > 0 {
+			return ir.NewValidationError(prefix+redactFlagKey(keys[0]), nil, errors.New("beside args, pass each option of the CLI in args"))
+		}
+	}
+	return nil
+}
+
+// redactFlagKey returns key, a key that passes to the CLI as a flag, or the
+// flag that it becomes, with <value> after an "=" that it holds: the rest
+// is a value, which can hold a secret.
+func redactFlagKey(key string) string {
+	if name, _, ok := strings.Cut(key, "="); ok {
+		return name + "=<value>"
+	}
+	return key
 }
 
 // parseHarnessPromptFiles consumes the action input before provider defaults

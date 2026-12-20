@@ -3659,9 +3659,9 @@
           "if": { "properties": { "type": { "const": "harness" } }, "required": ["type"] },
           "then": {
             "properties": {
-              "with": { "$ref": "#/definitions/harnessExecutorConfig" },
+              "with": { "$ref": "#/definitions/harnessOptionsConfig" },
               "config": {
-                "$ref": "#/definitions/harnessExecutorConfig",
+                "$ref": "#/definitions/harnessOptionsConfig",
                 "deprecated": true,
                 "doNotSuggest": true
               }
@@ -5892,25 +5892,30 @@
         "provider": {
           "$ref": "#/definitions/harnessProvider"
         },
+        "args": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Arguments of the CLI, each passed as written, after the options that Dagu builds from the other keys. Beside args, no key passes to the CLI as a flag."
+        },
         "model": {
           "type": "string",
-          "description": "Provider model passed through as a CLI flag. With connection, a model ID of the connection, or an alias that the CLI lists; it can be a reference. With connection and no model, the step takes llm.model when llm.connection names the same connection."
+          "description": "Provider model passed through as a CLI flag; beside args, a custom harness passes it only through option_flags.model. With connection, a model ID of the connection, or an alias that the CLI lists; it can be a reference. With connection and no model, the step takes llm.model when llm.connection names the same connection."
         },
         "connection": {
           "$ref": "#/definitions/harnessConfigValue",
-          "description": "For a built-in CLI with a model adapter (Spec 093 \"CLIs\"), the name of the model connection that serves the model, a literal name. A built-in CLI with no adapter cannot take it. A custom harness passes it as a CLI flag."
+          "description": "For a built-in CLI with a model adapter (Spec 093 \"CLIs\"), the name of the model connection that serves the model, a literal name. A built-in CLI with no adapter cannot take it. A custom harness passes it as a CLI flag only in a config without args, the deprecated form."
         },
         "effort": {
           "$ref": "#/definitions/harnessConfigValue",
-          "description": "Provider effort passed through as a CLI flag. With connection, one of low, medium, high, xhigh, or max that the CLI accepts (Spec 093 \"CLIs\")."
+          "description": "Provider effort passed through as a CLI flag; beside args, a custom harness passes it only through option_flags.effort. With connection, one of low, medium, high, xhigh, or max that the CLI accepts (Spec 093 \"CLIs\")."
         }
       },
       "additionalProperties": {
         "$ref": "#/definitions/harnessConfigValue"
       },
       "required": ["provider"],
-      "allOf": [{ "$ref": "#/definitions/harnessConnectionRules" }],
-      "description": "Primary or fallback harness provider configuration. Reserved keys are provider and fallback, and connection for a provider with an adapter; all other keys are passed through to the CLI as flags."
+      "allOf": [{ "$ref": "#/definitions/harnessConnectionRules" }, { "$ref": "#/definitions/harnessArgsRules" }],
+      "description": "Primary or fallback harness provider configuration. Pass the options of the CLI in args. Without args, every key that is no key of harness.run passes to the CLI as a flag; that form is deprecated."
     },
     "harnessExecutorConfig": {
       "type": "object",
@@ -5930,17 +5935,22 @@
           },
           "description": "Ordered fallback harness provider configs tried after the primary config fails. The fallback key is reserved and is not passed through as a CLI flag."
         },
+        "args": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Arguments of the CLI, each passed as written, after the options that Dagu builds from the other keys. Beside args, no key passes to the CLI as a flag."
+        },
         "model": {
           "type": "string",
-          "description": "Provider model passed through as a CLI flag. With connection, a model ID of the connection, or an alias that the CLI lists; it can be a reference. With connection and no model, the step takes llm.model when llm.connection names the same connection."
+          "description": "Provider model passed through as a CLI flag; beside args, a custom harness passes it only through option_flags.model. With connection, a model ID of the connection, or an alias that the CLI lists; it can be a reference. With connection and no model, the step takes llm.model when llm.connection names the same connection."
         },
         "connection": {
           "$ref": "#/definitions/harnessConfigValue",
-          "description": "For a built-in CLI with a model adapter (Spec 093 \"CLIs\"), the name of the model connection that serves the model, a literal name. A built-in CLI with no adapter cannot take it. A custom harness passes it as a CLI flag."
+          "description": "For a built-in CLI with a model adapter (Spec 093 \"CLIs\"), the name of the model connection that serves the model, a literal name. A built-in CLI with no adapter cannot take it. A custom harness passes it as a CLI flag only in a config without args, the deprecated form."
         },
         "effort": {
           "$ref": "#/definitions/harnessConfigValue",
-          "description": "Provider effort passed through as a CLI flag. With connection, one of low, medium, high, xhigh, or max that the CLI accepts (Spec 093 \"CLIs\")."
+          "description": "Provider effort passed through as a CLI flag; beside args, a custom harness passes it only through option_flags.effort. With connection, one of low, medium, high, xhigh, or max that the CLI accepts (Spec 093 \"CLIs\")."
         },
         "skills": {
           "$ref": "#/definitions/harnessSkills"
@@ -5954,7 +5964,30 @@
         "$ref": "#/definitions/harnessConfigValue"
       },
       "allOf": [{ "$ref": "#/definitions/harnessConnectionRules" }],
-      "description": "Harness step configuration. Unknown keys are passed through to the CLI as flags. When no DAG-level harness defaults exist, specify provider."
+      "description": "Harness step configuration. Pass the options of the CLI in args. Without args, every key that is no key of harness.run passes to the CLI as a flag; that form is deprecated. When no DAG-level harness defaults exist, specify provider."
+    },
+    "harnessOptionsConfig": {
+      "allOf": [{ "$ref": "#/definitions/harnessExecutorConfig" }, { "$ref": "#/definitions/harnessArgsRules" }],
+      "description": "Harness configuration with no input: the DAG-level defaults, or the config of a step of type harness, whose command is the prompt."
+    },
+    "harnessArgsRules": {
+      "if": { "type": "object", "required": ["args"] },
+      "then": { "propertyNames": { "$ref": "#/definitions/harnessKey" } },
+      "description": "A config with args holds no option of the CLI beside it: each other key is a key of harness.run (Spec 067 \"Arguments\")."
+    },
+    "harnessRunArgsRules": {
+      "if": { "type": "object", "required": ["args"] },
+      "then": {
+        "propertyNames": { "anyOf": [{ "$ref": "#/definitions/harnessKey" }, { "enum": ["prompt", "stdin"] }] }
+      },
+      "description": "The with of a harness.run step with args holds no option of the CLI beside it: each other key is a key of harness.run or one of the inputs prompt and stdin (Spec 067 \"Arguments\")."
+    },
+    "harnessKey": {
+      "enum": [
+        "prompt_files", "provider", "fallback", "skills", "mcp_servers", "managed", "acp_permission",
+        "connection", "model", "effort", "session", "session_config", "args"
+      ],
+      "description": "A key of harness.run that a config with args can hold. The inputs prompt and stdin are keys only of the with of a harness.run step; elsewhere they pass to the CLI as flags."
     },
     "harnessConnectionRules": {
       "if": {
@@ -5994,13 +6027,13 @@
     "harnessDefaultsConfig": {
       "allOf": [
         {
-          "$ref": "#/definitions/harnessExecutorConfig"
+          "$ref": "#/definitions/harnessOptionsConfig"
         },
         { "required": ["provider"] },
         { "not": { "required": ["skills"] } },
         { "not": { "required": ["session_config"] } }
       ],
-      "description": "DAG-level harness defaults. Specify provider plus optional CLI flags and fallback providers."
+      "description": "DAG-level harness defaults. Specify provider plus optional args and fallback providers. A step with args of its own replaces the args of the defaults."
     },
     "kubernetesKeySelector": {
       "type": "object",
@@ -8126,6 +8159,7 @@
     "harnessRunActionConfig": {
       "allOf": [
         { "$ref": "#/definitions/harnessExecutorConfig" },
+        { "$ref": "#/definitions/harnessRunArgsRules" },
         { "$ref": "#/definitions/harnessRunReservedKeys" },
         {
           "type": "object",
@@ -11226,7 +11260,7 @@
           "if": { "properties": { "type": { "const": "harness" } }, "required": ["type"] },
           "then": {
             "properties": {
-              "config": { "$ref": "#/definitions/harnessExecutorConfig" }
+              "config": { "$ref": "#/definitions/harnessOptionsConfig" }
             }
           }
         },

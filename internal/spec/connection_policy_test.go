@@ -184,6 +184,9 @@ steps:
   - id: code
     action: harness.run
     with: {provider: droid, model: gpt-5, effort: max, prompt: Code.}
+  - id: argued
+    action: harness.run
+    with: {provider: claude, model: sonnet, prompt: Review., args: ["--settings", "mine.json"]}
 `), spec.WithBaseConfigContent([]byte(`
 handler_on:
   init:
@@ -199,6 +202,7 @@ handler_on:
 		`step "review": field 'with.model': connection "anthropic-main" needs a model: set model, or set llm.model in the DAG beside llm.connection: anthropic-main`,
 		`step "review": field 'with.settings': option_conflict: option "settings" changes the provider, base URL, credential, or server of claude, which connection "anthropic-main" decides`,
 		`step "code": field 'with.effort': effort_unsupported: the provider "droid" accepts the effort levels low, medium, high, xhigh`,
+		`step "argued": field 'with.args': option_conflict: option "--settings" changes the provider, base URL, credential, or server of claude, which connection "anthropic-main" decides`,
 		`step "onInit": field 'with.model': connection "anthropic-main" needs a model: set model, or set llm.model in the DAG beside llm.connection: anthropic-main`,
 	}, got)
 }

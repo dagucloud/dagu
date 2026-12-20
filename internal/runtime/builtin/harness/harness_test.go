@@ -1618,6 +1618,44 @@ func TestBuildProviderConfigs(t *testing.T) {
 		}, configs[0].flags)
 	})
 
+	// Each argument reaches the CLI as written, after the flags of the keys.
+	t.Run("args_pass_as_written", func(t *testing.T) {
+		configs, err := buildProviderConfigs(normalizeConfigMap(map[string]any{
+			"provider": "codex",
+			"model":    "o3",
+			"args":     []any{"--max-turns", "007", "true"},
+		}), nil)
+		require.NoError(t, err)
+		args, _, err := configs[0].buildInvocation("hello", "")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"exec", "hello", "--model", "o3", "--skip-git-repo-check", "--max-turns", "007", "true"}, args)
+	})
+
+	// The step checks the rules of args when it starts, in each attempt, so
+	// they also cover a provider that was a reference at load.
+	t.Run("args_rules_at_start", func(t *testing.T) {
+		configs, err := buildProviderConfigs(map[string]any{
+			"provider": "claude",
+			"fallback": []any{map[string]any{"provider": "mine", "model": "small", "args": []any{}}},
+		}, ir.HarnessDefinitions{"mine": {Binary: "mine", PromptMode: ir.HarnessPromptModeArg}})
+		require.NoError(t, err)
+		require.ErrorContains(t, checkArgs(configs), `harness: invalid fallback[0]: harness: the harnesses entry "mine" maps no flag for model`)
+	})
+
+	// A remote ACP agent inherits none of the options of the defaults, args
+	// included, so they break no rule of args.
+	t.Run("args_inherited_by_remote_acp_dropped", func(t *testing.T) {
+		configs, err := buildProviderConfigs(map[string]any{
+			"provider": "remote", "model": "sonnet", "args": []any{"--verbose"},
+		}, ir.HarnessDefinitions{"remote": {
+			Protocol: ir.HarnessProtocolACP, Transport: ir.HarnessTransportWebSocket, URL: "wss://agent.example.com", Cwd: "/work",
+		}})
+		require.NoError(t, err)
+		dropInheritedRemoteOptions(&configs[0], map[string]any{ir.HarnessInheritedOptionsKey: []string{"args", "model"}})
+		require.NoError(t, checkArgs(configs))
+		assert.Equal(t, map[string]any{"provider": "remote"}, configs[0].flags)
+	})
+
 	t.Run("builtin_provider_aliases_are_deduped", func(t *testing.T) {
 		configs, err := buildProviderConfigs(map[string]any{
 			"provider":            "codex",
