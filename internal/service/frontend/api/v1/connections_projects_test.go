@@ -33,7 +33,7 @@ func TestConnectionsInProjects(t *testing.T) {
 	var created api.Connection
 	resp.Unmarshal(t, &created)
 	assert.Equal(t, "global", created.Workspace)
-	assert.FileExists(t, filepath.Join(server.Config.Paths.DataDir, "projects", "weather", "settings", "connections", "work.json"))
+	assert.FileExists(t, filepath.Join(server.Config.Paths.DataDir, "namespaces", "weather", "settings", "connections", "work.json"))
 
 	list := func(project string) []string {
 		t.Helper()

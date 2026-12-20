@@ -18,10 +18,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
-	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
+	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/go-chi/chi/v5"
 )
@@ -62,14 +62,14 @@ func inLibraryScope(ctx context.Context) bool {
 
 // withProjectScope returns ctx carrying the project a request addresses and
 // the caller's role in it.
-func withProjectScope(ctx context.Context, access projectaccess.Access) context.Context {
+func withProjectScope(ctx context.Context, access namespaceaccess.Access) context.Context {
 	return context.WithValue(ctx, projectScopeKey{}, access)
 }
 
 // projectScopeFrom returns the project a request addresses, when it names
 // one or its operation takes project.
-func projectScopeFrom(ctx context.Context) (projectaccess.Access, bool) {
-	access, ok := ctx.Value(projectScopeKey{}).(projectaccess.Access)
+func projectScopeFrom(ctx context.Context) (namespaceaccess.Access, bool) {
+	access, ok := ctx.Value(projectScopeKey{}).(namespaceaccess.Access)
 	return access, ok
 }
 
@@ -80,13 +80,13 @@ func projectScopeFrom(ctx context.Context) (projectaccess.Access, bool) {
 // that run in it. Each reports false while the project's stores are not
 // open, as while the project is being deleted.
 func WithProjectAPIs(
-	projects project.Registry,
-	lookup func(project.Project) (*API, bool),
-	dags func(project.Project) (*persis.DAGRepository, bool),
-	library func(project.Project) (*API, bool),
+	projects namespace.Registry,
+	lookup func(namespace.Namespace) (*API, bool),
+	dags func(namespace.Namespace) (*persis.DAGRepository, bool),
+	library func(namespace.Namespace) (*API, bool),
 ) APIOption {
 	return func(a *API) {
-		a.projectRequests = projectaccess.New(projects)
+		a.projectRequests = namespaceaccess.New(projects)
 		a.projectAPIs = lookup
 		a.projectDAGs = dags
 		a.libraryAPIs = library
@@ -274,7 +274,7 @@ func (a *API) dispatchProjects(
 			return
 		}
 		if !named {
-			name = project.DefaultName
+			name = namespace.DefaultName
 		}
 		access, err := a.projectAccessFor(r.Context(), name)
 		if err != nil {
@@ -285,9 +285,9 @@ func (a *API) dispatchProjects(
 		if library {
 			lookup = a.libraryAPIs
 		}
-		target, ok := lookup(access.Project)
+		target, ok := lookup(access.Namespace)
 		if !ok {
-			a.handleError(w, r, projectUnserved(access.Project, name))
+			a.handleError(w, r, projectUnserved(access.Namespace, name))
 			return
 		}
 		ctx := withProjectScope(r.Context(), access)
@@ -314,13 +314,13 @@ func (a *API) projectScopeMiddleware(takes map[string]bool) api.StrictMiddleware
 				return next(context.WithValue(ctx, allProjectsSearchKey{}, true), w, r, request)
 			}
 			if !ok {
-				access, err := a.projectAccessFor(ctx, project.DefaultName)
+				access, err := a.projectAccessFor(ctx, namespace.DefaultName)
 				if err != nil {
 					return nil, err
 				}
 				scope, ctx = access, withProjectScope(ctx, access)
 			}
-			ctx = withAuditProject(ctx, scope.Project)
+			ctx = withAuditProject(ctx, scope.Namespace)
 			response, err := next(ctx, w, r, request)
 			return response, a.dagNotFoundInProject(ctx, chi.URLParam(r, "fileName"), err)
 		}
@@ -328,14 +328,14 @@ func (a *API) projectScopeMiddleware(takes map[string]bool) api.StrictMiddleware
 }
 
 // projectAccessFor returns the caller's access to the project called name.
-func (a *API) projectAccessFor(ctx context.Context, name string) (projectaccess.Access, error) {
+func (a *API) projectAccessFor(ctx context.Context, name string) (namespaceaccess.Access, error) {
 	user, err := a.projectCaller(ctx)
 	if err != nil {
-		return projectaccess.Access{}, err
+		return namespaceaccess.Access{}, err
 	}
 	access, err := a.projectRequests.Get(ctx, user, name)
-	if errors.Is(err, project.ErrNotFound) {
-		return projectaccess.Access{}, projectNotFound(name)
+	if errors.Is(err, namespace.ErrNotFound) {
+		return namespaceaccess.Access{}, projectNotFound(name)
 	}
 	return access, err
 }
@@ -357,7 +357,7 @@ func (a *API) projectCaller(ctx context.Context) (*auth.User, error) {
 // cannot be served. A project being deleted is not found. Any other project
 // is registered but its stores or API have not opened, so the request may
 // succeed later.
-func projectUnserved(p project.Project, name string) *Error {
+func projectUnserved(p namespace.Namespace, name string) *Error {
 	if p.Deleting {
 		return projectNotFound(name)
 	}
@@ -406,17 +406,17 @@ func (a *API) dagNotFoundInProjectBy(ctx context.Context, name string, err error
 	}
 	var others []string
 	for _, access := range visible {
-		if access.Project.ID == scope.Project.ID {
+		if access.Namespace.ID == scope.Namespace.ID {
 			continue
 		}
-		if dags, ok := a.projectDAGs(access.Project); ok && has(ctx, dags, name) {
-			others = append(others, access.Project.Name)
+		if dags, ok := a.projectDAGs(access.Namespace); ok && has(ctx, dags, name) {
+			others = append(others, access.Namespace.Name)
 		}
 	}
 	notFound := &Error{
 		HTTPStatus: http.StatusNotFound,
 		Code:       api.ErrorCodeNotFound,
-		Message:    project.DAGNotFoundMessage(name, scope.Project.Name, others),
+		Message:    namespace.DAGNotFoundMessage(name, scope.Namespace.Name, others),
 	}
 	if len(others) > 0 {
 		notFound.Details = map[string]any{"projects": others}
@@ -446,9 +446,9 @@ func (a *API) checkProjects(ctx context.Context, inUse error, check func(context
 		return err
 	}
 	for _, access := range projects {
-		p := access.Project
+		p := access.Namespace
 		target, ok := a, true
-		if !strings.EqualFold(p.Name, project.DefaultName) {
+		if !strings.EqualFold(p.Name, namespace.DefaultName) {
 			target, ok = a.projectAPIs(p)
 		}
 		err := errProjectSettingsUnreadable
@@ -482,7 +482,7 @@ func hasDAG(ctx context.Context, dags *persis.DAGRepository, name string) bool {
 // default one.
 func (a *API) inOtherProject() bool {
 	name := a.dagRunMgr.Project()
-	return name != "" && !strings.EqualFold(name, project.DefaultName)
+	return name != "" && !strings.EqualFold(name, namespace.DefaultName)
 }
 
 // dagWebhookStore holds the webhooks of the DAGs of one project, by DAG

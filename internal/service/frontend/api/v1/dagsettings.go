@@ -196,7 +196,7 @@ func (a *API) defaultRunProfileNameIn(
 	workspaceName string,
 ) (string, error) {
 	// While projects are on, a workspace chooses no DAG's default profile.
-	if a.config != nil && a.config.ProjectsEnabled {
+	if a.config != nil && a.config.NamespacesEnabled {
 		workspaceName = ""
 	}
 	profileName, err := dagsettings.ResolveProfile(ctx, settings, profiles, dagName, workspaceName)

@@ -36,7 +36,7 @@ func (p stubProjects) Stores(_ context.Context, scope dispatch.ProjectScope) (*P
 	return p.stores, nil
 }
 
-func (p stubProjects) Projects() []dispatch.ProjectScope {
+func (p stubProjects) Namespaces() []dispatch.ProjectScope {
 	return []dispatch.ProjectScope{p.scope}
 }
 
@@ -156,7 +156,7 @@ func (p *recordingProjects) Stores(_ context.Context, scope dispatch.ProjectScop
 	return &ProjectStores{}, nil
 }
 
-func (p *recordingProjects) Projects() []dispatch.ProjectScope { return p.scopes }
+func (p *recordingProjects) Namespaces() []dispatch.ProjectScope { return p.scopes }
 
 // Workers that claim cleanups in turn each check every project within as
 // many claims as there are projects, whatever the other workers claim.

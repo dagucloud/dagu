@@ -80,6 +80,7 @@ func init() {
 	rootCmd.AddCommand(cmd.MCP())
 	rootCmd.AddCommand(cmd.ContextCommand())
 	rootCmd.AddCommand(cmd.Profile())
+	rootCmd.AddCommand(cmd.Namespace())
 	rootCmd.AddCommand(cmd.Project())
 	rootCmd.AddCommand(cmd.Migrate())
 	rootCmd.AddCommand(cmd.Nodes())

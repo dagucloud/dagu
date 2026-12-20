@@ -16,18 +16,18 @@ import (
 const restartBackoffID = "restart_backoff"
 
 type restartBackoffRecord struct {
-	// DAGs is the default project's backoff, where v2 keeps it.
+	// DAGs is the default namespace's backoff, where v2 keeps it.
 	DAGs map[string]schedulerstate.RestartBackoff `json:"dags,omitempty"`
-	// Projects is the backoff of every other project, by project ID.
-	Projects map[string]map[string]schedulerstate.RestartBackoff `json:"projects,omitempty"`
+	// Namespaces is the backoff of every other namespace, by namespace ID.
+	Namespaces map[string]map[string]schedulerstate.RestartBackoff `json:"namespaces,omitempty"`
 }
 
 // RestartBackoffStore keeps the restart backoff as a record in the scheduler
 // process collection. As a schedulerstate.RestartBackoffStore it holds the
-// default project's backoff; ForProject gives another project's.
+// default namespace's backoff; ForNamespace gives another namespace's.
 type RestartBackoffStore struct {
 	rec *SingleRecord[restartBackoffRecord]
-	// mu keeps one save from undoing another project's save in this
+	// mu keeps one save from undoing another namespace's save in this
 	// process. Only the active scheduler saves.
 	mu sync.Mutex
 }
@@ -50,11 +50,11 @@ func (s *RestartBackoffStore) Save(ctx context.Context, backoff map[string]sched
 	return s.save(ctx, "", backoff)
 }
 
-// ForProject returns the store of the backoff of the project with the
-// given ID, which is kept apart from every other project's. The default
-// project's backoff is s itself.
-func (s *RestartBackoffStore) ForProject(id string) schedulerstate.RestartBackoffStore {
-	return projectRestartBackoff{store: s, id: id}
+// ForNamespace returns the store of the backoff of the namespace with the
+// given ID, which is kept apart from every other namespace's. The default
+// namespace's backoff is s itself.
+func (s *RestartBackoffStore) ForNamespace(id string) schedulerstate.RestartBackoffStore {
+	return namespaceRestartBackoff{store: s, id: id}
 }
 
 func (s *RestartBackoffStore) load(ctx context.Context, id string) (map[string]schedulerstate.RestartBackoff, error) {
@@ -65,7 +65,7 @@ func (s *RestartBackoffStore) load(ctx context.Context, id string) (map[string]s
 	if id == "" {
 		return record.DAGs, nil
 	}
-	return record.Projects[id], nil
+	return record.Namespaces[id], nil
 }
 
 func (s *RestartBackoffStore) save(ctx context.Context, id string, backoff map[string]schedulerstate.RestartBackoff) error {
@@ -73,7 +73,7 @@ func (s *RestartBackoffStore) save(ctx context.Context, id string, backoff map[s
 	defer s.mu.Unlock()
 	// A record that does not decode is replaced: the backoff only lengthens
 	// waits, so losing it costs less than never saving again. A read that
-	// fails keeps the record, which holds other projects' backoff.
+	// fails keeps the record, which holds other namespaces' backoff.
 	var record restartBackoffRecord
 	if _, err := s.rec.Load(ctx, &record); err != nil {
 		if !errors.Is(err, ErrCorrupt) {
@@ -85,12 +85,12 @@ func (s *RestartBackoffStore) save(ctx context.Context, id string, backoff map[s
 	case id == "":
 		record.DAGs = backoff
 	case len(backoff) == 0:
-		delete(record.Projects, id)
+		delete(record.Namespaces, id)
 	default:
-		if record.Projects == nil {
-			record.Projects = make(map[string]map[string]schedulerstate.RestartBackoff)
+		if record.Namespaces == nil {
+			record.Namespaces = make(map[string]map[string]schedulerstate.RestartBackoff)
 		}
-		record.Projects[id] = backoff
+		record.Namespaces[id] = backoff
 	}
 	if err := s.rec.Save(ctx, &record); err != nil {
 		return fmt.Errorf("restart backoff store: save: %w", err)
@@ -98,17 +98,17 @@ func (s *RestartBackoffStore) save(ctx context.Context, id string, backoff map[s
 	return nil
 }
 
-// projectRestartBackoff is the backoff of one project other than the
+// namespaceRestartBackoff is the backoff of one namespace other than the
 // default one.
-type projectRestartBackoff struct {
+type namespaceRestartBackoff struct {
 	store *RestartBackoffStore
 	id    string
 }
 
-func (p projectRestartBackoff) Load(ctx context.Context) (map[string]schedulerstate.RestartBackoff, error) {
+func (p namespaceRestartBackoff) Load(ctx context.Context) (map[string]schedulerstate.RestartBackoff, error) {
 	return p.store.load(ctx, p.id)
 }
 
-func (p projectRestartBackoff) Save(ctx context.Context, backoff map[string]schedulerstate.RestartBackoff) error {
+func (p namespaceRestartBackoff) Save(ctx context.Context, backoff map[string]schedulerstate.RestartBackoff) error {
 	return p.store.save(ctx, p.id, backoff)
 }

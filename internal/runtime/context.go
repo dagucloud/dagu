@@ -75,7 +75,7 @@ var (
 	// WithWorkerID sets the execution host identifier.
 	WithWorkerID = runctx.WithWorkerID
 	// WithProject sets the name of the run's project.
-	WithProject = runctx.WithProject
+	WithProject = runctx.WithNamespace
 	// WithLibrary records that the run is a run of a library DAG.
 	WithLibrary = runctx.WithLibrary
 	// WithWikiDir sets the wiki directory of the run's project.

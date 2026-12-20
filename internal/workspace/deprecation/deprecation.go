@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package deprecation finds the workspace settings in use that v3.0 moves
-// into projects.
+// into namespaces.
 package deprecation
 
 import (
@@ -29,7 +29,7 @@ import (
 )
 
 // Warning is the message logged with the settings Find returns.
-const Warning = "Workspaces become projects in v3.0, and a migration command moves these settings, so no action is needed now"
+const Warning = "Workspaces become namespaces in v3.0, and a migration command moves these settings, so no action is needed now"
 
 // Kind is a kind of workspace setting.
 type Kind string

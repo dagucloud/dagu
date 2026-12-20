@@ -47,12 +47,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	notificationmodel "github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/pagination"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	profilepkg "github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/remotenode"
@@ -66,8 +66,8 @@ import (
 	frontendauth "github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
 	incidentservice "github.com/dagucloud/dagu/v2/internal/service/incident"
+	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
-	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/dagucloud/dagu/v2/internal/tunnel"
@@ -149,15 +149,15 @@ type API struct {
 	cloudAccess          CloudAccessService
 	apiKeyWriteMu        sync.Mutex // Serializes API key writes, so each checks the state it changes
 	workspaceStore       workspace.Store
-	projectAccess        *projectaccess.Checker
+	projectAccess        *namespaceaccess.Checker
 	projectLifecycle     ProjectLifecycle
-	runLogDir            string                 // Logs of the runs that the API queues
-	runArtifactDir       string                 // Artifacts of the runs that the API queues
-	baseConfigFallback   []string               // The base config while paths.base_config does not exist
-	projectRequests      *projectaccess.Checker // Decides the projects a request may name
-	projectAPIs          func(project.Project) (*API, bool)
-	libraryAPIs          func(project.Project) (*API, bool)
-	projectDAGs          func(project.Project) (*persis.DAGRepository, bool)
+	runLogDir            string                   // Logs of the runs that the API queues
+	runArtifactDir       string                   // Artifacts of the runs that the API queues
+	baseConfigFallback   []string                 // The base config while paths.base_config does not exist
+	projectRequests      *namespaceaccess.Checker // Decides the projects a request may name
+	projectAPIs          func(namespace.Namespace) (*API, bool)
+	libraryAPIs          func(namespace.Namespace) (*API, bool)
+	projectDAGs          func(namespace.Namespace) (*persis.DAGRepository, bool)
 	routesOnce           sync.Once // Builds routes, which serve the API while projects are on
 	routes               http.Handler
 	a2aOnce              sync.Once        // Builds a2aAgents on first use
@@ -596,7 +596,7 @@ func WithRunDirs(logDir, artifactDir string) APIOption {
 
 // WithProjectAccess sets the project access checker. Setting it turns on the
 // API surface of projects, which stays off while projects are off.
-func WithProjectAccess(c *projectaccess.Checker) APIOption {
+func WithProjectAccess(c *namespaceaccess.Checker) APIOption {
 	return func(a *API) {
 		a.projectAccess = c
 	}
@@ -736,7 +736,7 @@ func New(
 	}
 	// Child commands address the project whose runs drm handles.
 	if name := drm.Project(); name != "" {
-		a.subCmdBuilder = a.subCmdBuilder.ForProject(name)
+		a.subCmdBuilder = a.subCmdBuilder.ForNamespace(name)
 	}
 	// A nil service must leave the field nil, not a typed nil.
 	if rs != nil {

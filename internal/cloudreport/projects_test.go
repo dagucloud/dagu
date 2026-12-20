@@ -21,7 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -36,11 +36,11 @@ func TestReportProjectRuns(t *testing.T) {
 	p.add("weather")
 	console := newFakeConsole(t)
 	_, clock := p.start(t.Context(), console.credentials, p.feed(), testClockStart)
-	p.emit(project.DefaultName, eventstore.TypeDAGRunSucceeded, run("etl", "run-1", ir.Succeeded))
+	p.emit(namespace.DefaultName, eventstore.TypeDAGRunSucceeded, run("etl", "run-1", ir.Succeeded))
 	p.emit("weather", eventstore.TypeDAGRunRunning, run("etl", "run-2", ir.Running))
 	p.emit("weather", eventstore.TypeDAGRunSucceeded, run("etl", "run-3", ir.Succeeded))
-	p.emit(project.DefaultName, eventstore.TypeDAGRunQueued, run("etl", "run-4", ir.Queued))
-	p.emit(project.DefaultName, eventstore.TypeDAGRunSucceeded, run("etl", "run-5", ir.Succeeded))
+	p.emit(namespace.DefaultName, eventstore.TypeDAGRunQueued, run("etl", "run-4", ir.Queued))
+	p.emit(namespace.DefaultName, eventstore.TypeDAGRunSucceeded, run("etl", "run-5", ir.Succeeded))
 
 	report := nextReport(t, clock, console)
 
@@ -68,7 +68,7 @@ func TestReportProjectUnreadable(t *testing.T) {
 
 	var finished [][]string
 	for i := range 3 {
-		p.emit(project.DefaultName, eventstore.TypeDAGRunSucceeded, run("etl", fmt.Sprintf("run-%d", i), ir.Succeeded))
+		p.emit(namespace.DefaultName, eventstore.TypeDAGRunSucceeded, run("etl", fmt.Sprintf("run-%d", i), ir.Succeeded))
 		finished = append(finished, finishedProjectRuns(t, nextReport(t, clock, console)))
 	}
 
@@ -97,7 +97,7 @@ func TestReportProjectGap(t *testing.T) {
 		assert.Nil(t, decodeFinished(t, nextReport(t, clock, console)).Gap)
 	}
 	p.openStores("weather")
-	p.emit(project.DefaultName, eventstore.TypeDAGRunSucceeded, run("etl", "run-2", ir.Succeeded))
+	p.emit(namespace.DefaultName, eventstore.TypeDAGRunSucceeded, run("etl", "run-2", ir.Succeeded))
 	gap := nextReport(t, clock, console)
 	p.emit("weather", eventstore.TypeDAGRunSucceeded, run("etl", "run-3", ir.Succeeded))
 	after := nextReport(t, clock, console)
@@ -167,11 +167,11 @@ func TestReportProjectsTurnedOn(t *testing.T) {
 	p.add("weather")
 	console := newFakeConsole(t)
 	reporter, clock := newEventReporter(t, console.credentials, p.server, testClockStart)
-	p.emit(project.DefaultName, eventstore.TypeDAGRunSucceeded, run("etl", "run-1", ir.Succeeded))
+	p.emit(namespace.DefaultName, eventstore.TypeDAGRunSucceeded, run("etl", "run-1", ir.Succeeded))
 	before := nextReport(t, clock, console)
 	reporter.Stop()
 
-	p.emit(project.DefaultName, eventstore.TypeDAGRunSucceeded, run("etl", "run-2", ir.Succeeded))
+	p.emit(namespace.DefaultName, eventstore.TypeDAGRunSucceeded, run("etl", "run-2", ir.Succeeded))
 	p.emit("weather", eventstore.TypeDAGRunSucceeded, run("etl", "run-3", ir.Succeeded))
 	_, clock = p.start(t.Context(), console.credentials, p.feed(), clock.now())
 	gap := nextReport(t, clock, console)
@@ -195,21 +195,21 @@ func TestReportProjectsFollowList(t *testing.T) {
 	p.add("weather")
 	console := newFakeConsole(t)
 	_, clock := p.start(t.Context(), console.credentials, p.feed(), testClockStart)
-	p.emit(project.DefaultName, eventstore.TypeDAGRunRunning, run("etl", "run-1", ir.Running))
+	p.emit(namespace.DefaultName, eventstore.TypeDAGRunRunning, run("etl", "run-1", ir.Running))
 	p.emit("weather", eventstore.TypeDAGRunRunning, run("etl", "run-2", ir.Running))
 	before := nextReport(t, clock, console)
 
 	p.remove("weather")
 	p.add("sales")
 	p.emit("sales", eventstore.TypeDAGRunSucceeded, run("etl", "run-3", ir.Succeeded))
-	p.rename(project.DefaultName, "Main")
+	p.rename(namespace.DefaultName, "Main")
 	after := nextReport(t, clock, console)
 
 	assert.Equal(t, []string{"default/run-1", "weather/run-2"}, activeProjectRuns(t, before))
 	assert.Equal(t, []string{"sales/run-3"}, finishedProjectRuns(t, after))
 	runs := decodeActive(t, after).runs(t)
 	require.Len(t, runs, 1)
-	assert.Equal(t, reportedProject{ID: "id-default", Name: project.DefaultName, DisplayName: "Main"}, runs[0].Project)
+	assert.Equal(t, reportedProject{ID: "id-default", Name: namespace.DefaultName, DisplayName: "Main"}, runs[0].Project)
 }
 
 // A backlog across projects drains oldest first and sends each run once,
@@ -223,7 +223,7 @@ func TestReportProjectsBacklog(t *testing.T) {
 	feed := p.feed()
 	feed.maxRuns = 3
 	_, clock := p.start(t.Context(), console.credentials, feed, testClockStart)
-	for i, name := range []string{project.DefaultName, "weather", project.DefaultName, project.DefaultName, project.DefaultName} {
+	for i, name := range []string{namespace.DefaultName, "weather", namespace.DefaultName, namespace.DefaultName, namespace.DefaultName} {
 		p.emit(name, eventstore.TypeDAGRunSucceeded, run("etl", fmt.Sprintf("run-%d", i), ir.Succeeded))
 	}
 
@@ -281,7 +281,7 @@ func TestReportProjectsRefused(t *testing.T) {
 	p := newProjectStores(t)
 	reporter, clock := p.start(ctx, console.credentials, p.feed(), testClockStart)
 	// A failed run calls for an early report.
-	p.emit(project.DefaultName, eventstore.TypeDAGRunFailed, run("etl", "run-1", ir.Failed))
+	p.emit(namespace.DefaultName, eventstore.TypeDAGRunFailed, run("etl", "run-1", ir.Failed))
 
 	var waits []time.Duration
 	for range 3 {
@@ -325,8 +325,8 @@ type projectStores struct {
 func newProjectStores(t *testing.T) *projectStores {
 	t.Helper()
 	server := newEventDir(t)
-	p := &projectStores{t: t, server: server, dirs: map[string]*eventDir{project.DefaultName: server}}
-	p.list = []Project{testProject(project.DefaultName, server)}
+	p := &projectStores{t: t, server: server, dirs: map[string]*eventDir{namespace.DefaultName: server}}
+	p.list = []Project{testProject(namespace.DefaultName, server)}
 	return p
 }
 

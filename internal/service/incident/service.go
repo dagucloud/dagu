@@ -30,7 +30,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	incidentmodel "github.com/dagucloud/dagu/v2/internal/incident"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
@@ -969,7 +969,7 @@ func parseStateDestinationID(value string) parsedStateDestination {
 // projects were turned on.
 func (s *Service) dedupKey(providerID string, event chatbridge.NotificationEvent) string {
 	var projectID string
-	if s.projectsEnabled && !strings.EqualFold(s.project, project.DefaultName) {
+	if s.projectsEnabled && !strings.EqualFold(s.project, namespace.DefaultName) {
 		projectID = s.projectID
 	}
 	return systemDedupKey(providerID, projectID, event)

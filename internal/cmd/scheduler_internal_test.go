@@ -20,9 +20,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
 )
 
-// A live run of another project's DAG of the same name and queue holds back
-// no restart and fills no queue of the default project, nor the reverse.
-func TestProjectLeasesShowOwnRuns(t *testing.T) {
+// A live run of another namespace's DAG of the same name and queue holds back
+// no restart and fills no queue of the default namespace, nor the reverse.
+func TestNamespaceLeasesShowOwnRuns(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	leases := store.NewDAGRunLeaseStore(testutil.NewMemoryBackend().Collection("dag_run_leases"))
@@ -49,7 +49,7 @@ func TestProjectLeasesShowOwnRuns(t *testing.T) {
 	assert.Nil(t, ownLeases(nil, weather))
 }
 
-// A project's webhook store that fails to open reads as unreadable, and is
+// A namespace's webhook store that fails to open reads as unreadable, and is
 // opened again at the next read.
 func TestOpeningWebhooksRetriesTheOpen(t *testing.T) {
 	t.Parallel()

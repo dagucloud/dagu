@@ -276,11 +276,11 @@ func (c *connectionCLI) show(ctx context.Context, name string) error {
 	return nil
 }
 
-// ownerRow labels the owner of conn: the project this CLI acts in, or the
+// ownerRow labels the owner of conn: the namespace this CLI acts in, or the
 // workspace that holds conn.
 func (c *connectionCLI) ownerRow(conn *api.Connection) labeledValue {
-	if c.owner.project != "" {
-		return labeledValue{"Project", c.owner.project}
+	if c.owner.namespace != "" {
+		return labeledValue{"Namespace", c.owner.namespace}
 	}
 	return labeledValue{"Workspace", conn.Workspace}
 }
@@ -466,12 +466,12 @@ func printable(s string) string {
 	}, s)
 }
 
-// label names o in a message: its project, else its workspace, global
+// label names o in a message: its namespace, else its workspace, global
 // when --workspace names none.
 func (o connectionOwner) label() string {
 	switch {
-	case o.project != "":
-		return "project " + o.project
+	case o.namespace != "":
+		return "namespace " + o.namespace
 	case o.workspace == "":
 		return "workspace global"
 	default:

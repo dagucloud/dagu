@@ -50,10 +50,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	_ "github.com/dagucloud/dagu/v2/internal/llm/allproviders" // Register LLM providers
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/remotenode"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -71,9 +71,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/terminal"
 	incidentservice "github.com/dagucloud/dagu/v2/internal/service/incident"
 	dagumcp "github.com/dagucloud/dagu/v2/internal/service/mcp"
+	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
 	"github.com/dagucloud/dagu/v2/internal/service/oidcprovision"
-	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
 	"github.com/dagucloud/dagu/v2/internal/service/trustedproxyprovision"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -330,7 +330,7 @@ func toOIDCWorkspaceMappings(mappings map[string][]config.OIDCWorkspaceGrant) ma
 
 // toOIDCPolicy converts policy. projects is the project registry, which is
 // nil while projects are off.
-func toOIDCPolicy(policy config.OIDCPolicy, projects project.Registry) oidcprovision.Policy {
+func toOIDCPolicy(policy config.OIDCPolicy, projects namespace.Registry) oidcprovision.Policy {
 	roleMapping := oidcprovision.RoleMapperConfig{
 		GroupsClaim:            policy.RoleMapping.GroupsClaim,
 		GroupMappings:          policy.RoleMapping.GroupMappings,
@@ -342,9 +342,9 @@ func toOIDCPolicy(policy config.OIDCPolicy, projects project.Registry) oidcprovi
 		DefaultRole:            authmodel.Role(policy.RoleMapping.DefaultRole),
 	}
 	if projects != nil {
-		roleMapping.Projects = projects
-		roleMapping.ProjectMappings = toProjectGrantConfigs(policy.RoleMapping.ProjectMappings)
-		roleMapping.DefaultProjectAccess = policy.RoleMapping.DefaultProjectAccess
+		roleMapping.Namespaces = projects
+		roleMapping.NamespaceMappings = toProjectGrantConfigs(policy.RoleMapping.NamespaceMappings)
+		roleMapping.DefaultNamespaceAccess = policy.RoleMapping.DefaultNamespaceAccess
 		roleMapping.DefaultAccessFromWorkspaceKey = policy.RoleMapping.DefaultAccessFromWorkspaceKey
 	}
 	return oidcprovision.Policy{
@@ -355,15 +355,15 @@ func toOIDCPolicy(policy config.OIDCPolicy, projects project.Registry) oidcprovi
 	}
 }
 
-func toProjectGrantConfigs(mappings map[string][]config.ProjectMappingGrant) map[string][]authmapping.ProjectGrantConfig {
+func toProjectGrantConfigs(mappings map[string][]config.NamespaceMappingGrant) map[string][]authmapping.NamespaceGrantConfig {
 	if len(mappings) == 0 {
 		return nil
 	}
-	result := make(map[string][]authmapping.ProjectGrantConfig, len(mappings))
+	result := make(map[string][]authmapping.NamespaceGrantConfig, len(mappings))
 	for group, grants := range mappings {
-		converted := make([]authmapping.ProjectGrantConfig, len(grants))
+		converted := make([]authmapping.NamespaceGrantConfig, len(grants))
 		for i, grant := range grants {
-			converted[i] = authmapping.ProjectGrantConfig{Project: grant.Project, Role: authmodel.Role(grant.Role)}
+			converted[i] = authmapping.NamespaceGrantConfig{Namespace: grant.Namespace, Role: authmodel.Role(grant.Role)}
 		}
 		result[group] = converted
 	}
@@ -398,22 +398,22 @@ func toConfigOIDCMapping(mapping oidcprovision.RoleMapperConfig) config.OIDCRole
 		RoleAttributeStrict:    mapping.RoleAttributeStrict,
 		SkipOrgRoleSync:        mapping.SkipOrgRoleSync,
 		DefaultRole:            string(mapping.DefaultRole),
-		ProjectMappings:        toConfigProjectMappings(mapping.ProjectMappings),
-		DefaultProjectAccess:   mapping.DefaultProjectAccess,
+		NamespaceMappings:      toConfigProjectMappings(mapping.NamespaceMappings),
+		DefaultNamespaceAccess: mapping.DefaultNamespaceAccess,
 
 		DefaultAccessFromWorkspaceKey: mapping.DefaultAccessFromWorkspaceKey,
 	}
 }
 
-func toConfigProjectMappings(mappings map[string][]authmapping.ProjectGrantConfig) map[string][]config.ProjectMappingGrant {
+func toConfigProjectMappings(mappings map[string][]authmapping.NamespaceGrantConfig) map[string][]config.NamespaceMappingGrant {
 	if len(mappings) == 0 {
 		return nil
 	}
-	result := make(map[string][]config.ProjectMappingGrant, len(mappings))
+	result := make(map[string][]config.NamespaceMappingGrant, len(mappings))
 	for group, grants := range mappings {
-		converted := make([]config.ProjectMappingGrant, len(grants))
+		converted := make([]config.NamespaceMappingGrant, len(grants))
 		for i, grant := range grants {
-			converted[i] = config.ProjectMappingGrant{Project: grant.Project, Role: string(grant.Role)}
+			converted[i] = config.NamespaceMappingGrant{Namespace: grant.Namespace, Role: string(grant.Role)}
 		}
 		result[group] = converted
 	}
@@ -482,7 +482,7 @@ type ServerConfig struct {
 	Stores               Stores
 	// ProjectStores holds the stores of every project while projects are
 	// on. It is nil while they are off.
-	ProjectStores *persisfile.ProjectStoreCache
+	ProjectStores *persisfile.NamespaceStoreCache
 }
 
 // NewServer constructs a Server from the provided configuration, stores, and services.
@@ -545,7 +545,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		setupRequired   bool
 		socketUser      auth.SocketUser
 	)
-	defaultPaths, err := persisfile.ProjectStorePaths(cfg, project.DefaultName)
+	defaultPaths, err := persisfile.NamespaceStorePaths(cfg, namespace.DefaultName)
 	if err != nil {
 		return nil, err
 	}
@@ -631,11 +631,11 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		}
 	}
 
-	if cfg.ProjectsEnabled && stores.Projects == nil {
+	if cfg.NamespacesEnabled && stores.Projects == nil {
 		return nil, errors.New("project registry is not configured")
 	}
 	if stores.Projects != nil {
-		apiOpts = append(apiOpts, apiv1.WithProjectAccess(projectaccess.New(stores.Projects)))
+		apiOpts = append(apiOpts, apiv1.WithProjectAccess(namespaceaccess.New(stores.Projects)))
 	}
 	if stores.ProjectLifecycle != nil {
 		lifecycle := stores.ProjectLifecycle
@@ -688,10 +688,10 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 				DefaultWorkspaceAccess: trustedProxy.RoleMapping.DefaultWorkspaceAccess,
 				Strict:                 trustedProxy.RoleMapping.RequireMapping,
 			}
-			if cfg.ProjectsEnabled {
-				roleMapping.Projects = stores.Projects
-				roleMapping.ProjectMappings = toProjectGrantConfigs(trustedProxy.RoleMapping.ProjectMappings)
-				roleMapping.DefaultProjectAccess = trustedProxy.RoleMapping.DefaultProjectAccess
+			if cfg.NamespacesEnabled {
+				roleMapping.Namespaces = stores.Projects
+				roleMapping.NamespaceMappings = toProjectGrantConfigs(trustedProxy.RoleMapping.NamespaceMappings)
+				roleMapping.DefaultNamespaceAccess = trustedProxy.RoleMapping.DefaultNamespaceAccess
 				roleMapping.DefaultAccessFromWorkspaceKey = trustedProxy.RoleMapping.DefaultAccessFromWorkspaceKey
 			}
 			trustedProvisionSvc, err := trustedproxyprovision.New(stores.UserStore, trustedproxyprovision.Config{
@@ -711,7 +711,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			}
 			groupsRequired := len(trustedProxy.RoleMapping.GroupMappings) > 0 ||
 				len(trustedProxy.RoleMapping.WorkspaceMappings) > 0 ||
-				len(trustedProxy.RoleMapping.ProjectMappings) > 0
+				len(trustedProxy.RoleMapping.NamespaceMappings) > 0
 			trustedProxyCfg = &auth.TrustedProxyLoginConfig{
 				Enabled:        true,
 				UserHeader:     trustedProxy.Headers.User,
@@ -742,7 +742,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			loader := config.NewOIDCPolicyLoader(
 				cfg.Paths.ConfigFilesUsed,
 				configPolicy,
-				cfg.ProjectsEnabled,
+				cfg.NamespacesEnabled,
 			)
 
 			provisionCfg := oidcprovision.Config{
@@ -865,7 +865,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	) *notificationservice.Service {
 		notificationOpts := []notificationservice.Option{
 			notificationservice.WithPublicURL(cfg.Server.PublicURL),
-			notificationservice.WithProjectsEnabled(cfg.ProjectsEnabled),
+			notificationservice.WithProjectsEnabled(cfg.NamespacesEnabled),
 			notificationservice.WithConnections(stores.NotificationConnections),
 			notificationservice.WithProject(projectName),
 		}
@@ -893,14 +893,14 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 				return license.HasActiveLicense(licenseChecker)
 			}),
 			incidentservice.WithPublicURL(cfg.Server.PublicURL),
-			incidentservice.WithProjectsEnabled(cfg.ProjectsEnabled),
+			incidentservice.WithProjectsEnabled(cfg.NamespacesEnabled),
 			incidentservice.WithProject(projectID, projectName),
 		)
 	}
 
 	var notificationSvc *notificationservice.Service
 	if stores.Notification != nil && notificationsAvailable {
-		notificationSvc = newNotificationService(stores.Notification, dr, dagRunRepository, project.DefaultName)
+		notificationSvc = newNotificationService(stores.Notification, dr, dagRunRepository, namespace.DefaultName)
 		apiOpts = append(apiOpts, apiv1.WithNotificationService(notificationSvc))
 	} else if stores.Notification != nil {
 		slog.Default().Warn("Notification delivery is unavailable because the event or state store is disabled")
@@ -908,7 +908,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 
 	var incidentSvc *incidentservice.Service
 	if stores.Incident != nil {
-		incidentSvc = newIncidentService(stores.Incident, "", project.DefaultName)
+		incidentSvc = newIncidentService(stores.Incident, "", namespace.DefaultName)
 		apiOpts = append(apiOpts, apiv1.WithIncidentService(incidentSvc))
 	}
 
@@ -971,7 +971,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			TerminalEnabled:       cfg.Server.Terminal.Enabled && authSvc != nil,
 			GitSyncEnabled:        gitSyncOn.Load,
 			ConnectionsEnabled:    cfg.ConnectionsEnabled,
-			ProjectsEnabled:       cfg.ProjectsEnabled,
+			ProjectsEnabled:       cfg.NamespacesEnabled,
 			WorkspaceStore:        wsStore,
 			SetupRequiredChecker:  &setupChecker{authSvc: authSvc, fallback: setupRequired},
 			UpdateChecker:         updateInfoChecker,
@@ -1057,11 +1057,11 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		// A project's API takes the read-only mode of its git sync when
 		// built, so a save of its settings builds it again.
 		projectGitSyncs.onSave = apis.forget
-		projectGitSyncs.onRelease = func(ctx context.Context, proj project.Project, removed []string) {
+		projectGitSyncs.onRelease = func(ctx context.Context, proj namespace.Namespace, removed []string) {
 			for _, itemID := range removed {
 				srv.apiV1.LogAudit(ctx, audit.CategoryGitSync, "sync_handoff_remove", map[string]any{
 					"item_id": itemID,
-					"from":    project.DefaultName,
+					"from":    namespace.DefaultName,
 					"to":      proj.Name,
 				})
 			}
@@ -1083,7 +1083,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		if srv.incidentService != nil {
 			settings.incidents = newIncidentService
 		}
-		apis.build = func(p project.Project, stores *persisfile.ProjectStores, library bool) (*apiv1.API, error) {
+		apis.build = func(p namespace.Namespace, stores *persisfile.NamespaceStores, library bool) (*apiv1.API, error) {
 			pcfg := projectConfig(cfg, stores)
 			opts, err := projectAPIOptions(ctx, pcfg, stores, base)
 			if err != nil {
@@ -1934,12 +1934,12 @@ func (srv *Server) setupTerminalRoute(ctx context.Context, r *chi.Mux, apiV1Base
 // newAppStream watches the default project's state where its stores keep it,
 // and, while projects are on, the queues that every project shares.
 func newAppStream(cfg *config.Config) (*sse.AppStreamService, error) {
-	paths, err := persisfile.ProjectStorePaths(cfg, project.DefaultName)
+	paths, err := persisfile.NamespaceStorePaths(cfg, namespace.DefaultName)
 	if err != nil {
 		return nil, err
 	}
 	streamCfg := sse.AppStreamConfig{Paths: cfg.Paths, Project: paths}
-	if cfg.ProjectsEnabled {
+	if cfg.NamespacesEnabled {
 		streamCfg.SharedQueueDir = persisfile.SharedQueueDir(cfg.Paths)
 	}
 	return sse.NewAppStreamService(streamCfg)
@@ -2308,7 +2308,7 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 		}
 		registrar.SetPublishOnWake(sse.TopicTypeDAGRuns, true)
 		registrar.SetPublishOnWake(sse.TopicTypeQueues, true)
-		if srv.config != nil && srv.config.ProjectsEnabled {
+		if srv.config != nil && srv.config.NamespacesEnabled {
 			registrar.SetMaxInterval(sse.TopicTypeQueues, queuesMaxInterval)
 		}
 	}

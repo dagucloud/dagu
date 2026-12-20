@@ -560,12 +560,12 @@ func (c *Context) inCaseDir(dir string) (*Context, error) {
 	cfg := *c.Config
 	cfg.Paths = casePaths(c.Config.Paths, dir)
 	server := file.NewServerStores(&cfg)
-	stores, err := openProject(c.Context, &cfg, server, c.project, file.ProjectStoreOptions{})
+	stores, err := openNamespace(c.Context, &cfg, server, c.namespace, file.NamespaceStoreOptions{})
 	if err != nil {
 		return nil, err
 	}
 	persistence := newPersistence(server, stores)
-	managerOpts, err := projectManagerOptions(&cfg, c.project)
+	managerOpts, err := namespaceManagerOptions(&cfg, c.namespace)
 	if err != nil {
 		return nil, err
 	}
@@ -579,8 +579,8 @@ func (c *Context) inCaseDir(dir string) (*Context, error) {
 	clone.Persistence = persistence
 	clone.DAGRunMgr = runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, &cfg, managerOpts...)
 	clone.serverStores = server
-	clone.projectStores = stores
-	clone.settings = stores.ProjectSettings
+	clone.namespaceStores = stores
+	clone.settings = stores.NamespaceSettings
 	clone.Caches = nil
 	clone.Proc = nil
 	if c.event == nil {

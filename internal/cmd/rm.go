@@ -68,7 +68,7 @@ type rmOptions struct {
 	skipConfirm   bool
 	retentionDays *int // when set (cleanup alias), use day-based retention instead of olderThan
 	// libraryDef marks a definition in the shared library, which every
-	// project runs.
+	// namespace runs.
 	libraryDef bool
 }
 
@@ -311,12 +311,12 @@ func ensureNoActiveRuns(ctx *Context, dagName string, library bool) error {
 	if err != nil {
 		return fmt.Errorf("failed to check active distributed runs for %q: %w", dagName, err)
 	}
-	// A project's own DAG runs in its project, also as a child that its
-	// library runs record, and another project's DAG of the same name does
-	// not block it. Every project runs the shared library files.
-	projectID := ctx.dispatchProject().ID
+	// A namespace's own DAG runs in its namespace, also as a child that its
+	// library runs record, and another namespace's DAG of the same name does
+	// not block it. Every namespace runs the shared library files.
+	namespaceID := ctx.dispatchNamespace().ID
 	for _, run := range runs {
-		if run.Status.IsActive() && (library || run.Project.ID == projectID) && (run.DAGRun.Name == dagName || run.Root.Name == dagName) {
+		if run.Status.IsActive() && (library || run.Project.ID == namespaceID) && (run.DAGRun.Name == dagName || run.Root.Name == dagName) {
 			return fmt.Errorf("cannot delete definition for %q: DAG has active distributed run (run-id=%s)", dagName, run.DAGRun.ID)
 		}
 	}

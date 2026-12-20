@@ -19,10 +19,10 @@ import (
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	filewiki "github.com/dagucloud/dagu/v2/internal/persis/file/wiki"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
 )
@@ -37,9 +37,9 @@ const settledWikiDirName = "deleted-wiki"
 type projectLifecycle struct {
 	cfg      *config.Config
 	server   *persisfile.ServerStores
-	registry project.Registry
-	inPlace  project.InPlaceRecords
-	delete   persisfile.DeleteProjectOptions
+	registry namespace.Registry
+	inPlace  namespace.InPlaceRecords
+	delete   persisfile.DeleteNamespaceOptions
 }
 
 var _ apiv1.ProjectLifecycle = (*projectLifecycle)(nil)
@@ -49,7 +49,7 @@ var _ apiv1.ProjectLifecycle = (*projectLifecycle)(nil)
 // reads the default wiki's folders on disk, and opens its stores only when
 // its directory or the history it keeps in paths.data_dir exists then.
 func NewProjectLifecycle(cfg *config.Config, server *persisfile.ServerStores) (apiv1.ProjectLifecycle, error) {
-	registry := projectregistry.New(cfg.Paths.DataDir)
+	registry := namespaceregistry.New(cfg.Paths.DataDir)
 	var wikis *projectWikis
 	if cfg.Paths.WikiDir != "" {
 		wikis = newProjectWikis(cfg, registry, nil)
@@ -79,7 +79,7 @@ func defaultWikiExists(cfg *config.Config) (bool, error) {
 func newProjectLifecycle(
 	cfg *config.Config,
 	server *persisfile.ServerStores,
-	registry project.Registry,
+	registry namespace.Registry,
 	wikis *projectWikis,
 	users authmodel.UserStore,
 	keys authmodel.APIKeyStore,
@@ -88,8 +88,8 @@ func newProjectLifecycle(
 		cfg:      cfg,
 		server:   server,
 		registry: registry,
-		inPlace:  projectregistry.New(cfg.Paths.DataDir).InPlace(cfg.Paths.ProjectsDir),
-		delete:   persisfile.DeleteProjectOptions{Users: users, APIKeys: keys},
+		inPlace:  namespaceregistry.New(cfg.Paths.DataDir).InPlace(cfg.Paths.NamespacesDir),
+		delete:   persisfile.DeleteNamespaceOptions{Users: users, APIKeys: keys},
 	}
 	if wikis != nil {
 		l.delete.Wiki = wikis
@@ -97,27 +97,27 @@ func newProjectLifecycle(
 	return l
 }
 
-func (l *projectLifecycle) Create(ctx context.Context, in project.CreateInput) (project.Project, error) {
-	return persisfile.CreateProject(ctx, l.cfg, l.registry, in)
+func (l *projectLifecycle) Create(ctx context.Context, in namespace.CreateInput) (namespace.Namespace, error) {
+	return persisfile.CreateNamespace(ctx, l.cfg, l.registry, in)
 }
 
-func (l *projectLifecycle) SetDisplayName(ctx context.Context, id, displayName string) (project.Project, error) {
+func (l *projectLifecycle) SetDisplayName(ctx context.Context, id, displayName string) (namespace.Namespace, error) {
 	return l.registry.SetDisplayName(ctx, id, displayName)
 }
 
 func (l *projectLifecycle) Delete(
 	ctx context.Context, name string, grantsLock sync.Locker,
-) (project.Project, []authmodel.ServiceAccount, error) {
+) (namespace.Namespace, []authmodel.ServiceAccount, error) {
 	opts := l.delete
 	opts.GrantsLock = grantsLock
 	var accounts []authmodel.ServiceAccount
 	opts.ServiceAccountDeleted = func(account authmodel.ServiceAccount) { accounts = append(accounts, account) }
-	deleted, err := persisfile.DeleteProject(ctx, l.cfg, l.server, l.registry, name, opts)
+	deleted, err := persisfile.DeleteNamespace(ctx, l.cfg, l.server, l.registry, name, opts)
 	return deleted, accounts, err
 }
 
-func (l *projectLifecycle) State(ctx context.Context, p project.Project) (api.ProjectState, error) {
-	state, err := l.server.ProjectState(ctx, p)
+func (l *projectLifecycle) State(ctx context.Context, p namespace.Namespace) (api.ProjectState, error) {
+	state, err := l.server.NamespaceState(ctx, p)
 	return api.ProjectState(state), err
 }
 
@@ -133,8 +133,8 @@ func (l *projectLifecycle) Unattached(ctx context.Context) ([]api.UnattachedStat
 	return out, nil
 }
 
-func (l *projectLifecycle) RestoreUnattached(ctx context.Context, name string) (project.Project, error) {
-	return persisfile.RestoreProject(ctx, l.cfg, l.registry, name)
+func (l *projectLifecycle) RestoreUnattached(ctx context.Context, name string) (namespace.Namespace, error) {
+	return persisfile.RestoreNamespace(ctx, l.cfg, l.registry, name)
 }
 
 func (l *projectLifecycle) DeleteUnattached(ctx context.Context, name string) error {
@@ -145,12 +145,12 @@ func (l *projectLifecycle) InPlaceFilesOf(ctx context.Context, names []string) (
 	return l.inPlace.InPlaceFilesOf(ctx, names)
 }
 
-var _ persisfile.ProjectWiki = (*projectWikis)(nil)
+var _ persisfile.NamespaceWiki = (*projectWikis)(nil)
 
 // InPlacePages reports whether <wiki>/X/, the folder that p, a migrated
 // project, reads in place, holds pages. The default wiki shows them once
 // p is no longer registered.
-func (w *projectWikis) InPlacePages(ctx context.Context, p project.Project) (bool, error) {
+func (w *projectWikis) InPlacePages(ctx context.Context, p namespace.Namespace) (bool, error) {
 	if _, err := w.migratedRoots(ctx); err != nil {
 		return false, err
 	}
@@ -177,7 +177,7 @@ func (w *projectWikis) InPlacePages(ctx context.Context, p project.Project) (boo
 // leaves out for p alone: one whose name matches p's workspace name in
 // another case, unless another migrated project's workspace name matches
 // it too.
-func (w *projectWikis) hiddenFolders(ctx context.Context, p project.Project) ([]string, error) {
+func (w *projectWikis) hiddenFolders(ctx context.Context, p namespace.Namespace) ([]string, error) {
 	roots := []string{w.inPlaceRoot(p.MigratedFrom)}
 	revealed, err := w.revealedDirs(ctx, p)
 	if err != nil {
@@ -241,7 +241,7 @@ func holdsPages(dir, id string) (bool, error) {
 // p's in-place pages into an empty store in p's state directory, so that
 // removing p's directories removes it all. The store starts empty, so no
 // attachment stays behind for a name it already holds.
-func (w *projectWikis) SettleHistory(ctx context.Context, p project.Project) error {
+func (w *projectWikis) SettleHistory(ctx context.Context, p namespace.Namespace) error {
 	if _, err := w.migratedRoots(ctx); err != nil {
 		return err
 	}
@@ -257,7 +257,7 @@ func (w *projectWikis) SettleHistory(ctx context.Context, p project.Project) err
 			return err
 		}
 	}
-	paths, err := persisfile.ProjectStorePaths(w.cfg, p.Name)
+	paths, err := persisfile.NamespaceStorePaths(w.cfg, p.Name)
 	if err != nil {
 		return err
 	}
@@ -304,7 +304,7 @@ func (w *projectWikis) SettleHistory(ctx context.Context, p project.Project) err
 // and, unless another migrated project's workspace name matches p's in
 // another case, each folder matching it in any case, which the default
 // wiki shows once p is gone.
-func (w *projectWikis) revealedDirs(ctx context.Context, p project.Project) (func(dir string) bool, error) {
+func (w *projectWikis) revealedDirs(ctx context.Context, p namespace.Namespace) (func(dir string) bool, error) {
 	projects, err := w.registry.List(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("read the project registry: %w", err)

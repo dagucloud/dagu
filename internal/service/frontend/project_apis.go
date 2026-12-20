@@ -28,12 +28,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	"github.com/dagucloud/dagu/v2/internal/incident"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
@@ -49,12 +49,12 @@ import (
 // drops the API of each project whose stores the cache has released.
 type projectAPIs struct {
 	ctx    context.Context
-	stores *persisfile.ProjectStoreCache
+	stores *persisfile.NamespaceStoreCache
 	// root is the default project's API.
 	root func() *apiv1.API
 	// build builds the API of a project, or its library API when library
 	// is set.
-	build func(p project.Project, stores *persisfile.ProjectStores, library bool) (*apiv1.API, error)
+	build func(p namespace.Namespace, stores *persisfile.NamespaceStores, library bool) (*apiv1.API, error)
 
 	// builds lets one lookup build a project's API while the others of the
 	// same project wait for it and those of other projects go on.
@@ -68,7 +68,7 @@ type projectAPIs struct {
 
 // forget drops the API of p, so the next lookup builds it again on p's
 // current settings.
-func (p *projectAPIs) forget(proj project.Project) {
+func (p *projectAPIs) forget(proj namespace.Namespace) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	delete(p.apis, projectAPIKey{id: proj.ID})
@@ -95,14 +95,14 @@ type projectAPIKey struct {
 }
 
 type projectAPI struct {
-	project project.Project
-	stores  *persisfile.ProjectStores
+	project namespace.Namespace
+	stores  *persisfile.NamespaceStores
 	api     *apiv1.API
 }
 
 // get returns the API of p, and false while the cache holds no stores of
 // p.
-func (p *projectAPIs) get(proj project.Project) (*apiv1.API, bool) {
+func (p *projectAPIs) get(proj namespace.Namespace) (*apiv1.API, bool) {
 	if isDefaultProject(proj) {
 		return p.root(), true
 	}
@@ -111,11 +111,11 @@ func (p *projectAPIs) get(proj project.Project) (*apiv1.API, bool) {
 
 // library returns the API of the library DAGs that run in p, and false
 // while the cache holds no stores of p.
-func (p *projectAPIs) library(proj project.Project) (*apiv1.API, bool) {
+func (p *projectAPIs) library(proj namespace.Namespace) (*apiv1.API, bool) {
 	return p.lookup(proj, true)
 }
 
-func (p *projectAPIs) lookup(proj project.Project, library bool) (*apiv1.API, bool) {
+func (p *projectAPIs) lookup(proj namespace.Namespace, library bool) (*apiv1.API, bool) {
 	key := projectAPIKey{id: proj.ID, library: library}
 	stores, ok := p.open(proj)
 	if !ok {
@@ -161,7 +161,7 @@ func (p *projectAPIs) lookup(proj project.Project, library bool) (*apiv1.API, bo
 }
 
 // open returns the stores that the cache holds for p.
-func (p *projectAPIs) open(proj project.Project) (*persisfile.ProjectStores, bool) {
+func (p *projectAPIs) open(proj namespace.Namespace) (*persisfile.NamespaceStores, bool) {
 	if isDefaultProject(proj) {
 		return p.stores.Default(), true
 	}
@@ -172,7 +172,7 @@ func (p *projectAPIs) open(proj project.Project) (*persisfile.ProjectStores, boo
 // evict, it first drops the APIs of the projects whose stores the cache
 // has released; a lookup evicts only before it builds an API, so a lookup
 // of a kept API costs no scan.
-func (p *projectAPIs) kept(key projectAPIKey, stores *persisfile.ProjectStores, evict bool) (*apiv1.API, bool) {
+func (p *projectAPIs) kept(key projectAPIKey, stores *persisfile.NamespaceStores, evict bool) (*apiv1.API, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if evict {
@@ -192,7 +192,7 @@ func (p *projectAPIs) kept(key projectAPIKey, stores *persisfile.ProjectStores, 
 // projectOf returns the project whose API, not its library API, is api.
 // It reports false for the default project's API and for an API it does
 // not keep.
-func (p *projectAPIs) projectOf(api *apiv1.API) (project.Project, bool) {
+func (p *projectAPIs) projectOf(api *apiv1.API) (namespace.Namespace, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for key, kept := range p.apis {
@@ -200,16 +200,16 @@ func (p *projectAPIs) projectOf(api *apiv1.API) (project.Project, bool) {
 			return kept.project, true
 		}
 	}
-	return project.Project{}, false
+	return namespace.Namespace{}, false
 }
 
-func isDefaultProject(p project.Project) bool {
-	return strings.EqualFold(p.Name, project.DefaultName)
+func isDefaultProject(p namespace.Namespace) bool {
+	return strings.EqualFold(p.Name, namespace.DefaultName)
 }
 
 // dags returns the DAG store of p, and false while the cache holds no
 // stores of p.
-func (p *projectAPIs) dags(proj project.Project) (*persis.DAGRepository, bool) {
+func (p *projectAPIs) dags(proj namespace.Namespace) (*persis.DAGRepository, bool) {
 	if isDefaultProject(proj) {
 		return p.stores.Default().DAGRepository, true
 	}
@@ -224,13 +224,13 @@ func (p *projectAPIs) dags(proj project.Project) (*persis.DAGRepository, bool) {
 // store cache last read, so a request reads no registry file. Until the
 // cache has read the registry, it reads the registry itself.
 type projectSnapshot struct {
-	project.Registry
-	stores *persisfile.ProjectStoreCache
+	namespace.Registry
+	stores *persisfile.NamespaceStoreCache
 }
 
 // List returns every registered project, ordered by name.
-func (s projectSnapshot) List(ctx context.Context) ([]project.Project, error) {
-	projects, ok := s.stores.Projects()
+func (s projectSnapshot) List(ctx context.Context) ([]namespace.Namespace, error) {
+	projects, ok := s.stores.Namespaces()
 	if !ok {
 		return s.Registry.List(ctx)
 	}
@@ -238,8 +238,8 @@ func (s projectSnapshot) List(ctx context.Context) ([]project.Project, error) {
 }
 
 // Get returns the project whose name matches name without regard to case.
-func (s projectSnapshot) Get(ctx context.Context, name string) (project.Project, error) {
-	projects, ok := s.stores.Projects()
+func (s projectSnapshot) Get(ctx context.Context, name string) (namespace.Namespace, error) {
+	projects, ok := s.stores.Namespaces()
 	if !ok {
 		return s.Registry.Get(ctx, name)
 	}
@@ -248,7 +248,7 @@ func (s projectSnapshot) Get(ctx context.Context, name string) (project.Project,
 			return p, nil
 		}
 	}
-	return project.Project{}, fmt.Errorf("%w: %q", project.ErrNotFound, name)
+	return namespace.Namespace{}, fmt.Errorf("%w: %q", namespace.ErrNotFound, name)
 }
 
 // followingLifecycle has the server's project stores follow each change
@@ -258,7 +258,7 @@ func (s projectSnapshot) Get(ctx context.Context, name string) (project.Project,
 // its next check of the registry.
 type followingLifecycle struct {
 	apiv1.ProjectLifecycle
-	stores *persisfile.ProjectStoreCache
+	stores *persisfile.NamespaceStoreCache
 	// wait bounds how long a change waits for the stores to follow it.
 	wait time.Duration
 }
@@ -269,24 +269,24 @@ type followingLifecycle struct {
 // answers without them.
 const followWait = 5 * time.Second
 
-func (l followingLifecycle) Create(ctx context.Context, in project.CreateInput) (project.Project, error) {
+func (l followingLifecycle) Create(ctx context.Context, in namespace.CreateInput) (namespace.Namespace, error) {
 	defer l.follow(ctx)
 	return l.ProjectLifecycle.Create(ctx, in)
 }
 
-func (l followingLifecycle) SetDisplayName(ctx context.Context, id, displayName string) (project.Project, error) {
+func (l followingLifecycle) SetDisplayName(ctx context.Context, id, displayName string) (namespace.Namespace, error) {
 	defer l.follow(ctx)
 	return l.ProjectLifecycle.SetDisplayName(ctx, id, displayName)
 }
 
 func (l followingLifecycle) Delete(
 	ctx context.Context, name string, grantsLock sync.Locker,
-) (project.Project, []authmodel.ServiceAccount, error) {
+) (namespace.Namespace, []authmodel.ServiceAccount, error) {
 	defer l.follow(ctx)
 	return l.ProjectLifecycle.Delete(ctx, name, grantsLock)
 }
 
-func (l followingLifecycle) RestoreUnattached(ctx context.Context, name string) (project.Project, error) {
+func (l followingLifecycle) RestoreUnattached(ctx context.Context, name string) (namespace.Namespace, error) {
 	defer l.follow(ctx)
 	return l.ProjectLifecycle.RestoreUnattached(ctx, name)
 }
@@ -316,7 +316,7 @@ func (l followingLifecycle) follow(ctx context.Context) {
 // projectConfig returns cfg with the project's DAG directory, base config,
 // and run, log, and artifact directories in place of the default
 // project's, since handlers read these paths beside the stores.
-func projectConfig(cfg *config.Config, stores *persisfile.ProjectStores) *config.Config {
+func projectConfig(cfg *config.Config, stores *persisfile.NamespaceStores) *config.Config {
 	projectCfg := *cfg
 	paths := &projectCfg.Paths
 	paths.DAGsDir = stores.Paths.DAGsDir
@@ -331,7 +331,7 @@ func projectConfig(cfg *config.Config, stores *persisfile.ProjectStores) *config
 // projectGitSyncMode returns the part of the git sync settings of p, whose
 // stores are stores, that decides whether p's API refuses DAG edits: p's
 // own git sync in read-only mode, never git_sync's.
-func projectGitSyncMode(ctx context.Context, p project.Project, stores *persisfile.ProjectStores) config.GitSyncConfig {
+func projectGitSyncMode(ctx context.Context, p namespace.Namespace, stores *persisfile.NamespaceStores) config.GitSyncConfig {
 	var settings *gitsync.Config
 	store, err := stores.GitSyncStore()
 	if err == nil {
@@ -350,7 +350,7 @@ func projectGitSyncMode(ctx context.Context, p project.Project, stores *persisfi
 
 // libraryStores returns the library's DAG store and the stores that record
 // the runs of the library DAGs in the project of stores.
-func libraryStores(stores *persisfile.ProjectStores) (*persis.DAGRepository, *persisfile.ProjectStores, error) {
+func libraryStores(stores *persisfile.NamespaceStores) (*persis.DAGRepository, *persisfile.NamespaceStores, error) {
 	runs := stores.Library()
 	if runs == nil {
 		return nil, nil, errors.New("the project keeps no library runs")
@@ -367,7 +367,7 @@ func libraryStores(stores *persisfile.ProjectStores) (*persis.DAGRepository, *pe
 // settings stay those of the project. Library DAGs are not scheduled, so
 // the API keeps no backfills, slots, or scheduler state, and never shows a
 // project DAG's of the same name.
-func libraryAPIOptions(runs *persisfile.ProjectStores) []apiv1.APIOption {
+func libraryAPIOptions(runs *persisfile.NamespaceStores) []apiv1.APIOption {
 	return []apiv1.APIOption{
 		apiv1.WithRunDirs(runs.Paths.LogDir, runs.Paths.ArtifactDir),
 		apiv1.WithArtifactRepository(runs.ArtifactRepository),
@@ -383,7 +383,7 @@ func libraryAPIOptions(runs *persisfile.ProjectStores) []apiv1.APIOption {
 func projectAPIOptions(
 	ctx context.Context,
 	cfg *config.Config,
-	stores *persisfile.ProjectStores,
+	stores *persisfile.NamespaceStores,
 	base []apiv1.APIOption,
 ) ([]apiv1.APIOption, error) {
 	opts := append(slices.Clone(base),
@@ -441,14 +441,14 @@ type projectSettingServices struct {
 	publicURL func() string
 	// wiki returns a project's wiki, or is nil when the server serves no
 	// wiki.
-	wiki func(project.Project) wiki.PageStore
+	wiki func(namespace.Namespace) wiki.PageStore
 	// missing reports whether a project is missing.
-	missing func(context.Context, project.Project) (bool, error)
+	missing func(context.Context, namespace.Namespace) (bool, error)
 }
 
 // options returns the options that give p's API the services of its own
 // settings in place of the default project's.
-func (s projectSettingServices) options(ctx context.Context, p project.Project, stores *persisfile.ProjectStores) []apiv1.APIOption {
+func (s projectSettingServices) options(ctx context.Context, p namespace.Namespace, stores *persisfile.NamespaceStores) []apiv1.APIOption {
 	var opts []apiv1.APIOption
 	// A store that fails to open leaves only its own paths unavailable, and
 	// never falls back to the default project's service.
@@ -486,9 +486,9 @@ func (s projectSettingServices) options(ctx context.Context, p project.Project, 
 // the default one, or nil when p has none. missing reports whether p is a
 // missing project.
 func projectBaseConfigStore(
-	p project.Project,
-	stores *persisfile.ProjectStores,
-	missing func(context.Context, project.Project) (bool, error),
+	p namespace.Namespace,
+	stores *persisfile.NamespaceStores,
+	missing func(context.Context, namespace.Namespace) (bool, error),
 ) dagsettings.BaseConfigStore {
 	file, _ := stores.BaseConfig()
 	if file == "" {
@@ -506,8 +506,8 @@ func projectBaseConfigStore(
 
 // projectMissing returns what reports whether a project is missing, by the
 // state that lifecycle gives it. Without lifecycle, no project is missing.
-func projectMissing(lifecycle apiv1.ProjectLifecycle) func(context.Context, project.Project) (bool, error) {
-	return func(ctx context.Context, p project.Project) (bool, error) {
+func projectMissing(lifecycle apiv1.ProjectLifecycle) func(context.Context, namespace.Namespace) (bool, error) {
+	return func(ctx context.Context, p namespace.Namespace) (bool, error) {
 		if lifecycle == nil {
 			return false, nil
 		}
@@ -525,10 +525,10 @@ const baseConfigFileMode = 0o600
 // run in place, which may lack it, and is refused for a missing project, so
 // a write never brings a missing project back.
 type projectBaseConfig struct {
-	project  project.Project
+	project  namespace.Namespace
 	file     string
 	onChange func(context.Context)
-	missing  func(context.Context, project.Project) (bool, error)
+	missing  func(context.Context, namespace.Namespace) (bool, error)
 
 	// mu serializes writes, which open the store each time, so each sees
 	// the DAG directory as it is.
@@ -582,19 +582,19 @@ func (b *projectBaseConfig) UpdateSpec(ctx context.Context, spec []byte) error {
 // projectBackoff returns the part of backoff that holds the restart backoff
 // of p. It returns nil when backoff keeps no project apart, so a project's
 // API never reports the default project's backoff.
-func projectBackoff(backoff schedulerstate.RestartBackoffStore, p project.Project) schedulerstate.RestartBackoffStore {
+func projectBackoff(backoff schedulerstate.RestartBackoffStore, p namespace.Namespace) schedulerstate.RestartBackoffStore {
 	perProject, ok := backoff.(interface {
-		ForProject(id string) schedulerstate.RestartBackoffStore
+		ForNamespace(id string) schedulerstate.RestartBackoffStore
 	})
 	if !ok {
 		return nil
 	}
-	return perProject.ForProject(p.ID)
+	return perProject.ForNamespace(p.ID)
 }
 
 // projectRunManager returns the manager of the runs of p, or of the library
 // DAGs that run in p when library is set.
-func projectRunManager(cfg *config.Config, p project.Project, stores *persisfile.ProjectStores, library bool) runtime.Manager {
+func projectRunManager(cfg *config.Config, p namespace.Namespace, stores *persisfile.NamespaceStores, library bool) runtime.Manager {
 	opts := []runtime.ManagerOption{runtime.WithManagerProject(p.Name)}
 	if library {
 		opts = append(opts, runtime.WithManagerLibrary())
@@ -605,7 +605,7 @@ func projectRunManager(cfg *config.Config, p project.Project, stores *persisfile
 // projectCoordinator returns cc addressing the runs of p's own DAGs, or of
 // the library DAGs that run in p when library is set, so the runs that p's
 // API sends to workers, cancels, or reads are those.
-func projectCoordinator(cc coordinator.Client, p project.Project, library bool) coordinator.Client {
+func projectCoordinator(cc coordinator.Client, p namespace.Namespace, library bool) coordinator.Client {
 	scope := dispatch.ProjectScope{ID: p.ID, Library: library}
 	if isDefaultProject(p) {
 		// The default project is addressed by no ID.

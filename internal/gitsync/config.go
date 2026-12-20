@@ -143,7 +143,7 @@ func (c *Config) GetAuthorEmail() string {
 // inventory file. Repository URLs are compared after normalization;
 // branches are not compared.
 func ExcludedPaths(cfg *config.Config, global *Config, projects []*Config) []string {
-	if !cfg.ProjectsEnabled {
+	if !cfg.NamespacesEnabled {
 		return nil
 	}
 	var excluded []string
@@ -151,7 +151,7 @@ func ExcludedPaths(cfg *config.Config, global *Config, projects []*Config) []str
 	// left out under each local folder git_sync writes that holds it: the
 	// DAG directory, and the wiki folder, which takes the repository's
 	// wiki/ or legacy docs/.
-	projectDirs := projectDirs(cfg.Paths.ProjectsDir)
+	projectDirs := projectDirs(cfg.Paths.NamespacesDir)
 	wikiDir := cfg.Paths.WikiDir
 	if wikiDir == "" {
 		wikiDir = filepath.Join(cfg.Paths.DAGsDir, "wiki")

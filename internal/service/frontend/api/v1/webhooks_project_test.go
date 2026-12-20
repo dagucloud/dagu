@@ -16,9 +16,9 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	apiimpl "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
@@ -61,12 +61,12 @@ func (l *lateWebhookProjects) Library(ctx context.Context, path string) (bool, e
 // registered before the store cache starts, so its first read of the
 // registry opens them; a project registered later would wait for the
 // cache's next poll, seconds away.
-func setupProjectWebhookServer(t *testing.T, projects ...project.CreateInput) *projectWebhookServer {
+func setupProjectWebhookServer(t *testing.T, projects ...namespace.CreateInput) *projectWebhookServer {
 	t.Helper()
 	late := &lateWebhookProjects{}
 	server := test.SetupServer(t,
 		test.WithConfigMutator(func(cfg *config.Config) {
-			cfg.ProjectsEnabled = true
+			cfg.NamespacesEnabled = true
 			cfg.Server.Auth.Mode = config.AuthModeBuiltin
 			cfg.Server.Auth.Builtin.Token.Secret = "jwt-secret-key"
 			cfg.Server.Auth.Builtin.Token.TTL = 24 * time.Hour
@@ -78,20 +78,20 @@ func setupProjectWebhookServer(t *testing.T, projects ...project.CreateInput) *p
 	)
 	cfg := server.Config
 	stores := persisfile.NewServerStores(cfg)
-	defaults, err := persisfile.NewProjectStores(server.Context, cfg, stores, project.Project{Name: project.DefaultName}, persisfile.ProjectStoreOptions{})
+	defaults, err := persisfile.NewNamespaceStores(server.Context, cfg, stores, namespace.Namespace{Name: namespace.DefaultName}, persisfile.NamespaceStoreOptions{})
 	require.NoError(t, err)
-	registry := projectregistry.New(cfg.Paths.DataDir)
-	registered := make([]project.Project, 0, len(projects))
+	registry := namespaceregistry.New(cfg.Paths.DataDir)
+	registered := make([]namespace.Namespace, 0, len(projects))
 	for _, in := range projects {
 		p, err := registry.Create(context.Background(), in)
 		require.NoError(t, err)
 		registered = append(registered, p)
 	}
-	cache := persisfile.NewProjectStoreCache(registry, defaults,
-		func(ctx context.Context, p project.Project) (*persisfile.ProjectStores, error) {
-			return persisfile.NewProjectStores(ctx, cfg, stores, p, persisfile.ProjectStoreOptions{})
+	cache := persisfile.NewNamespaceStoreCache(registry, defaults,
+		func(ctx context.Context, p namespace.Namespace) (*persisfile.NamespaceStores, error) {
+			return persisfile.NewNamespaceStores(ctx, cfg, stores, p, persisfile.NamespaceStoreOptions{})
 		},
-		stores.ProjectReleases,
+		stores.NamespaceReleases,
 	)
 	go cache.Run(server.Context)
 	for _, p := range registered {
@@ -114,8 +114,8 @@ func setupProjectWebhookServer(t *testing.T, projects ...project.CreateInput) *p
 func (s *projectWebhookServer) writeDAG(t *testing.T, projectName, dagName string) {
 	t.Helper()
 	dir := s.Config.Paths.DAGsDir
-	if projectName != project.DefaultName {
-		dir = filepath.Join(s.Config.Paths.ProjectsDir, projectName)
+	if projectName != namespace.DefaultName {
+		dir = filepath.Join(s.Config.Paths.NamespacesDir, projectName)
 	}
 	require.NoError(t, os.MkdirAll(dir, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, dagName+".yaml"), []byte(projectHookSpec), 0o600))
@@ -125,7 +125,7 @@ func (s *projectWebhookServer) writeDAG(t *testing.T, projectName, dagName strin
 // returns its token.
 func (s *projectWebhookServer) createWebhook(t *testing.T, projectName, dagName string) string {
 	t.Helper()
-	settings, err := persisfile.NewProjectSettings(s.Config, s.stores, projectName)
+	settings, err := persisfile.NewNamespaceSettings(s.Config, s.stores, projectName)
 	require.NoError(t, err)
 	webhooks, err := settings.WebhookStore(nil)
 	require.NoError(t, err)
@@ -153,8 +153,8 @@ func (s *projectWebhookServer) requireRunIn(t *testing.T, owner string, run api.
 	t.Helper()
 	ref := ir.NewDAGRunRef(run.DagName, run.DagRunId)
 	for _, name := range names {
-		stores, err := persisfile.NewProjectStores(context.Background(), s.Config, s.stores,
-			project.Project{Name: name}, persisfile.ProjectStoreOptions{})
+		stores, err := persisfile.NewNamespaceStores(context.Background(), s.Config, s.stores,
+			namespace.Namespace{Name: name}, persisfile.NamespaceStoreOptions{})
 		require.NoError(t, err)
 		_, err = stores.DAGRunRepository.FindAttempt(context.Background(), ref)
 		if name == owner {
@@ -170,16 +170,16 @@ func (s *projectWebhookServer) requireRunIn(t *testing.T, owner string, run api.
 // that is not registered is not found.
 func TestProjectWebhookAuthenticatesWithProjectWebhook(t *testing.T) {
 	t.Parallel()
-	server := setupProjectWebhookServer(t, project.CreateInput{Name: "weather"})
+	server := setupProjectWebhookServer(t, namespace.CreateInput{Name: "weather"})
 	server.writeDAG(t, "weather", "hook")
 	token := server.createWebhook(t, "weather", "hook")
 
 	for _, path := range []string{"weather/hook", "Weather/hook"} {
 		run := server.trigger(t, path, token, http.StatusOK)
-		server.requireRunIn(t, "weather", run, "weather", project.DefaultName)
+		server.requireRunIn(t, "weather", run, "weather", namespace.DefaultName)
 	}
-	stores, err := persisfile.NewProjectStores(context.Background(), server.Config, server.stores,
-		project.Project{Name: "weather"}, persisfile.ProjectStoreOptions{})
+	stores, err := persisfile.NewNamespaceStores(context.Background(), server.Config, server.stores,
+		namespace.Namespace{Name: "weather"}, persisfile.NamespaceStoreOptions{})
 	require.NoError(t, err)
 	queued, err := stores.QueueStore.Len(context.Background(), "hook")
 	require.NoError(t, err)
@@ -197,11 +197,11 @@ func TestProjectWebhookAuthenticatesWithProjectWebhook(t *testing.T) {
 func TestProjectWebhookDefaultProject(t *testing.T) {
 	t.Parallel()
 	server := setupProjectWebhookServer(t)
-	server.writeDAG(t, project.DefaultName, "plain")
-	token := server.createWebhook(t, project.DefaultName, "plain")
+	server.writeDAG(t, namespace.DefaultName, "plain")
+	token := server.createWebhook(t, namespace.DefaultName, "plain")
 
 	run := server.trigger(t, "default/plain", token, http.StatusOK)
-	server.requireRunIn(t, project.DefaultName, run, project.DefaultName)
+	server.requireRunIn(t, namespace.DefaultName, run, namespace.DefaultName)
 	server.trigger(t, "plain", token, http.StatusOK)
 }
 

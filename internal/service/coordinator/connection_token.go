@@ -18,7 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -226,7 +226,7 @@ func (h *Handler) connectionOwner(ctx context.Context, dag *ir.DAG) (string, boo
 	if h.projectsEnabled {
 		name := h.stores(ctx).Name
 		if scopeOf(ctx) == (dispatch.ProjectScope{}) {
-			name = project.DefaultName
+			name = namespace.DefaultName
 		}
 		return name, name != ""
 	}

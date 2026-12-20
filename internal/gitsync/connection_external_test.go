@@ -14,8 +14,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 )
 
@@ -58,6 +58,6 @@ func (r *repositoryTokens) Token(_ context.Context, conn *connection.Connection,
 // of the global workspace.
 func TestDefaultConnectionOwner(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, project.DefaultName, gitsync.DefaultConnectionOwner(&config.Config{ProjectsEnabled: true}))
+	assert.Equal(t, namespace.DefaultName, gitsync.DefaultConnectionOwner(&config.Config{NamespacesEnabled: true}))
 	assert.Equal(t, secret.GlobalWorkspace, gitsync.DefaultConnectionOwner(&config.Config{}))
 }

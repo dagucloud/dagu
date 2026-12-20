@@ -134,7 +134,7 @@ type DispatchTaskStore interface {
 	// retries a run of the project with the given ID, or of its library
 	// DAGs, including tasks other coordinators queued since the store last
 	// reconciled its cache. It returns nil when there is none.
-	ProjectTask(ctx context.Context, projectID string) (*DispatchTask, error)
+	NamespaceTask(ctx context.Context, projectID string) (*DispatchTask, error)
 	// ListExpiredHeld returns the pending tasks whose HoldUntil has passed at
 	// now. They are no longer claimable; the coordinator fails their runs and
 	// removes them with DeletePending.

@@ -20,11 +20,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/incident"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
 	"github.com/dagucloud/dagu/v2/internal/remotenode"
 	"github.com/dagucloud/dagu/v2/internal/secret"
@@ -67,7 +67,7 @@ type Stores struct {
 	WorkerNodes          inventory.WorkerNodeStore
 	PublicWebhooks       publicwebhook.Store
 	// Projects is the project registry. It is nil while projects are off.
-	Projects project.Registry
+	Projects namespace.Registry
 	// DefaultGitSync opens the default project's git sync settings, which
 	// the UI and API set when git_sync in config.yaml does not.
 	DefaultGitSync func() (*store.GitSyncStore, error)
@@ -110,12 +110,12 @@ type Stores struct {
 	ProjectLifecycle apiv1.ProjectLifecycle
 	// ProjectWiki returns the wiki of a registered project other than the
 	// default one. It is nil while projects are off.
-	ProjectWiki func(project.Project) wiki.PageStore
+	ProjectWiki func(namespace.Namespace) wiki.PageStore
 	// ProjectWikiDir returns the wiki directory of a registered project
 	// other than the default one, whether or not it exists yet. The pages of
 	// a project migrated from a v2 workspace stay in the default wiki
 	// directory until it does. It is nil while projects are off.
-	ProjectWikiDir func(context.Context, project.Project) (string, error)
+	ProjectWikiDir func(context.Context, namespace.Namespace) (string, error)
 	// BoundUser is the desktop user of the desktop service under builtin
 	// authentication. It is nil otherwise.
 	BoundUser *authservice.BoundUser

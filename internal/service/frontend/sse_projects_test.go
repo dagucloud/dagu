@@ -14,8 +14,8 @@ import (
 	"time"
 
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/sse"
 	"github.com/stretchr/testify/assert"
@@ -171,9 +171,9 @@ func TestClosedProjectEndsTopicsApart(t *testing.T) {
 	release := make(chan struct{})
 	ended := make(chan error, 1)
 	var halted atomic.Bool
-	streams := newProjectStreams(nil, &persisfile.ProjectStoreCache{}, nil)
+	streams := newProjectStreams(nil, &persisfile.NamespaceStoreCache{}, nil)
 	streams.watches["id-infra"] = &projectWatch{
-		project: project.Project{ID: "id-infra", Name: "infra"},
+		project: namespace.Namespace{ID: "id-infra", Name: "infra"},
 		end: func(err error) {
 			<-release
 			ended <- err
@@ -249,7 +249,7 @@ func TestAppEventBridgeSurvivesDroppedBurst(t *testing.T) {
 	require.Eventually(t, func() bool { return fetches.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
 
 	srv := &Server{sseMultiplexer: mux}
-	srv.projectStreams = newProjectStreams(srv, &persisfile.ProjectStoreCache{}, nil)
+	srv.projectStreams = newProjectStreams(srv, &persisfile.NamespaceStoreCache{}, nil)
 	hub := sse.NewAppHub()
 	// While the project streams are locked, the bridge holds the first
 	// change it reads, so the burst outgrows its subscription.
@@ -289,7 +289,7 @@ func TestAppEventBridgeResetWakesSharedQueues(t *testing.T) {
 	require.Eventually(t, func() bool { return fetches.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
 
 	srv := &Server{sseMultiplexer: mux}
-	srv.projectStreams = newProjectStreams(srv, &persisfile.ProjectStoreCache{}, nil)
+	srv.projectStreams = newProjectStreams(srv, &persisfile.NamespaceStoreCache{}, nil)
 	hub := sse.NewAppHub()
 	// While the project streams are locked, the bridge holds the first
 	// change it reads, so the burst outgrows its subscription.

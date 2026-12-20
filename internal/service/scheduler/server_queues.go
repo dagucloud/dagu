@@ -1011,7 +1011,7 @@ func (p *QueueProcessor) returnUnshared(ctx context.Context, queueName string) {
 // itemProject returns the ID of the project of an item of the server store.
 func itemProject(item queuedomain.QueuedItemData) string {
 	if p, ok := item.(queuedomain.ProjectItem); ok {
-		return p.ProjectID()
+		return p.NamespaceID()
 	}
 	return ""
 }

@@ -98,6 +98,8 @@ var deprecatedPathVariables = []pathVariable{
 	{name: "DAGU__ADMIN_LOGS_DIR", setting: "paths.admin_logs_dir"},
 	{name: "DAGU__EVENT_STORE_DIR", setting: "paths.event_store_dir"},
 	{name: "DAGU_ADMIN_LOGS_DIR", setting: "paths.admin_logs_dir"},
+	{name: "DAGU_PROJECTS_DIR", setting: namespacesDirKey},
+	{name: "DAGU_PATHS.PROJECTS_DIR", setting: namespacesDirKey},
 }
 
 // pathVariables returns the DAGU_* variables of paths.* settings: the bound
@@ -117,7 +119,7 @@ func pathVariables() []pathVariable {
 func pathSettingValues(paths PathsConfig) map[string]string {
 	return map[string]string{
 		"paths.dags_dir":             paths.DAGsDir,
-		"paths.projects_dir":         paths.ProjectsDir,
+		"paths.namespaces_dir":       paths.NamespacesDir,
 		"paths.alt_dags_dir":         paths.AltDAGsDir,
 		"paths.wiki_dir":             paths.WikiDir,
 		"paths.docs_dir":             paths.WikiDir,
@@ -152,9 +154,15 @@ func pathSettingValues(paths PathsConfig) map[string]string {
 // paths that a desktop profile records: every one that has a value, except
 // paths.executable, the deprecated paths.docs_dir, and the folders that
 // follow paths.data_dir unless the configuration sets them. Setting one of
-// those changes how Dagu reads it, such as where projects keep their runs.
-func ProfilePaths(paths PathsConfig) map[string]string {
+// those changes how Dagu reads it, such as where namespaces keep their runs.
+// While namespaces are off, which namespaces reports, the folder of
+// namespaces is recorded under its old setting, paths.projects_dir.
+func ProfilePaths(paths PathsConfig, namespaces bool) map[string]string {
 	values := pathSettingValues(paths)
+	if !namespaces {
+		values[legacyNamespacesDirKey] = values[namespacesDirKey]
+		delete(values, namespacesDirKey)
+	}
 	delete(values, "paths.executable")
 	delete(values, "paths.docs_dir")
 	for setting, explicit := range map[string]bool{
@@ -178,7 +186,7 @@ func ProfilePaths(paths PathsConfig) map[string]string {
 func defaultPathSettings(paths Paths) map[string]string {
 	return map[string]string{
 		"paths.dags_dir":        paths.DAGsDir,
-		"paths.projects_dir":    paths.ProjectsDir,
+		"paths.namespaces_dir":  paths.NamespacesDir,
 		"paths.data_dir":        paths.DataDir,
 		"paths.log_dir":         paths.LogsDir,
 		"paths.artifact_dir":    paths.ArtifactsDir,
@@ -217,6 +225,14 @@ func (l *ConfigLoader) useDesktopProfile(homeDir string) error {
 	// a wiki_dir of the config file would override.
 	delete(known, "paths.docs_dir")
 	for setting, path := range settings.Profile.Paths {
+		// A profile recorded while namespaces were off, or by an older
+		// Dagu, names the folder of namespaces by its old setting.
+		if setting == legacyNamespacesDirKey {
+			if _, ok := settings.Profile.Paths[namespacesDirKey]; ok {
+				continue
+			}
+			setting = namespacesDirKey
+		}
 		if _, ok := known[setting]; ok {
 			profile.paths[setting] = filepath.Clean(path)
 		}
@@ -268,7 +284,12 @@ func (l *ConfigLoader) applyDesktopPaths() {
 		return
 	}
 	for setting, path := range l.desktop.paths {
-		if _, ok := l.flags[setting]; !ok {
+		_, flagged := l.flags[setting]
+		if setting == namespacesDirKey {
+			_, legacyFlagged := l.flags[legacyNamespacesDirKey]
+			flagged = flagged || legacyFlagged
+		}
+		if !flagged {
 			l.v.Set(setting, path)
 		}
 	}

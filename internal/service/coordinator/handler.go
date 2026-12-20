@@ -2715,7 +2715,7 @@ func (h *Handler) ClaimAgentSessionCleanup(
 	// checks the default project and one other, in turn for each worker, so
 	// an idle claim reads at most two queues and each worker checks every
 	// project within as many claims as there are projects.
-	scopes := h.projects.Projects()
+	scopes := h.projects.Namespaces()
 	if len(scopes) == 0 {
 		return &coordinatorv1.ClaimAgentSessionCleanupResponse{}, nil
 	}

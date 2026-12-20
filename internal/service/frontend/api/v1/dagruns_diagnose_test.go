@@ -66,7 +66,7 @@ steps:
 	}).WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
 
 	const runID = "diagnosis-fixture"
-	paths, err := server.Config.ProjectPaths("infra")
+	paths, err := server.Config.NamespacePaths("infra")
 	require.NoError(t, err)
 	cmd := exec.CommandContext(t.Context(), server.Config.Paths.Executable, "start",
 		"--config", server.Config.Paths.ConfigFileUsed, "--project", "infra", "--run-id", runID,
@@ -129,7 +129,7 @@ func TestMCPDiagnoseActionRun(t *testing.T) {
 	t.Parallel()
 	server, token := setupProjectDAGsServer(t)
 	session := connectMCP(t, server, token)
-	paths, err := server.Config.ProjectPaths("infra")
+	paths, err := server.Config.NamespacePaths("infra")
 	require.NoError(t, err)
 
 	for _, tc := range []struct {

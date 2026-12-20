@@ -1788,7 +1788,7 @@ func (m *mockDispatchTaskStore) HasOutstandingAttemptUncached(ctx context.Contex
 	return m.HasOutstandingAttempt(ctx, attemptKey, 0)
 }
 
-func (*mockDispatchTaskStore) ProjectTask(context.Context, string) (*dispatch.DispatchTask, error) {
+func (*mockDispatchTaskStore) NamespaceTask(context.Context, string) (*dispatch.DispatchTask, error) {
 	return nil, nil
 }
 

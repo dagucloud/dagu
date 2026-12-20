@@ -119,7 +119,7 @@ func TestProjectParam_MCPReads(t *testing.T) {
 	output, failed := callMCP(t, session, "dagu_read", map[string]any{"target": "dag", "name": "report"})
 	require.True(t, failed)
 	assert.Equal(t, "resource_not_found", output["code"])
-	assert.Equal(t, "DAG report not found in project default; projects with a DAG of that name: infra", output["message"])
+	assert.Equal(t, "DAG report not found in namespace default; namespaces with a DAG of that name: infra", output["message"])
 
 	output, failed = callMCP(t, session, "dagu_read", map[string]any{"target": "dags", "project": "nowhere"})
 	require.True(t, failed)
@@ -195,7 +195,7 @@ func TestProjectParam_MCPWiki(t *testing.T) {
 	})
 	require.False(t, failed, output)
 	assert.Equal(t, "dagu://wiki/infra/runbook", output["wikiPageUri"])
-	paths, err := server.Config.ProjectPaths("infra")
+	paths, err := server.Config.NamespacePaths("infra")
 	require.NoError(t, err)
 	require.FileExists(t, filepath.Join(paths.DAGsDir, "wiki", "runbook.md"))
 
@@ -235,7 +235,7 @@ func TestProjectParam_MCPSkills(t *testing.T) {
 	})
 	require.False(t, failed, output)
 	assert.Equal(t, "infra", output["project"])
-	paths, err := server.Config.ProjectPaths("infra")
+	paths, err := server.Config.NamespacePaths("infra")
 	require.NoError(t, err)
 	require.FileExists(t, filepath.Join(paths.DAGsDir, "skills", "restart", "SKILL.md"))
 

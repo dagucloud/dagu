@@ -32,11 +32,11 @@ func (a *API) GetProjectsMigrationReport(
 
 func toAPIMigrationReport(report *migration.Report) api.MigrationReport {
 	resp := api.MigrationReport{
-		Projects:  make([]api.MigrationReportProject, 0, len(report.Projects)),
+		Projects:  make([]api.MigrationReportProject, 0, len(report.Namespaces)),
 		Moves:     make([]api.MigrationReportMove, 0, len(report.Moves)),
 		Attention: make([]api.MigrationAttentionGroup, 0, len(report.Attention)),
 	}
-	for _, p := range report.Projects {
+	for _, p := range report.Namespaces {
 		resp.Projects = append(resp.Projects, api.MigrationReportProject{
 			Name:               p.Name,
 			DisplayName:        p.DisplayName,

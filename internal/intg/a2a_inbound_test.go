@@ -28,10 +28,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -119,17 +119,17 @@ func newA2AEnv(t *testing.T, enabled bool, opts ...test.HelperOption) *a2aEnv {
 func newA2AProjectsEnv(t *testing.T, projects ...string) *a2aEnv {
 	t.Helper()
 	env := newA2AEnv(t, true,
-		test.WithConfigMutator(func(cfg *config.Config) { cfg.ProjectsEnabled = true }),
+		test.WithConfigMutator(func(cfg *config.Config) { cfg.NamespacesEnabled = true }),
 		test.WithBeforeServe(func(h test.Helper) {
-			registry := projectregistry.New(h.Config.Paths.DataDir)
+			registry := namespaceregistry.New(h.Config.Paths.DataDir)
 			for _, name := range projects {
-				require.NoError(t, os.MkdirAll(filepath.Join(h.Config.Paths.ProjectsDir, name, "a2a"), 0o750))
-				_, err := registry.Create(context.Background(), project.CreateInput{Name: name})
+				require.NoError(t, os.MkdirAll(filepath.Join(h.Config.Paths.NamespacesDir, name, "a2a"), 0o750))
+				_, err := registry.Create(context.Background(), namespace.CreateInput{Name: name})
 				require.NoError(t, err)
 			}
 		}))
 	for _, name := range projects {
-		dir := filepath.Join(env.server.Config.Paths.ProjectsDir, name)
+		dir := filepath.Join(env.server.Config.Paths.NamespacesDir, name)
 		env.writeDAGTo(t, dir, "hello", a2aDAGSpec)
 		env.publishTo(t, filepath.Join(dir, "a2a"), "hello", "dag: hello\ntext_param: PROMPT\n")
 	}
@@ -476,7 +476,7 @@ func TestA2ATaskLifecycle(t *testing.T) {
 // With projects on, the audit entries of a message and of its cancellation
 // name the default project, as the entries of the REST routes do.
 func TestA2AAuditNamesProject(t *testing.T) {
-	env := newA2AEnv(t, true, test.WithConfigMutator(func(cfg *config.Config) { cfg.ProjectsEnabled = true }))
+	env := newA2AEnv(t, true, test.WithConfigMutator(func(cfg *config.Config) { cfg.NamespacesEnabled = true }))
 	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
 	task := taskFrom(t, env.rpc(t, "hello", alice.secret, "SendMessage", a2aMessage("p1", map[string]any{"PROMPT": "x"}, nil)))
 	taskFrom(t, env.rpc(t, "hello", alice.secret, "CancelTask", map[string]any{"id": task.ID}))
@@ -490,9 +490,9 @@ func TestA2AAuditNamesProject(t *testing.T) {
 		}
 	}
 	assert.Equal(t, map[string]string{
-		"a2a_send_message": project.DefaultName,
-		"a2a_cancel_task":  project.DefaultName,
-		"dag_dequeue":      project.DefaultName,
+		"a2a_send_message": namespace.DefaultName,
+		"a2a_cancel_task":  namespace.DefaultName,
+		"dag_dequeue":      namespace.DefaultName,
 	}, projects)
 }
 

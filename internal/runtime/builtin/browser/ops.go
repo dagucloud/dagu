@@ -195,7 +195,7 @@ func newRun(ctx context.Context, e *browserExecutor) (*run, error) {
 		dagRunID:  env.DAGRunID,
 		stepName:  e.step.Name,
 		workerID:  env.WorkerID,
-		project:   env.Project,
+		project:   env.Namespace,
 		library:   env.Library,
 		store:     browserhost.NewStore(browserDir),
 		browser:   browserDir,

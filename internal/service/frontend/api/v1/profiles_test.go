@@ -624,7 +624,7 @@ func TestRuntimeProfilesAPI_WorkspaceDefaultProfileNeedsProjectsOff(t *testing.T
 			t.Parallel()
 
 			server := testhelper.SetupServer(t, testhelper.WithConfigMutator(func(cfg *config.Config) {
-				cfg.ProjectsEnabled = projectsOn
+				cfg.NamespacesEnabled = projectsOn
 			}))
 			server.Client().Post("/api/v1/workspaces", apigen.CreateWorkspaceJSONRequestBody{Name: "ops"}).
 				ExpectStatus(http.StatusCreated).Send(t)

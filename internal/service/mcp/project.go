@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	daguapi "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -462,7 +462,7 @@ Projects are on. DAGs, runs, Wiki pages, and skills belong to a project, and the
 // projectName returns the name a wiki URI uses for the project ref names.
 func (r projectRef) projectName() string {
 	if r.name == "" {
-		return project.DefaultName
+		return namespace.DefaultName
 	}
 	return r.name
 }

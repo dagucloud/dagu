@@ -17,8 +17,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 // checkLibraryStart refuses an explicit start of the library DAG called
@@ -35,7 +35,7 @@ func (a *API) checkLibraryStart(ctx context.Context, name string, dag *ir.DAG, t
 		name = fileutil.TrimYAMLFileExtension(filepath.Base(dag.Location))
 	}
 	scope, _ := projectScopeFrom(ctx)
-	if dags, ok := a.projectDAGs(scope.Project); ok {
+	if dags, ok := a.projectDAGs(scope.Namespace); ok {
 		// The project's lookup falls back to the library, whose files are
 		// no project DAG.
 		own, err := dags.GetMetadata(ctx, name)
@@ -48,7 +48,7 @@ func (a *API) checkLibraryStart(ctx context.Context, name string, dag *ir.DAG, t
 				HTTPStatus: http.StatusConflict,
 				Code:       api.ErrorCodeBadRequest,
 				Message: fmt.Sprintf("library DAG %s cannot start in project %s until its DAG named %s can be read (%v): "+
-					"fix or rename that DAG", name, scope.Project.Name, name, err),
+					"fix or rename that DAG", name, scope.Namespace.Name, name, err),
 			}
 		}
 		if err == nil && !sameDAGFile(own.Location, dag.Location) && !a.inLibraryDir(own.Location) {
@@ -57,7 +57,7 @@ func (a *API) checkLibraryStart(ctx context.Context, name string, dag *ir.DAG, t
 				Code:       api.ErrorCodeBadRequest,
 				Message: fmt.Sprintf("library DAG %s cannot start in project %s, which has a DAG named %s: "+
 					"rename one of the two, or start it in a project without a DAG of that name",
-					name, scope.Project.Name, name),
+					name, scope.Namespace.Name, name),
 			}
 		}
 	}
@@ -168,9 +168,9 @@ func (a *API) checkProjectDAGRun(ctx context.Context, name string, dag *ir.DAG) 
 		dag.Location == "" || !a.inLibraryDir(dag.Location) {
 		return nil
 	}
-	projectName := project.DefaultName
+	projectName := namespace.DefaultName
 	if scope, ok := projectScopeFrom(ctx); ok {
-		projectName = scope.Project.Name
+		projectName = scope.Namespace.Name
 	}
 	return &Error{
 		HTTPStatus: http.StatusBadRequest,
@@ -190,7 +190,7 @@ func (a *API) inLibraryDir(path string) bool {
 	}
 	paths := a.config.Paths
 	owner, depth := "", -1
-	for _, root := range []string{paths.AltDAGsDir, paths.DAGsDir, paths.ProjectsDir} {
+	for _, root := range []string{paths.AltDAGsDir, paths.DAGsDir, paths.NamespacesDir} {
 		if root == "" {
 			continue
 		}
@@ -292,7 +292,7 @@ func (a *API) libraryDAGByLink(ctx context.Context, name string, dag *ir.DAG) (*
 			skip[filepath.Join(root, dir)] = true
 		}
 		// A DAG root inside the library holds no library DAG.
-		for _, dir := range []string{a.config.Paths.DAGsDir, a.config.Paths.ProjectsDir} {
+		for _, dir := range []string{a.config.Paths.DAGsDir, a.config.Paths.NamespacesDir} {
 			if resolved, err := filepath.EvalSymlinks(dir); dir != "" && err == nil {
 				skip[resolved] = true
 			}

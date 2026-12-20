@@ -353,7 +353,7 @@ func (a *API) requireProviderManagement(ctx context.Context) error {
 	if err := a.requireIncidentManagement(ctx); err != nil {
 		return err
 	}
-	if a.config != nil && a.config.ProjectsEnabled {
+	if a.config != nil && a.config.NamespacesEnabled {
 		return a.requireAdmin(ctx)
 	}
 	return nil

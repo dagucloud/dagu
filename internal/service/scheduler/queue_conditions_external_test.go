@@ -1737,7 +1737,7 @@ func (s *queueConditionDispatchTaskStore) HasOutstandingAttemptUncached(ctx cont
 	return s.HasOutstandingAttempt(ctx, attemptKey, 0)
 }
 
-func (*queueConditionDispatchTaskStore) ProjectTask(context.Context, string) (*dispatch.DispatchTask, error) {
+func (*queueConditionDispatchTaskStore) NamespaceTask(context.Context, string) (*dispatch.DispatchTask, error) {
 	return nil, nil
 }
 

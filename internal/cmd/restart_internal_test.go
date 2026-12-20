@@ -482,7 +482,7 @@ func TestRestartStopWorkerRetryReplaced(t *testing.T) {
 func TestRestartStopRetryBeingAdmitted(t *testing.T) {
 	t.Parallel()
 
-	th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) { cfg.ProjectsEnabled = false }))
+	th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) { cfg.NamespacesEnabled = false }))
 	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
 	const runID = "retry-admitted"
 	// The run that admits the retry is another process, with a lock of its

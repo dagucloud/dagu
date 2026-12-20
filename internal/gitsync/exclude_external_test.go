@@ -24,9 +24,9 @@ func TestExcludedPaths(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{NamespacesEnabled: true}
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
-	cfg.Paths.ProjectsDir = filepath.Join(root, "dags", "projects")
+	cfg.Paths.NamespacesDir = filepath.Join(root, "dags", "projects")
 	global := &gitsync.Config{Enabled: true, Repository: "github.com/acme/dags"}
 	projects := []*gitsync.Config{
 		{Enabled: true, Repository: "github.com:443/acme/dags.git", Path: "/ops/", InventoryPath: "shared/nodes.json"},
@@ -37,13 +37,13 @@ func TestExcludedPaths(t *testing.T) {
 	assert.Equal(t, []string{"projects", "ops", "shared/nodes.json"}, gitsync.ExcludedPaths(cfg, global, projects))
 	// Inside the wiki folder, projects are left out of wiki/ and docs/,
 	// which both land there.
-	cfg.Paths.ProjectsDir = filepath.Join(root, "dags", "wiki", "projects")
+	cfg.Paths.NamespacesDir = filepath.Join(root, "dags", "wiki", "projects")
 	assert.Equal(t, []string{"wiki/projects", "wiki/projects", "docs/projects"}, gitsync.ExcludedPaths(cfg, global, nil))
 	cfg.Paths.WikiDir = filepath.Join(root, "shared")
-	cfg.Paths.ProjectsDir = cfg.Paths.WikiDir
+	cfg.Paths.NamespacesDir = cfg.Paths.WikiDir
 	assert.Equal(t, []string{"wiki", "docs"}, gitsync.ExcludedPaths(cfg, global, nil), "a wiki folder that is projects_dir")
 	cfg.Paths.WikiDir = ""
-	cfg.Paths.ProjectsDir = filepath.Join(root, "dags", "projects")
+	cfg.Paths.NamespacesDir = filepath.Join(root, "dags", "projects")
 
 	sshGlobal := &gitsync.Config{Enabled: true, Repository: "ssh://git@host/srv/dags.git"}
 	scpProject := []*gitsync.Config{{Enabled: true, Repository: "git@host:/srv/dags.git", Path: "ops"}}
@@ -58,9 +58,9 @@ func TestExcludedPaths(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Join(root, "dags", "ops"), 0o750))
 		require.NoError(t, os.MkdirAll(filepath.Join(root, "linked"), 0o750))
 		require.NoError(t, os.Symlink(filepath.Join(root, "dags", "ops"), filepath.Join(root, "linked", "ops")))
-		cfg.Paths.ProjectsDir = filepath.Join(root, "linked")
+		cfg.Paths.NamespacesDir = filepath.Join(root, "linked")
 		assert.Equal(t, []string{"ops"}, gitsync.ExcludedPaths(cfg, global, nil))
-		cfg.Paths.ProjectsDir = filepath.Join(root, "dags", "projects")
+		cfg.Paths.NamespacesDir = filepath.Join(root, "dags", "projects")
 	}
 
 	// The paths are relative to the repository's root, whatever path
@@ -76,14 +76,14 @@ func TestExcludedPaths(t *testing.T) {
 		require.NoError(t, os.MkdirAll(realDir, 0o750))
 		require.NoError(t, os.Symlink(realDir, filepath.Join(root, "link")))
 		cfg.Paths.DAGsDir = filepath.Join(root, "link")
-		cfg.Paths.ProjectsDir = filepath.Join(realDir, "projects")
+		cfg.Paths.NamespacesDir = filepath.Join(realDir, "projects")
 		assert.Equal(t, []string{"projects", "ops", "shared/nodes.json"}, gitsync.ExcludedPaths(cfg, global, projects))
 	}
 
-	cfg.Paths.ProjectsDir = filepath.Join(root, "projects")
+	cfg.Paths.NamespacesDir = filepath.Join(root, "projects")
 	assert.Equal(t, []string{"ops", "shared/nodes.json"}, gitsync.ExcludedPaths(cfg, global, projects))
 
-	cfg.ProjectsEnabled = false
+	cfg.NamespacesEnabled = false
 	assert.Empty(t, gitsync.ExcludedPaths(cfg, global, projects))
 }
 

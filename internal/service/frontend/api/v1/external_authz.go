@@ -14,7 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
 	"github.com/go-chi/chi/v5"
 )
@@ -268,9 +268,9 @@ func externalWorkflow(ctx context.Context, name, runID string) extauthz.Resource
 // the default project when it names none or projects are off.
 func externalProjectName(ctx context.Context) string {
 	if scope, ok := projectScopeFrom(ctx); ok {
-		return scope.Project.Name
+		return scope.Namespace.Name
 	}
-	return project.DefaultName
+	return namespace.DefaultName
 }
 
 // runAsName returns the name a start or retry request gives its run in its
@@ -435,10 +435,10 @@ func (a *API) RecheckExternalStream(ctx context.Context) error {
 // as given, since the stream serves nothing for it.
 func (a *API) externalStreamProject(ctx context.Context, name string) string {
 	if name == "" || !a.ProjectsEnabled() {
-		return project.DefaultName
+		return namespace.DefaultName
 	}
 	if access, err := a.projectAccessFor(ctx, name); err == nil {
-		return access.Project.Name
+		return access.Namespace.Name
 	}
 	return name
 }

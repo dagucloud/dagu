@@ -25,7 +25,7 @@ import (
 // have one.
 func TestAPIChoosesProject(t *testing.T) {
 	t.Parallel()
-	in := newProjectsInstall(t)
+	in := newNamespacesInstall(t)
 	port := harness.FreePort(t)
 	server := in.dagu.StartWithEnv(in.env, "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
 	defer server.Stop()
@@ -51,7 +51,7 @@ func TestAPIChoosesProject(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, code, body)
 	code, body = get(t, base+"/dags/forecast")
 	require.Equal(t, http.StatusNotFound, code, body)
-	require.Contains(t, body, "projects with a DAG of that name: intraday")
+	require.Contains(t, body, "namespaces with a DAG of that name: intraday")
 
 	code, body = post(t, base+"/dags/forecast/start?project=intraday", "", "{}")
 	require.Equal(t, http.StatusOK, code, body)
@@ -64,7 +64,7 @@ func TestAPIChoosesProject(t *testing.T) {
 		code, body := get(t, run+"?project=intraday")
 		return code == http.StatusOK && strings.Contains(body, `"statusLabel":"succeeded"`)
 	}, harness.WaitTimeout(t), 100*time.Millisecond)
-	require.Equal(t, "intraday", in.projectOf(t, "forecast"))
+	require.Equal(t, "intraday", in.namespaceOf(t, "forecast"))
 	code, body = get(t, run)
 	require.Equal(t, http.StatusNotFound, code, body)
 }
@@ -94,9 +94,9 @@ func listedDAGs(t *testing.T, url string) []string {
 // is a page of that project's wiki only.
 func TestAPIProjectSettings(t *testing.T) {
 	t.Parallel()
-	in := newProjectsInstall(t)
+	in := newNamespacesInstall(t)
 	out := filepath.ToSlash(filepath.Join(in.out, "region"))
-	region := filepath.Join(in.home, "projects", "intraday", "region.yaml")
+	region := filepath.Join(in.home, "namespaces", "intraday", "region.yaml")
 	require.NoError(t, os.WriteFile(region, fmt.Appendf(nil,
 		"steps:\n  - id: record\n    run: printf '%%s' \"$REGION\" > '%s'\n", out), 0o600))
 	port := harness.FreePort(t)
@@ -114,7 +114,7 @@ func TestAPIProjectSettings(t *testing.T) {
 	code, body := authorized(t, http.MethodPut, base+"/settings/base-config?project=intraday", "",
 		`{"spec":"env:\n  - REGION: eu\n"}`)
 	require.Equal(t, http.StatusOK, code, body)
-	written, err := os.ReadFile(filepath.Join(in.home, "projects", "intraday", "base.yaml"))
+	written, err := os.ReadFile(filepath.Join(in.home, "namespaces", "intraday", "base.yaml"))
 	require.NoError(t, err)
 	require.Contains(t, string(written), "REGION: eu")
 	code, body = get(t, base+"/settings/base-config")
@@ -130,7 +130,7 @@ func TestAPIProjectSettings(t *testing.T) {
 
 	code, body = post(t, base+"/wiki?project=intraday", "", `{"id":"runbook","content":"# Runbook\n"}`)
 	require.Equal(t, http.StatusCreated, code, body)
-	require.FileExists(t, filepath.Join(in.home, "projects", "intraday", "wiki", "runbook.md"))
+	require.FileExists(t, filepath.Join(in.home, "namespaces", "intraday", "wiki", "runbook.md"))
 	code, body = get(t, base+"/wiki/page?project=intraday&path=runbook")
 	require.Equal(t, http.StatusOK, code, body)
 	code, body = get(t, base+"/wiki/page?path=runbook")
@@ -143,14 +143,14 @@ func TestAPIProjectSettings(t *testing.T) {
 // refusal names the DAG with its project.
 func TestAPICalendarInUseAcrossProjects(t *testing.T) {
 	t.Parallel()
-	in := newProjectsInstall(t)
+	in := newNamespacesInstall(t)
 	// The install has no library directory, which holds no DAGs then.
 	calendars := filepath.Join(in.home, "calendars")
 	require.NoError(t, os.MkdirAll(calendars, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(calendars, "trading-days.yaml"), []byte("holidays: []\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(in.home, "projects", "intraday", "settle.yaml"),
+	require.NoError(t, os.WriteFile(filepath.Join(in.home, "namespaces", "intraday", "settle.yaml"),
 		[]byte("calendar: trading-days\nschedule: \"0 9 * * *\"\nsteps:\n  - run: \"true\"\n"), 0o600))
-	server, base := startProjectsServer(t, in)
+	server, base := startNamespacesServer(t, in)
 	defer server.Stop()
 
 	code, body := authorized(t, http.MethodDelete, base+"/calendars/trading-days", "", "")
@@ -159,9 +159,9 @@ func TestAPICalendarInUseAcrossProjects(t *testing.T) {
 	require.FileExists(t, filepath.Join(calendars, "trading-days.yaml"))
 }
 
-// startProjectsServer starts dagu server on in and waits until every
-// project's stores are open.
-func startProjectsServer(t *testing.T, in projectsInstall) (*harness.Process, string) {
+// startNamespacesServer starts dagu server on in and waits until every
+// namespace's stores are open.
+func startNamespacesServer(t *testing.T, in namespacesInstall) (*harness.Process, string) {
 	t.Helper()
 	port := harness.FreePort(t)
 	server := in.dagu.StartWithEnv(in.env, "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
@@ -186,13 +186,13 @@ func startProjectsServer(t *testing.T, in projectsInstall) (*harness.Process, st
 // addresses the project's DAG.
 func TestAPILibraryRuns(t *testing.T) {
 	t.Parallel()
-	in := newProjectsInstall(t)
+	in := newNamespacesInstall(t)
 	in.writeDAG(t, "library/report.yaml")
 	library := filepath.Join(in.home, "library", "report.yaml")
-	in.run(t, "start", "--project", "intraday", "--run-id", "lib-1", library).ExpectExitCode(0)
-	require.NoError(t, os.WriteFile(filepath.Join(in.home, "projects", "intraday", "report.yaml"),
+	in.run(t, "start", "--namespace", "intraday", "--run-id", "lib-1", library).ExpectExitCode(0)
+	require.NoError(t, os.WriteFile(filepath.Join(in.home, "namespaces", "intraday", "report.yaml"),
 		[]byte("steps:\n  - id: own\n    run: \"true\"\n"), 0o600))
-	server, base := startProjectsServer(t, in)
+	server, base := startNamespacesServer(t, in)
 	defer server.Stop()
 
 	code, body := get(t, base+"/dag-runs/report/lib-1?project=intraday&library=true")
@@ -216,14 +216,14 @@ func TestAPILibraryRuns(t *testing.T) {
 // project, and one that names a project returns that project's alone.
 func TestAPISearchAcrossProjects(t *testing.T) {
 	t.Parallel()
-	in := newProjectsInstall(t)
-	server, base := startProjectsServer(t, in)
+	in := newNamespacesInstall(t)
+	server, base := startNamespacesServer(t, in)
 	defer server.Stop()
 
 	require.Equal(t, []string{"day-ahead/auction", "default/cleanup", "intraday/forecast"},
-		searchHits(t, base+"/search/dags?q=DAGU_PROJECT"))
+		searchHits(t, base+"/search/dags?q=DAGU_NAMESPACE"))
 	require.Equal(t, []string{"intraday/forecast"},
-		searchHits(t, base+"/search/dags?q=DAGU_PROJECT&project=intraday"))
+		searchHits(t, base+"/search/dags?q=DAGU_NAMESPACE&project=intraday"))
 }
 
 // searchHits returns the results of a DAG search as project/fileName.

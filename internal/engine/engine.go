@@ -49,7 +49,7 @@ func New(ctx context.Context, opts Options) (*Engine, error) {
 		return nil, err
 	}
 	applyOptions(cfg, opts)
-	if cfg.ProjectsEnabled {
+	if cfg.NamespacesEnabled {
 		// The engine keeps runs where v2 does and migrates nothing, while
 		// a server with projects on reads them from each project's state.
 		return nil, errors.New("the embedded engine does not support projects: turn experimental_projects off")

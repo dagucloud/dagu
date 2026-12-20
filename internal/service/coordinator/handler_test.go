@@ -1972,7 +1972,7 @@ func (s *failingDispatchTaskStore) HasOutstandingAttemptUncached(context.Context
 	return false, s.outstandingErr
 }
 
-func (*failingDispatchTaskStore) ProjectTask(context.Context, string) (*dispatch.DispatchTask, error) {
+func (*failingDispatchTaskStore) NamespaceTask(context.Context, string) (*dispatch.DispatchTask, error) {
 	return nil, nil
 }
 

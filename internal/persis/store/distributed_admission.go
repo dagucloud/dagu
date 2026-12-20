@@ -38,7 +38,7 @@ const (
 type dispatchAdmissionAttemptPayload struct {
 	Version          int                    `json:"version"`
 	QueueName        string                 `json:"queueName"`
-	Project          dispatch.ProjectScope  `json:"project,omitzero"`
+	Namespace        dispatch.ProjectScope  `json:"namespace,omitzero"`
 	AttemptKey       string                 `json:"attemptKey"`
 	AttemptID        string                 `json:"attemptId"`
 	DAGRun           ir.DAGRunRef           `json:"dagRun"`
@@ -57,7 +57,7 @@ type dispatchAdmissionAttemptPayload struct {
 type dispatchAdmissionSlotPayload struct {
 	Version          int                   `json:"version"`
 	QueueName        string                `json:"queueName"`
-	Project          dispatch.ProjectScope `json:"project,omitzero"`
+	Namespace        dispatch.ProjectScope `json:"namespace,omitzero"`
 	AttemptKey       string                `json:"attemptKey"`
 	AttemptID        string                `json:"attemptId"`
 	DAGRun           ir.DAGRunRef          `json:"dagRun"`
@@ -107,7 +107,7 @@ func (s *DispatchTaskStore) ReserveAdmission(
 	attemptPayload := dispatchAdmissionAttemptPayload{
 		Version:          dispatchAdmissionStoreVersion,
 		QueueName:        req.QueueName,
-		Project:          req.Project,
+		Namespace:        req.Project,
 		AttemptKey:       req.AttemptKey,
 		AttemptID:        req.AttemptID,
 		DAGRun:           req.DAGRun,
@@ -157,7 +157,7 @@ func (s *DispatchTaskStore) ReserveAdmission(
 			slotPayload := dispatchAdmissionSlotPayload{
 				Version:          dispatchAdmissionStoreVersion,
 				QueueName:        req.QueueName,
-				Project:          req.Project,
+				Namespace:        req.Project,
 				AttemptKey:       req.AttemptKey,
 				AttemptID:        req.AttemptID,
 				DAGRun:           req.DAGRun,
@@ -245,7 +245,7 @@ func (s *DispatchTaskStore) BindAdmission(ctx context.Context, req dispatch.Disp
 			return dispatch.ErrDispatchAdmissionConflict
 		}
 		if attemptPayload.QueueName != req.Task.QueueName ||
-			attemptPayload.Project != req.Task.Project ||
+			attemptPayload.Namespace != req.Task.Project ||
 			attemptPayload.AttemptKey != req.Task.AttemptKey ||
 			attemptPayload.AttemptID != "" && req.Task.AttemptID != "" && attemptPayload.AttemptID != req.Task.AttemptID {
 			return dispatch.ErrDispatchAdmissionConflict
@@ -432,7 +432,7 @@ func (s *DispatchTaskStore) validateAdmissionConfigured() error {
 }
 
 // dispatchAdmissionOccupancy counts the dispatched runs of queue. Two
-// projects' queues of the same name are apart.
+// namespaces' queues of the same name are apart.
 func (s *DispatchTaskStore) dispatchAdmissionOccupancy(
 	ctx context.Context,
 	queue admissionQueue,
@@ -771,7 +771,7 @@ func (s *DispatchTaskStore) listDispatchAdmissionSlots(
 		if err := persis.Decode(rec, &payload); err != nil {
 			return nil, fmt.Errorf("dispatch admission slot: decode %q: %w", rec.ID, err)
 		}
-		if payload.QueueName != queue.name || payload.Project != queue.scope || payload.ReservationToken == "" {
+		if payload.QueueName != queue.name || payload.Namespace != queue.scope || payload.ReservationToken == "" {
 			continue
 		}
 		slots[rec.ID] = payload
@@ -928,15 +928,16 @@ func dispatchAdmissionAttemptRecordID(attemptKey string) string {
 	return dispatchAdmissionAttemptsPrefix + distributedRecordKey(attemptKey)
 }
 
-// admissionQueue is a queue of one project's runs. Two projects' queues of
+// admissionQueue is a queue of one namespace's runs. Two namespaces' queues of
 // the same name hold separate slots.
 type admissionQueue struct {
 	scope dispatch.ProjectScope
 	name  string
 }
 
-// key names the queue's slots. The default project's own DAGs keep the key
-// of the queue name alone, which earlier releases sharing the store use.
+// key names the queue's slots. The default namespace's own DAGs keep the key
+// of the queue name alone, which earlier releases sharing the store use. The
+// key is persisted, so its "project" prefix is part of the stored format.
 func (q admissionQueue) key() string {
 	if q.scope == (dispatch.ProjectScope{}) {
 		return q.name

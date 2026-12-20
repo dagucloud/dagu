@@ -158,7 +158,7 @@ func TestPublicWebhooksOfEveryProject(t *testing.T) {
 
 	// A registered project whose unit stopped, here for its missing DAG
 	// directory, keeps its URLs, and its deliveries wait.
-	require.NoError(t, os.RemoveAll(filepath.Join(f.cfg.Paths.ProjectsDir, weather.Name)))
+	require.NoError(t, os.RemoveAll(filepath.Join(f.cfg.Paths.NamespacesDir, weather.Name)))
 	require.Eventually(t, func() bool { return !f.units.isRunning(weather.ID) }, 5*time.Second, 10*time.Millisecond)
 	all, err = every.ListComplete(context.Background())
 	require.NoError(t, err)
@@ -227,7 +227,7 @@ func TestPublicWebhooksWaitForEveryProject(t *testing.T) {
 	_, err := every.ListComplete(context.Background())
 	assert.Error(t, err)
 
-	require.NoError(t, os.RemoveAll(filepath.Join(f.cfg.Paths.ProjectsDir, sim.Name)))
+	require.NoError(t, os.RemoveAll(filepath.Join(f.cfg.Paths.NamespacesDir, sim.Name)))
 	f.awaitPasses(t, 2)
 	_, err = every.ListComplete(context.Background())
 	assert.NoError(t, err)

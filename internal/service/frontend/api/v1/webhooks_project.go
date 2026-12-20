@@ -16,9 +16,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	profilepkg "github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 )
@@ -75,7 +75,7 @@ func WithWebhookProjects(projects WebhookProjects) APIOption {
 // TriggerProjectWebhook triggers a run of the named project's DAG via its
 // webhook. It is not found while projects are off.
 func (a *API) TriggerProjectWebhook(ctx context.Context, request api.TriggerProjectWebhookRequestObject) (api.TriggerProjectWebhookResponseObject, error) {
-	if !a.config.ProjectsEnabled {
+	if !a.config.NamespacesEnabled {
 		return nil, &Error{
 			HTTPStatus: http.StatusNotFound,
 			Code:       api.ErrorCodeNotFound,
@@ -108,18 +108,18 @@ func (a *API) TriggerProjectWebhook(ctx context.Context, request api.TriggerProj
 
 // namedWebhookProject returns the project a per-project webhook URL names.
 func (a *API) namedWebhookProject(ctx context.Context, name string) (*WebhookProject, error) {
-	if strings.EqualFold(name, project.DefaultName) {
+	if strings.EqualFold(name, namespace.DefaultName) {
 		return a.defaultWebhookProject(), nil
 	}
 	var (
 		target *WebhookProject
-		err    = project.ErrNotFound
+		err    = namespace.ErrNotFound
 	)
 	if a.webhookProjects != nil {
 		target, err = a.webhookProjects.Get(ctx, name)
 	}
 	switch {
-	case errors.Is(err, project.ErrNotFound):
+	case errors.Is(err, namespace.ErrNotFound):
 		return nil, &Error{
 			HTTPStatus: http.StatusNotFound,
 			Code:       api.ErrorCodeNotFound,
@@ -142,7 +142,7 @@ func (a *API) namedWebhookProject(ctx context.Context, name string) (*WebhookPro
 // reaches: the one migration placed the DAG in while that DAG exists, and
 // otherwise the default project.
 func (a *API) legacyWebhookProject(ctx context.Context, dagName string) (*WebhookProject, error) {
-	if !a.config.ProjectsEnabled || a.webhookProjects == nil {
+	if !a.config.NamespacesEnabled || a.webhookProjects == nil {
 		return a.defaultWebhookProject(), nil
 	}
 	target, err := a.webhookProjects.Migrated(ctx, dagName)
@@ -165,7 +165,7 @@ func (a *API) legacyWebhookProject(ctx context.Context, dagName string) (*Webhoo
 // refuseLibraryDAG reports a library DAG as not found while projects are
 // on, since no webhook URL addresses a library DAG's runs in a project.
 func (a *API) refuseLibraryDAG(ctx context.Context, dag *ir.DAG) error {
-	if !a.config.ProjectsEnabled || a.webhookProjects == nil {
+	if !a.config.NamespacesEnabled || a.webhookProjects == nil {
 		return nil
 	}
 	library, err := a.webhookProjects.Library(ctx, dag.Location)
@@ -183,7 +183,7 @@ func (a *API) refuseLibraryDAG(ctx context.Context, dag *ir.DAG) error {
 func (a *API) defaultWebhookProject() *WebhookProject {
 	logDir, artifactDir := a.runDirs()
 	return &WebhookProject{
-		Name:             project.DefaultName,
+		Name:             namespace.DefaultName,
 		DAGRepository:    a.dagRepository,
 		DAGRunRepository: a.dagRunRepository,
 		DAGRunManager:    a.dagRunMgr,
