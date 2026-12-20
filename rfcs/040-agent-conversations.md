@@ -6,9 +6,9 @@
   (model connections and adapters), and Spec 031 (human tasks)
 - **Used by:** [RFC 039](039-sandboxed-agent-sessions.md) (sandboxed agent
   sessions)
-- **Affected areas:** `spec` (`with.chat`, `with.conversation`, and
-  `with.flags`), `ir` (conversation records), `runtime` (turns, waiting,
-  retry), `agentcli` (provider conversations), `runtime/builtin/agent`,
+- **Affected areas:** `spec` (`with.chat` and `with.conversation`), `ir`
+  (conversation records), `runtime` (turns, waiting, retry), `agentcli`
+  (provider conversations), `runtime/builtin/agent`,
   `runtime/builtin/harness`, `service/worker`, `api/v1`, `ui`, `specs`,
   `conformance`, and `docs`
 
@@ -36,11 +36,10 @@ runs, and the run waits as it waits for a human task.
   `--no-session-persistence`, `codex` runs with `--ephemeral`, and the
   configuration directory of an attempt is removed with the attempt
   (Spec 091). Context passes between steps only through outputs.
-- `with.session` continues an ACP session only through an ID that the DAG
-  carries by hand (Spec 067), and only for ACP agents.
-- `harness.run` passes each `with` key that it does not define to the CLI
-  as a flag (Spec 067). A new key, such as `chat`, would reach the CLI of an
-  older release as `--chat`.
+- A DAG continues a session only through an ID that it carries by hand:
+  `with.session` for an ACP agent, or `--resume` in `with.args` of a
+  `harness.run` step (Spec 067). Nothing ties the session to its run, so
+  two runs can continue the same one.
 
 ## Goals
 
@@ -50,7 +49,6 @@ runs, and the run waits as it waits for a human task.
 3. Waiting for a person holds no process and no worker slot.
 4. Conversations work on the server's host and on workers, and RFC 039
    builds isolation on them.
-5. `harness.run` takes CLI flags only from an explicit list.
 
 ## Non-goals
 
@@ -125,26 +123,15 @@ steps:
   refuse both, since every step would share them.
 - Steps that name one conversation use the same provider.
 - In a chat or conversation step, these are validation errors:
-  `with.session`, a flag that selects or turns off a session of the
-  provider (such as `--resume`, `--continue`, `--session-id`, or
-  `--no-session-persistence` for `claude`), and `fallback`, since a
-  fallback provider has another conversation.
+  `with.session`; `fallback`, since a fallback provider has another
+  conversation; and an option of the CLI that the provider's adapter
+  refuses (see [Providers](#providers)).
 - `output_schema` is a validation error in a chat step.
 - Steps of one DAG that name the same conversation must be ordered by
   `depends`. Two that could run at once are a validation error.
 
-### Flags of `harness.run`
-
-- `with.flags` is a list of arguments that Dagu passes to the CLI as
-  written, where the flags from keys go today. A step's `flags` follow those
-  of DAG-level `harness:` defaults.
-- The checks that Spec 067 makes on flags from keys apply to `flags`, and
-  so does the refusal of session flags above.
-- A `with` key that Dagu does not define is deprecated. It still becomes a
-  flag, and `dagu validate` warns and prints the `flags` entry to use
-  instead. A later release refuses it.
-- `chat` and `conversation` are keys that Dagu defines, so they never
-  become flags.
+`chat` and `conversation` are keys of `harness.run` (Spec 067). They never
+pass to the CLI, and a config with `with.args` can hold them.
 
 ### Chat steps
 
@@ -194,24 +181,43 @@ conversation.
 
 A provider supports conversations when its adapter declares:
 
-1. how to start a turn that continues a conversation by ID, and how the
-   provider reports the ID of a new conversation;
-2. which files hold a conversation;
-3. how to place those files for a turn in another working directory.
+1. how a turn starts a conversation, and how one continues it by ID;
+2. how Dagu learns the ID of a new conversation, by a means that the
+   step's options cannot change;
+3. which files hold a conversation, and how to place them for a turn in
+   another working directory;
+4. the options of the CLI that a conversation step refuses: those that
+   select, fork, or turn off a session, or move the CLI to another working
+   directory.
 
-The first providers are `claude` and `codex`, in `agent.run` and in
-`harness.run`:
+The first providers are `claude` and `codex`:
 
-| Provider | Continue | Files of a conversation |
-| --- | --- | --- |
-| `claude` | `--resume <id>`, without `--no-session-persistence` | Its file under `projects/` of the CLI's configuration directory, in the folder named for the working directory |
-| `codex` | `exec resume <id>`, without `--ephemeral` | Its rollout file under `sessions/` of `CODEX_HOME` |
+| Provider | Start | Continue | Refused options, for example | Files of a conversation |
+| --- | --- | --- | --- | --- |
+| `claude` | `--session-id <id>`, an ID that Dagu picks | `--resume <id>` | `--resume`, `--continue`, `--session-id`, `--fork-session`, `--no-session-persistence`, `--worktree` | Its file under `projects/` of the CLI's configuration directory, in the folder named for the working directory |
+| `codex` | The ID of the one rollout file in the attempt's `CODEX_HOME` | `resume <id>` and the prompt, after every option | `--ephemeral`, `--worktree`, `--cloud` | Its rollout file under `sessions/` of `CODEX_HOME` |
+
+In `agent.run`, Dagu builds every option, and a conversation step leaves
+out `--no-session-persistence` of `claude` and `--ephemeral` of `codex`. In
+`harness.run`, the step's `with.args` keep their place among the options
+(Spec 067), and the adapter adds the arguments of the conversation where
+its CLI takes them.
+
+Dagu reads the options of a conversation step as Spec 067 reads them for
+the settings of MCP servers: each key that becomes a flag, as its flag, and
+each long option in `with.args`, by name. It refuses each short option,
+such as `-r`, since it cannot tell which setting one names, and the error
+asks for the long form.
 
 In `agent.run`, the configuration directory is the attempt's own (Spec 093).
 In `harness.run`, the CLI keeps its own configuration directory, so a
 subscription sign-in still works. In both, Dagu places the conversation's
 files in that directory before a turn, and moves them to the
 conversation's directory on the host after the turn.
+
+In `harness.run`, `codex` shares `CODEX_HOME` with other runs, so a new
+rollout file there does not show which conversation it holds (see
+[Open questions](#open-questions)).
 
 Exact flags and paths belong to Specs 091 and 067. An adapter that follows a
 new CLI version updates its declaration.
@@ -280,9 +286,8 @@ lists its waiting chat steps, as it lists waiting human tasks.
 
 | Event | Result |
 | --- | --- |
-| `chat` or `conversation` with an unsupported provider or in DAG-level defaults, steps of one conversation with different providers, or `with.session`, a session flag, `fallback`, or `output_schema` where they are refused | Validation error |
+| `chat` or `conversation` with an unsupported provider or in DAG-level defaults, steps of one conversation with different providers, or `with.session`, `fallback`, `output_schema`, an option that the adapter refuses, or a short option where they are refused | Validation error |
 | Two steps of one conversation that could run at once | Validation error |
-| A `harness.run` key that Dagu does not define | Validation warning. It still becomes a flag |
 | A message, approval, or rejection while a turn runs or after the step ended | `409` |
 | A turn fails | The step fails, and its retry policy applies |
 | A turn that starts on another host than the conversation's | The turn fails, naming both hosts |
@@ -312,13 +317,14 @@ lists its waiting chat steps, as it lists waiting human tasks.
 ## Compatibility and rollout
 
 - `agent.run` has a closed `with`, so an older binary rejects `chat` and
-  `conversation`. An older binary passes them to a `harness.run` CLI as
-  `--chat` and `--conversation`, which `claude` and `codex` reject as
-  unknown, so the step fails instead of running without them.
+  `conversation`.
+- In `harness.run`, an older binary with `with.args` refuses `chat` and
+  `conversation` beside `args` when the DAG loads. Without `args`, an older
+  binary passes them to the CLI as `--chat` and `--conversation`, which
+  `claude` and `codex` reject as unknown, so the step fails instead of
+  running without them.
 - Steps without them keep their behavior. `agent.run` stays stateless for
-  them, and `with.session` keeps its meaning.
-- Undefined `harness.run` keys keep working, with a warning, until a later
-  release refuses them.
+  them, and `with.session` and `with.args` keep their meaning.
 - A worker of an older release does not report conversation support, and
   the coordinator sends DAG-runs with chat or conversation steps only to
   workers that report it.
@@ -328,10 +334,12 @@ lists its waiting chat steps, as it lists waiting human tasks.
 
 Phases:
 
-1. `with.flags` and the deprecation warning.
-2. Chat steps for `claude` and `codex` in `agent.run` and `harness.run`, on
-   the server's host and on workers, with the API, the CLI, and the UI.
-3. Conversations across steps.
+1. Chat steps for `claude` in `agent.run` and `harness.run`, and for
+   `codex` in `agent.run`, on the server's host and on workers, with the
+   API, the CLI, and the UI.
+2. Conversations across steps.
+3. `codex` in `harness.run`, once Dagu can learn the ID of its new
+   conversation.
 4. Sandbox hosts, in RFC 039.
 
 ## Security
@@ -343,6 +351,9 @@ Phases:
   the DAG and is audited. Approvals and rejections are audited too.
 - Whatever influenced the agent stays in its conversation for later turns.
   It never crosses root runs.
+- A conversation step refuses session options, so it cannot continue a
+  conversation of another run by ID. Other steps on the host run as the
+  same user and can read the files, as today. RFC 039 isolates them.
 - Replies are untrusted text, shown as plain text.
 - Conversation files on the host are readable only by the host's Dagu user.
 
@@ -365,10 +376,10 @@ Phases:
   so do two with different providers.
 - A retry after a failed turn sees the conversation and files of the failed
   attempt.
-- `with.session`, `--resume`, `fallback`, or `output_schema` where refused
-  fails validation.
-- A `harness.run` step with `flags` passes them as written. An undefined key
-  still becomes a flag, and `dagu validate` warns.
+- `with.session`, `fallback`, `output_schema`, or `--resume` in
+  `with.args` or as a key, where refused, fails validation. `-r` fails with
+  an error that asks for the long form.
+- A `harness.run` chat step passes its `with.args` on every turn.
 - Prompts and replies are masked in the API, and reading them needs the
   permission to read logs.
 
@@ -404,20 +415,21 @@ Phases:
 
 - An agent step can wait for a person, which agents and workflows must
   expect.
-- Dagu must know where each provider keeps its conversations. A CLI update
-  that moves them breaks continuation until the adapter follows. Adapters
+- Dagu must know where each provider keeps its conversations and which
+  options change that. A CLI update that moves them or adds such an option
+  breaks continuation or its refusal until the adapter follows. Adapters
   pin CLI versions (Spec 093).
 - A conversation lives on one host until its root run ends. When the host is
   lost, the conversation is lost.
-- DAGs that pass flags as `harness.run` keys must move them to `flags`
-  before a later release refuses them.
 
 ## Open questions
 
-1. Structured output for a chat step: a final turn under `output_schema`
+1. How Dagu learns the ID of a new `codex` conversation in `harness.run`,
+   where `CODEX_HOME` is shared with other runs and `with.args` can change
+   the CLI's output.
+2. Structured output for a chat step: a final turn under `output_schema`
    when the person approves.
-2. Interrupting a turn that runs.
-3. Conversations that span root runs, for long-lived agents.
-4. More providers, ACP agents, and managed OpenCode.
-5. Keeping a conversation when its host is lost.
-6. The release that refuses undefined `harness.run` keys.
+3. Interrupting a turn that runs.
+4. Conversations that span root runs, for long-lived agents.
+5. More providers, ACP agents, and managed OpenCode.
+6. Keeping a conversation when its host is lost.
