@@ -111,17 +111,8 @@ func validateChatSteps(dag *ir.DAG) ir.ErrorList {
 			// agent.run builds every option of the CLI itself.
 			return
 		}
-		config := step.ExecutorConfig.Config
-		for _, key := range adapter.Refused.Keys(config) {
-			add("with."+key, agentcli.ConversationOptionConflict(key))
-		}
-		for _, key := range ir.HarnessMCPSwitchValues(config) {
-			add("with."+key, fmt.Errorf("option_conflict: a value of option %q starts with \"-\", which the CLI can read as an option that selects, forks, or turns off a session, which a chat step decides", key))
-		}
-		// A malformed args fails the load elsewhere.
-		args, _ := ir.HarnessArgs(config)
-		for _, option := range adapter.Refused.Args(args) {
-			add("with."+ir.HarnessArgsKey, agentcli.ConversationArgConflict(option))
+		for _, conflict := range adapter.OptionConflicts(step.ExecutorConfig.Config) {
+			add("with."+conflict.Key, conflict.Err)
 		}
 		if step.Container != nil || dag.Container != nil {
 			add("container", errors.New("a harness.run chat step cannot run in a container; its conversation is placed on the host"))

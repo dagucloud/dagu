@@ -57,10 +57,11 @@ func init() {
 			ToolCalls:     streamCalls,
 		},
 		Conversation: &Conversation{
-			NewID: derivedConversationID,
-			Place: claudeConversationPlace,
-			Files: claudeConversationFiles,
-			Args:  claudeTurnArgs,
+			NewID:   derivedConversationID,
+			Place:   claudeConversationPlace,
+			Files:   claudeConversationFiles,
+			Discard: claudeSessionState,
+			Args:    claudeTurnArgs,
 			// --resume-session-at rewinds the session, --from-pr and
 			// --teleport resume another one, and --cloud,
 			// --environment, and --bg run one away from the files of the
@@ -358,13 +359,35 @@ const (
 	claudeMaxProjectFolder = 200
 )
 
-// claudeSessionEnv are the variables of Claude Code 2.1.353 that resume
-// another session or its transcript, fork each message into a new session,
-// run the session remotely, or move it to another working directory.
+// claudeSessionEnv are the variables of Claude Code 2.1.353 that, by their
+// names, resume another session, its transcript, or its interrupted turn,
+// fork each message into a new session, keep the task list in a shared
+// list, run the session remotely, or move it to another working directory.
+// The list is best-effort: Claude Code does not document them.
 var claudeSessionEnv = []string{
-	"CLAUDE_CODE_RESUME_FROM_SESSION", "CLAUDE_CODE_RESUME_TRANSCRIPT_PATH", "CLAUDE_CODE_FORK_EACH_MESSAGE",
+	"CLAUDE_CODE_RESUME_FROM_SESSION", "CLAUDE_CODE_RESUME_TRANSCRIPT_PATH", "CLAUDE_CODE_RESUME_INTERRUPTED_TURN",
+	"CLAUDE_CODE_FORK_EACH_MESSAGE", "CLAUDE_CODE_TASK_LIST_ID",
 	"CLAUDE_CODE_REMOTE", "CLAUDE_CODE_REMOTE_SESSION_ID", "CLAUDE_CODE_TELEPORT_MOVE",
 	"CLAUDE_CODE_HOST_WORKTREE", "CLAUDE_CODE_LAZY_WORKTREE",
+}
+
+// claudeSessionStateDirs are the folders of the config directory in which
+// Claude Code keeps state of a session outside its transcript, each in a
+// folder named by the session ID: the environment that hooks give the
+// session, the copies of files from before the agent edited them, and the
+// task list. A resumed session needs none of them: the transcript holds
+// every message, and the copies serve only an interactive rewind. They hold
+// content of the working directory, so no turn keeps them.
+var claudeSessionStateDirs = []string{"session-env", "file-history", "tasks"}
+
+// claudeSessionState returns the folders of the state of session id that
+// no turn keeps.
+func claudeSessionState(id string) []string {
+	dirs := make([]string, len(claudeSessionStateDirs))
+	for i, dir := range claudeSessionStateDirs {
+		dirs[i] = dir + "/" + id
+	}
+	return dirs
 }
 
 // claudeTurnArgs returns the arguments of turn: --session-id for the turn
@@ -398,7 +421,7 @@ func claudeConversationPlace(env []string, workDir string) (Placement, error) {
 	if !claudeProjectDirName(folder) {
 		folder = claudeProjectFolder(dir)
 	}
-	return Placement{Dir: filepath.Join(config, claudeProjectsDir, folder), WorkDir: dir}, nil
+	return Placement{Dir: filepath.Join(config, claudeProjectsDir, folder), WorkDir: dir, StateDir: config}, nil
 }
 
 // claudeProjectDirName reports whether claude takes name, the value of

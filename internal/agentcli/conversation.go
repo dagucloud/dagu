@@ -32,6 +32,10 @@ type Conversation struct {
 	// folder of Placement.Dir after the first turn, holds. It is set when
 	// NewID is nil.
 	FindID func(fsys fs.FS) (string, error)
+	// IDOf returns the ID of the one conversation that names, the slash
+	// paths that Files returned for it, belong to. It is set when NewID is
+	// nil.
+	IDOf func(names []string) (string, error)
 	// Place returns where a turn keeps the conversation files when its CLI
 	// runs with the environment env in workDir, the working directory of
 	// the step.
@@ -39,6 +43,11 @@ type Conversation struct {
 	// Files returns the sorted slash paths of the regular files of
 	// conversation id in fsys, the folder of Placement.Dir.
 	Files func(fsys fs.FS, id string) ([]string, error)
+	// Discard returns the slash paths, in Placement.StateDir, of the
+	// folders of conversation id that hold state of one turn, which no turn
+	// keeps and every turn removes. It is nil for a CLI with no such
+	// folder.
+	Discard func(id string) []string
 	// Args returns the arguments of turn, which harness.run adds after its
 	// other arguments. It is nil for a CLI whose conversations only
 	// agent.run holds, which then builds the arguments from Input.Turn.
@@ -89,6 +98,9 @@ type Placement struct {
 	// working directory of the step, in the form from which the CLI names
 	// Dir. A CLI that runs elsewhere may keep its files in another folder.
 	WorkDir string
+	// StateDir is the folder of the paths that Conversation.Discard
+	// returns, or "" for a CLI with none.
+	StateDir string
 }
 
 // Turn is the turn of a conversation that an attempt runs.
@@ -99,6 +111,36 @@ type Turn struct {
 	// Resume reports that earlier turns started the conversation, whose
 	// files the attempt placed in Placement.Dir.
 	Resume bool
+}
+
+// OptionConflict is an option of a harness.run chat step that the
+// conversation adapter refuses.
+type OptionConflict struct {
+	// Key is the key of the option in the with of the step.
+	Key string
+	Err error
+}
+
+// OptionConflicts returns the options of config, the with of a harness.run
+// chat step, that can select, fork, or turn off a session of the CLI: a
+// refused key, a value that starts with "-", which the CLI can read as an
+// option, and a refused option in args. The load checks the written
+// values, and a turn checks the values that references resolved to.
+func (c *Conversation) OptionConflicts(config map[string]any) []OptionConflict {
+	var conflicts []OptionConflict
+	for _, key := range c.Refused.Keys(config) {
+		conflicts = append(conflicts, OptionConflict{Key: key, Err: ConversationOptionConflict(key)})
+	}
+	for _, key := range ir.HarnessMCPSwitchValues(config) {
+		conflicts = append(conflicts, OptionConflict{Key: key, Err: fmt.Errorf(
+			"option_conflict: a value of option %q starts with \"-\", which the CLI can read as an option that %s", key, conversationRefusedWhat)})
+	}
+	// A malformed args fails the load elsewhere.
+	args, _ := ir.HarnessArgs(config)
+	for _, option := range c.Refused.Args(args) {
+		conflicts = append(conflicts, OptionConflict{Key: ir.HarnessArgsKey, Err: ConversationArgConflict(option)})
+	}
+	return conflicts
 }
 
 // ConversationOptionConflict is the option_conflict error of key, a key that

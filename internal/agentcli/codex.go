@@ -68,6 +68,7 @@ func init() {
 		// shared CODEX_HOME does not show which rollout file a turn wrote.
 		Conversation: &Conversation{
 			FindID: codexFindID,
+			IDOf:   codexIDOf,
 			Place:  codexConversationPlace,
 			Files:  codexConversationFiles,
 			// --remote keeps the session in another app server.
@@ -621,9 +622,15 @@ func codexFindID(fsys fs.FS) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return codexIDOf(files)
+}
+
+// codexIDOf returns the ID of the one conversation whose rollout files
+// names holds.
+func codexIDOf(names []string) (string, error) {
 	var ids []string
-	for _, rel := range files {
-		if id, _ := codexRolloutID(rel); !slices.Contains(ids, id) {
+	for _, rel := range names {
+		if id, ok := codexRolloutID(rel); ok && !slices.Contains(ids, id) {
 			ids = append(ids, id)
 		}
 	}
