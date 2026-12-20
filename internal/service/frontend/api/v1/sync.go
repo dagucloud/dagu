@@ -218,6 +218,10 @@ func (a *API) SyncPublishAll(ctx context.Context, req api.SyncPublishAllRequestO
 
 	result, err := a.syncService.PublishAll(ctx, message, itemIDs)
 	if err != nil {
+		if apiErr, ok := errors.AsType[*Error](err); ok {
+			// A project's git sync answers with its own error.
+			return nil, apiErr
+		}
 		if gitsync.IsNotEnabled(err) {
 			return nil, errSyncNotConfigured
 		}

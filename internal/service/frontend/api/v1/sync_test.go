@@ -5,6 +5,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -425,6 +426,27 @@ func TestSyncPublishAll_Validation(t *testing.T) {
 		require.ErrorAs(t, err, &apiErr)
 		assert.Equal(t, http.StatusBadRequest, apiErr.HTTPStatus)
 		assert.Contains(t, apiErr.Message, "not tracked")
+	})
+
+	// A project's git sync that is off answers with its own message, and is
+	// also gitsync.ErrNotEnabled.
+	t.Run("keeps a project's answer for its git sync being off", func(t *testing.T) {
+		t.Parallel()
+
+		off := &Error{Code: apigen.ErrorCodeInternalError, Message: "git sync is off for project ops", HTTPStatus: http.StatusServiceUnavailable}
+		a := newSyncAPIForTest(&mockSyncService{
+			publishAllFn: func(_ context.Context, _ string, _ []string) (*gitsync.SyncResult, error) {
+				return nil, errors.Join(off, gitsync.ErrNotEnabled)
+			},
+		})
+
+		_, err := a.SyncPublishAll(context.Background(), apigen.SyncPublishAllRequestObject{
+			Body: &apigen.SyncPublishAllRequest{ItemIds: ptrOf([]string{"etl"})},
+		})
+
+		var apiErr *Error
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, off, apiErr)
 	})
 
 	t.Run("maps invalid DAG ID error from service to 400", func(t *testing.T) {
