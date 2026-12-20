@@ -137,9 +137,9 @@ type PullPreview struct {
 	// InventoriesChange reports that the pull would change the node
 	// inventories to match the inventory file of the branch.
 	InventoriesChange bool
-	// FirstPull reports that no pull has cloned the branch yet. The
-	// first pull takes every file of the branch, which the preview does
-	// not list, and the commit fields are empty.
+	// FirstPull reports that no pull has completed yet. The first pull
+	// takes every file of the branch, which the preview does not list, and
+	// the commit fields are empty.
 	FirstPull bool
 }
 
@@ -913,17 +913,17 @@ func (s *serviceImpl) DiscardItems(ctx context.Context, items []ItemRevision, dr
 	}
 
 	seen := make(map[string]struct{}, len(items))
-	type target struct {
-		restore  *itemRestore
-		revision string
-	}
-	var targets []target
+	var targets []*itemRestore
 	var planned []PlannedItem
 	var stale []ItemView
+	var dagIDs []string
 	for _, pinned := range items {
 		item, err := s.checkedLocalItem(state, pinned, seen)
 		if err != nil {
 			return nil, err
+		}
+		if item.kind == SyncItemKindDAG {
+			dagIDs = append(dagIDs, item.id)
 		}
 		if item.revision != pinned.Revision {
 			stale = append(stale, item.view())
@@ -946,7 +946,7 @@ func (s *serviceImpl) DiscardItems(ctx context.Context, items []ItemRevision, dr
 			if err != nil {
 				return nil, err
 			}
-			targets = append(targets, target{restore: restore, revision: pinned.Revision})
+			targets = append(targets, restore)
 			entry.Operation = ItemOperationRestore
 			if dryRun && !entry.Binary {
 				entry.setContent(item.content, restore.content)
@@ -961,34 +961,29 @@ func (s *serviceImpl) DiscardItems(ctx context.Context, items []ItemRevision, dr
 		return planned, nil
 	}
 
-	var dagIDs []string
-	for _, t := range targets {
-		if t.restore.itemState.Kind == SyncItemKindDAG {
-			dagIDs = append(dagIDs, t.restore.id)
-		}
-	}
 	checkedAt := time.Now()
 	var written int
-	// The DAG files stay locked from the second revision check through the
-	// writes, so a save in between is neither missed nor overwritten.
+	// Every selected DAG file stays locked from the second revision check
+	// through the writes, so a save in between is neither missed nor
+	// overwritten.
 	err = s.withDAGLocks(ctx, SyncItemKindDAG, func() error {
-		for _, t := range targets {
-			now, err := s.readLocalItem(state, t.restore.id)
+		for _, pinned := range items {
+			now, err := s.checkedLocalItem(state, pinned, map[string]struct{}{})
 			if err != nil {
 				return err
 			}
-			if now.revision != t.revision {
+			if now.revision != pinned.Revision {
 				stale = append(stale, now.view())
 			}
 		}
 		if len(stale) > 0 {
 			return &StaleRevisionError{Items: stale}
 		}
-		for _, t := range targets {
-			if err := s.writeRestore(t.restore); err != nil {
+		for _, restore := range targets {
+			if err := s.writeRestore(restore); err != nil {
 				return err
 			}
-			s.recordRestore(state, t.restore, checkedAt)
+			s.recordRestore(state, restore, checkedAt)
 			written++
 		}
 		return nil
@@ -1020,9 +1015,14 @@ func (s *serviceImpl) PreviewPull(ctx context.Context) (*PullPreview, error) {
 		return nil, s.excludedErr
 	}
 	preview := &PullPreview{Branch: s.cfg.Branch, Repository: DisplayURL(s.cfg.Repository)}
-	if !s.gitClient.IsCloned() {
+	state, err := s.stateManager.GetState()
+	if err != nil {
+		return nil, err
+	}
+	if !s.gitClient.IsCloned() || state.LastSyncCommit == "" {
 		// Only a pull clones, and publishes need the clone a pull made, so
-		// a preview leaves the first pull to that pull.
+		// a preview leaves the first pull to that pull. A pull that cloned
+		// and then failed has synced nothing either.
 		preview.FirstPull = true
 		return preview, nil
 	}
@@ -1038,10 +1038,6 @@ func (s *serviceImpl) PreviewPull(ctx context.Context) (*PullPreview, error) {
 		return nil, err
 	}
 	preview.HeadCommit, preview.RemoteCommit = head, remote
-	state, err := s.stateManager.GetState()
-	if err != nil {
-		return nil, err
-	}
 
 	seen := map[string]struct{}{}
 	for _, repoPath := range paths {
@@ -1138,6 +1134,18 @@ func (s *serviceImpl) pullWouldConflict(state *State, repoItem repoSyncItem, rem
 	if err != nil {
 		return false, err
 	}
-	executable := file.Mode == filemode.Executable
-	return content != string(item.content) || (isFileKind(item.kind) && executable != item.executable), nil
+	if content != string(item.content) {
+		return true, nil
+	}
+	if !isFileKind(item.kind) {
+		return false, nil
+	}
+	// As in a pull, only a synced baseline knows the bit where file modes
+	// do not keep it, as on Windows; otherwise the remote's counts.
+	remoteExecutable := file.Mode == filemode.Executable
+	fallback := remoteExecutable
+	if item.recorded != nil && item.recorded.LastSyncedHash != "" {
+		fallback = item.recorded.LastSyncedExecutable
+	}
+	return executableMode(item.info.Mode(), fallback) != remoteExecutable, nil
 }

@@ -117,8 +117,9 @@ Rules:
   keep it as a conflict: a local edit that differs from the remote version
   in content or execute bit, or that the remote deleted. A missing item is
   restored, not a conflict. It changes no local file.
-- Before the first pull, a preview reports `firstPull: true` and lists no
-  items: only a pull clones the branch.
+- Until a pull completes, a preview reports `firstPull: true` and lists no
+  items: only a pull clones the branch, and a pull that cloned it and then
+  failed synced nothing.
 - With an inventory path, a preview reports `inventoriesChange: true` when
   the pull would change the node inventories to match the branch's
   inventory file, and fails as the pull would when that file is missing or
@@ -132,10 +133,10 @@ Rules:
   `modified` item to the version synced last, a `conflict` to the remote
   version, and a `missing` item to its file. An item the remote deleted is
   removed. A `synced` item is left as it is.
-- Every listed item is checked and read before any is written, and the
-  revisions are checked again while the DAG files are locked for the
-  writes. A stale item fails the call with `stale_revision` and nothing is
-  written.
+- Every listed item is checked and read before any is written, and every
+  listed revision is checked again while the listed DAG files are locked
+  for the writes. A stale item fails the call with `stale_revision` and
+  nothing is written.
 - An `untracked` item has no version on the branch and fails with
   `invalid_tool_input`.
 - `discard` with `mode: preview` returns what each item would become and
@@ -177,7 +178,7 @@ Structured output:
 | `committed` | `publish` apply. | Boolean. |
 | `commit`, `commitUrl` | `publish` apply that committed. | The commit, and its page for a repository on `github.com`. |
 | `headCommit`, `remoteCommit` | `pull` preview after the first pull. | The clone's commit and the remote branch's. |
-| `firstPull` | `pull` preview before the first pull. | `true`. |
+| `firstPull` | `pull` preview before a pull completed. | `true`. |
 | `inventoriesChange` | `pull` preview that would change the node inventories. | `true`. |
 | `synced`, `deleted`, `conflicts` | `pull` apply. | Arrays of item IDs. |
 | `project` | While projects are on and the call names one. | The project. |

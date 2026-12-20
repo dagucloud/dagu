@@ -4,6 +4,7 @@
 package gitsync_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -230,14 +231,29 @@ func (e changeSetTest) conflict(t *testing.T) string {
 	t.Helper()
 	e.writeDAG(t, "a", "steps: [local edit]\n")
 	remote := commitPullExternalTestFile(t, e.seedRepo, e.seedPath, "a.yaml", "steps: [remote edit]\n", "remote edit")
-	require.NoError(t, e.seedRepo.Push(&git.PushOptions{
-		RemoteName: "upstream",
-		RefSpecs:   []gitconfig.RefSpec{"refs/heads/main:refs/heads/main"},
-	}))
+	e.push(t)
 	result, err := e.svc.Pull(e.ctx)
 	require.NoError(t, err)
 	require.Contains(t, result.Conflicts, "a")
 	return remote.String()
+}
+
+// push sends the seed repository's commits to the remote.
+func (e changeSetTest) push(t *testing.T) {
+	t.Helper()
+	require.NoError(t, e.seedRepo.Push(&git.PushOptions{
+		RemoteName: "upstream",
+		RefSpecs:   []gitconfig.RefSpec{"refs/heads/main:refs/heads/main"},
+	}))
+}
+
+// service returns another service of the test's configuration over
+// dagsDir and dataDir.
+func (e changeSetTest) service(t *testing.T, dagsDir, dataDir string, opts ...gitsync.ServiceOption) gitsync.Service {
+	t.Helper()
+	cfg, err := e.svc.GetConfig(e.ctx)
+	require.NoError(t, err)
+	return gitsync.NewService(cfg, dagsDir, filepath.Join(dagsDir, "wiki"), e.calendarsDir, dataDir, opts...)
 }
 
 func parentHashes(commit *object.Commit) []string {
@@ -258,10 +274,7 @@ func TestPreviewPullMarksConflicts(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "b.yaml")))
 	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "a.yaml", "steps: [remote edit]\n", "remote edit")
 	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "b.yaml", "steps: [remote]\n", "remote b")
-	require.NoError(t, env.seedRepo.Push(&git.PushOptions{
-		RemoteName: "upstream",
-		RefSpecs:   []gitconfig.RefSpec{"refs/heads/main:refs/heads/main"},
-	}))
+	env.push(t)
 
 	preview, err := env.svc.PreviewPull(env.ctx)
 
@@ -278,10 +291,8 @@ func TestPreviewPullBeforeFirstPull(t *testing.T) {
 	t.Parallel()
 
 	env := newChangeSetTest(t)
-	cfg, err := env.svc.GetConfig(env.ctx)
-	require.NoError(t, err)
 	dataDir := filepath.Join(t.TempDir(), "data")
-	fresh := gitsync.NewService(cfg, filepath.Join(t.TempDir(), "dags"), "", "", dataDir)
+	fresh := env.service(t, filepath.Join(t.TempDir(), "dags"), dataDir)
 
 	preview, err := fresh.PreviewPull(env.ctx)
 
@@ -289,6 +300,50 @@ func TestPreviewPullBeforeFirstPull(t *testing.T) {
 	assert.True(t, preview.FirstPull)
 	assert.Empty(t, preview.Items)
 	assert.NoDirExists(t, filepath.Join(dataDir, "gitsync", "repo"))
+}
+
+// A first pull that cloned the branch and then failed synced nothing, so
+// the next pull still takes every file, as the preview says.
+func TestPreviewPullAfterFailedFirstPull(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t)
+	// A branch with both Wiki folders fails a pull right after its clone.
+	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "wiki/home.md", "# Home\n", "add wiki")
+	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "docs/home.md", "# Home\n", "add docs")
+	env.push(t)
+	fresh := env.service(t, filepath.Join(t.TempDir(), "dags"), filepath.Join(t.TempDir(), "data"))
+	_, err := fresh.Pull(env.ctx)
+	require.ErrorContains(t, err, "Wiki directories")
+
+	preview, err := fresh.PreviewPull(env.ctx)
+
+	require.NoError(t, err)
+	assert.True(t, preview.FirstPull)
+}
+
+// A discard checks every listed item again while the DAG files are locked
+// for its writes, so a save of a listed synced DAG that lands before the
+// locks leaves every file as it is.
+func TestDiscardItemsRechecksEveryItemUnderLocks(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t)
+	env.writeDAG(t, "a", "steps: [local edit]\n")
+	items := env.revisions(t, "a", "b")
+	saveB := func(_ context.Context, _ []string, fn func() error) error {
+		env.writeDAG(t, "b", "steps: [saved meanwhile]\n")
+		return fn()
+	}
+	svc := env.service(t, env.dagsDir, env.dataDir, gitsync.WithDAGFileLocks(saveB))
+
+	_, err := svc.DiscardItems(env.ctx, items, false)
+
+	stale, ok := errors.AsType[*gitsync.StaleRevisionError](err)
+	require.True(t, ok, "error = %v", err)
+	require.Len(t, stale.Items, 1)
+	assert.Equal(t, "b", stale.Items[0].ID)
+	assert.Equal(t, "steps: [local edit]\n", readPullExternalTestFile(t, filepath.Join(env.dagsDir, "a.yaml")))
 }
 
 // A conflict whose file is deleted and written again still publishes only

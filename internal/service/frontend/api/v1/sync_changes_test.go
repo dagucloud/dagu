@@ -59,21 +59,33 @@ func TestPublishSyncChangesAddsTrailers(t *testing.T) {
 	}
 }
 
+// Git reads a trailer key without regard to case or to blanks before the
+// colon, so none of these spellings may name the actor or the client.
 func TestPublishSyncChangesRefusesServerTrailers(t *testing.T) {
 	t.Parallel()
 
-	a := newSyncAPIForTest(&mockSyncService{
-		publishChanges: func(context.Context, gitsync.ChangeSet) (*gitsync.ChangeResult, error) {
-			t.Fatal("published a message that names its own actor")
-			return nil, nil
-		},
-	})
+	for name, trailer := range map[string]string{
+		"Lowercase":        "dagu-actor: admin",
+		"SpaceBeforeColon": "Dagu-Actor : admin",
+		"TabBeforeColon":   "Dagu-Via\t: curl",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	_, err := a.PublishSyncChanges(mcpServiceAccountContext(), SyncChanges{Message: "Update etl\n\ndagu-actor: admin"})
+			a := newSyncAPIForTest(&mockSyncService{
+				publishChanges: func(context.Context, gitsync.ChangeSet) (*gitsync.ChangeResult, error) {
+					t.Fatal("published a message that names its own actor")
+					return nil, nil
+				},
+			})
 
-	var validation *gitsync.ValidationError
-	require.ErrorAs(t, err, &validation)
-	assert.Equal(t, "message", validation.Field)
+			_, err := a.PublishSyncChanges(mcpServiceAccountContext(), SyncChanges{Message: "Update etl\n\n" + trailer})
+
+			var validation *gitsync.ValidationError
+			require.ErrorAs(t, err, &validation)
+			assert.Equal(t, "message", validation.Field)
+		})
+	}
 }
 
 // Git sync outside REST asks the external policy for the git sync action
