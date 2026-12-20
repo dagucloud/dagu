@@ -1256,20 +1256,33 @@ func TestReadTextKeepsOnlyText(t *testing.T) {
 	assert.Equal(t, "sha256:scanned", cached.hash)
 }
 
-// A publish stages the deletion of an item only while its file is still
-// gone: a file written again since the publish checked it is refused.
-func TestStageChangeRefusesRecreatedDeletion(t *testing.T) {
+// A publish stages each item only while its file still has the revision
+// the publish checked: a file saved since, or written again after its
+// deletion was checked, is refused before the clone changes.
+func TestStageChangeRefusesStaleItems(t *testing.T) {
 	t.Parallel()
-	impl, dagsDir := newTestService(t, testCfgReadWrite)
-	state := &State{Items: map[string]*SyncItemState{"etl": {Status: StatusMissing, Kind: SyncItemKindDAG}}}
-	deleted := &localItem{id: "etl", kind: SyncItemKindDAG, status: StatusMissing, revision: RevisionDeleted}
-	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "etl.yaml"), []byte("steps: []\n"), 0o600))
+	saved := []byte("steps: [saved since]\n")
+	tests := map[string]ItemOperation{"Write": ItemOperationWrite, "Delete": ItemOperationDelete}
+	for name, operation := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			impl, dagsDir := newTestService(t, testCfgReadWrite)
+			state := &State{Items: map[string]*SyncItemState{"etl": {Status: StatusModified, Kind: SyncItemKindDAG}}}
+			checked := &localItem{id: "etl", kind: SyncItemKindDAG, status: StatusModified,
+				revision: ComputeContentHash([]byte("steps: [checked]\n"))}
+			if operation == ItemOperationDelete {
+				state.Items["etl"].Status = StatusMissing
+				checked.status, checked.revision = StatusMissing, RevisionDeleted
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "etl.yaml"), saved, 0o600))
 
-	err := impl.stageChange(state, plannedChange{operation: ItemOperationDelete, item: deleted, repoPath: "etl.yaml"})
+			err := impl.stageChange(state, plannedChange{operation: operation, item: checked, repoPath: "etl.yaml"})
 
-	stale, ok := errors.AsType[*StaleRevisionError](err)
-	require.True(t, ok, "error = %v", err)
-	assert.Equal(t, ComputeContentHash([]byte("steps: []\n")), stale.Items[0].Revision)
+			stale, ok := errors.AsType[*StaleRevisionError](err)
+			require.True(t, ok, "error = %v", err)
+			assert.Equal(t, ComputeContentHash(saved), stale.Items[0].Revision)
+		})
+	}
 }
 
 func TestForget_MissingItem(t *testing.T) {

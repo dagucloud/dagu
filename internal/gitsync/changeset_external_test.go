@@ -277,6 +277,27 @@ func TestSyncItemDiffOfConflictDeletedSinceScan(t *testing.T) {
 	assert.Equal(t, "steps: [remote edit]\n", diff.RemoteContent)
 }
 
+// Deleting every missing item from the branch leaves a deletion in
+// conflict, which would push the deletion over the branch's newer version.
+func TestDeleteAllMissingLeavesDeletionConflict(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t)
+	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "a.yaml")))
+	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "b.yaml")))
+	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "a.yaml", "steps: [remote edit]\n", "remote edit")
+	env.push(t)
+	_, err := env.svc.Pull(env.ctx)
+	require.NoError(t, err)
+
+	deleted, err := env.svc.DeleteAllMissing(env.ctx, "Delete missing")
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"b"}, deleted)
+	assert.Equal(t, "steps: [remote edit]\n", pullExternalFileContent(t, env.remoteRepo, "a.yaml"))
+	assertPullExternalHeadFileMissing(t, env.remoteRepo, "b.yaml")
+}
+
 // A server that cannot publish follows the branch: nothing could publish a
 // local deletion, so a pull writes the file back, the branch's newer
 // version too, which loses nothing.
