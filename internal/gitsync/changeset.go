@@ -223,6 +223,9 @@ const (
 	// recorded for the file while its size and modification time are the
 	// ones recorded with it, as a status scan does.
 	readCachedRevision
+	// readText keeps the content of a text file of any size, and hashes a
+	// binary one, which it marks, without keeping its content.
+	readText
 )
 
 // localItem is an item as its file on disk is now.
@@ -236,14 +239,16 @@ type localItem struct {
 	filePath  string
 	status    SyncStatus
 	// hash, info, and checkedAt are the file as read, empty for a missing
-	// item, and content is the file as read with readContent or
-	// readPreview. checkedAt precedes the read.
+	// item, and content is the file as read with readContent, readPreview,
+	// or readText. checkedAt precedes the read.
 	hash       string
 	content    []byte
 	info       os.FileInfo
 	checkedAt  time.Time
 	executable bool
 	revision   string
+	// binary is set when readText found the file binary.
+	binary bool
 }
 
 func (item *localItem) view() ItemView {
@@ -312,6 +317,15 @@ func (s *serviceImpl) readLocalItem(state *State, id string, read itemRead) (*lo
 	item.filePath = filePath
 
 	item.checkedAt = time.Now()
+	if read == readText {
+		read = readContent
+		if item.kind == SyncItemKindWikiPageAsset {
+			read = readRevision
+		} else if _, binary, err := s.inspectItemFile(id, item.kind, filePath, true); err == nil && binary {
+			item.binary = true
+			read = readRevision
+		}
+	}
 	if read == readCachedRevision {
 		item.hash, item.info, err = s.cachedItemHash(item)
 	} else if read != readContent {

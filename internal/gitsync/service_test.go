@@ -1221,6 +1221,28 @@ func TestItemReadsStopWaitingWhenContextEnds(t *testing.T) {
 	}
 }
 
+// A text read keeps a text file's content, and hashes a binary file, which
+// has no size limit, without holding it in memory.
+func TestReadTextKeepsOnlyText(t *testing.T) {
+	t.Parallel()
+	impl, dagsDir := newTestService(t, testCfgReadWrite)
+	binary := []byte{0x00, 0xff, 0x00, 0x01}
+	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "text.yaml"), []byte("steps: []\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "binary.yaml"), binary, 0o600))
+	state := &State{Items: map[string]*SyncItemState{}}
+
+	text, err := impl.readLocalItem(state, "text", readText)
+	require.NoError(t, err)
+	got, err := impl.readLocalItem(state, "binary", readText)
+	require.NoError(t, err)
+
+	assert.Equal(t, "steps: []\n", string(text.content))
+	assert.False(t, text.binary)
+	assert.Nil(t, got.content)
+	assert.True(t, got.binary)
+	assert.Equal(t, ComputeContentHash(binary), got.hash)
+}
+
 func TestForget_MissingItem(t *testing.T) {
 	t.Parallel()
 	impl, _ := newTestService(t, testCfgReadOnly)
