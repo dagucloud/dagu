@@ -333,8 +333,8 @@ func (e *sftpExecutor) download(ctx context.Context, sftpClient *sftp.Client) er
 	return e.downloadFile(ctx, sftpClient, e.source, e.destination, root)
 }
 
-// downloadFile downloads a single file to localPath, which lies in root. Any
-// mode change it makes to replace an existing file goes through root.
+// downloadFile downloads a single file to localPath, which lies in root.
+// Every mode change it makes goes through root.
 func (e *sftpExecutor) downloadFile(ctx context.Context, sftpClient *sftp.Client, remotePath, localPath string, root *os.Root) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -392,7 +392,7 @@ func (e *sftpExecutor) downloadFile(ctx context.Context, sftpClient *sftp.Client
 	replaced = true
 
 	// Set permissions
-	if err := os.Chmod(localPath, info.Mode()); err != nil {
+	if err := root.Chmod(name, info.Mode()); err != nil {
 		logger.Warn(ctx, "Failed to set local file permissions", tag.Error(err))
 	}
 
