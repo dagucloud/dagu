@@ -1631,9 +1631,9 @@ func TestBuildProviderConfigs(t *testing.T) {
 		assert.Equal(t, []string{"exec", "hello", "--model", "o3", "--skip-git-repo-check", "--max-turns", "007", "true"}, args)
 	})
 
-	// A provider that is a reference resolves when the step starts, so the
-	// rules of args apply then.
-	t.Run("args_rules_after_provider_resolves", func(t *testing.T) {
+	// The step checks the rules of args when it starts, in each attempt, so
+	// they also cover a provider that was a reference at load.
+	t.Run("args_rules_at_start", func(t *testing.T) {
 		configs, err := buildProviderConfigs(map[string]any{
 			"provider": "claude",
 			"fallback": []any{map[string]any{"provider": "mine", "model": "small", "args": []any{}}},
