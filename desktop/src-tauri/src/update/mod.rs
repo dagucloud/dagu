@@ -162,11 +162,11 @@ pub(crate) fn ask_to_restart(app: &AppHandle) {
     }
 }
 
-/// Does what the update item of the menu does, on the main thread as from
-/// the menu, since a restart ends the tray.
+/// Does what the update item of the menu does, on a thread of its own as
+/// from the menu, since an install reads and checks the payload first.
 pub(crate) fn update_now(app: &AppHandle) {
-    let updating = app.clone();
-    let _ = app.run_on_main_thread(move || tray::update_app(updating));
+    let app = app.clone();
+    thread::spawn(move || tray::update_app(app));
 }
 
 /// Asks the user to confirm a restart with the downloaded update of
