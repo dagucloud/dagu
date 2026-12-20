@@ -4,7 +4,7 @@
 import { AnsiLine } from '@/lib/ansi';
 import { components, Stream } from '../../../../api/v1/schema';
 import { I18nText } from '@/i18n/I18nText';
-import { useStepLogSSE } from '@/hooks/useStepLogSSE';
+import { type StepLogSSEResponse, useStepLogSSE } from '@/hooks/useStepLogSSE';
 import {
   type ForeachLogTarget,
   isSubDAGRun,
@@ -91,15 +91,22 @@ function StreamedLogViewer({
       revalidateOnFocus: false,
     }
   );
-  const streamed =
-    streaming && sse.data
-      ? {
-          content: sse.data.stdoutContent,
-          totalLines: sse.data.totalLines,
-          lineCount: sse.data.lineCount,
-        }
-      : undefined;
+  const streamed = streaming && sse.data ? streamedTail(sse.data) : undefined;
   return <LogLines data={streamed ?? data} isLoading={isLoading} />;
+}
+
+/** The last TAIL_LINES lines of a streamed log, as a poll would read them. */
+function streamedTail(log: StepLogSSEResponse): LogData {
+  const lines = log.stdoutContent.split('\n');
+  if (lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+  const tail = lines.slice(-TAIL_LINES);
+  return {
+    content: tail.join('\n'),
+    totalLines: log.totalLines,
+    lineCount: tail.length,
+  };
 }
 
 function LogLines({

@@ -88,6 +88,26 @@ describe('InlineLogViewer with sse', () => {
     expect(log.intervals.every((interval) => interval === 0)).toBe(true);
   });
 
+  it('shows as many streamed lines as a poll reads', () => {
+    const lines = Array.from({ length: 150 }, (_, i) => `line ${i + 1}`);
+    log.sse = {
+      data: {
+        stdoutContent: lines.join('\n') + '\n',
+        totalLines: 150,
+        lineCount: 150,
+        hasMore: false,
+      },
+      isConnected: true,
+      shouldUseFallback: false,
+    };
+
+    renderLog();
+
+    expect(screen.getByText('line 150')).toBeVisible();
+    expect(screen.getByText('line 51')).toBeVisible();
+    expect(screen.queryByText('line 50')).toBeNull();
+  });
+
   it('polls while the stream is unavailable', () => {
     log.sse = { data: null, isConnected: false, shouldUseFallback: true };
 
