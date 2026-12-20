@@ -551,6 +551,34 @@ func TestPreviewPullAfterFailedFirstPull(t *testing.T) {
 	assert.True(t, preview.FirstPull)
 }
 
+// A first pull that cloned and then failed synced nothing, so the clone is
+// no base for a publish or a discard yet: a publish there would replace a
+// branch file that this server never pulled, without a conflict.
+func TestChangesWaitForFirstPull(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t)
+	// A DAG under both extensions fails a pull right after its clone.
+	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "a.yml", "steps: []\n", "add a.yml")
+	env.push(t)
+	dagsDir := filepath.Join(t.TempDir(), "dags")
+	fresh := env.service(t, dagsDir, filepath.Join(t.TempDir(), "data"))
+	_, err := fresh.Pull(env.ctx)
+	require.Error(t, err)
+	require.NoError(t, os.MkdirAll(dagsDir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "b.yaml"), []byte("steps: [local]\n"), 0o600))
+	views, err := fresh.Items(env.ctx, []gitsync.ItemSelector{{Path: "b"}})
+	require.NoError(t, err)
+	items := []gitsync.ItemRevision{{ID: "b", Revision: views[0].Revision}}
+
+	_, err = fresh.PublishChanges(env.ctx, gitsync.ChangeSet{Items: items, Message: "Add b"})
+	require.ErrorIs(t, err, gitsync.ErrRepoNotCloned)
+	_, err = fresh.DiscardItems(env.ctx, items, true)
+	require.ErrorIs(t, err, gitsync.ErrRepoNotCloned)
+
+	assert.Equal(t, "steps: []\n", pullExternalFileContent(t, env.remoteRepo, "b.yaml"))
+}
+
 // A discard checks every listed item again while the DAG files are locked
 // for its writes, so a save of a listed synced DAG that lands before the
 // locks leaves every file as it is.

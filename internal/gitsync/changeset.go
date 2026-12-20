@@ -880,9 +880,9 @@ func (s *serviceImpl) PublishChanges(ctx context.Context, changes ChangeSet) (*C
 }
 
 // readyForChanges returns the state for a change set or a discard, after
-// checking that the excluded paths are known and that the configured path
-// was pulled, and opens the clone. The caller holds mu and the excluded
-// paths.
+// checking that the excluded paths are known and that a pull of the
+// configured path has finished, and opens the clone. The caller holds mu
+// and the excluded paths.
 func (s *serviceImpl) readyForChanges() (*State, error) {
 	if s.excludedErr != nil {
 		return nil, s.excludedErr
@@ -896,6 +896,11 @@ func (s *serviceImpl) readyForChanges() (*State, error) {
 	}
 	if err := s.gitClient.Open(); err != nil {
 		return nil, err
+	}
+	if state.LastSyncCommit == "" {
+		// A first pull that cloned the branch and then failed synced
+		// nothing, so the clone is no base for a change yet.
+		return nil, ErrRepoNotCloned
 	}
 	return state, nil
 }
