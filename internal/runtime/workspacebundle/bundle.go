@@ -174,12 +174,13 @@ func packDirectory(root string, opts PackOptions, dest io.Writer) (*Descriptor, 
 	var unpacked int64
 	for _, rel := range files {
 		if rel == dagPath && opts.DAGData != nil {
-			unpacked += int64(len(opts.DAGData))
-			if unpacked > limits.MaxUncompressedSize {
+			dagSize := int64(len(opts.DAGData))
+			if dagSize > limits.MaxUncompressedSize-unpacked {
 				_ = tw.Close()
 				_ = gz.Close()
 				return nil, fmt.Errorf("workspace bundle exceeds uncompressed size limit %d", limits.MaxUncompressedSize)
 			}
+			unpacked += dagSize
 			header := &tar.Header{
 				Name:       rel,
 				Mode:       0o644,
@@ -214,12 +215,12 @@ func packDirectory(root string, opts PackOptions, dest io.Writer) (*Descriptor, 
 			_ = gz.Close()
 			return nil, err
 		}
-		unpacked += info.Size()
-		if unpacked > limits.MaxUncompressedSize {
+		if info.Size() > limits.MaxUncompressedSize-unpacked {
 			_ = tw.Close()
 			_ = gz.Close()
 			return nil, fmt.Errorf("workspace bundle exceeds uncompressed size limit %d", limits.MaxUncompressedSize)
 		}
+		unpacked += info.Size()
 		header, err := tar.FileInfoHeader(info, "")
 		if err != nil {
 			_ = tw.Close()
@@ -292,6 +293,10 @@ func Extract(data []byte, dest string, desc Descriptor, limits Limits) error {
 	if dest == "" {
 		return fmt.Errorf("workspace destination is required")
 	}
+	dagPath, err := NormalizeRelativePath(desc.DAGPath)
+	if err != nil {
+		return fmt.Errorf("invalid workspace DAG path: %w", err)
+	}
 	dest = filepath.Clean(dest)
 
 	parent := filepath.Dir(dest)
@@ -349,10 +354,13 @@ func Extract(data []byte, dest string, desc Descriptor, limits Limits) error {
 				return fmt.Errorf("create workspace directory %q: %w", rel, err)
 			}
 		case tar.TypeReg:
-			unpacked += header.Size
-			if unpacked > limits.MaxUncompressedSize {
+			if header.Size < 0 {
+				return fmt.Errorf("workspace bundle file %q has negative size %d", rel, header.Size)
+			}
+			if header.Size > limits.MaxUncompressedSize-unpacked {
 				return fmt.Errorf("workspace bundle exceeds uncompressed size limit %d", limits.MaxUncompressedSize)
 			}
+			unpacked += header.Size
 			if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
 				return fmt.Errorf("create workspace file parent %q: %w", rel, err)
 			}
@@ -378,8 +386,16 @@ func Extract(data []byte, dest string, desc Descriptor, limits Limits) error {
 	}
 	gzClosed = true
 
-	if _, err := os.Stat(filepath.Join(tmp, filepath.FromSlash(desc.DAGPath))); err != nil {
+	dagTarget := filepath.Join(tmp, filepath.FromSlash(dagPath))
+	if !IsPathWithin(tmp, dagTarget) {
+		return errPathEscapesBundle
+	}
+	dagInfo, err := os.Lstat(dagTarget)
+	if err != nil {
 		return fmt.Errorf("workspace bundle DAG %q is missing: %w", desc.DAGPath, err)
+	}
+	if !dagInfo.Mode().IsRegular() {
+		return fmt.Errorf("workspace bundle DAG %q must be a regular file", desc.DAGPath)
 	}
 	if err := fileutil.RemoveAll(dest); err != nil {
 		return fmt.Errorf("remove existing workspace: %w", err)
@@ -420,14 +436,26 @@ func NormalizeRelativePath(relPath string) (string, error) {
 	if relPath == "" {
 		return "", fmt.Errorf("path is required")
 	}
-	if filepath.IsAbs(relPath) || path.IsAbs(relPath) {
+	if filepath.IsAbs(relPath) || path.IsAbs(relPath) || filepath.VolumeName(relPath) != "" {
 		return "", fmt.Errorf("path must be relative")
 	}
-	slashPath := path.Clean(strings.ReplaceAll(relPath, `\`, "/"))
+	normalized := strings.ReplaceAll(relPath, `\`, "/")
+	if path.IsAbs(normalized) || hasWindowsDrivePrefix(normalized) {
+		return "", fmt.Errorf("path must be relative")
+	}
+	slashPath := path.Clean(normalized)
 	if slashPath == "." || slashPath == ".." || strings.HasPrefix(slashPath, "../") {
 		return "", errPathEscapesBundle
 	}
 	return slashPath, nil
+}
+
+func hasWindowsDrivePrefix(p string) bool {
+	if len(p) < 2 || p[1] != ':' {
+		return false
+	}
+	c := p[0]
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
 func IsPathWithin(root, candidate string) bool {

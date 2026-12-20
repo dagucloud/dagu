@@ -4,13 +4,17 @@
 package workspacebundle
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -732,4 +736,112 @@ func TestExtractEmptyDest(t *testing.T) {
 			require.ErrorContains(t, err, "workspace destination is required")
 		})
 	}
+}
+
+func TestNormalizeRelativePathRejectsBackslashRootAndDrivePrefixes(t *testing.T) {
+	t.Parallel()
+
+	for _, raw := range []string{
+		`\etc\passwd`,
+		`\\server\share\dag.yaml`,
+		`C:\dag.yaml`,
+		`C:dag.yaml`,
+		`d:/sub/dag.yaml`,
+	} {
+		t.Run(raw, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := NormalizeRelativePath(raw)
+			require.Error(t, err, "expected %q to be rejected, got %q", raw, got)
+		})
+	}
+}
+
+func TestExtractValidatesDAGPathAndRequiresRegularFile(t *testing.T) {
+	t.Parallel()
+
+	src := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(src, "subdir"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(src, "subdir", "note.txt"), []byte("hi"), 0o644))
+
+	desc, data, err := PackDirectory(src, PackOptions{
+		DAGPath: "dag.yaml",
+		DAGData: []byte("steps: []\n"),
+	})
+	require.NoError(t, err)
+
+	parent := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(parent, "outside.yaml"), []byte("steps: []\n"), 0o644))
+
+	for _, tc := range []struct {
+		name    string
+		dagPath string
+	}{
+		{name: "empty", dagPath: ""},
+		{name: "traversal", dagPath: "../outside.yaml"},
+		{name: "directory", dagPath: "subdir"},
+		{name: "backslash_root", dagPath: `\dag.yaml`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			badDesc := *desc
+			badDesc.DAGPath = tc.dagPath
+			dest := filepath.Join(parent, "dest-"+tc.name)
+			err := Extract(data, dest, badDesc, DefaultLimits())
+			require.Error(t, err)
+			_, statErr := os.Stat(dest)
+			assert.True(t, os.IsNotExist(statErr), "failed extract must not install destination")
+		})
+	}
+}
+
+func TestExtractRejectsUncompressedSizeOverflow(t *testing.T) {
+	t.Parallel()
+
+	// Build a tar stream containing one small regular file followed by a PAX
+	// regular entry whose declared size is math.MaxInt64 so unpacked + size
+	// overflows int64 if checked naively.
+	var tarBuf bytes.Buffer
+	tw := tar.NewWriter(&tarBuf)
+	require.NoError(t, tw.WriteHeader(&tar.Header{
+		Name:     "dag.yaml",
+		Mode:     0o644,
+		Size:     10,
+		Typeflag: tar.TypeReg,
+		Format:   tar.FormatPAX,
+	}))
+	_, err := tw.Write([]byte("steps: []\n"))
+	require.NoError(t, err)
+	require.NoError(t, tw.Flush())
+
+	var overflowBuf bytes.Buffer
+	tw2 := tar.NewWriter(&overflowBuf)
+	require.NoError(t, tw2.WriteHeader(&tar.Header{
+		Name:       "huge.bin",
+		Mode:       0o644,
+		Size:       math.MaxInt64,
+		Typeflag:   tar.TypeReg,
+		Format:     tar.FormatPAX,
+		PAXRecords: map[string]string{"size": strconv.FormatInt(math.MaxInt64, 10)},
+	}))
+	// Append only the header blocks of entry 2 (without writing MaxInt64 bytes).
+	tarBuf.Write(overflowBuf.Bytes())
+
+	var gzBuf bytes.Buffer
+	gz := gzip.NewWriter(&gzBuf)
+	_, err = gz.Write(tarBuf.Bytes())
+	require.NoError(t, err)
+	require.NoError(t, gz.Close())
+
+	archive := gzBuf.Bytes()
+	desc := Descriptor{
+		Digest:  Digest(archive),
+		Size:    int64(len(archive)),
+		DAGPath: "dag.yaml",
+	}
+
+	dest := filepath.Join(t.TempDir(), "out")
+	err = Extract(archive, dest, desc, Limits{MaxUncompressedSize: 1024})
+	require.ErrorContains(t, err, "exceeds uncompressed size limit")
 }
