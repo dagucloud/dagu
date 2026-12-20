@@ -396,6 +396,45 @@ steps:
 	assert.Equal(t, []string{"declared ${steps.plain.outputs.found}"}, outputRefs(got["plain"].Outputs))
 }
 
+// Built-in actions with a fixed output set list it without any declaration.
+func TestScopeOutputsFixedAction(t *testing.T) {
+	t.Parallel()
+	dag := loadScopeDAG(t, `
+type: graph
+steps:
+  - id: worktree
+    action: git.worktree.add
+  - id: find
+    action: mail.search
+    with:
+      mailbox: ops@example.com
+  # The executor matches the operation case-insensitively.
+  - id: cleanup
+    type: git
+    command: Worktree.Remove
+`)
+	got := scopeStepsByName(t, dag)
+	assert.Equal(t, api.ReferenceScopeStepOutputsKnownStatic, got["worktree"].OutputsKnown)
+	assert.Equal(t, []string{
+		"action ${steps.worktree.outputs.branch}",
+		"action ${steps.worktree.outputs.branch_created}",
+		"action ${steps.worktree.outputs.commit}",
+		"action ${steps.worktree.outputs.path}",
+		"action ${steps.worktree.outputs.worktree_created}",
+	}, outputRefs(got["worktree"].Outputs))
+	assert.Equal(t, []string{
+		"action ${steps.find.outputs.count}",
+		"action ${steps.find.outputs.messages}",
+		"action ${steps.find.outputs.truncated}",
+	}, outputRefs(got["find"].Outputs))
+	assert.Equal(t, []string{
+		"action ${steps.cleanup.outputs.branch}",
+		"action ${steps.cleanup.outputs.branch_deleted}",
+		"action ${steps.cleanup.outputs.path}",
+		"action ${steps.cleanup.outputs.worktree_removed}",
+	}, outputRefs(got["cleanup"].Outputs))
+}
+
 // Steps whose output names only a run reveals are marked runtime. A static
 // step has a closed list of names.
 func TestScopeOutputsKnown(t *testing.T) {

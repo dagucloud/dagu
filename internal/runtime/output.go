@@ -61,6 +61,10 @@ type OutputCoordinator struct {
 	outputCapture        *outputCapture // Concurrent output capture handler
 	stderrCapture        *outputCapture // Concurrent stderr capture handler
 
+	// failOnOutput matches the output of the attempt against the step's
+	// fail_on.output.
+	failOnOutput *outputMatcher
+
 	// tokenMasker masks the connection tokens the step uses in the output
 	// it captures, which becomes its outputs and run status. The run masks
 	// its own secrets there, but it never sees these tokens.
@@ -399,6 +403,17 @@ func (oc *OutputCoordinator) setupExecutorIO(ctx context.Context, cmd executor.E
 		stdout = newFlushableMultiWriter(stdout, oc.outputWriter)
 	}
 
+	oc.failOnOutput = nil
+	// A step with nodes leaves fail_on to the child run of each node.
+	if patterns := data.Step.FailOn.Output; len(patterns) > 0 && !runsOnEachNode(data.Step) {
+		matcher, err := newOutputMatcher(patterns, int(maxOutputSize(ctx)))
+		if err != nil {
+			return fmt.Errorf("failed to set up fail_on.output: %w", err)
+		}
+		oc.failOnOutput = matcher
+		stdout = newFlushableMultiWriter(stdout, matcher.stream())
+	}
+
 	cmd.SetStdout(stdout)
 
 	// If stdoutRedirectWriter is set, we write to it as well
@@ -429,9 +444,25 @@ func (oc *OutputCoordinator) setupExecutorIO(ctx context.Context, cmd executor.E
 	if oc.stderrOutputWriter != nil {
 		stderr = newFlushableMultiWriter(stderr, oc.stderrOutputWriter)
 	}
+	if oc.failOnOutput != nil {
+		stderr = newFlushableMultiWriter(stderr, oc.failOnOutput.stream())
+	}
 	cmd.SetStderr(stderr)
 
 	return nil
+}
+
+// failOnOutputMatched reports whether the output of the attempt matched the
+// step's fail_on.output.
+func (oc *OutputCoordinator) failOnOutputMatched() (bool, error) {
+	oc.mu.Lock()
+	matcher := oc.failOnOutput
+	oc.mu.Unlock()
+
+	if matcher == nil {
+		return false, nil
+	}
+	return matcher.result()
 }
 
 func (oc *OutputCoordinator) flushWriters() error {

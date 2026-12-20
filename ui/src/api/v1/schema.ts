@@ -2087,7 +2087,31 @@ export interface paths {
          */
         get: operations["getDAGRunStepMessages"];
         put?: never;
-        post?: never;
+        /**
+         * Send a message to a waiting chat step
+         * @description Sends a person's message to a waiting chat step (RFC 040). The message is stored in the step's status, and the run resumes so that the step's next turn answers it. Needs the permission to run the DAG, and is audited.
+         */
+        post: operations["sendDAGRunStepMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dag-runs/{name}/{dagRunId}/steps/{stepName}/end-chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End the chat of a waiting chat step
+         * @description Ends the chat of a waiting chat step (RFC 040). The step succeeds with the outputs of its last turn, or, when it has an approval gate, waits for its approval. Needs the permission to run the DAG, and is audited.
+         */
+        post: operations["endDAGRunStepChat"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2588,7 +2612,31 @@ export interface paths {
          */
         get: operations["getSubDAGRunStepMessages"];
         put?: never;
-        post?: never;
+        /**
+         * Send a message to a waiting chat step in a sub DAG-run
+         * @description Sends a person's message to a waiting chat step (RFC 040). The message is stored in the step's status, and the run resumes so that the step's next turn answers it. Needs the permission to run the DAG, and is audited.
+         */
+        post: operations["sendSubDAGRunStepMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/end-chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End the chat of a waiting chat step in a sub DAG-run
+         * @description Ends the chat of a waiting chat step (RFC 040). The step succeeds with the outputs of its last turn, or, when it has an approval gate, waits for its approval. Needs the permission to run the DAG, and is audited.
+         */
+        post: operations["endSubDAGRunStepChat"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6662,6 +6710,20 @@ export interface components {
             /** @description Whether resume execution was accepted, directly or through a queue */
             resumed: boolean;
         };
+        /** @description A person's message to a waiting chat step */
+        SendStepMessageRequest: {
+            /** @description The message, sent to the agent as written. At most 65,536 bytes. */
+            message: string;
+        };
+        /** @description Response after sending a message to a chat step or ending its chat */
+        ChatStepActionResponse: {
+            /** @description The ID of the DAG-run whose step took the action: the sub DAG-run for a step of one */
+            dagRunId: string;
+            /** @description The chat step's name */
+            stepName: string;
+            /** @description Whether resume execution was accepted, directly or through a queue */
+            resumed: boolean;
+        };
         /** @description A single chat message in an LLM session */
         ChatMessage: {
             /**
@@ -6696,6 +6758,8 @@ export interface components {
             completionTokens?: number;
             /** @description Total tokens (prompt + completion) */
             totalTokens?: number;
+            /** @description The person who sent a user message to a chat step */
+            sentBy?: string;
         };
         /** @description Response containing chat messages for a step */
         ChatMessagesResponse: {
@@ -20163,6 +20227,146 @@ export interface operations {
             };
         };
     };
+    sendDAGRunStepMessage: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path: {
+                /** @description name of the DAG */
+                name: components["parameters"]["DAGName"];
+                /** @description ID of the DAG-run or 'latest' to get the most recent DAG-run */
+                dagRunId: components["parameters"]["DAGRunId"];
+                /** @description name of the step */
+                stepName: components["parameters"]["StepName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendStepMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description The action was accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatStepActionResponse"];
+                };
+            };
+            /** @description The step is not a chat step, or the message is empty or too large */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description DAG-run or step not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The step does not wait for a message: the run is not waiting, a turn runs, or the chat has ended */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    endDAGRunStepChat: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path: {
+                /** @description name of the DAG */
+                name: components["parameters"]["DAGName"];
+                /** @description ID of the DAG-run or 'latest' to get the most recent DAG-run */
+                dagRunId: components["parameters"]["DAGRunId"];
+                /** @description name of the step */
+                stepName: components["parameters"]["StepName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The action was accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatStepActionResponse"];
+                };
+            };
+            /** @description The step is not a chat step */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description DAG-run or step not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The step does not wait for a message: the run is not waiting, a turn runs, or the chat has ended */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     updateDAGRunStepStatus: {
         parameters: {
             query?: {
@@ -21677,6 +21881,150 @@ export interface operations {
             };
             /** @description Sub DAG-run or step not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    sendSubDAGRunStepMessage: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path: {
+                /** @description name of the DAG */
+                name: components["parameters"]["DAGName"];
+                /** @description ID of the DAG-run or 'latest' to get the most recent DAG-run */
+                dagRunId: components["parameters"]["DAGRunId"];
+                /** @description ID of the sub DAG-run */
+                subDAGRunId: string;
+                /** @description name of the step */
+                stepName: components["parameters"]["StepName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendStepMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description The action was accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatStepActionResponse"];
+                };
+            };
+            /** @description The step is not a chat step, or the message is empty or too large */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sub DAG-run or step not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The step does not wait for a message: the run is not waiting, a turn runs, or the chat has ended */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    endSubDAGRunStepChat: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path: {
+                /** @description name of the DAG */
+                name: components["parameters"]["DAGName"];
+                /** @description ID of the DAG-run or 'latest' to get the most recent DAG-run */
+                dagRunId: components["parameters"]["DAGRunId"];
+                /** @description ID of the sub DAG-run */
+                subDAGRunId: string;
+                /** @description name of the step */
+                stepName: components["parameters"]["StepName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The action was accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatStepActionResponse"];
+                };
+            };
+            /** @description The step is not a chat step */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sub DAG-run or step not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The step does not wait for a message: the run is not waiting, a turn runs, or the chat has ended */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

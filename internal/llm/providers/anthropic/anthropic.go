@@ -302,10 +302,10 @@ func (p *Provider) processMessages(reqMessages []llm.Message) (string, []message
 				for _, tc := range m.ToolCalls {
 					// Parse arguments from JSON string
 					var input map[string]json.RawMessage
-					if tc.Function.Arguments != "" {
-						if err := json.Unmarshal([]byte(tc.Function.Arguments), &input); err != nil {
-							input = map[string]json.RawMessage{}
-						}
+					if err := json.Unmarshal([]byte(tc.Function.Arguments), &input); err != nil || input == nil {
+						// The API accepts only an object, so empty, null and
+						// malformed arguments go as an empty one.
+						input = map[string]json.RawMessage{}
 					}
 					contentBlocks = append(contentBlocks, map[string]any{
 						"type":  "tool_use",

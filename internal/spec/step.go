@@ -84,6 +84,8 @@ type step struct {
 	// ContinueOn is the condition to continue on.
 	// Can be a string ("skipped", "failed") or an object with detailed config.
 	ContinueOn types.ContinueOnValue `yaml:"continue_on,omitempty"`
+	// FailOn is the condition that fails a step whose command succeeded.
+	FailOn types.FailOnValue `yaml:"fail_on,omitempty"`
 	// RetryPolicy is the retry policy.
 	RetryPolicy *retryPolicy `yaml:"retry_policy,omitempty"`
 	// RepeatPolicy is the repeat policy.
@@ -379,6 +381,11 @@ type llmConfig struct {
 	// MCPServers names the MCP servers of a chat.completion step. The
 	// loader parses the raw value.
 	MCPServers any `yaml:"mcp_servers,omitempty"`
+	// Chat makes a chat.completion step a chat step (RFC 040).
+	Chat *bool `yaml:"chat,omitempty"`
+	// Conversation is refused: a chat.completion step keeps its messages,
+	// which the chat.completion steps that depend on it inherit.
+	Conversation any `yaml:"conversation,omitempty"`
 }
 
 // llmMessage defines a message in the LLM session.
@@ -498,6 +505,7 @@ var stepExecutionPlacementStage = stepTransformStage{
 	stepField("depends", buildStepDepends, func(out *ir.Step, v []string) { out.Depends = v }),
 	stepField("explicitly_no_deps", buildStepExplicitlyNoDeps, func(out *ir.Step, v bool) { out.ExplicitlyNoDeps = v }),
 	stepField("continue_on", buildStepContinueOn, func(out *ir.Step, v ir.ContinueOn) { out.ContinueOn = v }),
+	stepField("fail_on", buildStepFailOn, func(out *ir.Step, v ir.FailOn) { out.FailOn = v }),
 	stepField("retry_policy", buildStepRetryPolicy, func(out *ir.Step, v ir.RetryPolicy) { out.RetryPolicy = v }),
 	stepField("repeat_policy", buildStepRepeatPolicy, func(out *ir.Step, v ir.RepeatPolicy) { out.RepeatPolicy = v }),
 	stepField("signal_on_stop", buildStepSignalOnStop, func(out *ir.Step, v string) { out.SignalOnStop = v }),
@@ -959,6 +967,46 @@ func buildStepContinueOn(_ stepBuildContext, s *step) (ir.ContinueOn, error) {
 		MarkSuccess: s.ContinueOn.MarkSuccess(),
 		ExitCode:    s.ContinueOn.ExitCode(),
 		Output:      output,
+	}, nil
+}
+
+func buildStepFailOn(_ stepBuildContext, s *step) (ir.FailOn, error) {
+	if s.FailOn.IsZero() {
+		return ir.FailOn{}, nil
+	}
+
+	exitCodes := s.FailOn.ExitCode()
+	for _, code := range exitCodes {
+		// fail_on judges a command that succeeded, which exits with 0.
+		if code != 0 {
+			return ir.FailOn{}, ir.NewValidationError("fail_on.exit_code", code,
+				fmt.Errorf("exit code %d already fails the step; only 0 can be listed", code))
+		}
+	}
+
+	output := s.FailOn.Output()
+	// A step that fans out writes only a summary of its runs, which a pattern
+	// would match in place of their output.
+	if len(output) > 0 {
+		switch {
+		case s.Parallel != nil:
+			return ir.FailOn{}, ir.NewValidationError("fail_on.output", output,
+				fmt.Errorf("a step with parallel writes only a summary of its child runs; set fail_on.output in the child DAG"))
+		case s.Foreach != nil:
+			return ir.FailOn{}, ir.NewValidationError("fail_on.output", output,
+				fmt.Errorf("a step with foreach writes only a summary of its item bodies; set fail_on.output on its body steps"))
+		}
+	}
+	for _, pattern := range output {
+		if err := validateLogPattern(pattern); err != nil {
+			return ir.FailOn{}, ir.NewValidationError("fail_on.output", pattern,
+				fmt.Errorf("pattern %q is invalid: %w", pattern, err))
+		}
+	}
+
+	return ir.FailOn{
+		ExitCode: exitCodes,
+		Output:   output,
 	}, nil
 }
 
@@ -2872,6 +2920,9 @@ func buildStepLLM(ctx stepBuildContext, s *step, result *ir.Step) error {
 			return err
 		}
 	}
+	if err := buildStepChat(s, result); err != nil {
+		return err
+	}
 
 	// Only process LLM for executors that support it
 	if !registry.ExecutorCapabilitiesFor(result.ExecutorConfig.Type).LLM {
@@ -2908,6 +2959,40 @@ func buildStepLLM(ctx stepBuildContext, s *step, result *ir.Step) error {
 	result.LLM = cfg
 	return nil
 }
+
+// buildStepChat makes a chat.completion step whose with sets chat a chat
+// step (RFC 040).
+func buildStepChat(s *step, result *ir.Step) error {
+	if s.LLM == nil {
+		return nil
+	}
+	if s.LLM.Conversation != nil {
+		return ir.NewValidationError("llm.conversation", nil, errChatCompletionConversation)
+	}
+	if s.LLM.Chat == nil || !*s.LLM.Chat {
+		return nil
+	}
+	if result.ExecutorConfig.Type != ir.ExecutorTypeChat {
+		return ir.NewValidationError("llm.chat", true,
+			fmt.Errorf("chat works only on a chat.completion step, under with"))
+	}
+	if s.OutputSchema != nil {
+		return ir.NewValidationError(outputSchemaKey, nil,
+			fmt.Errorf("output_schema is not valid in a chat step; the step ends with the outputs of its last turn"))
+	}
+	if s.RepeatPolicy != nil {
+		return ir.NewValidationError("repeat_policy", nil,
+			fmt.Errorf("repeat_policy is not valid in a chat step; each turn waits for a message"))
+	}
+	result.Chat = true
+	return nil
+}
+
+// errChatCompletionConversation refuses with.conversation, which a
+// chat.completion step does not take: the chat.completion steps that depend
+// on it inherit its messages.
+var errChatCompletionConversation = errors.New(
+	"conversation is not valid in a chat.completion step; a chat.completion step that depends on it inherits its messages")
 
 // ParseLLMConfig reads an llm block, written as a step's llm field is, in
 // YAML or JSON, and checks it as a step's would be.

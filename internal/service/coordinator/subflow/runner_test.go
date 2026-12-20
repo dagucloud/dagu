@@ -106,6 +106,16 @@ func TestRunnerShouldRun(t *testing.T) {
 			want:   true,
 		},
 		{
+			name:   "child with chat steps stays local in distributed mode",
+			runner: subflow.New(dispatcher, config.ExecutionModeDistributed),
+			req: runtimeexec.SubWorkflowRequest{
+				DAG:        &ir.DAG{Name: "child", Steps: []ir.Step{{Name: "plan", Chat: true}}},
+				RootDAGRun: ir.NewDAGRunRef("parent", "root-1"),
+				RunID:      "child-1",
+			},
+			want: false,
+		},
+		{
 			name:   "bound child stays local in distributed mode",
 			runner: subflow.New(dispatcher, config.ExecutionModeDistributed),
 			req: runtimeexec.SubWorkflowRequest{

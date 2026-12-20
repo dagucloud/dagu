@@ -2131,6 +2131,45 @@
           ],
           "description": "Conditions under which the DAG should continue executing even if this step fails or is skipped. Can be a string ('skipped' or 'failed') or an object with detailed configuration."
         },
+        "fail_on": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "exit_code": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "const": 0,
+                  "description": "Fails the step when its command exits with 0. Any other exit code already fails it."
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "const": 0
+                  },
+                  "description": "Fails the step when its command exits with 0. Any other exit code already fails it."
+                }
+              ]
+            },
+            "output": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "description": "Output text or pattern that fails the step. Supports regex with 're:' prefix. Numeric comparison with 'num:' is not supported here."
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "description": "Output text or patterns that fail the step. Supports regex with 're:' prefix. Numeric comparison with 'num:' is not supported here."
+                  }
+                }
+              ]
+            }
+          },
+          "description": "Conditions that fail this step even though its command succeeded: exit code 0, or a line of the attempt's stdout or stderr that matches a pattern. The step then fails as if its command had failed, so retry_policy, continue_on, and handler_on.failure apply."
+        },
         "retry_policy": {
           "$ref": "#/definitions/stepRetryPolicy"
         },
@@ -2633,6 +2672,19 @@
         },
         {
           "if": {
+            "anyOf": [
+              { "required": ["parallel"] },
+              { "required": ["foreach"] }
+            ]
+          },
+          "then": {
+            "properties": {
+              "fail_on": { "not": { "required": ["output"] } }
+            }
+          }
+        },
+        {
+          "if": {
             "required": ["run"]
           },
           "then": {
@@ -2709,6 +2761,7 @@
               "anyOf": [
                 { "required": ["approval"] },
                 { "required": ["container"] },
+                { "required": ["fail_on"] },
                 { "required": ["foreach"] },
                 { "required": ["log_output"] },
                 { "required": ["mail_on_error"] },
@@ -8948,6 +9001,10 @@
         },
         "mcp_servers": {
           "$ref": "#/definitions/mcpServers"
+        },
+        "chat": {
+          "type": "boolean",
+          "description": "Makes the step a chat step: after each turn it waits for a person's message, and it succeeds with the outputs of its last turn when a person ends the chat. Not valid with output_schema or in a DAG-level llm block."
         },
         "provider": {
           "$ref": "#/definitions/llmConfig/properties/provider"

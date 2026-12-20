@@ -8,7 +8,7 @@
   (model gateway), Spec 095 (MCP servers on a worker), and Spec 105 (egress
   proxy)
 - **Affected areas:** `spec` (step `sandbox:`), `ir` (sandbox fields of
-  session records), `runtime` (sandbox dispatch), `service/worker` (sandbox
+  turn records), `runtime` (sandbox dispatch), `service/worker` (sandbox
   supervisor), `service/coordinator` (class routing), `sandbox` (new: VMM
   drivers, guest init, guest protocol), `proto`, `api/v1`, `ui`, `desktop`
   (VZ helper), `specs`, `conformance`, and `docs`
@@ -90,7 +90,8 @@ able to reach another run or the host.
   never by what the request says.
 - **G4.** Between turns the VM does not run and its channels are closed.
 - **G5.** Data leaves a guest only as the outputs and artifacts that the DAG
-  declares, `outputs.patch` included.
+  declares, `outputs.patch` included, and as the kept turns of its RFC 040
+  conversation.
 - **G6.** A run records the isolation tier and the image, kernel, and class
   digests of every VM it used.
 - **G7.** A class that asks for `vm` never runs a turn anywhere else.
@@ -126,7 +127,7 @@ able to reach another run or the host.
 ### Overview
 
 ```text
-Local Dagu server (state of record, RFC 040 conversation records)
+Local Dagu server (state of record, RFC 040 conversations)
         │  sandboxed step or turn (class, session)
         ▼
 Coordinator ── model gateway, MCP gateway, secrets, leases
@@ -202,6 +203,7 @@ supervisor forwards these RPCs and refuses all others:
 | `RelayModelRequest` | As on a worker today (Spec 094) |
 | `ListMCPTools`, `CallMCPTool` | As on a worker today (Spec 095) |
 | `FetchSkillFiles`, `GetState`, `PutState`, `ListState`, `DeleteState` | Scoped to the VM's current run, as on a worker today |
+| `FetchConversation`, `KeepConversationTurn` (RFC 040) | Only the session's conversation, for the VM's current turn |
 | `ResolveSecretReference`, `ResolveConnectionToken` | Only references that the class lists under `secrets` |
 
 The supervisor replaces the identity fields of each forwarded call with the
@@ -271,7 +273,7 @@ coordinator sends a sandboxed step only to a worker that serves its class.
 A step's `worker_selector`, when set, must match as well.
 
 The digest covers every field that changes what a guest can run or reach.
-The conversation record of RFC 040 records the digest that each VM ran under.
+Each kept turn of RFC 040 records the digest of the VM it ran in.
 
 ### DAG syntax
 
@@ -306,8 +308,9 @@ steps:
 - A step with `sandbox:` runs as a one-step child DAG-run in a VM of the
   class. With `with.conversation`, the VM is the session's. Without it, the step gets
   a VM of its own, which ends with the step.
-- The worker that runs a session's first sandboxed turn is the session's
-  host of RFC 040. Every step of a session must set the same class.
+- Later turns of a session go to the worker that holds its session disk,
+  while that worker's lease lasts. Every step of a session must set the
+  same class.
 - A `dag.run` step with `sandbox:` must name a conversation in
   `with.conversation`, which RFC 040 allows only on agent steps. Its child
   DAG runs in the session's VM, and the child's agent steps name the same
@@ -350,8 +353,8 @@ any state ── root DAG-run ends ──▶ ended
   cleanup jobs. A worker that misses the job destroys the VM at `idle_ttl`.
 
 A worker that restarts destroys every VM it finds in `state_dir` and keeps
-their session disks. A turn that was running fails, and a retry continues
-the session as RFC 040 states.
+their session disks. A turn that was running keeps nothing (RFC 040), and a
+retry runs it again.
 
 The VM's disks:
 
@@ -457,13 +460,13 @@ that caused it.
 | Guest out of memory | The turn fails with `sandbox out of memory (<memory>)` |
 | Session disk full | The turn fails with `sandbox disk quota (<disk>) reached` |
 | A turn exceeds `max_turn` | The turn is cancelled and fails, naming the limit |
-| Worker lost | The lease ends, and the session and its conversation are lost, as RFC 040 states |
+| Worker lost | The lease ends, and the session disk is lost. The conversation stays with the root DAG-run (RFC 040), and the next turn starts a new VM and session disk on any worker that serves the class |
 | VM fails to boot | The turn fails with the VMM's error. The session stays parked |
 | A guest reports status for another run | The report is dropped and logged with the session |
 
 ## Observability
 
-The RFC 040 conversation record gains, for each VM:
+Each kept turn of RFC 040 records the VM it ran in:
 
 - the isolation tier, the VMM and its version;
 - the image, kernel, and class digests;
@@ -488,8 +491,8 @@ with the session and the turn. MCP calls keep their audit lines.
   the session wrote.
 - **Idle cost.** One timer per live VM, for `idle_ttl`. No scan, ticker, or
   file watcher. A worker reads `state_dir` once at startup.
-- **Request and SSE paths.** Sandbox fields are read with the session record
-  of RFC 040, when a page asks for it.
+- **Request and SSE paths.** Sandbox fields are read with the turns of
+  RFC 040, when a page asks for them.
 - **Upgrade.** No index change or migration.
 
 ## Compatibility and rollout
@@ -498,7 +501,7 @@ with the session and the turn. MCP calls keep their audit lines.
   unknown field, so it never runs a sandboxed step without a sandbox.
 - A worker of an older release reports no classes and receives no sandboxed
   steps.
-- Sandbox fields are new fields of RFC 040's conversation record. Older binaries
+- Sandbox fields are new fields of RFC 040's turn lines. Older binaries
   ignore them.
 - RFC 005 is replaced, and its launcher is not built.
 

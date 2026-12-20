@@ -92,7 +92,7 @@ Each enabled node gets its own child run, bound to that node:
   DAG or from the base config. The step reads what it would read
   without `nodes`: the parent run's params, its env, and the outputs of
   earlier steps.
-  `timeout_sec` and `retry_policy` apply
+  `timeout_sec`, `retry_policy`, and `fail_on` apply
   to each node's run of the step. `depends`, `preconditions`, `continue_on`,
   and `output` apply to the step with `nodes`.
 

@@ -205,6 +205,46 @@ func (n *Node) ShouldContinue(ctx context.Context) bool {
 	return n.cacheContinueOnDecision(false)
 }
 
+// errFailOn marks the error of an attempt whose command succeeded but matched
+// fail_on.
+var errFailOn = errors.New("step failed")
+
+// failOnError returns the error that fails an attempt whose command cmd
+// succeeded with exitCode but matched the step's fail_on, or nil.
+func (n *Node) failOnError(cmd executor.Executor, exitCode int) error {
+	step := n.Step()
+	failOn := step.FailOn
+	if len(failOn.ExitCode) == 0 && len(failOn.Output) == 0 {
+		return nil
+	}
+	// A step with nodes leaves fail_on to the child run of each node, which
+	// runs its command.
+	if runsOnEachNode(step) {
+		return nil
+	}
+	// fail_on judges only a result that its executor reports as a success,
+	// or leaves to the runner by reporting the step still running, as
+	// agent.run does. A step that it reports waiting, skipped, or failed, as
+	// dag.run does for its child run, keeps that status and error.
+	if determiner, ok := cmd.(executor.NodeStatusDeterminer); ok {
+		status, err := determiner.DetermineNodeStatus()
+		if err != nil || (status != ir.NodeRunning && !status.IsSuccess()) {
+			return nil
+		}
+	}
+	if slices.Contains(failOn.ExitCode, exitCode) {
+		return fmt.Errorf("%w: exit code %d matched fail_on.exit_code", errFailOn, exitCode)
+	}
+	matched, err := n.outputs.failOnOutputMatched()
+	if err != nil {
+		return fmt.Errorf("failed to check fail_on.output: %w", err)
+	}
+	if matched {
+		return fmt.Errorf("%w: output matched fail_on.output", errFailOn)
+	}
+	return nil
+}
+
 // cacheContinueOnDecision records decision for the current attempt and returns
 // it. The caller holds mu.
 func (n *Node) cacheContinueOnDecision(decision bool) bool {
@@ -1918,14 +1958,11 @@ type RetryPolicy struct {
 	ExitCodes []int
 }
 
-// ShouldRetry determines if a node should be retried based on the exit code and retry policy
+// ShouldRetry reports whether a failed attempt whose command exited with
+// exitCode is retried: any failed attempt when the policy lists no exit codes,
+// and otherwise one whose exit code it lists.
 func (r *RetryPolicy) ShouldRetry(exitCode int) bool {
-	if len(r.ExitCodes) > 0 {
-		// If exit codes are specified, only retry for those codes
-		return slices.Contains(r.ExitCodes, exitCode)
-	}
-	// If no exit codes specified, retry for any non-zero exit code
-	return exitCode != 0
+	return len(r.ExitCodes) == 0 || slices.Contains(r.ExitCodes, exitCode)
 }
 
 func (n *Node) setupRetryPolicy(ctx context.Context) error {

@@ -40,6 +40,7 @@ var (
 type sqlExecutor struct {
 	mu              sync.Mutex
 	step            ir.Step
+	workDir         string // base for a relative script file
 	cfg             *Config
 	driver          Driver
 	connMgr         *ConnectionManager
@@ -115,6 +116,7 @@ func newSQLExecutor(ctx context.Context, step ir.Step, driverName string) (execu
 
 	return &sqlExecutor{
 		step:          step,
+		workDir:       workDir,
 		cfg:           cfg,
 		driver:        driver,
 		connMgr:       connMgr,
@@ -371,7 +373,7 @@ func (e *sqlExecutor) getQuery() (string, error) {
 	if e.step.Script != "" {
 		// Handle file:// prefix for external SQL files
 		if after, ok := strings.CutPrefix(e.step.Script, "file://"); ok {
-			filePath := after
+			filePath := workpath.Resolve(e.workDir, after)
 			content, err := fileutil.ReadFile(filePath)
 			if err != nil {
 				return "", fmt.Errorf("failed to read sql file %q: %w", filePath, err)
