@@ -1781,12 +1781,18 @@ func TestReconnectAfterServerRestartBootstrapsSnapshots(t *testing.T) {
 	staleEpochMsg := readTestMessage(t, staleEpochReader)
 	assert.Contains(t, string(staleEpochMsg.data), `"status":"succeeded"`)
 
-	// Case 2: Older client without streamEpoch sends a lastEventId higher than this boot's counter.
-	_, highIDReader := open("topic=dag:demo&lastEventId=99")
+	// Case 2: Epoch-less lastEventId (e.g. from an older client or pre-upgrade
+	// stream) is rejected even when <= currentEventID so snapshots are not skipped.
+	_, epochlessReader := open("topic=dag:demo&lastEventId=1")
+	epochlessMsg := readTestMessage(t, epochlessReader)
+	assert.Contains(t, string(epochlessMsg.data), `"status":"succeeded"`)
+
+	// Case 3: Out-of-range lastEventId higher than this boot's counter is rejected.
+	_, highIDReader := open("topic=dag:demo&lastEventId=99&streamEpoch=" + control.Epoch)
 	highIDMsg := readTestMessage(t, highIDReader)
 	assert.Contains(t, string(highIDMsg.data), `"status":"succeeded"`)
 
-	// Case 3: Same epoch and current lastEventId skips redundant bootstrap and
+	// Case 4: Same epoch and valid lastEventId skips redundant bootstrap and
 	// delivers only subsequent updates.
 	_, sameEpochReader := open("topic=dag:demo&lastEventId=" + strconv.FormatUint(firstMsg.id, 10) + "&streamEpoch=" + control.Epoch)
 	revision.Store(2)

@@ -1184,11 +1184,11 @@ func (m *Multiplexer) currentEventID() uint64 {
 }
 
 // acceptsLastEventID reports whether lastEventID belongs to this multiplexer's
-// current process epoch and event sequence. A mismatched epoch or an ID ahead
-// of nextEventID means the server restarted, so the stream must bootstrap fresh
-// snapshots rather than skipping them.
+// current process epoch and event sequence. A missing or mismatched epoch, or
+// an ID ahead of nextEventID, means the cursor cannot be trusted against this
+// process's in-memory sequence, so the stream must bootstrap fresh snapshots.
 func (m *Multiplexer) acceptsLastEventID(streamEpoch string, lastEventID uint64) bool {
-	if streamEpoch != "" && streamEpoch != m.epoch {
+	if streamEpoch != m.epoch {
 		return false
 	}
 	return lastEventID <= m.currentEventID()

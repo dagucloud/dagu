@@ -276,11 +276,9 @@ function buildStreamUrl(
   url.searchParams.set('remoteNode', remoteNode);
   setProject(url, project);
 
-  if (lastEventId) {
+  if (lastEventId && streamEpoch) {
     url.searchParams.set('lastEventId', lastEventId);
-    if (streamEpoch) {
-      url.searchParams.set('streamEpoch', streamEpoch);
-    }
+    url.searchParams.set('streamEpoch', streamEpoch);
   }
 
   return url;
@@ -1075,7 +1073,9 @@ export class SSEManager {
           // for again on their own, so that the server stops sending those
           // topics, unless they were the whole change.
           for (const topic of add) {
-            conn.pendingAdd.delete(topic);
+            if (!mutation.closedTopics.has(topic)) {
+              conn.pendingAdd.delete(topic);
+            }
           }
           if (add.length === 0) {
             for (const topic of remove) {
@@ -1105,7 +1105,9 @@ export class SSEManager {
         }
       }
       for (const topic of add) {
-        conn.pendingAdd.delete(topic);
+        if (!mutation.closedTopics.has(topic)) {
+          conn.pendingAdd.delete(topic);
+        }
       }
       for (const topic of remove) {
         conn.pendingRemove.delete(topic);

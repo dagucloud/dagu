@@ -1008,6 +1008,37 @@ describe('SSEManager', () => {
       manager.disposeAll();
     });
 
+    it('omits lastEventId on reconnect when the server advertised no epoch', async () => {
+      const manager = new SSEManager();
+      const unsubscribe = manager.subscribeTopic(
+        'dagruns:status=1',
+        'remote-old',
+        '/api/v1',
+        { onData: () => undefined, onStateChange: () => undefined }
+      );
+
+      const first = lastEventSource()!;
+      first.emit('control', {
+        sessionID: 'session-1',
+        subscribed: ['dagruns:status=1'],
+      });
+      first.emit(
+        'message',
+        { topic: 'dagruns:status=1', payload: { dagRuns: [] } },
+        '7'
+      );
+
+      first.onerror?.();
+      await vi.advanceTimersByTimeAsync(1000);
+
+      const reconnectURL = new URL(lastEventSource()!.url);
+      expect(reconnectURL.searchParams.has('lastEventId')).toBe(false);
+      expect(reconnectURL.searchParams.has('streamEpoch')).toBe(false);
+
+      unsubscribe();
+      manager.disposeAll();
+    });
+
     it('reconnects without lastEventId when returning to a tab after silent stream stall', () => {
       const manager = new SSEManager();
       const received: unknown[] = [];
@@ -1426,6 +1457,86 @@ describe('SSEManager', () => {
 
       unsubA();
       unsubB();
+      manager.disposeAll();
+    });
+
+    it('keeps a topic queued when resubscribed after topic_error during an in-flight add POST', async () => {
+      const manager = new SSEManager();
+      const statesB2: SSEConnectionState[] = [];
+      let resolveFirstMutation:
+        | ((value: Response | PromiseLike<Response>) => void)
+        | undefined;
+
+      vi.mocked(fetch)
+        .mockImplementationOnce(
+          () =>
+            new Promise<Response>((resolve) => {
+              resolveFirstMutation = resolve;
+            })
+        )
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            subscribed: ['dag:a.yaml', 'dag:b.yaml'],
+            errors: [],
+          }),
+        } as Response);
+
+      const unsubA = manager.subscribeTopic('dag:a.yaml', 'local', '/api/v1', {
+        onData: () => undefined,
+        onStateChange: () => undefined,
+      });
+      const source = lastEventSource()!;
+      source.emit('control', {
+        sessionID: 'session-1',
+        epoch: 'boot-a',
+        heartbeatIntervalMs: 10000,
+        subscribed: ['dag:a.yaml'],
+      });
+
+      const unsubB1 = manager.subscribeTopic('dag:b.yaml', 'local', '/api/v1', {
+        onData: () => undefined,
+        onStateChange: () => undefined,
+      });
+      await vi.advanceTimersByTimeAsync(200);
+      expect(fetch).toHaveBeenCalledTimes(1);
+
+      // Server closes dag:b.yaml while the add POST is still in flight, then
+      // the caller unsubscribes and resubscribes before the POST returns.
+      source.emit('topic_error', {
+        topic: 'dag:b.yaml',
+        code: 'invalid_project',
+        message: 'scope reset',
+      });
+      unsubB1();
+      const unsubB2 = manager.subscribeTopic('dag:b.yaml', 'local', '/api/v1', {
+        onData: () => undefined,
+        onStateChange: (s) => statesB2.push(snapshotState(s)),
+      });
+
+      resolveFirstMutation?.({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          subscribed: ['dag:a.yaml', 'dag:b.yaml'],
+          errors: [],
+        }),
+      } as Response);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      // The resubscription must remain queued and flush on a follow-up POST.
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(lastState(statesB2)).toMatchObject({
+        isConnected: true,
+        isConnecting: false,
+        error: null,
+      });
+
+      unsubA();
+      unsubB2();
       manager.disposeAll();
     });
 
