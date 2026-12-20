@@ -319,6 +319,16 @@ func (c *client) kill(ctx context.Context, queryID string) error {
 	return lastErr
 }
 
+// redactedError masks sensitive values in Error() while keeping the wrapped
+// error chain intact for errors.Is and errors.As.
+type redactedError struct {
+	msg string
+	err error
+}
+
+func (e *redactedError) Error() string { return e.msg }
+func (e *redactedError) Unwrap() error { return e.err }
+
 // wrapError returns err without the request URL, which carries parameter and
 // setting values, and without the password.
 func (c *client) wrapError(err error) error {
@@ -326,10 +336,14 @@ func (c *client) wrapError(err error) error {
 		return nil
 	}
 	if ue, ok := errors.AsType[*url.Error](err); ok {
-		err = fmt.Errorf("%s %s: %w", ue.Op, c.endpoint(), ue.Err)
+		if ue.Err != nil {
+			err = fmt.Errorf("%s %s: %w", ue.Op, c.endpoint(), ue.Err)
+		} else {
+			err = fmt.Errorf("%s %s", ue.Op, c.endpoint())
+		}
 	}
 	if c.cfg.Password != "" && strings.Contains(err.Error(), c.cfg.Password) {
-		return errors.New(c.redact(err.Error()))
+		return &redactedError{msg: c.redact(err.Error()), err: err}
 	}
 	return err
 }
