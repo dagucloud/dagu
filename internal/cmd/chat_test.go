@@ -1,0 +1,249 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package cmd
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os/user"
+	"testing"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/launcher"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
+	fileproc "github.com/dagucloud/dagu/v2/internal/persis/file/proc"
+	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+var (
+	chatTestRoot  = ir.NewDAGRunRef("deploy", "run-1")
+	chatTestChild = ir.NewDAGRunRef("child", "child-1")
+)
+
+// show prints what the person and the agent wrote, then the step's state.
+func TestChatShow(t *testing.T) {
+	t.Parallel()
+	f := newChatFixture(t)
+	f.writeRun(t, chatTestRoot, ir.DAGRunRef{}, chatTestNodes())
+	f.writeMessages(t, chatTestRoot, ir.DAGRunRef{}, "reply 1")
+
+	require.NoError(t, runChatShow(f.context(t, chatShowCommand(), ""), []string{"deploy"}, f.deps()))
+
+	assert.Equal(t, "user:\nPropose a plan.\n\nassistant:\nreply 1\n\nStep plan waits for a message.\n", f.output.String())
+}
+
+// send stores the message, runs the resumed run's retry to its end, and
+// prints the reply of the turn it ran.
+func TestChatSend(t *testing.T) {
+	t.Parallel()
+	f := newChatFixture(t)
+	f.writeRun(t, chatTestRoot, ir.DAGRunRef{}, chatTestNodes())
+	f.writeMessages(t, chatTestRoot, ir.DAGRunRef{}, "reply 1")
+	f.onRun = func(launcher.CmdSpec) {
+		node := f.node(t, chatTestRoot, ir.DAGRunRef{})
+		require.NotNil(t, node.Chat.PendingMessage())
+		assert.Equal(t, "Take plan B.", node.Chat.PendingMessage().Content)
+		assert.Equal(t, "local-operator", node.Chat.PendingMessage().By)
+		f.runTurn(t, chatTestRoot, ir.DAGRunRef{}, "Take plan B.", "reply 2")
+	}
+
+	require.NoError(t, runChatSend(f.context(t, chatSendCommand(), ""), []string{"deploy", "Take plan B."}, f.deps()))
+
+	require.Len(t, f.specs, 1)
+	assert.Contains(t, f.specs[0].Args, "--run-id=run-1")
+	assert.Equal(t, "assistant:\nreply 2\n\nStep plan waits for a message.\n", f.output.String())
+}
+
+// A message to a chat step of a sub DAG-run resumes the sub DAG-run.
+// Ending its chat resumes the root through the step that called it.
+func TestChatSubDAGRun(t *testing.T) {
+	t.Parallel()
+	f := newChatFixture(t)
+	call := &ir.Node{
+		Step:    ir.Step{Name: "call", SubDAG: &ir.SubDAG{Name: chatTestChild.Name}},
+		Status:  ir.NodeWaiting,
+		SubRuns: []ir.SubDAGRun{{DAGRunID: chatTestChild.ID, DAGName: chatTestChild.Name}},
+	}
+	f.writeRun(t, chatTestRoot, ir.DAGRunRef{}, []*ir.Node{call})
+	f.writeRun(t, chatTestChild, chatTestRoot, chatTestNodes())
+	f.writeMessages(t, chatTestChild, chatTestRoot, "reply 1")
+	f.onRun = func(launcher.CmdSpec) {
+		f.runTurn(t, chatTestChild, chatTestRoot, "Take plan B.", "reply 2")
+	}
+
+	ctx := f.context(t, chatSendCommand(), chatTestChild.ID)
+	require.NoError(t, runChatSend(ctx, []string{"deploy", "Take plan B."}, f.deps()))
+	require.Len(t, f.specs, 1)
+	assert.Contains(t, f.specs[0].Args, "--run-id=child-1")
+	assert.Contains(t, f.specs[0].Args, "--root="+chatTestRoot.String())
+
+	f.onRun = nil
+	f.output.Reset()
+	require.NoError(t, runChatEnd(f.context(t, chatEndCommand(), chatTestChild.ID), []string{"deploy"}, f.deps()))
+	require.Len(t, f.specs, 2)
+	assert.Contains(t, f.specs[1].Args, "--run-id=run-1")
+	assert.Contains(t, f.specs[1].Args, "--step=call")
+	assert.Equal(t, "Ended the chat of step plan; DAG-run resumed.\n", f.output.String())
+	assert.Equal(t, ir.NodeSucceeded, f.node(t, chatTestChild, chatTestRoot).Status)
+}
+
+// A retry that fails before it claims the run leaves the step waiting for a
+// message, as it was.
+func TestChatSendRetryFails(t *testing.T) {
+	t.Parallel()
+	f := newChatFixture(t)
+	f.writeRun(t, chatTestRoot, ir.DAGRunRef{}, chatTestNodes())
+	f.runErr = errors.New("exec failed")
+
+	err := runChatSend(f.context(t, chatSendCommand(), ""), []string{"deploy", "Take plan B."}, f.deps())
+	require.ErrorIs(t, err, f.runErr)
+
+	node := f.node(t, chatTestRoot, ir.DAGRunRef{})
+	assert.Equal(t, ir.NodeWaiting, node.Status)
+	assert.Nil(t, node.Chat.PendingMessage())
+	status, err := f.attempt(t, chatTestRoot, ir.DAGRunRef{}).ReadStatus(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, ir.Waiting, status.Status)
+}
+
+type chatFixture struct {
+	repo   *persis.DAGRunRepository
+	procs  *persis.ProcRepository
+	output *bytes.Buffer
+	specs  []launcher.CmdSpec
+	// onRun stands for the retry process.
+	onRun  func(spec launcher.CmdSpec)
+	runErr error
+}
+
+func newChatFixture(t *testing.T) *chatFixture {
+	t.Helper()
+	return &chatFixture{
+		repo:   persis.NewDAGRunRepository(filedagrun.NewStore(t.TempDir()), nil, persis.DAGRunRepositoryOptions{}),
+		procs:  persis.NewProcRepository(fileproc.New(t.TempDir())),
+		output: &bytes.Buffer{},
+	}
+}
+
+func (f *chatFixture) context(t *testing.T, command *cobra.Command, subRunID string) *Context {
+	t.Helper()
+	require.NoError(t, command.Flags().Set(chatRunIDFlag.name, chatTestRoot.ID))
+	require.NoError(t, command.Flags().Set(chatStepFlag.name, "plan"))
+	if subRunID != "" {
+		require.NoError(t, command.Flags().Set(chatSubRunIDFlag.name, subRunID))
+	}
+	command.SetOut(f.output)
+	return &Context{
+		Context:     t.Context(),
+		Command:     command,
+		Config:      &config.Config{},
+		Persistence: Persistence{DAGRunRepository: f.repo, ProcRepository: f.procs},
+	}
+}
+
+func (f *chatFixture) deps() chatDeps {
+	return chatDeps{
+		now: func() time.Time { return time.Date(2026, 12, 20, 1, 2, 3, 0, time.UTC) },
+		currentUser: func() (*user.User, error) {
+			return &user.User{Uid: "501", Username: "local-operator"}, nil
+		},
+		run: func(_ context.Context, spec launcher.CmdSpec) error {
+			f.specs = append(f.specs, spec)
+			if f.onRun != nil {
+				f.onRun(spec)
+			}
+			return f.runErr
+		},
+	}
+}
+
+// writeRun records a waiting DAG-run ref with nodes, as a sub DAG-run of
+// root when root is set.
+func (f *chatFixture) writeRun(t *testing.T, ref, root ir.DAGRunRef, nodes []*ir.Node) {
+	t.Helper()
+	dag := &ir.DAG{Name: ref.Name}
+	for _, node := range nodes {
+		dag.Steps = append(dag.Steps, node.Step)
+	}
+	attempt, err := f.repo.CreateAttempt(t.Context(), dag, time.Now(), ref.ID, persis.DAGRunCreateAttemptOptions{RootDAGRun: root})
+	require.NoError(t, err)
+	status := ir.DAGRunStatus{
+		Name: ref.Name, DAGRunID: ref.ID, AttemptID: attempt.ID(), Root: root, Parent: root,
+		Status: ir.Waiting, FinishedAt: "2026-12-20T00:00:00Z", Nodes: nodes,
+	}
+	require.NoError(t, attempt.Open(t.Context()))
+	require.NoError(t, attempt.Write(t.Context(), status))
+	require.NoError(t, attempt.Close(t.Context()))
+}
+
+// writeMessages stores a first turn of plan that replied reply.
+func (f *chatFixture) writeMessages(t *testing.T, ref, root ir.DAGRunRef, reply string) {
+	t.Helper()
+	require.NoError(t, f.attempt(t, ref, root).WriteStepMessages(t.Context(), "plan", []ir.LLMMessage{
+		{Role: ir.LLMRoleSystem, Content: "You plan."},
+		{Role: ir.LLMRoleUser, Content: "Propose a plan."},
+		{Role: ir.LLMRoleAssistant, Content: reply},
+	}))
+}
+
+// runTurn does what the retry of a message does: the step answers message
+// with reply and waits again.
+func (f *chatFixture) runTurn(t *testing.T, ref, root ir.DAGRunRef, message, reply string) {
+	t.Helper()
+	attempt := f.attempt(t, ref, root)
+	messages, err := attempt.ReadStepMessages(t.Context(), "plan")
+	require.NoError(t, err)
+	messages = append(messages,
+		ir.LLMMessage{Role: ir.LLMRoleUser, Content: message},
+		ir.LLMMessage{Role: ir.LLMRoleAssistant, Content: reply},
+	)
+	require.NoError(t, attempt.WriteStepMessages(t.Context(), "plan", messages))
+	status, err := attempt.ReadStatusUncached(t.Context())
+	require.NoError(t, err)
+	status.Status = ir.Waiting
+	status.Nodes = chatTestNodes()
+	require.NoError(t, attempt.Open(t.Context()))
+	require.NoError(t, attempt.Write(t.Context(), *status))
+	require.NoError(t, attempt.Close(t.Context()))
+}
+
+func (f *chatFixture) node(t *testing.T, ref, root ir.DAGRunRef) *ir.Node {
+	t.Helper()
+	status, err := f.attempt(t, ref, root).ReadStatus(t.Context())
+	require.NoError(t, err)
+	node, err := status.NodeByName("plan")
+	require.NoError(t, err)
+	return node
+}
+
+func (f *chatFixture) attempt(t *testing.T, ref, root ir.DAGRunRef) dagrun.Attempt {
+	t.Helper()
+	var (
+		attempt dagrun.Attempt
+		err     error
+	)
+	if root.Zero() {
+		attempt, err = f.repo.FindAttempt(t.Context(), ref)
+	} else {
+		attempt, err = f.repo.FindSubAttempt(t.Context(), root, ref.ID)
+	}
+	require.NoError(t, err)
+	return attempt
+}
+
+// chatTestNodes returns a waiting chat step plan and a step that depends on
+// it.
+func chatTestNodes() []*ir.Node {
+	return []*ir.Node{
+		{Step: ir.Step{Name: "plan", Chat: true}, Status: ir.NodeWaiting},
+		{Step: ir.Step{Name: "next", Depends: []string{"plan"}}, Status: ir.NodeNotStarted},
+	}
+}
