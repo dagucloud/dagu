@@ -45,7 +45,6 @@ interface TopicSubscription {
 }
 
 interface ActiveMutation {
-  id: number;
   controller: AbortController;
   closedTopics: Set<string>;
 }
@@ -107,7 +106,6 @@ interface TopicMutationResponse {
 }
 
 let subscriberIdCounter = 0;
-let mutationIdCounter = 0;
 
 // A stream reads the topics of one project, so each project gets its own.
 function buildConnectionKey(
@@ -461,40 +459,9 @@ export class SSEManager {
     }
   }
 
+  /** Replaces the stream at once with one that loads every topic afresh. */
   private reconnectFresh(conn: ManagedConnection): void {
-    if (conn.topics.size === 0) {
-      return;
-    }
-    if (conn.retryTimeout) {
-      clearTimeout(conn.retryTimeout);
-      conn.retryTimeout = null;
-    }
-    if (conn.connectTimeout) {
-      clearTimeout(conn.connectTimeout);
-      conn.connectTimeout = null;
-    }
-    this.clearHeartbeatTimeout(conn);
-    if (conn.mutationTimeout) {
-      clearTimeout(conn.mutationTimeout);
-      conn.mutationTimeout = null;
-    }
-    this.cancelActiveMutation(conn);
-    if (conn.eventSource) {
-      conn.eventSource.close();
-      conn.eventSource = null;
-    }
-
-    conn.sessionId = null;
-    conn.serverTopics.clear();
-    conn.awaitingInitialSnapshot.clear();
-    conn.pendingAdd.clear();
-    conn.pendingRemove.clear();
-    conn.mutationFailures = 0;
-    // Omit lastEventId on resume so the server always sends fresh snapshots.
-    conn.lastEventId = '';
-    conn.pendingLastEventId = '';
-    conn.streamEpoch = '';
-
+    this.forgetResumePosition(conn);
     this.connect(conn);
   }
 
@@ -689,10 +656,16 @@ export class SSEManager {
     this.connect(conn);
   }
 
+  /** Opens a stream now, replacing the current one and any pending retry. */
   private connect(conn: ManagedConnection): void {
     if (conn.topics.size === 0) {
       return;
     }
+    if (conn.retryTimeout) {
+      clearTimeout(conn.retryTimeout);
+      conn.retryTimeout = null;
+    }
+    this.closeStream(conn);
 
     const token = getAuthToken();
     if (isBuiltinAuthMode() && !token && !isDesktopSession()) {
@@ -704,17 +677,6 @@ export class SSEManager {
       });
       return;
     }
-
-    if (conn.eventSource) {
-      conn.eventSource.close();
-      conn.eventSource = null;
-    }
-    if (conn.connectTimeout) {
-      clearTimeout(conn.connectTimeout);
-      conn.connectTimeout = null;
-    }
-    this.clearHeartbeatTimeout(conn);
-    this.cancelActiveMutation(conn);
 
     const sentCursor = Boolean(conn.lastEventId && conn.streamEpoch);
     const prevEpoch = conn.streamEpoch;
@@ -731,12 +693,6 @@ export class SSEManager {
     }
     const eventSource = openEventSource(url);
     conn.eventSource = eventSource;
-    conn.sessionId = null;
-    conn.heartbeatIntervalMs = 0;
-    conn.lastActivityAt = 0;
-    conn.pendingLastEventId = '';
-    conn.serverTopics.clear();
-    conn.awaitingInitialSnapshot.clear();
     for (const topicEntry of conn.topics.values()) {
       topicEntry.error = null;
     }
@@ -752,8 +708,6 @@ export class SSEManager {
       if (conn.eventSource !== eventSource || conn.sessionId) {
         return;
       }
-      eventSource.close();
-      conn.eventSource = null;
       this.handleDisconnect(conn, new Error('SSE connect timeout'));
     }, CONNECT_TIMEOUT_MS);
 
@@ -784,16 +738,12 @@ export class SSEManager {
           // snapshot or settles via error/unsubscribe, so a mid-bootstrap
           // disconnect cannot skip the remaining topics.
           conn.lastEventId = '';
-          conn.pendingLastEventId = '';
-          conn.awaitingInitialSnapshot = new Set(conn.topics.keys());
-          for (const topic of conn.awaitingInitialSnapshot) {
-            if (!conn.serverTopics.has(topic) && !conn.pendingAdd.has(topic)) {
-              conn.awaitingInitialSnapshot.delete(topic);
-            }
-          }
-        } else {
-          conn.awaitingInitialSnapshot.clear();
-          conn.pendingLastEventId = '';
+          conn.awaitingInitialSnapshot = new Set(
+            Array.from(conn.topics.keys()).filter(
+              (topic) =>
+                conn.serverTopics.has(topic) || conn.pendingAdd.has(topic)
+            )
+          );
         }
         conn.retryCount = 0;
         conn.mutationFailures = 0;
@@ -829,8 +779,6 @@ export class SSEManager {
 
         this.scheduleMutation(conn, 0);
       } catch (error) {
-        eventSource.close();
-        conn.eventSource = null;
         this.handleDisconnect(
           conn,
           error instanceof Error ? error : new Error('Invalid control event')
@@ -920,8 +868,6 @@ export class SSEManager {
         return;
       }
 
-      eventSource.close();
-      conn.eventSource = null;
       this.handleDisconnect(conn, new Error('SSE connection lost'));
     };
   }
@@ -965,26 +911,23 @@ export class SSEManager {
       if (conn.eventSource !== eventSource) {
         return;
       }
-      eventSource.close();
-      conn.eventSource = null;
-      // Clear lastEventId so the replacement stream sends full snapshots.
-      conn.lastEventId = '';
-      conn.pendingLastEventId = '';
-      conn.streamEpoch = '';
+      // A silent stream may have missed changes, so the next one loads every
+      // topic afresh.
+      this.forgetResumePosition(conn);
       this.handleDisconnect(conn, new Error('SSE heartbeat timeout'));
     }, timeoutMs);
   }
 
-  private cancelActiveMutation(conn: ManagedConnection): void {
-    if (!conn.activeMutation) {
-      return;
+  /**
+   * Closes the stream, if one is open, and drops what belongs to its session:
+   * its timers, the topic change in flight, and the topics the server
+   * reported. The resume position stays.
+   */
+  private closeStream(conn: ManagedConnection): void {
+    if (conn.eventSource) {
+      conn.eventSource.close();
+      conn.eventSource = null;
     }
-    const active = conn.activeMutation;
-    conn.activeMutation = null;
-    active.controller.abort();
-  }
-
-  private handleDisconnect(conn: ManagedConnection, error: Error): void {
     if (conn.connectTimeout) {
       clearTimeout(conn.connectTimeout);
       conn.connectTimeout = null;
@@ -994,14 +937,29 @@ export class SSEManager {
       clearTimeout(conn.mutationTimeout);
       conn.mutationTimeout = null;
     }
-    this.cancelActiveMutation(conn);
+    // flushMutation ignores the outcome of a change it no longer tracks.
+    const mutation = conn.activeMutation;
+    conn.activeMutation = null;
+    mutation?.controller.abort();
 
     conn.sessionId = null;
+    conn.heartbeatIntervalMs = 0;
+    conn.lastActivityAt = 0;
+    conn.pendingLastEventId = '';
     conn.serverTopics.clear();
     conn.awaitingInitialSnapshot.clear();
-    conn.pendingLastEventId = '';
     conn.pendingAdd.clear();
     conn.pendingRemove.clear();
+  }
+
+  /** Makes the next stream load every topic instead of resuming. */
+  private forgetResumePosition(conn: ManagedConnection): void {
+    conn.lastEventId = '';
+    conn.streamEpoch = '';
+  }
+
+  private handleDisconnect(conn: ManagedConnection, error: Error): void {
+    this.closeStream(conn);
 
     const hasTopics = conn.topics.size > 0;
     const nextRetryCount = conn.retryCount + 1;
@@ -1067,7 +1025,6 @@ export class SSEManager {
     }
 
     const mutation: ActiveMutation = {
-      id: ++mutationIdCounter,
       controller: new AbortController(),
       closedTopics: new Set(),
     };
@@ -1100,12 +1057,6 @@ export class SSEManager {
       }
 
       if (response.status === 404) {
-        conn.pendingAdd.clear();
-        conn.pendingRemove.clear();
-        if (conn.eventSource) {
-          conn.eventSource.close();
-          conn.eventSource = null;
-        }
         this.handleDisconnect(conn, new Error('SSE session expired'));
         return;
       }
@@ -1255,28 +1206,15 @@ export class SSEManager {
   }
 
   private disposeConnection(conn: ManagedConnection): void {
-    if (conn.eventSource) {
-      conn.eventSource.close();
-      conn.eventSource = null;
-    }
     if (conn.retryTimeout) {
       clearTimeout(conn.retryTimeout);
       conn.retryTimeout = null;
     }
-    if (conn.connectTimeout) {
-      clearTimeout(conn.connectTimeout);
-      conn.connectTimeout = null;
-    }
-    this.clearHeartbeatTimeout(conn);
     if (conn.drainTimeout) {
       clearTimeout(conn.drainTimeout);
       conn.drainTimeout = null;
     }
-    if (conn.mutationTimeout) {
-      clearTimeout(conn.mutationTimeout);
-      conn.mutationTimeout = null;
-    }
-    this.cancelActiveMutation(conn);
+    this.closeStream(conn);
 
     this.connections.delete(conn.key);
     this.syncLifecycleListeners();
