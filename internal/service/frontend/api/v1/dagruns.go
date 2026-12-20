@@ -4995,9 +4995,23 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 				return
 			}
 			logger.Error(ctx, "Manual resume process exited before claiming the run", tag.RunID(runID), tag.Error(exitErr))
+			if undo, ok := ctx.Value(unclaimedRetryUndoKey{}).(func(context.Context) error); ok {
+				if err := undo(context.WithoutCancel(ctx)); err != nil {
+					logger.Error(ctx, "Failed to undo the action of an unclaimed resume", tag.Error(err))
+				}
+			}
 		}()
 	}
 	return nil
+}
+
+// unclaimedRetryUndoKey carries a function that undoes the action behind a
+// resume when the retry that resumeManagedAttempt launches exits before it
+// claims the DAG-run.
+type unclaimedRetryUndoKey struct{}
+
+func withUnclaimedRetryUndo(ctx context.Context, undo func(context.Context) error) context.Context {
+	return context.WithValue(ctx, unclaimedRetryUndoKey{}, undo)
 }
 
 func (a *API) managedOpenCodeEnv(ctx context.Context, dag *ir.DAG) []string {

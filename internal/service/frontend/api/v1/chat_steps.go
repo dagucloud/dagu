@@ -110,16 +110,16 @@ type apiChatResumer struct {
 	a *API
 }
 
-func (r apiChatResumer) ResumeRun(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus) error {
-	return r.a.resumeWaitingDAGRun(ctx, ref, status)
+func (r apiChatResumer) ResumeRun(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus, undo chatstep.Undo) error {
+	return r.a.resumeWaitingDAGRun(withUnclaimedRetryUndo(ctx, undo), ref, status)
 }
 
-func (r apiChatResumer) ResumeSubRun(ctx context.Context, root ir.DAGRunRef, subDAGRunID string) error {
-	return r.a.resumeSubDAGRun(ctx, root, subDAGRunID)
+func (r apiChatResumer) ResumeSubRun(ctx context.Context, root ir.DAGRunRef, subDAGRunID string, undo chatstep.Undo) error {
+	return r.a.resumeSubDAGRun(withUnclaimedRetryUndo(ctx, undo), root, subDAGRunID)
 }
 
-func (r apiChatResumer) ResumeResolvedSubRun(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string) error {
-	return r.a.resumeResolvedSubDAGRun(ctx, root, storageRoot, subDAGRunID, stepName)
+func (r apiChatResumer) ResumeResolvedSubRun(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string, undo chatstep.Undo) error {
+	return r.a.resumeResolvedSubDAGRun(withUnclaimedRetryUndo(ctx, undo), root, storageRoot, subDAGRunID, stepName)
 }
 
 // chatActionError maps an error of a chat action to its response: 404 for a

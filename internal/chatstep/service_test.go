@@ -216,6 +216,23 @@ func TestResumeFailure(t *testing.T) {
 	assert.Empty(t, f.audits)
 }
 
+// The undo that a resume gets restores the step as it was before the action,
+// for a retry that exits before it claims the run.
+func TestResumeUndo(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.writeRun(t, rootRef, ir.DAGRunRef{}, chatNodes(nil))
+
+	_, err := f.service.Send(t.Context(), chatstep.Target{Root: rootRef, Step: planStep}, "hi", alice)
+	require.NoError(t, err)
+	require.NotNil(t, f.node(t, rootRef, ir.DAGRunRef{}).Chat.PendingMessage())
+
+	require.NoError(t, f.resumer.undo(t.Context()))
+	node := f.node(t, rootRef, ir.DAGRunRef{})
+	assert.Equal(t, ir.NodeWaiting, node.Status)
+	assert.Nil(t, node.Chat.PendingMessage())
+}
+
 // The conversation is the step's stored messages and its state.
 func TestConversation(t *testing.T) {
 	t.Parallel()
@@ -333,20 +350,25 @@ func chatNodes(approval *ir.ApprovalConfig) []*ir.Node {
 type fakeResumer struct {
 	calls []string
 	err   error
+	// undo is the undo of the last resume.
+	undo chatstep.Undo
 }
 
-func (r *fakeResumer) ResumeRun(_ context.Context, ref ir.DAGRunRef, _ *ir.DAGRunStatus) error {
+func (r *fakeResumer) ResumeRun(_ context.Context, ref ir.DAGRunRef, _ *ir.DAGRunStatus, undo chatstep.Undo) error {
 	r.calls = append(r.calls, "run "+ref.String())
+	r.undo = undo
 	return r.err
 }
 
-func (r *fakeResumer) ResumeSubRun(_ context.Context, root ir.DAGRunRef, subDAGRunID string) error {
+func (r *fakeResumer) ResumeSubRun(_ context.Context, root ir.DAGRunRef, subDAGRunID string, undo chatstep.Undo) error {
 	r.calls = append(r.calls, "sub "+root.String()+" "+subDAGRunID)
+	r.undo = undo
 	return r.err
 }
 
-func (r *fakeResumer) ResumeResolvedSubRun(_ context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string) error {
+func (r *fakeResumer) ResumeResolvedSubRun(_ context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string, undo chatstep.Undo) error {
 	r.calls = append(r.calls, "resolved "+root.String()+" "+storageRoot.String()+" "+subDAGRunID+" "+stepName)
+	r.undo = undo
 	return r.err
 }
 

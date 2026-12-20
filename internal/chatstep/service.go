@@ -70,20 +70,26 @@ type Service struct {
 }
 
 // Resumer resumes a DAG-run after a chat action, as the caller runs
-// DAG-runs.
+// DAG-runs. Each method gets undo, which restores the step as it was before
+// the action. A resumer that starts the retry after it returns calls undo
+// when that retry exits before it claims the DAG-run.
 type Resumer interface {
 	// ResumeRun resumes the waiting root DAG-run ref from status.
-	ResumeRun(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus) error
+	ResumeRun(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus, undo Undo) error
 	// ResumeSubRun resumes the sub DAG-run subDAGRunID of the root DAG-run
 	// root.
-	ResumeSubRun(ctx context.Context, root ir.DAGRunRef, subDAGRunID string) error
+	ResumeSubRun(ctx context.Context, root ir.DAGRunRef, subDAGRunID string, undo Undo) error
 	// ResumeResolvedSubRun resumes the sub DAG-run subDAGRunID, none of whose
 	// steps waits, with the ancestors that wait on it. storageRoot is the
 	// DAG-run whose storage holds the sub DAG-run: root, or the sub DAG-run
 	// itself when it was enqueued as a DAG-run of its own. stepName names a
 	// step of the sub DAG-run.
-	ResumeResolvedSubRun(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string) error
+	ResumeResolvedSubRun(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string, undo Undo) error
 }
+
+// Undo restores a chat step as it was before an action, unless the step
+// changed since.
+type Undo func(ctx context.Context) error
 
 type processRepository interface {
 	IsAttemptAlive(ctx context.Context, groupName string, dagRun ir.DAGRunRef, attemptID string) (bool, error)
@@ -245,7 +251,10 @@ func (s *Service) apply(ctx context.Context, target Target, act action) (Result,
 	}
 	resumed := act.resume(target, updated, node)
 	if resumed {
-		if err := s.resume(ctx, target, storageRoot, updated, node); err != nil {
+		undo := func(ctx context.Context) error {
+			return s.rollback(ctx, storageRoot, updated, original)
+		}
+		if err := s.resume(ctx, target, storageRoot, updated, node, undo); err != nil {
 			logger.Error(ctx, "Failed to resume DAG-run after chat action, rolling back", tag.Error(err))
 			if rollbackErr := s.rollback(ctx, storageRoot, updated, original); rollbackErr != nil {
 				logger.Error(ctx, "Failed to roll back chat action", tag.Error(rollbackErr))
@@ -454,17 +463,17 @@ func (s *Service) compareAndSwap(
 	return updated, swapped, nil
 }
 
-func (s *Service) resume(ctx context.Context, target Target, storageRoot ir.DAGRunRef, status *ir.DAGRunStatus, node *ir.Node) error {
+func (s *Service) resume(ctx context.Context, target Target, storageRoot ir.DAGRunRef, status *ir.DAGRunStatus, node *ir.Node, undo Undo) error {
 	if s.Resumer == nil {
 		return errors.New("no resumer is configured")
 	}
 	if target.SubDAGRunID == "" {
-		return s.Resumer.ResumeRun(ctx, target.Root, status)
+		return s.Resumer.ResumeRun(ctx, target.Root, status, undo)
 	}
 	if node.Status == ir.NodeSucceeded {
-		return s.Resumer.ResumeResolvedSubRun(ctx, target.Root, storageRoot, target.SubDAGRunID, target.Step)
+		return s.Resumer.ResumeResolvedSubRun(ctx, target.Root, storageRoot, target.SubDAGRunID, target.Step, undo)
 	}
-	return s.Resumer.ResumeSubRun(ctx, target.Root, target.SubDAGRunID)
+	return s.Resumer.ResumeSubRun(ctx, target.Root, target.SubDAGRunID, undo)
 }
 
 // rollback restores the steps that applied changed from original, unless
