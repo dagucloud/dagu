@@ -72,7 +72,13 @@ func NewPaginatedResult[T any](items []T, total int, pg Paginator) PaginatedResu
 	if !pg.initialized {
 		pg = DefaultPaginator()
 	}
-	totalPages := (total-1)/pg.perPage + 1
+	if total < 0 {
+		total = 0
+	}
+	totalPages := 1
+	if total > 0 {
+		totalPages = (total-1)/pg.perPage + 1
+	}
 
 	return PaginatedResult[T]{
 		Items:       items,
