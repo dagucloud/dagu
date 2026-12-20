@@ -183,6 +183,28 @@ func TestInventoryLimits(t *testing.T) {
 	assert.Equal(t, len(encoded), d.listed.size)
 }
 
+// A file name a project lists twice is left out with both its files, since
+// either may be the one a lookup of it finds; other projects keep theirs.
+func TestInventoryRepeatedFileName(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	etl, load := writeDAG(t, dir, "etl", "steps:\n  - run: etl\n"), writeDAG(t, dir, "load", "steps:\n  - run: load\n")
+	other := etl
+	other.Name = "etl-copy"
+	sales, ops := reportedProject{ID: "id-sales", Name: "sales"}, reportedProject{ID: "id-ops", Name: "ops"}
+	var d dagInventory
+
+	d.relist(t.Context(), []projectDAG{{sales, etl}, {sales, other}, {sales, load}, {ops, etl}}, true, testClockStart)
+
+	require.NotNil(t, d.listed)
+	assert.Equal(t, []inventoryEntry{
+		{Project: ops, Workflow: "etl", FileName: "etl", SHA256: fingerprintOf("steps:\n  - run: etl\n")},
+		{Project: sales, Workflow: "load", FileName: "load", SHA256: fingerprintOf("steps:\n  - run: load\n")},
+	}, d.listed.entries)
+	assert.Equal(t, 2, d.listed.total)
+}
+
 // A report lists the DAGs only when the rest of it leaves room for them all,
 // up to the limits; one without room leaves them out, and the next report
 // with room sends them.
@@ -194,7 +216,7 @@ func TestInventoryNeedsRoom(t *testing.T) {
 	files := make([]DAGFile, 0, 3000)
 	for i := range 3000 {
 		f := file
-		f.Name = fmt.Sprintf("%04d", i) + strings.Repeat("x", maxNameBytes-4)
+		f.Name, f.FileName = fmt.Sprintf("%04d", i)+strings.Repeat("x", maxNameBytes-4), fmt.Sprintf("file-%04d", i)
 		files = append(files, f)
 	}
 	r := newReporter(nil, nil, fixedLevel(config.ReportRuns))

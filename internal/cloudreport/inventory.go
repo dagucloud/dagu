@@ -93,6 +93,12 @@ type projectDAG struct {
 	file    DAGFile
 }
 
+// dagKey names a DAG file within the list: its project and file name.
+type dagKey struct {
+	project  string
+	fileName string
+}
+
 // inventory is one listing of the DAGs, ordered by project, name, and file
 // name, up to maxInventoryDAGs and maxInventoryBytes.
 type inventory struct {
@@ -232,9 +238,18 @@ func (d *dagInventory) relist(ctx context.Context, dags []projectDAG, ok bool, n
 		}
 		return
 	}
+	// A project's file names key the list, so a name listed twice, which
+	// could be either file a lookup finds, is left out with all its files.
+	listings := make(map[dagKey]int, len(dags))
+	for _, dag := range dags {
+		listings[dagKey{dag.project.ID, dag.file.FileName}]++
+	}
 	fingerprints := make(map[fileStamp]string, len(dags))
 	entries := make([]inventoryEntry, 0, len(dags))
 	for _, dag := range dags {
+		if listings[dagKey{dag.project.ID, dag.file.FileName}] > 1 {
+			continue
+		}
 		if ctx.Err() != nil {
 			// A report stopped mid-listing lists again next time.
 			d.listedAt = time.Time{}

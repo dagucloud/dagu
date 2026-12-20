@@ -448,27 +448,32 @@ all:
 `sha256` is the SHA-256 of the DAG file's bytes as saved, in base64url
 without padding; the file itself is never sent. `file_name` is the file's
 name without its extension, which identifies the DAG within its project,
-since `workflow` names can repeat. From protocol 3 each entry also carries
-`project`. Entries are ordered by project name, `workflow`, and `file_name`,
-at most 10,000 and 1 MiB of them, so the list is shorter than the count only
-when those limits cut it. The list is sent whole, and only when it differs
-from the one the last accepted report carried, or that one is an hour old,
-and in a report with room for it under 2 MiB; it is sent again after a
-restart or a period below `runs`. Each list replaces the one before, and a
-report without one leaves it, and a list from a report whose `sent_at` is
-older than that of the list held, as a process that lost the event lease
-can send late, does not replace it. An empty list says the server has no
-DAGs. The
-DAGs are listed at most every 5 minutes. A file is read again when its
-resolved path, size, or modification time changes, when it was modified
-within 5 seconds of its last read, since a write in the same tick keeps
-the stamp, and on every listing when the store gives no modification time.
-A listing is dropped, and made again for the next report, when a file
-changed between the listing and its read. A project whose stores cannot be
-opened leaves the DAGs out of reports, rather than listing it with none.
-The list holds the DAGs the server itself lists, as its DAG list in the web
-UI does: a DAG in a directory that cannot be read, or whose file cannot be
-read, is left out until a later listing reads it.
+since `workflow` names can repeat; no two entries of a project share one.
+From protocol 3 each entry also carries `project`. Entries are ordered by
+project name, `workflow`, and `file_name`, at most 10,000 and 1 MiB of them,
+so the list is shorter than the count only when those limits cut it. The
+list is sent whole, and only when it differs from the one the last accepted
+report carried, or that one is an hour old, and in a report with room for it
+under 2 MiB; it is sent again after a restart or a period below `runs`. Each
+list replaces the one before, and a report without one leaves it, and a list
+from a report whose `sent_at` is older than that of the list held, as a
+process that lost the event lease can send late, does not replace it. An
+empty list says the server has no DAGs. The DAGs are listed at most every 5
+minutes. A file is read again when its resolved path, size, or modification
+time changes, when it was modified within 5 seconds of its last read, since
+a write in the same tick keeps the stamp, and on every listing when the
+store gives no modification time. A listing is dropped, and made again for
+the next report, when a file changed between the listing and its read. A
+project whose stores cannot be opened leaves the DAGs out of reports, rather
+than listing it with none. The list holds the DAG files that a lookup of
+their `file_name` finds, as `GET /dags/{fileName}/spec` does, so its
+`sha256` is that of the file the endpoint returns. A file the lookup does
+not find is left out: one that another file of the same name shadows, as
+`etl.yaml` shadows `etl.yml`, or whose extension differs in case on a file
+system that tells case apart, as `etl.YAML`. A `file_name` that a project
+lists twice for files the lookup cannot tell apart is left out with both. A
+DAG in a directory that cannot be read, or whose file cannot be read, is
+left out until a later listing reads it.
 
 `active` lists the runs in progress, with `status` `queued`, `running`, or
 `waiting` and the same fields up to `started_at`: at most 200, the most
