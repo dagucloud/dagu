@@ -148,7 +148,7 @@ func (c *conversation) StartTurn(ctx context.Context, req dagrun.StartTurnReques
 		// Before the first head, the conversation's directory is limited to
 		// its owner, and its entries reach stable storage. A start that
 		// fails here writes no head, so the next start does both again.
-		if err := fileutil.MkdirPrivate(c.dir); err != nil {
+		if err := fileutil.RestrictToOwner(c.dir); err != nil {
 			return dagrun.ConversationHead{}, fmt.Errorf("restrict conversation %q: %w", c.name, err)
 		}
 		if err := c.syncEntries(); err != nil {
@@ -420,8 +420,8 @@ func (w *turnWriter) writeFile(files map[string]fileRecord, u dagrun.Conversatio
 			return fileRecord{}, fmt.Errorf("resume hash of file %q of conversation %q: %w", u.Name, w.conv.name, err)
 		}
 	} else if !w.wroteWhole {
-		if err := fileutil.MkdirAllDurable(w.dir(), conversationDirMode); err != nil {
-			return fileRecord{}, fmt.Errorf("create files of conversation %q: %w", w.conv.name, err)
+		if err := w.mkdir(); err != nil {
+			return fileRecord{}, err
 		}
 		w.wroteWhole = true
 	}
@@ -462,6 +462,21 @@ func (w *turnWriter) writeFile(files map[string]fileRecord, u dagrun.Conversatio
 // dir is the directory of the turn's whole files.
 func (w *turnWriter) dir() string {
 	return filepath.Join(w.conv.dir, conversationFilesDir, strconv.Itoa(w.number))
+}
+
+// mkdir creates the directory of the turn's whole files, and files/ when it
+// is missing, and puts their entries on stable storage. It creates nothing
+// above the conversation's directory.
+func (w *turnWriter) mkdir() error {
+	for _, dir := range []string{filepath.Dir(w.dir()), w.dir()} {
+		if err := w.conv.mkdir(dir); err != nil {
+			return err
+		}
+		if err := fileutil.SyncDir(filepath.Dir(dir)); err != nil {
+			return fmt.Errorf("sync files of conversation %q: %w", w.conv.name, err)
+		}
+	}
+	return nil
 }
 
 // syncDir puts the entries of the turn's whole files on stable storage.
@@ -569,18 +584,26 @@ func (c *conversation) writeHead(head headRecord) error {
 	return nil
 }
 
-// create creates the conversation's directory. It fails once the run's
-// directory is gone, so that a conversation opened before its run was
-// deleted cannot bring the run's directory back.
+// create creates the conversation's directory.
 func (c *conversation) create() error {
 	for _, dir := range []string{filepath.Dir(c.dir), c.dir} {
-		err := os.Mkdir(dir, conversationDirMode)
-		if errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("%w: the run of conversation %q is gone", dagrun.ErrDAGRunIDNotFound, c.name)
+		if err := c.mkdir(dir); err != nil {
+			return err
 		}
-		if err != nil && !errors.Is(err, os.ErrExist) {
-			return fmt.Errorf("create conversation %q: %w", c.name, err)
-		}
+	}
+	return nil
+}
+
+// mkdir creates dir in its parent, which must exist. It fails once the
+// run's directory is gone, so that a conversation opened before its run was
+// deleted cannot bring the run's directory back.
+func (c *conversation) mkdir(dir string) error {
+	err := os.Mkdir(dir, conversationDirMode)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%w: the run of conversation %q is gone", dagrun.ErrDAGRunIDNotFound, c.name)
+	}
+	if err != nil && !errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("create conversation %q: %w", c.name, err)
 	}
 	return nil
 }

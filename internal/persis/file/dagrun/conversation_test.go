@@ -13,6 +13,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -296,6 +297,29 @@ func TestConversationDeletedWithRun(t *testing.T) {
 	}
 }
 
+// A run deleted while a turn is kept stays deleted: the keep fails and
+// creates none of the run's directories again.
+func TestConversationDeletedDuringKeep(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows refuses to delete a run whose conversation files are open")
+	}
+	ctx := context.Background()
+	th, conv := setupConversation(t, 1<<20)
+	keepTurn(t, conv, whole("s.jsonl", "one\n"))
+	head, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{Step: "chat"})
+	require.NoError(t, err)
+
+	removeRun := func() {
+		require.NoError(t, th.Repository.RemoveDAGRun(th.Context, ir.NewDAGRunRef("test_DAG", testConversationRunID), persis.DAGRunRemoveOptions{}))
+	}
+	_, err = conv.KeepTurn(ctx, dagrun.KeepTurnRequest{TurnID: head.Active.ID, Files: files(
+		dagrun.ConversationFileUpdate{Name: "s.jsonl", Append: true, Data: &readHook{r: strings.NewReader("two\n"), before: removeRun}},
+		whole("t.txt", "new"),
+	)})
+	require.ErrorIs(t, err, dagrun.ErrDAGRunIDNotFound)
+	assert.Empty(t, conversationPaths(t, th.TmpDir))
+}
+
 // Names that differ only in letter case name different conversations and
 // files, also where the file system ignores case.
 func TestConversationCaseNames(t *testing.T) {
@@ -379,6 +403,20 @@ func whole(name, data string) dagrun.ConversationFileUpdate {
 
 func appended(name, data string) dagrun.ConversationFileUpdate {
 	return dagrun.ConversationFileUpdate{Name: name, Append: true, Data: strings.NewReader(data)}
+}
+
+// readHook reads r and calls before once, ahead of the first read.
+type readHook struct {
+	r      io.Reader
+	before func()
+}
+
+func (h *readHook) Read(p []byte) (int, error) {
+	if h.before != nil {
+		h.before()
+		h.before = nil
+	}
+	return h.r.Read(p)
 }
 
 func appendRaw(t *testing.T, path, data string) {
