@@ -1040,9 +1040,19 @@ export class SSEManager {
         return;
       }
 
-      const body = (await response.json()) as
+      let body:
         | TopicMutationResponse
-        | { error?: string; message?: string };
+        | { error?: string; message?: string }
+        | null = null;
+      try {
+        body = (await response.json()) as
+          | TopicMutationResponse
+          | { error?: string; message?: string };
+      } catch (parseError) {
+        if (response.ok) {
+          throw parseError;
+        }
+      }
 
       if (isStaleMutation()) {
         return;
@@ -1050,7 +1060,10 @@ export class SSEManager {
 
       if (!response.ok && response.status !== 403) {
         const message =
-          'message' in body && typeof body.message === 'string'
+          body &&
+          typeof body === 'object' &&
+          'message' in body &&
+          typeof body.message === 'string'
             ? body.message
             : 'Failed to update SSE topics';
         if (rejectsTopicChange(response.status)) {
@@ -1076,7 +1089,7 @@ export class SSEManager {
       }
       conn.mutationFailures = 0;
 
-      if ('subscribed' in body) {
+      if (body && typeof body === 'object' && 'subscribed' in body) {
         const nextSubscribed = new Set(body.subscribed ?? []);
         // Exclude topics that already received topic_error while this POST was
         // in flight so the older subscription snapshot cannot re-enable them.
@@ -1110,7 +1123,13 @@ export class SSEManager {
         }
       }
 
-      if ('errors' in body && body.errors && body.errors.length > 0) {
+      if (
+        body &&
+        typeof body === 'object' &&
+        'errors' in body &&
+        body.errors &&
+        body.errors.length > 0
+      ) {
         console.warn('SSE topic mutation errors:', body.errors);
       }
       this.notifyAllTopicStates(conn);
