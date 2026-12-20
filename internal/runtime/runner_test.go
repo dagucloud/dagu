@@ -5372,20 +5372,24 @@ func TestRunner_ChatStep(t *testing.T) {
 		)
 	}
 	for _, tc := range []struct {
-		name     string
-		message  *ir.ChatMessage
-		readErr  error
-		writeErr error
-		workerID string
-		status   ir.NodeStatus
-		pending  bool
-		stored   []ir.LLMMessage
+		name         string
+		message      *ir.ChatMessage
+		readErr      error
+		readFailures int
+		retries      int
+		writeErr     error
+		workerID     string
+		status       ir.NodeStatus
+		pending      bool
+		stored       []ir.LLMMessage
 	}{
 		// A message turn answers the message after the earlier messages.
 		{name: "message", message: message, status: ir.NodeWaiting, stored: answered("Take plan B.")},
 		// A retry with no message runs the prompt again in the conversation.
 		{name: "retry", status: ir.NodeWaiting, stored: answered("test message")},
 		{name: "read error", message: message, readErr: errors.New("read"), status: ir.NodeFailed, pending: true, stored: earlier},
+		// A retry of the turn reads the earlier messages again.
+		{name: "read error retried", message: message, readFailures: 1, retries: 1, status: ir.NodeWaiting, stored: answered("Take plan B.")},
 		{name: "write error", message: message, writeErr: errors.New("write"), status: ir.NodeFailed, pending: true, stored: earlier},
 		{name: "on a worker", message: message, workerID: "worker-1", status: ir.NodeFailed, pending: true, stored: earlier},
 	} {
@@ -5394,10 +5398,10 @@ func TestRunner_ChatStep(t *testing.T) {
 
 			handler := newMockMessagesHandler()
 			handler.messages["plan"] = earlier
-			handler.readErr, handler.writeErr = tc.readErr, tc.writeErr
+			handler.readErr, handler.readFailures, handler.writeErr = tc.readErr, tc.readFailures, tc.writeErr
 			r := setupRunner(t, withMessagesHandler(handler))
 
-			step := newStep("plan", withExecutorType(chat.MockExecutorType))
+			step := newStep("plan", withExecutorType(chat.MockExecutorType), withRetryPolicy(tc.retries, 0))
 			step.Chat = true
 			plan := r.newPlan(t, step, successStep("after", "plan"))
 			if tc.workerID != "" {

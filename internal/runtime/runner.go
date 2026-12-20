@@ -889,7 +889,10 @@ ExecRepeat: // repeat execution
 			return
 		}
 		cont.beforeExecution(node)
-		execErr := r.execNode(attemptCtx, node, progressCh)
+		execErr := r.loadChatTurn(ctx, node)
+		if execErr == nil {
+			execErr = r.execNode(attemptCtx, node, progressCh)
+		}
 		stoppedDuringAttempt = r.isCanceled()
 		if execErr == nil {
 			committed, commitErr := commitBuildAttempt(attemptCtx, node, buildSession, stagingPath)
@@ -897,6 +900,9 @@ ExecRepeat: // repeat execution
 				stagingPath = ""
 			}
 			execErr = commitErr
+		}
+		if execErr == nil {
+			execErr = r.saveChatTurn(ctx, node)
 		}
 		isRetriable := r.handleNodeExecutionError(ctx, plan, node, execErr, !cont.spent())
 		// The sample is of the execution alone, without the retry wait.
@@ -1227,36 +1233,57 @@ func (r *Runner) teardownPreparedNode(node *Node) {
 }
 
 // setupChatContext loads the messages that a step's execution continues. A
-// chat step fails rather than run a turn on a worker or without its earlier
-// messages, since its turn's messages replace the step's stored ones.
+// chat step loads them on each attempt instead (loadChatTurn), and fails
+// when a worker runs it.
 func (r *Runner) setupChatContext(ctx context.Context, node *Node) error {
-	if node.Step().Chat && dispatch.IsRemoteWorkerID(GetDAGContext(ctx).WorkerID) {
+	if !node.Step().Chat {
+		r.setupChatMessages(ctx, node)
+		return r.setupPushBackConversation(ctx, node)
+	}
+	if dispatch.IsRemoteWorkerID(GetDAGContext(ctx).WorkerID) {
 		return errChatStepOnWorker
 	}
+	return nil
+}
+
+// loadChatTurn loads the messages that an attempt of a chat step's turn
+// continues, so a retry never answers without them. An error fails the
+// attempt, which the step's retry policy may retry.
+func (r *Runner) loadChatTurn(ctx context.Context, node *Node) error {
+	if !node.Step().Chat {
+		return nil
+	}
+	// A failed attempt leaves the messages it had, which the next one
+	// reads again from the store.
+	node.SetChatMessages(nil)
 	r.setupChatMessages(ctx, node)
 	return r.setupPushBackConversation(ctx, node)
 }
 
-// finishChatMessages saves the messages of a step that ran. A turn of a chat
-// step ends only once its messages are saved: when they are not, the step
-// fails and keeps the message that the turn answered.
-func (r *Runner) finishChatMessages(ctx context.Context, node *Node) {
-	err := r.saveChatMessages(ctx, node)
+// saveChatTurn saves the messages of a chat step's successful attempt. A turn
+// ends only once they are saved: an error fails the attempt, and the step
+// keeps the message that the turn answered.
+func (r *Runner) saveChatTurn(ctx context.Context, node *Node) error {
 	if !node.Step().Chat {
-		if err != nil {
-			logger.Warn(ctx, "Failed to write chat messages", tag.Error(err))
+		return nil
+	}
+	if err := r.saveChatMessages(ctx, node); err != nil {
+		return fmt.Errorf("saving the messages of the turn: %w", err)
+	}
+	return nil
+}
+
+// finishChatMessages saves the messages of a step that ran. A chat step's
+// attempt saved them already, so its waiting turn answered its message.
+func (r *Runner) finishChatMessages(ctx context.Context, node *Node) {
+	if node.Step().Chat {
+		if node.State().Status == ir.NodeWaiting {
+			node.finishChatTurn()
 		}
 		return
 	}
-	if err != nil {
-		err = fmt.Errorf("saving the messages of the turn: %w", err)
-		r.setLastError(err)
-		node.MarkError(err)
-		node.SetStatus(ir.NodeFailed)
-		return
-	}
-	if node.State().Status == ir.NodeWaiting {
-		node.finishChatTurn()
+	if err := r.saveChatMessages(ctx, node); err != nil {
+		logger.Warn(ctx, "Failed to write chat messages", tag.Error(err))
 	}
 }
 

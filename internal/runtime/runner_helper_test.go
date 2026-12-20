@@ -581,10 +581,12 @@ func (rr runResult) nodeByName(t *testing.T, stepName string) *runtime.Node {
 
 // mockMessagesHandler is a mock implementation of ChatMessagesHandler for testing.
 type mockMessagesHandler struct {
-	messages   map[string][]ir.LLMMessage
-	readErr    error
-	writeErr   error
-	writeCalls int
+	messages map[string][]ir.LLMMessage
+	readErr  error
+	// readFailures is how many reads fail before reads succeed.
+	readFailures int
+	writeErr     error
+	writeCalls   int
 }
 
 var _ runtime.ChatMessagesHandler = (*mockMessagesHandler)(nil)
@@ -596,6 +598,10 @@ func newMockMessagesHandler() *mockMessagesHandler {
 }
 
 func (m *mockMessagesHandler) ReadStepMessages(_ context.Context, stepName string) ([]ir.LLMMessage, error) {
+	if m.readFailures > 0 {
+		m.readFailures--
+		return nil, errors.New("read")
+	}
 	if m.readErr != nil {
 		return nil, m.readErr
 	}
