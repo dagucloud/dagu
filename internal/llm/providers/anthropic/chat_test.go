@@ -108,6 +108,38 @@ func TestChatIgnoresOtherProviderState(t *testing.T) {
 	assert.JSONEq(t, `[{"type":"tool_use","id":"tu-1","name":"lookup","input":{"q":"a"}}]`, string(content))
 }
 
+// A rebuilt turn sends empty or null arguments as an empty object, since the
+// API rejects a null input.
+func TestChatSendsEmptyArgumentsAsObject(t *testing.T) {
+	t.Parallel()
+
+	server := messagesServer(`{"content":[{"type":"text","text":"done"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
+	provider, err := llm.NewProvider(llm.ProviderAnthropic, llm.Config{APIKey: "test-key", BaseURL: server.Start(t)})
+	require.NoError(t, err)
+
+	_, err = provider.Chat(context.Background(), &llm.ChatRequest{
+		Model: "claude-sonnet-4-6",
+		Messages: []llm.Message{
+			{Role: llm.RoleUser, Content: "what time and date is it?"},
+			{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{
+				{ID: "tu-1", Type: "function", Function: llm.ToolCallFunction{Name: "get_time", Arguments: ""}},
+				{ID: "tu-2", Type: "function", Function: llm.ToolCallFunction{Name: "get_date", Arguments: "null"}},
+			}},
+			{Role: llm.RoleTool, ToolCallID: "tu-1", Content: "12:00"},
+			{Role: llm.RoleTool, ToolCallID: "tu-2", Content: "2026-12-19"},
+		},
+	})
+	require.NoError(t, err)
+
+	messages := server.Requests()[0]["messages"].([]any)
+	content, err := json.Marshal(messages[1].(map[string]any)["content"])
+	require.NoError(t, err)
+	assert.JSONEq(t, `[
+		{"type":"tool_use","id":"tu-1","name":"get_time","input":{}},
+		{"type":"tool_use","id":"tu-2","name":"get_date","input":{}}
+	]`, string(content))
+}
+
 // The results of one turn's tool calls go back in a single user message, as
 // the API expects for parallel tool use.
 func TestChatGroupsToolResults(t *testing.T) {

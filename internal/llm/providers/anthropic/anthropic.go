@@ -107,11 +107,7 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 			content.WriteString(block.Text)
 		case "tool_use":
 			// Convert input map to JSON string for Arguments
-			input := block.Input
-			if input == nil {
-				input = map[string]json.RawMessage{}
-			}
-			argsJSON, _ := json.Marshal(input)
+			argsJSON, _ := json.Marshal(block.Input)
 			toolCalls = append(toolCalls, llm.ToolCall{
 				ID:   block.ID,
 				Type: "function",
@@ -306,12 +302,9 @@ func (p *Provider) processMessages(reqMessages []llm.Message) (string, []message
 				for _, tc := range m.ToolCalls {
 					// Parse arguments from JSON string
 					var input map[string]json.RawMessage
-					if tc.Function.Arguments != "" {
-						if err := json.Unmarshal([]byte(tc.Function.Arguments), &input); err != nil {
-							input = map[string]json.RawMessage{}
-						}
-					}
-					if input == nil {
+					if err := json.Unmarshal([]byte(tc.Function.Arguments), &input); err != nil || input == nil {
+						// The API accepts only an object, so empty, null and
+						// malformed arguments go as an empty one.
 						input = map[string]json.RawMessage{}
 					}
 					contentBlocks = append(contentBlocks, map[string]any{
