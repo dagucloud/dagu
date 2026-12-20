@@ -4,9 +4,13 @@
 package agentcli
 
 import (
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/stretchr/testify/assert"
@@ -138,4 +142,166 @@ func TestClaudeArgsSystem(t *testing.T) {
 func TestClaudeHarnessRun(t *testing.T) {
 	t.Parallel()
 	requireHarnessRun(t, "claude", nil, "claude", []string{"-p", "hello"}, "context")
+}
+
+// An attempt of no conversation keeps no session. A conversation starts
+// with the session ID that Dagu chose and continues by it, in agent.run and
+// in harness.run alike.
+func TestClaudeTurnArgs(t *testing.T) {
+	t.Parallel()
+	const id = "6f1c1f9e-3a52-5e2b-9b8e-0c6c1d1f2a3b"
+	conv := registry["claude"].Conversation
+	for _, tc := range []struct {
+		name string
+		turn *Turn
+		want []string
+	}{
+		{"no conversation", nil, []string{"--no-session-persistence"}},
+		{"start", &Turn{ID: id}, []string{"--session-id", id}},
+		{"resume", &Turn{ID: id, Resume: true}, []string{"--resume", id}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			command, err := claudeCommand(Input{Prompt: "Review.", Turn: tc.turn})
+			require.NoError(t, err)
+			args := command.Args
+			start := slices.Index(args, "--verbose") + 1
+			assert.Equal(t, tc.want, args[start:slices.Index(args, "--permission-mode")])
+			if tc.turn != nil {
+				assert.Equal(t, tc.want, conv.Args(*tc.turn))
+			}
+		})
+	}
+}
+
+// claude names the folder of a working directory after its path, with each
+// UTF-16 code unit that is no ASCII letter or digit as "-", and cuts a long
+// name, adding a hash of the path. The cut names were measured with Claude
+// Code 2.1.353.
+func TestClaudeProjectFolder(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("x", 120) + "/" + strings.Repeat("y", 100)
+	for _, tc := range []struct{ dir, want string }{
+		{"/home/dagu/my_repo.v2", "-home-dagu-my-repo-v2"},
+		{`C:\Users\dagu\my repo`, "C--Users-dagu-my-repo"},
+		{`\\server\share\work`, "--server-share-work"},
+		// é is one code unit in NFC, whatever form the path has.
+		{"/w/caf\u00e9", "-w-caf-"},
+		{"/w/cafe\u0301", "-w-caf-"},
+		// An emoji is two code units.
+		{"/w/\U0001F600", "-w---"},
+		{"/home/dagu/" + long, "-home-dagu-" + strings.Repeat("x", 120) + "-" + strings.Repeat("y", 68) + "-6vjh2k"},
+		{`C:\Users\dagu\` + strings.ReplaceAll(long, "/", `\`), "C--Users-dagu-" + strings.Repeat("x", 120) + "-" + strings.Repeat("y", 65) + "-2apkas"},
+	} {
+		assert.Equal(t, tc.want, claudeProjectFolder(tc.dir), tc.dir)
+	}
+}
+
+// The sessions of a working directory are under projects/ of the config
+// directory that the environment of the CLI names, or of .claude in its
+// home directory, in the folder that CLAUDE_CODE_PROJECT_DIR_NAME names or
+// else in that of the directory. The CLI runs in the directory with its
+// symbolic links resolved, the path that names the folder.
+func TestClaudeConversationPlace(t *testing.T) {
+	t.Parallel()
+	conv := registry["claude"].Conversation
+	work, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	want := Placement{Dir: filepath.Join("/config", "projects", claudeProjectFolder(work)), WorkDir: work}
+
+	place, err := conv.Place([]string{"CLAUDE_CONFIG_DIR=/old", "CLAUDE_CONFIG_DIR=/config"}, work)
+	require.NoError(t, err)
+	assert.Equal(t, want, place)
+
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(work, link); err == nil {
+		place, err = conv.Place([]string{"CLAUDE_CONFIG_DIR=/config"}, link)
+		require.NoError(t, err)
+		assert.Equal(t, want, place)
+	}
+
+	place, err = conv.Place([]string{homeEnv() + "=/home/dagu"}, work)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join("/home/dagu", ".claude", "projects", claudeProjectFolder(work)), place.Dir)
+
+	// claude takes a name of up to 64 ASCII letters, digits, "-", and "_",
+	// and ignores any other, as measured with Claude Code 2.1.353.
+	fallback := claudeProjectFolder(work)
+	for name, folder := range map[string]string{
+		"Ab-9_x": "Ab-9_x", strings.Repeat("x", 64): strings.Repeat("x", 64),
+		strings.Repeat("x", 65): fallback, "a.b": fallback, "..": fallback, "caf\u00e9": fallback,
+	} {
+		place, err = conv.Place([]string{"CLAUDE_CONFIG_DIR=/config", "CLAUDE_CODE_PROJECT_DIR_NAME=" + name}, work)
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join("/config", "projects", folder), place.Dir, name)
+	}
+}
+
+// A session is its transcript and its folder of subagents and tool
+// results. Other sessions of the working directory, the memory of the
+// project, and links stay out.
+func TestClaudeConversationFiles(t *testing.T) {
+	t.Parallel()
+	conv := registry["claude"].Conversation
+	const id = "6f1c1f9e-3a52-5e2b-9b8e-0c6c1d1f2a3b"
+	const other = "0b5d8c1e-7f2a-4c3b-9d4e-5f6a7b8c9d0e"
+	file := &fstest.MapFile{Data: []byte("{}\n")}
+	fsys := fstest.MapFS{
+		id + ".jsonl":                    file,
+		id + "/subagents/agent-a.jsonl":  file,
+		id + "/tool-results/result.txt":  file,
+		id + "/subagents/escape.jsonl":   &fstest.MapFile{Data: []byte("/etc/passwd"), Mode: fs.ModeSymlink},
+		other + ".jsonl":                 file,
+		other + "/subagents/agent.jsonl": file,
+		"memory/MEMORY.md":               file,
+	}
+	files, err := conv.Files(fsys, id)
+	require.NoError(t, err)
+	assert.Equal(t, []string{id + ".jsonl", id + "/subagents/agent-a.jsonl", id + "/tool-results/result.txt"}, files)
+
+	files, err = conv.Files(fstest.MapFS{}, id)
+	require.NoError(t, err)
+	assert.Empty(t, files)
+
+	for _, bad := range []string{"", ".", "memory", strings.ToUpper(id)} {
+		_, err = conv.Files(fsys, bad)
+		assert.Error(t, err, bad)
+	}
+}
+
+// A link at the transcript or the folder of a session would let a turn
+// keep or remove a file outside the conversation, so it is an error.
+func TestClaudeConversationFilesLinks(t *testing.T) {
+	t.Parallel()
+	conv := registry["claude"].Conversation
+	const id = "6f1c1f9e-3a52-5e2b-9b8e-0c6c1d1f2a3b"
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "id_rsa"), []byte("secret"), 0o600))
+	for name, link := range map[string]struct{ path, target string }{
+		"transcript": {id + ".jsonl", filepath.Join(outside, "id_rsa")},
+		"folder":     {id, outside},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			if err := os.Symlink(link.target, filepath.Join(dir, link.path)); err != nil {
+				t.Skipf("symbolic links are unavailable: %v", err)
+			}
+			_, err := conv.Files(os.DirFS(dir), id)
+			assert.ErrorContains(t, err, "is no regular file or folder")
+		})
+	}
+}
+
+// A conversation step refuses the options that select, fork, or turn off a
+// session, or move the CLI to another working directory, as keys and in
+// args, and each short option in args.
+func TestClaudeConversationRefused(t *testing.T) {
+	t.Parallel()
+	refused := registry["claude"].Conversation.Refused
+	assert.Equal(t, []string{"fork_session", "resume", "session-id"}, refused.Keys(map[string]any{
+		"resume": "x", "session-id": "x", "fork_session": false, "model": "opus", "session": "acp", "verbose": true,
+	}))
+	assert.Equal(t, []string{"--continue", "--resume-session-at", "--no-session-persistence", "--worktree", "--from-pr", "-r", "--"},
+		refused.Args([]string{"--verbose", "--continue", "--resume-session-at", "m1", "--no-session-persistence", "--worktree=wt", "--from-pr", "12", "-r", "--"}))
 }

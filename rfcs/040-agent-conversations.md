@@ -392,8 +392,9 @@ A retry continues the conversation from its head.
 ### Masking
 
 `files/` is unmasked, since a masked conversation cannot be continued. The
-API never serves it. `turns.jsonl` holds prompts and replies as they were,
-and the API and the UI mask them when they read them, as they mask a log.
+API never serves it. `turns.jsonl` holds prompts and replies masked when
+the turn is kept, as a log is masked when it is written, so the API never
+needs the run's secrets to serve them.
 
 ### API and CLI
 
@@ -556,7 +557,7 @@ Phases:
   `with.args` or as a key, where refused, fails validation. `-r` fails with
   an error that asks for the long form.
 - A `harness.run` chat step passes its `with.args` on every turn.
-- Prompts and replies are masked in the API, and reading them needs the
+- Prompts and replies are stored masked, and reading them needs the
   permission to read logs.
 
 ## Alternatives considered

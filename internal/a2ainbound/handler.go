@@ -116,7 +116,7 @@ func (h *Handler) wait(ctx context.Context, runID string) (*a2a.Task, error) {
 			return nil, err
 		}
 		if run.Status.Status.IsTerminal() || run.Status.Status.IsWaiting() {
-			return BuildTask(run), nil
+			return BuildTask(run, h.entry.TextOutput), nil
 		}
 		select {
 		case <-ctx.Done():
@@ -145,7 +145,7 @@ func (h *Handler) task(ctx context.Context, runID string, access Access) (*a2a.T
 	if err != nil {
 		return nil, err
 	}
-	return BuildTask(run), nil
+	return BuildTask(run, h.entry.TextOutput), nil
 }
 
 // GetTask answers with the task of a run the caller owns and may read.
@@ -182,7 +182,7 @@ func (h *Handler) CancelTask(ctx context.Context, req *a2a.CancelTaskRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	return BuildTask(run), nil
+	return BuildTask(run, h.entry.TextOutput), nil
 }
 
 func (h *Handler) ListTasks(context.Context, *a2a.ListTasksRequest) (*a2a.ListTasksResponse, error) {

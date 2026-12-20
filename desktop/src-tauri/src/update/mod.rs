@@ -338,14 +338,7 @@ fn check(app: &AppHandle, public_key: &str) -> Result<Option<String>, String> {
     else {
         return Ok(None);
     };
-    let mut update = app
-        .updater_builder()
-        .pubkey(public_key)
-        .target(&target)
-        .build()
-        .and_then(|updater| updater.restore_update(release.manifest.clone()))
-        .map_err(|err| tf("update.cannotPrepare", &[("err", &err)]))?
-        .ok_or(t("update.notNewer"))?;
+    let mut update = prepare(app, public_key, &target, &feed, &release)?;
     update.timeout = Some(DOWNLOAD_TIMEOUT);
     let payload = tauri::async_runtime::block_on(update.download(|_, _| {}, || {}))
         .map_err(|err| tf("update.cannotDownload", &[("err", &err)]))?;
@@ -388,6 +381,29 @@ fn ready_notice(version: &str) -> Notice {
     }
 }
 
+/// Returns the update to release, which the app verified from the manifest
+/// at feed.
+fn prepare<R: Runtime>(
+    app: &AppHandle<R>,
+    public_key: &str,
+    target: &str,
+    feed: &str,
+    release: &manifest::Release,
+) -> Result<Update, String> {
+    let failed = |err: &dyn std::fmt::Display| tf("update.cannotPrepare", &[("err", err)]);
+    // The updater refuses to build without an endpoint, though it reads only
+    // the manifest it is handed: name the feed that manifest came from.
+    let feed = feed.parse().map_err(|err| failed(&err))?;
+    app.updater_builder()
+        .pubkey(public_key)
+        .target(target)
+        .endpoints(vec![feed])
+        .and_then(|builder| builder.build())
+        .and_then(|updater| updater.restore_update(release.manifest.clone()))
+        .map_err(|err| failed(&err))?
+        .ok_or_else(|| t("update.notNewer").to_owned())
+}
+
 /// Returns the body of url.
 async fn fetch(url: &str) -> Result<Vec<u8>, String> {
     // The updater installs the same provider when none is set, so the app
@@ -409,4 +425,63 @@ async fn fetch(url: &str) -> Result<Vec<u8>, String> {
 /// Makes the app's update plugin available to builder.
 pub(crate) fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R, tauri_plugin_updater::Config> {
     tauri_plugin_updater::Builder::new().build()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::manifest::testing::{Signer, sha256};
+    use super::*;
+
+    const TARGET: &str = "darwin-aarch64";
+    const FEED_URL: &str = "https://example.com/desktop-stable/latest.json";
+    const PAYLOAD_URL: &str = "https://example.com/app.tar.gz";
+
+    // The app fetches and verifies the manifest itself, so the updater
+    // must accept the verified release without fetching anything.
+    #[test]
+    fn prepare_offers_the_verified_release() {
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context
+            .config_mut()
+            .plugins
+            .0
+            .insert("updater".into(), serde_json::json!({"pubkey": ""}));
+        let app = tauri::test::mock_builder()
+            .plugin(plugin())
+            .build(context)
+            .unwrap();
+        let signer = Signer::new();
+        let data = serde_json::to_vec(&serde_json::json!({
+            "version": "2.26.0",
+            "channels": ["stable"],
+            "platforms": {TARGET: {
+                "url": PAYLOAD_URL,
+                "signature": "payload-signature",
+                "sha256": sha256(b"app"),
+            }},
+        }))
+        .unwrap();
+        let release = manifest::verify(
+            &data,
+            &signer.sign(&data),
+            &signer.public_key(),
+            "stable",
+            TARGET,
+            &Version::new(2, 25, 0),
+        )
+        .unwrap()
+        .unwrap();
+
+        let update = prepare(
+            app.handle(),
+            &signer.public_key(),
+            TARGET,
+            FEED_URL,
+            &release,
+        )
+        .unwrap();
+
+        assert_eq!(update.version, "2.26.0");
+        assert_eq!(update.download_url.as_str(), PAYLOAD_URL);
+    }
 }

@@ -364,6 +364,9 @@ func TestLoad_Env(t *testing.T) {
 		Webhooks: WebhooksConfig{
 			MaxPayloadSize: DefaultWebhookMaxPayloadSize,
 		},
+		Conversations: ConversationsConfig{
+			MaxSize: DefaultConversationMaxSize,
+		},
 		Paths: PathsConfig{
 			DAGsDir:            filepath.Join(testPaths, "dags"),
 			ProjectsDir:        filepath.Join(testPaths, "projects"),
@@ -1360,6 +1363,9 @@ scheduler:
 		},
 		Webhooks: WebhooksConfig{
 			MaxPayloadSize: DefaultWebhookMaxPayloadSize,
+		},
+		Conversations: ConversationsConfig{
+			MaxSize: DefaultConversationMaxSize,
 		},
 		Paths: PathsConfig{
 			DAGsDir:            resolvedTestPath(t, "/var/dagu/dags"),
@@ -3381,6 +3387,40 @@ webhooks:
 `)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "webhooks.max_payload_size must be > 0")
+	})
+}
+
+func TestLoad_ConversationsConfig(t *testing.T) {
+	t.Run("Default", func(t *testing.T) {
+		cfg := loadFromYAML(t, ``)
+		assert.Equal(t, DefaultConversationMaxSize, cfg.Conversations.MaxSize)
+	})
+
+	t.Run("FromYAML", func(t *testing.T) {
+		cfg := loadFromYAML(t, `
+conversations:
+  max_size: 1048576
+`)
+		assert.Equal(t, int64(1048576), cfg.Conversations.MaxSize)
+	})
+
+	t.Run("EnvOverridesYAML", func(t *testing.T) {
+		cfg := loadWithEnv(t, `
+conversations:
+  max_size: 1048576
+`, map[string]string{
+			"DAGU_CONVERSATIONS_MAX_SIZE": "2097152",
+		})
+		assert.Equal(t, int64(2097152), cfg.Conversations.MaxSize)
+	})
+
+	t.Run("RejectsNonPositive", func(t *testing.T) {
+		err := loadWithErrorFromYAML(t, `
+conversations:
+  max_size: 0
+`)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "conversations.max_size must be > 0")
 	})
 }
 

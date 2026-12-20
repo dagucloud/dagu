@@ -93,3 +93,4 @@ windows-sys = { version = "0.61.2", features = [
 
 [dev-dependencies]
 minisign = "0.10.0"
+tauri = { version = "2.13.0", features = ["test"] }

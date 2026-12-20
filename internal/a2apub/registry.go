@@ -57,6 +57,8 @@ type Entry struct {
 	Tags        []string
 	// TextParam names the DAG parameter that receives a text part, or "".
 	TextParam string
+	// TextOutput names the declared string output published as a text part, or "".
+	TextOutput string
 	// Retired entries accept no new messages but keep their tasks reachable.
 	Retired bool
 	// StreamProgress publishes filtered ACP tool progress on streams.
@@ -275,6 +277,7 @@ func entryOf(pf parsedFile, target *ir.DAG) Entry {
 		Description:    cmp.Or(f.Description, target.Description),
 		Tags:           f.Tags,
 		TextParam:      f.TextParam,
+		TextOutput:     f.TextOutput,
 		Retired:        f.Retired,
 		StreamProgress: f.StreamProgress,
 		Target:         target,
@@ -474,7 +477,28 @@ func (r *Registry) entry(ctx context.Context, pf parsedFile, pubs publications) 
 	if err := checkTextParam(pf.fields.TextParam, res.target); err != nil {
 		return invalid(err)
 	}
+	if err := checkTextOutput(pf.fields.TextOutput, res.target); err != nil {
+		return invalid(err)
+	}
 	return entryOf(pf, res.target), nil
+}
+
+// checkTextOutput accepts a name only when it is the DAG's single declared
+// output and that output is a string, so no other result is dropped.
+func checkTextOutput(name string, dag *ir.DAG) error {
+	if name == "" {
+		return nil
+	}
+	if _, ok := dag.Outputs[name]; !ok {
+		return fmt.Errorf("text_output %q is not an output of dag %q", name, dag.Name)
+	}
+	if len(dag.Outputs) > 1 {
+		return fmt.Errorf("text_output requires dag %q to declare exactly one output, found %d", dag.Name, len(dag.Outputs))
+	}
+	if !ir.IsStringDAGOutput(dag, name) {
+		return fmt.Errorf("text_output %q is not a string output of dag %q", name, dag.Name)
+	}
+	return nil
 }
 
 func checkTextParam(name string, dag *ir.DAG) error {

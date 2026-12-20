@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -230,4 +231,93 @@ func TestCodexTurnRequest(t *testing.T) {
 func TestCodexHarnessRun(t *testing.T) {
 	t.Parallel()
 	requireHarnessRun(t, "codex", nil, "codex", []string{"exec", "hello", "--skip-git-repo-check"}, "context")
+}
+
+// An attempt of no conversation is ephemeral. A conversation keeps its
+// rollout file, and a turn that continues it names it after every option,
+// since the subcommand resume takes none of them.
+func TestCodexTurnArgs(t *testing.T) {
+	t.Parallel()
+	const id = "01a292e6-1867-7d20-ba6a-f92e1ad13074"
+	for _, tc := range []struct {
+		name      string
+		turn      *Turn
+		ephemeral bool
+		tail      []string
+	}{
+		{"no conversation", nil, true, []string{"--", "-"}},
+		{"start", &Turn{}, false, []string{"--", "-"}},
+		{"resume", &Turn{ID: id, Resume: true}, false, []string{"resume", id, "-"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			home := t.TempDir()
+			command, err := codexCommand(Input{
+				Attempt: Attempt{Options: map[string]any{}}, ConfigDir: home, WorkDir: t.TempDir(),
+				Files: attemptFiles{home: home, root: t.TempDir()}, Prompt: "p", Model: "gpt-5", Turn: tc.turn,
+			})
+			require.NoError(t, err)
+			args := command.Args
+			assert.Equal(t, tc.ephemeral, slices.Contains(args, "--ephemeral"))
+			assert.Equal(t, tc.tail, args[len(args)-len(tc.tail):])
+			assert.Equal(t, "--model", args[len(args)-len(tc.tail)-2])
+			assert.Equal(t, []byte("p"), command.Stdin)
+		})
+	}
+}
+
+// The rollout files are under sessions/ of the CODEX_HOME that the
+// environment of the CLI names, wherever the CLI runs.
+func TestCodexConversationPlace(t *testing.T) {
+	t.Parallel()
+	conv := registry["codex"].Conversation
+	place, err := conv.Place([]string{"CODEX_HOME=/attempt/home"}, "/any/work")
+	require.NoError(t, err)
+	assert.Equal(t, Placement{Dir: filepath.Join("/attempt/home", "sessions"), WorkDir: "/any/work"}, place)
+
+	place, err = conv.Place([]string{homeEnv() + "=/home/dagu"}, "/any/work")
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join("/home/dagu", ".codex", "sessions"), place.Dir)
+}
+
+// The first turn learns the ID from the name of the one rollout file that
+// codex wrote in its folder of the day. Later turns take that file.
+func TestCodexConversationFiles(t *testing.T) {
+	t.Parallel()
+	conv := registry["codex"].Conversation
+	const id = "01a292e6-1867-7d20-ba6a-f92e1ad13074"
+	const other = "01a282c2-5a0d-7111-8776-c249956b4a68"
+	file := &fstest.MapFile{Data: []byte("{}\n")}
+	rollout := "2026/12/20/rollout-2026-12-20T19-01-22-" + id + ".jsonl"
+	fsys := fstest.MapFS{
+		rollout:                               file,
+		"2026/12/20/format.jsonl":             file,
+		"2026/12/20/rollout-" + id + ".jsonl": file,
+		"2026/12/20/rollout-2026-12-20T19-01-22-" + id + ".json":  file,
+		"2026/12/20/rollout-2026-12-20T19-01-22-" + other + ".jl": file,
+	}
+	found, err := conv.FindID(fsys)
+	require.NoError(t, err)
+	assert.Equal(t, id, found)
+	files, err := conv.Files(fsys, id)
+	require.NoError(t, err)
+	assert.Equal(t, []string{rollout}, files)
+
+	_, err = conv.FindID(fstest.MapFS{"2026/12/20/format.jsonl": file})
+	assert.ErrorContains(t, err, "no rollout file")
+	fsys["2026/12/21/rollout-2026-12-21T08-00-00-"+other+".jsonl"] = file
+	_, err = conv.FindID(fsys)
+	assert.ErrorContains(t, err, "2 conversations")
+	_, err = conv.Files(fsys, "..")
+	assert.Error(t, err)
+}
+
+// A conversation step refuses the options that turn off the session or run
+// it away from its rollout file, and each short option in args.
+func TestCodexConversationRefused(t *testing.T) {
+	t.Parallel()
+	refused := registry["codex"].Conversation.Refused
+	assert.Equal(t, []string{"ephemeral"}, refused.Keys(map[string]any{"ephemeral": true, "json": true}))
+	assert.Equal(t, []string{"--worktree", "--cloud", "--remote", "-C"},
+		refused.Args([]string{"--json", "--worktree", "--cloud", "--remote=ws://x", "-C", "/tmp"}))
 }

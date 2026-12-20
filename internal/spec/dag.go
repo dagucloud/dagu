@@ -1185,7 +1185,7 @@ func validateHarnessMCPServers(dag *ir.DAG) ir.ErrorList {
 				add(prefix+"provider", err)
 				continue
 			}
-			for _, key := range harness.RefusedOptions(attempt) {
+			for _, key := range harness.Refused.Keys(attempt) {
 				add(prefix+key, ir.HarnessMCPOptionConflict(key))
 			}
 			for _, key := range ir.HarnessMCPSwitchValues(attempt) {
@@ -1193,7 +1193,7 @@ func validateHarnessMCPServers(dag *ir.DAG) ir.ErrorList {
 			}
 			// A malformed args fails the load elsewhere.
 			args, _ := ir.HarnessArgs(attempt)
-			for _, option := range harness.RefusedArgs(args) {
+			for _, option := range harness.Refused.Args(args) {
 				add(prefix+ir.HarnessArgsKey, agentcli.MCPArgConflict(option))
 			}
 		}

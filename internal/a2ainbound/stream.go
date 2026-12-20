@@ -78,7 +78,7 @@ func (h *Handler) follow(ctx context.Context, task *a2a.Task, access Access, yie
 			yield(nil, err)
 			return
 		}
-		next := BuildTask(run)
+		next := BuildTask(run, h.entry.TextOutput)
 		if next.Status.State != last.State || messageText(next.Status.Message) != messageText(last.Message) {
 			last = next.Status
 			if next.Status.State.Terminal() {
