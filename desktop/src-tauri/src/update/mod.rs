@@ -263,12 +263,16 @@ fn package_manager() -> Option<String> {
 }
 
 /// Checks at once, then every CHECK_EVERY and when asked, until the app
-/// exits. A check the user asked for tells what it found in a dialog;
-/// another tells of a new download in a notice.
+/// exits. A check the user asked for, also while it ran, tells what it
+/// found in a dialog; another tells of a new download in a notice.
 fn run_checker(app: &AppHandle, public_key: &str, requests: &Receiver<bool>) {
     let mut asked = false;
     loop {
         let checked = check(app, public_key);
+        // A request made during the check takes its result.
+        for request in requests.try_iter() {
+            asked |= request;
+        }
         if asked {
             match (&checked, offer(app)) {
                 (Err(err), _) => window::ask(app, err.clone(), MessageButtons::Ok, |_| {}),
