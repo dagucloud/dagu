@@ -86,9 +86,11 @@ type TopicMutationError struct {
 
 // StreamControlEvent is sent before any data messages on a stream.
 type StreamControlEvent struct {
-	SessionID  string               `json:"sessionID"`
-	Subscribed []string             `json:"subscribed"`
-	Errors     []TopicMutationError `json:"errors,omitempty"`
+	SessionID           string               `json:"sessionID"`
+	Epoch               string               `json:"epoch,omitempty"`
+	HeartbeatIntervalMs int64                `json:"heartbeatIntervalMs,omitempty"`
+	Subscribed          []string             `json:"subscribed"`
+	Errors              []TopicMutationError `json:"errors,omitempty"`
 }
 
 // TopicMutationResponse reports the post-mutation subscription set.
@@ -178,6 +180,7 @@ type Multiplexer struct {
 	metrics             *Metrics
 	ctx                 context.Context
 	cancel              context.CancelFunc
+	epoch               string
 	eventIDMu           sync.Mutex
 	nextEventID         uint64
 	// serviceWakes limits the wakes that the runs of service DAGs cause.
@@ -236,6 +239,7 @@ func NewMultiplexer(cfg StreamConfig, metrics *Metrics) *Multiplexer {
 		metrics:             metrics,
 		ctx:                 ctx,
 		cancel:              cancel,
+		epoch:               uuid.NewString(),
 		serviceWakes:        newWakeLimiter(serviceWakeWindow),
 		watchScope:          cfg.WatchScope,
 		scopeTopics:         make(map[string]int),
@@ -512,9 +516,11 @@ func (m *Multiplexer) createScopedSession(ctx context.Context, w http.ResponseWr
 	}
 
 	control := StreamControlEvent{
-		SessionID:  session.id,
-		Subscribed: result.response.Subscribed,
-		Errors:     result.response.Errors,
+		SessionID:           session.id,
+		Epoch:               m.epoch,
+		HeartbeatIntervalMs: m.heartbeatInterval.Milliseconds(),
+		Subscribed:          result.response.Subscribed,
+		Errors:              result.response.Errors,
 	}
 	if m.metrics != nil {
 		m.metrics.ObserveTopicsPerSession(len(control.Subscribed))
@@ -1171,6 +1177,23 @@ func (m *Multiplexer) nextID() uint64 {
 	return m.nextEventID
 }
 
+func (m *Multiplexer) currentEventID() uint64 {
+	m.eventIDMu.Lock()
+	defer m.eventIDMu.Unlock()
+	return m.nextEventID
+}
+
+// acceptsLastEventID reports whether lastEventID belongs to this multiplexer's
+// current process epoch and event sequence. A mismatched epoch or an ID ahead
+// of nextEventID means the server restarted, so the stream must bootstrap fresh
+// snapshots rather than skipping them.
+func (m *Multiplexer) acceptsLastEventID(streamEpoch string, lastEventID uint64) bool {
+	if streamEpoch != "" && streamEpoch != m.epoch {
+		return false
+	}
+	return lastEventID <= m.currentEventID()
+}
+
 func parseTopicList(rawTopics []string) ([]ParsedTopic, error) {
 	if len(rawTopics) == 0 {
 		return nil, nil
@@ -1610,24 +1633,12 @@ func (s *streamSession) writeFrame(eventID uint64, eventType string, data []byte
 	return nil
 }
 
+// writeHeartbeat sends a named heartbeat event (with no id so it does not
+// overwrite the client's Last-Event-ID). Unlike an SSE comment, browsers
+// deliver a named event to EventSource listeners so clients can detect a
+// silently dropped stream.
 func (s *streamSession) writeHeartbeat() error {
-	if s.slowClientTimeout > 0 {
-		_ = s.controller.SetWriteDeadline(time.Now().Add(s.slowClientTimeout))
-	}
-	if _, err := fmt.Fprint(s.w, ": heartbeat\n\n"); err != nil {
-		if s.mux.metrics != nil {
-			s.mux.metrics.BackpressureDisconnect()
-		}
-		return err
-	}
-	s.flusher.Flush()
-	if s.slowClientTimeout > 0 {
-		_ = s.controller.SetWriteDeadline(time.Time{})
-	}
-	if s.mux.metrics != nil {
-		s.mux.metrics.MessageSent(EventTypeHeartbeat)
-	}
-	return nil
+	return s.writeFrame(0, EventTypeHeartbeat, []byte("{}"))
 }
 
 func (s *streamSession) Serve(ctx context.Context) error {

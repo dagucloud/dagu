@@ -111,6 +111,9 @@ func (h *MultiplexHandler) HandleStream(w http.ResponseWriter, r *http.Request) 
 		writeJSONError(w, http.StatusBadRequest, "invalid_last_event_id", err.Error())
 		return
 	}
+	if lastEventID > 0 && !h.mux.acceptsLastEventID(strings.TrimSpace(r.URL.Query().Get("streamEpoch")), lastEventID) {
+		lastEventID = 0
+	}
 
 	scope, ctx := h.scopeOf(r.Context(), r.URL.Query())
 	result, err := h.mux.createScopedSession(ctx, w, parseInitialTopics(r.URL.Query()), lastEventID, scope)
@@ -123,17 +126,70 @@ func (h *MultiplexHandler) HandleStream(w http.ResponseWriter, r *http.Request) 
 	if err := result.session.writeControl(result.control); err != nil {
 		return
 	}
-	started := time.Now()
-	result.session.bootstrapTopics(ctx, lastEventID, result.topics)
-	// No heartbeat checks the caller while the first snapshots are read,
-	// so snapshots read for longer than a heartbeat are checked before any
-	// is sent.
-	if check := h.mux.recheckStream; check != nil && time.Since(started) >= h.mux.heartbeatInterval {
-		if errors.Is(h.mux.recheckSession(ctx, result.session, check), ErrUnauthenticated) {
-			return
-		}
+	if !h.bootstrapWithHeartbeats(r.Context(), ctx, result.session, lastEventID, result.topics) {
+		return
 	}
 	_ = result.session.Serve(r.Context())
+}
+
+// bootstrapWithHeartbeats fetches initial topic snapshots (and runs any
+// post-bootstrap authorization recheck when fetching outlasted a heartbeat)
+// while keeping heartbeats flowing from the sole response-writer goroutine.
+// Queued snapshots are not written to the wire until Serve runs after
+// authorization succeeds.
+func (h *MultiplexHandler) bootstrapWithHeartbeats(
+	reqCtx context.Context,
+	fetchCtx context.Context,
+	session *streamSession,
+	lastEventID uint64,
+	topics []*multiplexTopic,
+) bool {
+	if len(topics) == 0 {
+		return true
+	}
+	bootCtx, cancelBoot := context.WithCancel(fetchCtx)
+	defer cancelBoot()
+	done := make(chan bool, 1)
+	go func() {
+		started := time.Now()
+		session.bootstrapTopics(bootCtx, lastEventID, topics)
+		if bootCtx.Err() != nil || session.isClosed() {
+			done <- false
+			return
+		}
+		if check := h.mux.recheckStream; check != nil && time.Since(started) >= h.mux.heartbeatInterval {
+			if errors.Is(h.mux.recheckSession(bootCtx, session, check), ErrUnauthenticated) {
+				done <- false
+				return
+			}
+		}
+		done <- true
+	}()
+
+	ticker := time.NewTicker(session.heartbeatInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case ok := <-done:
+			return ok && reqCtx.Err() == nil && !session.isClosed()
+		case <-reqCtx.Done():
+			cancelBoot()
+			<-done
+			return false
+		case <-ticker.C:
+			if session.isClosed() {
+				cancelBoot()
+				<-done
+				return false
+			}
+			if err := session.writeHeartbeat(); err != nil {
+				cancelBoot()
+				<-done
+				return false
+			}
+		}
+	}
 }
 
 // HandleTopicMutation adds and removes topics for an existing stream.

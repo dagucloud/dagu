@@ -956,5 +956,564 @@ describe('SSEManager', () => {
     expect(streamURL.searchParams.getAll('topic')).toEqual(['dag:test.yaml']);
 
     unsubscribe();
+    manager.disposeAll();
+  });
+
+  describe('stream liveness, tab resume, and topic errors', () => {
+    const setVisibilityState = (state: DocumentVisibilityState) => {
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => state,
+      });
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+
+    afterEach(() => {
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => 'visible',
+      });
+    });
+
+    it('sends streamEpoch with lastEventId on disconnect reconnect', async () => {
+      const manager = new SSEManager();
+      const unsubscribe = manager.subscribeTopic(
+        'dagruns:status=1',
+        'local',
+        '/api/v1',
+        { onData: () => undefined, onStateChange: () => undefined }
+      );
+
+      const first = lastEventSource()!;
+      first.emit('control', {
+        sessionID: 'session-1',
+        epoch: 'boot-a',
+        heartbeatIntervalMs: 10000,
+        subscribed: ['dagruns:status=1'],
+      });
+      first.emit(
+        'message',
+        { topic: 'dagruns:status=1', payload: { dagRuns: [] } },
+        '7'
+      );
+
+      first.onerror?.();
+      await vi.advanceTimersByTimeAsync(1000);
+
+      const reconnectURL = new URL(lastEventSource()!.url);
+      expect(reconnectURL.searchParams.get('lastEventId')).toBe('7');
+      expect(reconnectURL.searchParams.get('streamEpoch')).toBe('boot-a');
+
+      unsubscribe();
+      manager.disposeAll();
+    });
+
+    it('reconnects without lastEventId when returning to a tab after silent stream stall', () => {
+      const manager = new SSEManager();
+      const received: unknown[] = [];
+      const unsubscribe = manager.subscribeTopic(
+        'dagrun:repro/run-1',
+        'local',
+        '/api/v1',
+        {
+          onData: (data) => received.push(data),
+          onStateChange: () => undefined,
+        }
+      );
+
+      const first = lastEventSource()!;
+      first.emit('control', {
+        sessionID: 'session-1',
+        epoch: 'boot-a',
+        heartbeatIntervalMs: 10000,
+        subscribed: ['dagrun:repro/run-1'],
+      });
+      first.emit(
+        'message',
+        { topic: 'dagrun:repro/run-1', payload: { status: 'running' } },
+        '3'
+      );
+
+      // Tab goes hidden and no heartbeats arrive while hidden for 20s.
+      setVisibilityState('hidden');
+      vi.advanceTimersByTime(20000);
+      setVisibilityState('visible');
+
+      expect(first.close).toHaveBeenCalledTimes(1);
+      expect(MockEventSource.instances).toHaveLength(2);
+      const resumedURL = new URL(lastEventSource()!.url);
+      expect(resumedURL.searchParams.has('lastEventId')).toBe(false);
+      expect(resumedURL.searchParams.has('streamEpoch')).toBe(false);
+
+      const second = lastEventSource()!;
+      second.emit('control', {
+        sessionID: 'session-2',
+        epoch: 'boot-a',
+        heartbeatIntervalMs: 10000,
+        subscribed: ['dagrun:repro/run-1'],
+      });
+      second.emit(
+        'message',
+        { topic: 'dagrun:repro/run-1', payload: { status: 'succeeded' } },
+        '4'
+      );
+      expect(received).toEqual([
+        { status: 'running' },
+        { status: 'succeeded' },
+      ]);
+
+      unsubscribe();
+      manager.disposeAll();
+    });
+
+    it('keeps a healthy stream open on quick tab switch or when heartbeats stay current', () => {
+      const manager = new SSEManager();
+      const unsubscribe = manager.subscribeTopic(
+        'dagrun:repro/run-1',
+        'local',
+        '/api/v1',
+        { onData: () => undefined, onStateChange: () => undefined }
+      );
+
+      const first = lastEventSource()!;
+      first.emit('control', {
+        sessionID: 'session-1',
+        epoch: 'boot-a',
+        heartbeatIntervalMs: 10000,
+        subscribed: ['dagrun:repro/run-1'],
+      });
+
+      // Short 3s hide: still fresh, no reconnect churn.
+      setVisibilityState('hidden');
+      vi.advanceTimersByTime(3000);
+      setVisibilityState('visible');
+      expect(MockEventSource.instances).toHaveLength(1);
+
+      // Long hide where server heartbeats kept arriving every 10s.
+      setVisibilityState('hidden');
+      vi.advanceTimersByTime(10000);
+      first.emit('heartbeat', {});
+      vi.advanceTimersByTime(10000);
+      first.emit('heartbeat', {});
+      vi.advanceTimersByTime(4000);
+      setVisibilityState('visible');
+      expect(MockEventSource.instances).toHaveLength(1);
+      expect(first.close).not.toHaveBeenCalled();
+
+      unsubscribe();
+      manager.disposeAll();
+    });
+
+    it('reconnects an older server without heartbeatIntervalMs after long hide', () => {
+      const manager = new SSEManager();
+      const unsubscribe = manager.subscribeTopic(
+        'dagruns:status=1',
+        'remote-old',
+        '/api/v1',
+        { onData: () => undefined, onStateChange: () => undefined }
+      );
+
+      const first = lastEventSource()!;
+      first.emit('control', {
+        sessionID: 'session-1',
+        subscribed: ['dagruns:status=1'],
+      });
+
+      // No watchdog reconnect while active against older remote node.
+      vi.advanceTimersByTime(60000);
+      expect(MockEventSource.instances).toHaveLength(1);
+
+      // Returning after being hidden >= 15s forces a clean resync.
+      setVisibilityState('hidden');
+      vi.advanceTimersByTime(20000);
+      setVisibilityState('visible');
+      expect(first.close).toHaveBeenCalledTimes(1);
+      expect(MockEventSource.instances).toHaveLength(2);
+
+      unsubscribe();
+      manager.disposeAll();
+    });
+
+    it('reconnects an active stream after missed heartbeats and resets timer on heartbeat', async () => {
+      const manager = new SSEManager();
+      const states: SSEConnectionState[] = [];
+      const unsubscribe = manager.subscribeTopic(
+        'dagrun:repro/run-1',
+        'local',
+        '/api/v1',
+        {
+          onData: () => undefined,
+          onStateChange: (s) => states.push(snapshotState(s)),
+        }
+      );
+
+      const first = lastEventSource()!;
+      first.emit('control', {
+        sessionID: 'session-1',
+        epoch: 'boot-a',
+        heartbeatIntervalMs: 10000,
+        subscribed: ['dagrun:repro/run-1'],
+      });
+      first.emit(
+        'message',
+        { topic: 'dagrun:repro/run-1', payload: { status: 'running' } },
+        '5'
+      );
+
+      // Heartbeats keep the connection alive past 35s.
+      vi.advanceTimersByTime(25000);
+      first.emit('heartbeat', {});
+      vi.advanceTimersByTime(25000);
+      expect(first.close).not.toHaveBeenCalled();
+      expect(MockEventSource.instances).toHaveLength(1);
+
+      // 35s of silence (3 * 10s + 5s grace) triggers watchdog disconnect.
+      vi.advanceTimersByTime(10000);
+      expect(first.close).toHaveBeenCalledTimes(1);
+      expect(lastState(states)?.error?.message).toBe('SSE heartbeat timeout');
+
+      // Reconnect opens without stale lastEventId.
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(MockEventSource.instances).toHaveLength(2);
+      const nextURL = new URL(lastEventSource()!.url);
+      expect(nextURL.searchParams.has('lastEventId')).toBe(false);
+      expect(nextURL.searchParams.has('streamEpoch')).toBe(false);
+
+      unsubscribe();
+      manager.disposeAll();
+    });
+
+    it('cancels retry backoff immediately on visibilitychange, pageshow, and online', () => {
+      const manager = new SSEManager();
+      const unsubscribe = manager.subscribeTopic(
+        'dag:test.yaml',
+        'local',
+        '/api/v1',
+        { onData: () => undefined, onStateChange: () => undefined }
+      );
+
+      // Fail enough times to sit in long backoff.
+      for (let i = 0; i < 4; i++) {
+        lastEventSource()!.onerror?.();
+        vi.advanceTimersByTime(1000 * 2 ** i);
+      }
+      lastEventSource()!.onerror?.();
+      const countBeforeWake = MockEventSource.instances.length;
+
+      // Returning to the tab reconnects immediately instead of waiting 16s.
+      setVisibilityState('hidden');
+      setVisibilityState('visible');
+      expect(MockEventSource.instances).toHaveLength(countBeforeWake + 1);
+
+      // Persisted pageshow (bfcache restore) forces a fresh reconnect.
+      const beforePageShow = lastEventSource()!;
+      beforePageShow.emit('control', {
+        sessionID: 'session-bf',
+        epoch: 'boot-a',
+        heartbeatIntervalMs: 10000,
+        subscribed: ['dag:test.yaml'],
+      });
+      const pageShow = new Event('pageshow') as PageTransitionEvent;
+      Object.defineProperty(pageShow, 'persisted', { value: true });
+      window.dispatchEvent(pageShow);
+      expect(beforePageShow.close).toHaveBeenCalledTimes(1);
+      expect(MockEventSource.instances).toHaveLength(countBeforeWake + 2);
+
+      // Browser online event forces a fresh reconnect.
+      const beforeOnline = lastEventSource()!;
+      beforeOnline.emit('control', {
+        sessionID: 'session-on',
+        epoch: 'boot-a',
+        heartbeatIntervalMs: 10000,
+        subscribed: ['dag:test.yaml'],
+      });
+      window.dispatchEvent(new Event('online'));
+      expect(beforeOnline.close).toHaveBeenCalledTimes(1);
+      expect(MockEventSource.instances).toHaveLength(countBeforeWake + 3);
+
+      unsubscribe();
+      manager.disposeAll();
+    });
+
+    it('drops only the affected topic on topic_error so fallback polling activates', () => {
+      const manager = new SSEManager();
+      const statesA: SSEConnectionState[] = [];
+      const statesB: SSEConnectionState[] = [];
+
+      const unsubA = manager.subscribeTopic('dag:a.yaml', 'local', '/api/v1', {
+        onData: () => undefined,
+        onStateChange: (s) => statesA.push(snapshotState(s)),
+      });
+      const unsubB = manager.subscribeTopic('dag:b.yaml', 'local', '/api/v1', {
+        onData: () => undefined,
+        onStateChange: (s) => statesB.push(snapshotState(s)),
+      });
+
+      const source = lastEventSource()!;
+      source.emit('control', {
+        sessionID: 'session-1',
+        epoch: 'boot-a',
+        heartbeatIntervalMs: 10000,
+        subscribed: ['dag:a.yaml', 'dag:b.yaml'],
+      });
+
+      source.emit('topic_error', {
+        topic: 'dag:a.yaml',
+        code: 'forbidden',
+        message: 'project access revoked',
+      });
+
+      expect(lastState(statesA)).toMatchObject({
+        isConnected: false,
+        isConnecting: false,
+      });
+      expect(lastState(statesA)?.error?.message).toBe('project access revoked');
+      expect(lastState(statesB)).toMatchObject({
+        isConnected: true,
+        isConnecting: false,
+        error: null,
+      });
+
+      unsubA();
+      unsubB();
+      manager.disposeAll();
+    });
+
+    it('detaches lifecycle listeners once all connections are disposed', () => {
+      const manager = new SSEManager();
+      const unsubscribe = manager.subscribeTopic(
+        'dag:test.yaml',
+        'local',
+        '/api/v1',
+        { onData: () => undefined, onStateChange: () => undefined }
+      );
+      unsubscribe();
+      manager.disposeAll();
+
+      const instancesBefore = MockEventSource.instances.length;
+      window.dispatchEvent(new Event('online'));
+      setVisibilityState('hidden');
+      vi.advanceTimersByTime(30000);
+      setVisibilityState('visible');
+      expect(MockEventSource.instances).toHaveLength(instancesBefore);
+    });
+
+    it('clears lastEventId when a reconnect receives a new server epoch before any snapshot', async () => {
+      const manager = new SSEManager();
+      const unsubscribe = manager.subscribeTopic(
+        'dagruns:status=1',
+        'local',
+        '/api/v1',
+        { onData: () => undefined, onStateChange: () => undefined }
+      );
+
+      // First session on boot-a receives event 7.
+      const first = lastEventSource()!;
+      first.emit('control', {
+        sessionID: 'session-1',
+        epoch: 'boot-a',
+        heartbeatIntervalMs: 10000,
+        subscribed: ['dagruns:status=1'],
+      });
+      first.emit(
+        'message',
+        { topic: 'dagruns:status=1', payload: { dagRuns: [] } },
+        '7'
+      );
+
+      // Server restarts (boot-b). Second session gets control with boot-b, then
+      // disconnects BEFORE any snapshot message arrives.
+      first.onerror?.();
+      await vi.advanceTimersByTimeAsync(1000);
+      const second = lastEventSource()!;
+      expect(new URL(second.url).searchParams.get('lastEventId')).toBe('7');
+      expect(new URL(second.url).searchParams.get('streamEpoch')).toBe(
+        'boot-a'
+      );
+
+      second.emit('control', {
+        sessionID: 'session-2',
+        epoch: 'boot-b',
+        heartbeatIntervalMs: 10000,
+        subscribed: ['dagruns:status=1'],
+      });
+      second.onerror?.();
+      await vi.advanceTimersByTimeAsync(1000);
+
+      // Third session must NOT send old event 7 paired with boot-b.
+      const thirdURL = new URL(lastEventSource()!.url);
+      expect(thirdURL.searchParams.has('lastEventId')).toBe(false);
+      expect(thirdURL.searchParams.has('streamEpoch')).toBe(false);
+
+      unsubscribe();
+      manager.disposeAll();
+    });
+
+    it('does not let a delayed mutation response restore a topic closed by topic_error', async () => {
+      const manager = new SSEManager();
+      const statesA: SSEConnectionState[] = [];
+      const statesB: SSEConnectionState[] = [];
+      let resolveMutation:
+        | ((value: Response | PromiseLike<Response>) => void)
+        | undefined;
+
+      vi.mocked(fetch).mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveMutation = resolve;
+          })
+      );
+
+      const unsubA = manager.subscribeTopic('dag:a.yaml', 'local', '/api/v1', {
+        onData: () => undefined,
+        onStateChange: (s) => statesA.push(snapshotState(s)),
+      });
+
+      const source = lastEventSource()!;
+      source.emit('control', {
+        sessionID: 'session-1',
+        epoch: 'boot-a',
+        heartbeatIntervalMs: 10000,
+        subscribed: ['dag:a.yaml'],
+      });
+
+      // Adding dag:b.yaml starts an in-flight POST whose server-side subscribed
+      // snapshot still included dag:a.yaml and dag:b.yaml before topic_error.
+      const unsubB = manager.subscribeTopic('dag:b.yaml', 'local', '/api/v1', {
+        onData: () => undefined,
+        onStateChange: (s) => statesB.push(snapshotState(s)),
+      });
+      await vi.advanceTimersByTimeAsync(200);
+      expect(fetch).toHaveBeenCalledTimes(1);
+
+      source.emit('topic_error', {
+        topic: 'dag:b.yaml',
+        code: 'forbidden',
+        message: 'access revoked during bootstrap',
+      });
+      expect(lastState(statesB)).toMatchObject({
+        isConnected: false,
+        isConnecting: false,
+      });
+      expect(lastState(statesB)?.error?.message).toBe(
+        'access revoked during bootstrap'
+      );
+
+      resolveMutation?.({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          subscribed: ['dag:a.yaml', 'dag:b.yaml'],
+          errors: [],
+        }),
+      } as Response);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      // dag:b.yaml must remain closed with its error so fallback polling stays on.
+      expect(lastState(statesB)).toMatchObject({
+        isConnected: false,
+        isConnecting: false,
+      });
+      expect(lastState(statesB)?.error?.message).toBe(
+        'access revoked during bootstrap'
+      );
+      expect(lastState(statesA)).toMatchObject({
+        isConnected: true,
+        isConnecting: false,
+        error: null,
+      });
+
+      unsubA();
+      unsubB();
+      manager.disposeAll();
+    });
+
+    it('cancels a stalled in-flight mutation across a fresh reconnect so new topics still subscribe', async () => {
+      const manager = new SSEManager();
+      const statesC: SSEConnectionState[] = [];
+      let abortedSignal: AbortSignal | undefined;
+      let resolveStalled:
+        | ((value: Response | PromiseLike<Response>) => void)
+        | undefined;
+
+      vi.mocked(fetch)
+        .mockImplementationOnce(
+          (_input, init) =>
+            new Promise<Response>((resolve) => {
+              abortedSignal = init?.signal ?? undefined;
+              resolveStalled = resolve;
+            })
+        )
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            subscribed: ['dag:a.yaml', 'dag:b.yaml', 'dag:c.yaml'],
+            errors: [],
+          }),
+        } as Response);
+
+      const unsubA = manager.subscribeTopic('dag:a.yaml', 'local', '/api/v1', {
+        onData: () => undefined,
+        onStateChange: () => undefined,
+      });
+      lastEventSource()!.emit('control', {
+        sessionID: 'session-1',
+        epoch: 'boot-a',
+        heartbeatIntervalMs: 10000,
+        subscribed: ['dag:a.yaml'],
+      });
+
+      // Start a POST mutation that hangs on a dead socket.
+      const unsubB = manager.subscribeTopic('dag:b.yaml', 'local', '/api/v1', {
+        onData: () => undefined,
+        onStateChange: () => undefined,
+      });
+      await vi.advanceTimersByTimeAsync(200);
+      expect(fetch).toHaveBeenCalledTimes(1);
+
+      // Fresh reconnect on online / resume aborts and clears the stalled POST.
+      window.dispatchEvent(new Event('online'));
+      expect(abortedSignal?.aborted).toBe(true);
+
+      const second = lastEventSource()!;
+      second.emit('control', {
+        sessionID: 'session-2',
+        epoch: 'boot-a',
+        heartbeatIntervalMs: 10000,
+        subscribed: ['dag:a.yaml', 'dag:b.yaml'],
+      });
+
+      // Adding a third topic on the healthy replacement stream must proceed.
+      const unsubC = manager.subscribeTopic('dag:c.yaml', 'local', '/api/v1', {
+        onData: () => undefined,
+        onStateChange: (s) => statesC.push(snapshotState(s)),
+      });
+      await vi.advanceTimersByTimeAsync(200);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(lastState(statesC)).toMatchObject({
+        isConnected: true,
+        isConnecting: false,
+      });
+
+      // Late resolution of the aborted first POST must not disturb session-2.
+      resolveStalled?.({
+        ok: true,
+        status: 200,
+        json: async () => ({ subscribed: ['dag:a.yaml'], errors: [] }),
+      } as Response);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(lastState(statesC)).toMatchObject({
+        isConnected: true,
+        isConnecting: false,
+      });
+
+      unsubA();
+      unsubB();
+      unsubC();
+      manager.disposeAll();
+    });
   });
 });
