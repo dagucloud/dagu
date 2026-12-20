@@ -166,7 +166,7 @@ func (rw *ResultWriter) writeRaw(value any) error {
 				if strings.ContainsAny(text, "\r\n") {
 					text = strconv.Quote(text)
 				}
-				_, err := fmt.Fprintf(rw.w, "%s %g\n", text, score)
+				_, err := fmt.Fprintf(rw.w, "%s %s\n", text, strconv.FormatFloat(score, 'f', -1, 64))
 				return err
 			}
 		}
@@ -212,7 +212,7 @@ func (rw *ResultWriter) writeCSV(value any) error {
 		for _, z := range v {
 			if err := rw.csvWriter.Write([]string{
 				rw.formatValue(z.Member),
-				fmt.Sprintf("%g", z.Score),
+				strconv.FormatFloat(z.Score, 'f', -1, 64),
 			}); err != nil {
 				return err
 			}

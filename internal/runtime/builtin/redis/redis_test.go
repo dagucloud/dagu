@@ -1126,3 +1126,22 @@ func TestGetBuiltinScript(t *testing.T) {
 		})
 	}
 }
+
+// Large scores such as Unix timestamps must print in plain decimal form.
+func TestResultWriter_LargeScorePlainDecimal(t *testing.T) {
+	t.Parallel()
+
+	for _, format := range []string{"raw", "csv"} {
+		var buf bytes.Buffer
+		writer := redisexec.NewResultWriter(&buf, format, "null")
+		require.NoError(t, writer.Write([]goredis.Z{
+			{Member: "job-1", Score: 1734567890},
+			{Member: "bob", Score: 20.5},
+		}))
+		require.NoError(t, writer.Flush())
+		out := buf.String()
+		assert.NotContains(t, out, "e+", format)
+		assert.Contains(t, out, "1734567890", format)
+		assert.Contains(t, out, "20.5", format)
+	}
+}
