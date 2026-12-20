@@ -7,8 +7,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"os"
@@ -379,6 +381,17 @@ func (e *sftpExecutor) downloadDir(ctx context.Context, sftpClient *sftp.Client,
 		slog.String("destination", localDir),
 	)
 
+	// Created directories lose the owner permissions their remote mode denies
+	// once the walk is over, deepest first, after their entries are written.
+	var dirs []dirMode
+	defer func() {
+		for i := len(dirs) - 1; i >= 0; i-- {
+			if err := os.Chmod(dirs[i].path, dirs[i].mode); err != nil {
+				logger.Warn(ctx, "Failed to set local directory permissions", tag.Error(err))
+			}
+		}
+	}()
+
 	walker := sftpClient.Walk(remoteDir)
 	for walker.Step() {
 		if err := ctx.Err(); err != nil {
@@ -397,9 +410,12 @@ func (e *sftpExecutor) downloadDir(ctx context.Context, sftpClient *sftp.Client,
 		}
 
 		if info.IsDir() {
-			// Create local directory
-			if err := os.MkdirAll(localPath, info.Mode()); err != nil {
-				return fmt.Errorf("failed to create local directory %s: %w", localPath, err)
+			final, err := createDownloadDir(localPath, info.Mode())
+			if err != nil {
+				return err
+			}
+			if final != nil {
+				dirs = append(dirs, *final)
 			}
 			continue
 		}
@@ -411,6 +427,37 @@ func (e *sftpExecutor) downloadDir(ctx context.Context, sftpClient *sftp.Client,
 	}
 
 	return nil
+}
+
+// dirMode is the mode a downloaded directory takes once its entries are
+// written.
+type dirMode struct {
+	path string
+	mode os.FileMode
+}
+
+// createDownloadDir creates the local directory localPath for a remote
+// directory of the given mode, with full owner permissions so the download
+// can write its entries. It returns the mode the directory takes afterwards,
+// or nil when the directory keeps its mode: the remote mode grants the owner
+// full permissions, or the directory already existed.
+func createDownloadDir(localPath string, mode os.FileMode) (*dirMode, error) {
+	const ownerPerm os.FileMode = 0o700
+	denied := ownerPerm &^ mode.Perm()
+	_, statErr := os.Stat(localPath)
+	if err := os.MkdirAll(localPath, mode|ownerPerm); err != nil {
+		return nil, fmt.Errorf("failed to create local directory %s: %w", localPath, err)
+	}
+	if denied == 0 || !errors.Is(statErr, fs.ErrNotExist) {
+		return nil, nil
+	}
+	// The created mode already reflects the umask, so only the owner
+	// permissions added for the download are removed.
+	created, err := os.Stat(localPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to stat local directory %s: %w", localPath, err)
+	}
+	return &dirMode{path: localPath, mode: created.Mode() &^ denied}, nil
 }
 
 // downloadPath returns where the entry remotePath of a download of the remote
