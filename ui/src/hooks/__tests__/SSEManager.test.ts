@@ -1266,6 +1266,39 @@ describe('SSEManager', () => {
       manager.disposeAll();
     });
 
+    // A page whose stream never opens, as behind a proxy that buffers it,
+    // must keep polling when the tab returns and the reconnect fails again.
+    it('keeps fallback polling when the tab returns while the stream still fails', () => {
+      const manager = new SSEManager();
+      const states: SSEConnectionState[] = [];
+      const unsubscribe = manager.subscribeTopic(
+        'dag:test.yaml',
+        'local',
+        '/api/v1',
+        {
+          onData: () => undefined,
+          onStateChange: (state) => states.push(snapshotState(state)),
+        }
+      );
+
+      for (let i = 0; i < 4; i++) {
+        lastEventSource()!.onerror?.();
+        vi.advanceTimersByTime(1000 * 2 ** i);
+      }
+      lastEventSource()!.onerror?.();
+      expect(lastState(states)?.shouldUseFallback).toBe(true);
+
+      setVisibilityState('hidden');
+      setVisibilityState('visible');
+      expect(lastState(states)).toMatchObject({
+        isConnecting: true,
+        shouldUseFallback: true,
+      });
+
+      unsubscribe();
+      manager.disposeAll();
+    });
+
     it('drops only the affected topic on topic_error so fallback polling activates', () => {
       const manager = new SSEManager();
       const statesA: SSEConnectionState[] = [];

@@ -489,7 +489,6 @@ export class SSEManager {
     conn.pendingAdd.clear();
     conn.pendingRemove.clear();
     conn.mutationFailures = 0;
-    conn.retryCount = 0;
     // Omit lastEventId on resume so the server always sends fresh snapshots.
     conn.lastEventId = '';
     conn.pendingLastEventId = '';
