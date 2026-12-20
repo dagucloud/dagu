@@ -136,6 +136,52 @@ func TestDownloadFileReadOnlyLocalFile(t *testing.T) {
 	assert.Equal(t, os.FileMode(0o444), info.Mode().Perm())
 }
 
+// A failed replacement gives a read-only local file its mode back.
+func TestDownloadFileFailureKeepsMode(t *testing.T) {
+	t.Parallel()
+	skipAsRoot(t)
+
+	// A remote directory opens as a file but fails to read, so the download
+	// fails after the local file is made writable.
+	remote := t.TempDir()
+	local := filepath.Join(t.TempDir(), "a.txt")
+	require.NoError(t, os.WriteFile(local, []byte("old"), 0o644))
+	require.NoError(t, os.Chmod(local, 0o444))
+
+	e := &sftpExecutor{stdout: io.Discard, stderr: io.Discard}
+	require.Error(t, e.downloadFile(t.Context(), newTestSFTPClient(t), remote, local))
+
+	info, err := os.Stat(local)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o444), info.Mode().Perm())
+}
+
+// A download into a symlink does not make its read-only target writable: it
+// fails, and the target keeps its content and mode.
+func TestDownloadFileReadOnlySymlinkTarget(t *testing.T) {
+	t.Parallel()
+	skipAsRoot(t)
+
+	remote := filepath.Join(t.TempDir(), "a.txt")
+	require.NoError(t, os.WriteFile(remote, []byte("new"), 0o644))
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.txt")
+	require.NoError(t, os.WriteFile(target, []byte("old"), 0o644))
+	require.NoError(t, os.Chmod(target, 0o444))
+	local := filepath.Join(dir, "a.txt")
+	require.NoError(t, os.Symlink(target, local))
+
+	e := &sftpExecutor{stdout: io.Discard, stderr: io.Discard}
+	require.Error(t, e.downloadFile(t.Context(), newTestSFTPClient(t), remote, local))
+
+	got, err := os.ReadFile(target)
+	require.NoError(t, err)
+	assert.Equal(t, "old", string(got))
+	info, err := os.Stat(target)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o444), info.Mode().Perm())
+}
+
 // assertOwnerPerm asserts the owner permissions of path. Its group and other
 // permissions follow the umask.
 func assertOwnerPerm(t *testing.T, path string, want os.FileMode) {
