@@ -170,6 +170,8 @@ type Node struct {
 	// PushBackPreviousStdout stores the stdout log path from the execution that
 	// was reset by the latest push-back.
 	PushBackPreviousStdout string `json:"pushBackPreviousStdout,omitempty"`
+	// Chat is the state of a chat step between its turns.
+	Chat *NodeChat `json:"chat,omitempty"`
 	// ChatMessages stores the session messages for chat/LLM steps.
 	// This field is populated during execution and synced via status updates
 	// from workers.

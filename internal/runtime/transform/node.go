@@ -121,6 +121,7 @@ func ToNodeWithStep(n *ir.Node, step ir.Step) *runtime.Node {
 		PushBackInputs:         n.PushBackInputs,
 		PushBackHistory:        dagrun.ClonePushBackHistory(n.PushBackHistory),
 		PushBackPreviousStdout: n.PushBackPreviousStdout,
+		Chat:                   n.Chat.Clone(),
 	})
 }
 
@@ -196,5 +197,6 @@ func newNode(node runtime.NodeData) *ir.Node {
 		PushBackInputs:         node.State.PushBackInputs,
 		PushBackHistory:        dagrun.ClonePushBackHistory(node.State.PushBackHistory),
 		PushBackPreviousStdout: node.State.PushBackPreviousStdout,
+		Chat:                   node.State.Chat.Clone(),
 	}
 }

@@ -5353,6 +5353,33 @@ func TestRunner_ChatMessagesHandler(t *testing.T) {
 
 }
 
+// A chat step waits after each turn, and a turn that answers a person's
+// message continues the step's own messages.
+func TestRunner_ChatStep(t *testing.T) {
+	t.Parallel()
+
+	handler := newMockMessagesHandler()
+	earlier := []ir.LLMMessage{
+		{Role: ir.LLMRoleUser, Content: "Propose a plan."},
+		{Role: ir.LLMRoleAssistant, Content: "Plan A."},
+	}
+	handler.messages["plan"] = earlier
+	r := setupRunner(t, withMessagesHandler(handler))
+
+	step := newStep("plan", withExecutorType(chat.MockExecutorType))
+	step.Chat = true
+	plan := r.newPlan(t, step, successStep("after", "plan"))
+	node := plan.GetNodeByName("plan")
+	node.SetChat(&ir.NodeChat{Message: &ir.ChatMessage{Content: "Take plan B."}})
+
+	result := plan.assertRun(t, ir.Waiting)
+	result.assertNodeStatus(t, "plan", ir.NodeWaiting)
+	result.assertNodeStatus(t, "after", ir.NodeNotStarted)
+	assert.Nil(t, node.State().Chat.PendingMessage())
+	require.Greater(t, len(handler.messages["plan"]), len(earlier))
+	assert.Equal(t, earlier, handler.messages["plan"][:len(earlier)])
+}
+
 func TestSetupPushBackConversation(t *testing.T) {
 	t.Parallel()
 

@@ -35,6 +35,7 @@ import (
 var _ executor.Executor = (*Executor)(nil)
 var _ executor.ChatMessageHandler = (*Executor)(nil)
 var _ executor.PushBackAware = (*Executor)(nil)
+var _ executor.ChatTurnAware = (*Executor)(nil)
 var _ executor.SubRunProvider = (*Executor)(nil)
 var _ executor.ToolDefinitionProvider = (*Executor)(nil)
 var _ executor.SkillDefinitionProvider = (*Executor)(nil)
@@ -87,6 +88,9 @@ type Executor struct {
 	savedMessages     []ir.LLMMessage
 	pushBackInputs    map[string]string
 	pushBackIteration int
+	// chatMessage is the person's message that a turn of a chat step
+	// answers, or nil for a turn on the step's prompt.
+	chatMessage *ir.ChatMessage
 	// filesChars is how many characters of text with.files gave the
 	// conversation, named when a provider refuses the request's length.
 	filesChars int
@@ -256,6 +260,12 @@ func (e *Executor) SetPushBackContext(inputs map[string]string, iteration int) {
 	e.pushBackIteration = iteration
 }
 
+// SetChatMessage makes the turn answer a person's message, which joins the
+// step's messages as written.
+func (e *Executor) SetChatMessage(message ir.ChatMessage) {
+	e.chatMessage = &message
+}
+
 // GetSubRuns returns the collected sub-DAG runs from tool executions.
 // This implements the SubRunProvider interface for UI drill-down functionality.
 func (e *Executor) GetSubRuns() []ir.SubDAGRun {
@@ -309,6 +319,16 @@ func (e *Executor) executionMessages(ctx context.Context) ([]ir.LLMMessage, erro
 	if err != nil {
 		return nil, err
 	}
+	// A message is sent as written: it is not evaluated, so a person cannot
+	// read the run's values through it.
+	if e.chatMessage != nil {
+		turn := append(systemMessages(evaluatedMessages), ir.LLMMessage{
+			Role:     ir.LLMRoleUser,
+			Content:  e.chatMessage.Content,
+			Metadata: &ir.LLMMessageMetadata{SentBy: e.chatMessage.By},
+		})
+		return buildMessageList(turn, e.contextMessages), nil
+	}
 	if e.pushBackIteration == 0 {
 		// A push-back resends the feedback alone: the files' text is already
 		// in the conversation, and their images went with the first request.
@@ -323,6 +343,11 @@ func (e *Executor) executionMessages(ctx context.Context) ([]ir.LLMMessage, erro
 	}
 
 	pushBackMessages := systemMessages(evaluatedMessages)
+	// A chat step that is pushed back takes its prompt again, with the
+	// feedback, in the same messages.
+	if e.step.Chat {
+		pushBackMessages = evaluatedMessages
+	}
 	pushBackMessages = append(pushBackMessages, ir.LLMMessage{
 		Role:    ir.LLMRoleUser,
 		Content: formatPushBackFeedback(e.pushBackInputs, e.pushBackIteration),

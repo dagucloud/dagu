@@ -189,6 +189,13 @@ type ProgressCallbackAware interface {
 	SetProgressCallback(func())
 }
 
+// ChatTurnAware is implemented by executors of chat steps (RFC 040). A turn
+// that answers a person's message gets the message before it runs, and
+// takes it as its prompt in place of the step's own.
+type ChatTurnAware interface {
+	SetChatMessage(message ir.ChatMessage)
+}
+
 // PushBackAware is implemented by executors that can incorporate
 // push-back feedback into their conversation flow. It is called only for a step
 // that ran before the push-back.

@@ -48,6 +48,13 @@ func AppendShellCommandFlag(shell string, args []string) []string {
 	return appendShellCommandFlag(shell, args)
 }
 
+// SetChat sets the chat state of a chat step for testing.
+func (n *Node) SetChat(chat *ir.NodeChat) {
+	n.Data.mu.Lock()
+	defer n.Data.mu.Unlock()
+	n.inner.State.Chat = chat
+}
+
 // SetApprovalIteration sets the approval iteration count for testing.
 func (n *Node) SetApprovalIteration(iteration int) {
 	n.Data.mu.Lock()

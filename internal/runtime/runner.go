@@ -962,13 +962,17 @@ ExecRepeat: // repeat execution
 	if node.State().Status == ir.NodeRunning {
 		if !isRepetitive && r.isCanceled() {
 			node.SetStatus(ir.NodeAborted)
-		} else if node.Step().Approval != nil {
+		} else if node.Step().Approval != nil || node.Step().Chat {
 			// Step has approval config — enter waiting state for human review.
-			// Push-back is human-controlled, no iteration limit.
+			// Push-back is human-controlled, no iteration limit. A chat step
+			// waits for a person's message after each turn.
 			node.SetStatus(ir.NodeWaiting)
 		} else {
 			node.SetStatus(ir.NodeSucceeded)
 		}
+	}
+	if node.State().Status == ir.NodeWaiting && node.Step().Chat {
+		node.finishChatTurn()
 	}
 
 	// For executors that implement NodeStatusDeterminer (e.g. call/dag, parallel),
@@ -1270,9 +1274,10 @@ func (r *Runner) saveChatMessages(ctx context.Context, node *Node) {
 }
 
 // setupPushBackConversation loads the step's own previous conversation for
-// AI steps being re-executed after push-back. This REPLACES any dependency
-// messages (which are already embedded in the previous conversation from
-// iteration 0). Non-AI steps are unaffected.
+// AI steps being re-executed after push-back, and for a turn of a chat step
+// that answers a person's message. This REPLACES any dependency messages
+// (which are already embedded in the previous conversation from iteration
+// 0). Non-AI steps are unaffected.
 func (r *Runner) setupPushBackConversation(ctx context.Context, node *Node) {
 	if r.messagesHandler == nil {
 		return
@@ -1281,7 +1286,7 @@ func (r *Runner) setupPushBackConversation(ctx context.Context, node *Node) {
 	if !stepSupportsChatMessages(step) {
 		return
 	}
-	if node.State().ApprovalIteration == 0 {
+	if node.State().ApprovalIteration == 0 && node.State().Chat.PendingMessage() == nil {
 		return
 	}
 
