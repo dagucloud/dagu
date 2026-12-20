@@ -341,6 +341,9 @@ const (
 	// claudeProjectDirNameEnv names, in place of the working directory,
 	// the folder of the sessions under projects/.
 	claudeProjectDirNameEnv = "CLAUDE_CODE_PROJECT_DIR_NAME"
+	// claudeMaxProjectDirName is the longest CLAUDE_CODE_PROJECT_DIR_NAME
+	// that claude takes.
+	claudeMaxProjectDirName = 64
 	// claudeHomeConfigDir is the config directory of claude in the home
 	// directory of its user, when CLAUDE_CONFIG_DIR is not set.
 	claudeHomeConfigDir = ".claude"
@@ -390,9 +393,10 @@ func claudeConversationPlace(env []string, workDir string) (Placement, error) {
 
 // claudeProjectDirName reports whether claude takes name, the value of
 // CLAUDE_CODE_PROJECT_DIR_NAME, as the folder of the sessions: a name of
-// ASCII letters, digits, "-", and "_". claude ignores any other value.
+// ASCII letters, digits, "-", and "_", at most claudeMaxProjectDirName
+// long. claude ignores any other value.
 func claudeProjectDirName(name string) bool {
-	return name != "" && strings.IndexFunc(name, func(r rune) bool {
+	return name != "" && len(name) <= claudeMaxProjectDirName && strings.IndexFunc(name, func(r rune) bool {
 		return r >= utf8.RuneSelf || !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_'
 	}) < 0
 }

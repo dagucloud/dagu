@@ -224,9 +224,13 @@ func TestClaudeConversationPlace(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join("/home/dagu", ".claude", "projects", claudeProjectFolder(work)), place.Dir)
 
-	// claude takes a name of ASCII letters, digits, "-", and "_", and
-	// ignores any other, as measured with Claude Code 2.1.353.
-	for name, folder := range map[string]string{"Ab-9_x": "Ab-9_x", "a.b": claudeProjectFolder(work), "..": claudeProjectFolder(work), "caf\u00e9": claudeProjectFolder(work)} {
+	// claude takes a name of up to 64 ASCII letters, digits, "-", and "_",
+	// and ignores any other, as measured with Claude Code 2.1.353.
+	fallback := claudeProjectFolder(work)
+	for name, folder := range map[string]string{
+		"Ab-9_x": "Ab-9_x", strings.Repeat("x", 64): strings.Repeat("x", 64),
+		strings.Repeat("x", 65): fallback, "a.b": fallback, "..": fallback, "caf\u00e9": fallback,
+	} {
 		place, err = conv.Place([]string{"CLAUDE_CONFIG_DIR=/config", "CLAUDE_CODE_PROJECT_DIR_NAME=" + name}, work)
 		require.NoError(t, err)
 		assert.Equal(t, filepath.Join("/config", "projects", folder), place.Dir, name)
