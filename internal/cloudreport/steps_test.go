@@ -133,6 +133,27 @@ func TestStepsBudgetOnlyReportedDependencies(t *testing.T) {
 	}
 }
 
+// A step carries the models that used the most tokens, as a final event
+// keeps them, when it used more models than a step carries.
+func TestStepsCarryTheirMostUsedModels(t *testing.T) {
+	t.Parallel()
+
+	// The model that sorts first by name used the fewest tokens.
+	var models []ir.ModelUsage
+	for i := range maxStepModels + 1 {
+		models = append(models, ir.ModelUsage{Provider: "openai", Model: fmt.Sprint("m", i), Calls: 1, InputTokens: int64(i)})
+	}
+	status := run("etl", "run-1", ir.Succeeded)
+	status.Nodes = []*ir.Node{{Step: ir.Step{Name: "ask"}, Status: ir.NodeSucceeded, ModelUsage: &ir.StepModelUsage{Models: models}}}
+
+	var reported []string
+	for _, usage := range runSteps(status, true).Steps[0].Models {
+		reported = append(reported, usage.Model)
+	}
+
+	assert.ElementsMatch(t, []string{"m1", "m2", "m3", "m4", "m5"}, reported)
+}
+
 // The model usage of a run's handlers counts toward the 32 KiB of its steps:
 // handlers whose usage would pass it carry none, so a finished run still
 // fits a report alone.

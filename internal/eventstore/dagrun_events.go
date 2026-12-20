@@ -4,7 +4,6 @@
 package eventstore
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -155,7 +154,7 @@ func (s *DAGRunNodeSnapshot) Node() *ir.Node {
 		Connection:        s.Connection.Clone(),
 		ConnectionCause:   slices.Clone(s.ConnectionCause),
 		MCPConnections:    slices.Clone(s.MCPConnections),
-		ModelUsage:        s.ModelUsage,
+		ModelUsage:        ir.CloneStepModelUsage(s.ModelUsage),
 	}
 }
 
@@ -363,14 +362,11 @@ func (s *DAGRunStatusSnapshot) DAGRunStatus() *ir.DAGRunStatus {
 // source, and the tool whose usage could not be read; nil for a step that
 // used no model and ran no such tool.
 func stepModelUsage(usage *ir.StepModelUsage) *ir.StepModelUsage {
-	models := usage.Total()
+	models := usage.MostUsed(MaxSnapshotStepModels)
 	if len(models) == 0 && (usage == nil || usage.NotReported == "") {
 		return nil
 	}
-	slices.SortStableFunc(models, func(a, b ir.ModelUsage) int {
-		return cmp.Compare(b.InputTokens+b.OutputTokens, a.InputTokens+a.OutputTokens)
-	})
-	return &ir.StepModelUsage{Models: models[:min(len(models), MaxSnapshotStepModels)], NotReported: usage.NotReported}
+	return &ir.StepModelUsage{Models: models, NotReported: usage.NotReported}
 }
 
 func IsDAGRunEventType(kind EventKind, eventType EventType) bool {

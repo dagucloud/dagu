@@ -74,6 +74,16 @@ func (u *StepModelUsage) Total() []ModelUsage {
 	return total
 }
 
+// MostUsed returns the n models of Total that used the most input and
+// output tokens, most first; models that used as many keep Total's order.
+func (u *StepModelUsage) MostUsed(n int) []ModelUsage {
+	total := u.Total()
+	slices.SortStableFunc(total, func(a, b ModelUsage) int {
+		return cmp.Compare(b.InputTokens+b.OutputTokens, a.InputTokens+a.OutputTokens)
+	})
+	return total[:min(len(total), n)]
+}
+
 // CloneStepModelUsage returns a copy of usage that shares nothing with it.
 func CloneStepModelUsage(usage *StepModelUsage) *StepModelUsage {
 	if usage == nil {
