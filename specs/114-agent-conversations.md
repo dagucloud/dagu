@@ -1,0 +1,196 @@
+# Spec 114: Agent Conversations
+
+## Status
+
+Partially implemented. Chat steps of `chat.completion` run on the server's
+host, as [Chat steps](#chat-steps), [States of a chat step](#states-of-a-chat-step),
+[Turns of `chat.completion`](#turns-of-chatcompletion),
+[The approval gate](#the-approval-gate), and [Endpoints](#endpoints) state.
+Chat steps of `agent.run` and `harness.run`, conversations, chat steps on
+workers, and `ask_user` are not implemented; each adds its section here.
+
+## Scope
+
+This spec defines chat steps: steps that run an agent turn by turn and wait
+for a person between turns. It covers the key that makes a step a chat step,
+the states of a chat step, how a turn of `chat.completion` builds its
+request, the approval gate on a chat step, and the API endpoints that send a
+message and end a chat.
+
+The design and its reasons are in
+[RFC 040](../rfcs/040-agent-conversations.md). The request, response, and
+tool loop of `chat.completion` are in
+[Spec 059](059-chat-completion.md). The approval gate is in
+[Spec 031](031-human-task.md).
+
+## Goal
+
+A person can talk with an agent in a step, turn by turn, and decide when the
+step is done. While the step waits for the person, no process of the run
+runs.
+
+## Terms
+
+- **Chat step.** A step whose `with.chat` is `true`.
+- **Turn.** One run of the step's agent on one prompt. In a
+  `chat.completion` step, one answer of the model, tool calls included.
+- **Message.** What a person sends to a waiting chat step. It is the prompt
+  of the next turn.
+
+## Behavior
+
+### Chat steps
+
+`with.chat: true` makes a `chat.completion` step a chat step.
+
+```yaml
+steps:
+  - id: plan
+    action: chat.completion
+    output: PLAN
+    with:
+      provider: openai
+      model: gpt-4o
+      prompt: Propose a fix for issue ${params.ISSUE}.
+      chat: true
+
+  - id: implement
+    depends: [plan]
+    run: ./apply.sh "${PLAN}"
+```
+
+Rules:
+
+- `chat` is a boolean. `false` and an absent key leave the step as it is.
+- A chat step runs on the server's host. A DAG with a chat step and a
+  `worker_selector` fails validation, as a DAG with an approval gate does,
+  and so does a call of such a DAG with a `worker_selector`.
+
+### States of a chat step
+
+```text
+start ─▶ turn (prompt) ─▶ waiting ─┬─ message ─▶ turn (message) ─▶ waiting
+                                   └─ end ─────▶ succeeded
+```
+
+Rules:
+
+- The step runs its first turn on its prompt.
+- A turn that succeeds leaves the step `waiting`. The turn's reply is its
+  stdout, and its outputs are those of the turn. The run becomes `waiting`
+  when no other step runs, and its process exits, as for an approval gate.
+  Steps that depend on the chat step do not start.
+- A turn that fails fails the step, and its retry policy applies. A retry
+  of a turn that answered a message answers the same message.
+- A message is stored in the step's status before the run resumes. The step
+  becomes `not started` until the resumed run starts its turn, which
+  answers the message. That turn's success leaves the step `waiting` again.
+- Ending the chat succeeds the step with the outputs of its last turn, and
+  the run resumes, so the steps that depend on it start. A step with an
+  approval gate waits for its approval instead
+  ([The approval gate](#the-approval-gate)).
+- `timeout_sec` limits each turn. A waiting chat step waits until a person
+  acts or the run is stopped.
+
+### Turns of `chat.completion`
+
+A `chat.completion` chat step keeps its messages as any `chat.completion`
+step does (Spec 059): the step's messages are written when a turn succeeds,
+and a later `chat.completion` step that depends on it inherits them.
+
+Rules:
+
+- The first turn sends the request that Spec 059 defines.
+- A turn that answers a message sends the step's messages, then the message
+  as a user message. The message is sent as written: its text is not
+  evaluated for `${...}` references. The stored user message has
+  `metadata.sentBy`, the name of the person who sent it.
+- A `with.model` list keeps its fallback for each turn.
+
+### The approval gate
+
+A chat step may have `approval:`. Its gate opens when the chat ends.
+
+Rules:
+
+- While the chat waits for a message, the step's `approve`, `reject`, and
+  `push-back` endpoints fail with `400`.
+- Ending the chat leaves the step `waiting` for its approval. A message to
+  it then fails with `409`.
+- Approving lets the steps that depend on it start. Rejecting ends the run,
+  as for any step.
+- A push-back runs a turn with the step's prompt and then the push-back's
+  feedback, after the step's messages, and the chat then waits again for a
+  message.
+
+### Endpoints
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /dag-runs/{name}/{dagRunId}/steps/{stepName}/messages` | Send a message to a waiting chat step |
+| `POST /dag-runs/{name}/{dagRunId}/steps/{stepName}/end-chat` | End the chat of a waiting chat step |
+| `GET /dag-runs/{name}/{dagRunId}/steps/{stepName}/messages` | Read the step's messages |
+
+A step of a sub DAG-run has the same endpoints under
+`/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}`.
+
+The body of a message is `{"message": "<text>"}`. A successful `POST`
+answers `200` with `dagRunId`, `stepName`, and `resumed`, whether the run
+resumed.
+
+Rules:
+
+- A `POST` needs the permission to run the DAG, and writes an audit entry:
+  `dag_step_chat_message` or `dag_step_chat_end`, prefixed with `sub_` for a
+  step of a sub DAG-run. The entry of a message holds its size in bytes,
+  not its text.
+- A `POST` while the step does not wait for a message fails with `409`: the
+  run is not `waiting`, a turn is pending or runs, or the chat has ended.
+- A `POST` to a step that is not a chat step fails with `400`. So does a
+  message that is empty or longer than 65,536 bytes.
+- A run or step that does not exist answers `404`.
+- `GET …/messages` serves the messages of the step, as for any
+  `chat.completion` step.
+
+## Errors
+
+`dagu validate` refuses:
+
+| Case | Error |
+| --- | --- |
+| `chat` in a DAG-level `llm` block | `chat is not valid in a DAG-level llm block` |
+| `conversation` in a `chat.completion` step or a DAG-level `llm` block | `conversation is not valid in a chat.completion step` |
+| `output_schema` on a chat step | `output_schema is not valid in a chat step` |
+| A DAG with a chat step and a `worker_selector` | `DAG with chat steps cannot be dispatched to workers` |
+
+## Examples
+
+A plan agreed with a person, then approved:
+
+```yaml
+steps:
+  - id: plan
+    action: chat.completion
+    output: PLAN
+    with:
+      provider: local
+      model: local-model
+      base_url: http://localhost:8080
+      prompt: Propose a plan.
+      chat: true
+    approval:
+      prompt: Proceed with this plan?
+      input: [FEEDBACK]
+
+  - id: record
+    depends: [plan]
+    run: printf '%s\n' "${PLAN}"
+```
+
+```sh
+curl -X POST "$DAGU/api/v1/dag-runs/plan/$RUN_ID/steps/plan/messages" \
+  -H 'Content-Type: application/json' -d '{"message": "Take plan B."}'
+curl -X POST "$DAGU/api/v1/dag-runs/plan/$RUN_ID/steps/plan/end-chat"
+curl -X POST "$DAGU/api/v1/dag-runs/plan/$RUN_ID/steps/plan/approve" \
+  -H 'Content-Type: application/json' -d '{}'
+```
