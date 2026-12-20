@@ -117,7 +117,7 @@ func extractArchive(ctx context.Context, archivePath, destDir string) error {
 		if !f.Mode().IsRegular() {
 			return fmt.Errorf("unsupported non-regular entry in archive: %s", f.NameInArchive)
 		}
-		if hdr, ok := f.Header.(*tar.Header); ok && hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
+		if hdr, ok := f.Header.(*tar.Header); ok && hdr.Typeflag != tar.TypeReg {
 			return fmt.Errorf("unsupported non-regular tar entry in archive: %s", f.NameInArchive)
 		}
 
