@@ -970,6 +970,15 @@ func buildStepFailOn(_ stepBuildContext, s *step) (ir.FailOn, error) {
 		return ir.FailOn{}, nil
 	}
 
+	exitCodes := s.FailOn.ExitCode()
+	for _, code := range exitCodes {
+		// fail_on judges a command that succeeded, which exits with 0.
+		if code != 0 {
+			return ir.FailOn{}, ir.NewValidationError("fail_on.exit_code", code,
+				fmt.Errorf("exit code %d already fails the step; only 0 can be listed", code))
+		}
+	}
+
 	output := s.FailOn.Output()
 	for _, pattern := range output {
 		if err := validateLogPattern(pattern); err != nil {
@@ -979,7 +988,7 @@ func buildStepFailOn(_ stepBuildContext, s *step) (ir.FailOn, error) {
 	}
 
 	return ir.FailOn{
-		ExitCode: s.FailOn.ExitCode(),
+		ExitCode: exitCodes,
 		Output:   output,
 	}, nil
 }

@@ -591,7 +591,7 @@ type ContinueOn struct {
 // A step that matches fails as if its command had failed, so retry_policy,
 // continue_on, and handler_on.failure apply to it.
 type FailOn struct {
-	ExitCode []int    `json:"exitCode,omitempty"` // ExitCode is the list of exit codes that fail the step.
+	ExitCode []int    `json:"exitCode,omitempty"` // ExitCode lists the exit codes that fail the step; only 0 applies.
 	Output   []string `json:"output,omitempty"`   // Output is the list of output (stdout/stderr) patterns that fail the step.
 }
 

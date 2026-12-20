@@ -858,6 +858,17 @@ steps:
 `))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "fail_on.output")
+
+	// fail_on judges a command that succeeded, so another exit code is
+	// refused instead of never matching.
+	_, err = spec.LoadYAML(context.Background(), []byte(`
+steps:
+  - run: "echo 1"
+    fail_on:
+      exit_code: [0, 3]
+`))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "exit code 3 already fails the step")
 }
 
 func TestBuildStepRetryPolicy(t *testing.T) {

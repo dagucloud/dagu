@@ -2139,18 +2139,16 @@
               "oneOf": [
                 {
                   "type": "integer",
-                  "description": "Exit code of a successful command that fails the step, usually 0"
-                },
-                {
-                  "type": "string",
-                  "description": "Exit code represented as a string (parsed as integer at runtime)"
+                  "const": 0,
+                  "description": "Fails the step when its command exits with 0. Any other exit code already fails it."
                 },
                 {
                   "type": "array",
                   "items": {
-                    "type": "integer"
+                    "type": "integer",
+                    "const": 0
                   },
-                  "description": "List of exit codes of a successful command that fail the step"
+                  "description": "Fails the step when its command exits with 0. Any other exit code already fails it."
                 }
               ]
             },
@@ -2170,7 +2168,7 @@
               ]
             }
           },
-          "description": "Conditions that fail this step even though its command succeeded: an exit code (such as 0) or a pattern in the output of the current attempt. The step then fails as if its command had failed, so retry_policy, continue_on, and handler_on.failure apply."
+          "description": "Conditions that fail this step even though its command succeeded: exit code 0, or a line of the attempt's stdout or stderr that matches a pattern. The step then fails as if its command had failed, so retry_policy, continue_on, and handler_on.failure apply."
         },
         "retry_policy": {
           "$ref": "#/definitions/stepRetryPolicy"
