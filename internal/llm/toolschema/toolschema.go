@@ -140,15 +140,23 @@ func ParseParams(defaultParams string) ([]Param, error) {
 	return params, nil
 }
 
-// SplitParams splits a param string on whitespace, respecting quotes.
+// SplitParams splits a param string on whitespace, respecting quotes. Inside
+// double quotes, a backslash escapes the next character, as in Go's %q output.
 func SplitParams(s string) []string {
 	var parts []string
 	var current strings.Builder
 	inQuote := false
 	quoteChar := rune(0)
+	escaped := false
 
 	for _, ch := range s {
 		switch {
+		case escaped:
+			escaped = false
+			current.WriteRune(ch)
+		case ch == '\\' && quoteChar == '"':
+			escaped = true
+			current.WriteRune(ch)
 		case (ch == '"' || ch == '\'') && !inQuote:
 			inQuote = true
 			quoteChar = ch
@@ -179,9 +187,16 @@ func SplitParams(s string) []string {
 func InferTypeFromDefault(value string) (any, string) {
 	// Strip surrounding quotes. The length guard matters: a lone quote satisfies
 	// both prefix and suffix, and slicing it would panic.
-	if len(value) >= 2 &&
-		((strings.HasPrefix(value, `"`) && strings.HasSuffix(value, `"`)) ||
-			(strings.HasPrefix(value, `'`) && strings.HasSuffix(value, `'`))) {
+	if len(value) >= 2 && strings.HasPrefix(value, `"`) && strings.HasSuffix(value, `"`) {
+		// Default params built from parameter definitions are quoted with %q, so
+		// decode Go escapes before the value reaches the model. A hand-written
+		// value that is not a valid quoted literal keeps the outer-quote strip.
+		if unquoted, err := strconv.Unquote(value); err == nil {
+			return unquoted, "string"
+		}
+		return value[1 : len(value)-1], "string"
+	}
+	if len(value) >= 2 && strings.HasPrefix(value, `'`) && strings.HasSuffix(value, `'`) {
 		return value[1 : len(value)-1], "string"
 	}
 
