@@ -730,17 +730,25 @@ func TestListRebuildsIndexAfterSymlinkRepoint(t *testing.T) {
 	assert.Equal(t, "other", result.Items[0].Description)
 }
 
-// A listing item carries the size and modification time of its DAG's file
-// as the listing found them, which change when the file does.
+// A listing item carries the path its DAG's file is read from, after links
+// are followed, and the file's size and modification time as the listing
+// found them, which change when the file does.
 func TestListItemFileStamp(t *testing.T) {
 	baseDir := t.TempDir()
-	path := filepath.Join(baseDir, "etl.yaml")
-	stamp := func() (int64, time.Time) {
+	path := filepath.Join(t.TempDir(), "etl.yaml")
+	require.NoError(t, os.WriteFile(path, nil, 0600))
+	if err := os.Symlink(path, filepath.Join(baseDir, "etl.yaml")); err != nil {
+		t.Skipf("symlink creation is unavailable: %v", err)
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	require.NoError(t, err)
+	stamp := func() persis.DAGListItem {
 		t.Helper()
-		result, _, err := newRepository(baseDir, WithSkipExamples(true)).List(context.Background(), persis.DAGListOptions{})
+		result, _, err := newRepository(baseDir, WithSkipExamples(true), WithSymlinks(true)).
+			List(context.Background(), persis.DAGListOptions{})
 		require.NoError(t, err)
 		require.Len(t, result.Items, 1)
-		return result.Items[0].FileSize, result.Items[0].FileModTime
+		return result.Items[0]
 	}
 	write := func(spec string, modTime time.Time) {
 		t.Helper()
@@ -750,15 +758,16 @@ func TestListItemFileStamp(t *testing.T) {
 
 	first := time.Now().Add(-time.Hour).Truncate(time.Second)
 	write("steps:\n  - run: echo one\n", first)
-	size, modTime := stamp()
-	assert.Equal(t, int64(len("steps:\n  - run: echo one\n")), size)
-	assert.True(t, first.Equal(modTime))
+	item := stamp()
+	assert.Equal(t, resolved, item.FileLoadPath)
+	assert.Equal(t, int64(len("steps:\n  - run: echo one\n")), item.FileSize)
+	assert.True(t, first.Equal(item.FileModTime))
 
 	second := first.Add(time.Minute)
 	write("steps:\n  - run: echo two two\n", second)
-	size, modTime = stamp()
-	assert.Equal(t, int64(len("steps:\n  - run: echo two two\n")), size)
-	assert.True(t, second.Equal(modTime))
+	item = stamp()
+	assert.Equal(t, int64(len("steps:\n  - run: echo two two\n")), item.FileSize)
+	assert.True(t, second.Equal(item.FileModTime))
 }
 
 func TestCatalogIncludingSearchPaths(t *testing.T) {

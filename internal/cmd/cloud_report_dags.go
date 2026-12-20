@@ -34,7 +34,8 @@ func (d cloudReportDAGs) DAGFiles(ctx context.Context) ([]cloudreport.DAGFile, e
 			continue
 		}
 		files = append(files, cloudreport.DAGFile{
-			Name: cmp.Or(item.Name, item.ID), Path: item.Location, Size: item.FileSize, ModTime: item.FileModTime,
+			Name: cmp.Or(item.Name, item.ID), FileName: item.ID, Path: cmp.Or(item.FileLoadPath, item.Location),
+			Size: item.FileSize, ModTime: item.FileModTime,
 		})
 	}
 	return files, nil

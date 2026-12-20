@@ -11,10 +11,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"slices"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 )
@@ -24,8 +24,8 @@ import (
 // whether its definition is the same on each. The file itself, which can
 // hold secrets, is never sent. A report sends the list whole, and only when
 // it differs from the list the last accepted report carried, or that list
-// is inventoryResend old; a report without it leaves Dagu Console's list as
-// it is.
+// is inventoryResend old; a report without it, as one without room for it,
+// leaves Dagu Console's list as it is.
 
 const (
 	// maxInventoryDAGs and maxInventoryBytes bound the DAGs one report
@@ -33,10 +33,16 @@ const (
 	maxInventoryDAGs  = 10000
 	maxInventoryBytes = 1 << 20
 	// maxReportBytes is the largest report Dagu Console takes, decompressed.
-	// The DAGs take only the room the rest of the report leaves, less
-	// inventoryReserve for their field names and total.
+	// A report lists the DAGs only when they fit in the room the rest of it
+	// leaves, less inventoryReserve for their field names and total.
 	maxReportBytes   = 2 << 20
 	inventoryReserve = 1 << 10
+	// inventoryStampAge is how long before a file is read it must have been
+	// last modified for its fingerprint to serve later listings that find
+	// the same stamp. File systems record modification times in ticks of up
+	// to 2s, so a write in the same tick as the read can leave the stamp
+	// unchanged, as the DAG index also allows for.
+	inventoryStampAge = 5 * time.Second
 	// inventoryEvery is how long one listing of the DAGs serves reports. A
 	// listing reads the DAG directories, so a DAG changed outside Dagu
 	// reaches Dagu Console this long after at most, as service DAGs do.
@@ -53,14 +59,17 @@ type DAGFiles interface {
 	DAGFiles(ctx context.Context) ([]DAGFile, error)
 }
 
-// DAGFile is a DAG and the file that defines it. Size and ModTime are the
-// file's as the listing found it: reports read the file again only after
+// DAGFile is a DAG and the file that defines it. FileName identifies the
+// DAG in its store, as the DAG API does, while names can repeat. Path is the
+// file to read, after links are followed. Size and ModTime are the file's
+// as the listing found it: reports read the file again only after Path or
 // either changes, and every time while ModTime is zero.
 type DAGFile struct {
-	Name    string
-	Path    string
-	Size    int64
-	ModTime time.Time
+	Name     string
+	FileName string
+	Path     string
+	Size     int64
+	ModTime  time.Time
 }
 
 // inventoryEntry is a DAG as a report lists it.
@@ -68,6 +77,9 @@ type inventoryEntry struct {
 	// Project is zero while projects are off.
 	Project  reportedProject `json:"project,omitzero"`
 	Workflow string          `json:"workflow"`
+	// FileName is the DAG's file name without its extension, which
+	// identifies it within its project where workflow names can repeat.
+	FileName string `json:"file_name"`
 	// SHA256 is the SHA-256 of the DAG file's bytes, in base64url without
 	// padding.
 	SHA256 string `json:"sha256"`
@@ -79,12 +91,12 @@ type projectDAG struct {
 	file    DAGFile
 }
 
-// inventory is one listing of the DAGs, ordered by project and name, up to
-// maxInventoryDAGs.
+// inventory is one listing of the DAGs, ordered by project, name, and file
+// name, up to maxInventoryDAGs and maxInventoryBytes.
 type inventory struct {
 	entries []inventoryEntry
-	// sizes holds the encoded size of each entry.
-	sizes []int
+	// size is the encoded size of entries as a JSON array.
+	size int
 	// total counts every DAG listed.
 	total int
 	// digest identifies the entries and the total.
@@ -107,10 +119,10 @@ type dagInventory struct {
 	// it was made.
 	listed   *inventory
 	listedAt time.Time
-	// sending is the digest of the DAGs the report in flight carries whole;
-	// empty when it carries none, or only those that fit its room.
+	// sending is the digest of the DAGs the report in flight carries; empty
+	// when it carries none.
 	sending string
-	// held is the digest of the DAGs the last accepted report carried whole,
+	// held is the digest of the DAGs the last accepted report carried,
 	// heldBy the server it reported as, and heldAt when it was accepted.
 	held   string
 	heldBy string
@@ -118,8 +130,9 @@ type dagInventory struct {
 }
 
 // fillInventory lists the DAGs in report when Dagu Console holds a different
-// list, or one inventoryResend old. The DAGs are listed again at most every
-// inventoryEvery.
+// list, or one inventoryResend old, and the rest of report leaves room for
+// them; otherwise a later report tries again. The DAGs are listed again at
+// most every inventoryEvery.
 func (r *Reporter) fillInventory(ctx context.Context, report *reportRequest, now time.Time) error {
 	d := &r.inventory
 	d.sending = ""
@@ -134,12 +147,12 @@ func (r *Reporter) fillInventory(ctx context.Context, report *reportRequest, now
 	if err != nil {
 		return err
 	}
-	entries, cut := d.listed.fit(maxReportBytes - inventoryReserve - len(rest))
-	total := d.listed.total
-	report.DAGs, report.DAGsTotal = entries, &total
-	if !cut {
-		d.sending = d.listed.digest
+	if len(rest)+inventoryReserve+d.listed.size > maxReportBytes {
+		return nil
 	}
+	total := d.listed.total
+	report.DAGs, report.DAGsTotal = d.listed.entries, &total
+	d.sending = d.listed.digest
 	return nil
 }
 
@@ -199,8 +212,8 @@ func listProjectDAGs(ctx context.Context, store DAGFiles, project reportedProjec
 }
 
 // relist makes dags, listed at now, the listing reports send; ok false
-// leaves none. A DAG whose name Dagu Console would not keep, or whose file
-// cannot be read, is left out.
+// leaves none. A DAG whose name or file name Dagu Console would not keep, or
+// whose file cannot be read, is left out.
 func (d *dagInventory) relist(ctx context.Context, dags []projectDAG, ok bool, now time.Time) {
 	d.listed, d.listedAt = nil, now
 	if !ok {
@@ -209,7 +222,7 @@ func (d *dagInventory) relist(ctx context.Context, dags []projectDAG, ok bool, n
 	fingerprints := make(map[fileStamp]string, len(dags))
 	entries := make([]inventoryEntry, 0, len(dags))
 	for _, dag := range dags {
-		if dag.file.Name == "" || len(dag.file.Name) > maxNameBytes {
+		if !keptName(dag.file.Name) || !keptName(dag.file.FileName) {
 			continue
 		}
 		sum, err := d.fingerprint(dag.file, fingerprints)
@@ -217,30 +230,44 @@ func (d *dagInventory) relist(ctx context.Context, dags []projectDAG, ok bool, n
 			logger.Debug(ctx, "Failed to read a DAG file for the server report", tag.File(dag.file.Path), tag.Error(err))
 			continue
 		}
-		entries = append(entries, inventoryEntry{Project: dag.project, Workflow: dag.file.Name, SHA256: sum})
+		entries = append(entries, inventoryEntry{Project: dag.project, Workflow: dag.file.Name,
+			FileName: dag.file.FileName, SHA256: sum})
 	}
 	d.fingerprints = fingerprints
 
 	slices.SortFunc(entries, func(a, b inventoryEntry) int {
-		return cmp.Or(cmp.Compare(a.Project.Name, b.Project.Name), cmp.Compare(a.Workflow, b.Workflow))
+		return cmp.Or(cmp.Compare(a.Project.Name, b.Project.Name), cmp.Compare(a.Workflow, b.Workflow),
+			cmp.Compare(a.FileName, b.FileName))
 	})
-	listed := &inventory{entries: entries[:min(len(entries), maxInventoryDAGs)], total: len(entries)}
+	listed := &inventory{total: len(entries), size: 1}
 	digest := sha256.New()
 	_, _ = fmt.Fprintf(digest, "%d\n", listed.total)
-	listed.sizes = make([]int, len(listed.entries))
-	for i, e := range listed.entries {
+	for i, e := range entries[:min(len(entries), maxInventoryDAGs)] {
 		// An entry of strings always encodes.
 		encoded, _ := json.Marshal(e)
-		listed.sizes[i] = len(encoded)
+		if listed.size+len(encoded)+1 > maxInventoryBytes {
+			break
+		}
+		listed.entries, listed.size = entries[:i+1], listed.size+len(encoded)+1
 		_, _ = digest.Write(append(encoded, '\n'))
+	}
+	if listed.entries == nil {
+		listed.entries = entries[:0]
 	}
 	listed.digest = string(digest.Sum(nil))
 	d.listed = listed
 }
 
+// keptName reports whether Dagu Console keeps name.
+func keptName(name string) bool {
+	return name != "" && len(name) <= maxNameBytes
+}
+
 // fingerprint returns the fingerprint of file, from the last listing when
-// its stamp is unchanged, and keeps it in next.
+// its stamp is unchanged, and keeps it in next unless the file was modified
+// within inventoryStampAge of the read.
 func (d *dagInventory) fingerprint(file DAGFile, next map[fileStamp]string) (string, error) {
+	readAt := time.Now()
 	stamped := !file.ModTime.IsZero()
 	stamp := fileStamp{path: file.Path, size: file.Size, modTime: file.ModTime.UnixNano()}
 	if stamped {
@@ -256,7 +283,7 @@ func (d *dagInventory) fingerprint(file DAGFile, next map[fileStamp]string) (str
 	if err != nil {
 		return "", err
 	}
-	if stamped {
+	if stamped && readAt.Sub(file.ModTime) >= inventoryStampAge {
 		next[stamp] = sum
 	}
 	return sum, nil
@@ -265,7 +292,7 @@ func (d *dagInventory) fingerprint(file DAGFile, next map[fileStamp]string) (str
 // fileSHA256 returns the SHA-256 of the file at path, in base64url without
 // padding.
 func fileSHA256(path string) (string, error) {
-	f, err := os.Open(path) //nolint:gosec // a DAG file the store listed
+	f, err := fileutil.Open(path)
 	if err != nil {
 		return "", err
 	}
@@ -275,24 +302,4 @@ func fileSHA256(path string) (string, error) {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(h.Sum(nil)), nil
-}
-
-// fit returns the entries that fit in room bytes and the limits, and
-// whether room, rather than the limits, left some out.
-func (inv *inventory) fit(room int) ([]inventoryEntry, bool) {
-	n := inv.fitting(min(room, maxInventoryBytes))
-	return inv.entries[:n], n < inv.fitting(maxInventoryBytes)
-}
-
-// fitting counts the leading entries that encode, as a JSON array, in
-// limit bytes.
-func (inv *inventory) fitting(limit int) int {
-	size := 1
-	for i, s := range inv.sizes {
-		if size+s+1 > limit {
-			return i
-		}
-		size += s + 1
-	}
-	return len(inv.sizes)
 }

@@ -53,15 +53,22 @@ func (f *fakeDAGFiles) listings() int {
 	return f.lists
 }
 
-// writeDAG writes source as the DAG file name.yaml in dir, and returns it as
-// a listing finds it.
+// writeDAG writes source as the DAG file name.yaml in dir, last modified a
+// minute ago, and returns it as a listing finds it.
 func writeDAG(t *testing.T, dir, name, source string) DAGFile {
+	t.Helper()
+	return writeDAGAt(t, dir, name, source, time.Now().Add(-time.Minute))
+}
+
+// writeDAGAt is writeDAG with the file last modified at modTime.
+func writeDAGAt(t *testing.T, dir, name, source string, modTime time.Time) DAGFile {
 	t.Helper()
 	path := filepath.Join(dir, name+".yaml")
 	require.NoError(t, os.WriteFile(path, []byte(source), 0o600))
+	require.NoError(t, os.Chtimes(path, modTime, modTime))
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	return DAGFile{Name: name, Path: path, Size: info.Size(), ModTime: info.ModTime()}
+	return DAGFile{Name: name, FileName: name, Path: path, Size: info.Size(), ModTime: info.ModTime()}
 }
 
 // fingerprintOf is the fingerprint a report sends for a file holding source.
@@ -80,9 +87,9 @@ func unprojected(files ...DAGFile) []projectDAG {
 }
 
 // A file is read when its listing stamp is new, and not again while the
-// listing finds it unchanged, even if it is gone meanwhile. A file listed
-// without a modification time is read every time; one that cannot be read
-// is left out.
+// listing finds it unchanged, even if it is gone meanwhile. A file modified
+// within inventoryStampAge of its read, or listed without a modification
+// time, is read every time; one that cannot be read is left out.
 func TestInventoryFingerprintCache(t *testing.T) {
 	t.Parallel()
 
@@ -96,13 +103,20 @@ func TestInventoryFingerprintCache(t *testing.T) {
 	}
 
 	first := writeDAG(t, dir, "etl", "steps:\n  - run: one\n")
-	assert.Equal(t, []inventoryEntry{{Workflow: "etl", SHA256: fingerprintOf("steps:\n  - run: one\n")}}, list(first).entries)
+	assert.Equal(t, []inventoryEntry{{Workflow: "etl", FileName: "etl", SHA256: fingerprintOf("steps:\n  - run: one\n")}},
+		list(first).entries)
 
 	require.NoError(t, os.Remove(first.Path))
 	assert.Equal(t, fingerprintOf("steps:\n  - run: one\n"), list(first).entries[0].SHA256, "an unchanged stamp is not read again")
 
 	changed := writeDAG(t, dir, "etl", "steps:\n  - run: two two\n")
 	assert.Equal(t, fingerprintOf("steps:\n  - run: two two\n"), list(changed).entries[0].SHA256)
+
+	recent := writeDAGAt(t, dir, "etl", "steps:\n  - run: one one\n", time.Now())
+	assert.Equal(t, fingerprintOf("steps:\n  - run: one one\n"), list(recent).entries[0].SHA256)
+	writeDAGAt(t, dir, "etl", "steps:\n  - run: two two\n", recent.ModTime)
+	assert.Equal(t, fingerprintOf("steps:\n  - run: two two\n"), list(recent).entries[0].SHA256,
+		"a write in the tick of the read keeps the stamp")
 
 	unstamped := changed
 	unstamped.ModTime = time.Time{}
@@ -117,10 +131,9 @@ func TestInventoryFingerprintCache(t *testing.T) {
 	assert.Equal(t, 0, listed.total)
 }
 
-// A listing keeps at most maxInventoryDAGs DAGs, ordered by project and
-// name, and counts them all; a name Dagu Console would not keep is left out.
-// A report lists those that encode in maxInventoryBytes and the room the
-// rest of the report leaves, and says when that room alone cut the list.
+// A listing keeps at most maxInventoryDAGs DAGs and maxInventoryBytes of
+// them, ordered by project, name, and file name, and counts them all; a name
+// Dagu Console would not keep is left out.
 func TestInventoryLimits(t *testing.T) {
 	t.Parallel()
 
@@ -130,43 +143,66 @@ func TestInventoryLimits(t *testing.T) {
 		dags := make([]projectDAG, 0, n)
 		for i := range n {
 			f := file
-			f.Name = name(i)
+			f.Name, f.FileName = name(i), fmt.Sprintf("file-%05d", n-1-i)
 			dags = append(dags, projectDAG{file: f})
 		}
 		return dags
 	}
 	var d dagInventory
 
-	d.relist(ctx, named(maxInventoryDAGs+5, func(i int) string { return fmt.Sprintf("dag-%05d", maxInventoryDAGs+4-i) }), true, testClockStart)
+	d.relist(ctx, named(maxInventoryDAGs+5, func(int) string { return "same" }), true, testClockStart)
 	require.NotNil(t, d.listed)
 	assert.Len(t, d.listed.entries, maxInventoryDAGs)
 	assert.Equal(t, maxInventoryDAGs+5, d.listed.total)
-	assert.Equal(t, "dag-00000", d.listed.entries[0].Workflow)
-	entries, cut := d.listed.fit(maxReportBytes)
-	assert.Len(t, entries, maxInventoryDAGs)
-	assert.False(t, cut)
+	assert.Equal(t, "file-00000", d.listed.entries[0].FileName, "a repeated name is told apart by its file")
 
 	long := func(i int) string { return fmt.Sprintf("%04d", i) + strings.Repeat("x", maxNameBytes-4) }
-	tooLong := append(named(3000, long), projectDAG{file: DAGFile{Name: strings.Repeat("y", maxNameBytes+1),
-		Path: file.Path, Size: file.Size, ModTime: file.ModTime}})
-	d.relist(ctx, tooLong, true, testClockStart)
+	dags := append(named(3000, long), projectDAG{file: DAGFile{Name: strings.Repeat("y", maxNameBytes+1),
+		FileName: "y", Path: file.Path, Size: file.Size, ModTime: file.ModTime}})
+	d.relist(ctx, dags, true, testClockStart)
 	require.NotNil(t, d.listed)
 	assert.Equal(t, 3000, d.listed.total)
-
-	entries, cut = d.listed.fit(maxReportBytes)
-	encoded, err := json.Marshal(entries)
+	assert.Less(t, len(d.listed.entries), 3000)
+	encoded, err := json.Marshal(d.listed.entries)
 	require.NoError(t, err)
 	assert.LessOrEqual(t, len(encoded), maxInventoryBytes)
-	assert.Less(t, len(entries), 3000)
-	assert.False(t, cut, "the limits, not the room, cut the list")
+	assert.Equal(t, len(encoded), d.listed.size)
+}
 
-	room := 64 << 10
-	entries, cut = d.listed.fit(room)
-	encoded, err = json.Marshal(entries)
+// A report lists the DAGs only when the rest of it leaves room for them all,
+// up to the limits; one without room leaves them out, and the next report
+// with room sends them.
+func TestInventoryNeedsRoom(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	file := writeDAG(t, t.TempDir(), "shared", "steps:\n  - run: true\n")
+	files := make([]DAGFile, 0, 3000)
+	for i := range 3000 {
+		f := file
+		f.Name = fmt.Sprintf("%04d", i) + strings.Repeat("x", maxNameBytes-4)
+		files = append(files, f)
+	}
+	r := newReporter(nil, nil, fixedLevel(config.ReportRuns))
+	r.dags = &fakeDAGFiles{files: files}
+	busy := make([]schedule, 2000)
+	for i := range busy {
+		busy[i] = schedule{Workflow: strings.Repeat("s", maxNameBytes), NextRun: "2026-10-10T10:00:00Z"}
+	}
+
+	full := reportRequest{ServerID: "srv-1", Schedules: busy}
+	require.NoError(t, r.fillInventory(ctx, &full, testClockStart))
+	assert.Nil(t, full.DAGs)
+	assert.Nil(t, full.DAGsTotal)
+	r.inventory.accept("srv-1", testClockStart)
+
+	quiet := reportRequest{ServerID: "srv-1"}
+	require.NoError(t, r.fillInventory(ctx, &quiet, testClockStart))
+	require.NotNil(t, quiet.DAGs)
+	assert.Equal(t, 3000, *quiet.DAGsTotal)
+	body, err := json.Marshal(quiet)
 	require.NoError(t, err)
-	assert.LessOrEqual(t, len(encoded), room)
-	assert.NotEmpty(t, entries)
-	assert.True(t, cut)
+	assert.LessOrEqual(t, len(body), maxReportBytes)
 }
 
 // While projects are on, every project's DAGs are listed with their project,
@@ -192,9 +228,9 @@ func TestInventoryAcrossProjects(t *testing.T) {
 	inDefault := reportedProject{ID: "id-default", Name: "default", DisplayName: "Default"}
 	inSales := reportedProject{ID: "id-sales", Name: "sales", DisplayName: "Sales"}
 	assert.Equal(t, []inventoryEntry{
-		{Project: inDefault, Workflow: "etl", SHA256: fingerprintOf("steps:\n  - run: etl\n")},
-		{Project: inSales, Workflow: "etl", SHA256: fingerprintOf("steps:\n  - run: etl\n")},
-		{Project: inSales, Workflow: "load", SHA256: fingerprintOf("steps:\n  - run: load\n")},
+		{Project: inDefault, Workflow: "etl", FileName: "etl", SHA256: fingerprintOf("steps:\n  - run: etl\n")},
+		{Project: inSales, Workflow: "etl", FileName: "etl", SHA256: fingerprintOf("steps:\n  - run: etl\n")},
+		{Project: inSales, Workflow: "load", FileName: "load", SHA256: fingerprintOf("steps:\n  - run: load\n")},
 	}, r.inventory.listed.entries)
 
 	sales.err = errors.New("unreadable")
@@ -232,7 +268,8 @@ func TestReportSendsTheInventoryWhenItChanges(t *testing.T) {
 	next := func() inventoryReport { return decodeInventory(t, nextReport(t, clock, console)) }
 	sent := func(source string) inventoryReport {
 		total := 1
-		return inventoryReport{DAGs: &[]inventoryEntry{{Workflow: "etl", SHA256: fingerprintOf(source)}}, DAGsTotal: &total}
+		return inventoryReport{DAGs: &[]inventoryEntry{{Workflow: "etl", FileName: "etl", SHA256: fingerprintOf(source)}},
+			DAGsTotal: &total}
 	}
 
 	assert.Equal(t, sent("steps:\n  - run: one\n"), next(), "refused")
