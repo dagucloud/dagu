@@ -39,6 +39,10 @@ export function FailOn({
       docText !== undefined && stepFieldShared(docText, step.key, ['fail_on']),
     [docText, step.key]
   );
+  const on = useMemo(
+    () => readStepFailOn(step, docText)?.success === true,
+    [step, docText]
+  );
   const value = step.value.fail_on;
   const toggle = (checked: boolean) =>
     onEdit(
@@ -63,7 +67,7 @@ export function FailOn({
         <I18nText text={LABEL} />
         <Switch
           aria-label={ts(LABEL)}
-          checked={readStepFailOn(step, docText)?.success === true}
+          checked={on}
           disabled={readOnly || shared}
           onCheckedChange={toggle}
         />
