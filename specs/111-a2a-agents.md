@@ -84,12 +84,12 @@ Admission rules: A new message answers `UnsupportedOperationError` while the DAG
 
 Before using `context.a2a.context_key`, upgrade every server, coordinator and
 worker that can admit, execute or write status for the affected runs. Older
-executors can treat the unresolved binding as a shared literal namespace;
+executors can treat the unresolved binding as a shared literal state store;
 older status writers can discard the stored key. Mixed-version execution of
 key-dependent workflows is not supported. Before rollback, stop new keyed
 admissions and finish or isolate existing keyed runs (including waiting runs)
 from older status writers. Upgrading again does not restore keys discarded by
-older writers or separate state already written to a shared literal namespace.
+older writers or separate state already written to a shared literal store.
 
 ### Task
 
