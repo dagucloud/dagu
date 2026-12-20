@@ -671,3 +671,31 @@ func TestRegistryStreamProgress(t *testing.T) {
 	require.Len(t, res.Entries, 1)
 	assert.True(t, res.Entries[0].StreamProgress)
 }
+
+func TestTextOutputValidation(t *testing.T) {
+	str := func(name string) ir.StepOutputDeclaration {
+		return ir.StepOutputDeclaration{Name: name, Type: "string"}
+	}
+	dags := map[string]*ir.DAG{
+		"one": {Name: "one", Location: "/d/one.yaml", Outputs: map[string]ir.DAGOutput{"answer": {Step: "s", Output: "answer"}},
+			Steps: []ir.Step{{ID: "s", Name: "s", Outputs: []ir.StepOutputDeclaration{str("answer")}}}},
+		"num": {Name: "num", Location: "/d/num.yaml", Outputs: map[string]ir.DAGOutput{"answer": {Step: "s", Output: "answer"}},
+			Steps: []ir.Step{{ID: "s", Name: "s", Outputs: []ir.StepOutputDeclaration{{Name: "answer", Type: "number"}}}}},
+		"two": {Name: "two", Location: "/d/two.yaml", Outputs: map[string]ir.DAGOutput{"answer": {Step: "s", Output: "answer"}, "extra": {Step: "s", Output: "extra"}},
+			Steps: []ir.Step{{ID: "s", Name: "s", Outputs: []ir.StepOutputDeclaration{str("answer"), str("extra")}}}},
+	}
+	resolve := func(_ context.Context, name string) (*ir.DAG, error) { return dags[name], nil }
+	dir := t.TempDir()
+	write(t, dir, "ok.yaml", "dag: one\ntext_output: answer\n")
+	write(t, dir, "unknown.yaml", "dag: one\ntext_output: nope\n")
+	write(t, dir, "nonstring.yaml", "dag: num\ntext_output: answer\n")
+	write(t, dir, "multi.yaml", "dag: two\ntext_output: answer\n")
+	write(t, dir, "badtype.yaml", "dag: one\ntext_output: 5\n")
+
+	res, err := New(dir, resolve, nil).Load(t.Context())
+
+	require.NoError(t, err)
+	require.Len(t, res.Entries, 1)
+	assert.Equal(t, "answer", res.Entries[0].TextOutput)
+	assert.ElementsMatch(t, []string{"unknown", "nonstring", "multi", "badtype"}, problemIDs(res))
+}

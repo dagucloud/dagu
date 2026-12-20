@@ -35,7 +35,7 @@ func taskState(status ir.Status) (a2a.TaskState, string) {
 
 // BuildTask projects a run onto a task. It stores nothing, omits history, and
 // exposes only the DAG's declared outputs of a successful run.
-func BuildTask(run *Run) *a2a.Task {
+func BuildTask(run *Run, textOutput string) *a2a.Task {
 	state, text := taskState(run.Status.Status)
 	task := &a2a.Task{
 		ID:        a2a.TaskID(run.Status.DAGRunID),
@@ -46,7 +46,7 @@ func BuildTask(run *Run) *a2a.Task {
 		task.ContextID = run.Status.DAGRunID
 	}
 	if state == a2a.TaskStateCompleted {
-		artifact, note := outputsArtifact(run)
+		artifact, note := outputsArtifact(run, textOutput)
 		if artifact != nil {
 			task.Artifacts = []*a2a.Artifact{artifact}
 		}
@@ -58,7 +58,7 @@ func BuildTask(run *Run) *a2a.Task {
 	return task
 }
 
-func outputsArtifact(run *Run) (*a2a.Artifact, string) {
+func outputsArtifact(run *Run, textOutput string) (*a2a.Artifact, string) {
 	results := ir.ProjectDAGOutputs(run.DAG, run.Status)
 	if len(results) == 0 {
 		return nil, ""
@@ -73,6 +73,18 @@ func outputsArtifact(run *Run) (*a2a.Artifact, string) {
 	}
 	if len(encoded) > limit {
 		return nil, "The outputs exceed the DAG's max_output_size and were omitted."
+	}
+	if raw, ok := results[textOutput]; ok && textOutput != "" {
+		var text string
+		if json.Unmarshal(raw, &text) == nil {
+			part := a2a.NewTextPart(text)
+			part.MediaType = "text/plain"
+			return &a2a.Artifact{
+				ID:    outputsArtifactID,
+				Name:  outputsArtifactID,
+				Parts: a2a.ContentParts{part},
+			}, ""
+		}
 	}
 	part := a2a.NewDataPart(results)
 	part.MediaType = "application/json"

@@ -936,3 +936,89 @@ func TestA2AStreamingMessageEndsWithOutputsAndCompletion(t *testing.T) {
 		}
 	}
 }
+
+const a2aTextSpec = `params:
+  - name: PROMPT
+    type: string
+outputs:
+  answer: ${say.outputs.answer}
+steps:
+  - id: say
+    run: printf 'answer=**Done** %s\n' "$PROMPT" >> "$DAGU_OUTPUT_FILE"
+    outputs:
+      - name: answer
+`
+
+// With text_output, SendMessage, SendStreamingMessage, GetTask and
+// SubscribeToTask all return the single text part; without it the artifact
+// stays a JSON data part.
+func TestA2ATextOutputIsSameOnEveryPath(t *testing.T) {
+	env := newA2AEnv(t, true, test.WithConfigMutator(func(cfg *config.Config) {
+		cfg.Server.A2A.MaxWait = 30 * time.Second
+	}))
+	env.writeDAG(t, "texty", a2aTextSpec)
+	env.publish(t, "texty", "dag: texty\ntext_param: PROMPT\ntext_output: answer\n")
+	env.writeDAG(t, "plaindag", a2aTextSpec)
+	env.publish(t, "plain", "dag: plaindag\n")
+	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	const want = `"parts":[{"text":"**Done** hi","mediaType":"text/plain"}]`
+	blocking := func(id string) map[string]any {
+		msg := a2aMessage(id, map[string]any{"PROMPT": "hi"}, nil)
+		delete(msg, "configuration")
+		return msg
+	}
+	background := func(method string, params any) chan string {
+		out := make(chan string, 1)
+		go func() {
+			body, err := env.rpcRaw(alice.secret, "texty", method, params)
+			if err != nil {
+				out <- "error: " + err.Error()
+				return
+			}
+			out <- string(body)
+		}()
+		return out
+	}
+	await := func(out chan string) string {
+		select {
+		case body := <-out:
+			return body
+		case <-time.After(60 * time.Second):
+			t.Fatal("no answer")
+			return ""
+		}
+	}
+	runQueued := func() {
+		require.Eventually(t, func() bool {
+			items, err := env.server.QueueStore.List(env.server.Context, "texty")
+			return err == nil && len(items) == 1
+		}, 10*time.Second, 20*time.Millisecond)
+		test.ProcessQueuedInlineRun(t, env.server, "texty")
+	}
+
+	// given a blocking SendMessage and a streaming message, when each run ends
+	send := background("SendMessage", blocking("t1"))
+	runQueued()
+	assert.Contains(t, await(send), want)
+	stream := background("SendStreamingMessage", blocking("t2"))
+	runQueued()
+	assert.Contains(t, await(stream), want)
+
+	// then SubscribeToTask on a run that is still queued streams it too
+	queued := taskFrom(t, env.rpc(t, "texty", alice.secret, "SendMessage", a2aMessage("t3", map[string]any{"PROMPT": "hi"}, nil)))
+	sub := background("SubscribeToTask", map[string]any{"id": queued.ID})
+	time.Sleep(500 * time.Millisecond)
+	test.ProcessQueuedInlineRun(t, env.server, "texty")
+	assert.Contains(t, await(sub), want)
+
+	// and GetTask answers the same part
+	raw, err := env.rpcRaw(alice.secret, "texty", "GetTask", map[string]any{"id": queued.ID})
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), want)
+
+	// without text_output the same DAG keeps the JSON artifact
+	plain := taskFrom(t, env.rpc(t, "plain", alice.secret, "SendMessage", a2aMessage("t4", map[string]any{"PROMPT": "hi"}, nil)))
+	test.ProcessQueuedInlineRun(t, env.server, "plaindag")
+	done := env.waitState(t, "plain", alice, plain.ID, "TASK_STATE_COMPLETED")
+	assert.JSONEq(t, `{"answer":"**Done** hi"}`, string(done.Artifacts[0].Parts[0].Data))
+}
