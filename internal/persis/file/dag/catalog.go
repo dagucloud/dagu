@@ -36,6 +36,9 @@ type catalog struct {
 	// skippedLinks holds the stems of file symlinks that discovery passed
 	// over because they lead out of the DAG directory.
 	skippedLinks map[string]struct{}
+	// shadowed holds the paths of the entries that a lookup of their stem
+	// does not find, as another entry's file comes first.
+	shadowed map[string]struct{}
 }
 
 // catalogKey names a store's catalog in a DAG lookup scope.
@@ -358,6 +361,8 @@ func newCatalog(entries []*indexv1.DAGIndexEntry, scanErrors []error, checkConfl
 	if checkConflicts {
 		appendCollisions("file name", stemGroups)
 		appendCollisions("name", nameGroups)
+	} else {
+		result.shadowed = shadowedEntries(stemGroups)
 	}
 
 	for _, entry := range entries {
@@ -384,6 +389,31 @@ func newCatalog(entries []*indexv1.DAGIndexEntry, scanErrors []error, checkConfl
 	}
 	sort.Strings(result.errors)
 	return result
+}
+
+// shadowedEntries returns the paths, among those of each stem in groups,
+// that a lookup of the stem does not find: it tries the extensions in turn
+// in the DAG directory, so the first one there wins. A stem without such a
+// file shadows none.
+func shadowedEntries(groups map[string][]string) map[string]struct{} {
+	shadowed := make(map[string]struct{})
+	for stem, paths := range groups {
+		if len(paths) < 2 {
+			continue
+		}
+		for _, candidate := range dagFileCandidates(stem) {
+			if !slices.Contains(paths, candidate) {
+				continue
+			}
+			for _, path := range paths {
+				if path != candidate {
+					shadowed[path] = struct{}{}
+				}
+			}
+			break
+		}
+	}
+	return shadowed
 }
 
 // conflicted reports whether stem matches a stem of conflictedStems. The

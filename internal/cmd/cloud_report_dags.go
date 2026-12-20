@@ -22,7 +22,8 @@ type cloudReportDAGs struct {
 
 var _ cloudreport.DAGFiles = cloudReportDAGs{}
 
-// DAGFiles returns each DAG kept in a file, with the file as listed.
+// DAGFiles returns each DAG kept in a file that a lookup of its ID finds,
+// with the file as listed.
 func (d cloudReportDAGs) DAGFiles(ctx context.Context) ([]cloudreport.DAGFile, error) {
 	paginator := pagination.NewPaginator(1, math.MaxInt)
 	result, _, err := d.dags.List(ctx, persis.DAGListOptions{Paginator: &paginator})
@@ -31,7 +32,7 @@ func (d cloudReportDAGs) DAGFiles(ctx context.Context) ([]cloudreport.DAGFile, e
 	}
 	files := make([]cloudreport.DAGFile, 0, len(result.Items))
 	for _, item := range result.Items {
-		if item.Location == "" {
+		if item.Location == "" || item.Shadowed {
 			continue
 		}
 		files = append(files, cloudreport.DAGFile{

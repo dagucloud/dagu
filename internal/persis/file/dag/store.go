@@ -486,6 +486,7 @@ func (store *Store) catalog(ctx context.Context, includeSearchPaths bool) (persi
 	unsettled := unsettledFilter{store: store}
 	for _, entry := range catalog.entries {
 		item := store.listItem(entry)
+		_, item.Shadowed = catalog.shadowed[entry.FilePath]
 		leftOut, issue, err := unsettled.check(ctx, item.DAG)
 		if err != nil {
 			return persis.DAGCatalog{}, err

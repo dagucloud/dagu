@@ -770,6 +770,24 @@ func TestListItemFileStamp(t *testing.T) {
 	assert.True(t, second.Equal(item.FileModTime))
 }
 
+// In a flat DAG directory with etl.yaml and etl.yml, a lookup of etl finds
+// etl.yaml, so the listing marks etl.yml as shadowed.
+func TestListMarksShadowedFile(t *testing.T) {
+	baseDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(baseDir, "etl.yaml"), []byte("steps:\n  - run: echo yaml\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(baseDir, "etl.yml"), []byte("steps:\n  - run: echo yml\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(baseDir, "load.yml"), []byte("steps:\n  - run: echo load\n"), 0600))
+
+	result, _, err := newRepository(baseDir, WithSkipExamples(true)).List(context.Background(), persis.DAGListOptions{})
+
+	require.NoError(t, err)
+	shadowed := make(map[string]bool)
+	for _, item := range result.Items {
+		shadowed[filepath.Base(item.Location)] = item.Shadowed
+	}
+	assert.Equal(t, map[string]bool{"etl.yaml": false, "etl.yml": true, "load.yml": false}, shadowed)
+}
+
 func TestCatalogIncludingSearchPaths(t *testing.T) {
 	baseDir := t.TempDir()
 	searchDir := t.TempDir()

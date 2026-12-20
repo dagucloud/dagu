@@ -64,6 +64,9 @@ type DAGListItem struct {
 	FileLoadPath string
 	FileSize     int64
 	FileModTime  time.Time
+	// Shadowed reports that a lookup of ID finds another listed file, as
+	// one of etl.yaml finds it before etl.yml.
+	Shadowed bool
 }
 
 // DAGCatalog is the unfiltered set of stored DAG definitions. Item order is unspecified.
