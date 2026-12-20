@@ -142,6 +142,12 @@ steps:
     config:
       namespace: orders
       key: cursor
+  - id: legacy_with
+    type: state
+    command: get
+    with:
+      namespace: orders
+      key: cursor
   - id: save
     action: state.set
     with:
@@ -162,6 +168,10 @@ steps:
 		"Step \"legacy\": config is deprecated. Use with.",
 		"Step \"legacy\": type is deprecated. Use action.",
 		"Step \"legacy\": config.namespace is deprecated. Use config.store.",
+		"Step \"legacy_with\": command is deprecated. Use run.",
+		"Step \"legacy_with\": type is deprecated. Use action.",
+		"Step \"legacy_with\": with is deprecated in legacy execution syntax. Use action with with.",
+		"Step \"legacy_with\": with.namespace is deprecated. Use with.store.",
 	}, warnings)
 }
 
