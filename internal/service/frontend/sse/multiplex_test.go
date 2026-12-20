@@ -1969,6 +1969,56 @@ func TestStalledBootstrapClosesStreamAtTimeout(t *testing.T) {
 	assert.NotContains(t, text, "event: message\n")
 }
 
+// Even when a polling topic's background fetch ignores cancellation and stays
+// blocked, hitting BootstrapTimeout closes the HTTP response and releases the
+// session slot promptly instead of waiting for topic retirement.
+func TestStalledPollingBootstrapClosesStreamAtTimeout(t *testing.T) {
+	t.Parallel()
+
+	const (
+		heartbeat = 20 * time.Millisecond
+		timeout   = 75 * time.Millisecond
+	)
+	mux := NewMultiplexer(StreamConfig{
+		HeartbeatInterval: heartbeat,
+		BootstrapTimeout:  timeout,
+	}, nil)
+	t.Cleanup(mux.Shutdown)
+	mux.SetRefreshMode(TopicTypeDAGRunLogs, TopicRefreshModePolling)
+
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	mux.RegisterFetcher(TopicTypeDAGRunLogs, func(_ context.Context, _ string) (any, error) {
+		// Deliberately ignore ctx.Done() to model a synchronous file read
+		// that cannot exit until the underlying I/O returns.
+		<-release
+		return map[string]string{"log": "late"}, nil
+	})
+
+	handler := NewMultiplexHandler(mux, nil, nil)
+	server := httptest.NewServer(http.HandlerFunc(handler.HandleStream))
+	t.Cleanup(server.Close)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/stream?topic=dagrunlogs:demo/r1", nil)
+	require.NoError(t, err)
+	resp, err := server.Client().Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), "event: control\n")
+	assert.NotContains(t, string(body), "event: message\n")
+
+	mux.mu.RLock()
+	remainingSessions := len(mux.sessions)
+	mux.mu.RUnlock()
+	assert.Zero(t, remainingSessions, "session slot must be released before blocked poll returns")
+}
+
 // Topic errors cannot be dropped as stale snapshots are, so a stream whose
 // errors outgrow its write buffer, as one that reads too slowly while its
 // subscriptions keep failing, closes rather than grow without bound.

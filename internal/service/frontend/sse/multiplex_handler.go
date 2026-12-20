@@ -127,6 +127,7 @@ func (h *MultiplexHandler) HandleStream(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if !h.bootstrapWithHeartbeats(r.Context(), ctx, result.session, lastEventID, result.topics) {
+		h.mux.removeSessionAsync(result.session)
 		return
 	}
 	_ = result.session.Serve(r.Context())

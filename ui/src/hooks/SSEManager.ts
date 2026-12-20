@@ -612,6 +612,9 @@ export class SSEManager {
     if (conn.sessionId && conn.state.isConnected) {
       if (!conn.serverTopics.has(topic)) {
         conn.pendingAdd.add(topic);
+        if (conn.awaitingInitialSnapshot.size > 0) {
+          conn.awaitingInitialSnapshot.add(topic);
+        }
         this.notifyTopicState(conn, topic);
         this.scheduleMutation(conn);
       }
@@ -776,16 +779,18 @@ export class SSEManager {
             : 0;
         conn.serverTopics = new Set(control.subscribed ?? []);
         if (requiresFullBootstrap) {
-          // Hold lastEventId and retryCount until every active subscribed topic
-          // has delivered its initial snapshot (or closed via topic_error) so a
+          // Hold lastEventId and retryCount until every active local topic
+          // (including topics queued in pendingAdd while connecting) delivers
+          // its initial snapshot or settles via error/unsubscribe, so a
           // mid-bootstrap disconnect cannot skip the remaining topics.
           conn.lastEventId = '';
           conn.pendingLastEventId = '';
-          conn.awaitingInitialSnapshot = new Set(
-            Array.from(conn.serverTopics).filter((topic) =>
-              conn.topics.has(topic)
-            )
-          );
+          conn.awaitingInitialSnapshot = new Set(conn.topics.keys());
+          for (const topic of conn.awaitingInitialSnapshot) {
+            if (!conn.serverTopics.has(topic) && !conn.pendingAdd.has(topic)) {
+              conn.awaitingInitialSnapshot.delete(topic);
+            }
+          }
         } else {
           conn.awaitingInitialSnapshot.clear();
           conn.pendingLastEventId = '';
@@ -1131,6 +1136,7 @@ export class SSEManager {
           for (const topic of add) {
             if (!mutation.closedTopics.has(topic)) {
               conn.pendingAdd.delete(topic);
+              this.markInitialSnapshotSettled(conn, topic);
             }
           }
           if (add.length === 0) {
@@ -1163,6 +1169,9 @@ export class SSEManager {
       for (const topic of add) {
         if (!mutation.closedTopics.has(topic)) {
           conn.pendingAdd.delete(topic);
+          if (!conn.serverTopics.has(topic)) {
+            this.markInitialSnapshotSettled(conn, topic);
+          }
         }
       }
       for (const topic of remove) {

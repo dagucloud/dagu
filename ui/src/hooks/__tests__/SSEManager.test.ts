@@ -1382,36 +1382,55 @@ describe('SSEManager', () => {
       manager.disposeAll();
     });
 
-    it('holds lastEventId back until every initially subscribed topic receives a snapshot', async () => {
+    it('holds lastEventId back until every active topic (including pendingAdd) receives a snapshot', async () => {
       const manager = new SSEManager();
+      vi.mocked(fetch).mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          subscribed: ['dag:a.yaml', 'dag:b.yaml'],
+          errors: [],
+        }),
+      } as Response);
+
       const unsubA = manager.subscribeTopic('dag:a.yaml', 'local', '/api/v1', {
         onData: () => undefined,
         onStateChange: () => undefined,
       });
+      // Subscribed while connecting: queued in pendingAdd, not in initial URL.
       const unsubB = manager.subscribeTopic('dag:b.yaml', 'local', '/api/v1', {
         onData: () => undefined,
         onStateChange: () => undefined,
       });
 
       const first = lastEventSource()!;
+      expect(new URL(first.url).searchParams.getAll('topic')).toEqual([
+        'dag:a.yaml',
+      ]);
+      // Realistic control event: server only subscribed dag:a.yaml from the URL.
       first.emit('control', {
         sessionID: 'session-1',
         epoch: 'boot-a',
         heartbeatIntervalMs: 10000,
-        subscribed: ['dag:a.yaml', 'dag:b.yaml'],
+        subscribed: ['dag:a.yaml'],
       });
-      // Only topic A delivers its snapshot before the stream drops.
+      // Topic A delivers its snapshot before topic B's snapshot arrives.
       first.emit('message', { topic: 'dag:a.yaml', payload: { rev: 1 } }, '10');
       first.onerror?.();
       await vi.advanceTimersByTimeAsync(1000);
 
-      // Reconnect must omit lastEventId so topic B is not skipped.
+      // Reconnect must omit lastEventId so topic B is not skipped, and now
+      // includes both topics in its initial URL.
       const second = lastEventSource()!;
       const secondURL = new URL(second.url);
+      expect(secondURL.searchParams.getAll('topic')).toEqual([
+        'dag:a.yaml',
+        'dag:b.yaml',
+      ]);
       expect(secondURL.searchParams.has('lastEventId')).toBe(false);
       expect(secondURL.searchParams.has('streamEpoch')).toBe(false);
 
-      // Once both A and B arrive, the cursor commits and is sent on later reconnects.
+      // Drop mid-bootstrap again after A arrives on the two-topic URL.
       second.emit('control', {
         sessionID: 'session-2',
         epoch: 'boot-a',
@@ -1421,22 +1440,81 @@ describe('SSEManager', () => {
       second.emit(
         'message',
         { topic: 'dag:a.yaml', payload: { rev: 2 } },
-        '12'
-      );
-      second.emit(
-        'message',
-        { topic: 'dag:b.yaml', payload: { rev: 2 } },
-        '13'
+        '11'
       );
       second.onerror?.();
+      await vi.advanceTimersByTimeAsync(2000);
+
+      const third = lastEventSource()!;
+      const thirdURL = new URL(third.url);
+      expect(thirdURL.searchParams.has('lastEventId')).toBe(false);
+      expect(thirdURL.searchParams.has('streamEpoch')).toBe(false);
+
+      // Once both A and B arrive, the cursor commits and is sent on later reconnects.
+      third.emit('control', {
+        sessionID: 'session-3',
+        epoch: 'boot-a',
+        heartbeatIntervalMs: 10000,
+        subscribed: ['dag:a.yaml', 'dag:b.yaml'],
+      });
+      third.emit('message', { topic: 'dag:a.yaml', payload: { rev: 3 } }, '12');
+      third.emit('message', { topic: 'dag:b.yaml', payload: { rev: 3 } }, '13');
+      third.onerror?.();
       await vi.advanceTimersByTimeAsync(1000);
 
-      const thirdURL = new URL(lastEventSource()!.url);
-      expect(thirdURL.searchParams.get('lastEventId')).toBe('13');
-      expect(thirdURL.searchParams.get('streamEpoch')).toBe('boot-a');
+      const fourthURL = new URL(lastEventSource()!.url);
+      expect(fourthURL.searchParams.get('lastEventId')).toBe('13');
+      expect(fourthURL.searchParams.get('streamEpoch')).toBe('boot-a');
 
       unsubA();
       unsubB();
+      manager.disposeAll();
+    });
+
+    it('settles rejected pendingAdd topics so cursor commit is not blocked', async () => {
+      const manager = new SSEManager();
+      vi.mocked(fetch).mockResolvedValueOnce({
+        ok: false,
+        status: 403,
+        json: async () => ({
+          subscribed: ['dag:a.yaml'],
+          errors: [
+            { topic: 'dag:denied.yaml', code: 'forbidden', message: 'denied' },
+          ],
+        }),
+      } as Response);
+
+      const unsubA = manager.subscribeTopic('dag:a.yaml', 'local', '/api/v1', {
+        onData: () => undefined,
+        onStateChange: () => undefined,
+      });
+      const unsubDenied = manager.subscribeTopic(
+        'dag:denied.yaml',
+        'local',
+        '/api/v1',
+        { onData: () => undefined, onStateChange: () => undefined }
+      );
+
+      const first = lastEventSource()!;
+      first.emit('control', {
+        sessionID: 'session-1',
+        epoch: 'boot-a',
+        heartbeatIntervalMs: 10000,
+        subscribed: ['dag:a.yaml'],
+      });
+      first.emit('message', { topic: 'dag:a.yaml', payload: { rev: 1 } }, '20');
+      // Flush POST for dag:denied.yaml -> 403 settles it, committing cursor 20.
+      await vi.advanceTimersByTimeAsync(0);
+
+      first.onerror?.();
+      await vi.advanceTimersByTimeAsync(1000);
+
+      const reconnectURL = new URL(lastEventSource()!.url);
+      expect(reconnectURL.searchParams.get('lastEventId')).toBe('20');
+      expect(reconnectURL.searchParams.get('streamEpoch')).toBe('boot-a');
+
+      unsubA();
+      unsubDenied();
       manager.disposeAll();
     });
 

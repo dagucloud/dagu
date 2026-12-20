@@ -1157,27 +1157,55 @@ func (m *Multiplexer) detachTopic(session *streamSession, topicKey string) *mult
 	return nil
 }
 
-func (m *Multiplexer) removeSession(session *streamSession) {
+// detachSession removes session from the multiplexer, detaches all of its
+// topics, closes it, and returns any topics that became unused so the caller
+// can retire them synchronously or asynchronously.
+func (m *Multiplexer) detachSession(session *streamSession) []*multiplexTopic {
 	if session == nil {
-		return
+		return nil
 	}
 
 	session.mutationMu.Lock()
-	topicKeys := session.topicKeys()
-	for _, topicKey := range topicKeys {
-		m.unsubscribeTopic(session, topicKey)
+	var unused []*multiplexTopic
+	for _, topicKey := range session.topicKeys() {
+		if topic := m.detachTopic(session, topicKey); topic != nil {
+			unused = append(unused, topic)
+		}
 	}
 
 	session.close()
 	session.mutationMu.Unlock()
 
 	m.mu.Lock()
+	_, existed := m.sessions[session.id]
 	delete(m.sessions, session.id)
 	m.mu.Unlock()
 
-	if m.metrics != nil {
+	if existed && m.metrics != nil {
 		m.metrics.MultiplexSessionDisconnected()
 	}
+	return unused
+}
+
+func (m *Multiplexer) removeSession(session *streamSession) {
+	for _, topic := range m.detachSession(session) {
+		m.retireTopicIfUnused(topic)
+	}
+}
+
+// removeSessionAsync detaches and closes session immediately, then retires
+// unused topics off the handler goroutine so a blocked polling fetch cannot
+// delay closing the HTTP response or releasing the session slot.
+func (m *Multiplexer) removeSessionAsync(session *streamSession) {
+	unused := m.detachSession(session)
+	if len(unused) == 0 {
+		return
+	}
+	go func() {
+		for _, topic := range unused {
+			m.retireTopicIfUnused(topic)
+		}
+	}()
 }
 
 func (m *Multiplexer) nextID() uint64 {
