@@ -1,0 +1,41 @@
+# Calls zero-auth read-only clinical reference tools on the Health Vietnam
+# Remote MCP server (Streamable HTTP) without an LLM or API keys.
+# Informational reference only (non-diagnostic; do not send PHI/PII).
+
+params:
+  - TOPIC: hypertension
+  - LANG: en
+
+steps:
+  - id: search_guides
+    action: mcp.call
+    with:
+      url: https://healthvietnam.com/mcp
+      tool: search_medical_guides
+      arguments:
+        query: "${TOPIC}"
+        lang: "${LANG}"
+        limit: 3
+    timeout_sec: 30
+    output: GUIDES
+
+  - id: bmi_methodology
+    depends: search_guides
+    action: mcp.call
+    with:
+      url: https://healthvietnam.com/mcp
+      tool: get_clinical_methodology
+      arguments:
+        tool: bmi
+        lang: "${LANG}"
+    timeout_sec: 30
+    output: METHODOLOGY
+
+  - id: print_summary
+    depends: bmi_methodology
+    env:
+      - GUIDES_TEXT: ${GUIDES.content}
+      - METHODOLOGY_TEXT: ${METHODOLOGY.content}
+    run: |
+      printf '=== Medical Guides ===\n%s\n' "$GUIDES_TEXT"
+      printf '=== BMI Methodology ===\n%s\n' "$METHODOLOGY_TEXT"
