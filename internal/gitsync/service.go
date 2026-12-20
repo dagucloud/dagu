@@ -586,6 +586,7 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 	s.refreshLocalHashes(state, time.Now())
 
 	samePath := s.syncedAtConfiguredPath(state)
+	keepDeletions := s.keepsLocalDeletions(state)
 
 	repoFileSet := make(map[string]struct{}, len(items))
 	for _, item := range items {
@@ -696,7 +697,7 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 				if !os.IsNotExist(err) {
 					return false, fmt.Errorf("failed to write synced item %q: destination cannot be read: %w", item.id, err)
 				}
-				if keepsLocalDeletion(itemState, samePath) {
+				if keepsLocalDeletion(itemState, keepDeletions) {
 					// A local deletion is local work, as an edit is: it stays
 					// pending while the branch holds the version it removed,
 					// and conflicts with a newer one.
@@ -717,7 +718,7 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 				// pending is not a move either.
 				for otherID, otherState := range state.Items {
 					if otherID != item.id &&
-						otherState.Status == StatusMissing && !keepsLocalDeletion(otherState, samePath) &&
+						otherState.Status == StatusMissing && !keepsLocalDeletion(otherState, keepDeletions) &&
 						otherState.LastSyncedHash == repoHash &&
 						otherState.Kind == item.kind {
 						// Auto-forget the stale missing entry
@@ -1110,10 +1111,19 @@ func (s *serviceImpl) recordRemoteConflict(itemState *SyncItemState, remoteCommi
 }
 
 // keepsLocalDeletion reports whether a pull leaves the deletion of the item
-// that itemState records pending rather than write the branch's file: the
-// item was synced from the configured path and its file was deleted here.
-func keepsLocalDeletion(itemState *SyncItemState, samePath bool) bool {
-	return samePath && itemState != nil && itemState.Status == StatusMissing
+// that itemState records pending rather than write the branch's file: keep
+// says a pull keeps local deletions, and the item's file was deleted here.
+func keepsLocalDeletion(itemState *SyncItemState, keep bool) bool {
+	return keep && itemState != nil && itemState.Status == StatusMissing
+}
+
+// keepsLocalDeletions reports whether a pull keeps the local deletions of
+// the tracked items of state pending, as it keeps local edits: while they
+// were synced from the configured path, and a publish can push the
+// deletions. A server that cannot publish follows the branch instead, and
+// writing a deleted file back loses nothing.
+func (s *serviceImpl) keepsLocalDeletions(state *State) bool {
+	return s.cfg.PushEnabled && s.syncedAtConfiguredPath(state)
 }
 
 // syncedAtConfiguredPath reports whether the items of state were synced

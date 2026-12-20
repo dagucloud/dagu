@@ -198,6 +198,34 @@ func TestPullKeepsDeletionOfRemoteEditAsConflict(t *testing.T) {
 	assertPullExternalHeadFileMissing(t, env.remoteRepo, "a.yaml")
 }
 
+// A server that cannot publish follows the branch: nothing could publish a
+// local deletion, so a pull writes the file back, the branch's newer
+// version too, which loses nothing.
+func TestPullRestoresDeletionsWhilePushIsOff(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t)
+	cfg, err := env.svc.GetConfig(env.ctx)
+	require.NoError(t, err)
+	cfg.PushEnabled = false
+	require.NoError(t, env.svc.UpdateConfig(env.ctx, cfg))
+	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "a.yaml")))
+	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "b.yaml")))
+	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "a.yaml", "steps: [remote edit]\n", "remote edit")
+	env.push(t)
+
+	preview, err := env.svc.PreviewPull(env.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []gitsync.IncomingItem{{ID: "a"}, {ID: "b"}}, preview.Items)
+
+	result, err := env.svc.Pull(env.ctx)
+	require.NoError(t, err)
+	assert.Empty(t, result.Conflicts)
+	assert.Equal(t, "steps: [remote edit]\n", readPullExternalTestFile(t, filepath.Join(env.dagsDir, "a.yaml")))
+	assert.Equal(t, "steps: []\n", readPullExternalTestFile(t, filepath.Join(env.dagsDir, "b.yaml")))
+	assert.Equal(t, map[string]gitsync.SyncStatus{"a": gitsync.StatusSynced, "b": gitsync.StatusSynced}, env.statuses(t, "a", "b"))
+}
+
 // A conflict publishes only with resolves set to its remote commit.
 func TestPublishChangesConflictNeedsResolves(t *testing.T) {
 	t.Parallel()

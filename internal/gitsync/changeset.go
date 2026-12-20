@@ -1206,7 +1206,7 @@ func (s *serviceImpl) PreviewPull(ctx context.Context) (*PullPreview, error) {
 func (s *serviceImpl) missingLocally(state *State, repoItem repoSyncItem) bool {
 	extensions := []string{repoItem.extension}
 	if recorded := state.Items[repoItem.id]; recorded != nil {
-		if recorded.Status != StatusUntracked && s.syncedAtConfiguredPath(state) {
+		if recorded.Status != StatusUntracked && s.keepsLocalDeletions(state) {
 			// A pull keeps the deletion of a tracked file pending.
 			return false
 		}
@@ -1266,9 +1266,9 @@ func (s *serviceImpl) pullWouldConflict(state *State, repoItem repoSyncItem, rem
 	case StatusConflict:
 		return true, nil
 	case StatusMissing:
-		if !s.syncedAtConfiguredPath(state) {
-			// A pull restores the file of an item synced from another path
-			// and keeps the deletion of any other.
+		if !s.keepsLocalDeletions(state) {
+			// A pull restores the file when it keeps no local deletion,
+			// and keeps the deletion otherwise.
 			return false, nil
 		}
 	case StatusModified, StatusUntracked:

@@ -116,11 +116,14 @@ Rules:
 Rules:
 
 - `pull` with `mode: apply` pulls the branch as the git sync page does.
-- A pull keeps the local deletion of a tracked item, as it keeps a local
-  edit: while the branch holds the version last synced, the item stays
-  `missing`, and when the branch changed it since, in content or execute
-  bit, the item becomes a deletion in conflict. A pull therefore keeps the
-  listed deletions of a call refused with `remote_ahead`.
+- While publishing is on, a pull keeps the local deletion of a tracked
+  item, as it keeps a local edit: while the branch holds the version last
+  synced, the item stays `missing`, and when the branch changed it since,
+  in content or execute bit, the item becomes a deletion in conflict. A
+  pull therefore keeps the listed deletions of a call refused with
+  `remote_ahead`. While publishing is off, nothing could publish the
+  deletion, so a pull writes the branch's file back, as `pull` preview
+  lists it.
 - A deletion in conflict keeps the status `missing`, and the status counts
   and summary count it as a conflict. The git sync page lists it with the
   conflicts and settles it with Discard, which restores the remote version,
