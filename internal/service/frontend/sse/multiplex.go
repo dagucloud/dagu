@@ -1177,11 +1177,10 @@ func (m *Multiplexer) detachSession(session *streamSession) []*multiplexTopic {
 	session.mutationMu.Unlock()
 
 	m.mu.Lock()
-	_, existed := m.sessions[session.id]
 	delete(m.sessions, session.id)
 	m.mu.Unlock()
 
-	if existed && m.metrics != nil {
+	if m.metrics != nil {
 		m.metrics.MultiplexSessionDisconnected()
 	}
 	return unused

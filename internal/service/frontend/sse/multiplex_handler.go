@@ -121,13 +121,16 @@ func (h *MultiplexHandler) HandleStream(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "unable to open SSE stream", http.StatusServiceUnavailable)
 		return
 	}
-	defer h.mux.removeSession(result.session)
+	remove := h.mux.removeSession
+	defer func() { remove(result.session) }()
 
 	if err := result.session.writeControl(result.control); err != nil {
 		return
 	}
 	if !h.bootstrapWithHeartbeats(ctx, result.session, lastEventID, result.topics) {
-		h.mux.removeSessionAsync(result.session)
+		// A first read that outlasted the bootstrap may still hold a topic,
+		// so the stream ends without waiting for it.
+		remove = h.mux.removeSessionAsync
 		return
 	}
 	_ = result.session.Serve(r.Context())
