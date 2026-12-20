@@ -835,6 +835,100 @@ steps:
 	}
 }
 
+func TestBuildStepFailOn(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(context.Background(), []byte(`
+steps:
+  - run: "echo 1"
+    fail_on:
+      exit_code: 0
+      output: ["re:^ERROR", "FATAL"]
+`))
+	require.NoError(t, err)
+	require.Len(t, dag.Steps, 1)
+	assert.Equal(t, []int{0}, dag.Steps[0].FailOn.ExitCode)
+	assert.Equal(t, []string{"re:^ERROR", "FATAL"}, dag.Steps[0].FailOn.Output)
+
+	_, err = spec.LoadYAML(context.Background(), []byte(`
+steps:
+  - run: "echo 1"
+    fail_on:
+      output: "re:("
+`))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "fail_on.output")
+
+	// fail_on judges a command that succeeded, so another exit code is
+	// refused instead of never matching.
+	_, err = spec.LoadYAML(context.Background(), []byte(`
+steps:
+  - run: "echo 1"
+    fail_on:
+      exit_code: [0, 3]
+`))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "exit code 3 already fails the step")
+
+	// A step that fans out writes only a summary of its runs, so fail_on.output
+	// is refused there, while fail_on.exit_code still judges the step.
+	for _, tc := range []struct {
+		name    string
+		yaml    string
+		message string
+	}{
+		{
+			name: "Parallel",
+			yaml: `
+steps:
+  - action: dag.run
+    with:
+      dag: child
+    parallel:
+      items: [a]
+    fail_on:
+      output: failed
+`,
+			message: "a step with parallel writes only a summary",
+		},
+		{
+			name: "Foreach",
+			yaml: `
+type: graph
+steps:
+  - id: each
+    foreach:
+      items: [a]
+      steps:
+        - id: show
+          run: echo ok
+    fail_on:
+      output: failed
+`,
+			message: "a step with foreach writes only a summary",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := spec.LoadYAML(context.Background(), []byte(tc.yaml))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.message)
+		})
+	}
+
+	dag, err = spec.LoadYAML(context.Background(), []byte(`
+steps:
+  - action: dag.run
+    with:
+      dag: child
+    parallel:
+      items: [a]
+    fail_on:
+      exit_code: 0
+`))
+	require.NoError(t, err)
+	assert.Equal(t, []int{0}, dag.Steps[0].FailOn.ExitCode)
+}
+
 func TestBuildStepRetryPolicy(t *testing.T) {
 	t.Parallel()
 

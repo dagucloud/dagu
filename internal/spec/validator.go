@@ -142,6 +142,7 @@ func validateBuildStep(dag *ir.DAG, step ir.Step, errs *ir.ErrorList) {
 		validateNoPreExecutionPathReferences(errs, "shell_args", step.ShellArgs)
 		validateNoPreExecutionPathReferences(errs, "shell_packages", step.ShellPackages)
 		validateNoAttemptOutputReferences(errs, "continue_on.output", step.ContinueOn.Output)
+		validateNoAttemptOutputReferences(errs, "fail_on.output", step.FailOn.Output)
 		if pathOutputs > 0 && step.ContinueOn.MarkSuccess {
 			*errs = append(*errs, ir.NewValidationError("continue_on.mark_success", true,
 				fmt.Errorf("build path output step %s cannot mark a failed attempt as successful", step.Name)))

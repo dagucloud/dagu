@@ -2132,8 +2132,9 @@ func (r *Runner) GetMetrics() map[string]any {
 func (r *Runner) shouldRetryNode(ctx context.Context, node *Node, execErr error) (shouldRetry bool) {
 	exitCode := 1
 	// The recorded exit code is the one continue_on.exit_code sees, so prefer
-	// it over one parsed from the error text.
-	if code := node.State().ExitCode; code != 0 {
+	// it over one parsed from the error text. A step failed by fail_on keeps
+	// the exit code 0 of its command.
+	if code := node.State().ExitCode; code != 0 || errors.Is(execErr, errFailOn) {
 		exitCode = code
 	} else if code, found := exitCodeFromError(execErr); found {
 		exitCode = code
