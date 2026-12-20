@@ -181,3 +181,145 @@ func TestAccepts(t *testing.T) {
 		assert.False(t, mailauth.Accepts(provider), provider)
 	}
 }
+
+type scriptedSource struct {
+	conn *connection.Connection
+
+	tokenFn    func() (string, error)
+	rejectedFn func(rejected string) (string, error)
+}
+
+func (s *scriptedSource) Connection(context.Context, string) (*connection.Connection, error) {
+	return s.conn, nil
+}
+
+func (s *scriptedSource) Token(context.Context, *connection.Connection, string, time.Duration) (string, time.Duration, error) {
+	tok, err := s.tokenFn()
+	return tok, time.Hour, err
+}
+
+func (s *scriptedSource) Rejected(_ context.Context, _ *connection.Connection, _, token string, _ time.Duration) (string, time.Duration, error) {
+	tok, err := s.rejectedFn(token)
+	return tok, time.Hour, err
+}
+
+func TestDo_RedactsOverlappingTokensLongestFirst(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	t.Run("LongerTokenSharingEarlierPrefix", func(t *testing.T) {
+		t.Parallel()
+
+		tokens := []string{"at-1", "at-1-secret-tail"}
+		var idx int
+		src := &scriptedSource{
+			conn: &connection.Connection{Name: "work", Provider: connection.ProviderOAuth2},
+			tokenFn: func() (string, error) {
+				tok := tokens[idx]
+				idx++
+				return tok, nil
+			},
+			rejectedFn: func(string) (string, error) {
+				return "at-1-secret-tail", nil
+			},
+		}
+		auth, err := mailauth.Resolve(ctx, src, "work")
+		require.NoError(t, err)
+
+		err = auth.Do(ctx, func() error {
+			token, err := auth.Fetch(ctx)
+			require.NoError(t, err)
+			return fmt.Errorf("authentication failed for %s: %w", token.AccessToken, mailer.ErrTokenRejected)
+		})
+		require.ErrorIs(t, err, mailer.ErrTokenRejected)
+		assert.NotContains(t, err.Error(), "secret-tail")
+		assert.NotContains(t, err.Error(), "at-1")
+		assert.Equal(t, "authentication failed for ***: "+mailer.ErrTokenRejected.Error(), err.Error())
+	})
+
+	t.Run("SinglePassDoesNotRematchRedactionMarker", func(t *testing.T) {
+		t.Parallel()
+
+		tokens := []string{"abc", "*"}
+		var idx int
+		src := &scriptedSource{
+			conn: &connection.Connection{Name: "work", Provider: connection.ProviderOAuth2},
+			tokenFn: func() (string, error) {
+				tok := tokens[idx]
+				idx++
+				return tok, nil
+			},
+			rejectedFn: func(string) (string, error) {
+				return "*", nil
+			},
+		}
+		auth, err := mailauth.Resolve(ctx, src, "work")
+		require.NoError(t, err)
+
+		err = auth.Do(ctx, func() error {
+			token, err := auth.Fetch(ctx)
+			require.NoError(t, err)
+			if token.AccessToken == "abc" {
+				return mailer.ErrTokenRejected
+			}
+			return fmt.Errorf("failed abc and %s: %w", token.AccessToken, mailer.ErrTokenRejected)
+		})
+		require.ErrorIs(t, err, mailer.ErrTokenRejected)
+		assert.Equal(t, "failed *** and ***: "+mailer.ErrTokenRejected.Error(), err.Error())
+	})
+}
+
+func TestDo_RedactsRefreshError(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	errRefresh := errors.New("oauth refresh failed")
+	src := &scriptedSource{
+		conn: &connection.Connection{Name: "work", Provider: connection.ProviderOAuth2},
+		tokenFn: func() (string, error) {
+			return "secret-token-1", nil
+		},
+		rejectedFn: func(rejected string) (string, error) {
+			return "", fmt.Errorf("provider rejected %s: %w", rejected, errRefresh)
+		},
+	}
+	auth, err := mailauth.Resolve(ctx, src, "work")
+	require.NoError(t, err)
+
+	err = auth.Do(ctx, func() error {
+		_, err := auth.Fetch(ctx)
+		require.NoError(t, err)
+		return mailer.ErrTokenRejected
+	})
+	require.ErrorIs(t, err, errRefresh)
+	assert.NotContains(t, err.Error(), "secret-token-1")
+	assert.Contains(t, err.Error(), "provider rejected ***")
+}
+
+func TestFetch_RedactsSourceError(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	errFetch := errors.New("broker unavailable")
+	var calls int
+	src := &scriptedSource{
+		conn: &connection.Connection{Name: "work", Provider: connection.ProviderOAuth2},
+		tokenFn: func() (string, error) {
+			calls++
+			if calls == 1 {
+				return "secret-token-1", nil
+			}
+			return "", fmt.Errorf("stale secret-token-1: %w", errFetch)
+		},
+	}
+	auth, err := mailauth.Resolve(ctx, src, "work")
+	require.NoError(t, err)
+
+	_, err = auth.Fetch(ctx)
+	require.NoError(t, err)
+
+	_, err = auth.Fetch(ctx)
+	require.ErrorIs(t, err, errFetch)
+	assert.NotContains(t, err.Error(), "secret-token-1")
+	assert.Contains(t, err.Error(), "stale ***")
+}

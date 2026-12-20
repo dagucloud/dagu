@@ -6,6 +6,7 @@
 package mailauth
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -137,7 +138,7 @@ func (t *Token) Fetch(ctx context.Context) (*oauth2.Token, error) {
 	// A mail sign-in's token is for the connection's only resource.
 	token, _, err := t.source.Token(ctx, t.conn, "", broker.StepMinTTL)
 	if err != nil {
-		return nil, connectionError(t.conn.Name, err)
+		return nil, t.redact(connectionError(t.conn.Name, err))
 	}
 	t.keep(token)
 	return &oauth2.Token{AccessToken: token}, nil
@@ -172,7 +173,7 @@ func (t *Token) Do(ctx context.Context, signIn func() error) error {
 	t.mu.Unlock()
 	token, _, err := t.source.Rejected(ctx, t.conn, "", rejected, broker.StepMinTTL)
 	if err != nil {
-		return connectionError(t.conn.Name, err)
+		return t.redact(connectionError(t.conn.Name, err))
 	}
 	t.keep(token)
 	return t.redact(signIn())
@@ -187,11 +188,24 @@ func (t *Token) redact(err error) error {
 	t.mu.Lock()
 	tokens := slices.Clone(t.seen)
 	t.mu.Unlock()
-	message := err.Error()
-	for _, token := range tokens {
-		message = strings.ReplaceAll(message, token, redacted)
+	if len(tokens) == 0 {
+		return err
 	}
-	if message == err.Error() {
+	slices.SortFunc(tokens, func(a, b string) int {
+		return cmp.Compare(len(b), len(a))
+	})
+	pairs := make([]string, 0, len(tokens)*2)
+	for _, token := range tokens {
+		if token != "" {
+			pairs = append(pairs, token, redacted)
+		}
+	}
+	if len(pairs) == 0 {
+		return err
+	}
+	orig := err.Error()
+	message := strings.NewReplacer(pairs...).Replace(orig)
+	if message == orig {
 		return err
 	}
 	return &redactedError{message: message, err: err}
