@@ -213,6 +213,11 @@ func TestOpenCodeManaged(t *testing.T) {
 	assert.True(t, mode.Managed)
 	_, err = managed(map[string]any{"provider": "opencode", "managed": true, "args": []string{"--share"}})
 	require.ErrorContains(t, err, `managed OpenCode does not support option "args"`)
+	// A loaded DAG holds args as a list of any, which the host reads to
+	// decide whether to start the managed server.
+	mode, err = managed(map[string]any{"provider": "opencode", "args": []any{"--share"}})
+	require.NoError(t, err)
+	assert.False(t, mode.Managed)
 }
 
 // harness.run runs opencode run with the prompt as an argument and the
