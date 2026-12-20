@@ -21968,11 +21968,20 @@ components:
 
     SelfUpgradeStatus:
       type: object
-      description: "Whether Dagu can upgrade itself from the web UI, and the state of an upgrade started there"
+      description: "Whether Dagu can upgrade itself from the web UI or MCP, and the state of an upgrade started there"
       properties:
         available:
           type: boolean
-          description: "An administrator can upgrade Dagu from the web UI"
+          description: "An administrator can upgrade Dagu from the web UI or MCP"
+        unavailableReason:
+          type: string
+          description: "Why Dagu cannot upgrade itself, and how to update it instead. Set when available is false."
+        currentVersion:
+          type: string
+          description: "Version of the running Dagu"
+        latestVersion:
+          type: string
+          description: "Latest release found by the last update check, when one is known"
         state:
           $ref: "#/components/schemas/SelfUpgradeState"
         targetVersion:
@@ -21991,6 +22000,7 @@ components:
           description: "Why the last upgrade failed, with state failed"
       required:
         - available
+        - currentVersion
         - state
 
     SelfUpgradeState:

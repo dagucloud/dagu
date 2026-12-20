@@ -8603,10 +8603,16 @@ export interface components {
             /** @description Whether the tunnel provides public internet access */
             isPublic?: boolean;
         };
-        /** @description Whether Dagu can upgrade itself from the web UI, and the state of an upgrade started there */
+        /** @description Whether Dagu can upgrade itself from the web UI or MCP, and the state of an upgrade started there */
         SelfUpgradeStatus: {
-            /** @description An administrator can upgrade Dagu from the web UI */
+            /** @description An administrator can upgrade Dagu from the web UI or MCP */
             available: boolean;
+            /** @description Why Dagu cannot upgrade itself, and how to update it instead. Set when available is false. */
+            unavailableReason?: string;
+            /** @description Version of the running Dagu */
+            currentVersion: string;
+            /** @description Latest release found by the last update check, when one is known */
+            latestVersion?: string;
             state: components["schemas"]["SelfUpgradeState"];
             /** @description Release the upgrade installs, once known */
             targetVersion?: string;

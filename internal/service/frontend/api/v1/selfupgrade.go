@@ -13,8 +13,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 )
 
-// SelfUpgrader upgrades Dagu to the latest release from the web UI and has
-// the service that runs Dagu restart it.
+// SelfUpgrader upgrades Dagu to the latest release from the web UI or MCP
+// and has the service that runs Dagu restart it.
 type SelfUpgrader interface {
 	// Status reports whether the upgrade is offered and how far it got.
 	Status() api.SelfUpgradeStatus
@@ -25,8 +25,8 @@ type SelfUpgrader interface {
 
 var (
 	// ErrSelfUpgradeUnavailable reports an installation that cannot upgrade
-	// itself from the web UI.
-	ErrSelfUpgradeUnavailable = errors.New("this installation cannot upgrade from the web UI")
+	// itself.
+	ErrSelfUpgradeUnavailable = errors.New("this installation cannot upgrade itself")
 	// ErrSelfUpgradeRunning reports an upgrade already in progress.
 	ErrSelfUpgradeRunning = errors.New("an upgrade is already in progress")
 )
@@ -45,7 +45,7 @@ func (a *API) GetSelfUpgrade(ctx context.Context, _ api.GetSelfUpgradeRequestObj
 		return nil, err
 	}
 	if a.selfUpgrader == nil {
-		return api.GetSelfUpgrade200JSONResponse{State: api.SelfUpgradeStateIdle}, nil
+		return api.GetSelfUpgrade200JSONResponse{CurrentVersion: config.Version, State: api.SelfUpgradeStateIdle}, nil
 	}
 	return api.GetSelfUpgrade200JSONResponse(a.selfUpgrader.Status()), nil
 }
