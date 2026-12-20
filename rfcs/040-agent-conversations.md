@@ -19,8 +19,8 @@
 
 Let a person talk with an agent inside a workflow. A chat step runs the
 agent on its prompt, shows the reply, and waits. The person answers, and the
-agent continues the same conversation. When the person approves, the step
-succeeds and the workflow moves on.
+agent continues the same conversation. When the person ends the chat, the
+step succeeds with the agent's last reply, and the workflow moves on.
 
 Steps that name the same conversation continue it, so a later step works
 with what the person and the agent agreed on. A `chat.completion` step can
@@ -35,6 +35,9 @@ next turn.
 
 - No step lets a person talk with an agent. `human.task` collects a form, and
   `agent.run` runs one prompt with no person in the loop.
+- The approval gate (`approval:`) lets a person judge a step's result:
+  approve it, reject it, or push it back, which runs the step again from
+  `Not Started`. That is a review of a result, not a conversation.
 - To change an agent's work, a person pushes back to an earlier step
   (Spec 031), which runs every step after it again. An agent step then
   starts with no memory of the first round or of the person's reasons. A
@@ -79,7 +82,8 @@ next turn.
   is never shared between root runs.
 - **S2.** A conversation runs one turn at a time.
 - **S3.** No process of a chat step runs while it waits for a person.
-- **S4.** A chat step succeeds only when a person approves it.
+- **S4.** A chat step ends only when a person ends it, or, with
+  `ask_user`, when the agent ends a turn without a question.
 - **S5.** A conversation is stored only with its root DAG-run. A host holds
   its files only during a turn.
 - **S6.** A turn whose CLI does not exit on its own leaves the conversation
@@ -149,18 +153,20 @@ steps:
   has another conversation; and an option of the CLI that the provider's
   adapter refuses (see [Providers](#providers)).
 - `output_schema` is a validation error in a chat step.
+- `with.ask_user: true` lets the agent end the conversation itself (see
+  [Agent-led conversations](#agent-led-conversations)). It is a validation
+  error beside `chat`.
 - Steps of one DAG that name the same conversation must be ordered by
   `depends`. Two that could run at once are a validation error.
 
-`chat` and `conversation` are keys of `harness.run` (Spec 067). They never
-pass to the CLI, and a config with `with.args` can hold them.
+`chat`, `conversation`, and `ask_user` are keys of `harness.run` (Spec 067).
+They never pass to the CLI, and a config with `with.args` can hold them.
 
 ### Chat steps
 
 ```text
 start ─▶ turn (prompt) ─▶ waiting ─┬─ message ─▶ turn (message) ─▶ waiting
-                                   ├─ approve ─▶ succeeded
-                                   └─ reject  ─▶ failed
+                                   └─ end ─────▶ succeeded
 ```
 
 1. The step runs its first turn with `prompt`.
@@ -171,16 +177,62 @@ start ─▶ turn (prompt) ─▶ waiting ─┬─ message ─▶ turn (message
    human task's response does, and the run resumes on any host that can run
    it. The step runs a turn with the message as its prompt. Every turn uses
    the step's `with` as it was resolved when the step started.
-4. A person approves. The step succeeds, and its outputs are those of its
-   last turn.
-5. A person rejects, with an optional reason. The step fails with that
-   reason.
+4. A person ends the chat. The step succeeds, and its outputs are those of
+   its last turn.
 
-A message, an approval, or a rejection is accepted only while the step
-waits. While a turn runs, or after the step has ended, it gets `409`.
+A message or an end is accepted only while the step waits. While a turn
+runs, or after the chat has ended, it gets `409`.
 
 `timeout_sec` limits each turn. A waiting chat step waits as long as a human
-task does, until a person acts or the run is stopped.
+task does, until a person acts or the run is stopped. Stopping the run is
+how a person abandons a chat.
+
+### Chat steps and the approval gate
+
+A chat is a conversation, and `approval:` is a judgment of a result. A step
+can have both. When the chat ends, the step has succeeded, so its approval
+gate opens as it does after any step:
+
+```yaml
+- id: plan
+  action: agent.run
+  with:
+    provider: claude
+    prompt: Propose a plan for issue ${params.ISSUE}.
+    chat: true
+  approval:
+    prompt: Proceed with this plan?
+```
+
+- Approving lets the dependents run.
+- Rejecting ends the run, as it does for any step.
+- A push-back runs the step again in the same conversation: a turn with its
+  `prompt` and the push-back's feedback, after which the chat waits for the
+  person again.
+
+### Agent-led conversations
+
+In a chat step, the person speaks after every turn. With `with.ask_user:
+true`, the agent decides instead:
+
+```text
+start ─▶ turn ─┬─ asks ─▶ waiting ─▶ answer ─▶ turn ─┬─ …
+               └─ no question ─▶ succeeded            └─ no question ─▶ succeeded
+```
+
+- The agent gets a tool, `ask_user`, named as in agent DAGs (Spec 032),
+  with one argument, the question. For a CLI, Dagu serves it through the
+  tool bridge of Spec 091. For `chat.completion`, it joins the tool loop.
+- The tool records the question and tells the agent to end its turn. When
+  the turn ends, the step waits, and the question is the reply that the
+  person sees.
+- The person's answer is the next turn's prompt, in the same conversation.
+  A person can also end the conversation while it waits, as in a chat step.
+- A turn that ends without a question ends the conversation, and the step
+  succeeds with that turn's outputs.
+
+This is the form for delegating a task to an agent that asks only when it
+needs to.
 
 ### Conversations across steps
 
@@ -318,7 +370,7 @@ A conversation keeps what the agent said and did, not the files it changed.
 On the server's host, a step's working directory stays between turns. On a
 worker, each dispatch of a run gets a new workspace, as today, so a turn
 that resumes after a wait does not see the files that an earlier dispatch
-changed. The third phase keeps those changes: with the turn's files, the
+changed. The fourth phase keeps those changes: with the turn's files, the
 host sends the diff of what the turn changed in the dispatch's workspace,
 and a later dispatch that continues the conversation applies the diffs in
 order to its new workspace.
@@ -348,23 +400,23 @@ and the API and the UI mask them when they read them, as they mask a log.
 | Endpoint | Purpose |
 | --- | --- |
 | `GET …/steps/{stepName}/messages` | Read the turns of the step's conversation, masked, each with the step that ran it |
-| `POST …/steps/{stepName}/messages` | Send a message to a waiting chat step |
-| `POST …/steps/{stepName}/approve` | Approve a waiting chat step |
-| `POST …/steps/{stepName}/reject` | Reject a waiting chat step, with an optional reason |
+| `POST …/steps/{stepName}/messages` | Send a message, or an answer to the agent's question, to a waiting step |
+| `POST …/steps/{stepName}/end-chat` | End the conversation of a waiting step. The step succeeds |
 
 The paths are under `/dag-runs/{name}/{dagRunId}`, and under
 `…/sub-dag-runs/{subDAGRunId}` for a step of a child DAG-run. The `GET`
 endpoint exists for `chat.completion` steps today, where it keeps reading
 the step's messages, and now also serves agent chat steps.
 
-Sending, approving, and rejecting need the permission to run the DAG and
-write an audit entry. Reading needs the permission to read the run's logs.
+Sending a message and ending a conversation need the permission to run the
+DAG and write an audit entry. Reading needs the permission to read the
+run's logs. The `approve`, `reject`, and `push-back` endpoints stay those of
+the approval gate.
 
 ```sh
-dagu chat show    --run-id <id> --step <step> <dag>
-dagu chat send    --run-id <id> --step <step> <dag> "<message>"
-dagu chat approve --run-id <id> --step <step> <dag>
-dagu chat reject  --run-id <id> --step <step> <dag> [--reason <text>]
+dagu chat show --run-id <id> --step <step> <dag>
+dagu chat send --run-id <id> --step <step> <dag> "<message>"
+dagu chat end  --run-id <id> --step <step> <dag>
 ```
 
 A worker fetches a conversation's files and keeps a turn through two new
@@ -375,7 +427,8 @@ lease covers.
 ### UI
 
 A waiting chat step shows its conversation, a field to send a message, and
-buttons to approve and reject. While a turn runs, the step shows the turn's
+a button to end the chat. A step waiting on the agent's question shows
+the question in the same place. While a turn runs, the step shows the turn's
 log as it shows any running step, and the field is disabled. A run's status
 lists its waiting chat steps, as it lists waiting human tasks.
 
@@ -385,7 +438,8 @@ lists its waiting chat steps, as it lists waiting human tasks.
 | --- | --- |
 | `chat` or `conversation` with an unsupported provider or in DAG-level defaults, `conversation` in a `chat.completion` step, steps of one conversation with different providers, or `with.session`, `fallback`, `output_schema`, an option that the adapter refuses, or a short option where they are refused | Validation error |
 | Two steps of one conversation that could run at once | Validation error |
-| A message, approval, or rejection while a turn runs or after the step ended | `409` |
+| A message or an end while a turn runs or after the conversation ended | `409` |
+| `chat` and `ask_user` in one step | Validation error |
 | A turn's CLI fails | The turn is kept. The step fails, and its retry policy applies |
 | A turn times out, is stopped, or loses its host | The turn keeps nothing. The step fails, and its retry policy applies |
 | A turn that starts while another turn of the conversation runs | The turn fails, naming the conversation |
@@ -438,11 +492,12 @@ Phases:
    `harness.run`, and for `codex` in `agent.run`, on the server's host and
    on workers, with storage, the API, the CLI, and the UI.
 2. Conversations across steps.
-3. Changes of a conversation's turns to the workspace, kept for later
+3. Agent-led conversations with `ask_user`.
+4. Changes of a conversation's turns to the workspace, kept for later
    dispatches on workers.
-4. `codex` in `harness.run`, once Dagu can learn the ID of its new
+5. `codex` in `harness.run`, once Dagu can learn the ID of its new
    conversation.
-5. Sandbox hosts, in RFC 039.
+6. Sandbox hosts, in RFC 039.
 
 ## Security
 
@@ -450,7 +505,7 @@ Phases:
   reach today.
 - A message is a prompt. Anyone who can send one can steer the agent with
   the step's tools and connection, so sending needs the permission to run
-  the DAG and is audited. Approvals and rejections are audited too.
+  the DAG and is audited. Ending a conversation is audited too.
 - Whatever influenced the agent stays in its conversation for later turns.
   It never crosses root runs.
 - A conversation step refuses session options, so it cannot continue a
@@ -470,10 +525,14 @@ Phases:
   exits, and a run on a worker releases its slot.
 - A message resumes the step, the agent recalls the earlier turns, and the
   step waits again.
-- An approval ends the step with the outputs of its last turn, and the
-  next step starts. A rejection fails the step with its reason.
-- A message, approval, or rejection during a turn or after the step ended
-  gets `409`.
+- Ending a chat succeeds the step with the outputs of its last turn, and
+  the next step starts.
+- A chat step with `approval:` waits for approval after its chat ends. A
+  push-back reopens the chat in the same conversation.
+- An `ask_user` step waits only when the agent asks, takes the answer as the
+  next turn, and succeeds after a turn without a question.
+- A message or an end during a turn or after the conversation ended gets
+  `409`.
 - On workers, a chat step's next turn runs on another worker after the
   first one is gone, and the agent recalls the earlier turns.
 - A turn whose host is killed keeps nothing, and a retry runs it from the
@@ -512,8 +571,12 @@ Phases:
 - **Messages to a conversation from outside any step.** Each message would
   run in a child DAG-run with the settings of some earlier step, turns would
   need a queue, and the workflow would not know when the person is done.
-- **An `ask_person` tool.** In a chat step every turn already ends with the
-  person.
+- **Build the chat on the approval gate's push-back.** A push-back judges a
+  result and runs the step again from `Not Started`, as a revision. A
+  message is the next utterance of a conversation that goes on. The two
+  compose instead.
+- **Approve and reject in a chat step.** Ending a conversation is not a
+  judgment of its result. A step that needs one adds `approval:`.
 - **Let the agent wait for a person inside a turn.** The agent's process
   must stay alive, which holds a slot or VM while nobody answers and ends
   with the run's process.
@@ -526,7 +589,7 @@ Phases:
   mix with the user's own sessions, and stay on one host.
 - **Copy the workspace to the server after every turn.** Workspaces hold
   dependencies and build output. The diff of the agent's changes is the part
-  to keep, in the third phase.
+  to keep, in the fourth phase.
 - **Store messages in Dagu and replay them.** CLIs keep state that a replay
   of messages cannot rebuild, such as tool results and compaction. The
   provider's own files are the unit to keep.
@@ -558,12 +621,12 @@ Phases:
 1. How Dagu learns the ID of a new `codex` conversation in `harness.run`,
    where `CODEX_HOME` is shared with other runs and `with.args` can change
    the CLI's output.
-2. What a workspace diff of the third phase holds: untracked and binary
+2. What a workspace diff of the fourth phase holds: untracked and binary
    files, and a size limit.
 3. A cache of conversation files on workers, so that a turn on the host of
    the last turn skips the download.
 4. Structured output for a chat step: a final turn under `output_schema`
-   when the person approves.
+   when the person ends the chat.
 5. Interrupting a turn that runs.
 6. Conversations that span root runs, for long-lived agents.
 7. More providers, ACP agents, and managed OpenCode.
