@@ -960,20 +960,27 @@ func TestRunner(t *testing.T) {
 	})
 	t.Run("FailOnReportedStatus", func(t *testing.T) {
 		t.Parallel()
-		r := setupRunner(t)
 
-		// An executor that reports success, as dag.run does, does not undo
-		// the failure.
-		plan := r.newPlan(t,
-			newStep("1",
-				withExecutorType(registerReportedStatusExecutor(t, ir.NodeSucceeded)),
-				withFailOn(ir.FailOn{ExitCode: []int{0}}),
-			),
-		)
+		// An executor that reports success, as dag.run does, or that leaves
+		// it to the runner by reporting the step still running, as agent.run
+		// does, does not undo the failure.
+		for _, status := range []ir.NodeStatus{ir.NodeSucceeded, ir.NodeRunning} {
+			t.Run(status.String(), func(t *testing.T) {
+				t.Parallel()
+				r := setupRunner(t)
 
-		result := plan.assertRun(t, ir.Failed)
+				plan := r.newPlan(t,
+					newStep("1",
+						withExecutorType(registerReportedStatusExecutor(t, status)),
+						withFailOn(ir.FailOn{ExitCode: []int{0}}),
+					),
+				)
 
-		result.assertNodeStatus(t, "1", ir.NodeFailed)
+				result := plan.assertRun(t, ir.Failed)
+
+				result.assertNodeStatus(t, "1", ir.NodeFailed)
+			})
+		}
 	})
 	t.Run("FailOnRetryExitCodes", func(t *testing.T) {
 		t.Parallel()
