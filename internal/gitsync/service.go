@@ -2740,7 +2740,9 @@ func (s *serviceImpl) GetStatus(ctx context.Context) (*OverallStatus, error) {
 		return status, nil
 	}
 
-	s.mu.Lock()
+	if err := s.mu.LockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer s.mu.Unlock()
 	defer s.holdExcluded()()
 

@@ -1193,9 +1193,9 @@ func TestResolvePublishTargets_RejectsMissing(t *testing.T) {
 
 // --- Phase 3: Forget + Cleanup tests ---
 
-// A read of items stops waiting for an operation that holds the service,
-// such as a pull from a slow remote, when its context ends.
-func TestItemReadsStopWaitingWhenContextEnds(t *testing.T) {
+// A read of git sync stops waiting for an operation that holds the
+// service, such as a pull from a slow remote, when its context ends.
+func TestReadsStopWaitingWhenContextEnds(t *testing.T) {
 	t.Parallel()
 	reads := map[string]func(context.Context, *serviceImpl) error{
 		"Items": func(ctx context.Context, impl *serviceImpl) error {
@@ -1204,6 +1204,10 @@ func TestItemReadsStopWaitingWhenContextEnds(t *testing.T) {
 		},
 		"Diff": func(ctx context.Context, impl *serviceImpl) error {
 			_, err := impl.GetSyncItemDiff(ctx, "etl")
+			return err
+		},
+		"Status": func(ctx context.Context, impl *serviceImpl) error {
+			_, err := impl.GetStatus(ctx)
 			return err
 		},
 	}
