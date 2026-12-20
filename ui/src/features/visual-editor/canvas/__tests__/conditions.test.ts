@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
+import { parseDagDoc, resolveStepNames } from '../../doc';
 import { buildCanvasGraph } from '../graph';
 import {
   edgeCondition,
@@ -59,6 +60,9 @@ describe('readFailOn', () => {
     // The server reads an exit code as a string of digits too.
     expect(readFailOn({ exit_code: '0' })).toEqual({ success: true });
     expect(readFailOn({ output: 'FATAL' })).toEqual({ output: true });
+    // A pattern matches by substring: a space or an empty item is one too.
+    expect(readFailOn({ output: ' ' })).toEqual({ output: true });
+    expect(readFailOn({ output: [''] })).toEqual({ output: true });
   });
 
   it('gives nothing for a value that fails the step on nothing', () => {
@@ -248,5 +252,23 @@ describe('fail_on on the canvas', () => {
     }).nodes as CanvasNodeWithRoutes[];
     expect(nodes[0]?.failOn).toEqual({ output: true });
     expect(nodes[1]?.failOn).toBeUndefined();
+  });
+
+  it('marks a step that a merge key gives fail_on', () => {
+    const merged = parseDagDoc(`
+steps:
+  - &strict
+    name: a
+    run: x
+    fail_on: { exit_code: 0 }
+  - <<: *strict
+    name: b
+`);
+    const nodes = buildCanvasGraph({
+      model: merged,
+      names: resolveStepNames(merged),
+      issues: { byStep: {}, dag: [] },
+    }).nodes as CanvasNodeWithRoutes[];
+    expect(nodes[1]?.failOn).toEqual({ success: true });
   });
 });

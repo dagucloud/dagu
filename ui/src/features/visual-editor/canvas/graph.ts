@@ -22,8 +22,8 @@ import {
   carriesCondition,
   edgeCondition,
   readContinueOn,
-  readFailOn,
   readPreconditions,
+  readStepFailOn,
 } from './conditions';
 import { readRetry } from './retryPolicy';
 import {
@@ -224,7 +224,7 @@ function buildNode(
   if (continueOn) {
     node.continueOn = continueOn;
   }
-  const failOn = readFailOn(step.value.fail_on);
+  const failOn = readStepFailOn(step, input.model.text);
   if (failOn) {
     node.failOn = failOn;
   }

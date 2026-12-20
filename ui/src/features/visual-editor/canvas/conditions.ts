@@ -6,8 +6,10 @@ import type {
   ContinueOnView,
   EdgeCondition,
   FailOnView,
+  StepView,
 } from '../contracts';
 import { isRecord, type Rec } from '../record';
+import { loadedStepValue } from './slotEntries';
 
 function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== ''
@@ -81,9 +83,27 @@ export function readFailOn(value: unknown): FailOnView | undefined {
     : [value.exit_code];
   // The server accepts no other exit code: any other already fails the step.
   if (codes.map(exitCodeOf).includes(0)) view.success = true;
-  const output = Array.isArray(value.output) ? value.output : [value.output];
-  if (output.some((item) => text(item) !== undefined)) view.output = true;
+  // The server drops only an empty string given alone: " " matches a line
+  // with a space, and "" in a list matches every line.
+  const output = value.output;
+  if (
+    (typeof output === 'string' && output !== '') ||
+    (Array.isArray(output) && output.some((item) => typeof item === 'string'))
+  ) {
+    view.output = true;
+  }
   return Object.keys(view).length === 0 ? undefined : view;
+}
+
+/**
+ * Reads `fail_on` of a step as the loader does, from the step with its
+ * merge keys applied. `text` is the YAML of the DAG.
+ */
+export function readStepFailOn(
+  step: StepView,
+  text: string | undefined
+): FailOnView | undefined {
+  return readFailOn(loadedStepValue(step, text)?.fail_on);
 }
 
 /** The label of the fail mark: "fails when its command succeeds", one phrase for each cause. */

@@ -14,8 +14,12 @@ import { Timing } from './flow/Timing';
 /**
  * Flow settings of a step: dependencies (read-only), timeout and retry,
  * `continue_on`, `fail_on`, preconditions, environment and declared outputs.
+ * `docText` is the text of the DAG, whose YAML nodes tell what `fail_on` can
+ * edit.
  */
-export function FlowSection(props: SectionProps): ReactElement {
+export function FlowSection(
+  props: SectionProps & { docText?: string }
+): ReactElement {
   return (
     <div className="space-y-3">
       <Dependencies {...props} />

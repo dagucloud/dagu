@@ -396,7 +396,7 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
       count={counts.flow}
       revealKey={revealKey('flow')}
     >
-      <FlowSection {...common} />
+      <FlowSection {...common} docText={props.model.text} />
     </Section>
   );
   const segments: { id: InspectorSegment; label: string; count: number }[] = [
