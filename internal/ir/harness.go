@@ -292,7 +292,13 @@ func canonicalBuiltinHarnessFlagKey(key string) string {
 	if isBuiltinHarnessReservedKey(key) {
 		return key
 	}
-	return strings.ReplaceAll(key, "_", "-")
+	canonical := strings.ReplaceAll(key, "_", "-")
+	// session_config is a key of harness.run, which the flag of either
+	// spelling sets on a CLI, so the step overrides a default of either.
+	if canonical == "session-config" {
+		return "session_config"
+	}
+	return canonical
 }
 
 // isBuiltinHarnessReservedKey reports keys that Dagu reads itself, so their

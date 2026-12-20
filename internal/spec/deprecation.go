@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -191,7 +192,7 @@ func deprecatedSyntaxWarningsForStepMap(location string, step map[string]any, ha
 	case step["type"] == ir.ExecutorTypeChat:
 		warnings = append(warnings, deprecatedToolsListWarning(location, step["llm"])...)
 	case step["action"] == "harness.run":
-		warnings = append(warnings, deprecatedHarnessFlagWarnings(location, "with", step["with"], harness)...)
+		warnings = append(warnings, deprecatedHarnessFlagWarnings(location, "with", harnessStepOptions(step["with"]), harness)...)
 	}
 	if foreach, ok := step["foreach"].(map[string]any); ok {
 		warnings = append(warnings, deprecatedSyntaxWarningsForSteps(" in the foreach of "+location, foreach["steps"], harness)...)
@@ -233,18 +234,39 @@ func deprecatedHarnessFlagWarnings(location, field string, raw any, harness harn
 			keys = append(keys, provider.FlagHarnessKeys(attempt)...)
 			slices.Sort(keys)
 		}
+		// A step takes managed from the defaults when it sets none.
+		view := maps.Clone(defaults)
+		if view == nil {
+			view = map[string]any{}
+		}
+		maps.Copy(view, attempt)
+		managedKeys := provider.ManagedKeys(view)
 		for _, key := range keys {
-			warnings = append(warnings, deprecationWarning(location, prefix+redactFlagKey(key), harnessArgsReplacement(provider, key)))
+			if slices.Contains(managedKeys, key) {
+				continue
+			}
+			warnings = append(warnings, deprecationWarning(location, prefix+redactFlagKey(key), harnessArgsReplacement(provider, key, attempt[key])))
 		}
 	}
 	return warnings
 }
 
 // harnessArgsReplacement names the replacement of key, a key of an attempt
-// of provider that passes to the CLI as a flag: the flag in args, its value
-// redacted, for a built-in CLI; option_flags or args for model and effort
-// on an entry of harnesses; and else args.
-func harnessArgsReplacement(provider agentcli.Provider, key string) string {
+// of provider that passes to the CLI as a flag, whose value is value: the
+// flag in args, its value redacted, for a built-in CLI; option_flags or
+// args for model and effort on an entry of harnesses; and else args. A
+// false value passes no option, unless it turns off a default option of a
+// built-in CLI, which args cannot.
+func harnessArgsReplacement(provider agentcli.Provider, key string, value any) string {
+	if value == false {
+		if provider.CLI != nil {
+			inv := provider.CLI.Harness
+			if flag := inv.Flags(map[string]any{key: true})[0]; slices.Contains(inv.Flags(inv.Defaults), flag) {
+				return fmt.Sprintf("args cannot turn off %q, which the CLI gets by default", flag)
+			}
+		}
+		return "leave its option out of args"
+	}
 	switch {
 	case provider.CLI != nil:
 		// Flags passes every key that FlagKeys or FlagHarnessKeys returns.
@@ -253,6 +275,19 @@ func harnessArgsReplacement(provider agentcli.Provider, key string) string {
 		return fmt.Sprintf("add %s to the option_flags of harnesses.%s, or pass the option of the CLI in args", key, provider.Name)
 	}
 	return "pass the option of the CLI in args"
+}
+
+// harnessStepOptions returns raw, the with of a harness.run step, without
+// its inputs prompt and stdin, which the load takes out of it.
+func harnessStepOptions(raw any) any {
+	with, ok := raw.(map[string]any)
+	if !ok {
+		return raw
+	}
+	options := maps.Clone(with)
+	delete(options, "prompt")
+	delete(options, "stdin")
+	return options
 }
 
 // deprecatedToolsListWarning reports the list form of tools, a list of DAG

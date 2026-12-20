@@ -105,6 +105,29 @@ steps:
 `,
 		},
 		{
+			// Only the with of a step takes stdin as an input.
+			name: "FallbackInput",
+			want: "field 'with.fallback[0].stdin': beside args",
+			yaml: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review.
+      fallback: [{provider: codex, stdin: dummy-secret, args: []}]
+`,
+		},
+		{
+			name: "DefaultsProviderRule",
+			want: `field 'harness': harness: session is an option of an ACP agent`,
+			yaml: `
+harness: {provider: claude, session: s1, args: ["--token", "dummy-secret"]}
+steps:
+  - action: harness.run
+    with: {prompt: Review.}
+`,
+		},
+		{
 			name: "NotList",
 			want: "field 'with.args': args must be a list of strings",
 			yaml: `
@@ -223,6 +246,21 @@ steps:
   - id: custom
     action: harness.run
     with: {provider: my_agent, prompt: Review., connection: team, model: small}
+  - id: off
+    action: harness.run
+    with:
+      provider: codex
+      prompt: Review.
+      stdin: Context.
+      verbose: false
+      skip_git_repo_check: false
+      fallback: [{provider: claude, stdin: Context.}]
+  - id: managed
+    action: harness.run
+    with: {provider: opencode, prompt: Review., agent: build}
+  - id: cli
+    action: harness.run
+    with: {provider: opencode, prompt: Review., agent: build, managed: false}
 `))
 	assert.Equal(t, []string{
 		`DAG: harness.full_auto is deprecated. Pass "--full-auto" in args.`,
@@ -240,7 +278,25 @@ steps:
 		`Step "inherited": with.session is deprecated. Pass "--session" in args.`,
 		`Step "custom": with.connection is deprecated. Pass the option of the CLI in args.`,
 		`Step "custom": with.model is deprecated. Add model to the option_flags of harnesses.my_agent, or pass the option of the CLI in args.`,
+		// false passes no option, unless it turns off a default of the CLI.
+		`Step "off": with.skip_git_repo_check is deprecated. Args cannot turn off "--skip-git-repo-check", which the CLI gets by default.`,
+		`Step "off": with.verbose is deprecated. Leave its option out of args.`,
+		// stdin is an input only in the with of a step.
+		`Step "off": with.fallback[0].stdin is deprecated. Pass the option of the CLI in args.`,
+		// The managed server of opencode takes agent, which args cannot.
+		`Step "cli": with.agent is deprecated. Pass "--agent" in args.`,
 	}, warnings)
+
+	// A step overrides a default session_config of either spelling.
+	loaded, err := spec.LoadYAML(context.Background(), []byte(`
+harness: {provider: claude, session-config: old}
+steps:
+  - action: harness.run
+    with: {prompt: Review., session_config: new}
+`))
+	require.NoError(t, err)
+	assert.Equal(t, "new", loaded.Steps[0].ExecutorConfig.Config["session_config"])
+	assert.NotContains(t, loaded.Steps[0].ExecutorConfig.Config, "session-config")
 
 	// Beside args of the defaults, the load refuses such a key instead.
 	assert.Empty(t, spec.DeprecatedSyntaxWarnings([]byte(`

@@ -63,8 +63,9 @@ func init() {
 // openCodeHarness is how harness.run runs opencode.
 var openCodeHarness = Invocation{
 	Binary: "opencode", PrefixArgs: []string{"run"},
-	Prompt:  Prompt{Mode: ir.HarnessPromptModeArg},
-	Managed: openCodeManaged,
+	Prompt:      Prompt{Mode: ir.HarnessPromptModeArg},
+	Managed:     openCodeManaged,
+	ManagedKeys: openCodeServerKeys,
 }
 
 // ManagedMode is how harness.run runs an attempt of a CLI that has a managed

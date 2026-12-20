@@ -233,6 +233,16 @@ func (p Provider) FlagHarnessKeys(attempt map[string]any) []string {
 	return keys
 }
 
+// ManagedKeys returns the keys that the managed server of the CLI of the
+// provider takes, when attempt, an attempt of the provider, can run that
+// server: its managed is not false. args has no form for these keys yet.
+func (p Provider) ManagedKeys(attempt map[string]any) []string {
+	if p.CLI == nil || p.CLI.Harness.Managed == nil || attempt[managedKey] == false {
+		return nil
+	}
+	return p.CLI.Harness.ManagedKeys
+}
+
 // Invocation returns how harness.run runs the provider. It is the zero
 // Invocation for a name that selects neither.
 func (p Provider) Invocation() Invocation {

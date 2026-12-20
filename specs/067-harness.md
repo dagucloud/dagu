@@ -166,9 +166,15 @@ runs `claude -p "Summarize the open issues." --model sonnet --max-turns 5
 
 A config with `args`, which is the step's `with`, a `fallback` entry, or
 the DAG-level `harness:` defaults, holds no option of the CLI beside it.
-Its other keys are keys of `harness.run`: `prompt`, `prompt_files`, `stdin`,
-`provider`, `fallback`, `skills`, `mcp_servers`, `managed`, `acp_permission`,
-`connection`, `model`, `effort`, `session`, and `session_config`.
+Its other keys are keys of `harness.run`: `prompt_files`, `provider`,
+`fallback`, `skills`, `mcp_servers`, `managed`, `acp_permission`,
+`connection`, `model`, `effort`, `session`, and `session_config`, and in
+the step's `with` its inputs `prompt` and `stdin`. In a `fallback` entry or
+the defaults, `prompt` and `stdin` pass to the CLI as flags, so a config
+with `args` there cannot hold them. The rule applies to each config as
+written: a step without `args` of its own that takes `args` from the
+defaults may still hold keys that pass as flags, which come before the
+`args`.
 
 Each of these keys has one meaning in an attempt that has `args`, its own or
 one that it takes from the defaults:
@@ -184,9 +190,11 @@ one that it takes from the defaults:
   flag for one cannot take it.
 
 A step's own `args` replaces the `args` of the defaults, and its other keys
-merge with the defaults one by one, as before. An `opencode` attempt with
-`args` that are not empty runs the CLI, not the managed server, as with any
-other option that only the CLI takes. A remote ACP agent takes no `args`.
+merge with the defaults one by one, as before. A built-in CLI still gets
+the options that Dagu passes it by default, such as `--skip-git-repo-check`
+of `codex`, which `args` cannot turn off. An `opencode` attempt with `args`
+that are not empty runs the CLI, not the managed server, as with any other
+option that only the CLI takes. A remote ACP agent takes no `args`.
 
 Without `args`, every key that is not a key of `harness.run` passes to the
 CLI as a flag, as [Step shape and invocation
@@ -200,7 +208,12 @@ defaults for a step that names none. A key that an attempt holds beside
 warning names the flag to pass in `args`:
 `Step "review": with.max_turns is deprecated. Pass "--max-turns" in args.`
 For `model` or `effort` on an entry of `harnesses`, it names
-`option_flags` as well. No warning prints a value.
+`option_flags` as well. A key whose value is `false` passes no option, so
+the warning says to leave it out of `args`, or that `args` cannot turn it
+off when it turns off an option that the CLI gets by default. A key that
+the managed server of `opencode` takes, such as `agent`, gets no warning in
+an attempt whose `managed` is not `false`, since `args` has no form for it.
+No warning prints a value.
 
 ### Model output in shell commands
 

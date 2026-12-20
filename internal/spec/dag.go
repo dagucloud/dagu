@@ -3824,15 +3824,17 @@ func buildHarness(ctx buildContext, d *dag) (*ir.HarnessConfig, error) {
 		}
 		defs = effective.Harnesses
 	}
+	// The error names the key at fault; the value of a key, args included,
+	// can hold a secret.
 	if err := validateHarnessProviderConfig(defs, config); err != nil {
-		return nil, ir.NewValidationError("harness", d.Harness, err)
+		return nil, ir.NewValidationError("harness", nil, err)
 	}
 	for i := range fallbacks {
 		if err := registry.ValidateExecutorConfig("harness", fallbacks[i]); err != nil {
 			return nil, ir.NewValidationError(fmt.Sprintf("harness.fallback[%d]", i), fallbacks[i], err)
 		}
 		if err := validateHarnessProviderConfig(defs, fallbacks[i]); err != nil {
-			return nil, ir.NewValidationError(fmt.Sprintf("harness.fallback[%d]", i), fallbacks[i], err)
+			return nil, ir.NewValidationError(fmt.Sprintf("harness.fallback[%d]", i), nil, err)
 		}
 	}
 

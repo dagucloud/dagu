@@ -39,6 +39,8 @@ type Invocation struct {
 	// instead of the CLI. Its error refuses options that require the managed
 	// server beside one that only the CLI takes.
 	Managed func(options map[string]any) (ManagedMode, error)
+	// ManagedKeys are the keys of an attempt that the managed server takes.
+	ManagedKeys []string
 	// flag returns the flag of a key. Nil spells a key --key, with each "_"
 	// as "-".
 	flag func(key string) string
@@ -227,10 +229,12 @@ func IsReservedKey(key string) bool {
 }
 
 // harnessKeys are the keys of harness.run that are no option of the CLI:
-// the keys that Dagu reads itself, the inputs of the step, the keys of the
-// model and of an ACP session, and args.
+// the keys that Dagu reads itself, prompt_files, the keys of the model and
+// of an ACP session, and args. The inputs prompt and stdin are keys of the
+// with of a step, which the load takes out of it; in a fallback entry or
+// the defaults, they pass to the CLI as flags.
 var harnessKeys = slices.Concat(reservedKeys, []string{
-	"prompt", "prompt_files", "stdin", ir.HarnessMCPServersKey,
+	"prompt_files", ir.HarnessMCPServersKey,
 	ir.HarnessConnectionKey, "model", "effort", "session", "session_config", ir.HarnessArgsKey,
 })
 
