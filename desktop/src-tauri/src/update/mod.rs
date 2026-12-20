@@ -152,11 +152,11 @@ pub(crate) fn check_now(app: &AppHandle) {
 
 /// Asks whether to restart with the downloaded update, as a click on its
 /// notice does. With none downloaded, as after the app restarted since the
-/// notice, it does what the update item of the menu does.
+/// notice, it checks for one, which asks once it finds one.
 pub(crate) fn ask_to_restart(app: &AppHandle) {
     match offer(app) {
         Offer::Restart(version) => confirm_restart(app, &version),
-        _ => update_now(app),
+        _ => check_now(app),
     }
 }
 
