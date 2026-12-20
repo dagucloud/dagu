@@ -19,6 +19,7 @@ Use dagu_execute for start, enqueue, retry, and stop. retry and stop are actions
 When a run waits for a person, dagu_execute action=approve, reject, or push_back decides the waiting step that dagu_read target=run lists.
 To add a worker on another host, an admin uses dagu_execute action=add_worker, first without address; dagu://reference/execute-tool gives the steps.
 MCP Apps hosts can render run-related dagu_read and dagu_execute results in Dagu's interactive run inspector.
+When git sync is on, a dagu_change apply returns the git items it changed; dagu_sync action=publish commits them, and dagu_read target=sync lists what is not synced.
 To follow a run, call dagu_watch with the run and the version of its last result as since: it returns when the run or one of its steps changes, as when a child run that a step calls ends or waits for a person. To wait for a run's end, pass wait=true to dagu_execute, or subscribe to the returned dagu://runs/... resource to receive a resource update notification when the run reaches a terminal state or stops at a waiting checkpoint.
 When Dagu misbehaves or its errors or references mislead, read dagu_read target=reference name=feedback before drafting an issue.`
 
@@ -113,12 +114,13 @@ Authoring rules:
 			description: "The compact Dagu MCP tool surface.",
 			text: `# Dagu MCP tools
 
-The server intentionally exposes four tools.
+The server intentionally exposes five tools.
 
 - dagu_read: read DAGs, DAG specs, DAG default profiles, Wiki pages, skills, DAG-runs, failure diagnosis, logs, list views, node inventories, connections, and reference resources.
 - dagu_change: preview or apply DAG YAML, DAG default profile, workspace-aware Wiki, and skill changes.
 - dagu_execute: start, enqueue, retry, or stop a DAG-run, approve, reject, or push back a step that waits for a person, or add a worker on another host.
 - dagu_watch: wait until a DAG-run, a child run, a DAG, or a DAG's YAML changes, instead of polling dagu_read.
+- dagu_sync: publish changes to the git sync repository in one commit, pull the branch, or discard local changes.
 
 Detailed tool references:
 
@@ -126,6 +128,7 @@ Detailed tool references:
 - dagu://reference/change-tool: dagu_change preview and apply contract for DAG YAML, DAG profiles, Wiki, and skill changes.
 - dagu://reference/execute-tool: dagu_execute start, enqueue, retry, stop, approve, reject, push_back, and add_worker contract.
 - dagu://reference/watch-tool: dagu_watch inputs, versions, waiting, outputs, and errors.
+- dagu://reference/sync-tool: dagu_sync revisions, publish, pull, discard, conflicts, and errors.
 - dagu://reference/apps: interactive run inspector behavior for MCP Apps hosts.
 
 Use dagu_execute action=retry with name and dagRunId for retry. Add stepName and the owning subDAGRunId to target a nested step, or dryRun=true to preview a step retry. Use action=stop with name and dagRunId for stop. Use action=start or action=enqueue with targetType=dag for a stored DAG, or targetType=inline_spec with spec for an ad hoc run. Use action=approve, reject, or push_back with name, dagRunId, stepName, and the attemptId read from the run to decide a step waiting for a person.`,
@@ -161,12 +164,12 @@ Addressing:
 
 Fields:
 
-- target: required in target mode. Values are references, reference, dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, skills, skill, skill_file, runs, run, diagnose, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, connections, and connection.
+- target: required in target mode. Values are references, reference, dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, skills, skill, skill_file, sync, sync_item, runs, run, diagnose, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, connections, and connection.
 - name: DAG name, node name, connection name, or reference topic name. Required for dag, dag_spec, dag_profile, run, diagnose, run_logs, step_log, foreach_items, foreach_item, node, and connection. Optional for reference; defaults to authoring. Forbidden for references, dags, runs, nodes, inventories, and connections. For skill and skill_file, the skill name, which they require; skills takes none.
 - dagRunId: required for run, diagnose, run_logs, step_log, foreach_items, and foreach_item. Forbidden for other targets.
 - subRunId: optional child DAG-run ID for run, run_logs, step_log, foreach_items, and foreach_item. The name and dagRunId fields identify its root run.
 - stepName: required for step_log, foreach_items, and foreach_item. Forbidden for other targets.
-- item: foreach item path. Required for foreach_item; optional for step_log together with bodyStepName. A top-level item is its index; an item of a nested foreach is the foreachParent its body step reports, a dot, and the index, such as 2.inner.0.
+- item: foreach item path. Required for foreach_item; optional for step_log together with bodyStepName. A top-level item is its index; an item of a nested foreach is the foreachParent its body step reports, a dot, and the index, such as 2.inner.0. For sync_item, the git sync item ID, which it requires.
 - bodyStepName: body step inside a foreach item for step_log. Requires item. Forbidden for other targets.
 - query: URL query string without a leading question mark. Allowed for dags, wiki, runs, run_logs, step_log, foreach_items, nodes, and connections.
 - workspace: all, default, or a workspace name. Optional for wiki, wiki_search, and dag_search; omitted means all accessible workspaces. Required for wiki_page, where all is not allowed. For connections and connection, global (when omitted; the connections of DAGs without a workspace label) or a workspace name; default is not accepted.
@@ -174,8 +177,8 @@ Fields:
 - password: optional for workbook, the password of a protected workbook. Forbidden for other targets. It is not recorded in the audit log.
 - search: search text. Required for wiki_search and dag_search.
 - prefix: Wiki page path prefix without .md. Optional for wiki and wiki_search.
-- cursor: opaque cursor returned by the same search target. Optional for wiki_search and dag_search.
-- limit: maximum number of results from 1 to 50. Optional for wiki_search and dag_search; defaults to 20.
+- cursor: opaque cursor returned by the same target. Optional for wiki_search, dag_search, and sync.
+- limit: maximum number of results from 1 to 50. Optional for wiki_search and dag_search, where it defaults to 20, and for sync, where it defaults to 50.
 - uri: dagu:// resource URI for URI mode.
 
 Targets:
@@ -197,6 +200,8 @@ Targets:
 - runs lists DAG-runs.
 - run reads one DAG-run. With subRunId, it reads the child run under the identified root run. A finished run carries its step outputs under outputs (bounded; see outputsOmitted and outputsError), so read the run before digging through step logs for a result. A run that failed before any step started carries the reason under error.
 - diagnose reads a root run and the child runs under its failed, rejected, and aborted steps in one call. Use name and dagRunId (or latest). failures and aborts list where each branch ended, with the path of steps from the root, the recorded error, and a logUri to read with step_log or run_logs. gaps lists child runs that could not be read. When truncated is true, the lists can be incomplete.
+- sync reads the git sync state of the project: enabled, repository, branch, summary, counts, lastSyncAt, lastSyncCommit, lastError, and pendingPath, and one page of the items that are not synced, in ID order, each with id, kind, status, and revision. nextCursor continues the page. While git sync is off, data has enabled=false alone.
+- sync_item reads one git sync item by ID: status, revision, local and remote text, base for a conflict (the version both sides started from, when the server can read it), remoteCommit, remoteAuthor, and remoteMessage. A binary item has localSize and remoteSize instead of text. Pass its revision to dagu_sync.
 - run_logs reads scheduler and step log metadata.
 - step_log reads stdout and stderr for one DAG-run step. With subRunId, it reads a child-run step. With item and bodyStepName, it reads one body step of a foreach item. Use the stream, tail, head, offset, and limit query parameters to bound the returned lines; without positioning parameters the last 1000 lines are returned.
 - foreach_items lists the items a foreach step expanded to, with total, counts per status, and one page of items sorted failed first. A run's step entry links here through foreachUri. Use status to keep one status, page and perPage to page, and parent to list the items of a nested foreach body step.
@@ -280,6 +285,7 @@ Output:
 - A valid upsert with profile-scoped schedules includes warning code profile_scoped_schedule_requires_default and the sorted profile names. Set a matching effective default with set_dag_profile when the schedule should be active.
 - Wiki output has workspace, path, valid, applied, and wikiPageUri when the target is a page. docUri remains as a compatibility alias.
 - Skill output has skillName, path for a file, valid, and applied. An upsert also has created, updated, and the errors and warnings of the content; valid is false when an error refuses it. After an apply that writes a file, skill holds the new hash of the skill, and its valid, errors, and warnings: a step refuses a skill that is not valid.
+- While git sync is on, an apply of a DAG, Wiki, or skill change has git.items: each git sync item the change wrote or removed that is not synced, with id, revision, and status. A rename lists the old item as missing with revision deleted and the new one as untracked or modified. Pass the items to dagu_sync action=publish to commit them. git.error says why the items could not be read; the change itself was applied. Profile changes and previews have no git field.
 
 Errors:
 
@@ -398,6 +404,14 @@ Errors:
 - unsupported_read_target for a target other than run, dag, and dag_spec, and unsupported_resource for a URI other than that of a run, a child run, or a DAG spec.
 - resource_not_found and the other dagu_read errors when the read fails.
 - resource_unavailable when live updates cannot follow the target, as while the server shuts down or after the project became unavailable.`,
+		},
+		{
+			topic:       "sync-tool",
+			uri:         "dagu://reference/sync-tool",
+			name:        "dagu_mcp_sync_tool_reference",
+			title:       "Dagu MCP sync tool",
+			description: "Detailed dagu_sync input, output, and error reference.",
+			text:        syncToolReference,
 		},
 		{
 			topic:       "notifications",
@@ -555,3 +569,51 @@ func promptResult(description, text string) *mcpsdk.GetPromptResult {
 		}},
 	}
 }
+
+// syncToolReference is the dagu_sync reference topic.
+const syncToolReference = `# dagu_sync reference
+
+Purpose: publish the git sync changes of DAGs, Wiki pages, and skills in one commit, pull the branch, or discard local changes.
+
+Items and revisions:
+
+- A git sync item is one file the repository tracks, named by its ID: a DAG is its name, such as etl; a Wiki page is wiki/ and its path, such as wiki/runbook; a skill file is skills/, the skill, and the file, such as skills/review/SKILL.md.
+- A revision names the content of an item as it was read: an apply of dagu_change returns them under git.items, and dagu_read target=sync and target=sync_item return them too. A missing item has the revision deleted.
+- Each call lists items with the revision you read. When a file changed since then, the call is refused with stale_revision and changes nothing.
+
+Fields:
+
+- action: publish, pull, or discard. Required.
+- mode: preview (default) or apply. preview changes nothing.
+- items: for publish and discard, 1 to 500 objects of id and revision. A publish of an item in conflict adds resolves, the remoteCommit of the conflict you merged with. pull takes none.
+- message: for publish, the commit message. The server appends a Dagu-Actor trailer that names the caller and a Dagu-Via trailer that names the client; the message may not hold them.
+
+Behavior:
+
+- publish commits every listed item in one commit and pushes it, or changes nothing. A modified or untracked item is written and a missing item is deleted, so the old and new items of a rename go in one commit. An item that matches the branch is left out, and when every item does no commit is made.
+- Items not listed stay as they are, even when they changed too.
+- publish preview returns the commit message with its trailers, each item with its operation, a unified diff, cut at 64 KiB with diffTruncated, and remote: commit, behind (whether the branch has commits the clone lacks), and changedItems (listed items those commits change). remoteError replaces remote when the remote cannot be read.
+- A publish is refused with remote_ahead when the branch has commits the clone lacks. Pull, settle any conflicts, and send the call again.
+- A conflict publishes only with resolves equal to its current remoteCommit: read it with dagu_read target=sync_item, write the merge with dagu_change, and publish the new revision with resolves. A conflict with no resolves is refused, and so is resolves on an item without a conflict.
+- pull applies the branch as the git sync page does. Its preview lists the items a pull would change and which of them would conflict with local edits.
+- discard restores each item from the branch: a modified item to the version synced last, a conflict to the remote version, a missing item back to its file. An untracked item has no branch version and is refused; delete it with dagu_change. discard preview shows what each item would become.
+- publish and discard need the right to write DAGs, as the git sync page does; pull needs the right to pull. Each publish, pull, and discard enters the audit log, with the commit of a publish.
+
+Output:
+
+- action, mode, applied, repository, branch, and items with id, kind, status, revision, and operation (write, delete, unchanged, or restore).
+- publish apply: committed, and when committed, commit and, for a repository on github.com, commitUrl.
+- pull apply: synced, deleted, and conflicts.
+
+Errors:
+
+- invalid_tool_input for malformed or unknown fields, a missing message, duplicate items, and resolves where it does not apply.
+- sync_off while git sync is off for the project, and push_off for publish while push is off.
+- pull_pending while the configured sync path changed and no pull of it has finished.
+- stale_revision when a listed file changed since its revision was read. details.items lists the current status and revision of each.
+- conflict for an item in conflict without the right resolves. details carries remoteCommit, remoteAuthor, and remoteMessage.
+- remote_ahead when the branch moved: pull first.
+- push_rejected when the remote refused the push for another reason, such as a protected branch.
+- resource_not_found for an item ID that names no item.
+- resource_unavailable when the remote cannot be reached or refuses the credentials.
+- unauthorized and unauthenticated when the caller may not make the call.`

@@ -113,7 +113,8 @@ func (svc *Service) changeUpsertSkill(ctx context.Context, input changeInput) (*
 	}
 	output["applied"] = true
 	output["skill"] = skillState(result)
-	return resultWithLinks(noun + " change applied."), output, nil
+	text := withGitData(output, noun+" change applied.", svc.changeGitData(ctx, skillSyncItem(input.Name, rel, false)))
+	return resultWithLinks(text), output, nil
 }
 
 // putSkillFile writes data at rel of the skill name. hash is the version of
@@ -188,7 +189,8 @@ func (svc *Service) changeDeleteSkill(ctx context.Context, input changeInput) (*
 		return nil, nil, fmt.Errorf("unexpected skill delete response %T", resp)
 	}
 	output["applied"] = true
-	return resultWithLinks("Skill deletion applied."), output, nil
+	text := withGitData(output, "Skill deletion applied.", svc.changeGitData(ctx, skillSyncItem(input.Name, "", true)))
+	return resultWithLinks(text), output, nil
 }
 
 func (svc *Service) changeDeleteSkillFile(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
@@ -226,7 +228,8 @@ func (svc *Service) changeDeleteSkillFile(ctx context.Context, input changeInput
 	}
 	output["applied"] = true
 	output["skill"] = skillState(result)
-	return resultWithLinks("Skill file deletion applied."), output, nil
+	text := withGitData(output, "Skill file deletion applied.", svc.changeGitData(ctx, skillSyncItem(input.Name, input.Path, false)))
+	return resultWithLinks(text), output, nil
 }
 
 func skillChangeOutput(input changeInput) map[string]any {

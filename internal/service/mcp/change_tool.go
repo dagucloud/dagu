@@ -243,7 +243,8 @@ func (svc *Service) changeDAG(ctx context.Context, input changeInput) (*mcpsdk.C
 	output["created"] = created
 	output["updated"] = !created
 
-	return resultWithLinks("DAG change applied.", linkForDAGSpec(input.Name)), output, nil
+	text := withGitData(output, "DAG change applied.", svc.changeGitData(ctx, dagSyncItem(input.Name)))
+	return resultWithLinks(text, linkForDAGSpec(input.Name)), output, nil
 }
 
 func (svc *Service) changeDAGProfile(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
@@ -358,7 +359,8 @@ func (svc *Service) changeRenameDAG(ctx context.Context, input changeInput) (*mc
 	}
 	output["applied"] = true
 	delete(output, "dagUri")
-	return resultWithLinks("DAG rename applied.", linkForDAGSpec(input.NewName)), output, nil
+	text := withGitData(output, "DAG rename applied.", svc.changeGitData(ctx, dagSyncItem(input.Name), dagSyncItem(input.NewName)))
+	return resultWithLinks(text, linkForDAGSpec(input.NewName)), output, nil
 }
 
 func (svc *Service) changeDeleteDAG(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
@@ -383,7 +385,8 @@ func (svc *Service) changeDeleteDAG(ctx context.Context, input changeInput) (*mc
 	}
 	output["applied"] = true
 	delete(output, "dagUri")
-	return resultWithLinks("DAG deletion applied."), output, nil
+	text := withGitData(output, "DAG deletion applied.", svc.changeGitData(ctx, dagSyncItem(input.Name)))
+	return resultWithLinks(text), output, nil
 }
 
 func (svc *Service) changeUpsertWikiPage(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
@@ -422,7 +425,8 @@ func (svc *Service) changeUpsertWikiPage(ctx context.Context, input changeInput)
 		return nil, nil, err
 	}
 	output["applied"] = true
-	return resultWithLinks("Wiki page change applied.", linkForWikiPage(input.space, input.Path)), output, nil
+	text := withGitData(output, "Wiki page change applied.", svc.changeGitData(ctx, input.space.syncItem(input.Path, false)))
+	return resultWithLinks(text, linkForWikiPage(input.space, input.Path)), output, nil
 }
 
 func (svc *Service) changeRenameWikiPage(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
@@ -457,7 +461,9 @@ func (svc *Service) changeRenameWikiPage(ctx context.Context, input changeInput)
 		return nil, nil, err
 	}
 	output["applied"] = true
-	return resultWithLinks("Wiki page rename applied.", links...), output, nil
+	tree := node.Type != "file"
+	git := svc.changeGitData(ctx, input.space.syncItem(input.Path, tree), input.space.syncItem(input.NewPath, tree))
+	return resultWithLinks(withGitData(output, "Wiki page rename applied.", git), links...), output, nil
 }
 
 func (svc *Service) changeDeleteWikiPage(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
@@ -487,7 +493,8 @@ func (svc *Service) changeDeleteWikiPage(ctx context.Context, input changeInput)
 	output["applied"] = true
 	delete(output, "wikiPageUri")
 	delete(output, "docUri")
-	return resultWithLinks("Wiki page deletion applied."), output, nil
+	git := svc.changeGitData(ctx, input.space.syncItem(input.Path, node.Type != "file"))
+	return resultWithLinks(withGitData(output, "Wiki page deletion applied.", git)), output, nil
 }
 
 func wikiPageChangeOutput(input changeInput) map[string]any {
