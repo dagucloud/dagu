@@ -177,7 +177,7 @@ func (c *conversation) StartTurn(ctx context.Context, req dagrun.StartTurnReques
 		// The new head may be in place, its directory alone unsynced, and
 		// then the turn has started. A crash that brings the old head back
 		// only makes keeping the turn fail.
-		if now, readErr := c.readHead(); readErr != nil || !now.isActive(head.Active.ID) {
+		if landed, _ := c.headLanded(head); !landed {
 			return dagrun.ConversationHead{}, err
 		}
 	}
@@ -281,15 +281,15 @@ func (c *conversation) KeepTurn(ctx context.Context, req dagrun.KeepTurnRequest)
 		// The new head may be in place, its directory alone unsynced, and
 		// then the turn is kept. The files of the previous head stay, in
 		// case a crash brings that head back.
-		now, readErr := c.readHead()
+		landed, readErr := c.headLanded(next)
 		if readErr != nil {
 			return dagrun.ConversationHead{}, errors.Join(err, readErr)
 		}
-		if now.Turns != next.Turns {
+		if !landed {
 			w.rollback()
 			return dagrun.ConversationHead{}, err
 		}
-		return now.public(), nil
+		return next.public(), nil
 	}
 	w.removeSuperseded()
 	return next.public(), nil
@@ -310,7 +310,14 @@ func (c *conversation) ReleaseTurn(ctx context.Context, turnID string) error {
 		return c.notActive(turnID)
 	}
 	head.Active = nil
-	return c.writeHead(head)
+	if err := c.writeHead(head); err != nil {
+		// The new head may be in place, its directory alone unsynced, and
+		// then the turn has ended.
+		if landed, _ := c.headLanded(head); !landed {
+			return err
+		}
+	}
+	return nil
 }
 
 func (c *conversation) Turns(context.Context) ([]dagrun.ConversationTurn, error) {
@@ -584,6 +591,18 @@ func (c *conversation) writeHead(head headRecord) error {
 	return nil
 }
 
+// headLanded reports whether next is the head after a write of next failed,
+// as when the new head is in place and only the sync of its directory
+// failed. Under the lock, every write changes the kept turns or the active
+// turn, so they tell next from the head it replaced.
+func (c *conversation) headLanded(next headRecord) (bool, error) {
+	now, err := c.readHead()
+	if err != nil {
+		return false, err
+	}
+	return now.Turns == next.Turns && now.activeID() == next.activeID(), nil
+}
+
 // create creates the conversation's directory.
 func (c *conversation) create() error {
 	for _, dir := range []string{filepath.Dir(c.dir), c.dir} {
@@ -689,6 +708,14 @@ func validConversationFileName(name string) bool {
 
 func (h headRecord) isActive(turnID string) bool {
 	return h.Active != nil && h.Active.ID == turnID
+}
+
+// activeID returns the ID of the active turn, or "" when no turn is active.
+func (h headRecord) activeID() string {
+	if h.Active == nil {
+		return ""
+	}
+	return h.Active.ID
 }
 
 func (h headRecord) public() dagrun.ConversationHead {

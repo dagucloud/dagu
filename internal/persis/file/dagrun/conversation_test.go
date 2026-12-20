@@ -128,8 +128,8 @@ func TestConversationRefusedFiles(t *testing.T) {
 }
 
 // A head write whose rename lands and whose directory sync then fails has
-// moved the head all the same: the start and the keep succeed, and the kept
-// turn is no longer active.
+// moved the head all the same: the start, the keep, and the release succeed,
+// and the turns they end are no longer active.
 func TestConversationHeadSyncFails(t *testing.T) {
 	ctx := context.Background()
 	_, conv := setupConversation(t, 1<<20)
@@ -155,6 +155,14 @@ func TestConversationHeadSyncFails(t *testing.T) {
 	assert.Nil(t, kept.Active)
 	require.ErrorIs(t, conv.ReleaseTurn(ctx, head.Active.ID), dagrun.ErrTurnNotActive)
 	assert.Equal(t, map[string]string{"s.jsonl": "one\ntwo\n"}, readConversation(t, conv))
+
+	released, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{Step: "chat"})
+	require.NoError(t, err)
+	require.NoError(t, conv.ReleaseTurn(ctx, released.Active.ID))
+	after, err := conv.Head(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 2, after.Turns)
+	assert.Nil(t, after.Active)
 }
 
 func TestConversationBusy(t *testing.T) {
