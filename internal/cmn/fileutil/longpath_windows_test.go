@@ -17,7 +17,8 @@ import (
 )
 
 // A path past MAX_PATH reaches the Windows API in its extended-length form,
-// whatever its spelling, and a shorter one as written.
+// whatever its spelling, and a shorter one as written. A path already in
+// that form keeps even what normalization would drop, as a final period.
 func TestLongPathForm(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("d", maxShortPath)
@@ -27,6 +28,7 @@ func TestLongPathForm(t *testing.T) {
 		{`C:/` + long + `/./x/../file.json`, `\\?\C:\` + long + `\file.json`},
 		{`\\server\share\` + long, `\\?\UNC\server\share\` + long},
 		{`\\?\C:\` + long, `\\?\C:\` + long},
+		{`\\?\C:\` + long + `\head.json.`, `\\?\C:\` + long + `\head.json.`},
 	} {
 		assert.Equal(t, tc.want, longPath(tc.path), tc.path)
 	}
