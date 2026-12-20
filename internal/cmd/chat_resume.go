@@ -11,6 +11,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/chatstep"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/queue"
@@ -28,7 +29,9 @@ const (
 // localChatResumer resumes a DAG-run after a chat action as the server does,
 // except that it runs the retry in the foreground: a resume only admits the
 // retry, and launch runs it to its end once the action is recorded. A root
-// DAG-run whose queue is configured is queued instead.
+// DAG-run whose queue is configured, or that the rules place on a worker, is
+// queued instead, and the queue places it. A retry that must run on a worker
+// and cannot be queued is refused, which undoes the action.
 type localChatResumer struct {
 	ctx     *Context
 	builder *launcher.SubCmdBuilder
@@ -70,7 +73,12 @@ func (r *localChatResumer) ResumeRun(ctx context.Context, ref ir.DAGRunRef, stat
 	if group == "" {
 		group = dag.ProcGroup()
 	}
-	if r.ctx.Config.FindQueueConfig(group) != nil {
+	remote, err := r.placedOnWorker(dag, status)
+	if err != nil {
+		return err
+	}
+	pending := queue.ResumeAdmissionPending(status) && r.ctx.Persistence.QueueStore != nil
+	if remote || pending || r.ctx.Config.FindQueueConfig(group) != nil {
 		r.queued, err = queue.EnqueueRetry(ctx, repo, r.ctx.Persistence.QueueStore, dag, status, opts)
 		return err
 	}
@@ -87,13 +95,20 @@ func (r *localChatResumer) ResumeSubRun(ctx context.Context, root, storageRoot i
 	if err != nil {
 		return err
 	}
+	status, err := attempt.ReadStatus(ctx)
+	if err != nil {
+		return fmt.Errorf("read sub-DAG status: %w", err)
+	}
+	// A sub DAG-run enqueued as a DAG-run of its own resumes as one.
+	if storageRoot != root {
+		return r.ResumeRun(ctx, storageRoot, status, undo)
+	}
 	dag, err := attempt.ReadDAG(ctx)
 	if err != nil {
 		return fmt.Errorf("read sub-DAG: %w", err)
 	}
-	status, err := attempt.ReadStatus(ctx)
-	if err != nil {
-		return fmt.Errorf("read sub-DAG status: %w", err)
+	if err := r.refuseWorker(dag, status); err != nil {
+		return err
 	}
 	if status.Status == ir.Queued {
 		return nil
@@ -125,6 +140,10 @@ func (r *localChatResumer) ResumeResolvedSubRun(ctx context.Context, root, stora
 			},
 		}
 		resumed, err := resumer.Resume(ctx, root, subDAGRunID, stepName, dagrun.RetryLeafResume, func(_ context.Context, plan *pathresume.Plan) error {
+			// The queue cannot carry a retry along a path.
+			if err := r.refuseWorker(plan.RootDAG, plan.Status); err != nil {
+				return err
+			}
 			r.pending = &pendingRetry{
 				dag:       plan.RootDAG,
 				status:    plan.Status,
@@ -138,6 +157,32 @@ func (r *localChatResumer) ResumeResolvedSubRun(ctx context.Context, root, stora
 		}
 	}
 	return r.ResumeSubRun(ctx, root, storageRoot, subDAGRunID, undo)
+}
+
+// placedOnWorker reports whether the rules place a retry of the DAG-run of
+// status on a worker instead of this host, as the server places its resumes.
+func (r *localChatResumer) placedOnWorker(dag *ir.DAG, status *ir.DAGRunStatus) (bool, error) {
+	coordinator := r.ctx.coordinatorEnabled()
+	if dispatch.ShouldDispatchToCoordinator(dag, coordinator, r.ctx.Config.DefaultExecMode) {
+		return true, nil
+	}
+	if !status.Parent.Zero() {
+		return false, nil
+	}
+	worker, err := readBoundWorker(r.ctx, dag, status.TargetNodes, coordinator, status.BoundWorker)
+	return worker != "", err
+}
+
+// refuseWorker refuses a retry of the DAG-run of status that runs on a worker.
+func (r *localChatResumer) refuseWorker(dag *ir.DAG, status *ir.DAGRunStatus) error {
+	remote, err := r.placedOnWorker(dag, status)
+	if err != nil {
+		return err
+	}
+	if remote {
+		return fmt.Errorf("DAG-run %s runs on a worker, which dagu chat cannot resume; use the server's API or UI", status.DAGRunID)
+	}
+	return nil
 }
 
 // findSubAttempt finds the sub DAG-run under root, or as the DAG-run of its

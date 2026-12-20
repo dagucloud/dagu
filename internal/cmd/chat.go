@@ -171,6 +171,15 @@ func runChatEnd(ctx *Context, args []string, deps chatDeps) error {
 	if err != nil {
 		return err
 	}
+	out := ctx.Command.OutOrStdout()
+	if runErr != nil {
+		conversation, err := service.Conversation(ctx, target)
+		if err != nil {
+			return errors.Join(runErr, err)
+		}
+		_, err = fmt.Fprintln(out, chatState(target.Step, conversation))
+		return errors.Join(runErr, err)
+	}
 	outcome := "DAG-run remains waiting"
 	switch {
 	case resumer.queued:
@@ -178,8 +187,8 @@ func runChatEnd(ctx *Context, args []string, deps chatDeps) error {
 	case result.Resumed:
 		outcome = "DAG-run resumed"
 	}
-	_, err = fmt.Fprintf(ctx.Command.OutOrStdout(), "Ended the chat of step %s; %s.\n", target.Step, outcome)
-	return errors.Join(runErr, err)
+	_, err = fmt.Fprintf(out, "Ended the chat of step %s; %s.\n", target.Step, outcome)
+	return err
 }
 
 // runChatResume runs the retry that the action of result admitted. A retry

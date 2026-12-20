@@ -198,11 +198,14 @@ Rules:
 - `send` and `end` accept and refuse what the `POST` endpoints accept and
   refuse, with the same reasons, and write the same audit entries when
   audit logging is enabled, as the local OS user. The entry is written when
-  the action is stored, before the resumed run starts.
+  the action is applied, not when the resumed run ends.
 - When the run resumes, `send` and `end` run its retry in the foreground
   until the run waits again or finishes. `send` then prints the reply of the
   turn it ran and the state of the step. A root DAG-run whose queue is
-  configured is queued for resume instead, and the command says so.
+  configured, or that runs on a worker, is queued for resume instead, and
+  the command says so. A resume that must run on a worker and cannot be
+  queued, such as a sub DAG-run or a root that resumes through the step
+  that calls one, is refused and leaves the step as it was.
 - A resumed sub DAG-run whose chat ended, with no step waiting, resumes with
   the root DAG-run that waits on it, so that the root takes its outcome.
 - A retry that fails before it starts the run leaves the step waiting for a

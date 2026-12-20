@@ -190,7 +190,8 @@ func projectManagerOptions(cfg *config.Config, p project.Project) ([]runtime.Man
 func takesDAGFile(commandName string) bool {
 	switch commandName {
 	case "start", "enqueue", "dry", "restart", "retry", "stop", "status", "history",
-		"validate", "rm", "cleanup", "backfill start", "backfill ls", "calendar fires":
+		"validate", "rm", "cleanup", "backfill start", "backfill ls", "calendar fires",
+		"chat show", "chat send", "chat end":
 		return true
 	default:
 		return false
