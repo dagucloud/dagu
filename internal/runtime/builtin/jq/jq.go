@@ -4,6 +4,7 @@
 package jq
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -239,7 +241,7 @@ func (e *jq) Run(_ context.Context) error {
 				_, _ = fmt.Fprintln(e.stdout, strconv.FormatFloat(v, 'f', -1, 64))
 			default:
 				// For arrays/objects or other types, marshal to JSON
-				val, err := json.Marshal(v)
+				val, err := jsonutil.MarshalUnescaped(v)
 				if err != nil {
 					_, _ = fmt.Fprintf(e.stderr, "failed to marshal jq output: %v", err)
 					continue
@@ -259,7 +261,13 @@ func (e *jq) Run(_ context.Context) error {
 			}
 		} else {
 			// In non-raw mode, use JSON formatting
-			val, err := json.MarshalIndent(v, "", "    ")
+			val, err := jsonutil.MarshalUnescaped(v)
+			if err == nil {
+				var indented bytes.Buffer
+				if err = json.Indent(&indented, val, "", "    "); err == nil {
+					val = indented.Bytes()
+				}
+			}
 			if err != nil {
 				_, _ = fmt.Fprintf(e.stderr, "failed to marshal jq output: %v", err)
 				continue
