@@ -498,10 +498,17 @@ export class SSEManager {
 
     topicEntry.subscribers.set(subscriberId, callbacks);
 
-    if (isNewTopic) {
-      this.handleTopicAdded(conn, topic);
-    } else {
-      this.ensureConnected(conn);
+    try {
+      if (isNewTopic) {
+        this.handleTopicAdded(conn, topic);
+      } else {
+        this.ensureConnected(conn);
+      }
+    } catch (error) {
+      // The caller gets no unsubscribe when the stream cannot open, so the
+      // subscription must not outlive this call.
+      this.unsubscribe(key, topic, subscriberId);
+      throw error;
     }
 
     callbacks.onStateChange(buildTopicState(conn, topic, topicEntry));

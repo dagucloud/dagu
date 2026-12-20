@@ -1369,6 +1369,25 @@ describe('SSEManager', () => {
       expect(MockEventSource.instances).toHaveLength(instancesBefore);
     });
 
+    // A subscription that throws hands its caller no unsubscribe, as when
+    // the page has no EventSource, so its topic must not open a stream later.
+    it('keeps no topic of a subscription whose stream could not open', () => {
+      const manager = new SSEManager();
+      vi.stubGlobal('EventSource', undefined);
+      expect(() =>
+        manager.subscribeTopic('dag:test.yaml', 'local', '/api/v1', {
+          onData: () => undefined,
+          onStateChange: () => undefined,
+        })
+      ).toThrow();
+
+      vi.stubGlobal('EventSource', MockEventSource);
+      window.dispatchEvent(new Event('online'));
+      expect(MockEventSource.instances).toHaveLength(0);
+
+      manager.disposeAll();
+    });
+
     it('clears lastEventId when a reconnect receives a new server epoch before any snapshot', async () => {
       const manager = new SSEManager();
       const unsubscribe = manager.subscribeTopic(
