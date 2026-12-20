@@ -162,6 +162,7 @@ func registerClosingExecutor(t *testing.T) (string, *closingExecutor) {
 // as executors such as dag.run do.
 type reportedStatusExecutor struct {
 	status ir.NodeStatus
+	err    error
 }
 
 func (reportedStatusExecutor) SetStdout(io.Writer) {}
@@ -173,17 +174,25 @@ func (reportedStatusExecutor) Run(context.Context) error { return nil }
 func (reportedStatusExecutor) Kill(os.Signal) error { return nil }
 
 func (e reportedStatusExecutor) DetermineNodeStatus() (ir.NodeStatus, error) {
-	return e.status, nil
+	return e.status, e.err
 }
 
 func registerReportedStatusExecutor(t *testing.T, status ir.NodeStatus) string {
+	t.Helper()
+
+	return registerReportedResultExecutor(t, status, nil)
+}
+
+// registerReportedResultExecutor registers an executor that reports status
+// and err as its result.
+func registerReportedResultExecutor(t *testing.T, status ir.NodeStatus, err error) string {
 	t.Helper()
 
 	executorType := "test-reported-status-" + uuid.Must(uuid.NewV7()).String()
 	runtimeexec.RegisterExecutor(
 		executorType,
 		func(context.Context, ir.Step) (runtimeexec.Executor, error) {
-			return reportedStatusExecutor{status: status}, nil
+			return reportedStatusExecutor{status: status, err: err}, nil
 		},
 		nil,
 		registry.ExecutorCapabilities{},
@@ -997,22 +1006,41 @@ func TestRunner(t *testing.T) {
 			})
 		}
 	})
-	t.Run("FailOnReportedWaiting", func(t *testing.T) {
+	t.Run("FailOnReportedResult", func(t *testing.T) {
 		t.Parallel()
-		r := setupRunner(t)
 
-		// A dag.run child that waits for approval has no result yet, so
-		// fail_on does not fail its step.
-		plan := r.newPlan(t,
-			newStep("1",
-				withExecutorType(registerReportedStatusExecutor(t, ir.NodeWaiting)),
-				withFailOn(ir.FailOn{ExitCode: []int{0}}),
-			),
-		)
+		// fail_on judges only a result that its executor reports as a
+		// success. A dag.run child that waits for approval, whose
+		// precondition is not met, or that fails unsettled keeps its result,
+		// and the unsettled failure is not retried.
+		for _, tc := range []struct {
+			name    string
+			status  ir.NodeStatus
+			err     error
+			wantRun ir.Status
+		}{
+			{name: "Waiting", status: ir.NodeWaiting, wantRun: ir.Waiting},
+			{name: "Skipped", status: ir.NodeSkipped, wantRun: ir.Succeeded},
+			{name: "UnsettledFailure", status: ir.NodeFailed, err: runtimeexec.Unsettled(errors.New("child run rejected")), wantRun: ir.Failed},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				r := setupRunner(t)
 
-		result := plan.assertRun(t, ir.Waiting)
+				plan := r.newPlan(t,
+					newStep("1",
+						withExecutorType(registerReportedResultExecutor(t, tc.status, tc.err)),
+						withFailOn(ir.FailOn{ExitCode: []int{0}}),
+						withRetryPolicy(1, 0),
+					),
+				)
 
-		result.assertNodeStatus(t, "1", ir.NodeWaiting)
+				result := plan.assertRun(t, tc.wantRun)
+
+				result.assertNodeStatus(t, "1", tc.status)
+				require.Zero(t, result.nodeByName(t, "1").State().RetryCount)
+			})
+		}
 	})
 	t.Run("FailOnOutputCaptureError", func(t *testing.T) {
 		t.Parallel()

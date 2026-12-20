@@ -222,10 +222,11 @@ func (n *Node) failOnError(cmd executor.Executor, exitCode int) error {
 	if runsOnEachNode(step) {
 		return nil
 	}
-	// An executor that reports the step waiting, as dag.run does for a child
-	// waiting on approval, has no result yet for fail_on to judge.
+	// fail_on judges only a result that its executor reports as a success. A
+	// step that it reports waiting, skipped, or failed, as dag.run does for
+	// its child run, keeps that status and error.
 	if determiner, ok := cmd.(executor.NodeStatusDeterminer); ok {
-		if status, err := determiner.DetermineNodeStatus(); err == nil && status == ir.NodeWaiting {
+		if status, err := determiner.DetermineNodeStatus(); err != nil || !status.IsSuccess() {
 			return nil
 		}
 	}

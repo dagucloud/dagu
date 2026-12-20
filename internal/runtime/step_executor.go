@@ -197,8 +197,8 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		return outputErr
 	}
 
-	// A step failed by fail_on stays failed whatever status its executor
-	// reports.
+	// A step failed by fail_on stays failed, though its executor reports
+	// success.
 	var statusErr error
 	if failOnErr == nil {
 		statusErr = node.determineNodeStatus(cmd)
