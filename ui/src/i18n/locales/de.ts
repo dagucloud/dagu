@@ -720,6 +720,8 @@ export const baseGerman = {
   'End of queued items': 'Ende der wartenden Einträge',
   'End of results': 'Ende der Ergebnisse',
   Endpoint: 'Endpunkt',
+  'Adds this run to the queue so it starts when capacity is available. Uncheck to start it immediately.':
+    'Fügt diesen Lauf der Warteschlange hinzu, sodass er startet, sobald Kapazität verfügbar ist. Haken entfernen, um ihn sofort zu starten.',
   Enqueue: 'Einreihen',
   'Enqueue workflow': 'Ablauf einreihen',
   'Enqueuing...': 'Wird eingereiht …',

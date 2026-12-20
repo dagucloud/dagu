@@ -727,6 +727,8 @@ export const baseFrench = {
   'End of queued items': 'Fin des éléments en file d’attente',
   'End of results': 'Fin des résultats',
   Endpoint: 'Point de terminaison',
+  'Adds this run to the queue so it starts when capacity is available. Uncheck to start it immediately.':
+    'Ajoute cette exécution à la file d’attente afin qu’elle démarre dès qu’une capacité est disponible. Décochez pour la démarrer immédiatement.',
   Enqueue: 'Mettre en file d’attente',
   'Enqueue workflow': 'Mettre le workflow en file d’attente',
   'Enqueuing...': 'Mise en file d’attente…',

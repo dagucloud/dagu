@@ -705,6 +705,8 @@ export const baseEnglish = {
   'End of queued items': 'End of queued items',
   'End of results': 'End of results',
   Endpoint: 'Endpoint',
+  'Adds this run to the queue so it starts when capacity is available. Uncheck to start it immediately.':
+    'Adds this run to the queue so it starts when capacity is available. Uncheck to start it immediately.',
   Enqueue: 'Enqueue',
   'Enqueue workflow': 'Enqueue workflow',
   'Enqueuing...': 'Enqueuing...',
