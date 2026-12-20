@@ -997,6 +997,36 @@ func TestJQExecutor_RespectsContextCancellation(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
+// cancelOnWrite cancels a context on its first write, so a query is canceled
+// after it has started producing output.
+type cancelOnWrite struct{ cancel context.CancelFunc }
+
+func (w cancelOnWrite) Write(p []byte) (int, error) {
+	w.cancel()
+	return len(p), nil
+}
+
+// Cancels after the first output, so the running query and not the check
+// before it must observe the context.
+func TestJQExecutor_StopsWhenCanceledMidRun(t *testing.T) {
+	t.Parallel()
+
+	step := ir.Step{
+		Commands:       []ir.CommandEntry{{CmdWithArgs: "range(10000)"}},
+		Script:         `null`,
+		ExecutorConfig: ir.ExecutorConfig{Type: "jq", Config: map[string]any{"raw": true}},
+	}
+	exec, err := newJQ(context.Background(), step)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	exec.SetStdout(cancelOnWrite{cancel: cancel})
+	exec.SetStderr(io.Discard)
+
+	require.ErrorIs(t, exec.Run(ctx), context.Canceled)
+}
+
 func TestJQExecutor_DefaultStderrDoesNotPanicOnMarshalError(t *testing.T) {
 	t.Parallel()
 
