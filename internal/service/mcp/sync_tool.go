@@ -557,8 +557,9 @@ func parseSyncItems(value json.RawMessage) ([]gitsync.ItemRevision, *syncToolErr
 			if err := json.Unmarshal(field, target); err != nil {
 				return nil, syncInputError(fmt.Sprintf("items[%d].%s must be a string.", i, key), syncFieldItems)
 			}
+			*target = strings.TrimSpace(*target)
 		}
-		if strings.TrimSpace(item.ID) == "" || strings.TrimSpace(item.Revision) == "" {
+		if item.ID == "" || item.Revision == "" {
 			return nil, syncInputError(fmt.Sprintf("items[%d] needs id and revision.", i), syncFieldItems)
 		}
 		items = append(items, item)

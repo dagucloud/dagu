@@ -153,11 +153,12 @@ file adds:
   `kind`, `status`, and `revision`. It pages with `cursor` and `limit`, as
   other list targets do.
 - `target=sync_item` with `item=<id>` returns the item's `status`,
-  `revision`, and three versions: `base`, the content git sync last synced;
-  `local`; and, for a conflict, `remote`, with `remoteCommit`,
-  `remoteAuthor`, and `remoteMessage`. `base` is read from the clone at the
-  item's base commit, and is left out when the clone lacks it. A binary
-  item gives sizes instead of content.
+  `revision`, `local`, and `remote`, the branch's version: the version last
+  synced, or for a conflict the remote's, with `remoteCommit`,
+  `remoteAuthor`, and `remoteMessage`. A conflict also has `base`, the
+  version both sides started from, read at the item's base commit and left
+  out when the clone lacks it. A binary item gives sizes instead of
+  content.
 
 ### `dagu_sync`
 
@@ -229,8 +230,10 @@ refused, so a caller cannot write them.
 
 Preview runs steps 1 to 3 and fetches the branch. It returns the operation
 of each item, a unified diff of each item cut at 64 KiB in all, the message
-with its trailers, the branch, and `behind`: how many commits the remote has
-that the clone lacks, and which listed items they change. It writes nothing.
+with its trailers, the branch, and `remote`: the remote's commit, `behind`,
+whether the clone lacks it, and which listed items the commits it lacks
+change. The clone is shallow, so `behind` does not count commits. It
+writes nothing.
 
 Apply returns `committed`, `commit`, `branch`, the operation of each item,
 and `commitUrl` for a repository on github.com.
