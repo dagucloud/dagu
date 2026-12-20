@@ -1,0 +1,41 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package cmd
+
+import (
+	"cmp"
+	"context"
+	"math"
+
+	"github.com/dagucloud/dagu/v2/internal/cloudreport"
+	"github.com/dagucloud/dagu/v2/internal/pagination"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+)
+
+// cloudReportDAGs lists the DAGs of a DAG store for the reports to Dagu
+// Console, as the DAG list of the web UI finds them.
+type cloudReportDAGs struct {
+	dags *persis.DAGRepository
+}
+
+var _ cloudreport.DAGFiles = cloudReportDAGs{}
+
+// DAGFiles returns each DAG kept in a file, with the file as listed.
+func (d cloudReportDAGs) DAGFiles(ctx context.Context) ([]cloudreport.DAGFile, error) {
+	paginator := pagination.NewPaginator(1, math.MaxInt)
+	result, _, err := d.dags.List(ctx, persis.DAGListOptions{Paginator: &paginator})
+	if err != nil {
+		return nil, err
+	}
+	files := make([]cloudreport.DAGFile, 0, len(result.Items))
+	for _, item := range result.Items {
+		if item.Location == "" {
+			continue
+		}
+		files = append(files, cloudreport.DAGFile{
+			Name: cmp.Or(item.Name, item.ID), Path: item.Location, Size: item.FileSize, ModTime: item.FileModTime,
+		})
+	}
+	return files, nil
+}

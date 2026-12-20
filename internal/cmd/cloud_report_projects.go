@@ -67,6 +67,7 @@ func (p *reportedProjects) list() ([]cloudreport.Project, bool) {
 			runs := projectRuns{stores: stores}
 			entry.Statuses, entry.Runs = runs, runs
 			entry.Schedules, entry.Procs = stores.SchedulerStateStore, stores.ProcRepository
+			entry.DAGs = cloudReportDAGs{dags: stores.DAGRepository}
 			if queues := stores.OwnQueueStore(); queues != nil {
 				entry.Queues = queues
 			}

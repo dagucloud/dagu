@@ -70,7 +70,9 @@ type Reporter struct {
 	// events is nil when reports carry no runs.
 	events *eventFeed
 	// projects is set while projects are on; reports then speak protocol 3.
-	projects  func() ([]Project, bool)
+	projects func() ([]Project, bool)
+	// dags lists the DAGs while projects are off; nil leaves them out.
+	dags      DAGFiles
 	scheduler Scheduler
 	queues    Queues
 	// workers is nil when reports leave distributed workers out.
@@ -124,6 +126,9 @@ type Reporter struct {
 	// scheduleRead is the last read of every project's schedules, which
 	// reports reuse for projectSchedulesEvery.
 	scheduleRead scheduleRead
+	// inventory is the DAGs listed for reports, and what Dagu Console holds
+	// of them.
+	inventory dagInventory
 	// cpuFrom is when the newest CPU sample the last accepted report
 	// averaged was taken, so the next one averages the samples after it;
 	// cpuBuilt is that time for the report in flight.
@@ -142,10 +147,12 @@ type Reporter struct {
 // nil or the license is on free monitoring, how many distributed workers
 // send heartbeats; and also, at runs, the finished and in-progress DAG runs
 // that events configures, the scheduled DAGs with what came of their latest
-// slots, the queues that queues reads, and those workers. Schedules are sent
-// by the process that reports the events. Choosing off stops a report in
-// flight. Finished runs are sent even while Dagu Console pauses storing
-// them; monitoring shows until when.
+// slots, the queues that queues reads, and those workers, and, when Dagu
+// Console holds a different list or one an hour old, every DAG with the
+// SHA-256 of its file. Schedules and DAGs are sent by the process that
+// reports the events. Choosing off stops a report in flight. Finished runs
+// are sent even while Dagu Console pauses storing them; monitoring shows
+// until when.
 //
 // Runs that finish below runs are never sent, even when runs is chosen again
 // after a restart. When Dagu Console answers that the server's license
@@ -181,6 +188,7 @@ func Start(
 	r := newReporter(credentials, registry, monitoring)
 	r.events = newEventFeed(events, projects)
 	r.projects = projects
+	r.dags = events.DAGs
 	r.scheduler = scheduler
 	r.queues = queues
 	r.workers = workers
@@ -474,6 +482,7 @@ func (r *Reporter) report(ctx context.Context) time.Duration {
 		if accepted.LicenseRefresh {
 			r.refreshLicense(ctx)
 		}
+		r.inventory.accept(creds.ServerID, r.now())
 		more := r.events.acknowledge(ctx, accepted.Ack)
 		if r.changed(outcome{kind: outcomeAccepted}) {
 			logger.Info(ctx, "Reporting server health to Dagu Console", tag.URL(creds.CloudURL))
@@ -661,6 +670,11 @@ type reportRequest struct {
 	ServiceDAGs      *[]serviceDAGEntry `json:"service_dags,omitempty"`
 	ServiceDAGsTotal *int               `json:"service_dags_total,omitempty"`
 	Audit            *auditReport       `json:"audit,omitempty"`
+	// DAGs lists every DAG, up to the limits, and DAGsTotal counts them all.
+	// Both are left out while Dagu Console holds the same list, and while
+	// the DAGs are unknown; an empty list says the server has none.
+	DAGs      []inventoryEntry `json:"dags,omitzero"`
+	DAGsTotal *int             `json:"dags_total,omitempty"`
 }
 
 // auditReport is what waits to go to Dagu Console at the audit level. The
@@ -833,6 +847,16 @@ func (r *Reporter) send(ctx context.Context, creds license.CloudCredentials, lev
 				level.ReportsRuns())
 		}
 		report.Audit = r.readAudit(ctx)
+		// Last, so the DAGs take the room the rest of the report leaves.
+		if level.ReportsRuns() && r.events.reports() {
+			if err := r.fillInventory(ctx, &report, now); err != nil {
+				return nil, fmt.Errorf("failed to marshal report: %w", err)
+			}
+		} else {
+			r.inventory.forget()
+		}
+	} else {
+		r.inventory.forget()
 	}
 	data, err := json.Marshal(report)
 	if err != nil {

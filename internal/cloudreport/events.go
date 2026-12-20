@@ -112,6 +112,10 @@ type Events struct {
 	// Services reads the service DAGs, which reports list as services and
 	// whose runs they never carry. A nil Services lists none.
 	Services ServiceDAGs
+	// DAGs lists the server's DAGs while projects are off; while they are
+	// on, reports list each project's DAGs instead. A nil DAGs leaves the
+	// DAGs out.
+	DAGs DAGFiles
 	// RunKeySet says the configuration sets a run key. Taking the lease then
 	// warns that the key goes unused, since the data directory's runs report
 	// through this process.

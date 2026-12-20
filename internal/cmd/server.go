@@ -681,7 +681,7 @@ func serverReportsRuns(cfg *config.Config) func() bool {
 
 // cloudReportEvents configures the DAG runs that reports to Dagu Console carry
 // at the runs level: finished runs from the event store, runs in progress
-// followed through it, and the service DAGs, listed as services. A reporter below runs uses them only to discard where
+// followed through it, the service DAGs, listed as services, and every DAG. A reporter below runs uses them only to discard where
 // they stopped being reported. It configures none while the event store is
 // disabled.
 func cloudReportEvents(ctx *Context) cloudreport.Events {
@@ -701,6 +701,7 @@ func cloudReportEvents(ctx *Context) cloudreport.Events {
 			dags: ctx.Persistence.DAGRepository, runs: ctx.Persistence.DAGRunRepository, history: ctx.DAGRunMgr,
 			backoff: ctx.Persistence.RestartBackoffStore, pause: ctx.Persistence.SchedulerPauseStore,
 		},
+		DAGs:      cloudReportDAGs{dags: ctx.Persistence.DAGRepository},
 		RunKeySet: ctx.Config.Cloud.RunKey != "",
 	}
 }
