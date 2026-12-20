@@ -117,8 +117,9 @@ steps:
 	}, warnings)
 }
 
-// with.namespace of a state step is the deprecated name of with.store. A
-// custom action can have a key namespace of its own.
+// The key namespace of a state step is the deprecated name of store, in an
+// action step, a padded action, and a legacy step. A custom action can have
+// a key namespace of its own.
 func TestDeprecatedSyntaxWarningsStateNamespace(t *testing.T) {
 	t.Parallel()
 
@@ -128,6 +129,17 @@ steps:
     action: state.get
     with:
       scope: custom
+      namespace: orders
+      key: cursor
+  - id: padded
+    action: " state.get "
+    with:
+      namespace: orders
+      key: cursor
+  - id: legacy
+    type: state
+    command: get
+    config:
       namespace: orders
       key: cursor
   - id: save
@@ -145,6 +157,11 @@ steps:
 
 	require.Equal(t, []string{
 		"Step \"load\": with.namespace is deprecated. Use with.store.",
+		"Step \"padded\": with.namespace is deprecated. Use with.store.",
+		"Step \"legacy\": command is deprecated. Use run.",
+		"Step \"legacy\": config is deprecated. Use with.",
+		"Step \"legacy\": type is deprecated. Use action.",
+		"Step \"legacy\": config.namespace is deprecated. Use config.store.",
 	}, warnings)
 }
 
