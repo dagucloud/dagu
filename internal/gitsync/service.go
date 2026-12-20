@@ -706,7 +706,9 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 					// and conflicts with a newer one.
 					if repoHash != itemState.LastSyncedHash ||
 						(isFileKind(item.kind) && remoteExecutable != itemState.LastSyncedExecutable) {
-						s.markDeletionConflict(itemState, pullResult.CurrentCommit, remoteExecutable)
+						if !s.keepsRemoteConflict(itemState, item.repoPath, pullResult.CurrentCommit) {
+							s.markDeletionConflict(itemState, pullResult.CurrentCommit, remoteExecutable)
+						}
 						conflicts = append(conflicts, item.id)
 					}
 					return false, nil
@@ -784,12 +786,18 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 				(isFileKind(item.kind) && localExecutable != itemState.LastSyncedExecutable)
 			if localChanged {
 				if remoteChanged {
+					remoteCommit := pullResult.CurrentCommit
 					var remoteAuthor, remoteMessage string
-					if commitInfo, err := s.gitClient.GetCommitInfo(pullResult.CurrentCommit); err == nil && commitInfo != nil {
+					now := time.Now()
+					detectedAt := &now
+					if s.keepsRemoteConflict(itemState, item.repoPath, remoteCommit) {
+						remoteCommit = itemState.RemoteCommit
+						remoteAuthor, remoteMessage = itemState.RemoteAuthor, itemState.RemoteMessage
+						detectedAt = itemState.ConflictDetectedAt
+					} else if commitInfo, err := s.gitClient.GetCommitInfo(remoteCommit); err == nil && commitInfo != nil {
 						remoteAuthor = commitInfo.Author
 						remoteMessage = commitInfo.Message
 					}
-					now := time.Now()
 					baseCommit := pullResult.PreviousCommit
 					lastHash := repoHash
 					lastSyncedAt := (*time.Time)(nil)
@@ -811,10 +819,10 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 						LastSyncedExecutable: lastExecutable,
 						LocalExecutable:      localExecutable,
 						RemoteExecutable:     remoteExecutable,
-						RemoteCommit:         pullResult.CurrentCommit,
+						RemoteCommit:         remoteCommit,
 						RemoteAuthor:         remoteAuthor,
 						RemoteMessage:        remoteMessage,
-						ConflictDetectedAt:   &now,
+						ConflictDetectedAt:   detectedAt,
 					}
 					if fi, err := os.Stat(localPath); err == nil {
 						updateStatCache(state.Items[item.id], fi, checkedAt)
@@ -1078,7 +1086,11 @@ func (s *serviceImpl) syncRemoteDeletes(ctx context.Context, state *State, repoF
 			deleted = append(deleted, itemID)
 			continue
 		}
-		s.markRemoteDeleteConflict(itemState, remoteCommit)
+		if itemState.Status != StatusConflict || !itemState.RemoteDeleted {
+			// A conflict with the deletion keeps the commit that deleted the
+			// item, which a publish names in resolves.
+			s.markRemoteDeleteConflict(itemState, remoteCommit)
+		}
 		conflicts = append(conflicts, itemID)
 	}
 	return deleted, conflicts, nil
@@ -1098,6 +1110,26 @@ func (s *serviceImpl) markDeletionConflict(itemState *SyncItemState, remoteCommi
 	itemState.RemoteDeleted = false
 	itemState.RemoteExecutable = remoteExecutable
 	s.recordRemoteConflict(itemState, remoteCommit)
+}
+
+// keepsRemoteConflict reports whether the conflict that itemState records
+// stays as it is through a pull of commit: commit holds the item's file at
+// repoPath as the conflict's remote commit does. The conflict then keeps
+// that commit, which a publish names in resolves, so a commit that left the
+// item alone does not refuse a resolution made before it.
+func (s *serviceImpl) keepsRemoteConflict(itemState *SyncItemState, repoPath, commit string) bool {
+	if itemState == nil || !itemState.inConflict() || itemState.RemoteDeleted || itemState.RemoteCommit == "" {
+		return false
+	}
+	recorded, err := s.gitClient.fileAtCommit(repoPath, itemState.RemoteCommit)
+	if err != nil {
+		return false
+	}
+	current, err := s.gitClient.fileAtCommit(repoPath, commit)
+	if err != nil {
+		return false
+	}
+	return recorded.Hash == current.Hash && recorded.Mode == current.Mode
 }
 
 // recordRemoteConflict records remoteCommit as the remote change that the

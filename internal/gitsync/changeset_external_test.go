@@ -127,6 +127,61 @@ func TestPublishChangesRemoteAheadThenPull(t *testing.T) {
 	assert.Equal(t, result.Commit, env.remoteHead(t).Hash.String())
 }
 
+// A pull keeps a conflict's remote commit while the branch leaves the item
+// as the conflict recorded it, so a resolution of the conflict publishes
+// after the pull that remote_ahead asks for, as the same call.
+func TestPublishChangesResolvesAfterUnrelatedPull(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]func(t *testing.T, env changeSetTest) string{
+		"Edit": func(t *testing.T, env changeSetTest) string {
+			remote := env.conflict(t)
+			env.writeDAG(t, "a", "steps: [merged]\n")
+			return remote
+		},
+		"LocalDeletion": func(t *testing.T, env changeSetTest) string {
+			require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "a.yaml")))
+			remote := commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "a.yaml", "steps: [remote edit]\n", "remote edit")
+			env.push(t)
+			_, err := env.svc.Pull(env.ctx)
+			require.NoError(t, err)
+			return remote.String()
+		},
+		"RemoteDeletion": func(t *testing.T, env changeSetTest) string {
+			env.writeDAG(t, "a", "steps: [local edit]\n")
+			remote := removePullExternalTestFile(t, env.seedRepo, "a.yaml", "remove a")
+			env.push(t)
+			_, err := env.svc.Pull(env.ctx)
+			require.NoError(t, err)
+			return remote.String()
+		},
+	}
+	for name, setup := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			env := newChangeSetTest(t)
+			items := []gitsync.ItemRevision{{ID: "a", Resolves: setup(t, env)}}
+			items[0].Revision = env.revisions(t, "a")[0].Revision
+			change := gitsync.ChangeSet{Items: items, Message: "Settle a"}
+			commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "b.yaml", "steps: [b]\n", "edit b")
+			env.push(t)
+			_, err := env.svc.PublishChanges(env.ctx, change)
+			_, ok := errors.AsType[*gitsync.RemoteAheadError](err)
+			require.True(t, ok, "error = %v", err)
+
+			_, err = env.svc.Pull(env.ctx)
+			require.NoError(t, err)
+			_, err = env.svc.PublishChanges(env.ctx, change)
+
+			require.NoError(t, err)
+			status, err := env.svc.GetStatus(env.ctx)
+			require.NoError(t, err)
+			assert.Zero(t, status.Counts.Conflict)
+		})
+	}
+}
+
 // A pull keeps the deletion of a renamed item pending, so the rename that
 // remote_ahead refused publishes after the pull it asks for. The remote's
 // new file has the renamed item's content, which must not pass for a move
