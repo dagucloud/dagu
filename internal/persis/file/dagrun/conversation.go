@@ -52,9 +52,6 @@ const (
 	conversationFileMode     = 0o600
 	conversationDirMode      = 0o700
 	conversationLockInterval = 50 * time.Millisecond
-	// conversationNewDirPattern names a conversation's directory until it
-	// is restricted to its owner.
-	conversationNewDirPattern = ".new-*"
 	// conversationKeyHashLen and fileKeyLen are the hex digits of SHA-256
 	// that name a conversation's directory and a stored file.
 	conversationKeyHashLen = 16
@@ -147,8 +144,12 @@ func (c *conversation) StartTurn(ctx context.Context, req dagrun.StartTurnReques
 		return dagrun.ConversationHead{}, err
 	}
 	if head.Turns == 0 && head.Active == nil {
-		// The first head of a conversation names its directories, so their
-		// entries reach stable storage first.
+		// Before the first head, the conversation's directory is limited to
+		// its owner, and its entries reach stable storage. A start that
+		// fails here writes no head, so the next start does both again.
+		if err := fileutil.MkdirPrivate(c.dir); err != nil {
+			return dagrun.ConversationHead{}, fmt.Errorf("restrict conversation %q: %w", c.name, err)
+		}
 		if err := c.syncEntries(); err != nil {
 			return dagrun.ConversationHead{}, err
 		}
@@ -567,43 +568,20 @@ func (c *conversation) writeHead(head headRecord) error {
 	return nil
 }
 
-// create creates the conversation's directory, usable by its owner only.
-// The directory appears only once it is restricted, so no start uses one
-// that another start has yet to restrict. It fails once the run's directory
-// is gone, so that a conversation opened before its run was deleted cannot
-// bring the run's directory back.
+// create creates the conversation's directory. It fails once the run's
+// directory is gone, so that a conversation opened before its run was
+// deleted cannot bring the run's directory back.
 func (c *conversation) create() error {
-	parent := filepath.Dir(c.dir)
-	if err := os.Mkdir(parent, conversationDirMode); err != nil && !errors.Is(err, os.ErrExist) {
-		return c.createError(err)
-	}
-	if fileutil.IsDir(c.dir) {
-		return nil
-	}
-	tmp, err := os.MkdirTemp(parent, conversationNewDirPattern)
-	if err != nil {
-		return c.createError(err)
-	}
-	if err := fileutil.MkdirPrivate(tmp); err != nil {
-		_ = fileutil.RemoveAll(tmp)
-		return fmt.Errorf("restrict conversation %q: %w", c.name, err)
-	}
-	if err := fileutil.Rename(tmp, c.dir); err != nil {
-		_ = fileutil.RemoveAll(tmp)
-		if fileutil.IsDir(c.dir) {
-			// Another start created it first.
-			return nil
+	for _, dir := range []string{filepath.Dir(c.dir), c.dir} {
+		err := os.Mkdir(dir, conversationDirMode)
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%w: the run of conversation %q is gone", dagrun.ErrDAGRunIDNotFound, c.name)
 		}
-		return c.createError(err)
+		if err != nil && !errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("create conversation %q: %w", c.name, err)
+		}
 	}
 	return nil
-}
-
-func (c *conversation) createError(err error) error {
-	if errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("%w: the run of conversation %q is gone", dagrun.ErrDAGRunIDNotFound, c.name)
-	}
-	return fmt.Errorf("create conversation %q: %w", c.name, err)
 }
 
 // syncEntries puts the entries of the conversation's directory and of the
