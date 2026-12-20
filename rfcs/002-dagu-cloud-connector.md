@@ -463,6 +463,9 @@ the stamp, and on every listing when the store gives no modification time.
 A listing is dropped, and made again for the next report, when a file
 changed between the listing and its read. A project whose stores cannot be
 opened leaves the DAGs out of reports, rather than listing it with none.
+The list holds the DAGs the server itself lists, as its DAG list in the web
+UI does: a DAG in a directory that cannot be read, or whose file cannot be
+read, is left out until a later listing reads it.
 
 `active` lists the runs in progress, with `status` `queued`, `running`, or
 `waiting` and the same fields up to `started_at`: at most 200, the most
