@@ -563,6 +563,9 @@ type eventFeed struct {
 	maxRuns int
 
 	held bool
+	// term counts the times this process took the lease, so that what
+	// was sent under one term is not taken to hold under a later one.
+	term int
 	// loaded reports that state was read or written under the lease.
 	loaded bool
 	state  eventState
@@ -693,6 +696,7 @@ func (f *eventFeed) hold(ctx context.Context) bool {
 	switch {
 	case err == nil:
 		f.held, f.standby = true, false
+		f.term++
 		f.recovered(warnLease, warnLeaseLost)
 		logger.Info(ctx, "This process reports DAG-run events to Dagu Console")
 		if f.runKeySet {
@@ -1129,6 +1133,15 @@ func (f *eventFeed) stopRebuild() {
 // lease.
 func (f *eventFeed) reports() bool {
 	return f != nil && f.loaded
+}
+
+// leaseTerm is the term of the lease this process holds, or of the last it
+// held.
+func (f *eventFeed) leaseTerm() int {
+	if f == nil {
+		return 0
+	}
+	return f.term
 }
 
 // fill adds the prepared finished runs, the runs in progress with their

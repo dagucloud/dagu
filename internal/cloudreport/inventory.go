@@ -121,14 +121,19 @@ type dagInventory struct {
 	// it was made.
 	listed   *inventory
 	listedAt time.Time
-	// sending is the digest of the DAGs the report in flight carries; empty
-	// when it carries none.
-	sending string
+	// sending is the digest of the DAGs the report in flight carries, empty
+	// when it carries none, and sendingTerm the event lease term it was
+	// built under.
+	sending     string
+	sendingTerm int
 	// held is the digest of the DAGs the last accepted report carried,
-	// heldBy the server it reported as, and heldAt when it was accepted.
-	held   string
-	heldBy string
-	heldAt time.Time
+	// heldBy the server it reported as, heldTerm the event lease term it
+	// was sent under, and heldAt when it was accepted. A later term sends
+	// the DAGs whole, as another process may have reported them meanwhile.
+	held     string
+	heldBy   string
+	heldTerm int
+	heldAt   time.Time
 }
 
 // fillInventory lists the DAGs in report when Dagu Console holds a different
@@ -142,7 +147,9 @@ func (r *Reporter) fillInventory(ctx context.Context, report *reportRequest, now
 		dags, ok := r.listDAGs(ctx)
 		d.relist(ctx, dags, ok, now)
 	}
-	if d.listed == nil || (d.held == d.listed.digest && d.heldBy == report.ServerID && now.Sub(d.heldAt) < inventoryResend) {
+	term := r.events.leaseTerm()
+	if d.listed == nil || (d.held == d.listed.digest && d.heldBy == report.ServerID && d.heldTerm == term &&
+		now.Sub(d.heldAt) < inventoryResend) {
 		return nil
 	}
 	rest, err := json.Marshal(report)
@@ -154,7 +161,7 @@ func (r *Reporter) fillInventory(ctx context.Context, report *reportRequest, now
 	}
 	total := d.listed.total
 	report.DAGs, report.DAGsTotal = d.listed.entries, &total
-	d.sending = d.listed.digest
+	d.sending, d.sendingTerm = d.listed.digest, term
 	return nil
 }
 
@@ -164,15 +171,14 @@ func (d *dagInventory) accept(serverID string, now time.Time) {
 	if d.sending == "" {
 		return
 	}
-	d.held, d.heldBy, d.heldAt = d.sending, serverID, now
+	d.held, d.heldBy, d.heldTerm, d.heldAt = d.sending, serverID, d.sendingTerm, now
 }
 
 // forget drops what Dagu Console was told of the DAGs and the last listing,
 // so that the next report that may list them lists them anew. Fingerprints
 // are kept.
 func (d *dagInventory) forget() {
-	d.listed, d.listedAt = nil, time.Time{}
-	d.sending, d.held, d.heldBy, d.heldAt = "", "", "", time.Time{}
+	*d = dagInventory{fingerprints: d.fingerprints}
 }
 
 // listDAGs lists the server's DAG files while projects are off, and those of
@@ -220,6 +226,10 @@ func listProjectDAGs(ctx context.Context, store DAGFiles, project reportedProjec
 func (d *dagInventory) relist(ctx context.Context, dags []projectDAG, ok bool, now time.Time) {
 	d.listed, d.listedAt = nil, now
 	if !ok {
+		if ctx.Err() != nil {
+			// A report stopped mid-listing lists again next time.
+			d.listedAt = time.Time{}
+		}
 		return
 	}
 	fingerprints := make(map[fileStamp]string, len(dags))

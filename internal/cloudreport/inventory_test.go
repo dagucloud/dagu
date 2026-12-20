@@ -134,6 +134,8 @@ func TestInventoryFingerprintCache(t *testing.T) {
 	d.relist(stopped, unprojected(writeDAG(t, dir, "etl", "steps:\n  - run: twelve\n")), true, testClockStart)
 	assert.Nil(t, d.listed, "a report stopped mid-listing lists nothing")
 	assert.True(t, d.listedAt.IsZero())
+	d.relist(stopped, nil, false, testClockStart)
+	assert.True(t, d.listedAt.IsZero(), "nor does one stopped while the store lists")
 
 	require.NoError(t, os.Remove(changed.Path))
 	gone := changed
@@ -251,8 +253,8 @@ func TestInventoryAcrossProjects(t *testing.T) {
 }
 
 // A level below runs, even one no report is sent at, and a lost event
-// lease, even one taken again before the next report, forget what Dagu
-// Console holds, so the next report that may list the DAGs sends them whole.
+// lease, even one taken again before the next report, make the next report
+// that may list the DAGs send them whole.
 func TestInventoryForgotten(t *testing.T) {
 	t.Parallel()
 
@@ -270,15 +272,26 @@ func TestInventoryForgotten(t *testing.T) {
 	})
 	t.Run("lease lost", func(t *testing.T) {
 		t.Parallel()
-		dir := newEventDir(t)
-		holder := filemonitor.NewLease(dir.stateFile, nil)
-		require.NoError(t, holder.TryLock())
-		t.Cleanup(func() { _ = holder.Unlock() })
+		ctx := t.Context()
 		r := newReporter(newFakeConsole(t).credentials, nil, fixedLevel(config.ReportRuns))
-		r.events = newEventFeed(dir.events(), nil)
-		r.inventory = held
-		r.pollEvents(t.Context(), config.ReportRuns, true)
-		assert.Equal(t, dagInventory{}, r.inventory)
+		r.events = newEventFeed(newEventDir(t).events(), nil)
+		r.dags = &fakeDAGFiles{files: []DAGFile{writeDAG(t, t.TempDir(), "etl", "steps:\n  - run: etl\n")}}
+		sends := func() bool {
+			t.Helper()
+			r.pollEvents(ctx, config.ReportRuns, true)
+			require.True(t, r.events.reports())
+			report := reportRequest{ServerID: "srv-1"}
+			require.NoError(t, r.fillInventory(ctx, &report, testClockStart))
+			r.inventory.accept("srv-1", testClockStart)
+			return report.DAGs != nil
+		}
+
+		require.True(t, sends())
+		require.False(t, sends())
+		// The lease is lost and taken again before the next report.
+		require.NoError(t, r.events.lease.Unlock())
+		r.events.drop()
+		assert.True(t, sends(), "sent whole again")
 	})
 }
 
