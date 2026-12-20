@@ -121,23 +121,55 @@ func TestChatSubDAGRunOnWorker(t *testing.T) {
 }
 
 // dag.enqueue stores its child as a DAG-run of its own. Ending the chat of
-// the child resumes the child alone, under its own storage.
+// the child resumes the child alone, as a root: in the foreground, or
+// through its queue when one is configured.
 func TestChatEnqueuedSubDAGRun(t *testing.T) {
 	t.Parallel()
-	f := newChatFixture(t)
-	enqueue := &ir.Node{
-		Step:    ir.Step{Name: "enqueue"},
-		Status:  ir.NodeSucceeded,
-		SubRuns: []ir.SubDAGRun{{DAGRunID: chatTestChild.ID, DAGName: chatTestChild.Name}},
+	for name, queued := range map[string]bool{"foreground": false, "queue": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newChatFixture(t)
+			enqueue := &ir.Node{
+				Step:    ir.Step{Name: "enqueue"},
+				Status:  ir.NodeSucceeded,
+				SubRuns: []ir.SubDAGRun{{DAGRunID: chatTestChild.ID, DAGName: chatTestChild.Name}},
+			}
+			f.writeRun(t, chatTestRoot, ir.DAGRunRef{}, []*ir.Node{enqueue})
+			f.writeRun(t, chatTestChild, ir.DAGRunRef{}, chatTestNodes())
+			ctx := f.context(t, chatEndCommand(), chatTestChild.ID)
+			queueStore := &chatQueueStore{}
+			if queued {
+				ctx.Config.Queues = config.Queues{Enabled: true, Config: []config.QueueConfig{{Name: chatTestChild.Name}}}
+				ctx.Persistence.QueueStore = queueStore
+			}
+
+			require.NoError(t, runChatEnd(ctx, []string{"deploy"}, f.deps()))
+
+			if queued {
+				assert.Empty(t, f.specs)
+				assert.Equal(t, []ir.DAGRunRef{chatTestChild}, queueStore.enqueued)
+				assert.Equal(t, "Ended the chat of step plan; DAG-run queued for resume.\n", f.output.String())
+				return
+			}
+			require.Len(t, f.specs, 1)
+			assert.Contains(t, f.specs[0].Args, "--run-id=child-1")
+			assert.Equal(t, "Ended the chat of step plan; DAG-run resumed.\n", f.output.String())
+		})
 	}
-	f.writeRun(t, chatTestRoot, ir.DAGRunRef{}, []*ir.Node{enqueue})
-	f.writeRun(t, chatTestChild, ir.DAGRunRef{}, chatTestNodes())
+}
 
-	require.NoError(t, runChatEnd(f.context(t, chatEndCommand(), chatTestChild.ID), []string{"deploy"}, f.deps()))
+// A chat command finds the run of a library DAG by the path of its file, as
+// start records it: the step is found and is no chat step.
+func TestChatLibraryRun(t *testing.T) {
+	t.Parallel()
+	h := newProjectsHome(t, true)
+	path := h.write(t, "library/score.yaml", "steps:\n  - name: work\n    run: echo ok\n")
+	_, _, err := h.runDagu(t, []*cobra.Command{Start()}, "start", "--run-id=lib-1", path)
+	require.NoError(t, err)
 
-	require.Len(t, f.specs, 1)
-	assert.Contains(t, f.specs[0].Args, "--run-id=child-1")
-	assert.Equal(t, "Ended the chat of step plan; DAG-run resumed.\n", f.output.String())
+	_, _, err = h.runDagu(t, []*cobra.Command{Chat()}, "chat", "show", "--run-id=lib-1", "--step=work", path)
+
+	require.ErrorIs(t, err, dagrun.ErrNotChatStep)
 }
 
 // A retry that fails before it claims the run leaves the step waiting for a
