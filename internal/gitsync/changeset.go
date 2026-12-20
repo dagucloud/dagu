@@ -68,8 +68,10 @@ type ItemSelector struct {
 
 // ItemView is an item as its file on disk is now.
 type ItemView struct {
-	ID     string
-	Kind   SyncItemKind
+	ID   string
+	Kind SyncItemKind
+	// Status is StatusConflict for a deletion in conflict, which publishes
+	// only with Resolves, as a conflict does.
 	Status SyncStatus
 	// Revision identifies the item's content and, for a file that keeps its
 	// execute bit, that bit. It is RevisionDeleted for a missing item.
@@ -245,7 +247,11 @@ type localItem struct {
 }
 
 func (item *localItem) view() ItemView {
-	return ItemView{ID: item.id, Kind: item.kind, Status: item.status, Revision: item.revision}
+	status := item.status
+	if status == StatusMissing && item.recorded.inConflict() {
+		status = StatusConflict
+	}
+	return ItemView{ID: item.id, Kind: item.kind, Status: status, Revision: item.revision}
 }
 
 // size returns the size of the item's file as read, 0 for a missing item.

@@ -796,10 +796,16 @@ func (svc *Service) readSyncItem(ctx context.Context, itemID string) (map[string
 	if err != nil {
 		return nil, syncReadError(readTargetSyncItem, err)
 	}
+	status := diff.Status
+	if diff.Conflict {
+		// A deletion in conflict publishes only with resolves, as a
+		// conflict does, and target=sync lists it as one.
+		status = gitsync.StatusConflict
+	}
 	data := map[string]any{
 		"id":       diff.ItemID,
 		"kind":     string(diff.Kind),
-		"status":   string(diff.Status),
+		"status":   string(status),
 		"revision": diff.Revision,
 	}
 	if diff.RemoteCommit != "" {

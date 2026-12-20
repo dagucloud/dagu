@@ -211,6 +211,9 @@ type SyncItemDiff struct {
 
 	// Revision is the local file's revision, as ItemView gives it.
 	Revision string `json:"revision,omitempty"`
+	// Conflict reports that the item conflicts with a remote change, also
+	// when its file was deleted here, which leaves Status missing.
+	Conflict bool `json:"conflict,omitempty"`
 	// BaseContent is a conflicting text item's content as last synced, the
 	// base of a merge of the local and remote versions. It is nil when the
 	// clone lacks that commit.
@@ -2862,6 +2865,7 @@ func (s *serviceImpl) GetSyncItemDiff(_ context.Context, itemID string) (*SyncIt
 		Status:        itemState.Status,
 		RemoteDeleted: itemState.RemoteDeleted,
 		Revision:      RevisionDeleted,
+		Conflict:      itemState.inConflict(),
 	}
 	if local != nil {
 		diff.Revision = local.revision

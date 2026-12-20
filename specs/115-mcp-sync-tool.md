@@ -125,7 +125,8 @@ Rules:
   deletion, so a pull writes the branch's file back, as `pull` preview
   lists it.
 - A deletion in conflict keeps the status `missing`, and the status counts
-  and summary count it as a conflict. The git sync page lists it with the
+  and summary count it as a conflict. `dagu_read` and `dagu_sync` report it
+  with the status `conflict` and the revision `deleted`. The git sync page lists it with the
   conflicts and settles it with Discard, which restores the remote version,
   or with a forced Delete.
 - `pull` with `mode: preview` fetches the branch and lists the items the
