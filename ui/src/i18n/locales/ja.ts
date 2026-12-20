@@ -3051,8 +3051,8 @@ export const baseJapanese = {
     'DAG 名とステップ名、実行 ID、ステータス、トリガー、時刻',
   'Queues, next scheduled runs, and workers':
     'キュー、次回の予定実行、ワーカー',
-  "Every DAG's name and a SHA-256 fingerprint of its file":
-    '各 DAG の名前と、そのファイルの SHA-256 フィンガープリント',
+  "Every DAG's name and file name, and a SHA-256 fingerprint of its file":
+    '各 DAG の名前とファイル名、およびそのファイルの SHA-256 フィンガープリント',
   'Error messages of failed steps, up to 2 KB each, with secrets masked':
     '失敗したステップのエラーメッセージ（各 2 KB まで、シークレットはマスク）',
   'Never sent': '送信しないもの',

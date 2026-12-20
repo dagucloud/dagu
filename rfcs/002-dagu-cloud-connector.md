@@ -456,8 +456,13 @@ from the one the last accepted report carried, or that one is an hour old,
 and in a report with room for it under 2 MiB; it is sent again after a
 restart or a period below `runs`. Each list replaces the one before, and a
 report without one leaves it. An empty list says the server has no DAGs. The
-DAGs are listed at most every 5 minutes, and a file is read again only when
-its path, size, or modification time changes.
+DAGs are listed at most every 5 minutes. A file is read again when its
+resolved path, size, or modification time changes, when it was modified
+within 5 seconds of its last read, since a write in the same tick keeps
+the stamp, and on every listing when the store gives no modification time.
+A listing is dropped, and made again for the next report, when a file
+changed between the listing and its read. A project whose stores cannot be
+opened leaves the DAGs out of reports, rather than listing it with none.
 
 `active` lists the runs in progress, with `status` `queued`, `running`, or
 `waiting` and the same fields up to `started_at`: at most 200, the most
