@@ -35,8 +35,9 @@ This spec covers:
   (that `with.key` is present for `get`/`set`/`delete`/`diff`, and
   `with.value` is present for `set`/`diff`, and that `with.store` and
   `with.namespace` are not both set) without running anything -- but
-  scope-specific rules (a `custom` scope needing `with.store`,
-  `with.key`'s character restrictions) surface only at run time
+  scope-specific rules (a `custom` scope needing `with.store` or
+  `with.namespace`, `with.key`'s character restrictions) surface only at
+  run time
 
 This spec does not define:
 
@@ -132,14 +133,14 @@ downstream steps, following [Spec 012: Step Outputs](012-step-outputs.md).
 A step that sets `with.namespace` passes with a warning: `Step "<id>":
 with.namespace is deprecated. Use with.store.`
 
-It does not check `with.scope: custom` requiring `with.store`, or
-`with.key`/`with.store`'s character restrictions -- those are runtime
-checks (below).
+It does not check `with.scope: custom` requiring `with.store` or
+`with.namespace`, or `with.key`/`with.store`'s character restrictions --
+those are runtime checks (below).
 
 ### Runtime
 
-- `with.scope: custom` without `with.store`: `store is required for
-  custom scope`.
+- `with.scope: custom` with neither `with.store` nor `with.namespace`:
+  `store is required for custom scope`.
 - `with.store` still holding a reference to `context.a2a.context_key`
   after runtime resolution: `store contains an unresolved reference:
   context.a2a.context_key`. This fails before any state access and never
