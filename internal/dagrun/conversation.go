@@ -98,7 +98,9 @@ type KeepTurnRequest struct {
 // ConversationFileUpdate holds what a turn wrote to one file.
 type ConversationFileUpdate struct {
 	// Name is the file's slash-separated path, relative to the files of the
-	// conversation.
+	// conversation. KeepTurn refuses a name with an empty, ".", or ".."
+	// element, a backslash, or a colon, so that it means the same path on
+	// every host.
 	Name string
 	// Append tells that Data holds the bytes that follow the file's bytes
 	// at the head. Otherwise Data holds the whole file, which a new file

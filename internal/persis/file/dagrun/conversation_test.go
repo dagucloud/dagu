@@ -93,6 +93,9 @@ func TestConversationRefusedFiles(t *testing.T) {
 		"ParentDir":     func() []dagrun.ConversationFileUpdate { return files(whole("../x", "x")) },
 		"Absolute":      func() []dagrun.ConversationFileUpdate { return files(whole("/x", "x")) },
 		"EmptyElement":  func() []dagrun.ConversationFileUpdate { return files(whole("a//b", "x")) },
+		"Dot":           func() []dagrun.ConversationFileUpdate { return files(whole(".", "x")) },
+		"Backslash":     func() []dagrun.ConversationFileUpdate { return files(whole(`..\x`, "x")) },
+		"Colon":         func() []dagrun.ConversationFileUpdate { return files(whole("C:x", "x")) },
 		"KeptTwice":     func() []dagrun.ConversationFileUpdate { return files(whole("t", "1"), whole("t", "2")) },
 		"AppendMissing": func() []dagrun.ConversationFileUpdate { return files(appended("missing", "x")) },
 		"LaterRefused": func() []dagrun.ConversationFileUpdate {

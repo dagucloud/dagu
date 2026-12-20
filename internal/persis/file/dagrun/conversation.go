@@ -15,10 +15,10 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"io/fs"
 	"maps"
 	"math"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -656,18 +656,11 @@ func truncateFile(p string, size int64) error {
 	return errors.Join(f.Truncate(size), f.Close())
 }
 
-// validConversationFileName reports whether name is a clean relative path
-// whose every element names a file.
+// validConversationFileName reports whether name is a relative path that
+// every host reads alike. Another host places the file by its name, and on
+// Windows a backslash separates elements and a colon names a drive.
 func validConversationFileName(name string) bool {
-	if name == "" || path.IsAbs(name) || path.Clean(name) != name {
-		return false
-	}
-	for seg := range strings.SplitSeq(name, "/") {
-		if seg == "." || seg == ".." {
-			return false
-		}
-	}
-	return true
+	return fs.ValidPath(name) && name != "." && !strings.ContainsAny(name, `\:`)
 }
 
 func (h headRecord) isActive(turnID string) bool {
