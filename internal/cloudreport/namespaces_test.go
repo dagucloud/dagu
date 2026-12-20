@@ -51,8 +51,9 @@ func TestReportNamespaceRuns(t *testing.T) {
 	assert.Contains(t, report.body, `"namespace":{"id":"id-weather","name":"weather","display_name":"Weather"}`)
 }
 
-// A release with projects saved each run in progress under project. Reports
-// read such a run back with its namespace.
+// A release with projects saved each run in progress under project, and
+// reads only that key. Runs saved under either key are reported with their
+// namespace after a restart.
 func TestReportNamespaceRunsSavedAsProject(t *testing.T) {
 	t.Parallel()
 
@@ -67,7 +68,8 @@ func TestReportNamespaceRunsSavedAsProject(t *testing.T) {
 	saved, err := os.ReadFile(p.server.stateFile)
 	require.NoError(t, err)
 	require.Contains(t, string(saved), `"namespace":{`)
-	saved = bytes.ReplaceAll(saved, []byte(`"namespace":{`), []byte(`"project":{`))
+	require.Contains(t, string(saved), `"project":{"id":"id-weather"`)
+	saved = bytes.ReplaceAll(saved, []byte(`"namespace":{`), []byte(`"unknown":{`))
 	require.NoError(t, os.WriteFile(p.server.stateFile, saved, 0o600))
 
 	_, clock = p.start(t.Context(), console.credentials, p.feed(), clock.now())

@@ -188,17 +188,25 @@ func (s activeSet) list() []activeRun {
 	return runs
 }
 
+// savedActiveRun is a run in progress as the reporter saves it. It repeats
+// the namespace under project, the key of releases with projects, so a
+// release on either side of the rename reads the run's namespace.
+type savedActiveRun struct {
+	activeRun
+	LegacyNamespace reportedNamespace `json:"project,omitzero"`
+}
+
 func (s activeSet) MarshalJSON() ([]byte, error) {
-	return json.Marshal(s.list())
+	runs := s.list()
+	saved := make([]savedActiveRun, len(runs))
+	for i, run := range runs {
+		saved[i] = savedActiveRun{activeRun: run, LegacyNamespace: run.Namespace}
+	}
+	return json.Marshal(saved)
 }
 
 func (s *activeSet) UnmarshalJSON(data []byte) error {
-	var runs []struct {
-		activeRun
-		// LegacyNamespace is the namespace of a run that a release with
-		// projects saved.
-		LegacyNamespace reportedNamespace `json:"project"`
-	}
+	var runs []savedActiveRun
 	if err := json.Unmarshal(data, &runs); err != nil {
 		return err
 	}
