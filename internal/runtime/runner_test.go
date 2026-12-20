@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -5658,6 +5659,116 @@ func TestRunner_ChatMessagesHandler(t *testing.T) {
 
 }
 
+// A turn of a chat step continues the step's stored messages and leaves the
+// step waiting. A turn that cannot read or save them fails the step and keeps
+// the message it answers, and a chat step does not run on a worker.
+func TestRunner_ChatStep(t *testing.T) {
+	t.Parallel()
+
+	earlier := []ir.LLMMessage{
+		{Role: ir.LLMRoleUser, Content: "Propose a plan."},
+		{Role: ir.LLMRoleAssistant, Content: "Plan A."},
+	}
+	message := &ir.ChatMessage{Content: "Take plan B."}
+	answered := func(prompt string) []ir.LLMMessage {
+		return append(slices.Clone(earlier),
+			ir.LLMMessage{Role: ir.LLMRoleUser, Content: prompt},
+			ir.LLMMessage{Role: ir.LLMRoleAssistant, Content: "test response"},
+		)
+	}
+	for _, tc := range []struct {
+		name         string
+		message      *ir.ChatMessage
+		readErr      error
+		readFailures int
+		retries      int
+		writeErr     error
+		workerID     string
+		status       ir.NodeStatus
+		pending      bool
+		stored       []ir.LLMMessage
+	}{
+		// A message turn answers the message after the earlier messages.
+		{name: "message", message: message, status: ir.NodeWaiting, stored: answered("Take plan B.")},
+		// A retry with no message runs the prompt again in the conversation.
+		{name: "retry", status: ir.NodeWaiting, stored: answered("test message")},
+		{name: "read error", message: message, readErr: errors.New("read"), status: ir.NodeFailed, pending: true, stored: earlier},
+		// A retry of the turn reads the earlier messages again.
+		{name: "read error retried", message: message, readFailures: 1, retries: 1, status: ir.NodeWaiting, stored: answered("Take plan B.")},
+		{name: "write error", message: message, writeErr: errors.New("write"), status: ir.NodeFailed, pending: true, stored: earlier},
+		{name: "on a worker", message: message, workerID: "worker-1", status: ir.NodeFailed, pending: true, stored: earlier},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			handler := newMockMessagesHandler()
+			handler.messages["plan"] = earlier
+			handler.readErr, handler.readFailures, handler.writeErr = tc.readErr, tc.readFailures, tc.writeErr
+			r := setupRunner(t, withMessagesHandler(handler))
+
+			step := newStep("plan", withExecutorType(chat.MockExecutorType), withRetryPolicy(tc.retries, 0))
+			step.Chat = true
+			plan := r.newPlan(t, step, successStep("after", "plan"))
+			if tc.workerID != "" {
+				plan.contextOpts = append(plan.contextOpts, runtime.WithWorkerID(tc.workerID))
+			}
+			node := plan.GetNodeByName("plan")
+			node.SetChat(&ir.NodeChat{Message: tc.message})
+
+			runStatus, after := ir.Waiting, ir.NodeNotStarted
+			if tc.status == ir.NodeFailed {
+				runStatus, after = ir.Failed, ir.NodeAborted
+			}
+			result := plan.assertRun(t, runStatus)
+			result.assertNodeStatus(t, "plan", tc.status)
+			result.assertNodeStatus(t, "after", after)
+			assert.Equal(t, tc.pending, node.State().Chat.PendingMessage() != nil)
+			assert.Equal(t, tc.stored, handler.messages["plan"])
+		})
+	}
+}
+
+// continue_on.mark_success does not promote a chat turn whose messages were
+// not saved: the step fails and keeps the message it answers.
+func TestRunner_ChatStepMarkSuccess(t *testing.T) {
+	t.Parallel()
+
+	handler := newMockMessagesHandler()
+	handler.writeErr = errors.New("write")
+	r := setupRunner(t, withMessagesHandler(handler))
+
+	step := newStep("plan", withExecutorType(chat.MockExecutorType),
+		withContinueOn(ir.ContinueOn{Failure: true, MarkSuccess: true}))
+	step.Chat = true
+	plan := r.newPlan(t, step)
+	node := plan.GetNodeByName("plan")
+	node.SetChat(&ir.NodeChat{Message: &ir.ChatMessage{Content: "Take plan B."}})
+
+	result := plan.assertRun(t, ir.Failed)
+	result.assertNodeStatus(t, "plan", ir.NodeFailed)
+	assert.NotNil(t, node.State().Chat.PendingMessage())
+}
+
+// A retry of a chat step keeps the message that its failed turn answered.
+func TestRetryKeepsChatMessage(t *testing.T) {
+	t.Parallel()
+
+	step := newStep("plan", withExecutorType(chat.MockExecutorType))
+	step.Chat = true
+	dag := &ir.DAG{Name: "test_dag", Steps: []ir.Step{step}}
+	message := &ir.ChatMessage{Content: "Take plan B.", By: "alice"}
+
+	plan, err := runtime.CreateRetryPlan(context.Background(), dag, runtime.NewNode(step, runtime.NodeState{
+		Status: ir.NodeFailed,
+		Chat:   &ir.NodeChat{Message: message},
+	}))
+	require.NoError(t, err)
+
+	node := plan.GetNodeByName("plan")
+	assert.Equal(t, ir.NodeNotStarted, node.State().Status)
+	assert.Equal(t, message, node.State().Chat.PendingMessage())
+}
+
 func TestSetupPushBackConversation(t *testing.T) {
 	t.Parallel()
 
@@ -5696,7 +5807,7 @@ func TestSetupPushBackConversation(t *testing.T) {
 		require.Len(t, msgs, 1)
 		assert.Equal(t, "dep message", msgs[0].Content)
 
-		r.runner.SetupPushBackConversation(ctx, node)
+		require.NoError(t, r.runner.SetupPushBackConversation(ctx, node))
 		msgs = node.GetChatMessages()
 		require.Len(t, msgs, 3)
 		assert.Equal(t, "be concise", msgs[0].Content)
@@ -5724,7 +5835,7 @@ func TestSetupPushBackConversation(t *testing.T) {
 		// ApprovalIteration is 0 (default) — no push-back
 
 		ctx := context.Background()
-		r.runner.SetupPushBackConversation(ctx, node)
+		require.NoError(t, r.runner.SetupPushBackConversation(ctx, node))
 
 		// Should not load any messages.
 		msgs := node.GetChatMessages()
@@ -5751,7 +5862,7 @@ func TestSetupPushBackConversation(t *testing.T) {
 		node.SetApprovalIteration(1)
 
 		ctx := context.Background()
-		r.runner.SetupPushBackConversation(ctx, node)
+		require.NoError(t, r.runner.SetupPushBackConversation(ctx, node))
 
 		msgs := node.GetChatMessages()
 		assert.Empty(t, msgs)
@@ -5777,7 +5888,7 @@ func TestSetupPushBackConversation(t *testing.T) {
 		node.SetApprovalIteration(1)
 
 		ctx := context.Background()
-		r.runner.SetupPushBackConversation(ctx, node)
+		require.NoError(t, r.runner.SetupPushBackConversation(ctx, node))
 
 		msgs := node.GetChatMessages()
 		require.Len(t, msgs, 2)
@@ -5804,7 +5915,7 @@ func TestSetupPushBackConversation(t *testing.T) {
 
 		ctx := context.Background()
 		// Should not panic on read error.
-		r.runner.SetupPushBackConversation(ctx, node)
+		require.NoError(t, r.runner.SetupPushBackConversation(ctx, node))
 
 		msgs := node.GetChatMessages()
 		assert.Empty(t, msgs)

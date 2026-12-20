@@ -381,6 +381,11 @@ type llmConfig struct {
 	// MCPServers names the MCP servers of a chat.completion step. The
 	// loader parses the raw value.
 	MCPServers any `yaml:"mcp_servers,omitempty"`
+	// Chat makes a chat.completion step a chat step (RFC 040).
+	Chat *bool `yaml:"chat,omitempty"`
+	// Conversation is refused: a chat.completion step keeps its messages,
+	// which the chat.completion steps that depend on it inherit.
+	Conversation any `yaml:"conversation,omitempty"`
 }
 
 // llmMessage defines a message in the LLM session.
@@ -2915,6 +2920,9 @@ func buildStepLLM(ctx stepBuildContext, s *step, result *ir.Step) error {
 			return err
 		}
 	}
+	if err := buildStepChat(s, result); err != nil {
+		return err
+	}
 
 	// Only process LLM for executors that support it
 	if !registry.ExecutorCapabilitiesFor(result.ExecutorConfig.Type).LLM {
@@ -2951,6 +2959,40 @@ func buildStepLLM(ctx stepBuildContext, s *step, result *ir.Step) error {
 	result.LLM = cfg
 	return nil
 }
+
+// buildStepChat makes a chat.completion step whose with sets chat a chat
+// step (RFC 040).
+func buildStepChat(s *step, result *ir.Step) error {
+	if s.LLM == nil {
+		return nil
+	}
+	if s.LLM.Conversation != nil {
+		return ir.NewValidationError("llm.conversation", nil, errChatCompletionConversation)
+	}
+	if s.LLM.Chat == nil || !*s.LLM.Chat {
+		return nil
+	}
+	if result.ExecutorConfig.Type != ir.ExecutorTypeChat {
+		return ir.NewValidationError("llm.chat", true,
+			fmt.Errorf("chat works only on a chat.completion step, under with"))
+	}
+	if s.OutputSchema != nil {
+		return ir.NewValidationError(outputSchemaKey, nil,
+			fmt.Errorf("output_schema is not valid in a chat step; the step ends with the outputs of its last turn"))
+	}
+	if s.RepeatPolicy != nil {
+		return ir.NewValidationError("repeat_policy", nil,
+			fmt.Errorf("repeat_policy is not valid in a chat step; each turn waits for a message"))
+	}
+	result.Chat = true
+	return nil
+}
+
+// errChatCompletionConversation refuses with.conversation, which a
+// chat.completion step does not take: the chat.completion steps that depend
+// on it inherit its messages.
+var errChatCompletionConversation = errors.New(
+	"conversation is not valid in a chat.completion step; a chat.completion step that depends on it inherits its messages")
 
 // ParseLLMConfig reads an llm block, written as a step's llm field is, in
 // YAML or JSON, and checks it as a step's would be.

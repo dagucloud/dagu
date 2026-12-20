@@ -148,7 +148,7 @@ func (r *Runner) ShouldRun(_ context.Context, req executor.SubWorkflowRequest) b
 	if req.TargetWorkerID != "" {
 		return true
 	}
-	if req.DAG.ForceLocal {
+	if req.DAG.ForceLocal || req.DAG.HasChatSteps() {
 		return false
 	}
 	// A run bound to an SSH node runs on the host that runs its parent.

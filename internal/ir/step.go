@@ -147,6 +147,9 @@ type Step struct {
 	// Approval configures a human approval gate after step execution.
 	// When set, the step pauses in Waiting state after execution completes.
 	Approval *ApprovalConfig `json:"approval,omitempty"`
+	// Chat makes the step a chat step (RFC 040): after each turn it waits for
+	// a person's message, and it succeeds when a person ends the chat.
+	Chat bool `json:"chat,omitempty"`
 	// HumanTask configures a processless step completed by a local operator.
 	HumanTask *HumanTaskConfig `json:"humanTask,omitempty"`
 	// AgentRun is the compiled form of a step that was written as action

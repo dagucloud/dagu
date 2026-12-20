@@ -147,6 +147,8 @@ This spec does not define:
   059](059-chat-completion.md).
 - `harness.run`, which runs a CLI with its own flags and gives its stdout. See [Spec
   067](067-harness.md). `agent.run` gives the same contract for every agent provider.
+- chat steps and conversations, which continue an agent's session across turns and steps of a
+  run. See [Spec 114](114-agent-conversations.md).
 - the items in [Not covered by this spec](#not-covered-by-this-spec)
 
 ## Goal
