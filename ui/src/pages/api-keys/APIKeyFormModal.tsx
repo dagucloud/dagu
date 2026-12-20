@@ -405,7 +405,8 @@ export function APIKeyFormModal({
 /**
  * Picks the service account a new key belongs to, listing the enabled
  * accounts the user manages on the selected node, or creates one and picks
- * it.
+ * it. An account that the server configuration manages takes no new key,
+ * so it is not listed.
  */
 function ServiceAccountPicker({
   value,
@@ -435,7 +436,7 @@ function ServiceAccountPicker({
           [
             ...listed,
             ...(prev ?? []).filter((a) => !listed.some((l) => l.id === a.id)),
-          ].filter((a) => !a.disabled)
+          ].filter((a) => !a.disabled && !a.managedBy)
         );
       } else {
         setAccounts((prev) => prev ?? []);
