@@ -2748,6 +2748,7 @@
               "anyOf": [
                 { "required": ["approval"] },
                 { "required": ["container"] },
+                { "required": ["fail_on"] },
                 { "required": ["foreach"] },
                 { "required": ["log_output"] },
                 { "required": ["mail_on_error"] },
