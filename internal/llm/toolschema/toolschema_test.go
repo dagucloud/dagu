@@ -64,6 +64,17 @@ func TestParseParams(t *testing.T) {
 			},
 		},
 		{
+			// An escaped quote must not end the value, and an escaped
+			// backslash must not escape the closing quote.
+			name:  "QuotedDefaultWithEscapedQuoteAndSpace",
+			input: `msg="say \"hello world\"" dir="C:\\" count=5`,
+			expected: []toolschema.Param{
+				{Name: "msg", Type: "string", Default: `say "hello world"`, Required: false},
+				{Name: "dir", Type: "string", Default: `C:\`, Required: false},
+				{Name: "count", Type: "integer", Default: int64(5), Required: false},
+			},
+		},
+		{
 			name:  "QuotedDefaultWithNewlineEscape",
 			input: `body="line1\nline2"`,
 			expected: []toolschema.Param{
