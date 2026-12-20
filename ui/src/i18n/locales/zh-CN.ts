@@ -2936,6 +2936,8 @@ export const baseChinese = {
   'DAG and step names, run IDs, status, triggers, and times':
     'DAG 和步骤名称、运行 ID、状态、触发方式和时间',
   'Queues, next scheduled runs, and workers': '队列、下次计划运行和工作节点',
+  "Every DAG's name and a SHA-256 fingerprint of its file":
+    '每个 DAG 的名称及其文件的 SHA-256 指纹',
   'Error messages of failed steps, up to 2 KB each, with secrets masked':
     '失败步骤的错误消息，每条最多 2 KB，密钥已遮蔽',
   'Never sent': '从不发送',

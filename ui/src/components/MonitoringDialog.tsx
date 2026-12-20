@@ -42,6 +42,7 @@ const choices: { level: ReportingLevel; heading: string; fields: string[] }[] =
       fields: [
         'DAG and step names, run IDs, status, triggers, and times',
         'Queues, next scheduled runs, and workers',
+        "Every DAG's name and a SHA-256 fingerprint of its file",
       ],
     },
     {

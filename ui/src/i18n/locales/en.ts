@@ -3021,6 +3021,8 @@ export const baseEnglish = {
     'DAG and step names, run IDs, status, triggers, and times',
   'Queues, next scheduled runs, and workers':
     'Queues, next scheduled runs, and workers',
+  "Every DAG's name and a SHA-256 fingerprint of its file":
+    "Every DAG's name and a SHA-256 fingerprint of its file",
   'Error messages of failed steps, up to 2 KB each, with secrets masked':
     'Error messages of failed steps, up to 2 KB each, with secrets masked',
   'Never sent': 'Never sent',

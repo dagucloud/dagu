@@ -3101,6 +3101,8 @@ export const baseFrench = {
     'Noms des DAG et des étapes, ID d’exécution, statut, déclencheurs et heures',
   'Queues, next scheduled runs, and workers':
     'Files d’attente, prochaines exécutions planifiées et workers',
+  "Every DAG's name and a SHA-256 fingerprint of its file":
+    'Le nom de chaque DAG et une empreinte SHA-256 de son fichier',
   'Error messages of failed steps, up to 2 KB each, with secrets masked':
     'Messages d’erreur des étapes en échec, jusqu’à 2 Ko chacun, secrets masqués',
   'Never sent': 'Jamais envoyé',

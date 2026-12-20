@@ -3056,6 +3056,8 @@ export const baseGerman = {
     'DAG- und Schrittnamen, Lauf-IDs, Status, Auslöser und Zeiten',
   'Queues, next scheduled runs, and workers':
     'Warteschlangen, nächste geplante Läufe und Worker',
+  "Every DAG's name and a SHA-256 fingerprint of its file":
+    'Name jedes DAG und ein SHA-256-Fingerabdruck seiner Datei',
   'Error messages of failed steps, up to 2 KB each, with secrets masked':
     'Fehlermeldungen fehlgeschlagener Schritte, je bis zu 2 KB, Secrets maskiert',
   'Never sent': 'Nie gesendet',
