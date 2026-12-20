@@ -1955,14 +1955,11 @@ type RetryPolicy struct {
 	ExitCodes []int
 }
 
-// ShouldRetry determines if a node should be retried based on the exit code and retry policy
+// ShouldRetry reports whether a failed attempt whose command exited with
+// exitCode is retried: any failed attempt when the policy lists no exit codes,
+// and otherwise one whose exit code it lists.
 func (r *RetryPolicy) ShouldRetry(exitCode int) bool {
-	if len(r.ExitCodes) > 0 {
-		// If exit codes are specified, only retry for those codes
-		return slices.Contains(r.ExitCodes, exitCode)
-	}
-	// If no exit codes specified, retry for any non-zero exit code
-	return exitCode != 0
+	return len(r.ExitCodes) == 0 || slices.Contains(r.ExitCodes, exitCode)
 }
 
 func (n *Node) setupRetryPolicy(ctx context.Context) error {
