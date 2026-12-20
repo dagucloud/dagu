@@ -217,6 +217,10 @@ const (
 	// one of at most PreviewContentLimit bytes of a kind that is not
 	// binary.
 	readPreview
+	// readCachedRevision is readRevision that takes the hash git sync
+	// recorded for the file while its size and modification time are the
+	// ones recorded with it, as a status scan does.
+	readCachedRevision
 )
 
 // localItem is an item as its file on disk is now.
@@ -302,7 +306,9 @@ func (s *serviceImpl) readLocalItem(state *State, id string, read itemRead) (*lo
 	item.filePath = filePath
 
 	item.checkedAt = time.Now()
-	if read != readContent {
+	if read == readCachedRevision {
+		item.hash, item.info, err = s.cachedItemHash(item)
+	} else if read != readContent {
 		item.hash, item.info, err = s.hashItemFileInfo(id, item.kind, filePath)
 		// A preview reads a small file again for its content, and keeps
 		// the revision of that read, so the two agree.
@@ -346,6 +352,21 @@ func (s *serviceImpl) readLocalItem(state *State, id string, read itemRead) (*lo
 		item.status = StatusModified
 	}
 	return item, nil
+}
+
+// cachedItemHash returns the hash of the file of item, as
+// readCachedRevision reads it.
+func (s *serviceImpl) cachedItemHash(item *localItem) (string, os.FileInfo, error) {
+	if r := item.recorded; r != nil && r.LocalHash != "" {
+		info, err := safeFileInfoWithinBase(s.itemBaseDir(item.kind), item.filePath)
+		if err != nil {
+			return "", nil, err
+		}
+		if statMatchesCache(r, info) {
+			return r.LocalHash, info, nil
+		}
+	}
+	return s.hashItemFileInfo(item.id, item.kind, item.filePath)
 }
 
 // itemKind returns the kind of the item id: the kind state records for it,

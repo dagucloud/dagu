@@ -1587,14 +1587,25 @@ func TestPullSyncsWikiPageAttachments(t *testing.T) {
 	require.True(t, result.Success)
 
 	// Local modification surfaces as modified, and the diff withholds the
-	// binary content while reporting sizes.
+	// binary content while reporting sizes. An edit older than the stat
+	// cache's racy window lets the status record the file's stat, and the
+	// diff then reads no byte of it, which it could not.
 	require.NoError(t, os.WriteFile(localAsset, []byte("changed-bytes"), 0600))
+	edited := time.Now().Add(-time.Minute)
+	require.NoError(t, os.Chtimes(localAsset, edited, edited))
 	status, err = svc.GetStatus(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, gitsync.StatusModified, status.Items[assetID].Status)
+	if runtime.GOOS != "windows" {
+		require.NoError(t, os.Chmod(localAsset, 0000))
+		defer func() {
+			_ = os.Chmod(localAsset, 0600)
+		}()
+	}
 
 	diff, err := svc.GetSyncItemDiff(ctx, assetID)
 	require.NoError(t, err)
+	assert.Equal(t, gitsync.ComputeContentHash([]byte("changed-bytes")), diff.Revision)
 	assert.True(t, diff.Binary)
 	assert.Empty(t, diff.LocalContent)
 	assert.Empty(t, diff.RemoteContent)

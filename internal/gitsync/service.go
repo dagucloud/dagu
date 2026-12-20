@@ -2830,11 +2830,12 @@ func (s *serviceImpl) GetSyncItemDiff(_ context.Context, itemID string) (*SyncIt
 	if err := s.loadRepoWikiDir(); err != nil {
 		return nil, err
 	}
-	// An attachment is binary, so its revision is hashed without keeping
-	// its content, which the diff leaves out.
+	// An attachment is binary, so the diff leaves its content out, and its
+	// revision comes from the status scan's hash while the file is as that
+	// scan saw it, since the git sync page reads the diff on every poll.
 	read := readContent
 	if itemKind(state, itemID) == SyncItemKindWikiPageAsset {
-		read = readRevision
+		read = readCachedRevision
 	}
 	local, err := s.readLocalItem(state, itemID, read)
 	if err != nil {
