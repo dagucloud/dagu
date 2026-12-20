@@ -6,8 +6,11 @@ package sql
 // Export internal functions for testing.
 // This file is only compiled during testing (due to _test.go suffix).
 
-// SplitStatements exports splitStatements for testing.
-var SplitStatements = splitStatements
+// SplitStatements exports splitStatements for testing, using the syntax of
+// the dialect whose placeholder is placeholder.
+func SplitStatements(script, placeholder string) []string {
+	return splitStatements(script, syntaxFor(placeholder))
+}
 
 // IsSelectQuery exports isSelectQuery for testing.
 var IsSelectQuery = isSelectQuery

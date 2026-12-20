@@ -472,7 +472,7 @@ func (e *sqlExecutor) executeQuery(ctx context.Context, query string) error {
 
 // executeScript executes a SQL script with multiple statements.
 func (e *sqlExecutor) executeScript(ctx context.Context, script string) error {
-	statements := splitStatements(script)
+	statements := splitStatements(script, syntaxFor(e.driver.PlaceholderFormat()))
 	if len(statements) == 0 {
 		return nil
 	}
@@ -793,82 +793,24 @@ func blockCommentEnd(query string, nested bool) int {
 	return -1
 }
 
-// splitStatements splits a SQL script into individual statements.
-func splitStatements(script string) []string {
+// splitStatements splits a SQL script at the semicolons that syntax reads
+// as code. Segments that hold only whitespace and comments are dropped.
+func splitStatements(script string, syntax sqlSyntax) []string {
 	var statements []string
-	var current strings.Builder
-	inString := false
-	stringChar := rune(0)
-	inDollarQuote := false
-	dollarTag := ""
-
-	runes := []rune(script)
-	for i := 0; i < len(runes); i++ {
-		r := runes[i]
-
-		// Handle dollar-quoted strings (PostgreSQL specific)
-		if !inString && r == '$' {
-			tagEnd := i + 1
-			for tagEnd < len(runes) && (runes[tagEnd] == '_' || (runes[tagEnd] >= 'a' && runes[tagEnd] <= 'z') || (runes[tagEnd] >= 'A' && runes[tagEnd] <= 'Z') || (runes[tagEnd] >= '0' && runes[tagEnd] <= '9')) {
-				tagEnd++
-			}
-			if tagEnd < len(runes) && runes[tagEnd] == '$' {
-				tag := string(runes[i : tagEnd+1])
-				if inDollarQuote && tag == dollarTag {
-					inDollarQuote = false
-					dollarTag = ""
-				} else if !inDollarQuote {
-					inDollarQuote = true
-					dollarTag = tag
-				}
-				current.WriteString(tag)
-				i = tagEnd
-				continue
-			}
+	start := 0
+	add := func(seg string) {
+		if hasStatement(seg, syntax.commentSyntax) {
+			statements = append(statements, strings.TrimSpace(seg))
 		}
-
-		if inDollarQuote {
-			current.WriteRune(r)
-			continue
-		}
-
-		if (r == '\'' || r == '"') && !inString {
-			inString = true
-			stringChar = r
-			current.WriteRune(r)
-			continue
-		}
-
-		if inString {
-			current.WriteRune(r)
-			if r == stringChar {
-				if i+1 < len(runes) && runes[i+1] == stringChar {
-					current.WriteRune(runes[i+1])
-					i++
-				} else {
-					inString = false
-				}
-			}
-			continue
-		}
-
-		if r == ';' {
-			stmt := strings.TrimSpace(current.String())
-			if stmt != "" {
-				statements = append(statements, stmt)
-			}
-			current.Reset()
-			continue
-		}
-
-		current.WriteRune(r)
 	}
-
-	stmt := strings.TrimSpace(current.String())
-	if stmt != "" {
-		statements = append(statements, stmt)
-	}
-
+	scanSQLCode(script, syntax, func(i int) int {
+		if script[i] == ';' {
+			add(script[start:i])
+			start = i + 1
+		}
+		return i + 1
+	})
+	add(script[start:])
 	return statements
 }
 

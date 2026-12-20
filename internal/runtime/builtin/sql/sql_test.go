@@ -2871,7 +2871,7 @@ func TestSplitStatements(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			result := sqlexec.SplitStatements(tt.input)
+			result := sqlexec.SplitStatements(tt.input, "$")
 			assert.Equal(t, tt.expected, result)
 		})
 	}
@@ -3004,4 +3004,113 @@ func TestHasStatement(t *testing.T) {
 			assert.Equal(t, tt.expected, sqlexec.HasStatement(tt.query, tt.syntax))
 		})
 	}
+}
+
+func TestSplitStatements_CommentsAndDialects(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		placeholder string
+		script      string
+		expected    []string
+	}{
+		{
+			name:        "SemicolonInsideLineComment",
+			placeholder: "$",
+			script:      "-- setup; step 1\nSELECT 1;",
+			expected:    []string{"-- setup; step 1\nSELECT 1"},
+		},
+		{
+			name:        "ApostropheInsideLineComment",
+			placeholder: "$",
+			script:      "-- user's query\nSELECT 1; SELECT 2;",
+			expected:    []string{"-- user's query\nSELECT 1", "SELECT 2"},
+		},
+		{
+			name:        "SemicolonInsideBlockComment",
+			placeholder: "$",
+			script:      "/* a; b */ SELECT 1; SELECT 2;",
+			expected:    []string{"/* a; b */ SELECT 1", "SELECT 2"},
+		},
+		{
+			name:        "NestedBlockCommentPostgres",
+			placeholder: "$",
+			script:      "/* outer /* inner; */ still; outer */ SELECT 1;",
+			expected:    []string{"/* outer /* inner; */ still; outer */ SELECT 1"},
+		},
+		{
+			name:        "PostgresEscapeString",
+			placeholder: "$",
+			script:      "SELECT E'it\\'s; fine'; SELECT 2;",
+			expected:    []string{"SELECT E'it\\'s; fine'", "SELECT 2"},
+		},
+		{
+			name:        "SQLiteBracketAndBacktickIdents",
+			placeholder: "?",
+			script:      "SELECT [a;b], `c;d` FROM t; SELECT 2;",
+			expected:    []string{"SELECT [a;b], `c;d` FROM t", "SELECT 2"},
+		},
+		{
+			name:        "TrailingCommentIgnored",
+			placeholder: "?",
+			script:      "SELECT 1; -- trailing comment\n/* block end */",
+			expected:    []string{"SELECT 1"},
+		},
+		{
+			// PostgreSQL rejects an unclosed block comment, so the server reports it.
+			name:        "UnclosedBlockCommentKeptForPostgres",
+			placeholder: "$",
+			script:      "SELECT 1; /* unclosed",
+			expected:    []string{"SELECT 1", "/* unclosed"},
+		},
+		{
+			// SQLite reads an unclosed block comment to the end of input.
+			name:        "UnclosedBlockCommentDroppedForSQLite",
+			placeholder: "?",
+			script:      "SELECT 1; /* unclosed",
+			expected:    []string{"SELECT 1"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := sqlexec.SplitStatements(tt.script, tt.placeholder)
+			assert.Equal(t, tt.expected, got)
+		})
+	}
+}
+
+func TestSQLiteExecutor_MultiStatementWithComments(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	step := ir.Step{
+		Name: "sqlite-comments",
+		ExecutorConfig: ir.ExecutorConfig{
+			Type: "sqlite",
+			Config: map[string]any{
+				"dsn":           ":memory:",
+				"output_format": "json",
+			},
+		},
+		Script: `
+			-- user's setup; note semicolon and apostrophe
+			CREATE TABLE notes (id INTEGER PRIMARY KEY, [body;text] TEXT);
+			/* insert; comment with 'quote' */
+			INSERT INTO notes (id, [body;text]) VALUES (1, 'ok;yes');
+			SELECT id, [body;text] FROM notes;
+			-- trailing comment after final semicolon
+			/* unclosed trailing comment
+		`,
+	}
+
+	exec, err := newSQLiteExecutor(t, ctx, step)
+	require.NoError(t, err)
+
+	var stdout bytes.Buffer
+	exec.SetStdout(&stdout)
+	require.NoError(t, exec.Run(ctx))
+	assert.Contains(t, stdout.String(), `"ok;yes"`)
 }
