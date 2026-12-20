@@ -19,8 +19,8 @@ func (r *Runner) SetupChatMessages(ctx context.Context, node *Node) {
 }
 
 // SetupPushBackConversation exports setupPushBackConversation for testing.
-func (r *Runner) SetupPushBackConversation(ctx context.Context, node *Node) {
-	r.setupPushBackConversation(ctx, node)
+func (r *Runner) SetupPushBackConversation(ctx context.Context, node *Node) error {
+	return r.setupPushBackConversation(ctx, node)
 }
 
 // CheckDryRunStep exposes checkDryRunStep for testing.

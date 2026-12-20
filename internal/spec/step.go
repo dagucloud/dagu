@@ -380,7 +380,7 @@ type llmConfig struct {
 	// loader parses the raw value.
 	MCPServers any `yaml:"mcp_servers,omitempty"`
 	// Chat makes a chat.completion step a chat step (RFC 040).
-	Chat bool `yaml:"chat,omitempty"`
+	Chat *bool `yaml:"chat,omitempty"`
 	// Conversation is refused: a chat.completion step keeps its messages,
 	// which the chat.completion steps that depend on it inherit.
 	Conversation any `yaml:"conversation,omitempty"`
@@ -2926,7 +2926,7 @@ func buildStepChat(s *step, result *ir.Step) error {
 	if s.LLM.Conversation != nil {
 		return ir.NewValidationError("llm.conversation", nil, errChatCompletionConversation)
 	}
-	if !s.LLM.Chat {
+	if s.LLM.Chat == nil || !*s.LLM.Chat {
 		return nil
 	}
 	if result.ExecutorConfig.Type != ir.ExecutorTypeChat {
@@ -2936,6 +2936,10 @@ func buildStepChat(s *step, result *ir.Step) error {
 	if s.OutputSchema != nil {
 		return ir.NewValidationError(outputSchemaKey, nil,
 			fmt.Errorf("output_schema is not valid in a chat step; the step ends with the outputs of its last turn"))
+	}
+	if s.RepeatPolicy != nil {
+		return ir.NewValidationError("repeat_policy", nil,
+			fmt.Errorf("repeat_policy is not valid in a chat step; each turn waits for a message"))
 	}
 	result.Chat = true
 	return nil

@@ -473,6 +473,70 @@ steps:
 			want: "chat is not valid in a DAG-level llm block",
 		},
 		{
+			name: "DAG-level chat false",
+			yaml: `
+llm:
+  provider: openai
+  model: gpt-4o
+  chat: false
+steps:
+  - action: chat.completion
+    with:
+      prompt: Hello.
+`,
+			want: "chat is not valid in a DAG-level llm block",
+		},
+		{
+			name: "repeat_policy",
+			yaml: `
+steps:
+  - action: chat.completion
+    with:
+      provider: openai
+      model: gpt-4o
+      prompt: Hello.
+      chat: true
+    repeat_policy:
+      repeat: while
+      limit: 2
+`,
+			want: "repeat_policy is not valid in a chat step",
+		},
+		{
+			name: "handler",
+			yaml: `
+handler_on:
+  success:
+    action: chat.completion
+    with:
+      provider: openai
+      model: gpt-4o
+      prompt: Hello.
+      chat: true
+steps:
+  - run: "true"
+`,
+			want: "chat steps cannot be used in handler_on.success",
+		},
+		{
+			name: "foreach",
+			yaml: `
+steps:
+  - id: each
+    foreach:
+      items: [a, b]
+      steps:
+        - id: plan
+          action: chat.completion
+          with:
+            provider: openai
+            model: gpt-4o
+            prompt: Hello.
+            chat: true
+`,
+			want: "chat steps cannot be used inside foreach.steps",
+		},
+		{
 			name: "conversation",
 			yaml: `
 steps:

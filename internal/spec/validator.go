@@ -539,6 +539,10 @@ func validateForeachConfig(step ir.Step, visibleNames, visibleIDs map[string]str
 			*errs = append(*errs, ir.NewValidationError("foreach.steps", bodyStep.ID,
 				fmt.Errorf("human.task cannot be used inside foreach.steps")))
 		}
+		if bodyStep.Chat {
+			*errs = append(*errs, ir.NewValidationError("foreach.steps", bodyStep.ID,
+				fmt.Errorf("chat steps cannot be used inside foreach.steps")))
+		}
 		*errs = append(*errs, validateStep(bodyStep)...)
 		validateForeachConfig(bodyStep, bodyNames, bodyIDs, errs)
 	}

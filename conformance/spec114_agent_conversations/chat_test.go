@@ -27,6 +27,8 @@ const (
 	chatDAG   = "spec114_chat"
 	gatedFile = "gated.yaml"
 	gatedDAG  = "spec114_gated"
+	subFile   = "parent.yaml"
+	subDAG    = "spec114_parent"
 )
 
 // A chat step runs a turn on its prompt and waits with no process. A message
@@ -119,6 +121,55 @@ func TestChatStepApproval(t *testing.T) {
 	step.post(t, "approve", map[string]any{}).expect(t, http.StatusOK)
 	dagu.WaitForStatus(env, runID, gatedFile, "Succeeded")
 	dagu.ExpectTextFileContent("after.txt", "reply 2\n")
+}
+
+// A chat step of a sub DAG-run takes a message and an end through the
+// endpoints of the sub DAG-run, and its parent then finishes.
+func TestSubDAGChatStep(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	model := newFakeModel(t)
+	dagu.WriteFile(subFile, fmt.Sprintf(`name: %s
+working_dir: .
+steps:
+  - id: call
+    action: dag.run
+    with:
+      dag: spec114_child
+  - id: done
+    depends: [call]
+    run: printf 'done\n'
+    stdout: done.txt
+---
+%s`, subDAG, chatWorkflow("spec114_child", model.url, "")))
+	env := sharedEnv(t)
+	api := startServer(t, dagu, env)
+	const runID = "spec114-sub"
+
+	dagu.RunWithEnv(env, "start", "--run-id="+runID, subFile).ExpectExitCode(0)
+	dagu.WaitForStatus(env, runID, subFile, "Waiting")
+	var subRuns struct {
+		SubRuns []struct {
+			DAGRunID string `json:"dagRunId"`
+		} `json:"subRuns"`
+	}
+	send(t, http.MethodGet, fmt.Sprintf("%s/dag-runs/%s/%s/sub-dag-runs", api.base, subDAG, runID), nil).
+		expect(t, http.StatusOK).decode(t, &subRuns)
+	require.Len(t, subRuns.SubRuns, 1)
+	step := stepAPI{path: fmt.Sprintf("%s/dag-runs/%s/%s/sub-dag-runs/%s/steps/plan/",
+		api.base, subDAG, runID, subRuns.SubRuns[0].DAGRunID)}
+
+	step.post(t, "messages", map[string]string{"message": "Take plan B."}).expect(t, http.StatusOK)
+	model.waitFor(t, 2)
+	dagu.WaitForStatus(env, runID, subFile, "Waiting")
+	require.Equal(t, []chatMessage{user("Propose a plan."), assistant("reply 1"), user("Take plan B.")}, model.received()[1])
+
+	step.post(t, "end-chat", nil).expect(t, http.StatusOK)
+	dagu.WaitForStatus(env, runID, subFile, "Succeeded")
+	dagu.ExpectTextFileContent("after.txt", "reply 2\n")
+	dagu.ExpectTextFileContent("done.txt", "done\n")
+	step.post(t, "messages", map[string]string{"message": "Too late."}).expect(t, http.StatusConflict)
 }
 
 // A chat step's keys are refused where they cannot apply.

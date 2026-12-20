@@ -62,9 +62,15 @@ steps:
 Rules:
 
 - `chat` is a boolean. `false` and an absent key leave the step as it is.
-- A chat step runs on the server's host. A DAG with a chat step and a
-  `worker_selector` fails validation, as a DAG with an approval gate does,
-  and so does a call of such a DAG with a `worker_selector`.
+- A chat step cannot be a `handler_on` step or a step in `foreach.steps`,
+  and cannot have a `repeat_policy`.
+- A chat step runs on the server's host, in every execution mode. A DAG with
+  a chat step is not dispatched to a worker, even when the default execution
+  mode is `distributed`. A DAG with a chat step and a `worker_selector` fails
+  validation, as a DAG with an approval gate does. A call of such a DAG
+  fails when it would run on a worker: with a `worker_selector`, bound to a
+  worker node, or from a run on a worker. A chat step that a worker runs
+  fails.
 
 ### States of a chat step
 
@@ -82,6 +88,12 @@ Rules:
   Steps that depend on the chat step do not start.
 - A turn that fails fails the step, and its retry policy applies. A retry
   of a turn that answered a message answers the same message.
+- A turn continues the step's stored messages. A turn whose earlier
+  messages cannot be read, or whose messages cannot be saved, fails the step
+  and keeps the message it answered.
+- A retry of the run or of the step continues the conversation: a retry of a
+  turn that answered no message runs the step's prompt again after the
+  step's messages.
 - A message is stored in the step's status before the run resumes. The step
   becomes `not started` until the resumed run starts its turn, which
   answers the message. That turn's success leaves the step `waiting` again.
@@ -106,6 +118,8 @@ Rules:
   evaluated for `${...}` references. The stored user message has
   `metadata.sentBy`, the name of the person who sent it.
 - A `with.model` list keeps its fallback for each turn.
+- The step's status does not hold its messages. `GET …/messages` serves
+  them from the run's messages.
 
 ### The approval gate
 
@@ -158,9 +172,12 @@ Rules:
 
 | Case | Error |
 | --- | --- |
-| `chat` in a DAG-level `llm` block | `chat is not valid in a DAG-level llm block` |
+| `chat` in a DAG-level `llm` block, with any value | `chat is not valid in a DAG-level llm block` |
 | `conversation` in a `chat.completion` step or a DAG-level `llm` block | `conversation is not valid in a chat.completion step` |
 | `output_schema` on a chat step | `output_schema is not valid in a chat step` |
+| `repeat_policy` on a chat step | `repeat_policy is not valid in a chat step` |
+| A chat step in `handler_on` | `chat steps cannot be used in handler_on.<handler>` |
+| A chat step in `foreach.steps` | `chat steps cannot be used inside foreach.steps` |
 | A DAG with a chat step and a `worker_selector` | `DAG with chat steps cannot be dispatched to workers` |
 
 ## Examples

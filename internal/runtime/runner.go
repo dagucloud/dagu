@@ -29,6 +29,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/samples"
@@ -47,6 +48,9 @@ var (
 	// ErrNoListedNode fails a narrowed run whose node list left every step
 	// with nodes that matched nodes without a node (RFC 013).
 	ErrNoListedNode = errors.New("no listed node was selected")
+	// errChatStepOnWorker fails a chat step that a worker runs: its turns and
+	// messages stay on the server's host.
+	errChatStepOnWorker = errors.New("chat steps run only on the server's host, not on a worker")
 )
 
 // ChatMessagesHandler handles chat session messages for persistence.
@@ -861,9 +865,13 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 		return
 	}
 
-	// Setup chat messages from dependencies before execution
-	r.setupChatMessages(ctx, node)
-	r.setupPushBackConversation(ctx, node)
+	if err := r.setupChatContext(ctx, node); err != nil {
+		r.setLastError(err)
+		node.MarkError(err)
+		node.SetStatus(ir.NodeFailed)
+		reportPreparedNode()
+		return
+	}
 	declaredStep := node.Step()
 	// A graceful stop does not signal repeating steps, so an attempt that is
 	// running when the stop arrives completes with its own outcome.
@@ -971,9 +979,6 @@ ExecRepeat: // repeat execution
 			node.SetStatus(ir.NodeSucceeded)
 		}
 	}
-	if node.State().Status == ir.NodeWaiting && node.Step().Chat {
-		node.finishChatTurn()
-	}
 
 	// For executors that implement NodeStatusDeterminer (e.g. call/dag, parallel),
 	// the status may have been set to NodeSucceeded by the executor.
@@ -989,7 +994,7 @@ ExecRepeat: // repeat execution
 
 	// Save chat messages after execution (including waiting steps for push-back continuity).
 	if node.State().Status == ir.NodeSucceeded || node.State().Status == ir.NodeWaiting {
-		r.saveChatMessages(ctx, node)
+		r.finishChatMessages(ctx, node)
 	}
 
 	reportPreparedNode()
@@ -1221,6 +1226,40 @@ func (r *Runner) teardownPreparedNode(node *Node) {
 	}
 }
 
+// setupChatContext loads the messages that a step's execution continues. A
+// chat step fails rather than run a turn on a worker or without its earlier
+// messages, since its turn's messages replace the step's stored ones.
+func (r *Runner) setupChatContext(ctx context.Context, node *Node) error {
+	if node.Step().Chat && dispatch.IsRemoteWorkerID(GetDAGContext(ctx).WorkerID) {
+		return errChatStepOnWorker
+	}
+	r.setupChatMessages(ctx, node)
+	return r.setupPushBackConversation(ctx, node)
+}
+
+// finishChatMessages saves the messages of a step that ran. A turn of a chat
+// step ends only once its messages are saved: when they are not, the step
+// fails and keeps the message that the turn answered.
+func (r *Runner) finishChatMessages(ctx context.Context, node *Node) {
+	err := r.saveChatMessages(ctx, node)
+	if !node.Step().Chat {
+		if err != nil {
+			logger.Warn(ctx, "Failed to write chat messages", tag.Error(err))
+		}
+		return
+	}
+	if err != nil {
+		err = fmt.Errorf("saving the messages of the turn: %w", err)
+		r.setLastError(err)
+		node.MarkError(err)
+		node.SetStatus(ir.NodeFailed)
+		return
+	}
+	if node.State().Status == ir.NodeWaiting {
+		node.finishChatTurn()
+	}
+}
+
 // setupChatMessages loads and merges chat messages from dependent steps.
 func (r *Runner) setupChatMessages(ctx context.Context, node *Node) {
 	if r.messagesHandler == nil {
@@ -1257,47 +1296,44 @@ func (r *Runner) setupChatMessages(ctx context.Context, node *Node) {
 }
 
 // saveChatMessages saves the node's chat messages to the handler.
-func (r *Runner) saveChatMessages(ctx context.Context, node *Node) {
+func (r *Runner) saveChatMessages(ctx context.Context, node *Node) error {
 	if r.messagesHandler == nil {
-		return
+		return nil
 	}
 
 	savedMsgs := node.GetChatMessages()
 	if len(savedMsgs) == 0 {
-		return
+		return nil
 	}
 
 	// Direct write - no read-modify-write cycle
-	if err := r.messagesHandler.WriteStepMessages(ctx, node.Step().Name, savedMsgs); err != nil {
-		logger.Warn(ctx, "Failed to write chat messages", tag.Error(err))
-	}
+	return r.messagesHandler.WriteStepMessages(ctx, node.Step().Name, savedMsgs)
 }
 
 // setupPushBackConversation loads the step's own previous conversation for
-// AI steps being re-executed after push-back, and for a turn of a chat step
-// that answers a person's message. This REPLACES any dependency messages
-// (which are already embedded in the previous conversation from iteration
-// 0). Non-AI steps are unaffected.
-func (r *Runner) setupPushBackConversation(ctx context.Context, node *Node) {
+// AI steps being re-executed after push-back, and for every turn of a chat
+// step, so a retry continues its conversation too. The step's own messages
+// REPLACE any dependency messages, which they already hold from the first
+// execution. Non-AI steps are unaffected. An error means the step's earlier
+// messages could not be read.
+func (r *Runner) setupPushBackConversation(ctx context.Context, node *Node) error {
 	if r.messagesHandler == nil {
-		return
+		return nil
 	}
 	step := node.Step()
 	if !stepSupportsChatMessages(step) {
-		return
+		return nil
 	}
-	if node.State().ApprovalIteration == 0 && node.State().Chat.PendingMessage() == nil {
-		return
+	if !step.Chat && node.State().ApprovalIteration == 0 {
+		return nil
 	}
 
 	ownMessages, err := r.messagesHandler.ReadStepMessages(ctx, step.Name)
 	if err != nil {
-		logger.Warn(ctx, "Failed to read own messages for push-back",
-			tag.Step(step.Name), tag.Error(err))
-		return
+		return fmt.Errorf("reading the step's earlier messages: %w", err)
 	}
 	if len(ownMessages) == 0 {
-		return
+		return nil
 	}
 
 	if len(ownMessages) > 200 {
@@ -1309,6 +1345,7 @@ func (r *Runner) setupPushBackConversation(ctx context.Context, node *Node) {
 	// REPLACE (not merge) — dependencies are already embedded in the
 	// previous conversation from iteration 0.
 	node.SetChatMessages(ownMessages)
+	return nil
 }
 
 func stepSupportsChatMessages(step ir.Step) bool {

@@ -3439,8 +3439,8 @@ func buildLLM(ctx buildContext, d *dag) (*ir.LLMConfig, error) {
 		return nil, ir.NewValidationError("llm.mcp_servers", nil, errMCPServersChatOnly)
 	}
 	// Every step would share them.
-	if cfg.Chat {
-		return nil, ir.NewValidationError("llm.chat", true,
+	if cfg.Chat != nil {
+		return nil, ir.NewValidationError("llm.chat", *cfg.Chat,
 			fmt.Errorf("chat is not valid in a DAG-level llm block; set it on a chat.completion step, under with"))
 	}
 	if cfg.Conversation != nil {
@@ -4227,6 +4227,9 @@ func buildHandlers(ctx buildContext, d *dag, result *ir.DAG, defs *defaults) (ir
 		}
 		if handler.HumanTask != nil {
 			return nil, fmt.Errorf("action human.task cannot be used in handler_on.%s", handlerFieldName(name))
+		}
+		if handler.Chat {
+			return nil, fmt.Errorf("chat steps cannot be used in handler_on.%s", handlerFieldName(name))
 		}
 		return handler, nil
 	}
