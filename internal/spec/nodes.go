@@ -169,6 +169,11 @@ func validateNodeTargets(result *ir.Step) error {
 				fmt.Errorf("must use %s on a step with nodes, so nodes do not write one local path", nodeNameReference))
 		}
 	}
+	// The step writes only a summary of its node runs, as with parallel.
+	if result.SubDAG != nil && len(result.FailOn.Output) > 0 {
+		return ir.NewValidationError("fail_on.output", result.FailOn.Output,
+			errors.New("a dag.run step with nodes writes only a summary of its child runs; set fail_on.output in the child DAG"))
+	}
 	if len(result.ShellPackages) > 0 {
 		return ir.NewValidationError("with.shell_packages", nil, errors.New("cannot be used on a step with nodes"))
 	}

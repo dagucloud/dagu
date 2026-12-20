@@ -134,6 +134,7 @@ func TestNodesStepRules(t *testing.T) {
 		{"WithParallel", "action: dag.run\n    with: {dag: child}\n    parallel: [a, b]\n    nodes: web", "cannot be combined with parallel"},
 		{"WithWorkerSelector", "run: \"true\"\n    worker_selector: {gpu: \"true\"}\n    nodes: web", "cannot be combined with worker_selector"},
 		{"WithContainer", "run: \"true\"\n    container: {image: alpine}\n    nodes: web", "cannot be combined with container"},
+		{"DAGRunWithFailOnOutput", "action: dag.run\n    with: {dag: child}\n    fail_on: {output: failed}\n    nodes: web", "set fail_on.output in the child DAG"},
 		{"WithRepeatPolicy", "run: \"true\"\n    repeat_policy: {repeat: until, condition: \"true\", expected: \"true\"}\n    nodes: web", "cannot be combined with repeat_policy"},
 		{"OnHTTPRequest", "action: http.request\n    with: {method: GET, url: \"https://example.com\"}\n    nodes: web", `is allowed only on dag.run and on command steps`},
 		{"OnDagEnqueue", "action: dag.enqueue\n    with: {dag: child}\n    nodes: web", `is allowed only on dag.run and on command steps`},
