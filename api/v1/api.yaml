@@ -21982,6 +21982,9 @@ components:
         latestVersion:
           type: string
           description: "Latest release found by the last update check, when one is known"
+        restartStopsRuns:
+          type: boolean
+          description: "The restart that ends the upgrade also ends runs in progress, as the service is set up. Set when available is true."
         state:
           $ref: "#/components/schemas/SelfUpgradeState"
         targetVersion:

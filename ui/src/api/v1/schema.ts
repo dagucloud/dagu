@@ -8613,6 +8613,8 @@ export interface components {
             currentVersion: string;
             /** @description Latest release found by the last update check, when one is known */
             latestVersion?: string;
+            /** @description The restart that ends the upgrade also ends runs in progress, as the service is set up. Set when available is true. */
+            restartStopsRuns?: boolean;
             state: components["schemas"]["SelfUpgradeState"];
             /** @description Release the upgrade installs, once known */
             targetVersion?: string;

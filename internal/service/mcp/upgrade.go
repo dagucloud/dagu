@@ -16,12 +16,6 @@ const (
 	readTargetUpgrade    = "upgrade"
 )
 
-// upgradeStartedMessage tells the caller what happens after the upgrade
-// starts, since the restart ends the call's session.
-const upgradeStartedMessage = "Dagu is upgrading to the latest release. It restarts once the new binary is installed, " +
-	"which ends this MCP session; runs in progress keep running. Follow it with dagu_read target=upgrade, " +
-	"whose currentVersion is the new version after the restart."
-
 // startUpgrade starts upgrading Dagu to the latest release, as the web UI's
 // Update now does, and returns the state of the upgrade under upgrade.
 func (svc *Service) startUpgrade(ctx context.Context) (*mcpsdk.CallToolResult, map[string]any, error) {
@@ -33,12 +27,24 @@ func (svc *Service) startUpgrade(ctx context.Context) (*mcpsdk.CallToolResult, m
 	if !ok {
 		return nil, nil, fmt.Errorf("unexpected upgrade response %T", resp)
 	}
+	status := daguapi.SelfUpgradeStatus(started)
 	output := map[string]any{
 		"action":     executeActionUpgrade,
-		"upgrade":    daguapi.SelfUpgradeStatus(started),
+		"upgrade":    status,
 		"references": defaultReferenceURIs(),
 	}
-	return resultWithLinks(upgradeStartedMessage), output, nil
+	return resultWithLinks(upgradeStartedMessage(status)), output, nil
+}
+
+// upgradeStartedMessage tells the caller what happens after the upgrade
+// starts, since the restart ends the call's session.
+func upgradeStartedMessage(status daguapi.SelfUpgradeStatus) string {
+	runs := "runs in progress keep running."
+	if status.RestartStopsRuns != nil && *status.RestartStopsRuns {
+		runs = "the restart also ends runs in progress."
+	}
+	return "Dagu is upgrading to the latest release. It restarts once the new binary is installed, which ends this MCP session; " +
+		runs + " Follow it with dagu_read target=upgrade, and read again once Dagu answers after the restart: currentVersion is then the new version."
 }
 
 // readUpgrade returns whether Dagu can upgrade itself, the running and

@@ -224,8 +224,11 @@ Human tasks:
   with `conflict`.
 - It returns once the upgrade starts. Dagu then downloads the release,
   verifies its checksum, replaces its binary, and exits so that its
-  service starts the new binary. The exit ends the MCP session; runs in
-  progress keep running.
+  service starts the new binary. The exit ends the MCP session. Runs in
+  progress keep running, unless the service ends them on restart, which
+  `restartStopsRuns` reports beforehand and the result text then says.
+- The restart can come before a read shows `state` `restarting`. Once
+  Dagu answers again, `currentVersion` is the new version.
 - A failed upgrade leaves the binary unchanged, and `dagu_read`
   `target=upgrade` reports `state` `failed` with `error`.
 - Each call is in the audit log, and a started upgrade also records
@@ -260,7 +263,8 @@ Structured output rules:
   `references`, except for `add_worker`, whose output Spec 108 §MCP Action
   defines, and `upgrade`, whose output has `action`, `references`, and
   `upgrade`, the upgrade state that `dagu_read` `target=upgrade` returns,
-  with `state` `downloading`.
+  as it is when the call returns: usually `state` `downloading`, or
+  `failed` when the upgrade already failed.
 - When a run is identified, output has `runUri` and `logsUri` with canonical
   `dagu://runs/...` URIs.
 - Without `wait`, execution output for an identified run has `subscribe`

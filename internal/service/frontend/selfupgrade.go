@@ -40,6 +40,8 @@ type selfUpgrader struct {
 	restart   func()
 	fetch     func(context.Context) (*upgrade.ReleaseInfo, error)
 	install   func(context.Context, *upgrade.ReleaseInfo, func(downloaded, total int64)) error
+	// service finds the service that runs Dagu, as it is set up now.
+	service func() *upgrade.Service
 
 	// unavailableReason says why the install cannot upgrade itself and how
 	// to update it instead.
@@ -65,6 +67,7 @@ func newSelfUpgrader(ctx context.Context, cfg *config.Config, store upgrade.Cach
 			_, err := upgrade.UpgradeWithReleaseInfo(ctx, upgrade.Options{OnProgress: onProgress}, info, store)
 			return err
 		},
+		service:           upgrade.DetectService,
 		unavailableReason: unavailableReason,
 		status:            api.SelfUpgradeStatus{State: api.SelfUpgradeStateIdle},
 	}
@@ -114,6 +117,9 @@ func (u *selfUpgrader) Status() api.SelfUpgradeStatus {
 	if !u.available {
 		reason := u.unavailableReason
 		status.UnavailableReason = &reason
+	} else if service := u.service(); service != nil {
+		// Read on each call, so a service changed to keep runs shows at once.
+		status.RestartStopsRuns = &service.StopsRuns
 	}
 	if u.cache != nil {
 		if info := upgrade.GetCachedUpdateInfo(u.cache); info != nil {
