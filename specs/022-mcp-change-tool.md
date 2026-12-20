@@ -242,8 +242,15 @@ Rules:
 - A rename lists the item it removed, with `status` `missing` and `revision`
   `deleted` when git sync tracked it, and the item it wrote. A rename or
   deletion of a Wiki directory, and a deletion of a skill, list every item
-  under it.
+  under it. A rename or deletion of a Wiki page or directory also lists the
+  attachments under it.
+- A rename or deletion of a folder leaves out the items under it that were
+  already missing before the change, so it does not publish another
+  writer's deletion.
 - An item that matches the branch after the change is left out.
+- `git.items` is read right after the apply. A save of the same item by
+  another writer in between is in it, and the `dagu_sync` preview shows the
+  content each revision publishes.
 - Passing `git.items` to `dagu_sync` `action: publish` commits the change
   ([Spec 114](114-mcp-sync-tool.md)).
 - Previews, profile changes, and applies while git sync is off have no

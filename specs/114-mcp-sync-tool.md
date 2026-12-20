@@ -54,6 +54,7 @@ Rules:
   changes nothing.
 - An item listed as `deleted` that neither a file nor git sync holds any
   longer counts as synced.
+- A conflict stays a conflict when its file is deleted and written again.
 
 ### Input
 
@@ -64,7 +65,7 @@ Tool input is a JSON object. Fields outside this table fail with
 | --- | --- | --- | --- |
 | `action` | string | Required. One of `publish`, `pull`, `discard`. | What the call does. |
 | `mode` | string | Optional. `preview` (default) or `apply`. | `preview` changes nothing. |
-| `items` | array | Required for `publish` and `discard`, 1 through 500 entries; forbidden for `pull`. | Each entry has `id` and `revision` strings and, for `publish`, an optional `resolves` string. Other entry fields fail. |
+| `items` | array | Required for `publish` and `discard`, 1 through 500 entries; forbidden for `pull`. | Each entry has `id` and `revision` strings and, for `publish`, an optional `resolves` string. `status` and `kind` strings are ignored, so the items `dagu_change` and `dagu_read` return pass as they are. Other entry fields fail. |
 | `message` | string | Required for `publish`; forbidden for `pull` and `discard`. | Commit message. |
 
 Rules:
@@ -112,8 +113,12 @@ Rules:
 
 - `pull` with `mode: apply` pulls the branch as the git sync page does.
 - `pull` with `mode: preview` fetches the branch and lists the items the
-  remote changed since the clone's commit, each marked when its local edits
-  would be kept as a conflict. It changes no local file.
+  remote changed since the clone's commit, each marked when the pull would
+  keep it as a conflict: a local edit that differs from the remote version
+  in content or execute bit, or that the remote deleted. A missing item is
+  restored, not a conflict. It changes no local file.
+- Before the first pull, a preview reports `firstPull: true` and lists no
+  items: only a pull clones the branch.
 
 ### Discard
 
@@ -123,6 +128,10 @@ Rules:
   `modified` item to the version synced last, a `conflict` to the remote
   version, and a `missing` item to its file. An item the remote deleted is
   removed. A `synced` item is left as it is.
+- Every listed item is checked and read before any is written, and the
+  revisions are checked again while the DAG files are locked for the
+  writes. A stale item fails the call with `stale_revision` and nothing is
+  written.
 - An `untracked` item has no version on the branch and fails with
   `invalid_tool_input`.
 - `discard` with `mode: preview` returns what each item would become and
@@ -151,14 +160,15 @@ Structured output:
 | `action`, `mode` | Always. | The effective action and mode. |
 | `applied` | Always. | `true` for `mode: apply`. |
 | `repository`, `branch` | `publish`, and `pull` preview. | The repository as the git sync page displays it, and the branch. |
-| `items` | `publish`, `discard`, and `pull` preview. | For `publish` and `discard`, each listed item with `id`, `kind`, `status`, `revision`, and `operation` (`write`, `delete`, `unchanged`, or `restore`), and `binary` `true` for content that is not text. For `pull` preview, each incoming item with `id` and `conflict` boolean. |
+| `items` | `publish`, `discard`, and `pull` preview. | For `publish` and `discard`, each listed item with `id`, `kind`, `status`, `revision`, and `operation` (`write`, `delete`, `unchanged`, or `restore`), and `binary` `true` when the content on either side is not text, which a preview then shows no diff of. For `pull` preview, each incoming item with `id` and `conflict` boolean. |
 | `message` | `publish` preview. | The commit message with its trailers. |
 | `diff` | `publish` and `discard` preview. | Unified diff of the changed text items, at most 64 KiB; `diffTruncated` is `true` when cut. |
 | `remote` | `publish` preview, when the remote could be read. | `commit`, the commit the remote branch points at, `behind` boolean, whether the clone lacks it, and `changedItems`, the listed items that those commits change. |
 | `remoteError` | `publish` preview, when the remote could not be read. | Why. |
 | `committed` | `publish` apply. | Boolean. |
 | `commit`, `commitUrl` | `publish` apply that committed. | The commit, and its page for a repository on `github.com`. |
-| `headCommit`, `remoteCommit` | `pull` preview. | The clone's commit and the remote branch's. |
+| `headCommit`, `remoteCommit` | `pull` preview after the first pull. | The clone's commit and the remote branch's. |
+| `firstPull` | `pull` preview before the first pull. | `true`. |
 | `synced`, `deleted`, `conflicts` | `pull` apply. | Arrays of item IDs. |
 | `project` | While projects are on and the call names one. | The project. |
 
