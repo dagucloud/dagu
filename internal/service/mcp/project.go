@@ -340,7 +340,7 @@ var readProjectFields = map[string]any{
 	fieldProject: map[string]any{
 		"type": "string",
 		"description": projectFieldDescription + " dag_search and wiki_search without project search every project you can see, and each result names its project. " +
-			"Not taken by references, reference, and workbook.",
+			"Not taken by references, reference, workbook, and upgrade.",
 	},
 	fieldLibrary: map[string]any{
 		"type":        "boolean",
@@ -390,7 +390,7 @@ var syncProjectFields = map[string]any{
 var executeProjectFields = map[string]any{
 	fieldProject: map[string]any{
 		"type":        "string",
-		"description": projectFieldDescription + " Runs that start, queue, or are retried belong to it. Not taken by add_worker.",
+		"description": projectFieldDescription + " Runs that start, queue, or are retried belong to it. Not taken by add_worker or upgrade.",
 	},
 	fieldLibrary: map[string]any{
 		"type":        "boolean",
@@ -462,7 +462,7 @@ Projects:
 
 Projects are on. DAGs, runs, Wiki pages, and skills belong to a project, and the fields below override what this reference says about workspace for them.
 
-- project: a project name, matched without regard to case. Defaults to default. A project you cannot see is not found, as one that does not exist. dagu_read takes it for every target except references, reference, and workbook; dagu_change for every change type; dagu_execute for every action except add_worker; dagu_sync for every action.
+- project: a project name, matched without regard to case. Defaults to default. A project you cannot see is not found, as one that does not exist. dagu_read takes it for every target except references, reference, workbook, and upgrade; dagu_change for every change type; dagu_execute for every action except add_worker and upgrade; dagu_sync for every action.
 - library: true addresses the library DAGs that run in project, and their runs there, apart from the project's own DAGs of the same names. dagu_read takes it for dags, dag, dag_spec, dag_search, runs, run, diagnose, run_logs, step_log, foreach_items, and foreach_item; dagu_execute for start with targetType dag, retry, and stop. A library run runs on this server and is not queued.
 - dag_search and wiki_search without project search every project you can see, a few at a time, in project name order; each result names its project. With project, they search that project alone. A cursor continues only the search that made it.
 - workspace does not apply to Wiki targets, Wiki changes, dag_search, connections, or connection. A project owns its connections. A page of a v2 workspace in the default project is addressed by its path, such as ops/runbook.

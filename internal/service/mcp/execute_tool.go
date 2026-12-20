@@ -9,6 +9,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -109,8 +110,8 @@ func executeToolInputSchema() json.RawMessage {
 		"properties": {
 			"action": {
 				"type": "string",
-				"enum": ["start", "enqueue", "retry", "stop", "approve", "reject", "push_back", "backfill", "backfill_resume", "backfill_cancel", "add_worker"],
-				"description": "Execution action. approve, reject, and push_back decide a step that waits for a person: an approval gate or a human task, as listed under the steps of dagu_read target=run. approve completes a human task; human tasks cannot be rejected. backfill plans and submits runs of the DAG for past schedule slots, oldest first; backfill_resume runs again a backfill's slots that have not succeeded; backfill_cancel cancels one. add_worker, admin only, returns whether the coordinators accept workers from other hosts and what to change, and with address creates a worker invite once they do; it takes no name."
+				"enum": ["start", "enqueue", "retry", "stop", "approve", "reject", "push_back", "backfill", "backfill_resume", "backfill_cancel", "add_worker", "upgrade"],
+				"description": "Execution action. approve, reject, and push_back decide a step that waits for a person: an approval gate or a human task, as listed under the steps of dagu_read target=run. approve completes a human task; human tasks cannot be rejected. backfill plans and submits runs of the DAG for past schedule slots, oldest first; backfill_resume runs again a backfill's slots that have not succeeded; backfill_cancel cancels one. add_worker, admin only, returns whether the coordinators accept workers from other hosts and what to change, and with address creates a worker invite once they do; it takes no name. upgrade, admin only, upgrades Dagu to the latest release and restarts it; it takes no other field."
 			},
 			"targetType": {
 				"type": "string",
@@ -119,7 +120,7 @@ func executeToolInputSchema() json.RawMessage {
 			},
 			"name": {
 				"type": "string",
-				"description": "DAG name. Required for every execution action except add_worker."
+				"description": "DAG name. Required for every execution action except add_worker and upgrade."
 			},
 			"spec": {
 				"type": "string",
@@ -293,7 +294,7 @@ func (svc *Service) executeTool(ctx context.Context, req *mcpsdk.CallToolRequest
 	}
 
 	scoped, scopeErr := ctx, error(nil)
-	if input.Action != executeActionAddWorker {
+	if !isServerAction(input.Action) {
 		scoped, scopeErr = svc.inProject(ctx, input.ref())
 	}
 	result, output, err := auditToolCall(scoped, svc.api, req, toolExecute, executeAuditMetadata(input), func(ctx context.Context) (*mcpsdk.CallToolResult, map[string]any, error) {
@@ -353,6 +354,9 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 	}
 	if input.Action == executeActionAddWorker {
 		return svc.addWorker(ctx, input)
+	}
+	if input.Action == executeActionUpgrade {
+		return svc.startUpgrade(ctx)
 	}
 
 	var (
@@ -726,6 +730,14 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 		// The fields are checked after the caller's access, in addWorker.
 		input.AddWorker.Fields = provided
 		return nil
+	case executeActionUpgrade:
+		// validateExecuteProject refuses project and library.
+		for _, field := range slices.Sorted(maps.Keys(provided)) {
+			if field != executeFieldAction && field != fieldProject && field != fieldLibrary {
+				return executeInputError("The "+field+" field is not valid for upgrade, which takes only action.", field)
+			}
+		}
+		return nil
 	default:
 		return executeInputError("Unsupported execute action.", executeFieldAction)
 	}
@@ -870,13 +882,14 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 }
 
 // validateExecuteProject checks the project fields of input, as the REST
-// path of its action takes them: every action but add_worker takes
-// project, and only a start of a DAG, a retry, and a stop take library.
+// path of its action takes them: every action but add_worker and upgrade
+// takes project, and only a start of a DAG, a retry, and a stop take
+// library.
 func validateExecuteProject(input executeInput, provided map[string]bool) *executeToolError {
-	if input.Action == executeActionAddWorker {
+	if isServerAction(input.Action) {
 		for _, field := range []string{fieldProject, fieldLibrary} {
 			if provided[field] {
-				return executeInputError(projectFieldHint(field, "add_worker"), field)
+				return executeInputError(projectFieldHint(field, input.Action), field)
 			}
 		}
 		return nil
@@ -897,6 +910,12 @@ func validateExecuteProject(input executeInput, provided map[string]bool) *execu
 		}
 		return executeInputError(projectFieldHint(fieldLibrary, what), fieldLibrary)
 	}
+}
+
+// isServerAction reports whether action acts on the server itself, so that
+// it addresses no project, DAG, or run.
+func isServerAction(action string) bool {
+	return action == executeActionAddWorker || action == executeActionUpgrade
 }
 
 // unknownFieldError refuses a field dagu_execute does not know. It names

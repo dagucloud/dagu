@@ -1679,6 +1679,8 @@ export const baseGerman = {
   'Continue on failure': 'Bei Fehler weitermachen',
   'Continue when skipped': 'Bei Überspringen weitermachen',
   'Mark as success': 'Als erfolgreich markieren',
+  'Fail when the command succeeds':
+    'Fehlschlagen, wenn der Befehl erfolgreich ist',
   'No dependencies': 'Keine Abhängigkeiten',
   'Edit dependencies on the canvas':
     'Abhängigkeiten auf der Zeichenfläche bearbeiten',

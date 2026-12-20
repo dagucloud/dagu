@@ -96,7 +96,7 @@ const (
 )
 
 type readInput struct {
-	Target       string `json:"target" jsonschema:"Read target: dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, skills, skill, skill_file, sync, sync_item, runs, run, diagnose, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, connections, connection, or reference."`
+	Target       string `json:"target" jsonschema:"Read target: dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, skills, skill, skill_file, sync, sync_item, runs, run, diagnose, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, upgrade, connections, connection, or reference."`
 	Name         string `json:"name,omitempty" jsonschema:"DAG name for dag, dag_spec, dag_profile, run, diagnose, run_logs, and step_log targets, node name for the node target, connection name for the connection target, or skill name for the skill and skill_file targets."`
 	DAGRunID     string `json:"dagRunId,omitempty" jsonschema:"DAG-run ID for run, diagnose, run_logs, and step_log targets. The value latest is accepted where Dagu accepts it."`
 	SubRunID     string `json:"subRunId,omitempty" jsonschema:"Child DAG-run ID for run, run_logs, and step_log targets, addressed under the root run identified by name and dagRunId."`
@@ -133,7 +133,7 @@ func readToolInputSchema(connections bool) json.RawMessage {
 		"properties": {
 			"target": {
 				"type": "string",
-				"enum": ["references", "reference", "dags", "dag", "dag_spec", "dag_profile", "dag_search", "wiki", "wiki_page", "wiki_search", "workbook", "skills", "skill", "skill_file", "sync", "sync_item", "runs", "run", "diagnose", "run_logs", "step_log", "foreach_items", "foreach_item", "nodes", "node", "inventories", "connections", "connection"],
+				"enum": ["references", "reference", "dags", "dag", "dag_spec", "dag_profile", "dag_search", "wiki", "wiki_page", "wiki_search", "workbook", "skills", "skill", "skill_file", "sync", "sync_item", "runs", "run", "diagnose", "run_logs", "step_log", "foreach_items", "foreach_item", "nodes", "node", "inventories", "upgrade", "connections", "connection"],
 				"description": "Read target."
 			},
 			"name": {
@@ -470,6 +470,10 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 	case readTargetInventories:
 		if err = svc.requireAPI(); err == nil {
 			data, err = svc.listInventories(ctx)
+		}
+	case readTargetUpgrade:
+		if err = svc.requireAPI(); err == nil {
+			data, err = svc.readUpgrade(ctx)
 		}
 	case readTargetConnections:
 		if err = svc.requireAPI(); err == nil {
@@ -1039,7 +1043,7 @@ func parseReadResourcePath(rawURI string) (readResourcePath, *readToolError) {
 // project's data while projects are on, as its REST path takes project.
 func readTargetTakesProject(target string) bool {
 	switch target {
-	case readTargetReferences, readTargetReference, readTargetWorkbook:
+	case readTargetReferences, readTargetReference, readTargetWorkbook, readTargetUpgrade:
 		return false
 	default:
 		return true
@@ -1483,7 +1487,7 @@ func validateTargetFields(input *readInput, projects bool) *readToolError {
 		if input.Query != "" {
 			return invalidTargetField(input.Target, readFieldQuery)
 		}
-	case readTargetInventories:
+	case readTargetInventories, readTargetUpgrade:
 		if input.Name != "" {
 			return invalidTargetField(input.Target, readFieldName)
 		}
