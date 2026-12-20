@@ -320,7 +320,10 @@ choose_in_tray "Resume Schedules" || fail "cannot choose Resume Schedules in the
 wait_for 10 scheduler_paused false || fail "Resume Schedules did not resume the scheduler"
 
 # A poll, every 10 s, that finds a change while the menu is open leaves
-# the menu open, and the menu shows the change once it closes.
+# the menu open, and the menu shows the change once it closes. The menu
+# shows the resume first, so that the pause is a change.
+wait_for 20 tray_shows "Dagu is running. Schedules are running" ||
+  fail "the menu bar icon did not show the resume"
 open_tray_menu
 wait_for 10 tray_menu_open || fail "the menu bar icon did not open its menu"
 scheduler_pause -H 'Content-Type: application/json' -d '{"paused": true}' >/dev/null ||
