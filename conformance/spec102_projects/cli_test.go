@@ -16,57 +16,57 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// projectsInstall is the install of Spec 102 "Examples": the default
-// project, intraday, and day-ahead, with a library. Each DAG writes the
-// DAGU_PROJECT its step gets to a file named after the DAG.
-type projectsInstall struct {
+// namespacesInstall is the install of Spec 102 "Examples": the default
+// namespace, intraday, and day-ahead, with a library. Each DAG writes the
+// DAGU_NAMESPACE its step gets to a file named after the DAG.
+type namespacesInstall struct {
 	dagu *harness.Runner
 	home string
 	out  string
 	env  []string
 }
 
-func newProjectsInstall(t *testing.T) projectsInstall {
+func newNamespacesInstall(t *testing.T) namespacesInstall {
 	t.Helper()
 	dagu := harness.NewRunner(t)
 	home := filepath.Join(t.TempDir(), "dagu")
-	in := projectsInstall{
+	in := namespacesInstall{
 		dagu: dagu,
 		home: home,
 		out:  t.TempDir(),
 		env: []string{
 			"DAGU_HOME=" + home,
-			"DAGU_EXPERIMENTAL_PROJECTS=true",
+			"DAGU_EXPERIMENTAL_NAMESPACES=true",
 			"DAGU_ALT_DAGS_DIR=" + filepath.Join(home, "library"),
 		},
 	}
 	for _, name := range []string{"intraday", "day-ahead"} {
-		in.run(t, "project", "create", name).ExpectExitCode(0)
+		in.run(t, "namespace", "create", name).ExpectExitCode(0)
 	}
 	in.writeDAG(t, "dags/cleanup.yaml")
-	in.writeDAG(t, "projects/intraday/forecast.yaml")
-	in.writeDAG(t, "projects/day-ahead/auction.yaml")
+	in.writeDAG(t, "namespaces/intraday/forecast.yaml")
+	in.writeDAG(t, "namespaces/day-ahead/auction.yaml")
 	return in
 }
 
-func (in projectsInstall) writeDAG(t *testing.T, rel string) {
+func (in namespacesInstall) writeDAG(t *testing.T, rel string) {
 	t.Helper()
 	name := strings.TrimSuffix(filepath.Base(rel), ".yaml")
 	out := filepath.ToSlash(filepath.Join(in.out, name))
 	path := filepath.Join(in.home, filepath.FromSlash(rel))
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
 	require.NoError(t, os.WriteFile(path, fmt.Appendf(nil,
-		"steps:\n  - id: record\n    run: printf '%%s' \"$DAGU_PROJECT\" > '%s'\n", out), 0o600))
+		"steps:\n  - id: record\n    run: printf '%%s' \"$DAGU_NAMESPACE\" > '%s'\n", out), 0o600))
 }
 
-func (in projectsInstall) run(t *testing.T, args ...string) *harness.Result {
+func (in namespacesInstall) run(t *testing.T, args ...string) *harness.Result {
 	t.Helper()
 	return in.dagu.RunWithEnv(in.env, args...)
 }
 
-// projectOf returns the DAGU_PROJECT that the last run of the DAG name got,
-// or "" when it did not run.
-func (in projectsInstall) projectOf(t *testing.T, name string) string {
+// namespaceOf returns the DAGU_NAMESPACE that the last run of the DAG name
+// got, or "" when it did not run.
+func (in namespacesInstall) namespaceOf(t *testing.T, name string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(in.out, name))
 	if os.IsNotExist(err) {
@@ -77,80 +77,95 @@ func (in projectsInstall) projectOf(t *testing.T, name string) string {
 	return string(data)
 }
 
-// TestCLIChoosesProject proves Spec 102 "Choosing a Project in the CLI" and
-// "Steps": a command addresses --project, else DAGU_PROJECT, else the
-// project of the current directory, else the default project, and each
-// step of the run gets DAGU_PROJECT set to its run's project.
-func TestCLIChoosesProject(t *testing.T) {
+// TestCLIChoosesNamespace proves Spec 102 "Choosing a Project in the CLI"
+// and "Steps": a command addresses --namespace, else DAGU_NAMESPACE, else
+// the namespace of the current directory, else the default namespace, and
+// each step of the run gets DAGU_NAMESPACE set to its run's namespace. The
+// old --project and DAGU_PROJECT still address one, with a warning.
+func TestCLIChoosesNamespace(t *testing.T) {
 	t.Parallel()
-	in := newProjectsInstall(t)
-	projects := filepath.Join(in.home, "projects")
+	in := newNamespacesInstall(t)
+	namespaces := filepath.Join(in.home, "namespaces")
 
 	tests := []struct {
-		dir     string
-		env     []string
-		args    []string
-		dag     string
-		project string
+		dir       string
+		env       []string
+		args      []string
+		dag       string
+		namespace string
+		warning   string
 	}{
-		{dir: filepath.Join(projects, "intraday"), args: []string{"start", "forecast"}, dag: "forecast", project: "intraday"},
-		{dir: filepath.Join(projects, "intraday"), args: []string{"start", "--project", "day-ahead", "auction"}, dag: "auction", project: "day-ahead"},
-		{env: []string{"DAGU_PROJECT=Intraday"}, args: []string{"start", "forecast"}, dag: "forecast", project: "intraday"},
-		{args: []string{"start", "cleanup"}, dag: "cleanup", project: "default"},
-		{dir: projects, args: []string{"start", "cleanup"}, dag: "cleanup", project: "default"},
+		{dir: filepath.Join(namespaces, "intraday"), args: []string{"start", "forecast"}, dag: "forecast", namespace: "intraday"},
+		{dir: filepath.Join(namespaces, "intraday"), args: []string{"start", "--namespace", "day-ahead", "auction"}, dag: "auction", namespace: "day-ahead"},
+		{env: []string{"DAGU_NAMESPACE=Intraday"}, args: []string{"start", "forecast"}, dag: "forecast", namespace: "intraday"},
+		{args: []string{"start", "cleanup"}, dag: "cleanup", namespace: "default"},
+		{dir: namespaces, args: []string{"start", "cleanup"}, dag: "cleanup", namespace: "default"},
+		{args: []string{"start", "--project", "day-ahead", "auction"}, dag: "auction", namespace: "day-ahead",
+			warning: "--project is read as --namespace until v3.1; rename it"},
+		{env: []string{"DAGU_PROJECT=Intraday"}, args: []string{"start", "forecast"}, dag: "forecast", namespace: "intraday",
+			warning: "DAGU_PROJECT is read as DAGU_NAMESPACE until v3.1; rename it"},
 	}
 	for _, tt := range tests {
 		dagu := in.dagu
 		if tt.dir != "" {
 			dagu = dagu.InDir(tt.dir)
 		}
-		dagu.RunWithEnv(append(slices.Clone(in.env), tt.env...), tt.args...).ExpectExitCode(0)
-		require.Equal(t, tt.project, in.projectOf(t, tt.dag), "%v in %s", tt.args, tt.dir)
+		result := dagu.RunWithEnv(append(slices.Clone(in.env), tt.env...), tt.args...)
+		result.ExpectExitCode(0)
+		if tt.warning != "" {
+			result.ExpectStderrContains(tt.warning)
+		}
+		require.Equal(t, tt.namespace, in.namespaceOf(t, tt.dag), "%v in %s", tt.args, tt.dir)
 	}
 
-	forecast := filepath.Join(projects, "intraday", "forecast.yaml")
-	result := in.run(t, "start", "--project", "day-ahead", forecast)
+	forecast := filepath.Join(namespaces, "intraday", "forecast.yaml")
+	result := in.run(t, "start", "--namespace", "day-ahead", forecast)
 	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains("belongs to project intraday")
-	require.Empty(t, in.projectOf(t, "forecast"))
+	result.ExpectStderrContains("belongs to namespace intraday")
+	require.Empty(t, in.namespaceOf(t, "forecast"))
 
-	result = in.run(t, "start", "--project", "nowhere", "cleanup")
+	result = in.run(t, "start", "--namespace", "nowhere", "cleanup")
 	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains(`project "nowhere" does not exist`)
-	require.Empty(t, in.projectOf(t, "cleanup"), "starts no run")
+	result.ExpectStderrContains(`namespace "nowhere" does not exist; --namespace names it`)
+	require.Empty(t, in.namespaceOf(t, "cleanup"), "starts no run")
 }
 
-// TestCLIProjectCommands proves Spec 102 "CLI": dagu project create and
-// dagu project list, and that create refuses a name that is taken.
-func TestCLIProjectCommands(t *testing.T) {
+// TestCLINamespaceCommands proves Spec 102 "CLI": dagu namespace create and
+// dagu namespace list, and that create refuses a name that is taken. The old
+// dagu project still lists them, with a warning.
+func TestCLINamespaceCommands(t *testing.T) {
 	t.Parallel()
-	in := newProjectsInstall(t)
+	in := newNamespacesInstall(t)
 
-	result := in.run(t, "project", "list")
+	result := in.run(t, "namespace", "list")
 	result.ExpectExitCode(0)
 	lines := strings.Split(strings.TrimSpace(result.Stdout()), "\n")
 	require.Len(t, lines, 4, result.Stdout())
 	for i, name := range []string{"default", "day-ahead", "intraday"} {
 		require.Equal(t, name, strings.Fields(lines[i+1])[0])
 	}
+	legacy := in.run(t, "project", "list")
+	legacy.ExpectExitCode(0)
+	legacy.ExpectStderrContains("dagu project is read as dagu namespace until v3.1; rename it")
+	require.Equal(t, result.Stdout(), legacy.Stdout())
 
-	result = in.run(t, "project", "create", "Intraday")
+	result = in.run(t, "namespace", "create", "Intraday")
 	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains("already exists")
+	result.ExpectStderrContains("a namespace with this name already exists")
 }
 
-// TestCLITestSelectsProject proves Spec 102 criterion 47: dagu test with no
-// argument inside a project's DAG directory runs that project's test files
-// and no other project's.
-func TestCLITestSelectsProject(t *testing.T) {
+// TestCLITestSelectsNamespace proves Spec 102 criterion 47: dagu test with
+// no argument inside a namespace's DAG directory runs that namespace's test
+// files and no other namespace's.
+func TestCLITestSelectsNamespace(t *testing.T) {
 	t.Parallel()
-	in := newProjectsInstall(t)
+	in := newNamespacesInstall(t)
 	testFile := "cases:\n  - name: records\n    mocks:\n      record: {}\n    expect:\n      status: succeeded\n"
-	for _, rel := range []string{"dags/cleanup.test.yaml", "projects/intraday/forecast.test.yaml"} {
+	for _, rel := range []string{"dags/cleanup.test.yaml", "namespaces/intraday/forecast.test.yaml"} {
 		require.NoError(t, os.WriteFile(filepath.Join(in.home, filepath.FromSlash(rel)), []byte(testFile), 0o600))
 	}
 
-	result := in.dagu.InDir(filepath.Join(in.home, "projects", "intraday")).RunWithEnv(in.env, "test")
+	result := in.dagu.InDir(filepath.Join(in.home, "namespaces", "intraday")).RunWithEnv(in.env, "test")
 	result.ExpectExitCode(0)
 	require.Contains(t, result.Stdout(), "forecast.test.yaml")
 	require.NotContains(t, result.Stdout(), "cleanup.test.yaml")
@@ -166,7 +181,7 @@ type inPlaceTestReport struct {
 }
 
 // TestCLIFilesInPlace proves Spec 102 "CLI" for the files that run in place
-// as project billing's, which v2 workspace billing became: a command finds
+// as namespace billing's, which v2 workspace billing became: a command finds
 // such a file by its DAG name in billing, and dagu test with no argument
 // selects it and the test files beside it that test it, by name or by their
 // dag key, in billing alone. A test file, given by path or by its DAG's
@@ -179,7 +194,7 @@ func TestCLIFilesInPlace(t *testing.T) {
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	out := t.TempDir()
-	env := []string{"DAGU_HOME=" + home, "DAGU_EXPERIMENTAL_PROJECTS=true"}
+	env := []string{"DAGU_HOME=" + home, "DAGU_EXPERIMENTAL_NAMESPACES=true"}
 	write := func(rel, content string) string {
 		path := filepath.Join(home, filepath.FromSlash(rel))
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
@@ -189,7 +204,7 @@ func TestCLIFilesInPlace(t *testing.T) {
 	write("base.yaml", "env:\n  - MARK: default\n")
 	write("dags/workspaces/billing/base.yaml", "env:\n  - MARK: billing\n")
 	invoices := write("dags/invoices.yaml", fmt.Sprintf(
-		"steps:\n  - id: record\n    run: printf '%%s' \"$DAGU_PROJECT\" > '%s'\n", filepath.ToSlash(filepath.Join(out, "invoices"))))
+		"steps:\n  - id: record\n    run: printf '%%s' \"$DAGU_NAMESPACE\" > '%s'\n", filepath.ToSlash(filepath.Join(out, "invoices"))))
 	payments := write("dags/payments.yaml", "steps:\n  - id: settle\n    run: \"true\"\n")
 	refunds := write("dags/refunds.yaml", "steps:\n  - id: noop\n    run: \"true\"\n")
 	billingCase := func(step string) string {
@@ -202,16 +217,16 @@ func TestCLIFilesInPlace(t *testing.T) {
 	// The registry is written as migration writes it.
 	registry, err := json.Marshal(map[string]any{
 		"schema_version": 1,
-		"projects": []map[string]any{{
+		"namespaces": []map[string]any{{
 			"id": "0f6c2a71-3b9e-4c55-8d0e-6a1f2b3c4d5e", "name": "billing", "display_name": "billing",
 			"created_at": "2026-01-01T00:00:00Z", "migrated_from": "billing",
 			"slot_seed": filepath.Join(home, "data"), "in_place_files": []string{invoices, payments, refunds},
 		}},
 	})
 	require.NoError(t, err)
-	write("data/projects.json", string(registry))
+	write("data/namespaces.json", string(registry))
 
-	dagu.RunWithEnv(env, "start", "--project", "billing", "invoices").ExpectExitCode(0)
+	dagu.RunWithEnv(env, "start", "--namespace", "billing", "invoices").ExpectExitCode(0)
 	data, err := os.ReadFile(filepath.Join(out, "invoices"))
 	require.NoError(t, err)
 	require.Equal(t, "billing", string(data))
@@ -225,36 +240,36 @@ func TestCLIFilesInPlace(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(result.Stdout()), &got), result.Stdout())
 		return got
 	}
-	got := report("--project", "billing")
+	got := report("--namespace", "billing")
 	require.Len(t, got.Cases, 2)
 	require.Equal(t, "dags/checks.test.yaml", got.Cases[0].File)
 	require.Equal(t, "dags/invoices.test.yaml", got.Cases[1].File)
 	require.Equal(t, []string{"dags/refunds.yaml"}, got.UntestedDAGs)
 
 	got = report()
-	require.Empty(t, got.Cases, "the default project selects no test of billing's")
+	require.Empty(t, got.Cases, "the default namespace selects no test of billing's")
 	require.Empty(t, got.UntestedDAGs)
 
-	for _, arg := range [][]string{{"dags/invoices.test.yaml"}, {"--project", "billing", "invoices"}} {
+	for _, arg := range [][]string{{"dags/invoices.test.yaml"}, {"--namespace", "billing", "invoices"}} {
 		got = report(arg...)
 		require.Len(t, got.Cases, 1, arg)
 		require.Equal(t, "pass", got.Cases[0].Result, arg)
 	}
 
 	// A test file of billing's whose DAG file is gone is reported, not left out.
-	write("projects/billing/ledger.test.yaml", "dag: ../../dags/ledger.yaml\n"+billingCase("record"))
-	result := inHome.RunWithEnv(env, "test", "--format=json", "--project", "billing")
+	write("namespaces/billing/ledger.test.yaml", "dag: ../../dags/ledger.yaml\n"+billingCase("record"))
+	result := inHome.RunWithEnv(env, "test", "--format=json", "--namespace", "billing")
 	result.ExpectExitCode(2)
-	require.Contains(t, result.Stdout(), "projects/billing/ledger.test.yaml")
+	require.Contains(t, result.Stdout(), "namespaces/billing/ledger.test.yaml")
 }
 
 // TestCLIFileOutsideDAGs proves Spec 102 "CLI" for a DAG file that belongs to
-// no project: it runs in the addressed project, and each command given the
+// no namespace: it runs in the addressed namespace, and each command given the
 // file that dagu start ran finds that run under the DAG's name.
 func TestCLIFileOutsideDAGs(t *testing.T) {
 	t.Parallel()
 	work := t.TempDir()
-	env := []string{"DAGU_HOME=" + t.TempDir(), "DAGU_EXPERIMENTAL_PROJECTS=true"}
+	env := []string{"DAGU_HOME=" + t.TempDir(), "DAGU_EXPERIMENTAL_NAMESPACES=true"}
 	require.NoError(t, os.WriteFile(filepath.Join(work, "hello.yaml"), []byte("name: greeting\nsteps:\n  - id: greet\n    run: echo hello\n"), 0o600))
 	dagu := harness.NewRunner(t).InDir(work)
 
@@ -269,15 +284,15 @@ func TestCLIFileOutsideDAGs(t *testing.T) {
 	require.Contains(t, restart.Stderr(), "DAG greeting is not running")
 }
 
-// TestCLIFilesOutsideProjects proves Spec 102 for DAG files that belong to
-// no project, which run as in v2: a dag.run child beside its caller resolves
-// in the caller's directory, dagu validate of such a directory checks the
-// children its DAGs call, and dagu test runs a test file of the DAGs
-// directory whose DAG lies outside every project.
-func TestCLIFilesOutsideProjects(t *testing.T) {
+// TestCLIFilesOutsideNamespaces proves Spec 102 for DAG files that belong to
+// no namespace, which run as in v2: a dag.run child beside its caller
+// resolves in the caller's directory, dagu validate of such a directory
+// checks the children its DAGs call, and dagu test runs a test file of the
+// DAGs directory whose DAG lies outside every namespace.
+func TestCLIFilesOutsideNamespaces(t *testing.T) {
 	t.Parallel()
 	work := t.TempDir()
-	env := []string{"DAGU_HOME=" + t.TempDir(), "DAGU_EXPERIMENTAL_PROJECTS=true"}
+	env := []string{"DAGU_HOME=" + t.TempDir(), "DAGU_EXPERIMENTAL_NAMESPACES=true"}
 	write := func(rel, content string) {
 		path := filepath.Join(work, filepath.FromSlash(rel))
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))

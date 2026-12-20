@@ -527,7 +527,7 @@ func TestSharedDAGNamePublishesNothing(t *testing.T) {
 	require.Equal(t, first.ID, got.ID)
 }
 
-// TestProjects proves Spec 111 "Projects" with projects on. Project billing
+// TestProjects proves Spec 111 "Projects" with namespaces on. Project billing
 // publishes its own hello from its own folder: it is served at billing's
 // paths and runs its DAG in billing, while the paths without a project
 // reach the default project's hello. A key with a grant on billing alone
@@ -537,15 +537,15 @@ func TestSharedDAGNamePublishesNothing(t *testing.T) {
 func TestProjects(t *testing.T) {
 	t.Parallel()
 	home := newHome(t)
-	// The registry is written as `dagu project create` would write it.
-	writeFile(t, home, "data/projects.json", `{"schema_version":1,"projects":[`+
+	// The registry is written as `dagu namespace create` would write it.
+	writeFile(t, home, "data/namespaces.json", `{"schema_version":1,"namespaces":[`+
 		`{"id":"0f6a1c52-58f4-4d0e-9a3e-3b7c2d1e9a40","name":"billing","display_name":"billing",`+
 		`"created_at":"2026-01-01T00:00:00Z","slot_seed":"0f6a1c52-58f4-4d0e-9a3e-3b7c2d1e9a40"}]}`)
-	writeFile(t, home, "projects/billing/hello.yaml", helloDAG)
-	writeFile(t, home, "projects/billing/a2a/hello.yaml", "dag: hello\ntext_param: PROMPT\n")
+	writeFile(t, home, "namespaces/billing/hello.yaml", helloDAG)
+	writeFile(t, home, "namespaces/billing/a2a/hello.yaml", "dag: hello\ntext_param: PROMPT\n")
 	writeFile(t, home, "library/shared.yaml", helloDAG)
-	writeFile(t, home, "projects/billing/a2a/shared.yaml", "dag: shared\n")
-	in := startIn(t, home, true, "DAGU_EXPERIMENTAL_PROJECTS=true", "DAGU_ALT_DAGS_DIR="+filepath.Join(home, "library"))
+	writeFile(t, home, "namespaces/billing/a2a/shared.yaml", "dag: shared\n")
+	in := startIn(t, home, true, "DAGU_EXPERIMENTAL_NAMESPACES=true", "DAGU_ALT_DAGS_DIR="+filepath.Join(home, "library"))
 	in.login(t)
 	key := in.key(t, "agent", "a2a")
 	billing := in.createKey(t, "/api/v1/api-keys", `{"name":"billing","role":"viewer","workspaceAccess":{"all":false,"grants":[]},`+

@@ -16,17 +16,17 @@ import (
 
 // TestFirstStartMovesDefaultProjectState proves Spec 102 "First Start" and
 // "What Moves" for an install without workspaces. A run finished on v2 and a
-// run still running when the first start with projects on begins: the first
-// start cancels the live run and waits for its process to exit, then moves
-// the default project's runs and logs into its state directory, where its
-// commands read them as before.
+// run still running when the first start with namespaces on begins: the
+// first start cancels the live run and waits for its process to exit, then
+// moves the default namespace's runs and logs into its state directory,
+// where its commands read them as before.
 func TestFirstStartMovesDefaultProjectState(t *testing.T) {
 	t.Parallel()
 
 	dagu := harness.NewRunner(t)
 	home := filepath.Join(t.TempDir(), "dagu")
 	v2 := []string{"DAGU_HOME=" + home}
-	v3 := append([]string{"DAGU_EXPERIMENTAL_PROJECTS=true"}, v2...)
+	v3 := append([]string{"DAGU_EXPERIMENTAL_NAMESPACES=true"}, v2...)
 	finished := writeDAGFile(t, filepath.Join(home, "dags", "finished.yaml"), "steps:\n  - id: greet\n    run: echo moved-with-its-run\n")
 	live := writeDAGFile(t, filepath.Join(home, "dags", "live.yaml"), "steps:\n  - id: wait\n    run: sleep 120\n")
 
@@ -50,7 +50,7 @@ func TestFirstStartMovesDefaultProjectState(t *testing.T) {
 	status := dagu.RunWithEnv(v3, "status", "finished")
 	status.ExpectExitCode(0)
 	require.Contains(t, status.Stdout(), "moved-with-its-run")
-	state := filepath.Join(home, "data", "projects", "default")
+	state := filepath.Join(home, "data", "namespaces", "default")
 	require.Contains(t, status.Stdout(), filepath.Join(state, "logs", "finished"))
 	for _, dir := range []string{"runs/finished", "runs/live", "logs/live"} {
 		require.DirExists(t, filepath.Join(state, filepath.FromSlash(dir)))

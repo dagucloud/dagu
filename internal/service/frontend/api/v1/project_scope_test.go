@@ -128,7 +128,7 @@ func TestProjectParam_MissingDAGNamesProjects(t *testing.T) {
 
 	resp := projectGet(t, server, adminToken, "/api/v1/dags/etl")
 	require.Equal(t, http.StatusNotFound, resp.Response.StatusCode())
-	assert.Equal(t, "DAG etl not found in project default; projects with a DAG of that name: infra, payments",
+	assert.Equal(t, "DAG etl not found in namespace default; namespaces with a DAG of that name: infra, payments",
 		errorMessage(t, resp))
 	assert.Equal(t, []any{"infra", "payments"}, errorProjects(t, resp))
 
@@ -137,7 +137,7 @@ func TestProjectParam_MissingDAGNamesProjects(t *testing.T) {
 		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
 	resp = projectGet(t, server, paymentsViewer.Key, "/api/v1/dags/report?project=payments")
 	require.Equal(t, http.StatusNotFound, resp.Response.StatusCode())
-	assert.Equal(t, "DAG report not found in project payments", errorMessage(t, resp))
+	assert.Equal(t, "DAG report not found in namespace payments", errorMessage(t, resp))
 	assert.Nil(t, errorProjects(t, resp))
 }
 

@@ -119,7 +119,7 @@ func TestProjectParam_MCPReads(t *testing.T) {
 	output, failed := callMCP(t, session, "dagu_read", map[string]any{"target": "dag", "name": "report"})
 	require.True(t, failed)
 	assert.Equal(t, "resource_not_found", output["code"])
-	assert.Equal(t, "DAG report not found in project default; projects with a DAG of that name: infra", output["message"])
+	assert.Equal(t, "DAG report not found in namespace default; namespaces with a DAG of that name: infra", output["message"])
 
 	output, failed = callMCP(t, session, "dagu_read", map[string]any{"target": "dags", "project": "nowhere"})
 	require.True(t, failed)
