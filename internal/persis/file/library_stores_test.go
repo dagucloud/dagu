@@ -122,7 +122,7 @@ func TestLibraryStoresStateFor(t *testing.T) {
 				dagrun.StateScopeRootDAG: tc.rootDAGInLib,
 				dagrun.StateScopeGlobal:  false,
 			} {
-				ref := dagrun.StateRef{Scope: scope, Namespace: sampleDAG, Key: tc.name}
+				ref := dagrun.StateRef{Scope: scope, Store: sampleDAG, Key: tc.name}
 				_, err := state.Put(ctx, ref, json.RawMessage(`1`), dagrun.StatePutOptions{})
 				require.NoError(t, err)
 
@@ -173,7 +173,7 @@ func writeRunState(t *testing.T, stores *persisfile.ProjectStores, value string)
 	require.NoError(t, err)
 }
 
-var dagScopeState = dagrun.StateRef{Scope: dagrun.StateScopeDAG, Namespace: sampleDAG, Key: "cursor"}
+var dagScopeState = dagrun.StateRef{Scope: dagrun.StateScopeDAG, Store: sampleDAG, Key: "cursor"}
 
 // assertRunState fails unless what writeRunState wrote with value is all
 // that readers read.

@@ -65,14 +65,14 @@ func stateRefRoutingKey(ref *coordinatorv1.StateRef) string {
 	if ref == nil {
 		return "\x00"
 	}
-	return ref.GetScope() + "\x00" + ref.GetNamespace()
+	return ref.GetScope() + "\x00" + ref.GetStore()
 }
 
 func stateListRoutingKey(req *coordinatorv1.ListStateRequest) string {
 	if req == nil {
 		return "\x00"
 	}
-	return req.GetScope() + "\x00" + req.GetNamespace()
+	return req.GetScope() + "\x00" + req.GetStore()
 }
 
 type stateStoreClient struct {
@@ -154,7 +154,7 @@ func (s *stateStoreClient) List(ctx context.Context, opts dagrun.StateListOption
 	limit := int32(opts.Limit) //nolint:gosec // ListOptions.Validate bounds-checks limit for the proto field.
 	resp, err := s.client.ListState(ctx, &coordinatorv1.ListStateRequest{
 		Scope:     string(opts.Scope),
-		Namespace: opts.Namespace,
+		Store:     opts.Store,
 		KeyPrefix: opts.KeyPrefix,
 		Limit:     limit,
 		Project:   s.project,

@@ -34,7 +34,7 @@ import (
 
 const sampleDAG = "etl"
 
-var sampleState = dagrun.StateRef{Scope: dagrun.StateScopeGlobal, Namespace: sampleDAG, Key: "cursor"}
+var sampleState = dagrun.StateRef{Scope: dagrun.StateScopeGlobal, Store: sampleDAG, Key: "cursor"}
 
 // With projects off, the default project's stores write each record where
 // v2 does, and the v2 stores read it back. Nothing is written for projects.

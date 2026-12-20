@@ -229,7 +229,7 @@ func TestLocalRunUsesStateStoreForDAG(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, ir.Succeeded, result.Status)
 
-	ref := dagrun.StateRef{Scope: dagrun.StateScopeDAG, Namespace: child.Name, Key: "owner"}
+	ref := dagrun.StateRef{Scope: dagrun.StateScopeDAG, Store: child.Name, Key: "owner"}
 	_, err = picked.Get(th.Context, ref)
 	require.NoError(t, err)
 	_, err = th.StateStore.Get(th.Context, ref)

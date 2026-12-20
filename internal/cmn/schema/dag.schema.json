@@ -10912,11 +10912,18 @@
             "required": ["scope"]
           },
           "then": {
-            "required": ["namespace"],
+            "anyOf": [
+              { "required": ["store"] },
+              { "required": ["namespace"] }
+            ],
             "properties": {
+              "store": { "type": "string", "minLength": 1 },
               "namespace": { "type": "string", "minLength": 1 }
             }
           }
+        },
+        {
+          "not": { "required": ["store", "namespace"] }
         }
       ],
       "properties": {
@@ -10925,9 +10932,14 @@
           "enum": ["dag", "root_dag", "global", "custom"],
           "description": "State scope. Defaults to dag."
         },
+        "store": {
+          "type": "string",
+          "description": "Name of the state store. Required for custom scope; otherwise defaults from scope."
+        },
         "namespace": {
           "type": "string",
-          "description": "State namespace. Required for custom scope; otherwise defaults from scope."
+          "deprecated": true,
+          "description": "Deprecated name of store. Use store."
         },
         "key": {
           "type": "string",

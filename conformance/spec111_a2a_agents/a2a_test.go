@@ -346,7 +346,7 @@ steps:
     action: state.get
     with:
       scope: custom
-      namespace: "${context.a2a.context_key}"
+      store: "${context.a2a.context_key}"
       key: session_id
       default: none
     stdout:
@@ -360,7 +360,7 @@ steps:
     action: state.set
     with:
       scope: custom
-      namespace: "${context.a2a.context_key}"
+      store: "${context.a2a.context_key}"
       key: session_id
       value: "${params.PROMPT}"
 `)
