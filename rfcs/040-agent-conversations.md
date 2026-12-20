@@ -567,6 +567,3 @@ Phases:
 5. Interrupting a turn that runs.
 6. Conversations that span root runs, for long-lived agents.
 7. More providers, ACP agents, and managed OpenCode.
-8. Whether `chat.completion` takes `with.conversation` in place of the
-   messages that its dependents inherit, which changes how they inherit
-   today.
