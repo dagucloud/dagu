@@ -248,7 +248,7 @@ func (e *jq) Run(ctx context.Context) error {
 				val, err := jsonutil.MarshalUnescaped(v)
 				if err != nil {
 					if e.stderr != nil {
-						_, _ = fmt.Fprintf(e.stderr, "failed to marshal jq output: %v", err)
+						_, _ = fmt.Fprintf(e.stderr, "failed to marshal jq output: %v\n", err)
 					}
 					continue
 				}
@@ -276,7 +276,7 @@ func (e *jq) Run(ctx context.Context) error {
 			}
 			if err != nil {
 				if e.stderr != nil {
-					_, _ = fmt.Fprintf(e.stderr, "failed to marshal jq output: %v", err)
+					_, _ = fmt.Fprintf(e.stderr, "failed to marshal jq output: %v\n", err)
 				}
 				continue
 			}

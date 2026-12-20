@@ -1007,8 +1007,22 @@ func TestJQExecutor_DefaultStderrDoesNotPanicOnMarshalError(t *testing.T) {
 	}
 	exec, err := newJQ(context.Background(), step)
 	require.NoError(t, err)
+	jqExec, ok := exec.(*jq)
+	require.True(t, ok)
+	assert.Equal(t, os.Stderr, jqExec.stderr)
 	exec.SetStdout(io.Discard)
 
+	require.NotPanics(t, func() {
+		require.NoError(t, exec.Run(context.Background()))
+	})
+
+	var stderr bytes.Buffer
+	exec.SetStderr(&stderr)
+	require.NoError(t, exec.Run(context.Background()))
+	assert.Contains(t, stderr.String(), "failed to marshal jq output:")
+	assert.True(t, strings.HasSuffix(stderr.String(), "\n"))
+
+	exec.SetStderr(nil)
 	require.NotPanics(t, func() {
 		require.NoError(t, exec.Run(context.Background()))
 	})
