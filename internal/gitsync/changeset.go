@@ -22,7 +22,6 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/object"
 
-	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
 )
 
@@ -1119,40 +1118,17 @@ func (s *serviceImpl) missingLocally(state *State, repoItem repoSyncItem) bool {
 // node inventories to match the inventory file at remote. It fails as that
 // pull would fail on the file.
 func (s *serviceImpl) inventoriesWouldChange(ctx context.Context, remote string) (bool, error) {
-	if s.cfg.InventoryPath == "" || s.inventoryExcluded() {
-		return false, nil
-	}
-	if s.inventories == nil {
-		return false, errNoInventories
-	}
-	file, err := s.gitClient.fileAtCommit(path.Clean(filepath.ToSlash(s.cfg.InventoryPath)), remote)
-	if errors.Is(err, object.ErrFileNotFound) {
-		return false, fmt.Errorf("inventory file %s is not in the repository", s.cfg.InventoryPath)
-	}
-	if err != nil {
-		return false, err
-	}
-	data, err := file.Contents()
-	if err != nil {
-		return false, err
-	}
-	want, err := inventory.DecodeList([]byte(data))
-	if err != nil {
-		return false, fmt.Errorf("inventory file %s: %w", s.cfg.InventoryPath, err)
-	}
-	stored, err := s.inventories.List(ctx)
-	if err != nil {
-		return false, fmt.Errorf("listing node inventories: %w", err)
-	}
-	same, err := sameInventories(stored, want)
-	if err != nil || same {
-		return false, err
-	}
-	// The pull's import checks rules that decoding does not.
-	if _, err := s.inventories.Import(ctx, want, inventory.ImportOptions{Prune: true, DryRun: true}); err != nil {
-		return false, fmt.Errorf("inventory file %s: %w", s.cfg.InventoryPath, err)
-	}
-	return true, nil
+	return s.matchInventories(ctx, func() ([]byte, error) {
+		file, err := s.gitClient.fileAtCommit(path.Clean(filepath.ToSlash(s.cfg.InventoryPath)), remote)
+		if errors.Is(err, object.ErrFileNotFound) {
+			return nil, fs.ErrNotExist
+		}
+		if err != nil {
+			return nil, fmt.Errorf("reading inventory file %s: %w", s.cfg.InventoryPath, err)
+		}
+		data, err := file.Contents()
+		return []byte(data), err
+	}, true)
 }
 
 // underSyncPath reports whether repoPath, relative to the repository's
