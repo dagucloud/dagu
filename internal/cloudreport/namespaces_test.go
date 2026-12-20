@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -48,6 +49,32 @@ func TestReportNamespaceRuns(t *testing.T) {
 	assert.Equal(t, []string{"default/run-1", "weather/run-3", "default/run-5"}, finishedNamespaceRuns(t, report))
 	assert.Equal(t, []string{"weather/run-2", "default/run-4"}, activeNamespaceRuns(t, report))
 	assert.Contains(t, report.body, `"namespace":{"id":"id-weather","name":"weather","display_name":"Weather"}`)
+}
+
+// A release with projects saved each run in progress under project. Reports
+// read such a run back with its namespace.
+func TestReportNamespaceRunsSavedAsProject(t *testing.T) {
+	t.Parallel()
+
+	p := newNamespaceStores(t)
+	p.add("weather")
+	console := newFakeConsole(t)
+	reporter, clock := p.start(t.Context(), console.credentials, p.feed(), testClockStart)
+	p.emit("weather", eventstore.TypeDAGRunRunning, run("etl", "run-1", ir.Running))
+	nextReport(t, clock, console)
+	reporter.Stop()
+
+	saved, err := os.ReadFile(p.server.stateFile)
+	require.NoError(t, err)
+	require.Contains(t, string(saved), `"namespace":{`)
+	saved = bytes.ReplaceAll(saved, []byte(`"namespace":{`), []byte(`"project":{`))
+	require.NoError(t, os.WriteFile(p.server.stateFile, saved, 0o600))
+
+	_, clock = p.start(t.Context(), console.credentials, p.feed(), clock.now())
+	p.emit(namespace.DefaultName, eventstore.TypeDAGRunSucceeded, run("etl", "run-2", ir.Succeeded))
+	report := nextReport(t, clock, console)
+
+	assert.Equal(t, []string{"weather/run-1"}, activeNamespaceRuns(t, report))
 }
 
 // A namespace whose events cannot be read is left out of reports, and logged
@@ -304,7 +331,7 @@ func TestReportNamespacesRefused(t *testing.T) {
 	assert.Empty(t, acceptedStatus.LastRefusal)
 	assert.True(t, acceptedStatus.LastRefusalAt.IsZero())
 	assert.Equal(t, 1, strings.Count(logs.String(), "Dagu Console rejected the server report"))
-	assert.Contains(t, logs.String(), "protocol=3")
+	assert.Contains(t, logs.String(), "protocol=4")
 }
 
 // namespaceStores are namespaces, each with an event store and run history, and
@@ -352,30 +379,30 @@ func (p *namespaceStores) add(name string) {
 // remove stops listing the namespace called name.
 func (p *namespaceStores) remove(name string) {
 	p.update(func(list []Namespace) []Namespace {
-		return slices.DeleteFunc(list, func(proj Namespace) bool { return proj.Name == name })
+		return slices.DeleteFunc(list, func(ns Namespace) bool { return ns.Name == name })
 	})
 }
 
 // rename gives the namespace called name displayName.
 func (p *namespaceStores) rename(name, displayName string) {
-	p.change(name, func(proj *Namespace) { proj.DisplayName = displayName })
+	p.change(name, func(ns *Namespace) { ns.DisplayName = displayName })
 }
 
 // closeStores lists the namespace called name without its stores, as while
 // they are closed.
 func (p *namespaceStores) closeStores(name string) {
-	p.change(name, func(proj *Namespace) { proj.Events, proj.Statuses = nil, nil })
+	p.change(name, func(ns *Namespace) { ns.Events, ns.Statuses = nil, nil })
 }
 
 // openStores lists the namespace called name with its stores again.
 func (p *namespaceStores) openStores(name string) {
 	dir := p.dirs[name]
-	p.change(name, func(proj *Namespace) { proj.Events, proj.Statuses = dir.store, dir.statuses })
+	p.change(name, func(ns *Namespace) { ns.Events, ns.Statuses = dir.store, dir.statuses })
 }
 
 func (p *namespaceStores) change(name string, fn func(*Namespace)) {
 	p.update(func(list []Namespace) []Namespace {
-		i := slices.IndexFunc(list, func(proj Namespace) bool { return proj.Name == name })
+		i := slices.IndexFunc(list, func(ns Namespace) bool { return ns.Name == name })
 		fn(&list[i])
 		return list
 	})

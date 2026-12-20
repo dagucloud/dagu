@@ -193,7 +193,12 @@ func (s activeSet) MarshalJSON() ([]byte, error) {
 }
 
 func (s *activeSet) UnmarshalJSON(data []byte) error {
-	var runs []activeRun
+	var runs []struct {
+		activeRun
+		// LegacyNamespace is the namespace of a run that a release with
+		// projects saved.
+		LegacyNamespace reportedNamespace `json:"project"`
+	}
 	if err := json.Unmarshal(data, &runs); err != nil {
 		return err
 	}
@@ -202,7 +207,11 @@ func (s *activeSet) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	set := make(activeSet, len(runs))
-	for _, run := range runs {
+	for _, saved := range runs {
+		run := saved.activeRun
+		if run.Namespace.ID == "" {
+			run.Namespace = saved.LegacyNamespace
+		}
 		set[run.key()] = run
 	}
 	*s = set
