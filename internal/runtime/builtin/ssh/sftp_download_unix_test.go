@@ -112,6 +112,30 @@ func TestDownloadDirAgain(t *testing.T) {
 	assertOwnerPerm(t, filepath.Join(dest, "locked"), 0o500)
 }
 
+// A download into a symlink to a read-only directory does not make the
+// directory writable: it fails, and the directory stays as it was.
+func TestDownloadDirReadOnlySymlinkTarget(t *testing.T) {
+	t.Parallel()
+	skipAsRoot(t)
+
+	remote := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(remote, "locked"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(remote, "locked", "a.txt"), []byte("a"), 0o644))
+	target := t.TempDir()
+	require.NoError(t, os.Chmod(target, 0o555))
+	t.Cleanup(func() { _ = os.Chmod(target, 0o755) })
+	dest := t.TempDir()
+	require.NoError(t, os.Symlink(target, filepath.Join(dest, "locked")))
+
+	e := &sftpExecutor{stdout: io.Discard, stderr: io.Discard}
+	require.Error(t, e.downloadDir(t.Context(), newTestSFTPClient(t), remote, dest))
+
+	assert.NoFileExists(t, filepath.Join(target, "a.txt"))
+	info, err := os.Stat(target)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o555), info.Mode().Perm())
+}
+
 // A download replaces a read-only local file that an earlier download left,
 // and the file takes the remote mode again.
 func TestDownloadFileReadOnlyLocalFile(t *testing.T) {

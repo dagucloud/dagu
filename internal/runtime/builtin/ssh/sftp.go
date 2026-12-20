@@ -463,16 +463,20 @@ const ownerPerm os.FileMode = 0o700
 // current mode. A directory the download creates loses the owner permissions
 // that the remote mode denies, and an existing directory keeps the mode it had.
 func prepareDownloadDir(localPath string, mode os.FileMode) (*dirMode, error) {
-	info, err := os.Stat(localPath)
+	info, err := os.Lstat(localPath)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return createDownloadDir(localPath, mode)
-	case err != nil:
-		return nil, fmt.Errorf("failed to stat local directory %s: %w", localPath, err)
-	case !info.IsDir():
-		return nil, fmt.Errorf("local path %s is not a directory", localPath)
+	case err == nil && info.IsDir():
+		return unlockDownloadDir(localPath, info.Mode()), nil
 	}
-	return unlockDownloadDir(localPath, info.Mode()), nil
+	// Anything else, such as a symlink, is used as it is and never unlocked:
+	// MkdirAll accepts a path that resolves to a directory and reports any
+	// other.
+	if err := os.MkdirAll(localPath, mode|ownerPerm); err != nil {
+		return nil, fmt.Errorf("failed to create local directory %s: %w", localPath, err)
+	}
+	return nil, nil
 }
 
 // createDownloadDir creates the local directory localPath for a remote
