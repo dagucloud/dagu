@@ -57,7 +57,9 @@ type Conversation interface {
 	// and its record, moves the head past the turn, and ends the turn. It
 	// fails with ErrTurnNotActive when the turn is not active, and with
 	// ErrConversationTooLarge when the files would pass the store's limit.
-	// A failed KeepTurn keeps nothing and leaves the turn active.
+	// A failed KeepTurn keeps nothing and leaves the turn active, except
+	// when the store fails both to write the head and to read it back: the
+	// turn is then kept if the last record of Turns holds its ID.
 	KeepTurn(ctx context.Context, req KeepTurnRequest) (ConversationHead, error)
 	// ReleaseTurn ends the active turn turnID and keeps nothing of it. It
 	// fails with ErrTurnNotActive when the turn is not active.
@@ -88,8 +90,8 @@ type KeepTurnRequest struct {
 	// once. KeepTurn reads each Data to its end, in order, so the readers
 	// may share one stream.
 	Files []ConversationFileUpdate
-	// Turn is the turn's record. KeepTurn sets its Number, and its DAGRun,
-	// AttemptID, Step, and StartedAt from the active turn.
+	// Turn is the turn's record. KeepTurn sets its Number, and its TurnID,
+	// DAGRun, AttemptID, Step, and StartedAt from the active turn.
 	Turn ConversationTurn
 }
 
@@ -139,6 +141,8 @@ type ConversationFile struct {
 type ConversationTurn struct {
 	// Number counts the conversation's kept turns from 1.
 	Number int `json:"number"`
+	// TurnID is the ID that the turn had while it was active.
+	TurnID string `json:"turnId"`
 	// DAGRun, AttemptID, and Step name the step that ran the turn.
 	DAGRun    ir.DAGRunRef `json:"dagRun"`
 	AttemptID string       `json:"attemptId"`

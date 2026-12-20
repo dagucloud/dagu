@@ -16,6 +16,7 @@ import (
 	"hash"
 	"io"
 	"maps"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -31,15 +32,17 @@ import (
 
 // A conversation is stored in its root DAG-run's directory:
 //
-//	conversations/<name>/
+//	conversations/<key>/
 //	  .lock          locked while the head changes; holds no state
 //	  head.json      the head, replaced whole under the lock
 //	  turns.jsonl    one line per turn; the head names its kept length
-//	  files/<turn>/  each file, under the number of the turn that wrote it whole
+//	  files/<turn>/  the files that the turn wrote whole, named by a hash
 //
 // Moving head.json keeps a turn. A turn appends to a file in place, past
-// the length at the head, and writes a whole file under its own number, so
-// that until head.json moves, every file still holds its bytes at the head.
+// the length at the head, and writes a whole file in the directory of its
+// own number, which no head names yet, so until head.json moves every file
+// still holds its bytes at the head. Hashed names keep names that differ
+// only in letter case apart where the file system ignores case.
 const (
 	conversationsDir         = "conversations"
 	conversationHeadFile     = "head.json"
@@ -49,6 +52,10 @@ const (
 	conversationFileMode     = 0o600
 	conversationDirMode      = 0o700
 	conversationLockInterval = 50 * time.Millisecond
+	// conversationKeyHashLen and fileKeyLen are the hex digits of SHA-256
+	// that name a conversation's directory and a stored file.
+	conversationKeyHashLen = 16
+	fileKeyLen             = 32
 )
 
 var _ dagrun.ConversationStore = (*ConversationStore)(nil)
@@ -68,8 +75,8 @@ func NewConversationStore(runs *Store, maxSize int64) *ConversationStore {
 
 // Open implements dagrun.ConversationStore.
 func (s *ConversationStore) Open(ctx context.Context, root ir.DAGRunRef, name string) (dagrun.Conversation, error) {
-	if name == "" || name == "." || name == ".." {
-		return nil, fmt.Errorf("invalid conversation name %q", name)
+	if name == "" {
+		return nil, errors.New("a conversation needs a name")
 	}
 	dataRoot := s.runs.dataRoot(root.Name)
 	run, err := dataRoot.FindByDAGRunID(ctx, root.ID)
@@ -78,14 +85,16 @@ func (s *ConversationStore) Open(ctx context.Context, root ir.DAGRunRef, name st
 	}
 	return &conversation{
 		name:    name,
-		dir:     filepath.Join(run.baseDir, conversationsDir, fileutil.EscapeName(name)),
+		runDir:  run.baseDir,
+		dir:     filepath.Join(run.baseDir, conversationsDir, conversationKey(name)),
 		maxSize: s.maxSize,
 	}, nil
 }
 
-// conversation is a conversation stored in dir.
+// conversation is a conversation stored in dir, in the run directory runDir.
 type conversation struct {
 	name    string
+	runDir  string
 	dir     string
 	maxSize int64
 }
@@ -121,13 +130,8 @@ func (c *conversation) Head(context.Context) (dagrun.ConversationHead, error) {
 }
 
 func (c *conversation) StartTurn(ctx context.Context, req dagrun.StartTurnRequest) (dagrun.ConversationHead, error) {
-	// The directories' entries reach stable storage before a head names
-	// them, so a power loss cannot lose the kept turns.
-	if err := fileutil.MkdirAllDurable(c.dir, conversationDirMode); err != nil {
-		return dagrun.ConversationHead{}, fmt.Errorf("create conversation %q: %w", c.name, err)
-	}
-	if err := fileutil.MkdirPrivate(c.dir); err != nil {
-		return dagrun.ConversationHead{}, fmt.Errorf("restrict conversation %q: %w", c.name, err)
+	if err := c.create(); err != nil {
+		return dagrun.ConversationHead{}, err
 	}
 	unlock, err := c.lock(ctx)
 	if err != nil {
@@ -138,6 +142,13 @@ func (c *conversation) StartTurn(ctx context.Context, req dagrun.StartTurnReques
 	head, err := c.readHead()
 	if err != nil {
 		return dagrun.ConversationHead{}, err
+	}
+	if head.Turns == 0 && head.Active == nil {
+		// The first head of a conversation names its directories, so their
+		// entries reach stable storage first.
+		if err := c.syncEntries(); err != nil {
+			return dagrun.ConversationHead{}, err
+		}
 	}
 	if head.Active != nil {
 		stale := false
@@ -158,7 +169,12 @@ func (c *conversation) StartTurn(ctx context.Context, req dagrun.StartTurnReques
 		StartedAt: time.Now().UTC(),
 	}
 	if err := c.writeHead(head); err != nil {
-		return dagrun.ConversationHead{}, err
+		// The new head may be in place, its directory alone unsynced, and
+		// then the turn has started. A crash that brings the old head back
+		// only makes keeping the turn fail.
+		if now, readErr := c.readHead(); readErr != nil || !now.isActive(head.Active.ID) {
+			return dagrun.ConversationHead{}, err
+		}
 	}
 	return head.public(), nil
 }
@@ -227,9 +243,16 @@ func (c *conversation) KeepTurn(ctx context.Context, req dagrun.KeepTurnRequest)
 		return dagrun.ConversationHead{}, c.notActive(req.TurnID)
 	}
 
-	w := &turnWriter{conv: c, number: head.Turns + 1, budget: c.maxSize}
+	w := &turnWriter{conv: c, number: head.Turns + 1, budget: c.maxSize, appended: make(map[string]int64)}
+	// A turn of the same number that stopped before the head moved may
+	// have left files in the directory of the number.
+	if err := fileutil.RemoveAll(w.dir()); err != nil {
+		return dagrun.ConversationHead{}, fmt.Errorf("clear files of conversation %q: %w", c.name, err)
+	}
+
 	turn := req.Turn
 	turn.Number = w.number
+	turn.TurnID = head.Active.ID
 	turn.DAGRun = head.Active.DAGRun
 	turn.AttemptID = head.Active.AttemptID
 	turn.Step = head.Active.Step
@@ -240,7 +263,7 @@ func (c *conversation) KeepTurn(ctx context.Context, req dagrun.KeepTurnRequest)
 	next.Active = nil
 	next.Files, err = w.write(head.Files, req.Files)
 	if err == nil {
-		err = w.syncDirs()
+		err = w.syncDir()
 	}
 	if err == nil {
 		next.TurnsSize, err = c.appendTurn(head.TurnsSize, turn)
@@ -251,21 +274,19 @@ func (c *conversation) KeepTurn(ctx context.Context, req dagrun.KeepTurnRequest)
 	}
 	if err := c.writeHead(next); err != nil {
 		// The new head may be in place, its directory alone unsynced, and
-		// then the turn is kept all the same.
+		// then the turn is kept. The files of the previous head stay, in
+		// case a crash brings that head back.
 		now, readErr := c.readHead()
 		if readErr != nil {
-			// Bytes that no head names are cut by the next turn.
 			return dagrun.ConversationHead{}, errors.Join(err, readErr)
 		}
 		if now.Turns != next.Turns {
 			w.rollback()
 			return dagrun.ConversationHead{}, err
 		}
-		next = now
+		return now.public(), nil
 	}
-	for _, p := range w.superseded {
-		c.removeFile(p)
-	}
+	w.removeSuperseded()
 	return next.public(), nil
 }
 
@@ -329,14 +350,14 @@ type turnWriter struct {
 	number int
 	// budget is what the conversation may still grow by.
 	budget int64
-	// undo restores the files that the turn wrote, newest first.
-	undo []func()
+	// appended holds the path of each file that the turn appended to, with
+	// its length at the head.
+	appended map[string]int64
 	// superseded holds the files that the turn's whole files replace, to
 	// remove once the turn is kept.
 	superseded []string
-	// dirs holds the directories of the turn's whole files, whose new
-	// entries are synced before the head names them.
-	dirs map[string]struct{}
+	// wroteWhole tells whether the turn wrote a whole file.
+	wroteWhole bool
 }
 
 // write writes updates and returns the files of the head that keeps them.
@@ -393,29 +414,21 @@ func (w *turnWriter) writeFile(files map[string]fileRecord, u dagrun.Conversatio
 		if err := h.(encoding.BinaryUnmarshaler).UnmarshalBinary(old.HashState); err != nil {
 			return fileRecord{}, fmt.Errorf("resume hash of file %q of conversation %q: %w", u.Name, w.conv.name, err)
 		}
+	} else if !w.wroteWhole {
+		if err := fileutil.MkdirAllDurable(w.dir(), conversationDirMode); err != nil {
+			return fileRecord{}, fmt.Errorf("create files of conversation %q: %w", w.conv.name, err)
+		}
+		w.wroteWhole = true
 	}
 
 	p := w.conv.filePath(rec.Turn, u.Name)
-	if !u.Append {
-		dir := filepath.Dir(p)
-		if err := fileutil.MkdirAllDurable(dir, conversationDirMode); err != nil {
-			return fileRecord{}, fmt.Errorf("create directory of file %q of conversation %q: %w", u.Name, w.conv.name, err)
-		}
-		if w.dirs == nil {
-			w.dirs = make(map[string]struct{})
-		}
-		w.dirs[dir] = struct{}{}
-	}
 	f, err := fileutil.OpenOrCreateFileForRandomWrite(p)
 	if err != nil {
 		return fileRecord{}, err
 	}
 	if u.Append {
-		w.undo = append(w.undo, func() { _ = truncateFile(p, old.Size) })
-	} else {
-		w.undo = append(w.undo, func() { w.conv.removeFile(p) })
+		w.appended[p] = old.Size
 	}
-
 	n, err := writeFileAt(f, rec.Size, h, u.Data, w.budget)
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
@@ -441,29 +454,52 @@ func (w *turnWriter) writeFile(files map[string]fileRecord, u dagrun.Conversatio
 	return rec, nil
 }
 
-// syncDirs puts the entries of the turn's whole files on stable storage.
-func (w *turnWriter) syncDirs() error {
-	for dir := range w.dirs {
-		if err := fileutil.SyncDir(dir); err != nil {
-			return fmt.Errorf("sync files of conversation %q: %w", w.conv.name, err)
-		}
+// dir is the directory of the turn's whole files.
+func (w *turnWriter) dir() string {
+	return filepath.Join(w.conv.dir, conversationFilesDir, strconv.Itoa(w.number))
+}
+
+// syncDir puts the entries of the turn's whole files on stable storage.
+func (w *turnWriter) syncDir() error {
+	if !w.wroteWhole {
+		return nil
+	}
+	if err := fileutil.SyncDir(w.dir()); err != nil {
+		return fmt.Errorf("sync files of conversation %q: %w", w.conv.name, err)
 	}
 	return nil
 }
 
+// rollback cuts the appended files back to the head and removes the whole
+// files, which no head names.
 func (w *turnWriter) rollback() {
-	for _, undo := range slices.Backward(w.undo) {
-		undo()
+	for p, size := range w.appended {
+		_ = truncateFile(p, size)
+	}
+	_ = fileutil.RemoveAll(w.dir())
+}
+
+// removeSuperseded removes the files that the kept turn replaced, and
+// their directories once empty. A file it cannot remove, such as one that a
+// reader holds open on Windows, stays until the run is deleted.
+func (w *turnWriter) removeSuperseded() {
+	for _, p := range w.superseded {
+		if fileutil.Remove(p) == nil {
+			_ = fileutil.Remove(filepath.Dir(p))
+		}
 	}
 }
 
-// writeFileAt cuts f at offset and writes at most limit+1 bytes of data
-// after it, through h, and syncs f. It returns the number of bytes written.
+// writeFileAt cuts f at offset and writes data after it, through h, up to
+// one byte past limit, and syncs f. It returns the number of bytes written.
 func writeFileAt(f *os.File, offset int64, h hash.Hash, data io.Reader, limit int64) (int64, error) {
 	if err := f.Truncate(offset); err != nil {
 		return 0, err
 	}
-	n, err := io.Copy(io.MultiWriter(io.NewOffsetWriter(f, offset), h), io.LimitReader(data, limit+1))
+	if limit < math.MaxInt64 {
+		limit++
+	}
+	n, err := io.Copy(io.MultiWriter(io.NewOffsetWriter(f, offset), h), io.LimitReader(data, limit))
 	if err != nil {
 		return n, err
 	}
@@ -492,6 +528,13 @@ func (c *conversation) appendTurn(size int64, turn dagrun.ConversationTurn) (int
 	if err := fileutil.Sync(f); err != nil {
 		return 0, err
 	}
+	if size == 0 {
+		// The first turn may have created the file, whose entry reaches
+		// stable storage before a head names it.
+		if err := fileutil.SyncDir(c.dir); err != nil {
+			return 0, fmt.Errorf("sync conversation %q: %w", c.name, err)
+		}
+	}
 	return size + int64(len(line)), nil
 }
 
@@ -517,6 +560,36 @@ func (c *conversation) writeHead(head headRecord) error {
 	}
 	if err := fileutil.WriteFileAtomic(filepath.Join(c.dir, conversationHeadFile), data, conversationFileMode); err != nil {
 		return fmt.Errorf("write head of conversation %q: %w", c.name, err)
+	}
+	return nil
+}
+
+// create creates the conversation's directory, usable by its owner only.
+// It fails once the run's directory is gone, so that a conversation opened
+// before its run was deleted cannot bring the run's directory back.
+func (c *conversation) create() error {
+	for _, dir := range []string{filepath.Dir(c.dir), c.dir} {
+		err := os.Mkdir(dir, conversationDirMode)
+		if errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%w: the run of conversation %q is gone", dagrun.ErrDAGRunIDNotFound, c.name)
+		}
+		if err != nil && !errors.Is(err, os.ErrExist) {
+			return fmt.Errorf("create conversation %q: %w", c.name, err)
+		}
+	}
+	if err := fileutil.MkdirPrivate(c.dir); err != nil {
+		return fmt.Errorf("restrict conversation %q: %w", c.name, err)
+	}
+	return nil
+}
+
+// syncEntries puts the entries of the conversation's directory and of the
+// directory of conversations on stable storage.
+func (c *conversation) syncEntries() error {
+	for _, dir := range []string{filepath.Dir(c.dir), c.runDir} {
+		if err := fileutil.SyncDir(dir); err != nil {
+			return fmt.Errorf("sync conversation %q: %w", c.name, err)
+		}
 	}
 	return nil
 }
@@ -562,26 +635,16 @@ func (c *conversation) tooLarge() error {
 
 // filePath returns where the file name that turn wrote whole is stored.
 func (c *conversation) filePath(turn int, name string) string {
-	parts := []string{c.dir, conversationFilesDir, strconv.Itoa(turn)}
-	for seg := range strings.SplitSeq(name, "/") {
-		parts = append(parts, fileutil.EscapeName(seg))
-	}
-	return filepath.Join(parts...)
+	sum := sha256.Sum256([]byte(name))
+	return filepath.Join(c.dir, conversationFilesDir, strconv.Itoa(turn), hex.EncodeToString(sum[:])[:fileKeyLen])
 }
 
-// removeFile removes the file at p and the directories under files/ that
-// it leaves empty. A file it cannot remove, such as one that a reader holds
-// open on Windows, stays until the run is deleted.
-func (c *conversation) removeFile(p string) {
-	if err := fileutil.Remove(p); err != nil {
-		return
-	}
-	stop := filepath.Join(c.dir, conversationFilesDir)
-	for dir := filepath.Dir(p); dir != stop && strings.HasPrefix(dir, stop); dir = filepath.Dir(dir) {
-		if fileutil.Remove(dir) != nil {
-			return
-		}
-	}
+// conversationKey returns the name of the directory of the conversation
+// name: a readable form of name, and a hash that tells apart names that
+// differ only in letter case.
+func conversationKey(name string) string {
+	sum := sha256.Sum256([]byte(name))
+	return fileutil.SafeKey(name) + "-" + hex.EncodeToString(sum[:])[:conversationKeyHashLen]
 }
 
 func truncateFile(p string, size int64) error {

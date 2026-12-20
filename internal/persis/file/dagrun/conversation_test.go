@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -150,6 +151,10 @@ func TestConversationBusy(t *testing.T) {
 	_, err = conv.KeepTurn(ctx, dagrun.KeepTurnRequest{TurnID: second.Active.ID, Files: []dagrun.ConversationFileUpdate{whole("s.jsonl", "kept")}})
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"s.jsonl": "kept"}, readConversation(t, conv))
+	turns, err := conv.Turns(ctx)
+	require.NoError(t, err)
+	require.Len(t, turns, 1)
+	assert.Equal(t, second.Active.ID, turns[0].TurnID)
 }
 
 func TestConversationRelease(t *testing.T) {
@@ -173,7 +178,8 @@ func TestConversationRelease(t *testing.T) {
 }
 
 // A turn that wrote its bytes but never moved the head, as when its host
-// stopped, leaves bytes past the head. Readers and the next turn ignore them.
+// stopped, leaves bytes past the head and files of its number. Readers and
+// the next turn ignore them.
 func TestConversationCutsAtHead(t *testing.T) {
 	ctx := context.Background()
 	_, conv := setupConversation(t, 1<<20)
@@ -182,14 +188,17 @@ func TestConversationCutsAtHead(t *testing.T) {
 	stored := conv.(*conversation)
 	appendRaw(t, stored.filePath(1, "s.jsonl"), "lost\n")
 	appendRaw(t, filepath.Join(stored.dir, conversationTurnsFile), `{"number":2,"reply":"lost"}`+"\n")
+	// A directory where the next turn stores a file blocks it unless the
+	// turn clears what a stopped turn of its number left.
+	require.NoError(t, os.MkdirAll(stored.filePath(2, "t.txt"), 0o700))
 
 	assert.Equal(t, map[string]string{"s.jsonl": "one\n"}, readConversation(t, conv))
 	turns, err := conv.Turns(ctx)
 	require.NoError(t, err)
 	require.Len(t, turns, 1)
 
-	keepTurn(t, conv, appended("s.jsonl", "two\n"))
-	assert.Equal(t, map[string]string{"s.jsonl": "one\ntwo\n"}, readConversation(t, conv))
+	keepTurn(t, conv, appended("s.jsonl", "two\n"), whole("t.txt", "new"))
+	assert.Equal(t, map[string]string{"s.jsonl": "one\ntwo\n", "t.txt": "new"}, readConversation(t, conv))
 	turns, err = conv.Turns(ctx)
 	require.NoError(t, err)
 	require.Len(t, turns, 2)
@@ -244,8 +253,35 @@ func TestConversationDeletedWithRun(t *testing.T) {
 			assert.Empty(t, conversationPaths(t, th.TmpDir))
 			_, err := NewConversationStore(th.Backend, 1<<20).Open(th.Context, ir.NewDAGRunRef("test_DAG", testConversationRunID), "main")
 			require.ErrorIs(t, err, dagrun.ErrDAGRunIDNotFound)
+
+			// A conversation opened before the run was deleted stays gone.
+			_, err = conv.StartTurn(th.Context, dagrun.StartTurnRequest{Step: "chat"})
+			require.ErrorIs(t, err, dagrun.ErrDAGRunIDNotFound)
+			assert.Empty(t, conversationPaths(t, th.TmpDir))
 		})
 	}
+}
+
+// Names that differ only in letter case name different conversations and
+// files, also where the file system ignores case.
+func TestConversationCaseNames(t *testing.T) {
+	th, lower := setupConversation(t, 1<<20)
+	upper, err := NewConversationStore(th.Backend, 1<<20).Open(th.Context, ir.NewDAGRunRef("test_DAG", testConversationRunID), "MAIN")
+	require.NoError(t, err)
+
+	keepTurn(t, lower, whole("a", "1"), whole("A", "22"))
+	keepTurn(t, upper, whole("a", "333"))
+
+	assert.Equal(t, map[string]string{"a": "1", "A": "22"}, readConversation(t, lower))
+	assert.Equal(t, map[string]string{"a": "333"}, readConversation(t, upper))
+}
+
+// The largest limit leaves no room for the byte past it that tells a file
+// too large, and still keeps a file whole.
+func TestConversationLargestLimit(t *testing.T) {
+	_, conv := setupConversation(t, math.MaxInt64)
+	keepTurn(t, conv, whole("s.jsonl", "one\n"))
+	assert.Equal(t, map[string]string{"s.jsonl": "one\n"}, readConversation(t, conv))
 }
 
 // setupConversation returns the conversation "main" of a finished run, in a
