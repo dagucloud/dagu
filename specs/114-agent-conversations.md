@@ -88,9 +88,10 @@ Rules:
   Steps that depend on the chat step do not start.
 - A turn that fails fails the step, and its retry policy applies. A retry
   of a turn that answered a message answers the same message.
-- A turn continues the step's stored messages. A turn whose earlier
-  messages cannot be read, or whose messages cannot be saved, fails the step
-  and keeps the message it answered.
+- Each attempt of a turn continues the step's stored messages. An attempt
+  whose earlier messages cannot be read, or whose messages cannot be saved,
+  fails as a failed turn does: its retry policy applies, and the step keeps
+  the message it answers.
 - A retry of the run or of the step continues the conversation: a retry of a
   turn that answered no message runs the step's prompt again after the
   step's messages.
@@ -154,7 +155,9 @@ resumed.
 
 Rules:
 
-- A `POST` needs the permission to run the DAG, and writes an audit entry:
+- A `POST` needs the permission to run the DAG, and for a step of a sub
+  DAG-run also the permission to run the root DAG-run, which it can resume.
+  It writes an audit entry:
   `dag_step_chat_message` or `dag_step_chat_end`, prefixed with `sub_` for a
   step of a sub DAG-run. The entry of a message holds its size in bytes,
   not its text.

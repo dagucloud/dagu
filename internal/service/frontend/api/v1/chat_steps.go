@@ -263,14 +263,17 @@ func (a *API) loadChatStepRun(ctx context.Context, target chatStepTarget) (ir.DA
 	if status.Status != ir.Waiting {
 		return ir.DAGRunRef{}, nil, chatConflict("sub DAG-run is not waiting (status: %s)", status.Status)
 	}
-	if mutationRef == target.rootRef {
-		rootStatus, err := a.dagRunMgr.GetSavedStatus(ctx, target.rootRef)
-		if err != nil {
-			return ir.DAGRunRef{}, nil, fmt.Errorf("error reading root dag-run status: %w", err)
-		}
-		if rootStatus.Status != ir.Waiting {
-			return ir.DAGRunRef{}, nil, chatConflict("root dag-run is not waiting (status: %s)", rootStatus.Status)
-		}
+	// Ending the chat can resume the root run, so the caller needs the
+	// permission to run it too.
+	rootStatus, err := a.dagRunMgr.GetSavedStatus(ctx, target.rootRef)
+	if err != nil {
+		return ir.DAGRunRef{}, nil, fmt.Errorf("error reading root dag-run status: %w", err)
+	}
+	if err := a.requireDAGRunStatusExecute(ctx, rootStatus); err != nil {
+		return ir.DAGRunRef{}, nil, err
+	}
+	if mutationRef == target.rootRef && rootStatus.Status != ir.Waiting {
+		return ir.DAGRunRef{}, nil, chatConflict("root dag-run is not waiting (status: %s)", rootStatus.Status)
 	}
 	return mutationRef, status, nil
 }

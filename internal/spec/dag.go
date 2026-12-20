@@ -4207,6 +4207,15 @@ func buildStepDefaults(ctx buildContext, d *dag) (*defaults, error) {
 }
 
 // buildHandlers builds the handler_on steps of d with defs applied.
+// hasChatStep reports whether step, or a step of its foreach bodies, is a
+// chat step.
+func hasChatStep(step ir.Step) bool {
+	if step.Chat {
+		return true
+	}
+	return step.Foreach != nil && slices.ContainsFunc(step.Foreach.Steps, hasChatStep)
+}
+
 func buildHandlers(ctx buildContext, d *dag, result *ir.DAG, defs *defaults) (ir.HandlerOn, error) {
 	buildCtx := stepBuildContext{buildContext: ctx, dag: result}
 	var handlerOn ir.HandlerOn
@@ -4228,7 +4237,7 @@ func buildHandlers(ctx buildContext, d *dag, result *ir.DAG, defs *defaults) (ir
 		if handler.HumanTask != nil {
 			return nil, fmt.Errorf("action human.task cannot be used in handler_on.%s", handlerFieldName(name))
 		}
-		if handler.Chat {
+		if hasChatStep(*handler) {
 			return nil, fmt.Errorf("chat steps cannot be used in handler_on.%s", handlerFieldName(name))
 		}
 		return handler, nil

@@ -149,20 +149,14 @@ steps:
 
 	dagu.RunWithEnv(env, "start", "--run-id="+runID, subFile).ExpectExitCode(0)
 	dagu.WaitForStatus(env, runID, subFile, "Waiting")
-	var subRuns struct {
-		SubRuns []struct {
-			DAGRunID string `json:"dagRunId"`
-		} `json:"subRuns"`
-	}
-	send(t, http.MethodGet, fmt.Sprintf("%s/dag-runs/%s/%s/sub-dag-runs", api.base, subDAG, runID), nil).
-		expect(t, http.StatusOK).decode(t, &subRuns)
-	require.Len(t, subRuns.SubRuns, 1)
-	step := stepAPI{path: fmt.Sprintf("%s/dag-runs/%s/%s/sub-dag-runs/%s/steps/plan/",
-		api.base, subDAG, runID, subRuns.SubRuns[0].DAGRunID)}
+	child := api.waitForSubRun(t, subDAG, runID, "waiting")
+	step := stepAPI{path: fmt.Sprintf("%s/dag-runs/%s/%s/sub-dag-runs/%s/steps/plan/", api.base, subDAG, runID, child)}
 
 	step.post(t, "messages", map[string]string{"message": "Take plan B."}).expect(t, http.StatusOK)
+	// The parent waits throughout, so the child's status tells when the
+	// turn, which the model's second request started, has ended.
 	model.waitFor(t, 2)
-	dagu.WaitForStatus(env, runID, subFile, "Waiting")
+	api.waitForSubRun(t, subDAG, runID, "waiting")
 	require.Equal(t, []chatMessage{user("Propose a plan."), assistant("reply 1"), user("Take plan B.")}, model.received()[1])
 
 	step.post(t, "end-chat", nil).expect(t, http.StatusOK)
@@ -334,6 +328,30 @@ func startServer(t *testing.T, dagu *harness.Runner, env []string) apiServer {
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("server did not listen on %s", address)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// waitForSubRun waits until the one sub DAG-run of a run has the status
+// label, and returns its ID.
+func (s apiServer) waitForSubRun(t *testing.T, dag, runID, label string) string {
+	t.Helper()
+	var subRuns struct {
+		SubRuns []struct {
+			DAGRunID    string `json:"dagRunId"`
+			StatusLabel string `json:"statusLabel"`
+		} `json:"subRuns"`
+	}
+	deadline := time.Now().Add(harness.WaitTimeout(t))
+	for {
+		send(t, http.MethodGet, fmt.Sprintf("%s/dag-runs/%s/%s/sub-dag-runs", s.base, dag, runID), nil).
+			expect(t, http.StatusOK).decode(t, &subRuns)
+		if len(subRuns.SubRuns) == 1 && subRuns.SubRuns[0].StatusLabel == label {
+			return subRuns.SubRuns[0].DAGRunID
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the sub DAG-runs of %s did not reach %s: %+v", runID, label, subRuns.SubRuns)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

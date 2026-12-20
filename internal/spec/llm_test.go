@@ -519,6 +519,26 @@ steps:
 			want: "chat steps cannot be used in handler_on.success",
 		},
 		{
+			name: "handler foreach",
+			yaml: `
+handler_on:
+  exit:
+    foreach:
+      items: [a]
+      steps:
+        - id: plan
+          action: chat.completion
+          with:
+            provider: openai
+            model: gpt-4o
+            prompt: Hello.
+            chat: true
+steps:
+  - run: "true"
+`,
+			want: "chat steps cannot be used in handler_on.exit",
+		},
+		{
 			name: "foreach",
 			yaml: `
 steps:
