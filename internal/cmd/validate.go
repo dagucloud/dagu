@@ -71,18 +71,19 @@ DAG; dagu test runs it.
 
 An argument that is paths.a2a_dir, or a file directly in it, validates A2A
 publishing files rather than DAGs (RFC 023): the file is strict YAML with
-the fields dag, name, description, tags, text_param, and retired, its base
-name is a valid agent ID, its DAG exists and is valid, text_param names one
-of that DAG's parameters, and no other file in the directory publishes the
-same DAG. A directory argument checks every .yaml file in the directory,
-and reports a .yml file as invalid. A file there that is not a .yaml
-publishing file, such as notes.txt, is an argument error: exit 2, and
-nothing is validated or reported. A publishing file never runs a workflow.
-With projects on, a project's publishing folder, the a2a folder of its DAG
-directory, and the files directly in it are checked the same way against
-that project's DAGs, whatever project the command addresses. A file whose
-DAG is a library DAG is invalid, since a library DAG's runs cannot be
-queued.
+the fields dag, name, description, tags, text_param, text_output, retired,
+and stream_progress, its base name is a valid agent ID, its DAG exists and
+is valid, text_param names one of that DAG's parameters, text_output names
+that DAG's only output, which is a string, and no other file in the
+directory publishes the same DAG. A directory argument checks every .yaml
+file in the directory, and reports a .yml file as invalid. A file there
+that is not a .yaml publishing file, such as notes.txt, is an argument
+error: exit 2, and nothing is validated or reported. A publishing file
+never runs a workflow. With projects on, a project's publishing folder,
+the a2a folder of its DAG directory, and the files directly in it are
+checked the same way against that project's DAGs, whatever project the
+command addresses. A file whose DAG is a library DAG is invalid, since a
+library DAG's runs cannot be queued.
 
 Files are validated in lexicographic order, then the child DAG files in
 the order found, and every file is validated even after one is invalid.
