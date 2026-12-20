@@ -431,9 +431,18 @@ func TestHarnessChatTurn(t *testing.T) {
 	}
 	assert.FileExists(t, filepath.Join(outside, "keep.txt"), "the removal follows no link")
 
+	// A state folder that a link holds is left alone, even when the link
+	// stays in the config directory.
+	shared := filepath.Join(configDir, "shared", id, "x")
+	require.NoError(t, os.MkdirAll(filepath.Dir(shared), 0o700))
+	require.NoError(t, os.WriteFile(shared, nil, 0o600))
+	require.NoError(t, os.RemoveAll(filepath.Join(configDir, "session-env")))
+	require.NoError(t, os.Symlink("shared", filepath.Join(configDir, "session-env")))
+
 	message := chatRun(t, store, "claude", step, &ir.ChatMessage{Content: "Shorter."}, opts...)
 	_, done = message.start(t, message.ctx)
 	assert.Empty(t, message.file(t, "stdin"))
 	message.exit(t, "0")
 	require.NoError(t, <-done)
+	assert.FileExists(t, shared)
 }

@@ -349,65 +349,109 @@ func (t *chatTurn) keep(ctx context.Context, succeeded bool, reply string, mask 
 
 // collect returns the updates of the files names that the CLI holds:
 // the bytes past the head of a file whose bytes at the head did not
-// change, and each other file whole. closeFiles closes the files that the
-// updates read.
+// change, and each other file whole. Each update reads its file when
+// KeepTurn reads it, so one file is open at a time. closeFiles closes the
+// files that the updates opened.
 func (t *chatTurn) collect(names []string) (updates []dagrun.ConversationFileUpdate, closeFiles func(), err error) {
-	var opened []*os.File
-	closeFiles = func() {
-		for _, file := range opened {
-			_ = file.Close()
-		}
-	}
+	var readers []*fileReader
 	root, err := os.OpenRoot(t.dir)
 	if err != nil {
-		return nil, closeFiles, err
+		return nil, func() {}, err
 	}
-	defer func() { _ = root.Close() }()
-	for _, name := range names {
-		file, err := root.Open(filepath.FromSlash(name))
-		if err != nil {
-			return nil, closeFiles, err
+	closeFiles = func() {
+		for _, reader := range readers {
+			_ = reader.Close()
 		}
-		opened = append(opened, file)
-		update, changed, err := t.fileUpdate(name, file)
+		_ = root.Close()
+	}
+	for _, name := range names {
+		update, changed, err := t.fileUpdate(root, name)
 		if err != nil {
 			return nil, closeFiles, err
 		}
 		if changed {
+			readers = append(readers, update.Data.(*fileReader))
 			updates = append(updates, update)
 		}
 	}
 	return updates, closeFiles, nil
 }
 
-// fileUpdate returns the update of the file name of the CLI, open as
-// file, and false for a file that the turn did not change.
-func (t *chatTurn) fileUpdate(name string, file *os.File) (dagrun.ConversationFileUpdate, bool, error) {
-	update := dagrun.ConversationFileUpdate{Name: name, Data: file}
+// fileUpdate returns the update of the file name of the CLI in root, and
+// false for a file that the turn did not change.
+func (t *chatTurn) fileUpdate(root *os.Root, name string) (dagrun.ConversationFileUpdate, bool, error) {
+	reader := &fileReader{root: root, name: filepath.FromSlash(name)}
+	update := dagrun.ConversationFileUpdate{Name: name, Data: reader}
 	i := slices.IndexFunc(t.head.Files, func(f dagrun.ConversationFile) bool { return f.Name == name })
 	if i < 0 {
 		return update, true, nil
 	}
 	at := t.head.Files[i]
+	file, err := root.Open(reader.name)
+	if err != nil {
+		return update, false, err
+	}
+	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
 		return update, false, err
 	}
-	if info.Size() >= at.Size {
-		hash := sha256.New()
-		if _, err := io.CopyN(hash, file, at.Size); err != nil {
-			return update, false, err
-		}
-		if hex.EncodeToString(hash.Sum(nil)) == at.SHA256 {
-			// The file is at the end of its bytes at the head.
-			update.Append = true
-			return update, info.Size() > at.Size, nil
-		}
-		if _, err := file.Seek(0, io.SeekStart); err != nil {
-			return update, false, err
-		}
+	if info.Size() < at.Size {
+		return update, true, nil
 	}
-	return update, true, nil
+	hash := sha256.New()
+	if _, err := io.CopyN(hash, file, at.Size); err != nil {
+		return update, false, err
+	}
+	if hex.EncodeToString(hash.Sum(nil)) != at.SHA256 {
+		return update, true, nil
+	}
+	// The file is at the end of its bytes at the head.
+	update.Append, reader.offset = true, at.Size
+	return update, info.Size() > at.Size, nil
+}
+
+// fileReader reads the file name of root from offset. It opens the file
+// at its first read and closes it at its end.
+type fileReader struct {
+	root   *os.Root
+	name   string
+	offset int64
+	file   *os.File
+	ended  bool
+}
+
+func (r *fileReader) Read(p []byte) (int, error) {
+	if r.ended {
+		return 0, io.EOF
+	}
+	if r.file == nil {
+		file, err := r.root.Open(r.name)
+		if err != nil {
+			return 0, err
+		}
+		if _, err := file.Seek(r.offset, io.SeekStart); err != nil {
+			_ = file.Close()
+			return 0, err
+		}
+		r.file = file
+	}
+	n, err := r.file.Read(p)
+	if errors.Is(err, io.EOF) {
+		r.ended = true
+		_ = r.Close()
+	}
+	return n, err
+}
+
+// Close closes the file while it is open.
+func (r *fileReader) Close() error {
+	if r.file == nil {
+		return nil
+	}
+	err := r.file.Close()
+	r.file = nil
+	return err
 }
 
 // release ends a turn that keeps nothing, also after the step's timeout
@@ -504,7 +548,18 @@ func (t *chatTurn) removeState() error {
 	defer func() { _ = root.Close() }()
 	var errs []error
 	for _, dir := range t.adapter.Discard(t.turn.ID) {
-		if err := root.RemoveAll(filepath.FromSlash(dir)); err != nil {
+		dir = filepath.FromSlash(dir)
+		// A folder that a link holds is not the CLI's own, and RemoveAll
+		// would follow the link.
+		linked, err := linkAbove(root, dir)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if linked {
+			continue
+		}
+		if err := root.RemoveAll(dir); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -512,4 +567,21 @@ func (t *chatTurn) removeState() error {
 		return fmt.Errorf("the session state in %s was not all removed: %w", t.stateDir, errors.Join(errs...))
 	}
 	return nil
+}
+
+// linkAbove reports whether a folder above name in root is a link.
+func linkAbove(root *os.Root, name string) (bool, error) {
+	for dir := filepath.Dir(name); dir != "."; dir = filepath.Dir(dir) {
+		info, err := root.Lstat(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
