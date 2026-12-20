@@ -29,8 +29,8 @@ const selfUpgradeTimeout = 30 * time.Minute
 
 // selfUpgrader upgrades the running binary to the latest release from the web
 // UI or MCP, then has restart end the server, so the service the installer
-// set up starts the new binary. Runs in progress keep running across that
-// restart.
+// set up starts the new binary. The service decides whether runs in progress
+// outlive that restart.
 type selfUpgrader struct {
 	ctx       context.Context
 	available bool
@@ -101,7 +101,7 @@ func canUpgradeFromWeb(ctx context.Context, cfg *config.Config) (bool, string) {
 		err = upgrade.CheckWritePermission(execPath)
 	}
 	if err != nil {
-		logger.Info(ctx, "Upgrading from the web UI is unavailable", tag.Error(err))
+		logger.Info(ctx, "Self-upgrade is unavailable", tag.Error(err))
 		return false, fmt.Sprintf("Dagu cannot replace its binary: %v. Run 'dagu upgrade' on the host, then restart Dagu.", err)
 	}
 	return true, ""
@@ -161,7 +161,7 @@ func (u *selfUpgrader) run() {
 	u.update(func(status *api.SelfUpgradeStatus) {
 		status.TargetVersion = &info.Release.TagName
 	})
-	logger.Info(u.ctx, "Upgrading Dagu from the web UI",
+	logger.Info(u.ctx, "Upgrading Dagu",
 		tag.Version(u.current),
 		slog.String("target-version", info.Release.TagName),
 	)
@@ -208,7 +208,7 @@ func (u *selfUpgrader) fail(ctx context.Context, err error) {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		err = fmt.Errorf("the upgrade did not finish within %s: %w", u.timeout, err)
 	}
-	logger.Error(u.ctx, "Upgrading from the web UI failed", tag.Error(err))
+	logger.Error(u.ctx, "Upgrading Dagu failed", tag.Error(err))
 	message := err.Error()
 	u.update(func(status *api.SelfUpgradeStatus) {
 		status.State = api.SelfUpgradeStateFailed

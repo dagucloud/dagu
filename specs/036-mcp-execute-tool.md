@@ -229,8 +229,9 @@ Human tasks:
   `restartStopsRuns` reports beforehand and the result text then says.
 - The restart can come before a read shows `state` `restarting`. Once
   Dagu answers again, `currentVersion` is the new version.
-- A failed upgrade leaves the binary unchanged, and `dagu_read`
-  `target=upgrade` reports `state` `failed` with `error`.
+- A failed upgrade makes `dagu_read` `target=upgrade` report `state`
+  `failed` with `error`. The previous binary stays in place, unless
+  `error` says that restoring it failed, which needs repair on the host.
 - Each call is in the audit log, and a started upgrade also records
   `self_upgrade`.
 

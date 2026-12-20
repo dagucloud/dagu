@@ -38,8 +38,8 @@ func WithSelfUpgrader(upgrader SelfUpgrader) APIOption {
 	}
 }
 
-// GetSelfUpgrade returns whether Dagu can upgrade itself from the web UI and
-// the state of an upgrade started there.
+// GetSelfUpgrade returns whether Dagu can upgrade itself from the web UI or
+// MCP, and the state of an upgrade started there.
 func (a *API) GetSelfUpgrade(ctx context.Context, _ api.GetSelfUpgradeRequestObject) (api.GetSelfUpgradeResponseObject, error) {
 	if err := a.requireAdmin(ctx); err != nil {
 		return nil, err
