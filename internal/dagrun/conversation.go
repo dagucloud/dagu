@@ -99,8 +99,8 @@ type KeepTurnRequest struct {
 type ConversationFileUpdate struct {
 	// Name is the file's slash-separated path, relative to the files of the
 	// conversation. KeepTurn refuses a name with an empty, ".", or ".."
-	// element, a backslash, or a colon, so that it means the same path on
-	// every host.
+	// element, a backslash, or a colon, so that no host reads it as a path
+	// outside the conversation's files.
 	Name string
 	// Append tells that Data holds the bytes that follow the file's bytes
 	// at the head. Otherwise Data holds the whole file, which a new file

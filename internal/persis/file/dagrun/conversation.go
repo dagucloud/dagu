@@ -699,9 +699,10 @@ func truncateFile(p string, size int64) error {
 	return errors.Join(f.Truncate(size), f.Close())
 }
 
-// validConversationFileName reports whether name is a relative path that
-// every host reads alike. Another host places the file by its name, and on
-// Windows a backslash separates elements and a colon names a drive.
+// validConversationFileName reports whether name is a relative path that no
+// host reads as one outside the conversation's files. Another host places
+// the file by its name, and on Windows a backslash separates elements and a
+// colon names a drive.
 func validConversationFileName(name string) bool {
 	return fs.ValidPath(name) && name != "." && !strings.ContainsAny(name, `\:`)
 }
