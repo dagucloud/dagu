@@ -217,6 +217,11 @@ func (n *Node) failOnError(cmd executor.Executor, exitCode int) error {
 	if len(failOn.ExitCode) == 0 && len(failOn.Output) == 0 {
 		return nil
 	}
+	// A step with nodes leaves fail_on to the child run of each node, which
+	// runs its command.
+	if runsOnEachNode(step) {
+		return nil
+	}
 	// An executor that reports the step waiting, as dag.run does for a child
 	// waiting on approval, has no result yet for fail_on to judge.
 	if determiner, ok := cmd.(executor.NodeStatusDeterminer); ok {

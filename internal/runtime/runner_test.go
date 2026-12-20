@@ -1071,6 +1071,30 @@ func TestRunner(t *testing.T) {
 			})
 		}
 	})
+	t.Run("FailOnNodes", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+		r.Context = runtimeexec.WithSubWorkflowRunner(r.Context, &childRuns{})
+
+		// A step with nodes leaves fail_on to the child run of each node, so
+		// the summary it writes of its nodes, with a "failed" count, is not
+		// matched.
+		step := newStep("rollout",
+			withCommand("./deploy.sh"),
+			withNodes("web"),
+			withFailOn(ir.FailOn{Output: []string{"failed"}}),
+		)
+		plan := r.newPlan(t, step)
+		plan.steps = []ir.Step{step}
+		plan.contextOpts = []runtime.ContextOption{
+			runtime.WithRootDAGRun(runtime.NewDAGRunRef("test_dag", r.cfg.DAGRunID)),
+			runtime.WithNodeSelector(webNodes{}),
+		}
+
+		result := plan.assertRun(t, ir.Succeeded)
+
+		require.Contains(t, readLog(t, result.nodeByName(t, "rollout").GetStdout()), `"failed"`)
+	})
 	t.Run("Cancel", func(t *testing.T) {
 		t.Parallel()
 		r := setupRunner(t)
