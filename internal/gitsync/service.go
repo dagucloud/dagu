@@ -2816,12 +2816,14 @@ func (s *serviceImpl) GetSyncItemStatus(_ context.Context, itemID string) (*Sync
 }
 
 // GetSyncItemDiff returns the diff between local and remote versions of an item.
-func (s *serviceImpl) GetSyncItemDiff(_ context.Context, itemID string) (*SyncItemDiff, error) {
+func (s *serviceImpl) GetSyncItemDiff(ctx context.Context, itemID string) (*SyncItemDiff, error) {
 	if err := s.validateEnabled(); err != nil {
 		return nil, err
 	}
 
-	s.mu.Lock()
+	if err := s.mu.LockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer s.mu.Unlock()
 	defer s.holdExcluded()()
 

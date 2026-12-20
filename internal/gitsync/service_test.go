@@ -1195,17 +1195,30 @@ func TestResolvePublishTargets_RejectsMissing(t *testing.T) {
 
 // A read of items stops waiting for an operation that holds the service,
 // such as a pull from a slow remote, when its context ends.
-func TestItemsStopsWaitingWhenContextEnds(t *testing.T) {
+func TestItemReadsStopWaitingWhenContextEnds(t *testing.T) {
 	t.Parallel()
-	impl, _ := newTestService(t, testCfgReadWrite)
-	impl.mu.Lock()
-	defer impl.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
-	defer cancel()
+	reads := map[string]func(context.Context, *serviceImpl) error{
+		"Items": func(ctx context.Context, impl *serviceImpl) error {
+			_, err := impl.Items(ctx, []ItemSelector{{Path: "etl"}})
+			return err
+		},
+		"Diff": func(ctx context.Context, impl *serviceImpl) error {
+			_, err := impl.GetSyncItemDiff(ctx, "etl")
+			return err
+		},
+	}
+	for name, read := range reads {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			impl, _ := newTestService(t, testCfgReadWrite)
+			impl.mu.Lock()
+			defer impl.mu.Unlock()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+			defer cancel()
 
-	_, err := impl.Items(ctx, []ItemSelector{{Path: "etl"}})
-
-	require.ErrorIs(t, err, context.DeadlineExceeded)
+			require.ErrorIs(t, read(ctx, impl), context.DeadlineExceeded)
+		})
+	}
 }
 
 func TestForget_MissingItem(t *testing.T) {
