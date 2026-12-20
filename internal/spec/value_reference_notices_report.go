@@ -288,7 +288,7 @@ func newStepOutputNoticeContext(dag *ir.DAG) *stepOutputNoticeContext {
 			continue
 		}
 		ctx.stepsByID[step.ID] = step
-		fixedOutputs := fixedActionOutputs(step)
+		fixedOutputs := FixedActionOutputs(step)
 		names := make(map[string]struct{}, len(step.Outputs)+len(fixedOutputs))
 		for _, output := range step.Outputs {
 			names[output.Name] = struct{}{}
@@ -301,7 +301,9 @@ func newStepOutputNoticeContext(dag *ir.DAG) *stepOutputNoticeContext {
 	return ctx
 }
 
-func fixedActionOutputs(step ir.Step) []ir.StepOutputDeclaration {
+// FixedActionOutputs returns the fixed outputs published by built-in actions
+// (such as git.worktree.add, git.worktree.remove, mail.search, and mail.organize).
+func FixedActionOutputs(step ir.Step) []ir.StepOutputDeclaration {
 	if len(step.Commands) == 0 {
 		return nil
 	}

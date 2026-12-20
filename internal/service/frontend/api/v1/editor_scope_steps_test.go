@@ -396,6 +396,105 @@ steps:
 	assert.Equal(t, []string{"declared ${steps.plain.outputs.found}"}, outputRefs(got["plain"].Outputs))
 }
 
+func TestScopeOutputsFixedActions(t *testing.T) {
+	t.Parallel()
+	dag := loadScopeDAG(t, `
+type: graph
+steps:
+  - id: wt_add
+    action: git.worktree.add
+  - id: wt_rm
+    action: git.worktree.remove
+    with:
+      path: /tmp/wt
+  - id: mail_search
+    action: mail.search
+    with:
+      mailbox: ops@example.com
+  - id: mail_org
+    action: mail.organize
+    with:
+      mailbox: ops@example.com
+      emails: ${steps.mail_search.outputs.messages}
+      mark: read
+`)
+	got := scopeStepsByName(t, dag)
+	tests := []struct {
+		id    string
+		refs  []string
+		types map[string]string
+	}{
+		{
+			id: "wt_add",
+			refs: []string{
+				"action ${steps.wt_add.outputs.branch}",
+				"action ${steps.wt_add.outputs.branch_created}",
+				"action ${steps.wt_add.outputs.commit}",
+				"action ${steps.wt_add.outputs.path}",
+				"action ${steps.wt_add.outputs.worktree_created}",
+			},
+			types: map[string]string{
+				"branch":           "string",
+				"branch_created":   "json",
+				"commit":           "string",
+				"path":             "string",
+				"worktree_created": "json",
+			},
+		},
+		{
+			id: "wt_rm",
+			refs: []string{
+				"action ${steps.wt_rm.outputs.branch}",
+				"action ${steps.wt_rm.outputs.branch_deleted}",
+				"action ${steps.wt_rm.outputs.path}",
+				"action ${steps.wt_rm.outputs.worktree_removed}",
+			},
+			types: map[string]string{
+				"branch":           "string",
+				"branch_deleted":   "json",
+				"path":             "string",
+				"worktree_removed": "json",
+			},
+		},
+		{
+			id: "mail_search",
+			refs: []string{
+				"action ${steps.mail_search.outputs.count}",
+				"action ${steps.mail_search.outputs.messages}",
+				"action ${steps.mail_search.outputs.truncated}",
+			},
+			types: map[string]string{
+				"count":     "json",
+				"messages":  "json",
+				"truncated": "json",
+			},
+		},
+		{
+			id: "mail_org",
+			refs: []string{
+				"action ${steps.mail_org.outputs.changed}",
+				"action ${steps.mail_org.outputs.missing}",
+			},
+			types: map[string]string{
+				"changed": "json",
+				"missing": "json",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.id, func(t *testing.T) {
+			require.Contains(t, got, tt.id, "build errors: %v", dag.BuildErrors)
+			step := got[tt.id]
+			assert.Equal(t, api.ReferenceScopeStepOutputsKnownStatic, step.OutputsKnown)
+			assert.Equal(t, tt.refs, outputRefs(step.Outputs))
+			for _, out := range step.Outputs {
+				require.NotNil(t, out.Type, "output %s", out.Name)
+				assert.Equal(t, tt.types[out.Name], *out.Type, "output %s", out.Name)
+			}
+		})
+	}
+}
+
 // Steps whose output names only a run reveals are marked runtime. A static
 // step has a closed list of names.
 func TestScopeOutputsKnown(t *testing.T) {

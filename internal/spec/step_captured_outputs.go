@@ -14,7 +14,7 @@ import (
 // whether a run may also publish names that only the run reveals, such as
 // those of a sub-DAG or of an action resolved from a manifest.
 func StepOutputs(step ir.Step) ([]ir.StepOutputDeclaration, bool) {
-	return slices.Concat(step.Outputs, fixedActionOutputs(step)), publishesRuntimeOnlyOutputs(step)
+	return slices.Concat(step.Outputs, FixedActionOutputs(step)), publishesRuntimeOnlyOutputs(step)
 }
 
 // deriveCapturedStepOutputs records the names a step publishes outside

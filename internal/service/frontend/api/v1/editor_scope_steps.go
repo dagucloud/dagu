@@ -238,6 +238,9 @@ func stepOutputs(step *ir.Step) []api.ReferenceScopeOutput {
 			add(out.Name, out.Type, captured)
 		}
 	}
+	for _, out := range spec.FixedActionOutputs(*step) {
+		add(out.Name, out.Type, api.ReferenceScopeOutputSourceAction)
+	}
 
 	if name := strings.TrimPrefix(step.Output, "$"); variableNamePattern.MatchString(name) {
 		outputs = append(outputs, api.ReferenceScopeOutput{
