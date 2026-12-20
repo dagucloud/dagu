@@ -4206,7 +4206,6 @@ func buildStepDefaults(ctx buildContext, d *dag) (*defaults, error) {
 	return mergeDefaults(ctx.baseDefaults, localDefs, d.defaultsRaw), nil
 }
 
-// buildHandlers builds the handler_on steps of d with defs applied.
 // hasChatStep reports whether step, or a step of its foreach bodies, is a
 // chat step.
 func hasChatStep(step ir.Step) bool {
@@ -4216,6 +4215,7 @@ func hasChatStep(step ir.Step) bool {
 	return step.Foreach != nil && slices.ContainsFunc(step.Foreach.Steps, hasChatStep)
 }
 
+// buildHandlers builds the handler_on steps of d with defs applied.
 func buildHandlers(ctx buildContext, d *dag, result *ir.DAG, defs *defaults) (ir.HandlerOn, error) {
 	buildCtx := stepBuildContext{buildContext: ctx, dag: result}
 	var handlerOn ir.HandlerOn
