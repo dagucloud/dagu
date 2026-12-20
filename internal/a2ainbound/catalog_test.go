@@ -122,32 +122,34 @@ func TestCatalogIgnoresEndedRequest(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(logs.String(), "Invalid A2A publishing file"), logs.String())
 }
 
-// projectList serves the agents of several projects, as while projects are
+// namespaceList serves the agents of several namespaces, as while namespaces are
 // on.
-type projectList []Project
+type namespaceList []Namespace
 
-func (l projectList) Get(_ context.Context, name string) (Project, error) {
+func (l namespaceList) Get(_ context.Context, name string) (Namespace, error) {
 	for _, p := range l {
 		if strings.EqualFold(p.Name, name) {
 			return p, nil
 		}
 	}
-	return Project{}, ErrAgentNotFound
+	return Namespace{}, ErrAgentNotFound
 }
 
-func (l projectList) List(context.Context) ([]Project, error) { return l, nil }
+func (l namespaceList) List(context.Context) ([]Namespace, error) { return l, nil }
 
-// With projects on, a project whose publishing folder cannot be read is left
-// out of the AI Catalog, and the agents of the other projects stay listed.
-func TestCatalogLeavesOutUnreadableProject(t *testing.T) {
+// With namespaces on, a namespace whose publishing folder cannot be read is left
+// out of the AI Catalog, and the agents of the other namespaces stay listed.
+func TestCatalogLeavesOutUnreadableNamespace(t *testing.T) {
 	g := newRig(t, time.Second)
 	unreadable := filepath.Join(t.TempDir(), "a2a")
 	// A file where the folder belongs cannot be read as one.
 	require.NoError(t, os.WriteFile(unreadable, nil, 0o600))
-	billing := g.agents.Projects.(oneProject).Project
+	billing := g.agents.Namespaces.(oneNamespace).Namespace
 	billing.Name = "billing"
-	g.agents.Projects = projectList{billing, {Name: "broken", Registry: a2apub.New(unreadable, nil, nil), Backend: g.backend}}
-	g.agents.AgentURL = func(project, id string) string { return "https://dagu.example.com/a2a/agents/" + project + "/" + id }
+	g.agents.Namespaces = namespaceList{billing, {Name: "broken", Registry: a2apub.New(unreadable, nil, nil), Backend: g.backend}}
+	g.agents.AgentURL = func(namespace, id string) string {
+		return "https://dagu.example.com/a2a/agents/" + namespace + "/" + id
+	}
 
 	code, _, body := g.catalog(t)
 

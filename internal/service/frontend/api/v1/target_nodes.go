@@ -19,7 +19,7 @@ import (
 )
 
 // checkTargetNodes checks the node list a run starts with against the
-// project's nodes and returns it as the run carries it, or nil without one
+// namespace's nodes and returns it as the run carries it, or nil without one
 // (RFC 013 §Narrowing a run). A node: required DAG needs one node. The run
 // starts in a subprocess, so a mistake in the list is answered here, before
 // the launch.
@@ -50,7 +50,7 @@ func (a *API) checkTargetNodes(ctx context.Context, dag *ir.DAG, names []string)
 // admitted is the worker node the run was started bound to, or empty for a
 // new run. A queued run needs no coordinator until it leaves the queue.
 func (a *API) boundWorker(ctx context.Context, dag *ir.DAG, names []string, admitted string, queued bool) (string, error) {
-	worker, err := intake.BoundWorker(ctx, dag, names, a.projectNodes(), queued || a.coordinatorCli != nil, admitted)
+	worker, err := intake.BoundWorker(ctx, dag, names, a.namespaceNodes(), queued || a.coordinatorCli != nil, admitted)
 	switch {
 	case errors.Is(err, intake.ErrNoCoordinator):
 		return "", &Error{
@@ -68,8 +68,8 @@ func (a *API) boundWorker(ctx context.Context, dag *ir.DAG, names []string, admi
 	return worker, err
 }
 
-// projectNodes returns the nodes of the project, or nil without inventories.
-func (a *API) projectNodes() runtime.NodeSelector {
+// namespaceNodes returns the nodes of the namespace, or nil without inventories.
+func (a *API) namespaceNodes() runtime.NodeSelector {
 	if a.inventoryStore == nil {
 		return nil
 	}

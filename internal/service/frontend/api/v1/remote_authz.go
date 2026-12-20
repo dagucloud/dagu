@@ -186,7 +186,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 
 	// Changes to DAGs, calendars, skills, Wiki pages, and Git sync, which need
 	// write permission.
-	// A project delete removes the project's DAG directory.
+	// A namespace delete removes the namespace's DAG directory.
 	"DeleteProject":            remoteNodeAccessAdminWrite,
 	"CreateCalendar":           remoteNodeAccessWrite,
 	"DeleteCalendar":           remoteNodeAccessWrite,

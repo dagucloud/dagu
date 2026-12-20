@@ -58,13 +58,13 @@ func (a *API) CreateServiceAccount(ctx context.Context, request api.CreateServic
 	if err != nil {
 		return nil, invalidRoleError()
 	}
-	var projectGrants []auth.NamespaceGrant
-	if manager.projectsOn && request.Body.ProjectGrants != nil {
-		if projectGrants, err = manager.projectGrants(*request.Body.ProjectGrants); err != nil {
+	var namespaceGrants []auth.NamespaceGrant
+	if manager.namespacesOn && request.Body.ProjectGrants != nil {
+		if namespaceGrants, err = manager.namespaceGrants(*request.Body.ProjectGrants); err != nil {
 			return nil, err
 		}
 	}
-	workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, role, request.Body.WorkspaceAccess, len(projectGrants) > 0)
+	workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, role, request.Body.WorkspaceAccess, len(namespaceGrants) > 0)
 	if err != nil {
 		return nil, err
 	}
@@ -76,13 +76,13 @@ func (a *API) CreateServiceAccount(ctx context.Context, request api.CreateServic
 			HTTPStatus: http.StatusUnauthorized,
 		}
 	}
-	if !manager.managesAccount(&auth.ServiceAccount{WorkspaceAccess: workspaceAccess, NamespaceGrants: projectGrants}) {
+	if !manager.managesAccount(&auth.ServiceAccount{WorkspaceAccess: workspaceAccess, NamespaceGrants: namespaceGrants}) {
 		return nil, errServiceAccountNeedsAdmin
 	}
 
 	a.apiKeyWriteMu.Lock()
 	defer a.apiKeyWriteMu.Unlock()
-	if err := a.refuseGrantsOnDeleting(ctx, projectGrants); err != nil {
+	if err := a.refuseGrantsOnDeleting(ctx, namespaceGrants); err != nil {
 		return nil, err
 	}
 
@@ -91,10 +91,10 @@ func (a *API) CreateServiceAccount(ctx context.Context, request api.CreateServic
 		Description:     valueOf(request.Body.Description),
 		Role:            role,
 		WorkspaceAccess: workspaceAccess,
-		NamespaceGrants: projectGrants,
-		// A delete from another process, which marks the project before it
+		NamespaceGrants: namespaceGrants,
+		// A delete from another process, which marks the namespace before it
 		// removes its grants, may have removed them since the check above.
-		Admit: func(ctx context.Context) error { return a.refuseGrantsOnDeleting(ctx, projectGrants) },
+		Admit: func(ctx context.Context) error { return a.refuseGrantsOnDeleting(ctx, namespaceGrants) },
 	}, currentUser.ID)
 	if err != nil {
 		return nil, serviceAccountError(err)
@@ -176,27 +176,27 @@ func (a *API) UpdateServiceAccount(ctx context.Context, request api.UpdateServic
 		}
 		input.Role = &role
 	}
-	if manager.projectsOn && body.ProjectGrants != nil {
-		projectGrants, err := manager.projectGrants(*body.ProjectGrants)
+	if manager.namespacesOn && body.ProjectGrants != nil {
+		namespaceGrants, err := manager.namespaceGrants(*body.ProjectGrants)
 		if err != nil {
 			return nil, err
 		}
-		if err := a.refuseGrantsOnDeleting(ctx, projectGrants); err != nil {
+		if err := a.refuseGrantsOnDeleting(ctx, namespaceGrants); err != nil {
 			return nil, err
 		}
-		keepFallback(projectGrants, current.NamespaceGrants)
-		input.NamespaceGrants = &projectGrants
+		keepFallback(namespaceGrants, current.NamespaceGrants)
+		input.NamespaceGrants = &namespaceGrants
 	}
 	if body.WorkspaceAccess != nil {
 		role := current.Role
 		if input.Role != nil {
 			role = *input.Role
 		}
-		hasProjectGrants := len(current.NamespaceGrants) > 0
+		hasNamespaceGrants := len(current.NamespaceGrants) > 0
 		if input.NamespaceGrants != nil {
-			hasProjectGrants = len(*input.NamespaceGrants) > 0
+			hasNamespaceGrants = len(*input.NamespaceGrants) > 0
 		}
-		if input.WorkspaceAccess, err = a.parseAPIKeyWorkspaceAccess(ctx, role, body.WorkspaceAccess, hasProjectGrants); err != nil {
+		if input.WorkspaceAccess, err = a.parseAPIKeyWorkspaceAccess(ctx, role, body.WorkspaceAccess, hasNamespaceGrants); err != nil {
 			return nil, err
 		}
 	}
@@ -484,7 +484,7 @@ func serviceAccountAuditDetails(account *auth.ServiceAccount) map[string]any {
 	}
 }
 
-// toServiceAccount converts account, naming each project of its grants that
+// toServiceAccount converts account, naming each namespace of its grants that
 // the caller can see. Its last use is the latest use of any of its keys.
 func (m *apiKeyManager) toServiceAccount(account *authservice.ServiceAccountWithKeys) api.ServiceAccount {
 	var lastUsedAt *time.Time
@@ -539,7 +539,7 @@ func serviceAccountError(err error) error {
 	case errors.Is(err, auth.ErrInvalidWorkspaceAccess):
 		return badWorkspaceAccessError(err.Error())
 	case errors.Is(err, auth.ErrInvalidNamespaceGrant):
-		return badProjectGrantError(err.Error())
+		return badNamespaceGrantError(err.Error())
 	}
 	return err
 }

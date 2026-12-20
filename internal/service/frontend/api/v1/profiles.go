@@ -918,7 +918,7 @@ func (a *API) ensureRunnableRuntimeProfileAccess(ctx context.Context, name strin
 }
 
 // ensureRunnableProfileIn is ensureRunnableRuntimeProfileAccess for a
-// project's profiles.
+// namespace's profiles.
 func (a *API) ensureRunnableProfileIn(ctx context.Context, profiles profilepkg.Store, name string, requireProtectedAccess bool) (string, error) {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {

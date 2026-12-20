@@ -119,8 +119,8 @@ func (a *API) CreateSecret(ctx context.Context, request api.CreateSecretRequestO
 	if err != nil {
 		return api.CreateSecret400JSONResponse(secretBadRequestError(err.Error())), nil
 	}
-	// A project's runs read only the project's secrets, never a workspace's.
-	if a.inOtherProject() && !secretpkg.IsGlobalWorkspace(workspaceName) {
+	// A namespace's runs read only the namespace's secrets, never a workspace's.
+	if a.inOtherNamespace() && !secretpkg.IsGlobalWorkspace(workspaceName) {
 		return api.CreateSecret400JSONResponse(secretBadRequestError("a project's secret takes no workspace")), nil
 	}
 	if err := a.requireSecretManageForWorkspace(ctx, workspaceName); err != nil {

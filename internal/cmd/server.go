@@ -112,7 +112,7 @@ func newServer(
 		LicenseManager:       ctx.LicenseManager,
 		ResourceService:      rs,
 		Stores:               stores,
-		ProjectStores:        namespaces,
+		NamespaceStores:      namespaces,
 	}, opts...)
 }
 
@@ -123,8 +123,8 @@ func (c *Context) servedNamespaces(cache *persisfile.NamespaceStoreCache) []fron
 	if cache == nil {
 		return nil
 	}
-	namespaces := frontendfile.NewWebhookProjects(c.Config, c.serverStores, namespaceregistry.New(c.Config.Paths.DataDir), cache)
-	opts := []frontend.ServerOption{frontend.WithAPIOption(apiv1.WithWebhookProjects(namespaces))}
+	namespaces := frontendfile.NewWebhookNamespaces(c.Config, c.serverStores, namespaceregistry.New(c.Config.Paths.DataDir), cache)
+	opts := []frontend.ServerOption{frontend.WithAPIOption(apiv1.WithWebhookNamespaces(namespaces))}
 	if c.serverStores.QueueStore != nil {
 		opts = append(opts, frontend.WithAPIOption(apiv1.WithSharedQueues(c.serverStores.QueueStore)))
 	}

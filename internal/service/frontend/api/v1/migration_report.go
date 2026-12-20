@@ -12,12 +12,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file/migration"
 )
 
-// GetProjectsMigrationReport returns the report that the migration to
-// projects recorded. Admin only.
+// GetNamespacesMigrationReport returns the report that the migration to
+// namespaces recorded. Admin only.
 func (a *API) GetProjectsMigrationReport(
 	ctx context.Context, _ api.GetProjectsMigrationReportRequestObject,
 ) (api.GetProjectsMigrationReportResponseObject, error) {
-	if _, err := a.projectsAdmin(ctx); err != nil {
+	if _, err := a.namespacesAdmin(ctx); err != nil {
 		return nil, err
 	}
 	report, found, err := migration.ReadReport(a.config)

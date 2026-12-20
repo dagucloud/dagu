@@ -119,10 +119,10 @@ func (a *API) updateSharedKey(ctx context.Context, current *connection.App, body
 	return api.UpdateOAuthApp200JSONResponse(toOAuthAppResponse(updated)), nil
 }
 
-// ShareOAuthApp creates, in each project that the request names, or with
-// all in every project, a connection of the shared key's name on the key,
-// as the store's ShareApp does. A project with a connection of that name
-// refuses the whole request, naming each such project.
+// ShareOAuthApp creates, in each namespace that the request names, or with
+// all in every namespace, a connection of the shared key's name on the key,
+// as the store's ShareApp does. A namespace with a connection of that name
+// refuses the whole request, naming each such namespace.
 func (a *API) ShareOAuthApp(ctx context.Context, request api.ShareOAuthAppRequestObject) (api.ShareOAuthAppResponseObject, error) {
 	if err := a.requireOAuthAppWrite(ctx); err != nil {
 		return nil, err
@@ -146,10 +146,10 @@ func (a *API) ShareOAuthApp(ctx context.Context, request api.ShareOAuthAppReques
 	// Workspace deletes and renames hold the write lock while they check
 	// for connections, and the store does not know workspaces, so each is
 	// checked here and stays until the share ends. The store checks
-	// projects.
+	// namespaces.
 	a.workspaceWikiMu.RLock()
 	defer a.workspaceWikiMu.RUnlock()
-	if !a.sharesWithProjects() {
+	if !a.sharesWithNamespaces() {
 		for _, owner := range owners {
 			if err := a.requireWorkspaceExists(ctx, owner); err != nil {
 				return nil, err
@@ -172,7 +172,7 @@ func (a *API) ShareOAuthApp(ctx context.Context, request api.ShareOAuthAppReques
 		return nil, errOAuthAppNotFound
 	}
 	if errors.Is(err, namespace.ErrLifecycleBusy) {
-		return nil, projectError(err)
+		return nil, namespaceError(err)
 	}
 	if err != nil {
 		return nil, connectionWriteError("share the shared key", err)
@@ -188,8 +188,8 @@ func (a *API) ShareOAuthApp(ctx context.Context, request api.ShareOAuthAppReques
 	return resp, nil
 }
 
-// ListOAuthAppShares returns the projects that have a connection on the
-// shared key, and whether it is shared with all projects.
+// ListOAuthAppShares returns the namespaces that have a connection on the
+// shared key, and whether it is shared with all namespaces.
 func (a *API) ListOAuthAppShares(ctx context.Context, request api.ListOAuthAppSharesRequestObject) (api.ListOAuthAppSharesResponseObject, error) {
 	if err := a.requireOAuthAppWrite(ctx); err != nil {
 		return nil, err
@@ -203,17 +203,17 @@ func (a *API) ListOAuthAppShares(ctx context.Context, request api.ListOAuthAppSh
 		return nil, errOAuthAppNotFound
 	}
 	if errors.Is(err, namespace.ErrLifecycleBusy) {
-		return nil, projectError(err)
+		return nil, namespaceError(err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to list the shares of shared key %q: %w", app.Name, err)
 	}
-	projects := make([]string, 0, len(owners))
+	namespaces := make([]string, 0, len(owners))
 	for _, owner := range owners {
-		projects = append(projects, a.ownerToAPI(owner))
+		namespaces = append(namespaces, a.ownerToAPI(owner))
 	}
-	slices.Sort(projects)
-	return api.ListOAuthAppShares200JSONResponse{All: all, Projects: projects}, nil
+	slices.Sort(namespaces)
+	return api.ListOAuthAppShares200JSONResponse{All: all, Projects: namespaces}, nil
 }
 
 // sharedKey returns the shared key with id.
@@ -232,13 +232,13 @@ func (a *API) sharedKey(ctx context.Context, id string) (*connection.App, error)
 }
 
 // shareOwners returns the connection owners that names give, without
-// repeats: projects while projects are on, and otherwise workspaces, global
+// repeats: namespaces while namespaces are on, and otherwise workspaces, global
 // for DAGs without a workspace label.
 func (a *API) shareOwners(names []string) ([]string, error) {
 	owners := make([]string, 0, len(names))
 	for _, name := range names {
 		owner := strings.TrimSpace(name)
-		if !a.sharesWithProjects() {
+		if !a.sharesWithNamespaces() {
 			var err error
 			if owner, err = parseConnectionWorkspace(&owner); err != nil {
 				return nil, err
@@ -253,20 +253,20 @@ func (a *API) shareOwners(names []string) ([]string, error) {
 	return owners, nil
 }
 
-// ownerToAPI names owner as requests name it: a project while projects are
+// ownerToAPI names owner as requests name it: a namespace while namespaces are
 // on, and otherwise a workspace, or global.
 func (a *API) ownerToAPI(owner string) string {
-	if a.sharesWithProjects() {
+	if a.sharesWithNamespaces() {
 		return owner
 	}
 	return connectionWorkspaceToAPI(owner)
 }
 
-// sharesWithProjects reports whether a shared key is shared with projects,
-// which own the connections while projects are on, rather than workspaces.
-// The share routes serve no project of their own, so the request's project
+// sharesWithNamespaces reports whether a shared key is shared with namespaces,
+// which own the connections while namespaces are on, rather than workspaces.
+// The share routes serve no namespace of their own, so the request's namespace
 // does not tell.
-func (a *API) sharesWithProjects() bool {
+func (a *API) sharesWithNamespaces() bool {
 	return a.config != nil && a.config.NamespacesEnabled
 }
 

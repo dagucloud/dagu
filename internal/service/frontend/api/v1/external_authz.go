@@ -65,9 +65,9 @@ type externalScope int
 const (
 	// scopeServer is the server.
 	scopeServer externalScope = iota
-	// scopeProject is the project the request addresses, or the server for
-	// an operation that takes no project or a search of every project.
-	scopeProject
+	// scopeNamespace is the namespace the request addresses, or the server for
+	// an operation that takes no namespace or a search of every namespace.
+	scopeNamespace
 	// scopeWorkflow is the workflow of the fileName path parameter, with the
 	// run of the dagRunId path parameter when the path has one.
 	scopeWorkflow
@@ -87,7 +87,7 @@ const (
 	// the name too.
 	scopeRunAs
 	// scopeValidatedWorkflow is the workflow a validation names in its body,
-	// or the project when it names none.
+	// or the namespace when it names none.
 	scopeValidatedWorkflow
 	// scopeModelChoicesWorkflow is the workflow whose model choices a
 	// request reads, named by its dag query parameter.
@@ -113,10 +113,10 @@ func isExternalPublic(ctx context.Context) bool {
 
 // externalAuthorizationMiddleware asks the PDP the checks of each REST
 // operation before it runs. The subject comes from
-// externalIdentityMiddleware. takesProject holds the IDs of the operations
-// that take the project parameter, and derived the checks of the operations
+// externalIdentityMiddleware. takesNamespace holds the IDs of the operations
+// that take the namespace parameter, and derived the checks of the operations
 // that externalOperations does not list. An operation in neither is denied.
-func (a *API) externalAuthorizationMiddleware(takesProject map[string]bool, derived map[string][]externalCheck) api.StrictMiddlewareFunc {
+func (a *API) externalAuthorizationMiddleware(takesNamespace map[string]bool, derived map[string][]externalCheck) api.StrictMiddlewareFunc {
 	return func(next api.StrictHandlerFunc, operationID string) api.StrictHandlerFunc {
 		if a.externalAuthz == nil {
 			return next
@@ -125,7 +125,7 @@ func (a *API) externalAuthorizationMiddleware(takesProject map[string]bool, deri
 		if !mapped {
 			checks, mapped = derived[operationID]
 		}
-		takes := takesProject[operationID]
+		takes := takesNamespace[operationID]
 		return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 			if isExternalPublic(ctx) {
 				return next(ctx, w, r, request)
@@ -154,20 +154,20 @@ func (a *API) externalAuthorizationMiddleware(takesProject map[string]bool, deri
 }
 
 // externalResource returns the resource a check of scope is asked on for a
-// request, and false when the check does not apply to it. takesProject
-// tells whether the request's operation takes the project parameter.
-func (a *API) externalResource(ctx context.Context, r *http.Request, request any, scope externalScope, takesProject bool) (extauthz.Resource, bool) {
-	projectResource := func() extauthz.Resource {
-		if !takesProject || a.searchesAllProjects(ctx) {
+// request, and false when the check does not apply to it. takesNamespace
+// tells whether the request's operation takes the namespace parameter.
+func (a *API) externalResource(ctx context.Context, r *http.Request, request any, scope externalScope, takesNamespace bool) (extauthz.Resource, bool) {
+	namespaceResource := func() extauthz.Resource {
+		if !takesNamespace || a.searchesAllNamespaces(ctx) {
 			return extauthz.ServerResource()
 		}
-		return extauthz.ProjectResource(externalProjectName(ctx))
+		return extauthz.NamespaceResource(externalNamespaceName(ctx))
 	}
 	switch scope {
 	case scopeServer:
 		return extauthz.ServerResource(), true
-	case scopeProject:
-		return projectResource(), true
+	case scopeNamespace:
+		return namespaceResource(), true
 	case scopeWorkflow:
 		return externalWorkflow(ctx, pathParam(r, "fileName"), pathParam(r, "dagRunId")), true
 	case scopeRun:
@@ -199,9 +199,9 @@ func (a *API) externalResource(ctx context.Context, r *http.Request, request any
 			return externalWorkflow(ctx, req.Params.Dag, ""), true
 		}
 	}
-	// A body that names no workflow is asked on its project, which only a
-	// grant on every workflow of the project allows.
-	return projectResource(), true
+	// A body that names no workflow is asked on its namespace, which only a
+	// grant on every workflow of the namespace allows.
+	return namespaceResource(), true
 }
 
 // externalSubject returns the subject the hook verified for the request of
@@ -253,21 +253,21 @@ func (a *API) requireExternalRetryName(ctx context.Context, name, runName string
 }
 
 // externalWorkflow returns the resource of the workflow called name in the
-// project the request of ctx addresses. A YAML extension is trimmed, since
+// namespace the request of ctx addresses. A YAML extension is trimmed, since
 // "report" and "report.yaml" address the same workflow.
 func externalWorkflow(ctx context.Context, name, runID string) extauthz.Resource {
 	return extauthz.WorkflowResource(extauthz.Workflow{
-		Project: externalProjectName(ctx),
-		Name:    fileutil.TrimYAMLFileExtension(name),
-		Library: inLibraryScope(ctx),
-		RunID:   runID,
+		Namespace: externalNamespaceName(ctx),
+		Name:      fileutil.TrimYAMLFileExtension(name),
+		Library:   inLibraryScope(ctx),
+		RunID:     runID,
 	})
 }
 
-// externalProjectName returns the name of the project a request addresses:
-// the default project when it names none or projects are off.
-func externalProjectName(ctx context.Context) string {
-	if scope, ok := projectScopeFrom(ctx); ok {
+// externalNamespaceName returns the name of the namespace a request addresses:
+// the default namespace when it names none or namespaces are off.
+func externalNamespaceName(ctx context.Context) string {
+	if scope, ok := namespaceScopeFrom(ctx); ok {
 		return scope.Namespace.Name
 	}
 	return namespace.DefaultName
@@ -359,7 +359,7 @@ type externalGrantKey struct{}
 
 // ExternalStreamAuthorization verifies the identity token of an event stream
 // request and asks the PDP whether its subject may read the stream:
-// stream.read on the project the stream names, or remote_nodes.use on the
+// stream.read on the namespace the stream names, or remote_nodes.use on the
 // remote node the stream is forwarded to. It passes every request when the
 // external authorization hook is off.
 func (a *API) ExternalStreamAuthorization(next http.Handler) http.Handler {
@@ -367,8 +367,8 @@ func (a *API) ExternalStreamAuthorization(next http.Handler) http.Handler {
 		if isRemoteNodeRequest(r) {
 			return externalQuestion{extauthz.ActionRemoteNodesUse, extauthz.RemoteNodeResource(r.URL.Query().Get("remoteNode"))}
 		}
-		name := a.externalStreamProject(r.Context(), r.URL.Query().Get(projectParam))
-		return externalQuestion{extauthz.ActionStreamRead, extauthz.ProjectResource(name)}
+		name := a.externalStreamNamespace(r.Context(), r.URL.Query().Get(namespaceParam))
+		return externalQuestion{extauthz.ActionStreamRead, extauthz.NamespaceResource(name)}
 	})
 }
 
@@ -429,15 +429,15 @@ func (a *API) RecheckExternalStream(ctx context.Context) error {
 	}
 }
 
-// externalStreamProject returns the name of the project called name, as the
-// API resolves the project of a request: the default project when name is
-// empty or projects are off. A name that resolves to no project is returned
+// externalStreamNamespace returns the name of the namespace called name, as the
+// API resolves the namespace of a request: the default namespace when name is
+// empty or namespaces are off. A name that resolves to no namespace is returned
 // as given, since the stream serves nothing for it.
-func (a *API) externalStreamProject(ctx context.Context, name string) string {
-	if name == "" || !a.ProjectsEnabled() {
+func (a *API) externalStreamNamespace(ctx context.Context, name string) string {
+	if name == "" || !a.NamespacesEnabled() {
 		return namespace.DefaultName
 	}
-	if access, err := a.projectAccessFor(ctx, name); err == nil {
+	if access, err := a.namespaceAccessFor(ctx, name); err == nil {
 		return access.Namespace.Name
 	}
 	return name

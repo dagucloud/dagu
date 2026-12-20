@@ -183,10 +183,10 @@ func TestAPIGetWorkers_ReturnsWorkerVersion(t *testing.T) {
 	require.Equal(t, openapiv1.WorkerVersionDriftUnknown, okResp.Workers[1].VersionDrift)
 }
 
-// While projects are on, each running task names the project of its run, so
-// the page opens the run there, and the tasks of the projects the caller
+// While namespaces are on, each running task names the namespace of its run, so
+// the page opens the run there, and the tasks of the namespaces the caller
 // cannot see are left out.
-func TestAPIGetWorkers_NamesTaskProjects(t *testing.T) {
+func TestAPIGetWorkers_NamesTaskNamespaces(t *testing.T) {
 	t.Parallel()
 
 	registry := namespaceregistry.New(t.TempDir())
@@ -205,8 +205,8 @@ func TestAPIGetWorkers_NamesTaskProjects(t *testing.T) {
 			{DagRunId: "run-hidden", DagName: "etl", Namespace: &coordinatorv1.NamespaceScope{NamespaceId: hidden.ID}},
 		},
 	}}}}
-	api.projectRequests = namespaceaccess.New(registry)
-	api.projectAPIs = func(namespace.Namespace) (*API, bool) { return api, true }
+	api.namespaceRequests = namespaceaccess.New(registry)
+	api.namespaceAPIs = func(namespace.Namespace) (*API, bool) { return api, true }
 
 	tasks := func(ctx context.Context) map[string]string {
 		t.Helper()
@@ -215,12 +215,12 @@ func TestAPIGetWorkers_NamesTaskProjects(t *testing.T) {
 		okResp, ok := resp.(openapiv1.GetWorkers200JSONResponse)
 		require.True(t, ok)
 		require.Len(t, okResp.Workers, 1)
-		projects := map[string]string{}
+		namespaces := map[string]string{}
 		for _, task := range okResp.Workers[0].RunningTasks {
 			require.NotNil(t, task.Project, task.DagRunId)
-			projects[task.DagRunId] = *task.Project
+			namespaces[task.DagRunId] = *task.Project
 		}
-		return projects
+		return namespaces
 	}
 
 	assert.Equal(t, map[string]string{

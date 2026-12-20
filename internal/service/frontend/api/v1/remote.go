@@ -30,9 +30,9 @@ import (
 
 const (
 	remoteProxyTimeout = 30 * time.Second
-	// remoteProjectDeleteTimeout outlasts a project delete's wait for every
-	// process to release the project, and the removal after it.
-	remoteProjectDeleteTimeout = time.Minute
+	// remoteNamespaceDeleteTimeout outlasts a namespace delete's wait for every
+	// process to release the namespace, and the removal after it.
+	remoteNamespaceDeleteTimeout = time.Minute
 )
 
 // withRemoteNode is a middleware that checks if the request has a "remoteNode" query parameter.
@@ -435,8 +435,8 @@ func (h *remoteNodeProxy) doRequest(body io.Reader, r *http.Request) (*http.Resp
 		Transport: transport,
 		Timeout:   remoteProxyTimeout,
 	}
-	if isProjectDelete(r, h.apiBasePath) {
-		client.Timeout = remoteProjectDeleteTimeout
+	if isNamespaceDelete(r, h.apiBasePath) {
+		client.Timeout = remoteNamespaceDeleteTimeout
 	}
 
 	if isDownload(r, h.apiBasePath) {

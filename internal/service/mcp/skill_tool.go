@@ -241,8 +241,8 @@ func skillChangeOutput(input changeInput) map[string]any {
 	if input.Path != "" {
 		output["path"] = input.Path
 	}
-	if input.Project != "" {
-		output[fieldProject] = input.Project
+	if input.Namespace != "" {
+		output[fieldNamespace] = input.Namespace
 	}
 	return output
 }

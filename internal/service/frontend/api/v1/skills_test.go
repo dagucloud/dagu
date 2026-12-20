@@ -894,13 +894,13 @@ func TestSkillsListIsBounded(t *testing.T) {
 	assert.False(t, got.Truncated)
 }
 
-// Each project has its own skills, in skills/ of its DAG directory. A
-// skill route reads and writes the skills of the project it names, the
-// default project when it names none, and a caller with no role in that
-// project gets 404, as for its DAGs.
-func TestSkillsInProject(t *testing.T) {
+// Each namespace has its own skills, in skills/ of its DAG directory. A
+// skill route reads and writes the skills of the namespace it names, the
+// default namespace when it names none, and a caller with no role in that
+// namespace gets 404, as for its DAGs.
+func TestSkillsInNamespace(t *testing.T) {
 	t.Parallel()
-	server := setupProjectsAuthServer(t, "ops")
+	server := setupNamespacesAuthServer(t, "ops")
 	adminToken := getAdminToken(t, server)
 	writeSkillFile(t, server, "refund-policy", validSkill)
 	opsSkills := filepath.Join(server.Config.Paths.NamespacesDir, "ops", "skills")
@@ -908,7 +908,7 @@ func TestSkillsInProject(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(opsSkills, "runbook", "SKILL.md"),
 		[]byte("---\nname: runbook\ndescription: Steps to recover the ops service.\n---\nRestart it.\n"), 0o600))
 	developer := createAPIKey(t, server, adminToken,
-		newProjectAPIKeyRequest("ops-developer", api.ProjectGrant{Project: "ops", Role: api.UserRoleDeveloper}))
+		newNamespaceAPIKeyRequest("ops-developer", api.ProjectGrant{Project: "ops", Role: api.UserRoleDeveloper}))
 	names := func(token, path string) []string {
 		t.Helper()
 		var out api.ListSkills200JSONResponse
