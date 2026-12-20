@@ -1402,8 +1402,7 @@ describe('SSEManager', () => {
         subscribed: ['dagruns:status=1'],
       });
       second.onerror?.();
-      // Backoff advances to 2000ms because session-2 delivered no snapshot.
-      await vi.advanceTimersByTimeAsync(2000);
+      await vi.advanceTimersByTimeAsync(1000);
       expect(MockEventSource.instances).toHaveLength(3);
 
       // Third session must NOT send old event 7 paired with boot-b.
@@ -1476,7 +1475,7 @@ describe('SSEManager', () => {
         '11'
       );
       second.onerror?.();
-      await vi.advanceTimersByTimeAsync(2000);
+      await vi.advanceTimersByTimeAsync(1000);
 
       const third = lastEventSource()!;
       const thirdURL = new URL(third.url);
@@ -1551,48 +1550,43 @@ describe('SSEManager', () => {
       manager.disposeAll();
     });
 
-    it('enables fallback polling when streams repeatedly close after control without delivering snapshots', async () => {
+    // The server skips a topic whose first read fails, so its snapshot may
+    // never come. The stream still counts as open for retry backoff.
+    it('restarts retry backoff once a stream opens, even with a snapshot outstanding', async () => {
       const manager = new SSEManager();
       const states: SSEConnectionState[] = [];
-      const unsubscribe = manager.subscribeTopic(
-        'dag:hung.yaml',
-        'local',
-        '/api/v1',
-        {
-          onData: () => undefined,
-          onStateChange: (s) => states.push(snapshotState(s)),
-        }
-      );
+      const onStateChange = (state: SSEConnectionState) =>
+        states.push(snapshotState(state));
+      const unsubA = manager.subscribeTopic('dag:a.yaml', 'local', '/api/v1', {
+        onData: () => undefined,
+        onStateChange,
+      });
+      const unsubB = manager.subscribeTopic('dag:b.yaml', 'local', '/api/v1', {
+        onData: () => undefined,
+        onStateChange,
+      });
 
-      const retryDelays = [1000, 2000, 4000, 8000];
-      for (const [i, delay] of retryDelays.entries()) {
+      for (let i = 0; i < 5; i++) {
         const source = lastEventSource()!;
         source.emit('control', {
           sessionID: `session-${i}`,
           epoch: 'boot-a',
           heartbeatIntervalMs: 10000,
-          subscribed: ['dag:hung.yaml'],
+          subscribed: ['dag:a.yaml', 'dag:b.yaml'],
         });
+        source.emit(
+          'message',
+          { topic: 'dag:a.yaml', payload: { rev: i } },
+          String(i + 1)
+        );
         source.onerror?.();
         expect(lastState(states)?.shouldUseFallback).toBe(false);
-        await vi.advanceTimersByTimeAsync(delay);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(MockEventSource.instances).toHaveLength(i + 2);
       }
 
-      const fifth = lastEventSource()!;
-      fifth.emit('control', {
-        sessionID: 'session-4',
-        epoch: 'boot-a',
-        heartbeatIntervalMs: 10000,
-        subscribed: ['dag:hung.yaml'],
-      });
-      fifth.onerror?.();
-      expect(lastState(states)).toMatchObject({
-        isConnected: false,
-        isConnecting: false,
-        shouldUseFallback: true,
-      });
-
-      unsubscribe();
+      unsubA();
+      unsubB();
       manager.disposeAll();
     });
 

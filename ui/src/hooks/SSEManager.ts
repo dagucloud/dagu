@@ -76,9 +76,10 @@ interface ManagedConnection {
   serverTopics: Set<string>;
   /**
    * Topics on a fresh or cross-epoch stream that have not yet delivered their
-   * first snapshot (or closed via topic_error). lastEventId and retryCount stay
-   * held back until this set drains so a mid-bootstrap drop cannot skip the
-   * remaining topics on the next reconnect.
+   * first snapshot (or closed via topic_error). lastEventId stays held back
+   * until this set drains so a mid-bootstrap drop cannot skip the remaining
+   * topics on the next reconnect. A topic whose first read fails keeps it held
+   * back, so the next stream loads every topic again.
    */
   awaitingInitialSnapshot: Set<string>;
   pendingAdd: Set<string>;
@@ -778,10 +779,10 @@ export class SSEManager {
             : 0;
         conn.serverTopics = new Set(control.subscribed ?? []);
         if (requiresFullBootstrap) {
-          // Hold lastEventId and retryCount until every active local topic
-          // (including topics queued in pendingAdd while connecting) delivers
-          // its initial snapshot or settles via error/unsubscribe, so a
-          // mid-bootstrap disconnect cannot skip the remaining topics.
+          // Hold lastEventId until every active local topic (including topics
+          // queued in pendingAdd while connecting) delivers its initial
+          // snapshot or settles via error/unsubscribe, so a mid-bootstrap
+          // disconnect cannot skip the remaining topics.
           conn.lastEventId = '';
           conn.pendingLastEventId = '';
           conn.awaitingInitialSnapshot = new Set(conn.topics.keys());
@@ -794,9 +795,7 @@ export class SSEManager {
           conn.awaitingInitialSnapshot.clear();
           conn.pendingLastEventId = '';
         }
-        if (conn.awaitingInitialSnapshot.size === 0) {
-          conn.retryCount = 0;
-        }
+        conn.retryCount = 0;
         conn.mutationFailures = 0;
 
         if (conn.connectTimeout) {
@@ -934,12 +933,9 @@ export class SSEManager {
     if (!conn.awaitingInitialSnapshot.delete(topic)) {
       return;
     }
-    if (conn.awaitingInitialSnapshot.size === 0) {
-      conn.retryCount = 0;
-      if (conn.pendingLastEventId) {
-        conn.lastEventId = conn.pendingLastEventId;
-        conn.pendingLastEventId = '';
-      }
+    if (conn.awaitingInitialSnapshot.size === 0 && conn.pendingLastEventId) {
+      conn.lastEventId = conn.pendingLastEventId;
+      conn.pendingLastEventId = '';
     }
   }
 
