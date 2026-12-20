@@ -1369,12 +1369,117 @@ describe('SSEManager', () => {
         subscribed: ['dagruns:status=1'],
       });
       second.onerror?.();
-      await vi.advanceTimersByTimeAsync(1000);
+      // Backoff advances to 2000ms because session-2 delivered no snapshot.
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(MockEventSource.instances).toHaveLength(3);
 
       // Third session must NOT send old event 7 paired with boot-b.
       const thirdURL = new URL(lastEventSource()!.url);
       expect(thirdURL.searchParams.has('lastEventId')).toBe(false);
       expect(thirdURL.searchParams.has('streamEpoch')).toBe(false);
+
+      unsubscribe();
+      manager.disposeAll();
+    });
+
+    it('holds lastEventId back until every initially subscribed topic receives a snapshot', async () => {
+      const manager = new SSEManager();
+      const unsubA = manager.subscribeTopic('dag:a.yaml', 'local', '/api/v1', {
+        onData: () => undefined,
+        onStateChange: () => undefined,
+      });
+      const unsubB = manager.subscribeTopic('dag:b.yaml', 'local', '/api/v1', {
+        onData: () => undefined,
+        onStateChange: () => undefined,
+      });
+
+      const first = lastEventSource()!;
+      first.emit('control', {
+        sessionID: 'session-1',
+        epoch: 'boot-a',
+        heartbeatIntervalMs: 10000,
+        subscribed: ['dag:a.yaml', 'dag:b.yaml'],
+      });
+      // Only topic A delivers its snapshot before the stream drops.
+      first.emit('message', { topic: 'dag:a.yaml', payload: { rev: 1 } }, '10');
+      first.onerror?.();
+      await vi.advanceTimersByTimeAsync(1000);
+
+      // Reconnect must omit lastEventId so topic B is not skipped.
+      const second = lastEventSource()!;
+      const secondURL = new URL(second.url);
+      expect(secondURL.searchParams.has('lastEventId')).toBe(false);
+      expect(secondURL.searchParams.has('streamEpoch')).toBe(false);
+
+      // Once both A and B arrive, the cursor commits and is sent on later reconnects.
+      second.emit('control', {
+        sessionID: 'session-2',
+        epoch: 'boot-a',
+        heartbeatIntervalMs: 10000,
+        subscribed: ['dag:a.yaml', 'dag:b.yaml'],
+      });
+      second.emit(
+        'message',
+        { topic: 'dag:a.yaml', payload: { rev: 2 } },
+        '12'
+      );
+      second.emit(
+        'message',
+        { topic: 'dag:b.yaml', payload: { rev: 2 } },
+        '13'
+      );
+      second.onerror?.();
+      await vi.advanceTimersByTimeAsync(1000);
+
+      const thirdURL = new URL(lastEventSource()!.url);
+      expect(thirdURL.searchParams.get('lastEventId')).toBe('13');
+      expect(thirdURL.searchParams.get('streamEpoch')).toBe('boot-a');
+
+      unsubA();
+      unsubB();
+      manager.disposeAll();
+    });
+
+    it('enables fallback polling when streams repeatedly close after control without delivering snapshots', async () => {
+      const manager = new SSEManager();
+      const states: SSEConnectionState[] = [];
+      const unsubscribe = manager.subscribeTopic(
+        'dag:hung.yaml',
+        'local',
+        '/api/v1',
+        {
+          onData: () => undefined,
+          onStateChange: (s) => states.push(snapshotState(s)),
+        }
+      );
+
+      const retryDelays = [1000, 2000, 4000, 8000];
+      for (const [i, delay] of retryDelays.entries()) {
+        const source = lastEventSource()!;
+        source.emit('control', {
+          sessionID: `session-${i}`,
+          epoch: 'boot-a',
+          heartbeatIntervalMs: 10000,
+          subscribed: ['dag:hung.yaml'],
+        });
+        source.onerror?.();
+        expect(lastState(states)?.shouldUseFallback).toBe(false);
+        await vi.advanceTimersByTimeAsync(delay);
+      }
+
+      const fifth = lastEventSource()!;
+      fifth.emit('control', {
+        sessionID: 'session-4',
+        epoch: 'boot-a',
+        heartbeatIntervalMs: 10000,
+        subscribed: ['dag:hung.yaml'],
+      });
+      fifth.onerror?.();
+      expect(lastState(states)).toMatchObject({
+        isConnected: false,
+        isConnecting: false,
+        shouldUseFallback: true,
+      });
 
       unsubscribe();
       manager.disposeAll();

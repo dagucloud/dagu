@@ -1921,6 +1921,54 @@ func TestSlowBootstrapRecheckEmitsHeartbeats(t *testing.T) {
 	assert.Contains(t, string(msg.data), `"state":"authorized"`)
 }
 
+// A permanently stalled initial snapshot fetch or recheck closes the stream at
+// BootstrapTimeout instead of keeping clients connected indefinitely via
+// heartbeats.
+func TestStalledBootstrapClosesStreamAtTimeout(t *testing.T) {
+	t.Parallel()
+
+	const (
+		heartbeat = 20 * time.Millisecond
+		timeout   = 75 * time.Millisecond
+	)
+	mux := NewMultiplexer(StreamConfig{
+		HeartbeatInterval: heartbeat,
+		BootstrapTimeout:  timeout,
+	}, nil)
+	t.Cleanup(mux.Shutdown)
+	mux.SetRefreshMode(TopicTypeDAG, TopicRefreshModeOnDemand)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	mux.RegisterFetcher(TopicTypeDAG, func(ctx context.Context, _ string) (any, error) {
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return map[string]string{"state": "late"}, nil
+	})
+
+	handler := NewMultiplexHandler(mux, nil, nil)
+	server := httptest.NewServer(http.HandlerFunc(handler.HandleStream))
+	t.Cleanup(server.Close)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/stream?topic=dag:hung", nil)
+	require.NoError(t, err)
+	resp, err := server.Client().Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	text := string(body)
+	assert.Contains(t, text, "event: control\n")
+	assert.Contains(t, text, "event: heartbeat\n")
+	assert.NotContains(t, text, "event: message\n")
+}
+
 // Topic errors cannot be dropped as stale snapshots are, so a stream whose
 // errors outgrow its write buffer, as one that reads too slowly while its
 // subscriptions keep failing, closes rather than grow without bound.

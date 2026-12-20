@@ -59,6 +59,7 @@ interface ManagedConnection {
   eventSource: EventSourceLike | null;
   sessionId: string | null;
   lastEventId: string;
+  pendingLastEventId: string;
   streamEpoch: string;
   heartbeatIntervalMs: number;
   lastActivityAt: number;
@@ -73,6 +74,13 @@ interface ManagedConnection {
   mutationFailures: number;
   topics: Map<string, TopicSubscription>;
   serverTopics: Set<string>;
+  /**
+   * Topics on a fresh or cross-epoch stream that have not yet delivered their
+   * first snapshot (or closed via topic_error). lastEventId and retryCount stay
+   * held back until this set drains so a mid-bootstrap drop cannot skip the
+   * remaining topics on the next reconnect.
+   */
+  awaitingInitialSnapshot: Set<string>;
   pendingAdd: Set<string>;
   pendingRemove: Set<string>;
   state: SSEConnectionState;
@@ -477,12 +485,14 @@ export class SSEManager {
 
     conn.sessionId = null;
     conn.serverTopics.clear();
+    conn.awaitingInitialSnapshot.clear();
     conn.pendingAdd.clear();
     conn.pendingRemove.clear();
     conn.mutationFailures = 0;
     conn.retryCount = 0;
     // Omit lastEventId on resume so the server always sends fresh snapshots.
     conn.lastEventId = '';
+    conn.pendingLastEventId = '';
     conn.streamEpoch = '';
 
     this.connect(conn);
@@ -566,6 +576,7 @@ export class SSEManager {
       eventSource: null,
       sessionId: null,
       lastEventId: '',
+      pendingLastEventId: '',
       streamEpoch: '',
       heartbeatIntervalMs: 0,
       lastActivityAt: 0,
@@ -579,6 +590,7 @@ export class SSEManager {
       mutationFailures: 0,
       topics: new Map(),
       serverTopics: new Set(),
+      awaitingInitialSnapshot: new Set(),
       pendingAdd: new Set(),
       pendingRemove: new Set(),
       state: {
@@ -633,6 +645,7 @@ export class SSEManager {
 
     conn.topics.delete(topic);
     conn.pendingAdd.delete(topic);
+    this.markInitialSnapshotSettled(conn, topic);
 
     if (
       conn.sessionId &&
@@ -700,6 +713,8 @@ export class SSEManager {
     this.clearHeartbeatTimeout(conn);
     this.cancelActiveMutation(conn);
 
+    const sentCursor = Boolean(conn.lastEventId && conn.streamEpoch);
+    const prevEpoch = conn.streamEpoch;
     const url = buildStreamUrl(
       conn.apiURL,
       conn.remoteNode,
@@ -716,7 +731,9 @@ export class SSEManager {
     conn.sessionId = null;
     conn.heartbeatIntervalMs = 0;
     conn.lastActivityAt = 0;
+    conn.pendingLastEventId = '';
     conn.serverTopics.clear();
+    conn.awaitingInitialSnapshot.clear();
     for (const topicEntry of conn.topics.values()) {
       topicEntry.error = null;
     }
@@ -748,11 +765,7 @@ export class SSEManager {
         ) as ControlEvent;
         const nextEpoch =
           typeof control.epoch === 'string' ? control.epoch : '';
-        if (nextEpoch !== conn.streamEpoch) {
-          // A new server epoch invalidates any event ID from the prior process
-          // even if this stream drops before the first snapshot arrives.
-          conn.lastEventId = '';
-        }
+        const requiresFullBootstrap = !sentCursor || nextEpoch !== prevEpoch;
         conn.sessionId = control.sessionID;
         conn.streamEpoch = nextEpoch;
         conn.heartbeatIntervalMs =
@@ -762,7 +775,24 @@ export class SSEManager {
             ? control.heartbeatIntervalMs
             : 0;
         conn.serverTopics = new Set(control.subscribed ?? []);
-        conn.retryCount = 0;
+        if (requiresFullBootstrap) {
+          // Hold lastEventId and retryCount until every active subscribed topic
+          // has delivered its initial snapshot (or closed via topic_error) so a
+          // mid-bootstrap disconnect cannot skip the remaining topics.
+          conn.lastEventId = '';
+          conn.pendingLastEventId = '';
+          conn.awaitingInitialSnapshot = new Set(
+            Array.from(conn.serverTopics).filter((topic) =>
+              conn.topics.has(topic)
+            )
+          );
+        } else {
+          conn.awaitingInitialSnapshot.clear();
+          conn.pendingLastEventId = '';
+        }
+        if (conn.awaitingInitialSnapshot.size === 0) {
+          conn.retryCount = 0;
+        }
         conn.mutationFailures = 0;
 
         if (conn.connectTimeout) {
@@ -827,6 +857,7 @@ export class SSEManager {
         conn.serverTopics.delete(parsed.topic);
         conn.pendingAdd.delete(parsed.topic);
         conn.activeMutation?.closedTopics.add(parsed.topic);
+        this.markInitialSnapshotSettled(conn, parsed.topic);
         const topicEntry = conn.topics.get(parsed.topic);
         if (!topicEntry) {
           return;
@@ -845,9 +876,6 @@ export class SSEManager {
       this.noteStreamActivity(conn, eventSource);
 
       const messageEvent = event as MessageEvent;
-      if (messageEvent.lastEventId) {
-        conn.lastEventId = messageEvent.lastEventId;
-      }
 
       try {
         const parsed = JSON.parse(messageEvent.data) as {
@@ -856,6 +884,15 @@ export class SSEManager {
         };
         if (!parsed.topic) {
           return;
+        }
+        this.markInitialSnapshotSettled(conn, parsed.topic);
+        if (messageEvent.lastEventId) {
+          if (conn.awaitingInitialSnapshot.size === 0) {
+            conn.lastEventId = messageEvent.lastEventId;
+            conn.pendingLastEventId = '';
+          } else {
+            conn.pendingLastEventId = messageEvent.lastEventId;
+          }
         }
         const topicEntry = conn.topics.get(parsed.topic);
         if (!topicEntry) {
@@ -884,6 +921,22 @@ export class SSEManager {
       conn.eventSource = null;
       this.handleDisconnect(conn, new Error('SSE connection lost'));
     };
+  }
+
+  private markInitialSnapshotSettled(
+    conn: ManagedConnection,
+    topic: string
+  ): void {
+    if (!conn.awaitingInitialSnapshot.delete(topic)) {
+      return;
+    }
+    if (conn.awaitingInitialSnapshot.size === 0) {
+      conn.retryCount = 0;
+      if (conn.pendingLastEventId) {
+        conn.lastEventId = conn.pendingLastEventId;
+        conn.pendingLastEventId = '';
+      }
+    }
   }
 
   private clearHeartbeatTimeout(conn: ManagedConnection): void {
@@ -916,6 +969,7 @@ export class SSEManager {
       conn.eventSource = null;
       // Clear lastEventId so the replacement stream sends full snapshots.
       conn.lastEventId = '';
+      conn.pendingLastEventId = '';
       conn.streamEpoch = '';
       this.handleDisconnect(conn, new Error('SSE heartbeat timeout'));
     }, timeoutMs);
@@ -944,6 +998,8 @@ export class SSEManager {
 
     conn.sessionId = null;
     conn.serverTopics.clear();
+    conn.awaitingInitialSnapshot.clear();
+    conn.pendingLastEventId = '';
     conn.pendingAdd.clear();
     conn.pendingRemove.clear();
 

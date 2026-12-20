@@ -31,6 +31,7 @@ const (
 	defaultMaxTopicsPerConnection = 20
 	defaultWriteBufferSize        = 64 * 1024
 	defaultSlowClientTimeout      = 30 * time.Second
+	defaultBootstrapTimeout       = 60 * time.Second
 	maxFetchRetryInterval         = 30 * time.Second
 )
 
@@ -52,6 +53,10 @@ type StreamConfig struct {
 	// Evicted topics receive a fresh snapshot after queued messages drain.
 	WriteBufferSize   int
 	SlowClientTimeout time.Duration
+	// BootstrapTimeout bounds initial topic snapshot fetching and any
+	// post-bootstrap authorization recheck before the stream closes so a
+	// stalled initial read cannot keep clients connected forever via heartbeats.
+	BootstrapTimeout time.Duration
 	// WatchScope, when set, is called when the first topic of a project
 	// scope opens, and the stop it returns when the last one closes. Calls
 	// for one scope never overlap. Once WatchScope returns, end may be
@@ -175,6 +180,7 @@ type Multiplexer struct {
 	heartbeatInterval   time.Duration
 	writeBufferSize     int
 	slowClientTimeout   time.Duration
+	bootstrapTimeout    time.Duration
 	watcherBaseInterval time.Duration
 	watcherMaxInterval  time.Duration
 	metrics             *Metrics
@@ -217,6 +223,9 @@ func NewMultiplexer(cfg StreamConfig, metrics *Metrics) *Multiplexer {
 	if cfg.SlowClientTimeout <= 0 {
 		cfg.SlowClientTimeout = defaultSlowClientTimeout
 	}
+	if cfg.BootstrapTimeout <= 0 {
+		cfg.BootstrapTimeout = defaultBootstrapTimeout
+	}
 
 	return &Multiplexer{
 		sessions:            make(map[string]*streamSession),
@@ -234,6 +243,7 @@ func NewMultiplexer(cfg StreamConfig, metrics *Metrics) *Multiplexer {
 		heartbeatInterval:   cfg.HeartbeatInterval,
 		writeBufferSize:     cfg.WriteBufferSize,
 		slowClientTimeout:   cfg.SlowClientTimeout,
+		bootstrapTimeout:    cfg.BootstrapTimeout,
 		watcherBaseInterval: defaultBaseInterval,
 		watcherMaxInterval:  defaultMaxInterval,
 		metrics:             metrics,

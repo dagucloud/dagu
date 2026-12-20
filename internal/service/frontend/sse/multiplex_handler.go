@@ -136,7 +136,9 @@ func (h *MultiplexHandler) HandleStream(w http.ResponseWriter, r *http.Request) 
 // post-bootstrap authorization recheck when fetching outlasted a heartbeat)
 // while keeping heartbeats flowing from the sole response-writer goroutine.
 // Queued snapshots are not written to the wire until Serve runs after
-// authorization succeeds.
+// authorization succeeds, and the phase is bounded by bootstrapTimeout so a
+// stalled read or recheck closes the stream instead of keeping clients waiting
+// indefinitely on heartbeats.
 func (h *MultiplexHandler) bootstrapWithHeartbeats(
 	reqCtx context.Context,
 	fetchCtx context.Context,
@@ -147,7 +149,7 @@ func (h *MultiplexHandler) bootstrapWithHeartbeats(
 	if len(topics) == 0 {
 		return true
 	}
-	bootCtx, cancelBoot := context.WithCancel(fetchCtx)
+	bootCtx, cancelBoot := context.WithTimeout(fetchCtx, h.mux.bootstrapTimeout)
 	defer cancelBoot()
 	done := make(chan bool, 1)
 	go func() {
@@ -175,17 +177,17 @@ func (h *MultiplexHandler) bootstrapWithHeartbeats(
 			return ok && reqCtx.Err() == nil && !session.isClosed()
 		case <-reqCtx.Done():
 			cancelBoot()
-			<-done
+			return false
+		case <-bootCtx.Done():
+			cancelBoot()
 			return false
 		case <-ticker.C:
 			if session.isClosed() {
 				cancelBoot()
-				<-done
 				return false
 			}
 			if err := session.writeHeartbeat(); err != nil {
 				cancelBoot()
-				<-done
 				return false
 			}
 		}
