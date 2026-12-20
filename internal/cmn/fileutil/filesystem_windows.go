@@ -26,7 +26,7 @@ func sameFileSystem(a, b string) (bool, error) {
 // volumeSerialNumber identifies the volume holding path, whatever drive
 // letter, mount folder, or link reaches it.
 func volumeSerialNumber(path string) (uint32, error) {
-	name, err := windows.UTF16PtrFromString(path)
+	name, err := windows.UTF16PtrFromString(longPath(path))
 	if err != nil {
 		return 0, &os.PathError{Op: "open", Path: path, Err: err}
 	}
