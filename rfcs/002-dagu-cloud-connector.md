@@ -455,7 +455,10 @@ when those limits cut it. The list is sent whole, and only when it differs
 from the one the last accepted report carried, or that one is an hour old,
 and in a report with room for it under 2 MiB; it is sent again after a
 restart or a period below `runs`. Each list replaces the one before, and a
-report without one leaves it. An empty list says the server has no DAGs. The
+report without one leaves it, and a list from a report whose `sent_at` is
+older than that of the list held, as a process that lost the event lease
+can send late, does not replace it. An empty list says the server has no
+DAGs. The
 DAGs are listed at most every 5 minutes. A file is read again when its
 resolved path, size, or modification time changes, when it was modified
 within 5 seconds of its last read, since a write in the same tick keeps
@@ -511,7 +514,7 @@ on the server.
 | --- | --- |
 | `2xx` | Persist the cursor when `ack` equals the cursor sent. Keep `runs_paused_until`, or no pause when it is absent. |
 | `401`, `410` | Keep the schedule. The license manager handles the activation as it does for heartbeats. |
-| Other `4xx`, such as `400` or `413` | Keep the schedule and the cursor, and log the rejection. Reports stay under 1 MiB, so `413` is not expected. |
+| Other `4xx`, such as `400` or `413` | Keep the schedule and the cursor, and log the rejection. Reports stay under 2 MiB decompressed, so `413` is not expected. |
 | `429` | Wait for `Retry-After`, keeping the cursor. |
 | `5xx`, network error | Back off exponentially up to 5 minutes, keeping the cursor. |
 

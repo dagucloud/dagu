@@ -275,6 +275,7 @@ func TestInventoryForgotten(t *testing.T) {
 		ctx := t.Context()
 		r := newReporter(newFakeConsole(t).credentials, nil, fixedLevel(config.ReportRuns))
 		r.events = newEventFeed(newEventDir(t).events(), nil)
+		t.Cleanup(func() { r.events.close(context.Background()) })
 		r.dags = &fakeDAGFiles{files: []DAGFile{writeDAG(t, t.TempDir(), "etl", "steps:\n  - run: etl\n")}}
 		sends := func() bool {
 			t.Helper()
