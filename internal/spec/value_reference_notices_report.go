@@ -288,72 +288,13 @@ func newStepOutputNoticeContext(dag *ir.DAG) *stepOutputNoticeContext {
 			continue
 		}
 		ctx.stepsByID[step.ID] = step
-		fixedOutputs := fixedActionOutputs(step)
-		names := make(map[string]struct{}, len(step.Outputs)+len(fixedOutputs))
+		names := make(map[string]struct{}, len(step.Outputs))
 		for _, output := range step.Outputs {
-			names[output.Name] = struct{}{}
-		}
-		for _, output := range fixedOutputs {
 			names[output.Name] = struct{}{}
 		}
 		ctx.outputNames[step.ID] = names
 	}
 	return ctx
-}
-
-func fixedActionOutputs(step ir.Step) []ir.StepOutputDeclaration {
-	if len(step.Commands) == 0 {
-		return nil
-	}
-	operation := strings.TrimSpace(step.Commands[0].Command)
-	switch step.ExecutorConfig.Type {
-	case "git":
-		return gitActionOutputs(operation)
-	case "mail":
-		return mailActionOutputs(operation)
-	default:
-		return nil
-	}
-}
-
-func mailActionOutputs(operation string) []ir.StepOutputDeclaration {
-	switch operation {
-	case "search":
-		return []ir.StepOutputDeclaration{
-			{Name: "messages", Type: ir.StepDeclaredOutputTypeJSON},
-			{Name: "count", Type: ir.StepDeclaredOutputTypeJSON},
-			{Name: "truncated", Type: ir.StepDeclaredOutputTypeJSON},
-		}
-	case "organize":
-		return []ir.StepOutputDeclaration{
-			{Name: "changed", Type: ir.StepDeclaredOutputTypeJSON},
-			{Name: "missing", Type: ir.StepDeclaredOutputTypeJSON},
-		}
-	default:
-		return nil
-	}
-}
-
-func gitActionOutputs(operation string) []ir.StepOutputDeclaration {
-	switch operation {
-	case "worktree.add":
-		return []ir.StepOutputDeclaration{
-			{Name: "path", Type: ir.StepDeclaredOutputTypeString},
-			{Name: "branch", Type: ir.StepDeclaredOutputTypeString},
-			{Name: "commit", Type: ir.StepDeclaredOutputTypeString},
-			{Name: "worktree_created", Type: ir.StepDeclaredOutputTypeJSON},
-			{Name: "branch_created", Type: ir.StepDeclaredOutputTypeJSON},
-		}
-	case "worktree.remove":
-		return []ir.StepOutputDeclaration{
-			{Name: "path", Type: ir.StepDeclaredOutputTypeString},
-			{Name: "branch", Type: ir.StepDeclaredOutputTypeString},
-			{Name: "worktree_removed", Type: ir.StepDeclaredOutputTypeJSON},
-			{Name: "branch_deleted", Type: ir.StepDeclaredOutputTypeJSON},
-		}
-	default:
-		return nil
-	}
 }
 
 // publishesRuntimeOnlyOutputs reports whether a step's published output names
