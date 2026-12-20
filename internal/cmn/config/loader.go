@@ -587,6 +587,9 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 		Webhooks: WebhooksConfig{
 			MaxPayloadSize: DefaultWebhookMaxPayloadSize,
 		},
+		Conversations: ConversationsConfig{
+			MaxSize: DefaultConversationMaxSize,
+		},
 	}
 
 	if err := l.loadCoreConfig(&cfg, def); err != nil {
@@ -632,6 +635,7 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 
 	l.loadCacheConfig(&cfg, def)
 	l.loadWebhooksConfig(&cfg, def)
+	l.loadConversationsConfig(&cfg, def)
 	l.loadExecutionModeConfig(&cfg, def)
 	l.loadSignalHandlingConfig(&cfg, def)
 
@@ -1821,6 +1825,13 @@ func (l *ConfigLoader) loadWebhooksConfig(cfg *Config, def Definition) {
 	}
 }
 
+func (l *ConfigLoader) loadConversationsConfig(cfg *Config, def Definition) {
+	cfg.Conversations.MaxSize = l.v.GetInt64("conversations.max_size")
+	if def.Conversations != nil && def.Conversations.MaxSize != nil {
+		cfg.Conversations.MaxSize = *def.Conversations.MaxSize
+	}
+}
+
 func (l *ConfigLoader) loadUIConfig(cfg *Config, def Definition) {
 	cfg.UI.MaxDashboardPageLimit = l.v.GetInt("ui.max_dashboard_page_limit")
 	cfg.UI.NavbarTitle = l.v.GetString("ui.navbar_title")
@@ -2811,6 +2822,9 @@ func (l *ConfigLoader) setViperDefaultValues(paths Paths) {
 	// Webhooks
 	l.v.SetDefault("webhooks.max_payload_size", DefaultWebhookMaxPayloadSize)
 
+	// Conversations
+	l.v.SetDefault("conversations.max_size", DefaultConversationMaxSize)
+
 	// Terminal
 	l.v.SetDefault("terminal.max_sessions", 5)
 	l.v.SetDefault("a2a.max_wait", "30s")
@@ -2875,6 +2889,7 @@ var envBindings = []envBinding{
 	{key: "event_store.retention_days", env: "EVENT_STORE_RETENTION_DAYS"},
 	{key: "dag_runs.retention_days", env: "DAG_RUNS_RETENTION_DAYS"},
 	{key: "webhooks.max_payload_size", env: "WEBHOOKS_MAX_PAYLOAD_SIZE"},
+	{key: "conversations.max_size", env: "CONVERSATIONS_MAX_SIZE"},
 	{key: "sse.max_topics_per_connection", env: "SSE_MAX_TOPICS_PER_CONNECTION"},
 	{key: "sse.max_clients", env: "SSE_MAX_CLIENTS"},
 	{key: "sse.heartbeat_interval", env: "SSE_HEARTBEAT_INTERVAL"},

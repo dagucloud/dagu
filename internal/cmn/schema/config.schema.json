@@ -264,6 +264,9 @@
     "webhooks": {
       "$ref": "#/definitions/WebhooksDef"
     },
+    "conversations": {
+      "$ref": "#/definitions/ConversationsDef"
+    },
     "sse": {
       "$ref": "#/definitions/SSEDef"
     },
@@ -1870,6 +1873,19 @@
           "description": "Maximum accepted webhook request payload size in bytes. Default: 1048576.",
           "minimum": 1,
           "default": 1048576
+        }
+      }
+    },
+    "ConversationsDef": {
+      "type": "object",
+      "description": "Agent conversations of chat steps, stored in their root DAG-run's directory.",
+      "additionalProperties": false,
+      "properties": {
+        "max_size": {
+          "type": "integer",
+          "description": "Maximum size in bytes of the files of one conversation. A turn that would pass it keeps nothing and fails. Default: 268435456 (256 MiB).",
+          "minimum": 1,
+          "default": 268435456
         }
       }
     },
