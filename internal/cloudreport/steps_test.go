@@ -154,9 +154,9 @@ func TestStepsCarryTheirMostUsedModels(t *testing.T) {
 	assert.ElementsMatch(t, []string{"m1", "m2", "m3", "m4", "m5"}, reported)
 }
 
-// The model usage of a run's handlers counts toward the 32 KiB of its steps:
-// handlers whose usage would pass it carry none, so a finished run still
-// fits a report alone.
+// The model usage of a run's handlers counts toward the 32 KiB of its steps.
+// Handlers carry none only when theirs would pass it without any step, so a
+// finished run still fits a report alone; otherwise steps make room for it.
 func TestHandlerModelUsageStaysInTheStepsBudget(t *testing.T) {
 	t.Parallel()
 
@@ -177,6 +177,20 @@ func TestHandlerModelUsageStaysInTheStepsBudget(t *testing.T) {
 	assert.LessOrEqual(t, encodedLen(reported), maxStepsBytes)
 	assert.Len(t, reported.Steps, 1)
 	assert.Len(t, reported.Handlers, 6)
+
+	many := run("etl", "run-2", ir.Succeeded)
+	for i := range 100 {
+		name := fmt.Sprintf("step-%03d%s", i, strings.Repeat("x", maxStepNameBytes-len("step-000")))
+		many.Nodes = append(many.Nodes, &ir.Node{Step: ir.Step{Name: name}, Status: ir.NodeSucceeded})
+	}
+	many.OnExit = &ir.Node{Status: ir.NodeSucceeded, ModelUsage: &ir.StepModelUsage{
+		Models: []ir.ModelUsage{{Provider: "anthropic", Model: "claude-sonnet-5-5", Calls: 1, InputTokens: 10}}}}
+
+	reported = runSteps(many, true)
+
+	assert.LessOrEqual(t, encodedLen(reported), maxStepsBytes)
+	assert.Less(t, len(reported.Steps), 100)
+	assert.NotEmpty(t, reported.Handlers["onExit"].Models, "steps make room for a handler's usage")
 }
 
 // A run's handlers are reported apart from its steps, by kind.

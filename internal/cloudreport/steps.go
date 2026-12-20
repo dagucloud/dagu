@@ -68,7 +68,7 @@ type stepRun struct {
 // encoded with the run's handlers, how many named regular steps there are
 // in all, and the handlers. Each step names the steps it waits for by their
 // positions among those returned, and, when usage is set, what it used on
-// models; handlers carry no usage when theirs would not fit.
+// models; handlers carry no usage when theirs alone would not fit.
 func runSteps(status *ir.DAGRunStatus, usage bool) reportedSteps {
 	var nodes []*ir.Node
 	positions := map[string]int{}
@@ -101,10 +101,13 @@ func runSteps(status *ir.DAGRunStatus, usage bool) reportedSteps {
 	if encodedLen(reported) <= maxStepsBytes {
 		return reported
 	}
-	// Steps are dropped below, handlers never, so handlers lose their usage first.
-	for kind, handler := range reported.Handlers {
-		handler.Models, handler.NotReported = nil, ""
-		reported.Handlers[kind] = handler
+	// Handlers are never dropped, so they lose their usage only when it does
+	// not fit even without steps; otherwise steps are dropped below.
+	if encodedLen(reported.prefix(0)) > maxStepsBytes {
+		for kind, handler := range reported.Handlers {
+			handler.Models, handler.NotReported = nil, ""
+			reported.Handlers[kind] = handler
+		}
 	}
 	if len(nodes) == 0 || encodedLen(reported) <= maxStepsBytes {
 		return reported
