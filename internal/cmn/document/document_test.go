@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/document"
 	"github.com/stretchr/testify/assert"
@@ -138,6 +139,78 @@ func TestReadWord(t *testing.T) {
 	file, err := document.Read(context.Background(), write(t, "rules.docx", buf.Bytes()))
 	require.NoError(t, err)
 	assert.Equal(t, "Rules of payment\nItem\tAmount\n", file.Text)
+}
+
+func TestReadWordNestedTable(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+	book := zip.NewWriter(&buf)
+	part, err := book.Create("word/document.xml")
+	require.NoError(t, err)
+	_, err = part.Write([]byte(`<w:document xmlns:w="w"><w:body>` +
+		`<w:tbl><w:tr>` +
+		`<w:tc><w:p><w:r><w:t>OuterLeft</w:t></w:r></w:p></w:tc>` +
+		`<w:tc>` +
+		`<w:p><w:r><w:t>Before</w:t></w:r></w:p>` +
+		`<w:tbl>` +
+		`<w:tr><w:tc><w:p><w:r><w:t>InnerA</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>InnerB</w:t></w:r></w:p></w:tc></w:tr>` +
+		`<w:tr><w:tc><w:p><w:r><w:t>InnerC</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>InnerD</w:t></w:r></w:p></w:tc></w:tr>` +
+		`</w:tbl>` +
+		`<w:p><w:r><w:t>After</w:t></w:r></w:p>` +
+		`</w:tc>` +
+		`<w:tc><w:p><w:r><w:t>OuterRight</w:t></w:r></w:p></w:tc>` +
+		`</w:tr></w:tbl>` +
+		`<w:p><w:r><w:t>Tail</w:t></w:r></w:p>` +
+		`</w:body></w:document>`))
+	require.NoError(t, err)
+	require.NoError(t, book.Close())
+
+	file, err := document.Read(context.Background(), write(t, "nested.docx", buf.Bytes()))
+	require.NoError(t, err)
+	assert.Equal(t, "OuterLeft\tBefore InnerA InnerB InnerC InnerD After\tOuterRight\nTail\n", file.Text)
+}
+
+// A small file can nest tables thousands of levels deep around a large
+// text. Reading it must take time in proportion to the file, not to its
+// text times its depth.
+func TestReadWordDeepNestedTable(t *testing.T) {
+	t.Parallel()
+
+	const depth = 50_000
+	text := strings.Repeat("x", 8<<20)
+	var doc strings.Builder
+	doc.WriteString(`<w:document xmlns:w="w"><w:body>`)
+	doc.WriteString(strings.Repeat(`<w:tbl><w:tr><w:tc><w:p><w:r><w:t>y</w:t></w:r></w:p>`, depth))
+	doc.WriteString(`<w:p><w:r><w:t>` + text + `</w:t></w:r></w:p>`)
+	doc.WriteString(strings.Repeat(`</w:tc></w:tr></w:tbl>`, depth))
+	doc.WriteString(`</w:body></w:document>`)
+	var buf bytes.Buffer
+	book := zip.NewWriter(&buf)
+	part, err := book.Create("word/document.xml")
+	require.NoError(t, err)
+	_, err = part.Write([]byte(doc.String()))
+	require.NoError(t, err)
+	require.NoError(t, book.Close())
+	path := write(t, "deep.docx", buf.Bytes())
+
+	type result struct {
+		file document.File
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		file, err := document.Read(context.Background(), path)
+		done <- result{file, err}
+	}()
+	select {
+	case got := <-done:
+		require.NoError(t, got.err)
+		want := strings.Repeat("y ", depth) + text + "\n"
+		assert.True(t, got.file.Text == want, "read %d bytes of text, want %d", len(got.file.Text), len(want))
+	case <-time.After(10 * time.Second):
+		t.Fatal("reading a deeply nested table took over 10s")
+	}
 }
 
 func TestReadWorkbook(t *testing.T) {
