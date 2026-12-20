@@ -77,6 +77,10 @@ func (p *reportedProjects) list() ([]cloudreport.Project, bool) {
 					readers[dir], entry.Events = reader, reader
 				}
 			}
+		} else if !proj.Deleting {
+			// Stores that failed to open leave the project's DAGs unknown,
+			// which reports must not take for none.
+			entry.DAGs = closedProjectDAGs{}
 		}
 		listed = append(listed, entry)
 	}

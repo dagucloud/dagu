@@ -31,7 +31,9 @@ type Project struct {
 	// Schedules holds the project's scheduled DAGs. A nil Schedules leaves
 	// them out.
 	Schedules schedulerstate.Store
-	// DAGs lists the project's DAGs. A nil DAGs lists none.
+	// DAGs lists the project's DAGs. A nil DAGs lists none, as for a
+	// project being deleted; a project whose DAGs cannot be read now needs
+	// a DAGs that fails, so that reports leave the DAGs out.
 	DAGs DAGFiles
 	// Queues sums up the project's own queues, those config.yaml does not
 	// define, and Procs lists the project's runs in progress on the

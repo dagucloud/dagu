@@ -6,6 +6,7 @@ package cmd
 import (
 	"cmp"
 	"context"
+	"errors"
 	"math"
 
 	"github.com/dagucloud/dagu/v2/internal/cloudreport"
@@ -39,4 +40,15 @@ func (d cloudReportDAGs) DAGFiles(ctx context.Context) ([]cloudreport.DAGFile, e
 		})
 	}
 	return files, nil
+}
+
+// closedProjectDAGs stands for the DAGs of a project whose stores are not
+// open, which cannot be listed.
+type closedProjectDAGs struct{}
+
+var _ cloudreport.DAGFiles = closedProjectDAGs{}
+
+// DAGFiles fails, as the project's DAGs are unknown.
+func (closedProjectDAGs) DAGFiles(context.Context) ([]cloudreport.DAGFile, error) {
+	return nil, errors.New("the project's stores are not open")
 }

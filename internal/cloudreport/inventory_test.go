@@ -123,6 +123,12 @@ func TestInventoryFingerprintCache(t *testing.T) {
 	writeDAG(t, dir, "etl", "steps:\n  - run: six six\n")
 	assert.Equal(t, fingerprintOf("steps:\n  - run: six six\n"), list(unstamped).entries[0].SHA256)
 
+	stale := writeDAG(t, dir, "etl", "steps:\n  - run: ten\n")
+	writeDAG(t, dir, "etl", "steps:\n  - run: eleven\n")
+	d.relist(ctx, unprojected(stale), true, testClockStart)
+	assert.Nil(t, d.listed, "a file changed since its listing drops the listing")
+	assert.True(t, d.listedAt.IsZero(), "and the next report lists again")
+
 	require.NoError(t, os.Remove(changed.Path))
 	gone := changed
 	gone.ModTime = gone.ModTime.Add(time.Second)
@@ -236,6 +242,22 @@ func TestInventoryAcrossProjects(t *testing.T) {
 	sales.err = errors.New("unreadable")
 	_, ok = r.listDAGs(ctx)
 	assert.False(t, ok)
+}
+
+// A level below runs, even one no report is sent at, forgets what Dagu
+// Console holds, so the next report at runs sends the DAGs whole.
+func TestInventoryForgottenBelowRuns(t *testing.T) {
+	t.Parallel()
+
+	m := chosenLevel(t)
+	require.NoError(t, m.SetLevel(t.Context(), config.ReportHealth))
+	r := newReporter(nil, nil, m)
+	r.inventory = dagInventory{listed: &inventory{digest: "d"}, listedAt: testClockStart, held: "d", heldBy: "srv-1",
+		heldAt: testClockStart}
+
+	r.readLevel(t.Context())
+
+	assert.Equal(t, dagInventory{}, r.inventory)
 }
 
 // inventoryReport is the part of a report about the DAGs.

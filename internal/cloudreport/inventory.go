@@ -9,8 +9,10 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"time"
 
@@ -212,8 +214,9 @@ func listProjectDAGs(ctx context.Context, store DAGFiles, project reportedProjec
 }
 
 // relist makes dags, listed at now, the listing reports send; ok false
-// leaves none. A DAG whose name or file name Dagu Console would not keep, or
-// whose file cannot be read, is left out.
+// leaves none, as does a file that changed since it was listed, which has
+// the next report list them again. A DAG whose name or file name Dagu
+// Console would not keep, or whose file cannot be read, is left out.
 func (d *dagInventory) relist(ctx context.Context, dags []projectDAG, ok bool, now time.Time) {
 	d.listed, d.listedAt = nil, now
 	if !ok {
@@ -226,6 +229,11 @@ func (d *dagInventory) relist(ctx context.Context, dags []projectDAG, ok bool, n
 			continue
 		}
 		sum, err := d.fingerprint(dag.file, fingerprints)
+		if errors.Is(err, errFileChanged) {
+			// The name listed may not be that of the bytes read.
+			d.listedAt = time.Time{}
+			return
+		}
 		if err != nil {
 			logger.Debug(ctx, "Failed to read a DAG file for the server report", tag.File(dag.file.Path), tag.Error(err))
 			continue
@@ -279,9 +287,12 @@ func (d *dagInventory) fingerprint(file DAGFile, next map[fileStamp]string) (str
 			return sum, nil
 		}
 	}
-	sum, err := fileSHA256(file.Path)
+	sum, info, err := fileSHA256(file.Path)
 	if err != nil {
 		return "", err
+	}
+	if stamped && (info.Size() != file.Size || !info.ModTime().Equal(file.ModTime)) {
+		return "", errFileChanged
 	}
 	if stamped && readAt.Sub(file.ModTime) >= inventoryStampAge {
 		next[stamp] = sum
@@ -289,17 +300,24 @@ func (d *dagInventory) fingerprint(file DAGFile, next map[fileStamp]string) (str
 	return sum, nil
 }
 
+// errFileChanged reports that a DAG file changed after it was listed.
+var errFileChanged = errors.New("the DAG file changed after it was listed")
+
 // fileSHA256 returns the SHA-256 of the file at path, in base64url without
-// padding.
-func fileSHA256(path string) (string, error) {
+// padding, and the file's state once read.
+func fileSHA256(path string) (string, os.FileInfo, error) {
 	f, err := fileutil.Open(path)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer func() { _ = f.Close() }()
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
-		return "", err
+		return "", nil, err
 	}
-	return base64.RawURLEncoding.EncodeToString(h.Sum(nil)), nil
+	info, err := f.Stat()
+	if err != nil {
+		return "", nil, err
+	}
+	return base64.RawURLEncoding.EncodeToString(h.Sum(nil)), info, nil
 }

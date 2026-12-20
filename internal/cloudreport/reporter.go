@@ -352,6 +352,7 @@ func (r *Reporter) readLevel(ctx context.Context) config.ReportLevel {
 
 	if !level.ReportsRuns() {
 		r.events.forget(ctx)
+		r.inventory.forget()
 	}
 	if level != r.level {
 		if r.level != "" {
