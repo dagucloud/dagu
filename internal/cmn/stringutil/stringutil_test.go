@@ -112,6 +112,14 @@ func TestTruncString(t *testing.T) {
 		// Test string with length equal to limit
 		require.Equal(t, "12345678", stringutil.TruncString("123456789", 8))
 	})
+
+	t.Run("NonPositiveMax", func(t *testing.T) {
+		require.NotPanics(t, func() {
+			require.Equal(t, "", stringutil.TruncString("hello", 0))
+			require.Equal(t, "", stringutil.TruncString("hello", -1))
+			require.Equal(t, "", stringutil.TruncString("", -5))
+		})
+	})
 }
 
 func TestTruncUTF8Bytes(t *testing.T) {
@@ -963,6 +971,12 @@ func TestRandomString(t *testing.T) {
 		}
 
 		require.Greater(t, len(strings), 1, "expected different strings, but all were identical")
+	})
+
+	t.Run("NegativeLength", func(t *testing.T) {
+		require.NotPanics(t, func() {
+			require.Equal(t, "", stringutil.RandomString(-1))
+		})
 	})
 }
 
