@@ -15,6 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
 )
 
 // Trailers that name who made a commit and through what. A caller's message
@@ -61,7 +62,7 @@ type SyncChanges struct {
 // SyncItemsData returns the sync items at refs as their files are now. It
 // returns gitsync.ErrNotEnabled while git sync is off.
 func (a *API) SyncItemsData(ctx context.Context, refs []SyncItemRef) ([]gitsync.ItemView, error) {
-	if err := a.requireSyncRead(ctx); err != nil {
+	if err := a.requireSyncAccess(ctx, a.requireSyncRead, extauthz.ActionSyncRead); err != nil {
 		return nil, err
 	}
 	if err := a.requireSyncEnabled(); err != nil {
@@ -93,7 +94,7 @@ func (a *API) SyncItemsData(ctx context.Context, refs []SyncItemRef) ([]gitsync.
 // SyncItemRevisionsData returns the sync items with ids as their files are
 // now. An ID that names no item is left out.
 func (a *API) SyncItemRevisionsData(ctx context.Context, ids []string) ([]gitsync.ItemView, error) {
-	if err := a.requireSyncRead(ctx); err != nil {
+	if err := a.requireSyncAccess(ctx, a.requireSyncRead, extauthz.ActionSyncRead); err != nil {
 		return nil, err
 	}
 	if err := a.requireSyncEnabled(); err != nil {
@@ -109,7 +110,7 @@ func (a *API) SyncItemRevisionsData(ctx context.Context, ids []string) ([]gitsyn
 // SyncStatusData returns the git sync status of the project that ctx
 // addresses, with its repository as git sync displays it.
 func (a *API) SyncStatusData(ctx context.Context) (*gitsync.OverallStatus, error) {
-	if err := a.requireSyncRead(ctx); err != nil {
+	if err := a.requireSyncAccess(ctx, a.requireSyncRead, extauthz.ActionSyncRead); err != nil {
 		return nil, err
 	}
 	if a.syncService == nil {
@@ -125,7 +126,7 @@ func (a *API) SyncStatusData(ctx context.Context) (*gitsync.OverallStatus, error
 
 // SyncItemDiffData returns one sync item's local and remote versions.
 func (a *API) SyncItemDiffData(ctx context.Context, itemID string) (*gitsync.SyncItemDiff, error) {
-	if err := a.requireSyncRead(ctx); err != nil {
+	if err := a.requireSyncAccess(ctx, a.requireSyncRead, extauthz.ActionSyncRead); err != nil {
 		return nil, err
 	}
 	if err := a.requireSyncEnabled(); err != nil {
@@ -137,7 +138,7 @@ func (a *API) SyncItemDiffData(ctx context.Context, itemID string) (*gitsync.Syn
 // PlanSyncChanges returns what PublishSyncChanges would commit, with the
 // message and trailers the commit would carry.
 func (a *API) PlanSyncChanges(ctx context.Context, changes SyncChanges) (*gitsync.ChangePlan, string, error) {
-	if err := a.requireSyncWrite(ctx); err != nil {
+	if err := a.requireSyncAccess(ctx, a.requireSyncWrite, extauthz.ActionSyncWrite); err != nil {
 		return nil, "", err
 	}
 	if err := a.requireSyncEnabled(); err != nil {
@@ -158,7 +159,7 @@ func (a *API) PlanSyncChanges(ctx context.Context, changes SyncChanges) (*gitsyn
 // message ends with trailers that name the caller and the client, and
 // pushes it.
 func (a *API) PublishSyncChanges(ctx context.Context, changes SyncChanges) (*gitsync.ChangeResult, error) {
-	if err := a.requireSyncWrite(ctx); err != nil {
+	if err := a.requireSyncAccess(ctx, a.requireSyncWrite, extauthz.ActionSyncWrite); err != nil {
 		return nil, err
 	}
 	if err := a.requireSyncEnabled(); err != nil {
@@ -184,7 +185,7 @@ func (a *API) PublishSyncChanges(ctx context.Context, changes SyncChanges) (*git
 // DiscardSyncItems restores items from the branch, or with dryRun returns
 // what it would do.
 func (a *API) DiscardSyncItems(ctx context.Context, items []gitsync.ItemRevision, dryRun bool) ([]gitsync.PlannedItem, error) {
-	if err := a.requireSyncWrite(ctx); err != nil {
+	if err := a.requireSyncAccess(ctx, a.requireSyncWrite, extauthz.ActionSyncWrite); err != nil {
 		return nil, err
 	}
 	if err := a.requireSyncEnabled(); err != nil {
@@ -204,7 +205,7 @@ func (a *API) DiscardSyncItems(ctx context.Context, items []gitsync.ItemRevision
 
 // PreviewSyncPull returns the items a pull would change.
 func (a *API) PreviewSyncPull(ctx context.Context) (*gitsync.PullPreview, error) {
-	if err := a.requireSyncPull(ctx); err != nil {
+	if err := a.requireSyncAccess(ctx, a.requireSyncPull, extauthz.ActionSyncWrite); err != nil {
 		return nil, err
 	}
 	if err := a.requireSyncEnabled(); err != nil {
@@ -215,7 +216,7 @@ func (a *API) PreviewSyncPull(ctx context.Context) (*gitsync.PullPreview, error)
 
 // PullSyncData pulls the branch, as the git sync page does.
 func (a *API) PullSyncData(ctx context.Context) (*gitsync.SyncResult, error) {
-	if err := a.requireSyncPull(ctx); err != nil {
+	if err := a.requireSyncAccess(ctx, a.requireSyncPull, extauthz.ActionSyncWrite); err != nil {
 		return nil, err
 	}
 	if err := a.requireSyncEnabled(); err != nil {
@@ -237,6 +238,25 @@ func (a *API) pullSync(ctx context.Context) (*gitsync.SyncResult, error) {
 		"conflicts": result.Conflicts,
 	})
 	return result, nil
+}
+
+// requireSyncAccess runs check, the role check of the REST operations of
+// git sync, then asks the external authorization policy for action on the
+// project ctx addresses, as its middleware asks of those operations. The
+// methods that call it are outside REST, where that middleware asks only
+// for the surface, such as mcp.use.
+func (a *API) requireSyncAccess(ctx context.Context, check func(context.Context) error, action extauthz.Action) error {
+	if err := check(ctx); err != nil {
+		return err
+	}
+	subject, ok := a.externalSubject(ctx)
+	if !ok {
+		return nil
+	}
+	if err := a.externalAuthz.Check(ctx, subject, action, extauthz.ProjectResource(externalProjectName(ctx))); err != nil {
+		return externalCheckError(err)
+	}
+	return nil
 }
 
 // requireSyncEnabled returns gitsync.ErrNotEnabled while the server has no

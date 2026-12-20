@@ -76,6 +76,34 @@ func TestPublishSyncChangesRefusesServerTrailers(t *testing.T) {
 	assert.Equal(t, "message", validation.Field)
 }
 
+// Git sync outside REST asks the external policy for the git sync action
+// that the REST operations ask for, beyond the mcp.use that admitted the
+// request.
+func TestSyncDataAsksExternalPolicy(t *testing.T) {
+	t.Parallel()
+
+	env := newExternalTestEnv(t, "alice sync.read project:default")
+	a := newSyncAPIForTest(&mockSyncService{
+		getStatusFn: func(context.Context) (*gitsync.OverallStatus, error) {
+			return &gitsync.OverallStatus{}, nil
+		},
+		publishChanges: func(context.Context, gitsync.ChangeSet) (*gitsync.ChangeResult, error) {
+			t.Fatal("published without the policy's sync.write")
+			return nil, nil
+		},
+	})
+	a.externalAuthz = env.api.externalAuthz
+
+	_, err := a.SyncStatusData(asSubject("alice"))
+	require.NoError(t, err)
+	_, err = a.PublishSyncChanges(asSubject("alice"), SyncChanges{Message: "Update etl"})
+	require.Equal(t, errExternalDenied, err)
+	assert.Equal(t, []string{
+		"alice sync.read project:default",
+		"alice sync.write project:default",
+	}, env.pdp.questions())
+}
+
 // mcpServiceAccountContext is a request of a service account through an MCP
 // client whose name holds a newline.
 func mcpServiceAccountContext() context.Context {

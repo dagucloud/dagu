@@ -144,6 +144,11 @@ Rules:
 - `publish` and `discard` need the access the git sync page needs to publish
   and discard: the right to write DAGs. `pull` needs the access to pull,
   which read-only mode does not take away.
+- With the external authorization hook on, each action, preview or apply,
+  and the git sync targets of `dagu_read` also ask the policy for
+  `sync.write`, or `sync.read` for those reads, on the project, as the git
+  sync REST operations do. The `mcp.use` that admits the request does not
+  grant them.
 - Each applied `publish`, `pull`, and `discard` records an audit entry in the
   git sync category, with the item IDs, and for a publish the message and
   the commit.
