@@ -2936,6 +2936,7 @@ steps:
   - action: harness.run
     with:
       prompt: Review
+      stdin: diff
       model: sonnet
       args: ["--max-turns", "5"]
       fallback:
@@ -2968,6 +2969,50 @@ steps:
         - provider: codex
           full_auto: true
           args: []
+`,
+			wantErr: "steps",
+		},
+		{
+			// prompt and stdin are inputs only in the with of a harness.run
+			// step; elsewhere they pass to the CLI as flags.
+			name: "ArgsBesideInputInFallback",
+			spec: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review
+      fallback:
+        - provider: codex
+          stdin: diff
+          args: []
+`,
+			wantErr: "steps",
+		},
+		{
+			name: "ArgsBesideInputInDefaults",
+			spec: `
+harness:
+  provider: claude
+  prompt: Review
+  args: []
+steps:
+  - action: harness.run
+    with:
+      prompt: Review
+`,
+			wantErr: "harness",
+		},
+		{
+			name: "ArgsBesideInputOfTypeHarness",
+			spec: `
+steps:
+  - type: harness
+    command: Review
+    with:
+      provider: claude
+      prompt: Review
+      args: []
 `,
 			wantErr: "steps",
 		},

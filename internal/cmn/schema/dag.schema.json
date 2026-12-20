@@ -3659,9 +3659,9 @@
           "if": { "properties": { "type": { "const": "harness" } }, "required": ["type"] },
           "then": {
             "properties": {
-              "with": { "$ref": "#/definitions/harnessExecutorConfig" },
+              "with": { "$ref": "#/definitions/harnessOptionsConfig" },
               "config": {
-                "$ref": "#/definitions/harnessExecutorConfig",
+                "$ref": "#/definitions/harnessOptionsConfig",
                 "deprecated": true,
                 "doNotSuggest": true
               }
@@ -5963,21 +5963,31 @@
       "additionalProperties": {
         "$ref": "#/definitions/harnessConfigValue"
       },
-      "allOf": [{ "$ref": "#/definitions/harnessConnectionRules" }, { "$ref": "#/definitions/harnessArgsRules" }],
+      "allOf": [{ "$ref": "#/definitions/harnessConnectionRules" }],
       "description": "Harness step configuration. Pass the options of the CLI in args. Without args, every key that is no key of harness.run passes to the CLI as a flag; that form is deprecated. When no DAG-level harness defaults exist, specify provider."
+    },
+    "harnessOptionsConfig": {
+      "allOf": [{ "$ref": "#/definitions/harnessExecutorConfig" }, { "$ref": "#/definitions/harnessArgsRules" }],
+      "description": "Harness configuration with no input: the DAG-level defaults, or the config of a step of type harness, whose command is the prompt."
     },
     "harnessArgsRules": {
       "if": { "type": "object", "required": ["args"] },
-      "then": {
-        "propertyNames": {
-          "enum": [
-            "prompt", "prompt_files", "stdin",
-            "provider", "fallback", "skills", "mcp_servers", "managed", "acp_permission",
-            "connection", "model", "effort", "session", "session_config", "args"
-          ]
-        }
-      },
+      "then": { "propertyNames": { "$ref": "#/definitions/harnessKey" } },
       "description": "A config with args holds no option of the CLI beside it: each other key is a key of harness.run (Spec 067 \"Arguments\")."
+    },
+    "harnessRunArgsRules": {
+      "if": { "type": "object", "required": ["args"] },
+      "then": {
+        "propertyNames": { "anyOf": [{ "$ref": "#/definitions/harnessKey" }, { "enum": ["prompt", "stdin"] }] }
+      },
+      "description": "The with of a harness.run step with args holds no option of the CLI beside it: each other key is a key of harness.run or one of the inputs prompt and stdin (Spec 067 \"Arguments\")."
+    },
+    "harnessKey": {
+      "enum": [
+        "prompt_files", "provider", "fallback", "skills", "mcp_servers", "managed", "acp_permission",
+        "connection", "model", "effort", "session", "session_config", "args"
+      ],
+      "description": "A key of harness.run that a config with args can hold. The inputs prompt and stdin are keys only of the with of a harness.run step; elsewhere they pass to the CLI as flags."
     },
     "harnessConnectionRules": {
       "if": {
@@ -6017,7 +6027,7 @@
     "harnessDefaultsConfig": {
       "allOf": [
         {
-          "$ref": "#/definitions/harnessExecutorConfig"
+          "$ref": "#/definitions/harnessOptionsConfig"
         },
         { "required": ["provider"] },
         { "not": { "required": ["skills"] } },
@@ -8149,6 +8159,7 @@
     "harnessRunActionConfig": {
       "allOf": [
         { "$ref": "#/definitions/harnessExecutorConfig" },
+        { "$ref": "#/definitions/harnessRunArgsRules" },
         { "$ref": "#/definitions/harnessRunReservedKeys" },
         {
           "type": "object",
@@ -11249,7 +11260,7 @@
           "if": { "properties": { "type": { "const": "harness" } }, "required": ["type"] },
           "then": {
             "properties": {
-              "config": { "$ref": "#/definitions/harnessExecutorConfig" }
+              "config": { "$ref": "#/definitions/harnessOptionsConfig" }
             }
           }
         },
