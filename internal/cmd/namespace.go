@@ -55,18 +55,18 @@ var (
 // the default namespace, which a parent started while namespaces were on still
 // names, and refuses any other as the unknown flag it was. While they are on,
 // it adds to cfg's warnings one for --project or DAGU_PROJECT read in place of
-// --namespace or DAGU_NAMESPACE.
+// --namespace or DAGU_NAMESPACE, and refuses DAGU_NAMESPACE and DAGU_PROJECT
+// that name different namespaces.
 func checkNamespaceFlag(cmd *cobra.Command, cfg *config.Config) error {
 	flag, err := givenNamespaceFlag(cmd)
 	if err != nil {
 		return err
 	}
 	if flag == nil {
-		if _, variable := namespaceEnv(); cfg.NamespacesEnabled && variable == runenv.EnvKeyProject {
-			cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("%s is read as %s until v3.1; rename it",
-				runenv.EnvKeyProject, runenv.EnvKeyNamespace))
+		if !cfg.NamespacesEnabled || managesNamespaces(commandFamilyName(cmd)) {
+			return nil
 		}
-		return nil
+		return checkNamespaceEnv(cfg)
 	}
 	if !cfg.NamespacesEnabled {
 		if strings.EqualFold(strings.TrimSpace(flag.Value.String()), namespace.DefaultName) {
@@ -83,6 +83,25 @@ func checkNamespaceFlag(cmd *cobra.Command, cfg *config.Config) error {
 	if flag.Name == legacyNamespaceFlag.name {
 		cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("--%s is read as --%s until v3.1; rename it",
 			legacyNamespaceFlag.name, namespaceFlag.name))
+	}
+	return nil
+}
+
+// checkNamespaceEnv warns when DAGU_PROJECT alone names a namespace. A step
+// gets both variables with one value, so a script that changes one of them
+// leaves the two naming different namespaces; that is refused, since either
+// may be the one the script meant.
+func checkNamespaceEnv(cfg *config.Config) error {
+	current := strings.TrimSpace(os.Getenv(runenv.EnvKeyNamespace))
+	legacy := strings.TrimSpace(os.Getenv(runenv.EnvKeyProject))
+	switch {
+	case legacy == "":
+	case current == "":
+		cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("%s is read as %s until v3.1; rename it",
+			runenv.EnvKeyProject, runenv.EnvKeyNamespace))
+	case !strings.EqualFold(current, legacy):
+		return fmt.Errorf("%s names namespace %q but %s names %q; a step gets both, so set both, or pass --%s",
+			runenv.EnvKeyNamespace, current, runenv.EnvKeyProject, legacy, namespaceFlag.name)
 	}
 	return nil
 }

@@ -291,12 +291,20 @@ func TestLegacyNamespaceNames(t *testing.T) {
 	assert.Equal(t, "intraday", ctx.namespace.Name)
 	assert.Contains(t, ctx.Config.Warnings, "DAGU_PROJECT is read as DAGU_NAMESPACE until v3.1; rename it")
 
-	// DAGU_NAMESPACE wins, as in a step, which gets both.
-	t.Setenv(runenv.EnvKeyNamespace, "weather")
+	// A step gets both variables with one value; a script that changes only
+	// one of them is refused, since either may be the one it meant.
+	t.Setenv(runenv.EnvKeyNamespace, "Intraday")
 	ctx, err = NewContext(h.command(t, "status", ""), nil)
 	require.NoError(t, err)
-	assert.Equal(t, "weather", ctx.namespace.Name)
+	assert.Equal(t, "intraday", ctx.namespace.Name)
 	assert.NotContains(t, ctx.Config.Warnings, "DAGU_PROJECT is read as DAGU_NAMESPACE until v3.1; rename it")
+	t.Setenv(runenv.EnvKeyNamespace, "weather")
+	_, err = NewContext(h.command(t, "status", ""), nil)
+	require.EqualError(t, err, `DAGU_NAMESPACE names namespace "weather" but DAGU_PROJECT names "intraday"; `+
+		"a step gets both, so set both, or pass --namespace")
+	ctx, err = NewContext(h.command(t, "status", "weather"), nil)
+	require.NoError(t, err)
+	assert.Equal(t, "weather", ctx.namespace.Name)
 
 	for _, args := range [][]string{{"project", "list"}, {"ns", "list"}} {
 		stdout, stderr, err := h.runDagu(t, []*cobra.Command{Namespace(), Project()}, args...)
