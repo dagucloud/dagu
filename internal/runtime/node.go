@@ -449,7 +449,6 @@ func (n *Node) captureOutput(ctx context.Context) error {
 
 	// Failed attempts retain legacy variables but do not decode or publish named outputs.
 	if n.Error() != nil {
-		n.outputs.discardOutput(ctx)
 		return nil
 	}
 

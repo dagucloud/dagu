@@ -373,7 +373,8 @@ func (oc *OutputCoordinator) setupExecutorIO(ctx context.Context, cmd executor.E
 		data.Step.HasOutputSchema() ||
 		data.Step.UsesStructuredOutputSource("stdout") ||
 		data.Step.HasStdoutOutputs()
-	if needStdoutCapture && oc.outputReader == nil {
+	if needStdoutCapture {
+		dropCapture(oc.outputWriter, oc.outputReader, oc.outputCapture)
 		var err error
 		if oc.outputReader, oc.outputWriter, err = os.Pipe(); err != nil {
 			return fmt.Errorf("failed to create pipe: %w", err)
@@ -410,7 +411,8 @@ func (oc *OutputCoordinator) setupExecutorIO(ctx context.Context, cmd executor.E
 		stderr = newFlushableMultiWriter(oc.stderrWriter, oc.stderrRedirectWriter)
 	}
 	needStderrCapture := data.Step.UsesStructuredOutputSource("stderr")
-	if needStderrCapture && oc.stderrOutputReader == nil {
+	if needStderrCapture {
+		dropCapture(oc.stderrOutputWriter, oc.stderrOutputReader, oc.stderrCapture)
 		var err error
 		if oc.stderrOutputReader, oc.stderrOutputWriter, err = os.Pipe(); err != nil {
 			return fmt.Errorf("failed to create stderr pipe: %w", err)
@@ -428,6 +430,22 @@ func (oc *OutputCoordinator) setupExecutorIO(ctx context.Context, cmd executor.E
 	cmd.SetStderr(stderr)
 
 	return nil
+}
+
+// dropCapture ends a capture an earlier attempt left and discards what it
+// holds, so that each attempt captures only its own output. A failed attempt
+// leaves its capture unread.
+func dropCapture(writer, reader *os.File, capture *outputCapture) {
+	// Closing the write end first ends the read, so the wait returns.
+	if writer != nil {
+		_ = writer.Close()
+	}
+	if capture != nil {
+		_, _ = capture.wait()
+	}
+	if reader != nil {
+		_ = reader.Close()
+	}
 }
 
 func (oc *OutputCoordinator) flushWriters() error {
@@ -898,13 +916,7 @@ func (oc *OutputCoordinator) capturedOutput(ctx context.Context) (string, error)
 			return "", err
 		}
 
-		// Accumulate output with previous attempts (for retries)
-		output = oc.maskTokens(strings.TrimSpace(output))
-		if oc.outputData != "" && output != "" {
-			oc.outputData += "\n" + output
-		} else if output != "" {
-			oc.outputData = output
-		}
+		oc.outputData = oc.maskTokens(strings.TrimSpace(output))
 
 		logger.Debug(ctx, "Captured output",
 			tag.Length(len(oc.outputData)),
@@ -947,13 +959,7 @@ func (oc *OutputCoordinator) capturedOutput(ctx context.Context) (string, error)
 		)
 		output += "\n[OUTPUT TRUNCATED]"
 	}
-
-	// Accumulate output with previous attempts (for retries)
-	if oc.outputData != "" && output != "" {
-		oc.outputData += "\n" + output
-	} else if output != "" {
-		oc.outputData = output
-	}
+	oc.outputData = output
 
 	logger.Debug(ctx, "Captured output",
 		tag.Length(len(oc.outputData)),
@@ -969,33 +975,6 @@ func (oc *OutputCoordinator) capturedOutput(ctx context.Context) (string, error)
 	oc.outputCaptured = true
 
 	return oc.outputData, nil
-}
-
-// discardOutput drops the stdout of an attempt that nothing has read, so the
-// next attempt does not find it in front of its own.
-func (oc *OutputCoordinator) discardOutput(ctx context.Context) {
-	oc.mu.Lock()
-	defer oc.mu.Unlock()
-
-	if oc.outputCaptured || oc.outputCapture == nil {
-		return
-	}
-	if oc.outputWriter != nil {
-		if err := oc.outputWriter.Close(); err != nil {
-			logger.Error(ctx, "Failed to close pipe writer", tag.Error(err))
-		}
-		oc.outputWriter = nil
-	}
-	if _, err := oc.outputCapture.wait(); err != nil {
-		logger.Debug(ctx, "Discarded output could not be read", tag.Error(err))
-	}
-	if oc.outputReader != nil {
-		if err := oc.outputReader.Close(); err != nil {
-			logger.Error(ctx, "Failed to close pipe reader", tag.Error(err))
-		}
-		oc.outputReader = nil
-	}
-	oc.outputCaptured = true
 }
 
 func (oc *OutputCoordinator) capturedStderr(ctx context.Context) (string, error) {
@@ -1027,13 +1006,7 @@ func (oc *OutputCoordinator) capturedStderr(ctx context.Context) (string, error)
 		if err != nil {
 			return "", err
 		}
-		output = oc.maskTokens(strings.TrimSpace(output))
-		if oc.stderrOutputData != "" && output != "" {
-			oc.stderrOutputData += "\n" + output
-		} else if output != "" {
-			oc.stderrOutputData = output
-		}
-
+		oc.stderrOutputData = oc.maskTokens(strings.TrimSpace(output))
 		oc.stderrOutputCaptured = true
 		return oc.stderrOutputData, nil
 	}
@@ -1061,12 +1034,7 @@ func (oc *OutputCoordinator) capturedStderr(ctx context.Context) (string, error)
 		)
 		output += "\n[OUTPUT TRUNCATED]"
 	}
-
-	if oc.stderrOutputData != "" && output != "" {
-		oc.stderrOutputData += "\n" + output
-	} else if output != "" {
-		oc.stderrOutputData = output
-	}
+	oc.stderrOutputData = output
 
 	if err := oc.stderrOutputReader.Close(); err != nil {
 		logger.Error(ctx, "Failed to close stderr pipe reader", tag.Error(err))

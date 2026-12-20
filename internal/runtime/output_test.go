@@ -794,39 +794,6 @@ func TestOutputCoordinator_CapturedOutput(t *testing.T) {
 		// Verify caching works
 		assert.True(t, oc.outputCaptured)
 	})
-
-	t.Run("AccumulatesOutputOnRetry", func(t *testing.T) {
-		t.Parallel()
-
-		// Create a pipe for output
-		reader, writer, err := os.Pipe()
-		require.NoError(t, err)
-
-		oc := &OutputCoordinator{
-			outputCapture: newOutputCapture(1024 * 1024),
-			outputReader:  reader,
-			outputWriter:  writer,
-			outputData:    "previous output", // Simulating previous attempt
-		}
-
-		ctx := context.Background()
-
-		// Start capturing
-		oc.outputCapture.start(ctx, reader)
-
-		// Write test data
-		testData := "new output"
-		_, err = writer.WriteString(testData)
-		require.NoError(t, err)
-
-		// Get captured output
-		output, err := oc.capturedOutput(ctx)
-		assert.NoError(t, err)
-
-		// Should contain both previous and new output
-		assert.Contains(t, output, "previous output")
-		assert.Contains(t, output, "new output")
-	})
 }
 
 func TestOutputCoordinator_CapturedStderr(t *testing.T) {
@@ -881,7 +848,7 @@ func TestOutputCoordinator_CapturedStderr(t *testing.T) {
 		assert.True(t, oc.stderrOutputCaptured)
 	})
 
-	t.Run("PreservesPreviousAttemptsWhenRetryPipesAreRecreated", func(t *testing.T) {
+	t.Run("KeepsOnlyLatestAttempt", func(t *testing.T) {
 		t.Parallel()
 
 		oc := &OutputCoordinator{
@@ -913,6 +880,6 @@ func TestOutputCoordinator_CapturedStderr(t *testing.T) {
 
 		output, err := oc.capturedStderr(ctx)
 		require.NoError(t, err)
-		assert.Equal(t, "first attempt\nsecond attempt", output)
+		assert.Equal(t, "second attempt", output)
 	})
 }

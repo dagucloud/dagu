@@ -911,31 +911,38 @@ func TestFailedCapture(t *testing.T) {
 	}
 }
 
-// A failed attempt does not read its stdout, and the next attempt must not
-// start from it.
-func TestRetryKeepsOnlyLastAttemptStdout(t *testing.T) {
+// A failed attempt does not read what it captured, and the next attempt must
+// not start from it.
+func TestRetryDropsFailedAttemptOutput(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{"structured", "stdout"} {
-		t.Run(kind, func(t *testing.T) {
+	fields := func(source string) map[string]ir.StepOutputEntry {
+		return map[string]ir.StepOutputEntry{"attempt": {
+			From: source, Decode: ir.StepOutputDecodeJSON, Select: ".attempt",
+		}}
+	}
+	stdout := func(cmd *outputTestExecutor) io.Writer { return cmd.stdout }
+	stderr := func(cmd *outputTestExecutor) io.Writer { return cmd.stderr }
+	for _, tc := range []struct {
+		name   string
+		step   ir.Step
+		stream func(*outputTestExecutor) io.Writer
+	}{
+		{"Stdout", ir.Step{StructuredOutput: fields(ir.StepOutputSourceStdout)}, stdout},
+		{"StdoutOutputs", ir.Step{StdoutOutputs: &ir.StepOutputsConfig{Fields: fields(ir.StepOutputSourceStdout)}}, stdout},
+		{"Stderr", ir.Step{StructuredOutput: fields(ir.StepOutputSourceStderr)}, stderr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			fields := map[string]ir.StepOutputEntry{"attempt": {
-				From: ir.StepOutputSourceStdout, Decode: ir.StepOutputDecodeJSON, Select: ".attempt",
-			}}
-			step := ir.Step{}
-			if kind == "structured" {
-				step.StructuredOutput = fields
-			} else {
-				step.StdoutOutputs = &ir.StepOutputsConfig{Fields: fields}
-			}
-			node := NodeWithData(NodeData{Step: step})
+			node := NodeWithData(NodeData{Step: tc.step})
 			node.outputs.stdoutWriter = io.Discard
+			node.outputs.stderrWriter = io.Discard
 			t.Cleanup(func() { require.NoError(t, node.outputs.closeResources()) })
 			ctx := structuredOutputTestContext(t, nil, t.TempDir())
 			cmd := &outputTestExecutor{}
 
 			for attempt, failure := range []error{errors.New("exit status 1"), nil} {
 				require.NoError(t, node.outputs.setupExecutorIO(ctx, cmd, node.NodeData()))
-				_, err := fmt.Fprintf(cmd.stdout, "{\"attempt\":\"%d\"}\n", attempt+1)
+				_, err := fmt.Fprintf(tc.stream(cmd), "{\"attempt\":\"%d\"}\n", attempt+1)
 				require.NoError(t, err)
 				node.SetError(failure)
 				require.NoError(t, node.captureOutput(ctx))
