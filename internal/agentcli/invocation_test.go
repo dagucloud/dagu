@@ -80,6 +80,16 @@ func TestFlags(t *testing.T) {
 		assert.Equal(t, []string{"--model", "sonnet", "--max-turns", "007", "--model=x y"}, flags)
 	})
 
+	// dsh reads its launcher options, such as --patch, only before the
+	// first option of the app, such as --model.
+	t.Run("args_follow_leading_options", func(t *testing.T) {
+		flags := registry["deepseek"].Harness.Flags(map[string]any{
+			"model": "m",
+			"args":  []string{"--patch", "x.json"},
+		})
+		assert.Equal(t, []string{"--patch", "x.json", "--model", "m"}, flags)
+	})
+
 	t.Run("definition_overrides_flag_tokens", func(t *testing.T) {
 		flags := Custom(&ir.HarnessDefinition{
 			FlagStyle:   ir.HarnessFlagStyleSingleDash,

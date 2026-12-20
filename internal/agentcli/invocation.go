@@ -130,8 +130,10 @@ func (inv Invocation) Args(a Attempt, prompt, script string) ([]string, []byte, 
 
 // Flags returns the options as arguments of the CLI: those of LeadingKeys
 // first, then the others in the order of their keys, then the strings of
-// args as written. A key that Dagu reads itself passes nothing. Each value
-// becomes:
+// args as written. For a CLI with LeadingKeys, the strings of args come
+// right after the options of LeadingKeys instead, since args can hold an
+// option that the CLI reads only there. A key that Dagu reads itself passes
+// nothing. Each value becomes:
 //   - true: the flag alone; false: nothing
 //   - a string: the flag and the string; "": nothing
 //   - a number: the flag and the number
@@ -144,15 +146,23 @@ func (inv Invocation) Flags(options map[string]any) []string {
 		}
 	}
 	sort.Strings(rest)
-	var keys []string
+	var leading []string
 	for _, key := range inv.LeadingKeys {
 		if _, ok := options[key]; ok {
-			keys = append(keys, key)
+			leading = append(leading, key)
 		}
 	}
-	keys = append(keys, rest...)
+	literal, _ := options[ir.HarnessArgsKey].([]string)
+	args := appendFlags(nil, inv, options, leading)
+	if len(inv.LeadingKeys) > 0 {
+		return appendFlags(append(args, literal...), inv, options, rest)
+	}
+	return append(appendFlags(args, inv, options, rest), literal...)
+}
 
-	var args []string
+// appendFlags appends to args the flags of keys, keys of options, as Flags
+// spells them.
+func appendFlags(args []string, inv Invocation, options map[string]any, keys []string) []string {
 	for _, key := range keys {
 		flag := inv.flagOf(key)
 		switch v := options[key].(type) {
@@ -202,8 +212,7 @@ func (inv Invocation) Flags(options map[string]any) []string {
 			}
 		}
 	}
-	literal, _ := options[ir.HarnessArgsKey].([]string)
-	return append(args, literal...)
+	return args
 }
 
 func (inv Invocation) flagOf(key string) string {

@@ -162,7 +162,9 @@ steps:
 ```
 
 runs `claude -p "Summarize the open issues." --model sonnet --max-turns 5
---verbose`.
+--verbose`. `deepseek` reads its launcher options, such as `--patch`, only
+before its other options, so for it the arguments come right after the
+flags of its launcher options, before the other flags.
 
 A config with `args`, which is the step's `with`, a `fallback` entry, or
 the DAG-level `harness:` defaults, holds no option of the CLI beside it.
