@@ -1921,75 +1921,19 @@ func TestSlowBootstrapRecheckEmitsHeartbeats(t *testing.T) {
 	assert.Contains(t, string(msg.data), `"state":"authorized"`)
 }
 
-// A permanently stalled initial snapshot fetch or recheck closes the stream at
-// BootstrapTimeout instead of keeping clients connected indefinitely via
-// heartbeats.
-func TestStalledBootstrapClosesStreamAtTimeout(t *testing.T) {
+// A first read that ignores cancellation, as a file read that storage holds
+// up, must not keep the session of a caller that left.
+func TestStalledBootstrapReleasesSessionOnLeave(t *testing.T) {
 	t.Parallel()
 
-	const (
-		heartbeat = 20 * time.Millisecond
-		timeout   = 75 * time.Millisecond
-	)
-	mux := NewMultiplexer(StreamConfig{
-		HeartbeatInterval: heartbeat,
-		BootstrapTimeout:  timeout,
-	}, nil)
-	t.Cleanup(mux.Shutdown)
-	mux.SetRefreshMode(TopicTypeDAG, TopicRefreshModeOnDemand)
-	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
-	mux.RegisterFetcher(TopicTypeDAG, func(ctx context.Context, _ string) (any, error) {
-		select {
-		case <-release:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-		return map[string]string{"state": "late"}, nil
-	})
-
-	handler := NewMultiplexHandler(mux, nil, nil)
-	server := httptest.NewServer(http.HandlerFunc(handler.HandleStream))
-	t.Cleanup(server.Close)
-
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/stream?topic=dag:hung", nil)
-	require.NoError(t, err)
-	resp, err := server.Client().Do(req)
-	require.NoError(t, err)
-	defer func() { _ = resp.Body.Close() }()
-	require.Equal(t, http.StatusOK, resp.StatusCode)
-
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	text := string(body)
-	assert.Contains(t, text, "event: control\n")
-	assert.NotContains(t, text, "event: message\n")
-}
-
-// Even when a polling topic's background fetch ignores cancellation and stays
-// blocked, hitting BootstrapTimeout closes the HTTP response and releases the
-// session slot promptly instead of waiting for topic retirement.
-func TestStalledPollingBootstrapClosesStreamAtTimeout(t *testing.T) {
-	t.Parallel()
-
-	const (
-		heartbeat = 20 * time.Millisecond
-		timeout   = 75 * time.Millisecond
-	)
-	mux := NewMultiplexer(StreamConfig{
-		HeartbeatInterval: heartbeat,
-		BootstrapTimeout:  timeout,
-	}, nil)
+	mux := NewMultiplexer(StreamConfig{HeartbeatInterval: 20 * time.Millisecond}, nil)
 	t.Cleanup(mux.Shutdown)
 	mux.SetRefreshMode(TopicTypeDAGRunLogs, TopicRefreshModePolling)
 
-	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
+	started, release := make(chan struct{}), make(chan struct{})
+	var startOnce sync.Once
 	mux.RegisterFetcher(TopicTypeDAGRunLogs, func(_ context.Context, _ string) (any, error) {
-		// Deliberately ignore ctx.Done() to model a synchronous file read
-		// that cannot exit until the underlying I/O returns.
+		startOnce.Do(func() { close(started) })
 		<-release
 		return map[string]string{"log": "late"}, nil
 	})
@@ -1997,25 +1941,30 @@ func TestStalledPollingBootstrapClosesStreamAtTimeout(t *testing.T) {
 	handler := NewMultiplexHandler(mux, nil, nil)
 	server := httptest.NewServer(http.HandlerFunc(handler.HandleStream))
 	t.Cleanup(server.Close)
+	// The read ends before the server closes, which waits for its handlers.
+	t.Cleanup(func() { close(release) })
 
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer cancel()
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/stream?topic=dagrunlogs:demo/r1", nil)
 	require.NoError(t, err)
 	resp, err := server.Client().Do(req)
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Equal(t, "control", readTestFrame(t, bufio.NewReader(resp.Body)).event)
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first read did not start")
+	}
 
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	assert.Contains(t, string(body), "event: control\n")
-	assert.NotContains(t, string(body), "event: message\n")
-
-	mux.mu.RLock()
-	remainingSessions := len(mux.sessions)
-	mux.mu.RUnlock()
-	assert.Zero(t, remainingSessions, "session slot must be released before blocked poll returns")
+	leave()
+	require.Eventually(t, func() bool {
+		mux.mu.RLock()
+		defer mux.mu.RUnlock()
+		return len(mux.sessions) == 0
+	}, 5*time.Second, 10*time.Millisecond, "the session must close before the read returns")
 }
 
 // Topic errors cannot be dropped as stale snapshots are, so a stream whose

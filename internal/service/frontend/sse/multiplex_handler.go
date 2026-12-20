@@ -128,8 +128,8 @@ func (h *MultiplexHandler) HandleStream(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if !h.bootstrapWithHeartbeats(ctx, result.session, lastEventID, result.topics) {
-		// A first read that outlasted the bootstrap may still hold a topic,
-		// so the stream ends without waiting for it.
+		// A first read that storage holds up may still hold a topic, so the
+		// stream ends without waiting for it.
 		remove = h.mux.removeSessionAsync
 		return
 	}
@@ -137,15 +137,13 @@ func (h *MultiplexHandler) HandleStream(w http.ResponseWriter, r *http.Request) 
 }
 
 // bootstrapWithHeartbeats queues the first snapshots of topics on session and
-// writes heartbeats while they are read. It reports whether the stream may
-// serve them: not when the caller no longer authenticates, ctx ends, or the
-// reads outlast the bootstrap timeout.
+// writes heartbeats for as long as they are read. It reports whether the
+// stream may serve them: not when the caller no longer authenticates or ctx
+// ends.
 func (h *MultiplexHandler) bootstrapWithHeartbeats(ctx context.Context, session *streamSession, lastEventID uint64, topics []*multiplexTopic) bool {
 	if len(topics) == 0 {
 		return true
 	}
-	ctx, cancel := context.WithTimeout(ctx, h.mux.bootstrapTimeout)
-	defer cancel()
 	// The reads run apart so that this goroutine, the stream's only writer,
 	// keeps writing heartbeats.
 	done := make(chan bool, 1)
