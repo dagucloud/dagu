@@ -438,14 +438,7 @@ func runSyncCleanup(ctx *Context, _ []string) error {
 			return fmt.Errorf("failed to get sync status: %w", err)
 		}
 
-		var missing []string
-		for id, itemState := range status.Items {
-			if itemState.Status == gitsync.StatusMissing {
-				missing = append(missing, id)
-			}
-		}
-		slices.Sort(missing)
-
+		missing := settledMissingItems(status.Items)
 		if len(missing) == 0 {
 			fmt.Println("No missing sync items to clean up")
 			return nil
@@ -532,13 +525,7 @@ func runSyncDelete(ctx *Context, args []string) error {
 			if err != nil {
 				return fmt.Errorf("failed to get sync status: %w", err)
 			}
-			var missing []string
-			for id, itemState := range status.Items {
-				if itemState.Status == gitsync.StatusMissing {
-					missing = append(missing, id)
-				}
-			}
-			slices.Sort(missing)
+			missing := settledMissingItems(status.Items)
 			if len(missing) == 0 {
 				fmt.Println("No missing sync items to delete")
 				return nil
@@ -654,7 +641,7 @@ func runSyncMove(ctx *Context, args []string) error {
 		}
 		fmt.Printf("Would move:\n")
 		fmt.Printf("  - %s → %s (%s, currently %s)\n", oldID, newID, mode, oldState.Status)
-		if !force && oldState.Status == gitsync.StatusConflict {
+		if !force && inSyncConflict(oldState) {
 			fmt.Println("\nNote: source has conflict status; use --force to allow move")
 		}
 		return nil
@@ -814,4 +801,25 @@ func newSyncService(ctx *Context) (gitsync.Service, error) {
 		opts = append(opts, gitsync.WithExcludedPaths(func(*gitsync.Config) ([]string, error) { return excluded, nil }))
 	}
 	return gitsync.NewService(syncCfg, ctx.Config.Paths.DAGsDir, ctx.Config.Paths.WikiDir, ctx.Config.Paths.CalendarsDir, ctx.Config.Paths.DataDir, opts...), nil
+}
+
+// inSyncConflict reports whether itemState is a conflict, also one whose
+// file was deleted here, which keeps the status missing.
+func inSyncConflict(itemState *gitsync.SyncItemState) bool {
+	return itemState.Status == gitsync.StatusConflict ||
+		(itemState.Status == gitsync.StatusMissing && itemState.PreviousStatus == string(gitsync.StatusConflict))
+}
+
+// settledMissingItems returns the sorted IDs of the missing items that a
+// cleanup or a delete of every missing item takes. A deletion in conflict
+// waits for a decision of its own.
+func settledMissingItems(items map[string]*gitsync.SyncItemState) []string {
+	var ids []string
+	for id, itemState := range items {
+		if itemState.Status == gitsync.StatusMissing && !inSyncConflict(itemState) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }

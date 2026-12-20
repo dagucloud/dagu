@@ -100,3 +100,18 @@ func TestSyncConnectionsOff(t *testing.T) {
 	_, err = newSyncService(ctx)
 	require.ErrorIs(t, err, connection.ErrDisabled)
 }
+
+// The dry runs of cleanup and delete --all-missing list what the server
+// takes, which leaves deletions in conflict.
+func TestSettledMissingItems(t *testing.T) {
+	t.Parallel()
+
+	items := map[string]*gitsync.SyncItemState{
+		"b":        {Status: gitsync.StatusMissing, PreviousStatus: string(gitsync.StatusSynced)},
+		"a":        {Status: gitsync.StatusMissing, PreviousStatus: string(gitsync.StatusModified)},
+		"conflict": {Status: gitsync.StatusMissing, PreviousStatus: string(gitsync.StatusConflict)},
+		"synced":   {Status: gitsync.StatusSynced},
+	}
+
+	assert.Equal(t, []string{"a", "b"}, settledMissingItems(items))
+}
