@@ -8632,12 +8632,12 @@ export interface components {
             error?: string;
         };
         /**
-         * @description Progress of an upgrade started from the web UI:
+         * @description Progress of an upgrade started from the web UI or MCP:
          *     - idle: no upgrade has started.
          *     - downloading: the release is downloading.
          *     - installing: the release is verified and replaces the binary.
          *     - restarting: Dagu exits so its service restarts it with the new binary.
-         *     - failed: the upgrade stopped; error says why, and the binary is unchanged.
+         *     - failed: the upgrade stopped; error says why. The previous binary stays in place unless error says restoring it failed.
          *
          * @enum {string}
          */

@@ -39,6 +39,9 @@ func (svc *Service) startUpgrade(ctx context.Context) (*mcpsdk.CallToolResult, m
 // upgradeStartedMessage tells the caller what happens after the upgrade
 // starts, since the restart ends the call's session.
 func upgradeStartedMessage(status daguapi.SelfUpgradeStatus) string {
+	if status.State == daguapi.SelfUpgradeStateFailed {
+		return "The upgrade failed before it installed anything; upgrade.error says why. Dagu keeps running this version."
+	}
 	runs := "runs in progress keep running."
 	if status.RestartStopsRuns != nil && *status.RestartStopsRuns {
 		runs = "the restart also ends runs in progress."
