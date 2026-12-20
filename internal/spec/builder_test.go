@@ -869,6 +869,64 @@ steps:
 `))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "exit code 3 already fails the step")
+
+	// A step that fans out writes only a summary of its runs, so fail_on.output
+	// is refused there, while fail_on.exit_code still judges the step.
+	for _, tc := range []struct {
+		name    string
+		yaml    string
+		message string
+	}{
+		{
+			name: "Parallel",
+			yaml: `
+steps:
+  - action: dag.run
+    with:
+      dag: child
+    parallel:
+      items: [a]
+    fail_on:
+      output: failed
+`,
+			message: "a step with parallel writes only a summary",
+		},
+		{
+			name: "Foreach",
+			yaml: `
+type: graph
+steps:
+  - id: each
+    foreach:
+      items: [a]
+      steps:
+        - id: show
+          run: echo ok
+    fail_on:
+      output: failed
+`,
+			message: "a step with foreach writes only a summary",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := spec.LoadYAML(context.Background(), []byte(tc.yaml))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.message)
+		})
+	}
+
+	dag, err = spec.LoadYAML(context.Background(), []byte(`
+steps:
+  - action: dag.run
+    with:
+      dag: child
+    parallel:
+      items: [a]
+    fail_on:
+      exit_code: 0
+`))
+	require.NoError(t, err)
+	assert.Equal(t, []int{0}, dag.Steps[0].FailOn.ExitCode)
 }
 
 func TestBuildStepRetryPolicy(t *testing.T) {

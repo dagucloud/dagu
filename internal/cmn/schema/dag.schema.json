@@ -2672,6 +2672,19 @@
         },
         {
           "if": {
+            "anyOf": [
+              { "required": ["parallel"] },
+              { "required": ["foreach"] }
+            ]
+          },
+          "then": {
+            "properties": {
+              "fail_on": { "not": { "required": ["output"] } }
+            }
+          }
+        },
+        {
+          "if": {
             "required": ["run"]
           },
           "then": {

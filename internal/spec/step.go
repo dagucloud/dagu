@@ -980,6 +980,18 @@ func buildStepFailOn(_ stepBuildContext, s *step) (ir.FailOn, error) {
 	}
 
 	output := s.FailOn.Output()
+	// A step that fans out writes only a summary of its runs, which a pattern
+	// would match in place of their output.
+	if len(output) > 0 {
+		switch {
+		case s.Parallel != nil:
+			return ir.FailOn{}, ir.NewValidationError("fail_on.output", output,
+				fmt.Errorf("a step with parallel writes only a summary of its child runs; set fail_on.output in the child DAG"))
+		case s.Foreach != nil:
+			return ir.FailOn{}, ir.NewValidationError("fail_on.output", output,
+				fmt.Errorf("a step with foreach writes only a summary of its item bodies; set fail_on.output on its body steps"))
+		}
+	}
 	for _, pattern := range output {
 		if err := validateLogPattern(pattern); err != nil {
 			return ir.FailOn{}, ir.NewValidationError("fail_on.output", pattern,
