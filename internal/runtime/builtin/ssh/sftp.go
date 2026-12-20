@@ -319,11 +319,23 @@ func (e *sftpExecutor) download(ctx context.Context, sftpClient *sftp.Client) er
 	if info.IsDir() {
 		return e.downloadDir(ctx, sftpClient, e.source, e.destination)
 	}
-	return e.downloadFile(ctx, sftpClient, e.source, e.destination)
+
+	// Ensure local directory exists
+	localDir := filepath.Dir(e.destination)
+	if err := os.MkdirAll(localDir, 0o755); err != nil { //nolint:gosec // a directory for the step's output keeps the usual mode
+		return fmt.Errorf("failed to create local directory %s: %w", localDir, err)
+	}
+	root, err := os.OpenRoot(localDir)
+	if err != nil {
+		return fmt.Errorf("failed to open local directory %s: %w", localDir, err)
+	}
+	defer func() { _ = root.Close() }()
+	return e.downloadFile(ctx, sftpClient, e.source, e.destination, root)
 }
 
-// downloadFile downloads a single file.
-func (e *sftpExecutor) downloadFile(ctx context.Context, sftpClient *sftp.Client, remotePath, localPath string) error {
+// downloadFile downloads a single file to localPath, which lies in root. Any
+// mode change it makes to replace an existing file goes through root.
+func (e *sftpExecutor) downloadFile(ctx context.Context, sftpClient *sftp.Client, remotePath, localPath string, root *os.Root) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -345,21 +357,19 @@ func (e *sftpExecutor) downloadFile(ctx context.Context, sftpClient *sftp.Client
 		return fmt.Errorf("failed to stat remote file: %w", err)
 	}
 
-	// Ensure local directory exists
-	localDir := filepath.Dir(localPath)
-	if err := os.MkdirAll(localDir, 0o755); err != nil { //nolint:gosec // a directory for the step's output keeps the usual mode
-		return fmt.Errorf("failed to create local directory %s: %w", localDir, err)
-	}
-
 	// An earlier download may have left the file read-only. A regular file is
 	// replaced all the same, and gets its mode back if the replacement fails.
 	// Lstat leaves the target of a symlink as it is.
+	name, err := rootName(root, localPath)
+	if err != nil {
+		return err
+	}
 	var replaced bool
-	if existing, err := os.Lstat(localPath); err == nil && existing.Mode().IsRegular() &&
-		addOwnerPerm(localPath, existing.Mode(), 0o200) {
+	if existing, err := root.Lstat(name); err == nil && existing.Mode().IsRegular() &&
+		addOwnerPerm(root, name, existing.Mode(), 0o200) {
 		defer func() {
 			if !replaced {
-				_ = os.Chmod(localPath, existing.Mode())
+				_ = root.Chmod(name, existing.Mode())
 			}
 		}()
 	}
@@ -399,14 +409,21 @@ func (e *sftpExecutor) downloadDir(ctx context.Context, sftpClient *sftp.Client,
 
 	// Each directory is writable while the download fills it. When the walk
 	// ends, even after a failure, each one takes its final mode, deepest
-	// first. A retry or a later download makes it writable again.
+	// first. A retry or a later download makes it writable again. Every mode
+	// change goes through root, the local copy of remoteDir, which refuses a
+	// path that leaves it through a symlink.
+	var root *os.Root
 	var dirs []dirMode
 	defer func() {
+		if root == nil {
+			return
+		}
 		for _, dir := range slices.Backward(dirs) {
-			if err := os.Chmod(dir.path, dir.mode); err != nil {
+			if err := root.Chmod(dir.name, dir.mode); err != nil {
 				logger.Warn(ctx, "Failed to set local directory permissions", tag.Error(err))
 			}
 		}
+		_ = root.Close()
 	}()
 
 	walker := sftpClient.Walk(remoteDir)
@@ -426,30 +443,31 @@ func (e *sftpExecutor) downloadDir(ctx context.Context, sftpClient *sftp.Client,
 			return err
 		}
 
-		if info.IsDir() {
-			final, err := prepareDownloadDir(localPath, info.Mode())
-			if err != nil {
-				return err
-			}
-			if final != nil {
-				dirs = append(dirs, *final)
-			}
-			continue
+		var final *dirMode
+		switch {
+		case root == nil:
+			// The walk starts at remoteDir itself.
+			root, final, err = openDownloadRoot(remoteDir, localPath, info)
+		case info.IsDir():
+			final, err = prepareDownloadDir(root, localPath, info.Mode())
+		default:
+			err = e.downloadFile(ctx, sftpClient, remotePath, localPath, root)
 		}
-
-		// Download file
-		if err := e.downloadFile(ctx, sftpClient, remotePath, localPath); err != nil {
+		if err != nil {
 			return err
+		}
+		if final != nil {
+			dirs = append(dirs, *final)
 		}
 	}
 
 	return nil
 }
 
-// dirMode is the mode a downloaded directory takes once its entries are
-// written.
+// dirMode is the mode that the directory name of a download's root takes once
+// its entries are written.
 type dirMode struct {
-	path string
+	name string
 	mode os.FileMode
 }
 
@@ -457,71 +475,92 @@ type dirMode struct {
 // download writes its entries.
 const ownerPerm os.FileMode = 0o700
 
-// prepareDownloadDir makes localPath a directory that the download can write
-// into, for a remote directory of the given mode. It returns the mode the
-// directory takes once its entries are written, or nil when it keeps its
-// current mode. A directory the download creates loses the owner permissions
-// that the remote mode denies, and an existing directory keeps the mode it had.
-func prepareDownloadDir(localPath string, mode os.FileMode) (*dirMode, error) {
-	info, err := os.Lstat(localPath)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return createDownloadDir(localPath, mode)
-	case err == nil && info.IsDir():
-		return unlockDownloadDir(localPath, info.Mode()), nil
+// openDownloadRoot prepares localDir for the remote directory remoteDir, as
+// prepareDownloadDir prepares the directories below it, and opens it as the
+// root of the download. The walk does not follow a symlink at remoteDir, so
+// one is refused instead of downloaded as an empty directory.
+func openDownloadRoot(remoteDir, localDir string, info fs.FileInfo) (*os.Root, *dirMode, error) {
+	if !info.IsDir() {
+		return nil, nil, fmt.Errorf("remote %s is not a directory", remoteDir)
 	}
-	// Anything else, such as a symlink, is used as it is and never unlocked:
-	// MkdirAll accepts a path that resolves to a directory and reports any
-	// other.
-	if err := os.MkdirAll(localPath, mode|ownerPerm); err != nil {
-		return nil, fmt.Errorf("failed to create local directory %s: %w", localPath, err)
+	mode := info.Mode()
+	before, lstatErr := os.Lstat(localDir)
+	if err := os.MkdirAll(localDir, mode|ownerPerm); err != nil {
+		return nil, nil, fmt.Errorf("failed to create local directory %s: %w", localDir, err)
 	}
-	return nil, nil
-}
-
-// createDownloadDir creates the local directory localPath for a remote
-// directory of the given mode, with full owner permissions. It returns the
-// mode the directory takes afterwards, or nil when it keeps its mode: the
-// remote mode grants the owner full permissions, or the system is Windows,
-// which does not restrict directories by mode.
-func createDownloadDir(localPath string, mode os.FileMode) (*dirMode, error) {
-	if err := os.MkdirAll(localPath, mode|ownerPerm); err != nil {
-		return nil, fmt.Errorf("failed to create local directory %s: %w", localPath, err)
-	}
-	denied := ownerPerm &^ mode.Perm()
-	if denied == 0 || goruntime.GOOS == "windows" {
-		return nil, nil
-	}
-	// The created mode already reflects the umask, so only the owner
-	// permissions added for the download are removed.
-	created, err := os.Stat(localPath)
+	root, err := os.OpenRoot(localDir)
 	if err != nil {
-		return nil, fmt.Errorf("failed to stat local directory %s: %w", localPath, err)
+		return nil, nil, fmt.Errorf("failed to open local directory %s: %w", localDir, err)
 	}
-	return &dirMode{path: localPath, mode: created.Mode() &^ denied}, nil
+	return root, readyDownloadDir(root, ".", mode, before, lstatErr), nil
 }
 
-// unlockDownloadDir gives the existing directory localPath of the given mode
-// full owner permissions. It returns the mode to restore afterwards, or nil
-// when its mode did not change: it already grants the owner full
-// permissions, it cannot be changed, or the system is Windows, which does not
-// restrict directories by mode.
-func unlockDownloadDir(localPath string, mode os.FileMode) *dirMode {
-	if goruntime.GOOS == "windows" || !addOwnerPerm(localPath, mode, ownerPerm) {
+// prepareDownloadDir makes localPath, which lies in root, a directory that the
+// download can write into, for a remote directory of the given mode. It
+// returns the mode the directory takes once its entries are written, or nil
+// when it keeps its current mode.
+func prepareDownloadDir(root *os.Root, localPath string, mode os.FileMode) (*dirMode, error) {
+	name, err := rootName(root, localPath)
+	if err != nil {
+		return nil, err
+	}
+	before, lstatErr := root.Lstat(name)
+	if err := os.MkdirAll(localPath, mode|ownerPerm); err != nil {
+		return nil, fmt.Errorf("failed to create local directory %s: %w", localPath, err)
+	}
+	return readyDownloadDir(root, name, mode, before, lstatErr), nil
+}
+
+// readyDownloadDir lets the download write into the directory name of root,
+// for a remote directory of the given mode. before and lstatErr are what
+// Lstat reported on name before the download made sure it exists. It returns
+// the mode the directory takes once its entries are written, or nil when it
+// keeps its mode. A directory the download created loses the owner
+// permissions that the remote mode denies. An existing directory has full
+// owner permissions until then and its own mode afterwards. Anything else,
+// such as a symlink or a path that leaves root, keeps its mode, as does every
+// directory on Windows, which does not restrict directories by mode.
+func readyDownloadDir(root *os.Root, name string, mode os.FileMode, before fs.FileInfo, lstatErr error) *dirMode {
+	if goruntime.GOOS == "windows" {
 		return nil
 	}
-	return &dirMode{path: localPath, mode: mode}
+	switch {
+	case errors.Is(lstatErr, fs.ErrNotExist):
+		denied := ownerPerm &^ mode.Perm()
+		if denied == 0 {
+			return nil
+		}
+		// The created mode already reflects the umask, so only the owner
+		// permissions added for the download are removed.
+		created, err := root.Stat(name)
+		if err != nil {
+			return nil
+		}
+		return &dirMode{name: name, mode: created.Mode() &^ denied}
+	case lstatErr == nil && before.IsDir() && addOwnerPerm(root, name, before.Mode(), ownerPerm):
+		return &dirMode{name: name, mode: before.Mode()}
+	}
+	return nil
 }
 
 // addOwnerPerm adds the owner permissions perm to the existing entry name of
-// the given mode, and reports whether its mode changed. A failed change is no
-// error: the entry may still be writable through its group or an ACL, and
-// the write that follows decides.
-func addOwnerPerm(name string, mode, perm os.FileMode) bool {
+// root, whose mode is mode, and reports whether its mode changed. A failed
+// change is no error: the entry may still be writable through its group or
+// an ACL, and the write that follows decides.
+func addOwnerPerm(root *os.Root, name string, mode, perm os.FileMode) bool {
 	if mode.Perm()&perm == perm {
 		return false
 	}
-	return os.Chmod(name, mode|perm) == nil
+	return root.Chmod(name, mode|perm) == nil
+}
+
+// rootName returns the name of localPath, a path below root, in root.
+func rootName(root *os.Root, localPath string) (string, error) {
+	name, err := filepath.Rel(root.Name(), localPath)
+	if err != nil {
+		return "", fmt.Errorf("local path %s is not in %s: %w", localPath, root.Name(), err)
+	}
+	return name, nil
 }
 
 // downloadPath returns where the entry remotePath of a download of the remote

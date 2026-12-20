@@ -136,6 +136,64 @@ func TestDownloadDirReadOnlySymlinkTarget(t *testing.T) {
 	assert.Equal(t, os.FileMode(0o555), info.Mode().Perm())
 }
 
+// A download never unlocks what it reaches through a symlink that leaves the
+// destination: a read-only directory or file below the symlink's target
+// makes the download fail and stays as it was.
+func TestDownloadDirBelowSymlink(t *testing.T) {
+	t.Parallel()
+	skipAsRoot(t)
+
+	t.Run("Dir", func(t *testing.T) {
+		t.Parallel()
+		remote := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(remote, "link", "sub"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(remote, "link", "sub", "a.txt"), []byte("a"), 0o644))
+		dest, target := symlinkDest(t)
+		sub := filepath.Join(target, "sub")
+		require.NoError(t, os.Mkdir(sub, 0o755))
+		require.NoError(t, os.Chmod(sub, 0o555))
+		t.Cleanup(func() { _ = os.Chmod(sub, 0o755) })
+
+		e := &sftpExecutor{stdout: io.Discard, stderr: io.Discard}
+		require.Error(t, e.downloadDir(t.Context(), newTestSFTPClient(t), remote, dest))
+
+		assert.NoFileExists(t, filepath.Join(sub, "a.txt"))
+		info, err := os.Stat(sub)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o555), info.Mode().Perm())
+	})
+
+	t.Run("File", func(t *testing.T) {
+		t.Parallel()
+		remote := t.TempDir()
+		require.NoError(t, os.Mkdir(filepath.Join(remote, "link"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(remote, "link", "a.txt"), []byte("new"), 0o644))
+		dest, target := symlinkDest(t)
+		file := filepath.Join(target, "a.txt")
+		require.NoError(t, os.WriteFile(file, []byte("old"), 0o644))
+		require.NoError(t, os.Chmod(file, 0o444))
+
+		e := &sftpExecutor{stdout: io.Discard, stderr: io.Discard}
+		require.Error(t, e.downloadDir(t.Context(), newTestSFTPClient(t), remote, dest))
+
+		got, err := os.ReadFile(file)
+		require.NoError(t, err)
+		assert.Equal(t, "old", string(got))
+		info, err := os.Stat(file)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o444), info.Mode().Perm())
+	})
+}
+
+// symlinkDest returns a destination whose entry "link" is a symlink to
+// target, a directory outside the destination.
+func symlinkDest(t *testing.T) (dest, target string) {
+	t.Helper()
+	dest, target = t.TempDir(), t.TempDir()
+	require.NoError(t, os.Symlink(target, filepath.Join(dest, "link")))
+	return dest, target
+}
+
 // A download replaces a read-only local file that an earlier download left,
 // and the file takes the remote mode again.
 func TestDownloadFileReadOnlyLocalFile(t *testing.T) {
@@ -149,8 +207,8 @@ func TestDownloadFileReadOnlyLocalFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(local, []byte("old"), 0o644))
 	require.NoError(t, os.Chmod(local, 0o444))
 
-	e := &sftpExecutor{stdout: io.Discard, stderr: io.Discard}
-	require.NoError(t, e.downloadFile(t.Context(), newTestSFTPClient(t), remote, local))
+	e := &sftpExecutor{source: remote, destination: local, stdout: io.Discard, stderr: io.Discard}
+	require.NoError(t, e.download(t.Context(), newTestSFTPClient(t)))
 
 	got, err := os.ReadFile(local)
 	require.NoError(t, err)
@@ -172,8 +230,11 @@ func TestDownloadFileFailureKeepsMode(t *testing.T) {
 	require.NoError(t, os.WriteFile(local, []byte("old"), 0o644))
 	require.NoError(t, os.Chmod(local, 0o444))
 
+	root, err := os.OpenRoot(filepath.Dir(local))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = root.Close() })
 	e := &sftpExecutor{stdout: io.Discard, stderr: io.Discard}
-	require.Error(t, e.downloadFile(t.Context(), newTestSFTPClient(t), remote, local))
+	require.Error(t, e.downloadFile(t.Context(), newTestSFTPClient(t), remote, local, root))
 
 	info, err := os.Stat(local)
 	require.NoError(t, err)
@@ -195,8 +256,8 @@ func TestDownloadFileReadOnlySymlinkTarget(t *testing.T) {
 	local := filepath.Join(dir, "a.txt")
 	require.NoError(t, os.Symlink(target, local))
 
-	e := &sftpExecutor{stdout: io.Discard, stderr: io.Discard}
-	require.Error(t, e.downloadFile(t.Context(), newTestSFTPClient(t), remote, local))
+	e := &sftpExecutor{source: remote, destination: local, stdout: io.Discard, stderr: io.Discard}
+	require.Error(t, e.download(t.Context(), newTestSFTPClient(t)))
 
 	got, err := os.ReadFile(target)
 	require.NoError(t, err)
