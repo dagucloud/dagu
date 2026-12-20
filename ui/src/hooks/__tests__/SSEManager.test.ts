@@ -1135,7 +1135,7 @@ describe('SSEManager', () => {
       manager.disposeAll();
     });
 
-    it('reconnects an older server without heartbeatIntervalMs after long hide', () => {
+    it('judges an older server without heartbeatIntervalMs by how long the tab was hidden', () => {
       const manager = new SSEManager();
       const unsubscribe = manager.subscribeTopic(
         'dagruns:status=1',
@@ -1154,7 +1154,14 @@ describe('SSEManager', () => {
       vi.advanceTimersByTime(60000);
       expect(MockEventSource.instances).toHaveLength(1);
 
-      // Returning after being hidden >= 15s forces a clean resync.
+      // Its heartbeats are invisible, so a minute without messages does not
+      // make a short hide reconnect.
+      setVisibilityState('hidden');
+      vi.advanceTimersByTime(1000);
+      setVisibilityState('visible');
+      expect(MockEventSource.instances).toHaveLength(1);
+
+      // Returning after being hidden >= 15s reconnects.
       setVisibilityState('hidden');
       vi.advanceTimersByTime(20000);
       setVisibilityState('visible');

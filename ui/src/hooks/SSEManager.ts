@@ -441,19 +441,14 @@ export class SSEManager {
       if (!conn.eventSource) {
         continue;
       }
-      const staleThreshold =
+      // A server that advertises no heartbeat interval sends heartbeats no
+      // listener sees, so its stream is judged by how long the tab was hidden.
+      const stale =
         conn.heartbeatIntervalMs > 0
-          ? conn.heartbeatIntervalMs + HEARTBEAT_RESUME_GRACE_MS
-          : DEFAULT_RESUME_STALE_MS;
-      const silentFor =
-        conn.lastActivityAt > 0
-          ? Math.max(0, now - conn.lastActivityAt)
-          : hiddenDuration;
-      if (
-        silentFor >= staleThreshold ||
-        (conn.heartbeatIntervalMs <= 0 &&
-          hiddenDuration >= DEFAULT_RESUME_STALE_MS)
-      ) {
+          ? now - conn.lastActivityAt >=
+            conn.heartbeatIntervalMs + HEARTBEAT_RESUME_GRACE_MS
+          : hiddenDuration >= DEFAULT_RESUME_STALE_MS;
+      if (stale) {
         this.reconnectFresh(conn);
       }
     }
