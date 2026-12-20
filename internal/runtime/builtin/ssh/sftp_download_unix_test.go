@@ -47,14 +47,12 @@ func TestDownloadDirReadOnlyRemoteDirectory(t *testing.T) {
 	info, err := os.Stat(dest)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o750), info.Mode().Perm())
-	info, err = os.Stat(filepath.Join(dest, "locked"))
-	require.NoError(t, err)
-	// Group and other permissions follow the umask.
-	assert.Equal(t, os.FileMode(0o500), info.Mode().Perm()&0o700)
+	assertOwnerPerm(t, filepath.Join(dest, "locked"), 0o500)
 }
 
-// A download that fails inside a read-only remote directory leaves the local
-// copy writable, so that a retry into the same destination finishes it.
+// A download that fails inside a read-only remote directory can be retried
+// into the same destination, which ends as if the first download had not
+// failed.
 func TestDownloadDirRetryAfterFailure(t *testing.T) {
 	t.Parallel()
 	skipAsRoot(t)
@@ -80,6 +78,47 @@ func TestDownloadDirRetryAfterFailure(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join(dest, "locked", "a.txt"))
 	require.NoError(t, err)
 	assert.Equal(t, "data", string(got))
+	assertOwnerPerm(t, filepath.Join(dest, "locked"), 0o500)
+}
+
+// A second download into the same destination writes into the read-only
+// directory that the first one left, and the directory keeps its mode.
+func TestDownloadDirAgain(t *testing.T) {
+	t.Parallel()
+	skipAsRoot(t)
+
+	remote := t.TempDir()
+	locked := filepath.Join(remote, "locked")
+	require.NoError(t, os.Mkdir(locked, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(locked, "a.txt"), []byte("a"), 0o644))
+	require.NoError(t, os.Chmod(locked, 0o555))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+
+	dest := t.TempDir()
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(dest, "locked"), 0o755) })
+	e := &sftpExecutor{stdout: io.Discard, stderr: io.Discard}
+	client := newTestSFTPClient(t)
+	require.NoError(t, e.downloadDir(t.Context(), client, remote, dest))
+
+	// The remote directory gains a file before the second download.
+	require.NoError(t, os.Chmod(locked, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(locked, "b.txt"), []byte("b"), 0o644))
+	require.NoError(t, os.Chmod(locked, 0o555))
+	require.NoError(t, e.downloadDir(t.Context(), client, remote, dest))
+
+	got, err := os.ReadFile(filepath.Join(dest, "locked", "b.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "b", string(got))
+	assertOwnerPerm(t, filepath.Join(dest, "locked"), 0o500)
+}
+
+// assertOwnerPerm asserts the owner permissions of path. Its group and other
+// permissions follow the umask.
+func assertOwnerPerm(t *testing.T, path string, want os.FileMode) {
+	t.Helper()
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, want, info.Mode().Perm()&0o700)
 }
 
 // skipAsRoot skips a test that relies on permission checks, which root
