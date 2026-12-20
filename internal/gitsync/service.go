@@ -4692,11 +4692,16 @@ func (s *serviceImpl) buildPullMessage(alreadyUpToDate bool, synced, deleted, co
 	return fmt.Sprintf("Synced %d and deleted %d sync item(s)", len(synced), len(deleted))
 }
 
-// computeStatusCounts computes the counts for each item status.
+// computeStatusCounts computes the counts for each item status. A deletion
+// in conflict counts as a conflict, which it needs the decision of.
 func computeStatusCounts(items map[string]*SyncItemState) StatusCounts {
 	var counts StatusCounts
 	for _, itemState := range items {
-		switch itemState.Status {
+		status := itemState.Status
+		if itemState.inConflict() {
+			status = StatusConflict
+		}
+		switch status {
 		case StatusSynced:
 			counts.Synced++
 		case StatusModified:

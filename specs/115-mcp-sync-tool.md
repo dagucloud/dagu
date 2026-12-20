@@ -118,6 +118,10 @@ Rules:
   `missing`, and when the branch changed it since, in content or execute
   bit, the item becomes a deletion in conflict. A pull therefore keeps the
   listed deletions of a call refused with `remote_ahead`.
+- A deletion in conflict keeps the status `missing`, and the status counts
+  and summary count it as a conflict. The git sync page lists it with the
+  conflicts and settles it with Discard, which restores the remote version,
+  or with a forced Delete.
 - `pull` with `mode: preview` fetches the branch and lists the items the
   remote changed since the clone's commit, each marked when the pull would
   keep it as a conflict: a local edit that differs from the remote version

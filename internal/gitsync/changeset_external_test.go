@@ -176,6 +176,13 @@ func TestPullKeepsDeletionOfRemoteEditAsConflict(t *testing.T) {
 	assert.Equal(t, "steps: [remote edit]\n", diff.RemoteContent)
 	require.NotNil(t, diff.BaseContent)
 	assert.Equal(t, "steps: []\n", *diff.BaseContent)
+	// The status counts it as the conflict it is, so the delete of every
+	// missing item, which leaves it out, is not offered for it.
+	status, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, gitsync.SummaryConflict, status.Summary)
+	assert.Equal(t, 1, status.Counts.Conflict)
+	assert.Zero(t, status.Counts.Missing)
 
 	_, err = env.svc.PublishChanges(env.ctx, gitsync.ChangeSet{Items: items, Message: "Delete a"})
 	conflict, ok := errors.AsType[*gitsync.ConflictError](err)
