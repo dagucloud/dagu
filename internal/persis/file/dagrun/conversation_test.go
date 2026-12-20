@@ -1,0 +1,254 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package dagrun
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const testConversationRunID = "run-1"
+
+func TestConversationKeep(t *testing.T) {
+	_, conv := setupConversation(t, 1<<20)
+
+	keepTurn(t, conv, whole("s.jsonl", "one\n"), whole("s/tool.txt", "result"))
+	assert.Equal(t, map[string]string{"s.jsonl": "one\n", "s/tool.txt": "result"}, readConversation(t, conv))
+
+	// The second turn appends to one file and rewrites the other.
+	head := keepTurn(t, conv, appended("s.jsonl", "two\n"), whole("s/tool.txt", "new"))
+	assert.Equal(t, 2, head.Turns)
+	assert.Nil(t, head.Active)
+	assert.Equal(t, map[string]string{"s.jsonl": "one\ntwo\n", "s/tool.txt": "new"}, readConversation(t, conv))
+
+	turns, err := conv.Turns(context.Background())
+	require.NoError(t, err)
+	require.Len(t, turns, 2)
+	assert.Equal(t, 1, turns[0].Number)
+	assert.Equal(t, 2, turns[1].Number)
+	assert.Equal(t, "reply 2", turns[1].Reply)
+}
+
+func TestConversationBusy(t *testing.T) {
+	ctx := context.Background()
+	_, conv := setupConversation(t, 1<<20)
+
+	first, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{AttemptID: "a1", Step: "chat"})
+	require.NoError(t, err)
+
+	running := func(context.Context, dagrun.ActiveTurn) (bool, error) { return false, nil }
+	_, err = conv.StartTurn(ctx, dagrun.StartTurnRequest{AttemptID: "a1", Step: "chat", Stale: running})
+	require.ErrorIs(t, err, dagrun.ErrConversationBusy)
+	assert.Contains(t, err.Error(), `"main"`)
+
+	// A turn whose attempt is gone is replaced, and keeping it fails.
+	var seen dagrun.ActiveTurn
+	gone := func(_ context.Context, active dagrun.ActiveTurn) (bool, error) {
+		seen = active
+		return true, nil
+	}
+	second, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{AttemptID: "a2", Step: "chat", Stale: gone})
+	require.NoError(t, err)
+	assert.Equal(t, "a1", seen.AttemptID)
+	assert.Equal(t, "a2", second.Active.AttemptID)
+
+	_, err = conv.KeepTurn(ctx, dagrun.KeepTurnRequest{TurnID: first.Active.ID, Files: []dagrun.ConversationFileUpdate{whole("s.jsonl", "lost")}})
+	require.ErrorIs(t, err, dagrun.ErrTurnNotActive)
+
+	_, err = conv.KeepTurn(ctx, dagrun.KeepTurnRequest{TurnID: second.Active.ID, Files: []dagrun.ConversationFileUpdate{whole("s.jsonl", "kept")}})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"s.jsonl": "kept"}, readConversation(t, conv))
+}
+
+func TestConversationRelease(t *testing.T) {
+	ctx := context.Background()
+	_, conv := setupConversation(t, 1<<20)
+	keepTurn(t, conv, whole("s.jsonl", "one\n"))
+
+	head, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{Step: "chat"})
+	require.NoError(t, err)
+	require.NoError(t, conv.ReleaseTurn(ctx, head.Active.ID))
+
+	_, err = conv.KeepTurn(ctx, dagrun.KeepTurnRequest{TurnID: head.Active.ID, Files: []dagrun.ConversationFileUpdate{appended("s.jsonl", "two\n")}})
+	require.ErrorIs(t, err, dagrun.ErrTurnNotActive)
+	require.ErrorIs(t, conv.ReleaseTurn(ctx, head.Active.ID), dagrun.ErrTurnNotActive)
+
+	after, err := conv.Head(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, after.Turns)
+	assert.Nil(t, after.Active)
+	assert.Equal(t, map[string]string{"s.jsonl": "one\n"}, readConversation(t, conv))
+}
+
+// A turn that wrote its bytes but never moved the head, as when its host
+// stopped, leaves bytes past the head. Readers and the next turn ignore them.
+func TestConversationCutsAtHead(t *testing.T) {
+	ctx := context.Background()
+	_, conv := setupConversation(t, 1<<20)
+	keepTurn(t, conv, whole("s.jsonl", "one\n"))
+
+	stored := conv.(*conversation)
+	appendRaw(t, stored.filePath(1, "s.jsonl"), "lost\n")
+	appendRaw(t, filepath.Join(stored.dir, conversationTurnsFile), `{"number":2,"reply":"lost"}`+"\n")
+
+	assert.Equal(t, map[string]string{"s.jsonl": "one\n"}, readConversation(t, conv))
+	turns, err := conv.Turns(ctx)
+	require.NoError(t, err)
+	require.Len(t, turns, 1)
+
+	keepTurn(t, conv, appended("s.jsonl", "two\n"))
+	assert.Equal(t, map[string]string{"s.jsonl": "one\ntwo\n"}, readConversation(t, conv))
+	turns, err = conv.Turns(ctx)
+	require.NoError(t, err)
+	require.Len(t, turns, 2)
+	assert.Equal(t, "reply 2", turns[1].Reply)
+}
+
+func TestConversationMaxSize(t *testing.T) {
+	ctx := context.Background()
+	_, conv := setupConversation(t, 10)
+	keepTurn(t, conv, whole("s.jsonl", "123456"))
+
+	for name, update := range map[string]dagrun.ConversationFileUpdate{
+		"Append":  appended("s.jsonl", "78901"),
+		"Whole":   whole("s.jsonl", "12345678901"),
+		"NewFile": whole("t.txt", "78901"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			head, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{Step: "chat"})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, conv.ReleaseTurn(ctx, head.Active.ID)) })
+
+			_, err = conv.KeepTurn(ctx, dagrun.KeepTurnRequest{TurnID: head.Active.ID, Files: []dagrun.ConversationFileUpdate{update}})
+			require.ErrorIs(t, err, dagrun.ErrConversationTooLarge)
+			assert.Contains(t, err.Error(), "10 bytes")
+
+			after, err := conv.Head(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, 1, after.Turns)
+			assert.Equal(t, head.Active, after.Active)
+			assert.Equal(t, map[string]string{"s.jsonl": "123456"}, readConversation(t, conv))
+		})
+	}
+}
+
+func TestConversationDeletedWithRun(t *testing.T) {
+	for name, remove := range map[string]func(RepositoryTest) error{
+		"Retention": func(th RepositoryTest) error {
+			_, err := th.Repository.RemoveOldDAGRuns(th.Context, "test_DAG", 0, persis.DAGRunRetentionOptions{})
+			return err
+		},
+		"ByHand": func(th RepositoryTest) error {
+			return th.Repository.RemoveDAGRun(th.Context, ir.NewDAGRunRef("test_DAG", testConversationRunID), persis.DAGRunRemoveOptions{})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			th, conv := setupConversation(t, 1<<20)
+			keepTurn(t, conv, whole("s.jsonl", "one\n"))
+			require.NotEmpty(t, conversationPaths(t, th.TmpDir))
+
+			require.NoError(t, remove(th))
+
+			assert.Empty(t, conversationPaths(t, th.TmpDir))
+			_, err := NewConversationStore(th.Backend, 1<<20).Open(th.Context, ir.NewDAGRunRef("test_DAG", testConversationRunID), "main")
+			require.ErrorIs(t, err, dagrun.ErrDAGRunIDNotFound)
+		})
+	}
+}
+
+// setupConversation returns the conversation "main" of a finished run, in a
+// store whose conversations hold at most maxSize bytes.
+func setupConversation(t *testing.T, maxSize int64) (RepositoryTest, dagrun.Conversation) {
+	t.Helper()
+	th := setupTestRepository(t)
+	th.CreateAttempt(t, time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC), testConversationRunID, ir.Succeeded)
+	conv, err := NewConversationStore(th.Backend, maxSize).Open(th.Context, ir.NewDAGRunRef("test_DAG", testConversationRunID), "main")
+	require.NoError(t, err)
+	return th, conv
+}
+
+// keepTurn runs a turn that keeps updates and returns the head after it.
+func keepTurn(t *testing.T, conv dagrun.Conversation, updates ...dagrun.ConversationFileUpdate) dagrun.ConversationHead {
+	t.Helper()
+	ctx := context.Background()
+	head, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{Step: "chat"})
+	require.NoError(t, err)
+	number := head.Turns + 1
+	kept, err := conv.KeepTurn(ctx, dagrun.KeepTurnRequest{
+		TurnID: head.Active.ID,
+		Files:  updates,
+		Turn:   dagrun.ConversationTurn{Step: "chat", Prompt: "prompt", Reply: "reply " + strconv.Itoa(number)},
+	})
+	require.NoError(t, err)
+	return kept
+}
+
+// readConversation returns the content of each file at the head, checking
+// it against the head's size and hash.
+func readConversation(t *testing.T, conv dagrun.Conversation) map[string]string {
+	t.Helper()
+	files := make(map[string]string)
+	_, err := conv.ReadFiles(context.Background(), func(file dagrun.ConversationFile, r io.Reader) error {
+		data, err := io.ReadAll(r)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(data)
+		assert.Equal(t, file.Size, int64(len(data)), file.Name)
+		assert.Equal(t, hex.EncodeToString(sum[:]), file.SHA256, file.Name)
+		files[file.Name] = string(data)
+		return nil
+	})
+	require.NoError(t, err)
+	return files
+}
+
+func whole(name, data string) dagrun.ConversationFileUpdate {
+	return dagrun.ConversationFileUpdate{Name: name, Data: strings.NewReader(data)}
+}
+
+func appended(name, data string) dagrun.ConversationFileUpdate {
+	return dagrun.ConversationFileUpdate{Name: name, Append: true, Data: strings.NewReader(data)}
+}
+
+func appendRaw(t *testing.T, path, data string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	require.NoError(t, err)
+	_, err = f.WriteString(data)
+	require.NoError(t, errors.Join(err, f.Close()))
+}
+
+// conversationPaths returns the paths under dir that belong to a
+// conversation.
+func conversationPaths(t *testing.T, dir string) []string {
+	t.Helper()
+	var paths []string
+	require.NoError(t, filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if strings.Contains(filepath.ToSlash(path), "/"+conversationsDir+"/") {
+			paths = append(paths, path)
+		}
+		return nil
+	}))
+	return paths
+}

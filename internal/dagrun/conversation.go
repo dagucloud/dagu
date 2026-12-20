@@ -1,0 +1,170 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package dagrun
+
+import (
+	"context"
+	"errors"
+	"io"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/ir"
+)
+
+// Errors of conversations.
+var (
+	// ErrConversationBusy is the error of a turn that starts while another
+	// turn of the conversation is active.
+	ErrConversationBusy = errors.New("another turn of the conversation is active")
+	// ErrTurnNotActive is the error of keeping or releasing a turn that is
+	// not the active turn of its conversation.
+	ErrTurnNotActive = errors.New("the turn is not the active turn of the conversation")
+	// ErrConversationTooLarge is the error of a turn whose files would make
+	// the conversation larger than its store's limit.
+	ErrConversationTooLarge = errors.New("the conversation would exceed its size limit")
+)
+
+// ConversationStore keeps the agent conversations of root DAG-runs. A
+// conversation is named within its root DAG-run, is never shared with
+// another root DAG-run, and is deleted with its root DAG-run.
+type ConversationStore interface {
+	// Open returns the conversation called name of the root DAG-run root.
+	// The conversation need not hold a turn yet. Open fails with
+	// ErrDAGRunIDNotFound when the run does not exist.
+	Open(ctx context.Context, root ir.DAGRunRef, name string) (Conversation, error)
+}
+
+// Conversation is one conversation of a root DAG-run. Its head names the
+// kept turns, the active turn, and the length of each file. Readers see the
+// conversation at its head only: bytes and turns past the head belong to no
+// kept turn. One turn is active at a time, and only keeping it moves the
+// head.
+type Conversation interface {
+	// Head returns the conversation's head.
+	Head(ctx context.Context) (ConversationHead, error)
+	// StartTurn makes a new turn the active one and returns the head that
+	// names it. While another turn is active, it fails with
+	// ErrConversationBusy, unless req.Stale reports that the attempt of the
+	// active turn no longer runs, in which case the new turn replaces it.
+	StartTurn(ctx context.Context, req StartTurnRequest) (ConversationHead, error)
+	// ReadFiles calls fn with each file of the head, in the order of
+	// ConversationHead.Files, and a reader of the file's bytes at the head.
+	// It returns the head that it read. An error of fn stops it and is
+	// returned.
+	ReadFiles(ctx context.Context, fn func(ConversationFile, io.Reader) error) (ConversationHead, error)
+	// KeepTurn keeps the active turn req.TurnID: it stores the turn's files
+	// and its record, moves the head past the turn, and ends the turn. It
+	// fails with ErrTurnNotActive when the turn is not active, and with
+	// ErrConversationTooLarge when the files would pass the store's limit.
+	// A failed KeepTurn keeps nothing and leaves the turn active.
+	KeepTurn(ctx context.Context, req KeepTurnRequest) (ConversationHead, error)
+	// ReleaseTurn ends the active turn turnID and keeps nothing of it. It
+	// fails with ErrTurnNotActive when the turn is not active.
+	ReleaseTurn(ctx context.Context, turnID string) error
+	// Turns returns the records of the kept turns, oldest first.
+	Turns(ctx context.Context) ([]ConversationTurn, error)
+}
+
+// StartTurnRequest describes a turn to start.
+type StartTurnRequest struct {
+	// DAGRun is the DAG-run of the step that runs the turn: the root
+	// DAG-run or one of its child DAG-runs.
+	DAGRun ir.DAGRunRef
+	// AttemptID is the attempt of DAGRun that runs the turn.
+	AttemptID string
+	// Step is the step that runs the turn.
+	Step string
+	// Stale reports whether the attempt of the active turn no longer runs.
+	// A nil Stale treats every active turn as running.
+	Stale func(ctx context.Context, active ActiveTurn) (bool, error)
+}
+
+// KeepTurnRequest describes the turn to keep.
+type KeepTurnRequest struct {
+	// TurnID is the ID of the active turn.
+	TurnID string
+	// Files holds the files that the turn added or changed, each named
+	// once. KeepTurn reads each Data to its end, in order, so the readers
+	// may share one stream.
+	Files []ConversationFileUpdate
+	// Turn is the turn's record. KeepTurn sets its Number.
+	Turn ConversationTurn
+}
+
+// ConversationFileUpdate holds what a turn wrote to one file.
+type ConversationFileUpdate struct {
+	// Name is the file's slash-separated path, relative to the files of the
+	// conversation.
+	Name string
+	// Append tells that Data holds the bytes that follow the file's bytes
+	// at the head. Otherwise Data holds the whole file, which a new file
+	// and one whose earlier bytes changed need.
+	Append bool
+	// Data holds the bytes to keep.
+	Data io.Reader
+}
+
+// ConversationHead is the state of a conversation that readers see.
+type ConversationHead struct {
+	// Turns is the number of kept turns.
+	Turns int
+	// Active is the active turn, or nil when no turn is active.
+	Active *ActiveTurn
+	// Files holds the conversation's files, ordered by name.
+	Files []ConversationFile
+}
+
+// ActiveTurn is a turn that has started and is not yet kept or released.
+type ActiveTurn struct {
+	ID        string       `json:"id"`
+	DAGRun    ir.DAGRunRef `json:"dagRun"`
+	AttemptID string       `json:"attemptId"`
+	Step      string       `json:"step"`
+	StartedAt time.Time    `json:"startedAt"`
+}
+
+// ConversationFile is one file of a conversation at its head.
+type ConversationFile struct {
+	// Name is the file's slash-separated path.
+	Name string
+	// Size is the file's length in bytes.
+	Size int64
+	// SHA256 is the hex-encoded SHA-256 hash of the file's bytes.
+	SHA256 string
+}
+
+// ConversationTurn is the record of a kept turn.
+type ConversationTurn struct {
+	// Number counts the conversation's kept turns from 1.
+	Number int `json:"number"`
+	// DAGRun, AttemptID, and Step name the step that ran the turn.
+	DAGRun    ir.DAGRunRef `json:"dagRun"`
+	AttemptID string       `json:"attemptId"`
+	Step      string       `json:"step"`
+	// Host is the host that ran the turn.
+	Host string `json:"host,omitempty"`
+	// PromptSource tells where the prompt came from.
+	PromptSource TurnPromptSource `json:"promptSource"`
+	// Sender is who sent the message that was the prompt.
+	Sender string `json:"sender,omitempty"`
+	Prompt string `json:"prompt"`
+	Reply  string `json:"reply"`
+	// Succeeded tells whether the agent's CLI succeeded.
+	Succeeded bool `json:"succeeded"`
+	// SessionID is the provider's ID of the conversation, recorded by the
+	// turn that learned it.
+	SessionID string    `json:"sessionId,omitempty"`
+	StartedAt time.Time `json:"startedAt"`
+	EndedAt   time.Time `json:"endedAt"`
+}
+
+// TurnPromptSource tells where the prompt of a turn came from.
+type TurnPromptSource string
+
+const (
+	// TurnPromptStep is the prompt of the step.
+	TurnPromptStep TurnPromptSource = "prompt"
+	// TurnPromptMessage is a message that a person sent.
+	TurnPromptMessage TurnPromptSource = "message"
+)
