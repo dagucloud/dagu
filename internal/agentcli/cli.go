@@ -38,6 +38,9 @@ type CLI struct {
 	// Agent drives the CLI as the agent of an agent.run step, or is nil
 	// when agent.run runs it as a TextAgent.
 	Agent *Driver
+	// Conversation keeps a conversation of the CLI across turns, or is nil
+	// when the CLI cannot hold one.
+	Conversation *Conversation
 }
 
 // SkillAgent is the agent of a CLI in the pinned skills installer.
@@ -73,6 +76,10 @@ func define(c CLI) {
 		(c.MCP != nil) != (a.BridgeMissed != nil) || a.GatewayMissed != nil && c.MCP == nil ||
 		!relayTurnsComplete(c)) {
 		panic(fmt.Sprintf("agentcli: the agent driver of CLI %q is incomplete", c.Name))
+	}
+	if v := c.Conversation; v != nil && ((v.NewID == nil) == (v.FindID == nil) || v.Dir == nil || v.Files == nil ||
+		len(v.Refused) == 0 || v.Args == nil && c.Agent == nil) {
+		panic(fmt.Sprintf("agentcli: the conversation adapter of CLI %q is incomplete", c.Name))
 	}
 	if _, dup := registry[c.Name]; dup {
 		panic(fmt.Sprintf("agentcli: duplicate CLI %q", c.Name))
