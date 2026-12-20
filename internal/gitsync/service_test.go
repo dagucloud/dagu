@@ -1221,19 +1221,31 @@ func TestItemReadsStopWaitingWhenContextEnds(t *testing.T) {
 	}
 }
 
-// A text read keeps a text file's content, and hashes a binary file, which
-// has no size limit, without holding it in memory.
+// A text read keeps a text file's content, and reads a binary file, which
+// has no size limit, without holding it in memory: by the hash a status
+// scan recorded while the file is as that scan saw it, as the git sync
+// page polls the diff.
 func TestReadTextKeepsOnlyText(t *testing.T) {
 	t.Parallel()
 	impl, dagsDir := newTestService(t, testCfgReadWrite)
 	binary := []byte{0x00, 0xff, 0x00, 0x01}
+	cachedPath := filepath.Join(dagsDir, "cached.yaml")
 	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "text.yaml"), []byte("steps: []\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "binary.yaml"), binary, 0o600))
-	state := &State{Items: map[string]*SyncItemState{}}
+	require.NoError(t, os.WriteFile(cachedPath, binary, 0o600))
+	scanned := time.Now().Add(-time.Minute)
+	require.NoError(t, os.Chtimes(cachedPath, scanned, scanned))
+	info, err := os.Stat(cachedPath)
+	require.NoError(t, err)
+	recorded := &SyncItemState{Status: StatusModified, Kind: SyncItemKindDAG, LocalHash: "sha256:scanned"}
+	updateStatCache(recorded, info, time.Now())
+	state := &State{Items: map[string]*SyncItemState{"cached": recorded}}
 
 	text, err := impl.readLocalItem(state, "text", readText)
 	require.NoError(t, err)
 	got, err := impl.readLocalItem(state, "binary", readText)
+	require.NoError(t, err)
+	cached, err := impl.readLocalItem(state, "cached", readText)
 	require.NoError(t, err)
 
 	assert.Equal(t, "steps: []\n", string(text.content))
@@ -1241,6 +1253,7 @@ func TestReadTextKeepsOnlyText(t *testing.T) {
 	assert.Nil(t, got.content)
 	assert.True(t, got.binary)
 	assert.Equal(t, ComputeContentHash(binary), got.hash)
+	assert.Equal(t, "sha256:scanned", cached.hash)
 }
 
 // A publish stages the deletion of an item only while its file is still

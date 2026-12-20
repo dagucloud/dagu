@@ -2870,14 +2870,10 @@ func (s *serviceImpl) GetSyncItemDiff(ctx context.Context, itemID string) (*Sync
 		return nil, err
 	}
 	// The diff leaves a binary file's content out, so only a text file is
-	// read whole. An attachment is binary, and its revision comes from the
-	// status scan's hash while the file is as that scan saw it, since the
-	// git sync page reads the diff on every poll.
-	read := readText
-	if itemKind(state, itemID) == SyncItemKindWikiPageAsset {
-		read = readCachedRevision
-	}
-	local, err := s.readLocalItem(state, itemID, read)
+	// read whole. A binary file's revision comes from the status scan's
+	// hash while the file is as that scan saw it, since the git sync page
+	// reads the diff on every poll.
+	local, err := s.readLocalItem(state, itemID, readText)
 	if err != nil {
 		return nil, err
 	}

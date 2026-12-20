@@ -223,8 +223,8 @@ const (
 	// recorded for the file while its size and modification time are the
 	// ones recorded with it, as a status scan does.
 	readCachedRevision
-	// readText keeps the content of a text file of any size, and hashes a
-	// binary one, which it marks, without keeping its content.
+	// readText keeps the content of a text file of any size, and reads a
+	// binary one, which it marks, as readCachedRevision does.
 	readText
 )
 
@@ -320,10 +320,10 @@ func (s *serviceImpl) readLocalItem(state *State, id string, read itemRead) (*lo
 	if read == readText {
 		read = readContent
 		if item.kind == SyncItemKindWikiPageAsset {
-			read = readRevision
+			read = readCachedRevision
 		} else if _, binary, err := s.inspectItemFile(id, item.kind, filePath, true); err == nil && binary {
 			item.binary = true
-			read = readRevision
+			read = readCachedRevision
 		}
 	}
 	if read == readCachedRevision {
