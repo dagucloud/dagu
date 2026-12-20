@@ -74,7 +74,10 @@ func outputsArtifact(run *Run, textOutput string) (*a2a.Artifact, string) {
 	if len(encoded) > limit {
 		return nil, "The outputs exceed the DAG's max_output_size and were omitted."
 	}
-	if raw, ok := results[textOutput]; ok && textOutput != "" {
+	// Only a DAG whose single declared output is textOutput projects as text;
+	// a run saved with more outputs keeps the JSON artifact.
+	_, declared := run.DAG.Outputs[textOutput]
+	if raw, ok := results[textOutput]; ok && textOutput != "" && declared && len(run.DAG.Outputs) == 1 {
 		var text string
 		if json.Unmarshal(raw, &text) == nil {
 			part := a2a.NewTextPart(text)

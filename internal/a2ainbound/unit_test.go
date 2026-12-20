@@ -4,6 +4,8 @@
 package a2ainbound
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -204,4 +206,42 @@ func TestCardAdvertisesTextOutputOnlyWhenConfigured(t *testing.T) {
 	assert.Equal(t, []string{"application/json"}, plain.DefaultOutputModes)
 	assert.Equal(t, []string{"application/json", "text/plain"}, text.DefaultOutputModes)
 	assert.NotEqual(t, plain.Version, text.Version)
+
+	// and an entry without text_output keeps the version of the pre-text_output formula
+	old, err := json.Marshal([]any{"a", "", "a", "", []string(nil), "", false, false, inputSchema(nil), map[string]string{}, ""})
+	require.NoError(t, err)
+	sum := sha256.Sum256(old)
+	assert.Equal(t, hex.EncodeToString(sum[:4]), plain.Version)
+}
+
+// A run saved with several outputs, or a non-string text output, keeps the
+// JSON artifact even when the publication sets text_output.
+func TestBuildTaskTextOutputFallsBackToJSON(t *testing.T) {
+	// given a historical run whose DAG declares two outputs
+	multi := outputRun(ir.Succeeded, `"hello"`, 0)
+	multi.DAG.Outputs["other"] = ir.DAGOutput{Step: "s", Output: "other"}
+	stored := `{"summary":"hello","other":"x"}`
+	multi.Status.Nodes[0].StepOutputsValue = &stored
+	multi.DAG.Steps[0].Outputs = append(multi.DAG.Steps[0].Outputs, ir.StepOutputDeclaration{Name: "other", Type: "string"})
+	multi.DAG.Outputs = map[string]ir.DAGOutput{"summary": {Step: "s", Output: "summary"}, "other": {Step: "s", Output: "other"}}
+
+	// then every output stays in one data part
+	task := BuildTask(multi, "summary")
+	require.Len(t, task.Artifacts, 1)
+	assert.JSONEq(t, `{"summary":"hello","other":"x"}`, toJSON(t, task.Artifacts[0].Parts[0].Data()))
+
+	// and a non-string value stays JSON too
+	single := outputRun(ir.Succeeded, `"{\"a\":1}"`, 0)
+	single.DAG.Outputs = map[string]ir.DAGOutput{"summary": {Step: "s", Output: "summary"}}
+	single.DAG.Steps[0].Outputs[0].Type = "json"
+	num := BuildTask(single, "summary")
+	require.Len(t, num.Artifacts, 1)
+	assert.JSONEq(t, `{"summary":{"a":1}}`, toJSON(t, num.Artifacts[0].Parts[0].Data()))
+}
+
+func toJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	require.NoError(t, err)
+	return string(b)
 }

@@ -146,8 +146,13 @@ func digest(entry a2apub.Entry, schema any, outputs map[string]string) string {
 	if entry.Target != nil {
 		yaml = entry.Target.YamlData
 	}
-	data, _ := json.Marshal([]any{entry.ID, entry.DAG, entry.Name, entry.Description, tags,
-		entry.TextParam, entry.TextOutput, entry.Retired, entry.StreamProgress, schema, outputs, strings.TrimSpace(string(yaml))})
+	input := []any{entry.ID, entry.DAG, entry.Name, entry.Description, tags,
+		entry.TextParam, entry.Retired, entry.StreamProgress, schema, outputs, strings.TrimSpace(string(yaml))}
+	// Added only when set, so existing publications keep their card version.
+	if entry.TextOutput != "" {
+		input = append(input, entry.TextOutput)
+	}
+	data, _ := json.Marshal(input)
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:4])
 }
