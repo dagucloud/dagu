@@ -1073,3 +1073,58 @@ func TestACPCloseBlockedWrite(t *testing.T) {
 		t.Fatal("connection did not end after teardown")
 	}
 }
+
+// A close that fails or times out as the step deadline passes logs no
+// warning, even when the wait picks the close result over the step context.
+func TestACPCloseAfterStepEnd(t *testing.T) {
+	t.Parallel()
+	init := acp.InitializeResponse{AgentCapabilities: acp.AgentCapabilities{SessionCapabilities: acp.SessionCapabilities{Close: &acp.SessionCloseCapabilities{}}}}
+	for _, tc := range []struct {
+		name      string
+		failWrite bool
+	}{
+		{name: "fails", failWrite: true},
+		{name: "times out"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			inR, inW := io.Pipe()
+			outR, outW := io.Pipe()
+			t.Cleanup(func() {
+				_ = inR.Close()
+				_ = outW.Close()
+			})
+			if tc.failWrite {
+				_ = inR.Close()
+			}
+			conn := acp.NewClientSideConnection(&acpHarnessClient{}, inW, outR)
+			var stderr bytes.Buffer
+			ctx := &endsAfterFirstCheck{Context: t.Context(), done: make(chan struct{})}
+			(&harnessExecutor{stderr: &stderr}).closeACPSession(ctx, conn, init, "s")
+			require.Empty(t, stderr.String())
+		})
+	}
+}
+
+// endsAfterFirstCheck is a step context that is live when first checked and
+// has passed its deadline from then on, so a wait on it cannot win the race
+// against a close result that arrives in the meantime.
+type endsAfterFirstCheck struct {
+	context.Context
+	checked atomic.Bool
+	done    chan struct{}
+}
+
+func (c *endsAfterFirstCheck) Done() <-chan struct{} { return c.done }
+
+func (c *endsAfterFirstCheck) Err() error {
+	if c.checked.CompareAndSwap(false, true) {
+		return nil
+	}
+	select {
+	case <-c.done:
+	default:
+		close(c.done)
+	}
+	return context.DeadlineExceeded
+}
