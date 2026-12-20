@@ -363,6 +363,33 @@ func TestJSONWriter(t *testing.T) {
 	assert.True(t, output[0] == '[')
 }
 
+// A value keeps &, < and > in json and jsonl output instead of being written
+// as \u0026, \u003c and \u003e. The json array keeps its indented layout.
+func TestJSONWritersKeepHTMLCharacters(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		new  func(*bytes.Buffer) sqlexec.ResultWriter
+		want string
+	}{
+		{"JSON", func(b *bytes.Buffer) sqlexec.ResultWriter { return sqlexec.NewJSONWriter(b, "null") }, "[\n  {\n    \"note\": \"a&b <x>\"\n  }\n]\n"},
+		{"JSONL", func(b *bytes.Buffer) sqlexec.ResultWriter { return sqlexec.NewJSONLWriter(b, "null") }, "{\"note\":\"a&b <x>\"}\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buf bytes.Buffer
+			writer := tc.new(&buf)
+			require.NoError(t, writer.WriteHeader([]string{"note"}))
+			require.NoError(t, writer.WriteRow([]any{"a&b <x>"}))
+			require.NoError(t, writer.Close())
+
+			assert.Equal(t, tc.want, buf.String())
+		})
+	}
+}
+
 func TestDriverRegistry(t *testing.T) {
 	t.Parallel()
 
