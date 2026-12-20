@@ -16,71 +16,71 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/transport/ssh"
 )
 
-// CheckProjectSync returns a *ValidationError that names what conflicts
-// and how to fix it when project, the git sync settings of the project
+// CheckNamespaceSync returns a *ValidationError that names what conflicts
+// and how to fix it when namespace, the git sync settings of the namespace
 // called name, cannot run beside global, git_sync's settings, and others,
-// the settings of the other projects by name. Settings that are nil or not
-// enabled conflict with nothing. project conflicts when:
+// the settings of the other namespaces by name. Settings that are nil or not
+// enabled conflict with nothing. namespace conflicts when:
 //
 //   - its path or inventory file is not inside its repository, as a pull
 //     reads them, lies in a .git folder, or holds a backslash, or its
 //     inventory file is the repository's root;
 //   - its path in git_sync's repository is, holds, or lies in git_sync's
 //     wiki/ or legacy docs/ folder, so git_sync would take the other folder
-//     as the default project's wiki;
+//     as the default namespace's wiki;
 //   - its repository is git_sync's, named by a URL with another host name
-//     or port, so git_sync would not leave the project's path out;
-//   - another project syncs the same branch of its repository, and their
+//     or port, so git_sync would not leave the namespace's path out;
+//   - another namespace syncs the same branch of its repository, and their
 //     paths are one, or one holds the other;
-//   - another project syncs the same branch of its repository, and one
-//     project's path holds the other's inventory file.
-func CheckProjectSync(global *Config, name string, project *Config, others map[string]*Config) error {
-	if project == nil || !project.Enabled {
+//   - another namespace syncs the same branch of its repository, and one
+//     namespace's path holds the other's inventory file.
+func CheckNamespaceSync(global *Config, name string, namespace *Config, others map[string]*Config) error {
+	if namespace == nil || !namespace.Enabled {
 		return nil
 	}
 	// The checks below, and the paths git_sync leaves out, read each path
 	// cleaned and with \ as a separator, which a pull reads otherwise. A
 	// path also reads the same on every server that shares the settings.
-	for _, field := range []struct{ name, value string }{{"path", project.Path}, {"inventoryPath", project.InventoryPath}} {
+	for _, field := range []struct{ name, value string }{{"path", namespace.Path}, {"inventoryPath", namespace.InventoryPath}} {
 		switch {
 		case strings.Contains(field.value, `\`):
 			return &ValidationError{Field: field.name, Message: fmt.Sprintf(
-				"project %s's %s %q holds a backslash; separate its folders with /, as Git does",
+				"namespace %s's %s %q holds a backslash; separate its folders with /, as Git does",
 				name, field.name, field.value)}
 		case !repoPathInside(field.value):
 			return &ValidationError{Field: field.name, Message: fmt.Sprintf(
-				"project %s's %s %q is not inside the repository; give a path from the repository's root, with no leading / and no ..",
+				"namespace %s's %s %q is not inside the repository; give a path from the repository's root, with no leading / and no ..",
 				name, field.name, field.value)}
 		case slices.ContainsFunc(strings.Split(path.Clean(field.value), "/"), func(part string) bool { return strings.EqualFold(part, ".git") }):
 			// A clone keeps Git's own files there, which a sync must not write.
 			return &ValidationError{Field: field.name, Message: fmt.Sprintf(
-				"project %s's %s %q lies in a .git folder, which holds Git's own files; give a folder of the repository",
+				"namespace %s's %s %q lies in a .git folder, which holds Git's own files; give a folder of the repository",
 				name, field.name, field.value)}
 		}
 	}
-	if project.InventoryPath != "" && cleanRepoPath(project.InventoryPath) == "." {
+	if namespace.InventoryPath != "" && cleanRepoPath(namespace.InventoryPath) == "." {
 		return &ValidationError{Field: "inventoryPath", Message: fmt.Sprintf(
-			"project %s's inventoryPath %q names the repository's root, not a file; give the path of its inventory file",
-			name, project.InventoryPath)}
+			"namespace %s's inventoryPath %q names the repository's root, not a file; give the path of its inventory file",
+			name, namespace.InventoryPath)}
 	}
-	projectPath := cleanRepoPath(project.Path)
-	repo := repositoryHostKey(project.Repository)
+	namespacePath := cleanRepoPath(namespace.Path)
+	repo := repositoryHostKey(namespace.Repository)
 	if global != nil && global.Enabled && global.Repository != "" {
 		switch {
-		case repositoryKey(global.Repository) == repositoryKey(project.Repository):
+		case repositoryKey(global.Repository) == repositoryKey(namespace.Repository):
 			for _, dir := range []string{wikiDir, legacyDocsDir} {
 				wiki := cleanRepoPath(path.Join(cleanRepoPath(global.Path), dir))
-				if repoPathsOverlap(projectPath, wiki) {
+				if repoPathsOverlap(namespacePath, wiki) {
 					globalPath := cleanRepoPath(global.Path)
 					return &ValidationError{Field: "path", Message: fmt.Sprintf(
-						"project %s would sync %q of %s, which overlaps %q, the folder git_sync syncs as the default project's wiki; give the project a path that neither is, holds, nor lies in %q or %q, or give git_sync another path",
-						name, projectPath, repo, wiki,
+						"namespace %s would sync %q of %s, which overlaps %q, the folder git_sync syncs as the default namespace's wiki; give the namespace a path that neither is, holds, nor lies in %q or %q, or give git_sync another path",
+						name, namespacePath, repo, wiki,
 						path.Join(globalPath, wikiDir), path.Join(globalPath, legacyDocsDir))}
 				}
 			}
 		case repositoryHostKey(global.Repository) == repo:
 			return &ValidationError{Field: "repository", Message: fmt.Sprintf(
-				"project %s's repository is git_sync's, %s, named with another host name or port, so git_sync would not leave the project's path out; give the project the URL git_sync uses, %s",
+				"namespace %s's repository is git_sync's, %s, named with another host name or port, so git_sync would not leave the namespace's path out; give the namespace the URL git_sync uses, %s",
 				name, repo, DisplayURL(global.Repository))}
 		}
 	}
@@ -94,27 +94,27 @@ func CheckProjectSync(global *Config, name string, project *Config, others map[s
 		if other == nil || !other.Enabled || strings.EqualFold(otherName, name) {
 			continue
 		}
-		if repositoryHostKey(other.Repository) != repo || other.Branch != project.Branch {
+		if repositoryHostKey(other.Repository) != repo || other.Branch != namespace.Branch {
 			continue
 		}
 		otherPath := cleanRepoPath(other.Path)
-		if repoPathsOverlap(projectPath, otherPath) {
+		if repoPathsOverlap(namespacePath, otherPath) {
 			return &ValidationError{Field: "path", Message: fmt.Sprintf(
-				"project %s would sync %q of branch %s of %s, which overlaps %q that project %s syncs; give each project a path that neither is nor holds the other's",
-				name, projectPath, project.Branch, repo, otherPath, otherName)}
+				"namespace %s would sync %q of branch %s of %s, which overlaps %q that namespace %s syncs; give each namespace a path that neither is nor holds the other's",
+				name, namespacePath, namespace.Branch, repo, otherPath, otherName)}
 		}
-		// The users of a project publish the files of its path, so a file
-		// there that another project reads as its inventory file lets them
-		// change that project's node inventories.
-		if inventory := cleanRepoPath(project.InventoryPath); project.InventoryPath != "" && repoPathsOverlap(otherPath, inventory) {
+		// The users of a namespace publish the files of its path, so a file
+		// there that another namespace reads as its inventory file lets them
+		// change that namespace's node inventories.
+		if inventory := cleanRepoPath(namespace.InventoryPath); namespace.InventoryPath != "" && repoPathsOverlap(otherPath, inventory) {
 			return &ValidationError{Field: "inventoryPath", Message: fmt.Sprintf(
-				"project %s would read its node inventories from %q of branch %s of %s, which lies in %q that project %s syncs, so that project's users could change them; put the inventory file in the project's own path %q, or where no other project syncs",
-				name, inventory, project.Branch, repo, otherPath, otherName, projectPath)}
+				"namespace %s would read its node inventories from %q of branch %s of %s, which lies in %q that namespace %s syncs, so that namespace's users could change them; put the inventory file in the namespace's own path %q, or where no other namespace syncs",
+				name, inventory, namespace.Branch, repo, otherPath, otherName, namespacePath)}
 		}
-		if inventory := cleanRepoPath(other.InventoryPath); other.InventoryPath != "" && repoPathsOverlap(projectPath, inventory) {
+		if inventory := cleanRepoPath(other.InventoryPath); other.InventoryPath != "" && repoPathsOverlap(namespacePath, inventory) {
 			return &ValidationError{Field: "path", Message: fmt.Sprintf(
-				"project %s would sync %q of branch %s of %s, which holds %q, the inventory file of project %s, so this project's users could change that project's node inventories; give the project a path that does not hold it",
-				name, projectPath, project.Branch, repo, inventory, otherName)}
+				"namespace %s would sync %q of branch %s of %s, which holds %q, the inventory file of namespace %s, so this namespace's users could change that namespace's node inventories; give the namespace a path that does not hold it",
+				name, namespacePath, namespace.Branch, repo, inventory, otherName)}
 		}
 	}
 	return nil

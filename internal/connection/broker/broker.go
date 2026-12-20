@@ -120,7 +120,7 @@ type Source interface {
 // their tokens.
 type Connections interface {
 	Source
-	// Connection returns the connection named name in the run's project,
+	// Connection returns the connection named name in the run's namespace,
 	// with every host that may receive its token.
 	Connection(ctx context.Context, name string) (*connection.Connection, error)
 }

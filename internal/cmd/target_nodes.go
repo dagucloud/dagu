@@ -64,7 +64,7 @@ func narrowRun(ctx *Context, dag *ir.DAG, names []string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to open the node inventory: %w", err)
 	}
-	known, err := inventory.NewProjectNodes(nodes, ctx.runtimeWorkerNodeStore()).Nodes(ctx.Context)
+	known, err := inventory.NewNamespaceNodes(nodes, ctx.runtimeWorkerNodeStore()).Nodes(ctx.Context)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read the node inventory: %w", err)
 	}
@@ -101,5 +101,5 @@ func readBoundWorker(ctx *Context, dag *ir.DAG, names []string, hasCoordinator b
 	if err != nil {
 		return "", fmt.Errorf("failed to open the node inventory: %w", err)
 	}
-	return intake.BoundWorker(ctx, dag, names, inventory.NewProjectNodes(nodes, ctx.runtimeWorkerNodeStore()), hasCoordinator, admitted)
+	return intake.BoundWorker(ctx, dag, names, inventory.NewNamespaceNodes(nodes, ctx.runtimeWorkerNodeStore()), hasCoordinator, admitted)
 }

@@ -174,9 +174,9 @@ func TestManager(t *testing.T) {
 		require.Error(t, err, "a Manager does not reach the run of another install")
 		require.False(t, th.DAGRunMgr.IsRunning(ctx, dag.DAG, dagRunID))
 	})
-	t.Run("GetCurrentStatusReachesOnlyItsProjectSocket", func(t *testing.T) {
+	t.Run("GetCurrentStatusReachesOnlyItsNamespaceSocket", func(t *testing.T) {
 		t.Parallel()
-		// Runs of DAGs of one name in two projects, which share a slot seed
+		// Runs of DAGs of one name in two namespaces, which share a slot seed
 		// and so a run ID, listen on two addresses.
 		dag := th.DAG(t, `steps:
   - name: "1"
@@ -185,7 +185,7 @@ func TestManager(t *testing.T) {
 		ctx := th.Context
 		dagRunID := uuid.Must(uuid.NewV7()).String()
 		weather := runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config,
-			runtime.WithManagerProject("weather"))
+			runtime.WithManagerNamespace("weather"))
 		weatherStatus := testNewStatus(dag.DAG, dagRunID, ir.Waiting, ir.NodeWaiting)
 		weatherStatus.Error = "weather"
 		stopSocket := startStatusSocketServer(t, ctx,
@@ -197,20 +197,20 @@ func TestManager(t *testing.T) {
 		require.Equal(t, "weather", current.Error)
 
 		_, err = th.DAGRunMgr.GetCurrentStatus(ctx, dag.DAG, dagRunID)
-		require.Error(t, err, "the default project's Manager does not reach the run of another project")
+		require.Error(t, err, "the default namespace's Manager does not reach the run of another namespace")
 
-		// The address of an older version belongs to the default project.
+		// The address of an older version belongs to the default namespace.
 		stopSocket()
 		legacyStatus := testNewStatus(dag.DAG, dagRunID, ir.Waiting, ir.NodeWaiting)
 		stopLegacy := startStatusSocketServer(t, ctx, sock.LegacyAddr(dag.Location, dagRunID), legacyStatus)
 		defer stopLegacy()
 		_, err = weather.GetCurrentStatus(ctx, dag.DAG, dagRunID)
-		require.Error(t, err, "another project's Manager does not reach the default project's run")
+		require.Error(t, err, "another namespace's Manager does not reach the default namespace's run")
 	})
 	t.Run("GetCurrentStatusKeepsLibraryRunsApart", func(t *testing.T) {
 		t.Parallel()
-		// A library run and a project run of one DAG name and run ID in one
-		// project listen on two addresses.
+		// A library run and a namespace run of one DAG name and run ID in one
+		// namespace listen on two addresses.
 		dag := th.DAG(t, `steps:
   - name: "1"
     run: "exit 0"
@@ -219,9 +219,9 @@ func TestManager(t *testing.T) {
 		dagRunID := uuid.Must(uuid.NewV7()).String()
 		for _, name := range []string{"weather", "default"} {
 			own := runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config,
-				runtime.WithManagerProject(name))
+				runtime.WithManagerNamespace(name))
 			library := runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config,
-				runtime.WithManagerProject(name), runtime.WithManagerLibrary())
+				runtime.WithManagerNamespace(name), runtime.WithManagerLibrary())
 			ref := ir.NewDAGRunRef(dag.Name, dagRunID)
 			require.NotEqual(t, own.SocketAddr(ref), library.SocketAddr(ref), name)
 
@@ -232,7 +232,7 @@ func TestManager(t *testing.T) {
 			require.NoError(t, err, name)
 			require.Equal(t, "library", current.Error)
 			_, err = own.GetCurrentStatus(ctx, dag.DAG, dagRunID)
-			require.Error(t, err, "the project's Manager does not reach the library run of %s", name)
+			require.Error(t, err, "the namespace's Manager does not reach the library run of %s", name)
 			stopSocket()
 		}
 
@@ -240,7 +240,7 @@ func TestManager(t *testing.T) {
 		// never falls back to the address of one, which another install's
 		// run may hold.
 		library := runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config,
-			runtime.WithManagerProject("default"), runtime.WithManagerLibrary())
+			runtime.WithManagerNamespace("default"), runtime.WithManagerLibrary())
 		legacyStatus := testNewStatus(dag.DAG, dagRunID, ir.Waiting, ir.NodeWaiting)
 		stopLegacy := startStatusSocketServer(t, ctx, sock.LegacyAddr(dag.Location, dagRunID), legacyStatus)
 		defer stopLegacy()

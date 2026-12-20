@@ -120,7 +120,7 @@ func (p a2aProjects) project(target *API, access *namespaceaccess.Access) (a2ain
 // built on first use and lives as long as the API.
 func (a *API) a2aRegistry() (*a2apub.Registry, error) {
 	a.a2aOnce.Do(func() {
-		dir, err := a.config.NamespaceA2ADir(a.dagRunMgr.Project())
+		dir, err := a.config.NamespaceA2ADir(a.dagRunMgr.Namespace())
 		if err != nil {
 			a.a2aErr = fmt.Errorf("find the A2A publishing folder: %w", err)
 			return

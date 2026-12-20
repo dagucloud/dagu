@@ -244,7 +244,7 @@ func TestRouterRoutesOfOtherNamespaces(t *testing.T) {
 
 	inNamespace := func(name string) context.Context {
 		return runtime.NewContext(context.Background(), &ir.DAG{Name: "parent"}, "parent-run", "",
-			runtime.WithProject(name))
+			runtime.WithNamespace(name))
 	}
 	dispatcher := &mockDispatcher{statuses: []*dispatch.DAGRunStatusResult{
 		{Found: false},

@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Root outputs project from the status a real run stores (Spec 106).
-func TestDAGOutputsProjectFromRealRun(t *testing.T) {
+// Root outputs namespace from the status a real run stores (Spec 106).
+func TestDAGOutputsNamespaceFromRealRun(t *testing.T) {
 	t.Parallel()
 
 	th := test.Setup(t)

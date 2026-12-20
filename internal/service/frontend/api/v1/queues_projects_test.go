@@ -260,10 +260,10 @@ func admit(t *testing.T, server test.Server, runIDs ...string) {
 				continue
 			}
 			_, err := store.Admit(ctx, "shared", queue.AdmittedRun{
-				ProjectID:  item.(queue.ProjectItem).NamespaceID(),
-				DAGRun:     *ref,
-				ItemID:     item.ID(),
-				AdmittedAt: time.Now(),
+				NamespaceID: item.(queue.NamespaceItem).NamespaceID(),
+				DAGRun:      *ref,
+				ItemID:      item.ID(),
+				AdmittedAt:  time.Now(),
 			})
 			require.NoError(t, err)
 		}

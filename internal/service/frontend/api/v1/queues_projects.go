@@ -152,7 +152,7 @@ func (a *API) collectSharedRunning(ctx context.Context, view *sharedQueueView, q
 		runs := line.Admitted()
 		q.held = len(runs)
 		for _, run := range runs {
-			access, ok := view.projects[run.ProjectID]
+			access, ok := view.projects[run.NamespaceID]
 			if !ok {
 				q.hiddenRunning++
 				continue
@@ -242,7 +242,7 @@ func (s *sharedQueued) list(ctx context.Context, cursor string, limit int) (pagi
 
 func (s *sharedQueued) summary(ctx context.Context, item queue.QueuedItemData, ref ir.DAGRunRef) (api.DAGRunSummary, error) {
 	var projectID string
-	if p, ok := item.(queue.ProjectItem); ok {
+	if p, ok := item.(queue.NamespaceItem); ok {
 		projectID = p.NamespaceID()
 	}
 	access, ok := s.view.projects[projectID]

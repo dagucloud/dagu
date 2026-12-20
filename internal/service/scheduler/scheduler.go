@@ -348,8 +348,8 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 		if deps.NotificationStore != nil {
 			scheduler.backfillNotifier = newNotificationService(cfg, deps.NotificationStore, deps.DAGRepository, deps.DAGRunRepository,
 				notificationservice.WithConnections(deps.NotificationConnections),
-				notificationservice.WithProject(scheduler.namespaceName()),
-				notificationservice.WithProjectDisplayName(sc.displayName))
+				notificationservice.WithNamespace(scheduler.namespaceName()),
+				notificationservice.WithNamespaceDisplayName(sc.displayName))
 			scheduler.backfillSummaries = make(chan *backfill.Record, backfillSummaryQueueSize)
 			scheduler.backfills.Ended = scheduler.notifyBackfillEnded
 		}

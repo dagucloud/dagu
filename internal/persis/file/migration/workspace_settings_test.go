@@ -285,7 +285,7 @@ func TestRunGivesNamespacesWorkspaceSettings(t *testing.T) {
 	billingSettings, billingSecrets := open("billing")
 	assert.Equal(t, "billing-pass", resolve(billingSecrets, "db/pass"))
 	assert.Equal(t, "global-token", resolve(billingSecrets, "api/token"))
-	runtime, err := profile.NewProjectResolver(billingSettings.ProfileStore(ctx), billingSecrets).
+	runtime, err := profile.NewNamespaceResolver(billingSettings.ProfileStore(ctx), billingSecrets).
 		ResolveRuntime(ctx, profile.RuntimeRequest{ProfileName: "prod"})
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"REGION": "eu", "TIER": "billing"}, runtime.Defaults.Variables)
@@ -521,7 +521,7 @@ func TestRunKeepsSettingsSavedAfterEarlierRelease(t *testing.T) {
 	}
 	assert.Equal(t, map[string]string{"REGION": "live", "TIER": "billing", "TOKEN": ""}, values,
 		"the namespace's own key stays and the workspace's other keys join it")
-	resolved, err := profile.NewProjectResolver(settings.ProfileStore(ctx), settings.SecretStore(ctx)).
+	resolved, err := profile.NewNamespaceResolver(settings.ProfileStore(ctx), settings.SecretStore(ctx)).
 		ResolveRuntime(ctx, profile.RuntimeRequest{})
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"TOKEN": "billing-default"}, resolved.Defaults.Secrets)

@@ -865,13 +865,13 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	) *notificationservice.Service {
 		notificationOpts := []notificationservice.Option{
 			notificationservice.WithPublicURL(cfg.Server.PublicURL),
-			notificationservice.WithProjectsEnabled(cfg.NamespacesEnabled),
+			notificationservice.WithNamespacesEnabled(cfg.NamespacesEnabled),
 			notificationservice.WithConnections(stores.NotificationConnections),
-			notificationservice.WithProject(projectName),
+			notificationservice.WithNamespace(projectName),
 		}
 		if setup.ProjectStores != nil && stores.Projects != nil {
 			projects := projectSnapshot{Registry: stores.Projects, stores: setup.ProjectStores}
-			notificationOpts = append(notificationOpts, notificationservice.WithProjectDisplayName(func() string {
+			notificationOpts = append(notificationOpts, notificationservice.WithNamespaceDisplayName(func() string {
 				p, err := projects.Get(ctx, projectName)
 				if err != nil {
 					return ""
@@ -893,8 +893,8 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 				return license.HasActiveLicense(licenseChecker)
 			}),
 			incidentservice.WithPublicURL(cfg.Server.PublicURL),
-			incidentservice.WithProjectsEnabled(cfg.NamespacesEnabled),
-			incidentservice.WithProject(projectID, projectName),
+			incidentservice.WithNamespacesEnabled(cfg.NamespacesEnabled),
+			incidentservice.WithNamespace(projectID, projectName),
 		)
 	}
 

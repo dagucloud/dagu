@@ -112,7 +112,7 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, namespaces *persisf
 		deps.LibraryDAG = libraryDAG(ctx)
 	}
 	if inventories := ctx.serviceInventoryStore(); inventories != nil {
-		deps.Nodes = inventory.NewProjectNodes(inventories, ctx.runtimeWorkerNodeStore())
+		deps.Nodes = inventory.NewNamespaceNodes(inventories, ctx.runtimeWorkerNodeStore())
 	}
 	addPublicWebhooks(ctx, &deps)
 	if namespaces != nil {
@@ -185,7 +185,7 @@ func unitDependencies(ctx *Context, p namespace.Namespace, stores *persisfile.Na
 	if inventories, err := stores.CachedInventoryStore(); err != nil {
 		logger.Warn(ctx, "Node inventory is unavailable", tag.Error(err))
 	} else {
-		deps.Nodes = inventory.NewProjectNodes(inventories, ctx.runtimeWorkerNodeStore())
+		deps.Nodes = inventory.NewNamespaceNodes(inventories, ctx.runtimeWorkerNodeStore())
 	}
 	if ctx.Config.Server.Auth.Mode == config.AuthModeBuiltin {
 		deps.Webhooks = &openingWebhooks{open: func() (publicwebhook.Webhooks, error) {

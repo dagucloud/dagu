@@ -154,7 +154,7 @@ steps:
 		f.coord.Backend.Lock(persis.CollectionInventories), nil)
 	require.NoError(t, err)
 
-	dagAgent := f.dagWrapper.Agent(test.WithAgentOptions(agent.Options{NodeSelector: inventory.NewProjectNodes(inventories, workers)}))
+	dagAgent := f.dagWrapper.Agent(test.WithAgentOptions(agent.Options{NodeSelector: inventory.NewNamespaceNodes(inventories, workers)}))
 	dagAgent.RunSuccess(t)
 
 	status := dagAgent.Status(f.coord.Context)

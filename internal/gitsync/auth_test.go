@@ -80,7 +80,7 @@ func TestSSHKeyUser(t *testing.T) {
 
 // A key file that holds a public key, or an encrypted key without a
 // passphrase, signs through the server's ssh-agent. Key content never does:
-// any project can set it, and the agent's keys are the server's.
+// any namespace can set it, and the agent's keys are the server's.
 func TestSSHKeyInAgent(t *testing.T) {
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)

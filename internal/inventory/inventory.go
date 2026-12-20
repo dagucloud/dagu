@@ -20,7 +20,7 @@ import (
 type Inventory struct {
 	// ID is set by Dagu when the inventory is created and never changes.
 	ID string `json:"id,omitempty"`
-	// Name is the display name, unique in a project without regard to case.
+	// Name is the display name, unique in a namespace without regard to case.
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	// Defaults fill the connection fields a node leaves unset, and add labels.

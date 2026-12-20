@@ -324,13 +324,13 @@ var (
 			conditionType: dagRunConditionRunnable,
 			status:        dagRunConditionStatusFalse,
 			reason:        queuedConditionReasonNoMatchingWorker,
-			message:       ir.NoProjectWorkerRunnableMessage,
+			message:       ir.NoNamespaceWorkerRunnableMessage,
 		},
 		{
 			conditionType: dagRunConditionWorkerReady,
 			status:        dagRunConditionStatusFalse,
 			reason:        queuedConditionReasonNoMatchingWorker,
-			message:       ir.NoProjectWorkerReadyMessage,
+			message:       ir.NoNamespaceWorkerReadyMessage,
 		},
 	}
 	noAvailableWorkerConditionDefs = []queuedConditionDef{

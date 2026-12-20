@@ -126,7 +126,7 @@ func (w *webhookProjects) target(ctx context.Context, p namespace.Namespace) (*a
 		DAGRepository:    stores.DAGRepository,
 		DAGRunRepository: stores.DAGRunRepository,
 		DAGRunManager: runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, w.cfg,
-			runtime.WithManagerProject(p.Name)),
+			runtime.WithManagerNamespace(p.Name)),
 		QueueStore:       stores.QueueStore,
 		ProfileStore:     stores.ProfileStore(ctx),
 		DAGSettingsStore: settings,

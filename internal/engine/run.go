@@ -742,10 +742,10 @@ func (e *Engine) runtimeStores(ctx context.Context) RuntimeStores {
 	}
 	if e.cfg.NamespacesEnabled {
 		if stores.SecretStore != nil {
-			stores.secretResolver = secret.NewProjectReferenceResolver(stores.SecretStore)
+			stores.secretResolver = secret.NewNamespaceReferenceResolver(stores.SecretStore)
 		}
 		if stores.ProfileStore != nil {
-			stores.profileResolver = profile.NewProjectResolver(stores.ProfileStore, stores.SecretStore)
+			stores.profileResolver = profile.NewNamespaceResolver(stores.ProfileStore, stores.SecretStore)
 		}
 	}
 	return stores

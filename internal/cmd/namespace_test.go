@@ -133,7 +133,7 @@ func TestAddressedNamespace(t *testing.T) {
 			ctx, err := NewContext(h.command(t, "status", tt.flag), nil)
 			require.NoError(t, err)
 			assert.Equal(t, tt.namespace, ctx.namespace.Name)
-			assert.Equal(t, tt.namespace, ctx.DAGRunMgr.Project())
+			assert.Equal(t, tt.namespace, ctx.DAGRunMgr.Namespace())
 			assert.Equal(t, tt.dagsDir, ctx.namespacePaths().DAGsDir)
 		})
 	}
@@ -229,7 +229,7 @@ func TestNamespacesOff(t *testing.T) {
 
 	ctx, err := NewContext(h.command(t, "status", ""), nil)
 	require.NoError(t, err)
-	assert.Empty(t, ctx.DAGRunMgr.Project())
+	assert.Empty(t, ctx.DAGRunMgr.Namespace())
 	assert.Equal(t, h.dags, ctx.namespacePaths().DAGsDir)
 	require.NoError(t, ctx.checkDAGFile([]string{h.file(t, "namespaces/weather/forecast.yaml")}))
 
@@ -237,7 +237,7 @@ func TestNamespacesOff(t *testing.T) {
 	// default namespace.
 	ctx, err = NewContext(h.command(t, "status", "default"), nil)
 	require.NoError(t, err)
-	assert.Empty(t, ctx.DAGRunMgr.Project())
+	assert.Empty(t, ctx.DAGRunMgr.Namespace())
 
 	// Each command keeps its own handling of a flag error.
 	_, _, err = h.runDagu(t, []*cobra.Command{Test()}, "test", "--namespace", "weather")
@@ -567,7 +567,7 @@ func TestNamespaceTestFiles(t *testing.T) {
 	fileCtx, err := ctx.inNamespaceOf(weather)
 	require.NoError(t, err)
 	assert.Equal(t, "weather", fileCtx.namespace.Name)
-	assert.Equal(t, "weather", fileCtx.DAGRunMgr.Project())
+	assert.Equal(t, "weather", fileCtx.DAGRunMgr.Namespace())
 	assert.Equal(t, "default", ctx.namespace.Name, "the addressed namespace stays as it was")
 }
 

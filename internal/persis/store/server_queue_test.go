@@ -60,7 +60,7 @@ func TestServerQueueNamespaces(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
 	item := page.Items[0]
-	assert.Equal(t, "weather-id", item.(queue.ProjectItem).NamespaceID())
+	assert.Equal(t, "weather-id", item.(queue.NamespaceItem).NamespaceID())
 	_, err = def.GetByItemID(ctx, "shared", item.ID())
 	assert.ErrorIs(t, err, queue.ErrQueueItemNotFound, "one namespace cannot read another's item")
 	deleted, err := def.DeleteByItemIDs(ctx, "shared", []string{item.ID()})
@@ -76,7 +76,7 @@ func TestServerQueueNamespaces(t *testing.T) {
 	all, err = server.List(ctx, "shared")
 	require.NoError(t, err)
 	require.Len(t, all, 1)
-	assert.Equal(t, "weather-id", all[0].(queue.ProjectItem).NamespaceID())
+	assert.Equal(t, "weather-id", all[0].(queue.NamespaceItem).NamespaceID())
 }
 
 func TestServerQueueRetryAdmissionState(t *testing.T) {
@@ -138,7 +138,7 @@ func TestServerQueueAdmitted(t *testing.T) {
 	ctx := context.Background()
 	dir := filepath.Join(t.TempDir(), "server")
 	server := store.NewServerQueueStore(file.NewCollection(dir))
-	run := queue.AdmittedRun{ProjectID: "p1", DAGRun: ir.NewDAGRunRef("etl", "run-1"), AdmittedAt: time.Now()}
+	run := queue.AdmittedRun{NamespaceID: "p1", DAGRun: ir.NewDAGRunRef("etl", "run-1"), AdmittedAt: time.Now()}
 	sameIDOtherNamespace := queue.AdmittedRun{DAGRun: run.DAGRun, AdmittedAt: time.Now()}
 
 	ok, err := server.Admit(ctx, "shared", run)
@@ -155,7 +155,7 @@ func TestServerQueueAdmitted(t *testing.T) {
 	admitted, err := server.Admitted(ctx, "shared")
 	require.NoError(t, err)
 	require.Len(t, admitted, 2)
-	assert.Equal(t, "p1", admitted[0].ProjectID)
+	assert.Equal(t, "p1", admitted[0].NamespaceID)
 	items, err := server.List(ctx, "shared")
 	require.NoError(t, err)
 	assert.Len(t, items, 1, "admitted runs are not queued items")
@@ -165,7 +165,7 @@ func TestServerQueueAdmitted(t *testing.T) {
 	admitted, err = server.Admitted(ctx, "shared")
 	require.NoError(t, err)
 	require.Len(t, admitted, 1)
-	assert.Empty(t, admitted[0].ProjectID)
+	assert.Empty(t, admitted[0].NamespaceID)
 
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "shared", "admitted_broken.json"), []byte("{"), 0o600))
 	admitted, err = server.Admitted(ctx, "shared")
@@ -207,7 +207,7 @@ func TestServerQueueSettles(t *testing.T) {
 	first, err := shared[0].Data()
 	require.NoError(t, err)
 	assert.Equal(t, "1", first.ID, "the moved runs keep their order")
-	assert.Equal(t, "p1", shared[0].(queue.ProjectItem).NamespaceID())
+	assert.Equal(t, "p1", shared[0].(queue.NamespaceItem).NamespaceID())
 	assert.Len(t, mustList(t, local, "gone"), 1, "a queue no longer in config.yaml is the namespace's own again")
 	gone, err := server.List(ctx, "gone")
 	require.NoError(t, err)
@@ -235,7 +235,7 @@ func TestServerQueueOwnListMovesSharedItems(t *testing.T) {
 	shared, err := server.List(ctx, "shared")
 	require.NoError(t, err)
 	require.Len(t, shared, 1)
-	assert.Equal(t, "p1", shared[0].(queue.ProjectItem).NamespaceID())
+	assert.Equal(t, "p1", shared[0].(queue.NamespaceItem).NamespaceID())
 }
 
 // Releasing a run frees only the admission it holds: once the run is
@@ -347,7 +347,7 @@ func newSharedQueueFixture(t *testing.T) sharedQueueFixture {
 	require.NoError(t, err)
 	require.Len(t, items, 6)
 	_, err = server.Admit(ctx, "shared", queue.AdmittedRun{
-		ProjectID: "other", DAGRun: ir.NewDAGRunRef("etl", "b-other"), ItemID: items[1].ID(), AdmittedAt: time.Now(),
+		NamespaceID: "other", DAGRun: ir.NewDAGRunRef("etl", "b-other"), ItemID: items[1].ID(), AdmittedAt: time.Now(),
 	})
 	require.NoError(t, err)
 	col.reset()
@@ -455,7 +455,7 @@ func startOther(t *testing.T, f sharedQueueFixture) (queue.AdmittedRun, queue.Qu
 	other := f.server.ForNamespace("other", store.NewQueueStore(file.NewCollection(t.TempDir())), []string{"shared"})
 	items, err := f.server.List(ctx, "shared")
 	require.NoError(t, err)
-	held := queue.AdmittedRun{ProjectID: "other", DAGRun: ir.NewDAGRunRef("etl", "e-other"), ItemID: items[4].ID(), AdmittedAt: time.Now()}
+	held := queue.AdmittedRun{NamespaceID: "other", DAGRun: ir.NewDAGRunRef("etl", "e-other"), ItemID: items[4].ID(), AdmittedAt: time.Now()}
 	_, err = f.server.Admit(ctx, "shared", held)
 	require.NoError(t, err)
 	_, err = other.DequeueByDAGRunID(ctx, "shared", held.DAGRun)
@@ -618,7 +618,7 @@ func TestServerQueueReadSharedListsUnreadableItem(t *testing.T) {
 func TestServerQueueReadSharedPagesPastSlotHolder(t *testing.T) {
 	ctx := context.Background()
 	f := newSharedQueueFixture(t)
-	_, err := f.server.Admit(ctx, "shared", queue.AdmittedRun{ProjectID: "seen", DAGRun: ir.NewDAGRunRef("etl", "a-seen"), AdmittedAt: time.Now()})
+	_, err := f.server.Admit(ctx, "shared", queue.AdmittedRun{NamespaceID: "seen", DAGRun: ir.NewDAGRunRef("etl", "a-seen"), AdmittedAt: time.Now()})
 	require.NoError(t, err)
 
 	line, err := f.server.ReadShared(ctx, "shared", seenOnly)

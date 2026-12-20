@@ -49,7 +49,7 @@ type queueItem struct {
 
 var (
 	_ queue.QueuedItemData = (*queueItem)(nil)
-	_ queue.ProjectItem    = (*queueItem)(nil)
+	_ queue.NamespaceItem  = (*queueItem)(nil)
 )
 
 // MovedFrom returns where the item was before it was moved, as

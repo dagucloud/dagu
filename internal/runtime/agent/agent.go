@@ -159,7 +159,7 @@ type Agent struct {
 	// artifactDir is the per-run artifact directory when artifact storage is enabled.
 	artifactDir string
 
-	// skillsDir is the skills directory of the run's project.
+	// skillsDir is the skills directory of the run's namespace.
 	skillsDir string
 	// skillFiles gives the files of the run's skills in place of skillsDir.
 	skillFiles runtime.SkillFiles
@@ -549,7 +549,7 @@ type Options struct {
 	DefaultSlot bool
 	// ArtifactDir is the per-run artifact directory when artifact storage is enabled.
 	ArtifactDir string
-	// SkillsDir is the skills directory of the run's project, from which a
+	// SkillsDir is the skills directory of the run's namespace, from which a
 	// step reads its skills. When empty, a step with skills fails.
 	SkillsDir string
 	// SkillFiles gives the files of the skills of a step in place of
@@ -1005,7 +1005,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		runtime.WithBypassPreconditions(a.bypassPreconditions),
 		runtime.WithAttemptID(a.dagRunAttemptID),
 		runtime.WithWorkerID(a.workerID),
-		runtime.WithProject(a.dagRunMgr.Project()),
+		runtime.WithNamespace(a.dagRunMgr.Namespace()),
 		runtime.WithLibrary(a.dagRunMgr.Library()),
 		runtime.WithWikiDir(a.dagRunMgr.WikiDir()),
 		runtime.WithTriggerType(a.triggerType),
@@ -3165,7 +3165,7 @@ func (a *Agent) dryRun(ctx context.Context) error {
 		runtime.WithBypassPreconditions(a.bypassPreconditions),
 		runtime.WithAttemptID(a.dagRunAttemptID),
 		runtime.WithWorkerID(a.workerID),
-		runtime.WithProject(a.dagRunMgr.Project()),
+		runtime.WithNamespace(a.dagRunMgr.Namespace()),
 		runtime.WithLibrary(a.dagRunMgr.Library()),
 		runtime.WithWikiDir(a.dagRunMgr.WikiDir()),
 		runtime.WithTriggerType(a.triggerType),

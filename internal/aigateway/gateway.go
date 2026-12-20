@@ -83,7 +83,7 @@ type auditRecord struct {
 	StepName      string
 	WorkerID      string
 	Connection    string
-	Project       string
+	Namespace     string
 	Method        string
 	Route         string
 	Status        int
@@ -153,11 +153,11 @@ func (g *Gateway) Limits() Limits {
 
 // AuditRefusal writes the audit line of a request that a check before Do
 // refused, such as an identity check of the relay. Only the fields of
-// subject and project that the check read are set.
-func (g *Gateway) AuditRefusal(ctx context.Context, subject Subject, conn, project, method string, failure *Failure) {
+// subject and namespace that the check read are set.
+func (g *Gateway) AuditRefusal(ctx context.Context, subject Subject, conn, namespace, method string, failure *Failure) {
 	g.writeAudit(ctx, auditRecord{
 		RunID: subject.RunID, DAGName: subject.DAGName, StepName: subject.StepName, WorkerID: subject.WorkerID,
-		Connection: conn, Project: project, Method: method,
+		Connection: conn, Namespace: namespace, Method: method,
 		Status: failure.Reason.Status(), Reason: failure.Reason,
 	})
 }
@@ -200,7 +200,7 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answe
 	start := time.Now()
 	record := auditRecord{
 		RunID: req.RunID, DAGName: req.DAGName, StepName: req.StepName, WorkerID: req.WorkerID,
-		Connection: req.Connection.Name, Project: req.Connection.Workspace, Method: req.Method, started: start,
+		Connection: req.Connection.Name, Namespace: req.Connection.Workspace, Method: req.Method, started: start,
 	}
 	defer func() {
 		record.DurationMs = time.Since(start).Milliseconds()
@@ -613,7 +613,7 @@ func (g *Gateway) writeAudit(ctx context.Context, r auditRecord) {
 		{"step", r.StepName},
 		{"worker_id", r.WorkerID},
 		{"connection", r.Connection},
-		{"project", r.Project},
+		{"namespace", r.Namespace},
 		{"method", r.Method},
 		{"route", r.Route},
 		{"reason", string(r.Reason)},

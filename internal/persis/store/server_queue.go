@@ -66,7 +66,7 @@ func (s *ServerQueueStore) Admit(ctx context.Context, name string, run queue.Adm
 		run.AdmittedAt = time.Now()
 	}
 	at := run.AdmittedAt.UTC()
-	data, err := persis.Encode(admittedPayload{Namespace: run.ProjectID, DAGRun: run.DAGRun, Item: run.ItemID, AdmittedAt: at})
+	data, err := persis.Encode(admittedPayload{Namespace: run.NamespaceID, DAGRun: run.DAGRun, Item: run.ItemID, AdmittedAt: at})
 	if err != nil {
 		return false, fmt.Errorf("queue store: encode admitted run: %w", err)
 	}
@@ -161,7 +161,7 @@ func (s *ServerQueueStore) admitted(ctx context.Context, name string, repair boo
 			continue
 		}
 		runs = append(runs, queue.AdmittedRun{
-			ProjectID: payload.Namespace, DAGRun: payload.DAGRun, ItemID: payload.Item, AdmittedAt: payload.AdmittedAt,
+			NamespaceID: payload.Namespace, DAGRun: payload.DAGRun, ItemID: payload.Item, AdmittedAt: payload.AdmittedAt,
 		})
 	}
 	slices.SortStableFunc(runs, func(a, b queue.AdmittedRun) int { return a.AdmittedAt.Compare(b.AdmittedAt) })
@@ -193,11 +193,11 @@ func (s *ServerQueueStore) ReadShared(ctx context.Context, name string, visible 
 		if run.ItemID != "" {
 			line.starting[run.ItemID] = struct{}{}
 		}
-		line.holders[namespaceRun{namespace: run.ProjectID, dagRun: run.DAGRun}] = struct{}{}
-		if line.heldRunIDs[run.ProjectID] == nil {
-			line.heldRunIDs[run.ProjectID] = make(map[string]struct{})
+		line.holders[namespaceRun{namespace: run.NamespaceID, dagRun: run.DAGRun}] = struct{}{}
+		if line.heldRunIDs[run.NamespaceID] == nil {
+			line.heldRunIDs[run.NamespaceID] = make(map[string]struct{})
 		}
-		line.heldRunIDs[run.ProjectID][run.DAGRun.ID] = struct{}{}
+		line.heldRunIDs[run.NamespaceID][run.DAGRun.ID] = struct{}{}
 	}
 	line.index = idx
 	if line.positions, line.hidden, err = line.walk(ctx, idx); err != nil {
@@ -436,7 +436,7 @@ func (l *sharedLine) lists(item queue.QueuedItemData) bool {
 	if err != nil {
 		return true
 	}
-	p, ok := item.(queue.ProjectItem)
+	p, ok := item.(queue.NamespaceItem)
 	if !ok || !l.visible(p.NamespaceID()) {
 		return false
 	}
@@ -478,7 +478,7 @@ func (l *sharedLine) resume(cursor queueReadCursor) (int, error) {
 }
 
 func admittedRecordID(name string, run queue.AdmittedRun) string {
-	sum := sha256.Sum256([]byte(run.ProjectID + "\x00" + run.DAGRun.Name + "\x00" + run.DAGRun.ID))
+	sum := sha256.Sum256([]byte(run.NamespaceID + "\x00" + run.DAGRun.Name + "\x00" + run.DAGRun.ID))
 	return queuePrefix(name) + admittedRecordPrefix + hex.EncodeToString(sum[:16])
 }
 
@@ -600,7 +600,7 @@ func (v *namespaceQueues) isShared(name string) bool {
 }
 
 func (v *namespaceQueues) owns(item queue.QueuedItemData) bool {
-	p, ok := item.(queue.ProjectItem)
+	p, ok := item.(queue.NamespaceItem)
 	return ok && p.NamespaceID() == v.namespace
 }
 

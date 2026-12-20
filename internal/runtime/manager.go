@@ -66,17 +66,17 @@ func WithLatestStatusAllHistory() ManagerOption {
 	}
 }
 
-// WithManagerProject binds the Manager to the runs of the named project: it
-// reaches their control sockets, starts each child process with --project,
-// and gives each run it executes the project's name.
-func WithManagerProject(name string) ManagerOption {
+// WithManagerNamespace binds the Manager to the runs of the named namespace: it
+// reaches their control sockets, starts each child process with --namespace,
+// and gives each run it executes the namespace's name.
+func WithManagerNamespace(name string) ManagerOption {
 	return func(m *Manager) {
-		m.project = name
+		m.namespace = name
 		m.subCmdBuilder = m.subCmdBuilder.ForNamespace(name)
 	}
 }
 
-// WithManagerWikiDir sets the wiki directory of the Manager's project. Each
+// WithManagerWikiDir sets the wiki directory of the Manager's namespace. Each
 // run the Manager executes gives its steps their DAG's directory there as
 // DAG_WIKI_DIR.
 func WithManagerWikiDir(dir string) ManagerOption {
@@ -86,7 +86,7 @@ func WithManagerWikiDir(dir string) ManagerOption {
 }
 
 // WithManagerLibrary binds the Manager to the runs of the library DAGs of
-// its project, whose control sockets are apart from those of the project's
+// its namespace, whose control sockets are apart from those of the namespace's
 // own runs of the same names.
 func WithManagerLibrary() ManagerOption {
 	return func(m *Manager) {
@@ -126,33 +126,33 @@ type Manager struct {
 	subCmdBuilder        *launcher.SubCmdBuilder // Command builder for constructing command specs
 	nowFunc              func() time.Time
 	latestAttemptOptions persis.DAGRunLatestAttemptOptions
-	// project names the project whose runs the Manager handles. It is
-	// empty while projects are off.
-	project string
-	// wikiDir is the wiki directory of the project, or empty when the runs
+	// namespace names the namespace whose runs the Manager handles. It is
+	// empty while namespaces are off.
+	namespace string
+	// wikiDir is the wiki directory of the namespace, or empty when the runs
 	// use the configured one.
 	wikiDir string
 	// library reports that the Manager handles the runs of the library DAGs
-	// of its project.
+	// of its namespace.
 	library bool
 	// dataDir is the data directory of the install, which keeps the control
 	// sockets of its runs apart from those of other installs on the host.
 	dataDir string
 }
 
-// Project returns the name of the project whose runs the Manager handles,
+// Namespace returns the name of the namespace whose runs the Manager handles,
 // or "" when it is bound to none.
-func (m Manager) Project() string {
-	return m.project
+func (m Manager) Namespace() string {
+	return m.namespace
 }
 
 // Library reports whether the Manager handles the runs of the library DAGs
-// of its project.
+// of its namespace.
 func (m Manager) Library() bool {
 	return m.library
 }
 
-// WikiDir returns the wiki directory of the project whose runs the Manager
+// WikiDir returns the wiki directory of the namespace whose runs the Manager
 // handles, or "" when its runs use the configured one.
 func (m Manager) WikiDir() string {
 	return m.wikiDir
@@ -162,10 +162,10 @@ func (m Manager) WikiDir() string {
 // listens for control requests.
 func (m Manager) SocketAddr(dagRun ir.DAGRunRef) string {
 	if m.library {
-		// A project name holds no ".", so no project has this name.
-		return proc.NamespaceDAGSocketAddr(m.dataDir, m.project+".library", dagRun)
+		// A namespace name holds no ".", so no namespace has this name.
+		return proc.NamespaceDAGSocketAddr(m.dataDir, m.namespace+".library", dagRun)
 	}
-	return proc.NamespaceDAGSocketAddr(m.dataDir, m.project, dagRun)
+	return proc.NamespaceDAGSocketAddr(m.dataDir, m.namespace, dagRun)
 }
 
 type processRepository interface {
@@ -628,8 +628,8 @@ func (m *Manager) currentStatusAt(dagRunID string, addrs ...string) (*ir.DAGRunS
 // own, then those of earlier versions, which named no data directory.
 func (m *Manager) dagSocketCandidates(dagRun ir.DAGRunRef, dag *ir.DAG) []string {
 	addrs := []string{m.SocketAddr(dagRun)}
-	// Earlier versions served the default project's own runs only.
-	if m.library || m.project != "" && !strings.EqualFold(m.project, namespace.DefaultName) {
+	// Earlier versions served the default namespace's own runs only.
+	if m.library || m.namespace != "" && !strings.EqualFold(m.namespace, namespace.DefaultName) {
 		return addrs
 	}
 	addrs = append(addrs, sock.LegacyAddr(dagRun.Name, dagRun.ID))

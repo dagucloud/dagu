@@ -17,7 +17,7 @@ import (
 type Key struct {
 	// Workspace is the owner: a workspace name, or secret.GlobalWorkspace
 	// for the connections of DAGs without a workspace label, or, while
-	// projects are on, a project name as the registry spells it. It is
+	// namespaces are on, a namespace name as the registry spells it. It is
 	// empty for the notification connection.
 	Workspace string
 	Name      string

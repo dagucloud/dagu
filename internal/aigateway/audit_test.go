@@ -54,7 +54,7 @@ func TestDo_AuditLineHasNoKey(t *testing.T) {
 	line := buf.b.String()
 	buf.mu.Unlock()
 	assert.Equal(t, 2, strings.Count(line, `"action":"model_relay_request"`), "one line for each request")
-	for _, want := range []string{`"route":"messages"`, `"status":200`, `"connection":"cle1"`, `"project":"ops"`, `"worker_id":"w1"`, `"run_id":"run-1"`,
+	for _, want := range []string{`"route":"messages"`, `"status":200`, `"connection":"cle1"`, `"namespace":"ops"`, `"worker_id":"w1"`, `"run_id":"run-1"`,
 		`"first_byte_ms":`, `"reason":"path_not_allowed"`, `"request_bytes":65`} {
 		assert.Contains(t, line, want)
 	}
@@ -104,5 +104,5 @@ func TestAuditRefusal(t *testing.T) {
 		assert.Contains(t, line, want)
 	}
 	assert.NotContains(t, line, `"run_id"`)
-	assert.NotContains(t, line, `"project"`)
+	assert.NotContains(t, line, `"namespace"`)
 }

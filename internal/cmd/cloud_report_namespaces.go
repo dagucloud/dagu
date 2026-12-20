@@ -23,7 +23,7 @@ import (
 // namespaces are on: every registered namespace, with the stores of each one
 // whose stores are open and that is not marked deleting. It returns nil
 // while namespaces are off.
-func cloudReportNamespaces(ctx *Context, cache *persisfile.NamespaceStoreCache) func() ([]cloudreport.Project, bool) {
+func cloudReportNamespaces(ctx *Context, cache *persisfile.NamespaceStoreCache) func() ([]cloudreport.Namespace, bool) {
 	if cache == nil {
 		return nil
 	}
@@ -50,17 +50,17 @@ type reportedNamespaces struct {
 	warned  map[string]bool
 }
 
-func (p *reportedNamespaces) list() ([]cloudreport.Project, bool) {
+func (p *reportedNamespaces) list() ([]cloudreport.Namespace, bool) {
 	namespaces, ok := p.cache.Namespaces()
 	if !ok {
 		return nil, false
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	listed := make([]cloudreport.Project, 0, len(namespaces))
+	listed := make([]cloudreport.Namespace, 0, len(namespaces))
 	readers := make(map[string]eventstore.DAGRunReader, len(namespaces))
 	for _, proj := range namespaces {
-		entry := cloudreport.Project{ID: proj.ID, Name: proj.Name, DisplayName: proj.DisplayName}
+		entry := cloudreport.Namespace{ID: proj.ID, Name: proj.Name, DisplayName: proj.DisplayName}
 		// A namespace marked deleting stays listed without its stores, so a
 		// refused delete resumes where its reports stood.
 		if stores, ok := p.cache.Get(proj.ID); ok && !proj.Deleting {

@@ -528,14 +528,14 @@ func (f *testFixture) startSchedulerWithOptions(
 
 // namespaceNodes returns the nodes of the installation: those of its
 // inventories and its worker nodes.
-func (f *testFixture) namespaceNodes() inventory.ProjectNodes {
+func (f *testFixture) namespaceNodes() inventory.NamespaceNodes {
 	f.t.Helper()
 	inventories, err := persiststore.NewInventoryStore(f.coord.Backend.Collection(persis.CollectionInventories),
 		f.coord.Backend.Lock(persis.CollectionInventories), nil)
 	require.NoError(f.t, err)
 	workers, err := persiststore.NewWorkerNodeStore(f.coord.Backend.Collection(persis.CollectionWorkerNodes), f.coord.WorkerHeartbeatStore)
 	require.NoError(f.t, err)
-	return inventory.NewProjectNodes(inventories, workers)
+	return inventory.NewNamespaceNodes(inventories, workers)
 }
 
 func (f *testFixture) enqueue() error {

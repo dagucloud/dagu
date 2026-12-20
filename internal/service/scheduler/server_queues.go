@@ -92,11 +92,11 @@ func (a *serverAdmission) inNamespace(ctx context.Context, namespaceID string) c
 }
 
 func admittedKey(queueName string, run queuedomain.AdmittedRun) string {
-	return queueName + "\x00" + run.ProjectID + "\x00" + run.DAGRun.Name + "\x00" + run.DAGRun.ID
+	return queueName + "\x00" + run.NamespaceID + "\x00" + run.DAGRun.Name + "\x00" + run.DAGRun.ID
 }
 
 func admittedRunAttrs(queueName string, run queuedomain.AdmittedRun) []slog.Attr {
-	return []slog.Attr{tag.Queue(queueName), slog.String("namespace", namespaceLabel(run.ProjectID)),
+	return []slog.Attr{tag.Queue(queueName), slog.String("namespace", namespaceLabel(run.NamespaceID)),
 		tag.DAG(run.DAGRun.Name), tag.RunID(run.DAGRun.ID)}
 }
 
@@ -155,7 +155,7 @@ func (a *serverAdmission) occupied(ctx context.Context, queueName string) (map[s
 // threshold after graceFrom keeps its slot. A run that cannot be read keeps
 // its slot, and why is logged once with how to free it.
 func (a *serverAdmission) ended(ctx context.Context, queueName string, run queuedomain.AdmittedRun, graceFrom time.Time, lives liveRuns) bool {
-	processor, presence := a.processorOf(run.ProjectID)
+	processor, presence := a.processorOf(run.NamespaceID)
 	switch presence {
 	case unitUnregistered:
 		return true
@@ -164,7 +164,7 @@ func (a *serverAdmission) ended(ctx context.Context, queueName string, run queue
 		// The namespace's run store is read though its processor does not
 		// run, so an ended run frees its slot.
 		if a.runsOf != nil {
-			if runs, procs := a.runsOf(run.ProjectID); runs != nil && runFinished(ctx, runs, procs, queueName, run.DAGRun, graceFrom, a.handedOff) {
+			if runs, procs := a.runsOf(run.NamespaceID); runs != nil && runFinished(ctx, runs, procs, queueName, run.DAGRun, graceFrom, a.handedOff) {
 				return true
 			}
 		}
@@ -177,7 +177,7 @@ func (a *serverAdmission) ended(ctx context.Context, queueName string, run queue
 	// A run with a live process holds its slot whatever its status reads:
 	// a retry reads as its earlier attempt until it writes its own status.
 	if processor.procRepository != nil {
-		if alive, err := lives.alive(ctx, processor, run.ProjectID, queueName, run.DAGRun); err != nil || alive {
+		if alive, err := lives.alive(ctx, processor, run.NamespaceID, queueName, run.DAGRun); err != nil || alive {
 			if err != nil {
 				a.warnStuck(ctx, queueName, run, err, stuckReadMessage)
 			}
@@ -571,7 +571,7 @@ func (p *QueueProcessor) pickServerQueueItems(
 		}
 		namespaceID := itemNamespace(item)
 		if ref, err := item.Data(); err == nil {
-			key := admittedKey(queueName, queuedomain.AdmittedRun{ProjectID: namespaceID, DAGRun: *ref})
+			key := admittedKey(queueName, queuedomain.AdmittedRun{NamespaceID: namespaceID, DAGRun: *ref})
 			if _, ok := holding[key]; ok {
 				continue
 			}
@@ -606,7 +606,7 @@ func (p *QueueProcessor) admitServerQueueItem(ctx context.Context, queueName str
 		logger.Error(ctx, "Failed to get item data", tag.Error(err))
 		return
 	}
-	run := queuedomain.AdmittedRun{ProjectID: pick.namespaceID, DAGRun: *ref, ItemID: pick.item.ID(), AdmittedAt: time.Now()}
+	run := queuedomain.AdmittedRun{NamespaceID: pick.namespaceID, DAGRun: *ref, ItemID: pick.item.ID(), AdmittedAt: time.Now()}
 	ctx = logger.WithValues(ctx, slog.String("namespace", namespaceLabel(pick.namespaceID)))
 	ctx = p.server.inNamespace(ctx, pick.namespaceID)
 	admitted, err := p.server.store.Admit(ctx, queueName, run)
@@ -949,7 +949,7 @@ func (s *Scheduler) adoptQueue(ctx context.Context, procs aliveLister, name stri
 	// Admitted long ago, the run is read as ended as soon as it is.
 	adoptedAt := time.Unix(0, 0)
 	for _, ref := range append(refs, onWorkers...) {
-		run := queuedomain.AdmittedRun{ProjectID: s.scope.namespaceID, DAGRun: ref, AdmittedAt: adoptedAt}
+		run := queuedomain.AdmittedRun{NamespaceID: s.scope.namespaceID, DAGRun: ref, AdmittedAt: adoptedAt}
 		if _, err := s.sharedQueues.Admit(ctx, name, run); err != nil {
 			return fmt.Errorf("count run %s of %s against queue %s: %w", ref.ID, ref.Name, name, err)
 		}
@@ -1010,7 +1010,7 @@ func (p *QueueProcessor) returnUnshared(ctx context.Context, queueName string) {
 
 // itemNamespace returns the ID of the namespace of an item of the server store.
 func itemNamespace(item queuedomain.QueuedItemData) string {
-	if p, ok := item.(queuedomain.ProjectItem); ok {
+	if p, ok := item.(queuedomain.NamespaceItem); ok {
 		return p.NamespaceID()
 	}
 	return ""

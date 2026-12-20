@@ -388,7 +388,7 @@ func (p *projectSyncs) applyLocked(proj namespace.Namespace, running *projectSyn
 			others[p.names[id]] = other
 		}
 	}
-	if conflict := gitsync.CheckProjectSync(p.gitSync, proj.Name, settings, others); conflict != nil {
+	if conflict := gitsync.CheckNamespaceSync(p.gitSync, proj.Name, settings, others); conflict != nil {
 		// As when git_sync was turned on in config.yaml after the
 		// project's settings were saved.
 		p.blocked[proj.ID] = true
@@ -656,7 +656,7 @@ func (p *projectSyncs) save(ctx context.Context, proj namespace.Namespace, updat
 	if err := update(settings); err != nil {
 		return nil, nil, err
 	}
-	if err := gitsync.CheckProjectSync(global, proj.Name, settings, others); err != nil {
+	if err := gitsync.CheckNamespaceSync(global, proj.Name, settings, others); err != nil {
 		return nil, nil, err
 	}
 	// Another server may have saved settings, of a project this server has
@@ -672,7 +672,7 @@ func (p *projectSyncs) save(ctx context.Context, proj namespace.Namespace, updat
 			return nil, nil, fmt.Errorf("the settings did not change: %w", err)
 		}
 	}
-	if err := gitsync.CheckProjectSync(storedDefault, proj.Name, settings, stored); err != nil {
+	if err := gitsync.CheckNamespaceSync(storedDefault, proj.Name, settings, stored); err != nil {
 		return nil, nil, err
 	}
 
@@ -898,7 +898,7 @@ func (p *projectSyncs) saveGitSync(ctx context.Context, svc gitsync.Service, upd
 				if blocked[name] {
 					continue
 				}
-				if err := gitsync.CheckProjectSync(settings, name, settingsOf[name], nil); err != nil {
+				if err := gitsync.CheckNamespaceSync(settings, name, settingsOf[name], nil); err != nil {
 					return err
 				}
 			}

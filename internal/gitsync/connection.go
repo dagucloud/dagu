@@ -22,8 +22,8 @@ type connectionTokens interface {
 }
 
 // DefaultConnectionOwner returns the owner of the connections that the
-// default project's git sync authenticates with: the default project while
-// projects are on, and otherwise the global workspace, which holds the
+// default namespace's git sync authenticates with: the default namespace while
+// namespaces are on, and otherwise the global workspace, which holds the
 // connections of DAGs without a workspace label.
 func DefaultConnectionOwner(cfg *config.Config) string {
 	if cfg.NamespacesEnabled {

@@ -481,7 +481,7 @@ func hasDAG(ctx context.Context, dags *persis.DAGRepository, name string) bool {
 // inOtherProject reports whether the API serves a project other than the
 // default one.
 func (a *API) inOtherProject() bool {
-	name := a.dagRunMgr.Project()
+	name := a.dagRunMgr.Namespace()
 	return name != "" && !strings.EqualFold(name, namespace.DefaultName)
 }
 
@@ -506,9 +506,9 @@ func (a *API) dagWebhooks(ctx context.Context) (dagWebhookStore, error) {
 	if a.webhookProjects == nil {
 		return nil, nil
 	}
-	target, err := a.webhookProjects.Get(ctx, a.dagRunMgr.Project())
+	target, err := a.webhookProjects.Get(ctx, a.dagRunMgr.Namespace())
 	if err != nil {
-		return nil, fmt.Errorf("open the webhooks of project %s: %w", a.dagRunMgr.Project(), err)
+		return nil, fmt.Errorf("open the webhooks of project %s: %w", a.dagRunMgr.Namespace(), err)
 	}
 	if target.Webhooks == nil {
 		return nil, nil

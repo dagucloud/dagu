@@ -269,14 +269,14 @@ func (c *notFoundConnections) CheckConnection(ctx context.Context, owner string,
 	return fmt.Errorf("%w: %q", connection.ErrNotFound, ref.Name)
 }
 
-// A run in a project checks its connections in the project, whatever the
+// A run in a namespace checks its connections in the namespace, whatever the
 // DAG's workspace labels, and a missing connection's error names the
-// project.
-func TestAgent_ConnectionCheckInProject(t *testing.T) {
+// namespace.
+func TestAgent_ConnectionCheckInNamespace(t *testing.T) {
 	t.Parallel()
 
 	th := test.Setup(t)
-	th.DAGRunMgr = runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config, runtime.WithManagerProject("ops"))
+	th.DAGRunMgr = runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config, runtime.WithManagerNamespace("ops"))
 	dag := th.DAG(t, `
 labels:
   - workspace=sales
@@ -288,7 +288,7 @@ steps:
 `)
 	checker := &notFoundConnections{}
 	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: checker}))
-	dagAgent.RunCheckErr(t, `connection not found: "work-google" in project "ops"`)
+	dagAgent.RunCheckErr(t, `connection not found: "work-google" in namespace "ops"`)
 	require.Equal(t, []string{"ops/work-google[gmail]"}, checker.checks)
 }
 

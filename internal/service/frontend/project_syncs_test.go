@@ -169,7 +169,7 @@ func TestProjectSyncsConflictAtStart(t *testing.T) {
 	inWiki := &gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "wiki/ops"}
 	syncs, projects := startProjectSyncs(t, cfg, map[string]*gitsync.Config{"ops": inWiki})
 	global := gitsync.NewConfigFromGlobal(cfg.GitSync)
-	conflict := gitsync.CheckProjectSync(global, "ops", inWiki, nil)
+	conflict := gitsync.CheckNamespaceSync(global, "ops", inWiki, nil)
 	require.Error(t, conflict)
 
 	svc := projectSyncService{syncs: syncs, project: projects["ops"]}
@@ -217,7 +217,7 @@ func TestProjectSyncsOverlapAcrossServers(t *testing.T) {
 	syncs, projects := startProjectSyncs(t, cfg, map[string]*gitsync.Config{
 		"alpha": alpha, "beta": beta, "gamma": nil,
 	})
-	conflict := gitsync.CheckProjectSync(nil, "beta", beta, map[string]*gitsync.Config{"alpha": alpha})
+	conflict := gitsync.CheckNamespaceSync(nil, "beta", beta, map[string]*gitsync.Config{"alpha": alpha})
 	require.Error(t, conflict)
 	status, err := projectSyncService{syncs: syncs, project: projects["alpha"]}.GetStatus(t.Context())
 	require.NoError(t, err)
