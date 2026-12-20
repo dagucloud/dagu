@@ -11,6 +11,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { getManualActionState } from '@/features/dag-runs/lib/manualActionState';
+import { isSubDAGRun } from '@/features/dags/hooks/useStepLogQuery';
 import { useClient } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import { isActiveNodeStatus } from '@/lib/status-utils';
@@ -23,14 +24,6 @@ type NodeData = components['schemas']['Node'];
 /** Whether the step is a chat step whose chat has not ended. */
 function isOpenChat(node: NodeData): boolean {
   return node.step.chat === true && !node.chat?.endedAt;
-}
-
-function isSubRun(dagRun: DAGRunDetails): boolean {
-  return !!(
-    dagRun.rootDAGRunId &&
-    dagRun.rootDAGRunName &&
-    dagRun.rootDAGRunId !== dagRun.dagRunId
-  );
 }
 
 interface ChatStepConversationProps {
@@ -61,7 +54,7 @@ export function ChatStepConversation({
   const [error, setError] = useState<string | null>(null);
 
   const stepName = node.step.name;
-  const subRun = isSubRun(dagRun);
+  const subRun = isSubDAGRun(dagRun);
   const open = isOpenChat(node);
   // The server takes a message only while the run waits, as the step does.
   const waiting =
@@ -176,6 +169,7 @@ export function ChatStepConversation({
             stream={Stream.stdout}
             dagRun={dagRun}
             live
+            sse
           />
         </div>
       )}
