@@ -1,0 +1,445 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package harness
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing/fstest"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
+)
+
+// A turn of a chat step on this host (RFC 040 "Turns"):
+//
+//	start ─▶ place ─▶ CLI runs ─┬─ exits on its own ─▶ keep ──┐
+//	                            └─ timeout, stop, kill ─▶ release
+//	                                                          ▼
+//	                                  remove the files from the CLI's folder
+//
+// The store holds the conversation between turns. A turn copies the files
+// of the head into the folder where the CLI reads them, keeps what the CLI
+// appended or rewrote, and leaves no file of the conversation behind.
+
+var (
+	// errNoConversationStore fails a chat step that runs where Dagu keeps
+	// no conversation.
+	errNoConversationStore = errors.New("chat: this run keeps no agent conversation, which a chat step needs")
+	// errNoConversationFile fails a turn whose CLI wrote no file of the
+	// conversation, which then cannot continue.
+	errNoConversationFile = errors.New("the CLI wrote no file of its conversation, so the conversation cannot continue")
+)
+
+// chatTurn is one turn of the conversation of a chat step. A nil chatTurn
+// is the turn of a step that is no chat step: each method then does
+// nothing.
+type chatTurn struct {
+	conv    dagrun.Conversation
+	adapter *agentcli.Conversation
+	// activeID is the ID of the turn in the store, and head the head that
+	// the turn started on.
+	activeID string
+	head     dagrun.ConversationHead
+	// turn tells the CLI whether it starts or continues the conversation.
+	turn   agentcli.Turn
+	record dagrun.ConversationTurn
+	// dir is the folder of the placed files, or "" before they are placed.
+	// madeDir tells that the turn made it.
+	dir     string
+	madeDir bool
+	// ended tells that the turn was kept or released.
+	ended bool
+	// log takes the lines about files that stay behind. It never gets the
+	// content of a file.
+	log io.Writer
+}
+
+// startChatTurn starts the turn of the chat step of e, whose CLI is cli,
+// in the store of the run, and returns nil for a step that is no chat
+// step. prompt is the prompt of the turn: the message that it answers, or
+// the step's own prompt. harness tells whether the step is a harness.run
+// step, which places the arguments of the turn itself.
+func (e *harnessExecutor) startChatTurn(ctx context.Context, cli *agentcli.CLI, prompt string, harness bool) (*chatTurn, error) {
+	if !e.step.Chat {
+		return nil, nil
+	}
+	var adapter *agentcli.Conversation
+	if cli != nil {
+		adapter = cli.Conversation
+	}
+	if adapter == nil || harness && adapter.Args == nil {
+		return nil, fmt.Errorf("chat: the provider %q holds no conversation", e.configs[0].name)
+	}
+	rCtx := runtime.GetDAGContext(ctx)
+	if rCtx.Conversations == nil || rCtx.DAG == nil {
+		return nil, errNoConversationStore
+	}
+	dagRun := ir.NewDAGRunRef(rCtx.DAG.Name, rCtx.DAGRunID)
+	root := rCtx.RootDAGRun
+	if root.Zero() {
+		root = dagRun
+	}
+	name := dagrun.StepConversation(dagRun, e.step.Name)
+	conv, err := rCtx.Conversations.Open(ctx, root, name)
+	if err != nil {
+		return nil, fmt.Errorf("chat: open the conversation: %w", err)
+	}
+	head, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{
+		DAGRun: dagRun, AttemptID: rCtx.AttemptID, Step: e.step.Name,
+		// Only this step runs turns of its conversation, one at a time, in
+		// the one attempt of its DAG-run that runs. A turn of the step that
+		// is still active ended with the process that ran it.
+		Stale: func(_ context.Context, active dagrun.ActiveTurn) (bool, error) {
+			return active.DAGRun == dagRun && active.Step == e.step.Name, nil
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("chat: start a turn of the conversation of step %q: %w", e.step.Name, err)
+	}
+	t := &chatTurn{
+		conv: conv, adapter: adapter, activeID: head.Active.ID, head: head, log: e.stderrWriter(),
+		turn:   agentcli.Turn{Resume: len(head.Files) > 0},
+		record: dagrun.ConversationTurn{PromptSource: dagrun.TurnPromptStep, Prompt: prompt},
+	}
+	if message := e.chatMessage; message != nil {
+		t.record.PromptSource, t.record.Sender, t.record.SenderID = dagrun.TurnPromptMessage, message.By, message.ByID
+	}
+	switch {
+	case adapter.NewID != nil:
+		t.turn.ID = adapter.NewID(root, name)
+	case t.turn.Resume:
+		// The names of the files of the head hold the ID that the first
+		// turn learned, so a file system of the names alone finds it.
+		names := fstest.MapFS{}
+		for _, file := range head.Files {
+			names[file.Name] = &fstest.MapFile{}
+		}
+		if t.turn.ID, err = adapter.FindID(names); err != nil {
+			t.release(ctx)
+			return nil, fmt.Errorf("chat: %w", err)
+		}
+	}
+	return t, nil
+}
+
+// exitedOnItsOwn reports whether a CLI whose process ended with waitErr
+// exited on its own, with success or failure: neither the step's timeout,
+// a stop, nor a signal ended it.
+func (e *harnessExecutor) exitedOnItsOwn(ctx context.Context, waitErr error) bool {
+	if ctx.Err() != nil || e.isStopRequested() {
+		return false
+	}
+	if waitErr == nil {
+		return true
+	}
+	exitErr, ok := errors.AsType[*exec.ExitError](waitErr)
+	return ok && exitErr.ExitCode() >= 0
+}
+
+// keepHarnessTurn keeps turn, the turn of a harness.run CLI that ended
+// with err, when the CLI exited on its own. Its reply is out, the stdout of
+// a CLI that succeeded, cut at the most bytes that the step can publish.
+func (e *harnessExecutor) keepHarnessTurn(ctx context.Context, turn *chatTurn, out *os.File, err error) error {
+	if turn == nil || !e.exitedOnItsOwn(ctx, err) {
+		return nil
+	}
+	var reply []byte
+	if out != nil {
+		var readErr error
+		reply, readErr = io.ReadAll(io.LimitReader(out, int64(outputLimit(ctx))))
+		if _, seekErr := out.Seek(0, io.SeekStart); readErr == nil {
+			readErr = seekErr
+		}
+		if readErr != nil {
+			return fmt.Errorf("chat: read the reply: %w", readErr)
+		}
+	}
+	return turn.keep(ctx, err == nil, string(reply), masking.NewValueMasker(runSecrets(ctx)).MaskString)
+}
+
+// agentTurn returns the turn for the command of an agent.run CLI, or nil
+// for a step that is no chat step.
+func (t *chatTurn) agentTurn() *agentcli.Turn {
+	if t == nil {
+		return nil
+	}
+	turn := t.turn
+	return &turn
+}
+
+// args returns the arguments that a harness.run CLI gets after its own.
+func (t *chatTurn) args() []string {
+	if t == nil {
+		return nil
+	}
+	return t.adapter.Args(t.turn)
+}
+
+// environ returns env without the variables that make the CLI select,
+// fork, or move a session.
+func (t *chatTurn) environ(env []string) []string {
+	if t == nil {
+		return env
+	}
+	return slices.DeleteFunc(env, func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		return t.adapter.RefusesEnv(key)
+	})
+}
+
+// place puts the files of the head where the CLI reads them when it runs
+// with env in workDir, and returns the working directory that the CLI runs
+// in. A step that is no chat step runs its CLI in workDir.
+func (t *chatTurn) place(ctx context.Context, env []string, workDir string) (string, error) {
+	if t == nil {
+		return workDir, nil
+	}
+	placement, err := t.adapter.Place(env, workDir)
+	if err != nil {
+		return "", fmt.Errorf("chat: place the conversation: %w", err)
+	}
+	if _, err := os.Lstat(placement.Dir); errors.Is(err, fs.ErrNotExist) {
+		t.madeDir = true
+	}
+	if err := os.MkdirAll(placement.Dir, 0o700); err != nil {
+		return "", fmt.Errorf("chat: make the folder of the conversation: %w", err)
+	}
+	t.dir = placement.Dir
+	// Files of a turn that ended with its host go first, so that the CLI
+	// reads the head alone.
+	if err := t.removeFiles(); err != nil {
+		return "", err
+	}
+	root, err := os.OpenRoot(t.dir)
+	if err != nil {
+		return "", fmt.Errorf("chat: open the folder of the conversation: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	if _, err := t.conv.ReadFiles(ctx, func(file dagrun.ConversationFile, data io.Reader) error {
+		return writeConversationFile(root, file.Name, data)
+	}); err != nil {
+		return "", fmt.Errorf("chat: place the conversation: %w", err)
+	}
+	return placement.WorkDir, nil
+}
+
+// writeConversationFile writes data to the new file name, a slash path in
+// root, owner-only. It never follows a link that the CLI left at name.
+func writeConversationFile(root *os.Root, name string, data io.Reader) error {
+	rel := filepath.FromSlash(name)
+	if err := root.MkdirAll(filepath.Dir(rel), 0o700); err != nil {
+		return err
+	}
+	file, err := root.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(file, data)
+	return errors.Join(err, file.Close())
+}
+
+// keep keeps the turn of a CLI that exited on its own: what the CLI
+// appended to each file of the head, each file it wrote whole, and the
+// record of the turn with reply, masked by mask, as is its prompt. A turn
+// that cannot be kept keeps nothing and fails.
+func (t *chatTurn) keep(ctx context.Context, succeeded bool, reply string, mask func(string) string) error {
+	if t == nil {
+		return nil
+	}
+	if t.dir == "" {
+		t.release(ctx)
+		return nil
+	}
+	fsys := os.DirFS(t.dir)
+	id := t.turn.ID
+	if id == "" {
+		var err error
+		if id, err = t.adapter.FindID(fsys); err != nil {
+			t.release(ctx)
+			return fmt.Errorf("chat: %w", err)
+		}
+		t.turn.ID = id
+	}
+	names, err := t.adapter.Files(fsys, id)
+	if err == nil && len(names) == 0 {
+		err = errNoConversationFile
+	}
+	if err != nil {
+		t.release(ctx)
+		return fmt.Errorf("chat: %w", err)
+	}
+	updates, closeFiles, err := t.collect(names)
+	defer closeFiles()
+	if err != nil {
+		t.release(ctx)
+		return fmt.Errorf("chat: read the files of the conversation: %w", err)
+	}
+	record := t.record
+	record.SessionID = id
+	record.Prompt, record.Reply, record.Succeeded = mask(record.Prompt), mask(reply), succeeded
+	record.Host, _ = os.Hostname()
+	record.EndedAt = time.Now().UTC()
+	if _, err := t.conv.KeepTurn(ctx, dagrun.KeepTurnRequest{TurnID: t.activeID, Files: updates, Turn: record}); err != nil {
+		t.release(ctx)
+		return fmt.Errorf("chat: keep the turn: %w", err)
+	}
+	t.ended = true
+	return nil
+}
+
+// collect returns the updates of the files names that the CLI holds:
+// the bytes past the head of a file whose bytes at the head did not
+// change, and each other file whole. closeFiles closes the files that the
+// updates read.
+func (t *chatTurn) collect(names []string) (updates []dagrun.ConversationFileUpdate, closeFiles func(), err error) {
+	var opened []*os.File
+	closeFiles = func() {
+		for _, file := range opened {
+			_ = file.Close()
+		}
+	}
+	root, err := os.OpenRoot(t.dir)
+	if err != nil {
+		return nil, closeFiles, err
+	}
+	defer func() { _ = root.Close() }()
+	for _, name := range names {
+		file, err := root.Open(filepath.FromSlash(name))
+		if err != nil {
+			return nil, closeFiles, err
+		}
+		opened = append(opened, file)
+		update, changed, err := t.fileUpdate(name, file)
+		if err != nil {
+			return nil, closeFiles, err
+		}
+		if changed {
+			updates = append(updates, update)
+		}
+	}
+	return updates, closeFiles, nil
+}
+
+// fileUpdate returns the update of the file name of the CLI, open as
+// file, and false for a file that the turn did not change.
+func (t *chatTurn) fileUpdate(name string, file *os.File) (dagrun.ConversationFileUpdate, bool, error) {
+	update := dagrun.ConversationFileUpdate{Name: name, Data: file}
+	i := slices.IndexFunc(t.head.Files, func(f dagrun.ConversationFile) bool { return f.Name == name })
+	if i < 0 {
+		return update, true, nil
+	}
+	at := t.head.Files[i]
+	info, err := file.Stat()
+	if err != nil {
+		return update, false, err
+	}
+	if info.Size() >= at.Size {
+		hash := sha256.New()
+		if _, err := io.CopyN(hash, file, at.Size); err != nil {
+			return update, false, err
+		}
+		if hex.EncodeToString(hash.Sum(nil)) == at.SHA256 {
+			// The file is at the end of its bytes at the head.
+			update.Append = true
+			return update, info.Size() > at.Size, nil
+		}
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			return update, false, err
+		}
+	}
+	return update, true, nil
+}
+
+// release ends a turn that keeps nothing, also after the step's timeout
+// or stop ended ctx.
+func (t *chatTurn) release(ctx context.Context) {
+	if t.ended {
+		return
+	}
+	t.ended = true
+	if err := t.conv.ReleaseTurn(context.WithoutCancel(ctx), t.activeID); err != nil && !errors.Is(err, dagrun.ErrTurnNotActive) {
+		// The next turn of the step replaces a turn left active.
+		_, _ = fmt.Fprintf(t.log, "chat: the turn was not released: %v\n", err)
+	}
+}
+
+// close releases a turn that was not kept and removes the files of the
+// conversation from the CLI's folder.
+func (t *chatTurn) close(ctx context.Context) {
+	if t == nil {
+		return
+	}
+	t.release(ctx)
+	if t.dir == "" {
+		return
+	}
+	if err := t.removeFiles(); err != nil {
+		_, _ = fmt.Fprintf(t.log, "chat: %v\n", err)
+	}
+	if t.madeDir {
+		// A folder that holds files of the CLI stays.
+		_ = os.Remove(t.dir)
+	}
+}
+
+// removeFiles removes the files of the conversation from the CLI's folder,
+// and each folder that they leave empty. It never follows a link: the
+// adapter lists regular files alone.
+func (t *chatTurn) removeFiles() error {
+	if t.turn.ID == "" {
+		// The CLI chooses the ID, so no file names one before the CLI ran,
+		// and a turn that learned none holds no file that Dagu can tell.
+		return nil
+	}
+	names, err := t.adapter.Files(os.DirFS(t.dir), t.turn.ID)
+	if err != nil {
+		return fmt.Errorf("list the files of the conversation in %s: %w", t.dir, err)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	root, err := os.OpenRoot(t.dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	var errs []error
+	folders := map[string]bool{}
+	for _, name := range names {
+		if err := root.Remove(filepath.FromSlash(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
+		for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
+			folders[dir] = true
+		}
+	}
+	// The deepest folder goes first. One that holds another file stays.
+	deepest := slices.SortedFunc(maps.Keys(folders), func(a, b string) int {
+		return strings.Count(b, "/") - strings.Count(a, "/")
+	})
+	for _, dir := range deepest {
+		_ = root.Remove(filepath.FromSlash(dir))
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("the files of the conversation in %s were not all removed: %w", t.dir, errors.Join(errs...))
+	}
+	return nil
+}
