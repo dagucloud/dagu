@@ -88,7 +88,8 @@ type KeepTurnRequest struct {
 	// once. KeepTurn reads each Data to its end, in order, so the readers
 	// may share one stream.
 	Files []ConversationFileUpdate
-	// Turn is the turn's record. KeepTurn sets its Number.
+	// Turn is the turn's record. KeepTurn sets its Number, and its DAGRun,
+	// AttemptID, Step, and StartedAt from the active turn.
 	Turn ConversationTurn
 }
 

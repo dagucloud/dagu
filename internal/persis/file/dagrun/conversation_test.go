@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -44,6 +45,80 @@ func TestConversationKeep(t *testing.T) {
 	assert.Equal(t, 1, turns[0].Number)
 	assert.Equal(t, 2, turns[1].Number)
 	assert.Equal(t, "reply 2", turns[1].Reply)
+	// The step that ran the turn is the one that started it.
+	assert.Equal(t, "chat", turns[1].Step)
+	assert.Equal(t, "attempt-1", turns[1].AttemptID)
+	assert.Equal(t, ir.NewDAGRunRef("test_DAG", testConversationRunID), turns[1].DAGRun)
+}
+
+// Turns started at once, each through its own handle as separate processes
+// would, run one at a time.
+func TestConversationStartRace(t *testing.T) {
+	th, _ := setupConversation(t, 1<<20)
+	store := NewConversationStore(th.Backend, 1<<20)
+
+	const starters = 8
+	errs := make(chan error, starters)
+	ready := make(chan struct{})
+	var wg sync.WaitGroup
+	for range starters {
+		conv, err := store.Open(th.Context, ir.NewDAGRunRef("test_DAG", testConversationRunID), "main")
+		require.NoError(t, err)
+		wg.Go(func() {
+			<-ready
+			_, err := conv.StartTurn(th.Context, dagrun.StartTurnRequest{Step: "chat"})
+			errs <- err
+		})
+	}
+	close(ready)
+	wg.Wait()
+	close(errs)
+
+	started := 0
+	for err := range errs {
+		if err == nil {
+			started++
+			continue
+		}
+		require.ErrorIs(t, err, dagrun.ErrConversationBusy)
+	}
+	assert.Equal(t, 1, started)
+}
+
+// A turn whose files are refused keeps nothing, also of the files before the
+// refused one, and stays active.
+func TestConversationRefusedFiles(t *testing.T) {
+	for name, updates := range map[string]func() []dagrun.ConversationFileUpdate{
+		"ParentDir":     func() []dagrun.ConversationFileUpdate { return files(whole("../x", "x")) },
+		"Absolute":      func() []dagrun.ConversationFileUpdate { return files(whole("/x", "x")) },
+		"EmptyElement":  func() []dagrun.ConversationFileUpdate { return files(whole("a//b", "x")) },
+		"KeptTwice":     func() []dagrun.ConversationFileUpdate { return files(whole("t", "1"), whole("t", "2")) },
+		"AppendMissing": func() []dagrun.ConversationFileUpdate { return files(appended("missing", "x")) },
+		"LaterRefused": func() []dagrun.ConversationFileUpdate {
+			return files(appended("s.jsonl", "lost\n"), whole("new.txt", "lost"), whole("../x", "x"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			_, conv := setupConversation(t, 1<<20)
+			keepTurn(t, conv, whole("s.jsonl", "one\n"))
+			head, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{Step: "chat"})
+			require.NoError(t, err)
+
+			_, err = conv.KeepTurn(ctx, dagrun.KeepTurnRequest{TurnID: head.Active.ID, Files: updates()})
+			require.Error(t, err)
+
+			after, err := conv.Head(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, 1, after.Turns)
+			assert.Equal(t, head.Active, after.Active)
+			assert.Equal(t, map[string]string{"s.jsonl": "one\n"}, readConversation(t, conv))
+
+			_, err = conv.KeepTurn(ctx, dagrun.KeepTurnRequest{TurnID: head.Active.ID, Files: files(appended("s.jsonl", "two\n"))})
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"s.jsonl": "one\ntwo\n"}, readConversation(t, conv))
+		})
+	}
 }
 
 func TestConversationBusy(t *testing.T) {
@@ -188,13 +263,17 @@ func setupConversation(t *testing.T, maxSize int64) (RepositoryTest, dagrun.Conv
 func keepTurn(t *testing.T, conv dagrun.Conversation, updates ...dagrun.ConversationFileUpdate) dagrun.ConversationHead {
 	t.Helper()
 	ctx := context.Background()
-	head, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{Step: "chat"})
+	head, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{
+		DAGRun:    ir.NewDAGRunRef("test_DAG", testConversationRunID),
+		AttemptID: "attempt-1",
+		Step:      "chat",
+	})
 	require.NoError(t, err)
 	number := head.Turns + 1
 	kept, err := conv.KeepTurn(ctx, dagrun.KeepTurnRequest{
 		TurnID: head.Active.ID,
 		Files:  updates,
-		Turn:   dagrun.ConversationTurn{Step: "chat", Prompt: "prompt", Reply: "reply " + strconv.Itoa(number)},
+		Turn:   dagrun.ConversationTurn{Prompt: "prompt", Reply: "reply " + strconv.Itoa(number)},
 	})
 	require.NoError(t, err)
 	return kept
@@ -218,6 +297,10 @@ func readConversation(t *testing.T, conv dagrun.Conversation) map[string]string 
 	})
 	require.NoError(t, err)
 	return files
+}
+
+func files(updates ...dagrun.ConversationFileUpdate) []dagrun.ConversationFileUpdate {
+	return updates
 }
 
 func whole(name, data string) dagrun.ConversationFileUpdate {
