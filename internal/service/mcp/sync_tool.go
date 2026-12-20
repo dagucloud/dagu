@@ -74,9 +74,6 @@ const (
 	syncPreviewDiffBudget = 64 << 10
 	// syncStatusPageSize is the default and largest page of target=sync.
 	syncStatusPageSize = 50
-	// syncPreviewDiffMaxInput bounds each side of an item that a preview
-	// diffs; a larger item is named with its sizes.
-	syncPreviewDiffMaxInput = 256 << 10
 )
 
 // syncReceiptWait bounds how long the git field of a change waits for a git
@@ -383,8 +380,8 @@ func unifiedDiffs(items []gitsync.PlannedItem) (string, bool) {
 		switch {
 		case item.Binary:
 			diff = fmt.Sprintf("Binary item %s: %s\n", item.ID, item.Operation)
-		case len(item.Before) > syncPreviewDiffMaxInput || len(item.After) > syncPreviewDiffMaxInput:
-			diff = fmt.Sprintf("Item %s: %s, too large to diff (%d bytes before, %d after)\n", item.ID, item.Operation, len(item.Before), len(item.After))
+		case item.BeforeSize > gitsync.PreviewContentLimit || item.AfterSize > gitsync.PreviewContentLimit:
+			diff = fmt.Sprintf("Item %s: %s, too large to diff (%d bytes before, %d after)\n", item.ID, item.Operation, item.BeforeSize, item.AfterSize)
 		default:
 			from, to := "a/"+item.ID, "b/"+item.ID
 			if item.Before == nil {

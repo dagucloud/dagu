@@ -220,6 +220,30 @@ func TestPublishChangesConflictNeedsResolves(t *testing.T) {
 	assert.Equal(t, gitsync.StatusSynced, env.statuses(t, "a")["a"])
 }
 
+// A preview keeps only the sizes of an item over the preview limit, and the
+// publish commits the whole file.
+func TestPlanChangesLeavesOutLargeContent(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t)
+	large := "steps: [a]\n" + strings.Repeat("# padding\n", gitsync.PreviewContentLimit/10)
+	env.writeDAG(t, "a", large)
+	items := env.revisions(t, "a")
+
+	plan, err := env.svc.PlanChanges(env.ctx, gitsync.ChangeSet{Items: items, Message: "Update a"})
+	require.NoError(t, err)
+	require.Len(t, plan.Items, 1)
+	item := plan.Items[0]
+	assert.Equal(t, int64(len("steps: []\n")), item.BeforeSize)
+	assert.Equal(t, int64(len(large)), item.AfterSize)
+	assert.Nil(t, item.Before)
+	assert.Nil(t, item.After)
+
+	_, err = env.svc.PublishChanges(env.ctx, gitsync.ChangeSet{Items: items, Message: "Update a"})
+	require.NoError(t, err)
+	assert.Equal(t, large, pullExternalFileContent(t, env.remoteRepo, "a.yaml"))
+}
+
 func TestDiscardItemsTakesRemoteVersionOfConflict(t *testing.T) {
 	t.Parallel()
 

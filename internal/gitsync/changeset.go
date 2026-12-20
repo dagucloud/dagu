@@ -33,6 +33,11 @@ const RevisionDeleted = "deleted"
 // whose execute bit is set, so a change of the bit alone changes it.
 const executableRevisionSuffix = "+x"
 
+// PreviewContentLimit bounds each side of an item whose content a preview
+// returns. A larger item has its sizes only, so a preview keeps no more of
+// any file.
+const PreviewContentLimit = 256 << 10
+
 // ItemOperation is what a change set or a discard does to an item.
 type ItemOperation string
 
@@ -89,13 +94,16 @@ type ChangeSet struct {
 type PlannedItem struct {
 	ItemView
 	Operation ItemOperation
-	// Binary reports content that is not text, which Before and After
-	// leave out.
-	Binary bool
-	// Before and After are the item's content before and after the
-	// operation, set by previews only. A missing side is nil.
-	Before []byte
-	After  []byte
+	// The fields below are set by previews of an item the operation
+	// changes. BeforeSize and AfterSize are the sizes of its content before
+	// and after the operation. Binary reports content that is not text.
+	// Before and After are the content, a missing side nil, when both sides
+	// are text of at most PreviewContentLimit bytes.
+	Binary     bool
+	BeforeSize int64
+	AfterSize  int64
+	Before     []byte
+	After      []byte
 }
 
 // ChangePlan is what PublishChanges would do with a change set.
@@ -205,6 +213,10 @@ const (
 	readRevision itemRead = iota
 	// readContent keeps the file's content too.
 	readContent
+	// readPreview keeps the content of a file that a preview can show:
+	// one of at most PreviewContentLimit bytes of a kind that is not
+	// binary.
+	readPreview
 )
 
 // localItem is an item as its file on disk is now.
@@ -218,8 +230,8 @@ type localItem struct {
 	filePath  string
 	status    SyncStatus
 	// hash, info, and checkedAt are the file as read, empty for a missing
-	// item, and content is the file read with readContent. checkedAt
-	// precedes the read.
+	// item, and content is the file as read with readContent or
+	// readPreview. checkedAt precedes the read.
 	hash       string
 	content    []byte
 	info       os.FileInfo
@@ -230,6 +242,17 @@ type localItem struct {
 
 func (item *localItem) view() ItemView {
 	return ItemView{ID: item.id, Kind: item.kind, Status: item.status, Revision: item.revision}
+}
+
+// size returns the size of the item's file as read, 0 for a missing item.
+func (item *localItem) size() int64 {
+	if item.info == nil {
+		return 0
+	}
+	if item.content != nil {
+		return int64(len(item.content))
+	}
+	return item.info.Size()
 }
 
 // conflictCommit returns the remote commit of the item's conflict, which a
@@ -279,13 +302,20 @@ func (s *serviceImpl) readLocalItem(state *State, id string, read itemRead) (*lo
 	item.filePath = filePath
 
 	item.checkedAt = time.Now()
+	if read != readContent {
+		item.hash, item.info, err = s.hashItemFileInfo(id, item.kind, filePath)
+		// A preview reads a small file again for its content, and keeps
+		// the revision of that read, so the two agree.
+		if read == readPreview && err == nil &&
+			item.kind != SyncItemKindWikiPageAsset && item.info.Size() <= PreviewContentLimit {
+			read = readContent
+		}
+	}
 	if read == readContent {
 		item.content, item.info, err = s.readItemFileInfo(id, item.kind, filePath)
 		if err == nil {
 			item.hash = ComputeContentHash(item.content)
 		}
-	} else {
-		item.hash, item.info, err = s.hashItemFileInfo(id, item.kind, filePath)
 	}
 	if errors.Is(err, fs.ErrNotExist) {
 		if item.recorded == nil || item.recorded.Status == StatusUntracked {
@@ -551,10 +581,10 @@ func (c plannedChange) staged(clone *GitClient) bool {
 	return false
 }
 
-// planChanges checks items against the files on disk and decides what a
-// publish does with each. The caller holds mu and the excluded paths, and
-// has opened the clone.
-func (s *serviceImpl) planChanges(state *State, items []ItemRevision) ([]plannedChange, error) {
+// planChanges checks items against the files on disk, reading each as
+// much as read says, and decides what a publish does with each. The caller
+// holds mu and the excluded paths, and has opened the clone.
+func (s *serviceImpl) planChanges(state *State, items []ItemRevision, read itemRead) ([]plannedChange, error) {
 	if len(items) == 0 {
 		return nil, &ValidationError{Field: "items", Message: "at least one sync item is required"}
 	}
@@ -576,7 +606,7 @@ func (s *serviceImpl) planChanges(state *State, items []ItemRevision) ([]planned
 	changes := make([]plannedChange, 0, len(items))
 	var stale []ItemView
 	for _, pinned := range items {
-		item, err := s.checkedLocalItem(state, pinned, seen, readContent)
+		item, err := s.checkedLocalItem(state, pinned, seen, read)
 		if err != nil {
 			return nil, err
 		}
@@ -687,7 +717,7 @@ func (s *serviceImpl) PlanChanges(ctx context.Context, changes ChangeSet) (*Chan
 	if err != nil {
 		return nil, err
 	}
-	planned, err := s.planChanges(state, changes.Items)
+	planned, err := s.planChanges(state, changes.Items, readPreview)
 	if err != nil {
 		return nil, err
 	}
@@ -695,16 +725,17 @@ func (s *serviceImpl) PlanChanges(ctx context.Context, changes ChangeSet) (*Chan
 	plan := &ChangePlan{Branch: s.cfg.Branch, Repository: DisplayURL(s.cfg.Repository)}
 	for _, change := range planned {
 		item := plannedItem(change.item, change.operation)
-		if change.operation != ItemOperationUnchanged && !item.Binary {
-			before, err := s.cloneContent(change.repoPath)
+		if change.operation != ItemOperationUnchanged {
+			before, beforeSize, err := s.clonePreview(change.item.kind, s.gitClient.GetFilePath(change.repoPath))
 			if err != nil {
 				return nil, err
 			}
 			var after []byte
+			var afterSize int64
 			if change.operation == ItemOperationWrite {
-				after = change.item.content
+				after, afterSize = change.item.content, change.item.size()
 			}
-			item.setContent(before, after)
+			item.setPreview(change.item.kind, before, after, beforeSize, afterSize)
 		}
 		plan.Items = append(plan.Items, item)
 	}
@@ -755,7 +786,7 @@ func (s *serviceImpl) PublishChanges(ctx context.Context, changes ChangeSet) (*C
 	if err != nil {
 		return nil, err
 	}
-	planned, err := s.planChanges(state, changes.Items)
+	planned, err := s.planChanges(state, changes.Items, readRevision)
 	if err != nil {
 		return nil, err
 	}
@@ -771,7 +802,7 @@ func (s *serviceImpl) PublishChanges(ctx context.Context, changes ChangeSet) (*C
 		}
 		base, err = s.gitClient.commitAndPush(ctx, changes.Message, func() error {
 			for _, change := range planned {
-				if err := s.stageChange(change); err != nil {
+				if err := s.stageChange(state, change); err != nil {
 					return err
 				}
 			}
@@ -828,15 +859,21 @@ func (s *serviceImpl) readyForChanges() (*State, error) {
 	return state, nil
 }
 
-// stageChange stages one change of a change set in the clone.
-func (s *serviceImpl) stageChange(change plannedChange) error {
+// stageChange stages one change of a change set in the clone. It reads the
+// file of a written item only now, so a change set keeps one file in
+// memory at a time, and refuses one that no longer has its revision.
+func (s *serviceImpl) stageChange(state *State, change plannedChange) error {
 	switch change.operation {
 	case ItemOperationWrite:
+		content, err := s.pinnedContent(state, change.item)
+		if err != nil {
+			return err
+		}
 		perm := os.FileMode(0600)
 		if change.item.executable {
 			perm = 0700
 		}
-		if err := safeWriteFileWithinBase(s.gitClient.repoPath, s.gitClient.GetFilePath(change.repoPath), change.item.content, perm); err != nil {
+		if err := safeWriteFileWithinBase(s.gitClient.repoPath, s.gitClient.GetFilePath(change.repoPath), content, perm); err != nil {
 			return fmt.Errorf("failed to write %q to the clone: %w", change.item.id, err)
 		}
 		if err := s.gitClient.RemoveFiles(change.replaced); err != nil {
@@ -887,29 +924,62 @@ func isTransportFailure(err error) bool {
 		errors.Is(err, context.DeadlineExceeded)
 }
 
-// cloneContent returns the content of the clone's file at repoPath, or nil
-// when the clone has none.
-func (s *serviceImpl) cloneContent(repoPath string) ([]byte, error) {
-	content, err := safeReadFileWithinBase(s.gitClient.repoPath, s.gitClient.GetFilePath(repoPath))
+// pinnedContent reads the file of item, which planChanges read at its
+// revision, and returns its content while the file still has that
+// revision.
+func (s *serviceImpl) pinnedContent(state *State, item *localItem) ([]byte, error) {
+	now, err := s.readLocalItem(state, item.id, readContent)
+	if err != nil {
+		return nil, err
+	}
+	if now == nil {
+		// No file or record holds the item any longer, which checkedLocalItem
+		// reads as synced at the revision deleted.
+		gone := ItemView{ID: item.id, Kind: item.kind, Status: StatusSynced, Revision: RevisionDeleted}
+		return nil, &StaleRevisionError{Items: []ItemView{gone}}
+	}
+	if now.revision != item.revision {
+		return nil, &StaleRevisionError{Items: []ItemView{now.view()}}
+	}
+	return now.content, nil
+}
+
+// clonePreview returns the size of the clone's file at fullPath, an item of
+// kind, and its content when a preview can show it: 0 and nil when the
+// clone has no such file.
+func (s *serviceImpl) clonePreview(kind SyncItemKind, fullPath string) ([]byte, int64, error) {
+	info, err := safeFileInfoWithinBase(s.gitClient.repoPath, fullPath)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil, 0, nil
 	}
-	return content, err
+	if err != nil {
+		return nil, 0, err
+	}
+	if kind == SyncItemKindWikiPageAsset || info.Size() > PreviewContentLimit {
+		return nil, info.Size(), nil
+	}
+	content, err := safeReadFileWithinBase(s.gitClient.repoPath, fullPath)
+	return content, int64(len(content)), err
 }
 
-// plannedItem returns the planned operation of item, marking binary
-// content.
+// plannedItem returns the planned operation of item.
 func plannedItem(item *localItem, operation ItemOperation) PlannedItem {
-	binary := item.kind == SyncItemKindWikiPageAsset
-	if !binary && item.content != nil {
-		binary, _ = isBinaryReader(bytes.NewReader(item.content))
-	}
-	return PlannedItem{ItemView: item.view(), Operation: operation, Binary: binary}
+	return PlannedItem{ItemView: item.view(), Operation: operation}
 }
 
-// setContent sets the content before and after the operation, or marks
-// the item binary when either side is.
-func (p *PlannedItem) setContent(before, after []byte) {
+// setPreview sets what a preview shows of the item, one of kind: the sizes
+// of its content before and after the operation, and that content when both
+// sides are text of at most PreviewContentLimit bytes. A side of at most
+// that many bytes holds its content, nil only when it is missing.
+func (p *PlannedItem) setPreview(kind SyncItemKind, before, after []byte, beforeSize, afterSize int64) {
+	p.BeforeSize, p.AfterSize = beforeSize, afterSize
+	if kind == SyncItemKindWikiPageAsset {
+		p.Binary = true
+		return
+	}
+	if beforeSize > PreviewContentLimit || afterSize > PreviewContentLimit {
+		return
+	}
 	for _, content := range [][]byte{before, after} {
 		if binary, _ := isBinaryReader(bytes.NewReader(content)); binary {
 			p.Binary = true
@@ -944,13 +1014,17 @@ func (s *serviceImpl) DiscardItems(ctx context.Context, items []ItemRevision, dr
 		return nil, err
 	}
 
+	read := readRevision
+	if dryRun {
+		read = readPreview
+	}
 	seen := make(map[string]struct{}, len(items))
 	var targets []*itemRestore
 	var planned []PlannedItem
 	var stale []ItemView
 	var dagIDs []string
 	for _, pinned := range items {
-		item, err := s.checkedLocalItem(state, pinned, seen, readContent)
+		item, err := s.checkedLocalItem(state, pinned, seen, read)
 		if err != nil {
 			return nil, err
 		}
@@ -972,16 +1046,23 @@ func (s *serviceImpl) DiscardItems(ctx context.Context, items []ItemRevision, dr
 			if err := s.checkWritable(item.id + item.extension); err != nil {
 				return nil, err
 			}
-			// Every item is read before any is written, so a refused item
-			// leaves the others as they were.
+			// Every restore is checked before any is written, so a refused
+			// item leaves the others as they were.
 			restore, err := s.planRestore(state, item.id)
 			if err != nil {
 				return nil, err
 			}
 			targets = append(targets, restore)
 			entry.Operation = ItemOperationRestore
-			if dryRun && !entry.Binary {
-				entry.setContent(item.content, restore.content)
+			if dryRun {
+				var after []byte
+				var afterSize int64
+				if !restore.remove {
+					if after, afterSize, err = s.clonePreview(item.kind, restore.repoFile); err != nil {
+						return nil, err
+					}
+				}
+				entry.setPreview(item.kind, item.content, after, item.size(), afterSize)
 			}
 		}
 		planned = append(planned, entry)

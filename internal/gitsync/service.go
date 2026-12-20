@@ -1951,17 +1951,20 @@ type itemRestore struct {
 	extension string
 	filePath  string
 	// remove reports that the remote deleted the item, whose file is then
-	// removed. Otherwise content, with executable, is the version at
-	// commit that replaces the file.
+	// removed. Otherwise the clone's file at repoFile, the version at
+	// commit, replaces the file with executable, and hash is its content's
+	// once written.
 	remove     bool
-	content    []byte
+	repoFile   string
 	executable bool
 	commit     string
+	hash       string
 }
 
-// planRestore reads what a discard of the item id of state writes: the
-// remote version of a conflict, and the version synced last otherwise. The
-// caller holds mu and the excluded paths, and has opened the clone.
+// planRestore finds what a discard of the item id of state writes: the
+// remote version of a conflict, and the version synced last otherwise. It
+// checks that the clone holds that version without reading it. The caller
+// holds mu and the excluded paths, and has opened the clone.
 func (s *serviceImpl) planRestore(state *State, id string) (*itemRestore, error) {
 	itemState := state.Items[id]
 	restore := &itemRestore{id: id, itemState: itemState, extension: s.syncItemFileExtension(id, itemState)}
@@ -1976,11 +1979,10 @@ func (s *serviceImpl) planRestore(state *State, id string) (*itemRestore, error)
 	if restore.filePath, err = s.safeItemFilePath(id, itemState.Kind, restore.extension); err != nil {
 		return nil, err
 	}
-	repoFileFullPath, err := s.safeRepoPathToFilePath(repoFilePath)
-	if err != nil {
+	if restore.repoFile, err = s.safeRepoPathToFilePath(repoFilePath); err != nil {
 		return nil, err
 	}
-	if restore.content, err = safeReadFileWithinBase(s.gitClient.repoPath, repoFileFullPath); err != nil {
+	if _, err := safeFileInfoWithinBase(s.gitClient.repoPath, restore.repoFile); err != nil {
 		return nil, fmt.Errorf("failed to read repo file: %w", err)
 	}
 	// The clone holds the remote version of a conflict, also of one whose
@@ -2001,9 +2003,14 @@ func (s *serviceImpl) writeRestore(restore *itemRestore) error {
 		}
 		return nil
 	}
-	if err := s.writeItemFile(restore.id, restore.itemState.Kind, restore.filePath, restore.content, restore.executable); err != nil {
+	content, err := safeReadFileWithinBase(s.gitClient.repoPath, restore.repoFile)
+	if err != nil {
+		return fmt.Errorf("failed to read repo file: %w", err)
+	}
+	if err := s.writeItemFile(restore.id, restore.itemState.Kind, restore.filePath, content, restore.executable); err != nil {
 		return fmt.Errorf("failed to write sync item file: %w", err)
 	}
+	restore.hash = ComputeContentHash(content)
 	return nil
 }
 
@@ -2014,7 +2021,7 @@ func (s *serviceImpl) recordRestore(state *State, restore *itemRestore, checkedA
 		delete(state.Items, restore.id)
 		return
 	}
-	newState := s.newSyncedItemState(restore.itemState.Kind, restore.extension, restore.commit, ComputeContentHash(restore.content), restore.executable)
+	newState := s.newSyncedItemState(restore.itemState.Kind, restore.extension, restore.commit, restore.hash, restore.executable)
 	if fi, err := os.Stat(restore.filePath); err == nil {
 		updateStatCache(newState, fi, checkedAt)
 	}

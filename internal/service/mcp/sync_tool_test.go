@@ -4,7 +4,6 @@
 package mcp
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -118,16 +117,15 @@ func TestSyncToolRefusesInvalidInput(t *testing.T) {
 func TestUnifiedDiffsSkipsLargeItems(t *testing.T) {
 	t.Parallel()
 
-	large := bytes.Repeat([]byte("line\n"), syncPreviewDiffMaxInput/5+1)
 	diff, truncated := unifiedDiffs([]gitsync.PlannedItem{{
-		ItemView:  gitsync.ItemView{ID: "etl"},
-		Operation: gitsync.ItemOperationWrite,
-		Before:    []byte("line\n"),
-		After:     large,
+		ItemView:   gitsync.ItemView{ID: "etl"},
+		Operation:  gitsync.ItemOperationWrite,
+		BeforeSize: 5,
+		AfterSize:  gitsync.PreviewContentLimit + 1,
 	}})
 
 	assert.False(t, truncated)
-	assert.Equal(t, fmt.Sprintf("Item etl: write, too large to diff (5 bytes before, %d after)\n", len(large)), diff)
+	assert.Equal(t, fmt.Sprintf("Item etl: write, too large to diff (5 bytes before, %d after)\n", gitsync.PreviewContentLimit+1), diff)
 }
 
 type syncToolTest struct {

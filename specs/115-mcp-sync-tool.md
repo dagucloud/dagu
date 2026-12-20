@@ -102,6 +102,9 @@ Rules:
   conflict or changed its revision.
 - After a publish, each written item is `synced` at the new commit, and each
   deleted item is gone from git sync.
+- A publish reads each written file when it stages it, one at a time, and
+  refuses the call with `stale_revision` when the file no longer has its
+  revision; the clone is then rolled back.
 - `publish` with `mode: preview` checks the call as an apply does, and
   returns the message with its trailers, the operation of each item, and a
   unified diff of the changed text items. An item larger than 256 KiB on
@@ -184,7 +187,7 @@ Structured output:
 | `action`, `mode` | Always. | The effective action and mode. |
 | `applied` | Always. | `true` for `mode: apply`. |
 | `repository`, `branch` | `publish`, and `pull` preview. | The repository as the git sync page displays it, and the branch. |
-| `items` | `publish`, `discard`, and `pull` preview. | For `publish` and `discard`, each listed item with `id`, `kind`, `status`, `revision`, and `operation` (`write`, `delete`, `unchanged`, or `restore`), and `binary` `true` when the content on either side is not text, which a preview then shows no diff of. For `pull` preview, each incoming item with `id` and `conflict` boolean. |
+| `items` | `publish`, `discard`, and `pull` preview. | For `publish` and `discard`, each listed item with `id`, `kind`, `status`, `revision`, and `operation` (`write`, `delete`, `unchanged`, or `restore`), and, in a preview, `binary` `true` when the content on either side is not text, which the preview then shows no diff of. For `pull` preview, each incoming item with `id` and `conflict` boolean. |
 | `message` | `publish` preview. | The commit message with its trailers. |
 | `diff` | `publish` and `discard` preview. | Unified diff of the changed text items, at most 64 KiB; `diffTruncated` is `true` when cut. An item larger than 256 KiB on either side has a line with its sizes instead. |
 | `remote` | `publish` preview, when the remote could be read. | `commit`, the commit the remote branch points at, `behind` boolean, whether the clone lacks it, and `changedItems`, the listed items that those commits change. |
