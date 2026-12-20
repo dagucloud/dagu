@@ -2,14 +2,16 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-19
-- **Builds on:** Spec 091 (`agent.run`), Spec 067 (`harness.run`), Spec 093
-  (model connections and adapters), and Spec 031 (human tasks)
+- **Builds on:** Spec 091 (`agent.run`), Spec 067 (`harness.run`), Spec 059
+  (`chat.completion`), Spec 093 (model connections and adapters), and
+  Spec 031 (human tasks)
 - **Used by:** [RFC 039](039-sandboxed-agent-sessions.md) (sandboxed agent
   sessions)
 - **Affected areas:** `spec` (`with.chat` and `with.conversation`), `ir`
   (conversation records), `persis` (conversation storage), `runtime` (turns,
   waiting, retry), `agentcli` (provider conversations),
-  `runtime/builtin/agent`, `runtime/builtin/harness`, `service/worker`,
+  `runtime/builtin/agent`, `runtime/builtin/harness`,
+  `runtime/builtin/chat`, `service/worker`,
   `service/coordinator`, `proto`, `api/v1`, `ui`, `specs`, `conformance`,
   and `docs`
 
@@ -21,7 +23,8 @@ agent continues the same conversation. When the person approves, the step
 succeeds and the workflow moves on.
 
 Steps that name the same conversation continue it, so a later step works
-with what the person and the agent agreed on.
+with what the person and the agent agreed on. A `chat.completion` step can
+be a chat step too, with the messages that Dagu already keeps for it.
 
 The agent never waits inside a turn. Between turns, no process of the step
 runs, and the run waits as it waits for a human task. The conversation is
@@ -33,8 +36,10 @@ next turn.
 - No step lets a person talk with an agent. `human.task` collects a form, and
   `agent.run` runs one prompt with no person in the loop.
 - To change an agent's work, a person pushes back to an earlier step
-  (Spec 031). The agent then starts again with no memory of the first round
-  or of the person's reasons.
+  (Spec 031), which runs every step after it again. An agent step then
+  starts with no memory of the first round or of the person's reasons. A
+  `chat.completion` step keeps its messages, but a person can answer it
+  only through such a push-back.
 - `agent.run` is stateless by design. The `claude` provider runs with
   `--no-session-persistence`, `codex` runs with `--ephemeral`, and the
   configuration directory of an attempt is removed with the attempt
@@ -86,8 +91,10 @@ next turn.
 
 - **Conversation.** One agent's conversation with one provider, keyed by
   root DAG-run and name.
-- **Turn.** One run of the agent's CLI on one prompt in a conversation.
-- **Chat step.** An agent step that waits for a person after each turn.
+- **Turn.** One run of the agent's CLI on one prompt in a conversation. In
+  a `chat.completion` step, one answer of the model, tool calls included.
+- **Chat step.** An `agent.run`, `harness.run`, or `chat.completion` step
+  that waits for a person after each turn.
 - **Host.** The machine that runs a turn: the server's host or a worker.
 - **Head.** The last turn that a conversation keeps.
 
@@ -123,19 +130,24 @@ steps:
     depends: [implement]
 ```
 
-- `with.chat: true` makes an `agent.run` or `harness.run` step a chat step.
+- `with.chat: true` makes an `agent.run`, `harness.run`, or
+  `chat.completion` step a chat step.
 - `with.conversation` is a name, scoped to the root DAG-run. A child DAG
   that names `main` uses the root's `main`. A chat step without
   `conversation` has a conversation of its own.
-- Both keys are valid only when the step's provider supports conversations
-  (see [Providers](#providers)). Other providers reject them with an error
-  that names the supported ones. DAG-level defaults, such as `harness:`,
-  refuse both, since every step would share them.
-- Steps that name one conversation use the same provider.
-- In a chat or conversation step, these are validation errors:
-  `with.session`; `fallback`, since a fallback provider has another
-  conversation; and an option of the CLI that the provider's adapter
-  refuses (see [Providers](#providers)).
+- In `agent.run` and `harness.run`, both keys are valid only when the
+  step's provider supports conversations (see [Providers](#providers)).
+  Other providers reject them with an error that names the supported ones.
+- `with.conversation` is a validation error in a `chat.completion` step
+  (see [`chat.completion`](#chatcompletion)).
+- DAG-level defaults, such as `harness:` and `llm:`, refuse both keys, since
+  every step would share them.
+- Steps that name one conversation use the same provider. They may mix
+  `agent.run` and `harness.run`, since both run that provider's CLI.
+- In a chat or conversation step of `agent.run` or `harness.run`, these are
+  validation errors: `with.session`; `fallback`, since a fallback provider
+  has another conversation; and an option of the CLI that the provider's
+  adapter refuses (see [Providers](#providers)).
 - `output_schema` is a validation error in a chat step.
 - Steps of one DAG that name the same conversation must be ordered by
   `depends`. Two that could run at once are a validation error.
@@ -176,6 +188,28 @@ A step that names a conversation continues it. In the example, `implement`
 starts with the whole discussion of `plan` in its context. Turns of one
 conversation may run on different hosts, such as a child DAG-run on another
 worker, since each turn takes the conversation from the root DAG-run.
+
+### `chat.completion`
+
+A `chat.completion` step keeps its messages as it does today: Dagu builds
+every request from them and writes them to the `messages/` directory of the
+step's DAG-run, beside its attempts. A chat step of `chat.completion` needs
+no provider files, no conversation directory, and no adapter, and any host
+can run its turns.
+
+- A turn is one request to the model, with the tool loop of `with.dags` and
+  `with.mcp_servers` when the step has them.
+- A message from a person becomes a user message at the end of the step's
+  messages, with who sent it in its metadata. The step writes its messages
+  when a turn ends, so a turn that does not end leaves them as they were.
+- A `with.model` list keeps its fallback: a model that fails a turn hands
+  the turn to the next entry, since the messages belong to no model.
+- A later `chat.completion` step that depends on a chat step inherits all
+  its messages, as dependent `chat.completion` steps do today. So
+  `with.conversation` would be a second way to name the same history.
+- A `chat.completion` step and an agent step never share a conversation. A
+  list of messages and a CLI's files cannot be turned into each other. A
+  later step reads a chat step's result through its outputs.
 
 ### Storage
 
@@ -262,7 +296,9 @@ asks for the long form.
 In `agent.run`, the configuration directory is the attempt's own (Spec 093).
 In `harness.run`, the CLI keeps its own configuration directory, so a
 subscription sign-in still works, and the files are there only during the
-turn.
+turn. Each turn places the conversation in the directory of its own step's
+action, so a conversation may pass between the two actions from step to
+step.
 
 In `harness.run`, `codex` shares `CODEX_HOME` with other runs, so a new
 rollout file there does not show which conversation it holds (see
@@ -318,8 +354,8 @@ and the API and the UI mask them when they read them, as they mask a log.
 
 The paths are under `/dag-runs/{name}/{dagRunId}`, and under
 `…/sub-dag-runs/{subDAGRunId}` for a step of a child DAG-run. The `GET`
-endpoint exists for chat completion steps today and now also serves chat
-steps.
+endpoint exists for `chat.completion` steps today, where it keeps reading
+the step's messages, and now also serves agent chat steps.
 
 Sending, approving, and rejecting need the permission to run the DAG and
 write an audit entry. Reading needs the permission to read the run's logs.
@@ -347,7 +383,7 @@ lists its waiting chat steps, as it lists waiting human tasks.
 
 | Event | Result |
 | --- | --- |
-| `chat` or `conversation` with an unsupported provider or in DAG-level defaults, steps of one conversation with different providers, or `with.session`, `fallback`, `output_schema`, an option that the adapter refuses, or a short option where they are refused | Validation error |
+| `chat` or `conversation` with an unsupported provider or in DAG-level defaults, `conversation` in a `chat.completion` step, steps of one conversation with different providers, or `with.session`, `fallback`, `output_schema`, an option that the adapter refuses, or a short option where they are refused | Validation error |
 | Two steps of one conversation that could run at once | Validation error |
 | A message, approval, or rejection while a turn runs or after the step ended | `409` |
 | A turn's CLI fails | The turn is kept. The step fails, and its retry policy applies |
@@ -380,8 +416,8 @@ lists its waiting chat steps, as it lists waiting human tasks.
 
 ## Compatibility and rollout
 
-- `agent.run` has a closed `with`, so an older binary rejects `chat` and
-  `conversation`.
+- `agent.run` and `chat.completion` have a closed `with`, so an older
+  binary rejects `chat` and `conversation`.
 - In `harness.run`, an older binary with `with.args` refuses `chat` and
   `conversation` beside `args` when the DAG loads. Without `args`, an older
   binary passes them to the CLI as `--chat` and `--conversation`, which
@@ -398,9 +434,9 @@ lists its waiting chat steps, as it lists waiting human tasks.
 
 Phases:
 
-1. Chat steps for `claude` in `agent.run` and `harness.run`, and for
-   `codex` in `agent.run`, on the server's host and on workers, with
-   storage, the API, the CLI, and the UI.
+1. Chat steps for `chat.completion`, for `claude` in `agent.run` and
+   `harness.run`, and for `codex` in `agent.run`, on the server's host and
+   on workers, with storage, the API, the CLI, and the UI.
 2. Conversations across steps.
 3. Changes of a conversation's turns to the workspace, kept for later
    dispatches on workers.
@@ -445,7 +481,10 @@ Phases:
 - After a turn, no file of the conversation is left in the CLI's directory
   on the host, `~/.claude` included for `harness.run`.
 - A step that names the conversation of a finished chat step recalls the
-  discussion.
+  discussion, also when one step is `agent.run` and the other `harness.run`.
+- A `chat.completion` chat step answers a message with its earlier messages
+  in context, and a later `chat.completion` step that depends on it
+  inherits the whole discussion.
 - Two root runs that both name `main` share no conversation.
 - Two steps of one conversation that could run at once fail validation, and
   so do two with different providers.
@@ -453,6 +492,7 @@ Phases:
   attempt.
 - A turn that would pass `conversations.max_size` fails and keeps nothing.
 - Deleting a root DAG-run deletes its conversations.
+- `with.conversation` in a `chat.completion` step fails validation.
 - `with.session`, `fallback`, `output_schema`, or `--resume` in
   `with.args` or as a key, where refused, fails validation. `-r` fails with
   an error that asks for the long form.
@@ -490,6 +530,9 @@ Phases:
 - **Store messages in Dagu and replay them.** CLIs keep state that a replay
   of messages cannot rebuild, such as tool results and compaction. The
   provider's own files are the unit to keep.
+- **Named conversations for `chat.completion`.** Its dependents already
+  inherit its messages, and a name would be a second way to say the same
+  thing.
 - **Show the conversation from the provider's files.** Their format belongs
   to the CLI and changes with it, and an agent wrote them. `turns.jsonl`
   holds what Dagu sent and received.
@@ -524,3 +567,6 @@ Phases:
 5. Interrupting a turn that runs.
 6. Conversations that span root runs, for long-lived agents.
 7. More providers, ACP agents, and managed OpenCode.
+8. Whether `chat.completion` takes `with.conversation` in place of the
+   messages that its dependents inherit, which changes how they inherit
+   today.
