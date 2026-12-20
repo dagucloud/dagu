@@ -18,6 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	fileproc "github.com/dagucloud/dagu/v2/internal/persis/file/proc"
+	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -95,6 +96,26 @@ func TestChatSubDAGRun(t *testing.T) {
 	assert.Equal(t, ir.NodeSucceeded, f.node(t, chatTestChild, chatTestRoot).Status)
 }
 
+// dag.enqueue stores its child as a DAG-run of its own. Ending the chat of
+// the child resumes the child alone, under its own storage.
+func TestChatEnqueuedSubDAGRun(t *testing.T) {
+	t.Parallel()
+	f := newChatFixture(t)
+	enqueue := &ir.Node{
+		Step:    ir.Step{Name: "enqueue"},
+		Status:  ir.NodeSucceeded,
+		SubRuns: []ir.SubDAGRun{{DAGRunID: chatTestChild.ID, DAGName: chatTestChild.Name}},
+	}
+	f.writeRun(t, chatTestRoot, ir.DAGRunRef{}, []*ir.Node{enqueue})
+	f.writeRun(t, chatTestChild, ir.DAGRunRef{}, chatTestNodes())
+
+	require.NoError(t, runChatEnd(f.context(t, chatEndCommand(), chatTestChild.ID), []string{"deploy"}, f.deps()))
+
+	require.Len(t, f.specs, 1)
+	assert.Contains(t, f.specs[0].Args, "--run-id=child-1")
+	assert.Equal(t, "Ended the chat of step plan; DAG-run resumed.\n", f.output.String())
+}
+
 // A retry that fails before it claims the run leaves the step waiting for a
 // message, as it was.
 func TestChatSendRetryFails(t *testing.T) {
@@ -112,6 +133,58 @@ func TestChatSendRetryFails(t *testing.T) {
 	status, err := f.attempt(t, chatTestRoot, ir.DAGRunRef{}).ReadStatus(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, ir.Waiting, status.Status)
+}
+
+// A turn that claims the run and fails is not undone: send prints the state
+// of the step and fails, as dagu retry does.
+func TestChatSendTurnFails(t *testing.T) {
+	t.Parallel()
+	f := newChatFixture(t)
+	f.writeRun(t, chatTestRoot, ir.DAGRunRef{}, chatTestNodes())
+	f.runErr = errors.New("exit status 1")
+	f.onRun = func(launcher.CmdSpec) {
+		attempt := f.attempt(t, chatTestRoot, ir.DAGRunRef{})
+		status, err := attempt.ReadStatusUncached(t.Context())
+		require.NoError(t, err)
+		status.Status = ir.Failed
+		status.Nodes = chatTestNodes()
+		status.Nodes[0].Status = ir.NodeFailed
+		writeChatStatus(t, attempt, *status)
+	}
+
+	err := runChatSend(f.context(t, chatSendCommand(), ""), []string{"deploy", "Take plan B."}, f.deps())
+
+	require.ErrorIs(t, err, f.runErr)
+	assert.Equal(t, "Step plan is "+ir.NodeFailed.String()+".\n", f.output.String())
+	assert.Equal(t, ir.NodeFailed, f.node(t, chatTestRoot, ir.DAGRunRef{}).Status)
+}
+
+// A root DAG-run whose queue is configured is queued for resume, not run.
+func TestChatSendQueued(t *testing.T) {
+	t.Parallel()
+	f := newChatFixture(t)
+	f.writeRun(t, chatTestRoot, ir.DAGRunRef{}, chatTestNodes())
+	queueStore := &chatQueueStore{}
+	ctx := f.context(t, chatSendCommand(), "")
+	ctx.Config.Queues = config.Queues{Enabled: true, Config: []config.QueueConfig{{Name: chatTestRoot.Name}}}
+	ctx.Persistence.QueueStore = queueStore
+
+	require.NoError(t, runChatSend(ctx, []string{"deploy", "Take plan B."}, f.deps()))
+
+	assert.Empty(t, f.specs)
+	assert.Equal(t, []ir.DAGRunRef{chatTestRoot}, queueStore.enqueued)
+	assert.Equal(t, "Sent the message to step plan; DAG-run queued for resume.\n", f.output.String())
+	require.NotNil(t, f.node(t, chatTestRoot, ir.DAGRunRef{}).Chat.PendingMessage())
+}
+
+type chatQueueStore struct {
+	queue.QueueStore
+	enqueued []ir.DAGRunRef
+}
+
+func (s *chatQueueStore) Enqueue(_ context.Context, _ string, _ queue.QueuePriority, ref ir.DAGRunRef) error {
+	s.enqueued = append(s.enqueued, ref)
+	return nil
 }
 
 type chatFixture struct {
@@ -175,10 +248,14 @@ func (f *chatFixture) writeRun(t *testing.T, ref, root ir.DAGRunRef, nodes []*ir
 	}
 	attempt, err := f.repo.CreateAttempt(t.Context(), dag, time.Now(), ref.ID, persis.DAGRunCreateAttemptOptions{RootDAGRun: root})
 	require.NoError(t, err)
-	status := ir.DAGRunStatus{
+	writeChatStatus(t, attempt, ir.DAGRunStatus{
 		Name: ref.Name, DAGRunID: ref.ID, AttemptID: attempt.ID(), Root: root, Parent: root,
 		Status: ir.Waiting, FinishedAt: "2026-12-20T00:00:00Z", Nodes: nodes,
-	}
+	})
+}
+
+func writeChatStatus(t *testing.T, attempt dagrun.Attempt, status ir.DAGRunStatus) {
+	t.Helper()
 	require.NoError(t, attempt.Open(t.Context()))
 	require.NoError(t, attempt.Write(t.Context(), status))
 	require.NoError(t, attempt.Close(t.Context()))
@@ -210,9 +287,7 @@ func (f *chatFixture) runTurn(t *testing.T, ref, root ir.DAGRunRef, message, rep
 	require.NoError(t, err)
 	status.Status = ir.Waiting
 	status.Nodes = chatTestNodes()
-	require.NoError(t, attempt.Open(t.Context()))
-	require.NoError(t, attempt.Write(t.Context(), *status))
-	require.NoError(t, attempt.Close(t.Context()))
+	writeChatStatus(t, attempt, *status)
 }
 
 func (f *chatFixture) node(t *testing.T, ref, root ir.DAGRunRef) *ir.Node {

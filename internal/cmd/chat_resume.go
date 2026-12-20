@@ -7,26 +7,44 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v2/internal/chatstep"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/humantask"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v2/internal/queue/pathresume"
 	runtimeenvtransport "github.com/dagucloud/dagu/v2/internal/runtimeenv/transport"
 )
 
-// localChatResumer resumes a DAG-run after a chat action in a retry process
-// that it runs to its end, as the server resumes one in a process that it
-// starts. A root DAG-run whose queue is configured is queued instead.
+// Bounds of the wait for a root DAG-run to finalize its status before a
+// resume along a retry path admits it.
+const (
+	chatSettleTimeout = 5 * time.Second
+	chatSettlePoll    = 50 * time.Millisecond
+)
+
+// localChatResumer resumes a DAG-run after a chat action as the server does,
+// except that it runs the retry in the foreground: a resume only admits the
+// retry, and launch runs it to its end once the action is recorded. A root
+// DAG-run whose queue is configured is queued instead.
 type localChatResumer struct {
 	ctx     *Context
 	builder *launcher.SubCmdBuilder
 	run     func(ctx context.Context, spec launcher.CmdSpec) error
-	// queued reports that the last resume queued the DAG-run.
+	// queued reports that the resume queued the DAG-run.
 	queued bool
+	// pending is the admitted retry that launch runs, if any.
+	pending *pendingRetry
+}
+
+// pendingRetry is an admitted retry of the DAG-run of opts.
+type pendingRetry struct {
+	dag       *ir.DAG
+	status    *ir.DAGRunStatus
+	opts      launcher.RetryOptions
+	admission interface{ Rollback(context.Context) error }
 }
 
 func newLocalChatResumer(ctx *Context, run func(context.Context, launcher.CmdSpec) error) *localChatResumer {
@@ -37,7 +55,7 @@ func newLocalChatResumer(ctx *Context, run func(context.Context, launcher.CmdSpe
 	return &localChatResumer{ctx: ctx, builder: builder, run: run}
 }
 
-func (r *localChatResumer) ResumeRun(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus) error {
+func (r *localChatResumer) ResumeRun(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus, _ chatstep.Undo) error {
 	repo := r.ctx.Persistence.DAGRunRepository
 	attempt, err := repo.FindAttempt(ctx, ref)
 	if err != nil {
@@ -60,152 +78,121 @@ func (r *localChatResumer) ResumeRun(ctx context.Context, ref ir.DAGRunRef, stat
 	if err != nil || admission == nil {
 		return err
 	}
-	return r.launch(ctx, dag, admission.Status, launcher.RetryOptions{DAGRunID: ref.ID}, admission)
+	r.pending = &pendingRetry{dag: dag, status: admission.Status, opts: launcher.RetryOptions{DAGRunID: ref.ID}, admission: admission}
+	return nil
 }
 
-func (r *localChatResumer) ResumeSubRun(ctx context.Context, root ir.DAGRunRef, subDAGRunID string) error {
-	dag, status, err := r.readSubRun(ctx, root, subDAGRunID)
+func (r *localChatResumer) ResumeSubRun(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID string, undo chatstep.Undo) error {
+	attempt, err := r.findSubAttempt(ctx, root, storageRoot, subDAGRunID)
 	if err != nil {
 		return err
 	}
+	dag, err := attempt.ReadDAG(ctx)
+	if err != nil {
+		return fmt.Errorf("read sub-DAG: %w", err)
+	}
+	status, err := attempt.ReadStatus(ctx)
+	if err != nil {
+		return fmt.Errorf("read sub-DAG status: %w", err)
+	}
+	if status.Status == ir.Queued {
+		return nil
+	}
+	if status.Status == ir.Running {
+		return fmt.Errorf("sub DAG-run is not waiting for resume (status: %s)", status.Status)
+	}
 	admission, err := queue.PrepareRetry(ctx, r.ctx.Persistence.DAGRunRepository, dag, status, queue.EnqueueRetryOptions{
-		Processes: r.ctx.Persistence.ProcRepository, Resume: true, RootDAGRun: root,
+		Processes: r.ctx.Persistence.ProcRepository, Resume: true, RootDAGRun: storageRoot,
 	})
 	if err != nil || admission == nil {
 		return err
 	}
-	return r.launch(ctx, dag, admission.Status, launcher.RetryOptions{DAGRunID: subDAGRunID}, admission)
+	r.pending = &pendingRetry{dag: dag, status: admission.Status, opts: launcher.RetryOptions{DAGRunID: subDAGRunID}, admission: admission}
+	return nil
 }
 
 // ResumeResolvedSubRun resumes the root DAG-run through the call steps that
 // wait on the sub DAG-run, so that every ancestor takes its outcome. A sub
 // DAG-run that no waiting root calls that way resumes alone.
-func (r *localChatResumer) ResumeResolvedSubRun(ctx context.Context, root ir.DAGRunRef, subDAGRunID, stepName string) error {
+func (r *localChatResumer) ResumeResolvedSubRun(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string, undo chatstep.Undo) error {
+	if storageRoot == root {
+		processes := r.ctx.Persistence.ProcRepository
+		resumer := pathresume.Resumer{
+			Repository: r.ctx.Persistence.DAGRunRepository,
+			Processes:  processes,
+			Settle: func(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) (*ir.DAGRunStatus, error) {
+				return pathresume.Settle(ctx, processes, attempt, status, chatSettleTimeout, chatSettlePoll)
+			},
+		}
+		resumed, err := resumer.Resume(ctx, root, subDAGRunID, stepName, dagrun.RetryLeafResume, func(_ context.Context, plan *pathresume.Plan) error {
+			r.pending = &pendingRetry{
+				dag:       plan.RootDAG,
+				status:    plan.Status,
+				opts:      launcher.RetryOptions{DAGRunID: root.ID, Step: plan.Path.RootStep(), RetryPath: plan.Path},
+				admission: plan,
+			}
+			return nil
+		})
+		if err != nil || resumed {
+			return err
+		}
+	}
+	return r.ResumeSubRun(ctx, root, storageRoot, subDAGRunID, undo)
+}
+
+// findSubAttempt finds the sub DAG-run under root, or as the DAG-run of its
+// own that storageRoot names when it was enqueued as one.
+func (r *localChatResumer) findSubAttempt(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID string) (dagrun.Attempt, error) {
 	repo := r.ctx.Persistence.DAGRunRepository
-	resolved, subStatus, err := repo.ResolveRetryPath(ctx, root, subDAGRunID, stepName)
-	if errors.Is(err, dagrun.ErrInvalidRetryPath) || errors.Is(err, dagrun.ErrRepeatingStepTarget) {
-		return r.ResumeSubRun(ctx, root, subDAGRunID)
+	var (
+		attempt dagrun.Attempt
+		err     error
+	)
+	if storageRoot == root {
+		attempt, err = repo.FindSubAttempt(ctx, root, subDAGRunID)
+	} else {
+		attempt, err = repo.FindAttempt(ctx, storageRoot)
 	}
 	if err != nil {
-		return fmt.Errorf("resolve sub DAG-run path: %w", err)
+		return nil, fmt.Errorf("find sub-attempt: %w", err)
 	}
-	path := dagrun.RetryPath{Hops: resolved.Hops, Leaf: dagrun.RetryLeafResume}
-	rootAttempt, err := repo.FindAttempt(ctx, root)
-	if err != nil {
-		return fmt.Errorf("find root attempt: %w", err)
-	}
-	rootStatus, err := rootAttempt.ReadStatus(ctx)
-	if err != nil {
-		return fmt.Errorf("read root status: %w", err)
-	}
-	if rootStatus.Status != ir.Waiting || humantask.ValidateRetry(rootStatus, path.RootStep()) != nil {
-		return r.ResumeSubRun(ctx, root, subDAGRunID)
-	}
-	rootDAG, err := rootAttempt.ReadDAG(ctx)
-	if err != nil {
-		return fmt.Errorf("read root DAG: %w", err)
-	}
-	subDAG, _, err := r.readSubRun(ctx, root, subDAGRunID)
-	if err != nil {
-		return err
-	}
-	processes := r.ctx.Persistence.ProcRepository
-	subAdmission, err := queue.PrepareRetry(ctx, repo, subDAG, subStatus, queue.EnqueueRetryOptions{
-		Processes: processes, Resume: true, RootDAGRun: root,
-	})
-	if err != nil || subAdmission == nil {
-		return err
-	}
-	rootAdmission, err := queue.PrepareRetry(ctx, repo, rootDAG, rootStatus, queue.EnqueueRetryOptions{
-		Processes: processes, Resume: true,
-	})
-	if err != nil || rootAdmission == nil {
-		return errors.Join(err, rollbackAdmission(ctx, subAdmission))
-	}
-	// The root retry claims the sub DAG-run's checkpoint, so a rollback
-	// restores the root first.
-	return r.launch(ctx, rootDAG, rootAdmission.Status, launcher.RetryOptions{
-		DAGRunID: root.ID, Step: path.RootStep(), RetryPath: path,
-	}, rootAdmission, subAdmission)
+	return attempt, nil
 }
 
-func (r *localChatResumer) readSubRun(ctx context.Context, root ir.DAGRunRef, subDAGRunID string) (*ir.DAG, *ir.DAGRunStatus, error) {
-	attempt, err := r.ctx.Persistence.DAGRunRepository.FindSubAttempt(ctx, root, subDAGRunID)
-	if err != nil {
-		return nil, nil, fmt.Errorf("find sub-attempt: %w", err)
+// launch runs the admitted retry, if any, to its end. When the retry exits
+// before it claims the DAG-run, its admission is rolled back and restored is
+// true. An error with restored false is the failure of a retry that claimed
+// the DAG-run: the run's status holds its outcome.
+func (r *localChatResumer) launch(ctx context.Context) (restored bool, err error) {
+	pending := r.pending
+	if pending == nil {
+		return false, nil
 	}
-	dag, err := attempt.ReadDAG(ctx)
-	if err != nil {
-		return nil, nil, fmt.Errorf("read sub-DAG: %w", err)
-	}
-	status, err := attempt.ReadStatus(ctx)
-	if err != nil {
-		return nil, nil, fmt.Errorf("read sub-DAG status: %w", err)
-	}
-	return dag, status, nil
-}
-
-// launch runs the retry of the admitted checkpoint status of dag to its end.
-// When the retry fails before it claims the checkpoint, the admissions are
-// rolled back in order. A retry that claimed it ran, and the run's status
-// holds its outcome.
-func (r *localChatResumer) launch(
-	ctx context.Context,
-	dag *ir.DAG,
-	status *ir.DAGRunStatus,
-	opts launcher.RetryOptions,
-	admissions ...*queue.RetryAdmission,
-) error {
-	prepared, err := r.prepareDAG(ctx, dag, status)
-	if err == nil {
-		opts.QueueDispatch = true
-		opts.TriggerActor = status.TriggerActor
-		if !status.Root.Zero() && status.Root.ID != opts.DAGRunID {
-			opts.Root = status.Root
-		}
-		if err = r.run(ctx, r.builder.Retry(prepared, opts)); err == nil {
-			return nil
-		}
-	}
-	for _, admission := range admissions {
-		rollbackErr := admission.Rollback(ctx)
-		if errors.Is(rollbackErr, queue.ErrRetryStaleLatest) {
-			return nil
-		}
-		if rollbackErr != nil {
-			return errors.Join(err, rollbackErr)
-		}
-	}
-	return err
-}
-
-// prepareDAG resolves the environment of dag for the retry process, as the
-// server does before it starts one.
-func (r *localChatResumer) prepareDAG(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus) (*ir.DAG, error) {
-	result, err := runtimeenvtransport.Resolve(ctx, dag, status.ParamsList, runtimeenvtransport.Options{
+	r.pending = nil
+	prepared, err := runtimeenvtransport.PrepareRetry(ctx, pending.dag, pending.status, runtimeenvtransport.Options{
 		BaseConfig: r.ctx.Config.Paths.BaseConfig,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("prepare DAG retry env: %w", err)
+		err = fmt.Errorf("prepare DAG retry env: %w", err)
+	} else {
+		opts := pending.opts
+		opts.QueueDispatch = true
+		opts.TriggerActor = pending.status.TriggerActor
+		if !pending.status.Root.Zero() && pending.status.Root.ID != opts.DAGRunID {
+			opts.Root = pending.status.Root
+		}
+		if err = r.run(ctx, r.builder.Retry(prepared, opts)); err == nil {
+			return false, nil
+		}
 	}
-	for _, warning := range result.Warnings {
-		logger.Warn(ctx, warning)
+	// A retry that claimed the run owns its newer state, which a rollback
+	// cannot change.
+	rollbackErr := pending.admission.Rollback(context.WithoutCancel(ctx))
+	if errors.Is(rollbackErr, queue.ErrRetryStaleLatest) {
+		return false, fmt.Errorf("the resumed DAG-run failed: %w", err)
 	}
-	prepared := dag.Clone()
-	prepared.Env = result.Env
-	if status.ParallelItem != "" {
-		prepared.Env = append(prepared.Env,
-			ir.ParallelItemVariable+"="+status.ParallelItem,
-			runenv.EnvKeyParallelItem+"="+status.ParallelItem,
-		)
+	if rollbackErr != nil {
+		return false, errors.Join(err, rollbackErr)
 	}
-	prepared.RuntimeResolved = true
-	return prepared, nil
-}
-
-func rollbackAdmission(ctx context.Context, admission *queue.RetryAdmission) error {
-	if err := admission.Rollback(ctx); err != nil && !errors.Is(err, queue.ErrRetryStaleLatest) {
-		return err
-	}
-	return nil
+	return true, err
 }

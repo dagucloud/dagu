@@ -360,7 +360,7 @@ func (r *fakeResumer) ResumeRun(_ context.Context, ref ir.DAGRunRef, _ *ir.DAGRu
 	return r.err
 }
 
-func (r *fakeResumer) ResumeSubRun(_ context.Context, root ir.DAGRunRef, subDAGRunID string, undo chatstep.Undo) error {
+func (r *fakeResumer) ResumeSubRun(_ context.Context, root, _ ir.DAGRunRef, subDAGRunID string, undo chatstep.Undo) error {
 	r.calls = append(r.calls, "sub "+root.String()+" "+subDAGRunID)
 	r.undo = undo
 	return r.err

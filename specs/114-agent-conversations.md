@@ -183,9 +183,11 @@ dagu chat send --run-id <id> [--sub-run-id <id>] --step <step> <dag> "<message>"
 dagu chat end  --run-id <id> [--sub-run-id <id>] --step <step> <dag>
 ```
 
-`<dag>` is a DAG name or the path of its file. `--sub-run-id` names a sub
-DAG-run under the root DAG-run of `--run-id`. The commands read and change
-the runs on the host where they run; no server is needed.
+`<dag>` is a DAG name or the path of its file, and names the DAG of the
+DAG-run of `--run-id`. With `--sub-run-id`, the step is in that sub DAG-run of
+the DAG-run of `--run-id`, and `<dag>` still names the root DAG, not the
+DAG of the sub DAG-run. The commands read and change the runs on the host
+where they run; no server is needed.
 
 Rules:
 
@@ -195,7 +197,8 @@ Rules:
   has ended.`, or `Step <step> is <status>.`
 - `send` and `end` accept and refuse what the `POST` endpoints accept and
   refuse, with the same reasons, and write the same audit entries when
-  audit logging is enabled, as the local OS user.
+  audit logging is enabled, as the local OS user. The entry is written when
+  the action is stored, before the resumed run starts.
 - When the run resumes, `send` and `end` run its retry in the foreground
   until the run waits again or finishes. `send` then prints the reply of the
   turn it ran and the state of the step. A root DAG-run whose queue is
@@ -204,6 +207,9 @@ Rules:
   the root DAG-run that waits on it, so that the root takes its outcome.
 - A retry that fails before it starts the run leaves the step waiting for a
   message, as it was, and the command fails.
+- A resumed run that fails, as `dagu retry` reports it, fails the command
+  after it prints the state of the step. Otherwise the command exits with
+  status 0, also when the run waits again.
 - The commands work in the local context only.
 
 ## Errors

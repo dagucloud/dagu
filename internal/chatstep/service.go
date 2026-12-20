@@ -18,10 +18,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/humantask"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/queue/pathresume"
 )
 
 // Audit actions of chat steps. A step of a sub DAG-run records them with the
@@ -77,13 +77,13 @@ type Resumer interface {
 	// ResumeRun resumes the waiting root DAG-run ref from status.
 	ResumeRun(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus, undo Undo) error
 	// ResumeSubRun resumes the sub DAG-run subDAGRunID of the root DAG-run
-	// root.
-	ResumeSubRun(ctx context.Context, root ir.DAGRunRef, subDAGRunID string, undo Undo) error
+	// root. storageRoot is the DAG-run whose storage holds the sub DAG-run:
+	// root, or the sub DAG-run itself when it was enqueued as a DAG-run of
+	// its own.
+	ResumeSubRun(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID string, undo Undo) error
 	// ResumeResolvedSubRun resumes the sub DAG-run subDAGRunID, none of whose
-	// steps waits, with the ancestors that wait on it. storageRoot is the
-	// DAG-run whose storage holds the sub DAG-run: root, or the sub DAG-run
-	// itself when it was enqueued as a DAG-run of its own. stepName names a
-	// step of the sub DAG-run.
+	// steps waits, with the ancestors that wait on it. storageRoot is as for
+	// ResumeSubRun. stepName names a step of the sub DAG-run.
 	ResumeResolvedSubRun(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string, undo Undo) error
 }
 
@@ -113,6 +113,10 @@ type Actor struct {
 type Result struct {
 	// Resumed reports that the DAG-run was resumed.
 	Resumed bool
+
+	storageRoot ir.DAGRunRef
+	applied     *ir.DAGRunStatus
+	original    *ir.DAGRunStatus
 }
 
 // Conversation is the state and the messages of a chat step.
@@ -268,7 +272,18 @@ func (s *Service) apply(ctx context.Context, target Target, act action) (Result,
 		)
 	}
 	s.audit(ctx, target, act, resumed)
-	return Result{Resumed: resumed}, nil
+	return Result{Resumed: resumed, storageRoot: storageRoot, applied: updated, original: original}, nil
+}
+
+// Revert restores the chat step that the action of result changed, unless it
+// changed since. A caller whose Resumer admits a retry that the caller
+// launches after the action reverts the action when that retry exits before
+// it claims the DAG-run.
+func (s *Service) Revert(ctx context.Context, result Result) error {
+	if result.applied == nil {
+		return errors.New("the chat action has nothing to revert")
+	}
+	return s.rollback(ctx, result.storageRoot, result.applied, result.original)
 }
 
 // loadWaitingRun reads the settled status of the DAG-run of target and checks
@@ -379,57 +394,7 @@ func lookupError(target Target, err error) error {
 // waitSettled waits until the attempt that recorded a waiting status has
 // finalized it, and returns the status it finalized.
 func (s *Service) waitSettled(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) (*ir.DAGRunStatus, error) {
-	if status.Status != ir.Waiting || status.AttemptID == "" {
-		return status, nil
-	}
-	deadline := s.now().Add(s.settleTimeout())
-	if !dispatch.IsRemoteWorkerID(status.WorkerID) {
-		if s.ProcRepository == nil {
-			return nil, errors.New("process store is unavailable")
-		}
-		dag, err := attempt.ReadDAG(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("read DAG: %w", err)
-		}
-		for {
-			alive, err := s.ProcRepository.IsAttemptAlive(ctx, dag.ProcGroup(), status.DAGRun(), status.AttemptID)
-			if err != nil {
-				return nil, fmt.Errorf("check attempt liveness: %w", err)
-			}
-			if !alive {
-				break
-			}
-			if err := s.pause(ctx, deadline, status.AttemptID); err != nil {
-				return nil, err
-			}
-		}
-	}
-	for {
-		latest, err := attempt.ReadStatus(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("reload status: %w", err)
-		}
-		if latest.Status != ir.Waiting || latest.AttemptID != status.AttemptID || latest.FinishedAt != "" {
-			return latest, nil
-		}
-		if err := s.pause(ctx, deadline, status.AttemptID); err != nil {
-			return nil, err
-		}
-	}
-}
-
-func (s *Service) pause(ctx context.Context, deadline time.Time, attemptID string) error {
-	if !s.now().Before(deadline) {
-		return fmt.Errorf("DAG-run attempt %s did not finish before the chat action timeout", attemptID)
-	}
-	timer := time.NewTimer(s.pollInterval())
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
-	}
+	return pathresume.Settle(ctx, s.ProcRepository, attempt, status, s.settleTimeout(), s.pollInterval())
 }
 
 // compareAndSwap applies mutate to the latest status of the DAG-run of
@@ -473,7 +438,7 @@ func (s *Service) resume(ctx context.Context, target Target, storageRoot ir.DAGR
 	if node.Status == ir.NodeSucceeded {
 		return s.Resumer.ResumeResolvedSubRun(ctx, target.Root, storageRoot, target.SubDAGRunID, target.Step, undo)
 	}
-	return s.Resumer.ResumeSubRun(ctx, target.Root, target.SubDAGRunID, undo)
+	return s.Resumer.ResumeSubRun(ctx, target.Root, storageRoot, target.SubDAGRunID, undo)
 }
 
 // rollback restores the steps that applied changed from original, unless

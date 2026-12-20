@@ -6,6 +6,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os/user"
@@ -130,7 +131,12 @@ func runChatSend(ctx *Context, args []string, deps chatDeps) error {
 		return err
 	}
 	service, resumer := newLocalChatService(ctx, deps)
-	if _, err := service.Send(ctx, target, args[1], chatSubject(deps)); err != nil {
+	result, err := service.Send(ctx, target, args[1], chatSubject(deps))
+	if err != nil {
+		return err
+	}
+	runErr, err := runChatResume(ctx, service, resumer, result)
+	if err != nil {
 		return err
 	}
 	out := ctx.Command.OutOrStdout()
@@ -140,15 +146,15 @@ func runChatSend(ctx *Context, args []string, deps chatDeps) error {
 	}
 	conversation, err := service.Conversation(ctx, target)
 	if err != nil {
-		return err
+		return errors.Join(runErr, err)
 	}
 	if conversation.Waiting && len(conversation.Messages) > 0 {
 		if err := printChatMessage(out, conversation.Messages[len(conversation.Messages)-1]); err != nil {
-			return err
+			return errors.Join(runErr, err)
 		}
 	}
 	_, err = fmt.Fprintln(out, chatState(target.Step, conversation))
-	return err
+	return errors.Join(runErr, err)
 }
 
 func runChatEnd(ctx *Context, args []string, deps chatDeps) error {
@@ -161,6 +167,10 @@ func runChatEnd(ctx *Context, args []string, deps chatDeps) error {
 	if err != nil {
 		return err
 	}
+	runErr, err := runChatResume(ctx, service, resumer, result)
+	if err != nil {
+		return err
+	}
 	outcome := "DAG-run remains waiting"
 	switch {
 	case resumer.queued:
@@ -169,7 +179,23 @@ func runChatEnd(ctx *Context, args []string, deps chatDeps) error {
 		outcome = "DAG-run resumed"
 	}
 	_, err = fmt.Fprintf(ctx.Command.OutOrStdout(), "Ended the chat of step %s; %s.\n", target.Step, outcome)
-	return err
+	return errors.Join(runErr, err)
+}
+
+// runChatResume runs the retry that the action of result admitted. A retry
+// that exits before it claims the DAG-run leaves the step as it was before
+// the action, and err reports it. runErr reports a retry that claimed the
+// DAG-run and failed, as dagu retry does: the command prints the state of the
+// step and then fails.
+func runChatResume(ctx context.Context, service *chatstep.Service, resumer *localChatResumer, result chatstep.Result) (runErr, err error) {
+	restored, runErr := resumer.launch(ctx)
+	if !restored {
+		return runErr, nil
+	}
+	if revertErr := service.Revert(ctx, result); revertErr != nil {
+		return nil, errors.Join(fmt.Errorf("resume DAG-run: %w", runErr), revertErr)
+	}
+	return nil, fmt.Errorf("resume DAG-run: %w", runErr)
 }
 
 func readChatTarget(ctx *Context, args []string) (chatstep.Target, error) {
