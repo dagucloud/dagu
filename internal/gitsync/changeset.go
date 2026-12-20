@@ -375,13 +375,16 @@ func (s *serviceImpl) selectorItemID(sel ItemSelector) (string, error) {
 }
 
 // Items returns the items that selectors name, as their files on disk are
-// now. An ID that names no item is left out. It changes no state.
-func (s *serviceImpl) Items(_ context.Context, selectors []ItemSelector) ([]ItemView, error) {
+// now. An ID that names no item is left out. It changes no state, and stops
+// waiting for an operation in progress when ctx ends.
+func (s *serviceImpl) Items(ctx context.Context, selectors []ItemSelector) ([]ItemView, error) {
 	if err := s.validateEnabled(); err != nil {
 		return nil, err
 	}
 
-	s.mu.Lock()
+	if err := s.mu.LockContext(ctx); err != nil {
+		return nil, err
+	}
 	defer s.mu.Unlock()
 	defer s.holdExcluded()()
 

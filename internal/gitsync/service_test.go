@@ -1193,6 +1193,21 @@ func TestResolvePublishTargets_RejectsMissing(t *testing.T) {
 
 // --- Phase 3: Forget + Cleanup tests ---
 
+// A read of items stops waiting for an operation that holds the service,
+// such as a pull from a slow remote, when its context ends.
+func TestItemsStopsWaitingWhenContextEnds(t *testing.T) {
+	t.Parallel()
+	impl, _ := newTestService(t, testCfgReadWrite)
+	impl.mu.Lock()
+	defer impl.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+
+	_, err := impl.Items(ctx, []ItemSelector{{Path: "etl"}})
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
 func TestForget_MissingItem(t *testing.T) {
 	t.Parallel()
 	impl, _ := newTestService(t, testCfgReadOnly)

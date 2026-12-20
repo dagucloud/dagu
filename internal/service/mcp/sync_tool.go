@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
@@ -73,7 +74,15 @@ const (
 	syncPreviewDiffBudget = 64 << 10
 	// syncStatusPageSize is the default and largest page of target=sync.
 	syncStatusPageSize = 50
+	// syncPreviewDiffMaxInput bounds each side of an item that a preview
+	// diffs; a larger item is named with its sizes.
+	syncPreviewDiffMaxInput = 256 << 10
 )
+
+// syncReceiptWait bounds how long the git field of a change waits for a git
+// sync operation in progress, such as a pull from a slow remote, since the
+// change itself is already applied.
+const syncReceiptWait = 5 * time.Second
 
 type syncInput struct {
 	Action  string
@@ -371,9 +380,12 @@ func unifiedDiffs(items []gitsync.PlannedItem) (string, bool) {
 			continue
 		}
 		var diff string
-		if item.Binary {
+		switch {
+		case item.Binary:
 			diff = fmt.Sprintf("Binary item %s: %s\n", item.ID, item.Operation)
-		} else {
+		case len(item.Before) > syncPreviewDiffMaxInput || len(item.After) > syncPreviewDiffMaxInput:
+			diff = fmt.Sprintf("Item %s: %s, too large to diff (%d bytes before, %d after)\n", item.ID, item.Operation, len(item.Before), len(item.After))
+		default:
 			from, to := "a/"+item.ID, "b/"+item.ID
 			if item.Before == nil {
 				from = "/dev/null"
@@ -867,7 +879,7 @@ type syncSkip struct {
 
 // missingSyncItems reads the items at refs that are missing before a change.
 func (svc *Service) missingSyncItems(ctx context.Context, refs ...frontendapi.SyncItemRef) *syncSkip {
-	views, err := svc.apiIn(ctx).SyncItemsData(ctx, refs)
+	views, err := svc.receiptItems(ctx, refs)
 	skip := &syncSkip{missing: map[string]bool{}, err: err}
 	for _, view := range views {
 		if view.Status == gitsync.StatusMissing {
@@ -883,12 +895,15 @@ func (svc *Service) missingSyncItems(ctx context.Context, refs ...frontendapi.Sy
 // is off or hidden from the caller, and the error text when the items, or
 // those of skip, cannot be read, since the change itself was applied.
 func (svc *Service) changeGitData(ctx context.Context, skip *syncSkip, refs ...frontendapi.SyncItemRef) map[string]any {
-	views, err := svc.apiIn(ctx).SyncItemsData(ctx, refs)
+	views, err := svc.receiptItems(ctx, refs)
 	if err == nil && skip != nil {
 		err = skip.err
 	}
 	if errors.Is(err, gitsync.ErrNotEnabled) {
 		return nil
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return map[string]any{"error": "Git sync is busy with another operation, such as a pull; read the items with dagu_read target=sync once it finishes."}
 	}
 	if apiErr, ok := errors.AsType[*frontendapi.Error](err); ok &&
 		(apiErr.HTTPStatus == http.StatusUnauthorized || apiErr.HTTPStatus == http.StatusForbidden) {
@@ -909,6 +924,14 @@ func (svc *Service) changeGitData(ctx context.Context, skip *syncSkip, refs ...f
 		})
 	}
 	return map[string]any{"items": items}
+}
+
+// receiptItems reads the sync items at refs for the git field of a change,
+// waiting at most syncReceiptWait for a git sync operation in progress.
+func (svc *Service) receiptItems(ctx context.Context, refs []frontendapi.SyncItemRef) ([]gitsync.ItemView, error) {
+	ctx, cancel := context.WithTimeout(ctx, syncReceiptWait)
+	defer cancel()
+	return svc.apiIn(ctx).SyncItemsData(ctx, refs)
 }
 
 func dagSyncItem(name string) frontendapi.SyncItemRef {

@@ -235,7 +235,7 @@ a DAG, Wiki, or skill change has `git`:
 | Field | Meaning |
 | --- | --- |
 | `git.items` | Array of the git sync items the change wrote or removed that are not synced. Each has `id`, `revision`, and `status` strings, as `dagu_read` target `sync_item` reports them ([Spec 021](021-mcp-read-tool.md)). |
-| `git.error` | String, in place of `git.items`, when the items could not be read. The change itself was applied. |
+| `git.error` | String, in place of `git.items`, when the items could not be read, also when another git sync operation, such as a pull, kept them from being read for 5 seconds. The change itself was applied. |
 
 Rules:
 

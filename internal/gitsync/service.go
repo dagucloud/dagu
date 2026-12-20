@@ -72,7 +72,8 @@ type Service interface {
 	Move(ctx context.Context, oldID, newID, message string, force bool) error
 
 	// Items returns the items that selectors name, as their files on disk
-	// are now, with their revisions. It changes no state.
+	// are now, with their revisions. It changes no state, and stops waiting
+	// for an operation in progress, such as a pull, when ctx ends.
 	Items(ctx context.Context, selectors []ItemSelector) ([]ItemView, error)
 
 	// PlanChanges returns what PublishChanges would do with changes,
@@ -249,7 +250,7 @@ type serviceImpl struct {
 	dataDir      string
 	stateManager *StateManager
 	gitClient    *GitClient
-	mu           sync.Mutex
+	mu           serviceLock
 	// loopMu guards stopCh and running apart from mu, so Stop does not
 	// wait for an operation in flight to take them.
 	loopMu  sync.Mutex

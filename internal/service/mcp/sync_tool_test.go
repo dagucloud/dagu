@@ -4,8 +4,10 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -109,6 +111,23 @@ func TestSyncToolRefusesInvalidInput(t *testing.T) {
 			assert.Equal(t, tt.field, structuredMap(t, result)["field"])
 		})
 	}
+}
+
+// A preview names an item too large to diff with its sizes instead of
+// diffing it.
+func TestUnifiedDiffsSkipsLargeItems(t *testing.T) {
+	t.Parallel()
+
+	large := bytes.Repeat([]byte("line\n"), syncPreviewDiffMaxInput/5+1)
+	diff, truncated := unifiedDiffs([]gitsync.PlannedItem{{
+		ItemView:  gitsync.ItemView{ID: "etl"},
+		Operation: gitsync.ItemOperationWrite,
+		Before:    []byte("line\n"),
+		After:     large,
+	}})
+
+	assert.False(t, truncated)
+	assert.Equal(t, fmt.Sprintf("Item etl: write, too large to diff (5 bytes before, %d after)\n", len(large)), diff)
 }
 
 type syncToolTest struct {
