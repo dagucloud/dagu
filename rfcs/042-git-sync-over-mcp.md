@@ -158,7 +158,8 @@ file adds:
   `remoteAuthor`, and `remoteMessage`. A conflict also has `base`, the
   version both sides started from, read at the item's base commit and left
   out when the clone lacks it. A binary item gives sizes instead of
-  content.
+  content. An untracked item has no branch version, so it has no
+  `remote`, and neither has an item the remote deleted.
 
 ### `dagu_sync`
 
