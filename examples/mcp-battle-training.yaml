@@ -1,0 +1,53 @@
+# Calls public read-only tools on a keyless remote MCP server (Streamable HTTP)
+# without an LLM or API key. Demonstrates chaining two `mcp.call` steps in parallel
+# and summarizing their structured outputs in a downstream step.
+#
+# Run:
+#   dagu start examples/mcp-battle-training.yaml
+#   dagu start examples/mcp-battle-training.yaml -- THEATER=sub
+
+description: Fetch arena rules and recent matches from the public battle.training MCP server
+
+params:
+  - THEATER: armor
+
+steps:
+  - id: fetch_rules
+    action: mcp.call
+    with:
+      url: https://api.battle.training/mcp
+      tool: get_rules
+      arguments:
+        theater: "${THEATER}"
+    timeout_sec: 30
+    output: RULES
+
+  - id: fetch_matches
+    action: mcp.call
+    with:
+      url: https://api.battle.training/mcp
+      tool: list_matches
+      arguments:
+        limit: 5
+    timeout_sec: 30
+    output: MATCHES
+
+  - id: summarize
+    depends:
+      - fetch_rules
+      - fetch_matches
+    env:
+      - RULES_RAW: ${RULES.content}
+      - MATCHES_RAW: ${MATCHES.content}
+      - SELECTED_THEATER: ${THEATER}
+    run: |
+      printf '=== battle.training (%s) ===
+' "$SELECTED_THEATER"
+      printf 'Rules payload bytes: %s
+' "${#RULES_RAW}"
+      printf 'Matches payload bytes: %s
+' "${#MATCHES_RAW}"
+      printf '%s
+' "$MATCHES_RAW" | head -c 400
+      printf '
+'
