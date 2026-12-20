@@ -340,7 +340,7 @@ var readProjectFields = map[string]any{
 	fieldProject: map[string]any{
 		"type": "string",
 		"description": projectFieldDescription + " dag_search and wiki_search without project search every project you can see, and each result names its project. " +
-			"Not taken by references, reference, and workbook.",
+			"Not taken by references, reference, workbook, and upgrade.",
 	},
 	fieldLibrary: map[string]any{
 		"type":        "boolean",
