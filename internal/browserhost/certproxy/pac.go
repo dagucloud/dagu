@@ -63,7 +63,10 @@ FindProxyForURL = function (url, host) {
     for (var i = 0; h !== "" && i < patterns.length; i++) {
       var p = patterns[i];
       if (p === "*" || h === p) return proxy;
-      if (p.substring(0, 2) === "*." && h.substring(h.length - p.length + 1) === p.substring(1)) return proxy;
+      if (p.substring(0, 2) === "*." && h.length > p.length - 1 && h.substring(h.length - p.length + 1) === p.substring(1)) {
+        var sub = h.substring(0, h.length - p.length + 1);
+        if (sub.charAt(0) !== "." && sub.charAt(sub.length - 1) !== "." && sub.indexOf("..") === -1) return proxy;
+      }
     }
     if (guard !== "" && h !== "") return guard + "; " + __daguSystem(url, host);
   }

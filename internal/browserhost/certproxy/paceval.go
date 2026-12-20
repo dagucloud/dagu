@@ -122,12 +122,19 @@ func newPACEvaluator(script string, env pacEnv) (*pacEvaluator, error) {
 	return nil, errNoFindProxy
 }
 
+func (e *pacEvaluator) now() time.Time {
+	if e.env.now != nil {
+		return e.env.now()
+	}
+	return time.Now()
+}
+
 // routes returns the routes for rawURL, whose host is host. A script that
 // fails routes directly.
 func (e *pacEvaluator) routes(ctx context.Context, rawURL, host string) pacResult {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	now := time.Now()
+	now := e.now()
 	if cached, ok := e.cache[rawURL]; ok && now.Before(cached.expires) {
 		return cached.result
 	}
@@ -136,8 +143,14 @@ func (e *pacEvaluator) routes(ctx context.Context, rawURL, host string) pacResul
 			delete(e.cache, key)
 		}
 	}
+	if ctx.Err() != nil {
+		return parsePACResult("")
+	}
 	value, err := e.evaluateLocked(ctx, rawURL, host)
 	if err != nil {
+		if ctx.Err() != nil {
+			return parsePACResult("")
+		}
 		value = ""
 	}
 	result := parsePACResult(value)
@@ -162,13 +175,23 @@ func (e *pacEvaluator) evaluateLocked(ctx context.Context, rawURL, host string) 
 	if err != nil {
 		return "", err
 	}
+	if value == nil || goja.IsUndefined(value) || goja.IsNull(value) {
+		return "", nil
+	}
 	return value.String(), nil
 }
 
 // guard runs fn on the script's runtime, interrupting it after the
 // evaluation timeout or when ctx ends.
 func (e *pacEvaluator) guard(ctx context.Context, fn func() (goja.Value, error)) (goja.Value, error) {
-	ctx, cancel := context.WithTimeout(ctx, e.env.timeout)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	timeout := e.env.timeout
+	if timeout <= 0 {
+		timeout = pacEvalTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	e.ctx = ctx
 	done, stopped := make(chan struct{}), make(chan struct{})
