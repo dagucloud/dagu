@@ -153,10 +153,12 @@ type ConversationTurn struct {
 	Host string `json:"host,omitempty"`
 	// PromptSource tells where the prompt came from.
 	PromptSource TurnPromptSource `json:"promptSource"`
-	// Sender is who sent the message that was the prompt.
-	Sender string `json:"sender,omitempty"`
-	Prompt string `json:"prompt"`
-	Reply  string `json:"reply"`
+	// Sender and SenderID identify the person who sent the message that was
+	// the prompt, as the By and ByID of ir.ChatMessage do.
+	Sender   string `json:"sender,omitempty"`
+	SenderID string `json:"senderId,omitempty"`
+	Prompt   string `json:"prompt"`
+	Reply    string `json:"reply"`
 	// Succeeded tells whether the agent's CLI succeeded.
 	Succeeded bool `json:"succeeded"`
 	// SessionID is the provider's ID of the conversation, recorded by the
