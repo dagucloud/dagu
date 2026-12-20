@@ -29,6 +29,8 @@ const (
 	gatedDAG  = "spec114_gated"
 	subFile   = "parent.yaml"
 	subDAG    = "spec114_parent"
+	cliFile   = "cli.yaml"
+	cliDAG    = "spec114_cli"
 )
 
 // A chat step runs a turn on its prompt and waits with no process. A message
@@ -164,6 +166,46 @@ steps:
 	dagu.ExpectTextFileContent("after.txt", "reply 2\n")
 	dagu.ExpectTextFileContent("done.txt", "done\n")
 	step.post(t, "messages", map[string]string{"message": "Too late."}).expect(t, http.StatusConflict)
+}
+
+// dagu chat talks with a chat step of a local run, with no server: send runs
+// the next turn and prints its reply, show prints the conversation, and end
+// lets the run go on. A message after the end is refused.
+func TestChatCommand(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	model := newFakeModel(t)
+	dagu.WriteFile(cliFile, chatWorkflow(cliDAG, model.url, ""))
+	env := sharedEnv(t)
+	const runID = "spec114-cli"
+	chat := func(args ...string) *harness.Result {
+		return dagu.RunWithEnv(env, append([]string{"chat"}, args...)...)
+	}
+
+	dagu.RunWithEnv(env, "start", "--run-id="+runID, cliFile).ExpectExitCode(0)
+	dagu.WaitForStatus(env, runID, cliFile, "Waiting")
+
+	send := chat("send", "--run-id="+runID, "--step=plan", cliDAG, "Take plan B.")
+	send.ExpectExitCode(0)
+	send.ExpectStdout("assistant:\nreply 2\n\nStep plan waits for a message.\n")
+	require.Equal(t, []chatMessage{user("Propose a plan."), assistant("reply 1"), user("Take plan B.")}, model.received()[1])
+
+	show := chat("show", "--run-id="+runID, "--step=plan", cliFile)
+	show.ExpectExitCode(0)
+	show.ExpectStdout("user:\nPropose a plan.\n\nassistant:\nreply 1\n\nuser:\nTake plan B.\n\n" +
+		"assistant:\nreply 2\n\nStep plan waits for a message.\n")
+
+	end := chat("end", "--run-id="+runID, "--step=plan", cliDAG)
+	end.ExpectExitCode(0)
+	end.ExpectStdout("Ended the chat of step plan; DAG-run resumed.\n")
+	dagu.WaitForStatus(env, runID, cliFile, "Succeeded")
+	dagu.ExpectTextFileContent("after.txt", "reply 2\n")
+
+	late := chat("send", "--run-id="+runID, "--step=plan", cliDAG, "Too late.")
+	late.ExpectNonZeroExitCode()
+	late.ExpectStderrContains("not waiting")
+	require.Len(t, model.received(), 2)
 }
 
 // A chat step's keys are refused where they cannot apply.
