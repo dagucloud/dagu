@@ -6,6 +6,7 @@ import { buildCanvasGraph } from '../graph';
 import {
   edgeCondition,
   readContinueOn,
+  readFailOn,
   readPreconditions,
 } from '../conditions';
 import type { CanvasNodeWithRoutes } from '../types';
@@ -45,6 +46,26 @@ describe('readContinueOn', () => {
     expect(readContinueOn({ failure: false })).toBeUndefined();
     expect(readContinueOn({ mark_success: true })).toBeUndefined();
     expect(readContinueOn(42)).toBeUndefined();
+  });
+});
+
+describe('readFailOn', () => {
+  it('reads the exit code 0 and the output patterns', () => {
+    expect(readFailOn({ exit_code: 0, output: ['re:^ERROR'] })).toEqual({
+      success: true,
+      output: true,
+    });
+    expect(readFailOn({ exit_code: [0] })).toEqual({ success: true });
+    // The server reads an exit code as a string of digits too.
+    expect(readFailOn({ exit_code: '0' })).toEqual({ success: true });
+    expect(readFailOn({ output: 'FATAL' })).toEqual({ output: true });
+  });
+
+  it('gives nothing for a value that fails the step on nothing', () => {
+    expect(readFailOn(undefined)).toBeUndefined();
+    expect(readFailOn({})).toBeUndefined();
+    expect(readFailOn({ exit_code: 1, output: '' })).toBeUndefined();
+    expect(readFailOn('failed')).toBeUndefined();
   });
 });
 
@@ -206,5 +227,26 @@ describe('the verify loop on the canvas', () => {
     });
     expect(byId['depends:steps[0]->steps[1]']?.condition).toBeUndefined();
     expect(byId['depends:steps[2]->steps[3]']?.condition).toBeUndefined();
+  });
+});
+
+describe('fail_on on the canvas', () => {
+  const model = makeModel([
+    makeStep({
+      key: 'steps[0]',
+      explicitName: 'check',
+      value: { run: 'x', fail_on: { output: 'ERROR' } },
+    }),
+    makeStep({ key: 'steps[1]', explicitName: 'next', value: { run: 'y' } }),
+  ]);
+
+  it('marks the step that has fail_on, and no other', () => {
+    const nodes = buildCanvasGraph({
+      model,
+      names: makeNames(model),
+      issues: { byStep: {}, dag: [] },
+    }).nodes as CanvasNodeWithRoutes[];
+    expect(nodes[0]?.failOn).toEqual({ output: true });
+    expect(nodes[1]?.failOn).toBeUndefined();
   });
 });

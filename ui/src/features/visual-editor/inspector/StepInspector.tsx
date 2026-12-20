@@ -44,6 +44,7 @@ const FLOW_FIELDS = [
   'timeout_sec',
   'retry_policy',
   'continue_on',
+  'fail_on',
   'preconditions',
   'env',
   'outputs',

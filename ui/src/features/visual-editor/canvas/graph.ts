@@ -22,6 +22,7 @@ import {
   carriesCondition,
   edgeCondition,
   readContinueOn,
+  readFailOn,
   readPreconditions,
 } from './conditions';
 import { readRetry } from './retryPolicy';
@@ -222,6 +223,10 @@ function buildNode(
   const continueOn = readContinueOn(step.value.continue_on);
   if (continueOn) {
     node.continueOn = continueOn;
+  }
+  const failOn = readFailOn(step.value.fail_on);
+  if (failOn) {
+    node.failOn = failOn;
   }
   const preconditions = readPreconditions(step.value);
   if (preconditions.length > 0) {

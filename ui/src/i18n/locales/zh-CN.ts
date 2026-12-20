@@ -1606,6 +1606,7 @@ export const baseChinese = {
   'Continue on failure': '失败时继续',
   'Continue when skipped': '跳过时继续',
   'Mark as success': '标记为成功',
+  'Fail when the command succeeds': '命令成功时判为失败',
   'No dependencies': '没有依赖',
   'Edit dependencies on the canvas': '请在画布上编辑依赖',
   Environment: '环境变量',
