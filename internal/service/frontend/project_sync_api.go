@@ -44,15 +44,26 @@ func (s projectSyncService) use(fn func(gitsync.Service) error) error {
 	case running.err != nil:
 		return s.notRunning(running.err)
 	case running.svc == nil:
-		return &apiv1.Error{
+		return &syncOffError{apiErr: &apiv1.Error{
 			HTTPStatus: http.StatusServiceUnavailable,
 			Code:       api.ErrorCodeInternalError,
 			Message: fmt.Sprintf("git sync is off for project %s: an admin sets its repository and turns it on in the project's git sync settings",
 				s.project.Name),
-		}
+		}}
 	}
 	return fn(running.svc)
 }
+
+// syncOffError is the error for a call to a project's git sync while it is
+// off. The API answers it with its 503, and it is gitsync.ErrNotEnabled to
+// callers that leave an off git sync out, as git sync off for the server is.
+type syncOffError struct {
+	apiErr *apiv1.Error
+}
+
+func (e *syncOffError) Error() string { return e.apiErr.Error() }
+
+func (e *syncOffError) Unwrap() []error { return []error{e.apiErr, gitsync.ErrNotEnabled} }
 
 // notRunning is the error for a call to an enabled git sync that does not
 // run because of err: 409 when its settings conflict with another sync's.
