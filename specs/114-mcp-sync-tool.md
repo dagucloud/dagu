@@ -119,6 +119,10 @@ Rules:
   restored, not a conflict. It changes no local file.
 - Before the first pull, a preview reports `firstPull: true` and lists no
   items: only a pull clones the branch.
+- With an inventory path, a preview reports `inventoriesChange: true` when
+  the pull would change the node inventories to match the branch's
+  inventory file, and fails as the pull would when that file is missing or
+  invalid.
 
 ### Discard
 
@@ -174,6 +178,7 @@ Structured output:
 | `commit`, `commitUrl` | `publish` apply that committed. | The commit, and its page for a repository on `github.com`. |
 | `headCommit`, `remoteCommit` | `pull` preview after the first pull. | The clone's commit and the remote branch's. |
 | `firstPull` | `pull` preview before the first pull. | `true`. |
+| `inventoriesChange` | `pull` preview that would change the node inventories. | `true`. |
 | `synced`, `deleted`, `conflicts` | `pull` apply. | Arrays of item IDs. |
 | `project` | While projects are on and the call names one. | The project. |
 

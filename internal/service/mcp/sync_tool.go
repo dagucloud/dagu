@@ -304,14 +304,19 @@ func pullPreviewResult(preview *gitsync.PullPreview, output map[string]any) (*mc
 		}
 	}
 	output["items"] = items
-	if len(items) == 0 {
+	var inventories string
+	if preview.InventoriesChange {
+		output["inventoriesChange"] = true
+		inventories = " It would also change the node inventories to match the branch's inventory file, removing inventories the file lacks."
+	}
+	if len(items) == 0 && !preview.InventoriesChange {
 		return resultWithLinks("The branch has nothing a pull would change."), output, nil
 	}
 	text := fmt.Sprintf("A pull would change %d item(s)", len(items))
 	if conflicts > 0 {
 		text += fmt.Sprintf(", %d of them as conflicts with local edits", conflicts)
 	}
-	return resultWithLinks(text + ". Re-run with mode=apply to pull."), output, nil
+	return resultWithLinks(text + "." + inventories + " Re-run with mode=apply to pull."), output, nil
 }
 
 func discardResult(planned []gitsync.PlannedItem, output map[string]any, preview bool) (*mcpsdk.CallToolResult, map[string]any, error) {

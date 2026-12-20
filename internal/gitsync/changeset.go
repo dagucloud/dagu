@@ -22,6 +22,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/object"
 
+	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
 )
 
@@ -133,6 +134,9 @@ type PullPreview struct {
 	RemoteCommit string
 	// Items are the items the remote changed since the last pull.
 	Items []IncomingItem
+	// InventoriesChange reports that the pull would change the node
+	// inventories to match the inventory file of the branch.
+	InventoriesChange bool
 	// FirstPull reports that no pull has cloned the branch yet. The
 	// first pull takes every file of the branch, which the preview does
 	// not list, and the commit fields are empty.
@@ -1059,7 +1063,43 @@ func (s *serviceImpl) PreviewPull(ctx context.Context) (*PullPreview, error) {
 		preview.Items = append(preview.Items, IncomingItem{ID: repoItem.id, Conflict: conflict})
 	}
 	sort.Slice(preview.Items, func(i, j int) bool { return preview.Items[i].ID < preview.Items[j].ID })
+	if preview.InventoriesChange, err = s.inventoriesWouldChange(ctx, remote); err != nil {
+		return nil, err
+	}
 	return preview, nil
+}
+
+// inventoriesWouldChange reports whether a pull of remote would change the
+// node inventories to match the inventory file at remote. It fails as that
+// pull would fail on the file.
+func (s *serviceImpl) inventoriesWouldChange(ctx context.Context, remote string) (bool, error) {
+	if s.cfg.InventoryPath == "" || s.inventoryExcluded() {
+		return false, nil
+	}
+	if s.inventories == nil {
+		return false, errNoInventories
+	}
+	file, err := s.gitClient.fileAtCommit(path.Clean(filepath.ToSlash(s.cfg.InventoryPath)), remote)
+	if errors.Is(err, object.ErrFileNotFound) {
+		return false, fmt.Errorf("inventory file %s is not in the repository", s.cfg.InventoryPath)
+	}
+	if err != nil {
+		return false, err
+	}
+	data, err := file.Contents()
+	if err != nil {
+		return false, err
+	}
+	want, err := inventory.DecodeList([]byte(data))
+	if err != nil {
+		return false, fmt.Errorf("inventory file %s: %w", s.cfg.InventoryPath, err)
+	}
+	stored, err := s.inventories.List(ctx)
+	if err != nil {
+		return false, fmt.Errorf("listing node inventories: %w", err)
+	}
+	same, err := sameInventories(stored, want)
+	return !same, err
 }
 
 // underSyncPath reports whether repoPath, relative to the repository's
