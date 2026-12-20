@@ -109,9 +109,6 @@ func runSteps(status *ir.DAGRunStatus, usage bool) reportedSteps {
 			reported.Handlers[kind] = handler
 		}
 	}
-	if len(nodes) == 0 || encodedLen(reported) <= maxStepsBytes {
-		return reported
-	}
 
 	// A larger prefix only adds steps and edges, so its encoded size cannot shrink.
 	limit := sort.Search(len(reported.Steps), func(i int) bool {
