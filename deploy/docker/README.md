@@ -39,3 +39,24 @@ client.key
 The coordinator certificate must cover the `dagu-coordinator` DNS name. Missing or invalid files prevent Dagu from starting or connecting. Keep private keys readable only by the container user. See the [transport security guide](https://docs.dagu.sh/server-admin/distributed/transport-security) for certificate requirements.
 
 Coordinator port `50055` remains inside `dagu-net`. Before connecting external workers, set `DAGU_COORDINATOR_ADVERTISE` to an address covered by the coordinator certificate and reachable by those workers. Publish port `50055` only to the restricted worker network.
+
+## Run as a non-root user
+
+To run the official image under a numeric UID and GID, keep the image
+entrypoint so Tini stays PID 1. For example, from a non-root host account
+with Docker access, create a writable data directory and run:
+
+```sh
+mkdir -p ./dagu-data
+docker run --rm --user "$(id -u):$(id -g)" \
+  --security-opt no-new-privileges --cap-drop ALL \
+  -e HOME=/var/lib/dagu -w /var/lib/dagu \
+  -v "$PWD/dagu-data:/var/lib/dagu" -p 127.0.0.1:8080:8080 dagu:dev
+```
+
+With a non-root UID, the entrypoint runs the command directly. The runtime
+sets the UID, GID and supplementary groups. The entrypoint ignores `PUID`,
+`PGID` and `DOCKER_GID` and skips ownership changes, `/etc/custom-init.d`
+and `sudo`. Provide a writable `DAGU_HOME`, an accessible working directory
+and a writable `HOME`, especially for UIDs without a passwd entry. The
+default root startup path still performs initialization.

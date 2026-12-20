@@ -46,6 +46,13 @@ var cellRangePattern = regexp.MustCompile(`^\$?([A-Za-z]{1,3})\$?(\d*)(?::\$?([A
 // Sheet1!A2:F, 'My Sheet'!A2, a defined name, or a table name. A sheet
 // named in the reference wins over sheet.
 func (w *file) parseRange(sheet, ref string) (region, error) {
+	return w.parseRangeDepth(sheet, ref, 0)
+}
+
+func (w *file) parseRangeDepth(sheet, ref string, depth int) (region, error) {
+	if depth > maxNameDepth {
+		return region{}, fmt.Errorf("%s: range %q exceeds maximum reference depth", w.base, ref)
+	}
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
 		return region{}, fmt.Errorf("%s: range must not be empty", w.base)
@@ -71,10 +78,10 @@ func (w *file) parseRange(sheet, ref string) (region, error) {
 	if m != nil && !bareColumn {
 		return w.cellRegion(target, m)
 	}
-	if reg, ok, err := w.definedNameRegion(target, body); ok || err != nil {
+	if reg, ok, err := w.definedNameRegion(target, body, depth); ok || err != nil {
 		return reg, err
 	}
-	if reg, ok, err := w.tableRegion(body); ok || err != nil {
+	if reg, ok, err := w.tableRegion(body, depth); ok || err != nil {
 		return reg, err
 	}
 	if bareColumn {
@@ -199,7 +206,7 @@ func (w *file) storedDimension(sheet string) (region, bool) {
 	return region{Sheet: sheet, C1: 1, R1: 1, C2: c2, R2: r2}, true
 }
 
-func (w *file) definedNameRegion(sheet, name string) (region, bool, error) {
+func (w *file) definedNameRegion(sheet, name string, depth int) (region, bool, error) {
 	var global, scoped *excelize.DefinedName
 	for _, dn := range w.f.GetDefinedName() {
 		if !strings.EqualFold(dn.Name, name) {
@@ -225,14 +232,14 @@ func (w *file) definedNameRegion(sheet, name string) (region, bool, error) {
 	if !strings.Contains(refers, "!") {
 		refers = sheet + "!" + refers
 	}
-	reg, err := w.parseRange(sheet, refers)
+	reg, err := w.parseRangeDepth(sheet, refers, depth+1)
 	if err != nil {
 		return region{}, true, fmt.Errorf("%s: named range %q refers to %q, which is not a cell range", w.base, pick.Name, pick.RefersTo)
 	}
 	return reg, true, nil
 }
 
-func (w *file) tableRegion(name string) (region, bool, error) {
+func (w *file) tableRegion(name string, depth int) (region, bool, error) {
 	for _, sheet := range w.sheets {
 		tables, err := w.f.GetTables(sheet)
 		if err != nil {
@@ -240,7 +247,7 @@ func (w *file) tableRegion(name string) (region, bool, error) {
 		}
 		for _, t := range tables {
 			if strings.EqualFold(t.Name, name) {
-				reg, err := w.parseRange(sheet, sheet+"!"+t.Range)
+				reg, err := w.parseRangeDepth(sheet, sheet+"!"+t.Range, depth+1)
 				if err != nil {
 					return region{}, true, err
 				}

@@ -4,6 +4,7 @@
 package redis
 
 import (
+	"bytes"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	goredis "github.com/redis/go-redis/v9"
 )
@@ -58,10 +60,15 @@ func (rw *ResultWriter) Write(value any) error {
 
 // writeJSON writes the value as formatted JSON.
 func (rw *ResultWriter) writeJSON(value any) error {
-	data, err := json.MarshalIndent(value, "", "  ")
+	data, err := jsonutil.MarshalUnescaped(value)
 	if err != nil {
 		return fmt.Errorf("failed to marshal json: %w", err)
 	}
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, data, "", "  "); err != nil {
+		return fmt.Errorf("failed to marshal json: %w", err)
+	}
+	data = indented.Bytes()
 	_, err = rw.w.Write(data)
 	if err != nil {
 		return err
@@ -110,7 +117,7 @@ func (rw *ResultWriter) writeJSONL(value any) error {
 
 // writeSingleJSONL writes a single value as a JSON line.
 func (rw *ResultWriter) writeSingleJSONL(value any) error {
-	data, err := json.Marshal(value)
+	data, err := jsonutil.MarshalUnescaped(value)
 	if err != nil {
 		return fmt.Errorf("failed to marshal jsonl: %w", err)
 	}

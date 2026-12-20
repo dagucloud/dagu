@@ -42,6 +42,11 @@ func (e *harnessExecutor) closeACPSession(ctx context.Context, conn *acp.ClientS
 	case <-closeCtx.Done():
 		err = closeCtx.Err()
 	}
+	// The select may pick a close result over a step context that ended at
+	// the same time; that close is treated as cut short by the step.
+	if ctx.Err() != nil {
+		return
+	}
 	var reqErr *acp.RequestError
 	if err == nil || (errors.As(err, &reqErr) && reqErr.Code == acpResourceNotFound) {
 		return

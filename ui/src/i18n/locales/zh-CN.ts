@@ -692,6 +692,8 @@ export const baseChinese = {
   'End of queued items': '队列项末尾',
   'End of results': '结果末尾',
   Endpoint: '端点',
+  'Adds this run to the queue so it starts when capacity is available. Uncheck to start it immediately.':
+    '将此运行加入队列，以便在有可用容量时启动。取消勾选可立即启动。',
   Enqueue: '入队',
   'Enqueue workflow': '将工作流加入队列',
   'Enqueuing...': '正在加入队列...',

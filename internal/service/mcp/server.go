@@ -20,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend/sse"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -27,6 +28,7 @@ const (
 	toolRead    = "dagu_read"
 	toolChange  = "dagu_change"
 	toolExecute = "dagu_execute"
+	toolWatch   = "dagu_watch"
 
 	resourceMIMEJSON = "application/json"
 	resourceMIMEText = "text/markdown"
@@ -55,7 +57,14 @@ type Service struct {
 
 	// remote is set on the server that takes calls from Dagu Cloud.
 	remote *remoteCalls
+	// watchTopic opens the live-update topics that dagu_watch waits on. A
+	// server without it offers no dagu_watch.
+	watchTopic topicWatcher
 }
+
+// topicWatcher opens a watch of topic among the live-update topics of the
+// project whose API is api.
+type topicWatcher func(api *frontendapi.API, topic string) (*sse.TopicWatch, error)
 
 // remoteCalls is what the server that takes calls from Dagu Cloud checks.
 type remoteCalls struct {
@@ -76,8 +85,9 @@ type resourceWatcher struct {
 // session; clients on earlier revisions initialize one. A session ends after
 // an hour with no request in flight; an open event stream counts as one. Open
 // event streams carry periodic SSE comments so proxies keep them open.
-func NewHTTPHandler(api *frontendapi.API) http.Handler {
-	return newHTTPHandler(NewServer(api), sseHeartbeatInterval, sessionIdleTimeout)
+// watchTopic opens the live-update topics that dagu_watch waits on.
+func NewHTTPHandler(api *frontendapi.API, watchTopic func(*frontendapi.API, string) (*sse.TopicWatch, error)) http.Handler {
+	return newHTTPHandler(newServer(api, nil, watchTopic), sseHeartbeatInterval, sessionIdleTimeout)
 }
 
 // newHTTPHandler serves server to clients of every protocol revision, writes
@@ -120,9 +130,10 @@ func newSessionlessHandler(server *mcpsdk.Server) http.Handler {
 // NewCloudHandler returns the stateless MCP handler for the calls Dagu Cloud
 // carries to this server. It offers no resource subscriptions. It decides a
 // step waiting for a person only while approvals reports true, and only for
-// the attempt the call names.
-func NewCloudHandler(api *frontendapi.API, approvals func(context.Context) bool) http.Handler {
-	return newCloudHandler(newServer(api, &remoteCalls{approvals: approvals}))
+// the attempt the call names. watchTopic opens the live-update topics that
+// dagu_watch waits on.
+func NewCloudHandler(api *frontendapi.API, approvals func(context.Context) bool, watchTopic func(*frontendapi.API, string) (*sse.TopicWatch, error)) http.Handler {
+	return newCloudHandler(newServer(api, &remoteCalls{approvals: approvals}, watchTopic))
 }
 
 // newCloudHandler serves server to calls from Dagu Cloud, each in a session
@@ -158,18 +169,20 @@ func endWithRequest(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
 	}
 }
 
-// NewServer builds the MCP server used by the Streamable HTTP transport.
+// NewServer builds the MCP server used by the Streamable HTTP transport,
+// without dagu_watch.
 func NewServer(api *frontendapi.API) *mcpsdk.Server {
-	return newServer(api, nil)
+	return newServer(api, nil, nil)
 }
 
-func newServer(api *frontendapi.API, remote *remoteCalls) *mcpsdk.Server {
+func newServer(api *frontendapi.API, remote *remoteCalls, watchTopic topicWatcher) *mcpsdk.Server {
 	svc := &Service{
 		api:               api,
 		watchers:          make(map[string]*resourceWatcher),
 		watchPollInterval: defaultRunWatchPollInterval,
 		watchMaxErrors:    defaultRunWatchMaxErrors,
 		remote:            remote,
+		watchTopic:        watchTopic,
 	}
 	options := &mcpsdk.ServerOptions{
 		Capabilities: &mcpsdk.ServerCapabilities{
@@ -265,6 +278,21 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 			Title:           "Execute DAG-runs and decide waiting steps",
 		},
 	}, svc.executeTool)
+
+	if svc.watchTopic != nil {
+		server.AddTool(&mcpsdk.Tool{
+			Name:        toolWatch,
+			Title:       "Wait for a change in Dagu",
+			Description: watchToolDescription + projectsToolDescription(projects, toolWatch),
+			InputSchema: withProjectFields(watchToolInputSchema(), projects, watchProjectFields),
+			Annotations: &mcpsdk.ToolAnnotations{
+				IdempotentHint: true,
+				OpenWorldHint:  falsePtr,
+				ReadOnlyHint:   true,
+				Title:          "Wait for a change in Dagu",
+			},
+		}, svc.watchTool)
+	}
 }
 
 // changeToolDescription describes the change tool. While projects are on,

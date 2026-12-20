@@ -230,3 +230,29 @@ func TestGrepScannerError(t *testing.T) {
 	_, err = GrepWindow(oversized, "needle", opts)
 	require.ErrorIs(t, err, bufio.ErrTooLong)
 }
+
+func TestGrepNegativeContextClamped(t *testing.T) {
+	t.Parallel()
+
+	dat := []byte("aa\nbb\nneedle\ndd\nee\n")
+	for _, opts := range []GrepOptions{
+		{Before: -2, After: 0},
+		{Before: 0, After: -2},
+		{Before: -5, After: -3, Limit: 1},
+	} {
+		matches, total, err := GrepWithCount(dat, "needle", opts)
+		require.NoError(t, err)
+		require.Equal(t, 1, total)
+		require.Len(t, matches, 1)
+		require.Equal(t, 3, matches[0].LineNumber)
+		require.Equal(t, 3, matches[0].StartLine)
+		require.Equal(t, "needle", matches[0].Line)
+
+		window, err := GrepWindow(dat, "needle", opts)
+		require.NoError(t, err)
+		require.Len(t, window.Matches, 1)
+		require.Equal(t, 3, window.Matches[0].LineNumber)
+		require.Equal(t, 3, window.Matches[0].StartLine)
+		require.Equal(t, "needle", window.Matches[0].Line)
+	}
+}

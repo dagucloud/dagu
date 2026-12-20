@@ -1334,7 +1334,7 @@ func TestHTTPHandlerServesEveryRevision(t *testing.T) {
 		t.Run(tc.version, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), testConnectTimeout)
 			defer cancel()
-			httpServer := httptest.NewServer(NewHTTPHandler(nil))
+			httpServer := httptest.NewServer(NewHTTPHandler(nil, nil))
 			t.Cleanup(httpServer.Close)
 
 			session := connectHTTPTestClient(t, ctx, httpServer.URL, tc.version, nil, false)
@@ -1415,7 +1415,7 @@ func TestCloudHandlerIsStateless(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), testConnectTimeout)
 	defer cancel()
-	httpServer := httptest.NewServer(NewCloudHandler(nil, func(context.Context) bool { return false }))
+	httpServer := httptest.NewServer(NewCloudHandler(nil, func(context.Context) bool { return false }, nil))
 	t.Cleanup(httpServer.Close)
 
 	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "dagu-cloud-test", Version: "v0.0.0"}, nil)

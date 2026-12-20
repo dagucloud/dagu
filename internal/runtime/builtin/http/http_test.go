@@ -830,6 +830,36 @@ func TestHTTPExecutor_JSONOutputFields(t *testing.T) {
 	}
 }
 
+// format: json keeps &, < and > of the response body as they are instead of
+// writing them as \u0026, \u003c and \u003e.
+func TestHTTPExecutor_JSONKeepsHTMLCharacters(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, _ *nethttp.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"next":"https://example.test/?a=1&b=2","tag":"<b>"}`))
+	}))
+	defer server.Close()
+
+	step := ir.Step{
+		Commands: []ir.CommandEntry{{Command: "GET", Args: []string{server.URL}}},
+		ExecutorConfig: ir.ExecutorConfig{
+			Type:   "http",
+			Config: map[string]any{"format": "json", "silent": true},
+		},
+	}
+	executor, err := newHTTP(context.Background(), step)
+	require.NoError(t, err)
+
+	out := &testWriter{}
+	executor.SetStdout(out)
+	executor.SetStderr(&testWriter{})
+	require.NoError(t, executor.Run(context.Background()))
+
+	assert.Contains(t, out.String(), `"next": "https://example.test/?a=1&b=2"`)
+	assert.Contains(t, out.String(), `"tag": "<b>"`)
+}
+
 // A 204 or 205 has no message body. format: json succeeds and omits body.
 // An empty 200 is still not JSON.
 func TestHTTPExecutor_JSONNoContent(t *testing.T) {

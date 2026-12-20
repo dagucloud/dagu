@@ -109,6 +109,7 @@ It must not be treated as product behavior until implementation catches up.
 | [110: Desktop Mode](110-desktop-mode.md) | Partially implemented |
 | [111: A2A Agents (Inbound)](111-a2a-agents.md) | Implemented |
 | [112: API Keys and Service Accounts](112-api-keys-and-service-accounts.md) | Implemented |
+| [113: MCP Watch Tool](113-mcp-watch-tool.md) | Implemented |
 
 **Writing guidelines:**
 

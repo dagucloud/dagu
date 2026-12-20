@@ -97,6 +97,8 @@ func GrepWindow(dat []byte, pattern string, opts GrepOptions) (*WindowResult, er
 		return nil, err
 	}
 
+	before := max(opts.Before, 0)
+	after := max(opts.After, 0)
 	offset := max(opts.Offset, 0)
 	limit := opts.Limit
 	if limit <= 0 {
@@ -124,7 +126,7 @@ func GrepWindow(dat []byte, pattern string, opts GrepOptions) (*WindowResult, er
 
 	scanner := bufio.NewScanner(bytes.NewReader(dat))
 	fileutil.ConfigureScanner(scanner)
-	beforeBuf := make([]string, 0, opts.Before)
+	beforeBuf := make([]string, 0, before)
 	results := make([]*Match, 0, min(limit, 8))
 	pending := make([]*pendingMatch, 0, min(limit, 4))
 	lineNumber := 0
@@ -160,7 +162,7 @@ func GrepWindow(dat []byte, pattern string, opts GrepOptions) (*WindowResult, er
 						LineNumber: lineNumber,
 					},
 					lines:          contextLines,
-					afterRemaining: opts.After,
+					afterRemaining: after,
 				}
 				pending = append(pending, item)
 				pending, results = finalizePending(pending, false, results)
@@ -171,8 +173,8 @@ func GrepWindow(dat []byte, pattern string, opts GrepOptions) (*WindowResult, er
 			}
 		}
 
-		if opts.Before > 0 {
-			if len(beforeBuf) == opts.Before {
+		if before > 0 {
+			if len(beforeBuf) == before {
 				beforeBuf = append(beforeBuf[1:], line)
 			} else {
 				beforeBuf = append(beforeBuf, line)
@@ -252,9 +254,11 @@ func buildMatches(lines []string, matches []int, opts GrepOptions) []*Match {
 		return ret
 	}
 
+	before := max(opts.Before, 0)
+	after := max(opts.After, 0)
 	for _, m := range matches[start:end] {
-		low := max(0, m-opts.Before)
-		high := min(len(lines), m+opts.After+1)
+		low := max(0, m-before)
+		high := min(len(lines), m+after+1)
 		matchText := strings.Join(lines[low:high], "\n")
 
 		ret = append(ret, &Match{

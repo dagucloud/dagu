@@ -4,7 +4,7 @@
 - **Date:** 2026-12-19
 - **Replaces:** [RFC 005](005-on-demand-workers.md) (on-demand workers), if
   accepted
-- **Builds on:** [RFC 040](040-agent-sessions.md) (agent sessions), Spec 094
+- **Builds on:** [RFC 040](040-agent-conversations.md) (agent conversations), Spec 094
   (model gateway), Spec 095 (MCP servers on a worker), and Spec 105 (egress
   proxy)
 - **Affected areas:** `spec` (step `sandbox:`), `ir` (sandbox fields of
@@ -19,12 +19,12 @@ Let a root DAG-run on a local Dagu server hand work to an AI agent that runs
 on a remote worker inside a virtual machine.
 
 A step marked `sandbox:` runs in a VM on a worker that serves the named
-class. When the step also names a session of
-[RFC 040](040-agent-sessions.md), the VM belongs to that session: the
-session's turns share it, and it is paused between them, with no way to
-reach anything. The session's disk stays on the worker between turns, so
-the VM can be destroyed while the session waits and booted again on that
-disk.
+class. When the step also names a conversation of
+[RFC 040](040-agent-conversations.md), the VM belongs to the session of
+that conversation: its turns share the VM, which is paused between them,
+with no way to reach anything. The session's disk stays on the worker
+between turns, so the VM can be destroyed while the session waits and
+booted again on that disk.
 
 The VM has no network device. It reaches the model, MCP servers, listed
 hosts, and the coordinator only through channels that the worker opens for
@@ -58,7 +58,7 @@ able to reach another run or the host.
 1. An agent and every process it starts run inside a hardware-virtualized
    guest. A compromised guest does not reach the worker host, its
    credentials, or another sandbox.
-2. One VM per RFC 040 session, or per step for a step without a session.
+2. One VM per session, or per step for a step without one.
 3. A VM is a cache of its session disk. Any turn can start in a new VM on
    that disk.
 4. What a sandbox can reach is a short list set by the worker's operator,
@@ -70,8 +70,7 @@ able to reach another run or the host.
 
 ## Non-goals
 
-- Session semantics: conversations, turns, messages, questions, and retry.
-  RFC 040 defines them.
+- Chat steps, conversations, turns, and retry. RFC 040 defines them.
 - Running a root DAG-run itself in a sandbox. The root stays on the server.
 - Protecting a sandbox from a compromised coordinator or server. They hold
   the keys (Spec 094).
@@ -91,7 +90,7 @@ able to reach another run or the host.
   never by what the request says.
 - **G4.** Between turns the VM does not run and its channels are closed.
 - **G5.** Data leaves a guest only as the outputs and artifacts that the DAG
-  declares, RFC 040's `outputs.patch` included.
+  declares, `outputs.patch` included.
 - **G6.** A run records the isolation tier and the image, kernel, and class
   digests of every VM it used.
 - **G7.** A class that asks for `vm` never runs a turn anywhere else.
@@ -127,7 +126,7 @@ able to reach another run or the host.
 ### Overview
 
 ```text
-Local Dagu server (state of record, RFC 040 session records)
+Local Dagu server (state of record, RFC 040 conversation records)
         │  sandboxed step or turn (class, session)
         ▼
 Coordinator ── model gateway, MCP gateway, secrets, leases
@@ -150,7 +149,9 @@ Guest VM
 - **Class.** A named set of guest settings in the worker's configuration.
 - **Supervisor.** The part of `dagu worker` that runs VMs.
 - **Guest.** The VM and everything in it.
-- **Session, turn.** As RFC 040 defines them.
+- **Session.** The steps of a root DAG-run that name one RFC 040
+  conversation, and the VM they share.
+- **Conversation, turn.** As RFC 040 defines them.
 
 ### Isolation
 
@@ -270,7 +271,7 @@ coordinator sends a sandboxed step only to a worker that serves its class.
 A step's `worker_selector`, when set, must match as well.
 
 The digest covers every field that changes what a guest can run or reach.
-The session record of RFC 040 records the digest that each VM ran under.
+The conversation record of RFC 040 records the digest that each VM ran under.
 
 ### DAG syntax
 
@@ -278,11 +279,11 @@ The session record of RFC 040 records the digest that each VM ran under.
 steps:
   - id: implement
     action: agent.run
-    session: main
     sandbox: { class: coder }
     with:
       provider: claude
       prompt: "Fix issue ${params.ISSUE} and run the tests"
+      conversation: main
 
   - id: review
     action: human.task
@@ -291,11 +292,11 @@ steps:
 
   - id: revise
     action: agent.run
-    session: main
     sandbox: { class: coder }
     with:
       provider: claude
       prompt: Address the review comments
+      conversation: main
 
   - id: push
     run: git apply ${steps.revise.outputs.patch} && git push
@@ -303,16 +304,19 @@ steps:
 
 - `sandbox.class` is required.
 - A step with `sandbox:` runs as a one-step child DAG-run in a VM of the
-  class. With `session:`, the VM is the session's. Without it, the step gets
+  class. With `with.conversation`, the VM is the session's. Without it, the step gets
   a VM of its own, which ends with the step.
 - The worker that runs a session's first sandboxed turn is the session's
-  host of RFC 040. Every step that names the session must set the same
-  class.
-- A `dag.run` step with `sandbox:` must name a session, which RFC 040 does
-  not allow on other `dag.run` steps. Its child DAG runs in the session's VM,
-  and the child's session steps name the same session.
+  host of RFC 040. Every step of a session must set the same class.
+- A `dag.run` step with `sandbox:` must name a conversation in
+  `with.conversation`, which RFC 040 allows only on agent steps. Its child
+  DAG runs in the session's VM, and the child's agent steps name the same
+  conversation.
 - Steps that only control the run, such as `human.task` and `wait`, reject
   `sandbox:`.
+- A sandboxed step publishes `outputs.patch`: the diff from its workspace
+  bundle to the guest's workspace at the end of the step. See
+  [Patches from a guest](#patches-from-a-guest).
 
 ### VM lifecycle
 
@@ -334,13 +338,13 @@ any state ── root DAG-run ends ──▶ ended
   the worker's version.
 - **Running.** One turn runs, and the channels are open. A sandboxed
   `dag.run` step keeps the VM running for its whole child DAG-run.
-- **Paused.** At the end of a turn, the guest flushes its disks and sends
-  the RFC 040 patch. The supervisor then closes the channels and pauses the
-  VM. A paused VM uses no CPU and resumes in milliseconds.
+- **Paused.** At the end of a turn, the guest flushes its disks, and at the
+  end of a step it also sends the step's patch. The supervisor then closes
+  the channels and pauses the VM. A paused VM uses no CPU and resumes in milliseconds.
 - **Parked.** After `idle_ttl` without a turn, the VM is destroyed, and its
-  session disk stays on the worker. A VM whose step waits for an answer from
-  a person is parked after `idle_ttl` too, since RFC 040 turns never wait
-  inside the VM.
+  session disk stays on the worker. A VM whose RFC 040 chat step waits for a
+  person is parked after `idle_ttl` too, since turns never wait inside the
+  VM.
 - **Ended.** When the root DAG-run reaches a final status, the owning worker
   destroys the VM and its session disk through the existing agent session
   cleanup jobs. A worker that misses the job destroys the VM at `idle_ttl`.
@@ -359,8 +363,8 @@ The VM's disks:
 
 ### Patches from a guest
 
-The guest makes RFC 040's patch, since only it can read its disks, and
-sends it as an artifact through `StreamArtifacts`. The supervisor never
+The guest makes the patch of `outputs.patch`, since only it can read its
+disks, and sends it as an artifact through `StreamArtifacts`. The supervisor never
 mounts a guest disk on the host, which would expose the host's file system
 code to a crafted disk.
 
@@ -425,13 +429,12 @@ Constraints that shape the design:
 
 ### API and CLI
 
-The session API of RFC 040 covers conversations, messages, patches, and
-restarts. This RFC adds:
+RFC 040 covers conversations and messages. This RFC adds:
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET …/sessions/{session}/sandbox` | Read the class, digests, isolation tier, worker, VM state, and egress log |
-| `POST …/sessions/{session}/sandbox/reset` | Destroy the VM. The next turn boots a new VM on the session disk |
+| `GET …/steps/{stepName}/sandbox` | Read the class, digests, isolation tier, worker, VM state, and egress log of the step's VM |
+| `POST …/steps/{stepName}/sandbox/reset` | Destroy the step's VM. The next turn boots a new VM on the session disk |
 
 ```sh
 dagu sandbox check                     # tier, VMM, KVM or framework, classes served
@@ -441,8 +444,8 @@ dagu sandbox image build --from <ref>  # build a root image
 ### UI
 
 A sandboxed step shows its class, isolation tier, worker, VM state, and
-counts of allowed and refused egress. The RFC 040 session panel gains the
-guest's settings and digests and the egress log. A refusal shows the rule
+counts of allowed and refused egress. Its panel shows the guest's settings
+and digests and the egress log. A refusal shows the rule
 that caused it.
 
 ## Failure behavior
@@ -450,17 +453,17 @@ that caused it.
 | Event | Result |
 | --- | --- |
 | No worker serves the class | The step waits, as a step whose `worker_selector` matches no worker does. The step shows the reason |
-| Egress refused | The client in the guest gets `403`. The step log and session panel show `denied <host>:<port>: not in class <name>` |
+| Egress refused | The client in the guest gets `403`. The step log and panel show `denied <host>:<port>: not in class <name>` |
 | Guest out of memory | The turn fails with `sandbox out of memory (<memory>)` |
 | Session disk full | The turn fails with `sandbox disk quota (<disk>) reached` |
 | A turn exceeds `max_turn` | The turn is cancelled and fails, naming the limit |
-| Worker lost | The lease ends, and the session is lost, as RFC 040 states |
+| Worker lost | The lease ends, and the session and its conversation are lost, as RFC 040 states |
 | VM fails to boot | The turn fails with the VMM's error. The session stays parked |
 | A guest reports status for another run | The report is dropped and logged with the session |
 
 ## Observability
 
-The RFC 040 session record gains, for each VM:
+The RFC 040 conversation record gains, for each VM:
 
 - the isolation tier, the VMM and its version;
 - the image, kernel, and class digests;
@@ -473,8 +476,8 @@ with the session and the turn. MCP calls keep their audit lines.
 
 ## Performance
 
-- **Per turn.** RFC 040's patch, plus resuming and pausing a VM. Cost
-  grows with turns, not with DAGs, stored runs, or open tabs.
+- **Per turn.** Resuming and pausing a VM, and one patch at the end of a
+  step. Cost grows with turns, not with DAGs, stored runs, or open tabs.
 - **When it stops.** A paused VM uses no CPU. VMs are destroyed after
   `idle_ttl` and when the root run ends.
 - **Start.** Firecracker reaches the guest's user space in about 125 ms, with
@@ -495,7 +498,7 @@ with the session and the turn. MCP calls keep their audit lines.
   unknown field, so it never runs a sandboxed step without a sandbox.
 - A worker of an older release reports no classes and receives no sandboxed
   steps.
-- Sandbox fields are new fields of RFC 040's session record. Older binaries
+- Sandbox fields are new fields of RFC 040's conversation record. Older binaries
   ignore them.
 - RFC 005 is replaced, and its launcher is not built.
 
@@ -503,7 +506,7 @@ Phases:
 
 1. Linux workers with Firecracker. A VM per step, no network device, the
    coordinator and model channels, and the egress filter. This phase needs
-   no RFC 040 session.
+   no RFC 040 conversation.
 2. Session VMs, after RFC 040's first phase: paused between turns, and
    parked after `idle_ttl` with the session disk kept on the worker.
 3. macOS workers with Linux guests.

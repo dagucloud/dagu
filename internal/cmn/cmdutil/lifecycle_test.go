@@ -58,6 +58,22 @@ func TestManagedProcessStopAfterExit(t *testing.T) {
 	}
 }
 
+// Releasing a process on Windows closes its job, which ends every process in
+// it, and its ID can then name another process. A later stop touches nothing.
+func TestManagedProcessStopAfterRelease(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only a Windows release ends the process tree")
+	}
+	proc, err := StartManagedProcess(quickCommand())
+	require.NoError(t, err)
+	require.NoError(t, proc.Wait())
+	require.NoError(t, proc.Release())
+
+	outcome, err := proc.Stop(StopRequest{Intent: ForceTermination(), Reason: StopReasonShutdown})
+	require.NoError(t, err)
+	require.Equal(t, StopMechanismNone, outcome.Mechanism)
+}
+
 func TestManagedProcessStopNilCommandIsNoop(t *testing.T) {
 	proc := NewManagedProcess(nil)
 

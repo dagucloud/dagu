@@ -5,7 +5,6 @@ package git
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +14,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -504,5 +504,10 @@ func (e *executorImpl) writeJSON(value any) error {
 	e.mu.Lock()
 	out := e.stdout
 	e.mu.Unlock()
-	return json.NewEncoder(out).Encode(value)
+	data, err := jsonutil.MarshalUnescaped(value)
+	if err != nil {
+		return err
+	}
+	_, err = out.Write(append(data, '\n'))
+	return err
 }
