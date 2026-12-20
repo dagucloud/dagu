@@ -52,7 +52,7 @@ func New(ctx context.Context, opts Options) (*Engine, error) {
 	if cfg.NamespacesEnabled {
 		// The engine keeps runs where v2 does and migrates nothing, while
 		// a server with namespaces on reads them from each namespace's state.
-		return nil, errors.New("the embedded engine does not support namespaces: turn experimental_namespaces off")
+		return nil, errors.New("the embedded engine does not support namespaces: turn experimental_namespaces, or experimental_projects where the config still uses it, off")
 	}
 
 	log := logger.NewLogger(logger.WithQuiet())
