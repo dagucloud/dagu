@@ -803,7 +803,7 @@ func TestModelRelayRefusalAudit(t *testing.T) {
 			line := run.log.String()
 			require.Contains(t, line, "reason="+string(tt.reason))
 			assert.Equal(t, tt.runID, strings.Contains(line, "run_id=run-1"), line)
-			assert.Equal(t, tt.namespace, strings.Contains(line, "namespace="), line)
+			assert.Equal(t, tt.namespace, strings.Contains(line, "project="), line)
 		})
 	}
 }

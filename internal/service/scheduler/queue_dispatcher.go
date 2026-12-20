@@ -1848,9 +1848,12 @@ func isNoMatchingWorker(err error) bool {
 }
 
 // isNoNamespaceWorker reports the coordinator's refusal of another namespace's
-// run when every matching worker lacks namespaces.
+// run when every matching worker lacks namespaces. A coordinator of a release
+// with projects words it with projects.
 func isNoNamespaceWorker(err error) bool {
-	return strings.Contains(errorMessage(err), "no matching worker has namespaces on")
+	message := errorMessage(err)
+	return strings.Contains(message, "no matching worker has namespaces on") ||
+		strings.Contains(message, "no matching worker has projects on")
 }
 
 // isNoConnectionWorker reports the coordinator's refusal of a DAG that

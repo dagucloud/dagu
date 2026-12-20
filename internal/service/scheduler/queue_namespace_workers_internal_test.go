@@ -4,6 +4,7 @@
 package scheduler
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -36,4 +37,18 @@ func TestQueuedNamespaceRunWaitsForNamespaceWorker(t *testing.T) {
 	older.Namespaces = true
 	available, _ = workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{older}, now, time.Minute, dag, nil, true)
 	assert.True(t, available)
+}
+
+// A coordinator of either release refuses another namespace's run that no
+// matching worker can take, and the run waits under the condition that says
+// so.
+func TestQueuedDispatchConditionOfNamespaceRefusal(t *testing.T) {
+	t.Parallel()
+
+	for _, refusal := range []string{
+		"no workers match the required selector: the run belongs to another namespace than the default one, and no matching worker has namespaces on",
+		"no workers match the required selector: the run belongs to another project than the default one, and no matching worker has projects on",
+	} {
+		assert.Equal(t, noNamespaceWorkerConditionDefs, queuedDispatchCondition(errors.New(refusal)), refusal)
+	}
 }
