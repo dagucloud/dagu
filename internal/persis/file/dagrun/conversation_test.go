@@ -165,6 +165,35 @@ func TestConversationHeadSyncFails(t *testing.T) {
 	assert.Nil(t, after.Active)
 }
 
+// A head write that fails before its rename leaves the head as it was: the
+// start and the release fail and change nothing.
+func TestConversationHeadWriteFails(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory that refuses new files to its owner")
+	}
+	ctx := context.Background()
+	_, conv := setupConversation(t, 1<<20)
+	keepTurn(t, conv, whole("s.jsonl", "one\n"))
+	active, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{Step: "chat"})
+	require.NoError(t, err)
+
+	// The new head is written to a new file in the conversation's directory
+	// before it replaces head.json.
+	dir := conv.(*conversation).dir
+	require.NoError(t, os.Chmod(dir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+	gone := func(context.Context, dagrun.ActiveTurn) (bool, error) { return true, nil }
+	_, err = conv.StartTurn(ctx, dagrun.StartTurnRequest{Step: "chat", Stale: gone})
+	require.Error(t, err)
+	require.Error(t, conv.ReleaseTurn(ctx, active.Active.ID))
+
+	after, err := conv.Head(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, after.Turns)
+	assert.Equal(t, active.Active, after.Active)
+}
+
 func TestConversationBusy(t *testing.T) {
 	ctx := context.Background()
 	_, conv := setupConversation(t, 1<<20)
