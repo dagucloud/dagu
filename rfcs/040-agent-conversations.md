@@ -7,10 +7,11 @@
 - **Used by:** [RFC 039](039-sandboxed-agent-sessions.md) (sandboxed agent
   sessions)
 - **Affected areas:** `spec` (`with.chat` and `with.conversation`), `ir`
-  (conversation records), `runtime` (turns, waiting, retry), `agentcli`
-  (provider conversations), `runtime/builtin/agent`,
-  `runtime/builtin/harness`, `service/worker`, `api/v1`, `ui`, `specs`,
-  `conformance`, and `docs`
+  (conversation records), `persis` (conversation storage), `runtime` (turns,
+  waiting, retry), `agentcli` (provider conversations),
+  `runtime/builtin/agent`, `runtime/builtin/harness`, `service/worker`,
+  `service/coordinator`, `proto`, `api/v1`, `ui`, `specs`, `conformance`,
+  and `docs`
 
 ## Summary
 
@@ -23,7 +24,9 @@ Steps that name the same conversation continue it, so a later step works
 with what the person and the agent agreed on.
 
 The agent never waits inside a turn. Between turns, no process of the step
-runs, and the run waits as it waits for a human task.
+runs, and the run waits as it waits for a human task. The conversation is
+stored with the root DAG-run, so any host that can run the step can run its
+next turn.
 
 ## Problem statement
 
@@ -40,6 +43,9 @@ runs, and the run waits as it waits for a human task.
   `with.session` for an ACP agent, or `--resume` in `with.args` of a
   `harness.run` step (Spec 067). Nothing ties the session to its run, so
   two runs can continue the same one.
+- A CLI keeps its sessions in its own configuration directory. There they
+  outlive the run, mix with the user's own sessions, and exist only on the
+  host that ran them.
 
 ## Goals
 
@@ -47,15 +53,15 @@ runs, and the run waits as it waits for a human task.
    the step is done.
 2. Steps of a root DAG-run that name a conversation continue it.
 3. Waiting for a person holds no process and no worker slot.
-4. Conversations work on the server's host and on workers, and RFC 039
-   builds isolation on them.
+4. A conversation lives and dies with its root DAG-run, on the server, and
+   no host keeps it between turns.
+5. RFC 039 builds isolation on conversations.
 
 ## Non-goals
 
 - Isolation. A chat step runs with the same trust as an agent step today.
   RFC 039 adds isolation.
 - Conversations that outlive their root DAG-run.
-- Keeping a conversation when its host is lost.
 - Interrupting a turn that runs.
 - Messages to an agent that no step waits for.
 - Managed OpenCode, `browser`, and `computer` steps, and agents that hold
@@ -69,6 +75,10 @@ runs, and the run waits as it waits for a human task.
 - **S2.** A conversation runs one turn at a time.
 - **S3.** No process of a chat step runs while it waits for a person.
 - **S4.** A chat step succeeds only when a person approves it.
+- **S5.** A conversation is stored only with its root DAG-run. A host holds
+  its files only during a turn.
+- **S6.** A turn whose CLI does not exit on its own leaves the conversation
+  as it was before the turn.
 
 ## Design
 
@@ -78,8 +88,8 @@ runs, and the run waits as it waits for a human task.
   root DAG-run and name.
 - **Turn.** One run of the agent's CLI on one prompt in a conversation.
 - **Chat step.** An agent step that waits for a person after each turn.
-- **Host.** The host that keeps a conversation: the server's host or one
-  worker.
+- **Host.** The machine that runs a turn: the server's host or a worker.
+- **Head.** The last turn that a conversation keeps.
 
 ### DAG syntax
 
@@ -145,8 +155,9 @@ start ─▶ turn (prompt) ─▶ waiting ─┬─ message ─▶ turn (message
 2. When a turn ends, the step waits, as a human task waits (Spec 031): its
    run becomes `waiting` when nothing else runs, its process may exit, and a
    run on a worker releases its slot. The reply is the result of the turn.
-3. A person sends a message. The run resumes on the conversation's host,
-   and the step runs a turn with the message as its prompt. Every turn uses
+3. A person sends a message. The message waits in the step's status, as a
+   human task's response does, and the run resumes on any host that can run
+   it. The step runs a turn with the message as its prompt. Every turn uses
    the step's `with` as it was resolved when the step started.
 4. A person approves. The step succeeds, and its outputs are those of its
    last turn.
@@ -162,20 +173,59 @@ task does, until a person acts or the run is stopped.
 ### Conversations across steps
 
 A step that names a conversation continues it. In the example, `implement`
-starts with the whole discussion of `plan` in its context.
+starts with the whole discussion of `plan` in its context. Turns of one
+conversation may run on different hosts, such as a child DAG-run on another
+worker, since each turn takes the conversation from the root DAG-run.
 
-A conversation's first turn fixes its host. Later turns run there. A run
-that resumes for a chat step goes to that host with `target_worker_id`, as a
-managed agent session resumes today. A turn that starts on another host,
-such as in a child DAG-run on another worker, fails with an error that names
-both hosts.
+### Storage
 
-The conversation record is stored with the root DAG-run and updated by
-compare-and-swap. It holds the name, the provider, the host, the provider's
-ID of the conversation, and the active turn. A turn starts only when a
-compare-and-swap makes it the active turn. A turn that finds another one
-active, such as in a child DAG-run, fails with an error that names the
-conversation.
+A conversation is stored in its root DAG-run's directory, beside the run's
+attempts, since its turns span attempts and child DAG-runs:
+
+```text
+<root DAG-run>/conversations/<name>/
+  files/        the provider's files of the conversation
+  turns.jsonl   one line per kept turn
+  head.json     the active turn, and each file's length and hash at the head
+```
+
+- `files/` holds the files that the provider's adapter declares, as the CLI
+  wrote them. They are what the CLI needs to continue the conversation. Dagu
+  stores them as bytes and never parses them.
+- Each line of `turns.jsonl` records one kept turn: its number, the step,
+  attempt, and host that ran it, where its prompt came from (the step's
+  `prompt`, or a message and who sent it), the prompt, the reply, whether
+  the CLI succeeded, and when it started and ended. The API, the UI, and the
+  audit read the conversation from here.
+- `head.json` is written by compare-and-swap. It names the active turn, if
+  any, with its attempt, and the length and hash of each file at the head.
+
+A conversation is deleted with its root DAG-run, by retention or by hand.
+`conversations.max_size` in the server's configuration (default 256 MiB)
+bounds the files of one conversation.
+
+### Turns
+
+1. **Start.** A compare-and-swap on `head.json` makes the turn the active
+   one. A turn that finds another turn active fails, naming the
+   conversation, unless that turn's attempt no longer runs, in which case it
+   replaces that turn.
+2. **Fetch.** The host gets the files at the head. On the server's host they
+   come from the run directory. A worker fetches them through the
+   coordinator.
+3. **Run.** The adapter places the files where the CLI reads them (see
+   [Providers](#providers)), and the CLI runs.
+4. **Keep.** When the CLI exits on its own, with success or failure, the
+   host sends the bytes that the turn appended to each file. It sends a new
+   file, or one whose earlier bytes changed, whole. Dagu appends them to
+   `files/`, appends the turn's line to `turns.jsonl`, and moves `head.json`
+   to the new lengths. Moving `head.json` keeps the turn.
+5. **Clean up.** The host removes the files from the CLI's directory and
+   keeps no copy.
+
+A turn that ends any other way, by `timeout_sec`, by a stop, or with its
+host, keeps nothing. Bytes past the lengths in `head.json` belong to no kept
+turn, and the next turn cuts them off.
 
 ### Providers
 
@@ -185,7 +235,7 @@ A provider supports conversations when its adapter declares:
 2. how Dagu learns the ID of a new conversation, by a means that the
    step's options cannot change;
 3. which files hold a conversation, and how to place them for a turn in
-   another working directory;
+   any working directory;
 4. the options of the CLI that a conversation step refuses: those that
    select, fork, or turn off a session, or move the CLI to another working
    directory.
@@ -194,8 +244,8 @@ The first providers are `claude` and `codex`:
 
 | Provider | Start | Continue | Refused options, for example | Files of a conversation |
 | --- | --- | --- | --- | --- |
-| `claude` | `--session-id <id>`, an ID that Dagu picks | `--resume <id>` | `--resume`, `--continue`, `--session-id`, `--fork-session`, `--no-session-persistence`, `--worktree` | Its file under `projects/` of the CLI's configuration directory, in the folder named for the working directory |
-| `codex` | The ID of the one rollout file in the attempt's `CODEX_HOME` | `resume <id>` and the prompt, after every option | `--ephemeral`, `--worktree`, `--cloud` | Its rollout file under `sessions/` of `CODEX_HOME` |
+| `claude` | `--session-id <id>`, with an ID that Dagu derives from the root DAG-run and the name | `--resume <id>` | `--resume`, `--continue`, `--session-id`, `--fork-session`, `--no-session-persistence`, `--worktree` | `<id>.jsonl` and the folder `<id>/` under `projects/` of the CLI's configuration directory, in the folder named for the working directory |
+| `codex` | The ID of the one rollout file in the attempt's `CODEX_HOME`, recorded in the first turn's line | `resume <id>` and the prompt, after every option | `--ephemeral`, `--worktree`, `--cloud` | Its rollout file under `sessions/` of `CODEX_HOME` |
 
 In `agent.run`, Dagu builds every option, and a conversation step leaves
 out `--no-session-persistence` of `claude` and `--ephemeral` of `codex`. In
@@ -211,9 +261,8 @@ asks for the long form.
 
 In `agent.run`, the configuration directory is the attempt's own (Spec 093).
 In `harness.run`, the CLI keeps its own configuration directory, so a
-subscription sign-in still works. In both, Dagu places the conversation's
-files in that directory before a turn, and moves them to the
-conversation's directory on the host after the turn.
+subscription sign-in still works, and the files are there only during the
+turn.
 
 In `harness.run`, `codex` shares `CODEX_HOME` with other runs, so a new
 rollout file there does not show which conversation it holds (see
@@ -226,36 +275,43 @@ new CLI version updates its declaration.
 
 A turn runs its CLI where Spec 091 and Spec 067 run it today: in the step's
 working directory, or for an `agent.run` step with no built-in tool, in a
-folder of its own. That folder belongs to the conversation, so every turn of
-the conversation uses the same one. Turns of one conversation may run in
-different directories, such as a chat step with no built-in tool and a later
-step with tools, and the adapter places the conversation for each.
+new folder of its own. The adapter places the conversation for that
+directory, so turns of one conversation may run in different directories.
 
-The host keeps the conversation's folder, its files, and on a worker the
-run's workspace, until the root run ends. They survive the host's restarts.
-When the host is lost, the conversation is lost.
+A conversation keeps what the agent said and did, not the files it changed.
+On the server's host, a step's working directory stays between turns. On a
+worker, each dispatch of a run gets a new workspace, as today, so a turn
+that resumes after a wait does not see the files that an earlier dispatch
+changed. The third phase keeps those changes: with the turn's files, the
+host sends the diff of what the turn changed in the dispatch's workspace,
+and a later dispatch that continues the conversation applies the diffs in
+order to its new workspace.
+RFC 039 keeps a sandboxed session's files on its session disk.
 
 ### Retry
 
-A retry runs a turn again in the conversation as it is. The conversation and
-the files keep what the failed attempt did, so the agent sees what went
-wrong.
+A retry continues the conversation from its head.
 
+- A turn whose CLI exited, with success or failure, is kept, so the agent
+  sees what went wrong. So are the files it changed in the working
+  directory.
+- A turn that ended by timeout, by a stop, or with its host is not kept. A
+  retry runs it again from the head.
 - A retry of a chat step whose turn failed runs that turn's prompt again.
 - A retry of a step that had succeeded, by hand or after a push-back of
   Spec 031, runs its `prompt` again in the same conversation.
 
 ### Masking
 
-The conversation files on the host are unmasked, since a masked
-conversation cannot be resumed. Each turn writes its prompt and its reply to
-the step's log, which the API and the UI mask as they mask any log.
+`files/` is unmasked, since a masked conversation cannot be continued. The
+API never serves it. `turns.jsonl` holds prompts and replies as they were,
+and the API and the UI mask them when they read them, as they mask a log.
 
 ### API and CLI
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET …/steps/{stepName}/messages` | Read the conversation of a chat step: each prompt and reply, masked |
+| `GET …/steps/{stepName}/messages` | Read the turns of the step's conversation, masked, each with the step that ran it |
 | `POST …/steps/{stepName}/messages` | Send a message to a waiting chat step |
 | `POST …/steps/{stepName}/approve` | Approve a waiting chat step |
 | `POST …/steps/{stepName}/reject` | Reject a waiting chat step, with an optional reason |
@@ -275,6 +331,11 @@ dagu chat approve --run-id <id> --step <step> <dag>
 dagu chat reject  --run-id <id> --step <step> <dag> [--reason <text>]
 ```
 
+A worker fetches a conversation's files and keeps a turn through two new
+coordinator RPCs, `FetchConversation` and `KeepConversationTurn`. The
+coordinator accepts them only for a step of the DAG-run that the worker's
+lease covers.
+
 ### UI
 
 A waiting chat step shows its conversation, a field to send a message, and
@@ -289,29 +350,32 @@ lists its waiting chat steps, as it lists waiting human tasks.
 | `chat` or `conversation` with an unsupported provider or in DAG-level defaults, steps of one conversation with different providers, or `with.session`, `fallback`, `output_schema`, an option that the adapter refuses, or a short option where they are refused | Validation error |
 | Two steps of one conversation that could run at once | Validation error |
 | A message, approval, or rejection while a turn runs or after the step ended | `409` |
-| A turn fails | The step fails, and its retry policy applies |
-| A turn that starts on another host than the conversation's | The turn fails, naming both hosts |
-| A turn that starts while another turn of the conversation is active | The turn fails, naming the conversation |
-| A message to a chat step whose host is unavailable | `409`, naming the host |
-| The conversation's host is lost | The conversation is lost. Its waiting chat step can still be rejected |
+| A turn's CLI fails | The turn is kept. The step fails, and its retry policy applies |
+| A turn times out, is stopped, or loses its host | The turn keeps nothing. The step fails, and its retry policy applies |
+| A turn that starts while another turn of the conversation runs | The turn fails, naming the conversation |
+| The host cannot send the turn's files | The turn keeps nothing, and the step fails |
+| A turn would make the conversation larger than `conversations.max_size` | The turn keeps nothing and fails, naming the limit |
 | A provider writes no conversation file | The turn fails, since the conversation cannot continue |
 
 ## Performance
 
-- **Per turn.** One run of the CLI, as an agent step does today, a few file
-  moves of the conversation on the host, and one compare-and-swap write of
-  the conversation record.
+- **Per turn.** One run of the CLI, as an agent step does today. On the
+  server, an append to `files/` and to `turns.jsonl`, and one
+  compare-and-swap write of `head.json`. On a worker, one download of the
+  conversation's files and one upload of what the turn appended.
 - **When it stops.** Between turns, no process runs. A waiting chat step
-  holds no process and no worker slot, as a human task does.
+  holds no process and no worker slot, as a human task does. Hosts keep
+  nothing between turns.
 - **No polling.** A message resumes the run through the API, as a human task
-  completion does. Nothing reads the conversation record on a tick.
-- **Bytes sent and stored.** Each turn adds its prompt and reply to the
-  step's log. Conversation files stay on their host and are not sent.
-- **Request and SSE paths.** The conversation is read from the step's log
+  completion does. Nothing reads a conversation on a tick.
+- **Bytes sent and stored.** A turn stores what its CLI appended, usually
+  kilobytes to a few megabytes, and one line of `turns.jsonl`. A turn on a
+  worker downloads the whole conversation, at most `conversations.max_size`.
+  The bytes are those that a CLI keeps on its host today, now in the run
+  directory, and retention deletes them with the run.
+- **Request and SSE paths.** The conversation is read from `turns.jsonl`
   when a page asks for it. A turn's end updates node status, which sends the
   existing invalidation on its run's topic.
-- **Hosts.** Each conversation keeps its files and its folder on its host
-  until the root run ends.
 - **Upgrade.** No index change or migration.
 
 ## Compatibility and rollout
@@ -328,19 +392,21 @@ lists its waiting chat steps, as it lists waiting human tasks.
 - A worker of an older release does not report conversation support, and
   the coordinator sends DAG-runs with chat or conversation steps only to
   workers that report it.
-- Conversation records are new files with the root DAG-run. Older binaries
-  ignore them. After a downgrade, such runs stay readable, and a retry of
-  one fails validation.
+- Conversations are new directories in the root DAG-run's directory. Older
+  binaries ignore them. After a downgrade, such runs stay readable, and a
+  retry of one fails validation.
 
 Phases:
 
 1. Chat steps for `claude` in `agent.run` and `harness.run`, and for
-   `codex` in `agent.run`, on the server's host and on workers, with the
-   API, the CLI, and the UI.
+   `codex` in `agent.run`, on the server's host and on workers, with
+   storage, the API, the CLI, and the UI.
 2. Conversations across steps.
-3. `codex` in `harness.run`, once Dagu can learn the ID of its new
+3. Changes of a conversation's turns to the workspace, kept for later
+   dispatches on workers.
+4. `codex` in `harness.run`, once Dagu can learn the ID of its new
    conversation.
-4. Sandbox hosts, in RFC 039.
+5. Sandbox hosts, in RFC 039.
 
 ## Security
 
@@ -352,10 +418,15 @@ Phases:
 - Whatever influenced the agent stays in its conversation for later turns.
   It never crosses root runs.
 - A conversation step refuses session options, so it cannot continue a
-  conversation of another run by ID. Other steps on the host run as the
-  same user and can read the files, as today. RFC 039 isolates them.
+  conversation of another run by ID. Other steps on a host run as the same
+  user and can read the files during a turn, as today. RFC 039 isolates
+  them.
+- An agent wrote the conversation's files. Dagu never parses them, and
+  `conversations.max_size` bounds them.
 - Replies are untrusted text, shown as plain text.
-- Conversation files on the host are readable only by the host's Dagu user.
+- Conversation files are stored in the run directory, readable only by the
+  server's Dagu user. A worker reaches only the conversations of the run
+  that its lease covers.
 
 ## Verification and acceptance criteria
 
@@ -367,8 +438,12 @@ Phases:
   next step starts. A rejection fails the step with its reason.
 - A message, approval, or rejection during a turn or after the step ended
   gets `409`.
-- On a worker, a resumed chat step runs on the same worker. With that worker
-  unavailable, a message gets `409` that names it.
+- On workers, a chat step's next turn runs on another worker after the
+  first one is gone, and the agent recalls the earlier turns.
+- A turn whose host is killed keeps nothing, and a retry runs it from the
+  head on another host.
+- After a turn, no file of the conversation is left in the CLI's directory
+  on the host, `~/.claude` included for `harness.run`.
 - A step that names the conversation of a finished chat step recalls the
   discussion.
 - Two root runs that both name `main` share no conversation.
@@ -376,6 +451,8 @@ Phases:
   so do two with different providers.
 - A retry after a failed turn sees the conversation and files of the failed
   attempt.
+- A turn that would pass `conversations.max_size` fails and keeps nothing.
+- Deleting a root DAG-run deletes its conversations.
 - `with.session`, `fallback`, `output_schema`, or `--resume` in
   `with.args` or as a key, where refused, fails validation. `-r` fails with
   an error that asks for the long form.
@@ -400,13 +477,22 @@ Phases:
 - **Let the agent wait for a person inside a turn.** The agent's process
   must stay alive, which holds a slot or VM while nobody answers and ends
   with the run's process.
-- **Save the conversation and the files on the server after every turn.**
-  A conversation would survive the loss of its host, and a retry could roll
-  back. Every turn would upload its changes, and the server would keep a
-  copy of each workspace. It can come later if hosts are lost often enough.
+- **Keep a conversation on the host of its first turn.** No transfer per
+  turn, but every later turn must go back to that host. A worker that is
+  replaced, scaled down, or offline while a person thinks loses the
+  conversation, and workers would keep state between dispatches, which they
+  do not today.
+- **Keep the files in the CLI's own directory.** They would outlive the run,
+  mix with the user's own sessions, and stay on one host.
+- **Copy the workspace to the server after every turn.** Workspaces hold
+  dependencies and build output. The diff of the agent's changes is the part
+  to keep, in the third phase.
 - **Store messages in Dagu and replay them.** CLIs keep state that a replay
   of messages cannot rebuild, such as tool results and compaction. The
   provider's own files are the unit to keep.
+- **Show the conversation from the provider's files.** Their format belongs
+  to the CLI and changes with it, and an agent wrote them. `turns.jsonl`
+  holds what Dagu sent and received.
 - **Make `ir.AgentSession` span steps.** It is the state of one step's live
   managed session. Spanning steps would copy one session's state into many
   nodes.
@@ -419,17 +505,22 @@ Phases:
   options change that. A CLI update that moves them or adds such an option
   breaks continuation or its refusal until the adapter follows. Adapters
   pin CLI versions (Spec 093).
-- A conversation lives on one host until its root run ends. When the host is
-  lost, the conversation is lost.
+- The server stores the conversations of its runs until retention deletes
+  the runs.
+- A turn on a worker moves its conversation over the network: whole on the
+  way in, and what it appended on the way out.
 
 ## Open questions
 
 1. How Dagu learns the ID of a new `codex` conversation in `harness.run`,
    where `CODEX_HOME` is shared with other runs and `with.args` can change
    the CLI's output.
-2. Structured output for a chat step: a final turn under `output_schema`
+2. What a workspace diff of the third phase holds: untracked and binary
+   files, and a size limit.
+3. A cache of conversation files on workers, so that a turn on the host of
+   the last turn skips the download.
+4. Structured output for a chat step: a final turn under `output_schema`
    when the person approves.
-3. Interrupting a turn that runs.
-4. Conversations that span root runs, for long-lived agents.
-5. More providers, ACP agents, and managed OpenCode.
-6. Keeping a conversation when its host is lost.
+5. Interrupting a turn that runs.
+6. Conversations that span root runs, for long-lived agents.
+7. More providers, ACP agents, and managed OpenCode.
