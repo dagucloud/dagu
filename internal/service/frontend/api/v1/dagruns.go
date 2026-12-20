@@ -1805,7 +1805,7 @@ func (a *API) GetDAGRunStepMessages(ctx context.Context, request api.GetDAGRunSt
 		}, nil
 	}
 
-	messages, err := a.stepChatMessages(ctx, ref, dagStatus, node, attempt)
+	messages, err := a.stepChatMessages(ctx, dagStatus, node, attempt)
 	if err != nil {
 		return nil, err
 	}
@@ -1855,7 +1855,7 @@ func (a *API) GetSubDAGRunStepMessages(ctx context.Context, request api.GetSubDA
 		}, nil
 	}
 
-	messages, err := a.stepChatMessages(ctx, rootRef, dagStatus, node, attempt)
+	messages, err := a.stepChatMessages(ctx, dagStatus, node, attempt)
 	if err != nil {
 		return nil, err
 	}

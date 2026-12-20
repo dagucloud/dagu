@@ -38,3 +38,12 @@ func (c repositoryConversations) Open(ctx context.Context, root ir.DAGRunRef, na
 	}
 	return store.Open(ctx, root, name)
 }
+
+// Of finds the run from the attempt's own directory, which the history and
+// the ephemeral runs alike hold, so either store opens it.
+func (c repositoryConversations) Of(attemptDir string) (dagrun.RunConversations, error) {
+	if c.repo.conversations == nil {
+		return nil, errNoConversations
+	}
+	return c.repo.conversations.Of(attemptDir)
+}

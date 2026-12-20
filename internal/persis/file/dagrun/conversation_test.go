@@ -480,3 +480,29 @@ func conversationPaths(t *testing.T, dir string) []string {
 	}))
 	return paths
 }
+
+// The conversations of a root DAG-run open from the directory of an attempt
+// of the root DAG-run or of its child, with no lookup of the run.
+func TestConversationOfAttempt(t *testing.T) {
+	t.Parallel()
+	th, conv := setupConversation(t, 1<<20)
+	keepTurn(t, conv, whole("a.jsonl", "turn 1\n"))
+	root := ir.NewDAGRunRef("test_DAG", testConversationRunID)
+	child, err := th.Backend.CreateAttempt(th.Context, persis.DAGRunCreateAttemptRequest{
+		DAG: th.DAG("child_DAG").DAG, RootDAGRun: root, Timestamp: time.Now(), DAGRunID: "child-run",
+	})
+	require.NoError(t, err)
+	rootAttempt, err := th.Backend.FindAttempt(th.Context, root)
+	require.NoError(t, err)
+
+	store := NewConversationStore(th.Backend, 1<<20)
+	for name, attempt := range map[string]dagrun.Attempt{"root": rootAttempt, "child": child} {
+		conversations, err := store.Of(dagrun.AttemptDir(attempt))
+		require.NoError(t, err, name)
+		opened, err := conversations.Open(th.Context, "main")
+		require.NoError(t, err, name)
+		assert.Equal(t, map[string]string{"a.jsonl": "turn 1\n"}, readConversation(t, opened), name)
+	}
+	_, err = store.Of(t.TempDir())
+	assert.Error(t, err, "a directory of no run")
+}

@@ -13,11 +13,11 @@ import (
 )
 
 // stepChatMessages returns the messages of the step node of the DAG-run
-// status, whose root DAG-run is root: the turns of the agent conversation of
-// an agent.run or harness.run chat step, and the stored messages of any
-// other step, which attempt holds. It never reads the files of a
-// conversation.
-func (a *API) stepChatMessages(ctx context.Context, root ir.DAGRunRef, status *ir.DAGRunStatus, node *ir.Node, attempt dagrun.Attempt) ([]api.ChatMessage, error) {
+// status: the turns of the agent conversation of an agent.run or
+// harness.run chat step, and the stored messages of any other step, which
+// attempt holds. The conversation is found from attempt, with no second
+// lookup of the run. It never reads the files of a conversation.
+func (a *API) stepChatMessages(ctx context.Context, status *ir.DAGRunStatus, node *ir.Node, attempt dagrun.Attempt) ([]api.ChatMessage, error) {
 	if !node.Step.Chat || node.Step.ExecutorConfig.Type == ir.ExecutorTypeChat {
 		messages, err := attempt.ReadStepMessages(ctx, node.Step.Name)
 		if err != nil {
@@ -26,7 +26,11 @@ func (a *API) stepChatMessages(ctx context.Context, root ir.DAGRunRef, status *i
 		return toChatMessages(messages), nil
 	}
 	name := dagrun.StepConversation(ir.NewDAGRunRef(status.Name, status.DAGRunID), node.Step.Name)
-	conv, err := a.dagRunRepository.Conversations().Open(ctx, root, name)
+	conversations, err := a.dagRunRepository.Conversations().Of(dagrun.AttemptDir(attempt))
+	if err != nil {
+		return nil, fmt.Errorf("error opening the conversations of the run: %w", err)
+	}
+	conv, err := conversations.Open(ctx, name)
 	if err != nil {
 		return nil, fmt.Errorf("error opening the conversation: %w", err)
 	}

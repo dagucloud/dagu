@@ -1081,7 +1081,14 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		contextOpts = append(contextOpts, runtime.WithStateStore(a.stateStore))
 	}
 	if a.conversations != nil {
-		contextOpts = append(contextOpts, runtime.WithConversations(a.conversations))
+		var conversations dagrun.RunConversations
+		if attempt != nil {
+			if conversations, err = a.conversations.Of(dagrun.AttemptDir(attempt)); err != nil {
+				// A chat step of an agent CLI then fails its turn.
+				logger.Warn(ctx, "The run keeps no agent conversations", tag.Error(err))
+			}
+		}
+		contextOpts = append(contextOpts, runtime.WithConversations(a.conversations, conversations))
 	}
 	if a.materializationStore != nil {
 		contextOpts = append(contextOpts, runtime.WithMaterializationStore(a.materializationStore))

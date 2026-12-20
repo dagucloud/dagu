@@ -33,6 +33,30 @@ type ConversationStore interface {
 	// The conversation need not hold a turn yet. Open fails with
 	// ErrDAGRunIDNotFound when the run does not exist.
 	Open(ctx context.Context, root ir.DAGRunRef, name string) (Conversation, error)
+	// Of returns the conversations of the root DAG-run of the attempt
+	// whose directory, as AttemptDir reports it, is attemptDir: an attempt
+	// of the root DAG-run or of one of its child DAG-runs. It finds the
+	// root DAG-run from the directory, without a lookup of the run.
+	Of(attemptDir string) (RunConversations, error)
+}
+
+// AttemptDir returns the local directory of attempt, which may wrap the
+// attempt of a store, or "" for an attempt that keeps none.
+func AttemptDir(attempt any) string {
+	switch a := attempt.(type) {
+	case interface{ Dir() string }:
+		return a.Dir()
+	case interface{ AttemptDir() string }:
+		return a.AttemptDir()
+	}
+	return ""
+}
+
+// RunConversations are the conversations of one root DAG-run.
+type RunConversations interface {
+	// Open returns the conversation called name. The conversation need not
+	// hold a turn yet.
+	Open(ctx context.Context, name string) (Conversation, error)
 }
 
 // Conversation is one conversation of a root DAG-run. Its head names the
