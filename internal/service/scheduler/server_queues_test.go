@@ -70,7 +70,7 @@ func newServerQueueFixture(t *testing.T, limit int) *serverQueueFixture {
 		dir := filepath.Join(root, "project-"+id)
 		runsDir := filepath.Join(dir, "runs")
 		runs := testutil.NewFileDAGRunRepository(runsDir, persis.DAGRunRepositoryOptions{LatestStatusToday: true})
-		view := f.server.ForProject(id, store.NewQueueStore(file.NewCollection(filepath.Join(dir, "queue"))), []string{sharedQueue})
+		view := f.server.ForNamespace(id, store.NewQueueStore(file.NewCollection(filepath.Join(dir, "queue"))), []string{sharedQueue})
 		procs := newSchedulerTestProcRepository(filepath.Join(dir, "proc"), nil)
 		processor := NewQueueProcessor(view, runs, procs,
 			localDAGExecutor(unlaunchableExecutable(t)), queues,
@@ -269,7 +269,7 @@ func TestProjectProcessorListsOwnQueues(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	server := store.NewServerQueueStore(file.NewCollection(filepath.Join(root, "server")))
-	view := server.ForProject("", store.NewQueueStore(file.NewCollection(filepath.Join(root, "local"))), nil)
+	view := server.ForNamespace("", store.NewQueueStore(file.NewCollection(filepath.Join(root, "local"))), nil)
 	require.NoError(t, view.Enqueue(ctx, sharedQueue, queuedomain.QueuePriorityHigh, ir.NewDAGRunRef("etl", "run-1")))
 	processor := NewQueueProcessor(view, nil, nil, nil,
 		config.Queues{Config: []config.QueueConfig{{Name: sharedQueue, MaxActiveRuns: 1}}})
@@ -432,7 +432,7 @@ func TestServerQueueReturnsUnsharedItems(t *testing.T) {
 	f := newServerQueueFixture(t, 1)
 	ref := f.writeRun("weather", "run-1", ir.Queued)
 	// The old config.yaml shared "retired"; this one does not.
-	old := f.server.ForProject("weather", store.NewQueueStore(file.NewCollection(filepath.Join(t.TempDir(), "old"))), []string{"retired"})
+	old := f.server.ForNamespace("weather", store.NewQueueStore(file.NewCollection(filepath.Join(t.TempDir(), "old"))), []string{"retired"})
 	require.NoError(t, old.Enqueue(f.ctx, "retired", queuedomain.QueuePriorityHigh, ref))
 
 	// The supervisor's loop tracks each queue it finds in the shared store.

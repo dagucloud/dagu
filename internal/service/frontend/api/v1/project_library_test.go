@@ -16,7 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -40,9 +40,9 @@ func setupLibraryServer(t *testing.T) (test.Server, string) {
 func writeLibraryRun(t *testing.T, server test.Server, name, runID string) {
 	t.Helper()
 	ctx := context.Background()
-	p, err := projectregistry.New(server.Config.Paths.DataDir).Get(ctx, name)
+	p, err := namespaceregistry.New(server.Config.Paths.DataDir).Get(ctx, name)
 	require.NoError(t, err)
-	stores, err := file.NewProjectStores(ctx, server.Config, file.NewServerStores(server.Config), p, file.ProjectStoreOptions{})
+	stores, err := file.NewNamespaceStores(ctx, server.Config, file.NewServerStores(server.Config), p, file.NamespaceStoreOptions{})
 	require.NoError(t, err)
 	attempt, err := stores.Library().DAGRunRepository.CreateAttempt(ctx, &ir.DAG{Name: "etl"}, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
@@ -217,7 +217,7 @@ func TestProjectParam_LibraryRefusals(t *testing.T) {
 	writeProjectSpec(t, server, "default", "etl", "labels:\n  - workspace: nowhere\n"+libraryTestDAG)
 	etl, err := filepath.EvalSymlinks(filepath.Join(server.Config.Paths.DAGsDir, "etl.yaml"))
 	require.NoError(t, err)
-	registry := projectregistry.New(server.Config.Paths.DataDir)
+	registry := namespaceregistry.New(server.Config.Paths.DataDir)
 	require.NoError(t, registry.RecordUnsettled(context.Background(), map[string]string{etl: "workspace=nowhere"}, nil))
 	resp = server.Client().Post("/api/v1/dags/etl/start?library=true", api.ExecuteDAGJSONRequestBody{}).
 		WithBearerToken(adminToken).Send(t)
@@ -270,7 +270,7 @@ func TestProjectParam_LibrarySave(t *testing.T) {
 	library, err := os.ReadFile(filepath.Join(server.Config.Paths.AltDAGsDir, "etl.yaml"))
 	require.NoError(t, err)
 	assert.Equal(t, saved, string(library))
-	paths, err := server.Config.ProjectPaths("infra")
+	paths, err := server.Config.NamespacePaths("infra")
 	require.NoError(t, err)
 	own, err := os.ReadFile(filepath.Join(paths.DAGsDir, "etl.yaml"))
 	require.NoError(t, err)

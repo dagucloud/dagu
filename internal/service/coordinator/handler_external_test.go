@@ -377,7 +377,7 @@ func (s *claimReleaseStore) HasOutstandingAttemptUncached(context.Context, strin
 	return false, nil
 }
 
-func (*claimReleaseStore) ProjectTask(context.Context, string) (*dispatch.DispatchTask, error) {
+func (*claimReleaseStore) NamespaceTask(context.Context, string) (*dispatch.DispatchTask, error) {
 	return nil, nil
 }
 
@@ -449,7 +449,7 @@ func (s *pollingDispatchStore) HasOutstandingAttemptUncached(context.Context, st
 	return false, nil
 }
 
-func (*pollingDispatchStore) ProjectTask(context.Context, string) (*dispatch.DispatchTask, error) {
+func (*pollingDispatchStore) NamespaceTask(context.Context, string) (*dispatch.DispatchTask, error) {
 	return nil, nil
 }
 

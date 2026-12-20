@@ -14,9 +14,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -192,12 +192,12 @@ func TestSlotRunIDAcrossMigration(t *testing.T) {
 	t.Parallel()
 
 	slot := time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC)
-	for name, register := range map[string]func(context.Context, project.Registry) (project.Project, error){
-		"Default": func(ctx context.Context, reg project.Registry) (project.Project, error) {
+	for name, register := range map[string]func(context.Context, namespace.Registry) (namespace.Namespace, error){
+		"Default": func(ctx context.Context, reg namespace.Registry) (namespace.Namespace, error) {
 			return reg.EnsureDefault(ctx)
 		},
-		"Migrated": func(ctx context.Context, reg project.Registry) (project.Project, error) {
-			return reg.Create(ctx, project.CreateInput{Name: "billing", MigratedFrom: "billing"})
+		"Migrated": func(ctx context.Context, reg namespace.Registry) (namespace.Namespace, error) {
+			return reg.Create(ctx, namespace.CreateInput{Name: "billing", MigratedFrom: "billing"})
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -210,7 +210,7 @@ func TestSlotRunIDAcrossMigration(t *testing.T) {
 			}}
 			dag := &ir.DAG{Name: "invoices", Schedule: []ir.Schedule{mustParseSchedule(t, "0 * * * *")}}
 
-			v2Paths, err := cfg.ProjectPaths(project.DefaultName)
+			v2Paths, err := cfg.NamespacePaths(namespace.DefaultName)
 			require.NoError(t, err)
 			ranID := planSlotRunID(t, cfg.Paths.DataDir, dag, slot)
 			_, err = testutil.NewFileDAGRunRepository(v2Paths.DAGRunsDir, persis.DAGRunRepositoryOptions{}).
@@ -218,15 +218,15 @@ func TestSlotRunIDAcrossMigration(t *testing.T) {
 			require.NoError(t, err)
 
 			// Migration registers the project and moves its runs.
-			cfg.ProjectsEnabled = true
-			registered, err := register(ctx, projectregistry.New(cfg.Paths.DataDir))
+			cfg.NamespacesEnabled = true
+			registered, err := register(ctx, namespaceregistry.New(cfg.Paths.DataDir))
 			require.NoError(t, err)
-			paths, err := cfg.ProjectPaths(registered.Name)
+			paths, err := cfg.NamespacePaths(registered.Name)
 			require.NoError(t, err)
 			require.NoError(t, fileutil.MkdirAll(filepath.Dir(paths.DAGRunsDir), 0o750))
 			require.NoError(t, fileutil.Rename(v2Paths.DAGRunsDir, paths.DAGRunsDir))
 
-			restarted, err := projectregistry.New(cfg.Paths.DataDir).GetByID(ctx, registered.ID)
+			restarted, err := namespaceregistry.New(cfg.Paths.DataDir).GetByID(ctx, registered.ID)
 			require.NoError(t, err)
 			runID := planSlotRunID(t, restarted.SlotSeed, dag, slot)
 			require.Equal(t, ranID, runID)
@@ -242,10 +242,10 @@ func TestSlotRunIDAcrossMigration(t *testing.T) {
 func TestNewProjectSlotRunID(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	reg := projectregistry.New(t.TempDir())
+	reg := namespaceregistry.New(t.TempDir())
 	def, err := reg.EnsureDefault(ctx)
 	require.NoError(t, err)
-	created, err := reg.Create(ctx, project.CreateInput{Name: "weather"})
+	created, err := reg.Create(ctx, namespace.CreateInput{Name: "weather"})
 	require.NoError(t, err)
 
 	slot := time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC)

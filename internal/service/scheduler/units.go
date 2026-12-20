@@ -21,8 +21,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
@@ -77,7 +77,7 @@ func configScope(cfg *config.Config) scope {
 }
 
 // projectScope is the scope of project p, whose stores are given.
-func projectScope(p project.Project, stores *persisfile.ProjectStores) scope {
+func projectScope(p namespace.Namespace, stores *persisfile.NamespaceStores) scope {
 	baseConfig, workspaceDir := stores.BaseConfig()
 	return scope{
 		project:                p.Name,
@@ -113,7 +113,7 @@ func (sc scope) dagLoadOptions() []spec.LoadOption {
 // it the recovery window of a takeover. A dirless unit is built for a
 // project found with no DAG directory, whose DAGs are the files that run
 // in place as its; its entry reader reads those alone.
-func (s *Scheduler) newUnit(cfg *config.Config, p project.Project, stores *persisfile.ProjectStores, deps Dependencies, dirless bool) (*Scheduler, error) {
+func (s *Scheduler) newUnit(cfg *config.Config, p namespace.Namespace, stores *persisfile.NamespaceStores, deps Dependencies, dirless bool) (*Scheduler, error) {
 	sc := projectScope(p, stores)
 	if s.units != nil {
 		sc.displayName = s.units.displayNameOf(p.Name)
@@ -146,7 +146,7 @@ func (s *Scheduler) newUnit(cfg *config.Config, p project.Project, stores *persi
 // projectName names the scheduler's project.
 func (s *Scheduler) projectName() string {
 	if s.scope.project == "" {
-		return project.DefaultName
+		return namespace.DefaultName
 	}
 	return s.scope.project
 }
@@ -173,11 +173,11 @@ func (s *Scheduler) startAsUnit(ctx context.Context, wg *sync.WaitGroup) error {
 type projectUnits struct {
 	// parent is the scheduler the units run in.
 	parent *Scheduler
-	stores *persisfile.ProjectStoreCache
+	stores *persisfile.NamespaceStoreCache
 	// inPlace records the files that run in place as each project's.
-	inPlace project.InPlaceRecords
+	inPlace namespace.InPlaceRecords
 	// open builds the unit of a project, dirless or not.
-	open func(ctx context.Context, p project.Project, stores *persisfile.ProjectStores, dirless bool) (*Scheduler, error)
+	open func(ctx context.Context, p namespace.Namespace, stores *persisfile.NamespaceStores, dirless bool) (*Scheduler, error)
 	// recheck is how often the DAG directories are checked.
 	recheck time.Duration
 	// followed, when set, is called after each pass of follow.
@@ -198,7 +198,7 @@ type projectUnits struct {
 	// so it never joins after a change that drops its project was heard.
 	mu sync.Mutex
 	// projects is the registry's content as last heard.
-	projects []project.Project
+	projects []namespace.Namespace
 	// started reports that run started, so stop waits for it.
 	started bool
 	// busy holds, by project ID, the units starting or stopping, each with
@@ -232,7 +232,7 @@ type projectUnits struct {
 // unit is a started unit.
 type unit struct {
 	scheduler *Scheduler
-	stores    *persisfile.ProjectStores
+	stores    *persisfile.NamespaceStores
 	ctx       context.Context
 	cancel    context.CancelFunc
 	loops     sync.WaitGroup
@@ -245,9 +245,9 @@ type unit struct {
 
 func newProjectUnits(
 	parent *Scheduler,
-	stores *persisfile.ProjectStoreCache,
-	inPlace project.InPlaceRecords,
-	open func(ctx context.Context, p project.Project, stores *persisfile.ProjectStores, dirless bool) (*Scheduler, error),
+	stores *persisfile.NamespaceStoreCache,
+	inPlace namespace.InPlaceRecords,
+	open func(ctx context.Context, p namespace.Namespace, stores *persisfile.NamespaceStores, dirless bool) (*Scheduler, error),
 ) *projectUnits {
 	u := &projectUnits{
 		parent:  parent,
@@ -271,7 +271,7 @@ func newProjectUnits(
 // units of the projects the content drops or marks deleting have stopped,
 // those starting or stopping included, so the cache records their release
 // only after that.
-func (u *projectUnits) heard(projects []project.Project) {
+func (u *projectUnits) heard(projects []namespace.Namespace) {
 	u.mu.Lock()
 	u.projects = projects
 	u.publishRegistered()
@@ -346,7 +346,7 @@ func (u *projectUnits) publishRegistered() {
 	u.displayNames.Store(&displayNames)
 	registered := make(map[string]registration, len(u.projects))
 	for _, p := range u.projects {
-		if !strings.EqualFold(p.Name, project.DefaultName) {
+		if !strings.EqualFold(p.Name, namespace.DefaultName) {
 			registered[p.ID] = registration{deleting: p.Deleting, missing: u.missing[p.ID]}
 		}
 	}
@@ -355,13 +355,13 @@ func (u *projectUnits) publishRegistered() {
 
 // wanted returns the project with the given ID when it is to have a unit
 // by the registry's content. The caller holds mu.
-func (u *projectUnits) wanted(id string) (project.Project, bool) {
+func (u *projectUnits) wanted(id string) (namespace.Namespace, bool) {
 	for _, p := range u.projects {
 		if p.ID == id {
-			return p, !p.Deleting && !strings.EqualFold(p.Name, project.DefaultName)
+			return p, !p.Deleting && !strings.EqualFold(p.Name, namespace.DefaultName)
 		}
 	}
-	return project.Project{}, false
+	return namespace.Namespace{}, false
 }
 
 // start reads the project registry again, then runs the units on wg until
@@ -455,14 +455,14 @@ func (u *projectUnits) follow(ctx context.Context) {
 		}()
 	}
 
-	stores := make(map[string]*persisfile.ProjectStores)
+	stores := make(map[string]*persisfile.NamespaceStores)
 	// dirless holds whether each project was found with no DAG directory.
 	// A unit is built as its project was found, so a directory that goes
 	// meanwhile is not taken for one the in-place check passed.
 	dirless := make(map[string]bool)
-	var found, noDir []project.Project
+	var found, noDir []namespace.Namespace
 	for _, p := range projects {
-		if p.Deleting || strings.EqualFold(p.Name, project.DefaultName) {
+		if p.Deleting || strings.EqualFold(p.Name, namespace.DefaultName) {
 			continue
 		}
 		opened, ok := u.stores.Get(p.ID)
@@ -476,7 +476,7 @@ func (u *projectUnits) follow(ctx context.Context) {
 		}
 	}
 	inPlace := u.runInPlace(ctx, noDir)
-	want := make(map[string]project.Project)
+	want := make(map[string]namespace.Namespace)
 	for _, p := range found {
 		if !u.noteMissing(ctx, p, stores[p.ID], dirless[p.ID] && !inPlace[p.ID]) {
 			want[p.ID] = p
@@ -506,7 +506,7 @@ func (u *projectUnits) follow(ctx context.Context) {
 // noteMissing records whether p is missing, with no DAG directory and no
 // file that runs in place as its, logs when that changes, and returns
 // missing.
-func (u *projectUnits) noteMissing(ctx context.Context, p project.Project, stores *persisfile.ProjectStores, missing bool) bool {
+func (u *projectUnits) noteMissing(ctx context.Context, p namespace.Namespace, stores *persisfile.NamespaceStores, missing bool) bool {
 	switch was := u.missing[p.ID]; {
 	case missing && !was:
 		u.mu.Lock()
@@ -530,7 +530,7 @@ func (u *projectUnits) noteMissing(ctx context.Context, p project.Project, store
 // place as theirs, from one read of the records. When the records cannot
 // be read, a project counts as having one while its dirless unit runs, so
 // a failed read keeps a running dirless unit and starts none.
-func (u *projectUnits) runInPlace(ctx context.Context, projects []project.Project) map[string]bool {
+func (u *projectUnits) runInPlace(ctx context.Context, projects []namespace.Namespace) map[string]bool {
 	if u.inPlace == nil || len(projects) == 0 {
 		return nil
 	}
@@ -562,7 +562,7 @@ func notExist(path string) bool {
 	return errors.Is(err, fs.ErrNotExist)
 }
 
-func (u *projectUnits) startUnit(ctx context.Context, p project.Project, stores *persisfile.ProjectStores, dirless bool) {
+func (u *projectUnits) startUnit(ctx context.Context, p namespace.Namespace, stores *persisfile.NamespaceStores, dirless bool) {
 	// The check and the mark are one step, so a change that drops the
 	// project either finds the unit starting and waits for it, or comes
 	// first and the unit does not start.

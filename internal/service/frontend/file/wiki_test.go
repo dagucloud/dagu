@@ -17,9 +17,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,23 +30,23 @@ import (
 // runbook. Migration made project ops from that workspace.
 type wikiFixture struct {
 	cfg      *config.Config
-	registry *projectregistry.Registry
+	registry *namespaceregistry.Registry
 	wikis    *projectWikis
-	ops      project.Project
+	ops      namespace.Namespace
 }
 
 func newWikiFixture(t *testing.T) *wikiFixture {
 	t.Helper()
 	root := t.TempDir()
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{NamespacesEnabled: true}
 	cfg.Paths = config.PathsConfig{
-		DAGsDir:     filepath.Join(root, "dags"),
-		ProjectsDir: filepath.Join(root, "projects"),
-		DataDir:     filepath.Join(root, "data"),
-		WikiDir:     filepath.Join(root, "dags", "wiki"),
+		DAGsDir:       filepath.Join(root, "dags"),
+		NamespacesDir: filepath.Join(root, "projects"),
+		DataDir:       filepath.Join(root, "data"),
+		WikiDir:       filepath.Join(root, "dags", "wiki"),
 	}
-	registry := projectregistry.New(cfg.Paths.DataDir)
-	ops, err := registry.Create(t.Context(), project.CreateInput{Name: "ops", MigratedFrom: "ops"})
+	registry := namespaceregistry.New(cfg.Paths.DataDir)
+	ops, err := registry.Create(t.Context(), namespace.CreateInput{Name: "ops", MigratedFrom: "ops"})
 	require.NoError(t, err)
 
 	shared, err := newWikiStore(cfg)
@@ -61,7 +61,7 @@ func newWikiFixture(t *testing.T) *wikiFixture {
 	}
 }
 
-func (f *wikiFixture) wiki(t *testing.T, p project.Project) wiki.PageStore {
+func (f *wikiFixture) wiki(t *testing.T, p namespace.Namespace) wiki.PageStore {
 	t.Helper()
 	store, err := f.wikis.storeOf(t.Context(), p)
 	require.NoError(t, err)
@@ -70,7 +70,7 @@ func (f *wikiFixture) wiki(t *testing.T, p project.Project) wiki.PageStore {
 
 func (f *wikiFixture) defaultWiki(t *testing.T) wiki.PageStore {
 	t.Helper()
-	return f.wiki(t, project.Project{Name: project.DefaultName})
+	return f.wiki(t, namespace.Namespace{Name: namespace.DefaultName})
 }
 
 func flatIDs(t *testing.T, store wiki.PageStore) []string {
@@ -116,9 +116,9 @@ func TestDefaultWikiLeavesOutMigratedProjects(t *testing.T) {
 
 // teamProject registers project Team, which migration made from workspace
 // Team, whose directory is spelled team on disk.
-func (f *wikiFixture) teamProject(t *testing.T) project.Project {
+func (f *wikiFixture) teamProject(t *testing.T) namespace.Namespace {
 	t.Helper()
-	team, err := f.registry.Create(t.Context(), project.CreateInput{Name: "Team", MigratedFrom: "Team"})
+	team, err := f.registry.Create(t.Context(), namespace.CreateInput{Name: "Team", MigratedFrom: "Team"})
 	require.NoError(t, err)
 	dir := filepath.Join(f.cfg.Paths.WikiDir, "team")
 	require.NoError(t, os.MkdirAll(dir, 0o750))
@@ -198,7 +198,7 @@ func TestMigratedProjectUsesItsOwnWikiOnceItExists(t *testing.T) {
 	t.Parallel()
 
 	f := newWikiFixture(t)
-	ownDir := filepath.Join(f.cfg.Paths.ProjectsDir, "ops", "wiki")
+	ownDir := filepath.Join(f.cfg.Paths.NamespacesDir, "ops", "wiki")
 	require.NoError(t, os.MkdirAll(ownDir, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(ownDir, "moved.md"), []byte("x\n"), 0o600))
 
@@ -244,7 +244,7 @@ func moveOpsWiki(t *testing.T, f *wikiFixture) {
 // name, as an admin would.
 func moveWiki(t *testing.T, f *wikiFixture, dir, name string) {
 	t.Helper()
-	ownDir := filepath.Join(f.cfg.Paths.ProjectsDir, name, "wiki")
+	ownDir := filepath.Join(f.cfg.Paths.NamespacesDir, name, "wiki")
 	require.NoError(t, os.MkdirAll(filepath.Dir(ownDir), 0o750))
 	require.NoError(t, os.Rename(filepath.Join(f.cfg.Paths.WikiDir, dir), ownDir))
 }
@@ -308,7 +308,7 @@ func TestWikiPagesLeftBehindAreLogged(t *testing.T) {
 func TestMovedWikiLeavesOtherCase(t *testing.T) {
 	for name, otherWiki := range map[string]func(t *testing.T, f *wikiFixture) wiki.PageStore{
 		"project": func(t *testing.T, f *wikiFixture) wiki.PageStore {
-			other, err := f.registry.Create(t.Context(), project.CreateInput{Name: "Ops2", MigratedFrom: "Ops"})
+			other, err := f.registry.Create(t.Context(), namespace.CreateInput{Name: "Ops2", MigratedFrom: "Ops"})
 			require.NoError(t, err)
 			require.NoError(t, os.MkdirAll(filepath.Join(f.cfg.Paths.WikiDir, "Ops"), 0o750))
 			return f.wiki(t, other)
@@ -366,7 +366,7 @@ func TestProjectOfOtherCaseWithoutFolderStartsEmpty(t *testing.T) {
 		t.Skip("the file system does not tell ops from Ops")
 	}
 	ctx := t.Context()
-	other, err := f.registry.Create(ctx, project.CreateInput{Name: "Ops2", MigratedFrom: "Ops"})
+	other, err := f.registry.Create(ctx, namespace.CreateInput{Name: "Ops2", MigratedFrom: "Ops"})
 	require.NoError(t, err)
 	otherWiki := f.wiki(t, other)
 
@@ -386,9 +386,9 @@ func TestProjectWikiInDAGDirectory(t *testing.T) {
 
 	f := newWikiFixture(t)
 	ctx := t.Context()
-	weather, err := f.registry.Create(ctx, project.CreateInput{Name: "weather"})
+	weather, err := f.registry.Create(ctx, namespace.CreateInput{Name: "weather"})
 	require.NoError(t, err)
-	dagsDir := filepath.Join(f.cfg.Paths.ProjectsDir, "weather")
+	dagsDir := filepath.Join(f.cfg.Paths.NamespacesDir, "weather")
 	require.NoError(t, os.MkdirAll(dagsDir, 0o750))
 
 	store := f.wiki(t, weather)
@@ -417,7 +417,7 @@ func TestProjectWikiNeedsDAGDirectory(t *testing.T) {
 	t.Parallel()
 
 	f := newWikiFixture(t)
-	weather, err := f.registry.Create(t.Context(), project.CreateInput{Name: "weather"})
+	weather, err := f.registry.Create(t.Context(), namespace.CreateInput{Name: "weather"})
 	require.NoError(t, err)
 	store := f.wikis.projectStore(weather)
 	ctx := t.Context()
@@ -433,7 +433,7 @@ func TestProjectWikiNeedsDAGDirectory(t *testing.T) {
 	assert.ErrorIs(t, err, wiki.ErrPageNotFound)
 
 	require.ErrorIs(t, store.Create(ctx, "home", "text"), os.ErrNotExist)
-	assert.NoDirExists(t, filepath.Join(f.cfg.Paths.ProjectsDir, "weather"))
+	assert.NoDirExists(t, filepath.Join(f.cfg.Paths.NamespacesDir, "weather"))
 }
 
 // A project whose DAG directory goes away after its wiki was opened, as
@@ -443,9 +443,9 @@ func TestProjectWikiAfterDAGDirectoryGoes(t *testing.T) {
 	t.Parallel()
 
 	f := newWikiFixture(t)
-	weather, err := f.registry.Create(t.Context(), project.CreateInput{Name: "weather"})
+	weather, err := f.registry.Create(t.Context(), namespace.CreateInput{Name: "weather"})
 	require.NoError(t, err)
-	dir := filepath.Join(f.cfg.Paths.ProjectsDir, "weather")
+	dir := filepath.Join(f.cfg.Paths.NamespacesDir, "weather")
 	require.NoError(t, os.MkdirAll(dir, 0o750))
 	store := f.wikis.projectStore(weather)
 	ctx := t.Context()
@@ -499,7 +499,7 @@ func TestInPlacePages(t *testing.T) {
 	}
 
 	assert.True(t, holds())
-	require.NoError(t, os.MkdirAll(filepath.Join(f.cfg.Paths.ProjectsDir, "ops", "wiki"), 0o750))
+	require.NoError(t, os.MkdirAll(filepath.Join(f.cfg.Paths.NamespacesDir, "ops", "wiki"), 0o750))
 	assert.True(t, holds())
 
 	inPlace := &wikiView{store: f.wikis.shared, root: "ops"}
@@ -545,7 +545,7 @@ func TestInPlacePagesThroughLink(t *testing.T) {
 // folder refuses the delete.
 func TestInPlacePagesOfUnlistedFolder(t *testing.T) {
 	f := newWikiFixture(t)
-	billing, err := f.registry.Create(t.Context(), project.CreateInput{Name: "billing", MigratedFrom: "-billing"})
+	billing, err := f.registry.Create(t.Context(), namespace.CreateInput{Name: "billing", MigratedFrom: "-billing"})
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(filepath.Join(f.cfg.Paths.WikiDir, "-billing"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(f.cfg.Paths.WikiDir, "-billing", "notes.md"), []byte("v1"), 0o600))
@@ -595,7 +595,7 @@ func TestInPlaceFolderMatchesCase(t *testing.T) {
 		require.NoError(t, os.Remove(filepath.Join(f.cfg.Paths.WikiDir, "Ops")))
 	}
 
-	_, err = f.registry.Create(ctx, project.CreateInput{Name: "ops-upper", MigratedFrom: "OPS"})
+	_, err = f.registry.Create(ctx, namespace.CreateInput{Name: "ops-upper", MigratedFrom: "OPS"})
 	require.NoError(t, err)
 	held, err = f.wikis.InPlacePages(ctx, f.ops)
 	require.NoError(t, err)
@@ -613,7 +613,7 @@ func TestDeleteRemovesWikiHistory(t *testing.T) {
 	f.cfg.Paths.UsersDir = filepath.Join(f.cfg.Paths.DataDir, "users")
 	f.cfg.Paths.APIKeysDir = filepath.Join(f.cfg.Paths.DataDir, "apikeys")
 	inPlace := &wikiView{store: f.wikis.shared, root: "ops"}
-	require.NoError(t, os.MkdirAll(filepath.Join(f.cfg.Paths.ProjectsDir, "ops", "wiki"), 0o750))
+	require.NoError(t, os.MkdirAll(filepath.Join(f.cfg.Paths.NamespacesDir, "ops", "wiki"), 0o750))
 	own := f.wiki(t, f.ops)
 	// Opening the project's wiki moved the history so far, so this revision
 	// stays in the default wiki's stores until the delete.
@@ -680,7 +680,7 @@ func TestCLIDeleteChecksWikiMadeLater(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(f.cfg.Paths.WikiDir, "ops", "runbook.md"), []byte("v1"), 0o600))
 
 	_, _, err = lifecycle.Delete(ctx, "ops", nil)
-	require.ErrorIs(t, err, project.ErrDeleteRefused)
+	require.ErrorIs(t, err, namespace.ErrDeleteRefused)
 }
 
 // TestSettleHistoryKeepsCaseFoldersApart: where the file system tells case

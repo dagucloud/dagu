@@ -11,9 +11,9 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -39,16 +39,16 @@ func projectsOn(t *testing.T, mutate func(*config.Config), projects ...string) [
 	t.Helper()
 	return []test.HelperOption{
 		test.WithConfigMutator(func(cfg *config.Config) {
-			cfg.ProjectsEnabled = true
+			cfg.NamespacesEnabled = true
 			cfg.Core.SkipExamples = true
 			mutate(cfg)
 		}),
 		// The server opens the projects registered when it starts; one
 		// registered later waits for the registry watch.
 		test.WithBeforeServe(func(helper test.Helper) {
-			registry := projectregistry.New(helper.Config.Paths.DataDir)
+			registry := namespaceregistry.New(helper.Config.Paths.DataDir)
 			for _, name := range projects {
-				_, err := registry.Create(context.Background(), project.CreateInput{Name: name})
+				_, err := registry.Create(context.Background(), namespace.CreateInput{Name: name})
 				require.NoError(t, err)
 			}
 		}),
@@ -229,7 +229,7 @@ func TestAPIKeys_ProjectManagerUsesAccountAccess(t *testing.T) {
 	account, err := accounts.GetByID(context.Background(), *runner.ApiKey.ServiceAccountId)
 	require.NoError(t, err)
 	account.WorkspaceAccess = auth.AllWorkspaceAccess()
-	account.ProjectGrants = nil
+	account.NamespaceGrants = nil
 	require.NoError(t, accounts.Update(context.Background(), account))
 
 	assert.Empty(t, listAPIKeyNames(t, server, manager.Key))

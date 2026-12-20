@@ -19,7 +19,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/remotenode"
 )
 
@@ -284,7 +284,7 @@ func (h *MultiplexHandler) checkMutationProject(query url.Values, session *strea
 // project's name for none.
 func namedProject(values []string) []string {
 	if len(values) == 0 || (len(values) == 1 && values[0] == "") {
-		return []string{project.DefaultName}
+		return []string{namespace.DefaultName}
 	}
 	return values
 }
@@ -293,7 +293,7 @@ func namedProject(values []string) []string {
 func describeProject(query url.Values) string {
 	name := query.Get("project")
 	if name == "" {
-		name = project.DefaultName
+		name = namespace.DefaultName
 	}
 	desc := fmt.Sprintf("project %q", name)
 	if library := query.Get("library"); library != "" {

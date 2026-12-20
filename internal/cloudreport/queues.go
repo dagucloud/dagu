@@ -14,7 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 )
 
@@ -248,7 +248,7 @@ func (q Queues) lines() (queueLines, bool) {
 // scopeID is the project ID that p's runs' leases and queued items carry:
 // empty for the default project.
 func scopeID(p Project) string {
-	if p.Name == project.DefaultName {
+	if p.Name == namespace.DefaultName {
 		return ""
 	}
 	return p.ID
@@ -446,7 +446,7 @@ func (l queueLines) runsOf(projectID string, item queue.QueuedItemData) RunFinde
 		if !ok {
 			return nil
 		}
-		if projectID, ok = l.scopes[scoped.ProjectID()]; !ok {
+		if projectID, ok = l.scopes[scoped.NamespaceID()]; !ok {
 			return nil
 		}
 	}

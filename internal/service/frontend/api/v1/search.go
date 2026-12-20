@@ -204,7 +204,7 @@ func (a *API) SearchDAGFeed(ctx context.Context, request api.SearchDAGFeedReques
 			item := &response.Results[i]
 			item.NextMatchesCursor = a.bindMatchesCursor(ctx,
 				dagMatchesScope(ctx, item.FileName, query, valueOf(request.Params.Labels)), item.NextMatchesCursor)
-			response.Results[i].Project = ptrOf(scope.Project.Name)
+			response.Results[i].Project = ptrOf(scope.Namespace.Name)
 			if inLibraryScope(ctx) {
 				response.Results[i].Library = ptrOf(true)
 			}
@@ -306,7 +306,7 @@ func (a *API) SearchWikiPageFeed(ctx context.Context, request api.SearchWikiPage
 	if scope, ok := projectScopeFrom(ctx); ok {
 		for i := range response.Results {
 			response.Results[i].NextMatchesCursor = a.bindMatchesCursor(ctx, wikiMatchesScope(query), response.Results[i].NextMatchesCursor)
-			response.Results[i].Project = ptrOf(scope.Project.Name)
+			response.Results[i].Project = ptrOf(scope.Namespace.Name)
 		}
 	}
 	return api.SearchWikiPageFeed200JSONResponse(response), nil

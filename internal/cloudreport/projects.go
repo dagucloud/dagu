@@ -5,7 +5,7 @@ package cloudreport
 
 import (
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 )
 
@@ -69,7 +69,7 @@ func sourcesOf(projects []Project) map[string]eventSource {
 			reader:   p.Events,
 			statuses: p.Statuses,
 			runs:     p.Runs,
-			services: p.Name == project.DefaultName,
+			services: p.Name == namespace.DefaultName,
 		}
 	}
 	return sources

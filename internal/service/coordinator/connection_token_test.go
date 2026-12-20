@@ -32,12 +32,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	runtestutil "github.com/dagucloud/dagu/v2/internal/testutil"
@@ -620,7 +620,7 @@ func (p oneProject) Stores(_ context.Context, scope dispatch.ProjectScope) (*coo
 	return p.stores, nil
 }
 
-func (p oneProject) Projects() []dispatch.ProjectScope { return []dispatch.ProjectScope{p.scope} }
+func (p oneProject) Namespaces() []dispatch.ProjectScope { return []dispatch.ProjectScope{p.scope} }
 
 // While projects are on, a run on a worker resolves the connections of the
 // project its lease names, whatever its DAG's workspace label, and a
@@ -629,8 +629,8 @@ func TestResolveConnectionTokenProjectRun(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	data := t.TempDir()
-	cfg := &config.Config{ProjectsEnabled: true, Paths: config.PathsConfig{DataDir: data, DAGsDir: filepath.Join(data, "dags")}}
-	weather, err := projectregistry.New(data).Create(ctx, project.CreateInput{Name: "weather"})
+	cfg := &config.Config{NamespacesEnabled: true, Paths: config.PathsConfig{DataDir: data, DAGsDir: filepath.Join(data, "dags")}}
+	weather, err := namespaceregistry.New(data).Create(ctx, namespace.CreateInput{Name: "weather"})
 	require.NoError(t, err)
 	conns, err := file.NewServerStores(cfg).ConnectionStore()
 	require.NoError(t, err)

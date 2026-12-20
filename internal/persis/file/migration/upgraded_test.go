@@ -17,7 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -41,7 +41,7 @@ func TestUpgradedFromV2(t *testing.T) {
 		{name: "Fresh", want: false},
 		// An empty directory a release creates before migrating is no state.
 		{name: "EmptyRunDirectory", dirs: []string{"data/dag-runs/etl"}, want: false},
-		// A v2 workspace alone, which a later delete of its project
+		// A v2 workspace alone, which a later delete of its namespace
 		// leaves no trace of, marks the upgrade.
 		{name: "WorkspaceOnly", records: addWorkspace, want: true},
 		{name: "V2State", records: addRun, want: true},
@@ -64,9 +64,9 @@ func TestUpgradedFromV2(t *testing.T) {
 		{name: "NestedArchive", records: addNestedArchive, want: false},
 		{name: "UsersOnly", records: addUser, want: true},
 		{name: "APIKeysOnly", records: addAPIKey, want: true},
-		// An account with a project grant comes from a release with
-		// projects, as when a users directory is reused.
-		{name: "ProjectsAccount", records: addProjectsUser, want: false},
+		// An account with a namespace grant comes from a release with
+		// namespaces, as when a users directory is reused.
+		{name: "NamespacesAccount", records: addNamespacesUser, want: false},
 		// A file that is no record, such as a backup that does not decode
 		// or an empty object, is no state.
 		{name: "StrayRecordFiles", files: []string{"data/users/backup.json", "data/apikeys/old.json"}, want: false},
@@ -187,10 +187,10 @@ func addNestedArchive(t *testing.T, cfg *config.Config) {
 	writeV2Run(t, filepath.Join(cfg.Paths.DAGRunsDir, "archive"))
 }
 
-// A data directory that a release with projects already migrated, before
-// it planned the moves of the default project's state, ran with projects
+// A data directory that a release with namespaces already migrated, before
+// it planned the moves of the default namespace's state, ran with namespaces
 // on since, so its accounts and runs do not mark an upgrade from v2.
-func TestUpgradedFromV2AfterEarlierProjectsRelease(t *testing.T) {
+func TestUpgradedFromV2AfterEarlierNamespacesRelease(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	cfg := v2Install(root)
@@ -206,16 +206,16 @@ func TestUpgradedFromV2AfterEarlierProjectsRelease(t *testing.T) {
 	assert.False(t, upgraded)
 }
 
-func addProjectsUser(t *testing.T, cfg *config.Config) {
+func addNamespacesUser(t *testing.T, cfg *config.Config) {
 	t.Helper()
 	users, err := persisfile.NewServerStores(cfg).UserStore()
 	require.NoError(t, err)
 	user := auth.NewUser("bob", "hash", auth.RoleViewer)
-	user.ProjectGrants = []auth.ProjectGrant{{ProjectID: "p-1", Role: auth.RoleOperator}}
+	user.NamespaceGrants = []auth.NamespaceGrant{{NamespaceID: "p-1", Role: auth.RoleOperator}}
 	require.NoError(t, users.Create(context.Background(), user))
 }
 
-// A plan of the default project's state that an earlier attempt recorded
+// A plan of the default namespace's state that an earlier attempt recorded
 // was made before the accounts that exist now, so they do not mark an
 // upgrade; only the runs it moves would.
 func TestUpgradedFromV2RecordedPlanIgnoresLaterAccounts(t *testing.T) {
@@ -243,7 +243,7 @@ func addRunInRenamedYear(t *testing.T, cfg *config.Config) {
 }
 
 // A plan an earlier release recorded without the origin, and without runs,
-// leaves it to the projects migration makes of v2 workspaces.
+// leaves it to the namespaces migration makes of v2 workspaces.
 func TestUpgradedFromV2RecordedPlanWithWorkspace(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -259,13 +259,13 @@ func TestUpgradedFromV2RecordedPlanWithWorkspace(t *testing.T) {
 	assert.True(t, upgraded)
 }
 
-// Runs a release with projects wrote at the destination of a plan it had
+// Runs a release with namespaces wrote at the destination of a plan it had
 // recorded are no v2 evidence.
 func TestUpgradedFromV2RecordedPlanIgnoresLaterRuns(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	cfg := v2Install(root)
-	to := filepath.Join(cfg.Paths.DataDir, "projects", "default", "runs")
+	to := filepath.Join(cfg.Paths.DataDir, "namespaces", "default", "runs")
 	earlier := newStateMigrator(t, cfg)
 	require.NoError(t, earlier.journal.writePlan(planFile{Version: firstPlanVersion, Moves: []move{{From: cfg.Paths.DAGRunsDir, To: to}}}))
 	require.NoError(t, earlier.journal.markMoved(0))
@@ -278,9 +278,9 @@ func TestUpgradedFromV2RecordedPlanIgnoresLaterRuns(t *testing.T) {
 	assert.False(t, upgraded)
 }
 
-// The origin is fixed when migration finishes: deleting the projects made
+// The origin is fixed when migration finishes: deleting the namespaces made
 // of v2 workspaces later leaves the upgrade recorded.
-func TestUpgradedFromV2KeepsOriginAfterProjectDelete(t *testing.T) {
+func TestUpgradedFromV2KeepsOriginAfterNamespaceDelete(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	cfg := v2Install(root)
@@ -289,10 +289,10 @@ func TestUpgradedFromV2KeepsOriginAfterProjectDelete(t *testing.T) {
 	addWorkspace(t, cfg)
 	require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
 
-	registry := projectregistry.New(cfg.Paths.DataDir)
-	projects, err := registry.List(context.Background())
+	registry := namespaceregistry.New(cfg.Paths.DataDir)
+	namespaces, err := registry.List(context.Background())
 	require.NoError(t, err)
-	for _, p := range projects {
+	for _, p := range namespaces {
 		if p.MigratedFrom != "" {
 			require.NoError(t, registry.Delete(context.Background(), p.ID))
 		}

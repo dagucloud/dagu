@@ -154,11 +154,11 @@ steps:
 			name: "RejectCamelCaseInlineField",
 			spec: `
 params:
-  - name: project_name
+  - name: namespace_name
     type: string
     minLength: 3
 steps:
-  - run: echo "${project_name}"
+  - run: echo "${namespace_name}"
 `,
 			wantErr: "params",
 		},
@@ -166,7 +166,7 @@ steps:
 			name: "RejectLegacyNestedMapInlineEntry",
 			spec: `
 params:
-  - project_name:
+  - namespace_name:
       type: string
       default: demo
 steps:

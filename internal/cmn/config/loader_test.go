@@ -194,7 +194,7 @@ func TestLoad_Env(t *testing.T) {
 		"DAGU_KEY_FILE":  filepath.Join(testPaths, "key.pem"),
 
 		"DAGU_DAGS_DIR":             filepath.Join(testPaths, "dags"),
-		"DAGU_PROJECTS_DIR":         filepath.Join(testPaths, "projects"),
+		"DAGU_NAMESPACES_DIR":       filepath.Join(testPaths, "namespaces"),
 		"DAGU_WIKI_DIR":             filepath.Join(testPaths, "wiki"),
 		"DAGU_EXECUTABLE":           filepath.Join(testPaths, "bin", "dagu"),
 		"DAGU_LOG_DIR":              filepath.Join(testPaths, "logs"),
@@ -369,7 +369,7 @@ func TestLoad_Env(t *testing.T) {
 		},
 		Paths: PathsConfig{
 			DAGsDir:            filepath.Join(testPaths, "dags"),
-			ProjectsDir:        filepath.Join(testPaths, "projects"),
+			NamespacesDir:      filepath.Join(testPaths, "namespaces"),
 			WikiDir:            filepath.Join(testPaths, "wiki"),
 			AltDAGsDir:         filepath.Join(testPaths, "alt-dags"),
 			Executable:         filepath.Join(testPaths, "bin", "dagu"),
@@ -619,7 +619,7 @@ func TestLoad_WithAppHomeDir(t *testing.T) {
 	cfg := testLoad(t, WithAppHomeDir(tempDir))
 
 	assert.Equal(t, filepath.Join(tempDir, "dags"), cfg.Paths.DAGsDir)
-	assert.Equal(t, filepath.Join(tempDir, "projects"), cfg.Paths.ProjectsDir)
+	assert.Equal(t, filepath.Join(tempDir, "namespaces"), cfg.Paths.NamespacesDir)
 	assert.Equal(t, filepath.Join(tempDir, "data"), cfg.Paths.DataDir)
 	assert.Equal(t, filepath.Join(tempDir, "logs"), cfg.Paths.LogDir)
 	assert.Equal(t, filepath.Join(tempDir, "data", "artifacts"), cfg.Paths.ArtifactDir)
@@ -1167,7 +1167,7 @@ default_shell: "/bin/bash"
 skip_examples: true
 paths:
   dags_dir: "/var/dagu/dags"
-  projects_dir: "/var/dagu/projects"
+  namespaces_dir: "/var/dagu/namespaces"
   log_dir: "/var/dagu/logs"
   data_dir: "/var/dagu/data"
   tools_dir: "/var/dagu/tools"
@@ -1369,7 +1369,7 @@ scheduler:
 		},
 		Paths: PathsConfig{
 			DAGsDir:            resolvedTestPath(t, "/var/dagu/dags"),
-			ProjectsDir:        resolvedTestPath(t, "/var/dagu/projects"),
+			NamespacesDir:      resolvedTestPath(t, "/var/dagu/namespaces"),
 			LogDir:             resolvedTestPath(t, "/var/dagu/logs"),
 			WikiDir:            resolvedTestPath(t, "/var/dagu/dags/wiki"),
 			DataDir:            resolvedTestPath(t, "/var/dagu/data"),
@@ -1580,18 +1580,18 @@ paths:
 	})
 }
 
-func TestLoad_ProjectsSwitch(t *testing.T) {
+func TestLoad_NamespacesSwitch(t *testing.T) {
 	t.Run("OffByDefault", func(t *testing.T) {
-		assert.False(t, loadFromYAML(t, "# empty").ProjectsEnabled)
+		assert.False(t, loadFromYAML(t, "# empty").NamespacesEnabled)
 	})
 
 	t.Run("Config", func(t *testing.T) {
-		assert.True(t, loadFromYAML(t, "experimental_projects: true\n").ProjectsEnabled)
+		assert.True(t, loadFromYAML(t, "experimental_namespaces: true\n").NamespacesEnabled)
 	})
 
 	t.Run("Environment", func(t *testing.T) {
-		cfg := loadWithEnv(t, "# empty", map[string]string{"DAGU_EXPERIMENTAL_PROJECTS": "true"})
-		assert.True(t, cfg.ProjectsEnabled)
+		cfg := loadWithEnv(t, "# empty", map[string]string{"DAGU_EXPERIMENTAL_NAMESPACES": "true"})
+		assert.True(t, cfg.NamespacesEnabled)
 	})
 }
 
@@ -2086,7 +2086,7 @@ func TestLoad_LoadLegacyFields(t *testing.T) {
 	})
 }
 
-// git_sync sets the default project's git sync when it turns it on or names
+// git_sync sets the default namespace's git sync when it turns it on or names
 // a repository, so a repository with git sync off keeps the UI's settings
 // from applying.
 func TestLoad_GitSyncIsSet(t *testing.T) {

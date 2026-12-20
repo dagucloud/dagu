@@ -24,9 +24,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/proc"
-	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 const staleLocalRunStartupGrace = 2 * time.Second
@@ -72,7 +72,7 @@ func WithLatestStatusAllHistory() ManagerOption {
 func WithManagerProject(name string) ManagerOption {
 	return func(m *Manager) {
 		m.project = name
-		m.subCmdBuilder = m.subCmdBuilder.ForProject(name)
+		m.subCmdBuilder = m.subCmdBuilder.ForNamespace(name)
 	}
 }
 
@@ -163,9 +163,9 @@ func (m Manager) WikiDir() string {
 func (m Manager) SocketAddr(dagRun ir.DAGRunRef) string {
 	if m.library {
 		// A project name holds no ".", so no project has this name.
-		return proc.ProjectDAGSocketAddr(m.dataDir, m.project+".library", dagRun)
+		return proc.NamespaceDAGSocketAddr(m.dataDir, m.project+".library", dagRun)
 	}
-	return proc.ProjectDAGSocketAddr(m.dataDir, m.project, dagRun)
+	return proc.NamespaceDAGSocketAddr(m.dataDir, m.project, dagRun)
 }
 
 type processRepository interface {
@@ -629,7 +629,7 @@ func (m *Manager) currentStatusAt(dagRunID string, addrs ...string) (*ir.DAGRunS
 func (m *Manager) dagSocketCandidates(dagRun ir.DAGRunRef, dag *ir.DAG) []string {
 	addrs := []string{m.SocketAddr(dagRun)}
 	// Earlier versions served the default project's own runs only.
-	if m.library || m.project != "" && !strings.EqualFold(m.project, project.DefaultName) {
+	if m.library || m.project != "" && !strings.EqualFold(m.project, namespace.DefaultName) {
 		return addrs
 	}
 	addrs = append(addrs, sock.LegacyAddr(dagRun.Name, dagRun.ID))

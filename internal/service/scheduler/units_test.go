@@ -23,10 +23,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
@@ -41,7 +41,7 @@ func TestProjectUnitsFollowRegistry(t *testing.T) {
 	t.Parallel()
 	f := newUnitsFixture(t, 0)
 	weather, sim := f.create(t, "weather"), f.create(t, "sim")
-	require.NoError(t, os.Remove(filepath.Join(f.cfg.Paths.ProjectsDir, sim.Name)))
+	require.NoError(t, os.Remove(filepath.Join(f.cfg.Paths.NamespacesDir, sim.Name)))
 	f.writeDAG(t, weather, "forecast")
 
 	f.registry.show(f.defaults, weather, sim)
@@ -60,7 +60,7 @@ func TestProjectUnitsFollowRegistry(t *testing.T) {
 	f.registry.show(f.defaults, deleting, sim)
 	assert.False(t, f.units.isRunning(weather.ID), "a project marked deleting stops before the change is followed")
 
-	require.NoError(t, os.RemoveAll(filepath.Join(f.cfg.Paths.ProjectsDir, sim.Name)))
+	require.NoError(t, os.RemoveAll(filepath.Join(f.cfg.Paths.NamespacesDir, sim.Name)))
 	require.Eventually(t, func() bool { return !f.units.isRunning(sim.ID) },
 		5*time.Second, 10*time.Millisecond, "a project whose DAG directory is gone")
 }
@@ -96,7 +96,7 @@ func TestProjectUnitsStartFromFreshRegistry(t *testing.T) {
 	f.onRelease = func(marks []string) { released <- marks }
 	f.registry.show(f.defaults, weather)
 
-	deleting, err := projectregistry.New(f.cfg.Paths.DataDir).SetDeleting(context.Background(), weather.ID, true)
+	deleting, err := namespaceregistry.New(f.cfg.Paths.DataDir).SetDeleting(context.Background(), weather.ID, true)
 	require.NoError(t, err)
 	f.registry.list(f.defaults, deleting)
 	f.startUnits(t)
@@ -119,7 +119,7 @@ func TestProjectUnitsRunInPlaceProject(t *testing.T) {
 	t.Parallel()
 	f := newUnitsFixture(t, 0)
 	billing, file := f.migrate(t, "billing", "invoices")
-	dir := filepath.Join(f.cfg.Paths.ProjectsDir, billing.Name)
+	dir := filepath.Join(f.cfg.Paths.NamespacesDir, billing.Name)
 	require.NoDirExists(t, dir)
 
 	f.registry.show(f.defaults, billing)
@@ -145,10 +145,10 @@ func TestProjectUnitsDirectoryGoesWhileStarting(t *testing.T) {
 	t.Parallel()
 	f := newUnitsFixture(t, 0)
 	weather := f.create(t, "weather")
-	dir := filepath.Join(f.cfg.Paths.ProjectsDir, weather.Name)
+	dir := filepath.Join(f.cfg.Paths.NamespacesDir, weather.Name)
 	read, release := make(chan struct{}), make(chan struct{})
 	t.Cleanup(func() { close(release) })
-	f.onOpen = func(project.Project) { assert.NoError(t, fileutil.RemoveAll(dir)) }
+	f.onOpen = func(namespace.Namespace) { assert.NoError(t, fileutil.RemoveAll(dir)) }
 	// The next pass reads the records, as the directory is gone, and waits
 	// there before it can stop a unit.
 	var once sync.Once
@@ -176,7 +176,7 @@ func TestProjectUnitsReadInPlaceOncePerPass(t *testing.T) {
 	sales, _ := f.migrate(t, "sales", "orders")
 	ops, _ := f.migrate(t, "ops", "backups")
 	f.registry.show(f.defaults, billing, sales, ops)
-	for _, p := range []project.Project{billing, sales, ops} {
+	for _, p := range []namespace.Namespace{billing, sales, ops} {
 		f.requireRunning(t, p.ID)
 	}
 
@@ -196,13 +196,13 @@ func TestProjectUnitsInPlaceReadFails(t *testing.T) {
 	f := newUnitsFixture(t, 0)
 	billing, _ := f.migrate(t, "billing", "invoices")
 	sim, weather := f.create(t, "sim"), f.create(t, "weather")
-	require.NoError(t, os.Remove(filepath.Join(f.cfg.Paths.ProjectsDir, sim.Name)))
+	require.NoError(t, os.Remove(filepath.Join(f.cfg.Paths.NamespacesDir, sim.Name)))
 	f.registry.show(f.defaults, billing, sim, weather)
 	f.requireRunning(t, billing.ID)
 	f.requireRunning(t, weather.ID)
 
 	f.inPlace.fail.Store(true)
-	require.NoError(t, fileutil.RemoveAll(filepath.Join(f.cfg.Paths.ProjectsDir, weather.Name)))
+	require.NoError(t, fileutil.RemoveAll(filepath.Join(f.cfg.Paths.NamespacesDir, weather.Name)))
 	f.awaitPasses(t, 2)
 	assert.True(t, f.units.isRunning(billing.ID), "a running dirless unit")
 	assert.False(t, f.units.isRunning(sim.ID), "a missing project")
@@ -289,28 +289,28 @@ func TestProjectUnitsReleaseAfterUnitStops(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		// hold makes the unit of p hold in that step until released fires.
-		hold func(f *unitsFixture, p project.Project, released <-chan struct{})
+		hold func(f *unitsFixture, p namespace.Namespace, released <-chan struct{})
 		// begin brings the unit of p into that step.
-		begin func(t *testing.T, f *unitsFixture, p project.Project)
+		begin func(t *testing.T, f *unitsFixture, p namespace.Namespace)
 	}{
 		{
 			name: "starting",
-			hold: func(f *unitsFixture, p project.Project, released <-chan struct{}) {
+			hold: func(f *unitsFixture, p namespace.Namespace, released <-chan struct{}) {
 				f.onOpen = holdFor(p, released)
 			},
-			begin: func(_ *testing.T, f *unitsFixture, p project.Project) {
+			begin: func(_ *testing.T, f *unitsFixture, p namespace.Namespace) {
 				f.registry.show(f.defaults, p)
 			},
 		},
 		{
 			name: "stopping",
-			hold: func(f *unitsFixture, p project.Project, released <-chan struct{}) {
+			hold: func(f *unitsFixture, p namespace.Namespace, released <-chan struct{}) {
 				f.onStop = holdFor(p, released)
 			},
-			begin: func(t *testing.T, f *unitsFixture, p project.Project) {
+			begin: func(t *testing.T, f *unitsFixture, p namespace.Namespace) {
 				f.registry.show(f.defaults, p)
 				f.requireRunning(t, p.ID)
-				require.NoError(t, os.RemoveAll(filepath.Join(f.cfg.Paths.ProjectsDir, p.Name)))
+				require.NoError(t, os.RemoveAll(filepath.Join(f.cfg.Paths.NamespacesDir, p.Name)))
 			},
 		},
 	} {
@@ -357,13 +357,13 @@ func TestProjectUnitsSkipProjectDroppedMidPass(t *testing.T) {
 	var once sync.Once
 	var dropped atomic.Value
 	var openedAfterRelease atomic.Bool
-	first := make(chan project.Project, 1)
+	first := make(chan namespace.Namespace, 1)
 	f.onRelease = func(ids []string) {
 		if slices.Contains(ids, deleteMark) {
 			once.Do(func() { close(released) })
 		}
 	}
-	f.onOpen = func(p project.Project) {
+	f.onOpen = func(p namespace.Namespace) {
 		select {
 		case <-released:
 			if p.ID == dropped.Load() {
@@ -419,7 +419,7 @@ func TestProjectUnitsStopWaitsForStoppingUnit(t *testing.T) {
 	// A failed assertion must not leave the stopping unit blocked.
 	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
 	var flushed atomic.Bool
-	f.onStop = func(p project.Project) {
+	f.onStop = func(p namespace.Namespace) {
 		if p.ID == weather.ID {
 			<-release
 			flushed.Store(true)
@@ -475,8 +475,8 @@ func TestProjectUnitsHeldTicksStartAtUnitStart(t *testing.T) {
 
 // holdFor returns a hook that holds a step of the unit of p until released
 // fires, or a second passes: long enough for an early release to show.
-func holdFor(p project.Project, released <-chan struct{}) func(project.Project) {
-	return func(q project.Project) {
+func holdFor(p namespace.Namespace, released <-chan struct{}) func(namespace.Namespace) {
+	return func(q namespace.Namespace) {
 		if q.ID != p.ID {
 			return
 		}
@@ -508,7 +508,7 @@ func (u *projectUnits) isBusy(id string) bool {
 type unitsFixture struct {
 	cfg      *config.Config
 	server   *persisfile.ServerStores
-	defaults project.Project
+	defaults namespace.Namespace
 	registry *unitsRegistry
 	process  *Scheduler
 	units    *projectUnits
@@ -521,8 +521,8 @@ type unitsFixture struct {
 
 	// onOpen runs as a unit is built, onStop as it stops, and onRelease
 	// as the cache records released projects.
-	onOpen    func(project.Project)
-	onStop    func(project.Project)
+	onOpen    func(namespace.Namespace)
+	onStop    func(namespace.Namespace)
 	onRelease func([]string)
 	// webhooks holds, by project name, the webhooks a unit is built with.
 	webhooks map[string]publicwebhook.Webhooks
@@ -547,35 +547,35 @@ func newIdleUnitsFixture(t *testing.T, recovery time.Duration) *unitsFixture {
 	t.Helper()
 	root := t.TempDir()
 	data := filepath.Join(root, "data")
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{NamespacesEnabled: true}
 	cfg.Core.SkipExamples = true
 	cfg.Core.Location = time.UTC
 	cfg.Queues.Enabled = true
 	cfg.Paths = config.PathsConfig{
 		DAGsDir:            filepath.Join(root, "dags"),
-		ProjectsDir:        filepath.Join(root, "projects"),
+		NamespacesDir:      filepath.Join(root, "projects"),
 		DataDir:            data,
 		LogDir:             filepath.Join(root, "logs"),
 		ArtifactDir:        filepath.Join(data, "artifacts"),
 		ServiceRegistryDir: filepath.Join(data, "service-registry"),
 	}
 	server := persisfile.NewServerStores(cfg)
-	defaults, err := projectregistry.New(data).EnsureDefault(context.Background())
+	defaults, err := namespaceregistry.New(data).EnsureDefault(context.Background())
 	require.NoError(t, err)
 	planner, _ := newTestTickPlanner(&mockStateStore{state: newMockState(time.Now().Truncate(time.Minute))})
 	planner.cfg.RecoveryWindow = func() time.Duration { return recovery }
 	f := &unitsFixture{
 		cfg: cfg, server: server, defaults: defaults,
-		registry: &unitsRegistry{defaults: defaults, contents: make(chan []project.Project), followed: make(chan struct{})},
+		registry: &unitsRegistry{defaults: defaults, contents: make(chan []namespace.Namespace), followed: make(chan struct{})},
 		process:  &Scheduler{planner: planner, clock: time.Now, dagExecutor: &DAGExecutor{}},
 		runs:     make(chan string, 100),
 		passes:   make(chan struct{}, 1),
 	}
-	cache := persisfile.NewProjectStoreCache(f.registry, nil,
-		func(ctx context.Context, p project.Project) (*persisfile.ProjectStores, error) {
-			return persisfile.NewProjectStores(ctx, cfg, server, p, persisfile.ProjectStoreOptions{})
+	cache := persisfile.NewNamespaceStoreCache(f.registry, nil,
+		func(ctx context.Context, p namespace.Namespace) (*persisfile.NamespaceStores, error) {
+			return persisfile.NewNamespaceStores(ctx, cfg, server, p, persisfile.NamespaceStoreOptions{})
 		}, fixtureReleases{f})
-	f.inPlace = &fixtureInPlace{InPlaceRecords: projectregistry.New(data).InPlace(cfg.Paths.ProjectsDir)}
+	f.inPlace = &fixtureInPlace{InPlaceRecords: namespaceregistry.New(data).InPlace(cfg.Paths.NamespacesDir)}
 	f.units = newProjectUnits(f.process, cache, f.inPlace, f.openUnit)
 	f.units.recheck = 10 * time.Millisecond
 	f.units.followed = func() {
@@ -604,7 +604,7 @@ func (f *unitsFixture) startUnits(t *testing.T) {
 	require.NoError(t, f.units.start(f.ctx, &f.wg))
 }
 
-func (f *unitsFixture) openUnit(_ context.Context, p project.Project, stores *persisfile.ProjectStores, dirless bool) (*Scheduler, error) {
+func (f *unitsFixture) openUnit(_ context.Context, p namespace.Namespace, stores *persisfile.NamespaceStores, dirless bool) (*Scheduler, error) {
 	if f.onOpen != nil {
 		f.onOpen(p)
 	}
@@ -625,7 +625,7 @@ func (f *unitsFixture) openUnit(_ context.Context, p project.Project, stores *pe
 		QueueStore:          stores.QueueStore,
 		ProcRepository:      stores.ProcRepository,
 		SchedulerStateStore: stores.SchedulerStateStore,
-		RestartBackoffStore: f.server.RestartBackoffStore.ForProject(p.ID),
+		RestartBackoffStore: f.server.RestartBackoffStore.ForNamespace(p.ID),
 		Webhooks:            f.webhooks[p.Name],
 		CoordinatorClient: stopHook{onStop: func() {
 			if f.onStop != nil {
@@ -674,9 +674,9 @@ func (f *unitsFixture) queuedRuns() []string {
 
 // saveLastTick saves the state of a scheduler of p that last ticked, and
 // last scheduled the DAG name, at lastTick.
-func (f *unitsFixture) saveLastTick(t *testing.T, p project.Project, name string, lastTick time.Time) {
+func (f *unitsFixture) saveLastTick(t *testing.T, p namespace.Namespace, name string, lastTick time.Time) {
 	t.Helper()
-	stores, err := persisfile.NewProjectStores(context.Background(), f.cfg, f.server, p, persisfile.ProjectStoreOptions{})
+	stores, err := persisfile.NewNamespaceStores(context.Background(), f.cfg, f.server, p, persisfile.NamespaceStoreOptions{})
 	require.NoError(t, err)
 	require.NoError(t, stores.SchedulerStateStore.Save(context.Background(), &schedulerstate.State{
 		LastTick: lastTick,
@@ -687,10 +687,10 @@ func (f *unitsFixture) saveLastTick(t *testing.T, p project.Project, name string
 }
 
 // create creates a project, its DAG directory included.
-func (f *unitsFixture) create(t *testing.T, name string) project.Project {
+func (f *unitsFixture) create(t *testing.T, name string) namespace.Namespace {
 	t.Helper()
-	p, err := persisfile.CreateProject(context.Background(), f.cfg, projectregistry.New(f.cfg.Paths.DataDir),
-		project.CreateInput{Name: name})
+	p, err := persisfile.CreateNamespace(context.Background(), f.cfg, namespaceregistry.New(f.cfg.Paths.DataDir),
+		namespace.CreateInput{Name: name})
 	require.NoError(t, err)
 	return p
 }
@@ -698,29 +698,29 @@ func (f *unitsFixture) create(t *testing.T, name string) project.Project {
 // migrate registers a project as migration does for a v2 workspace: with no
 // DAG directory, and a DAG file called dagName that runs in place as its.
 // It returns the project and the file.
-func (f *unitsFixture) migrate(t *testing.T, name, dagName string) (project.Project, string) {
+func (f *unitsFixture) migrate(t *testing.T, name, dagName string) (namespace.Namespace, string) {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	file := filepath.Join(dir, dagName+".yaml")
 	require.NoError(t, os.WriteFile(file, []byte("steps:\n  - run: echo ok\n"), 0o600))
-	p, err := projectregistry.New(f.cfg.Paths.DataDir).RegisterMigrated(context.Background(),
-		project.CreateInput{Name: name, MigratedFrom: name, InPlaceFiles: []string{file}})
+	p, err := namespaceregistry.New(f.cfg.Paths.DataDir).RegisterMigrated(context.Background(),
+		namespace.CreateInput{Name: name, MigratedFrom: name, InPlaceFiles: []string{file}})
 	require.NoError(t, err)
 	return p, file
 }
 
 // writeDAG writes a DAG that runs every minute into the DAG directory of p.
-func (f *unitsFixture) writeDAG(t *testing.T, p project.Project, name string) {
+func (f *unitsFixture) writeDAG(t *testing.T, p namespace.Namespace, name string) {
 	t.Helper()
 	f.writeDAGFile(t, p, name, "schedule: \"* * * * *\"\nsteps:\n  - run: echo ok\n")
 }
 
 // writeDAGFile writes the DAG name with the given YAML into the DAG
 // directory of p.
-func (f *unitsFixture) writeDAGFile(t *testing.T, p project.Project, name, yaml string) {
+func (f *unitsFixture) writeDAGFile(t *testing.T, p namespace.Namespace, name, yaml string) {
 	t.Helper()
-	dir := filepath.Join(f.cfg.Paths.ProjectsDir, p.Name)
+	dir := filepath.Join(f.cfg.Paths.NamespacesDir, p.Name)
 	require.NoError(t, os.MkdirAll(dir, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, name+".yaml"), []byte(yaml), 0o600))
 }
@@ -761,40 +761,40 @@ func (f *unitsFixture) requireRunning(t *testing.T, id string) {
 // unitsRegistry hands the store cache each registry content a test shows,
 // and waits until the cache has followed it.
 type unitsRegistry struct {
-	project.Registry
-	defaults project.Project
-	contents chan []project.Project
+	namespace.Registry
+	defaults namespace.Namespace
+	contents chan []namespace.Namespace
 	followed chan struct{}
 
 	// listed is what List returns: the content last shown, or one set
 	// that Watch has not reported yet.
 	mu     sync.Mutex
-	listed []project.Project
+	listed []namespace.Namespace
 }
 
 // list sets what List returns, as a change Watch has not reported yet.
-func (r *unitsRegistry) list(projects ...project.Project) {
+func (r *unitsRegistry) list(projects ...namespace.Namespace) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.listed = projects
 }
 
-func (r *unitsRegistry) List(context.Context) ([]project.Project, error) {
+func (r *unitsRegistry) List(context.Context) ([]namespace.Namespace, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return slices.Clone(r.listed), nil
 }
 
-func (r *unitsRegistry) show(projects ...project.Project) {
+func (r *unitsRegistry) show(projects ...namespace.Namespace) {
 	r.contents <- projects
 	<-r.followed
 }
 
-func (r *unitsRegistry) EnsureDefault(context.Context) (project.Project, error) {
+func (r *unitsRegistry) EnsureDefault(context.Context) (namespace.Namespace, error) {
 	return r.defaults, nil
 }
 
-func (r *unitsRegistry) Watch(ctx context.Context, onChange func([]project.Project)) {
+func (r *unitsRegistry) Watch(ctx context.Context, onChange func([]namespace.Namespace)) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -810,7 +810,7 @@ func (r *unitsRegistry) Watch(ctx context.Context, onChange func([]project.Proje
 // fixtureInPlace reads the records of the files that run in place, counts
 // the reads, and fails each read while fail is set.
 type fixtureInPlace struct {
-	project.InPlaceRecords
+	namespace.InPlaceRecords
 	fail  atomic.Bool
 	reads atomic.Int64
 	// onRead, when set, runs as each read of the records starts.
@@ -848,7 +848,7 @@ type fixtureReleases struct{ f *unitsFixture }
 // deleteMark is the delete mark of the project that a test marks deleting.
 const deleteMark = "mark-1"
 
-func (r fixtureReleases) SetReleasedProjects(_ context.Context, ids []string) error {
+func (r fixtureReleases) SetReleasedNamespaces(_ context.Context, ids []string) error {
 	if r.f.onRelease != nil {
 		r.f.onRelease(ids)
 	}
@@ -874,17 +874,17 @@ func TestUnitReadsItsProjectsDistributedState(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{NamespacesEnabled: true}
 	cfg.Core.Location = time.UTC
 	cfg.Paths = config.PathsConfig{
-		DAGsDir:     filepath.Join(root, "dags"),
-		ProjectsDir: filepath.Join(root, "projects"),
-		DataDir:     filepath.Join(root, "data"),
-		LogDir:      filepath.Join(root, "logs"),
+		DAGsDir:       filepath.Join(root, "dags"),
+		NamespacesDir: filepath.Join(root, "projects"),
+		DataDir:       filepath.Join(root, "data"),
+		LogDir:        filepath.Join(root, "logs"),
 	}
 	server := persisfile.NewServerStores(cfg)
-	weather := project.Project{ID: "weather-id", Name: "weather"}
-	stores, err := persisfile.NewProjectStores(ctx, cfg, server, weather, persisfile.ProjectStoreOptions{})
+	weather := namespace.Namespace{ID: "weather-id", Name: "weather"}
+	stores, err := persisfile.NewNamespaceStores(ctx, cfg, server, weather, persisfile.NamespaceStoreOptions{})
 	require.NoError(t, err)
 	status := &ir.DAGRunStatus{Name: "service", DAGRunID: "run-1", AttemptID: "attempt-1"}
 	require.NoError(t, server.DispatchTaskStore.Enqueue(ctx, &dispatch.DispatchTask{
@@ -925,17 +925,17 @@ func newLeasedUnit(t *testing.T, lock dirlock.DirLock) (*Scheduler, *mockStateSt
 	t.Helper()
 	ctx := context.Background()
 	root := t.TempDir()
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{NamespacesEnabled: true}
 	cfg.Core.Location = time.UTC
 	cfg.Paths = config.PathsConfig{
-		DAGsDir:     filepath.Join(root, "dags"),
-		ProjectsDir: filepath.Join(root, "projects"),
-		DataDir:     filepath.Join(root, "data"),
-		LogDir:      filepath.Join(root, "logs"),
+		DAGsDir:       filepath.Join(root, "dags"),
+		NamespacesDir: filepath.Join(root, "projects"),
+		DataDir:       filepath.Join(root, "data"),
+		LogDir:        filepath.Join(root, "logs"),
 	}
 	server := persisfile.NewServerStores(cfg)
-	weather := project.Project{ID: "weather-id", Name: "weather"}
-	stores, err := persisfile.NewProjectStores(ctx, cfg, server, weather, persisfile.ProjectStoreOptions{})
+	weather := namespace.Namespace{ID: "weather-id", Name: "weather"}
+	stores, err := persisfile.NewNamespaceStores(ctx, cfg, server, weather, persisfile.NamespaceStoreOptions{})
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(stores.Paths.DAGsDir, 0o750))
 
@@ -1020,7 +1020,7 @@ func TestProjectUnitsDisplayName(t *testing.T) {
 	u := &projectUnits{missing: map[string]bool{}}
 	ops := u.displayNameOf("ops")
 	assert.Equal(t, "ops", ops())
-	u.projects = []project.Project{{ID: "id-ops", Name: "Ops", DisplayName: "Ops Team"}}
+	u.projects = []namespace.Namespace{{ID: "id-ops", Name: "Ops", DisplayName: "Ops Team"}}
 	u.publishRegistered()
 	assert.Equal(t, "Ops Team", ops())
 	u.projects[0].DisplayName = "Operations"

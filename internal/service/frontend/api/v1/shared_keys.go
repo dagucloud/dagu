@@ -18,7 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 )
 
 // errSharedKeyClientFields refuses a field of an OAuth client on a shared
@@ -171,7 +171,7 @@ func (a *API) ShareOAuthApp(ctx context.Context, request api.ShareOAuthAppReques
 	if errors.Is(err, connection.ErrAppNotFound) {
 		return nil, errOAuthAppNotFound
 	}
-	if errors.Is(err, project.ErrLifecycleBusy) {
+	if errors.Is(err, namespace.ErrLifecycleBusy) {
 		return nil, projectError(err)
 	}
 	if err != nil {
@@ -202,7 +202,7 @@ func (a *API) ListOAuthAppShares(ctx context.Context, request api.ListOAuthAppSh
 	if errors.Is(err, connection.ErrAppNotFound) {
 		return nil, errOAuthAppNotFound
 	}
-	if errors.Is(err, project.ErrLifecycleBusy) {
+	if errors.Is(err, namespace.ErrLifecycleBusy) {
 		return nil, projectError(err)
 	}
 	if err != nil {
@@ -267,7 +267,7 @@ func (a *API) ownerToAPI(owner string) string {
 // The share routes serve no project of their own, so the request's project
 // does not tell.
 func (a *API) sharesWithProjects() bool {
-	return a.config != nil && a.config.ProjectsEnabled
+	return a.config != nil && a.config.NamespacesEnabled
 }
 
 // setSharedKeyFields sets what resp shows of app when it is a shared key:

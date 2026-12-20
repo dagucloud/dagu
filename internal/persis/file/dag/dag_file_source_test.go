@@ -16,14 +16,14 @@ import (
 )
 
 // TestDAGFileSourceSnapshotRetriesTemporaryAbsence verifies transient missing files are retried before deletion,
-// also when the project's own file is the one missing.
+// also when the namespace's own file is the one missing.
 func TestDAGFileSourceSnapshotRetriesTemporaryAbsence(t *testing.T) {
 	t.Parallel()
 
-	scope := &projectScope{name: "default", owners: &Owners{}}
+	scope := &namespaceScope{name: "default", owners: &Owners{}}
 	for name, absent := range map[string]error{
-		"NotExist":   os.ErrNotExist,
-		"OwnProject": scope.lookupError("replace-test", Owner{Project: "default"}, false),
+		"NotExist":     os.ErrNotExist,
+		"OwnNamespace": scope.lookupError("replace-test", Owner{Namespace: "default"}, false),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -50,15 +50,15 @@ func TestDAGFileSourceSnapshotRetriesTemporaryAbsence(t *testing.T) {
 }
 
 // A file that does not load until its workspace label is settled, or that
-// another project owns, as one that runs in place as its, is left out at
+// another namespace owns, as one that runs in place as its, is left out at
 // once, without the retries that wait for a missing file.
 func TestDAGFileSourceSnapshotSkipsUnsettled(t *testing.T) {
 	t.Parallel()
 
-	scope := &projectScope{name: "default", owners: &Owners{}}
+	scope := &namespaceScope{name: "default", owners: &Owners{}}
 	for name, loadErr := range map[string]error{
-		"Unsettled":    unsettledLoadError("typo", "workspace=nowhere"),
-		"OtherProject": scope.lookupError("typo", Owner{Project: "billing"}, false),
+		"Unsettled":      unsettledLoadError("typo", "workspace=nowhere"),
+		"OtherNamespace": scope.lookupError("typo", Owner{Namespace: "billing"}, false),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

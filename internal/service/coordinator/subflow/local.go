@@ -886,11 +886,11 @@ func inProcessLoadOptions(
 // ctx carries, so a child gets its caller's project's base config, or "" when
 // none applies.
 func runBaseConfig(ctx context.Context, cfg *config.Config) string {
-	if !cfg.ProjectsEnabled {
+	if !cfg.NamespacesEnabled {
 		return cfg.Paths.BaseConfig
 	}
 	// The name of a running project always places a DAG directory.
-	baseConfig, _ := cfg.ProjectBaseConfig(runProject(ctx))
+	baseConfig, _ := cfg.NamespaceBaseConfig(runProject(ctx))
 	return baseConfig
 }
 

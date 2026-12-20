@@ -132,7 +132,7 @@ func (a *API) runningTaskProjects(ctx context.Context) (map[string]string, error
 	}
 	names := make(map[string]string, len(visible))
 	for _, access := range visible {
-		names[queuedProjectID(access.Project)] = access.Project.Name
+		names[queuedProjectID(access.Namespace)] = access.Namespace.Name
 	}
 	return names, nil
 }

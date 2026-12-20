@@ -17,10 +17,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -59,7 +59,7 @@ func setupProjectDAGsServerWith(t *testing.T, mutate func(*config.Config), opts 
 
 func writeProjectDAG(t *testing.T, server test.Server, projectName, dagName string) {
 	t.Helper()
-	paths, err := server.Config.ProjectPaths(projectName)
+	paths, err := server.Config.NamespacePaths(projectName)
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(paths.DAGsDir, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(paths.DAGsDir, dagName+".yaml"), []byte(projectTestDAG), 0o600))
@@ -191,7 +191,7 @@ func TestProjectParam_RunsInProject(t *testing.T) {
 
 	// A run of selected steps, which the API seeds itself, logs in the
 	// project's log directory too.
-	paths, err := server.Config.ProjectPaths("payments")
+	paths, err := server.Config.NamespacePaths("payments")
 	require.NoError(t, err)
 	steps := []string{"hello"}
 	resp = server.Client().Post("/api/v1/dags/etl/start?project=payments", api.ExecuteDAGJSONRequestBody{Steps: &steps}).
@@ -216,7 +216,7 @@ func TestProjectParam_RunsInProject(t *testing.T) {
 // directory.
 func writeProjectSpec(t *testing.T, server test.Server, projectName, dagName, spec string) {
 	t.Helper()
-	paths, err := server.Config.ProjectPaths(projectName)
+	paths, err := server.Config.NamespacePaths(projectName)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(paths.DAGsDir, dagName+".yaml"), []byte(spec), 0o600))
 }
@@ -298,7 +298,7 @@ func TestProjectParam_DAGChangesStayInProject(t *testing.T) {
 func projectWebhooks(t *testing.T, server test.Server, name string) auth.WebhookStore {
 	t.Helper()
 	stores := file.NewServerStores(server.Config)
-	settings, err := file.NewProjectSettings(server.Config, stores, name)
+	settings, err := file.NewNamespaceSettings(server.Config, stores, name)
 	require.NoError(t, err)
 	enc, err := stores.Encryptor()
 	require.NoError(t, err)
@@ -342,10 +342,10 @@ func TestProjectParam_AuditNamesProject(t *testing.T) {
 		entry = result.Entries[0]
 		return true
 	}, 10*time.Second, 50*time.Millisecond)
-	infra, err := projectregistry.New(server.Config.Paths.DataDir).Get(server.Context, "infra")
+	infra, err := namespaceregistry.New(server.Config.Paths.DataDir).Get(server.Context, "infra")
 	require.NoError(t, err)
-	assert.Equal(t, infra.ID, entry.ProjectID)
-	assert.Equal(t, "infra", entry.Project)
+	assert.Equal(t, infra.ID, entry.NamespaceID)
+	assert.Equal(t, "infra", entry.Namespace)
 
 	var listed api.AuditLogsResponse
 	server.Client().Get("/api/v1/audit?action=dag_delete").WithBearerToken(token).
@@ -379,7 +379,7 @@ func TestProjectParam_ProfilesFromProject(t *testing.T) {
 
 func createProfile(t *testing.T, server test.Server, projectName string, in profile.CreateInput) {
 	t.Helper()
-	settings, err := file.NewProjectSettings(server.Config, file.NewServerStores(server.Config), projectName)
+	settings, err := file.NewNamespaceSettings(server.Config, file.NewServerStores(server.Config), projectName)
 	require.NoError(t, err)
 	created, err := profile.New(in, time.Now())
 	require.NoError(t, err)
@@ -517,10 +517,10 @@ func TestProjectParam_ServiceDAGsReadProjectBackoff(t *testing.T) {
 	writeProjectSpec(t, server, "default", "svc", spec)
 	writeProjectSpec(t, server, "payments", "svc", spec)
 
-	payments, err := projectregistry.New(server.Config.Paths.DataDir).Get(server.Context, "payments")
+	payments, err := namespaceregistry.New(server.Config.Paths.DataDir).Get(server.Context, "payments")
 	require.NoError(t, err)
 	serverStores := file.NewServerStores(server.Config)
-	stores, err := file.NewProjectStores(server.Context, server.Config, serverStores, payments, file.ProjectStoreOptions{})
+	stores, err := file.NewNamespaceStores(server.Context, server.Config, serverStores, payments, file.NamespaceStoreOptions{})
 	require.NoError(t, err)
 	end := time.Now().Add(-time.Minute).Truncate(time.Second).UTC()
 	inProject := server.Helper
@@ -550,13 +550,13 @@ func TestProjectParam_ServiceDAGsReadProjectBackoff(t *testing.T) {
 func TestProjectParam_UnopenedProjectUnavailable(t *testing.T) {
 	t.Parallel()
 	server, token := setupProjectDAGsServer(t)
-	paths, err := server.Config.ProjectPaths("broken")
+	paths, err := server.Config.NamespacePaths("broken")
 	require.NoError(t, err)
 	// A file where the project's state directory belongs keeps its stores
 	// from opening.
 	require.NoError(t, os.MkdirAll(filepath.Dir(paths.StateDir), 0o750))
 	require.NoError(t, os.WriteFile(paths.StateDir, nil, 0o600))
-	_, err = projectregistry.New(server.Config.Paths.DataDir).Create(server.Context, project.CreateInput{Name: "broken"})
+	_, err = namespaceregistry.New(server.Config.Paths.DataDir).Create(server.Context, namespace.CreateInput{Name: "broken"})
 	require.NoError(t, err)
 
 	require.Eventually(t, func() bool {

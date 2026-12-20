@@ -31,7 +31,7 @@ func NewDependencies(
 	ctx context.Context,
 	cfg *config.Config,
 	server *persisfile.ServerStores,
-	project *persisfile.ProjectSettings,
+	project *persisfile.NamespaceSettings,
 	eventDedupeBytes int,
 ) (scheduler.Dependencies, error) {
 	if eventDedupeBytes == 0 {
@@ -74,7 +74,7 @@ func NewDependencies(
 func initMonitorStores(
 	ctx context.Context,
 	server *persisfile.ServerStores,
-	project *persisfile.ProjectSettings,
+	project *persisfile.NamespaceSettings,
 	deps *scheduler.Dependencies,
 ) {
 	if _, err := server.Encryptor(); err != nil {
@@ -124,7 +124,7 @@ func newMonitorLease(stateFile string) func() chatbridge.Lease {
 // and the store of the relay's status and each URL's deliveries.
 func NewPublicWebhookStores(
 	server *persisfile.ServerStores,
-	project *persisfile.ProjectSettings,
+	project *persisfile.NamespaceSettings,
 ) (*store.WebhookStore, *store.PublicWebhookStore, error) {
 	encryptor, err := server.Encryptor()
 	if err != nil {

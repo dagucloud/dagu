@@ -3098,9 +3098,9 @@ func (c *transitioningListCollection) List(ctx context.Context, q persis.ListQue
 	return page, nil
 }
 
-// A queue's outstanding tasks count apart from another project's tasks in a
+// A queue's outstanding tasks count apart from another namespace's tasks in a
 // queue of the same name.
-func TestDispatchTaskStore_CountOutstandingByQueueKeepsProjectsApart(t *testing.T) {
+func TestDispatchTaskStore_CountOutstandingByQueueKeepsNamespacesApart(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -3119,9 +3119,9 @@ func TestDispatchTaskStore_CountOutstandingByQueueKeepsProjectsApart(t *testing.
 	assert.Equal(t, 1, count)
 }
 
-// A worker that does not run every project's tasks claims only the default
-// project's own DAGs' tasks, even after it polled with nothing to claim.
-func TestDispatchTaskStore_ClaimsProjectTaskOnlyWithProjects(t *testing.T) {
+// A worker that does not run every namespace's tasks claims only the default
+// namespace's own DAGs' tasks, even after it polled with nothing to claim.
+func TestDispatchTaskStore_ClaimsNamespaceTaskOnlyWithNamespaces(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()

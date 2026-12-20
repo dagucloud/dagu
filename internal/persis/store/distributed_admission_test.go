@@ -575,8 +575,8 @@ func TestDispatchAdmissionStore_CleanupKeepsReservationBoundMeanwhile(t *testing
 	assert.False(t, next.decision.Reserved, "the bound reservation lost its slot")
 }
 
-// Another project's tasks and leases do not fill a queue of the same name.
-func TestDispatchAdmissionStore_ReserveKeepsProjectsApart(t *testing.T) {
+// Another namespace's tasks and leases do not fill a queue of the same name.
+func TestDispatchAdmissionStore_ReserveKeepsNamespacesApart(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -596,10 +596,10 @@ func TestDispatchAdmissionStore_ReserveKeepsProjectsApart(t *testing.T) {
 	assert.True(t, result.decision.Reserved)
 }
 
-// Two projects' queues of the same name each have their own capacity: the
-// tasks, leases, and reservations of one project's queue leave the other's
-// free, and a reservation binds only a task of its own project.
-func TestDispatchAdmissionStore_KeepsProjectQueuesApart(t *testing.T) {
+// Two namespaces' queues of the same name each have their own capacity: the
+// tasks, leases, and reservations of one namespace's queue leave the other's
+// free, and a reservation binds only a task of its own namespace.
+func TestDispatchAdmissionStore_KeepsNamespaceQueuesApart(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -618,7 +618,7 @@ func TestDispatchAdmissionStore_KeepsProjectQueuesApart(t *testing.T) {
 	}))
 	full := reserveAdmission(ctx, s, dispatchAdmissionRequest("queue-a", "default-new", "default-new", 2))
 	require.NoError(t, full.err)
-	require.False(t, full.decision.Reserved, "the default project's queue is full")
+	require.False(t, full.decision.Reserved, "the default namespace's queue is full")
 
 	req := dispatchAdmissionRequest("queue-a", "weather-a", "weather-a", 1)
 	req.Project = weather
@@ -635,7 +635,7 @@ func TestDispatchAdmissionStore_KeepsProjectQueuesApart(t *testing.T) {
 	task := dispatchAdmissionTask("queue-a", req.AttemptKey, req.AttemptID)
 	require.ErrorIs(t, s.BindAdmission(ctx, dispatch.DispatchAdmissionBindRequest{
 		ReservationToken: first.decision.ReservationToken, Task: task,
-	}), dispatch.ErrDispatchAdmissionConflict, "a default-project task binds weather's reservation")
+	}), dispatch.ErrDispatchAdmissionConflict, "a default-namespace task binds weather's reservation")
 	task.Project = weather
 	require.NoError(t, s.BindAdmission(ctx, dispatch.DispatchAdmissionBindRequest{
 		ReservationToken: first.decision.ReservationToken, Task: task,

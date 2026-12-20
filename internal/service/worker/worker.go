@@ -225,7 +225,7 @@ func NewWorker(
 // runs the tasks of every project, and takes tasks only from coordinators
 // that serve every project.
 func (w *Worker) projectsEnabled() bool {
-	return w.cfg != nil && w.cfg.ProjectsEnabled
+	return w.cfg != nil && w.cfg.NamespacesEnabled
 }
 
 // Start begins the worker's operation, launching multiple polling goroutines.

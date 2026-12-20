@@ -60,7 +60,7 @@ type ProjectSource interface {
 	Stores(ctx context.Context, scope dispatch.ProjectScope) (*ProjectStores, error)
 	// Projects returns the scopes of the own DAGs of the registered
 	// projects other than the default one.
-	Projects() []dispatch.ProjectScope
+	Namespaces() []dispatch.ProjectScope
 }
 
 // scopedStoresKey carries the scopedStores of the project a call addresses.

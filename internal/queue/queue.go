@@ -100,7 +100,7 @@ type QueuedItemData interface {
 type ProjectItem interface {
 	// ProjectID returns the ID of the project whose run the item queues, or
 	// "" for the default project.
-	ProjectID() string
+	NamespaceID() string
 }
 
 // AdmittedRun is a run admitted to a queue defined in config.yaml, which

@@ -14,8 +14,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 )
 
@@ -24,7 +24,7 @@ import (
 // runs at that moment, which a save of its settings replaces.
 type projectSyncService struct {
 	syncs   *projectSyncs
-	project project.Project
+	project namespace.Namespace
 }
 
 var _ apiv1.SyncService = projectSyncService{}

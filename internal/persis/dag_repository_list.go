@@ -142,14 +142,14 @@ func dagListComparator(items []DAGListItem, opts DAGListOptions) func(a, b DAGLi
 	if opts.Time != nil {
 		now = *opts.Time
 	}
-	project := opts.NextRunProjection
-	if project == nil {
-		project = func(dag *ir.DAG, at time.Time) time.Time { return dag.NextRun(at) }
+	namespace := opts.NextRunProjection
+	if namespace == nil {
+		namespace = func(dag *ir.DAG, at time.Time) time.Time { return dag.NextRun(at) }
 	}
 	nextRuns := make(map[*ir.DAG]time.Time, len(items))
 	for _, item := range items {
 		if !item.Suspended {
-			nextRuns[item.DAG] = project(item.DAG, now)
+			nextRuns[item.DAG] = namespace(item.DAG, now)
 		}
 	}
 	return func(a, b DAGListItem) int {

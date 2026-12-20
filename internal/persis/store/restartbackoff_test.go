@@ -38,12 +38,12 @@ func TestRestartBackoffStore(t *testing.T) {
 	assert.Empty(t, backoff, "a save replaces what was there")
 }
 
-// Each project's backoff is saved apart, so one project's save keeps
-// every other project's backoff, the default project's included.
-func TestRestartBackoffStoreForProject(t *testing.T) {
+// Each namespace's backoff is saved apart, so one namespace's save keeps
+// every other namespace's backoff, the default namespace's included.
+func TestRestartBackoffStoreForNamespace(t *testing.T) {
 	ctx := context.Background()
 	s := store.NewRestartBackoffStore(testutil.NewMemoryBackend().Collection("scheduler"))
-	weather, sim := s.ForProject("weather-id"), s.ForProject("sim-id")
+	weather, sim := s.ForNamespace("weather-id"), s.ForNamespace("sim-id")
 
 	defaults := map[string]schedulerstate.RestartBackoff{"svc": {RunID: "run-1", Failures: 1}}
 	forecast := map[string]schedulerstate.RestartBackoff{"svc": {RunID: "run-2", Failures: 2}}
@@ -67,29 +67,29 @@ func TestRestartBackoffStoreForProject(t *testing.T) {
 	require.NoError(t, s.Save(ctx, nil))
 	backoff, err := weather.Load(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, forecast, backoff, "the default project's save keeps another project's backoff")
+	assert.Equal(t, forecast, backoff, "the default namespace's save keeps another namespace's backoff")
 }
 
-// A save after a failed read fails and keeps the other projects' backoff,
+// A save after a failed read fails and keeps the other namespaces' backoff,
 // while a record that does not decode is replaced.
 func TestRestartBackoffStoreSaveAfterFailedRead(t *testing.T) {
 	ctx := context.Background()
 	col := &flakyCollection{Collection: testutil.NewMemoryBackend().Collection("scheduler")}
 	s := store.NewRestartBackoffStore(col)
 	weather := map[string]schedulerstate.RestartBackoff{"svc": {RunID: "run-2", Failures: 2}}
-	require.NoError(t, s.ForProject("weather-id").Save(ctx, weather))
+	require.NoError(t, s.ForNamespace("weather-id").Save(ctx, weather))
 
 	col.failGet = errors.New("storage unavailable")
 	require.Error(t, s.Save(ctx, map[string]schedulerstate.RestartBackoff{"svc": {RunID: "run-1", Failures: 1}}))
 	col.failGet = nil
-	backoff, err := s.ForProject("weather-id").Load(ctx)
+	backoff, err := s.ForNamespace("weather-id").Load(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, weather, backoff)
 
 	col.failGet = fmt.Errorf("decode: %w", persis.ErrCorrupt)
 	require.NoError(t, s.Save(ctx, nil))
 	col.failGet = nil
-	backoff, err = s.ForProject("weather-id").Load(ctx)
+	backoff, err = s.ForNamespace("weather-id").Load(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, backoff, "a record that does not decode is replaced")
 }

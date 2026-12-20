@@ -297,7 +297,7 @@ type stubEnqueuer struct {
 func (r *stubEnqueuer) Enqueue(ctx context.Context, _ executor.EnqueueRequest) (executor.EnqueueResult, error) {
 	r.enqueueCount++
 	rCtx, _ := runctx.LookupContext(ctx)
-	r.projects = append(r.projects, rCtx.Project)
+	r.projects = append(r.projects, rCtx.Namespace)
 	return executor.EnqueueResult{Status: ir.Queued}, nil
 }
 

@@ -74,7 +74,7 @@ func projectNodeNames(t *testing.T, server test.Server, token, path string) []st
 // projectHostKeys opens the host keys trusted in the project called name.
 func projectHostKeys(t *testing.T, server test.Server, name string) inventory.HostKeyStore {
 	t.Helper()
-	settings, err := file.NewProjectSettings(server.Config, file.NewServerStores(server.Config), name)
+	settings, err := file.NewNamespaceSettings(server.Config, file.NewServerStores(server.Config), name)
 	require.NoError(t, err)
 	keys, err := settings.HostKeyStore()
 	require.NoError(t, err)
@@ -109,7 +109,7 @@ func TestInventoryAPI_TargetNodesInProject(t *testing.T) {
 	t.Parallel()
 	server, token, _ := setupProjectNodesServer(t)
 	out := t.TempDir()
-	paths, err := server.Config.ProjectPaths("weather")
+	paths, err := server.Config.NamespacePaths("weather")
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(paths.DAGsDir, 0o750))
 	writeProjectSpec(t, server, "weather", "bound", fmt.Sprintf(
@@ -170,8 +170,8 @@ func TestInventoryAPI_WorkerNodesShared(t *testing.T) {
 		return true
 	}, 10*time.Second, 50*time.Millisecond)
 	require.Len(t, forgets, 1)
-	assert.Empty(t, forgets[0].ProjectID)
-	assert.Empty(t, forgets[0].Project)
+	assert.Empty(t, forgets[0].NamespaceID)
+	assert.Empty(t, forgets[0].Namespace)
 }
 
 // Each inventory, node, trust, and connection-test write takes the caller's

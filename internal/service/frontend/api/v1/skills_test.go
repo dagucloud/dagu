@@ -903,7 +903,7 @@ func TestSkillsInProject(t *testing.T) {
 	server := setupProjectsAuthServer(t, "ops")
 	adminToken := getAdminToken(t, server)
 	writeSkillFile(t, server, "refund-policy", validSkill)
-	opsSkills := filepath.Join(server.Config.Paths.ProjectsDir, "ops", "skills")
+	opsSkills := filepath.Join(server.Config.Paths.NamespacesDir, "ops", "skills")
 	require.NoError(t, os.MkdirAll(filepath.Join(opsSkills, "runbook"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(opsSkills, "runbook", "SKILL.md"),
 		[]byte("---\nname: runbook\ndescription: Steps to recover the ops service.\n---\nRestart it.\n"), 0o600))

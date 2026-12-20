@@ -195,7 +195,7 @@ func TestProjectParam_MCPWiki(t *testing.T) {
 	})
 	require.False(t, failed, output)
 	assert.Equal(t, "dagu://wiki/infra/runbook", output["wikiPageUri"])
-	paths, err := server.Config.ProjectPaths("infra")
+	paths, err := server.Config.NamespacePaths("infra")
 	require.NoError(t, err)
 	require.FileExists(t, filepath.Join(paths.DAGsDir, "wiki", "runbook.md"))
 
@@ -235,7 +235,7 @@ func TestProjectParam_MCPSkills(t *testing.T) {
 	})
 	require.False(t, failed, output)
 	assert.Equal(t, "infra", output["project"])
-	paths, err := server.Config.ProjectPaths("infra")
+	paths, err := server.Config.NamespacePaths("infra")
 	require.NoError(t, err)
 	require.FileExists(t, filepath.Join(paths.DAGsDir, "skills", "restart", "SKILL.md"))
 

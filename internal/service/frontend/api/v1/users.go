@@ -61,7 +61,7 @@ func (a *API) userGrants(ctx context.Context) (*apiKeyManager, error) {
 // left out while projects are off.
 func (m *apiKeyManager) toAPIUser(user *auth.User) api.User {
 	apiUser := toAPIUser(user)
-	apiUser.ProjectGrants = m.namedGrants(user.ProjectGrants)
+	apiUser.ProjectGrants = m.namedGrants(user.NamespaceGrants)
 	return apiUser
 }
 
@@ -182,7 +182,7 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 	if err != nil {
 		return nil, err
 	}
-	var projectGrants []auth.ProjectGrant
+	var projectGrants []auth.NamespaceGrant
 	if grants != nil && request.Body.ProjectGrants != nil {
 		if projectGrants, err = grants.projectGrants(*request.Body.ProjectGrants); err != nil {
 			return nil, err
@@ -206,7 +206,7 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 		Password:        request.Body.Password,
 		Role:            role,
 		WorkspaceAccess: workspaceAccess,
-		ProjectGrants:   projectGrants,
+		NamespaceGrants: projectGrants,
 	})
 	if err != nil {
 		if errors.Is(err, auth.ErrUserAlreadyExists) {
@@ -233,7 +233,7 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 		if errors.Is(err, auth.ErrInvalidWorkspaceAccess) {
 			return nil, badWorkspaceAccessError(err.Error())
 		}
-		if errors.Is(err, auth.ErrInvalidProjectGrant) {
+		if errors.Is(err, auth.ErrInvalidNamespaceGrant) {
 			return nil, badProjectGrantError(err.Error())
 		}
 		return nil, err
@@ -244,7 +244,7 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 		"target_username": user.Username,
 		"role":            string(user.Role),
 	}
-	if named := grants.namedGrants(user.ProjectGrants); named != nil {
+	if named := grants.namedGrants(user.NamespaceGrants); named != nil {
 		createDetails["project_grants"] = named
 	}
 	a.logAudit(ctx, audit.CategoryUser, "user_create", createDetails)
@@ -358,8 +358,8 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 		if err := a.refuseGrantsOnDeleting(ctx, projectGrants); err != nil {
 			return nil, err
 		}
-		keepFallback(projectGrants, currentUser.ProjectGrants)
-		input.ProjectGrants = &projectGrants
+		keepFallback(projectGrants, currentUser.NamespaceGrants)
+		input.NamespaceGrants = &projectGrants
 	}
 	if request.Body.WorkspaceAccess != nil {
 		var roleForAccess auth.Role
@@ -374,13 +374,13 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 		// A request that leaves the grants out keeps the user's own.
 		var hasProjectGrants bool
 		switch {
-		case input.ProjectGrants != nil:
-			hasProjectGrants = len(*input.ProjectGrants) > 0
+		case input.NamespaceGrants != nil:
+			hasProjectGrants = len(*input.NamespaceGrants) > 0
 		case grants != nil:
 			if err := loadCurrent(); err != nil {
 				return nil, err
 			}
-			hasProjectGrants = len(currentUser.ProjectGrants) > 0
+			hasProjectGrants = len(currentUser.NamespaceGrants) > 0
 		}
 		workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, roleForAccess, request.Body.WorkspaceAccess, hasProjectGrants)
 		if err != nil {
@@ -432,7 +432,7 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 		if errors.Is(err, auth.ErrInvalidWorkspaceAccess) {
 			return nil, badWorkspaceAccessError(err.Error())
 		}
-		if errors.Is(err, auth.ErrInvalidProjectGrant) {
+		if errors.Is(err, auth.ErrInvalidNamespaceGrant) {
 			return nil, badProjectGrantError(err.Error())
 		}
 		return nil, err
@@ -448,8 +448,8 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 	if input.WorkspaceAccess != nil {
 		changes["workspace_access"] = toAPIWorkspaceAccess(input.WorkspaceAccess)
 	}
-	if input.ProjectGrants != nil {
-		changes["project_grants"] = grants.namedGrants(*input.ProjectGrants)
+	if input.NamespaceGrants != nil {
+		changes["project_grants"] = grants.namedGrants(*input.NamespaceGrants)
 	}
 	if input.IsDisabled != nil {
 		changes["is_disabled"] = *input.IsDisabled

@@ -889,7 +889,7 @@ steps:
 `+indentYAMLBlock(artifactWriteCommand(artifact, false), 6)+`
     depends: [echo]
 `, withLogPersistence(), withArtifactPersistence(), withConfigMutator(func(c *config.Config) {
-		c.ProjectsEnabled = true
+		c.NamespacesEnabled = true
 	}))
 	defer f.cleanup()
 

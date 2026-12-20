@@ -40,9 +40,9 @@ func newMemoryNotificationStore(t *testing.T, encrypted bool) (*store.Notificati
 	return s, routes, channels
 }
 
-// Two projects' stores share the server's channels and notification
+// Two namespaces' stores share the server's channels and notification
 // settings and keep their own DAG routes and route sets.
-func TestNotificationStoreSharesChannelsAcrossProjects(t *testing.T) {
+func TestNotificationStoreSharesChannelsAcrossNamespaces(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	enc := newTestEncryptor(t)
@@ -51,12 +51,12 @@ func TestNotificationStoreSharesChannelsAcrossProjects(t *testing.T) {
 		enc,
 	)
 	require.NoError(t, err)
-	newProjectStore := func() *store.NotificationStore {
+	newNamespaceStore := func() *store.NotificationStore {
 		s, err := store.NewNotificationStore(testutil.NewMemoryBackend().Collection(persis.CollectionNotifications), channels, enc)
 		require.NoError(t, err)
 		return s
 	}
-	weather, billing := newProjectStore(), newProjectStore()
+	weather, billing := newNamespaceStore(), newNamespaceStore()
 
 	channel, err := notification.NormalizeChannel(&notification.Channel{
 		ID: "ops", Name: "Ops", Type: notification.ProviderSlack, Enabled: true,

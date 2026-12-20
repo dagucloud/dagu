@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
@@ -245,9 +245,9 @@ func (c *Connection) validateResource() error {
 // when it does not.
 func (k Key) Validate() error {
 	switch k.Workspace {
-	case "", secret.GlobalWorkspace, project.DefaultName:
+	case "", secret.GlobalWorkspace, namespace.DefaultName:
 	default:
-		if err := workspace.ValidateName(k.Workspace); err != nil && project.ValidateName(k.Workspace) != nil {
+		if err := workspace.ValidateName(k.Workspace); err != nil && namespace.ValidateName(k.Workspace) != nil {
 			return invalidf("workspace: %v", err)
 		}
 	}

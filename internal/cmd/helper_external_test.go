@@ -21,7 +21,7 @@ func TestRestoreDAGFromStatusIncludesDotenvFromResolvedWorkingDir(t *testing.T) 
 	root := t.TempDir()
 	workDir := filepath.Join(root, "work", "quant-signal")
 	require.NoError(t, os.MkdirAll(workDir, 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(workDir, ".env"), []byte("PYTHON_BIN=/usr/local/bin/python\nPROJECT_DIR=/work/quant-signal\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, ".env"), []byte("PYTHON_BIN=/usr/local/bin/python\nNAMESPACE_DIR=/work/quant-signal\n"), 0o600))
 
 	dag := &ir.DAG{
 		Name:               "signal",

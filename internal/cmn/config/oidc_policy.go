@@ -17,17 +17,17 @@ import (
 type OIDCPolicyLoader struct {
 	configFiles []string
 	fallback    OIDCPolicy
-	projects    bool
+	namespaces  bool
 }
 
 // NewOIDCPolicyLoader creates a loader for the files used at startup.
-// projects reports whether projects are on, which decides the mapping keys
+// namespaces reports whether namespaces are on, which decides the mapping keys
 // the loader reads.
-func NewOIDCPolicyLoader(configFiles []string, fallback OIDCPolicy, projects bool) *OIDCPolicyLoader {
+func NewOIDCPolicyLoader(configFiles []string, fallback OIDCPolicy, namespaces bool) *OIDCPolicyLoader {
 	return &OIDCPolicyLoader{
 		configFiles: append([]string(nil), configFiles...),
 		fallback:    fallback,
-		projects:    projects,
+		namespaces:  namespaces,
 	}
 }
 
@@ -65,8 +65,11 @@ func (l *OIDCPolicyLoader) Load() (OIDCPolicy, error) {
 	if err := configLoader.loadOIDCWorkspaceMappingsEnv(); err != nil {
 		return OIDCPolicy{}, err
 	}
-	if l.projects {
-		if err := configLoader.loadOIDCProjectMappingsEnv(); err != nil {
+	if l.namespaces {
+		if err := configLoader.loadOIDCNamespaceMappingsEnv(); err != nil {
+			return OIDCPolicy{}, err
+		}
+		if err := configLoader.readRenamedKeys(true); err != nil {
 			return OIDCPolicy{}, err
 		}
 	}
@@ -75,6 +78,12 @@ func (l *OIDCPolicyLoader) Load() (OIDCPolicy, error) {
 	if err := v.Unmarshal(&def); err != nil {
 		return OIDCPolicy{}, fmt.Errorf("unmarshal OIDC policy config: %w", err)
 	}
+	if l.namespaces {
+		// Startup already warned about each old key and grant field.
+		if err := configLoader.readLegacyGrants(&def); err != nil {
+			return OIDCPolicy{}, err
+		}
+	}
 
 	cfg := Config{Server: Server{Auth: Auth{OIDC: AuthOIDC{AutoSignup: true}}}}
 	if def.Auth != nil {
@@ -82,20 +91,20 @@ func (l *OIDCPolicyLoader) Load() (OIDCPolicy, error) {
 	}
 	configLoader.setAuthDefaults(&cfg)
 	roleMapping := &cfg.Server.Auth.OIDC.RoleMapping
-	if l.projects {
+	if l.namespaces {
 		// Startup already warned about each workspace key read in place.
-		if _, err := configLoader.readOIDCProjectAccess(roleMapping); err != nil {
+		if _, err := configLoader.readOIDCNamespaceAccess(roleMapping); err != nil {
 			return OIDCPolicy{}, err
 		}
 	} else {
-		roleMapping.ProjectMappings, roleMapping.DefaultProjectAccess, roleMapping.DefaultAccessFromWorkspaceKey = nil, "", false
+		roleMapping.NamespaceMappings, roleMapping.DefaultNamespaceAccess, roleMapping.DefaultAccessFromWorkspaceKey = nil, "", false
 	}
 
 	policy := cfg.Server.Auth.OIDC.Policy()
 	if _, err := auth.ParseRole(policy.RoleMapping.DefaultRole); err != nil {
 		return OIDCPolicy{}, fmt.Errorf("OIDC roleMapping.defaultRole: %w", err)
 	}
-	if err := validateOIDCMappings(policy.RoleMapping, l.projects); err != nil {
+	if err := validateOIDCMappings(policy.RoleMapping, l.namespaces); err != nil {
 		return OIDCPolicy{}, err
 	}
 	return policy, nil

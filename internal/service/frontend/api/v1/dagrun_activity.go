@@ -20,9 +20,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/pagination"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
@@ -375,9 +375,9 @@ func (a *API) serviceDAGRunCheck(ctx context.Context, query activityQuery) func(
 	if !query.excludeServiceDAGRuns {
 		return func(api.DAGRunSummary) bool { return false }
 	}
-	own := project.DefaultName
+	own := namespace.DefaultName
 	if access, ok := projectScopeFrom(ctx); ok {
-		own = access.Project.Name
+		own = access.Namespace.Name
 	}
 	excluded := map[string]map[string]struct{}{own: query.excludedDAGs}
 	return func(summary api.DAGRunSummary) bool {
@@ -403,7 +403,7 @@ func (a *API) projectServiceDAGs(ctx context.Context, name string) map[string]st
 	if err != nil {
 		return nil
 	}
-	target, ok := a.projectAPIs(access.Project)
+	target, ok := a.projectAPIs(access.Namespace)
 	if !ok {
 		return nil
 	}

@@ -35,9 +35,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	notificationmodel "github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
@@ -2287,7 +2287,7 @@ func (s *Service) runLinks() runLinks {
 // by: that of a project other than the default one, and "" for the
 // default project, whose notifications read as they did before projects.
 func (l runLinks) shownProject() string {
-	if l.project == "" || strings.EqualFold(l.project, project.DefaultName) {
+	if l.project == "" || strings.EqualFold(l.project, namespace.DefaultName) {
 		return ""
 	}
 	return l.displayName

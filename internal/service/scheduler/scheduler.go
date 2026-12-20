@@ -33,6 +33,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -40,7 +41,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -255,15 +255,15 @@ type Dependencies struct {
 	// project. The other dependencies are the default project's; the
 	// scheduler also schedules each other project, from the dependencies
 	// OpenProject returns for it. Nil schedules the default project alone.
-	Projects    *persisfile.ProjectStoreCache
-	OpenProject func(ctx context.Context, p project.Project, stores *persisfile.ProjectStores) (Dependencies, error)
+	Projects    *persisfile.NamespaceStoreCache
+	OpenProject func(ctx context.Context, p namespace.Namespace, stores *persisfile.NamespaceStores) (Dependencies, error)
 	// LibraryDAG reports whether a DAG file is a library DAG, which no
 	// public webhook URL reaches. Nil reports none.
 	LibraryDAG func(ctx context.Context, path string) (bool, error)
 	// InPlace records the files that run in place as each project's. A
 	// project with no DAG directory is scheduled while such a file exists.
 	// Nil records none.
-	InPlace project.InPlaceRecords
+	InPlace namespace.InPlaceRecords
 	// ServerQueues, while projects are on, holds the queues defined in
 	// config.yaml, whose runs the scheduler admits for every project.
 	ServerQueues *store.ServerQueueStore
@@ -285,7 +285,7 @@ func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
 	// The units, made below, hear the registry for every project.
 	var units *projectUnits
 	if deps.Projects != nil {
-		sc.displayName = func() string { return units.displayNameOf(project.DefaultName)() }
+		sc.displayName = func() string { return units.displayNameOf(namespace.DefaultName)() }
 	}
 	scheduler, err := newWithScope(cfg, deps, sc)
 	if err != nil {
@@ -293,7 +293,7 @@ func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
 	}
 	if deps.Projects != nil && deps.OpenProject != nil {
 		units = newProjectUnits(scheduler, deps.Projects, deps.InPlace,
-			func(ctx context.Context, p project.Project, stores *persisfile.ProjectStores, dirless bool) (*Scheduler, error) {
+			func(ctx context.Context, p namespace.Namespace, stores *persisfile.NamespaceStores, dirless bool) (*Scheduler, error) {
 				unitDeps, err := deps.OpenProject(ctx, p, stores)
 				if err != nil {
 					return nil, err
@@ -318,7 +318,7 @@ func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
 func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, error) {
 	var profileResolver DAGProfileResolver
 	if deps.DAGSettingsStore != nil {
-		profileResolver = NewDAGProfileResolver(deps.DAGSettingsStore, deps.ProfileStore, cfg.ProjectsEnabled)
+		profileResolver = NewDAGProfileResolver(deps.DAGSettingsStore, deps.ProfileStore, cfg.NamespacesEnabled)
 	}
 	scheduler, err := newScheduler(
 		cfg,
@@ -446,7 +446,7 @@ func newScheduler(
 	dirLock := dirlock.New(lockDir, lockOpts)
 	subCmdBuilder := launcher.NewSubCmdBuilder(cfg)
 	if sc.project != "" {
-		subCmdBuilder = subCmdBuilder.ForProject(sc.project)
+		subCmdBuilder = subCmdBuilder.ForNamespace(sc.project)
 	}
 	dagExecutor := NewDAGExecutor(
 		coordinatorCli,

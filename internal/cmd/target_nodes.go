@@ -54,7 +54,7 @@ func remoteTargetNodes(ctx *Context) (*api.TargetNodes, error) {
 	return &list, nil
 }
 
-// narrowRun checks the node list a run starts with against the project's
+// narrowRun checks the node list a run starts with against the namespace's
 // nodes and returns the list the run carries, or nil without one.
 func narrowRun(ctx *Context, dag *ir.DAG, names []string) ([]string, error) {
 	if len(names) == 0 {

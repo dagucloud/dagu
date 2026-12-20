@@ -35,7 +35,7 @@ const connectionTimeLayout = "2006-01-02 15:04 MST"
 var (
 	connectionWorkspaceFlag = commandLineFlag{
 		name:  "workspace",
-		usage: "Workspace that owns the connection while projects are off (default: global, the connections of DAGs without a workspace label)",
+		usage: "Workspace that owns the connection while namespaces are off (default: global, the connections of DAGs without a workspace label)",
 	}
 	connectionYesFlag = commandLineFlag{
 		name:      "yes",
@@ -43,9 +43,9 @@ var (
 		usage:     "Remove without asking",
 		isBool:    true,
 	}
-	// errConnectionWorkspaceInProjects refuses --workspace while projects
-	// are on, when a project owns the connections.
-	errConnectionWorkspaceInProjects = errors.New("--workspace is not used while projects are on: a project owns its connections, and --project names it")
+	// errConnectionWorkspaceInNamespaces refuses --workspace while namespaces
+	// are on, when a namespace owns the connections.
+	errConnectionWorkspaceInNamespaces = errors.New("--workspace is not used while namespaces are on: a namespace owns its connections, and --namespace names it")
 )
 
 // Connection returns the command group for connections (Spec 107 §CLI).
@@ -135,14 +135,14 @@ func newConnectionCLI(ctx *Context) (*connectionCLI, error) {
 		c.client, c.remoteContext = ctx.Remote, ctx.ContextName
 		return c, nil
 	}
-	// While projects are on, a project owns connections, and a command acts
-	// in the project that --project, $DAGU_PROJECT, or the current
+	// While namespaces are on, a namespace owns connections, and a command acts
+	// in the namespace that --namespace, $DAGU_NAMESPACE, or the current
 	// directory addresses.
-	if ctx.Config.ProjectsEnabled {
+	if ctx.Config.NamespacesEnabled {
 		if c.owner.workspace != "" {
-			return nil, errConnectionWorkspaceInProjects
+			return nil, errConnectionWorkspaceInNamespaces
 		}
-		c.owner.project = ctx.project.Name
+		c.owner.namespace = ctx.namespace.Name
 	}
 	client, base, err := localServerClient(ctx, ctx.Config)
 	if err != nil {
@@ -338,11 +338,11 @@ func (c *connectionCLI) command(sub, name string) string {
 	if c.owner.workspace != "" {
 		s += " --workspace " + c.owner.workspace
 	}
-	// The project is named even when it is the default one, since
-	// $DAGU_PROJECT or the directory may address another where the command
+	// The namespace is named even when it is the default one, since
+	// $DAGU_NAMESPACE or the directory may address another where the command
 	// runs.
-	if c.owner.project != "" {
-		s += " --" + projectFlag.name + " " + c.owner.project
+	if c.owner.namespace != "" {
+		s += " --" + namespaceFlag.name + " " + c.owner.namespace
 	}
 	return s + c.contextFlag()
 }

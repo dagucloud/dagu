@@ -305,8 +305,8 @@ func TestQueuesAcrossProjects(t *testing.T) {
 	shared := []string{"batch"}
 	server := store.NewServerQueueStore(persistest.NewMemoryBackend().Collection("queue"))
 	defaultOwn, salesOwn := newTestQueueStore(t), newTestQueueStore(t)
-	defaultView := server.ForProject("", defaultOwn, shared)
-	salesView := server.ForProject("id-sales", salesOwn, shared)
+	defaultView := server.ForNamespace("", defaultOwn, shared)
+	salesView := server.ForNamespace("id-sales", salesOwn, shared)
 	require.NoError(t, defaultView.Enqueue(ctx, "batch", queue.QueuePriorityHigh, ir.NewDAGRunRef("report", "b1")))
 	require.NoError(t, salesView.Enqueue(ctx, "batch", queue.QueuePriorityLow, ir.NewDAGRunRef("report", "b2")))
 	require.NoError(t, defaultView.Enqueue(ctx, "etl", queue.QueuePriorityLow, ir.NewDAGRunRef("etl", "e1")))

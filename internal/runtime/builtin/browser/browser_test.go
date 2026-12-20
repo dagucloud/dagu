@@ -153,10 +153,10 @@ func (r *testRun) context() context.Context {
 	})
 	return runtime.WithEnv(ctx, runtime.Env{
 		Context: runtime.Context{
-			DAG:      &ir.DAG{Name: "orders"},
-			DAGRunID: "run-1",
-			WorkerID: "worker-a",
-			Project:  "ops",
+			DAG:       &ir.DAG{Name: "orders"},
+			DAGRunID:  "run-1",
+			WorkerID:  "worker-a",
+			Namespace: "ops",
 		},
 		Scope:       scope,
 		ForeachItem: r.foreachItem,

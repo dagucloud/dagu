@@ -93,8 +93,8 @@ type dispatchTaskIndexEntry struct {
 	taskFileName string
 	queueName    string
 	attemptKey   string
-	// project is the project whose run the task starts.
-	project        dispatch.ProjectScope
+	// namespace is the namespace whose run the task starts.
+	namespace      dispatch.ProjectScope
 	claimToken     string
 	targetWorkerID string
 	// boundNode is the task's BoundNode.
@@ -315,7 +315,7 @@ func (idx *dispatchTaskIndex) candidatePendingIDs(claim dispatch.DispatchTaskCla
 		if !claimRunsConnections(claim, entry.needsConnectionTokens, entry.connectionConsumers) {
 			continue
 		}
-		if !claimRunsProject(claim, entry.project) {
+		if !claimRunsNamespace(claim, entry.namespace) {
 			continue
 		}
 		if !ir.MatchWorkerSelector(claim.Labels, entry.workerSelector) {
@@ -379,7 +379,7 @@ func (idx *dispatchTaskIndex) entryFromRecord(rec *persis.Record, payload dispat
 		entry.hasTask = true
 		entry.queueName = payload.Task.QueueName
 		entry.attemptKey = payload.Task.AttemptKey
-		entry.project = payload.Task.Project
+		entry.namespace = payload.Task.Project
 		entry.targetWorkerID = payload.Task.TargetWorkerID
 		entry.boundNode = payload.Task.BoundNode
 		entry.workerSelector = maps.Clone(payload.Task.WorkerSelector)
@@ -419,10 +419,10 @@ func claimRunsConnections(claim dispatch.DispatchTaskClaim, declares bool, consu
 	return dispatch.RunsConnectionConsumers(claim.ConnectionConsumers, consumers)
 }
 
-// claimRunsProject reports whether claim's worker runs a task of the runs
-// scope addresses. A worker without projects runs only the default
-// project's own DAGs.
-func claimRunsProject(claim dispatch.DispatchTaskClaim, scope dispatch.ProjectScope) bool {
+// claimRunsNamespace reports whether claim's worker runs a task of the runs
+// scope addresses. A worker without namespaces runs only the default
+// namespace's own DAGs.
+func claimRunsNamespace(claim dispatch.DispatchTaskClaim, scope dispatch.ProjectScope) bool {
 	return claim.Projects || scope == (dispatch.ProjectScope{})
 }
 
@@ -765,7 +765,7 @@ func (s *DispatchTaskStore) claimNextPending(ctx context.Context, claim dispatch
 			s.index.addPending(rec, payload)
 			continue
 		}
-		if !claimRunsProject(claim, payload.Task.Project) {
+		if !claimRunsNamespace(claim, payload.Task.Project) {
 			s.index.addPending(rec, payload)
 			continue
 		}
@@ -969,7 +969,7 @@ func (s *DispatchTaskStore) CountOutstandingByQueue(ctx context.Context, scope d
 		if !entry.hasTask {
 			continue
 		}
-		if entry.project != scope || (queueName != "" && entry.queueName != queueName) {
+		if entry.namespace != scope || (queueName != "" && entry.queueName != queueName) {
 			continue
 		}
 		count++
@@ -978,7 +978,7 @@ func (s *DispatchTaskStore) CountOutstandingByQueue(ctx context.Context, scope d
 		if !entry.hasTask {
 			continue
 		}
-		if entry.project != scope || (queueName != "" && entry.queueName != queueName) {
+		if entry.namespace != scope || (queueName != "" && entry.queueName != queueName) {
 			continue
 		}
 		count++
@@ -1033,12 +1033,12 @@ func (s *DispatchTaskStore) HasOutstandingAttemptUncached(ctx context.Context, a
 	return false, nil
 }
 
-// ProjectTask returns a pending, held, or claimed task that starts or
-// retries a run of the project with the given ID, a run of its library DAGs
+// NamespaceTask returns a pending, held, or claimed task that starts or
+// retries a run of the namespace with the given ID, a run of its library DAGs
 // included, or nil when there is none. It reads the shared records, as
 // [DispatchTaskStore.HasOutstandingAttemptUncached] does.
-func (s *DispatchTaskStore) ProjectTask(ctx context.Context, projectID string) (*dispatch.DispatchTask, error) {
-	if projectID == "" {
+func (s *DispatchTaskStore) NamespaceTask(ctx context.Context, namespaceID string) (*dispatch.DispatchTask, error) {
+	if namespaceID == "" {
 		return nil, nil
 	}
 	s.mu.Lock()
@@ -1055,7 +1055,7 @@ func (s *DispatchTaskStore) ProjectTask(ctx context.Context, projectID string) (
 		}
 		for _, entries := range []map[string]dispatchTaskIndexEntry{s.index.pending, s.index.claims} {
 			for _, entry := range entries {
-				if entry.project.ID != projectID {
+				if entry.namespace.ID != namespaceID {
 					continue
 				}
 				rec, err := s.col.Get(ctx, entry.id)
