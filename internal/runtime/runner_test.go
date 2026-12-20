@@ -5477,7 +5477,7 @@ func TestSetupPushBackConversation(t *testing.T) {
 		require.Len(t, msgs, 1)
 		assert.Equal(t, "dep message", msgs[0].Content)
 
-		r.runner.SetupPushBackConversation(ctx, node)
+		require.NoError(t, r.runner.SetupPushBackConversation(ctx, node))
 		msgs = node.GetChatMessages()
 		require.Len(t, msgs, 3)
 		assert.Equal(t, "be concise", msgs[0].Content)
@@ -5505,7 +5505,7 @@ func TestSetupPushBackConversation(t *testing.T) {
 		// ApprovalIteration is 0 (default) — no push-back
 
 		ctx := context.Background()
-		r.runner.SetupPushBackConversation(ctx, node)
+		require.NoError(t, r.runner.SetupPushBackConversation(ctx, node))
 
 		// Should not load any messages.
 		msgs := node.GetChatMessages()
@@ -5532,7 +5532,7 @@ func TestSetupPushBackConversation(t *testing.T) {
 		node.SetApprovalIteration(1)
 
 		ctx := context.Background()
-		r.runner.SetupPushBackConversation(ctx, node)
+		require.NoError(t, r.runner.SetupPushBackConversation(ctx, node))
 
 		msgs := node.GetChatMessages()
 		assert.Empty(t, msgs)
@@ -5558,7 +5558,7 @@ func TestSetupPushBackConversation(t *testing.T) {
 		node.SetApprovalIteration(1)
 
 		ctx := context.Background()
-		r.runner.SetupPushBackConversation(ctx, node)
+		require.NoError(t, r.runner.SetupPushBackConversation(ctx, node))
 
 		msgs := node.GetChatMessages()
 		require.Len(t, msgs, 2)
@@ -5585,7 +5585,7 @@ func TestSetupPushBackConversation(t *testing.T) {
 
 		ctx := context.Background()
 		// Should not panic on read error.
-		r.runner.SetupPushBackConversation(ctx, node)
+		require.NoError(t, r.runner.SetupPushBackConversation(ctx, node))
 
 		msgs := node.GetChatMessages()
 		assert.Empty(t, msgs)

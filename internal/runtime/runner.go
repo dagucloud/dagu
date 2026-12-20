@@ -1314,8 +1314,8 @@ func (r *Runner) saveChatMessages(ctx context.Context, node *Node) error {
 // AI steps being re-executed after push-back, and for every turn of a chat
 // step, so a retry continues its conversation too. The step's own messages
 // REPLACE any dependency messages, which they already hold from the first
-// execution. Non-AI steps are unaffected. An error means the step's earlier
-// messages could not be read.
+// execution. Non-AI steps are unaffected. An error means a chat step's
+// earlier messages could not be read; another step goes on without them.
 func (r *Runner) setupPushBackConversation(ctx context.Context, node *Node) error {
 	if r.messagesHandler == nil {
 		return nil
@@ -1330,7 +1330,12 @@ func (r *Runner) setupPushBackConversation(ctx context.Context, node *Node) erro
 
 	ownMessages, err := r.messagesHandler.ReadStepMessages(ctx, step.Name)
 	if err != nil {
-		return fmt.Errorf("reading the step's earlier messages: %w", err)
+		if step.Chat {
+			return fmt.Errorf("reading the step's earlier messages: %w", err)
+		}
+		logger.Warn(ctx, "Failed to read own messages for push-back",
+			tag.Step(step.Name), tag.Error(err))
+		return nil
 	}
 	if len(ownMessages) == 0 {
 		return nil
