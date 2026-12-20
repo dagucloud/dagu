@@ -38,12 +38,12 @@ func TestConversationNewID(t *testing.T) {
 	}
 }
 
-// Dagu cannot tell what a short option names, so its error asks for the
-// long form.
+// A refused key or long option names itself. Dagu cannot tell what a
+// short option in args names, so its error asks for the long form.
 func TestConversationOptionConflict(t *testing.T) {
 	t.Parallel()
-	assert.ErrorContains(t, ConversationOptionConflict("-r"), `short option "-r"`)
-	assert.ErrorContains(t, ConversationOptionConflict("-r"), "pass its long form in args")
-	assert.ErrorContains(t, ConversationOptionConflict("--resume"), `option_conflict: option "--resume" can select, fork, or turn off a session`)
-	assert.ErrorContains(t, ConversationOptionConflict("session_id"), `option "session_id"`)
+	const what = "can select, fork, or turn off a session of the CLI, or move it to another working directory, which a conversation step decides"
+	assert.EqualError(t, ConversationOptionConflict("session_id"), `option_conflict: option "session_id" `+what)
+	assert.EqualError(t, ConversationArgConflict("--resume"), `option_conflict: option "--resume" `+what)
+	assert.EqualError(t, ConversationArgConflict("-r"), `option_conflict: Dagu cannot tell whether the short option "-r" `+what+"; pass its long form in args")
 }

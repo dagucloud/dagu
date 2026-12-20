@@ -27,16 +27,15 @@ type Conversation struct {
 	// nil for a CLI that chooses the ID itself, which FindID then reads.
 	NewID func(root ir.DAGRunRef, name string) string
 	// FindID returns the ID of the one conversation whose files fsys, the
-	// folder of Dir after the first turn, holds. It is set when NewID is
-	// nil.
+	// folder of Placement.Dir after the first turn, holds. It is set when
+	// NewID is nil.
 	FindID func(fsys fs.FS) (string, error)
-	// Dir returns the folder that holds the conversation files of a turn
-	// whose CLI runs in workDir with the environment env. A turn places the
-	// files of the earlier turns there, at the paths that Files returned,
-	// and the CLI writes its files there.
-	Dir func(env []string, workDir string) (string, error)
+	// Place returns where a turn keeps the conversation files when its CLI
+	// runs with the environment env in workDir, the working directory of
+	// the step.
+	Place func(env []string, workDir string) (Placement, error)
 	// Files returns the sorted slash paths of the regular files of
-	// conversation id in fsys, the folder of Dir.
+	// conversation id in fsys, the folder of Placement.Dir.
 	Files func(fsys fs.FS, id string) ([]string, error)
 	// Args returns the arguments of turn, which harness.run adds after its
 	// other arguments. It is nil for a CLI whose conversations only
@@ -47,24 +46,41 @@ type Conversation struct {
 	Refused Refusal
 }
 
+// Placement is where a turn keeps the files of a conversation.
+type Placement struct {
+	// Dir is the folder of the files. The turn places the files of the
+	// earlier turns there, at the paths that Files returned, and the CLI
+	// writes its files there.
+	Dir string
+	// WorkDir is the working directory that the turn runs the CLI in: the
+	// working directory of the step, in the form from which the CLI names
+	// Dir. A CLI that runs elsewhere may keep its files in another folder.
+	WorkDir string
+}
+
 // Turn is the turn of a conversation that an attempt runs.
 type Turn struct {
 	// ID is the ID of the conversation. It is "" in the first turn of a CLI
 	// that chooses the ID itself.
 	ID string
 	// Resume reports that earlier turns started the conversation, whose
-	// files the attempt placed in the folder of Conversation.Dir.
+	// files the attempt placed in Placement.Dir.
 	Resume bool
 }
 
-// ConversationOptionConflict is the option_conflict error of option, a key
-// that Refusal.Keys of Conversation.Refused returns, or an option that its
-// Args returns.
-func ConversationOptionConflict(option string) error {
+// ConversationOptionConflict is the option_conflict error of key, a key that
+// Refusal.Keys of Conversation.Refused returns.
+func ConversationOptionConflict(key string) error {
+	return fmt.Errorf("option_conflict: option %q %s", key, conversationRefusedWhat)
+}
+
+// ConversationArgConflict is the option_conflict error of option, an option
+// that Refusal.Args of Conversation.Refused returns.
+func ConversationArgConflict(option string) error {
 	if isShortOption(option) {
 		return fmt.Errorf("option_conflict: Dagu cannot tell whether the short option %q %s; pass its long form in args", option, conversationRefusedWhat)
 	}
-	return fmt.Errorf("option_conflict: option %q %s", option, conversationRefusedWhat)
+	return ConversationOptionConflict(option)
 }
 
 // conversationRefusedWhat tells what a refused option of a conversation step
@@ -132,14 +148,23 @@ func envValue(env []string, key string) string {
 
 // regularFiles returns the slash paths of the regular files under root in
 // fsys, in lexical order, that keep reports to hold. A root that does not
-// exist holds none. A symbolic link is no file of a conversation, since
-// the agent may have made it.
+// exist holds none, and a root that is no regular file or folder is an
+// error. Below the root, a symbolic link is no file of a conversation. The
+// agent may have made links, and a link would let a turn keep or remove a
+// file outside the conversation.
 func regularFiles(fsys fs.FS, root string, keep func(rel string) bool) ([]string, error) {
+	info, err := fs.Lstat(fsys, root)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	case !info.Mode().IsRegular() && !info.IsDir():
+		return nil, fmt.Errorf("conversation file %q is no regular file or folder", root)
+	}
 	var files []string
-	err := fs.WalkDir(fsys, root, func(path string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(fsys, root, func(path string, d fs.DirEntry, err error) error {
 		switch {
-		case err != nil && path == root && errors.Is(err, fs.ErrNotExist):
-			return fs.SkipAll
 		case err != nil:
 			return err
 		case d.Type().IsRegular() && keep(path):

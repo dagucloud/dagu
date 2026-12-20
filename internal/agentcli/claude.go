@@ -58,14 +58,15 @@ func init() {
 		},
 		Conversation: &Conversation{
 			NewID: derivedConversationID,
-			Dir:   claudeConversationDir,
+			Place: claudeConversationPlace,
 			Files: claudeConversationFiles,
 			Args:  claudeTurnArgs,
-			// --from-pr and --teleport resume a session, and --cloud,
+			// --resume-session-at rewinds the session, --from-pr and
+			// --teleport resume another one, and --cloud,
 			// --environment, and --bg run one away from the files of the
 			// conversation.
 			Refused: Refusal{
-				"resume", "continue", "sessionid", "forksession", "nosessionpersistence", "worktree",
+				"resume", "resumesessionat", "continue", "sessionid", "forksession", "nosessionpersistence", "worktree",
 				"frompr", "teleport", "cloud", "environment", "bg", "background",
 			},
 		},
@@ -337,6 +338,9 @@ func claudeToolArgs(in Input) []string {
 // projects/ of the config directory.
 
 const (
+	// claudeProjectDirNameEnv names, in place of the working directory,
+	// the folder of the sessions under projects/.
+	claudeProjectDirNameEnv = "CLAUDE_CODE_PROJECT_DIR_NAME"
 	// claudeHomeConfigDir is the config directory of claude in the home
 	// directory of its user, when CLAUDE_CONFIG_DIR is not set.
 	claudeHomeConfigDir = ".claude"
@@ -359,24 +363,38 @@ func claudeTurnArgs(turn Turn) []string {
 	return []string{"--session-id", turn.ID}
 }
 
-// claudeConversationDir returns the folder of the sessions of workDir in
-// the config directory that env gives claude: CLAUDE_CONFIG_DIR, or .claude
-// in the home directory.
-func claudeConversationDir(env []string, workDir string) (string, error) {
+// claudeConversationPlace places the sessions in the config directory that
+// env gives claude, CLAUDE_CONFIG_DIR or .claude in the home directory,
+// under projects/ in the folder that CLAUDE_CODE_PROJECT_DIR_NAME of env
+// names, or else in the folder of workDir. The CLI runs in workDir with
+// every symbolic link resolved, the form after which claude names the
+// folder, so the name does not depend on how claude resolves a path.
+func claudeConversationPlace(env []string, workDir string) (Placement, error) {
 	config, err := configDir(env, claudeConfigDirEnv, claudeHomeConfigDir)
 	if err != nil {
-		return "", fmt.Errorf("find the config directory of claude: %w", err)
+		return Placement{}, fmt.Errorf("find the config directory of claude: %w", err)
 	}
 	dir, err := filepath.Abs(workDir)
 	if err != nil {
-		return "", err
+		return Placement{}, err
 	}
-	// claude names the folder after its working directory with every
-	// symbolic link resolved.
 	if dir, err = filepath.EvalSymlinks(dir); err != nil {
-		return "", fmt.Errorf("resolve the working directory of claude: %w", err)
+		return Placement{}, fmt.Errorf("resolve the working directory of claude: %w", err)
 	}
-	return filepath.Join(config, claudeProjectsDir, claudeProjectFolder(dir)), nil
+	folder := envValue(env, claudeProjectDirNameEnv)
+	if !claudeProjectDirName(folder) {
+		folder = claudeProjectFolder(dir)
+	}
+	return Placement{Dir: filepath.Join(config, claudeProjectsDir, folder), WorkDir: dir}, nil
+}
+
+// claudeProjectDirName reports whether claude takes name, the value of
+// CLAUDE_CODE_PROJECT_DIR_NAME, as the folder of the sessions: a name of
+// ASCII letters, digits, "-", and "_". claude ignores any other value.
+func claudeProjectDirName(name string) bool {
+	return name != "" && strings.IndexFunc(name, func(r rune) bool {
+		return r >= utf8.RuneSelf || !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_'
+	}) < 0
 }
 
 // claudeProjectFolder returns the name that claude gives the folder of the

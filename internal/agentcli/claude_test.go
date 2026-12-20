@@ -199,29 +199,38 @@ func TestClaudeProjectFolder(t *testing.T) {
 
 // The sessions of a working directory are under projects/ of the config
 // directory that the environment of the CLI names, or of .claude in its
-// home directory, in the folder of the directory with its symbolic links
-// resolved.
-func TestClaudeConversationDir(t *testing.T) {
+// home directory, in the folder that CLAUDE_CODE_PROJECT_DIR_NAME names or
+// else in that of the directory. The CLI runs in the directory with its
+// symbolic links resolved, the path that names the folder.
+func TestClaudeConversationPlace(t *testing.T) {
 	t.Parallel()
 	conv := registry["claude"].Conversation
 	work, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	want := filepath.Join("/config", "projects", claudeProjectFolder(work))
+	want := Placement{Dir: filepath.Join("/config", "projects", claudeProjectFolder(work)), WorkDir: work}
 
-	dir, err := conv.Dir([]string{"CLAUDE_CONFIG_DIR=/old", "CLAUDE_CONFIG_DIR=/config"}, work)
+	place, err := conv.Place([]string{"CLAUDE_CONFIG_DIR=/old", "CLAUDE_CONFIG_DIR=/config"}, work)
 	require.NoError(t, err)
-	assert.Equal(t, want, dir)
+	assert.Equal(t, want, place)
 
 	link := filepath.Join(t.TempDir(), "link")
 	if err := os.Symlink(work, link); err == nil {
-		dir, err = conv.Dir([]string{"CLAUDE_CONFIG_DIR=/config"}, link)
+		place, err = conv.Place([]string{"CLAUDE_CONFIG_DIR=/config"}, link)
 		require.NoError(t, err)
-		assert.Equal(t, want, dir)
+		assert.Equal(t, want, place)
 	}
 
-	dir, err = conv.Dir([]string{homeEnv() + "=/home/dagu"}, work)
+	place, err = conv.Place([]string{homeEnv() + "=/home/dagu"}, work)
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join("/home/dagu", ".claude", "projects", claudeProjectFolder(work)), dir)
+	assert.Equal(t, filepath.Join("/home/dagu", ".claude", "projects", claudeProjectFolder(work)), place.Dir)
+
+	// claude takes a name of ASCII letters, digits, "-", and "_", and
+	// ignores any other, as measured with Claude Code 2.1.353.
+	for name, folder := range map[string]string{"Ab-9_x": "Ab-9_x", "a.b": claudeProjectFolder(work), "..": claudeProjectFolder(work), "caf\u00e9": claudeProjectFolder(work)} {
+		place, err = conv.Place([]string{"CLAUDE_CONFIG_DIR=/config", "CLAUDE_CODE_PROJECT_DIR_NAME=" + name}, work)
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join("/config", "projects", folder), place.Dir, name)
+	}
 }
 
 // A session is its transcript and its folder of subagents and tool
@@ -256,6 +265,30 @@ func TestClaudeConversationFiles(t *testing.T) {
 	}
 }
 
+// A link at the transcript or the folder of a session would let a turn
+// keep or remove a file outside the conversation, so it is an error.
+func TestClaudeConversationFilesLinks(t *testing.T) {
+	t.Parallel()
+	conv := registry["claude"].Conversation
+	const id = "6f1c1f9e-3a52-5e2b-9b8e-0c6c1d1f2a3b"
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "id_rsa"), []byte("secret"), 0o600))
+	for name, link := range map[string]struct{ path, target string }{
+		"transcript": {id + ".jsonl", filepath.Join(outside, "id_rsa")},
+		"folder":     {id, outside},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			if err := os.Symlink(link.target, filepath.Join(dir, link.path)); err != nil {
+				t.Skipf("symbolic links are unavailable: %v", err)
+			}
+			_, err := conv.Files(os.DirFS(dir), id)
+			assert.ErrorContains(t, err, "is no regular file or folder")
+		})
+	}
+}
+
 // A conversation step refuses the options that select, fork, or turn off a
 // session, or move the CLI to another working directory, as keys and in
 // args, and each short option in args.
@@ -265,6 +298,6 @@ func TestClaudeConversationRefused(t *testing.T) {
 	assert.Equal(t, []string{"fork_session", "resume", "session-id"}, refused.Keys(map[string]any{
 		"resume": "x", "session-id": "x", "fork_session": false, "model": "opus", "session": "acp", "verbose": true,
 	}))
-	assert.Equal(t, []string{"--continue", "--no-session-persistence", "--worktree", "--from-pr", "-r", "--"},
-		refused.Args([]string{"--verbose", "--continue", "--no-session-persistence", "--worktree=wt", "--from-pr", "12", "-r", "--"}))
+	assert.Equal(t, []string{"--continue", "--resume-session-at", "--no-session-persistence", "--worktree", "--from-pr", "-r", "--"},
+		refused.Args([]string{"--verbose", "--continue", "--resume-session-at", "m1", "--no-session-persistence", "--worktree=wt", "--from-pr", "12", "-r", "--"}))
 }

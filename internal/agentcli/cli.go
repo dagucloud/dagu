@@ -77,7 +77,7 @@ func define(c CLI) {
 		!relayTurnsComplete(c)) {
 		panic(fmt.Sprintf("agentcli: the agent driver of CLI %q is incomplete", c.Name))
 	}
-	if v := c.Conversation; v != nil && ((v.NewID == nil) == (v.FindID == nil) || v.Dir == nil || v.Files == nil ||
+	if v := c.Conversation; v != nil && ((v.NewID == nil) == (v.FindID == nil) || v.Place == nil || v.Files == nil ||
 		len(v.Refused) == 0 || v.Args == nil && c.Agent == nil) {
 		panic(fmt.Sprintf("agentcli: the conversation adapter of CLI %q is incomplete", c.Name))
 	}

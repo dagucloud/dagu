@@ -68,7 +68,7 @@ func init() {
 		// shared CODEX_HOME does not show which rollout file a turn wrote.
 		Conversation: &Conversation{
 			FindID: codexFindID,
-			Dir:    codexConversationDir,
+			Place:  codexConversationPlace,
 			Files:  codexConversationFiles,
 			// --remote keeps the session in another app server.
 			Refused: Refusal{"ephemeral", "worktree", "cloud", "remote"},
@@ -601,14 +601,14 @@ const (
 	codexRolloutExt    = ".jsonl"
 )
 
-// codexConversationDir returns sessions/ of the CODEX_HOME that env gives
-// codex, wherever the CLI runs.
-func codexConversationDir(env []string, _ string) (string, error) {
+// codexConversationPlace places the rollout files in sessions/ of the
+// CODEX_HOME that env gives codex, whatever the working directory.
+func codexConversationPlace(env []string, workDir string) (Placement, error) {
 	home, err := configDir(env, codexHomeEnv, codexHomeDir)
 	if err != nil {
-		return "", fmt.Errorf("find CODEX_HOME: %w", err)
+		return Placement{}, fmt.Errorf("find CODEX_HOME: %w", err)
 	}
-	return filepath.Join(home, codexSessionsDir), nil
+	return Placement{Dir: filepath.Join(home, codexSessionsDir), WorkDir: workDir}, nil
 }
 
 // codexFindID returns the ID of the one conversation whose rollout file is

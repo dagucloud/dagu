@@ -268,16 +268,16 @@ func TestCodexTurnArgs(t *testing.T) {
 
 // The rollout files are under sessions/ of the CODEX_HOME that the
 // environment of the CLI names, wherever the CLI runs.
-func TestCodexConversationDir(t *testing.T) {
+func TestCodexConversationPlace(t *testing.T) {
 	t.Parallel()
 	conv := registry["codex"].Conversation
-	dir, err := conv.Dir([]string{"CODEX_HOME=/attempt/home"}, "/any/work")
+	place, err := conv.Place([]string{"CODEX_HOME=/attempt/home"}, "/any/work")
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join("/attempt/home", "sessions"), dir)
+	assert.Equal(t, Placement{Dir: filepath.Join("/attempt/home", "sessions"), WorkDir: "/any/work"}, place)
 
-	dir, err = conv.Dir([]string{homeEnv() + "=/home/dagu"}, "/any/work")
+	place, err = conv.Place([]string{homeEnv() + "=/home/dagu"}, "/any/work")
 	require.NoError(t, err)
-	assert.Equal(t, filepath.Join("/home/dagu", ".codex", "sessions"), dir)
+	assert.Equal(t, filepath.Join("/home/dagu", ".codex", "sessions"), place.Dir)
 }
 
 // The first turn learns the ID from the name of the one rollout file that
