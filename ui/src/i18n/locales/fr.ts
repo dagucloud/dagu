@@ -3710,6 +3710,8 @@ export const baseFrench = {
   'No expiry': 'Sans expiration',
   "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
     'Aucune réponse n’est arrivée lors du réglage de l’expiration de l’ancienne clé, elle peut donc expirer ou non. Vérifiez l’ancienne clé et supprimez-la dès que la nouvelle est utilisée.',
+  'auth.builtin.service_accounts in the server configuration decides this account and its key. Here it can only be disabled and enabled.':
+    'auth.builtin.service_accounts dans la configuration du serveur définit ce compte et sa clé. Ici, il peut seulement être désactivé et activé.',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a

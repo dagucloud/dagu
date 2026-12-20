@@ -202,8 +202,10 @@ type UpdateServiceAccountInput struct {
 // UpdateServiceAccount changes the service account with the given ID,
 // applying input to the account as stored when the change is written. A
 // new name or access applies to the next request with any of its keys.
-// Returns auth.ErrServiceAccountNotFound if the account does not exist, and
-// auth.ErrServiceAccountNameTaken if another account has the new name.
+// Returns auth.ErrServiceAccountNotFound if the account does not exist,
+// auth.ErrServiceAccountNameTaken if another account has the new name, and
+// auth.ErrServiceAccountManaged for a change to a managed account other
+// than disabling or enabling it.
 func (s *Service) UpdateServiceAccount(
 	ctx context.Context, id string, input UpdateServiceAccountInput,
 ) (*auth.ServiceAccount, error) {
@@ -234,9 +236,11 @@ func (s *Service) UpdateServiceAccount(
 		}
 		account.UpdatedAt = time.Now().UTC()
 		if input.Check != nil {
-			return input.Check(&before, account)
+			if err := input.Check(&before, account); err != nil {
+				return err
+			}
 		}
-		return nil
+		return refuseManagedChange(&before, account)
 	})
 	if err != nil {
 		return nil, err
@@ -254,10 +258,18 @@ func (s *Service) UpdateServiceAccount(
 
 // DeleteServiceAccount deletes the service account with the given ID and its
 // keys. A delete stopped part way can be repeated. Returns
-// auth.ErrServiceAccountNotFound if the account does not exist.
+// auth.ErrServiceAccountNotFound if the account does not exist, and
+// auth.ErrServiceAccountManaged if it is managed.
 func (s *Service) DeleteServiceAccount(ctx context.Context, id string) error {
 	if s.apiKeyStore == nil {
 		return ErrAPIKeyNotConfigured
+	}
+	account, err := s.serviceAccountStore.GetByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if isManagedByConfig(account) {
+		return auth.ErrServiceAccountManaged
 	}
 	// The keys go first. A start gives a key whose account is missing a new
 	// account, so the account is deleted only once no key names it.
@@ -295,10 +307,32 @@ type CreateServiceAccountKeyInput struct {
 
 // CreateServiceAccountKey creates a key of the service account with the
 // given ID. The key runs as the account. Returns
-// auth.ErrServiceAccountNotFound if the account does not exist, and
-// auth.ErrServiceAccountKeyLimit if it holds auth.MaxServiceAccountKeys keys.
+// auth.ErrServiceAccountNotFound if the account does not exist,
+// auth.ErrServiceAccountKeyLimit if it holds auth.MaxServiceAccountKeys keys,
+// and auth.ErrServiceAccountManaged if it is managed.
 func (s *Service) CreateServiceAccountKey(
 	ctx context.Context, accountID string, input CreateServiceAccountKeyInput, creatorID string,
+) (*CreateAPIKeyResult, error) {
+	check := input.Check
+	input.Check = func(ctx context.Context, account *auth.ServiceAccount) error {
+		if check != nil {
+			if err := check(ctx, account); err != nil {
+				return err
+			}
+		}
+		if isManagedByConfig(account) {
+			return auth.ErrServiceAccountManaged
+		}
+		return nil
+	}
+	return s.createServiceAccountKey(ctx, accountID, input, creatorID, generateAPIKey)
+}
+
+// createServiceAccountKey is CreateServiceAccountKey with the secret that
+// newKey returns for the bcrypt cost.
+func (s *Service) createServiceAccountKey(
+	ctx context.Context, accountID string, input CreateServiceAccountKeyInput, creatorID string,
+	newKey func(bcryptCost int) (*apiKeyParts, error),
 ) (*CreateAPIKeyResult, error) {
 	if s.apiKeyStore == nil {
 		return nil, ErrAPIKeyNotConfigured
@@ -318,7 +352,7 @@ func (s *Service) CreateServiceAccountKey(
 	}
 	// The secret is hashed before the account is held, so a slow hash does
 	// not hold back other writes of the account.
-	keyParts, err := generateAPIKey(s.config.BcryptCost)
+	keyParts, err := newKey(s.config.BcryptCost)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate API key: %w", err)
 	}
@@ -584,6 +618,21 @@ func sameServiceAccount(a, b *auth.ServiceAccount) bool {
 		a.Disabled == b.Disabled
 }
 
+// refuseManagedChange returns auth.ErrServiceAccountManaged when the
+// configuration manages before and after changes more of it than whether it
+// is disabled.
+func refuseManagedChange(before, after *auth.ServiceAccount) error {
+	if !isManagedByConfig(before) {
+		return nil
+	}
+	toggled := cloneServiceAccount(before)
+	toggled.Disabled = after.Disabled
+	if !sameServiceAccount(&toggled, after) {
+		return auth.ErrServiceAccountManaged
+	}
+	return nil
+}
+
 // cloneServiceAccount returns a copy of account that shares no slice or
 // pointer with it.
 func cloneServiceAccount(account *auth.ServiceAccount) auth.ServiceAccount {
@@ -628,6 +677,7 @@ func applyServiceAccount(key *auth.APIKey, account *auth.ServiceAccount) {
 	key.WorkspaceAccess = auth.CloneWorkspaceAccess(account.WorkspaceAccess)
 	key.ProjectGrants = slices.Clone(account.ProjectGrants)
 	key.ServiceAccountName = account.Name
+	key.ServiceAccountManagedBy = account.ManagedBy
 }
 
 // copiesServiceAccount reports whether key holds its account's access and

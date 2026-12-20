@@ -200,6 +200,12 @@ auth:
     initial_admin:
       username: admin
       password_file: /run/secrets/admin-password
+    service_accounts:
+      - name: orqlet-a2a
+        description: Orqlet A2A client
+        role: operator
+        allowed_surfaces: [a2a]
+        api_key_file: /run/secrets/orqlet-a2a-key
 remote_nodes:
   - name: other
     api_base_url: https://other.example.com/api/v1

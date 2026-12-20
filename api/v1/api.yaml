@@ -847,7 +847,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: "Requires admin role"
+          description: "Requires admin role, or the key belongs to a service account that the server configuration manages"
           content:
             application/json:
               schema:
@@ -889,7 +889,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: "Requires admin role"
+          description: "Requires admin role, or the key belongs to a service account that the server configuration manages"
           content:
             application/json:
               schema:
@@ -1074,7 +1074,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: "The caller may not give the account this access"
+          description: "The caller may not give the account this access, or the server configuration manages the account and the change does more than disable or enable it"
           content:
             application/json:
               schema:
@@ -1117,7 +1117,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: "Requires admin role, or the manager role in a project"
+          description: "Requires admin role, or the manager role in a project, or the server configuration manages the account"
           content:
             application/json:
               schema:
@@ -1171,7 +1171,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: "Requires admin role, or the manager role in a project"
+          description: "Requires admin role, or the manager role in a project, or the server configuration manages the account"
           content:
             application/json:
               schema:
@@ -1232,7 +1232,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: "Requires admin role, or the manager role in a project"
+          description: "Requires admin role, or the manager role in a project, or the server configuration manages the account"
           content:
             application/json:
               schema:
@@ -1276,7 +1276,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: "Requires admin role, or the manager role in a project"
+          description: "Requires admin role, or the manager role in a project, or the server configuration manages the account"
           content:
             application/json:
               schema:
@@ -26617,6 +26617,8 @@ components:
         serviceAccountName:
           type: string
           description: "Service-account display name when attributionClass is service_account"
+        serviceAccountManagedBy:
+          $ref: "#/components/schemas/ServiceAccountManager"
         migratedAsServiceAccount:
           type: boolean
           description: "True when a legacy key missing attributionClass was defaulted to service_account"
@@ -26795,6 +26797,12 @@ components:
           nullable: true
           description: "New time from which the key fails. A past time expires the key at once; null removes the expiry."
 
+    ServiceAccountManager:
+      type: string
+      description: "What manages a service account besides the UI and API. config: the server configuration's auth.builtin.service_accounts, which decides the account's name, description, access, and key, so the UI and API can only disable and enable it. Absent when the UI and API manage the account."
+      enum:
+        - config
+
     ServiceAccount:
       type: object
       description: "An identity that holds API keys. Its access applies to every request made with any of its keys."
@@ -26817,6 +26825,8 @@ components:
         disabled:
           type: boolean
           description: "True stops every key of the account"
+        managedBy:
+          $ref: "#/components/schemas/ServiceAccountManager"
         keyCount:
           type: integer
           description: "Number of keys the account holds"

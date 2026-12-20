@@ -564,6 +564,10 @@ func newBuiltinAuth(
 		return builtinAuth{}, fmt.Errorf("failed to sync the service accounts of API keys: %w", err)
 	}
 
+	if err := applyConfiguredServiceAccounts(ctx, authSvc, apiKeyStore, server, cfg.Server.Auth.Builtin.ServiceAccounts); err != nil {
+		return builtinAuth{}, err
+	}
+
 	count, err := authSvc.CountUsers(ctx)
 	if err != nil {
 		return builtinAuth{}, fmt.Errorf("failed to count users: %w", err)
@@ -607,6 +611,39 @@ func newBuiltinAuth(
 
 	logger.Info(ctx, "Builtin auth initialized", slog.Bool("setupRequired", setupRequired))
 	return builtinAuth{service: authSvc, userStore: userStore, apiKeyStore: apiKeyStore, setupRequired: setupRequired, boundUser: boundUser}, nil
+}
+
+// applyConfiguredServiceAccounts makes the service accounts that the
+// configuration manages match it. With entries, it then reloads the keys,
+// since another server may have stored theirs while this one waited for the
+// lock.
+func applyConfiguredServiceAccounts(
+	ctx context.Context,
+	authSvc *authservice.Service,
+	keys *store.APIKeyStore,
+	server *persisfile.ServerStores,
+	configured []config.ServiceAccount,
+) error {
+	accounts := make([]authservice.ConfiguredServiceAccount, len(configured))
+	for i, account := range configured {
+		accounts[i] = authservice.ConfiguredServiceAccount{
+			Name:            account.Name,
+			Description:     account.Description,
+			Role:            account.Role,
+			AllowedSurfaces: account.AllowedSurfaces,
+			Key:             account.APIKey,
+		}
+	}
+	if err := authSvc.ApplyConfiguredServiceAccounts(ctx, server.ConfiguredServiceAccountLock(), accounts); err != nil {
+		return fmt.Errorf("failed to apply auth.builtin.service_accounts: %w", err)
+	}
+	if len(accounts) == 0 {
+		return nil
+	}
+	if err := keys.Reindex(ctx); err != nil {
+		return fmt.Errorf("failed to reload the API keys: %w", err)
+	}
+	return nil
 }
 
 // newBoundUser returns the desktop user of the desktop service, bound as

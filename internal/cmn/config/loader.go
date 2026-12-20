@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/adrg/xdg"
+	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/viper"
@@ -286,6 +287,12 @@ func (l *ConfigLoader) loadSecretFiles(def *Definition) error {
 			if auth.Builtin != nil && auth.Builtin.InitialAdmin != nil {
 				admin := auth.Builtin.InitialAdmin
 				secrets = append(secrets, newSecretFile("auth.builtin.initial_admin.password", admin.PasswordFile, &admin.Password))
+			}
+			if auth.Builtin != nil {
+				for i := range auth.Builtin.ServiceAccounts {
+					entry := &auth.Builtin.ServiceAccounts[i]
+					secrets = append(secrets, newSecretFile(fmt.Sprintf("auth.builtin.service_accounts[%d].api_key", i), entry.APIKeyFile, &entry.APIKey))
+				}
 			}
 		}
 		for i := range def.RemoteNodes {
@@ -1546,6 +1553,28 @@ func (l *ConfigLoader) loadBuiltinAuth(cfg *Config, auth *AuthDef) {
 		cfg.Server.Auth.Builtin.InitialAdmin.Username = auth.Builtin.InitialAdmin.Username
 		cfg.Server.Auth.Builtin.InitialAdmin.Password = auth.Builtin.InitialAdmin.Password
 	}
+
+	cfg.Server.Auth.Builtin.ServiceAccounts = toServiceAccounts(auth.Builtin.ServiceAccounts)
+}
+
+func toServiceAccounts(defs []ServiceAccountDef) []ServiceAccount {
+	if len(defs) == 0 {
+		return nil
+	}
+	accounts := make([]ServiceAccount, len(defs))
+	for i, def := range defs {
+		accounts[i] = ServiceAccount{
+			Name:            def.Name,
+			Description:     def.Description,
+			Role:            authmodel.Role(def.Role),
+			AllowedSurfaces: make([]authmodel.APIKeySurface, len(def.AllowedSurfaces)),
+			APIKey:          def.APIKey,
+		}
+		for j, surface := range def.AllowedSurfaces {
+			accounts[i].AllowedSurfaces[j] = authmodel.APIKeySurface(surface)
+		}
+	}
+	return accounts
 }
 
 const (

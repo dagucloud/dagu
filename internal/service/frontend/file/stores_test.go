@@ -4,8 +4,10 @@
 package file
 
 import (
+	"crypto/rand"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -533,4 +535,50 @@ func defaultSettings(t *testing.T, cfg *config.Config, server *persisfile.Server
 	settings, err := persisfile.NewProjectSettings(cfg, server, project.DefaultName)
 	require.NoError(t, err)
 	return settings
+}
+
+// Servers that start together with the same service accounts each accept
+// every key, including the ones another server stored, and store each account
+// once.
+func TestNewBuiltinAuthAppliesConfiguredServiceAccounts(t *testing.T) {
+	t.Parallel()
+	cfg := storesTestConfig(t.TempDir(), config.InitialAdmin{})
+	keys := []string{"dagu_" + rand.Text() + rand.Text(), "dagu_" + rand.Text() + rand.Text()}
+	for i, name := range []string{"orqlet-a2a", "orqlet-mcp"} {
+		cfg.Server.Auth.Builtin.ServiceAccounts = append(cfg.Server.Auth.Builtin.ServiceAccounts, config.ServiceAccount{
+			Name:            name,
+			Role:            authmodel.RoleOperator,
+			AllowedSurfaces: []authmodel.APIKeySurface{authmodel.APIKeySurfaceA2A},
+			APIKey:          keys[i],
+		})
+	}
+
+	servers := make([]*persisfile.ServerStores, 3)
+	settings := make([]*persisfile.ProjectSettings, len(servers))
+	for i := range servers {
+		servers[i] = persisfile.NewServerStores(cfg)
+		settings[i] = defaultSettings(t, cfg, servers[i])
+	}
+	results := make([]builtinAuth, len(servers))
+	errs := make([]error, len(servers))
+	var wg sync.WaitGroup
+	for i := range servers {
+		wg.Go(func() { results[i], errs[i] = newBuiltinAuth(t.Context(), cfg, servers[i], settings[i]) })
+	}
+	wg.Wait()
+
+	for i, result := range results {
+		require.NoError(t, errs[i])
+		for _, key := range keys {
+			got, err := result.service.ValidateAPIKey(t.Context(), key)
+			require.NoError(t, err)
+			assert.Equal(t, authmodel.RoleOperator, got.Role)
+		}
+	}
+	accounts, err := results[0].service.ListServiceAccounts(t.Context())
+	require.NoError(t, err)
+	require.Len(t, accounts, 2)
+	for _, account := range accounts {
+		assert.Len(t, account.Keys, 1)
+	}
 }

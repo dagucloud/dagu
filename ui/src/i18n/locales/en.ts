@@ -3604,6 +3604,8 @@ export const baseEnglish = {
   'No expiry': 'No expiry',
   "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
     "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.",
+  'auth.builtin.service_accounts in the server configuration decides this account and its key. Here it can only be disabled and enabled.':
+    'auth.builtin.service_accounts in the server configuration decides this account and its key. Here it can only be disabled and enabled.',
 } as const;
 
 export type BaseStaticMessage = keyof typeof baseEnglish;
