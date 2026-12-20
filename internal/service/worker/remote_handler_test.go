@@ -3862,3 +3862,14 @@ func TestExecuteDAGRun_FailedExecutionWithArtifactUploadFailurePreservesFailedSt
 	assert.Equal(t, ir.Failed, final.Status)
 	assert.Contains(t, final.Error, "failed to upload artifacts")
 }
+
+// The files of a namespace's runs stay in the directory that a release with
+// projects made for them.
+func TestNamespaceDirReadsLegacyDir(t *testing.T) {
+	root := t.TempDir()
+	handler := &remoteTaskHandler{namespace: dispatch.NamespaceScope{ID: "weather-id", Library: true}}
+	assert.Equal(t, filepath.Join(root, "@namespace-weather-id", "@library"), handler.namespaceDir(root))
+
+	require.NoError(t, os.Mkdir(filepath.Join(root, "@project-weather-id"), 0o750))
+	assert.Equal(t, filepath.Join(root, "@project-weather-id", "@library"), handler.namespaceDir(root))
+}

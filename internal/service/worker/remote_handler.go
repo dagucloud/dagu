@@ -185,16 +185,29 @@ func (h *remoteTaskHandler) runClient() coordinator.Client {
 	return coordinator.InAttempt(h.coordinatorClient, h.attempt)
 }
 
+// Prefixes of the directory of another namespace's runs, before its ID.
+const (
+	namespaceDirPrefix = "@namespace-"
+	// legacyNamespaceDirPrefix is the prefix a release with projects used.
+	legacyNamespaceDirPrefix = "@project-"
+)
+
 // namespaceDir returns the directory below root that keeps the files of the
 // task's runs. A migrated namespace shares the default namespace's run IDs, so
 // another namespace's runs get a directory of their own, whose name holds an
-// @, which no run ID or DAG name does.
+// @, which no run ID or DAG name does. A directory that a release with
+// projects made stays in use until it is renamed.
 func (h *remoteTaskHandler) namespaceDir(root string) string {
 	if root == "" {
 		return root
 	}
 	if h.namespace.ID != "" {
-		root = filepath.Join(root, "@namespace-"+h.namespace.ID)
+		dir := filepath.Join(root, namespaceDirPrefix+h.namespace.ID)
+		legacy := filepath.Join(root, legacyNamespaceDirPrefix+h.namespace.ID)
+		if !fileutil.FileExists(dir) && fileutil.IsDir(legacy) {
+			dir = legacy
+		}
+		root = dir
 	}
 	if h.namespace.Library {
 		root = filepath.Join(root, "@library")
