@@ -173,6 +173,26 @@ func (s projectSyncService) PublishAll(ctx context.Context, message string, item
 	})
 }
 
+func (s projectSyncService) Items(ctx context.Context, selectors []gitsync.ItemSelector) ([]gitsync.ItemView, error) {
+	return call(s, func(svc gitsync.Service) ([]gitsync.ItemView, error) { return svc.Items(ctx, selectors) })
+}
+
+func (s projectSyncService) PlanChanges(ctx context.Context, changes gitsync.ChangeSet) (*gitsync.ChangePlan, error) {
+	return call(s, func(svc gitsync.Service) (*gitsync.ChangePlan, error) { return svc.PlanChanges(ctx, changes) })
+}
+
+func (s projectSyncService) PublishChanges(ctx context.Context, changes gitsync.ChangeSet) (*gitsync.ChangeResult, error) {
+	return call(s, func(svc gitsync.Service) (*gitsync.ChangeResult, error) { return svc.PublishChanges(ctx, changes) })
+}
+
+func (s projectSyncService) DiscardItems(ctx context.Context, items []gitsync.ItemRevision, dryRun bool) ([]gitsync.PlannedItem, error) {
+	return call(s, func(svc gitsync.Service) ([]gitsync.PlannedItem, error) { return svc.DiscardItems(ctx, items, dryRun) })
+}
+
+func (s projectSyncService) PreviewPull(ctx context.Context) (*gitsync.PullPreview, error) {
+	return call(s, func(svc gitsync.Service) (*gitsync.PullPreview, error) { return svc.PreviewPull(ctx) })
+}
+
 func (s projectSyncService) Discard(ctx context.Context, itemID string) error {
 	return s.use(func(svc gitsync.Service) error { return svc.Discard(ctx, itemID) })
 }

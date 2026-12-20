@@ -1,0 +1,989 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package gitsync
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/wiki"
+)
+
+// RevisionDeleted is the revision of an item whose file is missing from
+// disk.
+const RevisionDeleted = "deleted"
+
+// executableRevisionSuffix ends the revision of a supporting or skill file
+// whose execute bit is set, so a change of the bit alone changes it.
+const executableRevisionSuffix = "+x"
+
+// ItemOperation is what a change set or a discard does to an item.
+type ItemOperation string
+
+const (
+	// ItemOperationWrite writes the local file to the branch.
+	ItemOperationWrite ItemOperation = "write"
+	// ItemOperationDelete removes the item from the branch.
+	ItemOperationDelete ItemOperation = "delete"
+	// ItemOperationUnchanged leaves an item that matches the branch as it is.
+	ItemOperationUnchanged ItemOperation = "unchanged"
+	// ItemOperationRestore restores the local file from the branch.
+	ItemOperationRestore ItemOperation = "restore"
+)
+
+// ItemSelector names one item, or every item under a folder.
+type ItemSelector struct {
+	// Kind is SyncItemKindDAG, SyncItemKindWikiPage, or SyncItemKindSkill
+	// when Path is relative to the local folder of that kind, and empty when
+	// Path is an item ID.
+	Kind SyncItemKind
+	// Path is a DAG name, a Wiki page ID, a path below the skills folder,
+	// or an item ID.
+	Path string
+	// Tree selects every item under Path instead of Path itself.
+	Tree bool
+}
+
+// ItemView is an item as its file on disk is now.
+type ItemView struct {
+	ID     string
+	Kind   SyncItemKind
+	Status SyncStatus
+	// Revision identifies the item's content and, for a file that keeps its
+	// execute bit, that bit. It is RevisionDeleted for a missing item.
+	Revision string
+}
+
+// ItemRevision pins an item to the revision a caller read.
+type ItemRevision struct {
+	ID       string
+	Revision string
+	// Resolves is the remote commit of the conflict the caller settled.
+	Resolves string
+}
+
+// ChangeSet is the items to publish in one commit, and its message.
+type ChangeSet struct {
+	Items   []ItemRevision
+	Message string
+}
+
+// PlannedItem is what a change set or a discard does to one item.
+type PlannedItem struct {
+	ItemView
+	Operation ItemOperation
+	// Binary reports content that is not text, which Before and After
+	// leave out.
+	Binary bool
+	// Before and After are the item's content before and after the
+	// operation, set by previews only. A missing side is nil.
+	Before []byte
+	After  []byte
+}
+
+// ChangePlan is what PublishChanges would do with a change set.
+type ChangePlan struct {
+	Branch     string
+	Repository string
+	Items      []PlannedItem
+	// RemoteCommit is the commit the remote branch points at. Behind
+	// reports that the clone lacks it, and RemoteChanged names the planned
+	// items whose files the remote changed since.
+	RemoteCommit  string
+	Behind        bool
+	RemoteChanged []string
+	// RemoteError is why the remote could not be read. The other remote
+	// fields are then empty.
+	RemoteError string
+}
+
+// ChangeResult is the outcome of PublishChanges.
+type ChangeResult struct {
+	Branch     string
+	Repository string
+	Items      []PlannedItem
+	// Committed reports a commit, which Commit names. A change set whose
+	// items all match the branch makes none.
+	Committed bool
+	Commit    string
+}
+
+// PullPreview is what a pull would bring.
+type PullPreview struct {
+	Branch       string
+	Repository   string
+	HeadCommit   string
+	RemoteCommit string
+	// Items are the items the remote changed since the last pull.
+	Items []IncomingItem
+}
+
+// IncomingItem is an item that a pull would change.
+type IncomingItem struct {
+	ID string
+	// Conflict reports local edits that the pull would keep as a conflict.
+	Conflict bool
+}
+
+// StaleRevisionError reports items whose files changed since the caller
+// read their revisions. Items holds them as they are now.
+type StaleRevisionError struct {
+	Items []ItemView
+}
+
+func (e *StaleRevisionError) Error() string {
+	ids := make([]string, len(e.Items))
+	for i, item := range e.Items {
+		ids[i] = item.ID
+	}
+	return fmt.Sprintf("these sync items changed since their revisions were read: %s", strings.Join(ids, ", "))
+}
+
+// RemoteAheadError reports a push the remote refused because its branch
+// has commits that the clone lacks.
+type RemoteAheadError struct {
+	RemoteCommit string
+	Cause        error
+}
+
+func (e *RemoteAheadError) Error() string {
+	return fmt.Sprintf("the remote branch moved to %s, which the clone lacks; pull, then publish again", shortCommit(e.RemoteCommit))
+}
+
+func (e *RemoteAheadError) Unwrap() error { return e.Cause }
+
+// PushRejectedError reports a push that a reachable remote refused for a
+// reason other than new commits, such as branch protection.
+type PushRejectedError struct {
+	Cause error
+}
+
+func (e *PushRejectedError) Error() string {
+	return fmt.Sprintf("the remote refused the push: %v", e.Cause)
+}
+
+func (e *PushRejectedError) Unwrap() error { return e.Cause }
+
+func shortCommit(hash string) string {
+	if len(hash) > 12 {
+		return hash[:12]
+	}
+	return hash
+}
+
+// localItem is an item as its file on disk is now.
+type localItem struct {
+	id string
+	// recorded is a copy of the item's sync state, or nil for a file that
+	// git sync has not seen.
+	recorded  *SyncItemState
+	kind      SyncItemKind
+	extension string
+	filePath  string
+	status    SyncStatus
+	// content, info, and checkedAt are the file as read, nil for a missing
+	// item. checkedAt precedes the read.
+	content    []byte
+	info       os.FileInfo
+	checkedAt  time.Time
+	executable bool
+	revision   string
+}
+
+func (item *localItem) view() ItemView {
+	return ItemView{ID: item.id, Kind: item.kind, Status: item.status, Revision: item.revision}
+}
+
+// conflictCommit returns the remote commit of the item's conflict, which a
+// local deletion of the item keeps, or "".
+func (item *localItem) conflictCommit() string {
+	r := item.recorded
+	if r == nil {
+		return ""
+	}
+	if r.Status == StatusConflict || (r.Status == StatusMissing && r.PreviousStatus == string(StatusConflict)) {
+		return r.RemoteCommit
+	}
+	return ""
+}
+
+// contentRevision returns the revision of content with the execute bit
+// executable.
+func contentRevision(content []byte, executable bool) string {
+	revision := ComputeContentHash(content)
+	if executable {
+		revision += executableRevisionSuffix
+	}
+	return revision
+}
+
+// readLocalItem reads the item id from disk, without changing state. It
+// returns nil for an ID that names no item: no file, and no record of one.
+// The caller holds mu.
+func (s *serviceImpl) readLocalItem(state *State, id string) (*localItem, error) {
+	item := &localItem{id: id}
+	if recorded := state.Items[id]; recorded != nil {
+		copied := *recorded
+		item.recorded = &copied
+		item.extension = s.syncItemFileExtension(id, &copied)
+		item.kind = copied.Kind
+		if item.kind == "" {
+			item.kind = SyncItemKindForID(id)
+		}
+	} else {
+		kind, extension, ok := s.untrackedItemFile(id)
+		if !ok {
+			return nil, nil
+		}
+		item.kind, item.extension = kind, extension
+	}
+	filePath, err := s.safeItemFilePath(id, item.kind, item.extension)
+	if err != nil {
+		return nil, err
+	}
+	item.filePath = filePath
+
+	item.checkedAt = time.Now()
+	content, info, err := s.readItemFileInfo(id, item.kind, filePath)
+	if errors.Is(err, fs.ErrNotExist) {
+		if item.recorded == nil || item.recorded.Status == StatusUntracked {
+			return nil, nil
+		}
+		item.status = StatusMissing
+		item.revision = RevisionDeleted
+		return item, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to read sync item %q: %w", id, err)
+	}
+	item.content, item.info = content, info
+	syncedExecutable := item.recorded != nil && item.recorded.LastSyncedExecutable
+	item.executable = isFileKind(item.kind) && executableMode(info.Mode(), syncedExecutable)
+	item.revision = contentRevision(content, item.executable)
+
+	r := item.recorded
+	switch {
+	case r == nil || r.Status == StatusUntracked:
+		item.status = StatusUntracked
+	case r.Status == StatusConflict:
+		item.status = StatusConflict
+	case ComputeContentHash(content) == r.LastSyncedHash &&
+		(!isFileKind(item.kind) || item.executable == r.LastSyncedExecutable):
+		item.status = StatusSynced
+	default:
+		item.status = StatusModified
+	}
+	return item, nil
+}
+
+// untrackedItemFile returns the kind and extension of the local file that
+// the item id, which git sync has not recorded, names, as a scan of the
+// local folders would find it. It reports false when no such file exists.
+// The caller holds mu.
+func (s *serviceImpl) untrackedItemFile(id string) (SyncItemKind, string, bool) {
+	if id == "" || normalizeDAGIDSeparators(id) != id {
+		return "", "", false
+	}
+	kind := SyncItemKindForID(id)
+	var extensions []string
+	switch kind {
+	case SyncItemKindWikiPage:
+		page, ok := strings.CutPrefix(id, s.repoWikiDir+"/")
+		if !ok || wiki.ValidatePageID(page) != nil {
+			return "", "", false
+		}
+		extensions = []string{wikiPageExtension}
+	case SyncItemKindWikiPageAsset:
+		if !strings.HasPrefix(id, s.repoWikiDir+"/") || !isValidAssetItemID(id) {
+			return "", "", false
+		}
+		extensions = []string{""}
+	case SyncItemKindSkill:
+		extensions = []string{""}
+	case SyncItemKindCalendar:
+		extensions = []string{calendarFileExtension}
+	case SyncItemKindA2APublishing:
+		extensions = []string{a2aFileExtension}
+	case SyncItemKindDAG:
+		// A scan finds DAGs only at the top of the DAGs folder.
+		if strings.Contains(id, "/") || isBaseConfigID(id) {
+			return "", "", false
+		}
+		extensions = []string{dagYAMLExtension, dagYMLExtension}
+	default:
+		return "", "", false
+	}
+	for _, extension := range extensions {
+		if s.isExcluded(id + extension) {
+			return "", "", false
+		}
+		filePath, err := s.safeItemFilePath(id, kind, extension)
+		if err != nil {
+			return "", "", false
+		}
+		if info, err := os.Lstat(filePath); err == nil && info.Mode().IsRegular() {
+			return kind, extension, true
+		}
+	}
+	return "", "", false
+}
+
+// selectorItemID returns the item ID that sel names.
+func (s *serviceImpl) selectorItemID(sel ItemSelector) (string, error) {
+	switch sel.Kind {
+	case "":
+		return sel.Path, nil
+	case SyncItemKindDAG:
+		return sel.Path, nil
+	case SyncItemKindWikiPage:
+		return path.Join(s.repoWikiDir, sel.Path), nil
+	case SyncItemKindSkill:
+		return path.Join(skillsDir, sel.Path), nil
+	default:
+		return "", &ValidationError{Field: "kind", Message: fmt.Sprintf("unsupported sync item kind %q", sel.Kind)}
+	}
+}
+
+// Items returns the items that selectors name, as their files on disk are
+// now. An ID that names no item is left out. It changes no state.
+func (s *serviceImpl) Items(_ context.Context, selectors []ItemSelector) ([]ItemView, error) {
+	if err := s.validateEnabled(); err != nil {
+		return nil, err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	defer s.holdExcluded()()
+
+	if err := s.loadRepoWikiDir(); err != nil {
+		return nil, err
+	}
+	state, err := s.stateManager.GetState()
+	if err != nil {
+		return nil, err
+	}
+
+	var ids []string
+	var scanned *State
+	seen := map[string]struct{}{}
+	add := func(id string) {
+		if _, ok := seen[id]; !ok {
+			seen[id] = struct{}{}
+			ids = append(ids, id)
+		}
+	}
+	for _, sel := range selectors {
+		id, err := s.selectorItemID(sel)
+		if err != nil {
+			return nil, err
+		}
+		if !sel.Tree {
+			add(id)
+			continue
+		}
+		if scanned == nil {
+			// The scan only adds the local files that state lacks.
+			scanned = &State{Items: make(map[string]*SyncItemState, len(state.Items))}
+			for itemID, itemState := range state.Items {
+				scanned.Items[itemID] = itemState
+			}
+			if err := s.scanLocalItems(scanned); err != nil {
+				return nil, err
+			}
+		}
+		prefix := strings.TrimSuffix(id, "/") + "/"
+		var under []string
+		for itemID := range scanned.Items {
+			if strings.HasPrefix(itemID, prefix) {
+				under = append(under, itemID)
+			}
+		}
+		sort.Strings(under)
+		for _, itemID := range under {
+			add(itemID)
+		}
+	}
+	if scanned != nil {
+		state = scanned
+	}
+
+	views := make([]ItemView, 0, len(ids))
+	for _, id := range ids {
+		item, err := s.readLocalItem(state, id)
+		if err != nil {
+			return nil, err
+		}
+		if item != nil {
+			views = append(views, item.view())
+		}
+	}
+	return views, nil
+}
+
+// loadRepoWikiDir selects the clone's Wiki folder, which a pull may have
+// moved between wiki/ and docs/. The caller holds mu.
+func (s *serviceImpl) loadRepoWikiDir() error {
+	repoWikiDir, err := s.selectRepoWikiDir()
+	if err != nil {
+		return err
+	}
+	s.repoWikiDir = repoWikiDir
+	return nil
+}
+
+// plannedChange is one item of a checked change set.
+type plannedChange struct {
+	item      *localItem
+	operation ItemOperation
+	repoPath  string
+	// replaced are other paths the branch holds for the item, such as its
+	// file under another extension, which the change removes.
+	replaced []string
+}
+
+// staged reports whether the change alters the clone.
+func (c plannedChange) staged(clone *GitClient) bool {
+	switch c.operation {
+	case ItemOperationWrite:
+		return true
+	case ItemOperationDelete:
+		return len(c.replaced) > 0 || clone.FileExists(c.repoPath)
+	default:
+		return false
+	}
+}
+
+// planChanges checks items against the files on disk and decides what a
+// publish does with each. The caller holds mu and the excluded paths, and
+// has opened the clone.
+func (s *serviceImpl) planChanges(state *State, items []ItemRevision) ([]plannedChange, error) {
+	if len(items) == 0 {
+		return nil, &ValidationError{Field: "items", Message: "at least one sync item is required"}
+	}
+	if err := s.loadRepoWikiDir(); err != nil {
+		return nil, err
+	}
+
+	var tracked map[string][]string
+	trackedPaths := func() (map[string][]string, error) {
+		if tracked != nil {
+			return tracked, nil
+		}
+		var err error
+		tracked, err = s.trackedItemRepoPaths()
+		return tracked, err
+	}
+
+	seen := make(map[string]struct{}, len(items))
+	changes := make([]plannedChange, 0, len(items))
+	var stale []ItemView
+	for _, pinned := range items {
+		item, err := s.checkedLocalItem(state, pinned, seen)
+		if err != nil {
+			return nil, err
+		}
+		if item.revision != pinned.Revision {
+			stale = append(stale, item.view())
+			continue
+		}
+
+		change := plannedChange{item: item}
+		conflict := item.conflictCommit()
+		switch {
+		case conflict != "" && pinned.Resolves != conflict:
+			r := item.recorded
+			return nil, &ConflictError{DAGID: item.id, RemoteCommit: r.RemoteCommit, RemoteAuthor: r.RemoteAuthor, RemoteMessage: r.RemoteMessage}
+		case conflict == "" && pinned.Resolves != "":
+			return nil, &ValidationError{Field: item.id, Message: "resolves applies only to an item in conflict"}
+		}
+		switch item.status {
+		case StatusSynced:
+			change.operation = ItemOperationUnchanged
+		case StatusMissing:
+			change.operation = ItemOperationDelete
+		default:
+			change.operation = ItemOperationWrite
+		}
+
+		if change.operation != ItemOperationUnchanged {
+			if err := s.checkWritable(item.id + item.extension); err != nil {
+				return nil, err
+			}
+			if change.repoPath, err = s.safeItemRepoPath(item.id, item.kind, item.extension); err != nil {
+				return nil, err
+			}
+			if item.recorded != nil && item.recorded.RemoteDeleted {
+				paths, err := trackedPaths()
+				if err != nil {
+					return nil, err
+				}
+				for _, p := range paths[item.id] {
+					if p != change.repoPath || change.operation == ItemOperationDelete {
+						change.replaced = append(change.replaced, p)
+					}
+				}
+			}
+		}
+		changes = append(changes, change)
+	}
+	if len(stale) > 0 {
+		return nil, &StaleRevisionError{Items: stale}
+	}
+	return changes, nil
+}
+
+// checkedLocalItem reads the item that pinned names, after checking that
+// its ID is a normalized item ID listed once. An item read as deleted that
+// neither a file nor state holds any longer, as after another publish of
+// its deletion, is synced.
+func (s *serviceImpl) checkedLocalItem(state *State, pinned ItemRevision, seen map[string]struct{}) (*localItem, error) {
+	id := pinned.ID
+	if strings.TrimSpace(id) == "" {
+		return nil, &ValidationError{Field: "items", Message: "sync item ID cannot be empty"}
+	}
+	if _, dup := seen[id]; dup {
+		return nil, &ValidationError{Field: id, Message: "sync item is listed more than once"}
+	}
+	seen[id] = struct{}{}
+	if pinned.Revision == "" {
+		return nil, &ValidationError{Field: id, Message: "revision is required"}
+	}
+	kind := SyncItemKindForID(id)
+	if recorded := state.Items[id]; recorded != nil && recorded.Kind != "" {
+		kind = recorded.Kind
+	}
+	normalized, err := normalizeItemID(id, kind)
+	if err != nil {
+		return nil, err
+	}
+	if normalized != id {
+		return nil, &InvalidDAGIDError{DAGID: id, Reason: fmt.Sprintf("must be normalized as %q", normalized)}
+	}
+	item, err := s.readLocalItem(state, id)
+	if err != nil {
+		return nil, err
+	}
+	if item == nil {
+		if pinned.Revision != RevisionDeleted {
+			return nil, &DAGNotFoundError{DAGID: id}
+		}
+		item = &localItem{id: id, kind: kind, status: StatusSynced, revision: RevisionDeleted}
+	}
+	return item, nil
+}
+
+// PlanChanges checks changes as PublishChanges does and returns what it
+// would commit, with each item's content before and after. It fetches the
+// branch to report whether the remote moved, and writes nothing else.
+func (s *serviceImpl) PlanChanges(ctx context.Context, changes ChangeSet) (*ChangePlan, error) {
+	if err := s.validatePushEnabled(); err != nil {
+		return nil, err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	defer s.holdExcluded()()
+
+	state, err := s.readyForChanges()
+	if err != nil {
+		return nil, err
+	}
+	planned, err := s.planChanges(state, changes.Items)
+	if err != nil {
+		return nil, err
+	}
+
+	plan := &ChangePlan{Branch: s.cfg.Branch, Repository: DisplayURL(s.cfg.Repository)}
+	for _, change := range planned {
+		item := plannedItem(change.item, change.operation)
+		if change.operation != ItemOperationUnchanged && !item.Binary {
+			if item.Before, err = s.cloneContent(change.repoPath); err != nil {
+				return nil, err
+			}
+			if change.operation == ItemOperationWrite {
+				item.After = change.item.content
+			}
+		}
+		plan.Items = append(plan.Items, item)
+	}
+
+	head, err := s.gitClient.GetHeadCommit()
+	if err != nil {
+		return nil, err
+	}
+	remote, paths, err := s.gitClient.FetchChanges(ctx)
+	if err != nil {
+		plan.RemoteError = err.Error()
+		return plan, nil
+	}
+	plan.RemoteCommit, plan.Behind = remote, remote != head
+	changed := make(map[string]struct{}, len(paths))
+	for _, p := range paths {
+		changed[p] = struct{}{}
+	}
+	for _, change := range planned {
+		for _, p := range append([]string{change.repoPath}, change.replaced...) {
+			if _, ok := changed[p]; ok && p != "" {
+				plan.RemoteChanged = append(plan.RemoteChanged, change.item.id)
+				break
+			}
+		}
+	}
+	return plan, nil
+}
+
+// PublishChanges commits the items of changes, at their revisions, in one
+// commit and pushes it, or changes nothing. Each item's file must still
+// have its revision. A modified or untracked item is written, a missing
+// one deleted, and one that matches the branch left as it is. An item in
+// conflict is written only when its Resolves names its remote commit.
+func (s *serviceImpl) PublishChanges(ctx context.Context, changes ChangeSet) (*ChangeResult, error) {
+	if err := s.validatePushEnabled(); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(changes.Message) == "" {
+		return nil, &ValidationError{Field: "message", Message: "a commit message is required"}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	defer s.holdExcluded()()
+
+	state, err := s.readyForChanges()
+	if err != nil {
+		return nil, err
+	}
+	planned, err := s.planChanges(state, changes.Items)
+	if err != nil {
+		return nil, err
+	}
+
+	result := &ChangeResult{Branch: s.cfg.Branch, Repository: DisplayURL(s.cfg.Repository)}
+	// base is the commit the written items are synced at: the new commit,
+	// or HEAD when the files already match it.
+	var base string
+	if slices.ContainsFunc(planned, func(c plannedChange) bool { return c.staged(s.gitClient) }) {
+		head, err := s.gitClient.GetHeadCommit()
+		if err != nil {
+			return nil, err
+		}
+		base, err = s.gitClient.commitAndPush(ctx, changes.Message, func() error {
+			for _, change := range planned {
+				if err := s.stageChange(change); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, s.classifyPushError(ctx, head, err)
+		}
+		if base != head {
+			result.Committed, result.Commit = true, base
+		}
+	}
+
+	for _, change := range planned {
+		item := change.item
+		switch change.operation {
+		case ItemOperationWrite:
+			synced := s.newSyncedItemState(item.kind, item.extension, base, ComputeContentHash(item.content), item.executable)
+			updateStatCache(synced, item.info, item.checkedAt)
+			state.Items[item.id] = synced
+		case ItemOperationDelete:
+			delete(state.Items, item.id)
+		}
+		result.Items = append(result.Items, plannedItem(item, change.operation))
+	}
+	if result.Committed {
+		s.updateSuccessStateWithCommit(state, result.Commit)
+	} else if err := s.stateManager.Save(state); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// readyForChanges returns the state for a change set or a discard, after
+// checking that the excluded paths are known and that the configured path
+// was pulled, and opens the clone. The caller holds mu and the excluded
+// paths.
+func (s *serviceImpl) readyForChanges() (*State, error) {
+	if s.excludedErr != nil {
+		return nil, s.excludedErr
+	}
+	state, err := s.stateManager.GetState()
+	if err != nil {
+		return nil, err
+	}
+	if err := s.requirePulledPath(state); err != nil {
+		return nil, err
+	}
+	if err := s.gitClient.Open(); err != nil {
+		return nil, err
+	}
+	return state, nil
+}
+
+// stageChange stages one change of a change set in the clone.
+func (s *serviceImpl) stageChange(change plannedChange) error {
+	switch change.operation {
+	case ItemOperationWrite:
+		perm := os.FileMode(0600)
+		if change.item.executable {
+			perm = 0700
+		}
+		if err := safeWriteFileWithinBase(s.gitClient.repoPath, s.gitClient.GetFilePath(change.repoPath), change.item.content, perm); err != nil {
+			return fmt.Errorf("failed to write %q to the clone: %w", change.item.id, err)
+		}
+		if err := s.gitClient.RemoveFiles(change.replaced); err != nil {
+			return err
+		}
+		return s.gitClient.addFileMode(change.repoPath, change.item.executable)
+	case ItemOperationDelete:
+		if err := s.gitClient.RemoveFiles(change.replaced); err != nil {
+			return err
+		}
+		if slices.Contains(change.replaced, change.repoPath) || !s.gitClient.FileExists(change.repoPath) {
+			return nil
+		}
+		return s.gitClient.RemoveFile(change.repoPath)
+	default:
+		return nil
+	}
+}
+
+// classifyPushError returns err, the failure of a commit and push from
+// head, as a RemoteAheadError when the remote branch moved past head, and
+// as a PushRejectedError when the remote is reachable and did not move. The
+// clone has rolled back by then.
+func (s *serviceImpl) classifyPushError(ctx context.Context, head string, err error) error {
+	var netErr *NetworkError
+	if !errors.As(err, &netErr) || netErr.Operation != "push" || ctx.Err() != nil {
+		return err
+	}
+	remote, listErr := s.gitClient.RemoteHead(ctx)
+	switch {
+	case listErr != nil:
+		return err
+	case remote != head:
+		return &RemoteAheadError{RemoteCommit: remote, Cause: err}
+	default:
+		return &PushRejectedError{Cause: netErr.Cause}
+	}
+}
+
+// cloneContent returns the content of the clone's file at repoPath, or nil
+// when the clone has none.
+func (s *serviceImpl) cloneContent(repoPath string) ([]byte, error) {
+	content, err := safeReadFileWithinBase(s.gitClient.repoPath, s.gitClient.GetFilePath(repoPath))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return content, err
+}
+
+// plannedItem returns the planned operation of item, marking binary
+// content.
+func plannedItem(item *localItem, operation ItemOperation) PlannedItem {
+	binary := item.kind == SyncItemKindWikiPageAsset
+	if !binary && item.content != nil {
+		binary, _ = isBinaryReader(bytes.NewReader(item.content))
+	}
+	return PlannedItem{ItemView: item.view(), Operation: operation, Binary: binary}
+}
+
+// DiscardItems restores each item from the branch: the remote version of
+// a conflict, and the version synced last otherwise. Each item's file
+// must still have its revision, and an untracked item has no version to
+// restore. With dryRun, it returns what it would do, with each item's
+// content before and after, and writes nothing.
+func (s *serviceImpl) DiscardItems(ctx context.Context, items []ItemRevision, dryRun bool) ([]PlannedItem, error) {
+	if err := s.validateEnabled(); err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		return nil, &ValidationError{Field: "items", Message: "at least one sync item is required"}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	defer s.holdExcluded()()
+
+	state, err := s.readyForChanges()
+	if err != nil {
+		return nil, err
+	}
+	if err := s.loadRepoWikiDir(); err != nil {
+		return nil, err
+	}
+
+	seen := make(map[string]struct{}, len(items))
+	var targets []*localItem
+	var planned []PlannedItem
+	var stale []ItemView
+	for _, pinned := range items {
+		item, err := s.checkedLocalItem(state, pinned, seen)
+		if err != nil {
+			return nil, err
+		}
+		if item.revision != pinned.Revision {
+			stale = append(stale, item.view())
+			continue
+		}
+		if pinned.Resolves != "" {
+			return nil, &ValidationError{Field: item.id, Message: "resolves applies only to a publish"}
+		}
+		if item.status == StatusUntracked {
+			return nil, &ValidationError{Field: item.id, Message: "sync item is untracked and has no version on the branch to restore"}
+		}
+		operation := ItemOperationRestore
+		if item.status == StatusSynced {
+			operation = ItemOperationUnchanged
+		} else {
+			if err := s.checkWritable(item.id + item.extension); err != nil {
+				return nil, err
+			}
+			targets = append(targets, item)
+		}
+		entry := plannedItem(item, operation)
+		if dryRun && operation == ItemOperationRestore && !entry.Binary {
+			repoPath, err := s.safeItemRepoPath(item.id, item.kind, item.extension)
+			if err != nil {
+				return nil, err
+			}
+			entry.Before = item.content
+			if !item.recorded.RemoteDeleted {
+				if entry.After, err = s.cloneContent(repoPath); err != nil {
+					return nil, err
+				}
+			}
+		}
+		planned = append(planned, entry)
+	}
+	if len(stale) > 0 {
+		return nil, &StaleRevisionError{Items: stale}
+	}
+	if dryRun {
+		return planned, nil
+	}
+
+	for _, item := range targets {
+		if err := s.discardItem(ctx, state, item.id); err != nil {
+			_ = s.stateManager.Save(state)
+			return nil, err
+		}
+	}
+	if err := s.stateManager.Save(state); err != nil {
+		return nil, err
+	}
+	return planned, nil
+}
+
+// PreviewPull fetches the branch and returns the items that the remote
+// changed since the clone's commit, without changing any local file.
+func (s *serviceImpl) PreviewPull(ctx context.Context) (*PullPreview, error) {
+	if err := s.validateEnabled(); err != nil {
+		return nil, err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	defer s.holdExcluded()()
+
+	if s.excludedErr != nil {
+		return nil, s.excludedErr
+	}
+	firstPull := !s.gitClient.IsCloned()
+	if err := s.ensureRepoReady(ctx); err != nil {
+		return nil, err
+	}
+	head, err := s.gitClient.GetHeadCommit()
+	if err != nil {
+		return nil, err
+	}
+	remote, paths, err := s.gitClient.FetchChanges(ctx)
+	if err != nil {
+		return nil, err
+	}
+	preview := &PullPreview{
+		Branch:       s.cfg.Branch,
+		Repository:   DisplayURL(s.cfg.Repository),
+		HeadCommit:   head,
+		RemoteCommit: remote,
+	}
+	if firstPull {
+		// The clone is new, so every file it holds is new here.
+		files, err := s.gitClient.ListTrackedFiles()
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range files {
+			paths = append(paths, file.Path)
+		}
+	}
+	state, err := s.stateManager.GetState()
+	if err != nil {
+		return nil, err
+	}
+
+	seen := map[string]struct{}{}
+	for _, repoPath := range paths {
+		if !s.underSyncPath(repoPath) {
+			continue
+		}
+		repoItem, ok := s.repoFileItem(TrackedFile{Path: repoPath})
+		if !ok {
+			continue
+		}
+		if _, dup := seen[repoItem.id]; dup {
+			continue
+		}
+		seen[repoItem.id] = struct{}{}
+		conflict, err := s.pullWouldConflict(state, repoItem, remote)
+		if err != nil {
+			return nil, err
+		}
+		preview.Items = append(preview.Items, IncomingItem{ID: repoItem.id, Conflict: conflict})
+	}
+	sort.Slice(preview.Items, func(i, j int) bool { return preview.Items[i].ID < preview.Items[j].ID })
+	return preview, nil
+}
+
+// underSyncPath reports whether repoPath, relative to the repository's
+// root, lies under the configured path.
+func (s *serviceImpl) underSyncPath(repoPath string) bool {
+	root := cleanRepoPath(s.cfg.Path)
+	return root == "." || strings.HasPrefix(repoPath, root+"/")
+}
+
+// pullWouldConflict reports whether the item's local file has edits that
+// differ from the remote's version at remote, which a pull keeps as a
+// conflict.
+func (s *serviceImpl) pullWouldConflict(state *State, repoItem repoSyncItem, remote string) (bool, error) {
+	item, err := s.readLocalItem(state, repoItem.id)
+	if err != nil || item == nil {
+		return false, err
+	}
+	switch item.status {
+	case StatusSynced:
+		return false, nil
+	case StatusConflict, StatusMissing:
+		return true, nil
+	}
+	content, err := s.gitClient.GetFileContentAtCommit(repoItem.repoPath, remote)
+	if err != nil {
+		// The remote deleted the file.
+		return true, nil
+	}
+	return !bytes.Equal(content, item.content), nil
+}

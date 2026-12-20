@@ -71,6 +71,25 @@ type Service interface {
 	// Move renames a tracked item.
 	Move(ctx context.Context, oldID, newID, message string, force bool) error
 
+	// Items returns the items that selectors name, as their files on disk
+	// are now, with their revisions. It changes no state.
+	Items(ctx context.Context, selectors []ItemSelector) ([]ItemView, error)
+
+	// PlanChanges returns what PublishChanges would do with changes,
+	// without committing anything.
+	PlanChanges(ctx context.Context, changes ChangeSet) (*ChangePlan, error)
+
+	// PublishChanges commits the items of changes, at their revisions, in
+	// one commit and pushes it, or changes nothing.
+	PublishChanges(ctx context.Context, changes ChangeSet) (*ChangeResult, error)
+
+	// DiscardItems restores items, at their revisions, from the branch.
+	DiscardItems(ctx context.Context, items []ItemRevision, dryRun bool) ([]PlannedItem, error)
+
+	// PreviewPull returns the items a pull would change, without changing
+	// any local file.
+	PreviewPull(ctx context.Context) (*PullPreview, error)
+
 	// GetConfig returns the current configuration.
 	GetConfig(ctx context.Context) (*Config, error)
 
@@ -188,6 +207,13 @@ type SyncItemDiff struct {
 	RemoteDeleted    bool         `json:"remoteDeleted,omitempty"`
 	LocalExecutable  *bool        `json:"localExecutable,omitempty"`
 	RemoteExecutable *bool        `json:"remoteExecutable,omitempty"`
+
+	// Revision is the local file's revision, as ItemView gives it.
+	Revision string `json:"revision,omitempty"`
+	// BaseContent is a conflicting text item's content as last synced, the
+	// base of a merge of the local and remote versions. It is nil when the
+	// clone lacks that commit.
+	BaseContent *string `json:"baseContent,omitempty"`
 }
 
 const (
@@ -1839,6 +1865,23 @@ func (s *serviceImpl) Discard(ctx context.Context, dagID string) error {
 	if err := s.gitClient.Open(); err != nil {
 		return err
 	}
+	removed := dagState.RemoteDeleted
+	if err := s.discardItem(ctx, state, dagID); err != nil {
+		return err
+	}
+	if removed {
+		return s.stateManager.Save(state)
+	}
+	_ = s.stateManager.Save(state) // Best effort - discard was successful, state will sync on next operation
+
+	return nil
+}
+
+// discardItem restores the item dagID of state from the opened clone, or
+// removes its file when the remote deleted it, and updates its state
+// without saving it. The caller holds mu and the excluded paths.
+func (s *serviceImpl) discardItem(ctx context.Context, state *State, dagID string) error {
+	dagState := state.Items[dagID]
 	if dagState.RemoteDeleted {
 		err := s.withDAGLocks(ctx, dagState.Kind, func() error {
 			return s.removeItemFile(dagID, dagState)
@@ -1847,7 +1890,7 @@ func (s *serviceImpl) Discard(ctx context.Context, dagID string) error {
 			return fmt.Errorf("failed to remove remotely deleted sync item: %w", err)
 		}
 		delete(state.Items, dagID)
-		return s.stateManager.Save(state)
+		return nil
 	}
 
 	fileExtension := s.syncItemFileExtension(dagID, dagState)
@@ -1891,8 +1934,6 @@ func (s *serviceImpl) Discard(ctx context.Context, dagID string) error {
 		updateStatCache(newState, fi, checkedAt)
 	}
 	state.Items[dagID] = newState
-	_ = s.stateManager.Save(state) // Best effort - discard was successful, state will sync on next operation
-
 	return nil
 }
 
@@ -2684,9 +2725,20 @@ func (s *serviceImpl) GetSyncItemDiff(_ context.Context, itemID string) (*SyncIt
 		return nil, err
 	}
 
+	if err := s.loadRepoWikiDir(); err != nil {
+		return nil, err
+	}
+	local, err := s.readLocalItem(state, itemID)
+	if err != nil {
+		return nil, err
+	}
 	itemState := state.Items[itemID]
 	if itemState == nil {
-		return nil, &DAGNotFoundError{DAGID: itemID}
+		if local == nil {
+			return nil, &DAGNotFoundError{DAGID: itemID}
+		}
+		// A local file that no status scan has recorded yet.
+		itemState = &SyncItemState{Status: StatusUntracked, Kind: local.kind, FileExtension: local.extension}
 	}
 
 	diff := &SyncItemDiff{
@@ -2695,6 +2747,10 @@ func (s *serviceImpl) GetSyncItemDiff(_ context.Context, itemID string) (*SyncIt
 		FileExtension: s.syncItemFileExtension(itemID, itemState),
 		Status:        itemState.Status,
 		RemoteDeleted: itemState.RemoteDeleted,
+		Revision:      RevisionDeleted,
+	}
+	if local != nil {
+		diff.Revision = local.revision
 	}
 	localPath, err := s.safeItemFilePath(itemID, itemState.Kind, diff.FileExtension)
 	if err != nil {
@@ -2804,6 +2860,12 @@ func (s *serviceImpl) GetSyncItemDiff(_ context.Context, itemID string) (*SyncIt
 	}
 	diff.LocalContent = string(localContent)
 	diff.RemoteContent = string(remoteContent)
+	if itemState.Status == StatusConflict && itemState.BaseCommit != "" {
+		// A shallow clone may lack the base commit; the diff then has none.
+		if base, err := s.fetchRemoteContent(itemID, itemState.Kind, diff.FileExtension, itemState.BaseCommit); err == nil {
+			diff.BaseContent = new(string(base))
+		}
+	}
 
 	return diff, nil
 }

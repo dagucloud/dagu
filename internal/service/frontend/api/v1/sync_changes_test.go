@@ -1,0 +1,83 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package api
+
+import (
+	"context"
+	"testing"
+
+	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// The commit names the caller and the client in trailers the server adds,
+// after any trailer block the message ends with.
+func TestPublishSyncChangesAddsTrailers(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		message string
+		want    string
+	}{
+		{
+			name:    "Plain",
+			message: "Update etl\n",
+			want:    "Update etl\n\nDagu-Actor: service-account:bot\nDagu-Via: mcp (claude code)\n",
+		},
+		{
+			name:    "TrailerBlock",
+			message: "Update etl\n\nCo-authored-by: Ann <ann@example.com>",
+			want:    "Update etl\n\nCo-authored-by: Ann <ann@example.com>\nDagu-Actor: service-account:bot\nDagu-Via: mcp (claude code)\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var got string
+			a := newSyncAPIForTest(&mockSyncService{
+				publishChanges: func(_ context.Context, changes gitsync.ChangeSet) (*gitsync.ChangeResult, error) {
+					got = changes.Message
+					return &gitsync.ChangeResult{}, nil
+				},
+			})
+
+			_, err := a.PublishSyncChanges(mcpServiceAccountContext(), SyncChanges{Message: tt.message})
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestPublishSyncChangesRefusesServerTrailers(t *testing.T) {
+	t.Parallel()
+
+	a := newSyncAPIForTest(&mockSyncService{
+		publishChanges: func(context.Context, gitsync.ChangeSet) (*gitsync.ChangeResult, error) {
+			t.Fatal("published a message that names its own actor")
+			return nil, nil
+		},
+	})
+
+	_, err := a.PublishSyncChanges(mcpServiceAccountContext(), SyncChanges{Message: "Update etl\n\ndagu-actor: admin"})
+
+	var validation *gitsync.ValidationError
+	require.ErrorAs(t, err, &validation)
+	assert.Equal(t, "message", validation.Field)
+}
+
+// mcpServiceAccountContext is a request of a service account through an MCP
+// client whose name holds a newline.
+func mcpServiceAccountContext() context.Context {
+	return audit.WithSourceContext(context.Background(), &audit.SourceContext{
+		Surface:     "mcp",
+		ClientName:  "claude\ncode",
+		SubjectType: "service_account",
+		SubjectName: "bot",
+	})
+}

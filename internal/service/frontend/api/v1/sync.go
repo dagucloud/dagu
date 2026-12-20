@@ -33,6 +33,11 @@ type SyncService interface {
 	GetStatus(ctx context.Context) (*gitsync.OverallStatus, error)
 	GetSyncItemStatus(ctx context.Context, itemID string) (*gitsync.SyncItemState, error)
 	GetSyncItemDiff(ctx context.Context, itemID string) (*gitsync.SyncItemDiff, error)
+	Items(ctx context.Context, selectors []gitsync.ItemSelector) ([]gitsync.ItemView, error)
+	PlanChanges(ctx context.Context, changes gitsync.ChangeSet) (*gitsync.ChangePlan, error)
+	PublishChanges(ctx context.Context, changes gitsync.ChangeSet) (*gitsync.ChangeResult, error)
+	DiscardItems(ctx context.Context, items []gitsync.ItemRevision, dryRun bool) ([]gitsync.PlannedItem, error)
+	PreviewPull(ctx context.Context) (*gitsync.PullPreview, error)
 	GetConfig(ctx context.Context) (*gitsync.Config, error)
 	// UpdateConfig applies update to the current settings and saves the
 	// result, which it returns with warnings naming what the save left
@@ -172,17 +177,10 @@ func (a *API) SyncPull(ctx context.Context, _ api.SyncPullRequestObject) (api.Sy
 		return nil, err
 	}
 
-	result, err := a.syncService.Pull(ctx)
+	result, err := a.pullSync(ctx)
 	if err != nil {
 		return nil, internalError(err)
 	}
-
-	a.logAudit(ctx, audit.CategoryGitSync, "sync_pull", map[string]any{
-		"synced":    result.Synced,
-		"deleted":   result.Deleted,
-		"modified":  result.Modified,
-		"conflicts": result.Conflicts,
-	})
 
 	return api.SyncPull200JSONResponse(toAPISyncResult(result)), nil
 }

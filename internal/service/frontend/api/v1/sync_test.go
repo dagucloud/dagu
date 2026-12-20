@@ -30,6 +30,30 @@ type mockSyncService struct {
 	deleteAllMissing func(ctx context.Context, message string) ([]string, error)
 	moveFn           func(ctx context.Context, oldID, newID, message string, force bool) error
 	getSyncItemDiff  func(ctx context.Context, itemID string) (*gitsync.SyncItemDiff, error)
+	publishChanges   func(ctx context.Context, changes gitsync.ChangeSet) (*gitsync.ChangeResult, error)
+}
+
+func (m *mockSyncService) Items(context.Context, []gitsync.ItemSelector) ([]gitsync.ItemView, error) {
+	return nil, nil
+}
+
+func (m *mockSyncService) PlanChanges(context.Context, gitsync.ChangeSet) (*gitsync.ChangePlan, error) {
+	return &gitsync.ChangePlan{}, nil
+}
+
+func (m *mockSyncService) PublishChanges(ctx context.Context, changes gitsync.ChangeSet) (*gitsync.ChangeResult, error) {
+	if m.publishChanges != nil {
+		return m.publishChanges(ctx, changes)
+	}
+	return &gitsync.ChangeResult{}, nil
+}
+
+func (m *mockSyncService) DiscardItems(context.Context, []gitsync.ItemRevision, bool) ([]gitsync.PlannedItem, error) {
+	return nil, nil
+}
+
+func (m *mockSyncService) PreviewPull(context.Context) (*gitsync.PullPreview, error) {
+	return &gitsync.PullPreview{}, nil
 }
 
 func (m *mockSyncService) Pull(_ context.Context) (*gitsync.SyncResult, error) {
