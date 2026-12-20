@@ -29,6 +29,11 @@ func TestPublishSyncChangesAddsTrailers(t *testing.T) {
 			want:    "Update etl\n\nDagu-Actor: service-account:bot\nDagu-Via: mcp (claude code)\n",
 		},
 		{
+			name:    "ContinuedTrailer",
+			message: "Update etl\n\nReviewed-by: Ann\n  and Bob",
+			want:    "Update etl\n\nReviewed-by: Ann\n  and Bob\nDagu-Actor: service-account:bot\nDagu-Via: mcp (claude code)\n",
+		},
+		{
 			name:    "TrailerBlock",
 			message: "Update etl\n\nCo-authored-by: Ann <ann@example.com>",
 			want:    "Update etl\n\nCo-authored-by: Ann <ann@example.com>\nDagu-Actor: service-account:bot\nDagu-Via: mcp (claude code)\n",

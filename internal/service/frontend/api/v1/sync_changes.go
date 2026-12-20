@@ -27,16 +27,21 @@ const (
 // maxCommitClientNameLength bounds the client name a commit trailer quotes.
 const maxCommitClientNameLength = 100
 
-// trailerLine matches a line of a git trailer block, "Key: value".
-var trailerLine = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*: \S`)
+// trailerLine matches the first line of a git trailer, "Key: value", and
+// trailerContinuation a line that continues one.
+var (
+	trailerLine         = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*\s*:`)
+	trailerContinuation = regexp.MustCompile(`^\s+\S`)
+)
 
 // SyncItemRef names a stored DAG, Wiki page, or skill whose sync items a
 // change wrote or removed.
 type SyncItemRef struct {
-	// Kind is gitsync.SyncItemKindDAG, gitsync.SyncItemKindWikiPage, or
-	// gitsync.SyncItemKindSkill.
+	// Kind is gitsync.SyncItemKindDAG, gitsync.SyncItemKindWikiPage,
+	// gitsync.SyncItemKindWikiPageAsset, or gitsync.SyncItemKindSkill.
 	Kind gitsync.SyncItemKind
-	// Name is the DAG name, the Wiki page path, or the skill name followed,
+	// Name is the DAG name, the Wiki page path, the path of the page whose
+	// attachments an asset reference names, or the skill name followed,
 	// for one file of it, by the file's path.
 	Name string
 	// Workspace is the Wiki workspace of a page, as the Wiki API takes it,
@@ -65,7 +70,7 @@ func (a *API) SyncItemsData(ctx context.Context, refs []SyncItemRef) ([]gitsync.
 	selectors := make([]gitsync.ItemSelector, 0, len(refs))
 	for _, ref := range refs {
 		name := ref.Name
-		if ref.Kind == gitsync.SyncItemKindWikiPage {
+		if ref.Kind == gitsync.SyncItemKindWikiPage || ref.Kind == gitsync.SyncItemKindWikiPageAsset {
 			workspace := ""
 			if ref.Workspace != "" {
 				param := api.Workspace(ref.Workspace)
@@ -260,7 +265,8 @@ func syncCommitMessage(ctx context.Context, message string) (string, error) {
 		return "", &gitsync.ValidationError{Field: "message", Message: "a commit message is required"}
 	}
 	for line := range strings.SplitSeq(message, "\n") {
-		key, _, ok := strings.Cut(strings.TrimSpace(line), ":")
+		key, _, ok := strings.Cut(line, ":")
+		key = strings.TrimSpace(key)
 		if ok && (strings.EqualFold(key, commitTrailerActor) || strings.EqualFold(key, commitTrailerVia)) {
 			return "", &gitsync.ValidationError{Field: "message",
 				Message: fmt.Sprintf("the message may not hold the %s or %s trailer, which the server adds", commitTrailerActor, commitTrailerVia)}
@@ -283,12 +289,15 @@ func syncCommitMessage(ctx context.Context, message string) (string, error) {
 	return message + separator + strings.Join(trailers, "\n") + "\n", nil
 }
 
-// isTrailerBlock reports whether every line of paragraph is a trailer.
+// isTrailerBlock reports whether every line of paragraph is a trailer or
+// continues the trailer before it.
 func isTrailerBlock(paragraph string) bool {
+	first := true
 	for line := range strings.SplitSeq(paragraph, "\n") {
-		if !trailerLine.MatchString(line) {
+		if !trailerLine.MatchString(line) && (first || !trailerContinuation.MatchString(line)) {
 			return false
 		}
+		first = false
 	}
 	return true
 }

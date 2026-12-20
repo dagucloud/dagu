@@ -46,6 +46,11 @@ const (
 	syncFieldID       = "id"
 	syncFieldRevision = "revision"
 	syncFieldResolves = "resolves"
+	// syncFieldStatus and syncFieldKind are fields of the items that
+	// dagu_change and dagu_read return, which an item may carry and the
+	// call ignores, so those items pass as they are.
+	syncFieldStatus = "status"
+	syncFieldKind   = "kind"
 
 	syncErrorUnauthenticated     = "unauthenticated"
 	syncErrorUnauthorized        = "unauthorized"
@@ -118,7 +123,9 @@ func syncToolInputSchema() json.RawMessage {
 					"properties": {
 						"id": {"type": "string", "description": "Sync item ID, such as etl or wiki/runbook."},
 						"revision": {"type": "string", "description": "The revision you read."},
-						"resolves": {"type": "string", "description": "publish only: for an item in conflict, the remoteCommit you merged with. Refused for an item without a conflict."}
+						"resolves": {"type": "string", "description": "publish only: for an item in conflict, the remoteCommit you merged with. Refused for an item without a conflict."},
+						"status": {"type": "string", "description": "Ignored, so the items of dagu_change and dagu_read pass as they are."},
+						"kind": {"type": "string", "description": "Ignored, so the items of dagu_change and dagu_read pass as they are."}
 					},
 					"required": ["id", "revision"],
 					"additionalProperties": false
@@ -282,6 +289,10 @@ func publishResult(result *gitsync.ChangeResult, output map[string]any) (*mcpsdk
 func pullPreviewResult(preview *gitsync.PullPreview, output map[string]any) (*mcpsdk.CallToolResult, map[string]any, error) {
 	output["repository"] = preview.Repository
 	output["branch"] = preview.Branch
+	if preview.FirstPull {
+		output["firstPull"] = true
+		return resultWithLinks("No pull has run yet. mode=apply clones the branch and takes every file on it; read dagu_read target=sync afterwards for any conflicts."), output, nil
+	}
 	output["headCommit"] = preview.HeadCommit
 	output["remoteCommit"] = preview.RemoteCommit
 	items := make([]map[string]any, 0, len(preview.Items))
@@ -551,6 +562,8 @@ func parseSyncItems(value json.RawMessage) ([]gitsync.ItemRevision, *syncToolErr
 				target = &item.Revision
 			case syncFieldResolves:
 				target = &item.Resolves
+			case syncFieldStatus, syncFieldKind:
+				continue
 			default:
 				return nil, syncInputError(fmt.Sprintf("items[%d] has unknown field %s.", i, key), syncFieldItems)
 			}
@@ -840,11 +853,30 @@ func syncReadError(target string, err error) error {
 	return &readToolError{Code: code, Message: message, Target: target, Field: field}
 }
 
+// missingSyncItems returns the IDs of the items at refs that are missing
+// before a change, which changeGitData then leaves out: a change of a
+// folder does not publish another writer's earlier deletion in it. It
+// returns nil when the items cannot be read.
+func (svc *Service) missingSyncItems(ctx context.Context, refs ...frontendapi.SyncItemRef) map[string]bool {
+	views, err := svc.apiIn(ctx).SyncItemsData(ctx, refs)
+	if err != nil {
+		return nil
+	}
+	missing := map[string]bool{}
+	for _, view := range views {
+		if view.Status == gitsync.StatusMissing {
+			missing[view.ID] = true
+		}
+	}
+	return missing
+}
+
 // changeGitData returns the git field of a dagu_change apply that wrote or
-// removed the items at refs: their IDs, revisions, and statuses. It returns
-// nil while git sync is off or hidden from the caller, and the error text
-// when the items cannot be read, since the change itself was applied.
-func (svc *Service) changeGitData(ctx context.Context, refs ...frontendapi.SyncItemRef) map[string]any {
+// removed the items at refs: their IDs, revisions, and statuses, without
+// the items of skip that are still missing. It returns nil while git sync is off or hidden from
+// the caller, and the error text when the items cannot be read, since the
+// change itself was applied.
+func (svc *Service) changeGitData(ctx context.Context, skip map[string]bool, refs ...frontendapi.SyncItemRef) map[string]any {
 	views, err := svc.apiIn(ctx).SyncItemsData(ctx, refs)
 	if errors.Is(err, gitsync.ErrNotEnabled) {
 		return nil
@@ -858,7 +890,7 @@ func (svc *Service) changeGitData(ctx context.Context, refs ...frontendapi.SyncI
 	}
 	items := make([]map[string]any, 0, len(views))
 	for _, view := range views {
-		if view.Status == gitsync.StatusSynced {
+		if view.Status == gitsync.StatusSynced || (skip[view.ID] && view.Status == gitsync.StatusMissing) {
 			continue
 		}
 		items = append(items, map[string]any{
@@ -891,6 +923,14 @@ func (s wikiSpace) syncItem(path string, tree bool) frontendapi.SyncItemRef {
 		ref.Workspace = s.name
 	}
 	return ref
+}
+
+// syncItems names the Wiki page or folder at path of s with the
+// attachments under it, which a rename moves and a deletion removes.
+func (s wikiSpace) syncItems(path string, tree bool) []frontendapi.SyncItemRef {
+	attachments := s.syncItem(path, true)
+	attachments.Kind = gitsync.SyncItemKindWikiPageAsset
+	return []frontendapi.SyncItemRef{s.syncItem(path, tree), attachments}
 }
 
 // withGitData adds the git field to output, and its hint to text, when the

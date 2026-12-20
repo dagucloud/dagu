@@ -47,7 +47,7 @@ func TestSyncToolPublishesChangedDAG(t *testing.T) {
 	assert.Equal(t, string(gitsync.StatusModified), items[0]["status"])
 	publish := map[string]any{
 		"action":  syncActionPublish,
-		"items":   []map[string]any{{"id": "etl", "revision": items[0]["revision"]}},
+		"items":   items, // as dagu_change returned them, with status
 		"message": "Update etl",
 	}
 

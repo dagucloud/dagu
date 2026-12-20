@@ -585,7 +585,7 @@ Fields:
 
 - action: publish, pull, or discard. Required.
 - mode: preview (default) or apply. preview changes nothing.
-- items: for publish and discard, 1 to 500 objects of id and revision. A publish of an item in conflict adds resolves, the remoteCommit of the conflict you merged with. pull takes none.
+- items: for publish and discard, 1 to 500 objects of id and revision. A publish of an item in conflict adds resolves, the remoteCommit of the conflict you merged with. status and kind are ignored, so the items of dagu_change git.items and dagu_read target=sync pass as they are. pull takes none.
 - message: for publish, the commit message. The server appends a Dagu-Actor trailer that names the caller and a Dagu-Via trailer that names the client; the message may not hold them.
 
 Behavior:
@@ -595,7 +595,7 @@ Behavior:
 - publish preview returns the commit message with its trailers, each item with its operation, a unified diff, cut at 64 KiB with diffTruncated, and remote: commit, behind (whether the branch has commits the clone lacks), and changedItems (listed items those commits change). remoteError replaces remote when the remote cannot be read.
 - A publish is refused with remote_ahead when the branch has commits the clone lacks. Pull, settle any conflicts, and send the call again.
 - A conflict publishes only with resolves equal to its current remoteCommit: read it with dagu_read target=sync_item, write the merge with dagu_change, and publish the new revision with resolves. A conflict with no resolves is refused, and so is resolves on an item without a conflict.
-- pull applies the branch as the git sync page does. Its preview lists the items a pull would change and which of them would conflict with local edits.
+- pull applies the branch as the git sync page does. Its preview lists the items a pull would change and which of them would conflict with local edits; before the first pull it reports firstPull=true instead.
 - discard restores each item from the branch: a modified item to the version synced last, a conflict to the remote version, a missing item back to its file. An untracked item has no branch version and is refused; delete it with dagu_change. discard preview shows what each item would become.
 - publish and discard need the right to write DAGs, as the git sync page does; pull needs the right to pull. Each publish, pull, and discard enters the audit log, with the commit of a publish.
 

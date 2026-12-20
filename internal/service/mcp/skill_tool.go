@@ -113,7 +113,7 @@ func (svc *Service) changeUpsertSkill(ctx context.Context, input changeInput) (*
 	}
 	output["applied"] = true
 	output["skill"] = skillState(result)
-	text := withGitData(output, noun+" change applied.", svc.changeGitData(ctx, skillSyncItem(input.Name, rel, false)))
+	text := withGitData(output, noun+" change applied.", svc.changeGitData(ctx, nil, skillSyncItem(input.Name, rel, false)))
 	return resultWithLinks(text), output, nil
 }
 
@@ -174,6 +174,7 @@ func (svc *Service) changeDeleteSkill(ctx context.Context, input changeInput) (*
 	if input.Mode == changeModePreview {
 		return resultWithLinks("Skill deletion is valid. Re-run with mode=apply to delete it."), output, nil
 	}
+	missing := svc.missingSyncItems(ctx, skillSyncItem(input.Name, "", true))
 	resp, err := svc.apiIn(ctx).DeleteSkill(ctx, daguapi.DeleteSkillRequestObject{
 		Name:   input.Name,
 		Params: daguapi.DeleteSkillParams{IfMatch: &current.Hash},
@@ -189,7 +190,7 @@ func (svc *Service) changeDeleteSkill(ctx context.Context, input changeInput) (*
 		return nil, nil, fmt.Errorf("unexpected skill delete response %T", resp)
 	}
 	output["applied"] = true
-	text := withGitData(output, "Skill deletion applied.", svc.changeGitData(ctx, skillSyncItem(input.Name, "", true)))
+	text := withGitData(output, "Skill deletion applied.", svc.changeGitData(ctx, missing, skillSyncItem(input.Name, "", true)))
 	return resultWithLinks(text), output, nil
 }
 
@@ -228,7 +229,7 @@ func (svc *Service) changeDeleteSkillFile(ctx context.Context, input changeInput
 	}
 	output["applied"] = true
 	output["skill"] = skillState(result)
-	text := withGitData(output, "Skill file deletion applied.", svc.changeGitData(ctx, skillSyncItem(input.Name, input.Path, false)))
+	text := withGitData(output, "Skill file deletion applied.", svc.changeGitData(ctx, nil, skillSyncItem(input.Name, input.Path, false)))
 	return resultWithLinks(text), output, nil
 }
 
