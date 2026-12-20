@@ -856,3 +856,28 @@ func TestExecuteBackfillInputErrors(t *testing.T) {
 		"dagRunId": "run-1",
 	}), "invalid_tool_input", "dagRunId")
 }
+
+// An install that cannot upgrade itself, as one that no service restarts,
+// says why through dagu_read, and dagu_execute refuses with that reason.
+func TestExecuteUpgradeUnavailable(t *testing.T) {
+	t.Parallel()
+	server := mcptest.NewServer(t)
+	session := server.Connect(t, "")
+
+	read, err := session.CallTool(mcptest.Context(t), &mcpsdk.CallToolParams{
+		Name:      "dagu_read",
+		Arguments: map[string]any{"target": "upgrade"},
+	})
+	require.NoError(t, err)
+	require.False(t, read.IsError)
+	data, ok := mcptest.StructuredMap(t, read)["data"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, false, data["available"])
+	require.NotEmpty(t, data["currentVersion"])
+	reason, _ := data["unavailableReason"].(string)
+	require.NotEmpty(t, reason)
+
+	result := callExecute(t, session, map[string]any{"action": "upgrade"})
+	requireExecuteError(t, result, "conflict", "")
+	require.Contains(t, mcptest.StructuredMap(t, result)["message"], reason)
+}

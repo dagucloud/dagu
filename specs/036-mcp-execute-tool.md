@@ -44,9 +44,9 @@ Tool input is a JSON object. Fields outside this table fail with
 
 | Field | Type | Required rule | Meaning |
 | --- | --- | --- | --- |
-| `action` | string | Required. One of `start`, `enqueue`, `retry`, `stop`, `approve`, `reject`, `push_back`, `backfill`, `backfill_resume`, `backfill_cancel`, `add_worker`. | Execution action. |
+| `action` | string | Required. One of `start`, `enqueue`, `retry`, `stop`, `approve`, `reject`, `push_back`, `backfill`, `backfill_resume`, `backfill_cancel`, `add_worker`, `upgrade`. | Execution action. |
 | `targetType` | string | Optional. One of `dag`, `inline_spec`, `run`. | Target type. Defaults to `run` for `retry`, `stop`, `approve`, `reject`, and `push_back`, `inline_spec` when `spec` is present, otherwise `dag`. |
-| `name` | string | Required, except for `add_worker`, which refuses it. | DAG name, including the identity used for inline runs. |
+| `name` | string | Required, except for `add_worker` and `upgrade`, which refuse it. | DAG name, including the identity used for inline runs. |
 | `spec` | string | Required for `targetType=inline_spec`; otherwise forbidden. | Inline DAG YAML document for `start` and `enqueue`. |
 | `dagRunId` | string | Required for `retry`, `stop`, `approve`, `reject`, and `push_back`; optional override for `start` and `enqueue`. | DAG-run identifier. |
 | `params` | string or object | Optional for `start` and `enqueue`. | Runtime parameters. An object is canonicalized to its compact JSON encoding. |
@@ -98,6 +98,8 @@ Rules:
   `labels`. Any other field fails with `invalid_tool_input`, and `address`,
   `reusable`, or `expiresIn` fails with `invalid_tool_input` for any other
   action.
+- `upgrade` takes only `action`. Any other field fails with
+  `invalid_tool_input`.
 - `inputs` that is not a JSON object fails with `invalid_tool_input`.
 - Supplying a field for an action that does not support it fails with
   `invalid_tool_input`, even when a boolean is `false` or an array is empty.
@@ -117,6 +119,7 @@ Rules:
 | `backfill_resume` | Runs again the slots of a backfill that have neither succeeded nor been skipped. |
 | `backfill_cancel` | Cancels an open backfill. |
 | `add_worker` | Returns join readiness and, with `address`, creates a worker invite, as [Spec 108](108-peer-transport.md) §MCP Action states. Admin only, for local MCP callers; a call Dagu Cloud carries over the relay is refused with `unauthorized`. |
+| `upgrade` | Starts upgrading Dagu to the latest stable release, as §Upgrade states. Admin only, for local MCP callers; a call Dagu Cloud carries over the relay is refused with `unauthorized`. |
 
 ### Step retries
 
@@ -209,6 +212,25 @@ Human tasks:
 - Input that the task's form or feedback form refuses fails with
   `invalid_tool_input` and changes nothing.
 
+### Upgrade
+
+- `upgrade` starts the upgrade that the web UI's **Update now** starts. It
+  is offered only for a binary install that the installer's service runs
+  and starts again after it exits, whose binary Dagu can write, with
+  `allow_web_upgrade` on. Otherwise it fails with `conflict`, and
+  `message` says why and how to update the install instead, as
+  `unavailableReason` of `dagu_read` `target=upgrade` does
+  ([Spec 021](021-mcp-read-tool.md)). An upgrade in progress also fails
+  with `conflict`.
+- It returns once the upgrade starts. Dagu then downloads the release,
+  verifies its checksum, replaces its binary, and exits so that its
+  service starts the new binary. The exit ends the MCP session; runs in
+  progress keep running.
+- A failed upgrade leaves the binary unchanged, and `dagu_read`
+  `target=upgrade` reports `state` `failed` with `error`.
+- Each call is in the audit log, and a started upgrade also records
+  `self_upgrade`.
+
 ### Wait behavior
 
 Rules:
@@ -236,7 +258,9 @@ Structured output rules:
 
 - Output always has `action`, `targetType`, `dagName`, `dagRunId`, and
   `references`, except for `add_worker`, whose output Spec 108 §MCP Action
-  defines.
+  defines, and `upgrade`, whose output has `action`, `references`, and
+  `upgrade`, the upgrade state that `dagu_read` `target=upgrade` returns,
+  with `state` `downloading`.
 - When a run is identified, output has `runUri` and `logsUri` with canonical
   `dagu://runs/...` URIs.
 - Without `wait`, execution output for an identified run has `subscribe`
@@ -269,12 +293,12 @@ Structured output rules:
 
 While `experimental_projects` is on ([Spec 102](102-projects.md)):
 
-- Every action except `add_worker` takes the optional string field
+- Every action except `add_worker` and `upgrade` takes the optional string field
   `project`, a project name matched without regard to case, defaulting to
   `default`. A run that an action starts, queues, retries, or resumes
   belongs to that project, and the caller's role in it decides access. A
   project the caller cannot see fails with `resource_not_found`, as one
-  that does not exist. `add_worker` with `project` fails with
+  that does not exist. `add_worker` or `upgrade` with `project` fails with
   `invalid_tool_input`.
 - `library: true` starts a library DAG in the project (`start` with
   `targetType` `dag`), or retries or stops a run of one there, as the API's
@@ -325,7 +349,7 @@ Common conditions map to codes as follows:
 | The accepted credential is not authorized for the requested execution. | `unauthorized` |
 | Tool input is malformed, misses a required field, or uses unknown values. | `invalid_tool_input` |
 | The named DAG, DAG-run, or runtime profile does not exist. | `resource_not_found` |
-| A singleton run is already running or queued, a DAG with a `restart_policy` has an active run, the step to decide is not waiting, `attemptId` names another attempt, or the action otherwise conflicts with current run state. | `conflict` |
+| A singleton run is already running or queued, a DAG with a `restart_policy` has an active run, the step to decide is not waiting, `attemptId` names another attempt, the install cannot upgrade itself or is upgrading, or the action otherwise conflicts with current run state. | `conflict` |
 | The action target exists but cannot currently be acted on. | `resource_unavailable` |
 | The server fails unexpectedly while handling the action. | `internal_error` |
 
