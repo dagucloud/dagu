@@ -4,12 +4,14 @@
 package upgrade
 
 import (
+	"archive/tar"
 	"context"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -101,19 +103,33 @@ func extractArchive(ctx context.Context, archivePath, destDir string) error {
 		return fmt.Errorf("archive format does not support extraction")
 	}
 
+	root, err := os.OpenRoot(destDir)
+	if err != nil {
+		return fmt.Errorf("failed to open destination directory: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+
 	err = extractor.Extract(ctx, srcFile, func(_ context.Context, f archives.FileInfo) error {
 		if f.IsDir() {
 			return nil
 		}
 
-		name := filepath.Clean(f.NameInArchive)
-		if strings.HasPrefix(name, "..") {
-			return fmt.Errorf("invalid path in archive: %s", f.NameInArchive)
+		if !f.Mode().IsRegular() {
+			return fmt.Errorf("unsupported non-regular entry in archive: %s", f.NameInArchive)
+		}
+		if hdr, ok := f.Header.(*tar.Header); ok && hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
+			return fmt.Errorf("unsupported non-regular tar entry in archive: %s", f.NameInArchive)
 		}
 
-		targetPath := filepath.Join(destDir, name)
-		if err := os.MkdirAll(filepath.Dir(targetPath), 0750); err != nil {
+		rel, err := cleanArchiveEntryPath(f.NameInArchive)
+		if err != nil {
 			return err
+		}
+
+		if parent := filepath.Dir(rel); parent != "." {
+			if err := root.MkdirAll(parent, 0o750); err != nil {
+				return err
+			}
 		}
 
 		src, err := f.Open()
@@ -121,7 +137,11 @@ func extractArchive(ctx context.Context, archivePath, destDir string) error {
 			return err
 		}
 
-		dst, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, f.Mode()) //nolint:gosec // targetPath is constructed from destDir which is a temp directory
+		perm := f.Mode().Perm()
+		if perm == 0 {
+			perm = 0o644
+		}
+		dst, err := root.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
 		if err != nil {
 			_ = src.Close()
 			return err
@@ -129,11 +149,41 @@ func extractArchive(ctx context.Context, archivePath, destDir string) error {
 
 		_, copyErr := io.Copy(dst, src)
 		_ = src.Close()
-		_ = dst.Close()
-		return copyErr
+		closeErr := dst.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		return closeErr
 	})
 
 	return err
+}
+
+func cleanArchiveEntryPath(raw string) (string, error) {
+	if raw == "" || filepath.IsAbs(raw) || filepath.VolumeName(raw) != "" {
+		return "", fmt.Errorf("invalid path in archive: %s", raw)
+	}
+	normalized := strings.ReplaceAll(raw, `\`, "/")
+	if path.IsAbs(normalized) || hasWindowsDrivePrefix(normalized) {
+		return "", fmt.Errorf("invalid path in archive: %s", raw)
+	}
+	cleaned := path.Clean(normalized)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return "", fmt.Errorf("invalid path in archive: %s", raw)
+	}
+	local := filepath.FromSlash(cleaned)
+	if !filepath.IsLocal(local) {
+		return "", fmt.Errorf("invalid path in archive: %s", raw)
+	}
+	return local, nil
+}
+
+func hasWindowsDrivePrefix(p string) bool {
+	if len(p) < 2 || p[1] != ':' {
+		return false
+	}
+	c := p[0]
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
 // findBinary searches for the binary in the extracted directory.
@@ -272,10 +322,13 @@ func copyFile(src, dst string) error {
 	if err != nil {
 		return fmt.Errorf("failed to create destination file: %w", err)
 	}
-	defer func() { _ = dstFile.Close() }()
 
 	if _, err := io.Copy(dstFile, srcFile); err != nil {
+		_ = dstFile.Close()
 		return fmt.Errorf("failed to copy file: %w", err)
+	}
+	if err := dstFile.Close(); err != nil {
+		return fmt.Errorf("failed to close destination file: %w", err)
 	}
 
 	return nil
