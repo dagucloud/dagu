@@ -167,6 +167,10 @@ func TestDescribeHidesSensitiveValues(t *testing.T) {
 		{"cut nested json", "application/json", `{"auth":{"user":"a","password":"hunt`, "https://x/y", `"user":"a"`, "hunt"},
 		{"stray quote in json", "application/json", `{"user":"a","note":ab"c, "password":"hunter2"}`, "https://x/y", `"user":"a"`, "hunter2"},
 		{"query", "", "", "https://x/y?user=a&access_token=abc", "user=a", "abc"},
+		{"query malformed escape", "", "", "https://x/y?user=a&access_token=secret-tok&bad=%ZZ", "user=a", "secret-tok"},
+		{"url userinfo", "", "", "https://alice:hunter2@x/y?user=a", "user=a", "hunter2"},
+		{"url userinfo username", "", "", "https://alice:hunter2@x/y?user=a", "user=a", "alice"},
+		{"form malformed key escape", "application/x-www-form-urlencoded", "user=a&password%ZZ=hunter2", "https://x/y", "user=a", "hunter2"},
 		{"secret", "text/plain", "key is sk-live-42", "https://x/y?k=sk-live-42", "key is", "sk-live-42"},
 	}
 	for _, tc := range cases {
@@ -174,6 +178,11 @@ func TestDescribeHidesSensitiveValues(t *testing.T) {
 		assert.Contains(t, d.URL+" "+d.Body, tc.keeps, tc.name)
 		assert.NotContains(t, d.URL+" "+d.Body, tc.hides, tc.name)
 	}
+
+	// An unparseable URL still masks configured secrets in Signature as well as URL.
+	bad := r.describe(request{Method: "POST", URL: "https://x/y?k=sk-live-42\x7f"})
+	assert.NotContains(t, bad.URL, "sk-live-42")
+	assert.NotContains(t, bad.Signature, "sk-live-42")
 }
 
 // An answer the browser hands over as bytes reads as text in the charset

@@ -191,7 +191,8 @@ type description struct {
 func (r *rules) describe(req request) description {
 	u, err := url.Parse(req.URL)
 	if err != nil {
-		return description{URL: r.masker.MaskString(req.URL), Signature: req.Method + " " + req.URL}
+		maskedURL := r.masker.MaskString(req.URL)
+		return description{URL: maskedURL, Signature: req.Method + " " + maskedURL}
 	}
 	fields, discriminators := bodyFields(req.ContentType, req.Body, req.complete())
 	return description{
@@ -280,26 +281,32 @@ func sensitiveField(name string) bool {
 
 func maskQuery(u *url.URL) *url.URL {
 	masked := *u
+	if masked.User != nil {
+		if _, hasPassword := masked.User.Password(); hasPassword {
+			masked.User = url.UserPassword(hidden, hidden)
+		} else {
+			masked.User = url.User(hidden)
+		}
+	}
 	if u.RawQuery == "" {
 		return &masked
 	}
-	values, err := url.ParseQuery(u.RawQuery)
-	if err != nil {
-		return &masked
-	}
-	changed := false
-	for name, list := range values {
-		if sensitiveField(name) {
-			for i := range list {
-				list[i] = hidden
-			}
-			changed = true
-		}
-	}
-	if changed {
-		masked.RawQuery = values.Encode()
-	}
+	masked.RawQuery = string(maskFormEncoded([]byte(u.RawQuery)))
 	return &masked
+}
+
+func maskFormEncoded(body []byte) []byte {
+	return formPair.ReplaceAllFunc(body, func(m []byte) []byte {
+		parts := formPair.FindSubmatch(m)
+		name, err := url.QueryUnescape(string(parts[2]))
+		if err != nil {
+			name = string(parts[2])
+		}
+		if !sensitiveField(name) {
+			return m
+		}
+		return slices.Concat(parts[1], parts[2], []byte("="+hidden))
+	})
 }
 
 var (
@@ -321,14 +328,7 @@ func maskBody(contentType string, body []byte) []byte {
 			return slices.Concat(parts[1], []byte(hidden), parts[4])
 		})
 	case mediaType == "application/x-www-form-urlencoded":
-		return formPair.ReplaceAllFunc(body, func(m []byte) []byte {
-			parts := formPair.FindSubmatch(m)
-			name, _ := url.QueryUnescape(string(parts[2]))
-			if !sensitiveField(name) {
-				return m
-			}
-			return slices.Concat(parts[1], parts[2], []byte("="+hidden))
-		})
+		return maskFormEncoded(body)
 	}
 	trimmed := bytes.TrimSpace(body)
 	if strings.Contains(mediaType, "json") || len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
