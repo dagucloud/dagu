@@ -1058,7 +1058,9 @@ export class SSEManager {
         return;
       }
 
-      if (!response.ok && response.status !== 403) {
+      // The server answers a partial success with 403 and a mutation body. A
+      // 403 without a readable body, as a proxy can send, is a rejection.
+      if (!response.ok && (response.status !== 403 || body === null)) {
         const message =
           body &&
           typeof body === 'object' &&

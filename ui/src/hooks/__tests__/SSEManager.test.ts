@@ -354,6 +354,17 @@ describe('SSEManager', () => {
       },
       expectedError: 'Failed to update SSE topics',
     },
+    {
+      name: 'non-JSON 403 body',
+      response: {
+        ok: false,
+        status: 403,
+        json: async () => {
+          throw new SyntaxError('Unexpected token < in JSON');
+        },
+      },
+      expectedError: 'Failed to update SSE topics',
+    },
   ])(
     'stops asking for a topic change that the server rejects ($name)',
     async ({ response, expectedError }) => {
