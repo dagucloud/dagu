@@ -59,7 +59,7 @@ type Conversation interface {
 	// ErrConversationTooLarge when the files would pass the store's limit.
 	// A failed KeepTurn keeps nothing and leaves the turn active, except
 	// when the store fails both to write the head and to read it back: the
-	// turn is then kept if the last record of Turns holds its ID.
+	// turn is then kept if a record that Turns returns holds its ID.
 	KeepTurn(ctx context.Context, req KeepTurnRequest) (ConversationHead, error)
 	// ReleaseTurn ends the active turn turnID and keeps nothing of it. It
 	// fails with ErrTurnNotActive when the turn is not active.

@@ -568,6 +568,7 @@ func (c *conversation) writeHead(head headRecord) error {
 // It fails once the run's directory is gone, so that a conversation opened
 // before its run was deleted cannot bring the run's directory back.
 func (c *conversation) create() error {
+	created := false
 	for _, dir := range []string{filepath.Dir(c.dir), c.dir} {
 		err := os.Mkdir(dir, conversationDirMode)
 		if errors.Is(err, os.ErrNotExist) {
@@ -576,8 +577,15 @@ func (c *conversation) create() error {
 		if err != nil && !errors.Is(err, os.ErrExist) {
 			return fmt.Errorf("create conversation %q: %w", c.name, err)
 		}
+		created = err == nil
+	}
+	if !created {
+		// An existing directory was restricted when it was created.
+		return nil
 	}
 	if err := fileutil.MkdirPrivate(c.dir); err != nil {
+		// Removing the empty directory lets the next start restrict it.
+		_ = fileutil.Remove(c.dir)
 		return fmt.Errorf("restrict conversation %q: %w", c.name, err)
 	}
 	return nil
