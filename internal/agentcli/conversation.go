@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -137,8 +138,8 @@ func homeEnv() string {
 // entry replaces an earlier one, or "" when env does not set it. Windows
 // reads the name in any letter case.
 func envValue(env []string, key string) string {
-	for i := len(env) - 1; i >= 0; i-- {
-		name, value, ok := strings.Cut(env[i], "=")
+	for _, entry := range slices.Backward(env) {
+		name, value, ok := strings.Cut(entry, "=")
 		if ok && (name == key || runtime.GOOS == "windows" && strings.EqualFold(name, key)) {
 			return value
 		}
