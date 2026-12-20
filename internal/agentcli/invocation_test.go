@@ -106,11 +106,13 @@ func TestFlags(t *testing.T) {
 	})
 }
 
+// prompt and stdin are inputs only in the with of a step, which the load
+// takes them out of; in a fallback entry or the defaults they are flags.
 func TestFlagKeys(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, []string{"max_turns", "mcp-servers"}, FlagKeys(map[string]any{
-		"provider": "claude", "prompt": "hi", "model": "sonnet", "session": "s", "args": []any{},
-		"mcp_servers": []any{}, "mcp-servers": "x", "max_turns": 5,
+	assert.Equal(t, []string{"max_turns", "mcp-servers", "prompt", "stdin"}, FlagKeys(map[string]any{
+		"provider": "claude", "prompt": "hi", "stdin": "x", "prompt_files": []any{}, "model": "sonnet",
+		"session": "s", "args": []any{}, "mcp_servers": []any{}, "mcp-servers": "x", "max_turns": 5,
 	}))
 }
 
