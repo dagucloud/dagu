@@ -799,9 +799,8 @@ func splitStatements(script string, syntax sqlSyntax) []string {
 	var statements []string
 	start := 0
 	add := func(seg string) {
-		stmt := strings.TrimSpace(seg)
-		if stmt != "" && hasExecutableSQL(stmt, syntax.commentSyntax) {
-			statements = append(statements, stmt)
+		if hasStatement(seg, syntax.commentSyntax) {
+			statements = append(statements, strings.TrimSpace(seg))
 		}
 	}
 	scanSQLCode(script, syntax, func(i int) int {
@@ -813,34 +812,6 @@ func splitStatements(script string, syntax sqlSyntax) []string {
 	})
 	add(script[start:])
 	return statements
-}
-
-// hasExecutableSQL reports whether stmt holds anything the server should
-// run or reject, rather than only comments.
-func hasExecutableSQL(stmt string, syntax commentSyntax) bool {
-	for {
-		stmt = strings.TrimSpace(stmt)
-		switch {
-		case strings.HasPrefix(stmt, "--"):
-			stops := "\n"
-			if syntax.lineEndsAtCR {
-				stops = "\r\n"
-			}
-			end := strings.IndexAny(stmt, stops)
-			if end < 0 {
-				return false
-			}
-			stmt = stmt[end+1:]
-		case strings.HasPrefix(stmt, "/*"):
-			end := blockCommentEnd(stmt, syntax.nestedBlocks)
-			if end < 0 {
-				return syntax.blockNeedsClose
-			}
-			stmt = stmt[end:]
-		default:
-			return stmt != ""
-		}
-	}
 }
 
 // hashQuery creates a hash of the query for metrics.
