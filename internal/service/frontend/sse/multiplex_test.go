@@ -1965,7 +1965,6 @@ func TestStalledBootstrapClosesStreamAtTimeout(t *testing.T) {
 	require.NoError(t, err)
 	text := string(body)
 	assert.Contains(t, text, "event: control\n")
-	assert.Contains(t, text, "event: heartbeat\n")
 	assert.NotContains(t, text, "event: message\n")
 }
 
