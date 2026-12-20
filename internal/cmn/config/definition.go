@@ -199,8 +199,9 @@ type AuthBasicDef struct {
 
 // AuthBuiltinDef configures builtin authentication with RBAC.
 type AuthBuiltinDef struct {
-	Token        *TokenConfigDef  `mapstructure:"token"`
-	InitialAdmin *InitialAdminDef `mapstructure:"initial_admin"`
+	Token           *TokenConfigDef     `mapstructure:"token"`
+	InitialAdmin    *InitialAdminDef    `mapstructure:"initial_admin"`
+	ServiceAccounts []ServiceAccountDef `mapstructure:"service_accounts"`
 }
 
 // TokenConfigDef configures JWT token settings.
@@ -215,6 +216,18 @@ type InitialAdminDef struct {
 	Username     string `mapstructure:"username"`
 	Password     string `mapstructure:"password"`
 	PasswordFile string `mapstructure:"password_file"`
+}
+
+// ServiceAccountDef declares a service account that builtin auth keeps as
+// declared, with the key in api_key_file as its only API key.
+type ServiceAccountDef struct {
+	Name            string   `mapstructure:"name"`
+	Description     string   `mapstructure:"description"`
+	Role            string   `mapstructure:"role"`
+	AllowedSurfaces []string `mapstructure:"allowed_surfaces"`
+	APIKeyFile      string   `mapstructure:"api_key_file"`
+	// APIKey receives the content of APIKeyFile. The key has no inline form.
+	APIKey string `mapstructure:"-"`
 }
 
 // AuthOIDCDef configures OIDC authentication.

@@ -720,6 +720,8 @@ export const baseGerman = {
   'End of queued items': 'Ende der wartenden Einträge',
   'End of results': 'Ende der Ergebnisse',
   Endpoint: 'Endpunkt',
+  'Adds this run to the queue so it starts when capacity is available. Uncheck to start it immediately.':
+    'Fügt diesen Lauf der Warteschlange hinzu, sodass er startet, sobald Kapazität verfügbar ist. Haken entfernen, um ihn sofort zu starten.',
   Enqueue: 'Einreihen',
   'Enqueue workflow': 'Ablauf einreihen',
   'Enqueuing...': 'Wird eingereiht …',
@@ -3651,6 +3653,8 @@ export const baseGerman = {
   'No expiry': 'Kein Ablauf',
   "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
     'Beim Setzen des Ablaufs des alten Schlüssels kam keine Antwort, daher ist offen, ob er abläuft. Prüfen Sie den alten Schlüssel und löschen Sie ihn, sobald der neue verwendet wird.',
+  'auth.builtin.service_accounts in the server configuration decides this account and its key. Here it can only be disabled and enabled.':
+    'auth.builtin.service_accounts in der Serverkonfiguration legt dieses Konto und seinen Schlüssel fest. Hier lässt es sich nur abschalten und einschalten.',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a

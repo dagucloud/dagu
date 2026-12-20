@@ -43,6 +43,7 @@ import {
   AccessSummary,
   AccountState,
   KeyExpiry,
+  ManagedBadge,
   NoPermission,
   orFailure,
   refusalMessage,
@@ -194,6 +195,10 @@ function AccountView({
     );
   };
 
+  // The server configuration decides everything of a managed account but
+  // whether it is disabled, and refuses every other change.
+  const managed = Boolean(account?.managedBy);
+
   if (forbidden) return <NoPermission />;
 
   if (notFound) {
@@ -233,23 +238,35 @@ function AccountView({
                 <span className="text-sm font-normal">
                   <AccountState disabled={account.disabled} />
                 </span>
+                <ManagedBadge managedBy={account.managedBy} />
               </h1>
               {account.description && (
                 <p className="whitespace-normal break-words text-sm text-muted-foreground">
                   {account.description}
                 </p>
               )}
+              {managed && (
+                <p className="whitespace-normal break-words text-xs text-muted-foreground">
+                  <I18nText
+                    text={
+                      'auth.builtin.service_accounts in the server configuration decides this account and its key. Here it can only be disabled and enabled.'
+                    }
+                  />
+                </p>
+              )}
             </div>
             <div className="flex shrink-0 gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-8"
-                onClick={() => setEditing(true)}
-              >
-                <Pencil className="h-4 w-4 mr-1.5" />
-                <I18nText text={'Edit'} />
-              </Button>
+              {!managed && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8"
+                  onClick={() => setEditing(true)}
+                >
+                  <Pencil className="h-4 w-4 mr-1.5" />
+                  <I18nText text={'Edit'} />
+                </Button>
+              )}
               {account.disabled ? (
                 <Button
                   size="sm"
@@ -271,15 +288,17 @@ function AccountView({
                   <I18nText text={'Disable'} />
                 </Button>
               )}
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-8 text-destructive"
-                onClick={() => setDeleting(true)}
-              >
-                <Trash2 className="h-4 w-4 mr-1.5" />
-                <I18nText text={'Delete'} />
-              </Button>
+              {!managed && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8 text-destructive"
+                  onClick={() => setDeleting(true)}
+                >
+                  <Trash2 className="h-4 w-4 mr-1.5" />
+                  <I18nText text={'Delete'} />
+                </Button>
+              )}
             </div>
           </div>
 
@@ -294,15 +313,17 @@ function AccountView({
             <h2 className="text-sm font-semibold">
               <I18nText text={'API Keys'} />
             </h2>
-            <Button
-              size="sm"
-              variant="primary"
-              className="h-8"
-              onClick={() => setKeyDialog(null)}
-            >
-              <Plus className="h-4 w-4 mr-1.5" />
-              <I18nText text={'Create key'} />
-            </Button>
+            {!managed && (
+              <Button
+                size="sm"
+                variant="primary"
+                className="h-8"
+                onClick={() => setKeyDialog(null)}
+              >
+                <Plus className="h-4 w-4 mr-1.5" />
+                <I18nText text={'Create key'} />
+              </Button>
+            )}
           </div>
 
           <div className="card-obsidian overflow-auto">
@@ -385,42 +406,46 @@ function AccountView({
                         <KeyExpiry apiKey={key} />
                       </TableCell>
                       <TableCell>
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              aria-label={ts('Actions for {name}', {
-                                name: key.name,
-                              })}
-                            >
-                              <MoreHorizontal className="h-4 w-4" />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
-                            <DropdownMenuItem onClick={() => setKeyDialog(key)}>
-                              <Pencil className="h-4 w-4 mr-2" />
-                              <I18nText text={'Edit'} />
-                            </DropdownMenuItem>
-                            {/* An expired key has nothing left to hand
-                                over; Create key replaces it. */}
-                            {!key.expired && (
-                              <DropdownMenuItem
-                                onClick={() => setRotatingKey(key)}
+                        {!managed && (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                aria-label={ts('Actions for {name}', {
+                                  name: key.name,
+                                })}
                               >
-                                <RotateCw className="h-4 w-4 mr-2" />
-                                <I18nText text={'Rotate'} />
+                                <MoreHorizontal className="h-4 w-4" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuItem
+                                onClick={() => setKeyDialog(key)}
+                              >
+                                <Pencil className="h-4 w-4 mr-2" />
+                                <I18nText text={'Edit'} />
                               </DropdownMenuItem>
-                            )}
-                            <DropdownMenuItem
-                              onClick={() => setDeletingKey(key)}
-                              className="text-destructive"
-                            >
-                              <Trash2 className="h-4 w-4 mr-2" />
-                              <I18nText text={'Delete'} />
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
+                              {/* An expired key has nothing left to hand
+                                over; Create key replaces it. */}
+                              {!key.expired && (
+                                <DropdownMenuItem
+                                  onClick={() => setRotatingKey(key)}
+                                >
+                                  <RotateCw className="h-4 w-4 mr-2" />
+                                  <I18nText text={'Rotate'} />
+                                </DropdownMenuItem>
+                              )}
+                              <DropdownMenuItem
+                                onClick={() => setDeletingKey(key)}
+                                className="text-destructive"
+                              >
+                                <Trash2 className="h-4 w-4 mr-2" />
+                                <I18nText text={'Delete'} />
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        )}
                       </TableCell>
                     </TableRow>
                   ))

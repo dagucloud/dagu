@@ -727,6 +727,8 @@ export const baseFrench = {
   'End of queued items': 'Fin des éléments en file d’attente',
   'End of results': 'Fin des résultats',
   Endpoint: 'Point de terminaison',
+  'Adds this run to the queue so it starts when capacity is available. Uncheck to start it immediately.':
+    'Ajoute cette exécution à la file d’attente afin qu’elle démarre dès qu’une capacité est disponible. Décochez pour la démarrer immédiatement.',
   Enqueue: 'Mettre en file d’attente',
   'Enqueue workflow': 'Mettre le workflow en file d’attente',
   'Enqueuing...': 'Mise en file d’attente…',
@@ -3708,6 +3710,8 @@ export const baseFrench = {
   'No expiry': 'Sans expiration',
   "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
     'Aucune réponse n’est arrivée lors du réglage de l’expiration de l’ancienne clé, elle peut donc expirer ou non. Vérifiez l’ancienne clé et supprimez-la dès que la nouvelle est utilisée.',
+  'auth.builtin.service_accounts in the server configuration decides this account and its key. Here it can only be disabled and enabled.':
+    'auth.builtin.service_accounts dans la configuration du serveur définit ce compte et sa clé. Ici, il peut seulement être désactivé et activé.',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a

@@ -239,15 +239,43 @@ func (srv *Server) resolveStreamProject(ctx context.Context, query url.Values) (
 	if err != nil {
 		return "", ctx, apiErrorText(err)
 	}
-	scope := ""
-	if target != srv.apiV1 {
-		p, ok := srv.projectAPIs.projectOf(target)
-		if !ok {
-			return "", ctx, fmt.Errorf("project %q is unavailable: its stores are not open yet; retry in a few seconds, and see the server log if this persists", name)
-		}
-		scope = p.ID
+	scope, ok := srv.topicScope(target)
+	if !ok {
+		return "", ctx, fmt.Errorf("project %q is unavailable: %w", name, errProjectStoresNotOpen)
 	}
 	return scope, context.WithValue(ctx, streamProjectKey{}, name), nil
+}
+
+// errProjectStoresNotOpen tells that a project resolved before the server
+// opened its stores.
+var errProjectStoresNotOpen = errors.New("its stores are not open yet; retry in a few seconds, and see the server log if this persists")
+
+// topicScope returns the scope of the live-update topics of the project
+// whose API is target: empty for the default project and while projects
+// are off, and the project's ID otherwise. It reports false while the
+// server has not opened the project's stores.
+func (srv *Server) topicScope(target *apiv1.API) (string, bool) {
+	if target == srv.apiV1 {
+		return "", true
+	}
+	p, ok := srv.projectAPIs.projectOf(target)
+	if !ok {
+		return "", false
+	}
+	return p.ID, true
+}
+
+// watchMCPTopic opens a watch of topic among the live-update topics of the
+// project whose API is target, for the MCP tool that waits for a change.
+func (srv *Server) watchMCPTopic(target *apiv1.API, topic string) (*sse.TopicWatch, error) {
+	if srv.sseMultiplexer == nil {
+		return nil, errors.New("live updates are not running yet; retry in a few seconds")
+	}
+	scope, ok := srv.topicScope(target)
+	if !ok {
+		return nil, fmt.Errorf("the project is unavailable: %w", errProjectStoresNotOpen)
+	}
+	return srv.sseMultiplexer.WatchTopic(scope, topic)
 }
 
 // recheckStream checks that the stream of ctx still authenticates its

@@ -19,7 +19,7 @@ Use dagu_execute for start, enqueue, retry, and stop. retry and stop are actions
 When a run waits for a person, dagu_execute action=approve, reject, or push_back decides the waiting step that dagu_read target=run lists.
 To add a worker on another host, an admin uses dagu_execute action=add_worker, first without address; dagu://reference/execute-tool gives the steps.
 MCP Apps hosts can render run-related dagu_read and dagu_execute results in Dagu's interactive run inspector.
-To follow a run to completion, pass wait=true to dagu_execute, or read the returned dagu://runs/... resource, or subscribe to it to receive a resource update notification when the run reaches a terminal state or stops at a waiting checkpoint.
+To follow a run, call dagu_watch with the run and the version of its last result as since: it returns when the run or one of its steps changes, as when a child run that a step calls ends or waits for a person. To wait for a run's end, pass wait=true to dagu_execute, or subscribe to the returned dagu://runs/... resource to receive a resource update notification when the run reaches a terminal state or stops at a waiting checkpoint.
 When Dagu misbehaves or its errors or references mislead, read dagu_read target=reference name=feedback before drafting an issue.`
 
 const issuesURL = "https://github.com/dagucloud/dagu/issues"
@@ -113,17 +113,19 @@ Authoring rules:
 			description: "The compact Dagu MCP tool surface.",
 			text: `# Dagu MCP tools
 
-The server intentionally exposes three tools.
+The server intentionally exposes four tools.
 
 - dagu_read: read DAGs, DAG specs, DAG default profiles, Wiki pages, skills, DAG-runs, failure diagnosis, logs, list views, node inventories, connections, and reference resources.
 - dagu_change: preview or apply DAG YAML, DAG default profile, workspace-aware Wiki, and skill changes.
 - dagu_execute: start, enqueue, retry, or stop a DAG-run, approve, reject, or push back a step that waits for a person, or add a worker on another host.
+- dagu_watch: wait until a DAG-run, a child run, a DAG, or a DAG's YAML changes, instead of polling dagu_read.
 
 Detailed tool references:
 
 - dagu://reference/read-tool: dagu_read inputs, targets, URI mode, query parameters, outputs, and errors.
 - dagu://reference/change-tool: dagu_change preview and apply contract for DAG YAML, DAG profiles, Wiki, and skill changes.
 - dagu://reference/execute-tool: dagu_execute start, enqueue, retry, stop, approve, reject, push_back, and add_worker contract.
+- dagu://reference/watch-tool: dagu_watch inputs, versions, waiting, outputs, and errors.
 - dagu://reference/apps: interactive run inspector behavior for MCP Apps hosts.
 
 Use dagu_execute action=retry with name and dagRunId for retry. Add stepName and the owning subDAGRunId to target a nested step, or dryRun=true to preview a step retry. Use action=stop with name and dagRunId for stop. Use action=start or action=enqueue with targetType=dag for a stored DAG, or targetType=inline_spec with spec for an ad hoc run. Use action=approve, reject, or push_back with name, dagRunId, stepName, and the attemptId read from the run to decide a step waiting for a person.`,
@@ -357,6 +359,47 @@ Errors:
 - An add_worker error carries reason, a stable name such as no_coordinator, older_coordinator, coordinator_refused, coordinator_conflict, or retry_later, when the REST API gives one; after retry_later, call again shortly. Branch on reason, not message.`,
 		},
 		{
+			topic:       "watch-tool",
+			uri:         "dagu://reference/watch-tool",
+			name:        "dagu_mcp_watch_tool_reference",
+			title:       "Dagu MCP watch tool",
+			description: "Detailed dagu_watch input, output, and error reference.",
+			text: `# dagu_watch reference
+
+Purpose: wait until a dagu_read result changes, instead of polling dagu_read.
+
+Fields:
+
+- target: run, dag, or dag_spec, read as dagu_read reads it. Omit with uri.
+- name: DAG name. Required with target.
+- dagRunId: for run, the DAG-run ID of the run, or of the root run of subRunId. latest is refused: watch the run it names.
+- subRunId: for run, a child run under the root run that name and dagRunId identify.
+- uri: instead of target and its fields, the dagu:// URI of a run (dagu://runs/{name}/{dagRunId}), a child run (dagu://runs/{name}/{dagRunId}/sub/{subRunId}), or a DAG spec (dagu://dags/{name}/spec). Watch a DAG with target=dag.
+- since: the version of an earlier dagu_watch result.
+- waitTimeoutSeconds: maximum seconds to wait, from 1 to 300. Defaults to 60.
+
+Behavior:
+
+- The call reads the target as dagu_read does. When since is omitted or differs from the version of the result, it returns the result at once.
+- Otherwise it waits. Each time the server's live updates report that the target may have changed, it reads the target again, and it returns as soon as the version differs from since. At the timeout it returns changed=false.
+- version identifies a result: equal results have equal versions. Pass the version of the last result as since to wait for the next change.
+- Reads of one call start at least one second apart. At the timeout, a call whose live updates reported a possible change since its last read reads the target once more.
+- A run's result holds the states of its own steps, not of its child runs. A step that calls a child run changes once that child run as a whole ends or waits for a person: a child run that keeps other steps running does so only after they end, and a parallel step only once all its child runs have.
+- To follow a child run's own steps, watch it with subRunId.
+
+Output:
+
+- A result that changed is the dagu_read output, with target, data, references, and uri, plus changed=true and version. A call without since returns changed=true.
+- At the timeout, output has changed=false and version, and the target, uri, and references of the dagu_read output, without data.
+
+Errors:
+
+- invalid_tool_input for malformed or unknown fields, a dagRunId of latest, library, or a waitTimeoutSeconds outside 1 to 300.
+- unsupported_read_target for a target other than run, dag, and dag_spec, and unsupported_resource for a URI other than that of a run, a child run, or a DAG spec.
+- resource_not_found and the other dagu_read errors when the read fails.
+- resource_unavailable when live updates cannot follow the target, as while the server shuts down or after the project became unavailable.`,
+		},
+		{
 			topic:       "notifications",
 			uri:         "dagu://reference/notifications",
 			name:        "dagu_notifications_reference",
@@ -368,7 +411,7 @@ dagu_execute returns resource links for the DAG-run and logs when a run can be i
 
 Clients that support MCP resource subscriptions can subscribe to the dagu://runs/{name}/{dagRunId} resource. Dagu sends a resource update notification when the run reaches a terminal state: success, failed, aborted, partial success, or rejected. Dagu also notifies when the run stops at a waiting checkpoint, and keeps watching so the later terminal state is notified too.
 
-Clients without resource subscription support have two options: pass wait=true to dagu_execute to wait for the result inside the tool call, or poll dagu_read target=run with the same name and dagRunId.`,
+Clients without resource subscription support have two options: pass wait=true to dagu_execute to wait for the result inside the tool call, or call dagu_watch target=run with the same name and dagRunId, which returns at each change of the run.`,
 		},
 		{
 			topic:       "feedback",

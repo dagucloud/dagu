@@ -214,6 +214,9 @@ func TestToolArgsRoundTrip(t *testing.T) {
 			registry, err := newRegistryOfDAGs(runctx.NewContext(context.Background(), parent, "run-1", "/tmp/log"), []string{"tool"})
 			require.NoError(t, err)
 			schema := registry.ToLLMTools()[0].Function.Parameters["properties"].(map[string]any)
+			if name != "None" {
+				require.NotEmpty(t, schema)
+			}
 
 			for _, value := range values {
 				args := map[string]any{}

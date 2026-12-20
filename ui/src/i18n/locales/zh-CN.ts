@@ -692,6 +692,8 @@ export const baseChinese = {
   'End of queued items': '队列项末尾',
   'End of results': '结果末尾',
   Endpoint: '端点',
+  'Adds this run to the queue so it starts when capacity is available. Uncheck to start it immediately.':
+    '将此运行加入队列，以便在有可用容量时启动。取消勾选可立即启动。',
   Enqueue: '入队',
   'Enqueue workflow': '将工作流加入队列',
   'Enqueuing...': '正在加入队列...',
@@ -3499,6 +3501,8 @@ export const baseChinese = {
   'No expiry': '永不过期',
   "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
     '设置旧密钥过期时间时没有收到响应，因此无法确定它是否会过期。请检查旧密钥，并在新密钥投入使用后将其删除。',
+  'auth.builtin.service_accounts in the server configuration decides this account and its key. Here it can only be disabled and enabled.':
+    '此账号及其密钥由服务器配置中的 auth.builtin.service_accounts 定义。此处只能禁用和启用。',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a

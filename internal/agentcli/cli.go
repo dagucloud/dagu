@@ -30,6 +30,9 @@ type CLI struct {
 	// Model runs the CLI on a model connection, or is nil when the CLI has
 	// no adapter for one (Spec 093 "CLIs").
 	Model *ModelAdapter
+	// Telemetry reads the usage of the CLI on its own sign-in, or is nil
+	// when Dagu reads none (Spec 093 "Runs").
+	Telemetry *Telemetry
 	// MCP gives the CLI loopback MCP servers, or is nil when it takes none.
 	MCP *MCP
 	// Agent drives the CLI as the agent of an agent.run step, or is nil
@@ -58,6 +61,9 @@ func define(c CLI) {
 	}
 	if m := c.Model; m != nil && (len(m.Protocols) == 0 || m.Environ == nil) {
 		panic(fmt.Sprintf("agentcli: the model adapter of CLI %q is incomplete", c.Name))
+	}
+	if t := c.Telemetry; t != nil && (t.Usage == nil || t.Environ == nil && t.Args == nil) {
+		panic(fmt.Sprintf("agentcli: the telemetry of CLI %q is incomplete", c.Name))
 	}
 	if m := c.MCP; m != nil && (m.Prefix == nil || m.MaxToolName <= 0 ||
 		m.Harness != nil && (m.Deliver == nil || m.Harness.Approve == nil)) {

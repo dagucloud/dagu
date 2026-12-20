@@ -2409,6 +2409,68 @@ func TestRunner(t *testing.T) {
 		require.True(t, ok, "output variable not found")
 		require.Equal(t, "RESULT=output_attempt_3_success", output, "expected final output, got %q", output)
 	})
+	t.Run("RetryStructuredOutput", func(t *testing.T) {
+		t.Parallel()
+		// The first attempt writes "boom" to stdout and stderr and fails. The
+		// retry writes {"attempt":"2"}, which alone must be published.
+		const (
+			failCommand = iota
+			failOutputFile
+			failDecode // the only failure that reads the output
+		)
+		stdoutJSON := ir.StepOutputEntry{From: ir.StepOutputSourceStdout, Decode: ir.StepOutputDecodeJSON, Select: ".attempt"}
+		stderrJSON := ir.StepOutputEntry{From: ir.StepOutputSourceStderr, Decode: ir.StepOutputDecodeJSON, Select: ".attempt"}
+		for _, tc := range []struct {
+			name  string
+			entry ir.StepOutputEntry
+			fail  int
+			want  string
+		}{
+			{name: "StdoutJSON", entry: stdoutJSON, fail: failCommand, want: `{"result":"2"}`},
+			{name: "StdoutText", entry: ir.StepOutputEntry{From: ir.StepOutputSourceStdout}, fail: failCommand, want: `{"result":"{\"attempt\":\"2\"}"}`},
+			{name: "StderrText", entry: ir.StepOutputEntry{From: ir.StepOutputSourceStderr}, fail: failCommand, want: `{"result":"{\"attempt\":\"2\"}"}`},
+			{name: "InvalidOutputFile", entry: stdoutJSON, fail: failOutputFile, want: `{"result":"2"}`},
+			{name: "StdoutDecodeFails", entry: stdoutJSON, fail: failDecode, want: `{"result":"2"}`},
+			{name: "StderrDecodeFails", entry: stderrJSON, fail: failDecode, want: `{"result":"2"}`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				r := setupRunner(t)
+				attempt := 0
+				executorType := registerDeclaredOutputExecutor(t, func(ctx context.Context, e *declaredOutputExecutor) error {
+					out := io.MultiWriter(e.stdout, e.stderr)
+					attempt++
+					if attempt > 1 {
+						_, err := fmt.Fprintf(out, `{"attempt":"%d"}`, attempt)
+						return err
+					}
+					if _, err := fmt.Fprintln(out, "boom"); err != nil {
+						return err
+					}
+					switch tc.fail {
+					case failOutputFile:
+						return os.WriteFile(outputFilePathFromContext(t, ctx), []byte("invalid"), 0o600)
+					case failDecode:
+						return nil
+					default:
+						return errors.New("first attempt failed")
+					}
+				})
+				plan := r.newPlan(t, newStep("flaky",
+					withExecutorType(executorType), withRetryPolicy(1, time.Millisecond),
+					func(step *ir.Step) {
+						step.StructuredOutput = map[string]ir.StepOutputEntry{"result": tc.entry}
+					},
+				))
+
+				result := plan.assertRun(t, ir.Succeeded)
+				state := result.nodeByName(t, "flaky").State()
+				require.Equal(t, 1, state.RetryCount)
+				require.NotNil(t, state.OutputValue)
+				assert.JSONEq(t, tc.want, *state.OutputValue)
+			})
+		}
+	})
 	t.Run("FailedStepWithOutputCapture", func(t *testing.T) {
 		t.Parallel()
 		r := setupRunner(t)

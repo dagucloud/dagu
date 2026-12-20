@@ -743,9 +743,11 @@ func generateAPIKey(bcryptCost int) (*apiKeyParts, error) {
 		return nil, fmt.Errorf("failed to generate random bytes: %w", err)
 	}
 
-	encoded := stringutil.Base58Encode(randomBytes)
-	fullKey := apiKeyPrefix + encoded
+	return hashAPIKey(apiKeyPrefix+stringutil.Base58Encode(randomBytes), bcryptCost)
+}
 
+// hashAPIKey returns the stored parts of fullKey.
+func hashAPIKey(fullKey string, bcryptCost int) (*apiKeyParts, error) {
 	// Store first N characters as prefix for identification
 	var keyPrefix string
 	if len(fullKey) >= apiKeyPrefixLength {
@@ -853,6 +855,7 @@ type UpdateAPIKeyInput struct {
 // UpdateAPIKey updates an existing API key. A change to the access or
 // service account name of a key whose account holds other keys returns
 // auth.ErrServiceAccountHasOtherKeys, since it would change those keys too.
+// A key of a managed account returns auth.ErrServiceAccountManaged.
 func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKeyInput) (*auth.APIKey, error) {
 	if s.apiKeyStore == nil {
 		return nil, ErrAPIKeyNotConfigured
@@ -878,6 +881,9 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKe
 	if stored.AttributionClass == auth.APIKeyAttributionServiceAccount {
 		if account, err = s.serviceAccountStore.GetByID(ctx, stored.ServiceAccountID); err != nil {
 			return nil, err
+		}
+		if isManagedByConfig(account) {
+			return nil, auth.ErrServiceAccountManaged
 		}
 		applyServiceAccount(apiKey, account)
 	}
@@ -962,10 +968,26 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKe
 	return apiKey, nil
 }
 
-// DeleteAPIKey deletes an API key by ID.
+// DeleteAPIKey deletes an API key by ID. A key of a managed account returns
+// auth.ErrServiceAccountManaged.
 func (s *Service) DeleteAPIKey(ctx context.Context, id string) error {
 	if s.apiKeyStore == nil {
 		return ErrAPIKeyNotConfigured
+	}
+	key, err := s.apiKeyStore.GetByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if key = auth.NormalizeAPIKeyMetadata(key); key.AttributionClass == auth.APIKeyAttributionServiceAccount {
+		// A key whose account is missing has no manager.
+		account, err := s.serviceAccountStore.GetByID(ctx, key.ServiceAccountID)
+		switch {
+		case errors.Is(err, auth.ErrServiceAccountNotFound):
+		case err != nil:
+			return err
+		case isManagedByConfig(account):
+			return auth.ErrServiceAccountManaged
+		}
 	}
 	return s.apiKeyStore.Delete(ctx, id)
 }
@@ -1010,15 +1032,8 @@ func (s *Service) validateLegacyAPIKey(ctx context.Context, keySecret, digest st
 		return nil, fmt.Errorf("failed to list legacy API keys: %w", err)
 	}
 
-	candidatePrefix := keySecret
-	if len(candidatePrefix) > apiKeyPrefixLength {
-		candidatePrefix = candidatePrefix[:apiKeyPrefixLength]
-	}
 	for _, key := range keys {
-		if key.KeyDigest != "" || key.KeyPrefix != candidatePrefix {
-			continue
-		}
-		if err := bcrypt.CompareHashAndPassword([]byte(key.KeyHash), []byte(keySecret)); err != nil {
+		if !matchesLegacyAPIKey(key, keySecret) {
 			continue
 		}
 
@@ -1031,6 +1046,13 @@ func (s *Service) validateLegacyAPIKey(ctx context.Context, keySecret, digest st
 	}
 
 	return nil, ErrInvalidAPIKey
+}
+
+// matchesLegacyAPIKey reports whether key, stored without a digest, is
+// fullKey.
+func matchesLegacyAPIKey(key *auth.APIKey, fullKey string) bool {
+	return key.KeyDigest == "" && key.KeyPrefix == fullKey[:min(len(fullKey), apiKeyPrefixLength)] &&
+		bcrypt.CompareHashAndPassword([]byte(key.KeyHash), []byte(fullKey)) == nil
 }
 
 // finishAPIKeyValidation checks the expiry and the owner of a found key. A

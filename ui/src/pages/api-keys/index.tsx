@@ -40,7 +40,11 @@ import { useCallback, useContext, useEffect, useState } from 'react';
 import { ConnectAgentDialog } from '@/features/mcp-clients/ConnectAgentDialog';
 import { APIKeyFormModal } from './APIKeyFormModal';
 import { surfaceLabel } from './keyForm';
-import { KeyExpiry, serviceAccountPath } from '../service-accounts/shared';
+import {
+  KeyExpiry,
+  ManagedBadge,
+  serviceAccountPath,
+} from '../service-accounts/shared';
 import { KeyDialog, RotateKeyDialog } from '../service-accounts/dialogs';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -481,6 +485,7 @@ function APIKeysList() {
                           {attributionLabel(key)}
                         </span>
                       )}
+                      <ManagedBadge managedBy={key.serviceAccountManagedBy} />
                     </div>
                   </TableCell>
                   <TableCell>
@@ -502,44 +507,49 @@ function APIKeysList() {
                     <KeyExpiry apiKey={key} />
                   </TableCell>
                   <TableCell>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon">
-                          <MoreHorizontal className="h-4 w-4" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        {/* A service-account key from a node older than
+                    {/* The server configuration decides a managed key. */}
+                    {!key.serviceAccountManagedBy && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="ghost" size="icon">
+                            <MoreHorizontal className="h-4 w-4" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          {/* A service-account key from a node older than
                             service accounts names no account; that node
                             edits it. */}
-                        {(!isServiceAccountKey(key) ||
-                          key.serviceAccountId) && (
-                          <DropdownMenuItem onClick={() => setEditingKey(key)}>
-                            <Pencil className="h-4 w-4 mr-2" />
-                            <I18nText text={'Edit'} />
-                          </DropdownMenuItem>
-                        )}
-                        {/* Rotate keeps the subject, which only a service
-                            account's keys share. */}
-                        {isServiceAccountKey(key) &&
-                          key.serviceAccountId &&
-                          !key.expired && (
+                          {(!isServiceAccountKey(key) ||
+                            key.serviceAccountId) && (
                             <DropdownMenuItem
-                              onClick={() => setRotatingKey(key)}
+                              onClick={() => setEditingKey(key)}
                             >
-                              <RotateCw className="h-4 w-4 mr-2" />
-                              <I18nText text={'Rotate'} />
+                              <Pencil className="h-4 w-4 mr-2" />
+                              <I18nText text={'Edit'} />
                             </DropdownMenuItem>
                           )}
-                        <DropdownMenuItem
-                          onClick={() => setDeletingKey(key)}
-                          className="text-destructive"
-                        >
-                          <Trash2 className="h-4 w-4 mr-2" />
-                          <I18nText text={'Revoke'} />
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                          {/* Rotate keeps the subject, which only a service
+                            account's keys share. */}
+                          {isServiceAccountKey(key) &&
+                            key.serviceAccountId &&
+                            !key.expired && (
+                              <DropdownMenuItem
+                                onClick={() => setRotatingKey(key)}
+                              >
+                                <RotateCw className="h-4 w-4 mr-2" />
+                                <I18nText text={'Rotate'} />
+                              </DropdownMenuItem>
+                            )}
+                          <DropdownMenuItem
+                            onClick={() => setDeletingKey(key)}
+                            className="text-destructive"
+                          >
+                            <Trash2 className="h-4 w-4 mr-2" />
+                            <I18nText text={'Revoke'} />
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
                   </TableCell>
                 </TableRow>
               ))

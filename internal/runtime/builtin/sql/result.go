@@ -4,6 +4,7 @@
 package sql
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/csv"
 	"encoding/json"
@@ -11,6 +12,8 @@ import (
 	"io"
 	"strconv"
 	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
 )
 
 // JSON formatting constants
@@ -62,7 +65,7 @@ func (w *JSONLWriter) WriteRow(values []any) error {
 		}
 	}
 
-	data, err := json.Marshal(row)
+	data, err := jsonutil.MarshalUnescaped(row)
 	if err != nil {
 		return fmt.Errorf("failed to marshal row: %w", err)
 	}
@@ -135,10 +138,15 @@ func (w *JSONWriter) Flush() error {
 
 // Close writes the accumulated JSON array.
 func (w *JSONWriter) Close() error {
-	data, err := json.MarshalIndent(w.rows, "", jsonIndent)
+	data, err := jsonutil.MarshalUnescaped(w.rows)
 	if err != nil {
 		return fmt.Errorf("failed to marshal rows: %w", err)
 	}
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, data, "", jsonIndent); err != nil {
+		return fmt.Errorf("failed to marshal rows: %w", err)
+	}
+	data = indented.Bytes()
 
 	if _, err := w.w.Write(data); err != nil {
 		return err

@@ -855,3 +855,72 @@ func TestToolCallArguments_PreserveLargeIntegers(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(body), `"order_id":9007199254740993`)
 }
+
+func TestToolCallsAndResponses_AvoidNullJSONObjects(t *testing.T) {
+	t.Parallel()
+
+	// Gemini may omit "args" on zero-argument function calls.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"get_time"}}]},"finishReason":"STOP"}]}`)
+	}))
+	defer server.Close()
+
+	provider, err := New(llm.Config{APIKey: "test-key", BaseURL: server.URL})
+	require.NoError(t, err)
+
+	resp, err := provider.Chat(context.Background(), &llm.ChatRequest{
+		Model:    "gemini-2.5-flash",
+		Messages: []llm.Message{{Role: llm.RoleUser, Content: "what time is it?"}},
+	})
+	require.NoError(t, err)
+	require.Len(t, resp.ToolCalls, 1)
+	assert.Equal(t, `{}`, resp.ToolCalls[0].Function.Arguments)
+
+	concrete, ok := provider.(*Provider)
+	require.True(t, ok)
+
+	body, err := concrete.buildRequestBody(&llm.ChatRequest{
+		Model: "gemini-2.5-flash",
+		Messages: []llm.Message{
+			{Role: llm.RoleUser, Content: "run tools"},
+			{
+				Role: llm.RoleAssistant,
+				ToolCalls: []llm.ToolCall{
+					{ID: "call_empty", Type: "function", Function: llm.ToolCallFunction{Name: "get_time", Arguments: ""}},
+					{ID: "call_null", Type: "function", Function: llm.ToolCallFunction{Name: "get_date", Arguments: "null"}},
+				},
+			},
+			{Role: llm.RoleTool, ToolCallID: "call_empty", Content: "null"},
+			{Role: llm.RoleTool, ToolCallID: "call_null", Content: `{"ok":true}`},
+		},
+	})
+	require.NoError(t, err)
+
+	var payload struct {
+		Contents []struct {
+			Role  string `json:"role"`
+			Parts []struct {
+				FunctionCall *struct {
+					Name string          `json:"name"`
+					Args json.RawMessage `json:"args"`
+				} `json:"functionCall"`
+				FunctionResponse *struct {
+					Name     string          `json:"name"`
+					Response json.RawMessage `json:"response"`
+				} `json:"functionResponse"`
+			} `json:"parts"`
+		} `json:"contents"`
+	}
+	require.NoError(t, json.Unmarshal(body, &payload))
+	require.Len(t, payload.Contents, 3)
+
+	// Assistant tool calls must send {} instead of null for empty and "null" arguments.
+	require.Len(t, payload.Contents[1].Parts, 2)
+	assert.JSONEq(t, `{}`, string(payload.Contents[1].Parts[0].FunctionCall.Args))
+	assert.JSONEq(t, `{}`, string(payload.Contents[1].Parts[1].FunctionCall.Args))
+
+	// Tool response "null" must stay wrapped in an object rather than becoming JSON null.
+	require.Len(t, payload.Contents[2].Parts, 2)
+	assert.JSONEq(t, `{"result":"null"}`, string(payload.Contents[2].Parts[0].FunctionResponse.Response))
+	assert.JSONEq(t, `{"ok":true}`, string(payload.Contents[2].Parts[1].FunctionResponse.Response))
+}

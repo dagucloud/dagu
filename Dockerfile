@@ -120,6 +120,10 @@ RUN set -eux; \
 # Delete the default ubuntu user if it exists
 RUN userdel -f ubuntu || true
 
+# The base image ships Canonical's pebble service manager, which Dagu does
+# not use. No package owns it, so apt upgrades never patch its Go runtime.
+RUN rm -rf /usr/bin/pebble /var/lib/pebble
+
 # Create the DAGU_HOME directory and set permissions
 RUN mkdir -p "${DAGU_HOME}" && \
     chown "${USER_UID}:${USER_GID}" "${DAGU_HOME}" && \

@@ -247,14 +247,21 @@ func (svc *Service) readTool(ctx context.Context, req *mcpsdk.CallToolRequest) (
 		return svc.readToolImpl(ctx, input)
 	})
 	if err != nil {
-		readErr := classifyReadToolError(input, err)
-		if readErr.Details == nil && isDAGNotFound(err) && scopeErr == nil && !isSkillReadTarget(input.Target) {
-			readErr.Details = svc.didYouMeanDetails(scoped, input.Name)
-		}
-		return readErrorResult(readErr), nil
+		return readErrorResult(svc.readFailure(scoped, input, err, scopeErr == nil)), nil
 	}
 	result.StructuredContent = output
 	return result, nil
+}
+
+// readFailure classifies err, the failure of a read of input in the project
+// that ctx addresses. A missing DAG carries close names when resolved
+// reports that the project resolved.
+func (svc *Service) readFailure(ctx context.Context, input readInput, err error, resolved bool) *readToolError {
+	readErr := classifyReadToolError(input, err)
+	if readErr.Details == nil && isDAGNotFound(err) && resolved && !isSkillReadTarget(input.Target) {
+		readErr.Details = svc.didYouMeanDetails(ctx, input.Name)
+	}
+	return readErr
 }
 
 // readScope returns ctx addressing the project input reads while projects

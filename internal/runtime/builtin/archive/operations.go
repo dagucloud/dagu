@@ -347,8 +347,14 @@ func (e *executorImpl) runCreate(ctx context.Context) error {
 		return wrapError(ErrCreate, err)
 	}
 
+	// An archive from an earlier run may sit inside the source; it is not
+	// packed into the archive that replaces it.
+	destInfo, _ := os.Stat(e.destPath)
 	filtered := make([]archives.FileInfo, 0, len(files))
 	for _, f := range files {
+		if destInfo != nil && os.SameFile(f.FileInfo, destInfo) {
+			continue
+		}
 		pathInArchive := filepath.ToSlash(f.NameInArchive)
 		if pathInArchive == "" {
 			pathInArchive = filepath.Base(f.Name())

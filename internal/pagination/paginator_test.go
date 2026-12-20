@@ -60,4 +60,16 @@ func TestPaginatedResult(t *testing.T) {
 	empty := NewPaginatedResult[int](nil, 0, Paginator{})
 	require.Empty(t, empty.Items)
 	require.Equal(t, 1, empty.TotalPages)
+
+	emptyPerPageOne := NewPaginatedResult[int](nil, 0, NewPaginator(1, 1))
+	require.Empty(t, emptyPerPageOne.Items)
+	require.Equal(t, 1, emptyPerPageOne.TotalPages)
+	require.Equal(t, 1, emptyPerPageOne.NextPage)
+	require.False(t, emptyPerPageOne.HasNextPage)
+
+	negativeTotal := NewPaginatedResult[int](nil, -5, NewPaginator(1, 1))
+	require.Equal(t, 0, negativeTotal.TotalCount)
+	require.Equal(t, 1, negativeTotal.TotalPages)
+	require.Equal(t, 1, negativeTotal.NextPage)
+	require.False(t, negativeTotal.HasNextPage)
 }
