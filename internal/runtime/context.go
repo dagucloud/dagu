@@ -130,6 +130,8 @@ var (
 	WithRunStateStore = runctx.WithRunStateStore
 	// WithStateStore sets the persistent DAG state store.
 	WithStateStore = runctx.WithStateStore
+	// WithConversations sets the store of the agent conversations.
+	WithConversations = runctx.WithConversations
 	// WithMaterializationStore sets the build materialization store.
 	WithMaterializationStore = runctx.WithMaterializationStore
 	// WithNodeSelector sets where steps with nodes find their nodes.

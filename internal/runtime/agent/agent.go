@@ -106,6 +106,8 @@ type Agent struct {
 
 	// stateStore is the persistent state store shared across DAG runs.
 	stateStore dagrun.StateStore
+	// conversations keeps the agent conversations of the chat steps.
+	conversations dagrun.ConversationStore
 
 	// materializationStore coordinates build file materializations.
 	materializationStore build.MaterializationStore
@@ -475,6 +477,8 @@ type Options struct {
 	RunStateStore runstate.Store
 	// StateStore is the persistent state store shared across DAG runs.
 	StateStore dagrun.StateStore
+	// Conversations keeps the agent conversations of the chat steps.
+	Conversations dagrun.ConversationStore
 	// MaterializationStore coordinates build file materializations.
 	MaterializationStore build.MaterializationStore
 	// SecretStore resolves local registry refs and runtime profile secrets.
@@ -635,6 +639,7 @@ func New(
 		dagLoader:                dagLoader,
 		runStateStore:            opts.RunStateStore,
 		stateStore:               opts.StateStore,
+		conversations:            opts.Conversations,
 		materializationStore:     opts.MaterializationStore,
 		secretStore:              opts.SecretStore,
 		secretReferenceResolver:  secretReferenceResolverForDAG(dag, opts),
@@ -1074,6 +1079,9 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	}
 	if a.stateStore != nil {
 		contextOpts = append(contextOpts, runtime.WithStateStore(a.stateStore))
+	}
+	if a.conversations != nil {
+		contextOpts = append(contextOpts, runtime.WithConversations(a.conversations))
 	}
 	if a.materializationStore != nil {
 		contextOpts = append(contextOpts, runtime.WithMaterializationStore(a.materializationStore))

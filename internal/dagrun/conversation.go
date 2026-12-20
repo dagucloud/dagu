@@ -177,3 +177,15 @@ const (
 	// TurnPromptMessage is a message that a person sent.
 	TurnPromptMessage TurnPromptSource = "message"
 )
+
+// stepConversationPrefix starts the name of the conversation of a chat step
+// that names none.
+const stepConversationPrefix = "step/"
+
+// StepConversation returns the name of the conversation of the chat step
+// step of the DAG-run dagRun, a step that names no conversation. No two
+// steps of a root DAG-run share it, and every turn and retry of the step
+// continues it.
+func StepConversation(dagRun ir.DAGRunRef, step string) string {
+	return stepConversationPrefix + dagRun.ID + "/" + step
+}

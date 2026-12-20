@@ -75,6 +75,9 @@ type Context struct {
 	CoordinatorCli       dispatch.Dispatcher
 	RunStateStore        runstate.Store
 	StateStore           dagrun.StateStore
+	// Conversations keeps the agent conversations of the run's chat steps
+	// (RFC 040). It is nil where no chat step runs, such as on a worker.
+	Conversations        dagrun.ConversationStore
 	MaterializationStore build.MaterializationStore
 	DAGRunLogDir         string
 	DAGRunArtifactDir    string
@@ -581,6 +584,13 @@ func WithRunStateStore(store runstate.Store) ContextOption {
 func WithStateStore(store dagrun.StateStore) ContextOption {
 	return func(o *contextOptions) {
 		o.StateStore = store
+	}
+}
+
+// WithConversations sets the store of the agent conversations.
+func WithConversations(store dagrun.ConversationStore) ContextOption {
+	return func(o *contextOptions) {
+		o.Conversations = store
 	}
 }
 
