@@ -230,6 +230,32 @@ describe('GitSyncPage', () => {
     );
   });
 
+  // A file deleted here that the repository changed since stays missing on
+  // the server, which refuses its delete without force.
+  it('forces the delete of a deletion in conflict', async () => {
+    const user = userEvent.setup();
+    Object.assign(mocks.useQuery('/sync/status').data.items[0], {
+      status: SyncStatus.missing,
+      previousStatus: SyncStatus.conflict,
+    });
+    renderPage(`?item=${encodeURIComponent(itemID)}`);
+
+    expect(
+      screen.queryByRole('button', { name: 'Publish mine' })
+    ).not.toBeInTheDocument();
+    await user.click(
+      screen.getByRole('button', { name: 'Delete from the repository' })
+    );
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() =>
+      expect(mocks.post).toHaveBeenCalledWith('/sync/items/{itemId}/delete', {
+        params: { path: { itemId: itemID }, query: { remoteNode: 'local' } },
+        body: { message: `Delete ${itemID}`, force: true },
+      })
+    );
+  });
+
   it('batch publishes comma-containing item IDs unchanged', async () => {
     const user = userEvent.setup();
     renderPage();

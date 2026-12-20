@@ -155,6 +155,8 @@ export const gitSyncMessages = defineMessages({
       'Not in the repository yet. Publish it to add it.',
     'Changed here and in the repository by {author} at {commit}':
       'Changed here and in the repository by {author} at {commit}',
+    'Deleted here and changed in the repository by {author} at {commit}':
+      'Deleted here and changed in the repository by {author} at {commit}',
     someone: 'someone',
     earlier: 'earlier',
     'Deleted here {time}. The repository still has it.':
@@ -328,6 +330,8 @@ export const gitSyncMessages = defineMessages({
       '尚未在仓库中。发布即可添加。',
     'Changed here and in the repository by {author} at {commit}':
       '此处已更改，仓库中也由 {author} 在 {commit} 更改',
+    'Deleted here and changed in the repository by {author} at {commit}':
+      '此处已删除，仓库中由 {author} 在 {commit} 更改',
     someone: '某人',
     earlier: '之前',
     'Deleted here {time}. The repository still has it.':
@@ -507,6 +511,8 @@ export const gitSyncMessages = defineMessages({
       'まだリポジトリにありません。公開すると追加されます。',
     'Changed here and in the repository by {author} at {commit}':
       'ここで変更され、リポジトリでも {author} が {commit} で変更しました',
+    'Deleted here and changed in the repository by {author} at {commit}':
+      'ここで削除され、リポジトリでは {author} が {commit} で変更しました',
     someone: '誰か',
     earlier: '以前',
     'Deleted here {time}. The repository still has it.':
@@ -696,6 +702,8 @@ export const gitSyncMessages = defineMessages({
       'Noch nicht im Repository. Veröffentlichen fügt die Datei hinzu.',
     'Changed here and in the repository by {author} at {commit}':
       'Hier geändert und im Repository von {author} in {commit}',
+    'Deleted here and changed in the repository by {author} at {commit}':
+      'Hier gelöscht und im Repository von {author} in {commit} geändert',
     someone: 'jemandem',
     earlier: 'früher',
     'Deleted here {time}. The repository still has it.':
@@ -886,6 +894,8 @@ export const gitSyncMessages = defineMessages({
       'Pas encore dans le dépôt. Publiez-le pour l’ajouter.',
     'Changed here and in the repository by {author} at {commit}':
       'Modifié ici, et dans le dépôt par {author} dans {commit}',
+    'Deleted here and changed in the repository by {author} at {commit}':
+      'Supprimé ici, et modifié dans le dépôt par {author} dans {commit}',
     someone: 'quelqu’un',
     earlier: 'plus tôt',
     'Deleted here {time}. The repository still has it.':
