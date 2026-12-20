@@ -192,7 +192,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 		return err
 	}
 	err = a.outcome(ctx, at, exitCode, waitErr)
-	if turn == nil || !a.exitedOnItsOwn(ctx, waitErr) {
+	if turn == nil {
 		return err
 	}
 	return errors.Join(err, turn.keep(ctx, err == nil, at.reply, at.masker.MaskString))
@@ -741,8 +741,7 @@ func (a *agentHarness) runCLI(ctx context.Context, at *agentAttempt) (exitCode i
 			return 0, nil, fmt.Errorf("harness: failed to create working directory: %w", err)
 		}
 	}
-	cmd.Env = at.turn.environ(cmd.Env)
-	if cmd.Dir, err = at.turn.place(ctx, cmd.Env, cmd.Dir); err != nil {
+	if err := a.placeTurn(ctx, at.turn, cmd); err != nil {
 		a.mu.Unlock()
 		return 0, nil, err
 	}
@@ -778,6 +777,9 @@ func (a *agentHarness) runCLI(ctx context.Context, at *agentAttempt) (exitCode i
 			}
 		}()
 	}
+	// stopped tells that Dagu stopped the CLI, which then did not exit on
+	// its own.
+	stopped := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -787,8 +789,10 @@ func (a *agentHarness) runCLI(ctx context.Context, at *agentAttempt) (exitCode i
 		case <-unreached:
 			// Not a stop of the step: the attempt reports the server.
 			unreached = nil
+			stopped = true
 			_, _ = process.Stop(cmdutil.StopRequest{Intent: cmdutil.ForceTermination()})
 		case waitErr := <-waitDone:
+			at.turn.exit(waitErr, stopped || a.isStopRequested())
 			return exitCodeFromError(waitErr), waitErr, nil
 		}
 	}

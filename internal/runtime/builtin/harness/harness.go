@@ -28,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
@@ -574,7 +575,7 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 	env := runtime.GetEnv(ctx)
 	tw := executor.NewTailWriterWithEncoding(stderr, 0, env.LogEncodingCharset)
 	e.stderrTail = tw
-	args, stdin, err := cfg.buildInvocation(e.effectivePrompt(), e.script)
+	args, stdin, err := cfg.buildInvocation(e.effectivePrompt(), e.turnScript())
 	if err != nil {
 		e.exitCode = 1
 		e.mu.Unlock()
@@ -617,20 +618,14 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 			return nil, fmt.Errorf("harness: failed to create working directory: %w", err)
 		}
 	}
-	cmd.Env = turn.environ(cmd.Env)
-	if cmd.Dir, err = turn.place(ctx, cmd.Env, cmd.Dir); err != nil {
+	if err := e.placeTurn(ctx, turn, cmd); err != nil {
 		e.exitCode = 1
 		_ = cleanupStdoutSpool(stdout)
 		e.mu.Unlock()
 		return nil, err
 	}
 
-	out, err := e.startAndWaitLocked(ctx, cmd, stdout, tw, env.LogEncodingCharset)
-	if keepErr := e.keepHarnessTurn(ctx, turn, out, err); keepErr != nil {
-		e.exitCode = 1
-		_ = cleanupStdoutSpool(out)
-		out, err = nil, errors.Join(err, keepErr)
-	}
+	out, err := e.startAndWaitLocked(ctx, cmd, stdout, tw, env.LogEncodingCharset, turn)
 	// The CLI has exited, so the relay settles the reason that the gateway
 	// gave the latest request, and the relay or the receiver the usage of
 	// every model request, whatever the outcome of the attempt.
@@ -641,12 +636,22 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 	if !conn.meteredUsage() && !usage.settle(ctx) {
 		modelusage.FromContext(ctx).MarkNotReported(cfg.name)
 	}
+	var missed error
 	if err == nil && gateway != nil {
-		if missed := gateway.missed(); missed != nil {
+		missed = gateway.missed()
+	}
+	if turn != nil {
+		masker := masking.NewValueMasker(runSecrets(ctx))
+		if keepErr := turn.keep(ctx, err == nil && missed == nil, turn.reply, masker.MaskString); keepErr != nil {
 			e.exitCode = 1
 			_ = cleanupStdoutSpool(out)
-			return nil, missed
+			return nil, errors.Join(err, missed, keepErr)
 		}
+	}
+	if missed != nil {
+		e.exitCode = 1
+		_ = cleanupStdoutSpool(out)
+		return nil, missed
 	}
 	if err != nil && conn != nil {
 		return out, conn.failed(err, reason)
@@ -1059,7 +1064,7 @@ func sharedContainerHarnessEnv(userEnv map[string]string) []string {
 	return envs
 }
 
-func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, cmd *exec.Cmd, stdout *os.File, tw *executor.TailWriter, logEncoding string) (*os.File, error) {
+func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, cmd *exec.Cmd, stdout *os.File, tw *executor.TailWriter, logEncoding string, turn *chatTurn) (*os.File, error) {
 	process, err := cmdutil.StartManagedProcess(cmd)
 	if err != nil {
 		e.exitCode = exitCodeFromError(err)
@@ -1096,6 +1101,12 @@ func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, cmd *exec.Cmd,
 		_ = cleanupStdoutSpool(stdout)
 		return nil, ctx.Err()
 	case err := <-waitDone:
+		turn.exit(err, e.isStopRequested())
+		if replyErr := turn.readReply(stdout, outputLimit(ctx)); replyErr != nil {
+			e.exitCode = 1
+			_ = cleanupStdoutSpool(stdout)
+			return nil, replyErr
+		}
 		if err != nil {
 			e.exitCode = exitCodeFromError(err)
 			stdoutTail, tailErr := readSpoolTail(stdout, failedStdoutTailLimit, logEncoding)
