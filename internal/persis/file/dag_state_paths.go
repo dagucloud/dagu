@@ -95,7 +95,7 @@ func DAGStatePaths(from, to config.NamespacePaths, keys DAGStateKeys) ([]DAGStat
 	}
 	// The DAG state of the dag and root_dag scopes is kept by DAG name.
 	for _, scope := range []dagrun.StateScope{dagrun.StateScopeDAG, dagrun.StateScopeRootDAG} {
-		prefix := strings.TrimSuffix(store.DAGStateNamespaceIDPrefix(scope, name), "/")
+		prefix := strings.TrimSuffix(store.DAGStateStoreIDPrefix(scope, name), "/")
 		entries = append(entries, rootEntry{&roots.dagState, recordDirPath(strings.Split(prefix, "/")...)})
 	}
 

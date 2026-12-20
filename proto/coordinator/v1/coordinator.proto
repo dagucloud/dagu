@@ -70,7 +70,7 @@ service CoordinatorService {
   // DeleteState removes persistent DAG state.
   rpc DeleteState (DeleteStateRequest) returns (DeleteStateResponse);
 
-  // ListState lists persistent DAG state entries by scope, namespace, and key prefix.
+  // ListState lists persistent DAG state entries by scope, store, and key prefix.
   rpc ListState (ListStateRequest) returns (ListStateResponse);
 
   // GetDAG retrieves a DAG definition (raw YAML spec) from the coordinator's DAG store.
@@ -701,7 +701,7 @@ message RequestCancelResponse {
 
 message StateRef {
   string scope = 1;
-  string namespace = 2;
+  string store = 2;
   string key = 3;
 }
 
@@ -760,7 +760,7 @@ message DeleteStateResponse {
 
 message ListStateRequest {
   string scope = 1;
-  string namespace = 2;
+  string store = 2;
   string key_prefix = 3;
   int32 limit = 4;
   ProjectScope project = 5;

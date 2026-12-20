@@ -1005,12 +1005,46 @@ steps:
 			wantErr: "did not validate",
 		},
 		{
-			name: "RejectStateCustomScopeMissingNamespace",
+			name: "RejectStateCustomScopeMissingStore",
 			spec: `
 steps:
   - action: state.get
     with:
       scope: custom
+      key: cursor
+`,
+			wantErr: "did not validate",
+		},
+		{
+			name: "StateCustomScopeStore",
+			spec: `
+steps:
+  - action: state.get
+    with:
+      scope: custom
+      store: orders
+      key: cursor
+`,
+		},
+		{
+			name: "StateCustomScopeDeprecatedNamespace",
+			spec: `
+steps:
+  - action: state.get
+    with:
+      scope: custom
+      namespace: orders
+      key: cursor
+`,
+		},
+		{
+			name: "RejectStateStoreAndNamespace",
+			spec: `
+steps:
+  - action: state.get
+    with:
+      store: orders
+      namespace: orders
       key: cursor
 `,
 			wantErr: "did not validate",

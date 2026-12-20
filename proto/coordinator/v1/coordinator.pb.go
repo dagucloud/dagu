@@ -6316,7 +6316,7 @@ func (b0 RequestCancelResponse_builder) Build() *RequestCancelResponse {
 type StateRef struct {
 	state         protoimpl.MessageState `protogen:"hybrid.v1"`
 	Scope         string                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	Namespace     string                 `protobuf:"bytes,2,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	Store         string                 `protobuf:"bytes,2,opt,name=store,proto3" json:"store,omitempty"`
 	Key           string                 `protobuf:"bytes,3,opt,name=key,proto3" json:"key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6354,9 +6354,9 @@ func (x *StateRef) GetScope() string {
 	return ""
 }
 
-func (x *StateRef) GetNamespace() string {
+func (x *StateRef) GetStore() string {
 	if x != nil {
-		return x.Namespace
+		return x.Store
 	}
 	return ""
 }
@@ -6372,8 +6372,8 @@ func (x *StateRef) SetScope(v string) {
 	x.Scope = v
 }
 
-func (x *StateRef) SetNamespace(v string) {
-	x.Namespace = v
+func (x *StateRef) SetStore(v string) {
+	x.Store = v
 }
 
 func (x *StateRef) SetKey(v string) {
@@ -6383,9 +6383,9 @@ func (x *StateRef) SetKey(v string) {
 type StateRef_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	Scope     string
-	Namespace string
-	Key       string
+	Scope string
+	Store string
+	Key   string
 }
 
 func (b0 StateRef_builder) Build() *StateRef {
@@ -6393,7 +6393,7 @@ func (b0 StateRef_builder) Build() *StateRef {
 	b, x := &b0, m0
 	_, _ = b, x
 	x.Scope = b.Scope
-	x.Namespace = b.Namespace
+	x.Store = b.Store
 	x.Key = b.Key
 	return m0
 }
@@ -7311,7 +7311,7 @@ func (b0 DeleteStateResponse_builder) Build() *DeleteStateResponse {
 type ListStateRequest struct {
 	state         protoimpl.MessageState `protogen:"hybrid.v1"`
 	Scope         string                 `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	Namespace     string                 `protobuf:"bytes,2,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	Store         string                 `protobuf:"bytes,2,opt,name=store,proto3" json:"store,omitempty"`
 	KeyPrefix     string                 `protobuf:"bytes,3,opt,name=key_prefix,json=keyPrefix,proto3" json:"key_prefix,omitempty"`
 	Limit         int32                  `protobuf:"varint,4,opt,name=limit,proto3" json:"limit,omitempty"`
 	Project       *ProjectScope          `protobuf:"bytes,5,opt,name=project,proto3" json:"project,omitempty"`
@@ -7352,9 +7352,9 @@ func (x *ListStateRequest) GetScope() string {
 	return ""
 }
 
-func (x *ListStateRequest) GetNamespace() string {
+func (x *ListStateRequest) GetStore() string {
 	if x != nil {
-		return x.Namespace
+		return x.Store
 	}
 	return ""
 }
@@ -7391,8 +7391,8 @@ func (x *ListStateRequest) SetScope(v string) {
 	x.Scope = v
 }
 
-func (x *ListStateRequest) SetNamespace(v string) {
-	x.Namespace = v
+func (x *ListStateRequest) SetStore(v string) {
+	x.Store = v
 }
 
 func (x *ListStateRequest) SetKeyPrefix(v string) {
@@ -7437,7 +7437,7 @@ type ListStateRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	Scope     string
-	Namespace string
+	Store     string
 	KeyPrefix string
 	Limit     int32
 	Project   *ProjectScope
@@ -7449,7 +7449,7 @@ func (b0 ListStateRequest_builder) Build() *ListStateRequest {
 	b, x := &b0, m0
 	_, _ = b, x
 	x.Scope = b.Scope
-	x.Namespace = b.Namespace
+	x.Store = b.Store
 	x.KeyPrefix = b.KeyPrefix
 	x.Limit = b.Limit
 	x.Project = b.Project
@@ -13764,10 +13764,10 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\aproject\x18\x05 \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\"I\n" +
 	"\x15RequestCancelResponse\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12\x14\n" +
-	"\x05error\x18\x02 \x01(\tR\x05error\"P\n" +
+	"\x05error\x18\x02 \x01(\tR\x05error\"H\n" +
 	"\bStateRef\x12\x14\n" +
-	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x1c\n" +
-	"\tnamespace\x18\x02 \x01(\tR\tnamespace\x12\x10\n" +
+	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x14\n" +
+	"\x05store\x18\x02 \x01(\tR\x05store\x12\x10\n" +
 	"\x03key\x18\x03 \x01(\tR\x03key\"\x88\x01\n" +
 	"\x11StateUpdateSource\x12\x19\n" +
 	"\bdag_name\x18\x01 \x01(\tR\adagName\x12\x1c\n" +
@@ -13813,10 +13813,10 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\aproject\x18\x02 \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\x125\n" +
 	"\x06caller\x18\x03 \x01(\v2\x1d.coordinator.v1.CallerAttemptR\x06caller\"/\n" +
 	"\x13DeleteStateResponse\x12\x18\n" +
-	"\adeleted\x18\x01 \x01(\bR\adeleted\"\xea\x01\n" +
+	"\adeleted\x18\x01 \x01(\bR\adeleted\"\xe2\x01\n" +
 	"\x10ListStateRequest\x12\x14\n" +
-	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x1c\n" +
-	"\tnamespace\x18\x02 \x01(\tR\tnamespace\x12\x1d\n" +
+	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x14\n" +
+	"\x05store\x18\x02 \x01(\tR\x05store\x12\x1d\n" +
 	"\n" +
 	"key_prefix\x18\x03 \x01(\tR\tkeyPrefix\x12\x14\n" +
 	"\x05limit\x18\x04 \x01(\x05R\x05limit\x126\n" +

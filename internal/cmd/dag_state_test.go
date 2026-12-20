@@ -34,7 +34,7 @@ func TestNewContext_InitializesConfiguredDAGStateStore(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, ctx.Persistence.StateStore)
 
-	ref := dagrun.StateRef{Scope: dagrun.StateScopeDAG, Namespace: "daily-agent", Key: "cursor"}
+	ref := dagrun.StateRef{Scope: dagrun.StateScopeDAG, Store: "daily-agent", Key: "cursor"}
 	value, err := dagrun.NormalizeStateValue([]byte(`{"last_id":123}`))
 	require.NoError(t, err)
 	_, err = ctx.Persistence.StateStore.Put(ctx.Context, ref, value, dagrun.StatePutOptions{})
@@ -91,9 +91,9 @@ steps:
 	require.NoError(t, runStart(ctx, []string{dagFile}))
 
 	got, err := ctx.Persistence.StateStore.Get(ctx.Context, dagrun.StateRef{
-		Scope:     dagrun.StateScopeDAG,
-		Namespace: "state-action-start-test",
-		Key:       "cursor",
+		Scope: dagrun.StateScopeDAG,
+		Store: "state-action-start-test",
+		Key:   "cursor",
 	})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"last_id":123}`, string(got.Value))

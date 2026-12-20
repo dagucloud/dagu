@@ -1223,7 +1223,7 @@ func TestClientStateMutationDoesNotRetryAfterRPCError(t *testing.T) {
 		defer cancel()
 
 		_, err := stateClient.PutState(ctx, &coordinatorv1.PutStateRequest{
-			Ref:   &coordinatorv1.StateRef{Scope: "dag", Namespace: "daily-agent", Key: "cursor"},
+			Ref:   &coordinatorv1.StateRef{Scope: "dag", Store: "daily-agent", Key: "cursor"},
 			Value: []byte(`1`),
 		})
 		require.Error(t, err)
@@ -1272,7 +1272,7 @@ func TestClientStateMutationDoesNotRetryAfterRPCError(t *testing.T) {
 		defer cancel()
 
 		_, err := stateClient.DeleteState(ctx, &coordinatorv1.DeleteStateRequest{
-			Ref: &coordinatorv1.StateRef{Scope: "dag", Namespace: "daily-agent", Key: "cursor"},
+			Ref: &coordinatorv1.StateRef{Scope: "dag", Store: "daily-agent", Key: "cursor"},
 		})
 		require.Error(t, err)
 		assert.Equal(t, int32(1), firstCalls.Load()+secondCalls.Load())
@@ -1284,7 +1284,7 @@ func TestClientStateOperationsUsePinnedCoordinator(t *testing.T) {
 
 	config := coordinator.DefaultConfig()
 
-	ref := &coordinatorv1.StateRef{Scope: "dag", Namespace: "daily-agent", Key: "cursor"}
+	ref := &coordinatorv1.StateRef{Scope: "dag", Store: "daily-agent", Key: "cursor"}
 	entry := &coordinatorv1.StateEntry{Ref: ref, Value: []byte(`1`), Version: 1}
 
 	var firstGets atomic.Int32
@@ -1352,7 +1352,7 @@ func TestClientStateOperationsUsePinnedCoordinator(t *testing.T) {
 	require.NoError(t, err)
 	_, err = stateClient.GetState(ctx, &coordinatorv1.GetStateRequest{Ref: ref})
 	require.NoError(t, err)
-	_, err = stateClient.ListState(ctx, &coordinatorv1.ListStateRequest{Scope: "dag", Namespace: "daily-agent"})
+	_, err = stateClient.ListState(ctx, &coordinatorv1.ListStateRequest{Scope: "dag", Store: "daily-agent"})
 	require.NoError(t, err)
 	_, err = stateClient.DeleteState(ctx, &coordinatorv1.DeleteStateRequest{Ref: ref})
 	require.NoError(t, err)
@@ -1363,12 +1363,12 @@ func TestClientStateOperationsUsePinnedCoordinator(t *testing.T) {
 	assert.True(t, firstCalls == 0 || secondCallCount == 0)
 }
 
-func TestClientStateCoordinatorPinIsDeterministicByNamespaceAcrossClients(t *testing.T) {
+func TestClientStateCoordinatorPinIsDeterministicByStoreAcrossClients(t *testing.T) {
 	t.Parallel()
 
 	config := coordinator.DefaultConfig()
 
-	ref := &coordinatorv1.StateRef{Scope: "dag", Namespace: "daily-agent", Key: "cursor"}
+	ref := &coordinatorv1.StateRef{Scope: "dag", Store: "daily-agent", Key: "cursor"}
 	entry := &coordinatorv1.StateEntry{Ref: ref, Value: []byte(`1`), Version: 1}
 
 	var firstPuts atomic.Int32
@@ -1423,7 +1423,7 @@ func TestClientStatePinnedCoordinatorDoesNotFailOverAfterUnavailable(t *testing.
 
 	config := coordinator.DefaultConfig()
 
-	ref := &coordinatorv1.StateRef{Scope: "dag", Namespace: "daily-agent", Key: "cursor"}
+	ref := &coordinatorv1.StateRef{Scope: "dag", Store: "daily-agent", Key: "cursor"}
 	entry := &coordinatorv1.StateEntry{Ref: ref, Value: []byte(`1`), Version: 1}
 
 	var firstPuts atomic.Int32
@@ -1481,7 +1481,7 @@ func TestClientStatePinnedCoordinatorRefreshesSameCoordinatorEndpoint(t *testing
 
 	config := coordinator.DefaultConfig()
 
-	ref := &coordinatorv1.StateRef{Scope: "dag", Namespace: "daily-agent", Key: "cursor"}
+	ref := &coordinatorv1.StateRef{Scope: "dag", Store: "daily-agent", Key: "cursor"}
 	entry := &coordinatorv1.StateEntry{Ref: ref, Value: []byte(`1`), Version: 1}
 
 	oldCoord := &mockCoordinatorService{
@@ -1542,7 +1542,7 @@ func TestClientStatePinnedCoordinatorRefreshesSameCoordinatorEndpointAfterDeadli
 
 	config := coordinator.DefaultConfig()
 
-	ref := &coordinatorv1.StateRef{Scope: "dag", Namespace: "daily-agent", Key: "cursor"}
+	ref := &coordinatorv1.StateRef{Scope: "dag", Store: "daily-agent", Key: "cursor"}
 	entry := &coordinatorv1.StateEntry{Ref: ref, Value: []byte(`1`), Version: 1}
 
 	var oldPuts atomic.Int32
@@ -1601,7 +1601,7 @@ func TestClientStatePinnedCoordinatorReselectsWhenCoordinatorIDDisappears(t *tes
 
 	config := coordinator.DefaultConfig()
 
-	ref := &coordinatorv1.StateRef{Scope: "dag", Namespace: "daily-agent", Key: "cursor"}
+	ref := &coordinatorv1.StateRef{Scope: "dag", Store: "daily-agent", Key: "cursor"}
 	entry := &coordinatorv1.StateEntry{Ref: ref, Value: []byte(`1`), Version: 1}
 
 	var oldPuts atomic.Int32
@@ -1790,13 +1790,13 @@ func TestClientTreatsDiscoveredEndpointsAsDistinctOwners(t *testing.T) {
 	stateClient, ok := client.(coordinator.StateClient)
 	require.True(t, ok)
 	_, err = stateClient.PutState(context.Background(), &coordinatorv1.PutStateRequest{
-		Ref: &coordinatorv1.StateRef{Scope: "dag", Namespace: "test", Key: "state"},
+		Ref: &coordinatorv1.StateRef{Scope: "dag", Store: "test", Key: "state"},
 	})
 	require.NoError(t, err)
 
 	monitor.members = []serviceregistry.HostInfo{newMember}
 	_, err = stateClient.PutState(context.Background(), &coordinatorv1.PutStateRequest{
-		Ref: &coordinatorv1.StateRef{Scope: "dag", Namespace: "new", Key: "state"},
+		Ref: &coordinatorv1.StateRef{Scope: "dag", Store: "new", Key: "state"},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), oldPuts.Load())
@@ -1807,7 +1807,7 @@ func TestClientTreatsDiscoveredEndpointsAsDistinctOwners(t *testing.T) {
 	assert.Equal(t, int32(1), newHeartbeats.Load())
 
 	_, err = stateClient.PutState(context.Background(), &coordinatorv1.PutStateRequest{
-		Ref: &coordinatorv1.StateRef{Scope: "dag", Namespace: "test", Key: "state"},
+		Ref: &coordinatorv1.StateRef{Scope: "dag", Store: "test", Key: "state"},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, int32(2), oldPuts.Load())

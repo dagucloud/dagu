@@ -110,7 +110,7 @@ func (h *Handler) ListState(ctx context.Context, req *coordinatorv1.ListStateReq
 	}
 	entries, err := h.stores(ctx).StateStore.List(ctx, dagrun.StateListOptions{
 		Scope:     dagrun.StateScope(req.GetScope()),
-		Namespace: req.GetNamespace(),
+		Store:     req.GetStore(),
 		KeyPrefix: req.GetKeyPrefix(),
 		Limit:     int(req.GetLimit()),
 	})
@@ -129,9 +129,9 @@ func stateRefFromProto(ref *coordinatorv1.StateRef) (dagrun.StateRef, error) {
 		return dagrun.StateRef{}, fmt.Errorf("%w: ref is required", dagrun.ErrInvalidStateRef)
 	}
 	out := dagrun.StateRef{
-		Scope:     dagrun.StateScope(ref.GetScope()),
-		Namespace: ref.GetNamespace(),
-		Key:       ref.GetKey(),
+		Scope: dagrun.StateScope(ref.GetScope()),
+		Store: ref.GetStore(),
+		Key:   ref.GetKey(),
 	}
 	return out, out.Validate()
 }
@@ -153,9 +153,9 @@ func stateEntryToProto(entry *dagrun.StateEntry) *coordinatorv1.StateEntry {
 
 func stateRefToProto(ref dagrun.StateRef) *coordinatorv1.StateRef {
 	return &coordinatorv1.StateRef{
-		Scope:     string(ref.Scope),
-		Namespace: ref.Namespace,
-		Key:       ref.Key,
+		Scope: string(ref.Scope),
+		Store: ref.Store,
+		Key:   ref.Key,
 	}
 }
 
