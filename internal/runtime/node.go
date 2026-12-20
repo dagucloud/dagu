@@ -1190,7 +1190,16 @@ func objectAsConfig(obj any) (map[string]any, error) {
 	return config, nil
 }
 
+// retriedByPolicy reports whether the step's retry policy runs the step again
+// after an attempt of this run failed.
+func (n *Node) retriedByPolicy() bool {
+	return !n.State().RetriedAt.IsZero()
+}
+
 func (n *Node) configureSubDAGExecutor(cmd executor.Executor, runParams []executor.RunParams) error {
+	for i := range runParams {
+		runParams[i].Retried = n.retriedByPolicy()
+	}
 	if n.Step().Parallel == nil {
 		dagExecutor, ok := cmd.(executor.DAGExecutor)
 		if !ok {

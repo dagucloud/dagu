@@ -164,6 +164,9 @@ type RunParams struct {
 	// ConfirmRecord asks the runner to confirm the record of the child run,
 	// as SubWorkflowRequest.ConfirmRecord states.
 	ConfirmRecord bool
+	// Retried reports that the step's retry policy runs it again after an
+	// attempt that failed, so the child run of that attempt has ended.
+	Retried bool
 }
 
 // ChatMessageHandler is an interface for executors that handle chat session messages.

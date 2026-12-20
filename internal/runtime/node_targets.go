@@ -63,6 +63,7 @@ func (n *Node) setupNodesExecutor(ctx context.Context, override ExecutorOverride
 	if err != nil {
 		return ctx, nil, err
 	}
+	child.Retried = n.retriedByPolicy()
 
 	for i, node := range runs {
 		// A disabled or removed node keeps the child run an earlier attempt

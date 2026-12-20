@@ -162,6 +162,7 @@ func (e *dagExecutor) Run(ctx context.Context) error {
 		if hop.RunID != e.runParams.RunID {
 			return errTargetRunMissing(hop.RunID, e.step.Name)
 		}
+		e.child.SetContinuesRun(path.ContinuesRuns() && !e.runParams.Retried)
 		switch path.NextLeaf() {
 		case dagrun.RetryLeafResume:
 			// Executing an existing child run continues it from its checkpoint.

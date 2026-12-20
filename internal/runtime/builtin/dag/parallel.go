@@ -69,6 +69,9 @@ type scheduledAttempt struct {
 	readyAt   time.Time
 	reuse     bool
 	retryPath dagrun.RetryPath
+	// continues reports that the attempt continues a child run that waited
+	// for a person, also when it retries a step of that run.
+	continues bool
 }
 
 type attemptResult struct {
@@ -160,6 +163,7 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 		attempt := scheduledAttempt{runParams: params, reuse: !targeted && e.reusesNode(params.RunID)}
 		if targeted {
 			if params.RunID == hop.RunID {
+				attempt.continues = path.ContinuesRuns() && !params.Retried
 				switch path.NextLeaf() {
 				case dagrun.RetryLeafResume:
 					// A plain attempt continues the existing child run from
@@ -274,6 +278,7 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 						stepName:  retry.StepName,
 						readyAt:   scheduledAt.Add(retry.Interval),
 						retryPath: res.attempt.retryPath,
+						continues: res.attempt.continues,
 					}
 					key := pendingAttemptKey(next)
 					if _, exists := pendingSet[key]; exists {
@@ -617,6 +622,7 @@ func (e *parallelExecutor) runAttempt(ctx context.Context, attempt *scheduledAtt
 		return nil, errParallelCancelled
 	}
 
+	child.SetContinuesRun(attempt.continues)
 	if attempt.reuse {
 		return child.Reuse(ctx, attempt.runParams, e.workDir)
 	}
