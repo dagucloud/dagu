@@ -8,7 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	procstore "github.com/dagucloud/dagu/v2/internal/persis/file/proc"
+	"github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -111,4 +114,28 @@ func TestRunRefusesLegacyLayoutBesideNew(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), filepath.Join(dataDir, "projects"))
 	assert.Contains(t, err.Error(), filepath.Join(dataDir, "namespaces"))
+}
+
+// A run that a release with projects started writes under the old names, so
+// the migration renames nothing until the run's process ends.
+func TestRunWaitsForLegacyRuns(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	m, ticks := newTestMigrator(t, dataDir, &fakeServices{}, nil)
+	require.NoError(t, m.journal.writeStatus(statusFile{Progress: Progress{Phase: phaseDone}, Version: planVersion}))
+	procs := procstore.New(filepath.Join(dataDir, "projects", "ops", "state", "proc"))
+	handle, err := procs.Acquire(ctx, "etl", proc.ProcMeta{
+		StartedAt: time.Now().Unix(), Name: "etl", DAGRunID: "r1", AttemptID: "a1", RootName: "etl", RootDAGRunID: "r1",
+	})
+	require.NoError(t, err)
+
+	done := runAsync(m)
+	tickWaiting(t, ticks, done)
+	assert.Equal(t, Progress{Phase: phaseWaitingForRuns, WaitingFor: []string{"etl:r1"}}, m.Progress())
+	assert.DirExists(t, filepath.Join(dataDir, "projects", "ops"))
+
+	require.NoError(t, handle.Stop(ctx))
+	require.NoError(t, tickUntilDone(ticks, done))
+	assert.DirExists(t, filepath.Join(dataDir, "namespaces", "ops"))
 }

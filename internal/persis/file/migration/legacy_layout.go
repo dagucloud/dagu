@@ -4,6 +4,7 @@
 package migration
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 )
 
 // The names a release with projects gave the state of each project, and the
@@ -122,6 +124,38 @@ func renameLegacyLayout(ctx context.Context, cfg *config.Config, held func() err
 		}
 	}
 	return nil
+}
+
+// legacyLiveRuns returns each run, as <DAG name>:<run ID> of its root, whose
+// process is live in the state that a release with projects left: in the
+// process directory of a project or of the library DAGs it runs. That
+// layout is fixed, so its paths are spelled out here.
+func legacyLiveRuns(ctx context.Context, cfg *config.Config) ([]string, error) {
+	var live []string
+	for _, pattern := range []string{
+		filepath.Join(cfg.Paths.DataDir, legacyStatesDir, "*", "state", "proc"),
+		filepath.Join(cfg.Paths.DataDir, legacyStatesDir, "*", "library", "state", "proc"),
+	} {
+		dirs, err := filepath.Glob(pattern)
+		if err != nil {
+			return nil, err
+		}
+		for _, dir := range dirs {
+			procCfg := *cfg
+			procCfg.Paths.ProcDir = dir
+			entries, err := persisfile.NewProcRepository(&procCfg).ListAllEntries(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("list live run processes in %s: %w", dir, err)
+			}
+			for _, entry := range entries {
+				if entry.Fresh {
+					live = append(live, cmp.Or(entry.Meta.Root(), entry.Meta.DAGRun()).String())
+				}
+			}
+		}
+	}
+	slices.Sort(live)
+	return slices.Compact(live), nil
 }
 
 // legacySetApartRoots returns each path that the configuration sets apart,

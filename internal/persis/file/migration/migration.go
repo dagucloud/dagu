@@ -158,6 +158,9 @@ type Migrator struct {
 	// renameLegacy gives the state that a release with projects left the
 	// names of namespaces.
 	renameLegacy func(ctx context.Context, held func() error) error
+	// legacyRuns lists the runs whose process is live in the state that a
+	// release with projects left.
+	legacyRuns func(ctx context.Context) ([]string, error)
 	// report builds the report of the migration from the install as it is;
 	// runs lists the runs that the migration cancelled.
 	report func(ctx context.Context, runs AttentionGroup) (*Report, error)
@@ -239,6 +242,9 @@ func New(cfg *config.Config, services serviceregistry.ServiceRegistry, runs Runs
 		dataDir:      cfg.Paths.DataDir,
 		renameLegacy: func(ctx context.Context, held func() error) error {
 			return renameLegacyLayout(ctx, cfg, held)
+		},
+		legacyRuns: func(ctx context.Context) ([]string, error) {
+			return legacyLiveRuns(ctx, cfg)
 		},
 		report: func(ctx context.Context, runs AttentionGroup) (*Report, error) {
 			return buildReport(ctx, cfg, runs)
@@ -378,6 +384,9 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 		return err
 	}
 	if err := m.waitForRuns(ctx, ticks, held); err != nil {
+		return err
+	}
+	if err := m.waitForLegacyRuns(ctx, ticks, held); err != nil {
 		return err
 	}
 	// A release with projects finished the moves; only their names are left.
@@ -626,6 +635,37 @@ func (m *Migrator) waitForRuns(ctx context.Context, ticks <-chan time.Time, held
 		if !slices.Equal(live, reported) {
 			logger.Info(ctx, m.runs.waiting, slog.Any("runs", live))
 			if err := m.publishHeld(Progress{Phase: m.runs.phase, WaitingFor: live}, held); err != nil {
+				return err
+			}
+			reported = live
+		}
+		if err := waitTick(ctx, ticks); err != nil {
+			return err
+		}
+	}
+}
+
+// waitForLegacyRuns returns once no run is live in the state that a release
+// with projects left, so no run writes under a name that the migration
+// replaces. It cancels none, since this release cannot address them.
+func (m *Migrator) waitForLegacyRuns(ctx context.Context, ticks <-chan time.Time, held func() error) error {
+	var reported []string
+	for {
+		if err := held(); err != nil {
+			return err
+		}
+		live, err := m.legacyRuns(ctx)
+		if err != nil {
+			return fmt.Errorf("check the runs whose process is live: %w", err)
+		}
+		if len(live) == 0 {
+			return ctx.Err()
+		}
+		if !slices.Equal(live, reported) {
+			logger.Info(ctx, "Waiting for runs that a release with projects started to finish before "+
+				"renaming their state to namespaces; stopping a run's process lets migration go on",
+				slog.Any("runs", live))
+			if err := m.publishHeld(Progress{Phase: phaseWaitingForRuns, WaitingFor: live}, held); err != nil {
 				return err
 			}
 			reported = live
