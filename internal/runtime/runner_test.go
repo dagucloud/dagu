@@ -5423,6 +5423,27 @@ func TestRunner_ChatStep(t *testing.T) {
 	}
 }
 
+// continue_on.mark_success does not promote a chat turn whose messages were
+// not saved: the step fails and keeps the message it answers.
+func TestRunner_ChatStepMarkSuccess(t *testing.T) {
+	t.Parallel()
+
+	handler := newMockMessagesHandler()
+	handler.writeErr = errors.New("write")
+	r := setupRunner(t, withMessagesHandler(handler))
+
+	step := newStep("plan", withExecutorType(chat.MockExecutorType),
+		withContinueOn(ir.ContinueOn{Failure: true, MarkSuccess: true}))
+	step.Chat = true
+	plan := r.newPlan(t, step)
+	node := plan.GetNodeByName("plan")
+	node.SetChat(&ir.NodeChat{Message: &ir.ChatMessage{Content: "Take plan B."}})
+
+	result := plan.assertRun(t, ir.Failed)
+	result.assertNodeStatus(t, "plan", ir.NodeFailed)
+	assert.NotNil(t, node.State().Chat.PendingMessage())
+}
+
 // A retry of a chat step keeps the message that its failed turn answered.
 func TestRetryKeepsChatMessage(t *testing.T) {
 	t.Parallel()

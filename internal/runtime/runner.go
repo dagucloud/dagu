@@ -51,6 +51,10 @@ var (
 	// errChatStepOnWorker fails a chat step that a worker runs: its turns and
 	// messages stay on the server's host.
 	errChatStepOnWorker = errors.New("chat steps run only on the server's host, not on a worker")
+	// errChatTurnMessages fails an attempt of a chat step's turn whose stored
+	// messages could not be read or saved. continue_on.mark_success never
+	// promotes it, since the turn's messages are not stored.
+	errChatTurnMessages = errors.New("chat turn messages")
 )
 
 // ChatMessagesHandler handles chat session messages for persistence.
@@ -1257,7 +1261,10 @@ func (r *Runner) loadChatTurn(ctx context.Context, node *Node) error {
 	// reads again from the store.
 	node.SetChatMessages(nil)
 	r.setupChatMessages(ctx, node)
-	return r.setupPushBackConversation(ctx, node)
+	if err := r.setupPushBackConversation(ctx, node); err != nil {
+		return fmt.Errorf("%w: %w", errChatTurnMessages, err)
+	}
+	return nil
 }
 
 // saveChatTurn saves the messages of a chat step's successful attempt. A turn
@@ -1268,7 +1275,7 @@ func (r *Runner) saveChatTurn(ctx context.Context, node *Node) error {
 		return nil
 	}
 	if err := r.saveChatMessages(ctx, node); err != nil {
-		return fmt.Errorf("saving the messages of the turn: %w", err)
+		return fmt.Errorf("%w: saving the messages of the turn: %w", errChatTurnMessages, err)
 	}
 	return nil
 }
@@ -2562,7 +2569,7 @@ func (r *Runner) finalizeFailedNode(ctx context.Context, node *Node, execErr err
 	node.SetStatus(ir.NodeFailed)
 	// A step failed by a masked read did not run on the value, so it is not
 	// marked successful.
-	if node.ShouldMarkSuccess(ctx) && !isMaskedRead(execErr) {
+	if node.ShouldMarkSuccess(ctx) && !isMaskedRead(execErr) && !errors.Is(execErr, errChatTurnMessages) {
 		node.SetError(execErr)
 		node.SetStatus(ir.NodeSucceeded)
 		return
