@@ -5,7 +5,6 @@ package agentcli
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -77,59 +76,15 @@ type Delivery struct {
 // of mcp_servers (Spec 067 "MCP servers").
 type MCPHarness struct {
 	// Refused are the options of the CLI that set its MCP servers or tool
-	// permissions, which mcp_servers decides, each in lower case with no
-	// "-" or "_".
-	Refused []string
+	// permissions, which mcp_servers decides.
+	Refused Refusal
 	// Approve returns the arguments that let the CLI call each tool of
 	// gateway without asking.
 	Approve func(gateway Server) []string
 }
 
-// RefusedOptions returns the sorted keys of attempt, an attempt in a
-// harness.run step with mcp_servers, that name a setting of the CLI's MCP
-// servers or tool permissions, or no option at all, as a bare "--" that
-// ends the options does. A key names the option of its flag without leading
-// dashes, an "=" and what follows it, letter case, "-", and "_". An option
-// set to false is refused too.
-func (h *MCPHarness) RefusedOptions(attempt map[string]any) []string {
-	var keys []string
-	for key := range attempt {
-		if h.refuses(key) {
-			keys = append(keys, key)
-		}
-	}
-	slices.Sort(keys)
-	return keys
-}
-
-// RefusedArgs returns the options in args, the arguments of args of an
-// attempt in a harness.run step with mcp_servers, that RefusedOptions
-// refuses as keys, and each short option when the CLI refuses any option,
-// since Dagu cannot tell which setting a short option names.
-func (h *MCPHarness) RefusedArgs(args []string) []string {
-	var options []string
-	for _, arg := range args {
-		option, ok := argOption(arg)
-		if !ok {
-			continue
-		}
-		if isShortOption(option) && len(h.Refused) > 0 || !isShortOption(option) && h.refuses(option) {
-			options = append(options, option)
-		}
-	}
-	return options
-}
-
-// refuses reports whether key, a key of an attempt or a long option in its
-// args, names a refused setting, or no option at all.
-func (h *MCPHarness) refuses(key string) bool {
-	name, _, _ := strings.Cut(strings.TrimLeft(strings.TrimSpace(key), "-"), "=")
-	name = strings.NewReplacer("-", "", "_", "").Replace(strings.ToLower(name))
-	return name == "" || slices.Contains(h.Refused, name)
-}
-
 // MCPArgConflict is the option_conflict error of option, an option that
-// RefusedArgs returns.
+// Refusal.Args of MCPHarness.Refused returns.
 func MCPArgConflict(option string) error {
 	if isShortOption(option) {
 		return fmt.Errorf("option_conflict: Dagu cannot tell whether the short option %q changes the MCP servers or the tool permissions of the CLI, which mcp_servers decides; pass its long form in args", option)
