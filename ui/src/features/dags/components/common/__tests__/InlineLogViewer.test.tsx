@@ -94,7 +94,7 @@ describe('InlineLogViewer with sse', () => {
     renderLog();
 
     expect(screen.getByText('polled line')).toBeVisible();
-    expect(log.intervals.at(-1)).toBe(2000);
+    expect(log.intervals[log.intervals.length - 1]).toBe(2000);
   });
 
   // The step log topic addresses root runs only.
@@ -102,6 +102,6 @@ describe('InlineLogViewer with sse', () => {
     renderLog({ ...rootRun, dagRunId: 'child-1' });
 
     expect(log.sseCalls).toBe(0);
-    expect(log.intervals.at(-1)).toBe(2000);
+    expect(log.intervals[log.intervals.length - 1]).toBe(2000);
   });
 });
