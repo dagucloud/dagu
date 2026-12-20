@@ -175,25 +175,31 @@ func TestBuildTaskOmitsMaskedOutputs(t *testing.T) {
 
 // With text_output, the outputs artifact holds one text part; masked,
 // oversized and failed runs still omit it, and no text_output keeps JSON.
+// singleOutput drops the fixture's extra declared output.
+func singleOutput(run *Run) *Run {
+	delete(run.DAG.Outputs, "missing")
+	return run
+}
+
 func TestBuildTaskTextOutput(t *testing.T) {
 	// given a run whose "summary" output is the published text output
-	task := BuildTask(outputRun(ir.Succeeded, `"**Done**"`, 0), "summary")
+	task := BuildTask(singleOutput(outputRun(ir.Succeeded, `"**Done**"`, 0)), "summary")
 	require.Len(t, task.Artifacts, 1)
 	body, err := json.Marshal(task.Artifacts[0])
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"artifactId":"outputs","name":"outputs","parts":[{"text":"**Done**","mediaType":"text/plain"}]}`, string(body))
 
 	// when the output is oversized, masked, or the run failed, then nothing is shown
-	big := BuildTask(outputRun(ir.Succeeded, `"`+strings.Repeat("x", 100)+`"`, 50), "summary")
+	big := BuildTask(singleOutput(outputRun(ir.Succeeded, `"`+strings.Repeat("x", 100)+`"`, 50)), "summary")
 	assert.Empty(t, big.Artifacts)
 	assert.Contains(t, big.Status.Message.Parts[0].Text(), "max_output_size")
 	masked := outputRun(ir.Succeeded, `"hunter2"`, 0)
 	masked.Status.Nodes[0].MaskedOutputs = &ir.MaskedOutputs{AllPublished: true}
-	assert.Empty(t, BuildTask(masked, "summary").Artifacts)
-	assert.Empty(t, BuildTask(outputRun(ir.Failed, `"x"`, 0), "summary").Artifacts)
+	assert.Empty(t, BuildTask(singleOutput(masked), "summary").Artifacts)
+	assert.Empty(t, BuildTask(singleOutput(outputRun(ir.Failed, `"x"`, 0)), "summary").Artifacts)
 
 	// when text_output is omitted, then the JSON artifact is unchanged
-	plain := BuildTask(outputRun(ir.Succeeded, `"**Done**"`, 0), "")
+	plain := BuildTask(singleOutput(outputRun(ir.Succeeded, `"**Done**"`, 0)), "")
 	assert.NotNil(t, plain.Artifacts[0].Parts[0].Data())
 }
 
