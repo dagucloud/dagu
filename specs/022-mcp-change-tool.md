@@ -246,7 +246,8 @@ Rules:
   attachments under it.
 - A rename or deletion of a folder leaves out the items under it that were
   already missing before the change, so it does not publish another
-  writer's deletion.
+  writer's deletion. When those items cannot be read before the change,
+  the output has `git.error` instead of `git.items`.
 - An item that matches the branch after the change is left out.
 - `git.items` is read right after the apply. A save of the same item by
   another writer in between is in it, and the `dagu_sync` preview shows the

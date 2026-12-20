@@ -138,7 +138,7 @@ func (a *API) SyncItemDiffData(ctx context.Context, itemID string) (*gitsync.Syn
 // PlanSyncChanges returns what PublishSyncChanges would commit, with the
 // message and trailers the commit would carry.
 func (a *API) PlanSyncChanges(ctx context.Context, changes SyncChanges) (*gitsync.ChangePlan, string, error) {
-	if err := a.requireSyncAccess(ctx, a.requireSyncWrite, extauthz.ActionSyncWrite); err != nil {
+	if err := a.requireSyncAccess(ctx, a.requireSyncWrite, extauthz.ActionSyncRead, extauthz.ActionSyncWrite); err != nil {
 		return nil, "", err
 	}
 	if err := a.requireSyncEnabled(); err != nil {
@@ -159,7 +159,7 @@ func (a *API) PlanSyncChanges(ctx context.Context, changes SyncChanges) (*gitsyn
 // message ends with trailers that name the caller and the client, and
 // pushes it.
 func (a *API) PublishSyncChanges(ctx context.Context, changes SyncChanges) (*gitsync.ChangeResult, error) {
-	if err := a.requireSyncAccess(ctx, a.requireSyncWrite, extauthz.ActionSyncWrite); err != nil {
+	if err := a.requireSyncAccess(ctx, a.requireSyncWrite, extauthz.ActionSyncRead, extauthz.ActionSyncWrite); err != nil {
 		return nil, err
 	}
 	if err := a.requireSyncEnabled(); err != nil {
@@ -185,7 +185,7 @@ func (a *API) PublishSyncChanges(ctx context.Context, changes SyncChanges) (*git
 // DiscardSyncItems restores items from the branch, or with dryRun returns
 // what it would do.
 func (a *API) DiscardSyncItems(ctx context.Context, items []gitsync.ItemRevision, dryRun bool) ([]gitsync.PlannedItem, error) {
-	if err := a.requireSyncAccess(ctx, a.requireSyncWrite, extauthz.ActionSyncWrite); err != nil {
+	if err := a.requireSyncAccess(ctx, a.requireSyncWrite, extauthz.ActionSyncRead, extauthz.ActionSyncWrite); err != nil {
 		return nil, err
 	}
 	if err := a.requireSyncEnabled(); err != nil {
@@ -205,7 +205,7 @@ func (a *API) DiscardSyncItems(ctx context.Context, items []gitsync.ItemRevision
 
 // PreviewSyncPull returns the items a pull would change.
 func (a *API) PreviewSyncPull(ctx context.Context) (*gitsync.PullPreview, error) {
-	if err := a.requireSyncAccess(ctx, a.requireSyncPull, extauthz.ActionSyncWrite); err != nil {
+	if err := a.requireSyncAccess(ctx, a.requireSyncPull, extauthz.ActionSyncRead, extauthz.ActionSyncWrite); err != nil {
 		return nil, err
 	}
 	if err := a.requireSyncEnabled(); err != nil {
@@ -216,7 +216,7 @@ func (a *API) PreviewSyncPull(ctx context.Context) (*gitsync.PullPreview, error)
 
 // PullSyncData pulls the branch, as the git sync page does.
 func (a *API) PullSyncData(ctx context.Context) (*gitsync.SyncResult, error) {
-	if err := a.requireSyncAccess(ctx, a.requireSyncPull, extauthz.ActionSyncWrite); err != nil {
+	if err := a.requireSyncAccess(ctx, a.requireSyncPull, extauthz.ActionSyncRead, extauthz.ActionSyncWrite); err != nil {
 		return nil, err
 	}
 	if err := a.requireSyncEnabled(); err != nil {
@@ -241,11 +241,13 @@ func (a *API) pullSync(ctx context.Context) (*gitsync.SyncResult, error) {
 }
 
 // requireSyncAccess runs check, the role check of the REST operations of
-// git sync, then asks the external authorization policy for action on the
-// project ctx addresses, as its middleware asks of those operations. The
-// methods that call it are outside REST, where that middleware asks only
-// for the surface, such as mcp.use.
-func (a *API) requireSyncAccess(ctx context.Context, check func(context.Context) error, action extauthz.Action) error {
+// git sync, then asks the external authorization policy for each of actions
+// on the project ctx addresses, as its middleware asks of those operations.
+// The methods that call it are outside REST, where that middleware asks
+// only for the surface, such as mcp.use. Their writes return item content
+// or revisions, so they ask for sync.read as well, as the role check of a
+// write includes that of a read.
+func (a *API) requireSyncAccess(ctx context.Context, check func(context.Context) error, actions ...extauthz.Action) error {
 	if err := check(ctx); err != nil {
 		return err
 	}
@@ -253,8 +255,11 @@ func (a *API) requireSyncAccess(ctx context.Context, check func(context.Context)
 	if !ok {
 		return nil
 	}
-	if err := a.externalAuthz.Check(ctx, subject, action, extauthz.ProjectResource(externalProjectName(ctx))); err != nil {
-		return externalCheckError(err)
+	resource := extauthz.ProjectResource(externalProjectName(ctx))
+	for _, action := range actions {
+		if err := a.externalAuthz.Check(ctx, subject, action, resource); err != nil {
+			return externalCheckError(err)
+		}
 	}
 	return nil
 }

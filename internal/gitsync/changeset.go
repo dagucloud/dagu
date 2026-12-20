@@ -962,7 +962,7 @@ func (s *serviceImpl) DiscardItems(ctx context.Context, items []ItemRevision, dr
 	}
 
 	checkedAt := time.Now()
-	var written int
+	var restored []string
 	// Every selected DAG file stays locked from the second revision check
 	// through the writes, so a save in between is neither missed nor
 	// overwritten.
@@ -984,17 +984,21 @@ func (s *serviceImpl) DiscardItems(ctx context.Context, items []ItemRevision, dr
 				return err
 			}
 			s.recordRestore(state, restore, checkedAt)
-			written++
+			restored = append(restored, restore.id)
 		}
 		return nil
 	}, dagIDs...)
-	if err != nil {
-		if written > 0 {
-			_ = s.stateManager.Save(state)
-		}
-		return nil, err
+	if err == nil {
+		err = s.stateManager.Save(state)
+	} else if len(restored) > 0 {
+		_ = s.stateManager.Save(state)
 	}
-	if err := s.stateManager.Save(state); err != nil {
+	if err != nil && len(restored) > 0 {
+		// The files restored before the failure keep their new content,
+		// so their revisions changed.
+		return nil, fmt.Errorf("restored %s before failing: %w", strings.Join(restored, ", "), err)
+	}
+	if err != nil {
 		return nil, err
 	}
 	return planned, nil
@@ -1058,11 +1062,50 @@ func (s *serviceImpl) PreviewPull(ctx context.Context) (*PullPreview, error) {
 		}
 		preview.Items = append(preview.Items, IncomingItem{ID: repoItem.id, Conflict: conflict})
 	}
+	// A pull also writes each file of the branch that is missing here, as
+	// after a local deletion or a pull whose local sync failed, though the
+	// branch did not change it.
+	tracked, err := s.gitClient.ListTrackedFiles()
+	if err != nil {
+		return nil, err
+	}
+	for _, file := range tracked {
+		repoItem, ok := s.repoFileItem(file)
+		if !ok {
+			continue
+		}
+		if _, dup := seen[repoItem.id]; dup || !s.missingLocally(state, repoItem) {
+			continue
+		}
+		seen[repoItem.id] = struct{}{}
+		preview.Items = append(preview.Items, IncomingItem{ID: repoItem.id})
+	}
 	sort.Slice(preview.Items, func(i, j int) bool { return preview.Items[i].ID < preview.Items[j].ID })
 	if preview.InventoriesChange, err = s.inventoriesWouldChange(ctx, remote); err != nil {
 		return nil, err
 	}
 	return preview, nil
+}
+
+// missingLocally reports whether the item of repoItem has no local file
+// under any extension it may have, which a pull then writes.
+func (s *serviceImpl) missingLocally(state *State, repoItem repoSyncItem) bool {
+	extensions := []string{repoItem.extension}
+	if recorded := state.Items[repoItem.id]; recorded != nil {
+		extensions = []string{s.syncItemFileExtension(repoItem.id, recorded)}
+	} else if repoItem.kind == SyncItemKindDAG {
+		extensions = []string{dagYAMLExtension, dagYMLExtension}
+	}
+	for _, extension := range extensions {
+		filePath, err := s.safeItemFilePath(repoItem.id, repoItem.kind, extension)
+		if err != nil {
+			return false
+		}
+		if _, err := os.Lstat(filePath); !errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+	}
+	return true
 }
 
 // inventoriesWouldChange reports whether a pull of remote would change the
@@ -1095,7 +1138,14 @@ func (s *serviceImpl) inventoriesWouldChange(ctx context.Context, remote string)
 		return false, fmt.Errorf("listing node inventories: %w", err)
 	}
 	same, err := sameInventories(stored, want)
-	return !same, err
+	if err != nil || same {
+		return false, err
+	}
+	// The pull's import checks rules that decoding does not.
+	if _, err := s.inventories.Import(ctx, want, inventory.ImportOptions{Prune: true, DryRun: true}); err != nil {
+		return false, fmt.Errorf("inventory file %s: %w", s.cfg.InventoryPath, err)
+	}
+	return true, nil
 }
 
 // underSyncPath reports whether repoPath, relative to the repository's

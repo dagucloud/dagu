@@ -858,31 +858,37 @@ func syncReadError(target string, err error) error {
 	return &readToolError{Code: code, Message: message, Target: target, Field: field}
 }
 
-// missingSyncItems returns the IDs of the items at refs that are missing
-// before a change, which changeGitData then leaves out: a change of a
-// folder does not publish another writer's earlier deletion in it. It
-// returns nil when the items cannot be read.
-func (svc *Service) missingSyncItems(ctx context.Context, refs ...frontendapi.SyncItemRef) map[string]bool {
+// syncSkip holds the items under a folder that were missing before a
+// change of it, which its git field leaves out, so that it does not publish
+// another writer's earlier deletion there. err is why they could not be
+// read.
+type syncSkip struct {
+	missing map[string]bool
+	err     error
+}
+
+// missingSyncItems reads the items at refs that are missing before a change.
+func (svc *Service) missingSyncItems(ctx context.Context, refs ...frontendapi.SyncItemRef) *syncSkip {
 	views, err := svc.apiIn(ctx).SyncItemsData(ctx, refs)
-	if err != nil {
-		return nil
-	}
-	missing := map[string]bool{}
+	skip := &syncSkip{missing: map[string]bool{}, err: err}
 	for _, view := range views {
 		if view.Status == gitsync.StatusMissing {
-			missing[view.ID] = true
+			skip.missing[view.ID] = true
 		}
 	}
-	return missing
+	return skip
 }
 
 // changeGitData returns the git field of a dagu_change apply that wrote or
 // removed the items at refs: their IDs, revisions, and statuses, without
-// the items of skip that are still missing. It returns nil while git sync is off or hidden from
-// the caller, and the error text when the items cannot be read, since the
-// change itself was applied.
-func (svc *Service) changeGitData(ctx context.Context, skip map[string]bool, refs ...frontendapi.SyncItemRef) map[string]any {
+// the items of skip that are still missing. It returns nil while git sync
+// is off or hidden from the caller, and the error text when the items, or
+// those of skip, cannot be read, since the change itself was applied.
+func (svc *Service) changeGitData(ctx context.Context, skip *syncSkip, refs ...frontendapi.SyncItemRef) map[string]any {
 	views, err := svc.apiIn(ctx).SyncItemsData(ctx, refs)
+	if err == nil && skip != nil {
+		err = skip.err
+	}
 	if errors.Is(err, gitsync.ErrNotEnabled) {
 		return nil
 	}
@@ -895,7 +901,7 @@ func (svc *Service) changeGitData(ctx context.Context, skip map[string]bool, ref
 	}
 	items := make([]map[string]any, 0, len(views))
 	for _, view := range views {
-		if view.Status == gitsync.StatusSynced || (skip[view.ID] && view.Status == gitsync.StatusMissing) {
+		if view.Status == gitsync.StatusSynced || (skip != nil && skip.missing[view.ID] && view.Status == gitsync.StatusMissing) {
 			continue
 		}
 		items = append(items, map[string]any{

@@ -112,6 +112,7 @@ func TestSyncDataAsksExternalPolicy(t *testing.T) {
 	require.Equal(t, errExternalDenied, err)
 	assert.Equal(t, []string{
 		"alice sync.read project:default",
+		"alice sync.read project:default",
 		"alice sync.write project:default",
 	}, env.pdp.questions())
 }

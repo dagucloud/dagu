@@ -116,7 +116,9 @@ Rules:
   remote changed since the clone's commit, each marked when the pull would
   keep it as a conflict: a local edit that differs from the remote version
   in content or execute bit, or that the remote deleted. A missing item is
-  restored, not a conflict. It changes no local file.
+  restored, not a conflict. It also lists each file of the branch that is
+  missing locally, which the pull writes though the branch did not change
+  it. It changes no local file.
 - Until a pull completes, a preview reports `firstPull: true` and lists no
   items: only a pull clones the branch, and a pull that cloned it and then
   failed synced nothing.
@@ -136,7 +138,8 @@ Rules:
 - Every listed item is checked and read before any is written, and every
   listed revision is checked again while the listed DAG files are locked
   for the writes. A stale item fails the call with `stale_revision` and
-  nothing is written.
+  nothing is written. A write that fails after others names, in its
+  error, the items restored before it.
 - An `untracked` item has no version on the branch and fails with
   `invalid_tool_input`.
 - `discard` with `mode: preview` returns what each item would become and
@@ -150,10 +153,11 @@ Rules:
   and discard: the right to write DAGs. `pull` needs the access to pull,
   which read-only mode does not take away.
 - With the external authorization hook on, each action, preview or apply,
-  and the git sync targets of `dagu_read` also ask the policy for
-  `sync.write`, or `sync.read` for those reads, on the project, as the git
-  sync REST operations do. The `mcp.use` that admits the request does not
-  grant them.
+  also asks the policy for `sync.read` and `sync.write` on the project, and
+  the git sync targets of `dagu_read` for `sync.read`, as the git sync REST
+  operations do. An action asks for `sync.read` too because its results
+  hold item content and revisions. The `mcp.use` that admits the request
+  does not grant them.
 - Each applied `publish`, `pull`, and `discard` records an audit entry in the
   git sync category, with the item IDs, and for a publish the message and
   the commit.

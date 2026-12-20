@@ -65,6 +65,17 @@ func TestPullSyncsInventoryFile(t *testing.T) {
 		assert.Equal(t, before, after)
 	})
 
+	// The import refuses an inventory that names its own ID, which decoding
+	// accepts, so the preview fails as the pull would.
+	t.Run("PreviewRefusesInvalidFile", func(t *testing.T) {
+		commitPullExternalTestFile(t, f.remote, f.remotePath, inventoryTestFile,
+			`[{"id": "fixed", "name": "Prod", "nodes": []}]`, "set an id")
+
+		_, err := f.svc.PreviewPull(ctx)
+		require.ErrorContains(t, err, inventoryTestFile)
+		f.assertInventories(t, "Prod")
+	})
+
 	t.Run("AppliesChangedFile", func(t *testing.T) {
 		commitPullExternalTestFile(t, f.remote, f.remotePath, inventoryTestFile,
 			`[{"name": "Prod", "nodes": [{"name": "web01", "host": "10.0.0.1"}, {"name": "web02", "host": "10.0.0.2"}]}]`,

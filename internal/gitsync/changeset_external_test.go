@@ -285,6 +285,21 @@ func TestPreviewPullMarksConflicts(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(env.dagsDir, "b.yaml"))
 }
 
+// A pull writes a file of the branch that is missing here even when the
+// branch has not moved, so the preview lists it.
+func TestPreviewPullListsMissingFiles(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t)
+	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "a.yaml")))
+
+	preview, err := env.svc.PreviewPull(env.ctx)
+
+	require.NoError(t, err)
+	assert.Equal(t, preview.HeadCommit, preview.RemoteCommit)
+	assert.Equal(t, []gitsync.IncomingItem{{ID: "a"}}, preview.Items)
+}
+
 // Only a pull clones the branch, so a preview before the first pull leaves
 // no clone that a publish could use.
 func TestPreviewPullBeforeFirstPull(t *testing.T) {
