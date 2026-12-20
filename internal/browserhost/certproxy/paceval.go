@@ -127,7 +127,7 @@ func newPACEvaluator(script string, env pacEnv) (*pacEvaluator, error) {
 func (e *pacEvaluator) routes(ctx context.Context, rawURL, host string) pacResult {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	now := time.Now()
+	now := e.env.now()
 	if cached, ok := e.cache[rawURL]; ok && now.Before(cached.expires) {
 		return cached.result
 	}
@@ -141,7 +141,11 @@ func (e *pacEvaluator) routes(ctx context.Context, rawURL, host string) pacResul
 		value = ""
 	}
 	result := parsePACResult(value)
-	e.cache[rawURL] = pacCacheEntry{result: result, expires: now.Add(pacCacheTTL)}
+	// A call whose ctx ended may have seen its lookups fail, so its answer
+	// is not kept for later calls.
+	if ctx.Err() == nil {
+		e.cache[rawURL] = pacCacheEntry{result: result, expires: now.Add(pacCacheTTL)}
+	}
 	return result
 }
 
@@ -162,12 +166,18 @@ func (e *pacEvaluator) evaluateLocked(ctx context.Context, rawURL, host string) 
 	if err != nil {
 		return "", err
 	}
+	if value == nil || goja.IsUndefined(value) || goja.IsNull(value) {
+		return "", nil
+	}
 	return value.String(), nil
 }
 
 // guard runs fn on the script's runtime, interrupting it after the
 // evaluation timeout or when ctx ends.
 func (e *pacEvaluator) guard(ctx context.Context, fn func() (goja.Value, error)) (goja.Value, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, e.env.timeout)
 	defer cancel()
 	e.ctx = ctx
