@@ -26,12 +26,12 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// ProjectStores are the stores in which a coordinator keeps the runs of one
-// project, and the settings its runs on workers resolve. A nil store leaves
+// NamespaceStores are the stores in which a coordinator keeps the runs of one
+// namespace, and the settings its runs on workers resolve. A nil store leaves
 // the calls that need it unavailable.
-type ProjectStores struct {
-	// Name is the project's name as the registry spells it. It is empty in
-	// the stores of the default project's own DAGs.
+type NamespaceStores struct {
+	// Name is the namespace's name as the registry spells it. It is empty in
+	// the stores of the default namespace's own DAGs.
 	Name                     string
 	DAGRunRepository         *persis.DAGRunRepository
 	LogDir                   string
@@ -43,72 +43,72 @@ type ProjectStores struct {
 	NodeInventory            inventory.Store
 	TrustedHostKeys          runctx.TrustedHostKeys
 	AgentSessionCleanupQueue *agentsession.CleanupQueue
-	// EventService records the events of the project's runs.
+	// EventService records the events of the namespace's runs.
 	EventService *eventstore.Service
-	// SkillsDir is the skills directory of the project whose runs these are
+	// SkillsDir is the skills directory of the namespace whose runs these are
 	// (Spec 090, "Skill files"). Every read of a skill stays inside it. Empty
 	// serves no skill.
 	SkillsDir string
 }
 
-// ProjectSource finds the stores of the runs of registered projects other
-// than those of the default project's own DAGs.
-type ProjectSource interface {
+// NamespaceSource finds the stores of the runs of registered namespaces other
+// than those of the default namespace's own DAGs.
+type NamespaceSource interface {
 	// Stores returns the stores of the runs that scope addresses. It fails
-	// when no registered project has the scope's ID, or its stores are not
+	// when no registered namespace has the scope's ID, or its stores are not
 	// open yet.
-	Stores(ctx context.Context, scope dispatch.ProjectScope) (*ProjectStores, error)
-	// Projects returns the scopes of the own DAGs of the registered
-	// projects other than the default one.
-	Namespaces() []dispatch.ProjectScope
+	Stores(ctx context.Context, scope dispatch.NamespaceScope) (*NamespaceStores, error)
+	// Namespaces returns the scopes of the own DAGs of the registered
+	// namespaces other than the default one.
+	Namespaces() []dispatch.NamespaceScope
 }
 
-// scopedStoresKey carries the scopedStores of the project a call addresses.
+// scopedStoresKey carries the scopedStores of the namespace a call addresses.
 type scopedStoresKey struct{}
 
 // scopedStores are the stores of the runs that scope addresses.
 type scopedStores struct {
-	scope  dispatch.ProjectScope
-	stores *ProjectStores
+	scope  dispatch.NamespaceScope
+	stores *NamespaceStores
 }
 
-// inProject returns ctx addressing the runs of scope. Every store the
+// inNamespace returns ctx addressing the runs of scope. Every store the
 // handler reads or writes for the call comes from the returned context, and
 // runs are cached and locked by scope as well as by run ID, since a migrated
-// project shares the default project's run IDs. A scope the coordinator
-// does not serve is an error, returned with ctx unchanged. A project whose
+// namespace shares the default namespace's run IDs. A scope the coordinator
+// does not serve is an error, returned with ctx unchanged. A namespace whose
 // stores are not open answers Unavailable, which callers retry.
-func (h *Handler) inProject(ctx context.Context, scope dispatch.ProjectScope) (context.Context, error) {
+func (h *Handler) inNamespace(ctx context.Context, scope dispatch.NamespaceScope) (context.Context, error) {
 	scoped := scopedStores{scope: scope, stores: &h.defaults}
-	if scope == (dispatch.ProjectScope{}) && ctx.Value(scopedStoresKey{}) == nil {
+	if scope == (dispatch.NamespaceScope{}) && ctx.Value(scopedStoresKey{}) == nil {
 		return ctx, nil
 	}
-	if scope != (dispatch.ProjectScope{}) {
-		if h.projects == nil {
-			return ctx, status.Error(codes.FailedPrecondition, "this coordinator serves only the default project's own DAGs")
+	if scope != (dispatch.NamespaceScope{}) {
+		if h.namespaces == nil {
+			return ctx, status.Error(codes.FailedPrecondition, "this coordinator serves only the default namespace's own DAGs")
 		}
-		stores, err := h.projects.Stores(ctx, scope)
+		stores, err := h.namespaces.Stores(ctx, scope)
 		if err != nil {
 			return ctx, status.Error(codes.Unavailable, err.Error())
 		}
 		scoped.stores = stores
 		if stores.EventService == nil {
-			// The project's events never go to the default project's store.
+			// The namespace's events never go to the default namespace's store.
 			ctx = eventstore.WithoutService(ctx)
 		}
 	}
 	return h.eventContext(context.WithValue(ctx, scopedStoresKey{}, scoped)), nil
 }
 
-// inProjectOf returns ctx addressing the runs of the project a call names,
-// unset for the default project's own DAGs.
-func (h *Handler) inProjectOf(ctx context.Context, project *coordinatorv1.ProjectScope) (context.Context, error) {
-	return h.inProject(ctx, convert.ProtoToProjectScope(project))
+// inNamespaceOf returns ctx addressing the runs of the namespace a call names,
+// unset for the default namespace's own DAGs.
+func (h *Handler) inNamespaceOf(ctx context.Context, namespace *coordinatorv1.NamespaceScope) (context.Context, error) {
+	return h.inNamespace(ctx, convert.ProtoToNamespaceScope(namespace))
 }
 
 // stores returns the stores of the runs ctx addresses: those of the default
-// project's own DAGs unless inProject chose others.
-func (h *Handler) stores(ctx context.Context) *ProjectStores {
+// namespace's own DAGs unless inNamespace chose others.
+func (h *Handler) stores(ctx context.Context) *NamespaceStores {
 	if scoped, ok := ctx.Value(scopedStoresKey{}).(scopedStores); ok {
 		return scoped.stores
 	}
@@ -116,43 +116,43 @@ func (h *Handler) stores(ctx context.Context) *ProjectStores {
 }
 
 // scopeOf returns the scope of the runs ctx addresses.
-func scopeOf(ctx context.Context) dispatch.ProjectScope {
+func scopeOf(ctx context.Context) dispatch.NamespaceScope {
 	scoped, _ := ctx.Value(scopedStoresKey{}).(scopedStores)
 	return scoped.scope
 }
 
 // runKey returns the key that caches and locks the run dagRunID of the runs
-// ctx addresses. It is dagRunID for the default project's own DAGs.
+// ctx addresses. It is dagRunID for the default namespace's own DAGs.
 func (h *Handler) runKey(ctx context.Context, dagRunID string) string {
 	scope := scopeOf(ctx)
-	if scope == (dispatch.ProjectScope{}) {
+	if scope == (dispatch.NamespaceScope{}) {
 		return dagRunID
 	}
 	return fmt.Sprintf("%s\x00%t\x00%s", scope.ID, scope.Library, dagRunID)
 }
 
-// checkLeaseProject refuses a call for the attempt of lease unless the call
-// addresses the attempt's project. A call that names no project addresses
-// the default project, so it is refused for another project's attempt.
-func (h *Handler) checkLeaseProject(ctx context.Context, lease *dispatch.DAGRunLease) error {
-	if lease != nil && lease.Project != scopeOf(ctx) {
-		return status.Error(codes.PermissionDenied, "the attempt belongs to another project than the call addresses")
+// checkLeaseNamespace refuses a call for the attempt of lease unless the call
+// addresses the attempt's namespace. A call that names no namespace addresses
+// the default namespace, so it is refused for another namespace's attempt.
+func (h *Handler) checkLeaseNamespace(ctx context.Context, lease *dispatch.DAGRunLease) error {
+	if lease != nil && lease.Namespace != scopeOf(ctx) {
+		return status.Error(codes.PermissionDenied, "the attempt belongs to another namespace than the call addresses")
 	}
 	return nil
 }
 
-// errCallerRequired refuses a call for another project than the default one
+// errCallerRequired refuses a call for another namespace than the default one
 // that names no attempt of the caller.
-var errCallerRequired = status.Error(codes.PermissionDenied, "a call for another project than the default one must name the caller's attempt")
+var errCallerRequired = status.Error(codes.PermissionDenied, "a call for another namespace than the default one must name the caller's attempt")
 
 // authorizeCaller refuses a call that ctx scopes unless caller names a
-// fresh attempt that the calling worker holds in that project, and that its
-// worker certificate, if any, accepted. A call for the default project's own
+// fresh attempt that the calling worker holds in that namespace, and that its
+// worker certificate, if any, accepted. A call for the default namespace's own
 // DAGs that names no attempt passes, as calls of workers that predate
-// projects do.
+// namespaces do.
 func (h *Handler) authorizeCaller(ctx context.Context, caller *coordinatorv1.CallerAttempt) error {
 	if caller == nil {
-		if scopeOf(ctx) != (dispatch.ProjectScope{}) {
+		if scopeOf(ctx) != (dispatch.NamespaceScope{}) {
 			return errCallerRequired
 		}
 		return nil
@@ -174,23 +174,23 @@ func (h *Handler) authorizeCaller(ctx context.Context, caller *coordinatorv1.Cal
 		!h.heldByCaller(ctx, lease) || !lease.IsFresh(time.Now().UTC(), h.staleLeaseThreshold) {
 		return status.Error(codes.PermissionDenied, remoteAttemptRejectedLeaseInactive)
 	}
-	return h.checkLeaseProject(ctx, lease)
+	return h.checkLeaseNamespace(ctx, lease)
 }
 
 // callerAttemptOf returns the wire form of the attempt run names, or nil for
-// an attempt of the default project's own DAGs, whose calls name none.
+// an attempt of the default namespace's own DAGs, whose calls name none.
 func callerAttemptOf(run WorkerAttempt) *coordinatorv1.CallerAttempt {
-	if run.Project == (dispatch.ProjectScope{}) {
+	if run.Namespace == (dispatch.NamespaceScope{}) {
 		return nil
 	}
 	return &coordinatorv1.CallerAttempt{WorkerId: run.WorkerID, AttemptKey: run.AttemptKey, AttemptId: run.AttemptID}
 }
 
-// runningTaskContext returns ctx addressing the project of a running task a
-// worker reports. A worker that predates projects names none, and runs only
-// the default project's tasks.
+// runningTaskContext returns ctx addressing the namespace of a running task a
+// worker reports. A worker that predates namespaces names none, and runs only
+// the default namespace's tasks.
 func (h *Handler) runningTaskContext(ctx context.Context, task *coordinatorv1.RunningTask) (context.Context, error) {
-	return h.inProjectOf(ctx, task.GetProject())
+	return h.inNamespaceOf(ctx, task.GetNamespace())
 }
 
 // cleanupCursorIdle is how long a worker's cleanup cursor outlives the
@@ -198,7 +198,7 @@ func (h *Handler) runningTaskContext(ctx context.Context, task *coordinatorv1.Ru
 const cleanupCursorIdle = 10 * time.Minute
 
 // cleanupCursors count each worker's cleanup claims, so each worker checks
-// the projects in turn whatever the other workers claim. The cursor of a
+// the namespaces in turn whatever the other workers claim. The cursor of a
 // worker that stops claiming is dropped, so they are as many as the live
 // workers.
 type cleanupCursors struct {
@@ -230,11 +230,11 @@ func (c *cleanupCursors) next(workerID string, now time.Time) uint64 {
 	return cursor.claims
 }
 
-// errStreamProjectChanged refuses a stream whose chunks address more than
-// one project.
-var errStreamProjectChanged = status.Error(codes.InvalidArgument, "stream chunks address more than one project")
+// errStreamNamespaceChanged refuses a stream whose chunks address more than
+// one namespace.
+var errStreamNamespaceChanged = status.Error(codes.InvalidArgument, "stream chunks address more than one namespace")
 
-// scopedLogStream is a log stream whose context addresses the project of its
+// scopedLogStream is a log stream whose context addresses the namespace of its
 // first chunk, which every later chunk must address too.
 type scopedLogStream struct {
 	coordinatorv1.CoordinatorService_StreamLogsServer
@@ -243,7 +243,7 @@ type scopedLogStream struct {
 }
 
 // scopeLogStream reads the first chunk of stream and returns the stream
-// addressing its project. It returns nil once it answers a stream that
+// addressing its namespace. It returns nil once it answers a stream that
 // ends before any chunk.
 func (h *Handler) scopeLogStream(stream coordinatorv1.CoordinatorService_StreamLogsServer) (*scopedLogStream, error) {
 	first, err := stream.Recv()
@@ -253,7 +253,7 @@ func (h *Handler) scopeLogStream(stream coordinatorv1.CoordinatorService_StreamL
 	if err != nil {
 		return nil, fmt.Errorf("failed to receive chunk: %w", err)
 	}
-	ctx, err := h.inProjectOf(stream.Context(), first.GetProject())
+	ctx, err := h.inNamespaceOf(stream.Context(), first.GetNamespace())
 	if err != nil {
 		return nil, err
 	}
@@ -271,8 +271,8 @@ func (s *scopedLogStream) Recv() (*coordinatorv1.LogChunk, error) {
 			return nil, err
 		}
 	}
-	if convert.ProtoToProjectScope(chunk.GetProject()) != scopeOf(s.ctx) {
-		return nil, errStreamProjectChanged
+	if convert.ProtoToNamespaceScope(chunk.GetNamespace()) != scopeOf(s.ctx) {
+		return nil, errStreamNamespaceChanged
 	}
 	return chunk, nil
 }
@@ -294,7 +294,7 @@ func (h *Handler) scopeArtifactStream(stream coordinatorv1.CoordinatorService_St
 	if err != nil {
 		return nil, fmt.Errorf("failed to receive artifact chunk: %w", err)
 	}
-	ctx, err := h.inProjectOf(stream.Context(), first.GetProject())
+	ctx, err := h.inNamespaceOf(stream.Context(), first.GetNamespace())
 	if err != nil {
 		return nil, err
 	}
@@ -312,8 +312,8 @@ func (s *scopedArtifactStream) Recv() (*coordinatorv1.ArtifactChunk, error) {
 			return nil, err
 		}
 	}
-	if convert.ProtoToProjectScope(chunk.GetProject()) != scopeOf(s.ctx) {
-		return nil, errStreamProjectChanged
+	if convert.ProtoToNamespaceScope(chunk.GetNamespace()) != scopeOf(s.ctx) {
+		return nil, errStreamNamespaceChanged
 	}
 	return chunk, nil
 }

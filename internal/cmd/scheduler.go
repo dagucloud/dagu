@@ -102,7 +102,7 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, namespaces *persisf
 	deps.PeriodStore = ctx.Persistence.PeriodStore
 	deps.BackfillStore = ctx.Persistence.BackfillStore
 	deps.WatchStore = ctx.Persistence.WatchStateStore
-	deps.DAGRunLeaseStore = ownLeases(ctx.Persistence.DAGRunLeaseStore, dispatch.ProjectScope{})
+	deps.DAGRunLeaseStore = ownLeases(ctx.Persistence.DAGRunLeaseStore, dispatch.NamespaceScope{})
 	deps.LeaseReleases = ctx.Persistence.LeaseReleases
 	deps.DispatchTaskStore = ctx.Persistence.DispatchTaskStore
 	deps.WorkerHeartbeatStore = ctx.Persistence.WorkerHeartbeatStore
@@ -116,12 +116,12 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, namespaces *persisf
 	}
 	addPublicWebhooks(ctx, &deps)
 	if namespaces != nil {
-		deps.Projects = namespaces
+		deps.Namespaces = namespaces
 		deps.ServerQueues = ctx.serverStores.QueueStore
 		// Every unit shares the process's notification broker, so the
 		// process keeps one cache of the notification connection's tokens.
 		notificationConnections := deps.NotificationConnections
-		deps.OpenProject = func(c context.Context, p namespace.Namespace, stores *persisfile.NamespaceStores) (scheduler.Dependencies, error) {
+		deps.OpenNamespace = func(c context.Context, p namespace.Namespace, stores *persisfile.NamespaceStores) (scheduler.Dependencies, error) {
 			unit, err := unitDependencies(ctx.WithContext(c), p, stores, watchers)
 			unit.NotificationConnections = notificationConnections
 			return unit, err
@@ -166,8 +166,8 @@ func unitDependencies(ctx *Context, p namespace.Namespace, stores *persisfile.Na
 	deps.DAGRunRepository = stores.DAGRunRepository
 	deps.QueueStore = stores.QueueStore
 	deps.ProcRepository = stores.ProcRepository
-	scope := dispatch.ProjectScope{ID: p.ID}
-	deps.CoordinatorClient = coordinator.InProject(coordinatorClient, scope)
+	scope := dispatch.NamespaceScope{ID: p.ID}
+	deps.CoordinatorClient = coordinator.InNamespace(coordinatorClient, scope)
 	deps.SchedulerStateStore = stores.SchedulerStateStore
 	deps.SchedulerPauseStore = server.SchedulerPauseStore
 	deps.RestartBackoffStore = server.RestartBackoffStore.ForNamespace(p.ID)
@@ -251,12 +251,12 @@ func (w *openingWebhooks) GetByID(ctx context.Context, id string) (*auth.Webhook
 // live run of another namespace must not hold back a restart or fill a queue.
 type namespaceLeases struct {
 	dispatch.DAGRunLeaseStore
-	scope dispatch.ProjectScope
+	scope dispatch.NamespaceScope
 }
 
 // ownLeases returns leases showing only the leases of scope's runs, or nil
 // when there is no lease store.
-func ownLeases(leases dispatch.DAGRunLeaseStore, scope dispatch.ProjectScope) dispatch.DAGRunLeaseStore {
+func ownLeases(leases dispatch.DAGRunLeaseStore, scope dispatch.NamespaceScope) dispatch.DAGRunLeaseStore {
 	if leases == nil {
 		return nil
 	}
@@ -277,7 +277,7 @@ func (l namespaceLeases) own(leases []dispatch.DAGRunLease, err error) ([]dispat
 	}
 	own := make([]dispatch.DAGRunLease, 0, len(leases))
 	for _, lease := range leases {
-		if lease.Project == l.scope {
+		if lease.Namespace == l.scope {
 			own = append(own, lease)
 		}
 	}

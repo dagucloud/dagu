@@ -329,11 +329,11 @@ func TestQueuesAcrossProjects(t *testing.T) {
 		Leases: fakeLeases{
 			{DAGRun: ir.NewDAGRunRef("report", "b0"), AttemptKey: "b0-a1", QueueName: "batch", LastHeartbeatAt: fresh},
 			{DAGRun: ir.NewDAGRunRef("report", "b0"), AttemptKey: "b0-a2", QueueName: "batch", LastHeartbeatAt: fresh,
-				Project: dispatch.ProjectScope{ID: "id-sales"}},
+				Namespace: dispatch.NamespaceScope{ID: "id-sales"}},
 			{DAGRun: ir.NewDAGRunRef("load", "l1"), QueueName: "load", LastHeartbeatAt: fresh,
-				Project: dispatch.ProjectScope{ID: "id-sales"}},
+				Namespace: dispatch.NamespaceScope{ID: "id-sales"}},
 			{DAGRun: ir.NewDAGRunRef("gone", "g1"), QueueName: "gone", LastHeartbeatAt: fresh,
-				Project: dispatch.ProjectScope{ID: "id-deleted"}},
+				Namespace: dispatch.NamespaceScope{ID: "id-deleted"}},
 		},
 		Capacity: func(name string) int {
 			if name == "batch" {

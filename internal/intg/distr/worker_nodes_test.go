@@ -25,7 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
-// workerNodes is a project of fixed worker nodes, matched as the store
+// workerNodes is a namespace of fixed worker nodes, matched as the store
 // matches.
 type workerNodes []inventory.ResolvedNode
 

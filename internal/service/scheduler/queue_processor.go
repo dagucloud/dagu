@@ -118,7 +118,7 @@ type QueueProcessor struct {
 	dagRunLeaseStore       dispatch.DAGRunLeaseStore
 	dispatchTaskStore      dispatch.DispatchTaskStore
 	dispatchAdmissionStore dispatch.DispatchAdmissionStore
-	dispatchScope          dispatch.ProjectScope // Project whose queues it serves
+	dispatchScope          dispatch.NamespaceScope // Namespace whose queues it serves
 	workerHeartbeatStore   dispatch.WorkerHeartbeatStore
 	workerStaleAfter       time.Duration
 	dagExecutor            *DAGExecutor
@@ -146,7 +146,7 @@ type QueueProcessor struct {
 	// queues defined in config.yaml, so this processor leaves them alone.
 	sharedElsewhere bool
 	// server, set on the supervisor's processor, admits the runs of every
-	// project to the queues defined in config.yaml.
+	// namespace to the queues defined in config.yaml.
 	server *serverAdmission
 }
 
@@ -194,8 +194,8 @@ type queueScanGeneration struct {
 	queueRevision int64
 	workers       workerEligibilityGeneration
 	capacity      queueCapacityGeneration
-	// units counts the project units started, so the supervisor scans
-	// again for the runs of a project whose unit just started.
+	// units counts the namespace units started, so the supervisor scans
+	// again for the runs of a namespace whose unit just started.
 	units uint64
 }
 
@@ -992,8 +992,8 @@ func (p *QueueProcessor) awaitMinInterval(ctx context.Context, minInterval time.
 	}
 }
 
-// ownQueueLister lists a project's own queues, leaving out those every
-// project shares.
+// ownQueueLister lists a namespace's own queues, leaving out those every
+// namespace shares.
 type ownQueueLister interface {
 	OwnQueueList(ctx context.Context) ([]string, error)
 }

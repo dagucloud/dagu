@@ -1565,15 +1565,15 @@ func TestHandleRetryLoadErrorRecordsTrigger(t *testing.T) {
 	}
 }
 
-// A task of a project other than the default one reports its status to that
-// project, even when its run fails before it starts.
-func TestHandleProjectTaskReportsInProject(t *testing.T) {
+// A task of a namespace other than the default one reports its status to that
+// namespace, even when its run fails before it starts.
+func TestHandleNamespaceTaskReportsInNamespace(t *testing.T) {
 	t.Parallel()
 
-	var reported *coordinatorv1.ProjectScope
+	var reported *coordinatorv1.NamespaceScope
 	client := newMockRemoteCoordinatorClient()
 	client.ReportStatusFunc = func(_ context.Context, req *coordinatorv1.ReportStatusRequest) (*coordinatorv1.ReportStatusResponse, error) {
-		reported = req.GetProject()
+		reported = req.GetNamespace()
 		return &coordinatorv1.ReportStatusResponse{Accepted: true}, nil
 	}
 	handler := NewRemoteTaskHandler(RemoteTaskHandlerConfig{
@@ -1582,17 +1582,17 @@ func TestHandleProjectTaskReportsInProject(t *testing.T) {
 		Config:            &config.Config{Paths: config.PathsConfig{DAGsDir: t.TempDir()}},
 	})
 
-	project := &coordinatorv1.ProjectScope{ProjectId: "weather-id", Library: true}
+	namespace := &coordinatorv1.NamespaceScope{NamespaceId: "weather-id", Library: true}
 	err := handler.Handle(context.Background(), &coordinatorv1.Task{
 		Operation:  coordinatorv1.Operation_OPERATION_START,
 		Target:     "forecast",
 		DagRunId:   "run-1",
 		Definition: `invalid: yaml: content: [[[`,
-		Project:    project,
+		Namespace:  namespace,
 	})
 	require.ErrorContains(t, err, "failed to load DAG")
 	require.NotNil(t, reported)
-	assert.Equal(t, "weather-id", reported.GetProjectId())
+	assert.Equal(t, "weather-id", reported.GetNamespaceId())
 	assert.True(t, reported.GetLibrary())
 }
 

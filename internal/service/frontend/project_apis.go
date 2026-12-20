@@ -606,10 +606,10 @@ func projectRunManager(cfg *config.Config, p namespace.Namespace, stores *persis
 // the library DAGs that run in p when library is set, so the runs that p's
 // API sends to workers, cancels, or reads are those.
 func projectCoordinator(cc coordinator.Client, p namespace.Namespace, library bool) coordinator.Client {
-	scope := dispatch.ProjectScope{ID: p.ID, Library: library}
+	scope := dispatch.NamespaceScope{ID: p.ID, Library: library}
 	if isDefaultProject(p) {
 		// The default project is addressed by no ID.
 		scope.ID = ""
 	}
-	return coordinator.InProject(cc, scope)
+	return coordinator.InNamespace(cc, scope)
 }

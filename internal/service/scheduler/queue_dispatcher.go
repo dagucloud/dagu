@@ -38,7 +38,7 @@ type queueDispatchDeps struct {
 	dagRunLeaseStore       dispatch.DAGRunLeaseStore
 	dispatchTaskStore      dispatch.DispatchTaskStore
 	dispatchAdmissionStore dispatch.DispatchAdmissionStore
-	dispatchScope          dispatch.ProjectScope // Project whose queues it serves
+	dispatchScope          dispatch.NamespaceScope // Namespace whose queues it serves
 	workerHeartbeatStore   dispatch.WorkerHeartbeatStore
 	workerStaleAfter       time.Duration
 	dagExecutor            *DAGExecutor
@@ -62,7 +62,7 @@ type queueDispatcher struct {
 	dagRunLeaseStore       dispatch.DAGRunLeaseStore
 	dispatchTaskStore      dispatch.DispatchTaskStore
 	dispatchAdmissionStore dispatch.DispatchAdmissionStore
-	dispatchScope          dispatch.ProjectScope // Project whose queues it serves
+	dispatchScope          dispatch.NamespaceScope // Namespace whose queues it serves
 	workerHeartbeatStore   dispatch.WorkerHeartbeatStore
 	workerStaleAfter       time.Duration
 	dagExecutor            *DAGExecutor
@@ -319,7 +319,7 @@ var (
 			message:       ir.NoAgentRunWorkerReadyMessage,
 		},
 	}
-	noProjectWorkerConditionDefs = []queuedConditionDef{
+	noNamespaceWorkerConditionDefs = []queuedConditionDef{
 		{
 			conditionType: dagRunConditionRunnable,
 			status:        dagRunConditionStatusFalse,
@@ -1234,7 +1234,7 @@ func (d *queueDispatcher) reserveDistributedAdmission(
 		AttemptID:             attemptID,
 		DAGRun:                runRef,
 		StaleThreshold:        d.leaseStaleThresholdOrDefault(),
-		Project:               d.dispatchScope,
+		Namespace:             d.dispatchScope,
 	})
 	if err != nil {
 		logger.Error(ctx, "Failed to reserve distributed queue admission",
@@ -1724,7 +1724,7 @@ func (d *queueDispatcher) queueItemHasEligibleWorker(
 		conditionDefs = assignmentUnavailableConditionDefs
 	} else {
 		available, defs := workerAvailableInSnapshot(records, workerSnapshot.observedAt, d.workerStaleAfter, run.dag, run.status,
-			d.dispatchScope != (dispatch.ProjectScope{}))
+			d.dispatchScope != (dispatch.NamespaceScope{}))
 		if available {
 			return true, nil
 		}
@@ -1757,7 +1757,7 @@ func workerAvailableInSnapshot(
 	staleThreshold time.Duration,
 	dag *ir.DAG,
 	status *ir.DAGRunStatus,
-	otherProject bool,
+	otherNamespace bool,
 ) (bool, []queuedConditionDef) {
 	targetWorkerID := ir.RetryAgentOwnerWorkerID(status, "", false)
 	consumers := spec.ConnectionConsumers(dag)
@@ -1767,7 +1767,7 @@ func workerAvailableInSnapshot(
 		return spec.IsAgentRunConsumer(consumer)
 	})
 	healthyWorkers := 0
-	tooOld, withoutAgentRun, withoutProjects := false, false, false
+	tooOld, withoutAgentRun, withoutNamespaces := false, false, false
 	for _, record := range records {
 		if !dispatch.WorkerHeartbeatFresh(record, now, staleThreshold) {
 			continue
@@ -1777,7 +1777,7 @@ func workerAvailableInSnapshot(
 			continue
 		}
 		// Only a worker that runs each connection consumer of the DAG runs
-		// it, and only one with projects runs another project's run, as only
+		// it, and only one with namespaces runs another namespace's run, as only
 		// such a worker claims it.
 		if !dispatch.RunsConnectionConsumers(record.ConnectionConsumers, consumers) {
 			if dispatch.RunsConnectionConsumers(record.ConnectionConsumers, others) {
@@ -1787,15 +1787,15 @@ func workerAvailableInSnapshot(
 			}
 			continue
 		}
-		if otherProject && !record.Projects {
-			withoutProjects = true
+		if otherNamespace && !record.Namespaces {
+			withoutNamespaces = true
 			continue
 		}
 		return true, nil
 	}
 	switch {
-	case withoutProjects:
-		return false, noProjectWorkerConditionDefs
+	case withoutNamespaces:
+		return false, noNamespaceWorkerConditionDefs
 	case withoutAgentRun:
 		return false, noAgentRunWorkerConditionDefs
 	case tooOld:
@@ -1821,8 +1821,8 @@ func dispatchAdmissionWaitingCondition(decision *dispatch.DispatchAdmissionDecis
 }
 
 func queuedDispatchCondition(err error) []queuedConditionDef {
-	if isNoProjectWorker(err) {
-		return noProjectWorkerConditionDefs
+	if isNoNamespaceWorker(err) {
+		return noNamespaceWorkerConditionDefs
 	}
 	if isNoConnectionWorker(err) {
 		return noConnectionWorkerConditionDefs
@@ -1847,10 +1847,10 @@ func isNoMatchingWorker(err error) bool {
 	return strings.Contains(strings.ToLower(errorMessage(err)), "no workers match the required selector")
 }
 
-// isNoProjectWorker reports the coordinator's refusal of another project's
-// run when every matching worker lacks projects.
-func isNoProjectWorker(err error) bool {
-	return strings.Contains(errorMessage(err), "no matching worker has projects on")
+// isNoNamespaceWorker reports the coordinator's refusal of another namespace's
+// run when every matching worker lacks namespaces.
+func isNoNamespaceWorker(err error) bool {
+	return strings.Contains(errorMessage(err), "no matching worker has namespaces on")
 }
 
 // isNoConnectionWorker reports the coordinator's refusal of a DAG that
@@ -1924,7 +1924,7 @@ func handoffOutcomeUnknown(err error) bool {
 // isWorkerNodeUnreachable reports a dispatch of a run bound to a worker node
 // that no coordinator can reach, whose node no longer names its worker, or
 // that the coordinator refused because the worker is offline, being
-// removed, or without projects for another project's run.
+// removed, or without namespaces for another namespace's run.
 func isWorkerNodeUnreachable(err error) bool {
 	if errors.Is(err, intake.ErrNoCoordinator) || errors.Is(err, intake.ErrWorkerNodeChanged) {
 		return true
@@ -1932,7 +1932,7 @@ func isWorkerNodeUnreachable(err error) bool {
 	message := errorMessage(err)
 	return strings.Contains(message, `worker node "`) &&
 		(strings.Contains(message, `" is offline`) || strings.Contains(message, `" is being removed`) ||
-			isNoProjectWorker(err) || isNoAgentRunWorker(err))
+			isNoNamespaceWorker(err) || isNoAgentRunWorker(err))
 }
 
 func errorMessage(err error) string {

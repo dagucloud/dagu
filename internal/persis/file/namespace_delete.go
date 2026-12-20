@@ -327,7 +327,7 @@ func refuseUnfinishedRuns(ctx context.Context, cfg *config.Config, server *Serve
 		return fmt.Errorf("read the worker leases: %w", err)
 	}
 	for _, lease := range leases {
-		if lease.Project.ID == p.ID {
+		if lease.Namespace.ID == p.ID {
 			return refuseRun(lease.DAGRun, "held by worker "+lease.WorkerID)
 		}
 	}

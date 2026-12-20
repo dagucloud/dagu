@@ -114,7 +114,7 @@ func SetupCoordinator(t *testing.T, opts ...HelperOption) *Coordinator {
 	if helper.Config.NamespacesEnabled {
 		// A coordinator with namespaces on serves every namespace, as the
 		// command's does; this one has no namespace other than the default.
-		cfg.Projects = defaultNamespaceOnly{}
+		cfg.Namespaces = defaultNamespaceOnly{}
 	}
 
 	coord := &Coordinator{
@@ -332,8 +332,8 @@ func waitForCoordinatorStart(t *testing.T, addr string) {
 // holds no namespace other than the default one.
 type defaultNamespaceOnly struct{}
 
-func (defaultNamespaceOnly) Stores(context.Context, dispatch.ProjectScope) (*coordinator.ProjectStores, error) {
+func (defaultNamespaceOnly) Stores(context.Context, dispatch.NamespaceScope) (*coordinator.NamespaceStores, error) {
 	return nil, errors.New("no namespace other than the default one is registered")
 }
 
-func (defaultNamespaceOnly) Namespaces() []dispatch.ProjectScope { return nil }
+func (defaultNamespaceOnly) Namespaces() []dispatch.NamespaceScope { return nil }

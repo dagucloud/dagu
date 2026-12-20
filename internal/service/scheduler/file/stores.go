@@ -24,14 +24,14 @@ import (
 )
 
 // NewDependencies creates the file-backed stores used by the scheduler
-// service from the stores every project shares and the stores of the
-// project it schedules. The event collector keeps eventDedupeBytes for the
+// service from the stores every namespace shares and the stores of the
+// namespace it schedules. The event collector keeps eventDedupeBytes for the
 // IDs of the events it stored, or the configured size when it is 0.
 func NewDependencies(
 	ctx context.Context,
 	cfg *config.Config,
 	server *persisfile.ServerStores,
-	project *persisfile.NamespaceSettings,
+	namespace *persisfile.NamespaceSettings,
 	eventDedupeBytes int,
 ) (scheduler.Dependencies, error) {
 	if eventDedupeBytes == 0 {
@@ -39,7 +39,7 @@ func NewDependencies(
 	}
 	var deps scheduler.Dependencies
 	if cfg.EventStore.Enabled {
-		store, err := fileeventstore.New(project.Paths.EventStoreDir)
+		store, err := fileeventstore.New(namespace.Paths.EventStoreDir)
 		if err != nil {
 			logger.Warn(ctx, "Failed to initialize event store; continuing without event persistence", tag.Error(err))
 		} else {
@@ -48,7 +48,7 @@ func NewDependencies(
 	}
 	if deps.EventService != nil {
 		collector, err := fileeventstore.NewCollector(
-			project.Paths.EventStoreDir,
+			namespace.Paths.EventStoreDir,
 			cfg.EventStore.RetentionDays,
 			fileeventstore.WithDedupeCacheBytes(eventDedupeBytes),
 		)
@@ -59,14 +59,14 @@ func NewDependencies(
 		}
 	}
 
-	dagSettingsStore, err := project.DAGSettingsStore()
+	dagSettingsStore, err := namespace.DAGSettingsStore()
 	if err != nil {
 		return scheduler.Dependencies{}, fmt.Errorf("failed to initialize DAG settings store: %w", err)
 	}
 	deps.DAGSettingsStore = dagSettingsStore
-	deps.ProfileStore = project.ProfileStore(ctx)
+	deps.ProfileStore = namespace.ProfileStore(ctx)
 	if deps.EventService != nil {
-		initMonitorStores(ctx, server, project, &deps)
+		initMonitorStores(ctx, server, namespace, &deps)
 	}
 	return deps, nil
 }
@@ -74,7 +74,7 @@ func NewDependencies(
 func initMonitorStores(
 	ctx context.Context,
 	server *persisfile.ServerStores,
-	project *persisfile.NamespaceSettings,
+	namespace *persisfile.NamespaceSettings,
 	deps *scheduler.Dependencies,
 ) {
 	if _, err := server.Encryptor(); err != nil {
@@ -84,22 +84,22 @@ func initMonitorStores(
 		return
 	}
 
-	notificationStore, err := project.NotificationStore()
+	notificationStore, err := namespace.NotificationStore()
 	if err != nil {
 		logger.Warn(ctx, "Failed to create notification settings store", tag.Error(err))
 	} else {
 		deps.NotificationStore = notificationStore
-		stateFile := project.NotificationStateFile()
+		stateFile := namespace.NotificationStateFile()
 		deps.NotificationState = filemonitor.NewStateStore(stateFile)
 		deps.NewNotificationLease = newMonitorLease(stateFile)
 	}
 
-	incidentStore, err := project.IncidentStore()
+	incidentStore, err := namespace.IncidentStore()
 	if err != nil {
 		logger.Warn(ctx, "Failed to create incident settings store", tag.Error(err))
 	} else {
 		deps.IncidentStore = incidentStore
-		stateFile := project.IncidentStateFile()
+		stateFile := namespace.IncidentStateFile()
 		deps.IncidentState = filemonitor.NewStateStore(stateFile)
 		deps.NewIncidentLease = newMonitorLease(stateFile)
 	}
@@ -120,17 +120,17 @@ func newMonitorLease(stateFile string) func() chatbridge.Lease {
 }
 
 // NewPublicWebhookStores creates the stores public webhook URLs need: the
-// project's webhook store, which decrypts their tokens and sender secrets,
+// namespace's webhook store, which decrypts their tokens and sender secrets,
 // and the store of the relay's status and each URL's deliveries.
 func NewPublicWebhookStores(
 	server *persisfile.ServerStores,
-	project *persisfile.NamespaceSettings,
+	namespace *persisfile.NamespaceSettings,
 ) (*store.WebhookStore, *store.PublicWebhookStore, error) {
 	encryptor, err := server.Encryptor()
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to prepare encryption: %w", err)
 	}
-	webhooks, err := project.WebhookStore(encryptor)
+	webhooks, err := namespace.WebhookStore(encryptor)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create webhook store: %w", err)
 	}

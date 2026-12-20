@@ -307,7 +307,7 @@ func TestLegacyNamespaceNames(t *testing.T) {
 	assert.Equal(t, "weather", ctx.namespace.Name)
 
 	for _, args := range [][]string{{"project", "list"}, {"ns", "list"}} {
-		stdout, stderr, err := h.runDagu(t, []*cobra.Command{Namespace(), Project()}, args...)
+		stdout, stderr, err := h.runDagu(t, []*cobra.Command{Namespace(), LegacyNamespace()}, args...)
 		require.NoError(t, err, "%v: %s", args, stderr)
 		assert.Contains(t, stdout, "weather", args)
 	}
@@ -1000,15 +1000,15 @@ func TestNamespaceDispatch(t *testing.T) {
 		ctx.Quiet = true
 		client := &smtpDispatchClient{err: stop}
 		err = dispatchToCoordinatorAndWait(ctx, &ir.DAG{Name: "gpu"}, "run", runOptions{},
-			coordinator.InProject(client, ctx.dispatchNamespace()))
+			coordinator.InNamespace(client, ctx.dispatchNamespace()))
 		require.ErrorIs(t, err, stop)
 		require.NotNil(t, client.task)
-		want := dispatch.ProjectScope{}
+		want := dispatch.NamespaceScope{}
 		if namespaceName != "default" {
 			want.ID = ctx.namespace.ID
 			require.NotEmpty(t, want.ID)
 		}
-		assert.Equal(t, want, client.task.Project, namespaceName)
+		assert.Equal(t, want, client.task.Namespace, namespaceName)
 		// weather has no base.yaml of its own.
 		assert.Equal(t, namespaceName == "default", client.task.BaseConfig == defaultBase, namespaceName)
 	}
@@ -1059,7 +1059,7 @@ func TestRmDefinitionWithActiveDistributedRun(t *testing.T) {
 	}
 	ctx, err := NewContext(h.command(t, "rm", "weather"), nil)
 	require.NoError(t, err)
-	for dagName, scope := range map[string]dispatch.ProjectScope{
+	for dagName, scope := range map[string]dispatch.NamespaceScope{
 		"forecast": {ID: namespaceID("weather"), Library: true},
 		"shared":   {ID: namespaceID("intraday"), Library: true},
 	} {
@@ -1069,7 +1069,7 @@ func TestRmDefinitionWithActiveDistributedRun(t *testing.T) {
 			AttemptID:  "attempt-1",
 			WorkerID:   "worker-1",
 			Status:     ir.Running,
-			Project:    scope,
+			Namespace:  scope,
 		}))
 	}
 

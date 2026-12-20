@@ -207,7 +207,7 @@ func requireHealthServerStopped(t *testing.T, baseURL string) {
 }
 
 // The coordinator stays listed in the service registry until it accepts no
-// call, so a project delete waits for it while it may still take work.
+// call, so a namespace delete waits for it while it may still take work.
 func TestServiceUnregistersOnceItStopsServing(t *testing.T) {
 	t.Parallel()
 

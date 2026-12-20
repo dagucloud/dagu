@@ -17,33 +17,33 @@ import (
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
-// A worker that predates projects, or has them off, would run another
-// project's task as one of the default project, so it claims only
-// default-project tasks.
+// A worker that predates namespaces, or has them off, would run another
+// namespace's task as one of the default namespace, so it claims only
+// default-namespace tasks.
 
-// servesProjects reports whether the coordinator has projects on, and so
-// serves the tasks of every project.
-func (h *Handler) servesProjects() bool {
-	return h != nil && h.projects != nil
+// servesNamespaces reports whether the coordinator has namespaces on, and so
+// serves the tasks of every namespace.
+func (h *Handler) servesNamespaces() bool {
+	return h != nil && h.namespaces != nil
 }
 
 // logDefaultOnlyWorker logs that a worker whose heartbeat does not say it
-// has projects gets only default-project tasks, with both versions and what
+// has namespaces gets only default-namespace tasks, with both versions and what
 // to upgrade.
 func (h *Handler) logDefaultOnlyWorker(ctx context.Context, workerID, workerVersion string) {
-	if !h.servesProjects() {
+	if !h.servesNamespaces() {
 		return
 	}
-	logger.Warn(ctx, "Worker gets only tasks of the default project's own DAGs: it runs a Dagu version without projects, or has projects off; upgrade it to the coordinator's version and turn projects on",
+	logger.Warn(ctx, "Worker gets only tasks of the default namespace's own DAGs: it runs a Dagu version without namespaces, or has namespaces off; upgrade it to the coordinator's version and turn namespaces on",
 		tag.WorkerID(workerID),
 		slog.String("worker-version", workerVersion),
 		slog.String("coordinator-version", config.Version))
 }
 
-// projectWorkerShortfall returns errNoProjectWorkers, naming the matching
-// workers that lack projects and their versions, when no worker that runs
-// another project's task matches task; nil when one does.
-func projectWorkerShortfall(workers []dispatch.WorkerHeartbeatRecord, task *coordinatorv1.Task, needs taskNeeds) error {
+// namespaceWorkerShortfall returns errNoNamespaceWorkers, naming the matching
+// workers that lack namespaces and their versions, when no worker that runs
+// another namespace's task matches task; nil when one does.
+func namespaceWorkerShortfall(workers []dispatch.WorkerHeartbeatRecord, task *coordinatorv1.Task, needs taskNeeds) error {
 	const named = 3
 	var without []string
 	for _, worker := range workers {
@@ -51,7 +51,7 @@ func projectWorkerShortfall(workers []dispatch.WorkerHeartbeatRecord, task *coor
 			!dispatch.WorkerHeartbeatMatches(worker, task.WorkerSelector, task.TargetWorkerId) {
 			continue
 		}
-		if worker.Projects {
+		if worker.Namespaces {
 			return nil
 		}
 		without = append(without, fmt.Sprintf("%s (%s)", worker.WorkerID, daguVersion(worker.Version)))
@@ -61,7 +61,7 @@ func projectWorkerShortfall(workers []dispatch.WorkerHeartbeatRecord, task *coor
 	if len(without) > named {
 		list += fmt.Sprintf(" and %d more", len(without)-named)
 	}
-	return fmt.Errorf("%w: %s; upgrade them to %s and turn projects on", errNoProjectWorkers, list, daguVersion(config.Version))
+	return fmt.Errorf("%w: %s; upgrade them to %s and turn namespaces on", errNoNamespaceWorkers, list, daguVersion(config.Version))
 }
 
 // daguVersion names a Dagu version as logs and errors show it.

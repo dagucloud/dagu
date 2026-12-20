@@ -32,12 +32,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 )
 
-// The scheduler runs a unit for each registered project other than the
-// default one, from the project's own stores, without a restart: while the
-// project is not marked deleting and its DAG directory exists. A unit runs
+// The scheduler runs a unit for each registered namespace other than the
+// default one, from the namespace's own stores, without a restart: while the
+// namespace is not marked deleting and its DAG directory exists. A unit runs
 // the slots of the minute it starts in, as the scheduler's first tick runs
-// the default project's, and each later tick of the scheduler ticks it.
-func TestProjectUnitsFollowRegistry(t *testing.T) {
+// the default namespace's, and each later tick of the scheduler ticks it.
+func TestNamespaceUnitsFollowRegistry(t *testing.T) {
 	t.Parallel()
 	f := newUnitsFixture(t, 0)
 	weather, sim := f.create(t, "weather"), f.create(t, "sim")
@@ -46,7 +46,7 @@ func TestProjectUnitsFollowRegistry(t *testing.T) {
 
 	f.registry.show(f.defaults, weather, sim)
 	f.requireRunning(t, weather.ID)
-	assert.False(t, f.units.isRunning(sim.ID), "a project whose DAG directory is missing")
+	assert.False(t, f.units.isRunning(sim.ID), "a namespace whose DAG directory is missing")
 	assert.Equal(t, "weather/forecast", f.nextRun(t), "the slot of the minute the unit starts in")
 
 	f.process.runTickSafely(context.Background(), time.Now().Truncate(time.Minute).Add(time.Minute))
@@ -58,16 +58,16 @@ func TestProjectUnitsFollowRegistry(t *testing.T) {
 	deleting := weather
 	deleting.Deleting = true
 	f.registry.show(f.defaults, deleting, sim)
-	assert.False(t, f.units.isRunning(weather.ID), "a project marked deleting stops before the change is followed")
+	assert.False(t, f.units.isRunning(weather.ID), "a namespace marked deleting stops before the change is followed")
 
 	require.NoError(t, os.RemoveAll(filepath.Join(f.cfg.Paths.NamespacesDir, sim.Name)))
 	require.Eventually(t, func() bool { return !f.units.isRunning(sim.ID) },
-		5*time.Second, 10*time.Millisecond, "a project whose DAG directory is gone")
+		5*time.Second, 10*time.Millisecond, "a namespace whose DAG directory is gone")
 }
 
 // A unit that starts while the service admits no run fires no schedule, on
 // its first tick or on the scheduler's later ones.
-func TestProjectUnitsHoldTicksWhileAdmissionClosed(t *testing.T) {
+func TestNamespaceUnitsHoldTicksWhileAdmissionClosed(t *testing.T) {
 	t.Parallel()
 	f := newIdleUnitsFixture(t, 0)
 	gate := new(intake.Gate)
@@ -84,10 +84,10 @@ func TestProjectUnitsHoldTicksWhileAdmissionClosed(t *testing.T) {
 	require.Never(t, func() bool { return len(f.runs) > 0 }, 200*time.Millisecond, 20*time.Millisecond)
 }
 
-// Units that start read the registry again: a project marked deleting since
+// Units that start read the registry again: a namespace marked deleting since
 // the cache last heard of the registry, as before the scheduler was listed
 // in the service registry, gets no unit, and its release is recorded.
-func TestProjectUnitsStartFromFreshRegistry(t *testing.T) {
+func TestNamespaceUnitsStartFromFreshRegistry(t *testing.T) {
 	t.Parallel()
 	f := newIdleUnitsFixture(t, 0)
 	weather := f.create(t, "weather")
@@ -110,12 +110,12 @@ func TestProjectUnitsStartFromFreshRegistry(t *testing.T) {
 	assert.False(t, f.units.isRunning(weather.ID))
 }
 
-// A project whose DAG directory does not exist is not missing while a file
+// A namespace whose DAG directory does not exist is not missing while a file
 // that runs in place as its exists, as for a v2 workspace that migration
-// made a project. Its unit restarts to read the directory once it exists,
+// made a namespace. Its unit restarts to read the directory once it exists,
 // restarts to read none once the directory goes while the file stays, and
 // stops once the file is gone too, even with a directory in its place.
-func TestProjectUnitsRunInPlaceProject(t *testing.T) {
+func TestNamespaceUnitsRunInPlaceNamespace(t *testing.T) {
 	t.Parallel()
 	f := newUnitsFixture(t, 0)
 	billing, file := f.migrate(t, "billing", "invoices")
@@ -135,13 +135,13 @@ func TestProjectUnitsRunInPlaceProject(t *testing.T) {
 	require.NoError(t, fileutil.Remove(file))
 	require.NoError(t, os.Mkdir(file, 0o750))
 	require.Eventually(t, func() bool { return !f.units.isRunning(billing.ID) },
-		5*time.Second, 10*time.Millisecond, "a project whose file that runs in place is gone")
+		5*time.Second, 10*time.Millisecond, "a namespace whose file that runs in place is gone")
 }
 
-// A unit is built as its project was found when the registry was followed:
-// a project whose DAG directory goes as its unit is built, and which has no
+// A unit is built as its namespace was found when the registry was followed:
+// a namespace whose DAG directory goes as its unit is built, and which has no
 // file that runs in place, gets no unit that reads no DAG.
-func TestProjectUnitsDirectoryGoesWhileStarting(t *testing.T) {
+func TestNamespaceUnitsDirectoryGoesWhileStarting(t *testing.T) {
 	t.Parallel()
 	f := newUnitsFixture(t, 0)
 	weather := f.create(t, "weather")
@@ -167,9 +167,9 @@ func TestProjectUnitsDirectoryGoesWhileStarting(t *testing.T) {
 }
 
 // A pass reads the records of the files that run in place once, whatever
-// the number of projects with no DAG directory, as Spec 102 bounds the
-// reads of the registry by process, not by project.
-func TestProjectUnitsReadInPlaceOncePerPass(t *testing.T) {
+// the number of namespaces with no DAG directory, as Spec 102 bounds the
+// reads of the registry by process, not by namespace.
+func TestNamespaceUnitsReadInPlaceOncePerPass(t *testing.T) {
 	t.Parallel()
 	f := newUnitsFixture(t, 0)
 	billing, _ := f.migrate(t, "billing", "invoices")
@@ -189,9 +189,9 @@ func TestProjectUnitsReadInPlaceOncePerPass(t *testing.T) {
 }
 
 // A failed read of the records of the files that run in place keeps a
-// running dirless unit and starts none, so a missing project stays
-// stopped, and a project whose DAG directory goes stops as before.
-func TestProjectUnitsInPlaceReadFails(t *testing.T) {
+// running dirless unit and starts none, so a missing namespace stays
+// stopped, and a namespace whose DAG directory goes stops as before.
+func TestNamespaceUnitsInPlaceReadFails(t *testing.T) {
 	t.Parallel()
 	f := newUnitsFixture(t, 0)
 	billing, _ := f.migrate(t, "billing", "invoices")
@@ -205,14 +205,14 @@ func TestProjectUnitsInPlaceReadFails(t *testing.T) {
 	require.NoError(t, fileutil.RemoveAll(filepath.Join(f.cfg.Paths.NamespacesDir, weather.Name)))
 	f.awaitPasses(t, 2)
 	assert.True(t, f.units.isRunning(billing.ID), "a running dirless unit")
-	assert.False(t, f.units.isRunning(sim.ID), "a missing project")
-	assert.False(t, f.units.isRunning(weather.ID), "a project whose DAG directory is gone")
+	assert.False(t, f.units.isRunning(sim.ID), "a missing namespace")
+	assert.False(t, f.units.isRunning(weather.ID), "a namespace whose DAG directory is gone")
 }
 
-// A project with no DAG directory schedules the files that run in place
-// as its, as for a v2 workspace that migration made a project, so none of
+// A namespace with no DAG directory schedules the files that run in place
+// as its, as for a v2 workspace that migration made a namespace, so none of
 // its DAGs stops being scheduled at the upgrade.
-func TestProjectUnitsScheduleFilesInPlace(t *testing.T) {
+func TestNamespaceUnitsScheduleFilesInPlace(t *testing.T) {
 	t.Parallel()
 	f := newUnitsFixture(t, 0)
 	billing, file := f.migrate(t, "billing", "invoices")
@@ -223,9 +223,9 @@ func TestProjectUnitsScheduleFilesInPlace(t *testing.T) {
 	assert.Equal(t, "billing/invoices", f.nextRun(t), "the slot of the minute the unit starts in")
 }
 
-// After a takeover, a unit replays the slots its project missed within the
-// scheduler's recovery window, as the default project does (Spec 085).
-func TestProjectUnitsReplayAfterTakeover(t *testing.T) {
+// After a takeover, a unit replays the slots its namespace missed within the
+// scheduler's recovery window, as the default namespace does (Spec 085).
+func TestNamespaceUnitsReplayAfterTakeover(t *testing.T) {
 	t.Parallel()
 	f := newUnitsFixture(t, 10*time.Minute)
 	weather := f.create(t, "weather")
@@ -244,7 +244,7 @@ func TestProjectUnitsReplayAfterTakeover(t *testing.T) {
 // A unit that starts after the scheduler became active replays no slot,
 // even after a takeover: only the units that start with the scheduler
 // replay what the failover missed.
-func TestProjectUnitsStartedLaterReplayNothing(t *testing.T) {
+func TestNamespaceUnitsStartedLaterReplayNothing(t *testing.T) {
 	t.Parallel()
 	f := newUnitsFixture(t, 10*time.Minute)
 	sim := f.create(t, "sim")
@@ -262,12 +262,12 @@ func TestProjectUnitsStartedLaterReplayNothing(t *testing.T) {
 	assert.Empty(t, f.queuedRuns(), "a catch-up run of a unit started after the takeover")
 }
 
-// A project created with a DAG already in its directory, as a checkout
-// brings it, replays no slot from before the project existed: its DAGs
+// A namespace created with a DAG already in its directory, as a checkout
+// brings it, replays no slot from before the namespace existed: its DAGs
 // missed none, whatever their catch-up window. The clock stands at the
 // moment of the create, so no slot comes due between the create and the
 // unit's start.
-func TestProjectUnitsCreatedProjectReplaysNothing(t *testing.T) {
+func TestNamespaceUnitsCreatedNamespaceReplaysNothing(t *testing.T) {
 	t.Parallel()
 	f := newIdleUnitsFixture(t, 0)
 	weather := f.create(t, "weather")
@@ -278,13 +278,13 @@ func TestProjectUnitsCreatedProjectReplaysNothing(t *testing.T) {
 	f.registry.show(f.defaults, weather)
 	f.requireRunning(t, weather.ID)
 	assert.Equal(t, "weather/forecast", f.nextRun(t), "the slot of the minute the unit starts in")
-	assert.Empty(t, f.queuedRuns(), "a catch-up run of a slot before the project existed")
+	assert.Empty(t, f.queuedRuns(), "a catch-up run of a slot before the namespace existed")
 }
 
-// A project the registry marks deleting is recorded as released only once
+// A namespace the registry marks deleting is recorded as released only once
 // its unit has stopped, also while the unit is still starting or already
 // stopping when the change comes.
-func TestProjectUnitsReleaseAfterUnitStops(t *testing.T) {
+func TestNamespaceUnitsReleaseAfterUnitStops(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
 		name string
@@ -346,10 +346,10 @@ func TestProjectUnitsReleaseAfterUnitStops(t *testing.T) {
 	}
 }
 
-// A pass that starts several units reads the registry once. A project the
+// A pass that starts several units reads the registry once. A namespace the
 // registry marks deleting while an earlier unit of the pass starts gets no
 // unit once its release is recorded.
-func TestProjectUnitsSkipProjectDroppedMidPass(t *testing.T) {
+func TestNamespaceUnitsSkipNamespaceDroppedMidPass(t *testing.T) {
 	t.Parallel()
 	f := newUnitsFixture(t, 0)
 	weather, sim := f.create(t, "weather"), f.create(t, "sim")
@@ -400,7 +400,7 @@ func TestProjectUnitsSkipProjectDroppedMidPass(t *testing.T) {
 	}
 	f.requireRunning(t, starting.ID)
 	// A pass that ends after the release ends after the held one, which
-	// decided on the other project.
+	// decided on the other namespace.
 	for len(f.passes) > 0 {
 		<-f.passes
 	}
@@ -410,7 +410,7 @@ func TestProjectUnitsSkipProjectDroppedMidPass(t *testing.T) {
 
 // The units stop before the scheduler releases its lock, a unit a registry
 // change is already stopping included: its state is flushed by then.
-func TestProjectUnitsStopWaitsForStoppingUnit(t *testing.T) {
+func TestNamespaceUnitsStopWaitsForStoppingUnit(t *testing.T) {
 	t.Parallel()
 	f := newUnitsFixture(t, 0)
 	weather := f.create(t, "weather")
@@ -450,8 +450,8 @@ func TestProjectUnitsStopWaitsForStoppingUnit(t *testing.T) {
 
 // A unit that starts while the scheduler holds its ticks after a wake runs
 // the held ticks from the minute it started in, not from the minute the
-// host woke in: before it started, its project was not scheduled.
-func TestProjectUnitsHeldTicksStartAtUnitStart(t *testing.T) {
+// host woke in: before it started, its namespace was not scheduled.
+func TestNamespaceUnitsHeldTicksStartAtUnitStart(t *testing.T) {
 	t.Parallel()
 	f := newUnitsFixture(t, 0)
 	pause := &memPauseStore{}
@@ -487,13 +487,13 @@ func holdFor(p namespace.Namespace, released <-chan struct{}) func(namespace.Nam
 	}
 }
 
-// idle reports whether no unit of the project is running, starting, or
+// idle reports whether no unit of the namespace is running, starting, or
 // stopping.
-func (u *projectUnits) idle(id string) bool {
+func (u *namespaceUnits) idle(id string) bool {
 	return !u.isBusy(id) && !u.isRunning(id)
 }
 
-func (u *projectUnits) isBusy(id string) bool {
+func (u *namespaceUnits) isBusy(id string) bool {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	_, ok := u.busy[id]
@@ -502,8 +502,8 @@ func (u *projectUnits) isBusy(id string) bool {
 
 // unitsFixture runs the units of an install whose registry a test changes,
 // in a scheduler process with the given recovery window. Each unit reports
-// a run it starts as "<project>/<DAG>", and a run it queues to catch up as
-// "<project>/<DAG> catch-up". A test sets the hooks before it shows the
+// a run it starts as "<namespace>/<DAG>", and a run it queues to catch up as
+// "<namespace>/<DAG> catch-up". A test sets the hooks before it shows the
 // registry anything.
 type unitsFixture struct {
 	cfg      *config.Config
@@ -511,7 +511,7 @@ type unitsFixture struct {
 	defaults namespace.Namespace
 	registry *unitsRegistry
 	process  *Scheduler
-	units    *projectUnits
+	units    *namespaceUnits
 	inPlace  *fixtureInPlace
 	runs     chan string
 	// passes receives a value after each pass that follows the registry,
@@ -520,13 +520,13 @@ type unitsFixture struct {
 	passCount atomic.Int64
 
 	// onOpen runs as a unit is built, onStop as it stops, and onRelease
-	// as the cache records released projects.
+	// as the cache records released namespaces.
 	onOpen    func(namespace.Namespace)
 	onStop    func(namespace.Namespace)
 	onRelease func([]string)
-	// webhooks holds, by project name, the webhooks a unit is built with.
+	// webhooks holds, by namespace name, the webhooks a unit is built with.
 	webhooks map[string]publicwebhook.Webhooks
-	// failOpen names the projects whose units fail to build.
+	// failOpen names the namespaces whose units fail to build.
 	failOpen map[string]bool
 
 	// ctx and wg run the cache and the units until the test ends.
@@ -553,7 +553,7 @@ func newIdleUnitsFixture(t *testing.T, recovery time.Duration) *unitsFixture {
 	cfg.Queues.Enabled = true
 	cfg.Paths = config.PathsConfig{
 		DAGsDir:            filepath.Join(root, "dags"),
-		NamespacesDir:      filepath.Join(root, "projects"),
+		NamespacesDir:      filepath.Join(root, "namespaces"),
 		DataDir:            data,
 		LogDir:             filepath.Join(root, "logs"),
 		ArtifactDir:        filepath.Join(data, "artifacts"),
@@ -576,7 +576,7 @@ func newIdleUnitsFixture(t *testing.T, recovery time.Duration) *unitsFixture {
 			return persisfile.NewNamespaceStores(ctx, cfg, server, p, persisfile.NamespaceStoreOptions{})
 		}, fixtureReleases{f})
 	f.inPlace = &fixtureInPlace{InPlaceRecords: namespaceregistry.New(data).InPlace(cfg.Paths.NamespacesDir)}
-	f.units = newProjectUnits(f.process, cache, f.inPlace, f.openUnit)
+	f.units = newNamespaceUnits(f.process, cache, f.inPlace, f.openUnit)
 	f.units.recheck = 10 * time.Millisecond
 	f.units.followed = func() {
 		f.passCount.Add(1)
@@ -686,7 +686,7 @@ func (f *unitsFixture) saveLastTick(t *testing.T, p namespace.Namespace, name st
 	}))
 }
 
-// create creates a project, its DAG directory included.
+// create creates a namespace, its DAG directory included.
 func (f *unitsFixture) create(t *testing.T, name string) namespace.Namespace {
 	t.Helper()
 	p, err := persisfile.CreateNamespace(context.Background(), f.cfg, namespaceregistry.New(f.cfg.Paths.DataDir),
@@ -695,9 +695,9 @@ func (f *unitsFixture) create(t *testing.T, name string) namespace.Namespace {
 	return p
 }
 
-// migrate registers a project as migration does for a v2 workspace: with no
+// migrate registers a namespace as migration does for a v2 workspace: with no
 // DAG directory, and a DAG file called dagName that runs in place as its.
-// It returns the project and the file.
+// It returns the namespace and the file.
 func (f *unitsFixture) migrate(t *testing.T, name, dagName string) (namespace.Namespace, string) {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -725,8 +725,8 @@ func (f *unitsFixture) writeDAGFile(t *testing.T, p namespace.Namespace, name, y
 	require.NoError(t, os.WriteFile(filepath.Join(dir, name+".yaml"), []byte(yaml), 0o600))
 }
 
-// requireDirless requires that a unit of the project with the given ID
-// comes to run, built with or without the project's DAG directory as
+// requireDirless requires that a unit of the namespace with the given ID
+// comes to run, built with or without the namespace's DAG directory as
 // dirless says.
 func (f *unitsFixture) requireDirless(t *testing.T, id string, dirless bool) {
 	t.Helper()
@@ -773,10 +773,10 @@ type unitsRegistry struct {
 }
 
 // list sets what List returns, as a change Watch has not reported yet.
-func (r *unitsRegistry) list(projects ...namespace.Namespace) {
+func (r *unitsRegistry) list(namespaces ...namespace.Namespace) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.listed = projects
+	r.listed = namespaces
 }
 
 func (r *unitsRegistry) List(context.Context) ([]namespace.Namespace, error) {
@@ -785,8 +785,8 @@ func (r *unitsRegistry) List(context.Context) ([]namespace.Namespace, error) {
 	return slices.Clone(r.listed), nil
 }
 
-func (r *unitsRegistry) show(projects ...namespace.Namespace) {
-	r.contents <- projects
+func (r *unitsRegistry) show(namespaces ...namespace.Namespace) {
+	r.contents <- namespaces
 	<-r.followed
 }
 
@@ -799,9 +799,9 @@ func (r *unitsRegistry) Watch(ctx context.Context, onChange func([]namespace.Nam
 		select {
 		case <-ctx.Done():
 			return
-		case projects := <-r.contents:
-			r.list(projects...)
-			onChange(projects)
+		case namespaces := <-r.contents:
+			r.list(namespaces...)
+			onChange(namespaces)
 			r.followed <- struct{}{}
 		}
 	}
@@ -842,10 +842,10 @@ func (r *fixtureInPlace) read() error {
 	return nil
 }
 
-// fixtureReleases hands each record of released projects to onRelease.
+// fixtureReleases hands each record of released namespaces to onRelease.
 type fixtureReleases struct{ f *unitsFixture }
 
-// deleteMark is the delete mark of the project that a test marks deleting.
+// deleteMark is the delete mark of the namespace that a test marks deleting.
 const deleteMark = "mark-1"
 
 func (r fixtureReleases) SetReleasedNamespaces(_ context.Context, ids []string) error {
@@ -867,10 +867,10 @@ func (h stopHook) Cleanup(context.Context) error {
 	return nil
 }
 
-// A unit's queues count the tasks of its project's runs that wait for a
-// worker, and its restart scanner sees an attempt of its project that the
+// A unit's queues count the tasks of its namespace's runs that wait for a
+// worker, and its restart scanner sees an attempt of its namespace that the
 // coordinator holds for a worker and does not fail the run.
-func TestUnitReadsItsProjectsDistributedState(t *testing.T) {
+func TestUnitReadsItsNamespacesDistributedState(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
@@ -878,7 +878,7 @@ func TestUnitReadsItsProjectsDistributedState(t *testing.T) {
 	cfg.Core.Location = time.UTC
 	cfg.Paths = config.PathsConfig{
 		DAGsDir:       filepath.Join(root, "dags"),
-		NamespacesDir: filepath.Join(root, "projects"),
+		NamespacesDir: filepath.Join(root, "namespaces"),
 		DataDir:       filepath.Join(root, "data"),
 		LogDir:        filepath.Join(root, "logs"),
 	}
@@ -890,7 +890,7 @@ func TestUnitReadsItsProjectsDistributedState(t *testing.T) {
 	require.NoError(t, server.DispatchTaskStore.Enqueue(ctx, &dispatch.DispatchTask{
 		DAGRunID: "run-1", Target: "service", QueueName: "service", AttemptID: "attempt-1",
 		AttemptKey: dispatch.AttemptKeyForStatus(status, status.AttemptID),
-		Project:    dispatch.ProjectScope{ID: weather.ID},
+		Namespace:  dispatch.NamespaceScope{ID: weather.ID},
 	}))
 
 	process := &Scheduler{clock: time.Now, dagExecutor: &DAGExecutor{}}
@@ -919,7 +919,7 @@ func TestUnitReadsItsProjectsDistributedState(t *testing.T) {
 	assert.NotNil(t, unit.restartScanner.cfg.HasDistributedRun)
 }
 
-// newLeasedUnit returns the unit of a project in a scheduler that holds lock,
+// newLeasedUnit returns the unit of a namespace in a scheduler that holds lock,
 // and the store the unit saves its planner state to.
 func newLeasedUnit(t *testing.T, lock dirlock.DirLock) (*Scheduler, *mockStateStore) {
 	t.Helper()
@@ -929,7 +929,7 @@ func newLeasedUnit(t *testing.T, lock dirlock.DirLock) (*Scheduler, *mockStateSt
 	cfg.Core.Location = time.UTC
 	cfg.Paths = config.PathsConfig{
 		DAGsDir:       filepath.Join(root, "dags"),
-		NamespacesDir: filepath.Join(root, "projects"),
+		NamespacesDir: filepath.Join(root, "namespaces"),
 		DataDir:       filepath.Join(root, "data"),
 		LogDir:        filepath.Join(root, "logs"),
 	}
@@ -1008,22 +1008,22 @@ func TestUnitStartFailsWithoutProcessLock(t *testing.T) {
 	require.Zero(t, store.saveCount(), "state saved without the lock")
 }
 
-// A unit's notifications read their project's display name as the registry
+// A unit's notifications read their namespace's display name as the registry
 // was last heard, so a rename shows without restarting the unit, and the
-// project's name before the registry is heard.
-func TestProjectUnitsDisplayName(t *testing.T) {
+// namespace's name before the registry is heard.
+func TestNamespaceUnitsDisplayName(t *testing.T) {
 	t.Parallel()
 
-	var none *projectUnits
+	var none *namespaceUnits
 	assert.Equal(t, "ops", none.displayNameOf("ops")())
 
-	u := &projectUnits{missing: map[string]bool{}}
+	u := &namespaceUnits{missing: map[string]bool{}}
 	ops := u.displayNameOf("ops")
 	assert.Equal(t, "ops", ops())
-	u.projects = []namespace.Namespace{{ID: "id-ops", Name: "Ops", DisplayName: "Ops Team"}}
+	u.namespaces = []namespace.Namespace{{ID: "id-ops", Name: "Ops", DisplayName: "Ops Team"}}
 	u.publishRegistered()
 	assert.Equal(t, "Ops Team", ops())
-	u.projects[0].DisplayName = "Operations"
+	u.namespaces[0].DisplayName = "Operations"
 	u.publishRegistered()
 	assert.Equal(t, "Operations", ops())
 }

@@ -78,11 +78,11 @@ func (c *Context) libraryDAGFile(path string) (bool, error) {
 // dispatchNamespace returns the scope in which the coordinator records the
 // runs the command sends to workers: those of the addressed namespace's own
 // DAGs, or of its library DAGs. It is the zero scope while namespaces are off.
-func (c *Context) dispatchNamespace() dispatch.ProjectScope {
+func (c *Context) dispatchNamespace() dispatch.NamespaceScope {
 	if !c.Config.NamespacesEnabled {
-		return dispatch.ProjectScope{}
+		return dispatch.NamespaceScope{}
 	}
-	scope := dispatch.ProjectScope{Library: c.inLibrary()}
+	scope := dispatch.NamespaceScope{Library: c.inLibrary()}
 	if !strings.EqualFold(c.namespace.Name, namespace.DefaultName) {
 		scope.ID = c.namespace.ID
 	}

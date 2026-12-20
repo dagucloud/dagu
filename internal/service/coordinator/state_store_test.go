@@ -98,25 +98,25 @@ func TestStateClientErrorPreservesInvalidArgumentSubtype(t *testing.T) {
 	require.ErrorIs(t, stateClientError(status.Error(codes.InvalidArgument, "dag state: invalid value: unexpected end of JSON input")), dagrun.ErrInvalidStateValue)
 }
 
-// The same state reference holds a value of its own in each project: a
-// client for an attempt of a project reads, lists, and writes that project's
-// state alone. A call for another project must name an attempt the worker
+// The same state reference holds a value of its own in each namespace: a
+// client for an attempt of a namespace reads, lists, and writes that namespace's
+// state alone. A call for another namespace must name an attempt the worker
 // holds there.
-func TestStateStoreClientKeepsProjectsApart(t *testing.T) {
+func TestStateStoreClientKeepsNamespacesApart(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
-	weather := dispatch.ProjectScope{ID: "weather-id"}
+	weather := dispatch.NamespaceScope{ID: "weather-id"}
 	leases := newTestDAGRunLeaseStore(t.TempDir())
-	run := WorkerAttempt{WorkerID: "worker-1", AttemptKey: "key-1", AttemptID: "attempt-1", Project: weather}
+	run := WorkerAttempt{WorkerID: "worker-1", AttemptKey: "key-1", AttemptID: "attempt-1", Namespace: weather}
 	require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
 		AttemptKey: run.AttemptKey, AttemptID: run.AttemptID, WorkerID: run.WorkerID,
-		DAGRun: ir.NewDAGRunRef("forecast", "run-1"), Project: weather, LastHeartbeatAt: time.Now().UnixMilli(),
+		DAGRun: ir.NewDAGRunRef("forecast", "run-1"), Namespace: weather, LastHeartbeatAt: time.Now().UnixMilli(),
 	}))
 	handler := NewHandler(HandlerConfig{
 		StateStore:       store.NewDAGStateStore(testutil.NewMemoryBackend().Collection("dag_state")),
 		DAGRunLeaseStore: leases,
-		Projects: stubProjects{scope: weather, stores: &ProjectStores{
+		Namespaces: stubNamespaces{scope: weather, stores: &NamespaceStores{
 			StateStore: store.NewDAGStateStore(testutil.NewMemoryBackend().Collection("dag_state")),
 		}},
 	})
@@ -126,8 +126,8 @@ func TestStateStoreClientKeepsProjectsApart(t *testing.T) {
 	// is refused.
 	for _, caller := range []*coordinatorv1.CallerAttempt{nil, {WorkerId: "worker-2", AttemptKey: run.AttemptKey, AttemptId: run.AttemptID}} {
 		_, err := handler.GetState(ctx, &coordinatorv1.GetStateRequest{
-			Ref:     &coordinatorv1.StateRef{Scope: string(dagrun.StateScopeDAG), Store: "forecast", Key: "cursor"},
-			Project: convert.ProjectScopeToProto(weather), Caller: caller,
+			Ref:       &coordinatorv1.StateRef{Scope: string(dagrun.StateScopeDAG), Store: "forecast", Key: "cursor"},
+			Namespace: convert.NamespaceScopeToProto(weather), Caller: caller,
 		})
 		require.Equal(t, codes.PermissionDenied, status.Code(err), err)
 	}

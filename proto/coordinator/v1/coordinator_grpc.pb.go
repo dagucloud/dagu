@@ -163,7 +163,7 @@ type CoordinatorServiceClient interface {
 	// holds end when it is. It takes the peer token.
 	RemoveWorker(ctx context.Context, in *RemoveWorkerRequest, opts ...grpc.CallOption) (*RemoveWorkerResponse, error)
 	// FetchSkillFiles sends every file of a skill that a step of the caller's
-	// attempt names, as the skills directory of the run's project holds it
+	// attempt names, as the skills directory of the run's namespace holds it
 	// now (Spec 091). It sends no file when the skill has a version that the
 	// request names.
 	FetchSkillFiles(ctx context.Context, in *FetchSkillFilesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SkillFileChunk], error)
@@ -688,7 +688,7 @@ type CoordinatorServiceServer interface {
 	// holds end when it is. It takes the peer token.
 	RemoveWorker(context.Context, *RemoveWorkerRequest) (*RemoveWorkerResponse, error)
 	// FetchSkillFiles sends every file of a skill that a step of the caller's
-	// attempt names, as the skills directory of the run's project holds it
+	// attempt names, as the skills directory of the run's namespace holds it
 	// now (Spec 091). It sends no file when the skill has a version that the
 	// request names.
 	FetchSkillFiles(*FetchSkillFilesRequest, grpc.ServerStreamingServer[SkillFileChunk]) error

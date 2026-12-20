@@ -13,10 +13,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
-// A queued run of another project whose matching workers all lack projects
+// A queued run of another namespace whose matching workers all lack namespaces
 // waits under a condition that says so and what to upgrade, rather than one
 // that says no worker matches.
-func TestQueuedProjectRunWaitsForProjectWorker(t *testing.T) {
+func TestQueuedNamespaceRunWaitsForNamespaceWorker(t *testing.T) {
 	t.Parallel()
 
 	now := time.Now()
@@ -27,13 +27,13 @@ func TestQueuedProjectRunWaitsForProjectWorker(t *testing.T) {
 
 	available, defs := workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{older}, now, time.Minute, dag, nil, true)
 	assert.False(t, available)
-	assert.Equal(t, noProjectWorkerConditionDefs, defs)
-	assert.Contains(t, defs[0].message, "Upgrade the matching workers and turn projects on")
+	assert.Equal(t, noNamespaceWorkerConditionDefs, defs)
+	assert.Contains(t, defs[0].message, "Upgrade the matching workers and turn namespaces on")
 
 	available, _ = workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{older}, now, time.Minute, dag, nil, false)
-	assert.True(t, available, "a default-project run takes the older worker")
+	assert.True(t, available, "a default-namespace run takes the older worker")
 
-	older.Projects = true
+	older.Namespaces = true
 	available, _ = workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{older}, now, time.Minute, dag, nil, true)
 	assert.True(t, available)
 }

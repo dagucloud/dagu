@@ -94,7 +94,7 @@ type dispatchTaskIndexEntry struct {
 	queueName    string
 	attemptKey   string
 	// namespace is the namespace whose run the task starts.
-	namespace      dispatch.ProjectScope
+	namespace      dispatch.NamespaceScope
 	claimToken     string
 	targetWorkerID string
 	// boundNode is the task's BoundNode.
@@ -379,7 +379,7 @@ func (idx *dispatchTaskIndex) entryFromRecord(rec *persis.Record, payload dispat
 		entry.hasTask = true
 		entry.queueName = payload.Task.QueueName
 		entry.attemptKey = payload.Task.AttemptKey
-		entry.namespace = payload.Task.Project
+		entry.namespace = payload.Task.Namespace
 		entry.targetWorkerID = payload.Task.TargetWorkerID
 		entry.boundNode = payload.Task.BoundNode
 		entry.workerSelector = maps.Clone(payload.Task.WorkerSelector)
@@ -422,8 +422,8 @@ func claimRunsConnections(claim dispatch.DispatchTaskClaim, declares bool, consu
 // claimRunsNamespace reports whether claim's worker runs a task of the runs
 // scope addresses. A worker without namespaces runs only the default
 // namespace's own DAGs.
-func claimRunsNamespace(claim dispatch.DispatchTaskClaim, scope dispatch.ProjectScope) bool {
-	return claim.Projects || scope == (dispatch.ProjectScope{})
+func claimRunsNamespace(claim dispatch.DispatchTaskClaim, scope dispatch.NamespaceScope) bool {
+	return claim.Namespaces || scope == (dispatch.NamespaceScope{})
 }
 
 // dispatchNoMatchKey identifies a claim's worker, label set, and the
@@ -445,7 +445,7 @@ func dispatchNoMatchKey(claim dispatch.DispatchTaskClaim) string {
 	sort.Strings(keys)
 	var b strings.Builder
 	b.Grow(size + 2)
-	b.WriteString(strconv.FormatBool(claim.Projects)[:1])
+	b.WriteString(strconv.FormatBool(claim.Namespaces)[:1])
 	b.WriteString(strconv.Itoa(len(claim.ConnectionConsumers)))
 	b.WriteByte(':')
 	for _, consumer := range claim.ConnectionConsumers {
@@ -765,7 +765,7 @@ func (s *DispatchTaskStore) claimNextPending(ctx context.Context, claim dispatch
 			s.index.addPending(rec, payload)
 			continue
 		}
-		if !claimRunsNamespace(claim, payload.Task.Project) {
+		if !claimRunsNamespace(claim, payload.Task.Namespace) {
 			s.index.addPending(rec, payload)
 			continue
 		}
@@ -951,7 +951,7 @@ func (s *DispatchTaskStore) ListBundleDigests(ctx context.Context) ([]string, er
 // lazy ID reconciliation interval elapses. A task transitioning between pending
 // and claim during the scan may be counted as both for a sub-millisecond window,
 // which only under-reports available capacity.
-func (s *DispatchTaskStore) CountOutstandingByQueue(ctx context.Context, scope dispatch.ProjectScope, queueName string, _ time.Duration) (int, error) {
+func (s *DispatchTaskStore) CountOutstandingByQueue(ctx context.Context, scope dispatch.NamespaceScope, queueName string, _ time.Duration) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 

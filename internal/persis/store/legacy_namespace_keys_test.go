@@ -26,15 +26,15 @@ func TestLegacyNamespaceKeys(t *testing.T) {
 		var p dispatchAdmissionAttemptPayload
 		decode(t, `{"queueName":"q","project":{"id":"p1","library":true}}`, &p)
 		assert.Equal(t, "q", p.QueueName)
-		assert.Equal(t, dispatch.ProjectScope{ID: "p1", Library: true}, p.Namespace)
+		assert.Equal(t, dispatch.NamespaceScope{ID: "p1", Library: true}, p.Namespace)
 		decode(t, `{"project":{"id":"p1"},"namespace":{"id":"n1"}}`, &p)
-		assert.Equal(t, dispatch.ProjectScope{ID: "n1"}, p.Namespace)
+		assert.Equal(t, dispatch.NamespaceScope{ID: "n1"}, p.Namespace)
 	})
 	t.Run("AdmissionSlot", func(t *testing.T) {
 		var p dispatchAdmissionSlotPayload
 		decode(t, `{"attemptKey":"k","project":{"id":"p1"}}`, &p)
 		assert.Equal(t, "k", p.AttemptKey)
-		assert.Equal(t, dispatch.ProjectScope{ID: "p1"}, p.Namespace)
+		assert.Equal(t, dispatch.NamespaceScope{ID: "p1"}, p.Namespace)
 	})
 	t.Run("QueueIndex", func(t *testing.T) {
 		var x queueReadIndex

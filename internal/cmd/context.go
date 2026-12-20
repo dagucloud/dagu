@@ -807,7 +807,7 @@ func (c *Context) coordinatorClient() (coordinator.Client, error) {
 	if err := clientConfig.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid coordinator client configuration: %w", err)
 	}
-	return coordinator.InProject(coordinator.New(c.Persistence.ServiceRegistry, clientConfig), c.dispatchNamespace()), nil
+	return coordinator.InNamespace(coordinator.New(c.Persistence.ServiceRegistry, clientConfig), c.dispatchNamespace()), nil
 }
 
 // clientPeer returns the peer settings of this process's clients of a
@@ -843,7 +843,7 @@ func (c *Context) SubWorkflowRunnerFactory(stores executionStores, workerID stri
 		DAGRunArtifactDir:  c.namespacePaths().ArtifactDir,
 		StateStoreFor:      c.subDAGStateStore(),
 		EnqueueStoresFor:   c.enqueueStores(),
-		Project:            c.dispatchNamespace(),
+		Namespace:          c.dispatchNamespace(),
 		LocalOnly:          c.localChildren,
 	})
 }
