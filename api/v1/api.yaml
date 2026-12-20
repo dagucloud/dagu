@@ -23855,6 +23855,8 @@ components:
             $ref: "#/components/schemas/PushBackHistoryEntry"
         agentSession:
           $ref: "#/components/schemas/AgentSession"
+        chat:
+          $ref: "#/components/schemas/NodeChat"
         modelUsage:
           $ref: "#/components/schemas/StepModelUsage"
         connection:
@@ -23885,6 +23887,20 @@ components:
         - statusLabel
         - retryCount
         - doneCount
+
+    NodeChat:
+      type: object
+      description: "The state of a chat step after a person acted on it (RFC 040). It never holds the text of a message."
+      properties:
+        messagePending:
+          type: boolean
+          description: "A person's message waits for the turn that answers it"
+        endedAt:
+          type: string
+          description: "When a person ended the chat"
+        endedBy:
+          type: string
+          description: "Username of who ended the chat"
 
     AgentSession:
       type: object
@@ -24444,6 +24460,9 @@ components:
           $ref: "#/components/schemas/ApprovalConfig"
         humanTask:
           $ref: "#/components/schemas/HumanTaskConfig"
+        chat:
+          type: boolean
+          description: "The step is a chat step: after each turn it waits for a person's message (RFC 040)"
       required:
         - name
 

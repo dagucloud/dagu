@@ -169,6 +169,11 @@ Rules:
 - `GET …/messages` serves the messages of the step, as for any
   `chat.completion` step.
 
+In the run details, a chat step's `step` has `chat: true`. Its node has
+`chat` once a person acted on it: `messagePending` while a message waits
+for the turn that answers it, and `endedAt` and `endedBy` once the chat
+ended. The node never holds the text of a message.
+
 ## Errors
 
 `dagu validate` refuses:
