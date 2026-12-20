@@ -104,7 +104,7 @@ func NewUpstream(rawURL string, auth UpstreamAuth, key string) (*Upstream, error
 	}
 	return &Upstream{
 		target:    target,
-		host:      strings.ToLower(strings.TrimSuffix(target.Hostname(), ".")),
+		host:      normalizeHost(target.Hostname()),
 		port:      port,
 		auth:      auth,
 		key:       key,

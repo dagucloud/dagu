@@ -145,7 +145,14 @@ func (r Rule) matches(host string, port int) bool {
 		return false
 	}
 	if r.Wildcard {
-		return len(host) > len(r.Host)+1 && strings.HasSuffix(host, "."+r.Host)
+		sub, ok := strings.CutSuffix(host, "."+r.Host)
+		if !ok || sub == "" || strings.HasPrefix(sub, ".") || strings.HasSuffix(sub, ".") || strings.Contains(sub, "..") {
+			return false
+		}
+		if strings.ContainsAny(sub, "/\\@*[]") || strings.ContainsFunc(sub, notHostRune) {
+			return false
+		}
+		return true
 	}
 	return host == r.Host
 }
@@ -189,10 +196,18 @@ func ParseRules(list []string) (*Rules, error) {
 }
 
 // Len returns the number of rules.
-func (r *Rules) Len() int { return len(r.rules) }
+func (r *Rules) Len() int {
+	if r == nil {
+		return 0
+	}
+	return len(r.rules)
+}
 
 // List returns the rules as they were written.
 func (r *Rules) List() []string {
+	if r == nil {
+		return nil
+	}
 	list := make([]string, 0, len(r.rules))
 	for _, rule := range r.rules {
 		list = append(list, rule.Text)
@@ -206,6 +221,9 @@ func (r *Rules) List() []string {
 // the same name or a wildcard that covers it. The check never resolves a name:
 // a name that resolves to a listed address is still not listed.
 func (r *Rules) Allows(host string, port int) bool {
+	if r == nil {
+		return false
+	}
 	host = normalizeHost(host)
 	for _, rule := range r.rules {
 		if rule.matches(host, port) {

@@ -144,3 +144,37 @@ func TestRulesListKeepsTheText(t *testing.T) {
 	_, err = egress.ParseRules([]string{"ok.example.com", "bad host"})
 	require.Error(t, err)
 }
+
+func TestNilRules(t *testing.T) {
+	t.Parallel()
+
+	var rules *egress.Rules
+	assert.Equal(t, 0, rules.Len())
+	assert.Empty(t, rules.List())
+	assert.False(t, rules.Allows("api.example.com", 443))
+	assert.False(t, rules.AllowsExactly("api.example.com", 443))
+}
+
+func TestRulesWildcardRejectsMalformedSubdomains(t *testing.T) {
+	t.Parallel()
+
+	rules, err := egress.ParseRules([]string{"*.cdn.example.net"})
+	require.NoError(t, err)
+
+	assert.True(t, rules.Allows("a.cdn.example.net", 443))
+	assert.True(t, rules.Allows("a.b.cdn.example.net", 443))
+
+	for _, host := range []string{
+		"..cdn.example.net",
+		"..cdn.example.net.",
+		".a.cdn.example.net",
+		"a..cdn.example.net",
+		"a..b.cdn.example.net",
+		"a .cdn.example.net",
+		"a/b.cdn.example.net",
+		"user@a.cdn.example.net",
+		"*.cdn.example.net",
+	} {
+		assert.False(t, rules.Allows(host, 443), "expected wildcard to reject %q", host)
+	}
+}
