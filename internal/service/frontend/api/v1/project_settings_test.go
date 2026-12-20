@@ -467,7 +467,7 @@ func TestProjectParam_GitSyncSettings(t *testing.T) {
 	overlap.Path = new("infra/payments")
 	resp = server.Client().Put("/api/v1/sync/config?project=payments", overlap).WithBearerToken(admin).
 		ExpectStatus(http.StatusBadRequest).Send(t)
-	assert.Contains(t, errorMessage(t, resp), "that project infra syncs")
+	assert.Contains(t, errorMessage(t, resp), "that namespace infra syncs")
 	keyFile := settings
 	keyFile.Path = new("payments")
 	keyFile.Auth = &api.SyncAuthConfig{Type: api.SyncAuthConfigTypeSsh, SshKeyPath: new("/etc/dagu/id_ed25519")}

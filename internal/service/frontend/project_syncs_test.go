@@ -251,7 +251,7 @@ func TestProjectSyncsOverlapAcrossServers(t *testing.T) {
 	err = <-saved
 	var validation *gitsync.ValidationError
 	require.ErrorAs(t, err, &validation)
-	assert.Contains(t, err.Error(), "project gamma")
+	assert.Contains(t, err.Error(), "namespace gamma")
 
 	// Another server creates delta and saves its settings while it holds
 	// the lock. The save waiting here holds saves, so this server cannot
@@ -282,7 +282,7 @@ func TestProjectSyncsOverlapAcrossServers(t *testing.T) {
 	require.NoError(t, lock.Unlock())
 	err = <-saved
 	require.ErrorAs(t, err, &validation)
-	assert.Contains(t, err.Error(), "project delta")
+	assert.Contains(t, err.Error(), "namespace delta")
 
 	// Another server saved the default project's settings, which this one
 	// runs only from its next start. A save here checks against them.
@@ -293,7 +293,7 @@ func TestProjectSyncsOverlapAcrossServers(t *testing.T) {
 		Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "wiki",
 	})
 	require.ErrorAs(t, err, &validation)
-	assert.Contains(t, err.Error(), "the default project's wiki")
+	assert.Contains(t, err.Error(), "the default namespace's wiki")
 }
 
 // An update starts from the settings stored, not from those this server
@@ -528,7 +528,7 @@ func TestProjectSyncsSave(t *testing.T) {
 	})
 	var validation *gitsync.ValidationError
 	require.ErrorAs(t, err, &validation)
-	assert.Contains(t, err.Error(), "project web")
+	assert.Contains(t, err.Error(), "namespace web")
 	current, err := svc.GetConfig(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "release", current.Branch)
@@ -604,7 +604,7 @@ func TestProjectSyncsGitSyncUpdate(t *testing.T) {
 	err := replaceConfig(t.Context(), checked, gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main"})
 	var validation *gitsync.ValidationError
 	require.ErrorAs(t, err, &validation)
-	assert.Contains(t, err.Error(), "project ops")
+	assert.Contains(t, err.Error(), "namespace ops")
 	current, err := global.GetConfig(t.Context())
 	require.NoError(t, err)
 	assert.False(t, current.Enabled)
@@ -629,7 +629,7 @@ func TestProjectSyncsGitSyncUpdate(t *testing.T) {
 	require.NoError(t, store.Save(t.Context(), &gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "docs"}))
 	err = replaceConfig(t.Context(), checked, gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "wiki"})
 	require.ErrorAs(t, err, &validation)
-	assert.Contains(t, err.Error(), "project ops")
+	assert.Contains(t, err.Error(), "namespace ops")
 }
 
 // While config.yaml sets git_sync, a change of its settings through the
