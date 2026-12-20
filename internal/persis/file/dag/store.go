@@ -504,11 +504,16 @@ func (store *Store) catalog(ctx context.Context, includeSearchPaths bool) (persi
 func (store *Store) listItem(entry *indexv1.DAGIndexEntry) persis.DAGListItem {
 	dag := dagindex.DAGFromEntry(entry, store.baseDir)
 	spec.BindScheduleCalendars(dag.Schedule, store.calendars)
-	return persis.DAGListItem{
+	item := persis.DAGListItem{
 		ID:        entryStem(entry),
 		DAG:       dag,
 		Suspended: entry.Suspended,
+		FileSize:  entry.FileSize,
 	}
+	if entry.ModTime != 0 {
+		item.FileModTime = time.Unix(0, entry.ModTime)
+	}
+	return item
 }
 
 func (store *Store) defaultLoadOptions(opts ...spec.LoadOption) []spec.LoadOption {

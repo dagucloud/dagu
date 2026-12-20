@@ -57,6 +57,11 @@ type DAGListItem struct {
 	ID string
 	*ir.DAG
 	Suspended bool
+	// FileSize and FileModTime are the size and modification time of the
+	// DAG's file as the listing found it. FileModTime is zero when the store
+	// keeps the DAG in no file.
+	FileSize    int64
+	FileModTime time.Time
 }
 
 // DAGCatalog is the unfiltered set of stored DAG definitions. Item order is unspecified.

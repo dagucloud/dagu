@@ -730,6 +730,37 @@ func TestListRebuildsIndexAfterSymlinkRepoint(t *testing.T) {
 	assert.Equal(t, "other", result.Items[0].Description)
 }
 
+// A listing item carries the size and modification time of its DAG's file
+// as the listing found them, which change when the file does.
+func TestListItemFileStamp(t *testing.T) {
+	baseDir := t.TempDir()
+	path := filepath.Join(baseDir, "etl.yaml")
+	stamp := func() (int64, time.Time) {
+		t.Helper()
+		result, _, err := newRepository(baseDir, WithSkipExamples(true)).List(context.Background(), persis.DAGListOptions{})
+		require.NoError(t, err)
+		require.Len(t, result.Items, 1)
+		return result.Items[0].FileSize, result.Items[0].FileModTime
+	}
+	write := func(spec string, modTime time.Time) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(path, []byte(spec), 0600))
+		require.NoError(t, os.Chtimes(path, modTime, modTime))
+	}
+
+	first := time.Now().Add(-time.Hour).Truncate(time.Second)
+	write("steps:\n  - run: echo one\n", first)
+	size, modTime := stamp()
+	assert.Equal(t, int64(len("steps:\n  - run: echo one\n")), size)
+	assert.True(t, first.Equal(modTime))
+
+	second := first.Add(time.Minute)
+	write("steps:\n  - run: echo two two\n", second)
+	size, modTime = stamp()
+	assert.Equal(t, int64(len("steps:\n  - run: echo two two\n")), size)
+	assert.True(t, second.Equal(modTime))
+}
+
 func TestCatalogIncludingSearchPaths(t *testing.T) {
 	baseDir := t.TempDir()
 	searchDir := t.TempDir()
