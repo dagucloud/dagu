@@ -744,7 +744,7 @@ func TestNewRemoteTaskHandler(t *testing.T) {
 		require.True(t, ok)
 		require.NotNil(t, rh.stateStore)
 
-		ref := dagrun.StateRef{Scope: dagrun.StateScopeDAG, Namespace: "daily-agent", Key: "cursor"}
+		ref := dagrun.StateRef{Scope: dagrun.StateScopeDAG, Store: "daily-agent", Key: "cursor"}
 		_, err := rh.stateStore.Put(context.Background(), ref, json.RawMessage(`{"last_id":123}`), dagrun.StatePutOptions{})
 		require.NoError(t, err)
 

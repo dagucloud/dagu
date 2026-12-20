@@ -117,6 +117,37 @@ steps:
 	}, warnings)
 }
 
+// with.namespace of a state step is the deprecated name of with.store. A
+// custom action can have a key namespace of its own.
+func TestDeprecatedSyntaxWarningsStateNamespace(t *testing.T) {
+	t.Parallel()
+
+	warnings := DeprecatedSyntaxWarnings([]byte(`
+steps:
+  - id: load
+    action: state.get
+    with:
+      scope: custom
+      namespace: orders
+      key: cursor
+  - id: save
+    action: state.set
+    with:
+      scope: custom
+      store: orders
+      key: cursor
+      value: next
+  - id: custom
+    action: notify
+    with:
+      namespace: orders
+`))
+
+	require.Equal(t, []string{
+		"Step \"load\": with.namespace is deprecated. Use with.store.",
+	}, warnings)
+}
+
 func TestBuiltinActionNamesMatchDAGSchema(t *testing.T) {
 	t.Parallel()
 

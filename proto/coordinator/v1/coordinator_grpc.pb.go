@@ -114,7 +114,7 @@ type CoordinatorServiceClient interface {
 	PutState(ctx context.Context, in *PutStateRequest, opts ...grpc.CallOption) (*PutStateResponse, error)
 	// DeleteState removes persistent DAG state.
 	DeleteState(ctx context.Context, in *DeleteStateRequest, opts ...grpc.CallOption) (*DeleteStateResponse, error)
-	// ListState lists persistent DAG state entries by scope, namespace, and key prefix.
+	// ListState lists persistent DAG state entries by scope, store, and key prefix.
 	ListState(ctx context.Context, in *ListStateRequest, opts ...grpc.CallOption) (*ListStateResponse, error)
 	// GetDAG retrieves a DAG definition (raw YAML spec) from the coordinator's DAG store.
 	// Used as a fallback when a worker's local DAG store misses a definition during
@@ -639,7 +639,7 @@ type CoordinatorServiceServer interface {
 	PutState(context.Context, *PutStateRequest) (*PutStateResponse, error)
 	// DeleteState removes persistent DAG state.
 	DeleteState(context.Context, *DeleteStateRequest) (*DeleteStateResponse, error)
-	// ListState lists persistent DAG state entries by scope, namespace, and key prefix.
+	// ListState lists persistent DAG state entries by scope, store, and key prefix.
 	ListState(context.Context, *ListStateRequest) (*ListStateResponse, error)
 	// GetDAG retrieves a DAG definition (raw YAML spec) from the coordinator's DAG store.
 	// Used as a fallback when a worker's local DAG store misses a definition during

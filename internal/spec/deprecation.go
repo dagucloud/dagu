@@ -193,6 +193,8 @@ func deprecatedSyntaxWarningsForStepMap(location string, step map[string]any, ha
 		warnings = append(warnings, deprecatedToolsListWarning(location, step["llm"])...)
 	case step["action"] == "harness.run":
 		warnings = append(warnings, deprecatedHarnessFlagWarnings(location, "with", harnessStepOptions(step["with"]), harness)...)
+	case isStateAction(step["action"]):
+		warnings = append(warnings, deprecatedStateNamespaceWarning(location, step["with"])...)
 	}
 	if foreach, ok := step["foreach"].(map[string]any); ok {
 		warnings = append(warnings, deprecatedSyntaxWarningsForSteps(" in the foreach of "+location, foreach["steps"], harness)...)
@@ -301,6 +303,27 @@ func deprecatedToolsListWarning(location string, raw any) []string {
 		return nil
 	}
 	return []string{deprecationWarning(location, "the list form of tools", "use dags")}
+}
+
+// isStateAction reports whether raw, the action of a step, is a builtin
+// state action.
+func isStateAction(raw any) bool {
+	action, _ := raw.(string)
+	_, builtin := builtinActions[action]
+	return builtin && strings.HasPrefix(action, stateActionPrefix)
+}
+
+// deprecatedStateNamespaceWarning reports the key namespace in raw, the with
+// block of a state step. The key store replaces it.
+func deprecatedStateNamespaceWarning(location string, raw any) []string {
+	with, ok := raw.(map[string]any)
+	if !ok {
+		return nil
+	}
+	if _, ok := with["namespace"]; !ok {
+		return nil
+	}
+	return []string{deprecationWarning(location, "with.namespace", "use with.store")}
 }
 
 func sortedKeys[V any](m map[string]V) []string {
