@@ -41,13 +41,8 @@ steps:
       - MATCHES_RAW: ${MATCHES.content}
       - SELECTED_THEATER: ${THEATER}
     run: |
-      printf '=== battle.training (%s) ===
-' "$SELECTED_THEATER"
-      printf 'Rules payload bytes: %s
-' "${#RULES_RAW}"
-      printf 'Matches payload bytes: %s
-' "${#MATCHES_RAW}"
-      printf '%s
-' "$MATCHES_RAW" | head -c 400
-      printf '
-'
+      printf '=== battle.training (%s) ===\n' "$SELECTED_THEATER"
+      printf 'Rules payload bytes: %s\n' "${#RULES_RAW}"
+      printf 'Matches payload bytes: %s\n' "${#MATCHES_RAW}"
+      printf '%s\n' "$MATCHES_RAW" | head -c 400
+      printf '\n'
