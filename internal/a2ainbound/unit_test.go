@@ -4,8 +4,6 @@
 package a2ainbound
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -173,14 +171,15 @@ func TestBuildTaskOmitsMaskedOutputs(t *testing.T) {
 	}
 }
 
-// With text_output, the outputs artifact holds one text part; masked,
-// oversized and failed runs still omit it, and no text_output keeps JSON.
-// singleOutput drops the fixture's extra declared output.
+// singleOutput drops the fixture's second output, so summary is the DAG's only
+// output.
 func singleOutput(run *Run) *Run {
 	delete(run.DAG.Outputs, "missing")
 	return run
 }
 
+// With text_output, the outputs artifact holds one text part; masked,
+// oversized and failed runs still omit it, and no text_output keeps JSON.
 func TestBuildTaskTextOutput(t *testing.T) {
 	// given a run whose "summary" output is the published text output
 	task := BuildTask(singleOutput(outputRun(ir.Succeeded, `"**Done**"`, 0)), "summary")
@@ -188,6 +187,11 @@ func TestBuildTaskTextOutput(t *testing.T) {
 	body, err := json.Marshal(task.Artifacts[0])
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"artifactId":"outputs","name":"outputs","parts":[{"text":"**Done**","mediaType":"text/plain"}]}`, string(body))
+
+	// and a captured string output, such as a chat step's reply, is text too
+	reply := singleOutput(outputRun(ir.Succeeded, `"**Done**"`, 0))
+	reply.DAG.Steps[0].Outputs[0].Source = ir.StepDeclaredOutputSourceCapture
+	assert.Equal(t, "**Done**", BuildTask(reply, "summary").Artifacts[0].Parts[0].Text())
 
 	// when the output is oversized, masked, or the run failed, then nothing is shown
 	big := BuildTask(singleOutput(outputRun(ir.Succeeded, `"`+strings.Repeat("x", 100)+`"`, 50)), "summary")
@@ -213,48 +217,41 @@ func TestCardAdvertisesTextOutputOnlyWhenConfigured(t *testing.T) {
 	assert.Equal(t, []string{"application/json", "text/plain"}, text.DefaultOutputModes)
 	assert.NotEqual(t, plain.Version, text.Version)
 
-	// and an entry without text_output keeps the version of the pre-text_output formula
-	old, err := json.Marshal([]any{"a", "", "a", "", []string(nil), "", false, false, inputSchema(nil), map[string]string{}, ""})
-	require.NoError(t, err)
-	sum := sha256.Sum256(old)
-	assert.Equal(t, hex.EncodeToString(sum[:4]), plain.Version)
+	// and a publication without text_output keeps the version it had before the field
+	assert.Equal(t, "c31f4446", plain.Version)
 }
 
-// A run saved with several outputs, or a non-string text output, keeps the
-// JSON artifact even when the publication sets text_output.
+// The DAG stored with a run decides, since the publication checks only the
+// current DAG: a run whose DAG has several outputs, a json output, or a string
+// output that holds no string keeps the JSON artifact.
 func TestBuildTaskTextOutputFallsBackToJSON(t *testing.T) {
-	// given a historical run whose DAG declares two outputs
+	// given a run whose DAG declares two outputs, then both stay in one data part
 	multi := outputRun(ir.Succeeded, `"hello"`, 0)
-	multi.DAG.Outputs["other"] = ir.DAGOutput{Step: "s", Output: "other"}
 	stored := `{"summary":"hello","other":"x"}`
 	multi.Status.Nodes[0].StepOutputsValue = &stored
 	multi.DAG.Steps[0].Outputs = append(multi.DAG.Steps[0].Outputs, ir.StepOutputDeclaration{Name: "other", Type: "string"})
 	multi.DAG.Outputs = map[string]ir.DAGOutput{"summary": {Step: "s", Output: "summary"}, "other": {Step: "s", Output: "other"}}
+	assert.JSONEq(t, `{"summary":"hello","other":"x"}`, dataPart(t, BuildTask(multi, "summary")))
 
-	// then every output stays in one data part
-	task := BuildTask(multi, "summary")
-	require.Len(t, task.Artifacts, 1)
-	assert.JSONEq(t, `{"summary":"hello","other":"x"}`, toJSON(t, task.Artifacts[0].Parts[0].Data()))
+	// and a json output stays JSON, even when its value is a string
+	doc := singleOutput(outputRun(ir.Succeeded, `"\"hi\""`, 0))
+	doc.DAG.Steps[0].Outputs[0].Type = ir.StepDeclaredOutputTypeJSON
+	assert.JSONEq(t, `{"summary":"hi"}`, dataPart(t, BuildTask(doc, "summary")))
 
-	// and a non-string value stays JSON too
-	single := outputRun(ir.Succeeded, `"{\"a\":1}"`, 0)
-	single.DAG.Outputs = map[string]ir.DAGOutput{"summary": {Step: "s", Output: "summary"}}
-	single.DAG.Steps[0].Outputs[0].Type = "json"
-	num := BuildTask(single, "summary")
-	require.Len(t, num.Artifacts, 1)
-	assert.JSONEq(t, `{"summary":{"a":1}}`, toJSON(t, num.Artifacts[0].Parts[0].Data()))
-
-	// and a JSON null is not turned into an empty text part
+	// and a captured string output that holds null is not an empty text part
 	null := singleOutput(outputRun(ir.Succeeded, `null`, 0))
-	null.DAG.Steps[0].Outputs[0].Type = "json"
-	nulled := BuildTask(null, "summary")
-	require.Len(t, nulled.Artifacts, 1)
-	assert.JSONEq(t, `{"summary":null}`, toJSON(t, nulled.Artifacts[0].Parts[0].Data()))
+	null.DAG.Steps[0].Outputs[0].Source = ir.StepDeclaredOutputSourceCapture
+	assert.JSONEq(t, `{"summary":null}`, dataPart(t, BuildTask(null, "summary")))
 }
 
-func toJSON(t *testing.T, v any) string {
+// dataPart is the JSON of the data part of the task's single artifact.
+func dataPart(t *testing.T, task *a2a.Task) string {
 	t.Helper()
-	b, err := json.Marshal(v)
+	require.Len(t, task.Artifacts, 1)
+	require.Len(t, task.Artifacts[0].Parts, 1)
+	data := task.Artifacts[0].Parts[0].Data()
+	require.NotNil(t, data, "the part is not a data part")
+	b, err := json.Marshal(data)
 	require.NoError(t, err)
 	return string(b)
 }

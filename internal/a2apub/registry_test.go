@@ -673,35 +673,39 @@ func TestRegistryStreamProgress(t *testing.T) {
 }
 
 func TestTextOutputValidation(t *testing.T) {
-	str := func(name string) ir.StepOutputDeclaration {
-		return ir.StepOutputDeclaration{Name: name, Type: "string"}
-	}
-	dags := map[string]*ir.DAG{
-		"one": {Name: "one", Location: "/d/one.yaml", Outputs: map[string]ir.DAGOutput{"answer": {Step: "s", Output: "answer"}},
-			Steps: []ir.Step{{ID: "s", Name: "s", Outputs: []ir.StepOutputDeclaration{str("answer")}}}},
-		"num": {Name: "num", Location: "/d/num.yaml", Outputs: map[string]ir.DAGOutput{"answer": {Step: "s", Output: "answer"}},
-			Steps: []ir.Step{{ID: "s", Name: "s", Outputs: []ir.StepOutputDeclaration{{Name: "answer", Type: "number"}}}}},
-		"two": {Name: "two", Location: "/d/two.yaml", Outputs: map[string]ir.DAGOutput{"answer": {Step: "s", Output: "answer"}, "extra": {Step: "s", Output: "extra"}},
-			Steps: []ir.Step{{ID: "s", Name: "s", Outputs: []ir.StepOutputDeclaration{str("answer"), str("extra")}}}},
-	}
-	// A DAG is published once, so each file needs its own copy.
-	for _, name := range []string{"unknown", "badtype"} {
-		copied := *dags["one"]
-		copied.Name, copied.Location = name, "/d/"+name+".yaml"
-		dags[name] = &copied
-	}
-	resolve := func(_ context.Context, name string) (*ir.DAG, error) { return dags[name], nil }
 	dir := t.TempDir()
-	write(t, dir, "ok.yaml", "dag: one\ntext_output: answer\n")
-	write(t, dir, "unknown.yaml", "dag: unknown\ntext_output: nope\n")
-	write(t, dir, "nonstring.yaml", "dag: num\ntext_output: answer\n")
-	write(t, dir, "multi.yaml", "dag: two\ntext_output: answer\n")
-	write(t, dir, "badtype.yaml", "dag: badtype\ntext_output: 5\n")
+	dags := map[string]*ir.DAG{}
+	// publish writes a file that publishes its own DAG, since a DAG is
+	// published once. Each step output of the DAG is one of its outputs.
+	publish := func(id, textOutput string, decls ...ir.StepOutputDeclaration) {
+		dag := &ir.DAG{Name: id, Location: "/d/" + id + ".yaml", Outputs: map[string]ir.DAGOutput{},
+			Steps: []ir.Step{{ID: "s", Name: "s", Outputs: decls}}}
+		for _, decl := range decls {
+			dag.Outputs[decl.Name] = ir.DAGOutput{Step: "s", Output: decl.Name}
+		}
+		dags[id] = dag
+		write(t, dir, id+".yaml", "dag: "+id+"\ntext_output: "+textOutput+"\n")
+	}
+	answer := ir.StepOutputDeclaration{Name: "answer"}
+	publish("value", "answer", answer)
+	// A string property of a chat step's output_schema is a captured output.
+	publish("reply", "answer", ir.StepOutputDeclaration{
+		Name: "answer", Type: ir.StepDeclaredOutputTypeString, Source: ir.StepDeclaredOutputSourceCapture,
+	})
+	publish("unknown", "nope", answer)
+	publish("nonstring", "answer", ir.StepOutputDeclaration{Name: "answer", Type: ir.StepDeclaredOutputTypeJSON})
+	publish("multi", "answer", answer, ir.StepOutputDeclaration{Name: "extra"})
+	publish("badtype", "5", answer)
+	resolve := func(_ context.Context, name string) (*ir.DAG, error) { return dags[name], nil }
 
 	res, err := New(dir, resolve, nil).Load(t.Context())
 
 	require.NoError(t, err)
-	require.Len(t, res.Entries, 1)
-	assert.Equal(t, "answer", res.Entries[0].TextOutput)
+	var published []string
+	for _, entry := range res.Entries {
+		published = append(published, entry.ID)
+		assert.Equal(t, "answer", entry.TextOutput, entry.ID)
+	}
+	assert.ElementsMatch(t, []string{"value", "reply"}, published)
 	assert.ElementsMatch(t, []string{"unknown", "nonstring", "multi", "badtype"}, problemIDs(res))
 }

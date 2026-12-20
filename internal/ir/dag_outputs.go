@@ -53,6 +53,36 @@ func ProjectDAGOutputs(dag *DAG, status *DAGRunStatus) map[string]json.RawMessag
 	return results
 }
 
+// IsStringDAGOutput reports whether the DAG output name reads a step output
+// declared as a string: a value output (Spec 012) of type string or of no
+// type, or a captured output of type string, such as a string property of an
+// output_schema.
+func IsStringDAGOutput(dag *DAG, name string) bool {
+	out, ok := dag.Outputs[name]
+	if !ok {
+		return false
+	}
+	for _, step := range dag.Steps {
+		if step.ID != out.Step {
+			continue
+		}
+		i := slices.IndexFunc(step.Outputs, func(d StepOutputDeclaration) bool { return d.Name == out.Output })
+		if i < 0 {
+			return false
+		}
+		decl := step.Outputs[i]
+		switch decl.Source {
+		case "":
+			return decl.Path == "" && (decl.Type == "" || decl.Type == StepDeclaredOutputTypeString)
+		case StepDeclaredOutputSourceCapture:
+			return decl.Type == StepDeclaredOutputTypeString
+		default:
+			return false
+		}
+	}
+	return false
+}
+
 // nodeByStepID finds a top-level step's node; top-level step IDs are unique.
 func nodeByStepID(nodes []*Node, id string) *Node {
 	for _, node := range nodes {

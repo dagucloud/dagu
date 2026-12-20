@@ -74,27 +74,27 @@ func outputsArtifact(run *Run, textOutput string) (*a2a.Artifact, string) {
 	if len(encoded) > limit {
 		return nil, "The outputs exceed the DAG's max_output_size and were omitted."
 	}
-	// Only a DAG whose single declared output is textOutput projects as text;
-	// a run saved with more outputs keeps the JSON artifact.
-	_, declared := run.DAG.Outputs[textOutput]
-	if raw, ok := results[textOutput]; ok && textOutput != "" && declared && len(run.DAG.Outputs) == 1 {
-		// A pointer tells JSON null, which stays in the JSON artifact, from "".
+	return &a2a.Artifact{
+		ID:    outputsArtifactID,
+		Name:  outputsArtifactID,
+		Parts: a2a.ContentParts{outputsPart(run.DAG, results, textOutput)},
+	}, ""
+}
+
+// outputsPart is a text part holding the result of textOutput when the DAG
+// stored with the run publishes that string output alone, as publication
+// requires of the current DAG, and a data part holding every result otherwise.
+func outputsPart(dag *ir.DAG, results map[string]json.RawMessage, textOutput string) *a2a.Part {
+	if len(dag.Outputs) == 1 && ir.IsStringDAGOutput(dag, textOutput) {
+		// JSON null decodes to a nil pointer, so only a string becomes text.
 		var text *string
-		if json.Unmarshal(raw, &text) == nil && text != nil {
+		if json.Unmarshal(results[textOutput], &text) == nil && text != nil {
 			part := a2a.NewTextPart(*text)
 			part.MediaType = "text/plain"
-			return &a2a.Artifact{
-				ID:    outputsArtifactID,
-				Name:  outputsArtifactID,
-				Parts: a2a.ContentParts{part},
-			}, ""
+			return part
 		}
 	}
 	part := a2a.NewDataPart(results)
 	part.MediaType = "application/json"
-	return &a2a.Artifact{
-		ID:    outputsArtifactID,
-		Name:  outputsArtifactID,
-		Parts: a2a.ContentParts{part},
-	}, ""
+	return part
 }

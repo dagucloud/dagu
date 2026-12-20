@@ -13,6 +13,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -269,7 +270,9 @@ type a2aTask struct {
 	Artifacts []struct {
 		ArtifactID string `json:"artifactId"`
 		Parts      []struct {
-			Data json.RawMessage `json:"data"`
+			Data      json.RawMessage `json:"data"`
+			Text      string          `json:"text"`
+			MediaType string          `json:"mediaType"`
 		} `json:"parts"`
 	} `json:"artifacts"`
 }
@@ -1021,4 +1024,49 @@ func TestA2ATextOutputIsSameOnEveryPath(t *testing.T) {
 	test.ProcessQueuedInlineRun(t, env.server, "plaindag")
 	done := env.waitState(t, "plain", alice, plain.ID, "TASK_STATE_COMPLETED")
 	assert.JSONEq(t, `{"answer":"**Done** hi"}`, string(done.Artifacts[0].Parts[0].Data))
+}
+
+const a2aChatSpec = `params:
+  - name: PROMPT
+    type: string
+outputs:
+  answer: ${reply.outputs.answer}
+steps:
+  - id: reply
+    action: chat.completion
+    with:
+      provider: local
+      model: test-model
+      base_url: %s
+      prompt: ${PROMPT}
+    output_schema:
+      type: object
+      properties:
+        answer:
+          type: string
+      required: [answer]
+`
+
+// A chat step's reply, a string property of its output_schema, can be the
+// text_output: the agent answers with the reply as text.
+func TestA2ATextOutputFromChatStep(t *testing.T) {
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"choices":[{"index":0,"finish_reason":"stop",`+
+			`"message":{"role":"assistant","content":"{\"answer\":\"**Done**\"}"}}]}`)
+	}))
+	t.Cleanup(model.Close)
+	env := newA2AEnv(t, true)
+	env.writeDAG(t, "replier", fmt.Sprintf(a2aChatSpec, model.URL))
+	env.publish(t, "replier", "dag: replier\ntext_param: PROMPT\ntext_output: answer\n")
+	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+
+	task := taskFrom(t, env.rpc(t, "replier", alice.secret, "SendMessage", a2aMessage("c1", map[string]any{"PROMPT": "hi"}, nil)))
+	test.ProcessQueuedInlineRun(t, env.server, "replier")
+
+	done := env.waitState(t, "replier", alice, task.ID, "TASK_STATE_COMPLETED")
+	require.Len(t, done.Artifacts, 1)
+	require.Len(t, done.Artifacts[0].Parts, 1)
+	assert.Equal(t, "**Done**", done.Artifacts[0].Parts[0].Text)
+	assert.Equal(t, "text/plain", done.Artifacts[0].Parts[0].MediaType)
 }

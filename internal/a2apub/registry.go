@@ -489,24 +489,16 @@ func checkTextOutput(name string, dag *ir.DAG) error {
 	if name == "" {
 		return nil
 	}
-	out, ok := dag.Outputs[name]
-	if !ok {
+	if _, ok := dag.Outputs[name]; !ok {
 		return fmt.Errorf("text_output %q is not an output of dag %q", name, dag.Name)
 	}
 	if len(dag.Outputs) > 1 {
 		return fmt.Errorf("text_output requires dag %q to declare exactly one output, found %d", dag.Name, len(dag.Outputs))
 	}
-	for _, step := range dag.Steps {
-		if step.ID != out.Step {
-			continue
-		}
-		for _, decl := range step.ValueOutputs() {
-			if decl.Name == out.Output && (decl.Type == "" || decl.Type == "string") {
-				return nil
-			}
-		}
+	if !ir.IsStringDAGOutput(dag, name) {
+		return fmt.Errorf("text_output %q is not a string output of dag %q", name, dag.Name)
 	}
-	return fmt.Errorf("text_output %q is not a string output of dag %q", name, dag.Name)
+	return nil
 }
 
 func checkTextParam(name string, dag *ir.DAG) error {
