@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -123,6 +124,36 @@ func TestConversationRefusedFiles(t *testing.T) {
 			assert.Equal(t, map[string]string{"s.jsonl": "one\ntwo\n"}, readConversation(t, conv))
 		})
 	}
+}
+
+// A head write whose rename lands and whose directory sync then fails has
+// moved the head all the same: the start and the keep succeed, and the kept
+// turn is no longer active.
+func TestConversationHeadSyncFails(t *testing.T) {
+	ctx := context.Background()
+	_, conv := setupConversation(t, 1<<20)
+	keepTurn(t, conv, whole("s.jsonl", "one\n"))
+
+	// Once a turn is kept, a turn that only appends syncs the conversation's
+	// directory for its head writes alone.
+	dir := conv.(*conversation).dir
+	fileutil.OnSyncDirForTest(t, func(path string) error {
+		if path == dir {
+			return errors.New("sync failed")
+		}
+		return nil
+	})
+
+	head, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{Step: "chat"})
+	require.NoError(t, err)
+	require.NotNil(t, head.Active)
+
+	kept, err := conv.KeepTurn(ctx, dagrun.KeepTurnRequest{TurnID: head.Active.ID, Files: files(appended("s.jsonl", "two\n"))})
+	require.NoError(t, err)
+	assert.Equal(t, 2, kept.Turns)
+	assert.Nil(t, kept.Active)
+	require.ErrorIs(t, conv.ReleaseTurn(ctx, head.Active.ID), dagrun.ErrTurnNotActive)
+	assert.Equal(t, map[string]string{"s.jsonl": "one\ntwo\n"}, readConversation(t, conv))
 }
 
 func TestConversationBusy(t *testing.T) {
