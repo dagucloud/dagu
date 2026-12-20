@@ -23,7 +23,6 @@ const HEARTBEAT_TIMEOUT_MULTIPLIER = 3;
 const HEARTBEAT_TIMEOUT_GRACE_MS = 5000;
 const HEARTBEAT_RESUME_GRACE_MS = 2000;
 const DEFAULT_RESUME_STALE_MS = 15000;
-const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 const AUTHENTICATION_REQUIRED_MESSAGE = 'Authentication required';
 
 export interface SSEConnectionState {
@@ -714,12 +713,7 @@ export class SSEManager {
         const requiresFullBootstrap = !sentCursor || nextEpoch !== prevEpoch;
         conn.sessionId = control.sessionID;
         conn.streamEpoch = nextEpoch;
-        conn.heartbeatIntervalMs =
-          typeof control.heartbeatIntervalMs === 'number' &&
-          Number.isFinite(control.heartbeatIntervalMs) &&
-          control.heartbeatIntervalMs > 0
-            ? control.heartbeatIntervalMs
-            : 0;
+        conn.heartbeatIntervalMs = control.heartbeatIntervalMs ?? 0;
         conn.serverTopics = new Set(control.subscribed ?? []);
         if (requiresFullBootstrap) {
           // Hold lastEventId until every active local topic (including topics
@@ -890,11 +884,9 @@ export class SSEManager {
     if (conn.heartbeatIntervalMs <= 0) {
       return;
     }
-    const timeoutMs = Math.min(
+    const timeoutMs =
       conn.heartbeatIntervalMs * HEARTBEAT_TIMEOUT_MULTIPLIER +
-        HEARTBEAT_TIMEOUT_GRACE_MS,
-      MAX_TIMER_DELAY_MS
-    );
+      HEARTBEAT_TIMEOUT_GRACE_MS;
     conn.heartbeatTimeout = setTimeout(() => {
       conn.heartbeatTimeout = null;
       if (conn.eventSource !== eventSource) {
