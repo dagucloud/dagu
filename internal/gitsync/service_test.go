@@ -1321,6 +1321,8 @@ func TestForget_NotFound(t *testing.T) {
 	assert.ErrorIs(t, err, ErrDAGNotFound)
 }
 
+// A deletion in conflict waits for a decision, so forgetting every missing
+// item leaves it, which a pull would otherwise undo.
 func TestCleanup_RemovesAllMissing(t *testing.T) {
 	t.Parallel()
 	impl, dagsDir := newTestService(t, testCfgReadOnly)
@@ -1330,20 +1332,20 @@ func TestCleanup_RemovesAllMissing(t *testing.T) {
 
 	now := time.Now()
 	require.NoError(t, impl.stateManager.Save(&State{Version: 1, Items: map[string]*SyncItemState{
-		"missing-a":  {Status: StatusMissing, PreviousStatus: "synced", MissingAt: &now},
-		"missing-b":  {Status: StatusMissing, PreviousStatus: "modified", MissingAt: &now},
-		"synced-dag": {Status: StatusSynced, LastSyncedAt: &now},
+		"missing-a":        {Status: StatusMissing, PreviousStatus: "synced", MissingAt: &now},
+		"missing-b":        {Status: StatusMissing, PreviousStatus: "modified", MissingAt: &now},
+		"deleted-conflict": {Status: StatusMissing, PreviousStatus: string(StatusConflict), MissingAt: &now},
+		"synced-dag":       {Status: StatusSynced, LastSyncedAt: &now},
 	}}))
 
 	forgotten, err := impl.Cleanup(context.Background())
 	require.NoError(t, err)
-	assert.Len(t, forgotten, 2)
-	assert.Contains(t, forgotten, "missing-a")
-	assert.Contains(t, forgotten, "missing-b")
+	assert.Equal(t, []string{"missing-a", "missing-b"}, forgotten)
 
 	state, _ := impl.stateManager.GetState()
 	assert.NotContains(t, state.Items, "missing-a")
 	assert.NotContains(t, state.Items, "missing-b")
+	assert.Contains(t, state.Items, "deleted-conflict")
 	assert.Contains(t, state.Items, "synced-dag")
 }
 

@@ -56,7 +56,8 @@ type Service interface {
 	// Forget removes state entries for missing, untracked, or conflicting items.
 	Forget(ctx context.Context, itemIDs []string) ([]string, error)
 
-	// Cleanup removes all missing entries from state.
+	// Cleanup removes all missing entries from state but deletions in
+	// conflict, which wait for a decision.
 	Cleanup(ctx context.Context) ([]string, error)
 
 	// Delete removes an item from remote, local disk, and state.
@@ -2122,7 +2123,8 @@ func (s *serviceImpl) Forget(_ context.Context, itemIDs []string) ([]string, err
 	return forgotten, nil
 }
 
-// Cleanup removes all missing entries from state.
+// Cleanup removes all missing entries from state but deletions in
+// conflict, which wait for a decision.
 func (s *serviceImpl) Cleanup(_ context.Context) ([]string, error) {
 	if err := s.validateEnabled(); err != nil {
 		return nil, err
@@ -2139,7 +2141,7 @@ func (s *serviceImpl) Cleanup(_ context.Context) ([]string, error) {
 
 	var forgotten []string
 	for dagID, dagState := range state.Items {
-		if dagState.Status == StatusMissing {
+		if dagState.Status == StatusMissing && !dagState.inConflict() {
 			delete(state.Items, dagID)
 			forgotten = append(forgotten, dagID)
 		}
