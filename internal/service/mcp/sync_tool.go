@@ -761,12 +761,9 @@ func (svc *Service) readSyncStatus(ctx context.Context, cursor string, limit int
 		}
 	}
 	sort.Strings(pending)
-	offset := 0
-	if cursor != "" {
-		if offset, err = strconv.Atoi(cursor); err != nil || offset < 0 || offset > len(pending) {
-			return nil, &readToolError{Code: readErrorInvalidToolInput, Message: "The cursor is not one that target=sync returned.", Target: readTargetSync, Field: readFieldCursor}
-		}
-	}
+	// The cursor is the last ID of the page before, so a page starts after
+	// it even when items before it were published since.
+	offset := sort.Search(len(pending), func(i int) bool { return pending[i] > cursor })
 	if limit <= 0 || limit > syncStatusPageSize {
 		limit = syncStatusPageSize
 	}
@@ -786,7 +783,7 @@ func (svc *Service) readSyncStatus(ctx context.Context, cursor string, limit int
 	}
 	data["items"] = items
 	if end < len(pending) {
-		data["nextCursor"] = strconv.Itoa(end)
+		data["nextCursor"] = pending[end-1]
 	}
 	return data, nil
 }

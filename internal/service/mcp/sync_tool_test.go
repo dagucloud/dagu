@@ -126,6 +126,38 @@ func TestSyncToolPublishesWikiFolderRename(t *testing.T) {
 	}
 }
 
+// A page of target=sync starts after the last item of the page before, so
+// publishing that page's items does not skip the next one.
+func TestSyncReadPagesPastPublishedItems(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	env := newSyncToolTest(t)
+	session := connectTestClient(t, ctx, NewServer(env.api))
+	require.NoError(t, os.WriteFile(filepath.Join(env.dagsDir, "etl.yaml"), []byte("steps: []\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(env.dagsDir, "wiki", "guides", "deploy.md"), []byte("# deploy, edited\n"), 0o600))
+	page := func(cursor string) map[string]any {
+		t.Helper()
+		result := callTool(t, ctx, session, toolRead, map[string]any{"target": readTargetSync, "limit": 1, "cursor": cursor})
+		require.False(t, result.IsError, structuredJSON(t, result))
+		return structuredMap(t, result)["data"].(map[string]any)
+	}
+
+	first := page("")
+	items := first["items"].([]any)
+	require.Len(t, items, 1)
+	assert.Equal(t, "etl", items[0].(map[string]any)["id"])
+	published := callTool(t, ctx, session, toolSync, map[string]any{
+		"action": syncActionPublish, "items": items, "message": "Update etl", "mode": syncModeApply,
+	})
+	require.False(t, published.IsError, structuredJSON(t, published))
+
+	next := page(first["nextCursor"].(string))
+	items = next["items"].([]any)
+	require.Len(t, items, 1)
+	assert.Equal(t, "wiki/guides/deploy", items[0].(map[string]any)["id"])
+}
+
 func TestSyncToolRefusesInvalidInput(t *testing.T) {
 	t.Parallel()
 
