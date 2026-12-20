@@ -22200,11 +22200,23 @@ components:
 
     SelfUpgradeStatus:
       type: object
-      description: "Whether Dagu can upgrade itself from the web UI, and the state of an upgrade started there"
+      description: "Whether Dagu can upgrade itself from the web UI or MCP, and the state of an upgrade started there"
       properties:
         available:
           type: boolean
-          description: "An administrator can upgrade Dagu from the web UI"
+          description: "An administrator can upgrade Dagu from the web UI or MCP"
+        unavailableReason:
+          type: string
+          description: "Why Dagu cannot upgrade itself, and how to update it instead. Set when available is false."
+        currentVersion:
+          type: string
+          description: "Version of the running Dagu"
+        latestVersion:
+          type: string
+          description: "Latest release found by the last update check, when one is known"
+        restartStopsRuns:
+          type: boolean
+          description: "The restart that ends the upgrade also ends runs in progress, as the service is set up. Set when available is true."
         state:
           $ref: "#/components/schemas/SelfUpgradeState"
         targetVersion:
@@ -22223,17 +22235,18 @@ components:
           description: "Why the last upgrade failed, with state failed"
       required:
         - available
+        - currentVersion
         - state
 
     SelfUpgradeState:
       type: string
       description: |
-        Progress of an upgrade started from the web UI:
+        Progress of an upgrade started from the web UI or MCP:
         - idle: no upgrade has started.
         - downloading: the release is downloading.
         - installing: the release is verified and replaces the binary.
         - restarting: Dagu exits so its service restarts it with the new binary.
-        - failed: the upgrade stopped; error says why, and the binary is unchanged.
+        - failed: the upgrade stopped; error says why. The previous binary stays in place unless error says restoring it failed.
       enum: ["idle", "downloading", "installing", "restarting", "failed"]
 
     WorkerHealthStatus:

@@ -322,8 +322,11 @@ func changeAuditMetadata(input changeInput) toolAuditMetadata {
 
 func executeAuditMetadata(input executeInput) toolAuditMetadata {
 	action := strings.TrimSpace(input.Action)
-	if action == executeActionAddWorker {
+	switch action {
+	case executeActionAddWorker:
 		return addWorkerAuditMetadata(input)
+	case executeActionUpgrade:
+		return toolAuditMetadata{Action: action, ResourceType: "system", Attributes: map[string]any{"action": action}}
 	}
 	targetType := strings.TrimSpace(input.TargetType)
 	if targetType == "" {

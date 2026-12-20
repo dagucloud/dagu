@@ -8667,10 +8667,18 @@ export interface components {
             /** @description Whether the tunnel provides public internet access */
             isPublic?: boolean;
         };
-        /** @description Whether Dagu can upgrade itself from the web UI, and the state of an upgrade started there */
+        /** @description Whether Dagu can upgrade itself from the web UI or MCP, and the state of an upgrade started there */
         SelfUpgradeStatus: {
-            /** @description An administrator can upgrade Dagu from the web UI */
+            /** @description An administrator can upgrade Dagu from the web UI or MCP */
             available: boolean;
+            /** @description Why Dagu cannot upgrade itself, and how to update it instead. Set when available is false. */
+            unavailableReason?: string;
+            /** @description Version of the running Dagu */
+            currentVersion: string;
+            /** @description Latest release found by the last update check, when one is known */
+            latestVersion?: string;
+            /** @description The restart that ends the upgrade also ends runs in progress, as the service is set up. Set when available is true. */
+            restartStopsRuns?: boolean;
             state: components["schemas"]["SelfUpgradeState"];
             /** @description Release the upgrade installs, once known */
             targetVersion?: string;
@@ -8688,12 +8696,12 @@ export interface components {
             error?: string;
         };
         /**
-         * @description Progress of an upgrade started from the web UI:
+         * @description Progress of an upgrade started from the web UI or MCP:
          *     - idle: no upgrade has started.
          *     - downloading: the release is downloading.
          *     - installing: the release is verified and replaces the binary.
          *     - restarting: Dagu exits so its service restarts it with the new binary.
-         *     - failed: the upgrade stopped; error says why, and the binary is unchanged.
+         *     - failed: the upgrade stopped; error says why. The previous binary stays in place unless error says restoring it failed.
          *
          * @enum {string}
          */
