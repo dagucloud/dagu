@@ -362,7 +362,7 @@ function useItemActions({
   const discard = (
     <Button variant="outline" size="xs" onClick={() => onDiscard(itemId)}>
       <Undo2 />
-      {status === SyncStatus.conflict
+      {status === SyncStatus.conflict || status === SyncStatus.missing
         ? ts('Use the repository version')
         : ts('Discard changes')}
     </Button>
@@ -432,17 +432,15 @@ function useItemActions({
         menu: menu(move, remove, forget),
       };
     case SyncStatus.missing:
+      // A pull keeps the deletion, so the file comes back by a discard.
       return {
         buttons: (
           <>
-            <Button variant="outline" size="xs" onClick={forget.run}>
-              <EyeOff />
-              {forget.label}
-            </Button>
+            {discard}
             {removeButton}
           </>
         ),
-        menu: menu(move),
+        menu: menu(move, forget),
       };
     default:
       return { buttons: null, menu: menu(move, remove) };

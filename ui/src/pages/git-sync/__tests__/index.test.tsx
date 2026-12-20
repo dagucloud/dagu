@@ -256,6 +256,24 @@ describe('GitSyncPage', () => {
     );
   });
 
+  // A pull keeps a file deleted here deleted, so a discard brings it back.
+  it('restores a missing file from the repository', async () => {
+    const user = userEvent.setup();
+    mocks.useQuery('/sync/status').data.items[0].status = SyncStatus.missing;
+    renderPage(`?item=${encodeURIComponent(itemID)}`);
+
+    await user.click(
+      screen.getByRole('button', { name: 'Use the repository version' })
+    );
+    await user.click(screen.getByRole('button', { name: 'Discard' }));
+
+    await waitFor(() =>
+      expect(mocks.post).toHaveBeenCalledWith('/sync/items/{itemId}/discard', {
+        params: { path: { itemId: itemID }, query: { remoteNode: 'local' } },
+      })
+    );
+  });
+
   it('batch publishes comma-containing item IDs unchanged', async () => {
     const user = userEvent.setup();
     renderPage();
