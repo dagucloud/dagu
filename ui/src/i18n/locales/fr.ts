@@ -1701,6 +1701,7 @@ export const baseFrench = {
   'Continue on failure': 'Continuer en cas d’échec',
   'Continue when skipped': 'Continuer si l’étape est ignorée',
   'Mark as success': 'Marquer comme réussie',
+  'Fail when the command succeeds': 'Échouer quand la commande réussit',
   'No dependencies': 'Aucune dépendance',
   'Edit dependencies on the canvas': 'Modifiez les dépendances sur le canevas',
   Environment: 'Environnement',

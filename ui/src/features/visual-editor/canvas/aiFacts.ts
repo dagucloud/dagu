@@ -4,7 +4,6 @@
 import { CONNECTION_PROPERTY } from '@/features/dags/components/dag-editor/connectionSchema';
 import type { CliProvider } from '@/lib/cliProviders';
 import type { ModelDefaults, StepView } from '../contracts';
-import { stepValueMerged } from '../doc';
 import { aiActionOf } from '../inspector/sections/ai/sections';
 import {
   MODEL_PROPERTY,
@@ -12,17 +11,16 @@ import {
   stepCli,
 } from '../inspector/widgets/modelStep';
 import {
+  loadedStepValue,
   NO_SHARED_GROUPS,
   sharedGroups,
   skillEntries,
-  stepSource,
   toolEntries,
 } from './slotEntries';
 import type { AiStepFacts, SlotEntry, StepModelFacts } from './types';
 
 /** The keys of a chat step's `with` that are not keys of its `llm` block. */
 const MESSAGE_KEYS = ['prompt', 'messages'];
-const MERGE_KEY = '<<';
 
 type Values = Record<string, unknown>;
 
@@ -129,10 +127,7 @@ export function readAiFacts(
   const action = aiActionOf(step);
   if (!action || step.broken !== undefined) return undefined;
   // The loader applies the merge keys of the step.
-  const entry =
-    docText !== undefined && stepSource(docText, step).includes(MERGE_KEY)
-      ? stepValueMerged(docText, step.key)
-      : step.value;
+  const entry = loadedStepValue(step, docText);
   if (entry === null) return undefined;
   const values = isRecord(entry.with) ? entry.with : {};
   const dag = defaults?.llm?.block;
