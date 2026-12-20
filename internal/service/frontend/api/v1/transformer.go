@@ -1239,6 +1239,9 @@ func toChatMessage(msg ir.LLMMessage) api.ChatMessage {
 			CompletionTokens: ptrOf(msg.Metadata.CompletionTokens),
 			TotalTokens:      ptrOf(msg.Metadata.TotalTokens),
 		}
+		if msg.Metadata.SentBy != "" {
+			apiMsg.Metadata.SentBy = ptrOf(msg.Metadata.SentBy)
+		}
 	}
 
 	return apiMsg
