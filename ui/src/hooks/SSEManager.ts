@@ -435,7 +435,7 @@ export class SSEManager {
         continue;
       }
       if (force || conn.retryTimeout !== null) {
-        this.reconnectFresh(conn);
+        this.connect(conn);
         continue;
       }
       if (!conn.eventSource) {
@@ -449,15 +449,9 @@ export class SSEManager {
             conn.heartbeatIntervalMs + HEARTBEAT_RESUME_GRACE_MS
           : hiddenDuration >= DEFAULT_RESUME_STALE_MS;
       if (stale) {
-        this.reconnectFresh(conn);
+        this.connect(conn);
       }
     }
-  }
-
-  /** Replaces the stream at once with one that loads every topic afresh. */
-  private reconnectFresh(conn: ManagedConnection): void {
-    this.forgetResumePosition(conn);
-    this.connect(conn);
   }
 
   subscribe(
@@ -906,9 +900,6 @@ export class SSEManager {
       if (conn.eventSource !== eventSource) {
         return;
       }
-      // A silent stream may have missed changes, so the next one loads every
-      // topic afresh.
-      this.forgetResumePosition(conn);
       this.handleDisconnect(conn, new Error('SSE heartbeat timeout'));
     }, timeoutMs);
   }
@@ -945,12 +936,6 @@ export class SSEManager {
     conn.awaitingInitialSnapshot.clear();
     conn.pendingAdd.clear();
     conn.pendingRemove.clear();
-  }
-
-  /** Makes the next stream load every topic instead of resuming. */
-  private forgetResumePosition(conn: ManagedConnection): void {
-    conn.lastEventId = '';
-    conn.streamEpoch = '';
   }
 
   private handleDisconnect(conn: ManagedConnection, error: Error): void {

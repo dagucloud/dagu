@@ -1039,7 +1039,7 @@ describe('SSEManager', () => {
       manager.disposeAll();
     });
 
-    it('reconnects without lastEventId when returning to a tab after silent stream stall', () => {
+    it('resumes from the last event when returning to a tab after a silent stream stall', () => {
       const manager = new SSEManager();
       const received: unknown[] = [];
       const unsubscribe = manager.subscribeTopic(
@@ -1073,8 +1073,8 @@ describe('SSEManager', () => {
       expect(first.close).toHaveBeenCalledTimes(1);
       expect(MockEventSource.instances).toHaveLength(2);
       const resumedURL = new URL(lastEventSource()!.url);
-      expect(resumedURL.searchParams.has('lastEventId')).toBe(false);
-      expect(resumedURL.searchParams.has('streamEpoch')).toBe(false);
+      expect(resumedURL.searchParams.get('lastEventId')).toBe('3');
+      expect(resumedURL.searchParams.get('streamEpoch')).toBe('boot-a');
 
       const second = lastEventSource()!;
       second.emit('control', {
@@ -1210,12 +1210,12 @@ describe('SSEManager', () => {
       expect(first.close).toHaveBeenCalledTimes(1);
       expect(lastState(states)?.error?.message).toBe('SSE heartbeat timeout');
 
-      // Reconnect opens without stale lastEventId.
+      // The reconnect resumes from the last event it received.
       await vi.advanceTimersByTimeAsync(1000);
       expect(MockEventSource.instances).toHaveLength(2);
       const nextURL = new URL(lastEventSource()!.url);
-      expect(nextURL.searchParams.has('lastEventId')).toBe(false);
-      expect(nextURL.searchParams.has('streamEpoch')).toBe(false);
+      expect(nextURL.searchParams.get('lastEventId')).toBe('5');
+      expect(nextURL.searchParams.get('streamEpoch')).toBe('boot-a');
 
       unsubscribe();
       manager.disposeAll();
@@ -1243,7 +1243,7 @@ describe('SSEManager', () => {
       setVisibilityState('visible');
       expect(MockEventSource.instances).toHaveLength(countBeforeWake + 1);
 
-      // Persisted pageshow (bfcache restore) forces a fresh reconnect.
+      // Persisted pageshow (bfcache restore) reconnects at once.
       const beforePageShow = lastEventSource()!;
       beforePageShow.emit('control', {
         sessionID: 'session-bf',
@@ -1257,7 +1257,7 @@ describe('SSEManager', () => {
       expect(beforePageShow.close).toHaveBeenCalledTimes(1);
       expect(MockEventSource.instances).toHaveLength(countBeforeWake + 2);
 
-      // Browser online event forces a fresh reconnect.
+      // Browser online event reconnects at once.
       const beforeOnline = lastEventSource()!;
       beforeOnline.emit('control', {
         sessionID: 'session-on',
@@ -1757,7 +1757,7 @@ describe('SSEManager', () => {
       manager.disposeAll();
     });
 
-    it('cancels a stalled in-flight mutation across a fresh reconnect so new topics still subscribe', async () => {
+    it('cancels a stalled in-flight mutation across a reconnect so new topics still subscribe', async () => {
       const manager = new SSEManager();
       const statesC: SSEConnectionState[] = [];
       let abortedSignal: AbortSignal | undefined;
@@ -1801,7 +1801,7 @@ describe('SSEManager', () => {
       await vi.advanceTimersByTimeAsync(200);
       expect(fetch).toHaveBeenCalledTimes(1);
 
-      // Fresh reconnect on online / resume aborts and clears the stalled POST.
+      // A reconnect on online / resume aborts and clears the stalled POST.
       window.dispatchEvent(new Event('online'));
       expect(abortedSignal?.aborted).toBe(true);
 
