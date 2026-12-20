@@ -124,8 +124,7 @@ func (oc *OutputCoordinator) setupMasker(ctx context.Context, data NodeData) err
 	if rCtx.RunSecrets != nil {
 		oc.stopSecretWatch = rCtx.RunSecrets.Watch(oc.masker.Add)
 	}
-	// A retry keeps masking the tokens of earlier attempts, whose output
-	// the capture keeps.
+	// A retry keeps masking the tokens of earlier attempts.
 	if token := secrets[connectionTokenLabel]; token != "" {
 		oc.tokenMaskerLocked().Add(token)
 	}
@@ -420,6 +419,7 @@ func (oc *OutputCoordinator) setupExecutorIO(ctx context.Context, cmd executor.E
 			return fmt.Errorf("failed to create stderr pipe: %w", err)
 		}
 		oc.stderrOutputCaptured = false
+		oc.stderrOutputData = ""
 		if oc.maxOutputSize == 0 {
 			oc.maxOutputSize = maxOutputSize(ctx)
 		}
@@ -996,13 +996,7 @@ func (oc *OutputCoordinator) capturedStderr(ctx context.Context) (string, error)
 		if err != nil {
 			return "", err
 		}
-		output = oc.maskTokens(strings.TrimSpace(output))
-		if oc.stderrOutputData != "" && output != "" {
-			oc.stderrOutputData += "\n" + output
-		} else if output != "" {
-			oc.stderrOutputData = output
-		}
-
+		oc.stderrOutputData = oc.maskTokens(strings.TrimSpace(output))
 		oc.stderrOutputCaptured = true
 		return oc.stderrOutputData, nil
 	}
@@ -1031,11 +1025,7 @@ func (oc *OutputCoordinator) capturedStderr(ctx context.Context) (string, error)
 		output += "\n[OUTPUT TRUNCATED]"
 	}
 
-	if oc.stderrOutputData != "" && output != "" {
-		oc.stderrOutputData += "\n" + output
-	} else if output != "" {
-		oc.stderrOutputData = output
-	}
+	oc.stderrOutputData = output
 
 	if err := oc.stderrOutputReader.Close(); err != nil {
 		logger.Error(ctx, "Failed to close stderr pipe reader", tag.Error(err))

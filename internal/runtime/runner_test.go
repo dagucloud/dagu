@@ -2411,39 +2411,50 @@ func TestRunner(t *testing.T) {
 	})
 	t.Run("RetryStructuredOutput", func(t *testing.T) {
 		t.Parallel()
-		jsonEntry := ir.StepOutputEntry{From: ir.StepOutputSourceStdout, Decode: ir.StepOutputDecodeJSON, Select: ".attempt"}
+		// The first attempt writes "boom" to stdout and stderr and fails. The
+		// retry writes {"attempt":"2"}, which alone must be published.
+		const (
+			failCommand = iota
+			failOutputFile
+			failDecode // the only failure that reads the output
+		)
+		stdoutJSON := ir.StepOutputEntry{From: ir.StepOutputSourceStdout, Decode: ir.StepOutputDecodeJSON, Select: ".attempt"}
+		stderrJSON := ir.StepOutputEntry{From: ir.StepOutputSourceStderr, Decode: ir.StepOutputDecodeJSON, Select: ".attempt"}
 		for _, tc := range []struct {
-			name    string
-			entry   ir.StepOutputEntry
-			badFile bool
-			want    string
+			name  string
+			entry ir.StepOutputEntry
+			fail  int
+			want  string
 		}{
-			{name: "JSON", entry: jsonEntry, want: `{"result":"2"}`},
-			{name: "Stderr", entry: ir.StepOutputEntry{From: ir.StepOutputSourceStderr}, want: `{"result":"ok"}`},
-			{name: "Text", entry: ir.StepOutputEntry{From: ir.StepOutputSourceStdout}, want: `{"result":"{\"attempt\":\"2\"}"}`},
-			{name: "InvalidOutputFile", entry: jsonEntry, badFile: true, want: `{"result":"2"}`},
+			{name: "StdoutJSON", entry: stdoutJSON, fail: failCommand, want: `{"result":"2"}`},
+			{name: "StdoutText", entry: ir.StepOutputEntry{From: ir.StepOutputSourceStdout}, fail: failCommand, want: `{"result":"{\"attempt\":\"2\"}"}`},
+			{name: "StderrText", entry: ir.StepOutputEntry{From: ir.StepOutputSourceStderr}, fail: failCommand, want: `{"result":"{\"attempt\":\"2\"}"}`},
+			{name: "InvalidOutputFile", entry: stdoutJSON, fail: failOutputFile, want: `{"result":"2"}`},
+			{name: "StdoutDecodeFails", entry: stdoutJSON, fail: failDecode, want: `{"result":"2"}`},
+			{name: "StderrDecodeFails", entry: stderrJSON, fail: failDecode, want: `{"result":"2"}`},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
 				r := setupRunner(t)
 				attempt := 0
 				executorType := registerDeclaredOutputExecutor(t, func(ctx context.Context, e *declaredOutputExecutor) error {
+					out := io.MultiWriter(e.stdout, e.stderr)
 					attempt++
-					if _, err := fmt.Fprintf(e.stdout, `{"attempt":"%d"}`, attempt); err != nil {
+					if attempt > 1 {
+						_, err := fmt.Fprintf(out, `{"attempt":"%d"}`, attempt)
 						return err
 					}
-					if attempt == 1 {
-						if _, err := fmt.Fprintln(e.stderr, "boom"); err != nil {
-							return err
-						}
-						if tc.badFile {
-							// Parsing the output file fails before stdout is read.
-							return os.WriteFile(outputFilePathFromContext(t, ctx), []byte("invalid"), 0o600)
-						}
+					if _, err := fmt.Fprintln(out, "boom"); err != nil {
+						return err
+					}
+					switch tc.fail {
+					case failOutputFile:
+						return os.WriteFile(outputFilePathFromContext(t, ctx), []byte("invalid"), 0o600)
+					case failDecode:
+						return nil
+					default:
 						return errors.New("first attempt failed")
 					}
-					_, err := fmt.Fprintln(e.stderr, "ok")
-					return err
 				})
 				plan := r.newPlan(t, newStep("flaky",
 					withExecutorType(executorType), withRetryPolicy(1, time.Millisecond),

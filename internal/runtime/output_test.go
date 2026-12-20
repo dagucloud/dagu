@@ -882,7 +882,7 @@ func TestOutputCoordinator_CapturedStderr(t *testing.T) {
 		assert.True(t, oc.stderrOutputCaptured)
 	})
 
-	t.Run("PreservesPreviousAttemptsWhenRetryPipesAreRecreated", func(t *testing.T) {
+	t.Run("ReplacesPreviousAttemptOnRetry", func(t *testing.T) {
 		t.Parallel()
 
 		oc := &OutputCoordinator{
@@ -914,6 +914,6 @@ func TestOutputCoordinator_CapturedStderr(t *testing.T) {
 
 		output, err := oc.capturedStderr(ctx)
 		require.NoError(t, err)
-		assert.Equal(t, "first attempt\nsecond attempt", output)
+		assert.Equal(t, "second attempt", output)
 	})
 }
