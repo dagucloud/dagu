@@ -229,7 +229,7 @@ and `details` when they apply. Clients must branch on `code`, not parse
 | Input is malformed, has an unknown field, lacks a required field, lists an item twice, or puts `resolves` where it does not apply; `message` holds a server trailer; a `discard` lists an untracked item. | `invalid_tool_input` |
 | Git sync is off for the project. | `sync_off` |
 | `publish` while push is off in the git sync settings. | `push_off` |
-| The configured sync path changed and no pull of it has finished. | `pull_pending` |
+| No pull has finished yet, or the configured sync path changed and no pull of it has finished. | `pull_pending` |
 | A listed item's file no longer has the listed revision. `details.items` holds each such item's `id`, `status`, and current `revision`. | `stale_revision` |
 | An item in conflict is published without `resolves` equal to its remote commit. `details` has `item`, `remoteCommit`, `remoteAuthor`, and `remoteMessage`. | `conflict` |
 | The remote branch has commits the clone lacks. `details.remoteCommit` names its commit. | `remote_ahead` |

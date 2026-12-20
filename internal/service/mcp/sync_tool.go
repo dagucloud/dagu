@@ -669,6 +669,8 @@ func classifySyncToolError(input syncInput, err error) *syncToolError {
 		return set(syncErrorPushOff, "Publishing is off: push is disabled in the git sync settings, which an admin changes.")
 	case errors.Is(err, gitsync.ErrPathPullPending):
 		return set(syncErrorPullPending, err.Error())
+	case errors.Is(err, gitsync.ErrRepoNotCloned):
+		return set(syncErrorPullPending, "Git sync has not pulled the branch yet. Call dagu_sync action=pull, then send the same call again.")
 	case gitsync.IsDAGNotFound(err):
 		return set(syncErrorResourceNotFound, err.Error()+". Read dagu_read target=sync for the pending items.")
 	case errors.Is(err, gitsync.ErrAuthFailed), errors.Is(err, gitsync.ErrNetworkError):

@@ -613,7 +613,7 @@ Errors:
 
 - invalid_tool_input for malformed or unknown fields, a missing message, duplicate items, and resolves where it does not apply.
 - sync_off while git sync is off for the project, and push_off for publish while push is off.
-- pull_pending while the configured sync path changed and no pull of it has finished.
+- pull_pending before the first pull, and while the configured sync path changed and no pull of it has finished.
 - stale_revision when a listed file changed since its revision was read. details.items lists the current status and revision of each.
 - conflict for an item in conflict without the right resolves. details carries remoteCommit, remoteAuthor, and remoteMessage.
 - remote_ahead when the branch moved: pull first.

@@ -112,6 +112,17 @@ func TestSyncToolRefusesInvalidInput(t *testing.T) {
 	}
 }
 
+// Before the first pull there is no clone to publish from or restore
+// from, so the call asks for a pull rather than failing as internal.
+func TestSyncToolAsksForFirstPull(t *testing.T) {
+	t.Parallel()
+
+	for _, action := range []string{syncActionPublish, syncActionDiscard} {
+		got := classifySyncToolError(syncInput{Action: action}, gitsync.ErrRepoNotCloned)
+		assert.Equal(t, syncErrorPullPending, got.Code, action)
+	}
+}
+
 // A preview names an item too large to diff with its sizes instead of
 // diffing it.
 func TestUnifiedDiffsSkipsLargeItems(t *testing.T) {
