@@ -38,9 +38,9 @@ func Namespace() *cobra.Command {
 	return namespaceGroup(namespaceCommandName, "Create, list, and delete namespaces", "ns")
 }
 
-// Project returns the command group of Namespace under its old name,
+// LegacyNamespace returns the command group of Namespace under its old name,
 // project, which warns while namespaces are on.
-func Project() *cobra.Command {
+func LegacyNamespace() *cobra.Command {
 	return namespaceGroup(legacyNamespaceCommandName, `Deprecated: use "dagu namespace"`)
 }
 
