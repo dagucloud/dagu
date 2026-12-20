@@ -404,7 +404,8 @@ func (oc *OutputCoordinator) setupExecutorIO(ctx context.Context, cmd executor.E
 	}
 
 	oc.failOnOutput = nil
-	if patterns := data.Step.FailOn.Output; len(patterns) > 0 {
+	// A step with nodes leaves fail_on to the child run of each node.
+	if patterns := data.Step.FailOn.Output; len(patterns) > 0 && !runsOnEachNode(data.Step) {
 		matcher, err := newOutputMatcher(patterns, int(maxOutputSize(ctx)))
 		if err != nil {
 			return fmt.Errorf("failed to set up fail_on.output: %w", err)
