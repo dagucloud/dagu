@@ -15,9 +15,9 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/document"
 	"github.com/stretchr/testify/assert"
@@ -172,12 +172,12 @@ func TestReadWordNestedTable(t *testing.T) {
 }
 
 // A small file can nest tables thousands of levels deep around a large
-// text. Reading it must take time in proportion to the file, not to its
-// text times its depth.
+// text. Reading it must take work in proportion to the file, not to its
+// text times its depth. The bytes it allocates measure that work, while the
+// time it takes depends on the machine and the race detector.
 func TestReadWordDeepNestedTable(t *testing.T) {
-	t.Parallel()
-
-	const depth = 50_000
+	// Not parallel: allocations of other tests would count as its own.
+	const depth = 2_000
 	text := strings.Repeat("x", 1<<20)
 	var doc strings.Builder
 	doc.WriteString(`<w:document xmlns:w="w"><w:body>`)
@@ -194,23 +194,17 @@ func TestReadWordDeepNestedTable(t *testing.T) {
 	require.NoError(t, book.Close())
 	path := write(t, "deep.docx", buf.Bytes())
 
-	type result struct {
-		file document.File
-		err  error
-	}
-	done := make(chan result, 1)
-	go func() {
-		file, err := document.Read(context.Background(), path)
-		done <- result{file, err}
-	}()
-	select {
-	case got := <-done:
-		require.NoError(t, got.err)
-		want := strings.Repeat("y ", depth) + text + "\n"
-		assert.True(t, got.file.Text == want, "read %d bytes of text, want %d", len(got.file.Text), len(want))
-	case <-time.After(10 * time.Second):
-		t.Fatal("reading a deeply nested table took over 10s")
-	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	file, err := document.Read(context.Background(), path)
+	runtime.ReadMemStats(&after)
+	require.NoError(t, err)
+	want := strings.Repeat("y ", depth) + text + "\n"
+	assert.True(t, file.Text == want, "read %d bytes of text, want %d", len(file.Text), len(want))
+	// A read allocates a few copies of the document. Copying the text once
+	// per level would allocate about depth copies of it.
+	allocated := after.TotalAlloc - before.TotalAlloc
+	assert.Less(t, allocated, uint64(64*doc.Len()), "reading allocated %d bytes for a %d-byte document", allocated, doc.Len())
 }
 
 func TestReadWorkbook(t *testing.T) {
