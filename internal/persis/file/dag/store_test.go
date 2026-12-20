@@ -8,9 +8,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -27,6 +29,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/test/othername"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
+	indexv1 "github.com/dagucloud/dagu/v2/proto/index/v1"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -771,8 +774,8 @@ func TestListItemFileStamp(t *testing.T) {
 }
 
 // In a flat DAG directory with etl.yaml and etl.yml, a lookup of etl finds
-// etl.yaml, so the listing marks etl.yml as shadowed.
-func TestListMarksShadowedFile(t *testing.T) {
+// etl.yaml, so the listing marks etl.yml as unreached.
+func TestListMarksUnreachedFile(t *testing.T) {
 	baseDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(baseDir, "etl.yaml"), []byte("steps:\n  - run: echo yaml\n"), 0600))
 	require.NoError(t, os.WriteFile(filepath.Join(baseDir, "etl.yml"), []byte("steps:\n  - run: echo yml\n"), 0600))
@@ -781,11 +784,40 @@ func TestListMarksShadowedFile(t *testing.T) {
 	result, _, err := newRepository(baseDir, WithSkipExamples(true)).List(context.Background(), persis.DAGListOptions{})
 
 	require.NoError(t, err)
-	shadowed := make(map[string]bool)
+	unreached := make(map[string]bool)
 	for _, item := range result.Items {
-		shadowed[filepath.Base(item.Location)] = item.Shadowed
+		unreached[filepath.Base(item.Location)] = item.Unreached
 	}
-	assert.Equal(t, map[string]bool{"etl.yaml": false, "etl.yml": true, "load.yml": false}, shadowed)
+	assert.Equal(t, map[string]bool{"etl.yaml": false, "etl.yml": true, "load.yml": false}, unreached)
+}
+
+// A lookup of a stem matches an extension that differs in case only where
+// the file system ignores case. A file that runs in place is found by its
+// stem unless a file in the DAG directory takes it.
+func TestUnreachedEntries(t *testing.T) {
+	t.Parallel()
+
+	entries := func() []*indexv1.DAGIndexEntry {
+		var entries []*indexv1.DAGIndexEntry
+		for _, path := range []string{"etl.YAML", "etl.YML", "load.yml", "../in/load.yaml", "../in/run.yaml"} {
+			entries = append(entries, &indexv1.DAGIndexEntry{FilePath: path})
+		}
+		return entries
+	}
+	for _, tc := range []struct {
+		name      string
+		foldCase  bool
+		unreached []string
+	}{
+		{"case sensitive", false, []string{"etl.YAML", "etl.YML", "../in/load.yaml"}},
+		{"case insensitive", true, []string{"etl.YML", "../in/load.yaml"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			unreached := unreachedEntries(entries(), func() bool { return tc.foldCase })
+			assert.ElementsMatch(t, tc.unreached, slices.Collect(maps.Keys(unreached)))
+		})
+	}
 }
 
 func TestCatalogIncludingSearchPaths(t *testing.T) {

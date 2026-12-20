@@ -15,6 +15,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
@@ -36,9 +37,9 @@ type catalog struct {
 	// skippedLinks holds the stems of file symlinks that discovery passed
 	// over because they lead out of the DAG directory.
 	skippedLinks map[string]struct{}
-	// shadowed holds the paths of the entries that a lookup of their stem
-	// does not find, as another entry's file comes first.
-	shadowed map[string]struct{}
+	// unreached holds the paths of the entries that a lookup of their stem
+	// does not find, in a directory listed without recursion.
+	unreached map[string]struct{}
 }
 
 // catalogKey names a store's catalog in a DAG lookup scope.
@@ -118,7 +119,7 @@ func (store *Store) scanCatalog(ctx context.Context, includeSearchPaths bool) (*
 		}
 	}
 
-	return newCatalog(entries, allErrors, store.recursive), nil
+	return newCatalog(entries, allErrors, store.recursive, store.foldsCase), nil
 }
 
 // recordedInPlace returns the paths of the files that run in place as the
@@ -319,7 +320,7 @@ func (store *Store) resolvedBaseConfig() string {
 	return baseConfig
 }
 
-func newCatalog(entries []*indexv1.DAGIndexEntry, scanErrors []error, checkConflicts bool) *catalog {
+func newCatalog(entries []*indexv1.DAGIndexEntry, scanErrors []error, checkConflicts bool, foldCase func() bool) *catalog {
 	result := &catalog{
 		byStem:          make(map[string]*indexv1.DAGIndexEntry),
 		conflictedStems: make(map[string]struct{}),
@@ -362,7 +363,7 @@ func newCatalog(entries []*indexv1.DAGIndexEntry, scanErrors []error, checkConfl
 		appendCollisions("file name", stemGroups)
 		appendCollisions("name", nameGroups)
 	} else {
-		result.shadowed = shadowedEntries(stemGroups)
+		result.unreached = unreachedEntries(entries, foldCase)
 	}
 
 	for _, entry := range entries {
@@ -391,29 +392,43 @@ func newCatalog(entries []*indexv1.DAGIndexEntry, scanErrors []error, checkConfl
 	return result
 }
 
-// shadowedEntries returns the paths, among those of each stem in groups,
-// that a lookup of the stem does not find: it tries the extensions in turn
-// in the DAG directory, so the first one there wins. A stem without such a
-// file shadows none.
-func shadowedEntries(groups map[string][]string) map[string]struct{} {
-	shadowed := make(map[string]struct{})
-	for stem, paths := range groups {
-		if len(paths) < 2 {
-			continue
-		}
-		for _, candidate := range dagFileCandidates(stem) {
-			if !slices.Contains(paths, candidate) {
-				continue
-			}
-			for _, path := range paths {
-				if path != candidate {
-					shadowed[path] = struct{}{}
-				}
-			}
-			break
+// unreachedEntries returns the paths of the entries that a lookup of their
+// stem does not find. A lookup tries the stem with each extension in turn in
+// the DAG directory and takes the first file there, matching its name
+// without case where foldCase reports that the file system ignores case.
+// So a file whose extension differs from those in case, or that comes after
+// another, is not found by its stem, and neither is a file outside the
+// directory, which runs in place, whose stem a file in it takes.
+func unreachedEntries(entries []*indexv1.DAGIndexEntry, foldCase func() bool) map[string]struct{} {
+	exact := make(map[string]string, len(entries))
+	folded := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		if !strings.Contains(entry.FilePath, "/") {
+			exact[entry.FilePath] = entry.FilePath
+			folded[strings.ToLower(entry.FilePath)] = entry.FilePath
 		}
 	}
-	return shadowed
+	folds := sync.OnceValue(foldCase)
+	find := func(stem string) (string, bool) {
+		for _, candidate := range dagFileCandidates(stem) {
+			if path, ok := exact[candidate]; ok {
+				return path, true
+			}
+			if path, ok := folded[strings.ToLower(candidate)]; ok && folds() {
+				return path, true
+			}
+		}
+		return "", false
+	}
+	unreached := make(map[string]struct{})
+	for _, entry := range entries {
+		found, ok := find(entryStem(entry))
+		inDir := !strings.Contains(entry.FilePath, "/")
+		if (inDir && found != entry.FilePath) || (!inDir && ok) {
+			unreached[entry.FilePath] = struct{}{}
+		}
+	}
+	return unreached
 }
 
 // conflicted reports whether stem matches a stem of conflictedStems. The

@@ -343,7 +343,7 @@ func (store *Store) lookupCatalog(ctx context.Context, saved bool) (*catalog, er
 	if current, ok := store.savedCatalog(); ok {
 		return current, nil
 	}
-	return newCatalog(nil, nil, store.recursive), nil
+	return newCatalog(nil, nil, store.recursive, store.foldsCase), nil
 }
 
 func (store *Store) Catalog(ctx context.Context) (persis.DAGCatalog, error) {
@@ -426,7 +426,7 @@ func (store *Store) savedCatalog() (*catalog, bool) {
 	if !ok {
 		return nil, false
 	}
-	current := newCatalog(entries, nil, store.recursive)
+	current := newCatalog(entries, nil, store.recursive, store.foldsCase)
 	store.savedIndex.put(info, current)
 	return current, true
 }
@@ -439,6 +439,12 @@ func serviceDAGNamesOf(current *catalog) []string {
 		}
 	}
 	return names
+}
+
+// foldsCase reports whether the file system of the DAG directory ignores
+// case in names, as its lookups then do.
+func (store *Store) foldsCase() bool {
+	return fileutil.IsCaseInsensitiveFS(store.baseDir)
 }
 
 // savedIndexCache holds the catalog of the last saved index read. Readers
@@ -486,7 +492,7 @@ func (store *Store) catalog(ctx context.Context, includeSearchPaths bool) (persi
 	unsettled := unsettledFilter{store: store}
 	for _, entry := range catalog.entries {
 		item := store.listItem(entry)
-		_, item.Shadowed = catalog.shadowed[entry.FilePath]
+		_, item.Unreached = catalog.unreached[entry.FilePath]
 		leftOut, issue, err := unsettled.check(ctx, item.DAG)
 		if err != nil {
 			return persis.DAGCatalog{}, err

@@ -32,7 +32,7 @@ func (d cloudReportDAGs) DAGFiles(ctx context.Context) ([]cloudreport.DAGFile, e
 	}
 	files := make([]cloudreport.DAGFile, 0, len(result.Items))
 	for _, item := range result.Items {
-		if item.Location == "" || item.Shadowed {
+		if item.Location == "" || item.Unreached {
 			continue
 		}
 		files = append(files, cloudreport.DAGFile{
