@@ -138,8 +138,9 @@ func TestDownloadDirReadOnlySymlinkTarget(t *testing.T) {
 
 // A download never changes the mode of what it reaches through a symlink
 // that leaves the destination. A read-only directory or file below the
-// symlink's target makes the download fail and stays as it was, and a
-// writable file there is written but keeps its mode.
+// symlink's target makes the download fail and stays as it was, a writable
+// file there is written but keeps its mode, and a new file starts with no
+// more permissions than the remote mode.
 func TestDownloadDirBelowSymlink(t *testing.T) {
 	t.Parallel()
 	skipAsRoot(t)
@@ -204,6 +205,21 @@ func TestDownloadDirBelowSymlink(t *testing.T) {
 		info, err := os.Stat(file)
 		require.NoError(t, err)
 		assert.Equal(t, os.FileMode(0o644), info.Mode().Perm())
+	})
+
+	t.Run("NewFile", func(t *testing.T) {
+		t.Parallel()
+		remote := t.TempDir()
+		require.NoError(t, os.Mkdir(filepath.Join(remote, "link"), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(remote, "link", "a.txt"), []byte("new"), 0o600))
+		dest, target := symlinkDest(t)
+
+		e := &sftpExecutor{stdout: io.Discard, stderr: io.Discard}
+		require.NoError(t, e.downloadDir(t.Context(), newTestSFTPClient(t), remote, dest))
+
+		info, err := os.Stat(filepath.Join(target, "a.txt"))
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 	})
 }
 

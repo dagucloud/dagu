@@ -374,8 +374,9 @@ func (e *sftpExecutor) downloadFile(ctx context.Context, sftpClient *sftp.Client
 		}()
 	}
 
-	// Create local file
-	localFile, err := os.Create(localPath) //nolint:gosec // localPath is the step's configured destination or an entry joined under it
+	// A new file starts with no more permissions than the remote mode, which
+	// holds even where root cannot apply that mode afterwards.
+	localFile, err := os.OpenFile(localPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, info.Mode().Perm()) //nolint:gosec // localPath is the step's configured destination or an entry joined under it
 	if err != nil {
 		return fmt.Errorf("failed to create local file: %w", err)
 	}
