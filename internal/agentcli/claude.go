@@ -69,6 +69,7 @@ func init() {
 				"resume", "resumesessionat", "continue", "sessionid", "forksession", "nosessionpersistence", "worktree",
 				"frompr", "teleport", "cloud", "environment", "bg", "background",
 			},
+			Env: claudeSessionEnv,
 		},
 	})
 }
@@ -356,6 +357,15 @@ const (
 	// directory that claude keeps whole.
 	claudeMaxProjectFolder = 200
 )
+
+// claudeSessionEnv are the variables of Claude Code 2.1.353 that resume
+// another session or its transcript, fork each message into a new session,
+// run the session remotely, or move it to another working directory.
+var claudeSessionEnv = []string{
+	"CLAUDE_CODE_RESUME_FROM_SESSION", "CLAUDE_CODE_RESUME_TRANSCRIPT_PATH", "CLAUDE_CODE_FORK_EACH_MESSAGE",
+	"CLAUDE_CODE_REMOTE", "CLAUDE_CODE_REMOTE_SESSION_ID", "CLAUDE_CODE_TELEPORT_MOVE",
+	"CLAUDE_CODE_HOST_WORKTREE", "CLAUDE_CODE_LAZY_WORKTREE",
+}
 
 // claudeTurnArgs returns the arguments of turn: --session-id for the turn
 // that starts the conversation, and --resume for one that continues it.

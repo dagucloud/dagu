@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -45,6 +46,37 @@ type Conversation struct {
 	// Refused are the options that select, fork, or turn off a session of
 	// the CLI, or move it to another working directory.
 	Refused Refusal
+	// Env names, in upper case, the variables of the environment that make
+	// the CLI select, fork, or move a session, which a turn never passes
+	// to the CLI.
+	Env []string
+}
+
+// RefusesEnv reports whether key, the name of a variable, is one of Env.
+// The name matches in any letter case, as Windows reads it.
+func (c *Conversation) RefusesEnv(key string) bool {
+	return slices.Contains(c.Env, strings.ToUpper(key))
+}
+
+// Conversation returns the conversation adapter of a chat step of p, of
+// agent.run when harness is false and of harness.run when it is true, or
+// the error of such a step when p holds no conversation there.
+func (p Provider) Conversation(harness bool) (*Conversation, error) {
+	if p.Definition == nil && p.CLI != nil && p.CLI.Conversation != nil &&
+		(!harness || p.CLI.Conversation.Args != nil) {
+		return p.CLI.Conversation, nil
+	}
+	var names []string
+	for _, cli := range All() {
+		if v := cli.Conversation; v != nil && (!harness || v.Args != nil) {
+			names = append(names, strconv.Quote(cli.Name))
+		}
+	}
+	action := "agent.run"
+	if harness {
+		action = "harness.run"
+	}
+	return nil, fmt.Errorf("the provider %q cannot hold a conversation in %s; use %s", p.Name, action, strings.Join(names, " or "))
 }
 
 // Placement is where a turn keeps the files of a conversation.

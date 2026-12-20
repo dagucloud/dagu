@@ -2290,6 +2290,10 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 				return err
 			}
 		}
+		var err error
+		if stepConfig, err = takeHarnessChat(s, stepConfig, result); err != nil {
+			return err
+		}
 		if raw, ok := stepConfig["prompt_files"]; ok {
 			files, err := parseHarnessPromptFiles(raw)
 			if err != nil {
@@ -2976,13 +2980,8 @@ func buildStepChat(s *step, result *ir.Step) error {
 		return ir.NewValidationError("llm.chat", true,
 			fmt.Errorf("chat works only on a chat.completion step, under with"))
 	}
-	if s.OutputSchema != nil {
-		return ir.NewValidationError(outputSchemaKey, nil,
-			fmt.Errorf("output_schema is not valid in a chat step; the step ends with the outputs of its last turn"))
-	}
-	if s.RepeatPolicy != nil {
-		return ir.NewValidationError("repeat_policy", nil,
-			fmt.Errorf("repeat_policy is not valid in a chat step; each turn waits for a message"))
+	if err := checkChatStepKeys(s); err != nil {
+		return err
 	}
 	result.Chat = true
 	return nil
