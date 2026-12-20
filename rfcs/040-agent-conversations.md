@@ -1,6 +1,6 @@
 # RFC 040: Agent Conversations
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-19
 - **Builds on:** Spec 091 (`agent.run`), Spec 067 (`harness.run`), Spec 059
   (`chat.completion`), Spec 093 (model connections and adapters), and
