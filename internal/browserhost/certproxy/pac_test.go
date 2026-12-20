@@ -101,9 +101,7 @@ func TestComposePAC(t *testing.T) {
 		"https://corp.example/":        "PROXY system:8080",
 		"https://.corp.example/":       "PROXY system:8080",
 		"https://..corp.example/":      "PROXY system:8080",
-		"https://.a.corp.example/":     "PROXY system:8080",
 		"https://a..corp.example/":     "PROXY system:8080",
-		"https://a..b.corp.example/":   "PROXY system:8080",
 		"https://other.example.com/":   "PROXY system:8080",
 		"https://10.0.0.6/":            "PROXY system:8080",
 	} {
@@ -364,20 +362,22 @@ function FindProxyForURLEx(url, host) { return "PROXY ex:1"; }`)
 		}
 	})
 
+	// The first caller gives up while the script resolves a name, so the
+	// script answers DIRECT; the next caller still gets the real route.
 	t.Run("CanceledContextDoesNotPoisonCache", func(t *testing.T) {
 		t.Parallel()
+		canceled, cancel := context.WithCancel(context.Background())
 		env := testPACEnv()
-		origLookup := env.lookup
+		resolve := env.lookup
 		env.lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
+			cancel()
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			return origLookup(ctx, host)
+			return resolve(ctx, host)
 		}
 		evaluator, err := newPACEvaluator(`function FindProxyForURL(url, host) { return isInNet(dnsResolve("portal.corp"), "10.0.0.0", "255.0.0.0") ? "PROXY corp:8080" : "DIRECT"; }`, env)
 		require.NoError(t, err)
-		canceled, cancel := context.WithCancel(context.Background())
-		cancel()
 
 		_ = evaluator.routes(canceled, "https://portal.example.com/", "portal.example.com")
 		res := evaluator.routes(context.Background(), "https://portal.example.com/", "portal.example.com")

@@ -122,19 +122,12 @@ func newPACEvaluator(script string, env pacEnv) (*pacEvaluator, error) {
 	return nil, errNoFindProxy
 }
 
-func (e *pacEvaluator) now() time.Time {
-	if e.env.now != nil {
-		return e.env.now()
-	}
-	return time.Now()
-}
-
 // routes returns the routes for rawURL, whose host is host. A script that
 // fails routes directly.
 func (e *pacEvaluator) routes(ctx context.Context, rawURL, host string) pacResult {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	now := e.now()
+	now := e.env.now()
 	if cached, ok := e.cache[rawURL]; ok && now.Before(cached.expires) {
 		return cached.result
 	}
@@ -143,18 +136,16 @@ func (e *pacEvaluator) routes(ctx context.Context, rawURL, host string) pacResul
 			delete(e.cache, key)
 		}
 	}
-	if ctx.Err() != nil {
-		return parsePACResult("")
-	}
 	value, err := e.evaluateLocked(ctx, rawURL, host)
 	if err != nil {
-		if ctx.Err() != nil {
-			return parsePACResult("")
-		}
 		value = ""
 	}
 	result := parsePACResult(value)
-	e.cache[rawURL] = pacCacheEntry{result: result, expires: now.Add(pacCacheTTL)}
+	// A call whose ctx ended may have seen its lookups fail, so its answer
+	// is not kept for later calls.
+	if ctx.Err() == nil {
+		e.cache[rawURL] = pacCacheEntry{result: result, expires: now.Add(pacCacheTTL)}
+	}
 	return result
 }
 
@@ -187,11 +178,7 @@ func (e *pacEvaluator) guard(ctx context.Context, fn func() (goja.Value, error))
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	timeout := e.env.timeout
-	if timeout <= 0 {
-		timeout = pacEvalTimeout
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithTimeout(ctx, e.env.timeout)
 	defer cancel()
 	e.ctx = ctx
 	done, stopped := make(chan struct{}), make(chan struct{})

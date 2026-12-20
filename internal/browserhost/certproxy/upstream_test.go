@@ -174,10 +174,13 @@ func TestDialRoutes(t *testing.T) {
 	t.Run("SOCKS4RespectsContextCancellation", func(t *testing.T) {
 		t.Parallel()
 
-		received := make(chan struct{}, 1)
+		// The proxy grants the request only after the dial has returned, so
+		// only cancellation can end the handshake in time.
+		received, release := make(chan struct{}), make(chan struct{})
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = listener.Close() })
+		t.Cleanup(func() { close(release) })
 		go func() {
 			conn, err := listener.Accept()
 			if err != nil {
@@ -185,8 +188,8 @@ func TestDialRoutes(t *testing.T) {
 			}
 			defer func() { _ = conn.Close() }()
 			_, _ = io.ReadFull(conn, make([]byte, 9))
-			received <- struct{}{}
-			time.Sleep(400 * time.Millisecond)
+			close(received)
+			<-release
 			_, _ = conn.Write([]byte{0, socks4Granted, 0, 0, 0, 0, 0, 0})
 		}()
 
@@ -202,10 +205,18 @@ func TestDialRoutes(t *testing.T) {
 			errCh <- dialErr
 		}()
 
-		<-received
+		select {
+		case <-received:
+		case err := <-errCh:
+			t.Fatalf("the dial ended before the proxy read its request: %v", err)
+		}
 		cancel()
 
-		err = <-errCh
-		require.ErrorIs(t, err, context.Canceled)
+		select {
+		case err := <-errCh:
+			require.ErrorIs(t, err, context.Canceled)
+		case <-time.After(5 * time.Second):
+			t.Fatal("the dial did not stop when its context ended")
+		}
 	})
 }

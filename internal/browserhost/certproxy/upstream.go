@@ -172,7 +172,7 @@ func connectTunnel(ctx context.Context, conn net.Conn, proxyAddr, target string)
 // dialSOCKS4 connects to target through the SOCKS4 proxy at proxyAddr. As
 // Chrome does, it resolves target's host itself, to an IPv4 address. Every
 // failure is the proxy's, after which Chrome tries the next route.
-func dialSOCKS4(ctx context.Context, dialer *net.Dialer, proxyAddr, target string) (conn net.Conn, err error) {
+func dialSOCKS4(ctx context.Context, dialer *net.Dialer, proxyAddr, target string) (_ net.Conn, err error) {
 	defer func() {
 		if err != nil {
 			err = &net.OpError{Op: socksConnectOp, Net: "tcp", Err: err}
@@ -200,7 +200,7 @@ func dialSOCKS4(ctx context.Context, dialer *net.Dialer, proxyAddr, target strin
 	if !ip4.IsValid() {
 		return nil, fmt.Errorf("no IPv4 address for %s", host)
 	}
-	conn, err = dialer.DialContext(ctx, "tcp", proxyAddr)
+	conn, err := dialer.DialContext(ctx, "tcp", proxyAddr)
 	if err != nil {
 		return nil, err
 	}
@@ -219,9 +219,7 @@ func dialSOCKS4(ctx context.Context, dialer *net.Dialer, proxyAddr, target strin
 		_, err = io.ReadFull(conn, reply)
 	}
 	if !stop() {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			err = ctxErr
-		}
+		err = ctx.Err()
 	}
 	if err == nil && reply[1] != socks4Granted {
 		err = fmt.Errorf("the SOCKS proxy %s refused the connection to %s (code %d)", proxyAddr, target, reply[1])
