@@ -277,11 +277,12 @@ func newFinishedRun(status *ir.DAGRunStatus, usage []ir.ModelUsage, occurredAt t
 	return finished
 }
 
-// reportedUsage is usage as a report carries it: the first limit models
-// with a provider and a model that Dagu Console keeps.
+// reportedUsage is usage as a report carries it: the limit models that used
+// the most tokens among those with a provider and a model that Dagu Console
+// keeps, most first.
 func reportedUsage(usage []ir.ModelUsage, limit int) []reportedModelUsage {
 	var reported []reportedModelUsage
-	for _, u := range usage {
+	for _, u := range slices.SortedStableFunc(slices.Values(usage), ir.MoreTokensFirst) {
 		if len(reported) == limit {
 			break
 		}

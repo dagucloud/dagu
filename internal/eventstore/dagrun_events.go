@@ -362,11 +362,12 @@ func (s *DAGRunStatusSnapshot) DAGRunStatus() *ir.DAGRunStatus {
 // source, and the tool whose usage could not be read; nil for a step that
 // used no model and ran no such tool.
 func stepModelUsage(usage *ir.StepModelUsage) *ir.StepModelUsage {
-	models := usage.MostUsed(MaxSnapshotStepModels)
+	models := usage.Total()
 	if len(models) == 0 && (usage == nil || usage.NotReported == "") {
 		return nil
 	}
-	return &ir.StepModelUsage{Models: models, NotReported: usage.NotReported}
+	slices.SortStableFunc(models, ir.MoreTokensFirst)
+	return &ir.StepModelUsage{Models: models[:min(len(models), MaxSnapshotStepModels)], NotReported: usage.NotReported}
 }
 
 func IsDAGRunEventType(kind EventKind, eventType EventType) bool {

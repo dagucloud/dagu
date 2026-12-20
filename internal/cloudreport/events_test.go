@@ -658,6 +658,35 @@ func TestReportRunsModelUsage(t *testing.T) {
 		"cache_write_tokens": 10, "output_tokens": 1}]`, string(runs[0].Handlers["onExit"].Models))
 }
 
+// A finished run and each of its steps carry the models that used the most
+// tokens when they used more models than a report carries.
+func TestFinishedRunCarriesItsMostUsedModels(t *testing.T) {
+	t.Parallel()
+
+	// The model that sorts first by name used the fewest tokens.
+	var models []ir.ModelUsage
+	var byTokens []string
+	for i := range maxRunModels + 1 {
+		model := fmt.Sprintf("m%02d", i)
+		models = append(models, ir.ModelUsage{Provider: "openai", Model: model, Calls: 1, InputTokens: int64(i)})
+		byTokens = append([]string{model}, byTokens...)
+	}
+	status := run("etl", "run-1", ir.Succeeded)
+	status.Nodes = []*ir.Node{{Step: ir.Step{Name: "ask"}, Status: ir.NodeSucceeded, ModelUsage: &ir.StepModelUsage{Models: models}}}
+	names := func(usage []reportedModelUsage) []string {
+		var names []string
+		for _, u := range usage {
+			names = append(names, u.Model)
+		}
+		return names
+	}
+
+	finished := newFinishedRun(status, status.ModelUsageTotal(), testClockStart)
+
+	assert.Equal(t, byTokens[:maxRunModels], names(finished.ModelUsage))
+	assert.Equal(t, byTokens[:maxStepModels], names(finished.Steps[0].Models))
+}
+
 // A run carries its first steps in run order, as many as fit 32 KiB encoded
 // even when JSON escapes every byte of their names, and counts them all, so
 // a run with many steps always fits a report.

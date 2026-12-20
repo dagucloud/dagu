@@ -153,7 +153,7 @@ func runHandlers(status *ir.DAGRunStatus) map[ir.HandlerType]*ir.Node {
 func newStepRun(node *ir.Node, runStart time.Time, timed, usage bool) stepRun {
 	run := stepRun{Status: node.Status.String(), Retries: node.RetryCount}
 	if usage && node.ModelUsage != nil {
-		run.Models = reportedUsage(node.ModelUsage.MostUsed(maxStepModels), maxStepModels)
+		run.Models = reportedUsage(node.ModelUsage.Total(), maxStepModels)
 		if len(node.ModelUsage.NotReported) <= maxProviderBytes {
 			run.NotReported = node.ModelUsage.NotReported
 		}
