@@ -361,9 +361,10 @@ an account to every service-account key that has none:
   account of that ID if none exists.
 - An older binary ignores `managedBy`: it lets the UI and API change an
   account from the configuration, and any change it saves drops the mark.
-  The next start with this spec then stops, since the account has an
-  entry's name without the mark. Deleting or renaming that account lets
-  the start create it again.
+  The next start with this spec then stops, since an account without the
+  mark has an entry's name or key. Deleting that account, which deletes
+  its keys, lets the start create it again. Renaming it is not enough: it
+  keeps the entry's key.
 
 ### User Interface
 
