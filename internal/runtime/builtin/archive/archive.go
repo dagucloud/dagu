@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -134,22 +135,41 @@ func (e *executorImpl) SetStderr(out io.Writer) {
 	e.stderr = out
 }
 
-func (e *executorImpl) Run(_ context.Context) error {
+func (e *executorImpl) Run(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	e.mu.Lock()
-	ctx := e.ctx
+	execCtx := e.ctx
+	execCancel := e.cancel
 	e.mu.Unlock()
+	if execCancel != nil {
+		defer execCancel()
+	}
+
+	runCtx, runCancel := context.WithCancel(ctx)
+	defer runCancel()
+	if execCtx != nil {
+		if execCtx.Err() != nil {
+			runCancel()
+		} else {
+			stop := context.AfterFunc(execCtx, runCancel)
+			defer stop()
+		}
+	}
 
 	var err error
-
-	switch e.operation {
-	case opExtract:
-		err = e.runExtract(ctx)
-	case opCreate:
-		err = e.runCreate(ctx)
-	case opList:
-		err = e.runList(ctx)
-	default:
-		err = fmt.Errorf("%w: unknown operation %q", ErrConfig, e.operation)
+	if err = runCtx.Err(); err == nil {
+		switch e.operation {
+		case opExtract:
+			err = e.runExtract(runCtx)
+		case opCreate:
+			err = e.runCreate(runCtx)
+		case opList:
+			err = e.runList(runCtx)
+		default:
+			err = fmt.Errorf("%w: unknown operation %q", ErrConfig, e.operation)
+		}
 	}
 
 	e.mu.Lock()
@@ -181,6 +201,8 @@ func (e *executorImpl) ExitCode() int {
 
 func (e *executorImpl) exitCodeFor(err error) int {
 	switch {
+	case errors.Is(err, context.Canceled):
+		return 14
 	case errors.Is(err, ErrConfig):
 		return 2
 	case errors.Is(err, ErrSourceNotFound):
@@ -205,8 +227,6 @@ func (e *executorImpl) exitCodeFor(err error) int {
 		return 12
 	case errors.Is(err, ErrPassword):
 		return 13
-	case errors.Is(err, context.Canceled):
-		return 14
 	default:
 		return 1
 	}
@@ -249,23 +269,31 @@ func (e *executorImpl) secureJoin(base, rel string) (string, error) {
 	return target, nil
 }
 
-func sanitizeArchivePath(name string, strip int, preserve bool) string {
-	clean := filepath.ToSlash(name)
-	clean = strings.TrimPrefix(clean, "./")
+func sanitizeArchivePath(name string, strip int, preserve bool) (string, error) {
+	if name == "" {
+		return "", nil
+	}
+	if !filepath.IsLocal(name) {
+		return "", fmt.Errorf("%w: target %q escapes destination", ErrCorrupted, name)
+	}
+	clean := path.Clean(filepath.ToSlash(name))
 	if clean == "" || clean == "." {
-		return ""
+		return "", nil
+	}
+	if clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
+		return "", fmt.Errorf("%w: target %q escapes destination", ErrCorrupted, name)
 	}
 	parts := strings.Split(clean, "/")
 	if strip > 0 {
 		if strip >= len(parts) {
-			return ""
+			return "", nil
 		}
 		parts = parts[strip:]
 	}
 	if !preserve {
-		return filepath.Base(strings.Join(parts, "/"))
+		return parts[len(parts)-1], nil
 	}
-	return filepath.Join(parts...)
+	return filepath.Join(parts...), nil
 }
 
 // matchesFilters returns true if path matches include/exclude sets.

@@ -128,7 +128,10 @@ func (e *executorImpl) runExtract(ctx context.Context) error {
 		default:
 		}
 
-		rel := sanitizeArchivePath(file.NameInArchive, e.cfg.StripComponents, preservePaths)
+		rel, sanitizeErr := sanitizeArchivePath(file.NameInArchive, e.cfg.StripComponents, preservePaths)
+		if sanitizeErr != nil {
+			return sanitizeErr
+		}
 		if rel == "" {
 			if file.IsDir() {
 				return nil
@@ -245,7 +248,7 @@ func (e *executorImpl) runExtract(ctx context.Context) error {
 
 	err = extractor.Extract(ctx, srcFile, func(hctx context.Context, info archives.FileInfo) error {
 		if err := handle(hctx, info); err != nil {
-			if e.cfg.ContinueOnError {
+			if e.cfg.ContinueOnError && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 				res.Errors = append(res.Errors, err.Error())
 				e.warn("continuing after error: %v", err)
 				return nil
@@ -265,12 +268,13 @@ func (e *executorImpl) runExtract(ctx context.Context) error {
 // TAR hard-link targets are archive-root-relative, not relative to the link's
 // directory. Apply the same path options to the target as to entry names.
 func (e *executorImpl) extractHardlink(root *os.Root, name, target string) error {
-	if !filepath.IsLocal(target) {
-		return fmt.Errorf("%w: invalid hard link target %q", ErrCorrupted, target)
+	rawTarget := target
+	target, err := sanitizeArchivePath(rawTarget, e.cfg.StripComponents, e.cfg.PreservePaths)
+	if err != nil {
+		return fmt.Errorf("%w: invalid hard link target %q", ErrCorrupted, rawTarget)
 	}
-	target = sanitizeArchivePath(target, e.cfg.StripComponents, e.cfg.PreservePaths)
 	if target == "" || !filepath.IsLocal(target) {
-		return fmt.Errorf("%w: invalid hard link target %q after path options", ErrCorrupted, target)
+		return fmt.Errorf("%w: invalid hard link target %q after path options", ErrCorrupted, rawTarget)
 	}
 	info, err := root.Lstat(target)
 	if err != nil {
@@ -565,6 +569,9 @@ func (e *executorImpl) verifyArchiveReadable(ctx context.Context, path string, s
 	}
 
 	return fs.WalkDir(fsys, ".", func(rel string, d fs.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if walkErr != nil {
 			return walkErr
 		}
@@ -596,6 +603,9 @@ func (e *executorImpl) walkArchive(ctx context.Context, file *os.File, path stri
 
 	var entries []listEntry
 	if walkErr := fs.WalkDir(fsys, ".", func(rel string, d fs.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if walkErr != nil {
 			return walkErr
 		}
