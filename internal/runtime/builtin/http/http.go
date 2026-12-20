@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
@@ -368,7 +369,22 @@ func (e *http) hasFileOutput() bool {
 }
 
 func (e *http) Run(ctx context.Context) error {
-	rsp, err := e.send(ctx)
+	defer e.reqCancel()
+
+	runCtx, runCancel := context.WithCancel(ctx)
+	defer runCancel()
+
+	// Propagate cancellation from Kill or the context passed to newHTTP.
+	prevCtx := e.req.Context()
+	if prevCtx.Err() != nil {
+		runCancel()
+	} else {
+		stop := context.AfterFunc(prevCtx, runCancel)
+		defer stop()
+	}
+	e.req.SetContext(runCtx)
+
+	rsp, err := e.send(runCtx)
 	if err != nil {
 		return err
 	}
@@ -445,6 +461,9 @@ func originOnly(err error) error {
 		return err
 	}
 	uerr.URL = origin(uerr.URL)
+	if uerr.Err == nil {
+		return err
+	}
 	msg := uerr.Err.Error()
 	if strings.Contains(msg, "failed to parse Location header") {
 		msg = "failed to parse the redirect's Location header"
@@ -607,11 +626,12 @@ func decodeHTTPConfigFromString(_ context.Context, source string, target *httpCo
 
 // splitMethodURL splits "METHOD URL" into method and URL parts.
 func splitMethodURL(cmdWithArgs string) (string, string) {
-	parts := strings.SplitN(strings.TrimSpace(cmdWithArgs), " ", 2)
-	if len(parts) == 1 {
-		return parts[0], ""
+	trimmed := strings.TrimSpace(cmdWithArgs)
+	idx := strings.IndexFunc(trimmed, unicode.IsSpace)
+	if idx < 0 {
+		return trimmed, ""
 	}
-	return parts[0], strings.TrimSpace(parts[1])
+	return trimmed[:idx], strings.TrimSpace(trimmed[idx:])
 }
 
 func init() {

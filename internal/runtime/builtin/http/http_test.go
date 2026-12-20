@@ -10,11 +10,14 @@ import (
 	"maps"
 	nethttp "net/http"
 	"net/http/httptest"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -1122,6 +1125,198 @@ func TestHTTPExecutor_StatusExitCodesValidation(t *testing.T) {
 			} else {
 				require.Error(t, err)
 			}
+		})
+	}
+}
+
+func TestHTTPExecutor_RunContextLifecycle(t *testing.T) {
+	t.Parallel()
+
+	t.Run("RunContextCanceled", func(t *testing.T) {
+		t.Parallel()
+
+		started := make(chan struct{})
+		server := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+			close(started)
+			select {
+			case <-r.Context().Done():
+			case <-time.After(300 * time.Millisecond):
+				w.WriteHeader(nethttp.StatusOK)
+			}
+		}))
+		defer server.Close()
+
+		step := ir.Step{
+			Commands:       []ir.CommandEntry{{Command: "GET", Args: []string{server.URL}}},
+			ExecutorConfig: ir.ExecutorConfig{Type: "http", Config: map[string]any{"silent": true}},
+		}
+		exec, err := newHTTP(context.Background(), step)
+		require.NoError(t, err)
+		exec.SetStdout(&testWriter{})
+		exec.SetStderr(&testWriter{})
+
+		runCtx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		errCh := make(chan error, 1)
+		go func() {
+			errCh <- exec.Run(runCtx)
+		}()
+
+		<-started
+		cancel()
+
+		err = <-errCh
+		require.ErrorIs(t, err, context.Canceled)
+	})
+
+	t.Run("RunContextDeadlineExceeded", func(t *testing.T) {
+		t.Parallel()
+
+		server := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(300 * time.Millisecond):
+				w.WriteHeader(nethttp.StatusOK)
+			}
+		}))
+		defer server.Close()
+
+		step := ir.Step{
+			Commands:       []ir.CommandEntry{{Command: "GET", Args: []string{server.URL}}},
+			ExecutorConfig: ir.ExecutorConfig{Type: "http", Config: map[string]any{"silent": true}},
+		}
+		exec, err := newHTTP(context.Background(), step)
+		require.NoError(t, err)
+		exec.SetStdout(&testWriter{})
+		exec.SetStderr(&testWriter{})
+
+		runCtx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+		defer cancel()
+
+		err = exec.Run(runCtx)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+	})
+
+	t.Run("KillBeforeRun", func(t *testing.T) {
+		t.Parallel()
+
+		var hits atomic.Int32
+		server := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, _ *nethttp.Request) {
+			hits.Add(1)
+			w.WriteHeader(nethttp.StatusOK)
+		}))
+		defer server.Close()
+
+		step := ir.Step{
+			Commands:       []ir.CommandEntry{{Command: "GET", Args: []string{server.URL}}},
+			ExecutorConfig: ir.ExecutorConfig{Type: "http", Config: map[string]any{"silent": true}},
+		}
+		exec, err := newHTTP(context.Background(), step)
+		require.NoError(t, err)
+		exec.SetStdout(&testWriter{})
+		exec.SetStderr(&testWriter{})
+
+		require.NoError(t, exec.Kill(os.Interrupt))
+		err = exec.Run(context.Background())
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Zero(t, hits.Load())
+	})
+
+	t.Run("KillDuringRun", func(t *testing.T) {
+		t.Parallel()
+
+		started := make(chan struct{})
+		server := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+			close(started)
+			select {
+			case <-r.Context().Done():
+			case <-time.After(300 * time.Millisecond):
+				w.WriteHeader(nethttp.StatusOK)
+			}
+		}))
+		defer server.Close()
+
+		step := ir.Step{
+			Commands:       []ir.CommandEntry{{Command: "GET", Args: []string{server.URL}}},
+			ExecutorConfig: ir.ExecutorConfig{Type: "http", Config: map[string]any{"silent": true}},
+		}
+		exec, err := newHTTP(context.Background(), step)
+		require.NoError(t, err)
+		exec.SetStdout(&testWriter{})
+		exec.SetStderr(&testWriter{})
+
+		errCh := make(chan error, 1)
+		go func() {
+			errCh <- exec.Run(context.Background())
+		}()
+
+		<-started
+		require.NoError(t, exec.Kill(os.Interrupt))
+
+		err = <-errCh
+		require.ErrorIs(t, err, context.Canceled)
+	})
+
+	t.Run("RunReleasesRequestContext", func(t *testing.T) {
+		t.Parallel()
+
+		server := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, _ *nethttp.Request) {
+			w.WriteHeader(nethttp.StatusOK)
+		}))
+		defer server.Close()
+
+		step := ir.Step{
+			Commands:       []ir.CommandEntry{{Command: "GET", Args: []string{server.URL}}},
+			ExecutorConfig: ir.ExecutorConfig{Type: "http", Config: map[string]any{"silent": true}},
+		}
+		exec, err := newHTTP(context.Background(), step)
+		require.NoError(t, err)
+		httpExec, ok := exec.(*http)
+		require.True(t, ok)
+		httpExec.SetStdout(&testWriter{})
+		httpExec.SetStderr(&testWriter{})
+
+		initCtx := httpExec.req.Context()
+		require.NoError(t, httpExec.Run(context.Background()))
+		assert.ErrorIs(t, initCtx.Err(), context.Canceled)
+	})
+}
+
+func TestOriginOnly_NilUnderlyingError(t *testing.T) {
+	t.Parallel()
+
+	err := &neturl.Error{Op: "Get", URL: "https://example.com/secret?token=abc"}
+	got := originOnly(err)
+	uerr, ok := got.(*neturl.Error)
+	require.True(t, ok)
+	assert.Equal(t, "https://example.com", uerr.URL)
+	assert.Nil(t, uerr.Err)
+}
+
+func TestSplitMethodURL(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		input      string
+		wantMethod string
+		wantURL    string
+	}{
+		{name: "Space", input: "GET https://example.com", wantMethod: "GET", wantURL: "https://example.com"},
+		{name: "Tab", input: "GET\thttps://example.com", wantMethod: "GET", wantURL: "https://example.com"},
+		{name: "NewlineAndTabs", input: "  POST\n\t https://example.com/items  ", wantMethod: "POST", wantURL: "https://example.com/items"},
+		{name: "MethodOnly", input: "GET", wantMethod: "GET", wantURL: ""},
+		{name: "WhitespaceOnly", input: " \t\n ", wantMethod: "", wantURL: ""},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			method, url := splitMethodURL(tc.input)
+			assert.Equal(t, tc.wantMethod, method)
+			assert.Equal(t, tc.wantURL, url)
 		})
 	}
 }
