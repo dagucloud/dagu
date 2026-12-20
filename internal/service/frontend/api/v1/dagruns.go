@@ -39,9 +39,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
+	"github.com/dagucloud/dagu/v2/internal/pathresume"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/queue/pathresume"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtimeenv"
@@ -4578,68 +4578,7 @@ func (a *API) waitForManualStepMutationReady(
 	attempt dagrun.Attempt,
 	status *ir.DAGRunStatus,
 ) (*ir.DAGRunStatus, error) {
-	if status == nil {
-		return nil, errors.New("manual step status is nil")
-	}
-	if status.Status != ir.Waiting || status.AttemptID == "" {
-		return status, nil
-	}
-	if attempt == nil {
-		return nil, errors.New("manual step attempt is nil")
-	}
-
-	deadline := time.NewTimer(manualStepSettleTimeout)
-	defer deadline.Stop()
-	poll := time.NewTicker(manualStepSettlePollInterval)
-	defer poll.Stop()
-
-	if !dispatch.IsRemoteWorkerID(status.WorkerID) {
-		if a.procRepository == nil {
-			return nil, errors.New("process store is unavailable")
-		}
-		dag, err := attempt.ReadDAG(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("read DAG for manual step mutation: %w", err)
-		}
-
-		for {
-			alive, err := a.procRepository.IsAttemptAlive(ctx, dag.ProcGroup(), status.DAGRun(), status.AttemptID)
-			if err != nil {
-				return nil, fmt.Errorf("check manual step attempt liveness: %w", err)
-			}
-			if !alive {
-				break
-			}
-
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-deadline.C:
-				return nil, fmt.Errorf("DAG-run attempt %s did not finish before the manual action timeout", status.AttemptID)
-			case <-poll.C:
-			}
-		}
-	}
-
-	for {
-		latest, err := attempt.ReadStatus(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("reload status for manual step mutation: %w", err)
-		}
-		if latest == nil {
-			return nil, errors.New("reloaded manual step status is nil")
-		}
-		if latest.Status != ir.Waiting || latest.AttemptID != status.AttemptID || latest.FinishedAt != "" {
-			return latest, nil
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-deadline.C:
-			return nil, fmt.Errorf("DAG-run attempt %s did not finish before the manual action timeout", status.AttemptID)
-		case <-poll.C:
-		}
-	}
+	return queue.Settle(ctx, a.procRepository, attempt, status, manualStepSettleTimeout, manualStepSettlePollInterval)
 }
 
 func applyApproval(ctx context.Context, node *ir.Node, body *api.ApproveStepRequest) {

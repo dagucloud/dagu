@@ -14,8 +14,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
+	"github.com/dagucloud/dagu/v2/internal/pathresume"
 	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/queue/pathresume"
 	runtimeenvtransport "github.com/dagucloud/dagu/v2/internal/runtimeenv/transport"
 )
 
@@ -136,7 +136,7 @@ func (r *localChatResumer) ResumeResolvedSubRun(ctx context.Context, root, stora
 			Repository: r.ctx.Persistence.DAGRunRepository,
 			Processes:  processes,
 			Settle: func(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) (*ir.DAGRunStatus, error) {
-				return pathresume.Settle(ctx, processes, attempt, status, chatSettleTimeout, chatSettlePoll)
+				return queue.Settle(ctx, processes, attempt, status, chatSettleTimeout, chatSettlePoll)
 			},
 		}
 		resumed, err := resumer.Resume(ctx, root, subDAGRunID, stepName, dagrun.RetryLeafResume, func(_ context.Context, plan *pathresume.Plan) error {

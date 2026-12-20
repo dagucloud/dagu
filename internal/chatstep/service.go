@@ -21,7 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/humantask"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/queue/pathresume"
+	"github.com/dagucloud/dagu/v2/internal/queue"
 )
 
 // Audit actions of chat steps. A step of a sub DAG-run records them with the
@@ -394,7 +394,7 @@ func lookupError(target Target, err error) error {
 // waitSettled waits until the attempt that recorded a waiting status has
 // finalized it, and returns the status it finalized.
 func (s *Service) waitSettled(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) (*ir.DAGRunStatus, error) {
-	return pathresume.Settle(ctx, s.ProcRepository, attempt, status, s.settleTimeout(), s.pollInterval())
+	return queue.Settle(ctx, s.ProcRepository, attempt, status, s.settleTimeout(), s.pollInterval())
 }
 
 // compareAndSwap applies mutate to the latest status of the DAG-run of

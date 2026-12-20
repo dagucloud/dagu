@@ -11,10 +11,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/humantask"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -191,67 +189,4 @@ func (r Resumer) waitsAlongPath(ctx context.Context, root ir.DAGRunRef, rootStat
 		}
 	}
 	return true, nil
-}
-
-// Settle waits until the attempt that recorded a waiting status has
-// finalized it, and returns the status it finalized. A local attempt is
-// finalized once its process has exited. It waits at most timeout, checking
-// every poll.
-func Settle(
-	ctx context.Context,
-	processes queue.RunProcesses,
-	attempt dagrun.Attempt,
-	status *ir.DAGRunStatus,
-	timeout, poll time.Duration,
-) (*ir.DAGRunStatus, error) {
-	if status.Status != ir.Waiting || status.AttemptID == "" {
-		return status, nil
-	}
-	deadline := time.Now().Add(timeout)
-	pause := func() error {
-		if !time.Now().Before(deadline) {
-			return fmt.Errorf("DAG-run attempt %s did not finish before the manual action timeout", status.AttemptID)
-		}
-		timer := time.NewTimer(poll)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-timer.C:
-			return nil
-		}
-	}
-	if !dispatch.IsRemoteWorkerID(status.WorkerID) {
-		if processes == nil {
-			return nil, errors.New("process store is unavailable")
-		}
-		dag, err := attempt.ReadDAG(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("read DAG: %w", err)
-		}
-		for {
-			alive, err := processes.IsAttemptAlive(ctx, dag.ProcGroup(), status.DAGRun(), status.AttemptID)
-			if err != nil {
-				return nil, fmt.Errorf("check attempt liveness: %w", err)
-			}
-			if !alive {
-				break
-			}
-			if err := pause(); err != nil {
-				return nil, err
-			}
-		}
-	}
-	for {
-		latest, err := attempt.ReadStatus(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("reload status: %w", err)
-		}
-		if latest.Status != ir.Waiting || latest.AttemptID != status.AttemptID || latest.FinishedAt != "" {
-			return latest, nil
-		}
-		if err := pause(); err != nil {
-			return nil, err
-		}
-	}
 }
