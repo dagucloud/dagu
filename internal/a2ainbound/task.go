@@ -78,9 +78,10 @@ func outputsArtifact(run *Run, textOutput string) (*a2a.Artifact, string) {
 	// a run saved with more outputs keeps the JSON artifact.
 	_, declared := run.DAG.Outputs[textOutput]
 	if raw, ok := results[textOutput]; ok && textOutput != "" && declared && len(run.DAG.Outputs) == 1 {
-		var text string
-		if json.Unmarshal(raw, &text) == nil {
-			part := a2a.NewTextPart(text)
+		// A pointer tells JSON null, which stays in the JSON artifact, from "".
+		var text *string
+		if json.Unmarshal(raw, &text) == nil && text != nil {
+			part := a2a.NewTextPart(*text)
 			part.MediaType = "text/plain"
 			return &a2a.Artifact{
 				ID:    outputsArtifactID,

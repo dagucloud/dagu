@@ -243,6 +243,13 @@ func TestBuildTaskTextOutputFallsBackToJSON(t *testing.T) {
 	num := BuildTask(single, "summary")
 	require.Len(t, num.Artifacts, 1)
 	assert.JSONEq(t, `{"summary":{"a":1}}`, toJSON(t, num.Artifacts[0].Parts[0].Data()))
+
+	// and a JSON null is not turned into an empty text part
+	null := singleOutput(outputRun(ir.Succeeded, `null`, 0))
+	null.DAG.Steps[0].Outputs[0].Type = "json"
+	nulled := BuildTask(null, "summary")
+	require.Len(t, nulled.Artifacts, 1)
+	assert.JSONEq(t, `{"summary":null}`, toJSON(t, nulled.Artifacts[0].Parts[0].Data()))
 }
 
 func toJSON(t *testing.T, v any) string {
