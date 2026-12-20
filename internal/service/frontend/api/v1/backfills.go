@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
@@ -162,20 +163,105 @@ func (a *API) GetDAGMissedSlots(ctx context.Context, request api.GetDAGMissedSlo
 	if err := a.requireWorkspaceVisible(ctx, dagWorkspaceName(dag)); err != nil {
 		return nil, err
 	}
-	none := api.GetDAGMissedSlots200JSONResponse{}
-	if a.periodStore == nil || len(dag.BuildErrors) > 0 || !backfill.ReadsSlot(dag) {
-		return none, nil
+	if a.periodStore == nil {
+		return api.GetDAGMissedSlots200JSONResponse{}, nil
 	}
-	// A dismissal covers every period that ended by then; only the periods
-	// that ended after it count.
-	periods, dismissal, err := a.periodStore.Ended(ctx, request.FileName)
-	periods = slices.DeleteFunc(periods, func(period schedulerstate.Period) bool { return !period.To.After(dismissal.At) })
+	missed, err := a.missedSlots(ctx, request.FileName, dag, func() ([]schedulerstate.Period, error) {
+		return undismissedPeriods(ctx, a.periodStore.Ended, request.FileName)
+	}, func() time.Time { return a.dagFirstSeen(ctx, dag.Name) })
+	if err != nil {
+		return nil, err
+	}
+	return api.GetDAGMissedSlots200JSONResponse{MissedSlots: missed}, nil
+}
+
+// GetDAGListMissedSlots returns the missed slots, as GetDAGMissedSlots does,
+// of each DAG that fileName names and the caller can see, in request order. A
+// DAG that missed none is left out. The periods that hold for every DAG and
+// the scheduler state are read at most once.
+func (a *API) GetDAGListMissedSlots(ctx context.Context, request api.GetDAGListMissedSlotsRequestObject) (api.GetDAGListMissedSlotsResponseObject, error) {
+	names, err := activityFileNames(request.Params.FileName)
+	if err != nil {
+		return nil, err
+	}
+	page := api.GetDAGListMissedSlots200JSONResponse{Dags: []api.DAGListMissedSlotsEntry{}, Errors: []string{}}
+	if a.periodStore == nil {
+		return page, nil
+	}
+	dags, err := a.visibleDAGsByFile(ctx, names)
+	if err != nil {
+		return nil, err
+	}
+	ended, err := a.periodStore.EndedForDAGs(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("error reading the periods without runs: %w", err)
+	}
+	state := sync.OnceValue(func() *schedulerstate.State { return a.missedSlotsState(ctx) })
+	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if metadata, ok := dags[name]; !ok || len(metadata.Schedule) == 0 {
+			continue
+		}
+		missed, err := a.listedMissedSlots(ctx, name, ended, state)
+		if err != nil {
+			page.Errors = append(page.Errors, fmt.Sprintf("read the missed slots of %s: %v", name, err))
+			continue
+		}
+		if missed != nil {
+			page.Dags = append(page.Dags, api.DAGListMissedSlotsEntry{FileName: name, MissedSlots: *missed})
+		}
+	}
+	return page, nil
+}
+
+// listedMissedSlots returns the missed slots of a DAG of a list, or nil. The
+// DAG's definition, which the listing does not hold, is loaded only when a
+// period remains.
+func (a *API) listedMissedSlots(ctx context.Context, fileName string, ended schedulerstate.EndedPeriods, state func() *schedulerstate.State) (*api.MissedSlots, error) {
+	periods, err := undismissedPeriods(ctx, ended, fileName)
 	if err != nil || len(periods) == 0 {
-		return none, err
+		return nil, err
+	}
+	dag, err := a.dagRepository.GetDetails(ctx, fileName, persis.DAGLoadOptions{AllowBuildErrors: true})
+	if err != nil {
+		return nil, err
+	}
+	// The file may have moved to another workspace since it was listed.
+	if !a.workspaceFilterForContext(ctx).MatchesLabels(dag.Labels) {
+		return nil, nil
+	}
+	return a.missedSlots(ctx, fileName, dag,
+		func() ([]schedulerstate.Period, error) { return periods, nil },
+		func() time.Time { return state().DAGs[dag.Name].FirstSeen })
+}
+
+// undismissedPeriods returns the ended periods of a DAG that count: a
+// dismissal covers every period that ended by then.
+func undismissedPeriods(ctx context.Context, ended schedulerstate.EndedPeriods, fileName string) ([]schedulerstate.Period, error) {
+	periods, dismissal, err := ended(ctx, fileName)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(periods, func(period schedulerstate.Period) bool { return !period.To.After(dismissal.At) }), nil
+}
+
+// missedSlots returns the slots that came due in periods, or nil when there
+// are none, the DAG has build errors, or its runs do not read their slot. The
+// DAG's page and the DAG list both tell missed slots by it. It calls periods
+// and firstSeen only when it needs them.
+func (a *API) missedSlots(ctx context.Context, fileName string, dag *ir.DAG, periods func() ([]schedulerstate.Period, error), firstSeen func() time.Time) (*api.MissedSlots, error) {
+	if len(dag.BuildErrors) > 0 || !backfill.ReadsSlot(dag) {
+		return nil, nil
+	}
+	counted, err := periods()
+	if err != nil || len(counted) == 0 {
+		return nil, err
 	}
 	var profile string
 	if slices.ContainsFunc(dag.Schedule, func(s ir.Schedule) bool { return s.Profile != "" }) {
-		if profile, err = a.defaultRunProfileName(ctx, request.FileName, dagWorkspaceName(dag)); err != nil {
+		if profile, err = a.defaultRunProfileName(ctx, fileName, dagWorkspaceName(dag)); err != nil {
 			return nil, err
 		}
 	}
@@ -183,17 +269,17 @@ func (a *API) GetDAGMissedSlots(ctx context.Context, request api.GetDAGMissedSlo
 	spec.BindScheduleCalendars(schedules, a.calendarSource())
 	sched := backfill.SlotSchedule{Schedules: schedules, Profile: profile, Location: a.serverLocation()}
 	catchup := scheduler.CatchupAfterOutage(dag, a.config.Queues.Enabled)
-	missed := backfill.FindMissed(dag, sched, periods, catchup, a.dagFirstSeen(ctx, dag.Name), time.Now())
+	missed := backfill.FindMissed(dag, sched, counted, catchup, firstSeen(), time.Now())
 	if missed.Slots == 0 {
-		return none, nil
+		return nil, nil
 	}
 	reasons := make([]api.MissedSlotsReason, 0, len(missed.Reasons))
 	for _, reason := range missed.Reasons {
 		reasons = append(reasons, api.MissedSlotsReason(reason))
 	}
-	return api.GetDAGMissedSlots200JSONResponse{MissedSlots: &api.MissedSlots{
+	return &api.MissedSlots{
 		Slots: missed.Slots, First: missed.First, Last: missed.Last, Reasons: reasons, Until: missed.Until,
-	}}, nil
+	}, nil
 }
 
 // DismissDAGMissedSlots hides a DAG's missed slots from every user until a
@@ -239,6 +325,21 @@ func (a *API) dagFirstSeen(ctx context.Context, dagName string) time.Time {
 		logger.Warn(ctx, "Failed to load scheduler state for missed slots", tag.Error(err))
 	}
 	return watermark.FirstSeen
+}
+
+// missedSlotsState returns the scheduler state, empty when it is unknown.
+func (a *API) missedSlotsState(ctx context.Context) *schedulerstate.State {
+	if a.schedulerStateStore == nil {
+		return &schedulerstate.State{}
+	}
+	state, err := a.schedulerStateStore.Load(ctx)
+	if err != nil {
+		logger.Warn(ctx, "Failed to load scheduler state for missed slots", tag.Error(err))
+	}
+	if state == nil {
+		return &schedulerstate.State{}
+	}
+	return state
 }
 
 // recordSuspension records the suspension of a DAG that is to resume as a

@@ -5,6 +5,7 @@ package api_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -23,6 +24,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filebackfill "github.com/dagucloud/dagu/v2/internal/persis/file/backfill"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	localapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -338,6 +340,146 @@ func TestGetDAGMissedSlots(t *testing.T) {
 	assert.Nil(t, missedSlots(user("ops"), "ops-caught"), "a DAG whose catch-up replayed the outage")
 	_, err := apiImpl.GetDAGMissedSlots(user("other"), api.GetDAGMissedSlotsRequestObject{FileName: "ops-load"})
 	requireAPIErrorStatus(t, err, http.StatusNotFound)
+}
+
+// readCounter is a collection that counts its reads and fails those of the
+// record failID.
+type readCounter struct {
+	persis.Collection
+	reads  map[string]int
+	failID string
+}
+
+func (c *readCounter) Get(ctx context.Context, id string) (*persis.Record, error) {
+	c.reads[id]++
+	if id == c.failID {
+		return nil, errors.New("record unavailable")
+	}
+	return c.Collection.Get(ctx, id)
+}
+
+// The DAG list gives each DAG the missed slots that its page gives, in the
+// order asked for, and leaves out the DAGs that have none and those that the
+// user cannot see. A DAG that cannot be read adds an error and fails no other.
+// However many DAGs a request names, it reads the outages, the pauses, and the
+// scheduler state once.
+func TestGetDAGListMissedSlots(t *testing.T) {
+	t.Parallel()
+	helper := test.Setup(t)
+	const reads = "steps:\n  - run: ./load.sh ${context.run.scheduled_at}\n"
+	const hourly = "schedule: \"0 * * * *\"\ncatchup_window: \"\"\n"
+	for name, spec := range map[string]string{
+		"ops-load":      hourly + reads,
+		"ops-suspended": hourly + reads,
+		"ops-half":      "schedule: \"*/30 * * * *\"\ncatchup_window: \"\"\n" + reads,
+		"ops-dismissed": hourly + reads,
+		"ops-new":       hourly + reads,
+		"ops-caught":    "schedule: \"0 * * * *\"\ncatchup_window: 6h\n" + reads,
+		"ops-sync":      hourly + "steps:\n  - run: ./sync.sh\n",
+		"ops-manual":    reads,
+		"ops-broken":    hourly + "steps:\n  - id: load\n    run: ./load.sh ${context.run.scheduled_at}\n    depends: missing\n",
+		"ops-failing":   hourly + reads,
+	} {
+		helper.CreateDAGFile(t, helper.Config.Paths.DAGsDir, name, []byte("labels: [workspace=ops]\n"+spec))
+	}
+	helper.CreateDAGFile(t, helper.Config.Paths.DAGsDir, "secret-load", []byte("labels: [workspace=secret]\n"+hourly+reads))
+
+	own := &readCounter{Collection: helper.Backend.Collection(persis.CollectionSchedulerState), reads: map[string]int{}}
+	process := &readCounter{Collection: helper.Backend.Collection(persis.CollectionSchedulerProcess), reads: map[string]int{}}
+	pause := &readCounter{Collection: persistestutil.NewMemoryBackend().Collection("scheduler"), reads: map[string]int{}}
+	pauses := store.NewSchedulerPauseStore(pause)
+	periods := store.NewPeriodStore(own, process, pauses)
+	hour := time.Now().Truncate(time.Hour)
+	ctx := context.Background()
+	require.NoError(t, periods.AddDown(ctx, schedulerstate.Period{From: hour.Add(-5*time.Hour + 30*time.Minute), To: hour.Add(-2*time.Hour + 30*time.Minute)}))
+	require.NoError(t, periods.AddSuspended(ctx, "ops-suspended", schedulerstate.Period{From: hour.Add(-90 * time.Minute), To: hour.Add(-30 * time.Minute)}))
+	require.NoError(t, periods.Dismiss(ctx, "ops-dismissed", schedulerstate.Dismissal{At: time.Now()}))
+	require.NoError(t, pauses.Set(ctx, true, "alice", ""))
+	require.NoError(t, pauses.Set(ctx, false, "", ""))
+
+	seen := map[string]schedulerstate.DAGWatermark{"ops-new": {FirstSeen: hour.Add(-2 * time.Hour)}}
+	names := []string{
+		"ops-suspended", "ops-load", "ops-half", "ops-dismissed", "ops-caught", "ops-sync",
+		"ops-manual", "ops-broken", "ops-failing", "secret-load",
+	}
+	for _, name := range names {
+		seen[name] = schedulerstate.DAGWatermark{FirstSeen: hour.Add(-6 * time.Hour)}
+	}
+	names = append(names, "ops-new", "ops-missing", "ops-load", "../ops-load")
+	states := &countingStates{stubSchedulerStateStore: stubSchedulerStateStore{state: &schedulerstate.State{DAGs: seen}}}
+	apiImpl := newDAGPinAPIWithStore(helper, nil, localapi.WithPeriodStore(periods), localapi.WithSchedulerStateStore(states), localapi.WithAuthService(stubAuthService{}))
+	viewer := auth.WithUser(ctx, &auth.User{
+		Username: "viewer", Role: auth.RoleViewer,
+		WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleViewer}}},
+	})
+	list := func(names ...string) api.GetDAGListMissedSlots200JSONResponse {
+		t.Helper()
+		resp, err := apiImpl.GetDAGListMissedSlots(viewer, api.GetDAGListMissedSlotsRequestObject{
+			Params: api.GetDAGListMissedSlotsParams{FileName: names},
+		})
+		require.NoError(t, err)
+		return resp.(api.GetDAGListMissedSlots200JSONResponse)
+	}
+
+	own.failID = persis.SchedulerDAGRecordID("ops-failing")
+	clear(process.reads)
+	clear(pause.reads)
+	page := list(names...)
+
+	assert.Equal(t, map[string]int{"down": 1}, process.reads, "the outages are read once")
+	assert.LessOrEqual(t, len(pause.reads), 1)
+	for id, n := range pause.reads {
+		assert.Equal(t, 1, n, "the pauses are read once: %s", id)
+	}
+	assert.Equal(t, 1, states.loads, "the scheduler state is read once")
+	assert.Zero(t, states.dagLoads)
+
+	slots := map[string]int{}
+	var order []string
+	for _, entry := range page.Dags {
+		order = append(order, entry.FileName)
+		slots[entry.FileName] = entry.MissedSlots.Slots
+	}
+	assert.Equal(t, []string{"ops-suspended", "ops-load", "ops-half"}, order)
+	// The outage holds the hourly slots 4, 3 and 2 hours ago, and the
+	// suspension the one an hour ago.
+	assert.Equal(t, map[string]int{"ops-suspended": 4, "ops-load": 3, "ops-half": 5}, slots)
+	require.Len(t, page.Errors, 1)
+	assert.Contains(t, page.Errors[0], "ops-failing")
+	assert.NotContains(t, fmt.Sprint(page), "secret-load")
+
+	// Each DAG's page says the same.
+	for _, name := range []string{
+		"ops-suspended", "ops-load", "ops-half", "ops-dismissed", "ops-caught", "ops-sync", "ops-manual", "ops-broken", "ops-new",
+	} {
+		resp, err := apiImpl.GetDAGMissedSlots(viewer, api.GetDAGMissedSlotsRequestObject{FileName: name})
+		require.NoError(t, err)
+		onPage := resp.(api.GetDAGMissedSlots200JSONResponse).MissedSlots
+		var listed *api.MissedSlots
+		if entries := list(name).Dags; len(entries) > 0 {
+			listed = &entries[0].MissedSlots
+		}
+		assert.Equal(t, onPage, listed, name)
+	}
+}
+
+// A request names from 1 to 100 DAGs, and a server without a period store
+// gives none.
+func TestGetDAGListMissedSlotsNames(t *testing.T) {
+	t.Parallel()
+	apiImpl := newDAGPinAPIWithStore(test.Setup(t), nil)
+	list := func(names []string) (api.GetDAGListMissedSlotsResponseObject, error) {
+		return apiImpl.GetDAGListMissedSlots(context.Background(), api.GetDAGListMissedSlotsRequestObject{
+			Params: api.GetDAGListMissedSlotsParams{FileName: names},
+		})
+	}
+	_, err := list(nil)
+	requireAPIErrorStatus(t, err, http.StatusBadRequest)
+	_, err = list(make([]string, 101))
+	requireAPIErrorStatus(t, err, http.StatusBadRequest)
+	resp, err := list([]string{"etl"})
+	require.NoError(t, err)
+	assert.Equal(t, api.GetDAGListMissedSlots200JSONResponse{Dags: []api.DAGListMissedSlotsEntry{}, Errors: []string{}}, resp)
 }
 
 // A dismissal hides a DAG's missed slots from every user who can see the

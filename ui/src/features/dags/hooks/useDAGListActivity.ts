@@ -490,7 +490,7 @@ function shownActivity(
  * The names of each activity request: at most NAMES_PER_READ names and
  * NAME_BYTES_PER_READ bytes of them. A longer name goes alone.
  */
-function readBatches(names: readonly string[]): string[][] {
+export function readBatches(names: readonly string[]): string[][] {
   const batches: string[][] = [];
   let batch: string[] = [];
   let bytes = 0;

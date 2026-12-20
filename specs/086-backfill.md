@@ -289,6 +289,18 @@ dagu backfill start <DAG> (--from <time> [--to <time>] [--by <dates entry>] | --
   `last`, the `reasons` of the periods that hold them, and `until`, when the
   newest such period ended. The runs of any other DAG all do the same work,
   so it has none. The DAG's details and their live feed do not carry them.
+- `GET /api/v1/dag-list-missed-slots?fileName=a&fileName=b` returns the same
+  missed slots for the DAGs it names, at most 100, as `dags`, each with its
+  `fileName` and `missedSlots`. A DAG that missed none is left out, and so is
+  a name that names no DAG the user can see. A DAG whose missed slots cannot
+  be read adds to `errors` and leaves the others as they are. One request
+  reads the scheduler's outages, the operator's pauses, and the scheduler
+  state once.
+- The DAG list marks each DAG that missed slots with their count, which opens
+  the DAG's page. It reads them apart from the DAGs and their live feed: for
+  each DAG as it is listed and again when its suspension changes, and for all
+  when the list is refreshed or its browser tab is shown again, at most once
+  a minute for the latter.
 - The DAG's page reads them as it opens only, as no backfill changes them,
   and then says `12 slots passed from 2026-11-01 09:00 to 2026-11-01 20:00
   while this DAG was suspended` (or while the scheduler was paused or down,

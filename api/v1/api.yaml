@@ -3809,6 +3809,54 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /dag-list-missed-slots:
+    get:
+      summary: "Get the slots that DAGs of a DAG list missed"
+      description: |
+        Gives the missed slots of each DAG that a `fileName` names, as
+        `GET /dags/{fileName}/missed-slots` gives them, in the order of the
+        request, each name once. A DAG that missed none is left out, and so
+        is, with no error, a name that names no DAG of `GET /dags` that the
+        caller can see. A DAG whose missed slots cannot be read adds to
+        `errors` and leaves the others as they are.
+      operationId: "getDAGListMissedSlots"
+      tags:
+        - "backfills"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+        - name: "fileName"
+          in: "query"
+          required: true
+          style: "form"
+          explode: true
+          schema:
+            type: "array"
+            minItems: 1
+            maxItems: 100
+            items:
+              type: "string"
+          description: "The fileName of a DAG in `GET /dags`. Repeat the parameter for each DAG, at most 100 times, so that the request line stays under 8 KiB."
+      responses:
+        "200":
+          description: "The DAGs that missed slots"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DAGListMissedSlotsPage"
+        "400":
+          description: "No fileName or more than 100 are given"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /dag-run-changes:
     get:
       summary: "List the DAG files whose runs changed lately"
@@ -19177,6 +19225,36 @@ components:
         - last
         - reasons
         - until
+
+    DAGListMissedSlotsPage:
+      type: object
+      description: "The DAGs that missed slots, of those that a request names, in the order of the request"
+      properties:
+        dags:
+          type: array
+          items:
+            $ref: "#/components/schemas/DAGListMissedSlotsEntry"
+        errors:
+          type: array
+          description: "Errors encountered while reading the missed slots of the DAGs"
+          items:
+            type: string
+      required:
+        - dags
+        - errors
+
+    DAGListMissedSlotsEntry:
+      type: object
+      description: "The slots that one DAG missed"
+      properties:
+        fileName:
+          type: string
+          description: "The fileName of the DAG, as the request names it"
+        missedSlots:
+          $ref: "#/components/schemas/MissedSlots"
+      required:
+        - fileName
+        - missedSlots
 
     MissedSlotsReason:
       type: string

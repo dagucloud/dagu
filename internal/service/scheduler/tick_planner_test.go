@@ -3635,6 +3635,10 @@ func (r *periodRecorder) Ended(context.Context, string) ([]schedulerstate.Period
 	return slices.Clone(r.periods), schedulerstate.Dismissal{}, nil
 }
 
+func (r *periodRecorder) EndedForDAGs(context.Context) (schedulerstate.EndedPeriods, error) {
+	return r.Ended, nil
+}
+
 func (r *periodRecorder) Dismiss(context.Context, string, schedulerstate.Dismissal) error {
 	return errors.New("the scheduler records no dismissal")
 }
