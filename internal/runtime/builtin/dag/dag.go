@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
@@ -108,6 +109,18 @@ func validateSubDAG(childDAG *ir.DAG, name string, workerSelector map[string]str
 	return nil
 }
 
+// validateChatHost refuses a sub-DAG with chat steps that would run on a
+// worker: the one it is bound to, or the one that runs its parent.
+func validateChatHost(ctx context.Context, childDAG *ir.DAG, name string, runParams executor.RunParams) error {
+	if !childDAG.HasChatSteps() {
+		return nil
+	}
+	if runParams.TargetWorkerID != "" || dispatch.IsRemoteWorkerID(runctx.GetContext(ctx).WorkerID) {
+		return fmt.Errorf("%w: %s", errChatStepsWithWorker, name)
+	}
+	return nil
+}
+
 func newDAGExecutor(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	if step.SubDAG == nil {
 		return nil, fmt.Errorf("sub DAG configuration is missing")
@@ -154,6 +167,9 @@ func (e *dagExecutor) Run(ctx context.Context) error {
 		return err
 	}
 	if err := validateSubDAG(e.child.DAG, e.child.DAG.Name, runParams.WorkerSelector); err != nil {
+		return err
+	}
+	if err := validateChatHost(ctx, e.child.DAG, e.child.DAG.Name, runParams); err != nil {
 		return err
 	}
 	e.runParams = runParams
