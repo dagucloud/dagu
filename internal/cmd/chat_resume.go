@@ -42,12 +42,14 @@ type localChatResumer struct {
 	pending *pendingRetry
 }
 
-// pendingRetry is an admitted retry of the DAG-run of opts.
+// pendingRetry is an admitted retry of the DAG-run of opts. undo undoes the
+// chat action when the retry exits before it claims the DAG-run.
 type pendingRetry struct {
 	dag       *ir.DAG
 	status    *ir.DAGRunStatus
 	opts      launcher.RetryOptions
 	admission interface{ Rollback(context.Context) error }
+	undo      chatstep.Undo
 }
 
 func newLocalChatResumer(ctx *Context, run func(context.Context, launcher.CmdSpec) error) *localChatResumer {
@@ -58,7 +60,7 @@ func newLocalChatResumer(ctx *Context, run func(context.Context, launcher.CmdSpe
 	return &localChatResumer{ctx: ctx, builder: builder, run: run}
 }
 
-func (r *localChatResumer) ResumeRun(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus, _ chatstep.Undo) error {
+func (r *localChatResumer) ResumeRun(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus, undo chatstep.Undo) error {
 	repo := r.ctx.Persistence.DAGRunRepository
 	attempt, err := repo.FindAttempt(ctx, ref)
 	if err != nil {
@@ -86,7 +88,7 @@ func (r *localChatResumer) ResumeRun(ctx context.Context, ref ir.DAGRunRef, stat
 	if err != nil || admission == nil {
 		return err
 	}
-	r.pending = &pendingRetry{dag: dag, status: admission.Status, opts: launcher.RetryOptions{DAGRunID: ref.ID}, admission: admission}
+	r.pending = &pendingRetry{dag: dag, status: admission.Status, opts: launcher.RetryOptions{DAGRunID: ref.ID}, admission: admission, undo: undo}
 	return nil
 }
 
@@ -122,7 +124,7 @@ func (r *localChatResumer) ResumeSubRun(ctx context.Context, root, storageRoot i
 	if err != nil || admission == nil {
 		return err
 	}
-	r.pending = &pendingRetry{dag: dag, status: admission.Status, opts: launcher.RetryOptions{DAGRunID: subDAGRunID}, admission: admission}
+	r.pending = &pendingRetry{dag: dag, status: admission.Status, opts: launcher.RetryOptions{DAGRunID: subDAGRunID}, admission: admission, undo: undo}
 	return nil
 }
 
@@ -149,6 +151,7 @@ func (r *localChatResumer) ResumeResolvedSubRun(ctx context.Context, root, stora
 				status:    plan.Status,
 				opts:      launcher.RetryOptions{DAGRunID: root.ID, Step: plan.Path.RootStep(), RetryPath: plan.Path},
 				admission: plan,
+				undo:      undo,
 			}
 			return nil
 		})
@@ -204,14 +207,15 @@ func (r *localChatResumer) findSubAttempt(ctx context.Context, root, storageRoot
 	return attempt, nil
 }
 
-// launch runs the admitted retry, if any, to its end. When the retry exits
-// before it claims the DAG-run, its admission is rolled back and restored is
-// true. An error with restored false is the failure of a retry that claimed
-// the DAG-run: the run's status holds its outcome.
-func (r *localChatResumer) launch(ctx context.Context) (restored bool, err error) {
+// launch runs the admitted retry, if any, to its end. runErr reports a retry
+// that claimed the DAG-run and failed: the run's status holds its outcome,
+// and the command reports it as dagu retry does. err reports a retry that
+// exited before it claimed the DAG-run, whose admission and chat action are
+// undone.
+func (r *localChatResumer) launch(ctx context.Context) (runErr, err error) {
 	pending := r.pending
 	if pending == nil {
-		return false, nil
+		return nil, nil
 	}
 	r.pending = nil
 	prepared, err := runtimeenvtransport.PrepareRetry(ctx, pending.dag, pending.status, runtimeenvtransport.Options{
@@ -227,17 +231,19 @@ func (r *localChatResumer) launch(ctx context.Context) (restored bool, err error
 			opts.Root = pending.status.Root
 		}
 		if err = r.run(ctx, r.builder.Retry(prepared, opts)); err == nil {
-			return false, nil
+			return nil, nil
 		}
 	}
 	// A retry that claimed the run owns its newer state, which a rollback
 	// cannot change.
-	rollbackErr := pending.admission.Rollback(context.WithoutCancel(ctx))
+	ctx = context.WithoutCancel(ctx)
+	rollbackErr := pending.admission.Rollback(ctx)
 	if errors.Is(rollbackErr, queue.ErrRetryStaleLatest) {
-		return false, fmt.Errorf("the resumed DAG-run failed: %w", err)
+		return fmt.Errorf("the resumed DAG-run failed: %w", err), nil
 	}
+	err = fmt.Errorf("resume DAG-run: %w", err)
 	if rollbackErr != nil {
-		return false, errors.Join(err, rollbackErr)
+		return nil, errors.Join(err, rollbackErr)
 	}
-	return true, err
+	return nil, errors.Join(err, pending.undo(ctx))
 }

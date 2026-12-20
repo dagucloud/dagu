@@ -113,10 +113,6 @@ type Actor struct {
 type Result struct {
 	// Resumed reports that the DAG-run was resumed.
 	Resumed bool
-
-	storageRoot ir.DAGRunRef
-	applied     *ir.DAGRunStatus
-	original    *ir.DAGRunStatus
 }
 
 // Conversation is the state and the messages of a chat step.
@@ -272,18 +268,7 @@ func (s *Service) apply(ctx context.Context, target Target, act action) (Result,
 		)
 	}
 	s.audit(ctx, target, act, resumed)
-	return Result{Resumed: resumed, storageRoot: storageRoot, applied: updated, original: original}, nil
-}
-
-// Revert restores the chat step that the action of result changed, unless it
-// changed since. A caller whose Resumer admits a retry that the caller
-// launches after the action reverts the action when that retry exits before
-// it claims the DAG-run.
-func (s *Service) Revert(ctx context.Context, result Result) error {
-	if result.applied == nil {
-		return errors.New("the chat action has nothing to revert")
-	}
-	return s.rollback(ctx, result.storageRoot, result.applied, result.original)
+	return Result{Resumed: resumed}, nil
 }
 
 // loadWaitingRun reads the settled status of the DAG-run of target and checks

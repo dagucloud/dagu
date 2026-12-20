@@ -196,17 +196,17 @@ func TestChatSendRetryFails(t *testing.T) {
 func TestChatTurnFails(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		run   func(f *chatFixture) error
+		run   func(t *testing.T, f *chatFixture) error
 		state string
 	}{
 		"send": {
-			run: func(f *chatFixture) error {
+			run: func(t *testing.T, f *chatFixture) error {
 				return runChatSend(f.context(t, chatSendCommand(), ""), []string{"deploy", "Take plan B."}, f.deps())
 			},
 			state: "Step plan is " + ir.NodeFailed.String() + ".\n",
 		},
 		"end": {
-			run: func(f *chatFixture) error {
+			run: func(t *testing.T, f *chatFixture) error {
 				return runChatEnd(f.context(t, chatEndCommand(), ""), []string{"deploy"}, f.deps())
 			},
 			state: "The chat of step plan has ended.\n",
@@ -226,7 +226,7 @@ func TestChatTurnFails(t *testing.T) {
 				writeChatStatus(t, attempt, *status)
 			}
 
-			err := tc.run(f)
+			err := tc.run(t, f)
 
 			require.ErrorIs(t, err, f.runErr)
 			assert.Equal(t, tc.state, f.output.String())

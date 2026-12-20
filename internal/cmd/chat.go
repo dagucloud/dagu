@@ -131,11 +131,10 @@ func runChatSend(ctx *Context, args []string, deps chatDeps) error {
 		return err
 	}
 	service, resumer := newLocalChatService(ctx, deps)
-	result, err := service.Send(ctx, target, args[1], chatSubject(deps))
-	if err != nil {
+	if _, err := service.Send(ctx, target, args[1], chatSubject(deps)); err != nil {
 		return err
 	}
-	runErr, err := runChatResume(ctx, service, resumer, result)
+	runErr, err := resumer.launch(ctx)
 	if err != nil {
 		return err
 	}
@@ -167,7 +166,7 @@ func runChatEnd(ctx *Context, args []string, deps chatDeps) error {
 	if err != nil {
 		return err
 	}
-	runErr, err := runChatResume(ctx, service, resumer, result)
+	runErr, err := resumer.launch(ctx)
 	if err != nil {
 		return err
 	}
@@ -189,22 +188,6 @@ func runChatEnd(ctx *Context, args []string, deps chatDeps) error {
 	}
 	_, err = fmt.Fprintf(out, "Ended the chat of step %s; %s.\n", target.Step, outcome)
 	return err
-}
-
-// runChatResume runs the retry that the action of result admitted. A retry
-// that exits before it claims the DAG-run leaves the step as it was before
-// the action, and err reports it. runErr reports a retry that claimed the
-// DAG-run and failed, as dagu retry does: the command prints the state of the
-// step and then fails.
-func runChatResume(ctx context.Context, service *chatstep.Service, resumer *localChatResumer, result chatstep.Result) (runErr, err error) {
-	restored, runErr := resumer.launch(ctx)
-	if !restored {
-		return runErr, nil
-	}
-	if revertErr := service.Revert(ctx, result); revertErr != nil {
-		return nil, errors.Join(fmt.Errorf("resume DAG-run: %w", runErr), revertErr)
-	}
-	return nil, fmt.Errorf("resume DAG-run: %w", runErr)
 }
 
 func readChatTarget(ctx *Context, args []string) (chatstep.Target, error) {
