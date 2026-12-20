@@ -902,7 +902,8 @@ func (s *serviceImpl) readyForChanges() (*State, error) {
 
 // stageChange stages one change of a change set in the clone. It reads the
 // file of a written item only now, so a change set keeps one file in
-// memory at a time, and refuses one that no longer has its revision.
+// memory at a time, and refuses an item that no longer has its revision,
+// a deleted one whose file came back too.
 func (s *serviceImpl) stageChange(state *State, change plannedChange) error {
 	switch change.operation {
 	case ItemOperationWrite:
@@ -922,6 +923,9 @@ func (s *serviceImpl) stageChange(state *State, change plannedChange) error {
 		}
 		return s.gitClient.addFileMode(change.repoPath, change.item.executable)
 	case ItemOperationDelete:
+		if err := s.pinnedDeletion(state, change.item); err != nil {
+			return err
+		}
 		if err := s.gitClient.RemoveFiles(change.replaced); err != nil {
 			return err
 		}
@@ -983,6 +987,19 @@ func (s *serviceImpl) pinnedContent(state *State, item *localItem) ([]byte, erro
 		return nil, &StaleRevisionError{Items: []ItemView{now.view()}}
 	}
 	return now.content, nil
+}
+
+// pinnedDeletion refuses the deletion of item, whose file planChanges found
+// missing, when the file was written again since.
+func (s *serviceImpl) pinnedDeletion(state *State, item *localItem) error {
+	now, err := s.readLocalItem(state, item.id, readRevision)
+	if err != nil {
+		return err
+	}
+	if now != nil && now.revision != RevisionDeleted {
+		return &StaleRevisionError{Items: []ItemView{now.view()}}
+	}
+	return nil
 }
 
 // clonePreview returns the size of the clone's file at fullPath, an item of

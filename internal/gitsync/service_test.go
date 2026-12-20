@@ -1243,6 +1243,22 @@ func TestReadTextKeepsOnlyText(t *testing.T) {
 	assert.Equal(t, ComputeContentHash(binary), got.hash)
 }
 
+// A publish stages the deletion of an item only while its file is still
+// gone: a file written again since the publish checked it is refused.
+func TestStageChangeRefusesRecreatedDeletion(t *testing.T) {
+	t.Parallel()
+	impl, dagsDir := newTestService(t, testCfgReadWrite)
+	state := &State{Items: map[string]*SyncItemState{"etl": {Status: StatusMissing, Kind: SyncItemKindDAG}}}
+	deleted := &localItem{id: "etl", kind: SyncItemKindDAG, status: StatusMissing, revision: RevisionDeleted}
+	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "etl.yaml"), []byte("steps: []\n"), 0o600))
+
+	err := impl.stageChange(state, plannedChange{operation: ItemOperationDelete, item: deleted, repoPath: "etl.yaml"})
+
+	stale, ok := errors.AsType[*StaleRevisionError](err)
+	require.True(t, ok, "error = %v", err)
+	assert.Equal(t, ComputeContentHash([]byte("steps: []\n")), stale.Items[0].Revision)
+}
+
 func TestForget_MissingItem(t *testing.T) {
 	t.Parallel()
 	impl, _ := newTestService(t, testCfgReadOnly)
