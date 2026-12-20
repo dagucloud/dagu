@@ -82,8 +82,9 @@ type DAGRunNodeSnapshot struct {
 	// MCPConnections holds the connections of the step's mcp_servers that
 	// failed its start, with no account or outcome.
 	MCPConnections []ir.NodeMCPConnection `json:"mcp_connections,omitempty"`
-	// ModelUsage is what the step used on models, its sub-runs included, by
-	// model, and the tool whose usage could not be read. Only a final
+	// ModelUsage is what the step used on models, its sub-runs included:
+	// the MaxSnapshotStepModels models with the most tokens, without their
+	// sources, and the tool whose usage could not be read. Only a final
 	// snapshot holds it.
 	ModelUsage *ir.StepModelUsage `json:"model_usage,omitempty"`
 }

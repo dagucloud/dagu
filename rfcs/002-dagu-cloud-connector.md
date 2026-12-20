@@ -382,12 +382,12 @@ out their final status.
 Each step and handler of a finished run also carries what it used itself,
 its sub-runs included, as `models`, entries of the form of `model_usage`:
 those of the 5 models that used the most tokens, most first, left out when
-it used no model. `not_reported` names a tool the step ran whose usage Dagu
-could not read, such as a coding agent on its own sign-in that exports none,
-or one in a container. A sub-run's tool that was not reported is not named on its
-parent step. A run in progress carries neither. Handlers drop both only
-when the handlers alone would not fit in 32 KiB with them; otherwise the
-run carries fewer steps.
+it used no model. `not_reported`, at most 64 bytes, names a tool the step
+ran whose usage Dagu could not read, such as a coding agent on its own
+sign-in that exports none, or one in a container. A sub-run's tool that was
+not reported is not named on its parent step. A run in progress carries
+neither. Handlers drop both only when the handlers alone would not fit in
+32 KiB with them; otherwise the run carries fewer steps.
 
 `cursor`, at most 4096 bytes, identifies the position after `finished`; it
 comes with every `finished`, which is empty when the cursor moves only past
