@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -974,4 +975,41 @@ func TestJQRejectsUnknownWithKey(t *testing.T) {
 	require.NoError(t, registry.ValidateExecutorConfig("jq", map[string]any{
 		"raw": true, "input": "x.json", "args": map[string]any{"name": "dagu"},
 	}))
+}
+
+func TestJQExecutor_RespectsContextCancellation(t *testing.T) {
+	t.Parallel()
+
+	step := ir.Step{
+		Commands:       []ir.CommandEntry{{CmdWithArgs: "while(. < 10000; . + 1)"}},
+		Script:         `0`,
+		ExecutorConfig: ir.ExecutorConfig{Type: "jq", Config: map[string]any{"raw": true}},
+	}
+	exec, err := newJQ(context.Background(), step)
+	require.NoError(t, err)
+	exec.SetStdout(io.Discard)
+	exec.SetStderr(io.Discard)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	err = exec.Run(ctx)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestJQExecutor_DefaultStderrDoesNotPanicOnMarshalError(t *testing.T) {
+	t.Parallel()
+
+	step := ir.Step{
+		Commands:       []ir.CommandEntry{{CmdWithArgs: "nan"}},
+		Script:         `null`,
+		ExecutorConfig: ir.ExecutorConfig{Type: "jq"},
+	}
+	exec, err := newJQ(context.Background(), step)
+	require.NoError(t, err)
+	exec.SetStdout(io.Discard)
+
+	require.NotPanics(t, func() {
+		require.NoError(t, exec.Run(context.Background()))
+	})
 }
