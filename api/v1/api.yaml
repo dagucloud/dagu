@@ -5921,7 +5921,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ChatStepActionResponse"
         "400":
-          description: "The step is not a chat step, or the message is empty or too large"
+          description: "The step is not a chat step"
           content:
             application/json:
               schema:
@@ -7183,7 +7183,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ChatStepActionResponse"
         "400":
-          description: "The step is not a chat step, or the message is empty or too large"
+          description: "The step is not a chat step"
           content:
             application/json:
               schema:

@@ -20321,7 +20321,7 @@ export interface operations {
                     "application/json": components["schemas"]["ChatStepActionResponse"];
                 };
             };
-            /** @description The step is not a chat step, or the message is empty or too large */
+            /** @description The step is not a chat step */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -21997,7 +21997,7 @@ export interface operations {
                     "application/json": components["schemas"]["ChatStepActionResponse"];
                 };
             };
-            /** @description The step is not a chat step, or the message is empty or too large */
+            /** @description The step is not a chat step */
             400: {
                 headers: {
                     [name: string]: unknown;

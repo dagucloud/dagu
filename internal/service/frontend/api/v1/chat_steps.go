@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"time"
 
@@ -295,9 +296,7 @@ func (a *API) logChatAction(ctx context.Context, target chatStepTarget, action c
 		"step_name":  target.stepName,
 		"resumed":    resumed,
 	}
-	for key, value := range action.details {
-		details[key] = value
-	}
+	maps.Copy(details, action.details)
 	name := action.audit
 	if target.subDAGRunID != "" {
 		details["sub_dag_run_id"] = target.subDAGRunID
