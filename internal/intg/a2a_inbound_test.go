@@ -6,6 +6,7 @@
 package intg_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -211,8 +213,8 @@ func (e *a2aEnv) waitState(t *testing.T, agent string, key a2aKey, id, state str
 	}
 }
 
-// rpcRaw is rpc without test assertions, for use off the test goroutine.
-func (e *a2aEnv) rpcRaw(token, agent, method string, params any) ([]byte, error) {
+// postRPC sends a JSON-RPC call to the agent over the server's listener.
+func (e *a2aEnv) postRPC(token, agent, method string, params any) (*http.Response, error) {
 	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
 	if err != nil {
 		return nil, err
@@ -223,7 +225,12 @@ func (e *a2aEnv) rpcRaw(token, agent, method string, params any) ([]byte, error)
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := http.DefaultClient.Do(req)
+	return http.DefaultClient.Do(req)
+}
+
+// rpcRaw is rpc without test assertions, for use off the test goroutine.
+func (e *a2aEnv) rpcRaw(token, agent, method string, params any) ([]byte, error) {
+	resp, err := e.postRPC(token, agent, method, params)
 	if err != nil {
 		return nil, err
 	}
@@ -952,6 +959,25 @@ steps:
       - name: answer
 `
 
+// stream starts a streaming call and returns its events once the first one,
+// the task as it stands, has arrived, so a run processed after that cannot
+// end before the stream follows it. The stream ends with the task.
+func (e *a2aEnv) stream(t *testing.T, token, agent, method string, params any) io.Reader {
+	t.Helper()
+	resp, err := e.postRPC(token, agent, method, params)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	events := bufio.NewReader(resp.Body)
+	for {
+		line, err := events.ReadString('\n')
+		require.NoError(t, err, "the stream ended before its first event: %s", line)
+		if strings.HasPrefix(line, "data:") {
+			return events
+		}
+	}
+}
+
 // With text_output, SendMessage, SendStreamingMessage, GetTask and
 // SubscribeToTask all return the single text part; without it the artifact
 // stays a JSON data part.
@@ -970,49 +996,44 @@ func TestA2ATextOutputIsSameOnEveryPath(t *testing.T) {
 		delete(msg, "configuration")
 		return msg
 	}
-	background := func(method string, params any) chan string {
-		out := make(chan string, 1)
-		go func() {
-			body, err := env.rpcRaw(alice.secret, "texty", method, params)
-			if err != nil {
-				out <- "error: " + err.Error()
-				return
-			}
-			out <- string(body)
-		}()
-		return out
+	rest := func(events io.Reader) string {
+		body, err := io.ReadAll(events)
+		require.NoError(t, err)
+		return string(body)
 	}
-	await := func(out chan string) string {
-		select {
-		case body := <-out:
-			return body
-		case <-time.After(60 * time.Second):
-			t.Fatal("no answer")
-			return ""
+
+	// given a blocking SendMessage, when its run ends, then it answers the text part
+	send := make(chan string, 1)
+	go func() {
+		body, err := env.rpcRaw(alice.secret, "texty", "SendMessage", blocking("t1"))
+		if err != nil {
+			send <- "error: " + err.Error()
+			return
 		}
-	}
-	runQueued := func() {
-		require.Eventually(t, func() bool {
-			items, err := env.server.QueueStore.List(env.server.Context, "texty")
-			return err == nil && len(items) == 1
-		}, 10*time.Second, 20*time.Millisecond)
-		test.ProcessQueuedInlineRun(t, env.server, "texty")
-	}
-
-	// given a blocking SendMessage and a streaming message, when each run ends
-	send := background("SendMessage", blocking("t1"))
-	runQueued()
-	assert.Contains(t, await(send), want)
-	stream := background("SendStreamingMessage", blocking("t2"))
-	runQueued()
-	assert.Contains(t, await(stream), want)
-
-	// then SubscribeToTask on a run that is still queued streams it too
-	queued := taskFrom(t, env.rpc(t, "texty", alice.secret, "SendMessage", a2aMessage("t3", map[string]any{"PROMPT": "hi"}, nil)))
-	sub := background("SubscribeToTask", map[string]any{"id": queued.ID})
-	time.Sleep(500 * time.Millisecond)
+		send <- string(body)
+	}()
+	require.Eventually(t, func() bool {
+		items, err := env.server.QueueStore.List(env.server.Context, "texty")
+		return err == nil && len(items) == 1
+	}, 10*time.Second, 20*time.Millisecond)
 	test.ProcessQueuedInlineRun(t, env.server, "texty")
-	assert.Contains(t, await(sub), want)
+	select {
+	case body := <-send:
+		assert.Contains(t, body, want)
+	case <-time.After(60 * time.Second):
+		t.Fatal("SendMessage did not answer")
+	}
+
+	// and a streaming message ends with it
+	events := env.stream(t, alice.secret, "texty", "SendStreamingMessage", blocking("t2"))
+	test.ProcessQueuedInlineRun(t, env.server, "texty")
+	assert.Contains(t, rest(events), want)
+
+	// and so does SubscribeToTask on a run that is still queued
+	queued := taskFrom(t, env.rpc(t, "texty", alice.secret, "SendMessage", a2aMessage("t3", map[string]any{"PROMPT": "hi"}, nil)))
+	events = env.stream(t, alice.secret, "texty", "SubscribeToTask", map[string]any{"id": queued.ID})
+	test.ProcessQueuedInlineRun(t, env.server, "texty")
+	assert.Contains(t, rest(events), want)
 
 	// and GetTask answers the same part
 	raw, err := env.rpcRaw(alice.secret, "texty", "GetTask", map[string]any{"id": queued.ID})
