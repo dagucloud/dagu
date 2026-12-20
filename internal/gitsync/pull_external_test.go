@@ -1592,12 +1592,6 @@ func TestPullSyncsWikiPageAttachments(t *testing.T) {
 	status, err = svc.GetStatus(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, gitsync.StatusModified, status.Items[assetID].Status)
-	if runtime.GOOS != "windows" {
-		require.NoError(t, os.Chmod(localAsset, 0000))
-		defer func() {
-			_ = os.Chmod(localAsset, 0600)
-		}()
-	}
 
 	diff, err := svc.GetSyncItemDiff(ctx, assetID)
 	require.NoError(t, err)

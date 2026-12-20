@@ -476,6 +476,21 @@ func (c *GitClient) FetchChanges(ctx context.Context) (string, []string, error) 
 		}
 	}
 
+	remote, paths, err := c.changedPaths(ctx)
+	if errors.Is(err, plumbing.ErrObjectNotFound) && c.isShallow() {
+		// The fetch can leave out a tree the remote thinks the shallow
+		// clone has, such as one that a revert brings back.
+		if err := c.repairShallowHistory(ctx, auth); err != nil {
+			return "", nil, c.wrapAuthError(err, "fetch")
+		}
+		remote, paths, err = c.changedPaths(ctx)
+	}
+	return remote, paths, err
+}
+
+// changedPaths returns the commit of the fetched remote branch and the
+// repository paths whose files differ between HEAD and it.
+func (c *GitClient) changedPaths(ctx context.Context) (string, []string, error) {
 	remote, err := c.GetRemoteCommit()
 	if err != nil {
 		return "", nil, err

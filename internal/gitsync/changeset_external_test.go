@@ -248,11 +248,14 @@ func parentHashes(commit *object.Commit) []string {
 	return parents
 }
 
+// A pull keeps a local edit that differs from the remote as a conflict, and
+// restores a missing file without one.
 func TestPreviewPullMarksConflicts(t *testing.T) {
 	t.Parallel()
 
 	env := newChangeSetTest(t)
 	env.writeDAG(t, "a", "steps: [local edit]\n")
+	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "b.yaml")))
 	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "a.yaml", "steps: [remote edit]\n", "remote edit")
 	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "b.yaml", "steps: [remote]\n", "remote b")
 	require.NoError(t, env.seedRepo.Push(&git.PushOptions{
@@ -266,5 +269,63 @@ func TestPreviewPullMarksConflicts(t *testing.T) {
 	assert.Equal(t, env.baseHead.String(), preview.HeadCommit)
 	assert.Equal(t, env.remoteHead(t).Hash.String(), preview.RemoteCommit)
 	assert.ElementsMatch(t, []gitsync.IncomingItem{{ID: "a", Conflict: true}, {ID: "b"}}, preview.Items)
-	assert.Equal(t, "steps: []\n", readPullExternalTestFile(t, filepath.Join(env.dagsDir, "b.yaml")))
+	assert.NoFileExists(t, filepath.Join(env.dagsDir, "b.yaml"))
+}
+
+// Only a pull clones the branch, so a preview before the first pull leaves
+// no clone that a publish could use.
+func TestPreviewPullBeforeFirstPull(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t)
+	cfg, err := env.svc.GetConfig(env.ctx)
+	require.NoError(t, err)
+	dataDir := filepath.Join(t.TempDir(), "data")
+	fresh := gitsync.NewService(cfg, filepath.Join(t.TempDir(), "dags"), "", "", dataDir)
+
+	preview, err := fresh.PreviewPull(env.ctx)
+
+	require.NoError(t, err)
+	assert.True(t, preview.FirstPull)
+	assert.Empty(t, preview.Items)
+	assert.NoDirExists(t, filepath.Join(dataDir, "gitsync", "repo"))
+}
+
+// A conflict whose file is deleted and written again still publishes only
+// with its resolution.
+func TestPublishChangesConflictSurvivesDeleteAndRecreate(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t)
+	env.conflict(t)
+	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "a.yaml")))
+	require.Equal(t, gitsync.StatusMissing, env.statuses(t, "a")["a"])
+	env.writeDAG(t, "a", "steps: [rewritten after delete]\n")
+	require.Equal(t, gitsync.StatusConflict, env.statuses(t, "a")["a"])
+
+	_, err := env.svc.PublishChanges(env.ctx, gitsync.ChangeSet{Items: env.revisions(t, "a"), Message: "Rewrite a"})
+
+	_, ok := errors.AsType[*gitsync.ConflictError](err)
+	require.True(t, ok, "error = %v", err)
+	assert.Equal(t, "steps: [remote edit]\n", pullExternalFileContent(t, env.remoteRepo, "a.yaml"))
+}
+
+// A folder selector lists the items under that folder alone, including
+// local files that no status read has recorded.
+func TestItemsTreeListsOneFolder(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t)
+	for _, name := range []string{"review", "other"} {
+		dir := filepath.Join(env.dagsDir, "skills", name)
+		require.NoError(t, os.MkdirAll(dir, 0750))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("---\nname: "+name+"\n---\n"), 0600))
+	}
+
+	views, err := env.svc.Items(env.ctx, []gitsync.ItemSelector{{Kind: gitsync.SyncItemKindSkill, Path: "review", Tree: true}})
+
+	require.NoError(t, err)
+	require.Len(t, views, 1)
+	assert.Equal(t, "skills/review/SKILL.md", views[0].ID)
+	assert.Equal(t, gitsync.StatusUntracked, views[0].Status)
 }

@@ -8,13 +8,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/go-git/go-git/v5/plumbing/filemode"
+	"github.com/go-git/go-git/v5/plumbing/object"
 
 	"github.com/dagucloud/dagu/v2/internal/wiki"
 )
@@ -43,12 +49,13 @@ const (
 
 // ItemSelector names one item, or every item under a folder.
 type ItemSelector struct {
-	// Kind is SyncItemKindDAG, SyncItemKindWikiPage, or SyncItemKindSkill
-	// when Path is relative to the local folder of that kind, and empty when
-	// Path is an item ID.
+	// Kind is SyncItemKindDAG, SyncItemKindWikiPage,
+	// SyncItemKindWikiPageAsset, or SyncItemKindSkill when Path is relative
+	// to the local folder of that kind, and empty when Path is an item ID.
 	Kind SyncItemKind
-	// Path is a DAG name, a Wiki page ID, a path below the skills folder,
-	// or an item ID.
+	// Path is a DAG name, a Wiki page ID, the page ID whose attachments
+	// an asset selector names, a path below the skills folder, or an item
+	// ID.
 	Path string
 	// Tree selects every item under Path instead of Path itself.
 	Tree bool
@@ -126,6 +133,10 @@ type PullPreview struct {
 	RemoteCommit string
 	// Items are the items the remote changed since the last pull.
 	Items []IncomingItem
+	// FirstPull reports that no pull has cloned the branch yet. The
+	// first pull takes every file of the branch, which the preview does
+	// not list, and the commit fields are empty.
+	FirstPull bool
 }
 
 // IncomingItem is an item that a pull would change.
@@ -275,7 +286,8 @@ func (s *serviceImpl) readLocalItem(state *State, id string) (*localItem, error)
 	switch {
 	case r == nil || r.Status == StatusUntracked:
 		item.status = StatusUntracked
-	case r.Status == StatusConflict:
+	case r.Status == StatusConflict || (r.Status == StatusMissing && r.PreviousStatus == string(StatusConflict)):
+		// A conflict whose file was deleted and written again is still one.
 		item.status = StatusConflict
 	case ComputeContentHash(content) == r.LastSyncedHash &&
 		(!isFileKind(item.kind) || item.executable == r.LastSyncedExecutable):
@@ -347,6 +359,8 @@ func (s *serviceImpl) selectorItemID(sel ItemSelector) (string, error) {
 		return sel.Path, nil
 	case SyncItemKindWikiPage:
 		return path.Join(s.repoWikiDir, sel.Path), nil
+	case SyncItemKindWikiPageAsset:
+		return path.Join(s.repoWikiDir, wikiPageAssetsDirName, sel.Path), nil
 	case SyncItemKindSkill:
 		return path.Join(skillsDir, sel.Path), nil
 	default:
@@ -374,7 +388,6 @@ func (s *serviceImpl) Items(_ context.Context, selectors []ItemSelector) ([]Item
 	}
 
 	var ids []string
-	var scanned *State
 	seen := map[string]struct{}{}
 	add := func(id string) {
 		if _, ok := seen[id]; !ok {
@@ -391,30 +404,18 @@ func (s *serviceImpl) Items(_ context.Context, selectors []ItemSelector) ([]Item
 			add(id)
 			continue
 		}
-		if scanned == nil {
-			// The scan only adds the local files that state lacks.
-			scanned = &State{Items: make(map[string]*SyncItemState, len(state.Items))}
-			for itemID, itemState := range state.Items {
-				scanned.Items[itemID] = itemState
-			}
-			if err := s.scanLocalItems(scanned); err != nil {
-				return nil, err
-			}
-		}
 		prefix := strings.TrimSuffix(id, "/") + "/"
 		var under []string
-		for itemID := range scanned.Items {
+		for itemID := range state.Items {
 			if strings.HasPrefix(itemID, prefix) {
 				under = append(under, itemID)
 			}
 		}
+		under = append(under, s.localTreeItemIDs(sel.Kind, prefix)...)
 		sort.Strings(under)
 		for _, itemID := range under {
 			add(itemID)
 		}
-	}
-	if scanned != nil {
-		state = scanned
 	}
 
 	views := make([]ItemView, 0, len(ids))
@@ -428,6 +429,56 @@ func (s *serviceImpl) Items(_ context.Context, selectors []ItemSelector) ([]Item
 		}
 	}
 	return views, nil
+}
+
+// localTreeItemIDs returns the IDs of the local files of kind under the
+// folder of the item ID prefix, walking that folder alone. A file that is
+// no item is left to readLocalItem to drop. The caller holds mu.
+func (s *serviceImpl) localTreeItemIDs(kind SyncItemKind, prefix string) []string {
+	var base, rel string
+	var ok bool
+	switch kind {
+	case SyncItemKindWikiPage, SyncItemKindWikiPageAsset:
+		base = s.localWikiDir()
+		rel, ok = strings.CutPrefix(prefix, s.repoWikiDir+"/")
+	case SyncItemKindSkill:
+		base = s.dagsDir
+		rel, ok = prefix, true
+	}
+	if !ok {
+		return nil
+	}
+	root, err := safeJoinWithinBase(base, filepath.FromSlash(strings.TrimSuffix(rel, "/")))
+	if err != nil {
+		return nil
+	}
+	var ids []string
+	_ = filepath.WalkDir(root, func(filePath string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		if entry.IsDir() {
+			// A page's attachments are items of their own folder.
+			if kind == SyncItemKindWikiPage && entry.Name() == wikiPageAssetsDirName {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		relPath, err := filepath.Rel(root, filePath)
+		if err != nil {
+			return nil
+		}
+		id := prefix + filepath.ToSlash(relPath)
+		if kind == SyncItemKindWikiPage {
+			var page bool
+			if id, page = strings.CutSuffix(id, wikiPageExtension); !page {
+				return nil
+			}
+		}
+		ids = append(ids, id)
+		return nil
+	})
+	return ids
 }
 
 // loadRepoWikiDir selects the clone's Wiki folder, which a pull may have
@@ -515,11 +566,15 @@ func (s *serviceImpl) planChanges(state *State, items []ItemRevision) ([]planned
 			change.operation = ItemOperationWrite
 		}
 
-		if change.operation != ItemOperationUnchanged {
-			if err := s.checkWritable(item.id + item.extension); err != nil {
+		if item.recorded != nil || change.operation != ItemOperationUnchanged {
+			// An unchanged item has a path too, so a preview can say that the
+			// remote changed it.
+			if change.repoPath, err = s.safeItemRepoPath(item.id, item.kind, item.extension); err != nil {
 				return nil, err
 			}
-			if change.repoPath, err = s.safeItemRepoPath(item.id, item.kind, item.extension); err != nil {
+		}
+		if change.operation != ItemOperationUnchanged {
+			if err := s.checkWritable(item.id + item.extension); err != nil {
 				return nil, err
 			}
 			if item.recorded != nil && item.recorded.RemoteDeleted {
@@ -607,12 +662,15 @@ func (s *serviceImpl) PlanChanges(ctx context.Context, changes ChangeSet) (*Chan
 	for _, change := range planned {
 		item := plannedItem(change.item, change.operation)
 		if change.operation != ItemOperationUnchanged && !item.Binary {
-			if item.Before, err = s.cloneContent(change.repoPath); err != nil {
+			before, err := s.cloneContent(change.repoPath)
+			if err != nil {
 				return nil, err
 			}
+			var after []byte
 			if change.operation == ItemOperationWrite {
-				item.After = change.item.content
+				after = change.item.content
 			}
+			item.setContent(before, after)
 		}
 		plan.Items = append(plan.Items, item)
 	}
@@ -777,9 +835,20 @@ func (s *serviceImpl) classifyPushError(ctx context.Context, head string, err er
 		return err
 	case remote != head:
 		return &RemoteAheadError{RemoteCommit: remote, Cause: err}
+	case isTransportFailure(netErr.Cause):
+		// The remote did not answer the push, so it refused nothing.
+		return err
 	default:
 		return &PushRejectedError{Cause: netErr.Cause}
 	}
+}
+
+// isTransportFailure reports whether err is a connection that failed or
+// timed out rather than an answer from the remote.
+func isTransportFailure(err error) bool {
+	var netErr net.Error
+	return errors.As(err, &netErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, context.DeadlineExceeded)
 }
 
 // cloneContent returns the content of the clone's file at repoPath, or nil
@@ -800,6 +869,18 @@ func plannedItem(item *localItem, operation ItemOperation) PlannedItem {
 		binary, _ = isBinaryReader(bytes.NewReader(item.content))
 	}
 	return PlannedItem{ItemView: item.view(), Operation: operation, Binary: binary}
+}
+
+// setContent sets the content before and after the operation, or marks
+// the item binary when either side is.
+func (p *PlannedItem) setContent(before, after []byte) {
+	for _, content := range [][]byte{before, after} {
+		if binary, _ := isBinaryReader(bytes.NewReader(content)); binary {
+			p.Binary = true
+			return
+		}
+	}
+	p.Before, p.After = before, after
 }
 
 // DiscardItems restores each item from the branch: the remote version of
@@ -828,7 +909,11 @@ func (s *serviceImpl) DiscardItems(ctx context.Context, items []ItemRevision, dr
 	}
 
 	seen := make(map[string]struct{}, len(items))
-	var targets []*localItem
+	type target struct {
+		restore  *itemRestore
+		revision string
+	}
+	var targets []target
 	var planned []PlannedItem
 	var stale []ItemView
 	for _, pinned := range items {
@@ -846,26 +931,21 @@ func (s *serviceImpl) DiscardItems(ctx context.Context, items []ItemRevision, dr
 		if item.status == StatusUntracked {
 			return nil, &ValidationError{Field: item.id, Message: "sync item is untracked and has no version on the branch to restore"}
 		}
-		operation := ItemOperationRestore
-		if item.status == StatusSynced {
-			operation = ItemOperationUnchanged
-		} else {
+		entry := plannedItem(item, ItemOperationUnchanged)
+		if item.status != StatusSynced {
 			if err := s.checkWritable(item.id + item.extension); err != nil {
 				return nil, err
 			}
-			targets = append(targets, item)
-		}
-		entry := plannedItem(item, operation)
-		if dryRun && operation == ItemOperationRestore && !entry.Binary {
-			repoPath, err := s.safeItemRepoPath(item.id, item.kind, item.extension)
+			// Every item is read before any is written, so a refused item
+			// leaves the others as they were.
+			restore, err := s.planRestore(state, item.id)
 			if err != nil {
 				return nil, err
 			}
-			entry.Before = item.content
-			if !item.recorded.RemoteDeleted {
-				if entry.After, err = s.cloneContent(repoPath); err != nil {
-					return nil, err
-				}
+			targets = append(targets, target{restore: restore, revision: pinned.Revision})
+			entry.Operation = ItemOperationRestore
+			if dryRun && !entry.Binary {
+				entry.setContent(item.content, restore.content)
 			}
 		}
 		planned = append(planned, entry)
@@ -877,11 +957,43 @@ func (s *serviceImpl) DiscardItems(ctx context.Context, items []ItemRevision, dr
 		return planned, nil
 	}
 
-	for _, item := range targets {
-		if err := s.discardItem(ctx, state, item.id); err != nil {
-			_ = s.stateManager.Save(state)
-			return nil, err
+	var dagIDs []string
+	for _, t := range targets {
+		if t.restore.itemState.Kind == SyncItemKindDAG {
+			dagIDs = append(dagIDs, t.restore.id)
 		}
+	}
+	checkedAt := time.Now()
+	var written int
+	// The DAG files stay locked from the second revision check through the
+	// writes, so a save in between is neither missed nor overwritten.
+	err = s.withDAGLocks(ctx, SyncItemKindDAG, func() error {
+		for _, t := range targets {
+			now, err := s.readLocalItem(state, t.restore.id)
+			if err != nil {
+				return err
+			}
+			if now.revision != t.revision {
+				stale = append(stale, now.view())
+			}
+		}
+		if len(stale) > 0 {
+			return &StaleRevisionError{Items: stale}
+		}
+		for _, t := range targets {
+			if err := s.writeRestore(t.restore); err != nil {
+				return err
+			}
+			s.recordRestore(state, t.restore, checkedAt)
+			written++
+		}
+		return nil
+	}, dagIDs...)
+	if err != nil {
+		if written > 0 {
+			_ = s.stateManager.Save(state)
+		}
+		return nil, err
 	}
 	if err := s.stateManager.Save(state); err != nil {
 		return nil, err
@@ -903,7 +1015,13 @@ func (s *serviceImpl) PreviewPull(ctx context.Context) (*PullPreview, error) {
 	if s.excludedErr != nil {
 		return nil, s.excludedErr
 	}
-	firstPull := !s.gitClient.IsCloned()
+	preview := &PullPreview{Branch: s.cfg.Branch, Repository: DisplayURL(s.cfg.Repository)}
+	if !s.gitClient.IsCloned() {
+		// Only a pull clones, and publishes need the clone a pull made, so
+		// a preview leaves the first pull to that pull.
+		preview.FirstPull = true
+		return preview, nil
+	}
 	if err := s.ensureRepoReady(ctx); err != nil {
 		return nil, err
 	}
@@ -915,22 +1033,7 @@ func (s *serviceImpl) PreviewPull(ctx context.Context) (*PullPreview, error) {
 	if err != nil {
 		return nil, err
 	}
-	preview := &PullPreview{
-		Branch:       s.cfg.Branch,
-		Repository:   DisplayURL(s.cfg.Repository),
-		HeadCommit:   head,
-		RemoteCommit: remote,
-	}
-	if firstPull {
-		// The clone is new, so every file it holds is new here.
-		files, err := s.gitClient.ListTrackedFiles()
-		if err != nil {
-			return nil, err
-		}
-		for _, file := range files {
-			paths = append(paths, file.Path)
-		}
-	}
+	preview.HeadCommit, preview.RemoteCommit = head, remote
 	state, err := s.stateManager.GetState()
 	if err != nil {
 		return nil, err
@@ -966,24 +1069,35 @@ func (s *serviceImpl) underSyncPath(repoPath string) bool {
 	return root == "." || strings.HasPrefix(repoPath, root+"/")
 }
 
-// pullWouldConflict reports whether the item's local file has edits that
-// differ from the remote's version at remote, which a pull keeps as a
-// conflict.
+// pullWouldConflict reports whether a pull of remote keeps the item as a
+// conflict, as a pull decides it: a local edit that differs from the
+// remote's version, in content or execute bit, or that the remote deleted.
 func (s *serviceImpl) pullWouldConflict(state *State, repoItem repoSyncItem, remote string) (bool, error) {
 	item, err := s.readLocalItem(state, repoItem.id)
 	if err != nil || item == nil {
 		return false, err
 	}
 	switch item.status {
-	case StatusSynced:
+	case StatusSynced, StatusMissing:
+		// A pull writes the remote version over an unedited file and in
+		// place of a missing one.
 		return false, nil
-	case StatusConflict, StatusMissing:
+	case StatusConflict:
 		return true, nil
 	}
-	content, err := s.gitClient.GetFileContentAtCommit(repoItem.repoPath, remote)
+	file, err := s.gitClient.fileAtCommit(repoItem.repoPath, remote)
+	if errors.Is(err, object.ErrFileNotFound) {
+		// A pull keeps a tracked edit of a deleted file as a conflict and
+		// leaves an untracked file alone.
+		return item.status != StatusUntracked, nil
+	}
 	if err != nil {
-		// The remote deleted the file.
-		return true, nil
+		return false, err
 	}
-	return !bytes.Equal(content, item.content), nil
+	content, err := file.Contents()
+	if err != nil {
+		return false, err
+	}
+	executable := file.Mode == filemode.Executable
+	return content != string(item.content) || (isFileKind(item.kind) && executable != item.executable), nil
 }
