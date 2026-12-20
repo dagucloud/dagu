@@ -882,12 +882,13 @@ type syncSkip struct {
 	err     error
 }
 
-// missingSyncItems reads the items at refs that are missing before a change.
+// missingSyncItems reads the items at refs whose files are missing before a
+// change, deletions in conflict included.
 func (svc *Service) missingSyncItems(ctx context.Context, refs ...frontendapi.SyncItemRef) *syncSkip {
 	views, err := svc.receiptItems(ctx, refs)
 	skip := &syncSkip{missing: map[string]bool{}, err: err}
 	for _, view := range views {
-		if view.Status == gitsync.StatusMissing {
+		if view.Revision == gitsync.RevisionDeleted {
 			skip.missing[view.ID] = true
 		}
 	}
@@ -919,7 +920,7 @@ func (svc *Service) changeGitData(ctx context.Context, skip *syncSkip, refs ...f
 	}
 	items := make([]map[string]any, 0, len(views))
 	for _, view := range views {
-		if view.Status == gitsync.StatusSynced || (skip != nil && skip.missing[view.ID] && view.Status == gitsync.StatusMissing) {
+		if view.Status == gitsync.StatusSynced || (skip != nil && skip.missing[view.ID] && view.Revision == gitsync.RevisionDeleted) {
 			continue
 		}
 		items = append(items, map[string]any{

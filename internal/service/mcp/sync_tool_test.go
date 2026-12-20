@@ -24,6 +24,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
+	filewiki "github.com/dagucloud/dagu/v2/internal/persis/file/wiki"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
@@ -78,6 +79,51 @@ func TestSyncToolPublishesChangedDAG(t *testing.T) {
 	require.True(t, stale.IsError)
 	assert.Equal(t, syncErrorStaleRevision, structuredMap(t, stale)["code"])
 	assert.Equal(t, head.Hash, env.remoteHead(t).Hash)
+}
+
+// A Wiki folder rename returns the items it moved, and leaves out the pages
+// deleted under the folder before it, a deletion in conflict too, so a
+// publish of its items moves the folder and leaves those deletions to a
+// decision of their own.
+func TestSyncToolPublishesWikiFolderRename(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	env := newSyncToolTest(t)
+	session := connectTestClient(t, ctx, NewServer(env.api))
+	guides := filepath.Join(env.dagsDir, "wiki", "guides")
+	require.NoError(t, os.Remove(filepath.Join(guides, "old.md")))
+	require.NoError(t, os.Remove(filepath.Join(guides, "stale.md")))
+	env.commitSeed(t, "wiki/guides/stale.md", "# stale, edited\n")
+	env.pushSeed(t)
+	pulled := callTool(t, ctx, session, toolSync, map[string]any{"action": syncActionPull, "mode": syncModeApply})
+	require.False(t, pulled.IsError, structuredJSON(t, pulled))
+
+	renamed := callTool(t, ctx, session, toolChange, changeInput{
+		Type: changeTypeRenameWikiPage, Workspace: defaultWikiWorkspace, Path: "guides", NewPath: "handbook", Mode: changeModeApply,
+	})
+	require.False(t, renamed.IsError, structuredJSON(t, renamed))
+	items := gitItems(t, renamed)
+	ids := make([]string, len(items))
+	for i, item := range items {
+		ids[i] = item["id"].(string)
+	}
+	assert.ElementsMatch(t, []string{"wiki/guides/deploy", "wiki/handbook/deploy"}, ids)
+
+	published := callTool(t, ctx, session, toolSync, map[string]any{
+		"action": syncActionPublish, "items": items, "message": "Move guides", "mode": syncModeApply,
+	})
+	require.False(t, published.IsError, structuredJSON(t, published))
+	head := env.remoteHead(t)
+	for path, kept := range map[string]bool{
+		"wiki/handbook/deploy.md": true,
+		"wiki/guides/deploy.md":   false,
+		"wiki/guides/old.md":      true,
+		"wiki/guides/stale.md":    true,
+	} {
+		_, err := head.File(path)
+		assert.Equal(t, kept, err == nil, path)
+	}
 }
 
 func TestSyncToolRefusesInvalidInput(t *testing.T) {
@@ -142,11 +188,15 @@ func TestUnifiedDiffsSkipsLargeItems(t *testing.T) {
 type syncToolTest struct {
 	api        *frontendapi.API
 	remoteRepo *git.Repository
+	seedRepo   *git.Repository
+	seedPath   string
+	dagsDir    string
 	baseHead   plumbing.Hash
 }
 
-// newSyncToolTest returns an API whose DAGs git sync tracks in a fresh
-// remote that holds etl.yaml.
+// newSyncToolTest returns an API whose DAGs and Wiki git sync tracks in a
+// fresh remote that holds etl.yaml and the Wiki pages guides/deploy,
+// guides/old, and guides/stale.
 func newSyncToolTest(t *testing.T) syncToolTest {
 	t.Helper()
 
@@ -161,36 +211,57 @@ func newSyncToolTest(t *testing.T) syncToolTest {
 	seedRepo, err := git.PlainInit(seedPath, false)
 	require.NoError(t, err)
 	require.NoError(t, seedRepo.Storer.SetReference(plumbing.NewSymbolicReference(plumbing.HEAD, plumbing.NewBranchReferenceName("main"))))
-	require.NoError(t, os.WriteFile(filepath.Join(seedPath, "etl.yaml"), []byte("steps:\n  - run: echo hello\n"), 0600))
-	worktree, err := seedRepo.Worktree()
-	require.NoError(t, err)
-	_, err = worktree.Add("etl.yaml")
-	require.NoError(t, err)
-	baseHead, err := worktree.Commit("add etl", &git.CommitOptions{
-		Author: &object.Signature{Name: "Seed", Email: "seed@example.com", When: time.Now()},
-	})
-	require.NoError(t, err)
 	_, err = seedRepo.CreateRemote(&gitconfig.RemoteConfig{Name: "origin", URLs: []string{remotePath}})
 	require.NoError(t, err)
-	require.NoError(t, seedRepo.Push(&git.PushOptions{RefSpecs: []gitconfig.RefSpec{"refs/heads/main:refs/heads/main"}}))
+	env := syncToolTest{remoteRepo: remoteRepo, seedRepo: seedRepo, seedPath: seedPath, dagsDir: filepath.Join(root, "dags")}
+	for _, page := range []string{"deploy", "old", "stale"} {
+		env.commitSeed(t, "wiki/guides/"+page+".md", "# "+page+"\n")
+	}
+	env.baseHead = env.commitSeed(t, "etl.yaml", "steps:\n  - run: echo hello\n")
+	env.pushSeed(t)
 
-	dagsDir := filepath.Join(root, "dags")
+	wikiDir := filepath.Join(env.dagsDir, "wiki")
 	syncService := gitsync.NewService(&gitsync.Config{
 		Enabled:     true,
 		Repository:  remotePath,
 		Branch:      "main",
 		PushEnabled: true,
 		Commit:      gitsync.CommitConfig{AuthorName: "Dagu", AuthorEmail: "dagu@example.com"},
-	}, dagsDir, filepath.Join(dagsDir, "wiki"), "", filepath.Join(root, "data"))
+	}, env.dagsDir, wikiDir, "", filepath.Join(root, "data"))
 	_, err = syncService.Pull(ctx)
 	require.NoError(t, err)
 
 	cfg := &config.Config{}
 	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: true}
-	store := testutil.NewFileDAGRepository(dagsDir, filedag.WithSkipExamples(true))
-	api := frontendapi.New(store, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil,
-		frontendapi.WithSyncService(apiSyncService{syncService}))
-	return syncToolTest{api: api, remoteRepo: remoteRepo, baseHead: baseHead}
+	store := testutil.NewFileDAGRepository(env.dagsDir, filedag.WithSkipExamples(true))
+	wikiStore, err := filewiki.New(wikiDir)
+	require.NoError(t, err)
+	env.api = frontendapi.New(store, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil,
+		frontendapi.WithSyncService(apiSyncService{syncService}), frontendapi.WithWikiStore(wikiStore))
+	return env
+}
+
+// commitSeed commits content at path in the seed repository.
+func (e syncToolTest) commitSeed(t *testing.T, path, content string) plumbing.Hash {
+	t.Helper()
+	full := filepath.Join(e.seedPath, filepath.FromSlash(path))
+	require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o750))
+	require.NoError(t, os.WriteFile(full, []byte(content), 0o600))
+	worktree, err := e.seedRepo.Worktree()
+	require.NoError(t, err)
+	_, err = worktree.Add(path)
+	require.NoError(t, err)
+	hash, err := worktree.Commit("change "+path, &git.CommitOptions{
+		Author: &object.Signature{Name: "Seed", Email: "seed@example.com", When: time.Now()},
+	})
+	require.NoError(t, err)
+	return hash
+}
+
+// pushSeed sends the seed repository's commits to the remote.
+func (e syncToolTest) pushSeed(t *testing.T) {
+	t.Helper()
+	require.NoError(t, e.seedRepo.Push(&git.PushOptions{RefSpecs: []gitconfig.RefSpec{"refs/heads/main:refs/heads/main"}}))
 }
 
 // apiSyncService serves a git sync service as the API takes it. The tests
