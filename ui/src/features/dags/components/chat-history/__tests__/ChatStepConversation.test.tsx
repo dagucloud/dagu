@@ -214,6 +214,26 @@ describe('ChatStepConversation', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
   });
 
+  it('starts another step without the draft of the previous one', () => {
+    const { rerender } = renderConversation(
+      chatRun(chatNode(NodeStatus.Waiting))
+    );
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message to plan' }), {
+      target: { value: 'Draft for plan' },
+    });
+
+    const other = chatRun(
+      chatNode(NodeStatus.Waiting, {
+        step: { name: 'review', chat: true, executorConfig: { type: 'chat' } },
+      } as Partial<Node>)
+    );
+    rerender(<ChatStepConversation dagRun={other} node={other.nodes[0]!} />);
+
+    expect(
+      screen.getByRole('textbox', { name: 'Message to review' })
+    ).toHaveValue('');
+  });
+
   // The run's stream updates the run details; a change of the step's state
   // reads the conversation again. Nothing polls it.
   it('reads the messages again when the step state changes, without polling', () => {

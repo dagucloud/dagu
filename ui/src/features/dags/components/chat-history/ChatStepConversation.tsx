@@ -40,7 +40,14 @@ interface ChatStepConversationProps {
  * the conversation is not polled. While a turn runs, the step's log shows
  * and the field is disabled.
  */
-export function ChatStepConversation({
+export function ChatStepConversation(props: ChatStepConversationProps) {
+  // A draft, a request, and its error belong to one step of one run: another
+  // step starts with none.
+  const identity = `${props.dagRun.dagRunId}/${props.node.step.name}`;
+  return <StepConversation key={identity} {...props} />;
+}
+
+function StepConversation({
   dagRun,
   node,
   onChanged,
@@ -259,7 +266,7 @@ export function WaitingChatSteps({
     <div className="space-y-4">
       {waitingChatNodes.map((node) => (
         <section
-          key={node.step.name}
+          key={`${dagRun.dagRunId}/${node.step.name}`}
           aria-label={node.step.name}
           className={
             bare
