@@ -2,8 +2,9 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-19
-- **Builds on:** Spec 091 (`agent.run`), Spec 067 (`harness.run`), Spec 093
-  (model connections and adapters), and Spec 031 (human tasks)
+- **Builds on:** [RFC 041](041-one-agent-action.md) (one agent action),
+  Spec 091 (`agent.run`), Spec 067 (`harness.run`), Spec 093 (model
+  connections and adapters), and Spec 031 (human tasks)
 - **Used by:** [RFC 039](039-sandboxed-agent-sessions.md) (sandboxed agent
   sessions)
 - **Affected areas:** `spec` (`with.chat` and `with.conversation`), `ir`
@@ -113,7 +114,7 @@ steps:
     depends: [implement]
 ```
 
-- `with.chat: true` makes an `agent.run` or `harness.run` step a chat step.
+- `with.chat: true` makes an `agent.run` step a chat step.
 - `with.conversation` is a name, scoped to the root DAG-run. A child DAG
   that names `main` uses the root's `main`. A chat step without
   `conversation` has a conversation of its own.
@@ -130,8 +131,8 @@ steps:
 - Steps of one DAG that name the same conversation must be ordered by
   `depends`. Two that could run at once are a validation error.
 
-`chat` and `conversation` are keys of `harness.run` (Spec 067). They never
-pass to the CLI, and a config with `with.args` can hold them.
+`chat` and `conversation` are keys of `agent.run` (RFC 041). They never
+pass to the CLI.
 
 ### Chat steps
 
@@ -197,9 +198,9 @@ The first providers are `claude` and `codex`:
 | `claude` | `--session-id <id>`, an ID that Dagu picks | `--resume <id>` | `--resume`, `--continue`, `--session-id`, `--fork-session`, `--no-session-persistence`, `--worktree` | Its file under `projects/` of the CLI's configuration directory, in the folder named for the working directory |
 | `codex` | The ID of the one rollout file in the attempt's `CODEX_HOME` | `resume <id>` and the prompt, after every option | `--ephemeral`, `--worktree`, `--cloud` | Its rollout file under `sessions/` of `CODEX_HOME` |
 
-In `agent.run`, Dagu builds every option, and a conversation step leaves
-out `--no-session-persistence` of `claude` and `--ephemeral` of `codex`. In
-`harness.run`, the step's `with.args` keep their place among the options
+A conversation step leaves out the options with which Dagu turns off a
+session, `--no-session-persistence` of `claude` and `--ephemeral` of
+`codex`. The step's `with.args` keep their place among the options
 (Spec 067), and the adapter adds the arguments of the conversation where
 its CLI takes them.
 
@@ -209,14 +210,15 @@ each long option in `with.args`, by name. It refuses each short option,
 such as `-r`, since it cannot tell which setting one names, and the error
 asks for the long form.
 
-In `agent.run`, the configuration directory is the attempt's own (Spec 093).
-In `harness.run`, the CLI keeps its own configuration directory, so a
-subscription sign-in still works. In both, Dagu places the conversation's
-files in that directory before a turn, and moves them to the
-conversation's directory on the host after the turn.
+A turn runs with the configuration of an attempt of RFC 041: on the CLI's
+own sign-in or a connection, with none of the account's configuration of
+the CLI. Dagu places the conversation's files where the CLI of the turn
+reads them before the turn, and moves them to the conversation's directory
+on the host after it.
 
-In `harness.run`, `codex` shares `CODEX_HOME` with other runs, so a new
-rollout file there does not show which conversation it holds (see
+`codex` on its own sign-in reads `CODEX_HOME`, which also holds its sign-in,
+so a new rollout file there shows which conversation it holds only when
+each attempt has a `CODEX_HOME` of its own (see
 [Open questions](#open-questions)).
 
 Exact flags and paths belong to Specs 091 and 067. An adapter that follows a
@@ -224,15 +226,12 @@ new CLI version updates its declaration.
 
 ### Working directory
 
-A turn runs its CLI where Spec 091 and Spec 067 run it today: in the step's
-working directory, or for an `agent.run` step with no built-in tool, in a
-folder of its own. That folder belongs to the conversation, so every turn of
-the conversation uses the same one. Turns of one conversation may run in
-different directories, such as a chat step with no built-in tool and a later
-step with tools, and the adapter places the conversation for each.
+A turn runs its CLI in the step's working directory (RFC 041). Turns of one
+conversation may run in different directories, and the adapter places the
+conversation for each.
 
-The host keeps the conversation's folder, its files, and on a worker the
-run's workspace, until the root run ends. They survive the host's restarts.
+The host keeps the conversation's files, and on a worker the run's
+workspace, until the root run ends. They survive the host's restarts.
 When the host is lost, the conversation is lost.
 
 ### Retry
@@ -334,11 +333,10 @@ lists its waiting chat steps, as it lists waiting human tasks.
 
 Phases:
 
-1. Chat steps for `claude` in `agent.run` and `harness.run`, and for
-   `codex` in `agent.run`, on the server's host and on workers, with the
-   API, the CLI, and the UI.
+1. Chat steps for `claude`, and for `codex` on a connection, on the
+   server's host and on workers, with the API, the CLI, and the UI.
 2. Conversations across steps.
-3. `codex` in `harness.run`, once Dagu can learn the ID of its new
+3. `codex` on its own sign-in, once Dagu can learn the ID of its new
    conversation.
 4. Sandbox hosts, in RFC 039.
 
@@ -379,7 +377,7 @@ Phases:
 - `with.session`, `fallback`, `output_schema`, or `--resume` in
   `with.args` or as a key, where refused, fails validation. `-r` fails with
   an error that asks for the long form.
-- A `harness.run` chat step passes its `with.args` on every turn.
+- A chat step passes its `with.args` on every turn.
 - Prompts and replies are masked in the API, and reading them needs the
   permission to read logs.
 
@@ -424,9 +422,9 @@ Phases:
 
 ## Open questions
 
-1. How Dagu learns the ID of a new `codex` conversation in `harness.run`,
-   where `CODEX_HOME` is shared with other runs and `with.args` can change
-   the CLI's output.
+1. How Dagu learns the ID of a new `codex` conversation on the CLI's own
+   sign-in. It follows from how `codex` runs on its own sign-in without the
+   account's configuration (RFC 041, Open questions).
 2. Structured output for a chat step: a final turn under `output_schema`
    when the person approves.
 3. Interrupting a turn that runs.
