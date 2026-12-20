@@ -8,6 +8,7 @@
 //! at start, daily, and on Check for Updates
 //!   feed: latest.json + latest.json.sig --verify--> release for this app
 //!   payload --download, check signature and SHA-256--> Desktop folder/update
+//!   ready --> notification, or on Check for Updates a dialog
 //! Restart to Update --> install the payload, restart
 //! ```
 //!
@@ -28,6 +29,7 @@ use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 use crate::i18n::{t, tf};
+use crate::notify::{self, Action, Notice, Target};
 use crate::{service, tray, window};
 
 /// The updater key, which release builds pin. Without it the app does not
@@ -47,6 +49,8 @@ const FEED_TIMEOUT: Duration = Duration::from_secs(30);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// The folder in the Desktop folder that holds the downloaded payload.
 const PAYLOADS: &str = "updates";
+/// The kind of the notice that an update is ready.
+const NOTICE_KIND: &str = "update";
 /// The file in the app's folder that names the package manager that
 /// installed it.
 #[cfg(target_os = "linux")]
@@ -146,6 +150,37 @@ pub(crate) fn check_now(app: &AppHandle) {
     let _ = app.state::<Updates>().checks.send(true);
 }
 
+/// Asks whether to restart with the downloaded update, as a click on its
+/// notice does. With none downloaded, as after the app restarted since the
+/// notice, it does what the update item of the menu does.
+pub(crate) fn ask_to_restart(app: &AppHandle) {
+    match offer(app) {
+        Offer::Restart(version) => confirm_restart(app, &version),
+        _ => update_now(app),
+    }
+}
+
+/// Does what the update item of the menu does, on the main thread as from
+/// the menu, since a restart ends the tray.
+pub(crate) fn update_now(app: &AppHandle) {
+    let updating = app.clone();
+    let _ = app.run_on_main_thread(move || tray::update_app(updating));
+}
+
+/// Asks the user to confirm a restart with the downloaded update of
+/// version.
+fn confirm_restart(app: &AppHandle, version: &str) {
+    let restart = t("notify.restartToUpdate");
+    let buttons = MessageButtons::OkCancelCustom(restart.to_owned(), t("dialog.later").to_owned());
+    let message = tf("update.restartQuestion", &[("version", &version)]);
+    let restarting = app.clone();
+    window::ask(app, message, buttons, move |answer| {
+        if window::chose(&answer, restart) {
+            update_now(&restarting);
+        }
+    });
+}
+
 /// Installs the downloaded update and restarts the app with it. An update
 /// that cannot be installed is dropped, so the next check downloads it
 /// again.
@@ -228,27 +263,23 @@ fn package_manager() -> Option<String> {
 }
 
 /// Checks at once, then every CHECK_EVERY and when asked, until the app
-/// exits.
+/// exits. A check the user asked for tells what it found in a dialog;
+/// another tells of a new download in a notice.
 fn run_checker(app: &AppHandle, public_key: &str, requests: &Receiver<bool>) {
     let mut asked = false;
     loop {
         let checked = check(app, public_key);
         if asked {
-            let told = match (&checked, offer(app)) {
-                (Err(err), _) => err.clone(),
-                (Ok(()), Offer::Restart(version)) => tf(
-                    "update.ready",
-                    &[
-                        ("version", &version),
-                        (
-                            "item",
-                            &tf("tray.restartToUpdate", &[("version", &version)]),
-                        ),
-                    ],
-                ),
-                (Ok(()), _) => t("update.upToDate").to_owned(),
-            };
-            window::ask(app, told, MessageButtons::Ok, |_| {});
+            match (&checked, offer(app)) {
+                (Err(err), _) => window::ask(app, err.clone(), MessageButtons::Ok, |_| {}),
+                (Ok(_), Offer::Restart(version)) => confirm_restart(app, &version),
+                (Ok(_), _) => {
+                    let told = t("update.upToDate").to_owned();
+                    window::ask(app, told, MessageButtons::Ok, |_| {});
+                }
+            }
+        } else if let Ok(Some(version)) = &checked {
+            notify::post(&ready_notice(version));
         }
         let updates = app.state::<Updates>();
         *updates
@@ -265,8 +296,8 @@ fn run_checker(app: &AppHandle, public_key: &str, requests: &Receiver<bool>) {
 }
 
 /// Downloads the update that the feed offers when it is newer than the app
-/// and than the update that is ready.
-fn check(app: &AppHandle, public_key: &str) -> Result<(), String> {
+/// and than the update that is ready, and returns its version.
+fn check(app: &AppHandle, public_key: &str) -> Result<Option<String>, String> {
     let updates = app.state::<Updates>();
     let target = tauri_plugin_updater::target().ok_or(t("update.notOffered"))?;
     let channel = CHANNEL.unwrap_or(DEFAULT_CHANNEL);
@@ -290,7 +321,7 @@ fn check(app: &AppHandle, public_key: &str) -> Result<(), String> {
     let Some(release) =
         manifest::verify(&data, &signature, public_key, channel, &target, &current)?
     else {
-        return Ok(());
+        return Ok(None);
     };
     let mut update = app
         .updater_builder()
@@ -314,6 +345,7 @@ fn check(app: &AppHandle, public_key: &str) -> Result<(), String> {
         .join(&update.version);
     service::write_private(&path, &payload)
         .map_err(|err| tf("update.cannotKeep", &[("err", &err)]))?;
+    let version = update.version.clone();
     let replaced = updates
         .ready
         .lock()
@@ -326,7 +358,19 @@ fn check(app: &AppHandle, public_key: &str) -> Result<(), String> {
     if let Some(replaced) = replaced {
         let _ = std::fs::remove_file(replaced.payload);
     }
-    Ok(())
+    Ok(Some(version))
+}
+
+/// Returns the notice that the update of version is ready: its button
+/// restarts with it, and a click asks first.
+fn ready_notice(version: &str) -> Notice {
+    Notice {
+        kind: NOTICE_KIND,
+        title: tf("notice.updateReady", &[("version", &version)]),
+        body: t("notice.updateReadyBody").to_owned(),
+        target: Target::Update,
+        actions: vec![Action::RestartToUpdate],
+    }
 }
 
 /// Returns the body of url.

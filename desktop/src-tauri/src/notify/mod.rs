@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Notifications of the OS, which open what they tell of when the user
-//! clicks them and offer to mute the runs they tell of, and the permission
-//! that the OS asks the user for (RFC 033 §Everyday use).
+//! clicks them and offer to mute the runs they tell of or to restart with
+//! the update they tell of, and the permission that the OS asks the user
+//! for (RFC 033 §Everyday use, §Updates).
 //!
 //! ```text
 //!                 +--> macOS: UNUserNotificationCenter ---+--> click --> open(target)
@@ -27,18 +28,22 @@ use tauri::{AppHandle, Manager};
 
 use crate::i18n::{t, tf};
 pub(crate) use crate::service::settings::Source;
-use crate::{runs, service, startup, tray, window};
+use crate::{runs, service, startup, tray, update, window};
 
 // The pages that the text of a target names first.
 const RUN_PAGE: &str = "run";
 const APPROVAL_PAGE: &str = "approval";
 const DAGU_PAGE: &str = "dagu";
 const SETTINGS_PAGE: &str = "settings";
+const UPDATE_PAGE: &str = "update";
 // What the text of an action names first, and then its source.
 const MUTE: &str = "mute";
 const UNMUTE: &str = "unmute";
 const WORKFLOW: &str = "workflow";
 const WORKSPACE: &str = "workspace";
+/// The text of the action that restarts with the downloaded update, which
+/// names no source, and the key of its button.
+const RESTART_TO_UPDATE: &str = "restartToUpdate";
 /// The kind of the notice that tells that a mute took effect.
 const MUTED: &str = "muted";
 
@@ -58,15 +63,17 @@ pub(crate) struct Notice {
     pub(crate) actions: Vec<Action>,
 }
 
-/// What the button of a notice does, to the runs of source in the profile
-/// with the ID profile, which posted the notice. The user may have switched
-/// profiles since.
+/// What the button of a notice does. A mute acts on the runs of source in
+/// the profile with the ID profile, which posted the notice. The user may
+/// have switched profiles since.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
     /// Stops the notices of the runs.
     Mute { profile: String, source: Source },
     /// Lets the notices of the runs show again.
     Unmute { profile: String, source: Source },
+    /// Restarts the app with the downloaded update.
+    RestartToUpdate,
 }
 
 /// What a click on a notice or a run of the tray opens.
@@ -83,6 +90,8 @@ pub(crate) enum Target {
     Dagu,
     /// The notifications in Settings.
     Settings,
+    /// The question whether to restart with the downloaded update.
+    Update,
 }
 
 /// Whether the OS shows the notifications of the app. Only macOS asks the
@@ -135,11 +144,12 @@ impl Action {
     /// sources of no name, for an OS that learns them before it shows a
     /// notice.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub(crate) fn lists() -> [Vec<Action>; 3] {
+    pub(crate) fn lists() -> [Vec<Action>; 4] {
         [
             Action::mutes("", "", None),
             Action::mutes("", "", Some("")),
             muted_notice("", &Source::Workflow(String::new())).actions,
+            vec![Action::RestartToUpdate],
         ]
     }
 
@@ -156,6 +166,7 @@ impl Action {
                 ..
             } => "muteWorkspace",
             Action::Unmute { .. } => "unmute",
+            Action::RestartToUpdate => RESTART_TO_UPDATE,
         }
     }
 
@@ -171,6 +182,7 @@ impl Action {
                 ..
             } => t("notify.muteWorkspace"),
             Action::Unmute { .. } => t("notify.unmute"),
+            Action::RestartToUpdate => t("notify.restartToUpdate"),
         }
     }
 
@@ -180,6 +192,7 @@ impl Action {
         let (verb, profile, source) = match self {
             Action::Mute { profile, source } => (MUTE, profile, source),
             Action::Unmute { profile, source } => (UNMUTE, profile, source),
+            Action::RestartToUpdate => return RESTART_TO_UPDATE.to_owned(),
         };
         match source {
             Source::Workflow(name) => format!("{verb}\n{profile}\n{WORKFLOW}\n{name}"),
@@ -190,6 +203,9 @@ impl Action {
     /// Returns the action that text names, or None when it names none.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn read(text: &str) -> Option<Action> {
+        if text == RESTART_TO_UPDATE {
+            return Some(Action::RestartToUpdate);
+        }
         let mut parts = text.splitn(4, '\n');
         let (verb, profile, kind, name) = (
             parts.next()?,
@@ -224,6 +240,7 @@ impl Target {
             }
             Target::Dagu => DAGU_PAGE.to_owned(),
             Target::Settings => SETTINGS_PAGE.to_owned(),
+            Target::Update => UPDATE_PAGE.to_owned(),
         }
     }
 
@@ -240,6 +257,7 @@ impl Target {
             }
             (DAGU_PAGE, None, None) => Some(Target::Dagu),
             (SETTINGS_PAGE, None, None) => Some(Target::Settings),
+            (UPDATE_PAGE, None, None) => Some(Target::Update),
             _ => None,
         }
     }
@@ -353,20 +371,21 @@ fn open(app: &AppHandle, target: Target) {
 /// effect, with a notice that offers to undo it; a failure shows a dialog,
 /// as no window may be open.
 fn act(app: &AppHandle, action: Action) {
+    let (profile, source, muted) = match action {
+        Action::Mute { profile, source } => (profile, source, true),
+        Action::Unmute { profile, source } => (profile, source, false),
+        Action::RestartToUpdate => return update::update_now(app),
+    };
     let app = app.clone();
     thread::spawn(move || {
-        let (profile, source, muted) = match &action {
-            Action::Mute { profile, source } => (profile, source, true),
-            Action::Unmute { profile, source } => (profile, source, false),
-        };
-        if let Err(err) = save_muted(Some(profile), source, muted) {
+        if let Err(err) = save_muted(Some(&profile), &source, muted) {
             let message = tf("notify.cannotSaveMute", &[("err", &err)]);
             window::ask(&app, message, MessageButtons::Ok, |_| {});
             return;
         }
         refresh_panels(&app);
         if muted {
-            post(&muted_notice(profile, source));
+            post(&muted_notice(&profile, &source));
         }
     });
 }
@@ -401,6 +420,7 @@ pub(crate) fn show(app: &AppHandle, target: &Target) {
         } => window::show_run(app, name, dag_run_id, *approval),
         Target::Dagu => startup::open(app),
         Target::Settings => tray::settings::open_notifications(app),
+        Target::Update => update::ask_to_restart(app),
     }
 }
 
@@ -415,7 +435,13 @@ mod tests {
             dag_run_id: "0193a".to_owned(),
             approval,
         };
-        for target in [run(false), run(true), Target::Dagu, Target::Settings] {
+        for target in [
+            run(false),
+            run(true),
+            Target::Dagu,
+            Target::Settings,
+            Target::Update,
+        ] {
             assert_eq!(Target::read(&target.text()), Some(target));
         }
         assert_eq!(Target::read("open"), None);
@@ -425,6 +451,7 @@ mod tests {
     fn the_text_of_an_action_reads_back() {
         let mut actions = Action::mutes("0b1c", "etl", Some("ops"));
         actions.extend(muted_notice("0b1c", &Source::Workflow("etl".to_owned())).actions);
+        actions.push(Action::RestartToUpdate);
         for action in actions {
             assert_eq!(Action::read(&action.text()), Some(action));
         }

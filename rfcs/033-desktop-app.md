@@ -239,6 +239,9 @@ that the app sets up run the same copy.
   daily, downloads in the background, and offers "Restart to Update". Apt
   and yum installs update with the system; the app only says "Update with
   apt" or "Update with dnf".
+- An update downloaded in the background posts a notification. Its
+  Restart to Update button restarts with the update at once; a click on
+  it asks first, as Check for Updates does when it finds one.
 - The new app hands the service over to the new Dagu: scheduling pauses for
   a few seconds and admitted runs keep running. Until the handoff, the
   service keeps running the previous Dagu, also across restarts, since it
