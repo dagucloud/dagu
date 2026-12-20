@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -974,4 +975,85 @@ func TestJQRejectsUnknownWithKey(t *testing.T) {
 	require.NoError(t, registry.ValidateExecutorConfig("jq", map[string]any{
 		"raw": true, "input": "x.json", "args": map[string]any{"name": "dagu"},
 	}))
+}
+
+func TestJQExecutor_RespectsContextCancellation(t *testing.T) {
+	t.Parallel()
+
+	step := ir.Step{
+		Commands:       []ir.CommandEntry{{CmdWithArgs: "while(. < 10000; . + 1)"}},
+		Script:         `0`,
+		ExecutorConfig: ir.ExecutorConfig{Type: "jq", Config: map[string]any{"raw": true}},
+	}
+	exec, err := newJQ(context.Background(), step)
+	require.NoError(t, err)
+	exec.SetStdout(io.Discard)
+	exec.SetStderr(io.Discard)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	err = exec.Run(ctx)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+// cancelOnWrite cancels a context on its first write, so a query is canceled
+// after it has started producing output.
+type cancelOnWrite struct{ cancel context.CancelFunc }
+
+func (w cancelOnWrite) Write(p []byte) (int, error) {
+	w.cancel()
+	return len(p), nil
+}
+
+// Cancels after the first output, so the running query and not the check
+// before it must observe the context.
+func TestJQExecutor_StopsWhenCanceledMidRun(t *testing.T) {
+	t.Parallel()
+
+	step := ir.Step{
+		Commands:       []ir.CommandEntry{{CmdWithArgs: "range(10000)"}},
+		Script:         `null`,
+		ExecutorConfig: ir.ExecutorConfig{Type: "jq", Config: map[string]any{"raw": true}},
+	}
+	exec, err := newJQ(context.Background(), step)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	exec.SetStdout(cancelOnWrite{cancel: cancel})
+	exec.SetStderr(io.Discard)
+
+	require.ErrorIs(t, exec.Run(ctx), context.Canceled)
+}
+
+func TestJQExecutor_DefaultStderrDoesNotPanicOnMarshalError(t *testing.T) {
+	t.Parallel()
+
+	step := ir.Step{
+		Commands:       []ir.CommandEntry{{CmdWithArgs: "nan"}},
+		Script:         `null`,
+		ExecutorConfig: ir.ExecutorConfig{Type: "jq"},
+	}
+	exec, err := newJQ(context.Background(), step)
+	require.NoError(t, err)
+	jqExec, ok := exec.(*jq)
+	require.True(t, ok)
+	assert.Equal(t, os.Stderr, jqExec.stderr)
+	exec.SetStdout(io.Discard)
+
+	require.NotPanics(t, func() {
+		require.NoError(t, exec.Run(context.Background()))
+	})
+
+	var stderr bytes.Buffer
+	exec.SetStderr(&stderr)
+	require.NoError(t, exec.Run(context.Background()))
+	assert.Contains(t, stderr.String(), "failed to marshal jq output:")
+	assert.True(t, strings.HasSuffix(stderr.String(), "\n"))
+
+	exec.SetStderr(nil)
+	require.NotPanics(t, func() {
+		require.NoError(t, exec.Run(context.Background()))
+	})
 }

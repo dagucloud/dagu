@@ -109,6 +109,7 @@ func newJQ(ctx context.Context, step ir.Step) (executor.Executor, error) {
 
 	return &jq{
 		stdout:    os.Stdout,
+		stderr:    os.Stderr,
 		input:     input,
 		query:     query,
 		cfg:       &jqCfg,
@@ -199,7 +200,10 @@ func (*jq) Kill(_ os.Signal) error {
 	return nil
 }
 
-func (e *jq) Run(_ context.Context) error {
+func (e *jq) Run(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	query, err := gojq.Parse(e.query)
 	if err != nil {
 		return err
@@ -208,7 +212,7 @@ func (e *jq) Run(_ context.Context) error {
 	if err != nil {
 		return err
 	}
-	iter := code.Run(e.input, e.values...)
+	iter := code.RunWithContext(ctx, e.input, e.values...)
 	for {
 		v, ok := iter.Next()
 		if !ok {
@@ -243,7 +247,9 @@ func (e *jq) Run(_ context.Context) error {
 				// For arrays/objects or other types, marshal to JSON
 				val, err := jsonutil.MarshalUnescaped(v)
 				if err != nil {
-					_, _ = fmt.Fprintf(e.stderr, "failed to marshal jq output: %v", err)
+					if e.stderr != nil {
+						_, _ = fmt.Fprintf(e.stderr, "failed to marshal jq output: %v\n", err)
+					}
 					continue
 				}
 				// If the JSON is a quoted string, unquote it
@@ -269,7 +275,9 @@ func (e *jq) Run(_ context.Context) error {
 				}
 			}
 			if err != nil {
-				_, _ = fmt.Fprintf(e.stderr, "failed to marshal jq output: %v", err)
+				if e.stderr != nil {
+					_, _ = fmt.Fprintf(e.stderr, "failed to marshal jq output: %v\n", err)
+				}
 				continue
 			}
 			_, _ = e.stdout.Write(val)
