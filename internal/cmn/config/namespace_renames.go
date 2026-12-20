@@ -134,9 +134,9 @@ func (l *ConfigLoader) pathRank(key string) int {
 		return 1
 	case SourceKindEnv:
 		return 2
-	default:
-		return 0
+	case SourceKindDefault:
 	}
+	return 0
 }
 
 // rankIf ranks a key that the configuration sets above an unset one.

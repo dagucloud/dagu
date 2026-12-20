@@ -397,6 +397,7 @@ func TestLoad_Env(t *testing.T) {
 			WorkspacesDir:      filepath.Join(testPaths, "data", "workspaces"),   // Derived from DataDir
 			ViewsDir:           filepath.Join(testPaths, "data", "views"),        // Derived from DataDir
 			Explicit: ExplicitPaths{
+				NamespacesDir:   true,
 				LogDir:          true,
 				ArtifactDir:     true,
 				DAGRunsDir:      true,
@@ -1395,7 +1396,7 @@ scheduler:
 			RemoteNodesDir:     resolvedTestPath(t, "/var/dagu/data/remote-nodes"),
 			WorkspacesDir:      resolvedTestPath(t, "/var/dagu/data/workspaces"),
 			ViewsDir:           resolvedTestPath(t, "/var/dagu/data/views"),
-			Explicit:           ExplicitPaths{LogDir: true, SuspendFlagsDir: true},
+			Explicit:           ExplicitPaths{NamespacesDir: true, LogDir: true, SuspendFlagsDir: true},
 		},
 		UI: UI{
 			LogEncodingCharset:    "iso-8859-1",
