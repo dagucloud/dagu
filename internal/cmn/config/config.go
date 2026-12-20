@@ -30,6 +30,7 @@ type Config struct {
 	EventStore      EventStoreConfig
 	DAGRuns         DAGRunsConfig
 	Webhooks        WebhooksConfig
+	Conversations   ConversationsConfig
 	Paths           PathsConfig
 	DAGDiscovery    DAGDiscoveryConfig
 	Secrets         SecretsConfig
@@ -187,6 +188,10 @@ type DAGDiscoveryConfig struct {
 }
 
 const DefaultWebhookMaxPayloadSize = 1 * 1024 * 1024
+
+// DefaultConversationMaxSize is the default limit of the files of one agent
+// conversation, in bytes.
+const DefaultConversationMaxSize int64 = 256 * 1024 * 1024
 
 // GitSyncConfig holds the configuration for Git sync functionality.
 type GitSyncConfig struct {
@@ -490,6 +495,14 @@ type DAGRunsConfig struct {
 // WebhooksConfig contains configuration for webhook trigger endpoints.
 type WebhooksConfig struct {
 	MaxPayloadSize int // Default: 1MiB
+}
+
+// ConversationsConfig contains configuration for the agent conversations
+// of chat steps.
+type ConversationsConfig struct {
+	// MaxSize bounds the files of one conversation, in bytes. A turn that
+	// would pass it keeps nothing.
+	MaxSize int64 // Default: 256MiB
 }
 
 // SSEConfig contains configuration for multiplexed SSE streaming.
@@ -1135,6 +1148,9 @@ func (c *Config) Validate() error {
 	if err := c.validateWebhooks(); err != nil {
 		return err
 	}
+	if err := c.validateConversations(); err != nil {
+		return err
+	}
 	if err := ValidatePeerToken(c.Core.Peer.Token); err != nil {
 		return fmt.Errorf("peer.token %w", err)
 	}
@@ -1263,6 +1279,13 @@ func (c *Config) validateDAGRuns() error {
 func (c *Config) validateWebhooks() error {
 	if c.Webhooks.MaxPayloadSize <= 0 {
 		return fmt.Errorf("webhooks.max_payload_size must be > 0")
+	}
+	return nil
+}
+
+func (c *Config) validateConversations() error {
+	if c.Conversations.MaxSize <= 0 {
+		return fmt.Errorf("conversations.max_size must be > 0")
 	}
 	return nil
 }

@@ -107,6 +107,8 @@ type Definition struct {
 	Tunnel     *TunnelDef     `mapstructure:"tunnel"`
 	License    *LicenseDef    `mapstructure:"license"`
 	Cloud      *CloudDef      `mapstructure:"cloud"`
+	// Conversations configures the agent conversations of chat steps.
+	Conversations *ConversationsDef `mapstructure:"conversations"`
 }
 
 // OpenCodeDef configures the process-local managed OpenCode service.
@@ -598,6 +600,11 @@ type EventStoreDef struct {
 // WebhooksDef configures webhook trigger endpoints.
 type WebhooksDef struct {
 	MaxPayloadSize *int `mapstructure:"max_payload_size"` // Default: 1MiB
+}
+
+// ConversationsDef configures the agent conversations of chat steps.
+type ConversationsDef struct {
+	MaxSize *int64 `mapstructure:"max_size"` // Default: 256MiB
 }
 
 // A2ADef configures publishing workflows as A2A agents.
