@@ -684,13 +684,19 @@ func TestTextOutputValidation(t *testing.T) {
 		"two": {Name: "two", Location: "/d/two.yaml", Outputs: map[string]ir.DAGOutput{"answer": {Step: "s", Output: "answer"}, "extra": {Step: "s", Output: "extra"}},
 			Steps: []ir.Step{{ID: "s", Name: "s", Outputs: []ir.StepOutputDeclaration{str("answer"), str("extra")}}}},
 	}
+	// A DAG is published once, so each file needs its own copy.
+	for _, name := range []string{"unknown", "badtype"} {
+		copied := *dags["one"]
+		copied.Name, copied.Location = name, "/d/"+name+".yaml"
+		dags[name] = &copied
+	}
 	resolve := func(_ context.Context, name string) (*ir.DAG, error) { return dags[name], nil }
 	dir := t.TempDir()
 	write(t, dir, "ok.yaml", "dag: one\ntext_output: answer\n")
-	write(t, dir, "unknown.yaml", "dag: one\ntext_output: nope\n")
+	write(t, dir, "unknown.yaml", "dag: unknown\ntext_output: nope\n")
 	write(t, dir, "nonstring.yaml", "dag: num\ntext_output: answer\n")
 	write(t, dir, "multi.yaml", "dag: two\ntext_output: answer\n")
-	write(t, dir, "badtype.yaml", "dag: one\ntext_output: 5\n")
+	write(t, dir, "badtype.yaml", "dag: badtype\ntext_output: 5\n")
 
 	res, err := New(dir, resolve, nil).Load(t.Context())
 
