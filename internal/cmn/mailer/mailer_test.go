@@ -638,6 +638,99 @@ func TestSendQuotedSenderEnvelope(t *testing.T) {
 	}
 }
 
+func TestSendRecipientEnvelopesAndNonASCIIHeaders(t *testing.T) {
+	t.Parallel()
+
+	server, err := newSMTPRecordingServer()
+	require.NoError(t, err)
+	defer func() {
+		_ = server.Close()
+	}()
+
+	go server.Serve()
+
+	host, port, err := net.SplitHostPort(server.Address())
+	require.NoError(t, err)
+
+	client := New(Config{Host: host, Port: port})
+	err = client.SendWithRecipients(
+		context.Background(),
+		"sender@example.com",
+		[]string{"ダグ通知 <to@example.com>"},
+		[]string{"Alice <cc@example.com>", "報告 <cc2@example.com>"},
+		[]string{`Reports <"daily reports"@example.com>`},
+		"Subject",
+		"Body",
+		nil,
+	)
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{
+		"to@example.com",
+		"cc@example.com",
+		"cc2@example.com",
+		`"daily reports"@example.com`,
+	}, server.RecordedRecipients())
+
+	payloads := server.RecordedDataBodies()
+	require.Len(t, payloads, 1)
+	message, err := mail.ReadMessage(bytes.NewReader([]byte(payloads[0])))
+	require.NoError(t, err)
+
+	rawTo := message.Header.Get("To")
+	assertASCIIHeader(t, "To", rawTo)
+	toList, err := mail.ParseAddressList(rawTo)
+	require.NoError(t, err)
+	require.Len(t, toList, 1)
+	assert.Equal(t, "ダグ通知", toList[0].Name)
+	assert.Equal(t, "to@example.com", toList[0].Address)
+
+	rawCc := message.Header.Get("Cc")
+	assertASCIIHeader(t, "Cc", rawCc)
+	ccList, err := mail.ParseAddressList(rawCc)
+	require.NoError(t, err)
+	require.Len(t, ccList, 2)
+	assert.Equal(t, "Alice", ccList[0].Name)
+	assert.Equal(t, "cc@example.com", ccList[0].Address)
+	assert.Equal(t, "報告", ccList[1].Name)
+	assert.Equal(t, "cc2@example.com", ccList[1].Address)
+}
+
+// Encoding triples the length of CJK display names, so a few recipients pass
+// the RFC 5322 limit of 998 characters per line unless To and Cc are folded.
+func TestComposeFoldsRecipientHeaders(t *testing.T) {
+	t.Parallel()
+
+	const maxLineLen = 998
+	name := strings.Repeat("報告担当", 5)
+	recipients := make([]string, 6)
+	for i := range recipients {
+		recipients[i] = fmt.Sprintf("%s <user%d@example.com>", name, i)
+	}
+
+	raw, err := New(Config{}).Compose(Message{
+		From: "sender@example.com", To: recipients, Cc: recipients, Subject: "Subject", Body: "Body",
+	})
+	require.NoError(t, err)
+
+	header, _, _ := bytes.Cut(raw, []byte("\r\n\r\n"))
+	for line := range strings.SplitSeq(string(header), "\r\n") {
+		assert.LessOrEqual(t, len(line), maxLineLen, line)
+	}
+
+	message, err := mail.ReadMessage(bytes.NewReader(raw))
+	require.NoError(t, err)
+	for _, field := range []string{"To", "Cc"} {
+		list, err := message.Header.AddressList(field)
+		require.NoError(t, err)
+		require.Len(t, list, len(recipients))
+		for i, addr := range list {
+			assert.Equal(t, name, addr.Name)
+			assert.Equal(t, fmt.Sprintf("user%d@example.com", i), addr.Address)
+		}
+	}
+}
+
 func assertASCIIHeader(t *testing.T, name, value string) {
 	t.Helper()
 	for i := 0; i < len(value); i++ {

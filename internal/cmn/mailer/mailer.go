@@ -231,7 +231,7 @@ func (m *Client) send(ctx context.Context, msg Message, useAuth bool) error {
 		return fmt.Errorf("MAIL FROM failed: %w", err)
 	}
 	for _, recipient := range recipients {
-		if err := c.Rcpt(recipient); err != nil {
+		if err := c.Rcpt(envelopeAddress(recipient)); err != nil {
 			return fmt.Errorf("RCPT TO failed: %w", err)
 		}
 	}
@@ -435,9 +435,9 @@ func (*Client) composeHeader(
 	cc = sanitizeAddresses(cc)
 	from = sanitizeHeaderField(from)
 	subject = sanitizeHeaderField(subject)
-	header := "To: " + strings.Join(to, ",") + "\r\n"
+	header := "To: " + addressListHeader(to) + "\r\n"
 	if len(cc) > 0 {
-		header += "Cc: " + strings.Join(cc, ",") + "\r\n"
+		header += "Cc: " + addressListHeader(cc) + "\r\n"
 	}
 	return header +
 		"From: " + encodeAddressHeader(from) + "\r\n" +
@@ -449,15 +449,27 @@ func (*Client) composeHeader(
 		"Content-Type: " + contentType + "\r\n"
 }
 
-// envelopeAddress returns the mailbox of from for MAIL FROM, without the
-// display name and angle brackets. A local part that needs quotes keeps them.
-func envelopeAddress(from string) string {
-	parsed, err := mail.ParseAddress(from)
+// envelopeAddress returns the mailbox of addr for SMTP MAIL FROM and RCPT TO,
+// without the display name and angle brackets. A local part that needs quotes
+// keeps them.
+func envelopeAddress(addr string) string {
+	parsed, err := mail.ParseAddress(addr)
 	if err != nil {
-		return from
+		return addr
 	}
 	mailbox := (&mail.Address{Address: parsed.Address}).String()
 	return strings.TrimSuffix(strings.TrimPrefix(mailbox, "<"), ">")
+}
+
+// addressListHeader returns addresses as a To or Cc field body. Each address
+// is on its own folded line, so encoded display names keep every line within
+// the RFC 5322 length limit.
+func addressListHeader(addresses []string) string {
+	encoded := make([]string, len(addresses))
+	for i, addr := range addresses {
+		encoded[i] = encodeAddressHeader(addr)
+	}
+	return strings.Join(encoded, ",\r\n ")
 }
 
 func encodeAddressHeader(value string) string {
