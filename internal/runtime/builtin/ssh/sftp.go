@@ -382,17 +382,7 @@ func (e *sftpExecutor) downloadDir(ctx context.Context, sftpClient *sftp.Client,
 		slog.String("destination", localDir),
 	)
 
-	// Created directories lose the owner permissions their remote mode denies
-	// once the walk is over, deepest first, after their entries are written.
 	var dirs []dirMode
-	defer func() {
-		for _, dir := range slices.Backward(dirs) {
-			if err := os.Chmod(dir.path, dir.mode); err != nil {
-				logger.Warn(ctx, "Failed to set local directory permissions", tag.Error(err))
-			}
-		}
-	}()
-
 	walker := sftpClient.Walk(remoteDir)
 	for walker.Step() {
 		if err := ctx.Err(); err != nil {
@@ -427,6 +417,14 @@ func (e *sftpExecutor) downloadDir(ctx context.Context, sftpClient *sftp.Client,
 		}
 	}
 
+	// Created directories lose the owner permissions their remote mode denies
+	// once their entries are written, deepest first. A failed download leaves
+	// them writable, so that a retry can finish it.
+	for _, dir := range slices.Backward(dirs) {
+		if err := os.Chmod(dir.path, dir.mode); err != nil {
+			logger.Warn(ctx, "Failed to set local directory permissions", tag.Error(err))
+		}
+	}
 	return nil
 }
 
