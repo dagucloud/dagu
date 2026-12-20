@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 
@@ -439,7 +440,8 @@ type dirMode struct {
 // directory of the given mode, with full owner permissions so the download
 // can write its entries. It returns the mode the directory takes afterwards,
 // or nil when the directory keeps its mode: the remote mode grants the owner
-// full permissions, or the directory already existed.
+// full permissions, the directory already existed, or the system is Windows,
+// which does not restrict directories by mode.
 func createDownloadDir(localPath string, mode os.FileMode) (*dirMode, error) {
 	const ownerPerm os.FileMode = 0o700
 	denied := ownerPerm &^ mode.Perm()
@@ -447,7 +449,7 @@ func createDownloadDir(localPath string, mode os.FileMode) (*dirMode, error) {
 	if err := os.MkdirAll(localPath, mode|ownerPerm); err != nil {
 		return nil, fmt.Errorf("failed to create local directory %s: %w", localPath, err)
 	}
-	if denied == 0 || !errors.Is(statErr, fs.ErrNotExist) {
+	if denied == 0 || goruntime.GOOS == "windows" || !errors.Is(statErr, fs.ErrNotExist) {
 		return nil, nil
 	}
 	// The created mode already reflects the umask, so only the owner
