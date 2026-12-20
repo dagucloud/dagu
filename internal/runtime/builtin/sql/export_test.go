@@ -12,6 +12,9 @@ var SplitStatements = splitStatements
 // IsSelectQuery exports isSelectQuery for testing.
 var IsSelectQuery = isSelectQuery
 
+// HasStatement exports hasStatement for testing.
+var HasStatement = hasStatement
+
 // CommentSyntax and PostgresComments export the comment rules for testing.
 type CommentSyntax = commentSyntax
 

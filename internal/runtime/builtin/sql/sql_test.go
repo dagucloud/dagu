@@ -2927,3 +2927,81 @@ func TestIsSelectQuery(t *testing.T) {
 		})
 	}
 }
+
+// A query or script statement that holds only comments or empty statements
+// runs as a no-op. The SQLite driver returns no result for such input.
+func TestSQLiteExecutor_CommentOnlyQuery(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	tests := []struct {
+		name    string
+		command string
+		script  string
+	}{
+		{name: "line comment", command: "-- nothing to run yet"},
+		{name: "block comment", command: "  /* comment only */  "},
+		{name: "unclosed block comment", command: "/* runs to the end of input"},
+		{name: "empty statement", command: "-- nothing\n;"},
+		{name: "script trailing comment", script: "CREATE TABLE t (id INTEGER);\n-- done"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			step := ir.Step{
+				Name: "comment-only-sqlite",
+				ExecutorConfig: ir.ExecutorConfig{
+					Type: "sqlite",
+					Config: map[string]any{
+						"dsn": ":memory:",
+					},
+				},
+				Script: tt.script,
+			}
+			if tt.command != "" {
+				step.Commands = []ir.CommandEntry{{CmdWithArgs: tt.command}}
+			}
+
+			exec, err := newSQLiteExecutor(t, ctx, step)
+			require.NoError(t, err)
+
+			var stdout, stderr bytes.Buffer
+			exec.SetStdout(&stdout)
+			exec.SetStderr(&stderr)
+
+			require.NoError(t, exec.Run(ctx))
+			assert.Empty(t, stdout.String())
+		})
+	}
+}
+
+// PostgreSQL rejects a /* comment without its */, so such a query still
+// reaches the server; SQLite reads it as a comment to the end of the input.
+func TestHasStatement(t *testing.T) {
+	t.Parallel()
+
+	sqlite := sqlexec.CommentSyntax{}
+	postgres := sqlexec.PostgresComments
+	tests := []struct {
+		query    string
+		syntax   sqlexec.CommentSyntax
+		expected bool
+	}{
+		{"SELECT 1", sqlite, true},
+		{"-- note\nDELETE FROM users", sqlite, true},
+		{"; DELETE FROM users", sqlite, true},
+		{"  -- note\n; /* note */ ;", sqlite, false},
+		{"-- note", postgres, false},
+		{"/* unclosed SELECT 1", sqlite, false},
+		{"/* unclosed SELECT 1", postgres, true},
+		{"/* a /* b */ SELECT 1", postgres, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.query, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.expected, sqlexec.HasStatement(tt.query, tt.syntax))
+		})
+	}
+}
