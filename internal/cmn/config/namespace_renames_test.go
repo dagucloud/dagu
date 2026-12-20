@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 )
 
@@ -127,4 +128,37 @@ func TestOIDCPolicyLoaderReadsLegacyNamespaceKeys(t *testing.T) {
 	require.Equal(t, map[string][]NamespaceMappingGrant{"sre": {{Namespace: "payments", Role: "operator"}}},
 		policy.RoleMapping.NamespaceMappings)
 	require.Equal(t, namespaceAccessNone, policy.RoleMapping.DefaultNamespaceAccess)
+}
+
+// The DAGs of namespaces stay in the projects folder that a release with
+// projects made by default, until that folder is renamed.
+func TestLoad_LegacyNamespacesDirInPlace(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	legacy := filepath.Join(home, "projects")
+	require.NoError(t, os.MkdirAll(filepath.Join(legacy, "ops"), 0o750))
+	load := func(content string) *Config {
+		t.Helper()
+		configFile := filepath.Join(home, "config.yaml")
+		require.NoError(t, os.WriteFile(configFile, []byte(content), 0o600))
+		cfg, err := NewConfigLoader(viper.New(), WithAppHomeDir(home), WithConfigFile(configFile)).Load()
+		require.NoError(t, err)
+		return cfg
+	}
+	warning := "the DAGs of namespaces stay in " + legacy + ", where a release with projects put them; " +
+		"before v3.1, rename that folder to " + filepath.Join(home, "namespaces") + " or set paths.namespaces_dir to it"
+
+	cfg := load(namespacesOn)
+	require.Equal(t, legacy, cfg.Paths.NamespacesDir)
+	require.Contains(t, cfg.Warnings, warning)
+
+	// Dagu Desktop records the folder while namespaces are off too.
+	cfg = load("")
+	require.Equal(t, legacy, cfg.Paths.NamespacesDir)
+	require.NotContains(t, cfg.Warnings, warning)
+
+	require.NoError(t, os.Rename(legacy, filepath.Join(home, "namespaces")))
+	cfg = load(namespacesOn)
+	require.Equal(t, filepath.Join(home, "namespaces"), cfg.Paths.NamespacesDir)
+	require.NotContains(t, cfg.Warnings, warning)
 }

@@ -5,6 +5,10 @@ package config
 
 import (
 	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
 // Keys renamed when projects became namespaces. An old key, and each
@@ -20,6 +24,9 @@ const (
 	// legacyGrantField is the old name of the namespace field of a grant
 	// in namespace_mappings.
 	legacyGrantField = "project"
+	// legacyNamespacesDirName is the folder, beside the default folder of
+	// namespaces, that a release with projects made for their DAGs.
+	legacyNamespacesDirName = "projects"
 )
 
 // renamedKey is a key with the old key it was renamed from.
@@ -67,10 +74,22 @@ func (l *ConfigLoader) readNamespacesSwitch() (bool, error) {
 	return on, nil
 }
 
-// readRenamedKeys sets each renamed key that its old key gives to the old
-// key's value. on reports whether namespaces are on.
-func (l *ConfigLoader) readRenamedKeys(on bool) error {
+// oidcRenamedKeys returns the renamed keys of the OIDC role mapping, the
+// ones the OIDC policy reads.
+func oidcRenamedKeys() []renamedKey {
+	var keys []renamedKey
 	for _, renamed := range renamedKeys {
+		if strings.HasPrefix(renamed.key, oidcRoleMappingKey) {
+			keys = append(keys, renamed)
+		}
+	}
+	return keys
+}
+
+// readRenamedKeys sets each of keys that its old key gives to the old key's
+// value. on reports whether namespaces are on.
+func (l *ConfigLoader) readRenamedKeys(keys []renamedKey, on bool) error {
+	for _, renamed := range keys {
 		readOld, err := l.readsOldKey(renamed, on)
 		if err != nil {
 			return err
@@ -219,4 +238,26 @@ func moveLegacyGrants(key string, mappings map[string][]NamespaceMappingGrant) (
 		}
 	}
 	return moved, nil
+}
+
+// readLegacyNamespacesDir keeps the DAGs of namespaces where a release with
+// projects put them by default, since steps and scripts may name their
+// files: while paths.namespaces_dir is not set and its default folder does
+// not exist, the projects folder beside it is the folder of namespaces when
+// it exists and is not a state folder of paths.data_dir.
+func (l *ConfigLoader) readLegacyNamespacesDir(cfg *Config) {
+	paths := &cfg.Paths
+	if paths.Explicit.NamespacesDir || paths.NamespacesDir == "" || fileutil.FileExists(paths.NamespacesDir) {
+		return
+	}
+	legacy := filepath.Join(filepath.Dir(paths.NamespacesDir), legacyNamespacesDirName)
+	if legacy == filepath.Join(paths.DataDir, legacyNamespacesDirName) || !fileutil.IsDir(legacy) {
+		return
+	}
+	if cfg.NamespacesEnabled {
+		l.warnings = append(l.warnings, fmt.Sprintf(
+			"the DAGs of namespaces stay in %s, where a release with projects put them; "+
+				"before v3.1, rename that folder to %s or set %s to it", legacy, paths.NamespacesDir, namespacesDirKey))
+	}
+	paths.NamespacesDir = legacy
 }

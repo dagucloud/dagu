@@ -514,7 +514,7 @@ func (l *ConfigLoader) Load() (*Config, error) {
 			}
 		}
 	}
-	if err := l.readRenamedKeys(namespaces); err != nil {
+	if err := l.readRenamedKeys(renamedKeys, namespaces); err != nil {
 		return nil, err
 	}
 	if l.requires(SectionServer) {
@@ -661,6 +661,7 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 	}
 	l.loadLegacyEnv(&cfg)
 	cfg.Paths.Explicit = l.explicitPaths(cfg.Paths, def)
+	l.readLegacyNamespacesDir(&cfg)
 	l.applyRunPaths(&cfg)
 	if err := l.finalizePaths(&cfg); err != nil {
 		return nil, err

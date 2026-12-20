@@ -391,7 +391,11 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 	}
 	// A release with projects finished the moves; only their names are left.
 	if found && status.done() {
-		return m.renameLegacy(ctx, held)
+		if err := m.renameLegacy(ctx, held); err != nil {
+			return err
+		}
+		// A wait above published its progress in place of the finished status.
+		return m.publishHeld(status.Progress, held)
 	}
 	if err := m.recordReport(ctx, held); err != nil {
 		return err

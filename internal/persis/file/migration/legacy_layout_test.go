@@ -49,7 +49,6 @@ func TestRunRenamesLegacyLayout(t *testing.T) {
 			cfg := dataDirConfig(dataDir)
 			cfg.Paths.LogDir = logDir
 			cfg.Paths.Explicit.LogDir = true
-			cfg.Paths.NamespacesDir = filepath.Join(home, "namespaces")
 
 			writeFile := func(path, content string) {
 				t.Helper()
@@ -61,10 +60,7 @@ func TestRunRenamesLegacyLayout(t *testing.T) {
 			write(filepath.Join(dataDir, "projects", "ops", "project.json"))
 			write(filepath.Join(dataDir, "projects-removing", "id1"))
 			write(filepath.Join(logDir, ".projects", "ops", "project.json"))
-			write(filepath.Join(home, "projects", "ops", "etl.yaml"))
 			require.NoError(t, os.MkdirAll(filepath.Join(dataDir, "projects.lock"), 0o750))
-			// Dagu with namespaces off leaves an empty folder of namespaces.
-			require.NoError(t, os.MkdirAll(cfg.Paths.NamespacesDir, 0o750))
 
 			m := New(cfg, &fakeServices{}, noLiveRuns)
 			m.planMoves = refusePlan(t)
@@ -81,14 +77,12 @@ func TestRunRenamesLegacyLayout(t *testing.T) {
 			assert.FileExists(t, filepath.Join(dataDir, "namespaces", "default", "runs", "a", "f"))
 			assert.FileExists(t, filepath.Join(dataDir, "namespaces-removing", "id1"))
 			assert.FileExists(t, filepath.Join(logDir, ".namespaces", "ops", "namespace.json"))
-			assert.FileExists(t, filepath.Join(home, "namespaces", "ops", "etl.yaml"))
 			for _, legacy := range []string{
 				filepath.Join(dataDir, "projects.json"),
 				filepath.Join(dataDir, "projects"),
 				filepath.Join(dataDir, "projects-removing"),
 				filepath.Join(dataDir, "projects.lock"),
 				filepath.Join(logDir, ".projects"),
-				filepath.Join(home, "projects"),
 			} {
 				assert.NoFileExists(t, legacy)
 				assert.NoDirExists(t, legacy)
@@ -138,4 +132,7 @@ func TestRunWaitsForLegacyRuns(t *testing.T) {
 	require.NoError(t, handle.Stop(ctx))
 	require.NoError(t, tickUntilDone(ticks, done))
 	assert.DirExists(t, filepath.Join(dataDir, "namespaces", "ops"))
+	finished, err := New(dataDirConfig(dataDir), &fakeServices{}, noLiveRuns).Done()
+	require.NoError(t, err)
+	assert.True(t, finished, "the finished status survives the wait")
 }

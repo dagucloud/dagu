@@ -22,8 +22,8 @@ func TestProjectLifecycle(t *testing.T) {
 	t.Parallel()
 
 	in := newLibraryInstall(t)
-	// A release with projects kept weather's DAG directory at projects/weather;
-	// the first start with namespaces on moves it to namespaces/weather.
+	// A release with projects kept weather's DAG directory at projects/weather,
+	// where the DAGs of namespaces stay until the folder is renamed.
 	in.write(t, "projects/weather/forecast.yaml", "steps:\n  - run: echo forecast\n")
 	auth := []string{
 		"DAGU_AUTH_MODE=builtin",
@@ -40,7 +40,7 @@ func TestProjectLifecycle(t *testing.T) {
 		session := login(t, base)
 		code, body := authorized(t, http.MethodPost, base+"/projects", session, `{"name":"ops","displayName":"Operations"}`)
 		require.Equal(t, http.StatusCreated, code, body)
-		require.DirExists(t, filepath.Join(in.home, "namespaces", "ops"))
+		require.DirExists(t, filepath.Join(in.home, "projects", "ops"))
 
 		code, body = authorized(t, http.MethodGet, base+"/projects", session, "")
 		require.Equal(t, http.StatusOK, code, body)
@@ -62,7 +62,7 @@ func TestProjectLifecycle(t *testing.T) {
 		require.Equal(t, http.StatusConflict, code, body)
 		code, body = authorized(t, http.MethodDelete, base+"/projects/OPS", session, "")
 		require.Equal(t, http.StatusNoContent, code, body)
-		assert.NoDirExists(t, filepath.Join(in.home, "namespaces", "ops"))
+		assert.NoDirExists(t, filepath.Join(in.home, "projects", "ops"))
 		assert.NoDirExists(t, filepath.Join(in.home, "data", "namespaces", "ops"))
 	})
 
@@ -71,10 +71,10 @@ func TestProjectLifecycle(t *testing.T) {
 	result := in.run(true, nil, "namespace", "delete", "weather")
 	require.NotEqual(t, 0, result.ExitCode())
 	requireOutput(t, result, "pass --yes to delete it")
-	assert.DirExists(t, filepath.Join(in.home, "namespaces", "weather"))
+	assert.DirExists(t, filepath.Join(in.home, "projects", "weather"))
 	result = in.run(true, nil, "namespace", "delete", "--yes", "weather")
 	require.Equal(t, 0, result.ExitCode(), result.Stdout()+result.Stderr())
 	requireOutput(t, result, "Deleted namespace weather.")
-	assert.NoDirExists(t, filepath.Join(in.home, "namespaces", "weather"))
+	assert.NoDirExists(t, filepath.Join(in.home, "projects", "weather"))
 	requireOutput(t, in.run(true, nil, "namespace", "delete", "default"), "the default namespace cannot be deleted")
 }

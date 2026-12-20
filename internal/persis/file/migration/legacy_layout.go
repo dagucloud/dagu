@@ -28,19 +28,18 @@ import (
 //	<data_dir>/projects/*/project.json    -> namespace.json
 //	<data_dir>/projects-removing/         -> namespaces-removing/
 //	<root>/.projects/                     -> .namespaces/, for each path set apart
-//	<config_dir>/projects/                -> namespaces/, while paths.namespaces_dir is not set
 //
 // The registry is renamed last: while it keeps its old name, the layout is
 // the old one, and a migration killed partway renames the rest. The locks of
 // that release are removed. State that a link keeps on another disk stays in
-// the .projects folder there, where the link leads.
+// the .projects folder there, where the link leads. The DAGs of namespaces
+// stay where they are, which the configuration reads.
 const (
 	legacyRegistryFile  = "projects.json"
 	legacyStatesDir     = "projects"
 	legacyRecordFile    = "project.json"
 	legacyRemovalDir    = "projects-removing"
 	legacySetApartDir   = ".projects"
-	legacyDAGsDir       = "projects"
 	legacyRegistryLock  = "projects.lock"
 	legacyLifecycleLock = "projects-lifecycle.lock"
 
@@ -76,17 +75,9 @@ func renameLegacyLayout(ctx context.Context, cfg *config.Config, held func() err
 	}
 	logger.Info(ctx, "Renaming the state of projects to namespaces", slog.String("dir", dataDir))
 
-	var renames [][2]string
-	if !cfg.Paths.Explicit.NamespacesDir && cfg.Paths.NamespacesDir != "" {
-		dagsDir := filepath.Join(filepath.Dir(cfg.Paths.NamespacesDir), legacyDAGsDir)
-		renames = append(renames, [2]string{dagsDir, cfg.Paths.NamespacesDir})
-	}
 	setApartRoots := legacySetApartRoots(cfg)
 	for _, root := range setApartRoots {
-		renames = append(renames, [2]string{filepath.Join(root, legacySetApartDir), filepath.Join(root, setApartDirName)})
-	}
-	for _, rename := range renames {
-		if err := renameIfPresent(held, rename[0], rename[1]); err != nil {
+		if err := renameIfPresent(held, filepath.Join(root, legacySetApartDir), filepath.Join(root, setApartDirName)); err != nil {
 			return err
 		}
 	}
@@ -98,12 +89,12 @@ func renameLegacyLayout(ctx context.Context, cfg *config.Config, held func() err
 		recordParents = append(recordParents, filepath.Join(root, setApartDirName))
 	}
 	for _, parent := range recordParents {
-		records, err := filepath.Glob(filepath.Join(parent, "*", legacyRecordFile))
+		dirs, err := subdirsOf(parent)
 		if err != nil {
 			return err
 		}
-		for _, record := range records {
-			if err := renameIfPresent(held, record, filepath.Join(filepath.Dir(record), recordFile)); err != nil {
+		for _, dir := range dirs {
+			if err := renameIfPresent(held, filepath.Join(dir, legacyRecordFile), filepath.Join(dir, recordFile)); err != nil {
 				return err
 			}
 		}
@@ -131,16 +122,19 @@ func renameLegacyLayout(ctx context.Context, cfg *config.Config, held func() err
 // process directory of a project or of the library DAGs it runs. That
 // layout is fixed, so its paths are spelled out here.
 func legacyLiveRuns(ctx context.Context, cfg *config.Config) ([]string, error) {
+	stateDirs, err := subdirsOf(filepath.Join(cfg.Paths.DataDir, legacyStatesDir))
+	if err != nil {
+		return nil, err
+	}
 	var live []string
-	for _, pattern := range []string{
-		filepath.Join(cfg.Paths.DataDir, legacyStatesDir, "*", "state", "proc"),
-		filepath.Join(cfg.Paths.DataDir, legacyStatesDir, "*", "library", "state", "proc"),
-	} {
-		dirs, err := filepath.Glob(pattern)
-		if err != nil {
-			return nil, err
-		}
-		for _, dir := range dirs {
+	for _, stateDir := range stateDirs {
+		for _, dir := range []string{
+			filepath.Join(stateDir, "state", "proc"),
+			filepath.Join(stateDir, "library", "state", "proc"),
+		} {
+			if !fileutil.IsDir(dir) {
+				continue
+			}
 			procCfg := *cfg
 			procCfg.Paths.ProcDir = dir
 			entries, err := persisfile.NewProcRepository(&procCfg).ListAllEntries(ctx)
@@ -156,6 +150,25 @@ func legacyLiveRuns(ctx context.Context, cfg *config.Config) ([]string, error) {
 	}
 	slices.Sort(live)
 	return slices.Compact(live), nil
+}
+
+// subdirsOf returns the path of each directory in dir, or none when dir
+// does not exist.
+func subdirsOf(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var dirs []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			dirs = append(dirs, filepath.Join(dir, entry.Name()))
+		}
+	}
+	return dirs, nil
 }
 
 // legacySetApartRoots returns each path that the configuration sets apart,

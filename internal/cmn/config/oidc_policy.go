@@ -69,7 +69,7 @@ func (l *OIDCPolicyLoader) Load() (OIDCPolicy, error) {
 		if err := configLoader.loadOIDCNamespaceMappingsEnv(); err != nil {
 			return OIDCPolicy{}, err
 		}
-		if err := configLoader.readRenamedKeys(true); err != nil {
+		if err := configLoader.readRenamedKeys(oidcRenamedKeys(), true); err != nil {
 			return OIDCPolicy{}, err
 		}
 	}
