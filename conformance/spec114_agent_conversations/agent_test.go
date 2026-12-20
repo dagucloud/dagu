@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -91,8 +92,8 @@ steps:
 	// directory, in the home or the temporary folder.
 	for _, dir := range []string{envValue(env, "HOME"), envValue(env, "TMPDIR")} {
 		require.NoError(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-			if err == nil && d.Name() == "projects" {
-				t.Errorf("the folder of a conversation stays at %s", path)
+			if err == nil && slices.Contains([]string{"projects", "session-env", "file-history"}, d.Name()) {
+				t.Errorf("the state of a conversation stays at %s", path)
 			}
 			return err
 		}))

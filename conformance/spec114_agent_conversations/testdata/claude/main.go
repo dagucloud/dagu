@@ -16,9 +16,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
-
-	"github.com/dagucloud/dagu/v2/internal/agentcli"
+	"unicode"
+	"unicode/utf8"
 )
 
 func main() {
@@ -34,20 +35,22 @@ func main() {
 	if id == "" {
 		fail("no session ID")
 	}
-	cli, _ := agentcli.Lookup("claude")
-	cwd, err := os.Getwd()
-	check(err)
-	placement, err := cli.Conversation.Place(os.Environ(), cwd)
-	check(err)
-	transcript := filepath.Join(placement.Dir, id+".jsonl")
-	_, err = os.Stat(transcript)
+	config := configDir()
+	dir := filepath.Join(config, "projects", projectFolder())
+	transcript := filepath.Join(dir, id+".jsonl")
+	_, err := os.Stat(transcript)
 	switch {
 	case resume && err != nil:
 		fail("no transcript to resume: " + err.Error())
 	case !resume && err == nil:
 		fail("a new session has a transcript")
 	}
-	check(os.MkdirAll(filepath.Join(placement.Dir, id, "tool-results"), 0o700))
+	check(os.MkdirAll(filepath.Join(dir, id, "tool-results"), 0o700))
+	// Claude Code keeps state of the session beside its transcript.
+	for _, state := range []string{"session-env", "file-history"} {
+		check(os.MkdirAll(filepath.Join(config, state, id), 0o700))
+		check(os.WriteFile(filepath.Join(config, state, id, "state"), []byte(prompt), 0o600))
+	}
 	file, err := os.OpenFile(transcript, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	check(err)
 	_, err = fmt.Fprintf(file, "%q\n", prompt)
@@ -56,13 +59,40 @@ func main() {
 	data, err := os.ReadFile(transcript)
 	check(err)
 	turns := bytes.Count(data, []byte("\n"))
-	check(os.WriteFile(filepath.Join(placement.Dir, id, "tool-results", strconv.Itoa(turns)+".txt"), []byte(prompt), 0o600))
+	check(os.WriteFile(filepath.Join(dir, id, "tool-results", strconv.Itoa(turns)+".txt"), []byte(prompt), 0o600))
 	if mark := filepath.Join(os.Getenv("MARK_DIR"), "hanging"); prompt == "hang" && !exists(mark) {
 		check(os.WriteFile(mark, nil, 0o600))
 		time.Sleep(time.Hour)
 	}
 	fmt.Println(`{"type":"system","subtype":"init","model":"sonnet","mcp_servers":[]}`)
 	fmt.Printf(`{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"reply %d"}`+"\n", turns)
+}
+
+// configDir returns the config directory of Claude Code: CLAUDE_CONFIG_DIR,
+// or .claude in the home directory.
+func configDir() string {
+	if dir := os.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+		return dir
+	}
+	home, err := os.UserHomeDir()
+	check(err)
+	return filepath.Join(home, ".claude")
+}
+
+// projectFolder returns the folder of the sessions of the working
+// directory, as Claude Code names it: the directory with every link
+// resolved and each character that is no ASCII letter or digit as "-".
+func projectFolder() string {
+	cwd, err := os.Getwd()
+	check(err)
+	cwd, err = filepath.EvalSymlinks(cwd)
+	check(err)
+	return strings.Map(func(r rune) rune {
+		if r < utf8.RuneSelf && (unicode.IsLetter(r) || unicode.IsDigit(r)) {
+			return r
+		}
+		return '-'
+	}, cwd)
 }
 
 func exists(path string) bool {

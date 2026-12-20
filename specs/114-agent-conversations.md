@@ -162,21 +162,37 @@ Rules:
   `harness.run` passes the options of the turn after its own arguments.
 - A turn whose CLI exits on its own, with success or failure, is kept: Dagu
   stores what the CLI appended to each file and each file it rewrote, and
-  the turn's record. A turn that the step's timeout, a stop, or a signal
-  ends keeps nothing, so a retry runs from the last kept turn.
+  the turn's record. A turn whose CLI Dagu ended keeps nothing, whatever its
+  exit code: the step's timeout, a stop, or the stop of an `agent.run` CLI
+  that did not reach its MCP servers. Nor does a CLI that a signal ended.
+  A retry then runs from the last kept turn.
 - A turn whose CLI wrote no file of its session, or whose files would pass
   `conversations.max_size` (256 MiB by default), keeps nothing and fails.
 - After every turn, Dagu removes the files of the session from the folder
-  of the CLI, and each folder that this leaves empty. It never follows a
-  link.
+  of the CLI, and each folder that this leaves empty. It also removes the
+  state that the CLI keeps of the session outside those files, which no
+  turn keeps: for `claude`, the folders `session-env/<id>`,
+  `file-history/<id>`, and `tasks/<id>` of its config directory. The
+  transcript holds what a resumed session needs; `file-history` holds
+  copies of the files that the agent edited, for an interactive rewind
+  only. Dagu never follows a link. What a turn cannot remove, the next turn
+  of the step on the host removes before its CLI starts.
 - The record of a turn holds its prompt and its reply, masked with the
   run's secrets: the result text of `agent.run`, or the stdout of
   `harness.run` up to the step's output limit. It also holds the person
   who sent the message, the step, and the session ID.
 - A message is the prompt of its turn as written: Dagu adds no list of
-  skills to it, and does not evaluate `${...}` in it.
-- The CLI of a turn does not get a variable that makes it select, fork, or
-  move a session, such as `CLAUDE_CODE_RESUME_FROM_SESSION`.
+  skills to it, passes no `with.stdin` with it, and does not evaluate
+  `${...}` in it. The step's prompt and its `with.stdin` go to the first
+  turn and to a push-back turn.
+- A `harness.run` turn checks its options again after references resolve,
+  and fails with the `option_conflict` of the load.
+- The CLI of a turn does not get a variable that, by its name, makes it
+  select, fork, or move a session, such as
+  `CLAUDE_CODE_RESUME_FROM_SESSION`. The list is best-effort: the CLIs do
+  not document these variables, and the `env` block of a settings file of
+  the CLI, such as `~/.claude/settings.json` or `.claude/settings*.json` of
+  the working directory, can still set one.
 
 ### The approval gate
 
