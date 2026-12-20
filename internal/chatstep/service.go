@@ -78,9 +78,11 @@ type Resumer interface {
 	// root.
 	ResumeSubRun(ctx context.Context, root ir.DAGRunRef, subDAGRunID string) error
 	// ResumeResolvedSubRun resumes the sub DAG-run subDAGRunID, none of whose
-	// steps waits, with the ancestors that wait on it. stepName names a step
-	// of the sub DAG-run.
-	ResumeResolvedSubRun(ctx context.Context, root ir.DAGRunRef, subDAGRunID, stepName string) error
+	// steps waits, with the ancestors that wait on it. storageRoot is the
+	// DAG-run whose storage holds the sub DAG-run: root, or the sub DAG-run
+	// itself when it was enqueued as a DAG-run of its own. stepName names a
+	// step of the sub DAG-run.
+	ResumeResolvedSubRun(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string) error
 }
 
 type processRepository interface {
@@ -176,7 +178,7 @@ func (s *Service) End(ctx context.Context, target Target, by Actor) (Result, err
 
 // Conversation reads the conversation of the chat step of target.
 func (s *Service) Conversation(ctx context.Context, target Target) (*Conversation, error) {
-	attempt, err := s.findAttempt(ctx, target)
+	attempt, _, err := s.findAttempt(ctx, target)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +209,7 @@ func (s *Service) Conversation(ctx context.Context, target Target) (*Conversatio
 // resumes the run when act needs it, and audits it. A resume that fails
 // restores the step and fails the action.
 func (s *Service) apply(ctx context.Context, target Target, act action) (Result, error) {
-	status, err := s.loadWaitingRun(ctx, target)
+	status, storageRoot, err := s.loadWaitingRun(ctx, target)
 	if err != nil {
 		return Result{}, err
 	}
@@ -220,7 +222,7 @@ func (s *Service) apply(ctx context.Context, target Target, act action) (Result,
 	}
 
 	var original *ir.DAGRunStatus
-	updated, swapped, err := s.compareAndSwap(ctx, target, status, func(latest *ir.DAGRunStatus) error {
+	updated, swapped, err := s.compareAndSwap(ctx, storageRoot, status, func(latest *ir.DAGRunStatus) error {
 		node, err := findNode(latest, target.Step)
 		if err != nil {
 			return err
@@ -243,9 +245,9 @@ func (s *Service) apply(ctx context.Context, target Target, act action) (Result,
 	}
 	resumed := act.resume(target, updated, node)
 	if resumed {
-		if err := s.resume(ctx, target, updated, node); err != nil {
+		if err := s.resume(ctx, target, storageRoot, updated, node); err != nil {
 			logger.Error(ctx, "Failed to resume DAG-run after chat action, rolling back", tag.Error(err))
-			if rollbackErr := s.rollback(ctx, target, updated, original); rollbackErr != nil {
+			if rollbackErr := s.rollback(ctx, storageRoot, updated, original); rollbackErr != nil {
 				logger.Error(ctx, "Failed to roll back chat action", tag.Error(rollbackErr))
 			}
 			return Result{}, fmt.Errorf("failed to resume DAG-run after chat action: %w", err)
@@ -261,64 +263,108 @@ func (s *Service) apply(ctx context.Context, target Target, act action) (Result,
 }
 
 // loadWaitingRun reads the settled status of the DAG-run of target and checks
-// that the caller may act on it and that it waits. For a sub DAG-run, the
+// that the caller may act on it and that it waits. It also returns the
+// DAG-run whose storage holds it (see findAttempt). For a sub DAG-run, the
 // caller must be allowed to act on the root DAG-run too, which ending the
-// chat can resume.
-func (s *Service) loadWaitingRun(ctx context.Context, target Target) (*ir.DAGRunStatus, error) {
-	attempt, err := s.findAttempt(ctx, target)
+// chat can resume; the root must wait when it holds the sub DAG-run.
+func (s *Service) loadWaitingRun(ctx context.Context, target Target) (*ir.DAGRunStatus, ir.DAGRunRef, error) {
+	attempt, storageRoot, err := s.findAttempt(ctx, target)
 	if err != nil {
-		return nil, err
+		return nil, ir.DAGRunRef{}, err
 	}
 	status, err := attempt.ReadStatus(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read DAG-run status: %w", err)
+		return nil, ir.DAGRunRef{}, fmt.Errorf("read DAG-run status: %w", err)
 	}
 	if err := s.authorize(ctx, status); err != nil {
-		return nil, err
+		return nil, ir.DAGRunRef{}, err
 	}
 	if status, err = s.waitSettled(ctx, attempt, status); err != nil {
-		return nil, fmt.Errorf("error waiting for DAG-run to settle: %w", err)
+		return nil, ir.DAGRunRef{}, fmt.Errorf("error waiting for DAG-run to settle: %w", err)
 	}
 	if status.Status != ir.Waiting {
-		return nil, fmt.Errorf("%w: DAG-run is not waiting (status: %s)", ErrConflict, status.Status)
+		return nil, ir.DAGRunRef{}, fmt.Errorf("%w: DAG-run is not waiting (status: %s)", ErrConflict, status.Status)
 	}
 	if target.SubDAGRunID == "" {
-		return status, nil
+		return status, storageRoot, nil
 	}
-	rootAttempt, err := s.DAGRunRepository.FindAttempt(ctx, target.Root)
+	rootStatus, err := s.readStatus(ctx, target.Root)
 	if err != nil {
-		return nil, fmt.Errorf("error reading root DAG-run status: %w", err)
-	}
-	rootStatus, err := rootAttempt.ReadStatus(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("error reading root DAG-run status: %w", err)
+		return nil, ir.DAGRunRef{}, fmt.Errorf("error reading root DAG-run status: %w", err)
 	}
 	if err := s.authorize(ctx, rootStatus); err != nil {
-		return nil, err
+		return nil, ir.DAGRunRef{}, err
 	}
-	if rootStatus.Status != ir.Waiting {
-		return nil, fmt.Errorf("%w: root DAG-run is not waiting (status: %s)", ErrConflict, rootStatus.Status)
+	if storageRoot == target.Root && rootStatus.Status != ir.Waiting {
+		return nil, ir.DAGRunRef{}, fmt.Errorf("%w: root DAG-run is not waiting (status: %s)", ErrConflict, rootStatus.Status)
 	}
-	return status, nil
+	return status, storageRoot, nil
 }
 
-func (s *Service) findAttempt(ctx context.Context, target Target) (dagrun.Attempt, error) {
-	var (
-		attempt dagrun.Attempt
-		err     error
-	)
+// findAttempt finds the latest attempt of the DAG-run of target and the
+// DAG-run whose storage holds it. A sub DAG-run is stored under its root,
+// unless it was enqueued as a DAG-run of its own (dag.enqueue): such a sub
+// DAG-run is found through the step of the root that lists it, and is its
+// own storage root.
+func (s *Service) findAttempt(ctx context.Context, target Target) (dagrun.Attempt, ir.DAGRunRef, error) {
 	if target.SubDAGRunID == "" {
-		attempt, err = s.DAGRunRepository.FindAttempt(ctx, target.Root)
-	} else {
-		attempt, err = s.DAGRunRepository.FindSubAttempt(ctx, target.Root, target.SubDAGRunID)
+		attempt, err := s.DAGRunRepository.FindAttempt(ctx, target.Root)
+		return attempt, target.Root, lookupError(target, err)
 	}
+	attempt, err := s.DAGRunRepository.FindSubAttempt(ctx, target.Root, target.SubDAGRunID)
+	if !errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
+		return attempt, target.Root, lookupError(target, err)
+	}
+	dagName, nameErr := s.subDAGName(ctx, target)
+	if nameErr != nil {
+		return nil, ir.DAGRunRef{}, nameErr
+	}
+	if dagName == "" {
+		return nil, ir.DAGRunRef{}, lookupError(target, err)
+	}
+	ref := ir.NewDAGRunRef(dagName, target.SubDAGRunID)
+	attempt, err = s.DAGRunRepository.FindAttempt(ctx, ref)
+	return attempt, ref, lookupError(target, err)
+}
+
+// subDAGName returns the DAG name that the root DAG-run of target records
+// for its sub DAG-run, or "" when it records none.
+func (s *Service) subDAGName(ctx context.Context, target Target) (string, error) {
+	status, err := s.readStatus(ctx, target.Root)
 	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
-		return nil, fmt.Errorf("%w: %s", ErrRunNotFound, runName(target))
+		return "", nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("find DAG-run %s: %w", runName(target), err)
+		return "", fmt.Errorf("read root DAG-run status: %w", err)
 	}
-	return attempt, nil
+	for _, node := range status.Nodes {
+		for _, subRuns := range [][]ir.SubDAGRun{node.SubRuns, node.SubRunsRepeated} {
+			for _, subRun := range subRuns {
+				if subRun.DAGRunID == target.SubDAGRunID && subRun.DAGName != "" {
+					return subRun.DAGName, nil
+				}
+			}
+		}
+	}
+	return "", nil
+}
+
+func (s *Service) readStatus(ctx context.Context, ref ir.DAGRunRef) (*ir.DAGRunStatus, error) {
+	attempt, err := s.DAGRunRepository.FindAttempt(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	return attempt.ReadStatus(ctx)
+}
+
+func lookupError(target Target, err error) error {
+	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
+		return fmt.Errorf("%w: %s", ErrRunNotFound, runName(target))
+	}
+	if err != nil {
+		return fmt.Errorf("find DAG-run %s: %w", runName(target), err)
+	}
+	return nil
 }
 
 // waitSettled waits until the attempt that recorded a waiting status has
@@ -378,17 +424,17 @@ func (s *Service) pause(ctx context.Context, deadline time.Time, attemptID strin
 }
 
 // compareAndSwap applies mutate to the latest status of the DAG-run of
-// target while its attempt and status are those of status. An error of
-// mutate is returned as is.
+// status, stored under storageRoot, while its attempt and status are those
+// of status. An error of mutate is returned as is.
 func (s *Service) compareAndSwap(
 	ctx context.Context,
-	target Target,
+	storageRoot ir.DAGRunRef,
 	status *ir.DAGRunStatus,
 	mutate func(*ir.DAGRunStatus) error,
 ) (*ir.DAGRunStatus, bool, error) {
 	var options persis.DAGRunCompareAndSwapOptions
-	if target.SubDAGRunID != "" {
-		options.RootDAGRun = target.Root
+	if storageRoot != status.DAGRun() {
+		options.RootDAGRun = storageRoot
 	}
 	var mutateErr error
 	updated, swapped, err := s.DAGRunRepository.CompareAndSwapLatestAttemptStatus(
@@ -408,7 +454,7 @@ func (s *Service) compareAndSwap(
 	return updated, swapped, nil
 }
 
-func (s *Service) resume(ctx context.Context, target Target, status *ir.DAGRunStatus, node *ir.Node) error {
+func (s *Service) resume(ctx context.Context, target Target, storageRoot ir.DAGRunRef, status *ir.DAGRunStatus, node *ir.Node) error {
 	if s.Resumer == nil {
 		return errors.New("no resumer is configured")
 	}
@@ -416,14 +462,14 @@ func (s *Service) resume(ctx context.Context, target Target, status *ir.DAGRunSt
 		return s.Resumer.ResumeRun(ctx, target.Root, status)
 	}
 	if node.Status == ir.NodeSucceeded {
-		return s.Resumer.ResumeResolvedSubRun(ctx, target.Root, target.SubDAGRunID, target.Step)
+		return s.Resumer.ResumeResolvedSubRun(ctx, target.Root, storageRoot, target.SubDAGRunID, target.Step)
 	}
 	return s.Resumer.ResumeSubRun(ctx, target.Root, target.SubDAGRunID)
 }
 
 // rollback restores the steps that applied changed from original, unless
 // they changed since.
-func (s *Service) rollback(ctx context.Context, target Target, applied, original *ir.DAGRunStatus) error {
+func (s *Service) rollback(ctx context.Context, storageRoot ir.DAGRunRef, applied, original *ir.DAGRunStatus) error {
 	if original == nil {
 		return errors.New("chat rollback status is nil")
 	}
@@ -433,7 +479,7 @@ func (s *Service) rollback(ctx context.Context, target Target, applied, original
 	}
 	rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultRollbackTimeout)
 	defer cancel()
-	_, swapped, err := s.compareAndSwap(rollbackCtx, target, applied, func(latest *ir.DAGRunStatus) error {
+	_, swapped, err := s.compareAndSwap(rollbackCtx, storageRoot, applied, func(latest *ir.DAGRunStatus) error {
 		return dagrun.RevertPushBack(latest, original, appliedClone)
 	})
 	if err != nil {

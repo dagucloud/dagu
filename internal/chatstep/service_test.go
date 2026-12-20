@@ -106,12 +106,41 @@ func TestSubDAGRun(t *testing.T) {
 
 	assert.Equal(t, []string{
 		"sub " + rootRef.String() + " child-1",
-		"resolved " + rootRef.String() + " child-1 plan",
+		"resolved " + rootRef.String() + " " + rootRef.String() + " child-1 plan",
 	}, f.resumer.calls)
 	require.Len(t, f.audits, 2)
 	assert.Equal(t, "sub_"+chatstep.AuditMessage, f.audits[0].action)
 	assert.Equal(t, "child-1", f.audits[0].details["sub_dag_run_id"])
 	assert.Equal(t, "sub_"+chatstep.AuditEnd, f.audits[1].action)
+}
+
+// dag.enqueue stores its child as a DAG-run of its own, which a step of the
+// parent lists. A chat step of the child is reached through the parent, which
+// need not wait, and the child resumes as its own storage root.
+func TestEnqueuedSubDAGRun(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	parent := f.writeRun(t, rootRef, ir.DAGRunRef{}, []*ir.Node{{
+		Step:    ir.Step{Name: "enqueue"},
+		Status:  ir.NodeSucceeded,
+		SubRuns: []ir.SubDAGRun{{DAGRunID: childRef.ID, DAGName: childRef.Name}},
+	}})
+	parent.Status = ir.Succeeded
+	f.write(t, rootRef, ir.DAGRunRef{}, parent)
+	f.writeRun(t, childRef, ir.DAGRunRef{}, chatNodes(nil))
+	target := chatstep.Target{Root: rootRef, SubDAGRunID: childRef.ID, Step: planStep}
+
+	result, err := f.service.End(t.Context(), target, alice)
+	require.NoError(t, err)
+
+	assert.True(t, result.Resumed)
+	assert.Equal(t, ir.NodeSucceeded, f.node(t, childRef, ir.DAGRunRef{}).Status)
+	assert.Equal(t, []string{
+		"resolved " + rootRef.String() + " " + childRef.String() + " child-1 plan",
+	}, f.resumer.calls)
+	conversation, err := f.service.Conversation(t.Context(), target)
+	require.NoError(t, err)
+	assert.True(t, conversation.Ended)
 }
 
 // An action that cannot apply changes nothing, resumes nothing, and audits
@@ -316,8 +345,8 @@ func (r *fakeResumer) ResumeSubRun(_ context.Context, root ir.DAGRunRef, subDAGR
 	return r.err
 }
 
-func (r *fakeResumer) ResumeResolvedSubRun(_ context.Context, root ir.DAGRunRef, subDAGRunID, stepName string) error {
-	r.calls = append(r.calls, "resolved "+root.String()+" "+subDAGRunID+" "+stepName)
+func (r *fakeResumer) ResumeResolvedSubRun(_ context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string) error {
+	r.calls = append(r.calls, "resolved "+root.String()+" "+storageRoot.String()+" "+subDAGRunID+" "+stepName)
 	return r.err
 }
 

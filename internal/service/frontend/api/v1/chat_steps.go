@@ -118,8 +118,8 @@ func (r apiChatResumer) ResumeSubRun(ctx context.Context, root ir.DAGRunRef, sub
 	return r.a.resumeSubDAGRun(ctx, root, subDAGRunID)
 }
 
-func (r apiChatResumer) ResumeResolvedSubRun(ctx context.Context, root ir.DAGRunRef, subDAGRunID, stepName string) error {
-	return r.a.resumeResolvedSubDAGRun(ctx, root, root, subDAGRunID, stepName)
+func (r apiChatResumer) ResumeResolvedSubRun(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string) error {
+	return r.a.resumeResolvedSubDAGRun(ctx, root, storageRoot, subDAGRunID, stepName)
 }
 
 // chatActionError maps an error of a chat action to its response: 404 for a
