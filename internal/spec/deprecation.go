@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -92,33 +93,46 @@ func deprecatedSyntaxWarningsForDocument(of string, doc map[string]any) []string
 		warnings = append(warnings, deprecationWarning(location, "type: controller", "use type: agent"))
 	}
 	warnings = append(warnings, deprecatedToolsListWarning(location, doc["llm"])...)
-	harnesses, _ := doc["harnesses"].(map[string]any)
-	warnings = append(warnings, deprecatedHarnessFlagWarnings(location, "harness", doc["harness"], harnesses)...)
-	warnings = append(warnings, deprecatedSyntaxWarningsForSteps(of, doc["steps"], harnesses)...)
+	// An invalid entry of harnesses fails the load, which reports it.
+	entries, _ := doc["harnesses"].(map[string]any)
+	defs, _ := parseHarnessDefinitions(entries)
+	defaults, _ := doc["harness"].(map[string]any)
+	harness := harnessDocument{defs: defs, defaults: defaults}
+	// The defaults merge with no defaults of their own.
+	warnings = append(warnings, deprecatedHarnessFlagWarnings(location, "harness", defaults, harnessDocument{defs: defs})...)
+	warnings = append(warnings, deprecatedSyntaxWarningsForSteps(of, doc["steps"], harness)...)
 	if handlerRaw, ok := doc["handler_on"].(map[string]any); ok {
 		names := sortedKeys(handlerRaw)
 		for _, name := range names {
-			warnings = append(warnings, deprecatedSyntaxWarningsForStep("handler_on."+name+of, handlerRaw[name], harnesses)...)
+			warnings = append(warnings, deprecatedSyntaxWarningsForStep("handler_on."+name+of, handlerRaw[name], harness)...)
 		}
 	}
 	return warnings
 }
 
+// harnessDocument is what the warnings about a harness.run step read from
+// its document: the entries of harnesses, and the harness defaults, with
+// which the first attempt of the step merges.
+type harnessDocument struct {
+	defs     ir.HarnessDefinitions
+	defaults map[string]any
+}
+
 // deprecatedSyntaxWarningsForSteps returns the warnings of the steps of a
-// document whose harnesses entries are harnesses.
-func deprecatedSyntaxWarningsForSteps(of string, raw any, harnesses map[string]any) []string {
+// document whose harness.run steps read harness.
+func deprecatedSyntaxWarningsForSteps(of string, raw any, harness harnessDocument) []string {
 	switch steps := raw.(type) {
 	case []any:
 		warnings := make([]string, 0)
 		for i, stepRaw := range steps {
-			warnings = append(warnings, deprecatedSyntaxWarningsForStep(fmt.Sprintf("Step %q%s", stepKeyAt(stepRaw, i), of), stepRaw, harnesses)...)
+			warnings = append(warnings, deprecatedSyntaxWarningsForStep(fmt.Sprintf("Step %q%s", stepKeyAt(stepRaw, i), of), stepRaw, harness)...)
 		}
 		return warnings
 	case map[string]any:
 		warnings := make([]string, 0)
 		names := sortedKeys(steps)
 		for _, name := range names {
-			warnings = append(warnings, deprecatedSyntaxWarningsForStep(fmt.Sprintf("Step %q%s", name, of), steps[name], harnesses)...)
+			warnings = append(warnings, deprecatedSyntaxWarningsForStep(fmt.Sprintf("Step %q%s", name, of), steps[name], harness)...)
 		}
 		return warnings
 	default:
@@ -139,18 +153,18 @@ func stepKeyAt(raw any, i int) string {
 	return strconv.Itoa(i + 1)
 }
 
-func deprecatedSyntaxWarningsForStep(location string, raw any, harnesses map[string]any) []string {
+func deprecatedSyntaxWarningsForStep(location string, raw any, harness harnessDocument) []string {
 	switch step := raw.(type) {
 	case string:
 		return []string{deprecationWarning(location, "the string shorthand", "use run")}
 	case map[string]any:
-		return deprecatedSyntaxWarningsForStepMap(location, step, harnesses)
+		return deprecatedSyntaxWarningsForStepMap(location, step, harness)
 	default:
 		return nil
 	}
 }
 
-func deprecatedSyntaxWarningsForStepMap(location string, step map[string]any, harnesses map[string]any) []string {
+func deprecatedSyntaxWarningsForStepMap(location string, step map[string]any, harness harnessDocument) []string {
 	hasRun := false
 	if _, ok := step["run"]; ok {
 		hasRun = true
@@ -177,19 +191,21 @@ func deprecatedSyntaxWarningsForStepMap(location string, step map[string]any, ha
 	case step["type"] == ir.ExecutorTypeChat:
 		warnings = append(warnings, deprecatedToolsListWarning(location, step["llm"])...)
 	case step["action"] == "harness.run":
-		warnings = append(warnings, deprecatedHarnessFlagWarnings(location, "with", step["with"], harnesses)...)
+		warnings = append(warnings, deprecatedHarnessFlagWarnings(location, "with", step["with"], harness)...)
 	}
 	if foreach, ok := step["foreach"].(map[string]any); ok {
-		warnings = append(warnings, deprecatedSyntaxWarningsForSteps(" in the foreach of "+location, foreach["steps"], harnesses)...)
+		warnings = append(warnings, deprecatedSyntaxWarningsForSteps(" in the foreach of "+location, foreach["steps"], harness)...)
 	}
 	return warnings
 }
 
 // deprecatedHarnessFlagWarnings reports each key that passes to the CLI as a
 // flag in raw, the with of a harness.run step or the harness defaults at
-// field, and in its fallback entries. args replaces such keys (Spec 067
-// "Arguments"). No warning prints a value, which can hold a secret.
-func deprecatedHarnessFlagWarnings(location, field string, raw any, harnesses map[string]any) []string {
+// field, and in its fallback entries: a key that is no key of harness.run,
+// and one that the provider of the attempt passes as a flag. args replaces
+// such keys (Spec 067 "Arguments"). No warning prints a value, which can
+// hold a secret.
+func deprecatedHarnessFlagWarnings(location, field string, raw any, harness harnessDocument) []string {
 	block, ok := raw.(map[string]any)
 	if !ok {
 		return nil
@@ -200,29 +216,41 @@ func deprecatedHarnessFlagWarnings(location, field string, raw any, harnesses ma
 		if _, ok := attempt[ir.HarnessArgsKey]; ok {
 			continue
 		}
-		prefix := field + "."
+		prefix, defaults := field+".", harness.defaults
 		if i > 0 {
-			prefix = fmt.Sprintf("%s.fallback[%d].", field, i-1)
+			// A fallback entry takes nothing from the defaults.
+			prefix, defaults = fmt.Sprintf("%s.fallback[%d].", field, i-1), nil
 		}
-		for _, key := range agentcli.FlagKeys(attempt) {
-			warnings = append(warnings, deprecationWarning(location, prefix+redactFlagKey(key), harnessArgsReplacement(attempt, key, harnesses)))
+		name := harnessProviderName(attempt)
+		if name == "" {
+			name = harnessProviderName(defaults)
+		}
+		// An entry without a definition leaves the built-in CLI, as at run time.
+		provider := agentcli.Resolve(name, harness.defs)
+		keys := agentcli.FlagKeys(attempt)
+		// Beside args of the defaults, the load refuses these keys.
+		if _, ok := defaults[ir.HarnessArgsKey]; !ok {
+			keys = append(keys, provider.FlagHarnessKeys(attempt)...)
+			slices.Sort(keys)
+		}
+		for _, key := range keys {
+			warnings = append(warnings, deprecationWarning(location, prefix+redactFlagKey(key), harnessArgsReplacement(provider, key)))
 		}
 	}
 	return warnings
 }
 
-// harnessArgsReplacement names args as the replacement of key, a flag key
-// of attempt, with the flag that the CLI gets for it, its value redacted,
-// when the provider of attempt is a built-in CLI that no entry of
-// harnesses replaces.
-func harnessArgsReplacement(attempt map[string]any, key string, harnesses map[string]any) string {
-	provider, _ := attempt["provider"].(string)
-	// An entry without a definition leaves the built-in CLI, as at run time.
-	if harnesses[provider] == nil {
-		if cli, ok := agentcli.Lookup(provider); ok {
-			// Flags passes every key that FlagKeys returns.
-			return fmt.Sprintf("pass %q in args", redactFlagKey(cli.Harness.Flags(map[string]any{key: true})[0]))
-		}
+// harnessArgsReplacement names the replacement of key, a key of an attempt
+// of provider that passes to the CLI as a flag: the flag in args, its value
+// redacted, for a built-in CLI; option_flags or args for model and effort
+// on an entry of harnesses; and else args.
+func harnessArgsReplacement(provider agentcli.Provider, key string) string {
+	switch {
+	case provider.CLI != nil:
+		// Flags passes every key that FlagKeys or FlagHarnessKeys returns.
+		return fmt.Sprintf("pass %q in args", redactFlagKey(provider.CLI.Harness.Flags(map[string]any{key: true})[0]))
+	case provider.Definition != nil && (key == "model" || key == "effort"):
+		return fmt.Sprintf("add %s to the option_flags of harnesses.%s, or pass the option of the CLI in args", key, provider.Name)
 	}
 	return "pass the option of the CLI in args"
 }

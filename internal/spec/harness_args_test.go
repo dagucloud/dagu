@@ -217,6 +217,12 @@ steps:
   - id: reserved_name
     action: harness.run
     with: {provider: goose, prompt: Review., "provider=openai": true}
+  - id: inherited
+    action: harness.run
+    with: {prompt: Review., session: s1}
+  - id: custom
+    action: harness.run
+    with: {provider: my_agent, prompt: Review., connection: team, model: small}
 `))
 	assert.Equal(t, []string{
 		`DAG: harness.full_auto is deprecated. Pass "--full-auto" in args.`,
@@ -229,5 +235,18 @@ steps:
 		// The key passes the value after "=" with its flag, and the warning
 		// redacts it, even when the name before "=" is reserved.
 		`Step "reserved_name": with.provider=<value> is deprecated. Pass "--provider=<value>" in args.`,
+		// A key of harness.run that the provider passes as a flag, here
+		// codex of the defaults, is deprecated too.
+		`Step "inherited": with.session is deprecated. Pass "--session" in args.`,
+		`Step "custom": with.connection is deprecated. Pass the option of the CLI in args.`,
+		`Step "custom": with.model is deprecated. Add model to the option_flags of harnesses.my_agent, or pass the option of the CLI in args.`,
 	}, warnings)
+
+	// Beside args of the defaults, the load refuses such a key instead.
+	assert.Empty(t, spec.DeprecatedSyntaxWarnings([]byte(`
+harness: {provider: claude, args: []}
+steps:
+  - action: harness.run
+    with: {prompt: Review., session: s1}
+`)))
 }

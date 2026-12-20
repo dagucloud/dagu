@@ -162,3 +162,20 @@ func TestArgsError(t *testing.T) {
 	remote := Provider{Name: "remote", Definition: &ir.HarnessDefinition{Protocol: ir.HarnessProtocolACP, Transport: ir.HarnessTransportHTTP}}
 	assert.ErrorContains(t, remote.ArgsError(withArgs("session")), `provider "remote" is a remote ACP agent, which takes no args`)
 }
+
+// Without args, a provider passes these keys of harness.run to its CLI as
+// flags, which dagu validate reports as deprecated.
+func TestFlagHarnessKeys(t *testing.T) {
+	t.Parallel()
+	attempt := map[string]any{"session": "s", "session_config": "c", "connection": "x", "model": "m", "effort": "e", "verbose": true}
+
+	claude := Provider{Name: "claude", CLI: registry["claude"]}
+	assert.Equal(t, []string{"session", "session_config"}, claude.FlagHarnessKeys(attempt))
+	custom := Provider{Name: "mine", Definition: &ir.HarnessDefinition{Binary: "mine", OptionFlags: map[string]string{"model": "--llm"}}}
+	assert.Equal(t, []string{"session", "session_config", "connection", "effort"}, custom.FlagHarnessKeys(attempt))
+	acp := Provider{Name: "agent", Definition: &ir.HarnessDefinition{Binary: "agent", Protocol: ir.HarnessProtocolACP}}
+	assert.Equal(t, []string{"connection", "model", "effort"}, acp.FlagHarnessKeys(attempt))
+	remote := Provider{Name: "remote", Definition: &ir.HarnessDefinition{Protocol: ir.HarnessProtocolACP, Transport: ir.HarnessTransportHTTP}}
+	assert.Empty(t, remote.FlagHarnessKeys(attempt))
+	assert.Empty(t, Provider{Name: "unknown"}.FlagHarnessKeys(attempt))
+}

@@ -190,12 +190,17 @@ other option that only the CLI takes. A remote ACP agent takes no `args`.
 
 Without `args`, every key that is not a key of `harness.run` passes to the
 CLI as a flag, as [Step shape and invocation
-building](#step-shape-and-invocation-building) states. That form is
-deprecated, and a later major version removes it. `dagu validate` warns
-about each such key, in a step, a `fallback` entry, and the defaults. For a
-built-in CLI, the warning names the flag to pass in `args`:
+building](#step-shape-and-invocation-building) states, and so does each
+key of `harness.run` above that the provider cannot take beside `args`.
+That form is deprecated, and a later major version removes it. `dagu
+validate` warns about each such key, in a step, a `fallback` entry, and the
+defaults, judged by the provider of the attempt: its own, or that of the
+defaults for a step that names none. A key that an attempt holds beside
+`args` of the defaults fails the load instead. For a built-in CLI, the
+warning names the flag to pass in `args`:
 `Step "review": with.max_turns is deprecated. Pass "--max-turns" in args.`
-No warning prints a value.
+For `model` or `effort` on an entry of `harnesses`, it names
+`option_flags` as well. No warning prints a value.
 
 ### Model output in shell commands
 
