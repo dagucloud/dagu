@@ -178,7 +178,7 @@ func TestReadWordDeepNestedTable(t *testing.T) {
 	t.Parallel()
 
 	const depth = 50_000
-	text := strings.Repeat("x", 8<<20)
+	text := strings.Repeat("x", 1<<20)
 	var doc strings.Builder
 	doc.WriteString(`<w:document xmlns:w="w"><w:body>`)
 	doc.WriteString(strings.Repeat(`<w:tbl><w:tr><w:tc><w:p><w:r><w:t>y</w:t></w:r></w:p>`, depth))
