@@ -869,7 +869,7 @@ func TestRunner(t *testing.T) {
 		plan := r.newPlan(t,
 			newStep("1",
 				withCommand("echo all good"),
-				withFailOn(ir.FailOn{ExitCode: []int{3}, Output: []string{"FATAL"}}),
+				withFailOn(ir.FailOn{Output: []string{"FATAL"}}),
 			),
 		)
 
@@ -1040,21 +1040,36 @@ func TestRunner(t *testing.T) {
 	})
 	t.Run("FailOnStreamedLogs", func(t *testing.T) {
 		t.Parallel()
-		r := setupRunner(t)
 
-		// Logs streamed to a coordinator leave no local log to match, so the
-		// step fails instead of passing unchecked.
-		plan := r.newPlan(t,
-			newStep("1",
-				withCommand("echo all good"),
-				withFailOn(ir.FailOn{Output: []string{"FATAL"}}),
-			),
-		)
-		plan.contextOpts = []runtime.ContextOption{runtime.WithLogWriterFactory(&closeTrackingLogWriterFactory{})}
+		// A step whose logs stream to a coordinator, as on a worker, keeps no
+		// local log, and its output is still matched.
+		for _, tc := range []struct {
+			name   string
+			output string
+			want   ir.Status
+		}{
+			{name: "Match", output: "FATAL", want: ir.Failed},
+			{name: "NoMatch", output: "all good", want: ir.Succeeded},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				r := setupRunner(t)
 
-		result := plan.assertRun(t, ir.Failed)
+				plan := r.newPlan(t,
+					newStep("1",
+						withCommand("echo "+tc.output),
+						withFailOn(ir.FailOn{Output: []string{"FATAL"}}),
+					),
+				)
+				plan.contextOpts = []runtime.ContextOption{runtime.WithLogWriterFactory(&closeTrackingLogWriterFactory{})}
 
-		require.ErrorContains(t, result.nodeByName(t, "1").State().Error, "needs the step's local log")
+				result := plan.assertRun(t, tc.want)
+
+				if tc.want == ir.Failed {
+					require.ErrorContains(t, result.nodeByName(t, "1").State().Error, "output matched fail_on.output")
+				}
+			})
+		}
 	})
 	t.Run("Cancel", func(t *testing.T) {
 		t.Parallel()

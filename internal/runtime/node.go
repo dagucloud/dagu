@@ -205,41 +205,33 @@ func (n *Node) ShouldContinue(ctx context.Context) bool {
 	return n.cacheContinueOnDecision(false)
 }
 
-// errFailOn marks the error of a step whose command succeeded but matched
+// errFailOn marks the error of an attempt whose command succeeded but matched
 // fail_on.
 var errFailOn = errors.New("step failed")
 
-// failOnError returns the error that fails the step when its command
-// succeeded with exitCode but matched fail_on, or nil. It reads only the
-// current attempt's stdout and stderr.
-func (n *Node) failOnError(ctx context.Context, exitCode int) error {
-	failOn := n.Step().FailOn
+// failOnError returns the error that fails an attempt whose command cmd
+// succeeded with exitCode but matched the step's fail_on, or nil.
+func (n *Node) failOnError(cmd executor.Executor, exitCode int) error {
+	step := n.Step()
+	failOn := step.FailOn
+	if len(failOn.ExitCode) == 0 && len(failOn.Output) == 0 {
+		return nil
+	}
+	// An executor that reports the step waiting, as dag.run does for a child
+	// waiting on approval, has no result yet for fail_on to judge.
+	if determiner, ok := cmd.(executor.NodeStatusDeterminer); ok {
+		if status, err := determiner.DetermineNodeStatus(); err == nil && status == ir.NodeWaiting {
+			return nil
+		}
+	}
 	if slices.Contains(failOn.ExitCode, exitCode) {
 		return fmt.Errorf("%w: exit code %d matched fail_on.exit_code", errFailOn, exitCode)
 	}
-	if len(failOn.Output) == 0 {
-		return nil
-	}
-	if err := n.outputs.flushWriters(); err != nil {
-		return fmt.Errorf("failed to flush step output before checking fail_on.output: %w", err)
-	}
-	state := n.State()
-	stdout, stderr := n.outputs.StdoutFile(), n.outputs.StderrFile()
-	// A step whose logs stream to a coordinator keeps no local log to read.
-	// Failing is safer than passing a step that may have matched.
-	for _, logFile := range []string{stdout, stderr} {
-		if _, err := os.Stat(logFile); err != nil {
-			return fmt.Errorf("%w: fail_on.output needs the step's local log: %w", errFailOn, err)
-		}
-	}
-	ok, err := n.logContainsPatternFrom(ctx, failOn.Output, stdout, state.StdoutStart)
-	if err == nil && !ok && stderr != stdout {
-		ok, err = n.logContainsPatternFrom(ctx, failOn.Output, stderr, state.StderrStart)
-	}
+	matched, err := n.outputs.failOnOutputMatched()
 	if err != nil {
 		return fmt.Errorf("failed to check fail_on.output: %w", err)
 	}
-	if ok {
+	if matched {
 		return fmt.Errorf("%w: output matched fail_on.output", errFailOn)
 	}
 	return nil
@@ -1543,16 +1535,12 @@ func (n *Node) Teardown() error {
 // Returns false if no log file exists or no pattern is found.
 // Returns error if there are issues reading the file or invalid regex pattern.
 func (n *Node) LogContainsPattern(ctx context.Context, patterns []string) (bool, error) {
-	return n.logContainsPatternFrom(ctx, patterns, n.outputs.StdoutFile(), 0)
-}
-
-// logContainsPatternFrom is LogContainsPattern for the part of the log file
-// logFilename that starts at offset.
-func (n *Node) logContainsPatternFrom(ctx context.Context, patterns []string, logFilename string, offset int64) (bool, error) {
 	if len(patterns) == 0 {
 		return false, nil
 	}
 
+	// Get the log filename and check if it exists
+	logFilename := n.outputs.StdoutFile()
 	if logFilename == "" {
 		return false, nil
 	}
@@ -1568,11 +1556,6 @@ func (n *Node) logContainsPatternFrom(ctx context.Context, patterns []string, lo
 	defer func() {
 		_ = file.Close()
 	}()
-	if offset > 0 {
-		if _, err := file.Seek(offset, io.SeekStart); err != nil {
-			return false, fmt.Errorf("failed to seek log file: %w", err)
-		}
-	}
 
 	// Get maxOutputSize from DAG configuration
 	var maxOutputSize = defaultMaxOutputSizeBytes
