@@ -336,7 +336,8 @@ func (s *serviceImpl) untrackedItemFile(id string) (SyncItemKind, string, bool) 
 			return "", "", false
 		}
 		extensions = []string{dagYAMLExtension, dagYMLExtension}
-	default:
+	case SyncItemKindFile:
+		// An ID never names a supporting file.
 		return "", "", false
 	}
 	for _, extension := range extensions {
@@ -367,6 +368,8 @@ func (s *serviceImpl) selectorItemID(sel ItemSelector) (string, error) {
 		return path.Join(s.repoWikiDir, wikiPageAssetsDirName, sel.Path), nil
 	case SyncItemKindSkill:
 		return path.Join(skillsDir, sel.Path), nil
+	case SyncItemKindFile, SyncItemKindCalendar, SyncItemKindA2APublishing:
+		fallthrough
 	default:
 		return "", &ValidationError{Field: "kind", Message: fmt.Sprintf("unsupported sync item kind %q", sel.Kind)}
 	}
@@ -448,6 +451,8 @@ func (s *serviceImpl) localTreeItemIDs(kind SyncItemKind, prefix string) []strin
 	case SyncItemKindSkill:
 		base = s.dagsDir
 		rel, ok = prefix, true
+	case SyncItemKindDAG, SyncItemKindFile, SyncItemKindCalendar, SyncItemKindA2APublishing:
+		// No folder of theirs holds items below its top.
 	}
 	if !ok {
 		return nil
@@ -513,9 +518,9 @@ func (c plannedChange) staged(clone *GitClient) bool {
 		return true
 	case ItemOperationDelete:
 		return len(c.replaced) > 0 || clone.FileExists(c.repoPath)
-	default:
-		return false
+	case ItemOperationUnchanged, ItemOperationRestore:
 	}
+	return false
 }
 
 // planChanges checks items against the files on disk and decides what a
@@ -566,7 +571,7 @@ func (s *serviceImpl) planChanges(state *State, items []ItemRevision) ([]planned
 			change.operation = ItemOperationUnchanged
 		case StatusMissing:
 			change.operation = ItemOperationDelete
-		default:
+		case StatusModified, StatusUntracked, StatusConflict:
 			change.operation = ItemOperationWrite
 		}
 
@@ -764,6 +769,8 @@ func (s *serviceImpl) PublishChanges(ctx context.Context, changes ChangeSet) (*C
 			state.Items[item.id] = synced
 		case ItemOperationDelete:
 			delete(state.Items, item.id)
+		case ItemOperationUnchanged, ItemOperationRestore:
+			// The item's state stays as it is.
 		}
 		result.Items = append(result.Items, plannedItem(item, change.operation))
 	}
@@ -819,9 +826,9 @@ func (s *serviceImpl) stageChange(change plannedChange) error {
 			return nil
 		}
 		return s.gitClient.RemoveFile(change.repoPath)
-	default:
-		return nil
+	case ItemOperationUnchanged, ItemOperationRestore:
 	}
+	return nil
 }
 
 // classifyPushError returns err, the failure of a commit and push from
@@ -1170,6 +1177,8 @@ func (s *serviceImpl) pullWouldConflict(state *State, repoItem repoSyncItem, rem
 		return false, nil
 	case StatusConflict:
 		return true, nil
+	case StatusModified, StatusUntracked:
+		// A local edit, compared with the remote's version below.
 	}
 	file, err := s.gitClient.fileAtCommit(repoItem.repoPath, remote)
 	if errors.Is(err, object.ErrFileNotFound) {
