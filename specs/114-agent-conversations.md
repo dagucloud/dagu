@@ -137,8 +137,9 @@ Rules:
 
 An `agent.run` or `harness.run` chat step holds one conversation of its CLI.
 Dagu keeps the conversation with the root DAG-run, in the files that the
-CLI writes and a record of each turn. Between turns, no file of it stays
-where the CLI wrote it.
+CLI writes and a record of each turn. After a turn, no file of it stays
+where the CLI wrote it, unless its removal fails or the host stops during
+the turn; the next turn of the step on that host removes those files.
 
 ```text
 start turn ─▶ place the files ─▶ CLI runs ─┬─ exits on its own ─▶ keep
@@ -176,7 +177,8 @@ Rules:
   transcript holds what a resumed session needs; `file-history` holds
   copies of the files that the agent edited, for an interactive rewind
   only. Dagu never follows a link. What a turn cannot remove, the next turn
-  of the step on the host removes before its CLI starts.
+  of the step on the host removes before its CLI starts. A state folder
+  that a link holds is not removed.
 - The record of a turn holds its prompt and its reply, masked with the
   run's secrets: the result text of `agent.run`, or the stdout of
   `harness.run` up to the step's output limit. It also holds the person
