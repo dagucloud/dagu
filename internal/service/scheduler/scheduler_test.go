@@ -160,7 +160,7 @@ func TestScheduler(t *testing.T) {
 
 		select {
 		case runID := <-runIDCh:
-			// With projects off, the slot's run ID hashes paths.data_dir as
+			// With namespaces off, the slot's run ID hashes paths.data_dir as
 			// v2 does.
 			require.False(t, th.Config.NamespacesEnabled)
 			require.Equal(t, scheduler.GenerateSlotRunID(th.Config.Paths.DataDir, "start-dag", now), runID)

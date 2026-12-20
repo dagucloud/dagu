@@ -677,9 +677,9 @@ type OIDCWorkspaceGrant struct {
 type NamespaceMappingGrant struct {
 	Namespace string `mapstructure:"namespace" json:"namespace" yaml:"namespace"`
 	Role      string `mapstructure:"role" json:"role" yaml:"role"`
-	// Project is the deprecated name of Namespace. Load moves it to
-	// Namespace.
-	Project string `mapstructure:"project" json:"project,omitempty" yaml:"project,omitempty"`
+	// LegacyNamespace holds the deprecated key of Namespace. Load moves it
+	// to Namespace.
+	LegacyNamespace string `mapstructure:"project" json:"project,omitempty" yaml:"project,omitempty"`
 }
 
 const (

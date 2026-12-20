@@ -34,7 +34,7 @@ type coordinatorNamespaces struct {
 	cache *file.NamespaceStoreCache
 
 	mu      sync.Mutex
-	opened  map[dispatch.ProjectScope]openedNamespaceStores
+	opened  map[dispatch.NamespaceScope]openedNamespaceStores
 	opening singleflight.Group
 }
 
@@ -42,20 +42,20 @@ type coordinatorNamespaces struct {
 // some failed to open, retryAt is when they are opened again.
 type openedNamespaceStores struct {
 	source  *file.NamespaceStores
-	stores  *coordinator.ProjectStores
+	stores  *coordinator.NamespaceStores
 	retryAt time.Time
 }
 
 // coordinatorNamespaceSource returns the coordinator's source of the stores
 // that cache holds, or nil while namespaces are off and there is no cache.
-func coordinatorNamespaceSource(cfg *config.Config, cache *file.NamespaceStoreCache) coordinator.ProjectSource {
+func coordinatorNamespaceSource(cfg *config.Config, cache *file.NamespaceStoreCache) coordinator.NamespaceSource {
 	if cache == nil {
 		return nil
 	}
-	return &coordinatorNamespaces{cfg: cfg, cache: cache, opened: make(map[dispatch.ProjectScope]openedNamespaceStores)}
+	return &coordinatorNamespaces{cfg: cfg, cache: cache, opened: make(map[dispatch.NamespaceScope]openedNamespaceStores)}
 }
 
-func (p *coordinatorNamespaces) Stores(ctx context.Context, scope dispatch.ProjectScope) (*coordinator.ProjectStores, error) {
+func (p *coordinatorNamespaces) Stores(ctx context.Context, scope dispatch.NamespaceScope) (*coordinator.NamespaceStores, error) {
 	namespace := p.cache.Default()
 	if scope.ID != "" {
 		var ok bool
@@ -96,17 +96,17 @@ func (p *coordinatorNamespaces) Stores(ctx context.Context, scope dispatch.Proje
 		p.mu.Unlock()
 		return stores, nil
 	})
-	return stores.(*coordinator.ProjectStores), nil
+	return stores.(*coordinator.NamespaceStores), nil
 }
 
-func (p *coordinatorNamespaces) Namespaces() []dispatch.ProjectScope {
+func (p *coordinatorNamespaces) Namespaces() []dispatch.NamespaceScope {
 	defaults := p.cache.Default()
-	var scopes []dispatch.ProjectScope
+	var scopes []dispatch.NamespaceScope
 	held := make(map[string]bool)
 	for _, id := range p.cache.IDs() {
 		held[id] = true
 		if stores, ok := p.cache.Get(id); ok && stores != defaults {
-			scopes = append(scopes, dispatch.ProjectScope{ID: id})
+			scopes = append(scopes, dispatch.NamespaceScope{ID: id})
 		}
 	}
 	// Forget the stores of the namespaces the cache released.
@@ -143,8 +143,8 @@ func (p *coordinatorNamespaces) namespaceName(ctx context.Context, id string) st
 // openCoordinatorStores returns the coordinator stores of the runs that
 // runs records, with the settings of namespace, called name, whose runs they
 // are, and whether every store opened.
-func openCoordinatorStores(ctx context.Context, cfg *config.Config, name string, namespace, runs *file.NamespaceStores) (*coordinator.ProjectStores, bool) {
-	stores := &coordinator.ProjectStores{
+func openCoordinatorStores(ctx context.Context, cfg *config.Config, name string, namespace, runs *file.NamespaceStores) (*coordinator.NamespaceStores, bool) {
+	stores := &coordinator.NamespaceStores{
 		Name:                     name,
 		DAGRunRepository:         runs.DAGRunRepository,
 		LogDir:                   runs.Paths.LogDir,

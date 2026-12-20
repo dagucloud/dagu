@@ -304,7 +304,7 @@ func TestDispatchTaskStore_NamespaceTask(t *testing.T) {
 	require.False(t, has("ops"))
 
 	held := heldTask("held", time.Now().Add(time.Hour))
-	held.Project = dispatch.ProjectScope{ID: "ops", Library: true}
+	held.Namespace = dispatch.NamespaceScope{ID: "ops", Library: true}
 	require.NoError(t, other.Enqueue(ctx, held))
 	assert.True(t, has("ops"), "a held task of the namespace's library")
 	assert.False(t, has("billing"))
@@ -313,7 +313,7 @@ func TestDispatchTaskStore_NamespaceTask(t *testing.T) {
 	assert.Equal(t, held.DAGRunID, found.DAGRunID)
 	assert.Equal(t, held.Target, found.Target)
 
-	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "w", PollerID: "p", Labels: map[string]string{"type": "cpu"}, Projects: true})
+	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "w", PollerID: "p", Labels: map[string]string{"type": "cpu"}, Namespaces: true})
 	require.NoError(t, err)
 	require.NotNil(t, claimed)
 	assert.True(t, has("ops"), "a claimed task")

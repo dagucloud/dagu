@@ -536,14 +536,14 @@ func TestDeleteNamespaceRefusals(t *testing.T) {
 		"DispatchedRun": {reason: "run run-1 of DAG forecast is dispatched to a worker", setup: func(t *testing.T, f *deleteFixture) {
 			require.NoError(t, f.server.DispatchTaskStore.Enqueue(ctx, &dispatch.DispatchTask{
 				DAGRunID: "run-1", Target: "forecast", AttemptID: "attempt-1", AttemptKey: "key-1",
-				Project: dispatch.ProjectScope{ID: f.weather.ID},
+				Namespace: dispatch.NamespaceScope{ID: f.weather.ID},
 			}))
 		}},
 		"LeasedRun": {reason: "held by worker worker-1", setup: func(t *testing.T, f *deleteFixture) {
 			require.NoError(t, f.server.DAGRunLeaseStore.Upsert(ctx, dispatch.DAGRunLease{
 				AttemptKey: "key-1", DAGRun: ir.NewDAGRunRef("forecast", "run-1"), AttemptID: "attempt-1",
 				WorkerID: "worker-1", ClaimedAt: time.Now().UnixMilli(), LastHeartbeatAt: time.Now().UnixMilli(),
-				Project: dispatch.ProjectScope{ID: f.weather.ID, Library: true},
+				Namespace: dispatch.NamespaceScope{ID: f.weather.ID, Library: true},
 			}))
 		}},
 		// A host whose clock is ahead filed the run under the next day.

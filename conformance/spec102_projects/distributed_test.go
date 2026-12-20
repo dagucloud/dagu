@@ -50,7 +50,7 @@ func TestDistributedProjectRuns(t *testing.T) {
 	defer stop()
 
 	in.run(true, nil, "start", "--namespace", "weather", "caller").ExpectExitCode(0)
-	ranOn(t, filepath.Join(markers, "weather"), "@project-"+weatherID)
+	ranOn(t, filepath.Join(markers, "weather"), "@namespace-"+weatherID)
 	in.run(true, nil, "status", "--namespace", "weather", "caller").ExpectExitCode(0)
 	in.run(true, nil, "status", "gpu").ExpectNonZeroExitCode()
 
@@ -58,16 +58,16 @@ func TestDistributedProjectRuns(t *testing.T) {
 	// too, and its status is the project's.
 	require.NoError(t, os.Remove(filepath.Join(markers, "weather")))
 	in.run(true, nil, "start", "--namespace", "weather", "gpu").ExpectExitCode(0)
-	ranOn(t, filepath.Join(markers, "weather"), "@project-"+weatherID)
+	ranOn(t, filepath.Join(markers, "weather"), "@namespace-"+weatherID)
 	in.run(true, nil, "status", "--namespace", "weather", "gpu").ExpectExitCode(0)
 	in.run(true, nil, "status", "gpu").ExpectNonZeroExitCode()
 
 	in.run(true, nil, "start", "--namespace", "weather", library).ExpectExitCode(0)
-	ranOn(t, filepath.Join(markers, "library"), filepath.Join("@project-"+weatherID, "@library"))
+	ranOn(t, filepath.Join(markers, "library"), filepath.Join("@namespace-"+weatherID, "@library"))
 
 	in.run(true, nil, "start", library).ExpectExitCode(0)
 	got := ranOn(t, filepath.Join(markers, "library"), "@library")
-	require.NotContains(t, got, "@project-")
+	require.NotContains(t, got, "@namespace-")
 }
 
 // TestAPIProjectRunOnWorker proves Spec 102 "Distributed Execution" for a
@@ -103,7 +103,7 @@ func TestAPIProjectRunOnWorker(t *testing.T) {
 			code, body := get(t, run+"?project=weather")
 			return code == http.StatusOK && strings.Contains(body, `"statusLabel":"succeeded"`)
 		}, harness.WaitTimeout(t), 100*time.Millisecond)
-		ranOn(t, marker, "@project-"+weatherID)
+		ranOn(t, marker, "@namespace-"+weatherID)
 		code, body = get(t, run)
 		require.Equal(t, http.StatusNotFound, code, body)
 	})
@@ -139,7 +139,7 @@ func TestProjectStepOnWorkerNode(t *testing.T) {
 			code, body := get(t, base+"/dag-runs/fanout/"+started.DagRunID+"?project=weather")
 			return code == http.StatusOK && strings.Contains(body, `"statusLabel":"succeeded"`)
 		}, harness.WaitTimeout(t), 100*time.Millisecond)
-		ranOn(t, marker, "@project-"+weatherID)
+		ranOn(t, marker, "@namespace-"+weatherID)
 	})
 }
 
@@ -288,7 +288,7 @@ func TestQueuedProjectRunOnWorker(t *testing.T) {
 		data, err := os.ReadFile(marker)
 		return err == nil && strings.TrimSpace(string(data)) != ""
 	}, harness.WaitTimeout(t), 100*time.Millisecond, "the queued run did not run on the worker")
-	ranOn(t, marker, "@project-"+weatherID)
+	ranOn(t, marker, "@namespace-"+weatherID)
 	in.run(true, nil, "status", "--namespace", "weather", "gpu").ExpectExitCode(0)
 	in.run(true, nil, "status", "gpu").ExpectNonZeroExitCode()
 }
@@ -306,7 +306,7 @@ func TestOlderWorkerGetsDefaultTasks(t *testing.T) {
 	in.write(t, "namespaces/weather/gpu.yaml", workerDAG(filepath.Join(markers, "weather")))
 	coordinator, _ := startClusterWith(t, in, true, false)
 	require.Eventually(t, func() bool {
-		return strings.Contains(coordinator.Output(), "Worker gets only tasks of the default project's own DAGs")
+		return strings.Contains(coordinator.Output(), "Worker gets only tasks of the default namespace's own DAGs")
 	}, harness.WaitTimeout(t), 100*time.Millisecond, "the coordinator did not log why")
 
 	weather := in.dagu.StartWithEnv(append(slices.Clone(in.env), "DAGU_EXPERIMENTAL_NAMESPACES=true"),
@@ -334,7 +334,7 @@ func TestWorkerRefusesOlderCoordinator(t *testing.T) {
 	t.Cleanup(start.Stop)
 
 	require.Eventually(t, func() bool {
-		return strings.Contains(worker.Output(), "Taking no task from a coordinator that answers without projects")
+		return strings.Contains(worker.Output(), "Taking no task from a coordinator that answers without namespaces")
 	}, harness.WaitTimeout(t), 100*time.Millisecond, "the worker did not log why")
 	require.NoFileExists(t, marker)
 }

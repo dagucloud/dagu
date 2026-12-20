@@ -226,14 +226,14 @@ func moveLegacyGrants(key string, mappings map[string][]NamespaceMappingGrant) (
 	for group, grants := range mappings {
 		for i := range grants {
 			grant := &grants[i]
-			if grant.Project == "" {
+			if grant.LegacyNamespace == "" {
 				continue
 			}
 			if grant.Namespace != "" {
 				return false, fmt.Errorf("%s: a grant of group %q sets namespace and %s; remove %s",
 					key, group, legacyGrantField, legacyGrantField)
 			}
-			grant.Namespace, grant.Project = grant.Project, ""
+			grant.Namespace, grant.LegacyNamespace = grant.LegacyNamespace, ""
 			moved = true
 		}
 	}

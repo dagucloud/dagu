@@ -709,9 +709,9 @@ func TestClientPoll(t *testing.T) {
 	assert.Equal(t, expectedTask.DagRunId, task.DagRunId)
 }
 
-// A worker with projects on takes no task from a coordinator that answers
-// without projects, and polls it no more; a poll without projects, as with
-// projects off, takes its task as before.
+// A worker with namespaces on takes no task from a coordinator that answers
+// without namespaces, and polls it no more; a poll without namespaces, as with
+// namespaces off, takes its task as before.
 func TestClientPollSkipsOlderCoordinators(t *testing.T) {
 	t.Parallel()
 
@@ -724,7 +724,7 @@ func TestClientPollSkipsOlderCoordinators(t *testing.T) {
 	}
 	current := &mockCoordinatorService{
 		pollFunc: func(context.Context, *coordinatorv1.PollRequest) (*coordinatorv1.PollResponse, error) {
-			return &coordinatorv1.PollResponse{Task: &coordinatorv1.Task{DagRunId: "from-current"}, Projects: true}, nil
+			return &coordinatorv1.PollResponse{Task: &coordinatorv1.Task{DagRunId: "from-current"}, Namespaces: true}, nil
 		},
 	}
 	var members []serviceregistry.HostInfo
@@ -739,14 +739,14 @@ func TestClientPollSkipsOlderCoordinators(t *testing.T) {
 	policy.MaxRetries = 3
 
 	for range 5 {
-		task, err := client.Poll(guardedContext(t), policy, &coordinatorv1.PollRequest{WorkerId: "worker", Projects: true})
+		task, err := client.Poll(guardedContext(t), policy, &coordinatorv1.PollRequest{WorkerId: "worker", Namespaces: true})
 		require.NoError(t, err)
 		assert.Equal(t, "from-current", task.GetDagRunId())
 	}
 	assert.LessOrEqual(t, olderPolls.Load(), int32(1))
 
 	olderOnly := coordinator.New(&mockServiceMonitor{members: members[:1]}, coordinator.DefaultConfig())
-	_, err := olderOnly.Poll(guardedContext(t), policy, &coordinatorv1.PollRequest{WorkerId: "worker", Projects: true})
+	_, err := olderOnly.Poll(guardedContext(t), policy, &coordinatorv1.PollRequest{WorkerId: "worker", Namespaces: true})
 	require.Error(t, err)
 	task, err := olderOnly.Poll(guardedContext(t), policy, &coordinatorv1.PollRequest{WorkerId: "worker"})
 	require.NoError(t, err)
@@ -754,7 +754,7 @@ func TestClientPollSkipsOlderCoordinators(t *testing.T) {
 }
 
 // A heartbeat that finds a coordinator older ends a poll of a worker with
-// projects on that waits on it, so the poller does not idle there.
+// namespaces on that waits on it, so the poller does not idle there.
 func TestClientHeartbeatEndsPollOnOlderCoordinator(t *testing.T) {
 	t.Parallel()
 
@@ -779,11 +779,11 @@ func TestClientHeartbeatEndsPollOnOlderCoordinator(t *testing.T) {
 
 	polled := make(chan error, 1)
 	go func() {
-		_, err := client.Poll(guardedContext(t), policy, &coordinatorv1.PollRequest{WorkerId: "worker", Projects: true})
+		_, err := client.Poll(guardedContext(t), policy, &coordinatorv1.PollRequest{WorkerId: "worker", Namespaces: true})
 		polled <- err
 	}()
 	<-polling
-	_, err = client.Heartbeat(guardedContext(t), &coordinatorv1.HeartbeatRequest{WorkerId: "worker", Projects: true})
+	_, err = client.Heartbeat(guardedContext(t), &coordinatorv1.HeartbeatRequest{WorkerId: "worker", Namespaces: true})
 	require.Error(t, err)
 	select {
 	case err := <-polled:
@@ -793,7 +793,7 @@ func TestClientHeartbeatEndsPollOnOlderCoordinator(t *testing.T) {
 	}
 }
 
-// A worker with projects on claims no agent session cleanup from a
+// A worker with namespaces on claims no agent session cleanup from a
 // coordinator it refused, which could not take the cleanup's completion.
 func TestClientClaimsNoCleanupFromRefusedCoordinator(t *testing.T) {
 	t.Parallel()
@@ -808,20 +808,20 @@ func TestClientClaimsNoCleanupFromRefusedCoordinator(t *testing.T) {
 	registry, err := coordinator.NewStaticRegistry([]string{addr})
 	require.NoError(t, err)
 	client := coordinator.New(registry, coordinator.DefaultConfig())
-	_, err = client.Heartbeat(guardedContext(t), &coordinatorv1.HeartbeatRequest{WorkerId: "worker", Projects: true})
+	_, err = client.Heartbeat(guardedContext(t), &coordinatorv1.HeartbeatRequest{WorkerId: "worker", Namespaces: true})
 	require.Error(t, err)
 
 	cleanups, ok := client.(coordinator.AgentSessionCleanupClient)
 	require.True(t, ok)
 	_, err = cleanups.ClaimAgentSessionCleanup(guardedContext(t), &coordinatorv1.ClaimAgentSessionCleanupRequest{WorkerId: "worker"})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no coordinator serves projects")
+	assert.Contains(t, err.Error(), "no coordinator serves namespaces")
 }
 
-// A worker with projects on sends no call for another project's run to a
+// A worker with namespaces on sends no call for another namespace's run to a
 // coordinator it refused, which would look the run up among the default
-// project's runs.
-func TestClientSendsNoProjectCallToRefusedCoordinator(t *testing.T) {
+// namespace's runs.
+func TestClientSendsNoNamespaceCallToRefusedCoordinator(t *testing.T) {
 	t.Parallel()
 
 	var olderHeartbeats, olderStatusCalls atomic.Int32
@@ -837,7 +837,7 @@ func TestClientSendsNoProjectCallToRefusedCoordinator(t *testing.T) {
 	}
 	current := &mockCoordinatorService{
 		heartbeatFunc: func(context.Context, *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error) {
-			return &coordinatorv1.HeartbeatResponse{Projects: true}, nil
+			return &coordinatorv1.HeartbeatResponse{Namespaces: true}, nil
 		},
 		getRunStatusFunc: func(context.Context, *coordinatorv1.GetDAGRunStatusRequest) (*coordinatorv1.GetDAGRunStatusResponse, error) {
 			return &coordinatorv1.GetDAGRunStatusResponse{}, nil
@@ -847,10 +847,10 @@ func TestClientSendsNoProjectCallToRefusedCoordinator(t *testing.T) {
 	require.NoError(t, err)
 	client := coordinator.New(registry, coordinator.DefaultConfig())
 	for olderHeartbeats.Load() == 0 {
-		_, _ = client.Heartbeat(guardedContext(t), &coordinatorv1.HeartbeatRequest{WorkerId: "worker", Projects: true})
+		_, _ = client.Heartbeat(guardedContext(t), &coordinatorv1.HeartbeatRequest{WorkerId: "worker", Namespaces: true})
 	}
 
-	weather := coordinator.InProject(client, dispatch.ProjectScope{ID: "weather"})
+	weather := coordinator.InNamespace(client, dispatch.NamespaceScope{ID: "weather"})
 	for range 5 {
 		_, err := weather.GetDAGRunStatus(guardedContext(t), "forecast", "run-1", nil)
 		require.NoError(t, err)
@@ -858,7 +858,7 @@ func TestClientSendsNoProjectCallToRefusedCoordinator(t *testing.T) {
 	assert.Zero(t, olderStatusCalls.Load())
 }
 
-// A client for a worker's attempt of another project names that attempt in
+// A client for a worker's attempt of another namespace names that attempt in
 // its run status reads, so the coordinator can check the caller's lease.
 func TestClientInAttemptSendsCallerWithStatusRead(t *testing.T) {
 	t.Parallel()
@@ -873,7 +873,7 @@ func TestClientInAttemptSendsCallerWithStatusRead(t *testing.T) {
 	registry, err := coordinator.NewStaticRegistry(startMockServers(t, service))
 	require.NoError(t, err)
 	run := coordinator.WorkerAttempt{
-		WorkerID: "worker-1", AttemptKey: "key-1", AttemptID: "attempt-1", Project: dispatch.ProjectScope{ID: "weather"},
+		WorkerID: "worker-1", AttemptKey: "key-1", AttemptID: "attempt-1", Namespace: dispatch.NamespaceScope{ID: "weather"},
 	}
 	client := coordinator.InAttempt(coordinator.New(registry, coordinator.DefaultConfig()), run)
 
@@ -2638,7 +2638,7 @@ func TestClientGetDAGRunStatusKeepsAnsweredError(t *testing.T) {
 // A lookup that no coordinator can serve now reports the coordinator
 // unavailable, so a caller can tell an unknown status from one the
 // coordinator refused. A restarted coordinator answers Unavailable for a
-// project until the project's stores open. A caller's deadline that passes
+// namespace until the namespace's stores open. A caller's deadline that passes
 // before any coordinator answers also reports it unavailable, whether it
 // ends a call or stops the client from trying the next coordinator.
 func TestClientGetDAGRunStatusReportsUnavailableCoordinator(t *testing.T) {
@@ -2652,7 +2652,7 @@ func TestClientGetDAGRunStatusReportsUnavailableCoordinator(t *testing.T) {
 
 	storesNotOpen := &mockCoordinatorService{
 		getRunStatusFunc: func(context.Context, *coordinatorv1.GetDAGRunStatusRequest) (*coordinatorv1.GetDAGRunStatusResponse, error) {
-			return nil, status.Error(codes.Unavailable, "project p1 is not registered, or its stores are not open yet")
+			return nil, status.Error(codes.Unavailable, "namespace p1 is not registered, or its stores are not open yet")
 		},
 	}
 	opening, openingAddr := startMockServer(t, storesNotOpen)
@@ -2676,7 +2676,7 @@ func TestClientGetDAGRunStatusReportsUnavailableCoordinator(t *testing.T) {
 	tests := []struct {
 		name    string
 		members []serviceregistry.HostInfo
-		scope   dispatch.ProjectScope
+		scope   dispatch.NamespaceScope
 		// deadline, when set, bounds the lookup.
 		deadline time.Duration
 	}{
@@ -2689,9 +2689,9 @@ func TestClientGetDAGRunStatusReportsUnavailableCoordinator(t *testing.T) {
 			members: []serviceregistry.HostInfo{{Host: host, Port: port, Status: serviceregistry.ServiceStatusActive}},
 		},
 		{
-			name:    "project stores not open",
+			name:    "namespace stores not open",
 			members: []serviceregistry.HostInfo{{Host: openingHost, Port: openingPort, Status: serviceregistry.ServiceStatusActive}},
-			scope:   dispatch.ProjectScope{ID: "p1"},
+			scope:   dispatch.NamespaceScope{ID: "p1"},
 		},
 		{
 			name: "no coordinator registered",
@@ -2706,7 +2706,7 @@ func TestClientGetDAGRunStatusReportsUnavailableCoordinator(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			client := coordinator.InProject(coordinator.New(&mockServiceMonitor{members: tt.members}, coordinator.DefaultConfig()), tt.scope)
+			client := coordinator.InNamespace(coordinator.New(&mockServiceMonitor{members: tt.members}, coordinator.DefaultConfig()), tt.scope)
 			ctx := guardedContext(t)
 			callCtx := ctx
 			if tt.deadline > 0 {

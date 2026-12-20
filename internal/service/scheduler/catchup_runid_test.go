@@ -185,8 +185,8 @@ func TestGenerateSlotRunID(t *testing.T) {
 }
 
 // v2 hashes paths.data_dir into each slot's run ID. Migration moves a
-// project's runs under <data_dir>/projects/<name>/, and the registry seeds the
-// default project and each migrated one with paths.data_dir, so a slot that
+// namespace's runs under <data_dir>/namespaces/<name>/, and the registry seeds the
+// default namespace and each migrated one with paths.data_dir, so a slot that
 // ran on v2 keeps its run ID and is refused as a duplicate after the upgrade.
 func TestSlotRunIDAcrossMigration(t *testing.T) {
 	t.Parallel()
@@ -217,7 +217,7 @@ func TestSlotRunIDAcrossMigration(t *testing.T) {
 				CreateAttempt(ctx, dag, slot, ranID, persis.DAGRunCreateAttemptOptions{})
 			require.NoError(t, err)
 
-			// Migration registers the project and moves its runs.
+			// Migration registers the namespace and moves its runs.
 			cfg.NamespacesEnabled = true
 			registered, err := register(ctx, namespaceregistry.New(cfg.Paths.DataDir))
 			require.NoError(t, err)
@@ -237,9 +237,9 @@ func TestSlotRunIDAcrossMigration(t *testing.T) {
 	}
 }
 
-// A new project is seeded with its ID, so its slots never take the run IDs of
-// a DAG of the same name in the default project.
-func TestNewProjectSlotRunID(t *testing.T) {
+// A new namespace is seeded with its ID, so its slots never take the run IDs of
+// a DAG of the same name in the default namespace.
+func TestNewNamespaceSlotRunID(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	reg := namespaceregistry.New(t.TempDir())

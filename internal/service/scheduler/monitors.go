@@ -17,7 +17,7 @@ import (
 	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
 )
 
-func newNotificationMonitor(cfg *config.Config, deps Dependencies, projectName string, displayName func() string) *chatbridge.NotificationMonitor {
+func newNotificationMonitor(cfg *config.Config, deps Dependencies, namespaceName string, displayName func() string) *chatbridge.NotificationMonitor {
 	if deps.NotificationStore == nil || deps.NotificationState == nil {
 		return nil
 	}
@@ -27,7 +27,7 @@ func newNotificationMonitor(cfg *config.Config, deps Dependencies, projectName s
 	}
 	service := newNotificationService(cfg, deps.NotificationStore, deps.DAGRepository, deps.DAGRunRepository,
 		notificationservice.WithConnections(deps.NotificationConnections),
-		notificationservice.WithProject(projectName),
+		notificationservice.WithProject(namespaceName),
 		notificationservice.WithProjectDisplayName(displayName))
 	return chatbridge.NewNotificationMonitor(
 		deps.EventService,
@@ -58,7 +58,7 @@ func newNotificationService(
 	return notificationservice.New(store, dagRepository, append(base, opts...)...)
 }
 
-func newIncidentMonitor(cfg *config.Config, deps Dependencies, projectID, projectName string) *chatbridge.NotificationMonitor {
+func newIncidentMonitor(cfg *config.Config, deps Dependencies, namespaceID, namespaceName string) *chatbridge.NotificationMonitor {
 	if deps.IncidentStore == nil || deps.IncidentState == nil {
 		return nil
 	}
@@ -77,7 +77,7 @@ func newIncidentMonitor(cfg *config.Config, deps Dependencies, projectID, projec
 		}),
 		incidentservice.WithPublicURL(cfg.Server.PublicURL),
 		incidentservice.WithProjectsEnabled(cfg.NamespacesEnabled),
-		incidentservice.WithProject(projectID, projectName),
+		incidentservice.WithProject(namespaceID, namespaceName),
 	)
 	monitorConfig := chatbridge.DefaultNotificationMonitorConfig()
 	monitorConfig.UrgentWindow = time.Second

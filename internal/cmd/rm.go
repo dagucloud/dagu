@@ -316,7 +316,7 @@ func ensureNoActiveRuns(ctx *Context, dagName string, library bool) error {
 	// not block it. Every namespace runs the shared library files.
 	namespaceID := ctx.dispatchNamespace().ID
 	for _, run := range runs {
-		if run.Status.IsActive() && (library || run.Project.ID == namespaceID) && (run.DAGRun.Name == dagName || run.Root.Name == dagName) {
+		if run.Status.IsActive() && (library || run.Namespace.ID == namespaceID) && (run.DAGRun.Name == dagName || run.Root.Name == dagName) {
 			return fmt.Errorf("cannot delete definition for %q: DAG has active distributed run (run-id=%s)", dagName, run.DAGRun.ID)
 		}
 	}

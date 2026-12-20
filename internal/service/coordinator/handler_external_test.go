@@ -365,7 +365,7 @@ func (s *claimReleaseStore) ListBundleDigests(context.Context) ([]string, error)
 	return nil, nil
 }
 
-func (s *claimReleaseStore) CountOutstandingByQueue(context.Context, dispatch.ProjectScope, string, time.Duration) (int, error) {
+func (s *claimReleaseStore) CountOutstandingByQueue(context.Context, dispatch.NamespaceScope, string, time.Duration) (int, error) {
 	return 0, nil
 }
 
@@ -437,7 +437,7 @@ func (s *pollingDispatchStore) ListBundleDigests(context.Context) ([]string, err
 	return nil, nil
 }
 
-func (s *pollingDispatchStore) CountOutstandingByQueue(context.Context, dispatch.ProjectScope, string, time.Duration) (int, error) {
+func (s *pollingDispatchStore) CountOutstandingByQueue(context.Context, dispatch.NamespaceScope, string, time.Duration) (int, error) {
 	return 0, nil
 }
 

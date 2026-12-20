@@ -24,9 +24,9 @@ import (
 )
 
 // runDirs returns the log and artifact directories of the runs that the
-// scheduler queues: the default project's, where its stores open.
+// scheduler queues: the default namespace's, where its stores open.
 func runDirs(cfg *config.Config) (logDir, artifactDir string) {
-	// The default project always resolves.
+	// The default namespace always resolves.
 	p, _ := persisfile.NamespaceStorePaths(cfg, namespace.DefaultName)
 	return p.LogDir, p.ArtifactDir
 }
