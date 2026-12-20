@@ -5,11 +5,11 @@ package cmd
 
 import (
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -51,7 +51,7 @@ func TestCloudReportDAGsListUppercaseExtensions(t *testing.T) {
 	require.NoError(t, err)
 
 	found, err := helper.DAGRepository.Locate(t.Context(), "etl")
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, persis.ErrDAGNotFound) {
 		assert.Empty(t, files)
 		return
 	}
