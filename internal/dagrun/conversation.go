@@ -87,8 +87,8 @@ type KeepTurnRequest struct {
 	// TurnID is the ID of the active turn.
 	TurnID string
 	// Files holds the files that the turn added or changed, each named
-	// once. KeepTurn reads each Data to its end, in order, so the readers
-	// may share one stream.
+	// once. KeepTurn reads the Data in order, and each to its end when it
+	// succeeds, so the readers may share one stream.
 	Files []ConversationFileUpdate
 	// Turn is the turn's record. KeepTurn sets its Number, and its TurnID,
 	// DAGRun, AttemptID, Step, and StartedAt from the active turn.

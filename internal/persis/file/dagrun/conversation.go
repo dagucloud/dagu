@@ -67,8 +67,9 @@ type ConversationStore struct {
 	maxSize int64
 }
 
-// NewConversationStore returns the conversation store of the runs of runs.
-// The files of one conversation hold at most maxSize bytes.
+// NewConversationStore returns a store that keeps conversations in the
+// directories of the runs of runs. The files of one conversation hold at
+// most maxSize bytes.
 func NewConversationStore(runs *Store, maxSize int64) *ConversationStore {
 	return &ConversationStore{runs: runs, maxSize: maxSize}
 }
