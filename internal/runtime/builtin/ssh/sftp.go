@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
@@ -385,8 +386,8 @@ func (e *sftpExecutor) downloadDir(ctx context.Context, sftpClient *sftp.Client,
 	// once the walk is over, deepest first, after their entries are written.
 	var dirs []dirMode
 	defer func() {
-		for i := len(dirs) - 1; i >= 0; i-- {
-			if err := os.Chmod(dirs[i].path, dirs[i].mode); err != nil {
+		for _, dir := range slices.Backward(dirs) {
+			if err := os.Chmod(dir.path, dir.mode); err != nil {
 				logger.Warn(ctx, "Failed to set local directory permissions", tag.Error(err))
 			}
 		}
