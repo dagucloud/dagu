@@ -225,6 +225,11 @@ func (d *dagInventory) relist(ctx context.Context, dags []projectDAG, ok bool, n
 	fingerprints := make(map[fileStamp]string, len(dags))
 	entries := make([]inventoryEntry, 0, len(dags))
 	for _, dag := range dags {
+		if ctx.Err() != nil {
+			// A report stopped mid-listing lists again next time.
+			d.listedAt = time.Time{}
+			return
+		}
 		if !keptName(dag.file.Name) || !keptName(dag.file.FileName) {
 			continue
 		}

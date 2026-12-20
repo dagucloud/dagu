@@ -380,7 +380,13 @@ func (r *Reporter) pollEvents(ctx context.Context, level config.ReportLevel, due
 		return false
 	}
 	early := r.last.kind == outcomeNone || r.last.kind == outcomeAccepted
-	return r.events.poll(ctx, creds.ServerID, due || early) && early
+	more := r.events.poll(ctx, creds.ServerID, due || early)
+	if !r.events.reports() {
+		// A lease lost, even if taken again before the next report, leaves
+		// what Dagu Console holds of the DAGs unknown.
+		r.inventory.forget()
+	}
+	return more && early
 }
 
 // outcome classifies a report so that each change is logged once.

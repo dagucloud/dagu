@@ -129,6 +129,12 @@ func TestInventoryFingerprintCache(t *testing.T) {
 	assert.Nil(t, d.listed, "a file changed since its listing drops the listing")
 	assert.True(t, d.listedAt.IsZero(), "and the next report lists again")
 
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	d.relist(stopped, unprojected(writeDAG(t, dir, "etl", "steps:\n  - run: twelve\n")), true, testClockStart)
+	assert.Nil(t, d.listed, "a report stopped mid-listing lists nothing")
+	assert.True(t, d.listedAt.IsZero())
+
 	require.NoError(t, os.Remove(changed.Path))
 	gone := changed
 	gone.ModTime = gone.ModTime.Add(time.Second)
@@ -244,20 +250,36 @@ func TestInventoryAcrossProjects(t *testing.T) {
 	assert.False(t, ok)
 }
 
-// A level below runs, even one no report is sent at, forgets what Dagu
-// Console holds, so the next report at runs sends the DAGs whole.
-func TestInventoryForgottenBelowRuns(t *testing.T) {
+// A level below runs, even one no report is sent at, and a lost event
+// lease, even one taken again before the next report, forget what Dagu
+// Console holds, so the next report that may list the DAGs sends them whole.
+func TestInventoryForgotten(t *testing.T) {
 	t.Parallel()
 
-	m := chosenLevel(t)
-	require.NoError(t, m.SetLevel(t.Context(), config.ReportHealth))
-	r := newReporter(nil, nil, m)
-	r.inventory = dagInventory{listed: &inventory{digest: "d"}, listedAt: testClockStart, held: "d", heldBy: "srv-1",
+	held := dagInventory{listed: &inventory{digest: "d"}, listedAt: testClockStart, held: "d", heldBy: "srv-1",
 		heldAt: testClockStart}
 
-	r.readLevel(t.Context())
-
-	assert.Equal(t, dagInventory{}, r.inventory)
+	t.Run("below runs", func(t *testing.T) {
+		t.Parallel()
+		m := chosenLevel(t)
+		require.NoError(t, m.SetLevel(t.Context(), config.ReportHealth))
+		r := newReporter(nil, nil, m)
+		r.inventory = held
+		r.readLevel(t.Context())
+		assert.Equal(t, dagInventory{}, r.inventory)
+	})
+	t.Run("lease lost", func(t *testing.T) {
+		t.Parallel()
+		dir := newEventDir(t)
+		holder := filemonitor.NewLease(dir.stateFile, nil)
+		require.NoError(t, holder.TryLock())
+		t.Cleanup(func() { _ = holder.Unlock() })
+		r := newReporter(newFakeConsole(t).credentials, nil, fixedLevel(config.ReportRuns))
+		r.events = newEventFeed(dir.events(), nil)
+		r.inventory = held
+		r.pollEvents(t.Context(), config.ReportRuns, true)
+		assert.Equal(t, dagInventory{}, r.inventory)
+	})
 }
 
 // inventoryReport is the part of a report about the DAGs.
