@@ -113,13 +113,18 @@ Rules:
 Rules:
 
 - `pull` with `mode: apply` pulls the branch as the git sync page does.
+- A pull keeps the local deletion of a tracked item, as it keeps a local
+  edit: while the branch holds the version last synced, the item stays
+  `missing`, and when the branch changed it since, in content or execute
+  bit, the item becomes a deletion in conflict. A pull therefore keeps the
+  listed deletions of a call refused with `remote_ahead`.
 - `pull` with `mode: preview` fetches the branch and lists the items the
   remote changed since the clone's commit, each marked when the pull would
   keep it as a conflict: a local edit that differs from the remote version
-  in content or execute bit, or that the remote deleted. A missing item is
-  restored, not a conflict. It also lists each file of the branch that is
-  missing locally, which the pull writes though the branch did not change
-  it. It changes no local file.
+  in content or execute bit, or that the remote deleted, and a local
+  deletion of an item the remote changed. It also lists each file of the
+  branch that no local item holds or deletes, which the pull writes though
+  the branch did not change it. It changes no local file.
 - Until a pull completes, a preview reports `firstPull: true` and lists no
   items: only a pull clones the branch, and a pull that cloned it and then
   failed synced nothing.

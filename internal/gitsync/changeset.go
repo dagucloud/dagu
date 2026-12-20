@@ -131,7 +131,9 @@ type PullPreview struct {
 	Repository   string
 	HeadCommit   string
 	RemoteCommit string
-	// Items are the items the remote changed since the last pull.
+	// Items are the items the remote changed since the last pull, and
+	// those whose files the pull writes because they are missing here
+	// without a pending deletion.
 	Items []IncomingItem
 	// InventoriesChange reports that the pull would change the node
 	// inventories to match the inventory file of the branch.
@@ -195,6 +197,16 @@ func shortCommit(hash string) string {
 	return hash
 }
 
+// itemRead is how much of an item's file readLocalItem keeps.
+type itemRead int
+
+const (
+	// readRevision hashes the file without keeping its content.
+	readRevision itemRead = iota
+	// readContent keeps the file's content too.
+	readContent
+)
+
 // localItem is an item as its file on disk is now.
 type localItem struct {
 	id string
@@ -205,8 +217,10 @@ type localItem struct {
 	extension string
 	filePath  string
 	status    SyncStatus
-	// content, info, and checkedAt are the file as read, nil for a missing
-	// item. checkedAt precedes the read.
+	// hash, info, and checkedAt are the file as read, empty for a missing
+	// item, and content is the file read with readContent. checkedAt
+	// precedes the read.
+	hash       string
 	content    []byte
 	info       os.FileInfo
 	checkedAt  time.Time
@@ -225,35 +239,32 @@ func (item *localItem) conflictCommit() string {
 	if r == nil {
 		return ""
 	}
-	if r.Status == StatusConflict || (r.Status == StatusMissing && r.PreviousStatus == string(StatusConflict)) {
+	if r.inConflict() {
 		return r.RemoteCommit
 	}
 	return ""
 }
 
-// contentRevision returns the revision of content with the execute bit
-// executable.
-func contentRevision(content []byte, executable bool) string {
-	revision := ComputeContentHash(content)
+// fileRevision returns the revision of content whose hash is hash, with the
+// execute bit executable.
+func fileRevision(hash string, executable bool) string {
+	revision := hash
 	if executable {
 		revision += executableRevisionSuffix
 	}
 	return revision
 }
 
-// readLocalItem reads the item id from disk, without changing state. It
-// returns nil for an ID that names no item: no file, and no record of one.
-// The caller holds mu.
-func (s *serviceImpl) readLocalItem(state *State, id string) (*localItem, error) {
+// readLocalItem reads the item id from disk, as much as read says, without
+// changing state. It returns nil for an ID that names no item: no file, and
+// no record of one. The caller holds mu.
+func (s *serviceImpl) readLocalItem(state *State, id string, read itemRead) (*localItem, error) {
 	item := &localItem{id: id}
 	if recorded := state.Items[id]; recorded != nil {
 		copied := *recorded
 		item.recorded = &copied
 		item.extension = s.syncItemFileExtension(id, &copied)
-		item.kind = copied.Kind
-		if item.kind == "" {
-			item.kind = SyncItemKindForID(id)
-		}
+		item.kind = itemKind(state, id)
 	} else {
 		kind, extension, ok := s.untrackedItemFile(id)
 		if !ok {
@@ -268,7 +279,14 @@ func (s *serviceImpl) readLocalItem(state *State, id string) (*localItem, error)
 	item.filePath = filePath
 
 	item.checkedAt = time.Now()
-	content, info, err := s.readItemFileInfo(id, item.kind, filePath)
+	if read == readContent {
+		item.content, item.info, err = s.readItemFileInfo(id, item.kind, filePath)
+		if err == nil {
+			item.hash = ComputeContentHash(item.content)
+		}
+	} else {
+		item.hash, item.info, err = s.hashItemFileInfo(id, item.kind, filePath)
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		if item.recorded == nil || item.recorded.Status == StatusUntracked {
 			return nil, nil
@@ -280,25 +298,33 @@ func (s *serviceImpl) readLocalItem(state *State, id string) (*localItem, error)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read sync item %q: %w", id, err)
 	}
-	item.content, item.info = content, info
 	syncedExecutable := item.recorded != nil && item.recorded.LastSyncedExecutable
-	item.executable = isFileKind(item.kind) && executableMode(info.Mode(), syncedExecutable)
-	item.revision = contentRevision(content, item.executable)
+	item.executable = isFileKind(item.kind) && executableMode(item.info.Mode(), syncedExecutable)
+	item.revision = fileRevision(item.hash, item.executable)
 
 	r := item.recorded
 	switch {
 	case r == nil || r.Status == StatusUntracked:
 		item.status = StatusUntracked
-	case r.Status == StatusConflict || (r.Status == StatusMissing && r.PreviousStatus == string(StatusConflict)):
+	case r.inConflict():
 		// A conflict whose file was deleted and written again is still one.
 		item.status = StatusConflict
-	case ComputeContentHash(content) == r.LastSyncedHash &&
+	case item.hash == r.LastSyncedHash &&
 		(!isFileKind(item.kind) || item.executable == r.LastSyncedExecutable):
 		item.status = StatusSynced
 	default:
 		item.status = StatusModified
 	}
 	return item, nil
+}
+
+// itemKind returns the kind of the item id: the kind state records for it,
+// or the kind its ID names.
+func itemKind(state *State, id string) SyncItemKind {
+	if recorded := state.Items[id]; recorded != nil && recorded.Kind != "" {
+		return recorded.Kind
+	}
+	return SyncItemKindForID(id)
 }
 
 // untrackedItemFile returns the kind and extension of the local file that
@@ -429,7 +455,7 @@ func (s *serviceImpl) Items(ctx context.Context, selectors []ItemSelector) ([]It
 
 	views := make([]ItemView, 0, len(ids))
 	for _, id := range ids {
-		item, err := s.readLocalItem(state, id)
+		item, err := s.readLocalItem(state, id, readRevision)
 		if err != nil {
 			return nil, err
 		}
@@ -550,7 +576,7 @@ func (s *serviceImpl) planChanges(state *State, items []ItemRevision) ([]planned
 	changes := make([]plannedChange, 0, len(items))
 	var stale []ItemView
 	for _, pinned := range items {
-		item, err := s.checkedLocalItem(state, pinned, seen)
+		item, err := s.checkedLocalItem(state, pinned, seen, readContent)
 		if err != nil {
 			return nil, err
 		}
@@ -608,11 +634,11 @@ func (s *serviceImpl) planChanges(state *State, items []ItemRevision) ([]planned
 	return changes, nil
 }
 
-// checkedLocalItem reads the item that pinned names, after checking that
-// its ID is a normalized item ID listed once. An item read as deleted that
-// neither a file nor state holds any longer, as after another publish of
-// its deletion, is synced.
-func (s *serviceImpl) checkedLocalItem(state *State, pinned ItemRevision, seen map[string]struct{}) (*localItem, error) {
+// checkedLocalItem reads the item that pinned names, as much as read says,
+// after checking that its ID is a normalized item ID listed once. An item
+// read as deleted that neither a file nor state holds any longer, as after
+// another publish of its deletion, is synced.
+func (s *serviceImpl) checkedLocalItem(state *State, pinned ItemRevision, seen map[string]struct{}, read itemRead) (*localItem, error) {
 	id := pinned.ID
 	if strings.TrimSpace(id) == "" {
 		return nil, &ValidationError{Field: "items", Message: "sync item ID cannot be empty"}
@@ -624,10 +650,7 @@ func (s *serviceImpl) checkedLocalItem(state *State, pinned ItemRevision, seen m
 	if pinned.Revision == "" {
 		return nil, &ValidationError{Field: id, Message: "revision is required"}
 	}
-	kind := SyncItemKindForID(id)
-	if recorded := state.Items[id]; recorded != nil && recorded.Kind != "" {
-		kind = recorded.Kind
-	}
+	kind := itemKind(state, id)
 	normalized, err := normalizeItemID(id, kind)
 	if err != nil {
 		return nil, err
@@ -635,7 +658,7 @@ func (s *serviceImpl) checkedLocalItem(state *State, pinned ItemRevision, seen m
 	if normalized != id {
 		return nil, &InvalidDAGIDError{DAGID: id, Reason: fmt.Sprintf("must be normalized as %q", normalized)}
 	}
-	item, err := s.readLocalItem(state, id)
+	item, err := s.readLocalItem(state, id, read)
 	if err != nil {
 		return nil, err
 	}
@@ -766,7 +789,7 @@ func (s *serviceImpl) PublishChanges(ctx context.Context, changes ChangeSet) (*C
 		item := change.item
 		switch change.operation {
 		case ItemOperationWrite:
-			synced := s.newSyncedItemState(item.kind, item.extension, base, ComputeContentHash(item.content), item.executable)
+			synced := s.newSyncedItemState(item.kind, item.extension, base, item.hash, item.executable)
 			updateStatCache(synced, item.info, item.checkedAt)
 			state.Items[item.id] = synced
 		case ItemOperationDelete:
@@ -927,7 +950,7 @@ func (s *serviceImpl) DiscardItems(ctx context.Context, items []ItemRevision, dr
 	var stale []ItemView
 	var dagIDs []string
 	for _, pinned := range items {
-		item, err := s.checkedLocalItem(state, pinned, seen)
+		item, err := s.checkedLocalItem(state, pinned, seen, readContent)
 		if err != nil {
 			return nil, err
 		}
@@ -977,7 +1000,7 @@ func (s *serviceImpl) DiscardItems(ctx context.Context, items []ItemRevision, dr
 	// overwritten.
 	err = s.withDAGLocks(ctx, SyncItemKindDAG, func() error {
 		for _, pinned := range items {
-			now, err := s.checkedLocalItem(state, pinned, map[string]struct{}{})
+			now, err := s.checkedLocalItem(state, pinned, map[string]struct{}{}, readRevision)
 			if err != nil {
 				return err
 			}
@@ -1071,9 +1094,9 @@ func (s *serviceImpl) PreviewPull(ctx context.Context) (*PullPreview, error) {
 		}
 		preview.Items = append(preview.Items, IncomingItem{ID: repoItem.id, Conflict: conflict})
 	}
-	// A pull also writes each file of the branch that is missing here, as
-	// after a local deletion or a pull whose local sync failed, though the
-	// branch did not change it.
+	// A pull also writes each file of the branch that no local item holds
+	// or deletes, as after a pull whose local sync failed or a forgotten
+	// deletion, though the branch did not change it.
 	tracked, err := s.gitClient.ListTrackedFiles()
 	if err != nil {
 		return nil, err
@@ -1097,10 +1120,15 @@ func (s *serviceImpl) PreviewPull(ctx context.Context) (*PullPreview, error) {
 }
 
 // missingLocally reports whether the item of repoItem has no local file
-// under any extension it may have, which a pull then writes.
+// under any extension it may have and no pending deletion, so a pull
+// writes its file.
 func (s *serviceImpl) missingLocally(state *State, repoItem repoSyncItem) bool {
 	extensions := []string{repoItem.extension}
 	if recorded := state.Items[repoItem.id]; recorded != nil {
+		if recorded.Status != StatusUntracked && s.syncedAtConfiguredPath(state) {
+			// A pull keeps the deletion of a tracked file pending.
+			return false
+		}
 		extensions = []string{s.syncItemFileExtension(repoItem.id, recorded)}
 	} else if repoItem.kind == SyncItemKindDAG {
 		extensions = []string{dagYAMLExtension, dagYMLExtension}
@@ -1143,27 +1171,34 @@ func (s *serviceImpl) underSyncPath(repoPath string) bool {
 
 // pullWouldConflict reports whether a pull of remote keeps the item as a
 // conflict, as a pull decides it: a local edit that differs from the
-// remote's version, in content or execute bit, or that the remote deleted.
+// remote's version, in content or execute bit, or that the remote deleted,
+// and a local deletion of an item the remote changed since its last sync.
 func (s *serviceImpl) pullWouldConflict(state *State, repoItem repoSyncItem, remote string) (bool, error) {
-	item, err := s.readLocalItem(state, repoItem.id)
+	item, err := s.readLocalItem(state, repoItem.id, readRevision)
 	if err != nil || item == nil {
 		return false, err
 	}
 	switch item.status {
-	case StatusSynced, StatusMissing:
-		// A pull writes the remote version over an unedited file and in
-		// place of a missing one.
+	case StatusSynced:
+		// A pull writes the remote version over an unedited file.
 		return false, nil
 	case StatusConflict:
 		return true, nil
+	case StatusMissing:
+		if !s.syncedAtConfiguredPath(state) {
+			// A pull restores the file of an item synced from another path
+			// and keeps the deletion of any other.
+			return false, nil
+		}
 	case StatusModified, StatusUntracked:
-		// A local edit, compared with the remote's version below.
+		// A local change, compared with the remote's version below.
 	}
 	file, err := s.gitClient.fileAtCommit(repoItem.repoPath, remote)
 	if errors.Is(err, object.ErrFileNotFound) {
-		// A pull keeps a tracked edit of a deleted file as a conflict and
-		// leaves an untracked file alone.
-		return item.status != StatusUntracked, nil
+		// A pull keeps a tracked edit of a deleted file as a conflict,
+		// forgets an item deleted on both sides, and leaves an untracked
+		// file alone.
+		return item.status == StatusModified, nil
 	}
 	if err != nil {
 		return false, err
@@ -1172,7 +1207,14 @@ func (s *serviceImpl) pullWouldConflict(state *State, repoItem repoSyncItem, rem
 	if err != nil {
 		return false, err
 	}
-	if content != string(item.content) {
+	remoteHash := ComputeContentHash([]byte(content))
+	remoteExecutable := file.Mode == filemode.Executable
+	if item.status == StatusMissing {
+		synced := item.recorded
+		return remoteHash != synced.LastSyncedHash ||
+			(isFileKind(item.kind) && remoteExecutable != synced.LastSyncedExecutable), nil
+	}
+	if remoteHash != item.hash {
 		return true, nil
 	}
 	if !isFileKind(item.kind) {
@@ -1180,7 +1222,6 @@ func (s *serviceImpl) pullWouldConflict(state *State, repoItem repoSyncItem, rem
 	}
 	// As in a pull, only a synced baseline knows the bit where file modes
 	// do not keep it, as on Windows; otherwise the remote's counts.
-	remoteExecutable := file.Mode == filemode.Executable
 	fallback := remoteExecutable
 	if item.recorded != nil && item.recorded.LastSyncedHash != "" {
 		fallback = item.recorded.LastSyncedExecutable

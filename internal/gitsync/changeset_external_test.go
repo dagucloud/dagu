@@ -127,6 +127,70 @@ func TestPublishChangesRemoteAheadThenPull(t *testing.T) {
 	assert.Equal(t, result.Commit, env.remoteHead(t).Hash.String())
 }
 
+// A pull keeps the deletion of a renamed item pending, so the rename that
+// remote_ahead refused publishes after the pull it asks for. The remote's
+// new file has the renamed item's content, which must not pass for a move
+// of the item either.
+func TestPublishChangesRenameAfterRemoteAhead(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t)
+	require.NoError(t, os.Rename(filepath.Join(env.dagsDir, "a.yaml"), filepath.Join(env.dagsDir, "c.yaml")))
+	items := env.revisions(t, "a", "c")
+	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "d.yaml", "steps: []\n", "add d")
+	env.push(t)
+	_, err := env.svc.PublishChanges(env.ctx, gitsync.ChangeSet{Items: items, Message: "Rename a to c"})
+	_, ok := errors.AsType[*gitsync.RemoteAheadError](err)
+	require.True(t, ok, "error = %v", err)
+
+	_, err = env.svc.Pull(env.ctx)
+	require.NoError(t, err)
+	assert.NoFileExists(t, filepath.Join(env.dagsDir, "a.yaml"))
+	result, err := env.svc.PublishChanges(env.ctx, gitsync.ChangeSet{Items: items, Message: "Rename a to c"})
+
+	require.NoError(t, err)
+	require.True(t, result.Committed)
+	assertPullExternalHeadFileMissing(t, env.remoteRepo, "a.yaml")
+	assert.Equal(t, "steps: []\n", pullExternalFileContent(t, env.remoteRepo, "c.yaml"))
+}
+
+// A pull keeps the local deletion of a file the remote edited as a
+// conflict, which neither a publish without its resolution nor a delete
+// without force pushes over the remote edit.
+func TestPullKeepsDeletionOfRemoteEditAsConflict(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t)
+	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "a.yaml")))
+	items := env.revisions(t, "a")
+	remote := commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "a.yaml", "steps: [remote edit]\n", "remote edit")
+	env.push(t)
+
+	result, err := env.svc.Pull(env.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a"}, result.Conflicts)
+	assert.NoFileExists(t, filepath.Join(env.dagsDir, "a.yaml"))
+	diff, err := env.svc.GetSyncItemDiff(env.ctx, "a")
+	require.NoError(t, err)
+	assert.Equal(t, remote.String(), diff.RemoteCommit)
+	assert.Equal(t, "steps: [remote edit]\n", diff.RemoteContent)
+	require.NotNil(t, diff.BaseContent)
+	assert.Equal(t, "steps: []\n", *diff.BaseContent)
+
+	_, err = env.svc.PublishChanges(env.ctx, gitsync.ChangeSet{Items: items, Message: "Delete a"})
+	conflict, ok := errors.AsType[*gitsync.ConflictError](err)
+	require.True(t, ok, "error = %v", err)
+	assert.Equal(t, remote.String(), conflict.RemoteCommit)
+	require.Error(t, env.svc.Delete(env.ctx, "a", "Delete a", false))
+	assert.Equal(t, "steps: [remote edit]\n", pullExternalFileContent(t, env.remoteRepo, "a.yaml"))
+
+	items[0].Resolves = remote.String()
+	_, err = env.svc.PublishChanges(env.ctx, gitsync.ChangeSet{Items: items, Message: "Delete a"})
+
+	require.NoError(t, err)
+	assertPullExternalHeadFileMissing(t, env.remoteRepo, "a.yaml")
+}
+
 // A conflict publishes only with resolves set to its remote commit.
 func TestPublishChangesConflictNeedsResolves(t *testing.T) {
 	t.Parallel()
@@ -264,8 +328,8 @@ func parentHashes(commit *object.Commit) []string {
 	return parents
 }
 
-// A pull keeps a local edit that differs from the remote as a conflict, and
-// restores a missing file without one.
+// A pull keeps a local edit that differs from the remote, and a local
+// deletion of a file the remote changed, as conflicts.
 func TestPreviewPullMarksConflicts(t *testing.T) {
 	t.Parallel()
 
@@ -281,23 +345,35 @@ func TestPreviewPullMarksConflicts(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, env.baseHead.String(), preview.HeadCommit)
 	assert.Equal(t, env.remoteHead(t).Hash.String(), preview.RemoteCommit)
-	assert.ElementsMatch(t, []gitsync.IncomingItem{{ID: "a", Conflict: true}, {ID: "b"}}, preview.Items)
+	assert.ElementsMatch(t, []gitsync.IncomingItem{{ID: "a", Conflict: true}, {ID: "b", Conflict: true}}, preview.Items)
+	result, err := env.svc.Pull(env.ctx)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"a", "b"}, result.Conflicts)
 	assert.NoFileExists(t, filepath.Join(env.dagsDir, "b.yaml"))
 }
 
-// A pull writes a file of the branch that is missing here even when the
-// branch has not moved, so the preview lists it.
+// A pull writes a file of the branch that no local item records even when
+// the branch has not moved, and leaves a local deletion pending, so the
+// preview lists the first alone.
 func TestPreviewPullListsMissingFiles(t *testing.T) {
 	t.Parallel()
 
 	env := newChangeSetTest(t)
 	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "a.yaml")))
+	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "b.yaml")))
+	env.statuses(t, "a", "b")
+	_, err := env.svc.Forget(env.ctx, []string{"b"})
+	require.NoError(t, err)
 
 	preview, err := env.svc.PreviewPull(env.ctx)
 
 	require.NoError(t, err)
 	assert.Equal(t, preview.HeadCommit, preview.RemoteCommit)
-	assert.Equal(t, []gitsync.IncomingItem{{ID: "a"}}, preview.Items)
+	assert.Equal(t, []gitsync.IncomingItem{{ID: "b"}}, preview.Items)
+	_, err = env.svc.Pull(env.ctx)
+	require.NoError(t, err)
+	assert.NoFileExists(t, filepath.Join(env.dagsDir, "a.yaml"))
+	assert.FileExists(t, filepath.Join(env.dagsDir, "b.yaml"))
 }
 
 // Only a pull clones the branch, so a preview before the first pull leaves

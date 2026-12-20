@@ -264,7 +264,10 @@ The MCP tool has no `force`.
 
 Preview fetches and returns the items that the new remote commits change,
 and which of them would become conflicts. Apply pulls, as the git sync page
-does, and returns the items synced, deleted, and in conflict. A pull is
+does, and returns the items synced, deleted, and in conflict. A pull keeps a
+local deletion as it keeps a local edit: the file is not written back, and a
+remote change to it makes a conflict, so a publish refused with
+`remote_ahead` keeps its deletions through the pull. A pull is
 allowed in a read-only project, as Spec 102 allows it.
 
 #### `discard`
