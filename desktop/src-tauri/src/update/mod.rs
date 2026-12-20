@@ -49,8 +49,9 @@ const FEED_TIMEOUT: Duration = Duration::from_secs(30);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// The folder in the Desktop folder that holds the downloaded payload.
 const PAYLOADS: &str = "updates";
-/// The kind of the notice that an update is ready.
-const NOTICE_KIND: &str = "update";
+/// The kind of the notice that an update is ready, which is also the key
+/// of its switch in Settings.
+pub(crate) const NOTICE_KIND: &str = "update";
 /// The file in the app's folder that names the package manager that
 /// installed it.
 #[cfg(target_os = "linux")]
@@ -134,6 +135,12 @@ pub(crate) fn offer(app: &AppHandle) -> Offer {
         Some(ready) => Offer::Restart(ready.update.version.clone()),
         None => own_offer(),
     }
+}
+
+/// Reports whether the app tells of its updates, which only an app that
+/// checks for them does.
+pub(crate) fn notifies() -> bool {
+    own_offer() == Offer::Check
 }
 
 /// Returns why the last check failed, which the tray shows.
@@ -284,7 +291,9 @@ fn run_checker(app: &AppHandle, public_key: &str, requests: &Receiver<bool>) {
                     window::ask(app, told, MessageButtons::Ok, |_| {});
                 }
             }
-        } else if let Ok(Some(version)) = &checked {
+        } else if let Ok(Some(version)) = &checked
+            && notify::notified(NOTICE_KIND)
+        {
             notify::post(&ready_notice(version));
         }
         let updates = app.state::<Updates>();

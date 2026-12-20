@@ -119,12 +119,15 @@ pub(crate) struct Notifications {
     /// The name of the OS settings that turn them on and off, where they
     /// have any.
     settings: Option<&'static str>,
-    /// The keys of the statuses whose notices the user turned off.
+    /// The keys of the kinds of notices that the user turned off.
     muted: Vec<String>,
     /// The workflows of the profile whose notices the user muted.
     muted_workflows: Vec<String>,
     /// The workspaces of the profile whose notices the user muted.
     muted_workspaces: Vec<String>,
+    /// Whether the app tells of its updates, which only an app that checks
+    /// for them does.
+    updates: bool,
 }
 
 impl Action {
@@ -285,13 +288,17 @@ pub(crate) async fn read_notifications() -> Result<Notifications, String> {
         muted: notifications.muted,
         muted_workflows: notifications.muted_workflows,
         muted_workspaces: notifications.muted_workspaces,
+        updates: update::notifies(),
     })
 }
 
-/// Turns the notices of the status with key on or off.
+/// Turns the notices of the kind with key on or off: those of a status of
+/// runs, or of updates.
 #[tauri::command]
 pub(crate) async fn set_notified(key: String, on: bool) -> Result<(), String> {
-    if !runs::TOLD_STATUSES.iter().any(|(_, told)| *told == key) {
+    let known =
+        key == update::NOTICE_KIND || runs::TOLD_STATUSES.iter().any(|(_, told)| *told == key);
+    if !known {
         return Err(tf("notify.unknownStatus", &[("key", &key)]));
     }
     service::settings::update(&settings_file()?, |settings| {
@@ -325,6 +332,18 @@ fn settings_file() -> Result<std::path::PathBuf, String> {
 
 fn read_settings() -> Result<service::settings::Settings, String> {
     service::settings::read(&settings_file()?).map_err(|err| err.to_string())
+}
+
+/// Reports whether the notices of kind are on: Settings did not turn them
+/// off, or the settings cannot be read.
+pub(crate) fn notified(kind: &str) -> bool {
+    !read_settings().is_ok_and(|settings| {
+        settings
+            .notifications
+            .muted
+            .iter()
+            .any(|muted| muted == kind)
+    })
 }
 
 /// Asks the user to allow the notifications, or opens the OS settings of
