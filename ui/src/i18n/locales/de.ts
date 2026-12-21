@@ -1961,10 +1961,10 @@ export const baseGerman = {
     'Die Planung konnte nicht bestätigt werden. Prüfen Sie den untergeordneten Lauf, bevor Sie es erneut versuchen.',
   'This step does not support retry while the root DAG run is running.':
     'Dieser Schritt kann während der Ausführung des Stamm-DAG nicht erneut gestartet werden.',
-  'Retry this step inside the running root DAG run.':
-    'Diesen Schritt innerhalb des laufenden Stamm-DAG-Laufs wiederholen.',
-  'Only failed or aborted steps in finished child runs can be retried while the root runs.':
-    'Während der Stamm-DAG-Lauf läuft, können nur fehlgeschlagene oder abgebrochene Schritte in abgeschlossenen untergeordneten Läufen wiederholt werden.',
+  'Retry this step while its parallel parent step is running.':
+    'Diesen Schritt während des parallelen Elternschritts wiederholen.',
+  'Live retry requires a failed or partially successful child and a running parallel parent step.':
+    'Eine Live-Wiederholung erfordert einen fehlgeschlagenen oder teilweise erfolgreichen Kindlauf und einen laufenden parallelen Elternschritt.',
   'Retrying...': 'Wird wiederholt …',
   'Reuse previous output': 'Vorherige Ausgabe übernehmen',
   Revert: 'Zurücksetzen',

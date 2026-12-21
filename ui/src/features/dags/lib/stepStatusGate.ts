@@ -12,7 +12,7 @@ export interface StepGate {
 }
 
 export const LIVE_CHILD_RETRY_HINT =
-  'Retry this step inside the running root DAG run.';
+  'Retry this step while its parallel parent step is running.';
 
 /** The result of the retry gate. */
 export interface StepRetryGate extends StepGate {
@@ -67,7 +67,12 @@ export function canChangeStepStatus(
 export function canRetryStep(
   run: { status: Status; finishedAt?: string; retryDisabled?: boolean } | null,
   node: Node,
-  p: { runDags: boolean; rootRunning: boolean; rootRetryDisabled?: boolean }
+  p: {
+    runDags: boolean;
+    rootRunning: boolean;
+    rootRetryDisabled?: boolean;
+    liveParentUnavailable?: boolean;
+  }
 ): StepRetryGate {
   if (!p.runDags) {
     return {
@@ -116,15 +121,15 @@ export function canRetryStep(
   if (
     p.rootRunning &&
     (!run.finishedAt ||
-      run.status === Status.NotStarted ||
-      run.status === Status.Rejected ||
+      p.liveParentUnavailable ||
+      (run.status !== Status.Failed && run.status !== Status.PartialSuccess) ||
       (node.status !== NodeStatus.Failed && node.status !== NodeStatus.Aborted))
   ) {
     return {
       ok: true,
       disabled: true,
       reason:
-        'Only failed or aborted steps in finished child runs can be retried while the root runs.',
+        'Live retry requires a failed or partially successful child and a running parallel parent step.',
     };
   }
   if (

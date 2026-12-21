@@ -36,7 +36,7 @@ type LiveRetry struct {
 	RootAttempt         string         `json:"rootAttempt"`
 	OwnerAttempt        string         `json:"ownerAttempt"`
 	OwnerWorker         string         `json:"ownerWorker,omitempty"`
-	ChildAttempt        string         `json:"childAttempt,omitempty"` // Direct child of the owner, possibly above the target.
+	ChildAttempt        string         `json:"childAttempt,omitempty"`
 	TargetAttempt       string         `json:"targetAttempt"`
 	Path                RetryPath      `json:"path"`
 	Actor               string         `json:"actor,omitempty"`
@@ -57,7 +57,7 @@ func (r LiveRetry) TargetRunID() string {
 	return r.Path.Hops[len(r.Path.Hops)-1].RunID
 }
 
-// LiveRetryDelivery lets the graph or parallel executor commit the decision
+// LiveRetryDelivery lets the parallel executor commit the decision
 // immediately before it schedules work. A failed commit must leave it intact.
 type LiveRetryDelivery struct {
 	Request LiveRetry
@@ -135,14 +135,7 @@ func (r *LiveRetryRegistry) Deliver(ctx context.Context, delivery LiveRetryDeliv
 }
 
 func LiveRetryableRun(status ir.Status) bool {
-	switch status {
-	case ir.Succeeded, ir.PartiallySucceeded, ir.Failed, ir.Aborted:
-		return true
-	case ir.NotStarted, ir.Running, ir.Queued, ir.Waiting, ir.Rejected:
-		fallthrough
-	default:
-		return false
-	}
+	return status == ir.Failed || status == ir.PartiallySucceeded
 }
 
 // LiveRetryableStep reports whether the executor supports live child step retries.

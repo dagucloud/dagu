@@ -6,6 +6,7 @@ import type { StatusTab } from '../../../../features/dags/components/DAGStatus';
 import { cn } from '../../../../lib/utils';
 import { DAGRunContext } from '../../contexts/DAGRunContext';
 import { useBoundedDAGRunDetails } from '../../hooks/useBoundedDAGRunDetails';
+import { useLiveRetryParentUnavailable } from '../../hooks/useLiveRetryParentUnavailable';
 import DAGRunHeader from './DAGRunHeader';
 
 type DAGRunDetailsContentProps = {
@@ -51,6 +52,7 @@ const DAGRunDetailsContent: React.FC<DAGRunDetailsContentProps> = ({
       enabled: isSubDAGRun,
       pollIntervalMs: isSubDAGRun ? 2000 : 0,
     });
+  const liveParentUnavailable = useLiveRetryParentUnavailable(dagRun, rootDAGRun);
   const refresh = React.useCallback(
     (retriedAttemptId?: string) => {
       refreshFn(retriedAttemptId);
@@ -67,6 +69,7 @@ const DAGRunDetailsContent: React.FC<DAGRunDetailsContentProps> = ({
         dagRunId: dagRunId || '',
         rootStatus: rootDAGRun?.status,
         rootRetryDisabled: rootDAGRun?.retryDisabled,
+        liveParentUnavailable,
       }}
     >
       <div

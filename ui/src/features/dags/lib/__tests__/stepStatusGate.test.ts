@@ -98,6 +98,33 @@ describe('canRetryStep', () => {
     ['aborted run', Status.Aborted, plain, true, false, true, false],
     ['run not started', Status.NotStarted, plain, true, false, true, false],
     ['running run', Status.Running, plain, true, false, true, true],
+    [
+      'aborted child',
+      Status.Aborted,
+      node(NodeStatus.Failed),
+      true,
+      true,
+      true,
+      true,
+    ],
+    [
+      'successful child',
+      Status.Success,
+      node(NodeStatus.Failed),
+      true,
+      true,
+      true,
+      true,
+    ],
+    [
+      'partial child',
+      Status.PartialSuccess,
+      node(NodeStatus.Failed),
+      true,
+      true,
+      true,
+      false,
+    ],
     ['successful child step', Status.Success, plain, true, true, true, true],
     [
       'failed child step',
@@ -207,7 +234,7 @@ describe('canRetryStep', () => {
         rootRunning: true,
       }).reason
     ).toBe(
-      'Only failed or aborted steps in finished child runs can be retried while the root runs.'
+      'Live retry requires a failed or partially successful child and a running parallel parent step.'
     );
   });
 });

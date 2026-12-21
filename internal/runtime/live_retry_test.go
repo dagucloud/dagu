@@ -16,7 +16,7 @@ import (
 
 func TestLiveRetryOwnerAbort(t *testing.T) {
 	t.Parallel()
-	fanout := ir.Step{Name: "fanout", SubDAG: &ir.SubDAG{Name: "child"}}
+	fanout := ir.Step{Name: "fanout", SubDAG: &ir.SubDAG{Name: "child"}, Parallel: &ir.ParallelConfig{}}
 	steps := []ir.Step{fanout, {Name: "unrelated"}, {Name: "optional"}}
 	steps[2].ContinueOn.Failure = true
 	ctx := runctx.WithContext(t.Context(), runctx.Context{DAG: &ir.DAG{Steps: steps}})
@@ -27,33 +27,30 @@ func TestLiveRetryOwnerAbort(t *testing.T) {
 	failed := plan.GetNodeByName("fanout")
 	failed.SetSubRuns([]SubDAGRun{{DAGRunID: "child"}})
 	runner.handleNodeExecutionError(ctx, plan, failed, errors.New("child failed"), false)
-	call := liveRetryCall{ctx: ctx, delivery: dagrun.LiveRetryDelivery{
-		Request: dagrun.LiveRetry{Path: dagrun.RetryPath{
-			Hops: []dagrun.RetryHop{{Step: "fanout", RunID: "child"}}, Step: "work",
-		}},
-		Accept: func(context.Context) error { return nil },
-	}}
-	require.NoError(t, runner.applyLiveRetry(ctx, plan, call, nil, func(n *Node) {
-		n.SetStatus(ir.NodeSucceeded)
-	}, make(map[*Node]dagrun.LiveRetry)))
+	receive := runner.ReceiveLiveRetry(ctx, plan)
+	err = receive(ctx, dagrun.LiveRetryDelivery{Request: dagrun.LiveRetry{Path: dagrun.RetryPath{
+		Hops: []dagrun.RetryHop{{Step: "fanout", RunID: "child"}}, Step: "work",
+	}}})
+	require.ErrorContains(t, err, "no longer running")
+	require.Equal(t, ir.NodeAborted, plan.GetNodeByName("unrelated").Status())
 	optional := plan.GetNodeByName("optional")
 	optional.SetStatus(ir.NodeSucceeded)
-	require.ErrorIs(t, runner.lastError, context.DeadlineExceeded)
+	require.ErrorContains(t, runner.lastError, "child failed")
 	require.Equal(t, ir.Failed, runner.Status(ctx, plan))
 	optional.SetStatus(ir.NodeFailed)
 	require.Equal(t, ir.Failed, runner.Status(ctx, plan))
 }
 
-func TestLiveRetryReopen(t *testing.T) {
+func TestLiveRetryFinishedInvocation(t *testing.T) {
 	t.Parallel()
-	fanout := ir.Step{Name: "fanout", SubDAG: &ir.SubDAG{Name: "child"}}
+	fanout := ir.Step{Name: "fanout", SubDAG: &ir.SubDAG{Name: "child"}, Parallel: &ir.ParallelConfig{}}
 	report := ir.Step{Name: "report", Depends: []string{"fanout"}}
 	for _, tc := range []struct {
 		name     string
 		consumed bool
 		stopping bool
 	}{
-		{name: "reopens blocked dependents"},
+		{name: "keeps blocked dependents"},
 		{name: "rejects consumed result", consumed: true},
 		{name: "rejects while stopping", stopping: true},
 	} {
@@ -82,33 +79,25 @@ func TestLiveRetryReopen(t *testing.T) {
 				Hops: []dagrun.RetryHop{{Step: "fanout", RunID: "child"}}, Step: "work",
 			}}
 			var accepted bool
-			call := liveRetryCall{ctx: ctx, delivery: dagrun.LiveRetryDelivery{
+			err = runner.ReceiveLiveRetry(ctx, plan)(ctx, dagrun.LiveRetryDelivery{
 				Request: req,
 				Accept: func(context.Context) error {
 					accepted = true
 					return nil
 				},
-			}}
-			ready := make(chan *Node, 1)
-			retries := make(map[*Node]dagrun.LiveRetry)
-			err = runner.applyLiveRetry(ctx, plan, call, nil, func(node *Node) { ready <- node }, retries)
-			switch {
-			case tc.consumed:
-				require.ErrorContains(t, err, `step "report" already used the result of "fanout"`)
-			case tc.stopping:
+			})
+			if tc.stopping {
 				require.ErrorContains(t, err, "stopping")
-			default:
-				require.NoError(t, err)
-				require.True(t, accepted)
-				require.Len(t, ready, 1)
-				require.Same(t, failed, <-ready)
-				require.Equal(t, req, retries[failed])
-				require.Equal(t, ir.NodeNotStarted, dependent.State().Status)
-				require.False(t, runner.isError())
-				return
+			} else {
+				require.ErrorContains(t, err, `step "fanout" is no longer running`)
 			}
 			require.False(t, accepted)
-			require.Empty(t, ready)
+			require.ErrorIs(t, runner.lastError, failure)
+			if tc.consumed {
+				require.Equal(t, ir.NodeSucceeded, dependent.Status())
+			} else {
+				require.Equal(t, ir.NodeAborted, dependent.Status())
+			}
 			require.Equal(t, ir.NodeFailed, failed.State().Status)
 		})
 	}

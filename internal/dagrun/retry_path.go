@@ -24,8 +24,7 @@ type RetryPath struct {
 	Hops []RetryHop `json:"hops"`
 	Step string     `json:"step"`
 	Leaf RetryLeaf  `json:"leaf,omitempty"`
-	// Live carries forward unselected failures and reopens blocked dependents
-	// in finished intermediate runs.
+	// Live carries forward unselected failures in the retried child.
 	Live bool `json:"live,omitempty"`
 }
 

@@ -414,14 +414,13 @@ steps:
     run: apt-get update -q && apt-get upgrade -y
 ```
 
-Open a finished child run and choose **Retry step** on a failed or aborted
-step while its root is still running. The selected child gets a new attempt.
-Other branches keep running or retain their recorded results. If a downstream
-step in the parent already started using the previous result, retry after the
-root finishes. [Live child retry behavior](specs/018-parallel-and-foreach.md#retrying-child-steps-while-the-root-runs)
+While a parallel `dag.run` step is still running, open a failed or partially
+successful child and choose **Retry step** on a failed or aborted step.
+Only that child gets a new attempt. After the parallel step finishes, wait
+for the root to finish before retrying.
+[Live child retry behavior](specs/018-parallel-and-foreach.md#retrying-child-steps-while-the-root-runs)
 
 See the [Sub-DAGs](https://docs.dagu.sh/writing-workflows/sub-dags) documentation for parameter passing and fan-out options.
-
 ### SSH remote execution
 
 ```yaml

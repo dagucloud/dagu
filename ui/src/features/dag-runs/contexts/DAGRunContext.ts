@@ -7,6 +7,7 @@ interface DAGRunContextType {
   dagRunId: string;
   rootStatus?: Status;
   rootRetryDisabled?: boolean;
+  liveParentUnavailable?: boolean;
 }
 
 export const DAGRunContext = createContext<DAGRunContextType>({

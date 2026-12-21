@@ -2442,6 +2442,7 @@ func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attem
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	registry := dagrun.LiveRetryRegistryFrom(ctx)
+	var pickingUp atomic.Bool
 
 	for {
 		select {
@@ -2463,8 +2464,12 @@ func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attem
 		case <-ticker.C:
 			if cancelled, _ := attempt.CancelRequested(ctx); cancelled {
 				a.stopChildren(ctx, syscall.SIGTERM, true)
-			} else if inbox != nil && registry != nil {
-				a.pickUpLiveRetries(ctx, inbox, registry)
+			} else if inbox != nil && registry != nil && pickingUp.CompareAndSwap(false, true) {
+				// Delivery may wait for a worker result. Keep stop polling independent.
+				go execWithRecovery(ctx, func() {
+					defer pickingUp.Store(false)
+					a.pickUpLiveRetries(ctx, inbox, registry)
+				})
 			}
 		}
 	}
@@ -3384,11 +3389,9 @@ func (a *Agent) setupStepRetryPlan(nodes []*runtime.Node) (*runtime.Plan, error)
 	// expand that container's siblings. Downstream expansion applies in the
 	// DAG that contains the selected step (empty remaining retry hops).
 	includeDownstream := a.includeDownstream && len(a.retryPath.Hops) == 0
-	liveChildPath := a.retryPath.Live && len(a.retryPath.Hops) > 0
 	plan, err := runtime.CreateStepRetryPlanWithOptions(a.dag, nodes, a.stepRetry, runtime.StepRetryPlanOptions{
 		IncludeDownstream:   includeDownstream,
-		BypassPreconditions: a.bypassPreconditions && !liveChildPath,
-		LiveChildPath:       liveChildPath,
+		BypassPreconditions: a.bypassPreconditions,
 		PreserveFailures:    a.retryPath.Live,
 	})
 	if err != nil {

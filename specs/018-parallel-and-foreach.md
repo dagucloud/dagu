@@ -121,34 +121,34 @@ An item run is one represented child DAG run or enqueue request created by
 
 #### Retrying child steps while the root runs
 
-In a finished child run, the **Retry step** action can retry a failed or
+In a failed or partially successful child run, the **Retry step** action can retry a failed or
 aborted step while its root is running. The equivalent API call is
 `POST /dag-runs/{name}/{dagRunId}/retry` with the root run in the URL and
 `dagRunId`, the child ID in `subDAGRunId`, and the step in `stepName`.
 `includeDownstream` and `bypassPreconditions` apply inside the child retry.
 
-The nearest running ancestor schedules the retry. A running `dag.run`
-fan-out retries the selected child within its existing concurrency limit.
-A finished `dag.run` step can reopen when its downstream steps have yet to
-start. The reopened step reuses sibling results and re-evaluates its
-dependents once the selected child finishes. A finished intermediate run on
-the retry path also reopens dependents that were blocked by its prior result.
-The root and the running ancestor keep their attempts and use the final step
-outcomes for their own status and lifecycle handlers.
+Only the child's still-running parallel `dag.run` step can schedule the
+retry. The new attempt uses the same child run ID and concurrency limit.
+The root and owner retain their attempts. Siblings keep running or retain
+their results. The latest result for each child determines the step outcome;
+unselected failures in the child still count. Root handlers and notifications
+run once for the final outcome.
 
-The retry API returns HTTP 409 with a reason if the child is active, an
-attempt is already pending for that child, the owner is stopping, or a
-downstream step has started. Live retry applies to ordinary `dag.run`
-invocations. Steps with `nodes`, repeating invocations, and agent DAG
-invocations are outside this scope.
+A finished invocation returns HTTP 409 even when another root branch is
+running and no dependent has started. No graph is reopened. Retry after the
+root finishes as usual. Active children, pending automatic retries, stopping
+owners, repeating invocations, `nodes`, and agent invocations are ineligible.
 
-Local runners receive requests through the shared run store. Distributed
-workers receive them through their coordinator heartbeats. During a rolling
-upgrade a request can fail if its runner, worker, or coordinator still uses
-an older version.
+Local owners pick up requests from the shared run store; distributed owners
+receive them through coordinator heartbeats. Upgrade the frontend, coordinator
+and participating runners and workers together. A missing compatible worker
+or an expired pickup (10 seconds) or authorization (15 seconds from submission)
+returns 409. HTTP 200 confirms queueing, not execution. If authorization was
+recorded but scheduling remains unconfirmed at 20 seconds (504), or the
+client disconnects, check the child's attempts before retrying. Drain live
+retries before downgrading; older coordinators cannot route queued live tasks.
 
 #### Field Shape
-
 `parallel` is an optional step field.
 
 Rules:

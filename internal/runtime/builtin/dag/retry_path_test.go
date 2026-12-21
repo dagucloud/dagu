@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 
@@ -90,7 +91,9 @@ func TestParallelLiveRetryBetweenResults(t *testing.T) {
 		req.TargetAttempt = "leaf"
 		stale = submit(req)
 		require.NotEmpty(t, stale)
-		require.ErrorContains(t, <-stale, "child DAG-run child-run is running")
+		require.ErrorContains(t, <-stale, "direct")
+		req.Path.Hops = req.Path.Hops[:1]
+		req.TargetAttempt = "retried"
 
 		req.ChildAttempt = "retried"
 		next := submit(req)
@@ -104,14 +107,99 @@ func TestParallelLiveRetryBetweenResults(t *testing.T) {
 	})
 }
 
+func TestParallelLiveRetryScheduling(t *testing.T) {
+	for _, automatic := range []bool{false, true} {
+		name := "slow authorization"
+		if automatic {
+			name = "automatic retry wins"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				child := &ir.DAG{Name: "child", YamlData: []byte("name: child\nsteps:\n  - name: work\n    run: echo child\n")}
+				other := &ir.DAG{Name: "other", YamlData: []byte("name: other\nsteps:\n  - name: work\n    run: echo other\n")}
+				fanout := ir.Step{Name: "fanout", ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeParallel}, SubDAG: &ir.SubDAG{Name: child.Name}, Parallel: &ir.ParallelConfig{MaxConcurrent: 1, Items: []ir.ParallelItem{{Value: "target"}, {Value: "sibling"}, {Value: "next"}}}}
+				branch := ir.Step{Name: "branch", ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeParallel}, SubDAG: &ir.SubDAG{Name: other.Name}, Parallel: &ir.ParallelConfig{Items: []ir.ParallelItem{{Value: "branch"}}}}
+				join := branch
+				join.Name, join.Depends = "join", []string{"branch"}
+				dag := &ir.DAG{Name: "root", WorkingDir: dir, Steps: []ir.Step{fanout, branch, join}, LocalDAGs: map[string]*ir.DAG{"child": child, "other": other}}
+				plan, err := runtime.NewPlan(dag.Steps...)
+				require.NoError(t, err)
+				children := &delayedChildResults{results: make(chan ir.Status, 3), other: make(chan ir.Status, 2), automatic: automatic}
+				ctx = runtime.NewContext(executor.WithSubWorkflowRunner(ctx, children), dag, "root-run", "", runtime.WithRootDAGRun(ir.NewDAGRunRef("root", "root-run")))
+				runner := runtime.New(&runtime.Config{LogDir: dir, DAGRunID: "root-run"})
+				done := make(chan error, 1)
+				go func() { done <- runner.Run(ctx, plan, nil) }()
+				synctest.Wait()
+				runs := plan.GetNodeByName("fanout").State().SubRuns
+				require.Len(t, runs, 3)
+				authorizing := make(chan struct{})
+				reply := make(chan error, 1)
+				go func() {
+					reply <- runner.ReceiveLiveRetry(ctx, plan)(ctx, dagrun.LiveRetryDelivery{
+						Request: dagrun.LiveRetry{Path: dagrun.RetryPath{Hops: []dagrun.RetryHop{{Step: "fanout", RunID: runs[0].DAGRunID}}, Step: "work"}},
+						Accept:  func(ctx context.Context) error { close(authorizing); <-ctx.Done(); return ctx.Err() },
+					})
+				}()
+				synctest.Wait()
+				children.other <- ir.Succeeded
+				synctest.Wait()
+				require.Equal(t, ir.NodeRunning, plan.GetNodeByName("join").Status(), "waiting for the result blocked another branch")
+				children.results <- ir.Failed
+				synctest.Wait()
+				if automatic {
+					require.ErrorContains(t, <-reply, "attempt pending")
+					select {
+					case <-authorizing:
+						t.Fatal("manual retry was authorized")
+					default:
+					}
+				} else {
+					select {
+					case <-authorizing:
+					default:
+						t.Fatal("authorization did not start")
+					}
+				}
+				children.results <- ir.Succeeded
+				children.other <- ir.Succeeded
+				synctest.Wait()
+				require.Equal(t, ir.NodeSucceeded, plan.GetNodeByName("join").Status())
+				require.Equal(t, 3, children.started, "authorization held a parallel slot")
+				runner.Signal(ctx, plan, syscall.SIGTERM, nil, false)
+				synctest.Wait()
+				require.NotEmpty(t, done, "stop blocked on authorization")
+				if !automatic {
+					require.Error(t, <-reply)
+				}
+				require.Equal(t, ir.Aborted, runner.Status(ctx, plan))
+			})
+		})
+	}
+}
+
 type delayedChildResults struct {
+	other     chan ir.Status
+	started   int
+	automatic bool
 	retryRecorder
 	results chan ir.Status
 }
 
 func (r *delayedChildResults) Run(ctx context.Context, req executor.SubWorkflowRequest) (*ir.RunStatus, error) {
+	results := r.results
+	if req.DAG.Name == "other" {
+		results = r.other
+	} else {
+		r.started++
+	}
 	select {
-	case status := <-r.results:
+	case status := <-results:
+		if r.automatic && status == ir.Failed {
+			return &ir.RunStatus{DAGRunID: req.RunID, Status: ir.Queued, PendingStepRetries: []ir.PendingStepRetry{{StepName: "work"}}}, nil
+		}
 		return &ir.RunStatus{DAGRunID: req.RunID, Status: status}, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()

@@ -1955,10 +1955,10 @@ export const baseJapanese = {
     'スケジュールの登録を確認できませんでした。再試行する前に子 DAG の実行状況を確認してください。',
   'This step does not support retry while the root DAG run is running.':
     'ルート DAG の実行中は、このステップを再試行できません。',
-  'Retry this step inside the running root DAG run.':
-    '実行中のルート DAG 内でこのステップを再試行します。',
-  'Only failed or aborted steps in finished child runs can be retried while the root runs.':
-    'ルート DAG の実行中は、終了した子 DAG の失敗または中止されたステップのみ再試行できます。',
+  'Retry this step while its parallel parent step is running.':
+    '親の並列ステップの実行中にこのステップを再試行します。',
+  'Live retry requires a failed or partially successful child and a running parallel parent step.':
+    '実行中の並列ステップの子が失敗または部分成功した場合のみ再試行できます。',
   'Retrying...': '再試行中...',
   'Reuse previous output': '前回の出力を再利用',
   Revert: '元に戻す',

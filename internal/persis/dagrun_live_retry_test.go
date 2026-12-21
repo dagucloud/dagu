@@ -291,6 +291,22 @@ func TestLiveRetryDeadlines(t *testing.T) {
 		Path: dagrun.RetryPath{Hops: []dagrun.RetryHop{{Step: "fanout", RunID: "child-id"}}, Step: "work"},
 	}
 
+	t.Run("replacement owner", func(t *testing.T) {
+		stale := req
+		stale.ID, stale.OwnerWorker, stale.OwnerAttempt = "old-owner", "", "previous"
+		require.NoError(t, writer.Create(ctx, stale))
+		var owners dagrun.LiveRetryRegistry
+		defer owners.Register(ctx, root, root, req.OwnerAttempt, func(context.Context, dagrun.LiveRetryDelivery) error {
+			t.Fatal("replacement owner received an earlier attempt's request")
+			return nil
+		})()
+		writer.Deliver(ctx, stale, &owners)
+		answer, err := reader.Get(ctx, root, stale.ID)
+		require.NoError(t, err)
+		require.Equal(t, dagrun.LiveRetryRejected, answer.State)
+		require.Equal(t, dagrun.LiveRetryOwnerGone, answer.Reason)
+	})
+
 	t.Run("local confirmation sync failure", func(t *testing.T) {
 		req := req
 		req.ID, req.OwnerWorker = "local", ""

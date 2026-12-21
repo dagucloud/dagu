@@ -13,12 +13,9 @@ Let a user retry a failed step in a finished child DAG-run while its root
 DAG-run is still running. The retry runs now, inside the running hierarchy,
 and the root's final status reflects it.
 
-The nearest running ancestor of the child does the work. It runs its own
-`dag.run` step again for that one child and reuses the results of the other
-children, which is what a retry after the root has finished does today. The
-request reaches that ancestor the way a stop request reaches a run: through
-the DAG-run store for local runs, and through the coordinator heartbeat for
-runs on workers.
+Only the child's running parallel `dag.run` step can add a retry to its
+existing queue. The request reaches the owner through the DAG-run store
+for local runs, and through the coordinator heartbeat for runs on workers.
 
 ## Problem statement
 
@@ -84,76 +81,35 @@ API ──▶ request inbox ──▶ host that runs M ──▶ M's runner
         (DAG-run store)     local: root process, on its 5 s stop check
                             worker: coordinator heartbeat
 
-M's runner decides:
-  "facilities" still running              ──▶ add one attempt: retry F         [running step]
-  "facilities" finished, nothing after
-  it has started                          ──▶ run "facilities" again for F     [finished step]
-  otherwise                               ──▶ reject with the reason
+M's running parallel executor ──▶ queue one retry for F
+finished invoking step        ──▶ HTTP 409, retry after the root finishes
 ```
 
 ### Choosing the owner
 
-The API resolves the path from the root to the target child as it does
-today (`ResolveRetryPath`). Then:
-
-1. The target child must be finished: `succeeded`, `partially_succeeded`,
-   `failed`, or `aborted`. Otherwise the API returns 409, as today.
-2. The owner is the nearest ancestor of the target child whose status is
-   `running`. If no ancestor is running, the request is an ordinary retry of
-   the root, as today.
-3. The owner's step on the path is the step that leads to the target. The
-   rest of the path, with the target step, is what the owner passes down.
-
-Persisted statuses can lag. The owner checks its own state again before it
-acts.
+The API resolves the path and checks permissions as for ordinary child
+retries. All ancestors and their invoking steps must still be running.
+The immediate parent must be running a parallel `dag.run`. The child must
+have finished as `failed` or `partially_succeeded` and the selected step
+must be failed or aborted. A finished invocation returns 409 by name even
+if none of its dependents has started. Requests never move to an outer
+owner or silently become retries of a newly finished root.
 
 ### What the owner does
 
-The owner's runner takes the request in its graph loop, next to step
-completions, so its state changes on one goroutine.
+The agent routes the request directly to the active parallel executor.
+If a terminal child status precedes its worker result, the executor waits
+for that result and gives pending `retry_policy` work priority. It reserves
+only the selected child while authorizing, outside the scheduling loop.
+Neither wait blocks sibling launches, independent graph branches or stop
+handling. A stop cancels the request; authorization still checks the run
+and carrier leases and cancellation markers at publication.
 
-**The step is still running.** Only a `dag.run` step with `parallel` can be
-running while one of its children has finished; a single `dag.run` step runs
-while its one child runs. The executor adds one attempt for that child with
-the rest of the path. It already does this for the `retry_policy` retries it
-manages for its children (`PendingStepRetries`), locally and on workers,
-through `SubDAGExecutor.Retry`. The step ends when all its attempts end, and
-its status comes from each child's latest result.
-
-- The executor keeps one error per child instead of a list it only appends
-  to, so a child that succeeds on retry no longer fails the step.
-- The executor rejects the attempt if the child is running or already has an
-  attempt pending.
-
-**The step has finished.** The owner runs the step again with the path, so
-the step reuses every other child and retries the target, as a retry of a
-finished root does. This is allowed only when no step after it has started:
-every step downstream is still waiting, or was aborted because an upstream
-step failed or was aborted. The runner:
-
-1. resets the step and those aborted steps to not started;
-2. gives the step its own retry path, separate from the run's;
-3. recomputes the run's error from remaining failures and independent
-   aborts, including deadline errors recorded on the aborted steps;
-4. starts the step. The reset steps run or abort again when it ends, by the
-   usual dependency rules.
-
-The step's earlier execution stays in the attempt, as an execution that a
-`retry_policy` retry replaces does. Every attempt on the live retry path,
-including the target child, carries forward failures outside its retry
-selection. The usual `continue_on` rules determine whether their dependents
-can proceed and whether the run fails or partially succeeds. Intermediate
-runs reopen invocations and blocked dependents along the path. In the
-target child, the request's downstream option determines the retry scope.
-
-**Otherwise the owner rejects the request** and names the reason:
-
-- a step downstream has started, so it already used the result:
-  `step "report" already used the result of "fan_out"; retry after the root
-  DAG-run finishes`;
-- the target child is running or has an attempt pending;
-- the step is waiting on its own `retry_policy`;
-- the run is stopping, has timed out, or is running its handlers.
+The executor queues a `SubDAGExecutor.Retry` with the target step, using
+its usual concurrency budget and result aggregation. The target's optional
+downstream selection and precondition options apply within that child.
+Unselected failures remain in its outcome. The latest result and error per
+child replace the previous result and error, leaving siblings untouched.
 
 ### Delivering the request
 
@@ -210,7 +166,7 @@ still claimed and publishes `authorized` only after that guarded write
 succeeds durably. A failed revision remains rejectable. Retrying it must
 check the cancellation markers and leases again. The owner inserts the
 retry into its execution queue and confirms it. The same task lease can
-replay the authorization and confirmation if a reply is lost. The runner
+replay the authorization and confirmation if a reply is lost. The executor
 submits the work once.
 
 **Local owners.** A local root process runs its children in its own
@@ -235,10 +191,10 @@ Authorization rechecks stop markers and lease ownership under those locks.
 A coordinator rejects requests for owners that lack live retry support
 through the target step. Before offering a retry of a distributed child,
 the API checks for a compatible worker matching its recorded routing.
-The dispatcher requires the same capability for each retry on that path,
+The dispatcher requires the same capability for the target retry,
 even if the available workers change after admission.
 
-**The answer.** The API reads the record every 250 ms.
+**The answer.** The API reads the record every 250 ms. Deadlines are measured from submission.
 
 - `accepted`: 200 after the owner queues the retry for its current attempt.
   If the owner exits before launching it, inspect the child's attempts and
@@ -251,9 +207,7 @@ even if the available workers change after admission.
 - `authorized` without confirmation 5 seconds after the decision
   deadline: 504. The caller should inspect the child run before sending
   another retry because the first request might have been scheduled.
-- The owner finished before it decided: the API chooses the owner again,
-  once. If the client times out during handoff, check the child run before
-  sending another retry. The new owner may already have scheduled it.
+- If the owner exits before deciding, the request fails with 409.
 
 While the root is running, the API returns 409 if the target child attempt
 is still starting, running, or finishing, even if the attempt has no step
@@ -272,7 +226,7 @@ an ended owner attempt.
 
 - The target child gets a new attempt, recorded with the actor who asked.
   The owner and the root keep their attempts.
-- The owner's step shows as running again, and the root stays `running`.
+- The owner's step remains running, and the root stays `running`.
 - When the root ends, its final status, its `success`, `failure`, and `exit`
   handlers, and its notifications come from the final step states, once. If
   the retry succeeds and nothing else failed, the root's `failure` handler
@@ -288,12 +242,16 @@ an ended owner attempt.
   endpoint adds a 504 response for an unconfirmed authorization. Step
   status responses expose the optional `liveRetryUnsupported` field for
   clients that check support.
-- **UI.** In a finished child run, **Retry step** is enabled for supported
+- **UI.** In a failed or partially successful child run, **Retry step** is enabled for supported
   failed or aborted steps while the root runs. Its tooltip says the retry runs inside the running root. A 409 shows
   its reason. In a child run that is running, waiting, or queued, the button
   stays disabled, as today.
 
 ## Performance
+
+- **UI.** A nested eligible child view subscribes to its immediate parent
+  using the existing detail stream and two-second polling fallback. Direct
+  children use the root view. No per-row requests.
 
 - **Local runs.** One listing of the inbox every 5 seconds per running root
   whose DAG has a `dag.run` step, on the existing stop-check tick. No new
@@ -312,7 +270,7 @@ an ended owner attempt.
   2 KiB). On contention, admission checks at most eight request IDs per
   attempt, with at most eight attempts and no directory listing. Each
   admitted request reads an inbox record at most four times per second for
-  about 20 seconds per owner, with at most one owner change. A request through a
+  about 20 seconds. A request through a
   finished distributed child also reads live worker presence once and the
   stored definition of each such child.
 - **Growth.** Worker decisions and abandoned requests expire after ten
@@ -335,11 +293,10 @@ credential or attempt key alone does not authorize either operation.
 
 ## Compatibility and rollout
 
-The API and UI support both a running invoking step and a finished
-root-level invoking step whose result no downstream step has consumed.
-The latter can reopen while an unrelated branch keeps the root running.
-If the step that invoked a still-running child has already finished, the
-API rejects the retry: `parent step "fan_out" is no longer running this child`.
+This release covers only a running parallel invocation. A finished step
+stays finished, including during a rolling upgrade. Do not mix preview
+builds that advertise the same worker capability but allow reopening a
+finished step: drain those owners before enabling live retry.
 
 - An older root process never lists the inbox. Its requests are rejected
   after 10 seconds.
@@ -372,15 +329,10 @@ API rejects the retry: `parent step "fan_out" is no longer running this child`.
    both accepted. A second retry of the same child while it runs is
    rejected.
 5. A `parallel` step whose retried child succeeds ends `succeeded`.
-6. The issue's example: the root's `fan_out` has finished, no dependent
-   has used its result, and `long_branch` is running. The retry is
-   accepted, children `a` and `c` are reused, and the root's status
-   follows the new result of `fan_out`.
-7. With a step `report` that depends on `fan_out` and `long_branch`, a
-   successful retry of a step in a child of `fan_out` lets `report` run
-   after `long_branch` ends.
-8. With a `continue_on: failure` dependent of `fan_out` that already ran,
-   the retry is rejected and names that step.
+6. When `fan_out` has finished and `long_branch` is running, retry returns
+   409 naming `fan_out`, regardless of whether `report` has started.
+7. A successful retry before `fan_out` finishes lets `report` run normally.
+8. A pending automatic retry takes priority over a manual request.
 9. A retry that makes the root succeed runs its `success` handler and not
    its `failure` handler.
 10. A root or worker from an older binary is rejected within 10 seconds.
@@ -405,24 +357,19 @@ API rejects the retry: `parent step "fan_out" is no longer running this child`.
   every dependent, including those under `continue_on`.
 - **Reopen any finished step and re-run the steps after it,** as Airflow's
   clear with downstream does. Re-runs steps that already used the old
-  result, and resets much more runner state. Requiring that nothing
-  downstream has started keeps the finished-step case small.
+  result, and resets much more runner state.
 
 ## Consequences
 
 - A running DAG-run takes a second kind of request from outside, after stop.
-  The runner's graph loop gains an input.
-- A `dag.run` step can execute twice in one attempt, in the finished-step
-  case.
 - A child's attempt count can grow while its root has one attempt.
 - Pickup adds latency: up to 5 seconds for a local owner, and 1 to 2 seconds
   for an owner on a worker.
 
 ## Open questions
 
-1. Should the finished-step case also cover a failed step of the running
-   root itself, with no child? The mechanism is the same, but the UI and the
-   API would change for every DAG.
+1. Should a later release allow reopening a finished invocation before any
+   dependent has consumed its result?
 2. Should a retry be allowed to re-run dependents that already used the
    result, after a confirmation?
 3. Steps with `nodes` (RFC 013) track nodes as well as child runs. Should a

@@ -1885,10 +1885,10 @@ export const baseChinese = {
     '无法确认是否已调度。请先检查子运行的状态，再决定是否重试。',
   'This step does not support retry while the root DAG run is running.':
     '根 DAG 运行期间无法重试此步骤。',
-  'Retry this step inside the running root DAG run.':
-    '在正在运行的根 DAG 中重试此步骤。',
-  'Only failed or aborted steps in finished child runs can be retried while the root runs.':
-    '根 DAG 运行期间，只能重试已结束的子运行中失败或中止的步骤。',
+  'Retry this step while its parallel parent step is running.':
+    '在父级并行步骤运行期间重试此步骤。',
+  'Live retry requires a failed or partially successful child and a running parallel parent step.':
+    '仅当子运行失败或部分成功，且父级并行步骤仍在运行时，才可实时重试。',
   'Retrying...': '正在重试...',
   'Reuse previous output': '重用上次输出',
   Revert: '还原',

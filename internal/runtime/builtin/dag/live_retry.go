@@ -10,6 +10,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 )
 
+type liveRetryDecision struct {
+	call    liveChildRetry
+	attempt scheduledAttempt
+	err     error
+}
+
 type liveChildRetry struct {
 	ctx      context.Context
 	delivery dagrun.LiveRetryDelivery
@@ -69,9 +75,6 @@ func (e *parallelExecutor) scheduleLiveChild(ctx context.Context, call liveChild
 	for _, params := range e.runParamsList {
 		if params.RunID != hop.RunID {
 			continue
-		}
-		if err := call.delivery.Accept(call.ctx); err != nil {
-			return scheduledAttempt{}, err
 		}
 		path := req.Path.Advance()
 		path.Live = true

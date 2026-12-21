@@ -1064,10 +1064,31 @@ describe('useStepRunActions on a sub-run', () => {
     );
   });
 
+  function activeRoot(status = NodeStatus.Running): Details {
+    return {
+      ...details(Status.Running),
+      nodes: [
+        node('fanout', {
+          status,
+          step: { name: 'fanout', parallel: {} },
+          subRuns: [{ dagRunId: 'c-1' }],
+        }),
+      ],
+    };
+  }
+
+  it('disables retry after the parallel invocation finishes', () => {
+    probeSubRun = { holder: subRun };
+    renderActions(runValue(activeRoot(NodeStatus.Failed)));
+    expect(actions.can('load')).toMatchObject({ retryDisabled: true });
+    act(() => actions.retryStep('load'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   it('follows the accepted live retry from the failed child attempt', async () => {
     const onChanged = vi.fn();
     probeSubRun = { holder: { ...subRun, attemptId: 'failed' }, onChanged };
-    renderActions(runValue(details(Status.Running)));
+    renderActions(runValue(activeRoot()));
 
     act(() => actions.retryStep('load'));
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
@@ -1087,7 +1108,7 @@ describe('useStepRunActions on a sub-run', () => {
         ],
       },
     };
-    renderActions(runValue(details(Status.Running)));
+    renderActions(runValue(activeRoot()));
 
     expect(actions.can('load')).toMatchObject({
       retry: true,

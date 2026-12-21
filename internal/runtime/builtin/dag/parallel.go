@@ -194,16 +194,34 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 	resultCh := make(chan attemptResult, len(e.runParamsList))
 	inFlight := 0
 	waitingLiveRetries := make(map[string]liveChildRetry)
-	queueLiveRetry := func(call liveChildRetry) {
+	// Reserve only the selected child while the store or coordinator authorizes
+	// it. Other results and concurrency slots remain available to the loop.
+	var decisions chan liveRetryDecision
+	authorizing := make(map[string]bool)
+	authorize := func(call liveChildRetry) {
 		attempt, err := e.scheduleLiveChild(runCtx, call, pending, busyRuns)
-		if err == nil {
-			pending = append(pending, attempt)
-			pendingSet[pendingAttemptKey(attempt)] = struct{}{}
+		if err != nil {
+			call.reply <- err
+			return
 		}
-		call.reply <- err
+		if decisions == nil {
+			decisions = make(chan liveRetryDecision)
+		}
+		authorizing[attempt.runParams.RunID] = true
+		go func() {
+			ctx, cancel := context.WithCancel(call.ctx)
+			defer cancel()
+			stop := context.AfterFunc(runCtx, cancel)
+			defer stop()
+			err := call.delivery.Accept(ctx)
+			select {
+			case decisions <- liveRetryDecision{call, attempt, err}:
+			case <-runCtx.Done():
+			}
+		}()
 	}
 
-	for len(pending) > 0 || inFlight > 0 {
+	for len(pending) > 0 || inFlight > 0 || len(authorizing) > 0 {
 		if e.cancelled() {
 			return errParallelCancelled
 		}
@@ -241,7 +259,7 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 			}(attempt)
 		}
 
-		if len(pending) == 0 && inFlight == 0 {
+		if len(pending) == 0 && inFlight == 0 && len(authorizing) == 0 {
 			break
 		}
 
@@ -316,12 +334,36 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 			e.noteNodeFinish(res.attempt.runParams.RunID, res.result, retries)
 			if call, waiting := waitingLiveRetries[res.attempt.runParams.RunID]; waiting {
 				delete(waitingLiveRetries, res.attempt.runParams.RunID)
-				queueLiveRetry(call)
+				authorize(call)
 			}
+
+		case decision := <-decisions:
+			attempt := decision.attempt
+			delete(authorizing, attempt.runParams.RunID)
+			if decision.err == nil {
+				switch {
+				case e.cancelled() || runCtx.Err() != nil:
+					decision.err = errParallelCancelled
+				case decision.call.ctx.Err() != nil:
+					decision.err = decision.call.ctx.Err()
+				default:
+					pending = append(pending, attempt)
+					pendingSet[pendingAttemptKey(attempt)] = struct{}{}
+				}
+			}
+			decision.call.reply <- decision.err
 
 		case call := <-e.liveRetries:
 			req := &call.delivery.Request
 			hop, _ := req.Path.Current()
+			if len(req.Path.Hops) != 1 {
+				call.reply <- errors.New("live retry requires a direct child of the running parallel step")
+				break
+			}
+			if authorizing[hop.RunID] {
+				call.reply <- fmt.Errorf("child DAG-run %s already has a retry pending", hop.RunID)
+				break
+			}
 			active, busy := busyRuns[hop.RunID]
 			// Admission saw a terminal child. If it saw the same attempt
 			// that triggered the running retry, reject it as still busy.
@@ -333,7 +375,7 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 					waitingLiveRetries[hop.RunID] = call
 				}
 			} else {
-				queueLiveRetry(call)
+				authorize(call)
 			}
 
 		case <-e.cancel:

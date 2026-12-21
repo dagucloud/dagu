@@ -1985,10 +1985,10 @@ export const baseFrench = {
     'La planification n’a pas pu être confirmée. Vérifiez l’exécution enfant avant de réessayer.',
   'This step does not support retry while the root DAG run is running.':
     'Cette étape ne peut pas être relancée pendant l’exécution du DAG racine.',
-  'Retry this step inside the running root DAG run.':
-    'Réessayer cette étape dans le DAG racine en cours d’exécution.',
-  'Only failed or aborted steps in finished child runs can be retried while the root runs.':
-    'Pendant l’exécution du DAG racine, seules les étapes échouées ou interrompues des exécutions enfants terminées peuvent être relancées.',
+  'Retry this step while its parallel parent step is running.':
+    'Réessayer cette étape tant que l’étape parallèle parente est en cours.',
+  'Live retry requires a failed or partially successful child and a running parallel parent step.':
+    'La relance à chaud exige une exécution enfant échouée ou partiellement réussie et une étape parallèle parente en cours.',
   'Retrying...': 'Nouvelle tentative…',
   'Reuse previous output': 'Réutiliser la sortie précédente',
   Revert: 'Restaurer',

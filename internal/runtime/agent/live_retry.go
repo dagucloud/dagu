@@ -46,7 +46,7 @@ func (a *Agent) registerLiveRetry(ctx context.Context, inbox *persis.LiveRetryIn
 		return ctx, func() {}
 	}
 	ref := ir.NewDAGRunRef(a.dag.Name, a.dagRunID)
-	return ctx, registry.Register(ctx, a.rootDAGRun, ref, a.dagRunAttemptID, a.runner.ReceiveLiveRetry)
+	return ctx, registry.Register(ctx, a.rootDAGRun, ref, a.dagRunAttemptID, a.runner.ReceiveLiveRetry(ctx, a.plan))
 }
 
 func (a *Agent) pickUpLiveRetries(ctx context.Context, inbox *persis.LiveRetryInbox, registry *dagrun.LiveRetryRegistry) {

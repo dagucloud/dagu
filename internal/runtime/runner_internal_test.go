@@ -589,7 +589,7 @@ func TestFinalizeStepRetrySelectionReopensHumanTaskFromTemplate(t *testing.T) {
 	resolvedConsumer.Inputs = []ir.StepInputDeclaration{{Name: "artifact", Path: "/work/artifact.txt"}}
 	nodes[1].SetStep(resolvedConsumer)
 	require.NoError(t, plan.AddInferredDependency(producer.Name, consumer.Name))
-	require.NoError(t, plan.finalizeStepRetrySelection())
+	plan.finalizeStepRetrySelection()
 
 	assert.Equal(t, ir.NodeNotStarted, nodes[1].State().Status)
 	assert.Equal(t, "/work/artifact.txt", nodes[1].Step().Inputs[0].Path)

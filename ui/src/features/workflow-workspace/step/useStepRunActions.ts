@@ -15,6 +15,7 @@ import { Status, type components, type NodeStatus } from '@/api/v1/schema';
 import { useErrorModal } from '@/components/ui/error-modal';
 import { useRequestProject } from '@/contexts/ProjectContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
+import { useLiveRetryParentUnavailable } from '@/features/dag-runs/hooks/useLiveRetryParentUnavailable';
 import { buildDAGRunPageURL } from '@/features/dag-runs/lib/dagRunUrls';
 import { StepRetryDialog } from '@/features/dags/components/common/StepRetryDialog';
 import { useOpenSubRun } from '@/features/dags/components/common/SubRunStackModal';
@@ -256,6 +257,10 @@ export function useStepRunActions(
     [run.nodeByStep, subRun]
   );
   const rootRunning = !!subRun && run.details?.status === Status.Running;
+  const liveParentUnavailable = useLiveRetryParentUnavailable(
+    subRun,
+    run.details
+  );
   const rootRetryDisabled = !!subRun && run.details?.retryDisabled;
   const { refresh: refreshRun } = run;
   const refreshHolder = useCallback(
@@ -286,8 +291,15 @@ export function useStepRunActions(
         runDags: permissions.canRunDags,
         rootRunning,
         rootRetryDisabled,
+        liveParentUnavailable,
       }),
-    [details, permissions.canRunDags, rootRunning, rootRetryDisabled]
+    [
+      details,
+      permissions.canRunDags,
+      rootRunning,
+      rootRetryDisabled,
+      liveParentUnavailable,
+    ]
   );
 
   const can = useCallback(

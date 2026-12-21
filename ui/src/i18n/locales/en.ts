@@ -1934,10 +1934,10 @@ export const baseEnglish = {
     'Scheduling could not be confirmed. Check the child run before retrying again.',
   'This step does not support retry while the root DAG run is running.':
     'This step does not support retry while the root DAG run is running.',
-  'Retry this step inside the running root DAG run.':
-    'Retry this step inside the running root DAG run.',
-  'Only failed or aborted steps in finished child runs can be retried while the root runs.':
-    'Only failed or aborted steps in finished child runs can be retried while the root runs.',
+  'Retry this step while its parallel parent step is running.':
+    'Retry this step while its parallel parent step is running.',
+  'Live retry requires a failed or partially successful child and a running parallel parent step.':
+    'Live retry requires a failed or partially successful child and a running parallel parent step.',
   'Retrying...': 'Retrying...',
   'Reuse previous output': 'Reuse previous output',
   Revert: 'Revert',

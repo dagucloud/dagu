@@ -1771,7 +1771,7 @@ export interface paths {
         put?: never;
         /**
          * Retry DAG-run execution
-         * @description Retries the existing DAG-run. While the root is running, a request with subDAGRunId and stepName can retry a failed or aborted step in a finished child run.
+         * @description Retries the existing DAG-run. While the root is running, subDAGRunId and stepName can retry a failed or aborted step in a failed or partially successful child only while its parallel parent step is running. A finished parent step returns 409.
          */
         post: operations["retryDAGRun"];
         delete?: never;

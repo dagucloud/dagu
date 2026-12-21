@@ -1103,6 +1103,7 @@ describe('NodeStatusTableRow', () => {
             rootDAGRunName: 'root',
             rootDAGRunId: 'root-run',
             attemptId: 'failed',
+            status: Status.Failed,
             finishedAt: '2026-10-01T00:01:00Z',
           }}
           view={view}
@@ -1147,7 +1148,7 @@ describe('NodeStatusTableRow', () => {
         'title',
         unsupported
           ? 'This step does not support retry while the root DAG run is running.'
-          : 'Retry this step inside the running root DAG run.'
+          : 'Retry this step while its parallel parent step is running.'
       );
       const retry = screen.getByRole('menuitem', { name: 'Retry step' });
       if (unsupported) {

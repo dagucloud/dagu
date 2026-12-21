@@ -304,7 +304,7 @@ func TestLiveRetryRequiresCompatibleWorker(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX shell commands")
 	}
-	t.Run("intermediate", func(t *testing.T) { testLiveRetryRouting(t, "stage", false) })
+	t.Run("legacy owner", func(t *testing.T) { testLiveRetryRouting(t, "stage", false) })
 	t.Run("target with preserved failure", func(t *testing.T) { testLiveRetryRouting(t, "leaf", false) })
 	t.Run("target with allowed failure", func(t *testing.T) { testLiveRetryRouting(t, "leaf", true) })
 }
@@ -359,6 +359,8 @@ steps:
           ITEM: target
         - SITE: "${params.SITE}"
           ITEM: control
+        - SITE: "${params.SITE}"
+          ITEM: hold
   - id: complete
     depends: [fanout]
     run: echo recovered
@@ -380,8 +382,11 @@ params:
 steps:
   - id: work
     run: |
+      if [ "${params.SITE}" = failed ] && [ "${params.ITEM}" = hold ]; then
+        while [ ! -f %s ]; do sleep 0.1; done
+      fi
       [ "${params.SITE}" != failed ] || [ "${params.ITEM}" != target ] || [ -f %s ]
-%s`, test.PosixQuote(retry), independent)))
+%s`, test.PosixQuote(release), test.PosixQuote(retry), independent)))
 	startLiveRetryWorker(t, f, "modern-owner", map[string]string{"role": "owner"}, f.coordinatorClient)
 	for _, role := range []string{"stage", "leaf"} {
 		client := &liveRetryWireClient{Client: f.coordinatorClient, legacy: role == legacyRole}
@@ -411,15 +416,15 @@ steps:
 			return false
 		}
 		node, err := run.NodeByName("stage")
-		if err != nil || node.Status != ir.NodeFailed || len(node.SubRuns) != 2 {
+		if err != nil || node.Status != ir.NodeRunning || len(node.SubRuns) != 2 {
 			return false
 		}
 		stage, stageControl = read(node.SubRuns[0].DAGRunID), read(node.SubRuns[1].DAGRunID)
-		if stage == nil || stageControl == nil || stage.Status != ir.Failed || stageControl.Status != ir.Succeeded {
+		if stage == nil || stageControl == nil || stage.Status != ir.Running || stageControl.Status != ir.Succeeded {
 			return false
 		}
 		fanout, err := stage.NodeByName("fanout")
-		if err != nil || len(fanout.SubRuns) != 2 {
+		if err != nil || len(fanout.SubRuns) != 3 {
 			return false
 		}
 		target, leafControl = read(fanout.SubRuns[0].DAGRunID), read(fanout.SubRuns[1].DAGRunID)
@@ -430,7 +435,7 @@ steps:
 	require.Equal(t, "initial-leaf", target.WorkerID)
 	complete, err := stage.NodeByName("complete")
 	require.NoError(t, err)
-	require.Equal(t, ir.NodeAborted, complete.Status)
+	require.Equal(t, ir.NodeNotStarted, complete.Status)
 
 	submit := func() *test.Request {
 		return server.Client().Post(fmt.Sprintf("/api/v1/dag-runs/%s/%s/retry", root.Name, root.ID), map[string]string{
@@ -439,6 +444,15 @@ steps:
 	}
 	var conflict api.Error
 	submit().ExpectStatus(http.StatusConflict).Send(t).Unmarshal(t, &conflict)
+	if legacyRole == "stage" {
+		require.Contains(t, conflict.Message, "does not support live retries")
+		require.NoError(t, os.WriteFile(release, nil, 0o600))
+		final := f.waitForStatus(ir.Failed, executionStatusTimeout())
+		require.Equal(t, rootStatus.AttemptID, final.AttemptID)
+		require.Equal(t, stage.AttemptID, read(stage.DAGRunID).AttemptID)
+		require.Equal(t, target.AttemptID, read(target.DAGRunID).AttemptID)
+		return
+	}
 	require.Contains(t, conflict.Message, "no compatible worker")
 	require.Equal(t, stage.AttemptID, read(stage.DAGRunID).AttemptID)
 	require.Equal(t, target.AttemptID, read(target.DAGRunID).AttemptID)
@@ -447,12 +461,9 @@ steps:
 	require.NoError(t, os.WriteFile(retry, nil, 0o600))
 	submit().ExpectStatus(http.StatusOK).Send(t)
 	require.NoError(t, os.WriteFile(release, nil, 0o600))
-	wantRun, wantLeaf, wantJoin, wantHandler := ir.Succeeded, ir.Succeeded, ir.NodeSucceeded, "success"
-	if legacyRole == "leaf" {
-		wantRun, wantLeaf = ir.PartiallySucceeded, ir.PartiallySucceeded
-		if !allowFailure {
-			wantRun, wantLeaf, wantJoin, wantHandler = ir.Failed, ir.Failed, ir.NodeAborted, "failure"
-		}
+	wantRun, wantJoin, wantHandler := ir.PartiallySucceeded, ir.NodeSucceeded, "success"
+	if !allowFailure {
+		wantRun, wantJoin, wantHandler = ir.Failed, ir.NodeAborted, "failure"
 	}
 	final := f.waitForStatus(wantRun, executionStatusTimeout())
 	require.Equal(t, rootStatus.AttemptID, final.AttemptID)
@@ -465,17 +476,13 @@ steps:
 
 	recovered := read(stage.DAGRunID)
 	leaf := read(target.DAGRunID)
-	require.NotEqual(t, stage.AttemptID, recovered.AttemptID)
+	require.Equal(t, stage.AttemptID, recovered.AttemptID)
 	require.Equal(t, wantRun, recovered.Status)
-	require.Equal(t, wantLeaf, leaf.Status)
-	if legacyRole == "leaf" {
-		require.Equal(t, "modern-leaf", leaf.WorkerID)
-		failed, err := leaf.NodeByName("independent")
-		require.NoError(t, err)
-		require.Equal(t, ir.NodeFailed, failed.Status)
-	} else {
-		require.Equal(t, "modern-stage", recovered.WorkerID)
-	}
+	require.Equal(t, wantRun, leaf.Status)
+	require.Equal(t, "modern-leaf", leaf.WorkerID)
+	failed, err := leaf.NodeByName("independent")
+	require.NoError(t, err)
+	require.Equal(t, ir.NodeFailed, failed.Status)
 	complete, err = recovered.NodeByName("complete")
 	require.NoError(t, err)
 	require.Equal(t, wantJoin, complete.Status)

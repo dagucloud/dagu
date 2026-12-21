@@ -390,6 +390,7 @@ function NodeStatusTableRow({
     runDags: config.permissions.runDags,
     rootRunning,
     rootRetryDisabled: dagRunContext.rootRetryDisabled,
+    liveParentUnavailable: dagRunContext.liveParentUnavailable,
   });
   const canRetry = showStepActions && retryGate.ok;
   const retryDisabled = retryGate.disabled;

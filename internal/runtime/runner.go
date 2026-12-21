@@ -15,14 +15,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 
 	"github.com/dagucloud/dagu/v2/internal/build"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtimeenv"
@@ -69,7 +67,6 @@ type ChatMessagesHandler interface {
 
 // Runner runs a plan of steps.
 type Runner struct {
-	liveRetries      atomic.Pointer[graphLiveRetries]
 	logDir           string
 	attemptDir       string
 	maxActiveRuns    int
@@ -239,9 +236,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	if err := prepareBuildPlan(ctx, plan); err != nil {
 		return err
 	}
-	if err := plan.finalizeStepRetrySelection(); err != nil {
-		return err
-	}
+	plan.finalizeStepRetrySelection()
 	r.resetRunState(plan)
 
 	// Create a cancellable context for the entire execution
@@ -524,21 +519,6 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	// Buffer size = total nodes to avoid blocking
 	readyCh := make(chan *Node, len(nodes))
 	doneCh := make(chan *Node, len(nodes))
-	liveRetries := &graphLiveRetries{calls: make(chan liveRetryCall), done: make(chan struct{})}
-	r.liveRetries.Store(liveRetries)
-	defer func() {
-		r.liveRetries.Store(nil)
-		close(liveRetries.done)
-	}()
-	active := make(map[*Node]bool)
-	retries := make(map[*Node]dagrun.LiveRetry)
-	queued := make(map[*Node]bool)
-	enqueue := func(node *Node) {
-		if !queued[node] {
-			queued[node] = true
-			readyCh <- node
-		}
-	}
 
 	settleBlockedNodes(ctx, plan, nodes)
 
@@ -546,7 +526,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	for _, node := range nodes {
 		if node.State().Status == ir.NodeNotStarted && isReady(ctx, plan, node) {
 			logger.Debug(ctx, "Initial node ready", tag.Step(node.Name()))
-			enqueue(node)
+			readyCh <- node
 		}
 	}
 
@@ -555,7 +535,6 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 
 	// Event loop
 	ctxDoneCh := ctx.Done()
-graph:
 	for !plan.CheckFinished() {
 		// If canceled and no running nodes, we are done
 		if r.isCanceled() && running == 0 {
@@ -590,18 +569,10 @@ graph:
 		}
 
 		select {
-		case call := <-liveRetries.calls:
-			call.reply <- r.applyLiveRetry(ctx, plan, call, active, enqueue, retries)
-
 		case node := <-activeReadyCh:
-			// A slot can open after the deadline, before the stop is observed.
-			if ctx.Err() == context.DeadlineExceeded {
-				break graph
-			}
-			delete(queued, node)
 			logger.Debug(ctx, "Processing ready node", tag.Step(node.Name()))
 			// Double check status - must be NotStarted to proceed
-			if r.isCanceled() || node.State().Status != ir.NodeNotStarted || !isReady(ctx, plan, node) {
+			if node.State().Status != ir.NodeNotStarted {
 				continue
 			}
 
@@ -610,19 +581,13 @@ graph:
 			node.SetStatus(ir.NodeRunning)
 
 			running++
-			active[node] = true
-			nodeCtx := ctx
-			if req, ok := retries[node]; ok {
-				nodeCtx = liveRetryContext(ctx, req)
-				delete(retries, node)
-			}
 			wg.Add(1)
 
 			logger.Info(ctx, "Step started", tag.Step(node.Name()))
 
-			go func(ctx context.Context, n *Node) {
+			go func(n *Node) {
 				// Set step context for all logs in this goroutine
-				ctx = logger.WithValues(ctx, tag.Step(n.Name()))
+				ctx := logger.WithValues(ctx, tag.Step(n.Name()))
 
 				// Finish the node and clamp its dependents before the runner loop
 				// queues them and before the wait group lets the run end, so that
@@ -677,7 +642,7 @@ graph:
 				r.report(ctx, progressCh, n)
 
 				r.runNodeExecution(ctx, plan, n, progressCh)
-			}(nodeCtx, node)
+			}(node)
 
 			if r.delay > 0 {
 				waitForExecution(ctx, r.delay)
@@ -686,8 +651,7 @@ graph:
 		case node := <-doneCh:
 			logger.Debug(ctx, "Node execution finished", tag.Step(node.Name()))
 			running--
-			delete(active, node)
-			r.processCompletedNode(ctx, plan, node, enqueue)
+			r.processCompletedNode(ctx, plan, node, readyCh)
 
 		case <-ctxDoneCh:
 			r.recordDeadline(ctx)
@@ -781,7 +745,7 @@ func isUnsettledFailureState(state NodeState) bool {
 		(state.Unsettled || executor.IsUnsettled(state.Error))
 }
 
-func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Node, enqueue func(*Node)) {
+func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Node, readyCh chan *Node) {
 	if r.isCanceled() {
 		return
 	}
@@ -801,7 +765,7 @@ func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Nod
 						tag.Step(child.Name()),
 						tag.Parent(curr.Name()),
 					)
-					enqueue(child)
+					readyCh <- child
 				} else if child.State().Status != ir.NodeNotStarted {
 					// Child was marked as Aborted/Skipped/Failed by isReady
 					// Add to queue to propagate to its children
@@ -2208,17 +2172,14 @@ func (r *Runner) isPartialSuccess(ctx context.Context, p *Plan) bool {
 	hasFailuresWithContinueOn := false
 	hasSuccessfulNodes := false
 
-	// Neither an abort preserved by a live retry nor a failure that was
-	// not allowed to continue can be a partial success.
+	// First pass: check if any failed node is NOT allowed to continue
+	// If so, this is an error, not partial success
 	for _, node := range p.Nodes() {
-		state := node.State()
-		if state.Status == ir.NodeAborted {
-			selected := p.IsRetrySelected(node)
-			if (!selected && p.preserveRetryFailures) || (selected && state.Error != nil && !abortedByUpstream(state)) {
-				return false
-			}
+		status := node.Status()
+		if p.preserveRetryFailures && !p.IsRetrySelected(node) && status == ir.NodeAborted {
+			return false
 		}
-		if state.Status == ir.NodeFailed {
+		if status == ir.NodeFailed {
 			if !node.ShouldContinue(ctx) {
 				// Found a failed node that was NOT allowed to continue
 				// This disqualifies the DAG from being partial success
@@ -2590,10 +2551,8 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 			)
 			node.SetStatus(ir.NodeAborted)
 		} else {
-			// A sibling can replace lastError and then clear it on live retry.
-			// Retain the deadline on the aborted step for that recomputation.
+			// Parent context canceled or other deadline; mark aborted for safety
 			logger.Info(ctx, "Step deadline exceeded", tag.Error(execErr))
-			node.SetError(execErr)
 			node.SetStatus(ir.NodeAborted)
 		}
 		r.setLastError(execErr)

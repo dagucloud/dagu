@@ -3632,7 +3632,7 @@ func TestLiveRetryQueuedStop(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			r := setupRunner(t, withMaxActiveRuns(1))
 			root := ir.NewDAGRunRef("root", r.cfg.DAGRunID)
-			fanout := ir.Step{Name: "fanout", SubDAG: &ir.SubDAG{Name: "child"}}
+			fanout := ir.Step{Name: "fanout", SubDAG: &ir.SubDAG{Name: "child"}, Parallel: &ir.ParallelConfig{}}
 			children := []runtime.SubDAGRun{{DAGRunID: "target"}, {DAGRunID: "sibling"}}
 			status := ir.DAGRunStatus{Name: root.Name, DAGRunID: root.ID}
 			var blocked bool
@@ -3655,7 +3655,7 @@ func TestLiveRetryQueuedStop(t *testing.T) {
 				<-exec.ready
 
 				var owners dagrun.LiveRetryRegistry
-				defer owners.Register(ctx, root, root, "owner", r.runner.ReceiveLiveRetry)()
+				defer owners.Register(ctx, root, root, "owner", r.runner.ReceiveLiveRetry(ctx, plan.Plan))()
 				// Leave the delivery goroutine blocked until after shutdown.
 				delivered := make(chan error)
 				go func() {
@@ -3677,7 +3677,7 @@ func TestLiveRetryQueuedStop(t *testing.T) {
 				default:
 					blocked = true
 				}
-				require.NoError(t, <-delivered)
+				require.ErrorContains(t, <-delivered, "no longer running")
 				<-done
 				require.True(t, node.State().StartedAt.IsZero())
 				status.Status = r.runner.Status(ctx, plan.Plan)
