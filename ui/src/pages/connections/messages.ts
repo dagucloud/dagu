@@ -1940,7 +1940,7 @@ export const connectionMessages = defineMessages({
     'This is not {account}, the account the connection holds now. Confirming replaces it.':
       'Ce n’est pas {account}, le compte actuel de la connexion. Confirmer le remplace.',
     'Other connections in this namespace already hold this account through the same client: {names}.':
-      'D’autres connexions de cet espace de noms utilisent déjà ce compte avec le même client : {names}.',
+      'D’autres connexions de cet espace de noms utilisent déjà ce compte avec le même client\u00a0: {names}.',
     'The sign-in ends {date}.': 'L’accès prend fin le {date}.',
     'Service checks': 'Vérifications des services',
     'Needs reconnect': 'À reconnecter',
