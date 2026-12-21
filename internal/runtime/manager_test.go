@@ -19,7 +19,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
@@ -1521,27 +1520,36 @@ func TestManagerStopAttemptLeavesOtherAttempt(t *testing.T) {
 func TestLiveRetryGrant(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Paths.DataDir = t.TempDir()
-	_, err := crypto.ResolveKey(cfg.Paths.DataDir)
-	require.NoError(t, err)
 	now := time.Now()
 	mgr := runtime.NewManager(nil, nil, cfg, runtime.WithManagerClock(func() time.Time { return now }))
 	req := runtime.LiveStepRetry{Run: ir.NewDAGRunRef("test", "run"), AttemptID: "attempt", StepName: "B", FailureID: "one"}
 	sent := make(chan string, 1)
+	resume := make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
 	stop := startSocketServer(t, t.Context(), mgr.SocketAddr(req.Run), func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
 			t.Error(err)
 		}
 		sent <- string(body)
+		<-resume
 		w.WriteHeader(http.StatusAccepted)
 	})
 	defer stop()
-	require.NoError(t, mgr.RetryStepLive(t.Context(), req))
-	token := <-sent
+	defer release()
+	reply := make(chan error, 1)
+	go func() { reply <- mgr.RetryStepLive(t.Context(), req) }()
+	var token string
+	select {
+	case token = <-sent:
+	case err := <-reply:
+		t.Fatalf("request did not reach the socket: %v", err)
+	}
 	got, err := mgr.VerifyLiveRetry(token, req.Run)
 	require.NoError(t, err)
 	require.Equal(t, req, got)
-	_, err = mgr.VerifyLiveRetry(token+"x", req.Run)
+	// Valid JSON with the same fields but no matching frontend grant.
+	_, err = mgr.VerifyLiveRetry(token+" ", req.Run)
 	require.ErrorIs(t, err, sock.ErrRejected)
 	other := runtime.NewManager(nil, nil, cfg, runtime.WithManagerNamespace("other"))
 	_, err = other.VerifyLiveRetry(token, req.Run)
@@ -1549,6 +1557,18 @@ func TestLiveRetryGrant(t *testing.T) {
 	now = now.Add(time.Minute)
 	_, err = mgr.VerifyLiveRetry(token, req.Run)
 	require.ErrorIs(t, err, sock.ErrRejected)
+	now = now.Add(-time.Minute)
+	release()
+	require.NoError(t, <-reply)
+	_, err = mgr.VerifyLiveRetry(token, req.Run)
+	require.ErrorIs(t, err, sock.ErrRejected)
+
+	// Access to the socket and data directory alone cannot stand in for
+	// permission to publish a grant under the frontend's auth directory.
+	require.NoError(t, os.Remove(filepath.Join(cfg.Paths.DataDir, "auth", "live-retry")))
+	require.NoError(t, os.WriteFile(filepath.Join(cfg.Paths.DataDir, "auth", "live-retry"), nil, 0600))
+	require.ErrorIs(t, mgr.RetryStepLive(t.Context(), req), sock.ErrRejected)
+	require.Empty(t, sent)
 }
 
 type failedAbortAttempt struct {
@@ -1602,9 +1622,15 @@ func TestManagerStopPersistence(t *testing.T) {
 			}
 			called := make(chan struct{}, 1)
 			stop := startSocketServer(t, ctx, mgr.SocketAddr(ir.NewDAGRunRef(dag.Name, id)), func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/stop" {
-					called <- struct{}{}
+				if mode == "write" {
+					body, err := io.ReadAll(r.Body)
+					if err != nil || string(body) != attempt.ID() || r.URL.Path != "/stop-attempt" {
+						t.Errorf("expected attempt-specific fallback, got %s %q: %v", r.URL.Path, body, err)
+					}
+				} else if r.URL.Path != "/stop" {
+					t.Errorf("unexpected stop route %s", r.URL.Path)
 				}
+				called <- struct{}{}
 				w.WriteHeader(http.StatusOK)
 			})
 			t.Cleanup(stop)

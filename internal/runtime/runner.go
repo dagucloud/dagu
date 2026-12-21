@@ -502,12 +502,11 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	doneCh := make(chan *Node, len(nodes))
 	// Two parents can finish before either completion is processed. Keep
 	// one slot per node, including when a failed node re-enters the queue.
-	// Membership prevents duplicates. The value marks a live retry that
-	// must recheck the durable stop after waiting for a concurrency slot.
-	queued := make(map[*Node]bool)
+	// A live retry keeps its declared step for reset at dispatch.
+	queued := make(map[*Node]*ir.Step)
 	enqueue := func(node *Node) {
 		if _, ok := queued[node]; !ok {
-			queued[node] = false
+			queued[node] = nil
 			readyCh <- node
 		}
 	}
@@ -575,18 +574,22 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 
 		select {
 		case node := <-activeReadyCh:
-			live := queued[node]
+			retry := queued[node]
 			delete(queued, node)
-			started, err := r.dispatchNode(ctx, node, live)
+			started, err := r.dispatchNode(ctx, plan, node, retry)
 			if err != nil {
-				r.setLastError(err)
-				node.MarkError(err)
-				r.finishNode(node, nil)
-				r.report(ctx, progressCh, node)
+				logger.Warn(ctx, "Could not dispatch live retry", tag.Step(node.Name()), tag.Error(err))
 				r.processCompletedNode(ctx, plan, node, enqueue)
+				if running > 0 || len(queued) > 0 {
+					r.offerLiveRetry(ctx, plan, node, queued)
+				}
+				reportProgress(ctx, progressCh, ProgressUpdate{Node: node, Restored: true})
 				continue
 			}
 			if !started {
+				if retry != nil {
+					r.report(ctx, progressCh, node)
+				}
 				continue
 			}
 
@@ -678,8 +681,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			}
 			if node != nil {
 				settleBlockedNodes(ctx, plan, blocked)
-				enqueue(node)
-				queued[node] = true
+				readyCh <- node
 			}
 
 		case <-ctxDoneCh:
@@ -689,6 +691,13 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	}
 
 	wg.Wait()
+	// A socket stop can close dispatch before an accepted retry gets a slot.
+	for node, retry := range queued {
+		if retry != nil {
+			r.abortLiveRetry(node)
+			r.report(ctx, progressCh, node)
+		}
+	}
 	// The last sibling may finish before the graph receives an in-flight
 	// retry or the agent polls the stop marker. Settle before choosing handlers.
 	if len(r.liveRetries) != 0 && r.checkLiveStop != nil && !r.isCanceled() {

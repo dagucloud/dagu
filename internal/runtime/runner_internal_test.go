@@ -49,8 +49,12 @@ func TestLiveRetryErrorOwnership(t *testing.T) {
 		repeating := p.GetNodeByName("repeat")
 		r.finalizeFailedNode(ctx, repeating, errors.New("transient"))
 		r.finalizeFailedNode(ctx, p.GetNodeByName("retry"), errors.New("fixed"))
-		target, _ := r.acceptLiveRetry(ctx, p, liveRetryRequest{ctx: ctx, step: "retry", failure: "first"}, nil)
+		queued := make(map[*Node]*ir.Step)
+		target, _ := r.acceptLiveRetry(ctx, p, liveRetryRequest{ctx: ctx, step: "retry", failure: "first"}, queued)
 		require.NotNil(t, target)
+		started, err := r.dispatchNode(ctx, p, target, queued[target])
+		require.NoError(t, err)
+		require.True(t, started)
 		r.prepareNodeForRepeat(ctx, repeating, nil, nil)
 		for _, n := range []*Node{target, repeating, p.GetNodeByName("active")} {
 			n.SetStatus(ir.NodeSucceeded)
@@ -73,8 +77,12 @@ func TestLiveRetrySnapshot(t *testing.T) {
 	r.finalizeFailedNode(ctx, b, errors.New("first error"))
 	r.liveRetries = map[string]string{"B": "one"}
 	first, ids := r.LiveNodes(p)
-	target, _ := r.acceptLiveRetry(ctx, p, liveRetryRequest{ctx: ctx, step: "B", failure: "one"}, nil)
+	queued := make(map[*Node]*ir.Step)
+	target, _ := r.acceptLiveRetry(ctx, p, liveRetryRequest{ctx: ctx, step: "B", failure: "one"}, queued)
 	require.Same(t, b, target)
+	started, err := r.dispatchNode(ctx, p, target, queued[target])
+	require.NoError(t, err)
+	require.True(t, started)
 	r.finalizeFailedNode(ctx, b, errors.New("second error"))
 	r.liveRetries["B"] = "two"
 	require.EqualError(t, first[0].State.Error, "first error")

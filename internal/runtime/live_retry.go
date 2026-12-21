@@ -80,7 +80,7 @@ func (r *Runner) RetryFailedStep(ctx context.Context, step, failure string) bool
 	return <-req.accepted
 }
 
-func (r *Runner) offerLiveRetry(ctx context.Context, plan *Plan, node *Node, queued map[*Node]bool) {
+func (r *Runner) offerLiveRetry(ctx context.Context, plan *Plan, node *Node, queued map[*Node]*ir.Step) {
 	step, state := node.Step(), node.State()
 	if !step.ExecutorConfig.IsCommand() || step.RepeatPolicy.RepeatMode != "" || step.Nodes != nil || step.Container != nil || step.Approval != nil || state.Build != nil || state.Unsettled || state.ExitCode <= 0 {
 		return
@@ -102,7 +102,7 @@ func (r *Runner) offerLiveRetry(ctx context.Context, plan *Plan, node *Node, que
 
 // Walk actual edges, including inferred ones. Restored errors do not have
 // the sentinel identity of a block propagated by this graph.
-func liveRetryDependents(plan *Plan, target *Node, queued map[*Node]bool) ([]*Node, bool) {
+func liveRetryDependents(plan *Plan, target *Node, queued map[*Node]*ir.Step) ([]*Node, bool) {
 	seen := map[int]bool{target.id: true}
 	work := []*Node{target}
 	for i := 0; i < len(work); i++ {
@@ -155,45 +155,59 @@ func (r *Runner) guardLiveRetry(ctx context.Context, commit func()) error {
 	return err
 }
 
-// NodeRunning reserves dispatch. Recheck after reservation because a stop
-// writer unable to acquire the lock can still publish a durable marker.
-// A stop after the final read signals an already dispatched step.
-func (r *Runner) dispatchNode(ctx context.Context, node *Node, live bool) (bool, error) {
-	started := false
-	start := func() {
+// Keep the previous result until the final stop check. A writer unable to
+// acquire the lock can still publish a durable marker. A stop after the
+// final read signals an already dispatched step.
+func (r *Runner) dispatchNode(ctx context.Context, plan *Plan, node *Node, retry *ir.Step) (bool, error) {
+	if retry == nil {
 		r.mu.RLock()
 		defer r.mu.RUnlock()
-		if r.canceled == 0 && node.Status() == ir.NodeNotStarted {
-			node.SetStatus(ir.NodeRunning)
-			started = true
+		if r.canceled != 0 || node.Status() != ir.NodeNotStarted {
+			return false, nil
 		}
+		node.SetStatus(ir.NodeRunning)
+		return true, nil
 	}
-	if live {
-		var checkErr error
-		err := r.guardLiveRetry(ctx, func() {
-			start()
-			if !started || r.checkLiveStop == nil {
-				return
-			}
+
+	var started bool
+	var checkErr error
+	err := r.guardLiveRetry(ctx, func() {
+		if r.isCanceled() {
+			return
+		}
+		if r.checkLiveStop != nil {
 			stopped, err := r.checkLiveStop(ctx)
 			if err != nil {
 				checkErr = fmt.Errorf("check stop at live dispatch: %w", err)
-			} else if stopped {
-				started = false
-				node.SetStatus(ir.NodeAborted)
-				r.finishNode(node, nil)
+				return
 			}
-		})
-		if checkErr != nil {
-			return false, checkErr
+			if stopped {
+				return
+			}
 		}
-		return started, err
+		started = r.startLiveRetry(plan, node, retry)
+	})
+	if err != nil || checkErr != nil {
+		node.SetStatus(ir.NodeFailed)
+		return false, errors.Join(err, checkErr)
 	}
-	start()
+	if !started {
+		r.abortLiveRetry(node)
+	}
 	return started, nil
 }
 
-func (r *Runner) acceptLiveRetry(ctx context.Context, plan *Plan, req liveRetryRequest, queued map[*Node]bool) (*Node, []*Node) {
+func (r *Runner) abortLiveRetry(node *Node) {
+	r.mu.Lock()
+	r.metrics.failedNodes--
+	delete(r.nodeErrors, node)
+	node.ResetError()
+	node.SetStatus(ir.NodeAborted)
+	r.mu.Unlock()
+	r.finishNode(node, nil)
+}
+
+func (r *Runner) acceptLiveRetry(ctx context.Context, plan *Plan, req liveRetryRequest, queued map[*Node]*ir.Step) (*Node, []*Node) {
 	node := plan.GetNodeByName(req.step)
 	if node == nil || node.Status() != ir.NodeFailed {
 		return nil, nil
@@ -202,8 +216,9 @@ func (r *Runner) acceptLiveRetry(ctx context.Context, plan *Plan, req liveRetryR
 	if !safe {
 		return nil, nil
 	}
-	for _, step := range GetDAGContext(ctx).DAG.Steps {
-		if step.Name != req.step {
+	steps := GetDAGContext(ctx).DAG.Steps
+	for i := range steps {
+		if steps[i].Name != req.step {
 			continue
 		}
 		// Serialize the decision with stop and make the reset indivisible to
@@ -226,23 +241,10 @@ func (r *Runner) acceptLiveRetry(ctx context.Context, plan *Plan, req liveRetryR
 			return nil, nil
 		}
 		delete(r.liveRetries, req.step)
-		r.metrics.failedNodes--
-		delete(r.nodeErrors, node)
-		previous := node.State()
-		stdout := previous.Stdout
-		node.ResetForRerun(step)
-		// A manual execution does not replenish the automatic retry budget.
-		node.SetRetryCount(previous.RetryCount)
-		node.SetRetriedAt(previous.RetriedAt)
-		node.mu.Lock()
-		node.retryLog = strings.TrimSuffix(stdout, filepath.Ext(stdout))
-		node.bypassPreconditions = false
-		node.continueOnStart = -1 // no new output until preparation succeeds
-		node.continueOnDecision = nil
-		node.cmd = nil
-		node.cmdReturned = false
-		node.done.Store(false)
-		node.mu.Unlock()
+		// Reserve the step, retaining its complete failure until dispatch.
+		// A failed lock or stop check must not replace a command result.
+		queued[node] = &steps[i]
+		node.SetStatus(ir.NodeNotStarted)
 		// A join waiting on another parent can still be NotStarted. It
 		// loses the earlier waiver too, but only blocked nodes need a reset.
 		blocked := dependents[:0]
@@ -256,4 +258,32 @@ func (r *Runner) acceptLiveRetry(ctx context.Context, plan *Plan, req liveRetryR
 		return node, blocked
 	}
 	return nil, nil
+}
+
+func (r *Runner) startLiveRetry(plan *Plan, node *Node, step *ir.Step) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	plan.mu.Lock()
+	defer plan.mu.Unlock()
+	if r.canceled != 0 || plan.cancelRequested {
+		return false
+	}
+	r.metrics.failedNodes--
+	delete(r.nodeErrors, node)
+	previous := node.State()
+	node.ResetForRerun(*step)
+	node.SetStatus(ir.NodeRunning)
+	// A manual execution does not replenish the automatic retry budget.
+	node.SetRetryCount(previous.RetryCount)
+	node.SetRetriedAt(previous.RetriedAt)
+	node.mu.Lock()
+	node.retryLog = strings.TrimSuffix(previous.Stdout, filepath.Ext(previous.Stdout))
+	node.bypassPreconditions = false
+	node.continueOnStart = -1
+	node.continueOnDecision = nil
+	node.cmd = nil
+	node.cmdReturned = false
+	node.done.Store(false)
+	node.mu.Unlock()
+	return true
 }

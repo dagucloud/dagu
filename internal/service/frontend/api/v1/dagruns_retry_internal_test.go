@@ -17,7 +17,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
@@ -404,8 +403,6 @@ func TestLiveRetryAudit(t *testing.T) {
 			require.NoError(t, attempt.Close(ctx))
 			cfg := &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionRunDAGs: true}}}
 			cfg.Paths.DataDir = t.TempDir()
-			_, err = crypto.ResolveKey(cfg.Paths.DataDir)
-			require.NoError(t, err)
 			mgr := runtime.NewManager(repo, nil, cfg)
 			store := &restAuditStore{}
 			a := &API{dagRunMgr: mgr, dagRunRepository: repo, config: cfg, auditService: audit.New(store)}

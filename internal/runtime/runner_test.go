@@ -4909,7 +4909,7 @@ func TestLiveRetryDispatchFailure(t *testing.T) {
 	if windowsShellTest() {
 		t.Skip("uses POSIX shell file gates")
 	}
-	for _, mode := range []string{"lock", "read", "final-read", "contended-stop"} {
+	for _, mode := range []string{"lock", "read", "final-read", "contended-stop", "queued-stop", "recover"} {
 		t.Run(mode, func(t *testing.T) {
 			th := test.Setup(t)
 			attempt := createLiveRootAttempt(t, th, th.DAG(t, "steps:\n  - run: echo hold\n").DAG, "dispatch")
@@ -4921,6 +4921,9 @@ func TestLiveRetryDispatchFailure(t *testing.T) {
 				cfg.DAGRunIsRoot = true
 				cfg.AttemptDir = dir
 				cfg.MaxActiveSteps = 1
+				if mode == "recover" {
+					cfg.MaxActiveSteps = 2
+				}
 				cfg.CheckLiveStop = func(ctx context.Context) (bool, error) {
 					checks++
 					if mode == "contended-stop" {
@@ -4937,14 +4940,14 @@ func TestLiveRetryDispatchFailure(t *testing.T) {
 						}
 						return stopped, err
 					}
-					if (mode == "read" && checks == 2) || (mode == "final-read" && checks == 3) {
+					if ((mode == "read" || mode == "recover") && checks == 2) || (mode == "final-read" && checks == 3) {
 						return false, errRead
 					}
 					return false, nil
 				}
 			})
 			steps := []ir.Step{
-				newStep("B", withScript("echo B >> count; exit 1")),
+				newStep("B", withScript("echo B >> count; test -f fixed || exit 17")),
 				newStep("C", withScript("while [ ! -f release ]; do sleep 0.05; done")),
 				newStep("D", withDepends("B"), withScript("echo D >> count")),
 			}
@@ -4952,13 +4955,22 @@ func TestLiveRetryDispatchFailure(t *testing.T) {
 			ctx := runtime.NewContext(r.Context, &ir.DAG{Name: "dispatch", Steps: steps, WorkingDir: p.workDir}, r.cfg.DAGRunID, "")
 			stop = func() { r.runner.RequestStop(p.Plan) }
 			updates := make(chan runtime.ProgressUpdate)
-			var failures []runtime.NodeState
+			var failures, aborted []runtime.NodeState
+			var restored int
 			reported := make(chan struct{})
 			go func() {
 				defer close(reported)
 				for u := range updates {
-					if u.Node.Name() == "B" && u.Node.Status() == ir.NodeFailed {
-						failures = append(failures, u.Node.State())
+					if u.Node.Name() == "B" {
+						if u.Node.Status() == ir.NodeFailed {
+							failures = append(failures, u.Node.State())
+							if u.Restored {
+								restored++
+							}
+						}
+						if u.Node.Status() == ir.NodeAborted {
+							aborted = append(aborted, u.Node.State())
+						}
 					}
 					u.Ack(nil)
 				}
@@ -4974,7 +4986,22 @@ func TestLiveRetryDispatchFailure(t *testing.T) {
 				id = ids["B"]
 				return id != "" && p.GetNodeByName("C").Status() == ir.NodeRunning
 			}, 5*time.Second, 10*time.Millisecond)
+			original := p.GetNodeByName("B").State()
 			require.True(t, r.runner.RetryFailedStep(ctx, "B", id))
+			if mode == "queued-stop" {
+				stop()
+			}
+			if mode == "recover" {
+				var fresh string
+				require.Eventually(t, func() bool {
+					_, ids := r.runner.LiveNodes(p.Plan)
+					fresh = ids["B"]
+					return fresh != "" && fresh != id
+				}, time.Second, 10*time.Millisecond)
+				require.False(t, r.runner.RetryFailedStep(ctx, "B", id))
+				require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "fixed"), nil, 0600))
+				require.True(t, r.runner.RetryFailedStep(ctx, "B", fresh))
+			}
 			if mode == "lock" {
 				lock := filepath.Join(dir, ".cancel.lock")
 				require.NoError(t, os.Remove(lock))
@@ -4985,18 +5012,28 @@ func TestLiveRetryDispatchFailure(t *testing.T) {
 			<-reported
 			count, readErr := os.ReadFile(filepath.Join(p.workDir, "count"))
 			require.NoError(t, readErr)
+			if mode == "recover" {
+				require.NoError(t, err)
+				require.Equal(t, "B\nB\nD\n", string(count))
+				require.Equal(t, ir.Succeeded, r.runner.Status(ctx, p.Plan))
+				require.Zero(t, r.runner.GetMetrics()["failedNodes"])
+				require.Len(t, failures, 2)
+				require.Equal(t, 1, restored)
+				return
+			}
 			require.Equal(t, "B\n", string(count))
-			if mode == "contended-stop" {
+			if mode == "contended-stop" || mode == "queued-stop" {
+				require.Len(t, aborted, 1)
+				require.NotZero(t, aborted[0].FinishedAt)
 				require.Equal(t, ir.Aborted, r.runner.Status(ctx, p.Plan))
 				require.Equal(t, ir.NodeAborted, p.GetNodeByName("B").Status())
 				require.Len(t, failures, 1)
 				require.Zero(t, r.runner.GetMetrics()["failedNodes"])
 				return
 			}
-			require.Error(t, err)
-			if mode != "lock" {
-				require.ErrorIs(t, err, errRead)
-			}
+			require.ErrorIs(t, err, original.Error)
+			require.Equal(t, 1, restored)
+			require.Equal(t, original, p.GetNodeByName("B").State())
 			require.Equal(t, ir.Failed, r.runner.Status(ctx, p.Plan))
 			require.Equal(t, 1, r.runner.GetMetrics()["failedNodes"])
 			require.Equal(t, ir.NodeAborted, p.GetNodeByName("D").Status())

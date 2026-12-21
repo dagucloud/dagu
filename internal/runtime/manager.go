@@ -5,18 +5,20 @@ package runtime
 
 import (
 	"context"
-	"crypto/hkdf"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
@@ -30,7 +32,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/proc"
-	"github.com/golang-jwt/jwt/v5"
 )
 
 const staleLocalRunStartupGrace = 2 * time.Second
@@ -349,6 +350,15 @@ func (m *Manager) stopSingleDAGRun(ctx context.Context, dag *ir.DAG, dagRunID, a
 			logger.Info(ctx, "Abort flag created for DAG run")
 		}
 	}
+	if alive && abortErr != nil {
+		// A successor can own the run socket by now. Only a matching
+		// owner may act on the fallback. Older agents reject this path.
+		client := sock.NewClient(m.SocketAddr(runRef))
+		if _, err := client.RequestContext(ctx, "POST", "/stop-attempt", strings.NewReader(run.ID())); err != nil {
+			logger.Debug(ctx, "Attempt stop request failed", tag.Error(err))
+		}
+		return abortErr
+	}
 	if alive {
 		for _, addr := range m.stopSocketCandidates(runRef, dag) {
 			if !fileutil.FileExists(addr) {
@@ -358,7 +368,7 @@ func (m *Manager) stopSingleDAGRun(ctx context.Context, dag *ir.DAG, dagRunID, a
 			_, requestErr := client.Request("POST", "/stop")
 			if requestErr == nil {
 				logger.Info(ctx, "Successfully stopped DAG via socket")
-				return abortErr
+				return nil
 			}
 			logger.Debug(ctx, "Socket stop request failed",
 				tag.Addr(addr),
@@ -646,33 +656,31 @@ type LiveStepRetry struct {
 	FailureID string
 }
 
-// A status reader can see the failure ID. Only the trusted frontend should
-// delegate the exact action it authorized, never a general socket credential.
+// The frontend authorizes exactly one request by publishing its digest
+// under auth, not by sharing a signing secret with every store reader.
+// The nonce travels only over the socket. Reading the directory cannot
+// reproduce the request. As with auth/token_secret, writers are trusted.
 type liveRetryGrant struct {
-	jwt.RegisteredClaims
 	Request LiveStepRetry
+	Nonce   string
+	Expires time.Time
 }
 
-func (m *Manager) liveRetryKey() ([]byte, error) {
-	key, err := crypto.LookupKey(m.dataDir)
-	if err != nil || key == "" {
-		return nil, fmt.Errorf("%w: live retry signing key unavailable", sock.ErrRejected)
-	}
-	return hkdf.Key(sha256.New, []byte(key), nil, "dagu live step retry v1", sha256.Size)
+func (m *Manager) liveRetryGrantPath(owner ir.DAGRunRef, token string) string {
+	digest := sha256.Sum256([]byte(m.SocketAddr(owner) + "\x00" + token))
+	return filepath.Join(m.dataDir, "auth", "live-retry", fmt.Sprintf("%x", digest))
 }
 
 // VerifyLiveRetry checks the frontend's short-lived grant for this owner.
-// The graph consumes the signed failure ID at most once.
+// The graph consumes the authorized failure ID at most once.
 func (m *Manager) VerifyLiveRetry(token string, owner ir.DAGRunRef) (LiveStepRetry, error) {
-	key, err := m.liveRetryKey()
-	if err != nil {
-		return LiveStepRetry{}, err
-	}
 	var grant liveRetryGrant
-	_, err = jwt.ParseWithClaims(token, &grant, func(*jwt.Token) (any, error) { return key, nil },
-		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
-		jwt.WithAudience(m.SocketAddr(owner)), jwt.WithExpirationRequired(), jwt.WithTimeFunc(m.nowFunc))
-	if err != nil || grant.Request.Run != owner {
+	if m.dataDir == "" || json.Unmarshal([]byte(token), &grant) != nil || grant.Request.Run != owner ||
+		grant.Nonce == "" || !m.nowFunc().Before(grant.Expires) {
+		return LiveStepRetry{}, sock.ErrRejected
+	}
+	info, err := fileutil.Stat(m.liveRetryGrantPath(owner, token))
+	if err != nil || !info.IsDir() {
 		return LiveStepRetry{}, sock.ErrRejected
 	}
 	return grant.Request, nil
@@ -681,19 +689,24 @@ func (m *Manager) VerifyLiveRetry(token string, owner ir.DAGRunRef) (LiveStepRet
 // RetryStepLive contacts only this install's owner. A lost reply may mean
 // the retry was accepted, so never resend or fall back to a new attempt.
 func (m *Manager) RetryStepLive(ctx context.Context, req LiveStepRetry) error {
-	key, err := m.liveRetryKey()
+	if m.dataDir == "" {
+		return sock.ErrRejected
+	}
+	body, err := json.Marshal(liveRetryGrant{Request: req, Nonce: rand.Text(), Expires: m.nowFunc().Add(5 * time.Second)})
 	if err != nil {
 		return err
 	}
-	addr := m.SocketAddr(req.Run)
-	grant := liveRetryGrant{Request: req, RegisteredClaims: jwt.RegisteredClaims{
-		Audience: jwt.ClaimStrings{addr}, ExpiresAt: jwt.NewNumericDate(m.nowFunc().Add(5 * time.Second)),
-	}}
-	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, grant).SignedString(key)
-	if err != nil {
-		return err
+	token := string(body)
+	path := m.liveRetryGrantPath(req.Run, token)
+	if err := fileutil.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return fmt.Errorf("%w: create retry grant directory: %w", sock.ErrRejected, err)
 	}
-	client := sock.NewClient(addr)
+	// An empty directory publishes the digest exclusively in one operation.
+	if err := os.Mkdir(path, 0700); err != nil {
+		return fmt.Errorf("%w: publish retry grant: %w", sock.ErrRejected, err)
+	}
+	defer func() { _ = fileutil.Remove(path) }()
+	client := sock.NewClient(m.SocketAddr(req.Run))
 	_, err = client.RequestContext(ctx, "POST", "/retry-step-live", strings.NewReader(token))
 	return err
 }

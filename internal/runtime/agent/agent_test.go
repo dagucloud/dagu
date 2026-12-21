@@ -1792,7 +1792,7 @@ func TestLiveRetryDurableStop(t *testing.T) {
 		t.Skip("uses POSIX shell gates and a symlink loop")
 	}
 	server := test.SetupServer(t)
-	for _, mode := range []string{"after-stop", "in-flight", "queued", "finish", "read-error", "dispatch-error", "lock-stop", "queued-lock-stop", "recover"} {
+	for _, mode := range []string{"after-stop", "attempt-stop", "in-flight", "queued", "finish", "read-error", "dispatch-error", "lock-stop", "queued-lock-stop", "recover"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(server.Context)
 			defer cancel()
@@ -1943,6 +1943,12 @@ steps:
 				}
 				touch("release")
 				want = ir.Failed
+			case "attempt-stop":
+				_, err = client.RequestContext(ctx, http.MethodPost, "/stop-attempt", strings.NewReader("prior-"+attempt.ID()))
+				require.ErrorIs(t, err, sock.ErrRejected)
+				require.Equal(t, ir.Running, a.Status(ctx).Status)
+				_, err = client.RequestContext(ctx, http.MethodPost, "/stop-attempt", strings.NewReader(attempt.ID()))
+				require.NoError(t, err)
 			case "recover":
 				// A status reader knows the entire request but cannot grant it.
 				// Disabling the current definition prevents the frontend from
@@ -1982,6 +1988,8 @@ steps:
 			if mode == "dispatch-error" {
 				require.Equal(t, ir.NodeFailed, final.Nodes[0].Status)
 				require.NotEmpty(t, final.Nodes[0].FinishedAt)
+				require.NotEmpty(t, final.Nodes[0].Stdout)
+				require.Contains(t, final.Nodes[0].Error, "exit status 1")
 			}
 			if want == ir.Succeeded {
 				require.Equal(t, "B\nB\n", count())

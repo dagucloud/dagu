@@ -1503,8 +1503,10 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 			if !ackBeforeWrite {
 				update.Ack(writeErr)
 			}
-			if err := a.reporter.reportStep(ctx, a.dag, status, node); err != nil {
-				logger.Error(ctx, "Failed to report step", tag.Error(err))
+			if !update.Restored {
+				if err := a.reporter.reportStep(ctx, a.dag, status, node); err != nil {
+					logger.Error(ctx, "Failed to report step", tag.Error(err))
+				}
 			}
 			// Update progress display if enabled
 			if a.progressDisplay != nil {
@@ -2606,7 +2608,17 @@ func (a *Agent) HandleHTTP(ctx context.Context) sock.HTTPHandlerFunc {
 				return
 			}
 			w.WriteHeader(http.StatusAccepted)
-		case r.Method == http.MethodPost && stopRe.MatchString(r.URL.Path):
+		case r.Method == http.MethodPost && (stopRe.MatchString(r.URL.Path) || r.URL.Path == "/stop-attempt"):
+			if r.URL.Path == "/stop-attempt" {
+				id, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1024))
+				a.lock.RLock()
+				match := err == nil && len(id) != 0 && string(id) == a.dagRunAttemptID
+				a.lock.RUnlock()
+				if !match {
+					http.Error(w, "Attempt no longer owns this socket", http.StatusConflict)
+					return
+				}
+			}
 			// Handle Stop request for the dag-run. The stop is recorded
 			// before the reply, so a run still starting up when the caller
 			// reads OK starts no step.
