@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package spec102_projects_test
+package spec102_namespaces_test
 
 import (
 	"encoding/json"
@@ -30,17 +30,17 @@ func workerDAG(marker string) string {
 	return fmt.Sprintf("worker_selector:\n  gpu: \"true\"\nsteps:\n  - id: mark\n    run: echo \"$DAG_RUN_LOG_FILE\" > %q\n", marker)
 }
 
-// TestDistributedProjectRuns proves Spec 102 "Distributed Execution": a
-// child of a run of a project other than the default one, and a child of a
-// library DAG's run in either project, go to a worker, and the coordinator
-// records each among the runs of the parent's project, where the parent
-// finds its status. The worker keeps each project's runs apart.
-func TestDistributedProjectRuns(t *testing.T) {
+// TestDistributedNamespaceRuns proves Spec 102 "Distributed Execution": a
+// child of a run of a namespace other than the default one, and a child of a
+// library DAG's run in either namespace, go to a worker, and the coordinator
+// records each among the runs of the parent's namespace, where the parent
+// finds its status. The worker keeps each namespace's runs apart.
+func TestDistributedNamespaceRuns(t *testing.T) {
 	t.Parallel()
 
 	in := newLibraryInstall(t)
 	markers := t.TempDir()
-	// The default project has a DAG of the same name, which never runs.
+	// The default namespace has a DAG of the same name, which never runs.
 	in.write(t, "dags/gpu.yaml", "steps:\n  - id: noop\n    run: \"true\"\n")
 	in.write(t, "namespaces/weather/gpu.yaml", workerDAG(filepath.Join(markers, "weather")))
 	in.write(t, "namespaces/weather/caller.yaml", callerOf("gpu"))
@@ -54,8 +54,8 @@ func TestDistributedProjectRuns(t *testing.T) {
 	in.run(true, nil, "status", "--namespace", "weather", "caller").ExpectExitCode(0)
 	in.run(true, nil, "status", "gpu").ExpectNonZeroExitCode()
 
-	// A top-level run of the project's DAG goes to the worker in the project
-	// too, and its status is the project's.
+	// A top-level run of the namespace's DAG goes to the worker in the namespace
+	// too, and its status is the namespace's.
 	require.NoError(t, os.Remove(filepath.Join(markers, "weather")))
 	in.run(true, nil, "start", "--namespace", "weather", "gpu").ExpectExitCode(0)
 	ranOn(t, filepath.Join(markers, "weather"), "@namespace-"+weatherID)
@@ -70,23 +70,23 @@ func TestDistributedProjectRuns(t *testing.T) {
 	require.NotContains(t, got, "@namespace-")
 }
 
-// TestAPIProjectRunOnWorker proves Spec 102 "Distributed Execution" for a
-// run the API starts: a project's DAG started through the API, with the
-// project named, goes to a worker, and the coordinator records the run
-// among the project's runs, which the API reads only through the project.
-func TestAPIProjectRunOnWorker(t *testing.T) {
+// TestAPINamespaceRunOnWorker proves Spec 102 "Distributed Execution" for a
+// run the API starts: a namespace's DAG started through the API, with the
+// namespace named, goes to a worker, and the coordinator records the run
+// among the namespace's runs, which the API reads only through the namespace.
+func TestAPINamespaceRunOnWorker(t *testing.T) {
 	t.Parallel()
 
 	in := newLibraryInstall(t)
 	marker := filepath.Join(t.TempDir(), "weather")
-	// The default project has a DAG of the same name, which never runs.
+	// The default namespace has a DAG of the same name, which never runs.
 	in.write(t, "dags/gpu.yaml", "steps:\n  - id: noop\n    run: \"true\"\n")
 	in.write(t, "namespaces/weather/gpu.yaml", workerDAG(marker))
 	stop := startCluster(t, in)
 	defer stop()
 
 	in.serve(t, true, nil, func(base string) {
-		// The server opens the project's stores once it has read the registry.
+		// The server opens the namespace's stores once it has read the registry.
 		require.Eventually(t, func() bool {
 			code, _ := get(t, base+"/dags?namespace=weather")
 			return code == http.StatusOK
@@ -109,11 +109,11 @@ func TestAPIProjectRunOnWorker(t *testing.T) {
 	})
 }
 
-// TestProjectStepOnWorkerNode proves Spec 089 "Running a step on its
-// nodes" in a project other than the default one: the API lists the worker
-// node among the project's nodes, and a step of the project's DAG whose
+// TestNamespaceStepOnWorkerNode proves Spec 089 "Running a step on its
+// nodes" in a namespace other than the default one: the API lists the worker
+// node among the namespace's nodes, and a step of the namespace's DAG whose
 // selector matches it runs on that worker.
-func TestProjectStepOnWorkerNode(t *testing.T) {
+func TestNamespaceStepOnWorkerNode(t *testing.T) {
 	t.Parallel()
 
 	in := newLibraryInstall(t)
@@ -143,11 +143,11 @@ func TestProjectStepOnWorkerNode(t *testing.T) {
 	})
 }
 
-// TestProjectSkillOnWorker proves Spec 091 "The contract" in a project other
+// TestNamespaceSkillOnWorker proves Spec 091 "The contract" in a namespace other
 // than the default one: a step on a worker gets the skill that it names from
-// the skills directory of the run's project. The default project has no
+// the skills directory of the run's namespace. The default namespace has no
 // skill of that name.
-func TestProjectSkillOnWorker(t *testing.T) {
+func TestNamespaceSkillOnWorker(t *testing.T) {
 	t.Parallel()
 
 	const body = "Report the rain in millimetres."
@@ -261,15 +261,15 @@ func startClusterWith(t *testing.T, in *libraryInstall, coordinatorNamespaces, w
 	return coordinator, worker
 }
 
-// TestQueuedProjectRunOnWorker proves Spec 102 "Distributed Execution" for
-// the scheduler: a queued run of a project other than the default one goes
-// from the project's queue to a worker, and is recorded in the project.
-func TestQueuedProjectRunOnWorker(t *testing.T) {
+// TestQueuedNamespaceRunOnWorker proves Spec 102 "Distributed Execution" for
+// the scheduler: a queued run of a namespace other than the default one goes
+// from the namespace's queue to a worker, and is recorded in the namespace.
+func TestQueuedNamespaceRunOnWorker(t *testing.T) {
 	t.Parallel()
 
 	in := newLibraryInstall(t)
 	marker := filepath.Join(t.TempDir(), "weather")
-	// The default project has a DAG of the same name, which never runs.
+	// The default namespace has a DAG of the same name, which never runs.
 	in.write(t, "dags/gpu.yaml", "steps:\n  - id: noop\n    run: \"true\"\n")
 	in.write(t, "namespaces/weather/gpu.yaml", workerDAG(marker))
 	startClusterWith(t, in, true, true)
@@ -295,8 +295,8 @@ func TestQueuedProjectRunOnWorker(t *testing.T) {
 
 // TestOlderWorkerGetsDefaultTasks proves Spec 102 "Distributed Execution":
 // a coordinator with namespaces on gives a worker without them no task of
-// another project, which waits, and logs why, while the worker keeps
-// running default-project runs.
+// another namespace, which waits, and logs why, while the worker keeps
+// running default-namespace runs.
 func TestOlderWorkerGetsDefaultTasks(t *testing.T) {
 	t.Parallel()
 

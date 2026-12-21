@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package spec102_projects_test
+package spec102_namespaces_test
 
 import (
 	"bufio"
@@ -75,12 +75,12 @@ func awaitEvent(t *testing.T, events <-chan streamEvent, match func(streamEvent)
 	}
 }
 
-// TestLiveUpdatesChooseProject proves Spec 102 "Choosing a Project", Live
-// Updates: a stream's topics read the project it names, a run in that
-// project wakes them, and a project that does not exist refuses each
-// project topic with invalid_namespace. A stream that names it project, as
+// TestLiveUpdatesChooseNamespace proves Spec 102 "Choosing a Namespace", Live
+// Updates: a stream's topics read the namespace it names, a run in that
+// namespace wakes them, and a namespace that does not exist refuses each
+// namespace topic with invalid_namespace. A stream that names it project, as
 // clients of releases with projects do, reads the same namespace.
-func TestLiveUpdatesChooseProject(t *testing.T) {
+func TestLiveUpdatesChooseNamespace(t *testing.T) {
 	t.Parallel()
 	in := newNamespacesInstall(t)
 	server, base := startNamespacesServer(t, in)

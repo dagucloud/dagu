@@ -88,7 +88,7 @@ func startIn(t *testing.T, home string, enabled bool, extraEnv ...string) *insta
 			require.FailNowf(t, "the server exited", "%s", server.FailureOutput())
 		default:
 		}
-		// A first start with projects on reports that it migrates state
+		// A first start with namespaces on reports that it migrates state
 		// before the server serves requests.
 		if code, body := in.do(t, http.MethodGet, "/api/v1/health", "", ""); code == http.StatusOK && strings.Contains(body, `"status":"healthy"`) {
 			return in
@@ -527,14 +527,15 @@ func TestSharedDAGNamePublishesNothing(t *testing.T) {
 	require.Equal(t, first.ID, got.ID)
 }
 
-// TestProjects proves Spec 111 "Projects" with namespaces on. Project billing
-// publishes its own hello from its own folder: it is served at billing's
-// paths and runs its DAG in billing, while the paths without a project
-// reach the default project's hello. A key with a grant on billing alone
-// finds no agent of the default project, and the AI Catalog lists the
-// agents of the projects a key can see, by project. A publishing file that
-// names a library DAG publishes nothing, and the server log says why.
-func TestProjects(t *testing.T) {
+// TestNamespaces proves Spec 111 "Namespaces" with namespaces on. Namespace
+// billing publishes its own hello from its own folder: it is served at
+// billing's paths and runs its DAG in billing, while the paths without a
+// namespace reach the default namespace's hello. A key with a grant on
+// billing alone finds no agent of the default namespace, and the AI Catalog
+// lists the agents of the namespaces a key can see, by namespace. A
+// publishing file that names a library DAG publishes nothing, and the server
+// log says why.
+func TestNamespaces(t *testing.T) {
 	t.Parallel()
 	home := newHome(t)
 	// The registry is written as `dagu namespace create` would write it.

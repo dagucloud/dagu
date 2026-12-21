@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package spec102_projects_test
+package spec102_namespaces_test
 
 import (
 	"encoding/json"
@@ -23,14 +23,14 @@ import (
 // gitSyncToken is the token the test's repository server takes.
 const gitSyncToken = "s3cret-git-token"
 
-// TestProjectGitSync proves RFC 003 criterion 44 and Spec 102 "Git Sync".
-// An admin gives project intraday a git sync of path intraday of a
-// repository served over HTTP with a token, and a developer of the project
+// TestNamespaceGitSync proves RFC 003 criterion 44 and Spec 102 "Git Sync".
+// An admin gives namespace intraday a git sync of path intraday of a
+// repository served over HTTP with a token, and a developer of the namespace
 // pulls and pushes. The files come from and go to that path, the clone is
-// in the project's state directory, and the DAG directory holds no .git.
+// in the namespace's state directory, and the DAG directory holds no .git.
 // The developer cannot change the settings and reads them with only
 // whether the token is set. No response, file, or log holds the token.
-func TestProjectGitSync(t *testing.T) {
+func TestNamespaceGitSync(t *testing.T) {
 	t.Parallel()
 
 	remote, repoURL := serveGitRepository(t, map[string]string{
@@ -51,7 +51,7 @@ func TestProjectGitSync(t *testing.T) {
 		return strings.Contains(body, `"status":"healthy"`)
 	})
 	admin := login(t, base)
-	developer := createProjectAPIKey(t, base, admin, "intraday", "developer")
+	developer := createNamespaceAPIKey(t, base, admin, "intraday", "developer")
 
 	settings := fmt.Sprintf(`{"enabled":true,"repository":%q,"branch":"main","path":"intraday","pushEnabled":true,`+
 		`"auth":{"type":"token","token":%q},"commit":{"authorName":"Dagu","authorEmail":"dagu@example.com"}}`,
@@ -76,7 +76,7 @@ func TestProjectGitSync(t *testing.T) {
 	require.True(t, saved.Auth.TokenSet)
 	code, body = authorized(t, http.MethodGet, base+"/sync/config", admin, "")
 	require.Equal(t, http.StatusOK, code, body)
-	require.NotContains(t, body, repoURL, "the default project's git sync is git_sync's")
+	require.NotContains(t, body, repoURL, "the default namespace's git sync is git_sync's")
 
 	code, body = post(t, base+"/sync/pull?namespace=intraday", developer, "")
 	require.Equal(t, http.StatusOK, code, body)
@@ -87,7 +87,7 @@ func TestProjectGitSync(t *testing.T) {
 	require.NoDirExists(t, filepath.Join(dagDir, ".git"))
 	require.DirExists(t, filepath.Join(in.home, "data", "namespaces", "intraday", "gitsync", "repo", ".git"))
 
-	// forecast.yaml is a DAG of the project that the repository lacks.
+	// forecast.yaml is a DAG of the namespace that the repository lacks.
 	code, body = post(t, base+"/sync/publish-all?namespace=intraday", developer, `{"message":"Add forecast"}`)
 	require.Equal(t, http.StatusOK, code, body)
 	pushed := runGitOutput(t, remote, "show", "main:intraday/forecast.yaml")
@@ -108,13 +108,13 @@ func TestProjectGitSync(t *testing.T) {
 	}))
 }
 
-// TestDefaultProjectGitSync proves Spec 102 "Git Sync" for the default
-// project. Without git_sync in config.yaml, an admin sets its git sync
-// through the API as any project's: a pull brings the repository's files
-// into the default project, and the settings hold after a restart. With
+// TestDefaultNamespaceGitSync proves Spec 102 "Git Sync" for the default
+// namespace. Without git_sync in config.yaml, an admin sets its git sync
+// through the API as any namespace's: a pull brings the repository's files
+// into the default namespace, and the settings hold after a restart. With
 // git_sync set, the settings say they come from config.yaml, and a change
 // through the API is refused.
-func TestDefaultProjectGitSync(t *testing.T) {
+func TestDefaultNamespaceGitSync(t *testing.T) {
 	t.Parallel()
 
 	_, repoURL := serveGitRepository(t, map[string]string{
@@ -167,14 +167,14 @@ func TestDefaultProjectGitSync(t *testing.T) {
 	require.Contains(t, body, "config.yaml")
 }
 
-// createProjectAPIKey returns an API key whose only role is role in
-// project.
-func createProjectAPIKey(t *testing.T, base, admin, project, role string) string {
+// createNamespaceAPIKey returns an API key whose only role is role in
+// namespace.
+func createNamespaceAPIKey(t *testing.T, base, admin, namespace, role string) string {
 	t.Helper()
 	code, body := post(t, base+"/api-keys", admin, fmt.Sprintf(
 		`{"name":"%[1]s-%[2]s","role":"viewer","allowedSurfaces":["rest_api"],"attributionClass":"service_account",`+
 			`"workspaceAccess":{"all":false,"grants":[]},"namespaceGrants":[{"namespace":%[1]q,"role":%[2]q}]}`,
-		project, role))
+		namespace, role))
 	require.Equal(t, http.StatusCreated, code, body)
 	var created struct {
 		Key string `json:"key"`

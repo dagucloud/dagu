@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package spec102_projects_test
+package spec102_namespaces_test
 
 import (
 	"encoding/json"
@@ -72,16 +72,16 @@ func callerOf(target string) string {
 }
 
 // TestLibraryDAGRunsInCaller proves Spec 102 "Resolution" and "Base Config":
-// dag.run finds a library DAG the caller's project lacks, and the child runs
-// with the caller's project's base config.
+// dag.run finds a library DAG the caller's namespace lacks, and the child runs
+// with the caller's namespace's base config.
 func TestLibraryDAGRunsInCaller(t *testing.T) {
 	t.Parallel()
 
 	in := newLibraryInstall(t)
 	out := filepath.Join(t.TempDir(), "child.txt")
-	in.write(t, "base.yaml", "env:\n  - PROJECT_MARK: default-base\n")
+	in.write(t, "base.yaml", "env:\n  - NAMESPACE_MARK: default-base\n")
 	in.write(t, "library/ABC.yaml", fmt.Sprintf(
-		"steps:\n  - id: mark\n    run: echo \"$PROJECT_MARK\" > %q\n", filepath.ToSlash(out)))
+		"steps:\n  - id: mark\n    run: echo \"$NAMESPACE_MARK\" > %q\n", filepath.ToSlash(out)))
 	caller := in.write(t, "dags/caller.yaml", callerOf("ABC"))
 
 	in.run(true, nil, "start", caller).ExpectExitCode(0)
@@ -90,11 +90,11 @@ func TestLibraryDAGRunsInCaller(t *testing.T) {
 	require.Equal(t, "default-base\n", string(content))
 }
 
-// TestDAGRunOutsideProject proves Spec 102 "Resolution" and "Loading": a
+// TestDAGRunOutsideNamespace proves Spec 102 "Resolution" and "Loading": a
 // target in neither the caller's namespace nor the library fails the step
 // with a load error that names the caller's namespace and the library, and
 // a path into another namespace names both namespaces.
-func TestDAGRunOutsideProject(t *testing.T) {
+func TestDAGRunOutsideNamespace(t *testing.T) {
 	t.Parallel()
 
 	in := newLibraryInstall(t)
@@ -111,11 +111,11 @@ func TestDAGRunOutsideProject(t *testing.T) {
 	requireOutput(t, result, `belongs to namespace "weather"; namespace "default" runs only its own DAGs and library DAGs`)
 }
 
-// TestDAGRunSymlinkOutOfProject proves Spec 102 "Discovery": with namespaces
+// TestDAGRunSymlinkOutOfNamespace proves Spec 102 "Discovery": with namespaces
 // on, dag.run does not follow a file symlink out of the namespace's DAG
 // directory, though dag_discovery.symlinks is on. With namespaces off, it
 // follows the link as before.
-func TestDAGRunSymlinkOutOfProject(t *testing.T) {
+func TestDAGRunSymlinkOutOfNamespace(t *testing.T) {
 	t.Parallel()
 
 	in := newLibraryInstall(t)
@@ -135,7 +135,7 @@ func TestDAGRunSymlinkOutOfProject(t *testing.T) {
 }
 
 // TestShadowedLibraryDAGStartRefused proves Spec 102 "Runs of Library DAGs":
-// an explicit start of a library DAG is refused in a project that has a DAG
+// an explicit start of a library DAG is refused in a namespace that has a DAG
 // of the same name, and starts in one that has none.
 func TestShadowedLibraryDAGStartRefused(t *testing.T) {
 	t.Parallel()
@@ -236,7 +236,7 @@ func requireFileUnder(t *testing.T, dir, name string) {
 // TestLibraryRunsApart proves Spec 102 "Runs of Library DAGs" for an
 // explicit start: the run of the library DAG etl in weather, its log, its
 // artifacts, and its DAG state with scope dag and root_dag stay in the
-// library directories of weather. A project DAG etl added later starts with
+// library directories of weather. A namespace DAG etl added later starts with
 // no runs and no such state, shares global state, and the library run stays
 // reachable by its file.
 func TestLibraryRunsApart(t *testing.T) {
@@ -264,7 +264,7 @@ func TestLibraryRunsApart(t *testing.T) {
 }
 
 // TestLibraryChildStateApart proves Spec 102 "Runs of Library DAGs" for a
-// dag.run child: the library DAG ABC that a project DAG calls keeps its DAG
+// dag.run child: the library DAG ABC that a namespace DAG calls keeps its DAG
 // state with scope dag in the library directories, and shares root_dag and
 // global state with its caller.
 func TestLibraryChildStateApart(t *testing.T) {
@@ -332,10 +332,10 @@ func TestLibraryQueueRefused(t *testing.T) {
 	in.run(false, nil, "start", caller).ExpectExitCode(0)
 }
 
-// TestLibraryEnqueueOfProjectDAG proves that a project DAG that a library
-// run queues with dag.enqueue is the project's: its queued run points its
-// log into the project's logs, not the library's.
-func TestLibraryEnqueueOfProjectDAG(t *testing.T) {
+// TestLibraryEnqueueOfNamespaceDAG proves that a namespace DAG that a library
+// run queues with dag.enqueue is the namespace's: its queued run points its
+// log into the namespace's logs, not the library's.
+func TestLibraryEnqueueOfNamespaceDAG(t *testing.T) {
 	t.Parallel()
 
 	in := newLibraryInstall(t)

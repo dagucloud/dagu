@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package spec102_projects_test
+package spec102_namespaces_test
 
 import (
 	"fmt"
@@ -16,16 +16,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestFirstStartMakesWorkspacesProjects proves Spec 102 "What Moves",
+// TestFirstStartMakesWorkspacesNamespaces proves Spec 102 "What Moves",
 // "Files That Run in Place", and "Webhooks" for an install with a
 // workspace. On v2, workspace billing has the DAG invoices, which has run
 // once and has a webhook. After the first start with namespaces on, billing is
 // a namespace, invoices runs in place as billing's with its past run, and its
 // v2 webhook URL reaches it there with its v2 token, while the default
-// project no longer reaches it. The DAG file is not changed. It also proves
-// "`workspace` Labels After Migration": a default-project DAG labelled
+// namespace no longer reaches it. The DAG file is not changed. It also proves
+// "`workspace` Labels After Migration": a default-namespace DAG labelled
 // billing afterwards does not load, and the error names the namespace.
-func TestFirstStartMakesWorkspacesProjects(t *testing.T) {
+func TestFirstStartMakesWorkspacesNamespaces(t *testing.T) {
 	t.Parallel()
 
 	in := newLibraryInstall(t)
@@ -51,7 +51,7 @@ func TestFirstStartMakesWorkspacesProjects(t *testing.T) {
 	in.run(false, nil, "start", invoices).ExpectExitCode(0)
 
 	in.serve(t, true, auth, func(base string) {
-		// The v2 URL and the project URL both queue a run of billing's
+		// The v2 URL and the namespace URL both queue a run of billing's
 		// invoices with the token v2 gave the webhook. The server opens
 		// billing's stores after it reports healthy, and a request for
 		// billing gets 503, which a sender retries, until then.
@@ -65,7 +65,7 @@ func TestFirstStartMakesWorkspacesProjects(t *testing.T) {
 			require.Equal(t, http.StatusOK, code, "POST /webhooks/%s: %s", path, body)
 			require.Contains(t, body, `"dagName":"invoices"`)
 		}
-		// The webhook moved with the DAG, so the default project has none.
+		// The webhook moved with the DAG, so the default namespace has none.
 		requireTrigger(t, base, "default/invoices", tokens["invoices"], http.StatusUnauthorized)
 		requireTrigger(t, base, "cleanup", tokens["cleanup"], http.StatusOK)
 	})
@@ -104,7 +104,7 @@ steps:
 `
 
 // TestFirstStartGivesWorkspaceSettings proves Spec 102 "Settings of
-// Migrated Projects". On v2, workspace billing has its own secret db/pass
+// Migrated Namespaces". On v2, workspace billing has its own secret db/pass
 // and profile default TIER, and inherits the global secret api/token and
 // profile default REGION. After the first start with namespaces on, billing's
 // DAG reads the same values in namespace billing, and its output masks the
