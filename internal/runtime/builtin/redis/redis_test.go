@@ -1127,21 +1127,35 @@ func TestGetBuiltinScript(t *testing.T) {
 	}
 }
 
-// Large scores such as Unix timestamps must print in plain decimal form.
+// Scores such as Unix timestamps print in plain decimal form, both in sorted
+// set results and as the bare float64 returned by ZSCORE or ZINCRBY.
 func TestResultWriter_LargeScorePlainDecimal(t *testing.T) {
 	t.Parallel()
 
-	for _, format := range []string{"raw", "csv"} {
-		var buf bytes.Buffer
-		writer := redisexec.NewResultWriter(&buf, format, "null")
-		require.NoError(t, writer.Write([]goredis.Z{
-			{Member: "job-1", Score: 1734567890},
-			{Member: "bob", Score: 20.5},
-		}))
-		require.NoError(t, writer.Flush())
-		out := buf.String()
-		assert.NotContains(t, out, "e+", format)
-		assert.Contains(t, out, "1734567890", format)
-		assert.Contains(t, out, "20.5", format)
+	sortedSet := []goredis.Z{
+		{Member: "job-1", Score: 1734567890},
+		{Member: "bob", Score: 20.5},
+	}
+	for _, tc := range []struct {
+		name   string
+		format string
+		value  any
+		want   string
+	}{
+		{"RawSortedSet", "raw", sortedSet, "job-1 1734567890\nbob 20.5\n"},
+		{"CSVSortedSet", "csv", sortedSet, "job-1,1734567890\nbob,20.5\n"},
+		{"RawScalar", "raw", float64(1734567890), "1734567890\n"},
+		{"CSVScalar", "csv", float64(1734567890.5), "1734567890.5\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buf bytes.Buffer
+			writer := redisexec.NewResultWriter(&buf, tc.format, "null")
+			require.NoError(t, writer.Write(tc.value))
+			require.NoError(t, writer.Flush())
+
+			assert.Equal(t, tc.want, buf.String())
+		})
 	}
 }

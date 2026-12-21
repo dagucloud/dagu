@@ -166,7 +166,7 @@ func (rw *ResultWriter) writeRaw(value any) error {
 				if strings.ContainsAny(text, "\r\n") {
 					text = strconv.Quote(text)
 				}
-				_, err := fmt.Fprintf(rw.w, "%s %s\n", text, strconv.FormatFloat(score, 'f', -1, 64))
+				_, err := fmt.Fprintf(rw.w, "%s %s\n", text, rw.formatValue(score))
 				return err
 			}
 		}
@@ -178,6 +178,9 @@ func (rw *ResultWriter) writeRaw(value any) error {
 			}
 		}
 		return nil
+	case float64:
+		_, err := fmt.Fprintln(rw.w, rw.formatValue(v))
+		return err
 	default:
 		_, err := fmt.Fprintf(rw.w, "%v\n", v)
 		return err
@@ -212,7 +215,7 @@ func (rw *ResultWriter) writeCSV(value any) error {
 		for _, z := range v {
 			if err := rw.csvWriter.Write([]string{
 				rw.formatValue(z.Member),
-				strconv.FormatFloat(z.Score, 'f', -1, 64),
+				rw.formatValue(z.Score),
 			}); err != nil {
 				return err
 			}
@@ -286,7 +289,8 @@ func (rw *ResultWriter) normalize(value any) any {
 	}
 }
 
-// formatValue formats a value as a string for CSV output.
+// formatValue formats a value as a string for CSV and raw output. Floats such
+// as sorted-set scores print in plain decimal form.
 func (rw *ResultWriter) formatValue(v any) string {
 	if v == nil {
 		return rw.nullValue
@@ -296,6 +300,8 @@ func (rw *ResultWriter) formatValue(v any) string {
 		return val
 	case []byte:
 		return string(val)
+	case float64:
+		return strconv.FormatFloat(val, 'f', -1, 64)
 	case fmt.Stringer:
 		return val.String()
 	default:
