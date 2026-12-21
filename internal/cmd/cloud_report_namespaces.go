@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 
@@ -133,11 +134,13 @@ func (r namespaceRuns) ListStatuses(ctx context.Context, options persis.DAGRunLi
 }
 
 // FindAttempt finds the latest attempt of a run of the namespace, or else of
-// a library DAG that runs in it.
+// a library DAG that runs in it. Only an absent run falls through to the
+// library; any other error, such as a run whose status is not written yet,
+// speaks for the namespace.
 func (r namespaceRuns) FindAttempt(ctx context.Context, ref ir.DAGRunRef) (dagrun.Attempt, error) {
 	attempt, err := r.stores.DAGRunRepository.FindAttempt(ctx, ref)
 	library, _ := r.stores.LibraryRuns()
-	if err == nil || library == nil {
+	if err == nil || library == nil || !errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
 		return attempt, err
 	}
 	return library.FindAttempt(ctx, ref)

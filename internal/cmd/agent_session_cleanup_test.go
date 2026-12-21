@@ -249,6 +249,43 @@ func TestLocalAgentSessionCleanupFollowsNamespaceCache(t *testing.T) {
 	awaitCleanupDeleted(t, deleted, devResource)
 }
 
+// A cleanup job queued before a delete of an active library run was rejected
+// must not remove the library run's session: the run still exists in the
+// namespace's library run repository.
+func TestLocalAgentSessionCleanupKeepsLibraryRunSessions(t *testing.T) {
+	ctx := t.Context()
+	f := newCleanupFixture(t)
+	ops, err := f.registry.Create(ctx, namespace.CreateInput{Name: "ops"})
+	require.NoError(t, err)
+	require.NoError(t, f.cache.Refresh(ctx))
+	opsStores := f.stores(ops.ID)
+	library, _ := opsStores.LibraryRuns()
+	require.NotNil(t, library)
+
+	root := ir.NewDAGRunRef("build", "run-1")
+	resource := ir.AgentSessionResource{Provider: "opencode", SessionID: "ses-library", Directory: "/workspace/library"}
+	writeCleanupRun(t, library, root, resource)
+	require.NoError(t, opsStores.AgentSessionCleanupQueue.EnqueueDAGRunRemoval(ctx, root, []ir.AgentSessionResource{resource}))
+
+	deleted := make(chan ir.AgentSessionResource, 1)
+	cleanupCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runLocalAgentSessionCleanup(cleanupCtx, Persistence{}, f.cache, func(_ context.Context, r ir.AgentSessionResource) error {
+			deleted <- r
+			return nil
+		})
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	require.Never(t, func() bool { return len(deleted) > 0 }, 300*time.Millisecond, 20*time.Millisecond,
+		"a library run's session was deleted while the run still exists")
+}
+
 // A namespace marked deleting is released only after its cleanup loop has
 // stopped, so a job in flight finishes before the cache records the release.
 func TestLocalAgentSessionCleanupReleaseWaitsForInFlightJob(t *testing.T) {
@@ -262,6 +299,8 @@ func TestLocalAgentSessionCleanupReleaseWaitsForInFlightJob(t *testing.T) {
 
 	started := make(chan ir.AgentSessionResource, 1)
 	unblock := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(unblock) }) }
 	cleanupCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -273,6 +312,7 @@ func TestLocalAgentSessionCleanupReleaseWaitsForInFlightJob(t *testing.T) {
 		})
 	}()
 	defer func() {
+		release()
 		cancel()
 		<-done
 	}()
@@ -294,7 +334,7 @@ func TestLocalAgentSessionCleanupReleaseWaitsForInFlightJob(t *testing.T) {
 		t.Fatalf("the namespace was released while its cleanup job was in flight: %v", err)
 	case <-time.After(cleanupReleaseWait):
 	}
-	close(unblock)
+	release()
 	select {
 	case err := <-refreshed:
 		require.NoError(t, err)

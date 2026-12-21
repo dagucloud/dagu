@@ -377,11 +377,11 @@ func startLocalAgentSessionCleanup(
 // runLocalAgentSessionCleanup drains the cleanup queues of the runs this host
 // removed until ctx is cancelled. While namespaces are on, it follows the
 // namespace cache: every live namespace the cache holds stores for has a loop
-// of its own, draining that namespace's cleanup queue with that namespace's
-// run repository, so a run removed in a namespace other than the default is
-// cleaned up too. On a nil cache (namespaces off) it drains the default
-// namespace's queue with persistence's run repository, as it did before
-// namespaces existed.
+// of its own, draining that namespace's cleanup queue and checking runs in its
+// own and its library's repositories, so a run removed in a namespace other
+// than the default is cleaned up too. On a nil cache (namespaces off) it
+// drains the default namespace's queue with persistence's run repository, as
+// it did before namespaces existed.
 func runLocalAgentSessionCleanup(
 	ctx context.Context,
 	persistence Persistence,
@@ -460,7 +460,7 @@ func (l *namespaceCleanupLoops) follow(namespaces []namespace.Namespace) {
 		l.running[p.ID] = localCleanupLoop{cancel: cancel, done: done}
 		go func() {
 			defer close(done)
-			agentsession.RunCleanupLoop(loopCtx, localCleanupWorkerID, stores.AgentSessionCleanupQueue, stores.DAGRunRepository, l.deleteSession)
+			agentsession.RunCleanupLoop(loopCtx, localCleanupWorkerID, stores.AgentSessionCleanupQueue, namespaceRuns{stores: stores}, l.deleteSession)
 		}()
 	}
 }
