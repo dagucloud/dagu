@@ -30,7 +30,7 @@ vi.mock('swr', async (importOriginal) => ({
 const canExecute = vi.fn();
 const refresh = vi.fn();
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanExecuteForWorkspace: (workspace: string) => canExecute(workspace),
+  useCanExecute: () => canExecute(),
 }));
 
 preloadStaticCatalogs();
@@ -39,7 +39,6 @@ function renderChip(status: BackfillStatus, failed = 0) {
   return render(
     <MemoryRouter>
       <DAGBackfillChip
-        workspace="ops"
         refresh={refresh}
         backfill={{ id: 'bf123456', status, slots: 28, done: 12, failed }}
       />
@@ -92,10 +91,10 @@ describe('DAGBackfillChip', () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 
-  it('omits Dismiss without execute permission in this workspace', () => {
+  it('omits Dismiss without execute permission', () => {
     canExecute.mockReturnValue(false);
     renderChip(BackfillStatus.failed, 3);
-    expect(canExecute).toHaveBeenCalledWith('ops');
+    expect(canExecute).toHaveBeenCalled();
     expect(screen.getByRole('link')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
   });

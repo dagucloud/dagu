@@ -8,7 +8,7 @@ import { components, NodeStatus, Status, Stream } from '@/api/v1/schema';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
-import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
+import { useCanExecute } from '@/contexts/AuthContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { getManualActionState } from '@/features/dag-runs/lib/manualActionState';
 import { isSubDAGRun } from '@/features/dags/hooks/useStepLogQuery';
@@ -55,7 +55,7 @@ function StepConversation({
   const { ts } = useI18n();
   const client = useClient();
   const remoteNode = useRemoteNode();
-  const canExecute = useCanExecuteForWorkspace(dagRun.workspace);
+  const canExecute = useCanExecute();
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
