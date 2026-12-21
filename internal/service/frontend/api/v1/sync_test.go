@@ -5,6 +5,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -30,6 +31,30 @@ type mockSyncService struct {
 	deleteAllMissing func(ctx context.Context, message string) ([]string, error)
 	moveFn           func(ctx context.Context, oldID, newID, message string, force bool) error
 	getSyncItemDiff  func(ctx context.Context, itemID string) (*gitsync.SyncItemDiff, error)
+	publishChanges   func(ctx context.Context, changes gitsync.ChangeSet) (*gitsync.ChangeResult, error)
+}
+
+func (m *mockSyncService) Items(context.Context, []gitsync.ItemSelector) ([]gitsync.ItemView, error) {
+	return nil, nil
+}
+
+func (m *mockSyncService) PlanChanges(context.Context, gitsync.ChangeSet) (*gitsync.ChangePlan, error) {
+	return &gitsync.ChangePlan{}, nil
+}
+
+func (m *mockSyncService) PublishChanges(ctx context.Context, changes gitsync.ChangeSet) (*gitsync.ChangeResult, error) {
+	if m.publishChanges != nil {
+		return m.publishChanges(ctx, changes)
+	}
+	return &gitsync.ChangeResult{}, nil
+}
+
+func (m *mockSyncService) DiscardItems(context.Context, []gitsync.ItemRevision, bool) ([]gitsync.PlannedItem, error) {
+	return nil, nil
+}
+
+func (m *mockSyncService) PreviewPull(context.Context) (*gitsync.PullPreview, error) {
+	return &gitsync.PullPreview{}, nil
 }
 
 func (m *mockSyncService) Pull(_ context.Context) (*gitsync.SyncResult, error) {
@@ -401,6 +426,27 @@ func TestSyncPublishAll_Validation(t *testing.T) {
 		require.ErrorAs(t, err, &apiErr)
 		assert.Equal(t, http.StatusBadRequest, apiErr.HTTPStatus)
 		assert.Contains(t, apiErr.Message, "not tracked")
+	})
+
+	// A namespace's git sync that is off answers with its own message, and is
+	// also gitsync.ErrNotEnabled.
+	t.Run("keeps a namespace's answer for its git sync being off", func(t *testing.T) {
+		t.Parallel()
+
+		off := &Error{Code: apigen.ErrorCodeInternalError, Message: "git sync is off for project ops", HTTPStatus: http.StatusServiceUnavailable}
+		a := newSyncAPIForTest(&mockSyncService{
+			publishAllFn: func(_ context.Context, _ string, _ []string) (*gitsync.SyncResult, error) {
+				return nil, errors.Join(off, gitsync.ErrNotEnabled)
+			},
+		})
+
+		_, err := a.SyncPublishAll(context.Background(), apigen.SyncPublishAllRequestObject{
+			Body: &apigen.SyncPublishAllRequest{ItemIds: ptrOf([]string{"etl"})},
+		})
+
+		var apiErr *Error
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, off, apiErr)
 	})
 
 	t.Run("maps invalid DAG ID error from service to 400", func(t *testing.T) {

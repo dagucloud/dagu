@@ -279,6 +279,18 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 		},
 	}, svc.executeTool)
 
+	server.AddTool(&mcpsdk.Tool{
+		Name:        toolSync,
+		Title:       "Publish, pull, or discard git sync changes",
+		Description: syncToolDescription(namespaces),
+		InputSchema: withNamespaceFields(syncToolInputSchema(), namespaces, syncNamespaceFields),
+		Annotations: &mcpsdk.ToolAnnotations{
+			DestructiveHint: truePtr,
+			OpenWorldHint:   truePtr,
+			Title:           "Publish, pull, or discard git sync changes",
+		},
+	}, svc.syncTool)
+
 	if svc.watchTopic != nil {
 		server.AddTool(&mcpsdk.Tool{
 			Name:        toolWatch,

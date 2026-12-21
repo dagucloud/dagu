@@ -499,6 +499,8 @@ func TestNamespaceSyncsSave(t *testing.T) {
 	_, err := svc.Pull(t.Context())
 	requireAPIError(t, err, http.StatusServiceUnavailable,
 		"git sync is off for project ops: an admin sets its repository and turns it on in the project's git sync settings")
+	// MCP leaves the git items of a change out, as for a server without git sync.
+	require.ErrorIs(t, err, gitsync.ErrNotEnabled)
 
 	settings := gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "ops"}
 	require.NoError(t, replaceConfig(t.Context(), svc, settings))

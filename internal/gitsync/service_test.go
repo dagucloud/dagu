@@ -1193,6 +1193,102 @@ func TestResolvePublishTargets_RejectsMissing(t *testing.T) {
 
 // --- Phase 3: Forget + Cleanup tests ---
 
+// A read of git sync stops waiting for an operation that holds the
+// service, such as a pull from a slow remote, when its context ends.
+func TestReadsStopWaitingWhenContextEnds(t *testing.T) {
+	t.Parallel()
+	reads := map[string]func(context.Context, *serviceImpl) error{
+		"Items": func(ctx context.Context, impl *serviceImpl) error {
+			_, err := impl.Items(ctx, []ItemSelector{{Path: "etl"}})
+			return err
+		},
+		"Diff": func(ctx context.Context, impl *serviceImpl) error {
+			_, err := impl.GetSyncItemDiff(ctx, "etl")
+			return err
+		},
+		"Status": func(ctx context.Context, impl *serviceImpl) error {
+			_, err := impl.GetStatus(ctx)
+			return err
+		},
+	}
+	for name, read := range reads {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			impl, _ := newTestService(t, testCfgReadWrite)
+			impl.mu.Lock()
+			defer impl.mu.Unlock()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+			defer cancel()
+
+			require.ErrorIs(t, read(ctx, impl), context.DeadlineExceeded)
+		})
+	}
+}
+
+// A text read keeps a text file's content, and reads a binary file, which
+// has no size limit, without holding it in memory: by the hash a status
+// scan recorded while the file is as that scan saw it, as the git sync
+// page polls the diff.
+func TestReadTextKeepsOnlyText(t *testing.T) {
+	t.Parallel()
+	impl, dagsDir := newTestService(t, testCfgReadWrite)
+	binary := []byte{0x00, 0xff, 0x00, 0x01}
+	cachedPath := filepath.Join(dagsDir, "cached.yaml")
+	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "text.yaml"), []byte("steps: []\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "binary.yaml"), binary, 0o600))
+	require.NoError(t, os.WriteFile(cachedPath, binary, 0o600))
+	scanned := time.Now().Add(-time.Minute)
+	require.NoError(t, os.Chtimes(cachedPath, scanned, scanned))
+	info, err := os.Stat(cachedPath)
+	require.NoError(t, err)
+	recorded := &SyncItemState{Status: StatusModified, Kind: SyncItemKindDAG, LocalHash: "sha256:scanned"}
+	updateStatCache(recorded, info, time.Now())
+	state := &State{Items: map[string]*SyncItemState{"cached": recorded}}
+
+	text, err := impl.readLocalItem(state, "text", readText)
+	require.NoError(t, err)
+	got, err := impl.readLocalItem(state, "binary", readText)
+	require.NoError(t, err)
+	cached, err := impl.readLocalItem(state, "cached", readText)
+	require.NoError(t, err)
+
+	assert.Equal(t, "steps: []\n", string(text.content))
+	assert.False(t, text.binary)
+	assert.Nil(t, got.content)
+	assert.True(t, got.binary)
+	assert.Equal(t, ComputeContentHash(binary), got.hash)
+	assert.Equal(t, "sha256:scanned", cached.hash)
+}
+
+// A publish stages each item only while its file still has the revision
+// the publish checked: a file saved since, or written again after its
+// deletion was checked, is refused before the clone changes.
+func TestStageChangeRefusesStaleItems(t *testing.T) {
+	t.Parallel()
+	saved := []byte("steps: [saved since]\n")
+	tests := map[string]ItemOperation{"Write": ItemOperationWrite, "Delete": ItemOperationDelete}
+	for name, operation := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			impl, dagsDir := newTestService(t, testCfgReadWrite)
+			state := &State{Items: map[string]*SyncItemState{"etl": {Status: StatusModified, Kind: SyncItemKindDAG}}}
+			checked := &localItem{id: "etl", kind: SyncItemKindDAG, status: StatusModified,
+				revision: ComputeContentHash([]byte("steps: [checked]\n"))}
+			if operation == ItemOperationDelete {
+				state.Items["etl"].Status = StatusMissing
+				checked.status, checked.revision = StatusMissing, RevisionDeleted
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "etl.yaml"), saved, 0o600))
+
+			err := impl.stageChange(state, plannedChange{operation: operation, item: checked, repoPath: "etl.yaml"})
+
+			stale, ok := errors.AsType[*StaleRevisionError](err)
+			require.True(t, ok, "error = %v", err)
+			assert.Equal(t, ComputeContentHash(saved), stale.Items[0].Revision)
+		})
+	}
+}
+
 func TestForget_MissingItem(t *testing.T) {
 	t.Parallel()
 	impl, _ := newTestService(t, testCfgReadOnly)
@@ -1271,6 +1367,8 @@ func TestForget_NotFound(t *testing.T) {
 	assert.ErrorIs(t, err, ErrDAGNotFound)
 }
 
+// A deletion in conflict waits for a decision, so forgetting every missing
+// item leaves it, which a pull would otherwise undo.
 func TestCleanup_RemovesAllMissing(t *testing.T) {
 	t.Parallel()
 	impl, dagsDir := newTestService(t, testCfgReadOnly)
@@ -1280,20 +1378,20 @@ func TestCleanup_RemovesAllMissing(t *testing.T) {
 
 	now := time.Now()
 	require.NoError(t, impl.stateManager.Save(&State{Version: 1, Items: map[string]*SyncItemState{
-		"missing-a":  {Status: StatusMissing, PreviousStatus: "synced", MissingAt: &now},
-		"missing-b":  {Status: StatusMissing, PreviousStatus: "modified", MissingAt: &now},
-		"synced-dag": {Status: StatusSynced, LastSyncedAt: &now},
+		"missing-a":        {Status: StatusMissing, PreviousStatus: "synced", MissingAt: &now},
+		"missing-b":        {Status: StatusMissing, PreviousStatus: "modified", MissingAt: &now},
+		"deleted-conflict": {Status: StatusMissing, PreviousStatus: string(StatusConflict), MissingAt: &now},
+		"synced-dag":       {Status: StatusSynced, LastSyncedAt: &now},
 	}}))
 
 	forgotten, err := impl.Cleanup(context.Background())
 	require.NoError(t, err)
-	assert.Len(t, forgotten, 2)
-	assert.Contains(t, forgotten, "missing-a")
-	assert.Contains(t, forgotten, "missing-b")
+	assert.Equal(t, []string{"missing-a", "missing-b"}, forgotten)
 
 	state, _ := impl.stateManager.GetState()
 	assert.NotContains(t, state.Items, "missing-a")
 	assert.NotContains(t, state.Items, "missing-b")
+	assert.Contains(t, state.Items, "deleted-conflict")
 	assert.Contains(t, state.Items, "synced-dag")
 }
 

@@ -44,15 +44,26 @@ func (s namespaceSyncService) use(fn func(gitsync.Service) error) error {
 	case running.err != nil:
 		return s.notRunning(running.err)
 	case running.svc == nil:
-		return &apiv1.Error{
+		return &syncOffError{apiErr: &apiv1.Error{
 			HTTPStatus: http.StatusServiceUnavailable,
 			Code:       api.ErrorCodeInternalError,
 			Message: fmt.Sprintf("git sync is off for project %s: an admin sets its repository and turns it on in the project's git sync settings",
 				s.namespace.Name),
-		}
+		}}
 	}
 	return fn(running.svc)
 }
+
+// syncOffError is the error for a call to a namespace's git sync while it is
+// off. The API answers it with its 503, and it is gitsync.ErrNotEnabled to
+// callers that leave an off git sync out, as git sync off for the server is.
+type syncOffError struct {
+	apiErr *apiv1.Error
+}
+
+func (e *syncOffError) Error() string { return e.apiErr.Error() }
+
+func (e *syncOffError) Unwrap() []error { return []error{e.apiErr, gitsync.ErrNotEnabled} }
 
 // notRunning is the error for a call to an enabled git sync that does not
 // run because of err: 409 when its settings conflict with another sync's.
@@ -171,6 +182,26 @@ func (s namespaceSyncService) PublishAll(ctx context.Context, message string, it
 	return call(s, func(svc gitsync.Service) (*gitsync.SyncResult, error) {
 		return svc.PublishAll(ctx, message, itemIDs)
 	})
+}
+
+func (s namespaceSyncService) Items(ctx context.Context, selectors []gitsync.ItemSelector) ([]gitsync.ItemView, error) {
+	return call(s, func(svc gitsync.Service) ([]gitsync.ItemView, error) { return svc.Items(ctx, selectors) })
+}
+
+func (s namespaceSyncService) PlanChanges(ctx context.Context, changes gitsync.ChangeSet) (*gitsync.ChangePlan, error) {
+	return call(s, func(svc gitsync.Service) (*gitsync.ChangePlan, error) { return svc.PlanChanges(ctx, changes) })
+}
+
+func (s namespaceSyncService) PublishChanges(ctx context.Context, changes gitsync.ChangeSet) (*gitsync.ChangeResult, error) {
+	return call(s, func(svc gitsync.Service) (*gitsync.ChangeResult, error) { return svc.PublishChanges(ctx, changes) })
+}
+
+func (s namespaceSyncService) DiscardItems(ctx context.Context, items []gitsync.ItemRevision, dryRun bool) ([]gitsync.PlannedItem, error) {
+	return call(s, func(svc gitsync.Service) ([]gitsync.PlannedItem, error) { return svc.DiscardItems(ctx, items, dryRun) })
+}
+
+func (s namespaceSyncService) PreviewPull(ctx context.Context) (*gitsync.PullPreview, error) {
+	return call(s, func(svc gitsync.Service) (*gitsync.PullPreview, error) { return svc.PreviewPull(ctx) })
 }
 
 func (s namespaceSyncService) Discard(ctx context.Context, itemID string) error {
