@@ -155,24 +155,28 @@ func (r *Runner) guardLiveRetry(ctx context.Context, commit func()) error {
 	return err
 }
 
-// Keep the previous result until the final stop check. A writer unable to
-// acquire the lock can still publish a durable marker. A stop after the
-// final read signals an already dispatched step.
+func (r *Runner) reserveNode(node *Node) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if r.canceled != 0 || node.Status() != ir.NodeNotStarted {
+		return false
+	}
+	node.SetStatus(ir.NodeRunning)
+	return true
+}
+
+// Reserve Running before the final marker read: a stop writer can time out
+// on the file lock and publish independently. Keep the previous command
+// result until the read succeeds so a failed check can restore it.
 func (r *Runner) dispatchNode(ctx context.Context, plan *Plan, node *Node, retry *ir.Step) (bool, error) {
 	if retry == nil {
-		r.mu.RLock()
-		defer r.mu.RUnlock()
-		if r.canceled != 0 || node.Status() != ir.NodeNotStarted {
-			return false, nil
-		}
-		node.SetStatus(ir.NodeRunning)
-		return true, nil
+		return r.reserveNode(node), nil
 	}
 
 	var started bool
 	var checkErr error
 	err := r.guardLiveRetry(ctx, func() {
-		if r.isCanceled() {
+		if !r.reserveNode(node) {
 			return
 		}
 		if r.checkLiveStop != nil {

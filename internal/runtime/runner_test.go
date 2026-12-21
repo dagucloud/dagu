@@ -4909,12 +4909,16 @@ func TestLiveRetryDispatchFailure(t *testing.T) {
 	if windowsShellTest() {
 		t.Skip("uses POSIX shell file gates")
 	}
-	for _, mode := range []string{"lock", "read", "final-read", "contended-stop", "queued-stop", "recover"} {
+	for _, mode := range []string{"lock", "read", "final-read", "contended-stop", "after-final-read", "queued-stop", "recover"} {
 		t.Run(mode, func(t *testing.T) {
 			th := test.Setup(t)
 			attempt := createLiveRootAttempt(t, th, th.DAG(t, "steps:\n  - run: echo hold\n").DAG, "dispatch")
 			dir := attempt.(interface{ Dir() string }).Dir()
 			errRead := errors.New("stop marker unavailable")
+			finalRead := make(chan struct{})
+			resume := make(chan struct{})
+			release := sync.OnceFunc(func() { close(resume) })
+			defer release()
 			checks := 0
 			var stop func()
 			r := setupRunner(t, withTimeout(10*time.Second), func(cfg *runtime.Config) {
@@ -4926,6 +4930,12 @@ func TestLiveRetryDispatchFailure(t *testing.T) {
 				}
 				cfg.CheckLiveStop = func(ctx context.Context) (bool, error) {
 					checks++
+					if mode == "after-final-read" && checks == 3 {
+						stopped, err := attempt.IsAborting(ctx)
+						close(finalRead)
+						<-resume
+						return stopped, err
+					}
 					if mode == "contended-stop" {
 						stopped, err := attempt.IsAborting(ctx)
 						if checks == 2 {
@@ -5008,10 +5018,41 @@ func TestLiveRetryDispatchFailure(t *testing.T) {
 				require.NoError(t, os.Symlink(lock, lock))
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "release"), nil, 0600))
+			if mode == "after-final-read" {
+				// Hold the clear read inside dispatch until Abort has timed
+				// out on its lock and published the marker without the socket.
+				select {
+				case <-finalRead:
+				case <-time.After(5 * time.Second):
+					t.Fatal("dispatch did not reach the final stop check")
+				}
+				b := p.GetNodeByName("B")
+				reserved := b.State()
+				short, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+				defer cancel()
+				require.NoError(t, attempt.Abort(short))
+				require.ErrorIs(t, short.Err(), context.DeadlineExceeded)
+				stopped, err := attempt.IsAborting(ctx)
+				require.NoError(t, err)
+				require.True(t, stopped)
+				require.Equal(t, ir.NodeRunning, reserved.Status)
+				require.Equal(t, ir.NodeRunning, b.Status())
+				reserved.Status = ir.NodeFailed
+				require.Equal(t, original, reserved)
+				require.Equal(t, 1, r.runner.GetMetrics()["failedNodes"])
+				release()
+			}
 			err := <-done
 			<-reported
 			count, readErr := os.ReadFile(filepath.Join(p.workDir, "count"))
 			require.NoError(t, readErr)
+			if mode == "after-final-read" {
+				require.Equal(t, "B\nB\n", string(count))
+				require.Len(t, failures, 2)
+				require.Zero(t, restored)
+				require.Equal(t, 1, r.runner.GetMetrics()["failedNodes"])
+				return
+			}
 			if mode == "recover" {
 				require.NoError(t, err)
 				require.Equal(t, "B\nB\nD\n", string(count))
