@@ -29,23 +29,23 @@ import (
 
 const sharedDAG = "etl"
 
-// Each process opens the default project's stores on its own, and they
+// Each process opens the default namespace's stores on its own, and they
 // agree: what the server writes, the scheduler, runs, and workers read, and
-// the server reads the run events that runs write. With projects off, the
-// default project's state stays where v2 keeps it; with projects on, it is
-// in the project's state directory.
-func TestStoresShareDefaultProject(t *testing.T) {
+// the server reads the run events that runs write. With namespaces off, the
+// default namespace's state stays where v2 keeps it; with namespaces on, it is
+// in the namespace's state directory.
+func TestStoresShareDefaultNamespace(t *testing.T) {
 	// Without a key in the environment, each process reads the key file
 	// in paths.data_dir, so decrypting what another wrote shows they share
 	// it.
 	t.Setenv("DAGU_ENCRYPTION_KEY", "")
-	for _, projectsOn := range []bool{false, true} {
-		t.Run(map[bool]string{false: "Off", true: "On"}[projectsOn], func(t *testing.T) {
-			cfg := sharedStoresConfig(t, projectsOn)
+	for _, namespacesOn := range []bool{false, true} {
+		t.Run(map[bool]string{false: "Off", true: "On"}[namespacesOn], func(t *testing.T) {
+			cfg := sharedStoresConfig(t, namespacesOn)
 			assertProcessesAgree(t, cfg)
 
 			state, events := cfg.Paths.DataDir, cfg.Paths.EventStoreDir
-			if projectsOn {
+			if namespacesOn {
 				state = filepath.Join(cfg.Paths.DataDir, "namespaces", namespace.DefaultName, "state")
 				events = filepath.Join(state, "events")
 			}
@@ -60,7 +60,7 @@ func TestStoresShareDefaultProject(t *testing.T) {
 	}
 }
 
-// assertProcessesAgree writes the default project's settings and state
+// assertProcessesAgree writes the default namespace's settings and state
 // through the server's stores and reads them back through the scheduler's,
 // a command's, and a worker's.
 func assertProcessesAgree(t *testing.T, cfg *config.Config) {
@@ -109,7 +109,7 @@ func assertProcessesAgree(t *testing.T, cfg *config.Config) {
 	assertState(t, scheduler.NotificationState.Load, `"notified"`)
 	assertState(t, scheduler.IncidentState.Load, `"opened"`)
 
-	// A command writes run events in the default project's event directory.
+	// A command writes run events in the default namespace's event directory.
 	cliEvents, err := fileeventstore.New(runs.Paths.EventStoreDir)
 	require.NoError(t, err)
 	event := eventstore.NewDAGRunEvent(eventstore.Source{Service: eventstore.SourceServiceCLI}, eventstore.TypeDAGRunSucceeded,
@@ -134,19 +134,19 @@ func assertProcessesAgree(t *testing.T, cfg *config.Config) {
 }
 
 // sharedStoresConfig sets apart every path that places a store of the
-// default project, as an operator may, so a process that ignores the
+// default namespace, as an operator may, so a process that ignores the
 // bundle's paths shows.
-func sharedStoresConfig(t *testing.T, projectsOn bool) *config.Config {
+func sharedStoresConfig(t *testing.T, namespacesOn bool) *config.Config {
 	t.Helper()
 	root := t.TempDir()
 	data := filepath.Join(root, "data")
-	cfg := &config.Config{NamespacesEnabled: projectsOn}
+	cfg := &config.Config{NamespacesEnabled: namespacesOn}
 	cfg.Core.SkipExamples = true
 	cfg.EventStore.Enabled = true
 	cfg.Server.Auth.Mode = config.AuthModeNone
 	cfg.Paths = config.PathsConfig{
 		DAGsDir:            filepath.Join(root, "dags"),
-		NamespacesDir:      filepath.Join(root, "projects"),
+		NamespacesDir:      filepath.Join(root, "namespaces"),
 		DataDir:            data,
 		BaseConfig:         filepath.Join(root, "base.yaml"),
 		LogDir:             filepath.Join(root, "logs"),

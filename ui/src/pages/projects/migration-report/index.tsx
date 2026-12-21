@@ -25,10 +25,11 @@ import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
+import { namespacesOf } from '@/lib/project';
 import { isNotFoundQueryError } from '@/lib/queryErrors';
 
 type Report = components['schemas']['MigrationReport'];
-type ReportProject = components['schemas']['MigrationReportProject'];
+type ReportProject = components['schemas']['MigrationReportNamespace'];
 type AttentionGroup = components['schemas']['MigrationAttentionGroup'];
 
 const PROJECTS_PATH = '/projects';
@@ -54,7 +55,7 @@ export default function MigrationReportPage(): React.ReactElement {
   }, [setTitle, t]);
 
   const report = useQuery(
-    '/projects/migration-report',
+    '/namespaces/migration-report',
     { params: { query: { remoteNode } } },
     { shouldRetryOnError: false }
   );
@@ -114,7 +115,7 @@ function ReportView({ report }: { report: Report }): React.ReactElement {
         <h2 id="report-moved" className="text-lg font-semibold">
           {ts('What moved')}
         </h2>
-        <ProjectsMade projects={report.projects} />
+        <ProjectsMade projects={namespacesOf(report)} />
         <StateMoves moves={report.moves} />
       </section>
 

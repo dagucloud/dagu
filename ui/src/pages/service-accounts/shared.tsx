@@ -69,9 +69,9 @@ export function refusalMessage(result: APIResult, request: Request): string {
 /** Shows an account's role, and each of its project and workspace grants. */
 export function AccessSummary({ account }: { account: ServiceAccount }) {
   const grants = [
-    ...(account.projectGrants ?? []).map((grant) => ({
+    ...(account.namespaceGrants ?? []).map((grant) => ({
       type: 'Project',
-      name: grant.project,
+      name: grant.namespace,
       role: grant.role,
     })),
     ...(account.workspaceAccess.all ? [] : account.workspaceAccess.grants).map(

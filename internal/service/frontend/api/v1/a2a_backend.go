@@ -29,12 +29,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
-// a2aBackend gives the A2A agents of one project access to its runs,
+// a2aBackend gives the A2A agents of one namespace access to its runs,
 // queues, and permissions. It applies the checks of the REST routes it
 // stands in for.
 type a2aBackend struct {
 	api *API
-	// access is the caller's access to the API's project while projects are
+	// access is the caller's access to the API's namespace while namespaces are
 	// on, and nil otherwise.
 	access    *namespaceaccess.Access
 	admitting *a2aAdmissions
@@ -88,14 +88,14 @@ func (m *a2aAdmissions) acquire(ctx context.Context, key string) (func(), error)
 	}
 }
 
-// scoped gives ctx the caller's access to the backend's project while
-// projects are on, as the REST routes do, so the role there decides the
-// checks below and audit entries name the project.
+// scoped gives ctx the caller's access to the backend's namespace while
+// namespaces are on, as the REST routes do, so the role there decides the
+// checks below and audit entries name the namespace.
 func (b a2aBackend) scoped(ctx context.Context) context.Context {
 	if b.access == nil {
 		return ctx
 	}
-	return withAuditProject(withProjectScope(ctx, *b.access), b.access.Namespace)
+	return withAuditNamespace(withNamespaceScope(ctx, *b.access), b.access.Namespace)
 }
 
 // a2aAdmissionWait bounds how long a replay waits for the request that is
@@ -120,7 +120,7 @@ func (b a2aBackend) Admit(ctx context.Context, entry a2apub.Entry, adm a2ainboun
 	if !b.MayRun(ctx, entry) {
 		return a2ainbound.ErrAgentNotFound
 	}
-	// Run IDs are scoped to a DAG of one project.
+	// Run IDs are scoped to a DAG of one namespace.
 	key := entry.Target.Name + "/" + adm.RunID
 	if b.access != nil {
 		key = b.access.Namespace.ID + "/" + key
@@ -180,12 +180,12 @@ func (b a2aBackend) enqueue(ctx context.Context, entry a2apub.Entry, dag *ir.DAG
 	if err := a.checkDates(dag, profileName, slot); err != nil {
 		return invalidParams(ctx, err)
 	}
-	var projectID string
+	var namespaceID string
 	if b.access != nil {
-		projectID = b.access.Namespace.ID
+		namespaceID = b.access.Namespace.ID
 	}
 	contextID := cmp.Or(adm.ContextID, adm.RunID)
-	contextKey := a2ainbound.ContextKey(adm.Subject, projectID, entry.ID, contextID)
+	contextKey := a2ainbound.ContextKey(adm.Subject, namespaceID, entry.ID, contextID)
 	err = a.enqueuePreparedDAGRunIn(ctx, a.defaultRunQueue(), dag, adm.Params, adm.RunID,
 		ir.TriggerTypeA2A, profileName, false, nil, nil, slot,
 		func(req *intake.QueueRequest) {

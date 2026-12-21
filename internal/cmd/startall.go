@@ -220,8 +220,15 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 		NewIncidentLease:        stores.NewIncidentLease,
 	}
 
+	// The namespace cache is created before the local cleanup loop, which
+	// follows it; it opens no store until it runs below, after the server is
+	// listed.
+	namespaces := serviceCtx.newNamespaceStoreCache()
+	if namespaces != nil {
+		serviceCtx.Persistence.ServiceRegistry = sharedRegistration{serviceCtx.Persistence.ServiceRegistry}
+	}
 	openCodeHost := opencodehost.New(signalCtx, ctx.Config.OpenCode)
-	cleanupCancel, cleanupDone := startLocalAgentSessionCleanup(signalCtx, ctx.Persistence, openCodeHost)
+	cleanupCancel, cleanupDone := startLocalAgentSessionCleanup(signalCtx, ctx.Persistence, namespaces, openCodeHost)
 	defer func() {
 		stop()
 		shutdownCtx, shutdownCancel := localAgentSessionShutdownContext(ctx)
@@ -256,10 +263,6 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 	}()
 
 	// Initialize all services using the signal-aware context
-	namespaces := serviceCtx.newNamespaceStoreCache()
-	if namespaces != nil {
-		serviceCtx.Persistence.ServiceRegistry = sharedRegistration{serviceCtx.Persistence.ServiceRegistry}
-	}
 	startBrowserReaper(signalCtx, ctx.Config.Paths.DataDir, runRepositoryOf(ctx.Persistence.DAGRunRepository, namespaces))
 	scheduler, err := newScheduler(serviceCtx, schedulerDeps, namespaces)
 	if err != nil {

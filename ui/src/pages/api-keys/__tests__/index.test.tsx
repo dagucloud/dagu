@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   APIKeyAllowedSurfaces,
   APIKeyAttributionClass,
-  ProjectState,
+  NamespaceState,
   ServiceAccountManager,
   UserRole,
   type components,
@@ -214,7 +214,7 @@ describe('APIKeysPage', () => {
       name,
       displayName,
       createdAt: '2026-01-01T00:00:00Z',
-      state: ProjectState.active,
+      state: NamespaceState.active,
       role,
     });
     const { fetchMock } = renderPage({
@@ -222,7 +222,7 @@ describe('APIKeysPage', () => {
         {
           ...makeAPIKey('1'),
           workspaceAccess: { all: false, grants: [] },
-          projectGrants: [{ project: 'weather', role: UserRole.operator }],
+          namespaceGrants: [{ namespace: 'weather', role: UserRole.operator }],
         },
       ],
       projects: {
@@ -578,7 +578,7 @@ describe('APIKeysPage', () => {
     expect(await createKey(dialog, fetchMock)).toMatchObject({
       role: UserRole.viewer,
       workspaceAccess: { all: false, grants: [] },
-      projectGrants: [{ project: 'weather', role: UserRole.viewer }],
+      namespaceGrants: [{ namespace: 'weather', role: UserRole.viewer }],
     });
   });
 
@@ -638,7 +638,7 @@ describe('APIKeysPage', () => {
   // beside it where the owner lowers it. Equal access is not marked.
   const OWNER_LIMIT = "Limited by the owner's access";
   const userKey = (
-    access: Pick<APIKey, 'role' | 'workspaceAccess' | 'projectGrants'>,
+    access: Pick<APIKey, 'role' | 'workspaceAccess' | 'namespaceGrants'>,
     effectiveAccess: APIKey['effectiveAccess']
   ): APIKey => ({
     ...makeAPIKey('user'),
@@ -670,12 +670,14 @@ describe('APIKeysPage', () => {
         {
           role: UserRole.viewer,
           workspaceAccess: noWorkspace,
-          projectGrants: [{ project: 'intraday', role: UserRole.developer }],
+          namespaceGrants: [
+            { namespace: 'intraday', role: UserRole.developer },
+          ],
         },
         {
           role: UserRole.viewer,
           workspaceAccess: noWorkspace,
-          projectGrants: [{ project: 'intraday', role: UserRole.viewer }],
+          namespaceGrants: [{ namespace: 'intraday', role: UserRole.viewer }],
         }
       ),
       shown: ['Project intraday: developer → viewer'],
@@ -686,7 +688,7 @@ describe('APIKeysPage', () => {
         {
           role: UserRole.viewer,
           workspaceAccess: noWorkspace,
-          projectGrants: [{ project: 'intraday', role: UserRole.operator }],
+          namespaceGrants: [{ namespace: 'intraday', role: UserRole.operator }],
         },
         { role: UserRole.viewer, workspaceAccess: noWorkspace }
       ),
@@ -722,7 +724,7 @@ describe('APIKeysPage', () => {
         {
           role: UserRole.viewer,
           workspaceAccess: noWorkspace,
-          projectGrants: [{ project: 'intraday', role: UserRole.viewer }],
+          namespaceGrants: [{ namespace: 'intraday', role: UserRole.viewer }],
         }
       ),
       projects: projectsEnabled,
@@ -740,7 +742,7 @@ describe('APIKeysPage', () => {
             all: false,
             grants: [{ workspace: 'ops', role: UserRole.developer }],
           },
-          projectGrants: [{ project: 'ops', role: UserRole.viewer }],
+          namespaceGrants: [{ namespace: 'ops', role: UserRole.viewer }],
         }
       ),
       projects: projectsEnabled,
@@ -911,7 +913,7 @@ describe('APIKeysPage', () => {
     const access = {
       role: UserRole.viewer,
       workspaceAccess: noWorkspace,
-      projectGrants: [{ project: 'intraday', role: UserRole.operator }],
+      namespaceGrants: [{ namespace: 'intraday', role: UserRole.operator }],
     };
     renderPage({ apiKeys: [userKey(access, access)] });
 
@@ -929,7 +931,7 @@ describe('accessError', () => {
       all: false,
       grants: [{ workspace: 'ops', role: UserRole.operator }],
     },
-    projectGrants: [{ project: 'weather', role: UserRole.operator }],
+    namespaceGrants: [{ namespace: 'weather', role: UserRole.operator }],
   };
 
   it.each([

@@ -159,6 +159,7 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 		attempt := scheduledAttempt{runParams: params, reuse: !targeted && e.reusesNode(params.RunID)}
 		if targeted {
 			if params.RunID == hop.RunID {
+				attempt.runParams.ContinuesRun = path.ContinuesRuns() && !params.Retried
 				switch path.NextLeaf() {
 				case dagrun.RetryLeafResume:
 					// A plain attempt continues the existing child run from

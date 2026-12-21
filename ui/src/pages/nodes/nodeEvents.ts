@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { handleAuthResponse } from '@/lib/authSession';
+import { NAMESPACE_PARAM } from '@/lib/project';
 import { postStream } from '@/lib/postStream';
 
 /** The endpoints that answer with a stream of node events. */
@@ -26,7 +27,7 @@ export async function postNodeEvents<Result, Done>(
   project = ''
 ): Promise<Done> {
   const query = project
-    ? `?${new URLSearchParams({ project }).toString()}`
+    ? `?${new URLSearchParams({ [NAMESPACE_PARAM]: project }).toString()}`
     : '';
   const response = await postStream(`${apiURL}${path}${query}`, body, signal);
   handleAuthResponse(response);

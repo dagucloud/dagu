@@ -420,6 +420,127 @@ func (c *GitClient) repairShallowHistory(ctx context.Context, auth transport.Aut
 	return nil
 }
 
+// RemoteHead returns the commit that the remote branch points at now, as
+// the remote reports it, without fetching any object.
+func (c *GitClient) RemoteHead(ctx context.Context) (string, error) {
+	if err := c.requireRepo(); err != nil {
+		return "", err
+	}
+	auth, err := c.remoteAuth(ctx)
+	if err != nil {
+		return "", err
+	}
+	remote, err := c.repo.Remote("origin")
+	if err != nil {
+		return "", fmt.Errorf("failed to read the clone's origin: %w", err)
+	}
+	refs, err := remote.ListContext(ctx, &git.ListOptions{Auth: auth})
+	if err != nil {
+		return "", c.wrapAuthError(err, "list")
+	}
+	branch := plumbing.NewBranchReferenceName(c.cfg.Branch)
+	for _, ref := range refs {
+		if ref.Name() == branch {
+			return ref.Hash().String(), nil
+		}
+	}
+	return "", fmt.Errorf("the remote has no branch %q", c.cfg.Branch)
+}
+
+// FetchChanges fetches the branch without changing the worktree. It
+// returns the commit the remote branch points at and the repository paths
+// whose files differ between HEAD and that commit.
+func (c *GitClient) FetchChanges(ctx context.Context) (string, []string, error) {
+	if err := c.requireRepo(); err != nil {
+		return "", nil, err
+	}
+	auth, err := c.remoteAuth(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	// No depth, so the fetched commits keep their path to HEAD, which a
+	// later pull needs to fast-forward.
+	fetch := func() error {
+		err := c.repo.FetchContext(ctx, &git.FetchOptions{Auth: auth, RemoteName: "origin", Force: true})
+		if err == git.NoErrAlreadyUpToDate {
+			return nil
+		}
+		return err
+	}
+	if err := fetch(); err != nil {
+		if !errors.Is(err, plumbing.ErrObjectNotFound) || !c.isShallow() {
+			return "", nil, c.wrapAuthError(err, "fetch")
+		}
+		if err := c.repairShallowHistory(ctx, auth); err != nil {
+			return "", nil, c.wrapAuthError(err, "fetch")
+		}
+	}
+
+	remote, paths, err := c.changedPaths(ctx)
+	if errors.Is(err, plumbing.ErrObjectNotFound) && c.isShallow() {
+		// The fetch can leave out a tree the remote thinks the shallow
+		// clone has, such as one that a revert brings back.
+		if err := c.repairShallowHistory(ctx, auth); err != nil {
+			return "", nil, c.wrapAuthError(err, "fetch")
+		}
+		remote, paths, err = c.changedPaths(ctx)
+	}
+	return remote, paths, err
+}
+
+// changedPaths returns the commit of the fetched remote branch and the
+// repository paths whose files differ between HEAD and it.
+func (c *GitClient) changedPaths(ctx context.Context) (string, []string, error) {
+	remote, err := c.GetRemoteCommit()
+	if err != nil {
+		return "", nil, err
+	}
+	head, err := c.GetHeadCommit()
+	if err != nil {
+		return "", nil, err
+	}
+	if remote == head {
+		return remote, nil, nil
+	}
+	headTree, err := c.commitTree(head)
+	if err != nil {
+		return "", nil, err
+	}
+	remoteTree, err := c.commitTree(remote)
+	if err != nil {
+		return "", nil, err
+	}
+	changes, err := object.DiffTreeContext(ctx, headTree, remoteTree)
+	if err != nil {
+		return "", nil, fmt.Errorf("failed to compare HEAD with the remote branch: %w", err)
+	}
+	seen := make(map[string]struct{}, len(changes))
+	var paths []string
+	for _, change := range changes {
+		for _, name := range []string{change.From.Name, change.To.Name} {
+			if _, ok := seen[name]; name == "" || ok {
+				continue
+			}
+			seen[name] = struct{}{}
+			paths = append(paths, name)
+		}
+	}
+	return remote, paths, nil
+}
+
+// commitTree returns the tree of the commit hash.
+func (c *GitClient) commitTree(hash string) (*object.Tree, error) {
+	commit, err := c.repo.CommitObject(plumbing.NewHash(hash))
+	if err != nil {
+		return nil, fmt.Errorf("failed to get commit %s: %w", hash, err)
+	}
+	tree, err := commit.Tree()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get tree of %s: %w", hash, err)
+	}
+	return tree, nil
+}
+
 // PullResult represents the result of a pull operation.
 type PullResult struct {
 	PreviousCommit  string

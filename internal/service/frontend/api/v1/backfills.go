@@ -641,14 +641,14 @@ func (a *API) backfillDAG(ctx context.Context, fileName string) (*ir.DAG, backfi
 	if err := a.requireExecuteForWorkspace(ctx, dagWorkspaceName(dag)); err != nil {
 		return nil, backfill.SlotSchedule{}, err
 	}
-	// A backfill queues its runs in the project, and library runs are never
+	// A backfill queues its runs in the namespace, and library runs are never
 	// queued.
-	if err := a.checkProjectDAGRun(ctx, fileName, dag); err != nil {
+	if err := a.checkNamespaceDAGRun(ctx, fileName, dag); err != nil {
 		return nil, backfill.SlotSchedule{}, &Error{
 			HTTPStatus: http.StatusBadRequest,
 			Code:       api.ErrorCodeBadRequest,
 			Message: fmt.Sprintf("%s is a library DAG, and a backfill queues its runs, which library runs never are: "+
-				"start one slot of it with library=true and scheduleTime, or move it into the project to backfill it", fileName),
+				"start one slot of it with library=true and scheduleTime, or move it into the namespace to backfill it", fileName),
 		}
 	}
 	if err := buildErrorsToAPIError(dag.BuildErrors); err != nil {

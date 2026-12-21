@@ -25,13 +25,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// wikiFixture is a server with projects on whose default wiki directory
+// wikiFixture is a server with namespaces on whose default wiki directory
 // holds the page home and, in the v2 directory of workspace ops, the page
-// runbook. Migration made project ops from that workspace.
+// runbook. Migration made namespace ops from that workspace.
 type wikiFixture struct {
 	cfg      *config.Config
 	registry *namespaceregistry.Registry
-	wikis    *projectWikis
+	wikis    *namespaceWikis
 	ops      namespace.Namespace
 }
 
@@ -41,7 +41,7 @@ func newWikiFixture(t *testing.T) *wikiFixture {
 	cfg := &config.Config{NamespacesEnabled: true}
 	cfg.Paths = config.PathsConfig{
 		DAGsDir:       filepath.Join(root, "dags"),
-		NamespacesDir: filepath.Join(root, "projects"),
+		NamespacesDir: filepath.Join(root, "namespaces"),
 		DataDir:       filepath.Join(root, "data"),
 		WikiDir:       filepath.Join(root, "dags", "wiki"),
 	}
@@ -56,7 +56,7 @@ func newWikiFixture(t *testing.T) *wikiFixture {
 	return &wikiFixture{
 		cfg:      cfg,
 		registry: registry,
-		wikis:    newProjectWikis(cfg, registry, shared),
+		wikis:    newNamespaceWikis(cfg, registry, shared),
 		ops:      ops,
 	}
 }
@@ -84,7 +84,7 @@ func flatIDs(t *testing.T, store wiki.PageStore) []string {
 	return ids
 }
 
-func TestDefaultWikiLeavesOutMigratedProjects(t *testing.T) {
+func TestDefaultWikiLeavesOutMigratedNamespaces(t *testing.T) {
 	t.Parallel()
 
 	f := newWikiFixture(t)
@@ -102,7 +102,7 @@ func TestDefaultWikiLeavesOutMigratedProjects(t *testing.T) {
 	assert.Equal(t, "home", search[0].ID)
 
 	// The directory belongs to ops in any case, so no write of the default
-	// project reaches it.
+	// namespace reaches it.
 	for _, id := range []string{"ops/new", "OPS/new"} {
 		require.ErrorIs(t, store.Create(ctx, id, "x"), wiki.ErrPagePathConflict, id)
 	}
@@ -114,9 +114,9 @@ func TestDefaultWikiLeavesOutMigratedProjects(t *testing.T) {
 	assert.FileExists(t, filepath.Join(f.cfg.Paths.WikiDir, "ops", "runbook.md"))
 }
 
-// teamProject registers project Team, which migration made from workspace
+// teamNamespace registers namespace Team, which migration made from workspace
 // Team, whose directory is spelled team on disk.
-func (f *wikiFixture) teamProject(t *testing.T) namespace.Namespace {
+func (f *wikiFixture) teamNamespace(t *testing.T) namespace.Namespace {
 	t.Helper()
 	team, err := f.registry.Create(t.Context(), namespace.CreateInput{Name: "Team", MigratedFrom: "Team"})
 	require.NoError(t, err)
@@ -131,7 +131,7 @@ func TestDefaultWikiLeavesOutMigratedRootInAnyCase(t *testing.T) {
 
 	f := newWikiFixture(t)
 	ctx := t.Context()
-	f.teamProject(t)
+	f.teamNamespace(t)
 	store := f.defaultWiki(t)
 
 	assert.Equal(t, []string{"home"}, flatIDs(t, store))
@@ -143,7 +143,7 @@ func TestDefaultWikiLeavesOutMigratedRootInAnyCase(t *testing.T) {
 	require.ErrorIs(t, err, wiki.ErrPageNotFound)
 }
 
-func TestMigratedProjectWikiFindsRootInAnyCase(t *testing.T) {
+func TestMigratedNamespaceWikiFindsRootInAnyCase(t *testing.T) {
 	t.Parallel()
 
 	f := newWikiFixture(t)
@@ -151,7 +151,7 @@ func TestMigratedProjectWikiFindsRootInAnyCase(t *testing.T) {
 		t.Skip("the file system tells team from Team")
 	}
 	ctx := t.Context()
-	store := f.wiki(t, f.teamProject(t))
+	store := f.wiki(t, f.teamNamespace(t))
 
 	assert.Equal(t, []string{"plan"}, flatIDs(t, store))
 	search, err := store.SearchCursor(ctx, wiki.SearchPagesOptions{Query: "needle", Limit: 10, MatchLimit: 1})
@@ -162,22 +162,22 @@ func TestMigratedProjectWikiFindsRootInAnyCase(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// TestMigratedProjectWikiRootMatchesCase: where the file system tells case
+// TestMigratedNamespaceWikiRootMatchesCase: where the file system tells case
 // apart, team/ is another directory than Team/, so it is not Team's wiki,
 // as v2 matched workspace directories exactly.
-func TestMigratedProjectWikiRootMatchesCase(t *testing.T) {
+func TestMigratedNamespaceWikiRootMatchesCase(t *testing.T) {
 	f := newWikiFixture(t)
 	if fileutil.IsCaseInsensitiveFS(f.cfg.Paths.WikiDir) {
 		t.Skip("the file system does not tell team from Team")
 	}
-	store := f.wiki(t, f.teamProject(t))
+	store := f.wiki(t, f.teamNamespace(t))
 
 	assert.Empty(t, flatIDs(t, store))
 	_, err := store.Get(t.Context(), "plan")
 	require.ErrorIs(t, err, wiki.ErrPageNotFound)
 }
 
-func TestMigratedProjectWikiStaysInPlace(t *testing.T) {
+func TestMigratedNamespaceWikiStaysInPlace(t *testing.T) {
 	t.Parallel()
 
 	f := newWikiFixture(t)
@@ -194,7 +194,7 @@ func TestMigratedProjectWikiStaysInPlace(t *testing.T) {
 	assert.Equal(t, []string{"home"}, flatIDs(t, f.defaultWiki(t)))
 }
 
-func TestMigratedProjectUsesItsOwnWikiOnceItExists(t *testing.T) {
+func TestMigratedNamespaceUsesItsOwnWikiOnceItExists(t *testing.T) {
 	t.Parallel()
 
 	f := newWikiFixture(t)
@@ -240,7 +240,7 @@ func moveOpsWiki(t *testing.T, f *wikiFixture) {
 	moveWiki(t, f, "ops", "ops")
 }
 
-// moveWiki moves the v2 directory dir to the wiki directory of project
+// moveWiki moves the v2 directory dir to the wiki directory of namespace
 // name, as an admin would.
 func moveWiki(t *testing.T, f *wikiFixture, dir, name string) {
 	t.Helper()
@@ -249,7 +249,7 @@ func moveWiki(t *testing.T, f *wikiFixture, dir, name string) {
 	require.NoError(t, os.Rename(filepath.Join(f.cfg.Paths.WikiDir, dir), ownDir))
 }
 
-// TestMovedWikiKeepsHistoryInAnyCase moves the directory of project Team,
+// TestMovedWikiKeepsHistoryInAnyCase moves the directory of namespace Team,
 // spelled team on disk, where the file system ignores case. The move finds
 // the history kept under team/ although that directory is gone by then.
 func TestMovedWikiKeepsHistoryInAnyCase(t *testing.T) {
@@ -258,7 +258,7 @@ func TestMovedWikiKeepsHistoryInAnyCase(t *testing.T) {
 		t.Skip("the file system tells team from Team")
 	}
 	ctx := t.Context()
-	team := f.teamProject(t)
+	team := f.teamNamespace(t)
 	require.NoError(t, f.wiki(t, team).Update(ctx, "plan", "v2"))
 
 	moveWiki(t, f, "team", team.Name)
@@ -300,14 +300,14 @@ func TestWikiPagesLeftBehindAreLogged(t *testing.T) {
 }
 
 // TestMovedWikiLeavesOtherCase moves ops while a directory whose name
-// differs from ops only in case holds other pages: those of project Ops2,
+// differs from ops only in case holds other pages: those of namespace Ops2,
 // migrated from workspace Ops, or those of a default-wiki folder OPS, which
 // v2 kept apart from workspace ops. On a file system that tells case apart,
 // neither directory is ops's, so its pages and history stay, and no warning
 // counts them as pages ops left behind.
 func TestMovedWikiLeavesOtherCase(t *testing.T) {
 	for name, otherWiki := range map[string]func(t *testing.T, f *wikiFixture) wiki.PageStore{
-		"project": func(t *testing.T, f *wikiFixture) wiki.PageStore {
+		"namespace": func(t *testing.T, f *wikiFixture) wiki.PageStore {
 			other, err := f.registry.Create(t.Context(), namespace.CreateInput{Name: "Ops2", MigratedFrom: "Ops"})
 			require.NoError(t, err)
 			require.NoError(t, os.MkdirAll(filepath.Join(f.cfg.Paths.WikiDir, "Ops"), 0o750))
@@ -356,11 +356,11 @@ func TestMovedWikiLeavesOtherCase(t *testing.T) {
 	}
 }
 
-// TestProjectOfOtherCaseWithoutFolderStartsEmpty registers project Ops2
+// TestNamespaceOfOtherCaseWithoutFolderStartsEmpty registers namespace Ops2
 // from workspace Ops, which had no wiki directory, beside ops, which has
 // one. The in-place wiki of Ops2 must not adopt ops's directory: it starts
 // empty, and its pages land in a directory of its own.
-func TestProjectOfOtherCaseWithoutFolderStartsEmpty(t *testing.T) {
+func TestNamespaceOfOtherCaseWithoutFolderStartsEmpty(t *testing.T) {
 	f := newWikiFixture(t)
 	if fileutil.IsCaseInsensitiveFS(f.cfg.Paths.WikiDir) {
 		t.Skip("the file system does not tell ops from Ops")
@@ -378,10 +378,10 @@ func TestProjectOfOtherCaseWithoutFolderStartsEmpty(t *testing.T) {
 	assert.Equal(t, []string{"runbook"}, flatIDs(t, f.wiki(t, f.ops)))
 }
 
-// TestProjectWikiInDAGDirectory proves that a project's pages live in wiki/
+// TestNamespaceWikiInDAGDirectory proves that a namespace's pages live in wiki/
 // of its DAG directory, and that its revisions and page metadata stay out of
-// the projects directory.
-func TestProjectWikiInDAGDirectory(t *testing.T) {
+// the namespaces directory.
+func TestNamespaceWikiInDAGDirectory(t *testing.T) {
 	t.Parallel()
 
 	f := newWikiFixture(t)
@@ -410,16 +410,16 @@ func TestProjectWikiInDAGDirectory(t *testing.T) {
 	assert.Equal(t, []string{"home"}, flatIDs(t, f.defaultWiki(t)))
 }
 
-// A project without its DAG directory, such as a missing one, has a wiki
-// with no pages, so its wiki page and searches of every project answer. A
+// A namespace without its DAG directory, such as a missing one, has a wiki
+// with no pages, so its wiki page and searches of every namespace answer. A
 // write fails rather than make the directory again.
-func TestProjectWikiNeedsDAGDirectory(t *testing.T) {
+func TestNamespaceWikiNeedsDAGDirectory(t *testing.T) {
 	t.Parallel()
 
 	f := newWikiFixture(t)
 	weather, err := f.registry.Create(t.Context(), namespace.CreateInput{Name: "weather"})
 	require.NoError(t, err)
-	store := f.wikis.projectStore(weather)
+	store := f.wikis.namespaceStore(weather)
 	ctx := t.Context()
 
 	assert.Empty(t, flatIDs(t, store))
@@ -436,10 +436,10 @@ func TestProjectWikiNeedsDAGDirectory(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(f.cfg.Paths.NamespacesDir, "weather"))
 }
 
-// A project whose DAG directory goes away after its wiki was opened, as
+// A namespace whose DAG directory goes away after its wiki was opened, as
 // when it is renamed while the server runs, has no pages either, and a
 // write does not make the directory again.
-func TestProjectWikiAfterDAGDirectoryGoes(t *testing.T) {
+func TestNamespaceWikiAfterDAGDirectoryGoes(t *testing.T) {
 	t.Parallel()
 
 	f := newWikiFixture(t)
@@ -447,7 +447,7 @@ func TestProjectWikiAfterDAGDirectoryGoes(t *testing.T) {
 	require.NoError(t, err)
 	dir := filepath.Join(f.cfg.Paths.NamespacesDir, "weather")
 	require.NoError(t, os.MkdirAll(dir, 0o750))
-	store := f.wikis.projectStore(weather)
+	store := f.wikis.namespaceStore(weather)
 	ctx := t.Context()
 	require.NoError(t, store.Create(ctx, "forecast", "text"))
 	require.NoError(t, os.RemoveAll(dir))
@@ -459,11 +459,11 @@ func TestProjectWikiAfterDAGDirectoryGoes(t *testing.T) {
 	assert.NoDirExists(t, dir)
 }
 
-// TestWikiLinksResolveInPageProject links home in the default project to
+// TestWikiLinksResolveInPageNamespace links home in the default namespace to
 // runbook, and runbook in ops to home. Each link names a page of its own
-// project, so ops gets a home that links back, and neither project's pages
+// namespace, so ops gets a home that links back, and neither namespace's pages
 // link into the other.
-func TestWikiLinksResolveInPageProject(t *testing.T) {
+func TestWikiLinksResolveInPageNamespace(t *testing.T) {
 	t.Parallel()
 
 	f := newWikiFixture(t)
@@ -486,8 +486,8 @@ func TestWikiLinksResolveInPageProject(t *testing.T) {
 	assert.Equal(t, []string{"home"}, backlinkIDs(f.defaultWiki(t), "runbook"))
 }
 
-// TestInPlacePages proves that a migrated project's in-place wiki folder
-// counts as holding pages until its last page goes, also once the project
+// TestInPlacePages proves that a migrated namespace's in-place wiki folder
+// counts as holding pages until its last page goes, also once the namespace
 // has a wiki of its own, since the default wiki would then show them.
 func TestInPlacePages(t *testing.T) {
 	f := newWikiFixture(t)
@@ -559,7 +559,7 @@ func TestInPlacePagesOfUnlistedFolder(t *testing.T) {
 // OPS/ is not the in-place folder of ops, as for its wiki view. The default
 // wiki leaves OPS/ out while ops is registered, so its pages refuse the
 // delete of ops, and the history of pages gone from it goes with ops,
-// unless another migrated project keeps OPS/ out.
+// unless another migrated namespace keeps OPS/ out.
 func TestInPlaceFolderMatchesCase(t *testing.T) {
 	f := newWikiFixture(t)
 	if fileutil.IsCaseInsensitiveFS(f.cfg.Paths.WikiDir) {
@@ -615,7 +615,7 @@ func TestDeleteRemovesWikiHistory(t *testing.T) {
 	inPlace := &wikiView{store: f.wikis.shared, root: "ops"}
 	require.NoError(t, os.MkdirAll(filepath.Join(f.cfg.Paths.NamespacesDir, "ops", "wiki"), 0o750))
 	own := f.wiki(t, f.ops)
-	// Opening the project's wiki moved the history so far, so this revision
+	// Opening the namespace's wiki moved the history so far, so this revision
 	// stays in the default wiki's stores until the delete.
 	require.NoError(t, inPlace.Update(ctx, "runbook", "v2"))
 	require.NoError(t, own.Create(ctx, "runbook", "own"))
@@ -625,7 +625,7 @@ func TestDeleteRemovesWikiHistory(t *testing.T) {
 	}
 	require.NoError(t, os.Remove(filepath.Join(f.cfg.Paths.WikiDir, "ops", "runbook.md")))
 
-	lifecycle := newProjectLifecycle(f.cfg, persisfile.NewServerStores(f.cfg), f.registry, f.wikis, nil, nil)
+	lifecycle := newNamespaceLifecycle(f.cfg, persisfile.NewServerStores(f.cfg), f.registry, f.wikis, nil, nil)
 	_, _, err := lifecycle.Delete(ctx, "ops", nil)
 	require.NoError(t, err)
 
@@ -640,7 +640,7 @@ func TestDeleteRemovesWikiHistory(t *testing.T) {
 }
 
 // TestCLIDeleteSettlesHistoryWithoutWikiDir: a delete from the CLI moves a
-// migrated project's wiki history out of the default wiki's stores also
+// migrated namespace's wiki history out of the default wiki's stores also
 // once the default wiki's directory is gone, so a page later made at the
 // same path sees none of it.
 func TestCLIDeleteSettlesHistoryWithoutWikiDir(t *testing.T) {
@@ -652,7 +652,7 @@ func TestCLIDeleteSettlesHistoryWithoutWikiDir(t *testing.T) {
 	require.NoError(t, inPlace.Update(ctx, "runbook", "v2"))
 	require.NoError(t, os.RemoveAll(f.cfg.Paths.WikiDir))
 
-	lifecycle, err := NewProjectLifecycle(f.cfg, persisfile.NewServerStores(f.cfg))
+	lifecycle, err := NewNamespaceLifecycle(f.cfg, persisfile.NewServerStores(f.cfg))
 	require.NoError(t, err)
 	_, _, err = lifecycle.Delete(ctx, "ops", nil)
 	require.NoError(t, err)
@@ -674,7 +674,7 @@ func TestCLIDeleteChecksWikiMadeLater(t *testing.T) {
 	require.NoError(t, os.RemoveAll(f.cfg.Paths.WikiDir))
 	require.NoError(t, os.RemoveAll(filepath.Join(f.cfg.Paths.DataDir, "wiki")))
 
-	lifecycle, err := NewProjectLifecycle(f.cfg, persisfile.NewServerStores(f.cfg))
+	lifecycle, err := NewNamespaceLifecycle(f.cfg, persisfile.NewServerStores(f.cfg))
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(filepath.Join(f.cfg.Paths.WikiDir, "ops"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(f.cfg.Paths.WikiDir, "ops", "runbook.md"), []byte("v1"), 0o600))

@@ -226,6 +226,37 @@ Resource-link content item rules:
 
 URI path segments in returned URIs follow Spec 020 escaping.
 
+### Git Items
+
+While git sync is on for the DAGs, Wiki, or skills a change addresses, and
+the caller can read git sync, the structured output of a successful apply of
+a DAG, Wiki, or skill change has `git`:
+
+| Field | Meaning |
+| --- | --- |
+| `git.items` | Array of the git sync items the change wrote or removed that are not synced. Each has `id`, `revision`, and `status` strings, as `dagu_read` target `sync_item` reports them ([Spec 021](021-mcp-read-tool.md)). |
+| `git.error` | String, in place of `git.items`, when the items could not be read, also when another git sync operation, such as a pull, kept them from being read for 5 seconds. The change itself was applied. |
+
+Rules:
+
+- A rename lists the item it removed, with `status` `missing` and `revision`
+  `deleted` when git sync tracked it, and the item it wrote. A rename or
+  deletion of a Wiki directory, and a deletion of a skill, list every item
+  under it. A rename or deletion of a Wiki page or directory also lists the
+  attachments under it.
+- A rename or deletion of a folder leaves out the items under it whose
+  files were already missing before the change, deletions in conflict
+  included, so it does not publish another writer's deletion. When those items cannot be read before the change,
+  the output has `git.error` instead of `git.items`.
+- An item that matches the branch after the change is left out.
+- `git.items` is read right after the apply. A save of the same item by
+  another writer in between is in it, and the `dagu_sync` preview shows the
+  content each revision publishes.
+- Passing `git.items` to `dagu_sync` `action: publish` commits the change
+  ([Spec 115](115-mcp-sync-tool.md)).
+- Previews, profile changes, and applies while git sync is off have no
+  `git` field. An apply does not commit, push, or pull.
+
 ### Projects
 
 While `experimental_projects` is on ([Spec 102](102-projects.md)):

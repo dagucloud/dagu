@@ -58,7 +58,7 @@ export function useConnectionAttention(): ConnectionAttention {
   // is selected the count is this server's default project's.
   const query = streamLocal
     ? { remoteNode: LOCAL_NODE }
-    : { remoteNode: LOCAL_NODE, project: DEFAULT_PROJECT_NAME };
+    : { remoteNode: LOCAL_NODE, namespace: DEFAULT_PROJECT_NAME };
   const { data, mutate } = useQuery(
     '/connection-attention',
     whenEnabled(enabled, { params: { query } }),

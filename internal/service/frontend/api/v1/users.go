@@ -48,20 +48,20 @@ func (a *API) ListUsers(ctx context.Context, _ api.ListUsersRequestObject) (api.
 	}, nil
 }
 
-// userGrants returns the projects in which an admin grants users roles, or
-// nil while projects are off, when users have no project grants.
+// userGrants returns the namespaces in which an admin grants users roles, or
+// nil while namespaces are off, when users have no namespace grants.
 func (a *API) userGrants(ctx context.Context) (*apiKeyManager, error) {
-	if a.projectAccess == nil {
+	if a.namespaceAccess == nil {
 		return nil, nil
 	}
 	return a.apiKeyManager(ctx)
 }
 
-// toAPIUser converts user, naming each project of its grants. Grants are
-// left out while projects are off.
+// toAPIUser converts user, naming each namespace of its grants. Grants are
+// left out while namespaces are off.
 func (m *apiKeyManager) toAPIUser(user *auth.User) api.User {
 	apiUser := toAPIUser(user)
-	apiUser.ProjectGrants = m.namedGrants(user.NamespaceGrants)
+	apiUser.NamespaceGrants = m.namedGrants(user.NamespaceGrants)
 	return apiUser
 }
 
@@ -124,7 +124,7 @@ func (a *API) oidcSyncEnabled(mapping config.OIDCRoleMapping) bool {
 // requireLicensedAccess checks that, without an RBAC license, a user request
 // either leaves access as it is or makes the user an admin of every
 // workspace. A nil field leaves that part of access as it is.
-func (a *API) requireLicensedAccess(role *api.UserRole, access *api.WorkspaceAccess, grants *api.ProjectGrants) error {
+func (a *API) requireLicensedAccess(role *api.UserRole, access *api.WorkspaceAccess, grants *api.NamespaceGrants) error {
 	if a.licenseManager != nil && a.licenseManager.Checker().IsFeatureEnabled(license.FeatureRBAC) {
 		return nil
 	}
@@ -166,7 +166,10 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 			HTTPStatus: http.StatusBadRequest,
 		}
 	}
-	if err := a.requireLicensedAccess(&request.Body.Role, request.Body.WorkspaceAccess, request.Body.ProjectGrants); err != nil {
+	if err := readLegacyGrants(request.Body.ProjectGrants, &request.Body.NamespaceGrants); err != nil {
+		return nil, err
+	}
+	if err := a.requireLicensedAccess(&request.Body.Role, request.Body.WorkspaceAccess, request.Body.NamespaceGrants); err != nil {
 		return nil, err
 	}
 
@@ -182,22 +185,22 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 	if err != nil {
 		return nil, err
 	}
-	var projectGrants []auth.NamespaceGrant
-	if grants != nil && request.Body.ProjectGrants != nil {
-		if projectGrants, err = grants.projectGrants(*request.Body.ProjectGrants); err != nil {
+	var namespaceGrants []auth.NamespaceGrant
+	if grants != nil && request.Body.NamespaceGrants != nil {
+		if namespaceGrants, err = grants.namespaceGrants(*request.Body.NamespaceGrants); err != nil {
 			return nil, err
 		}
 	}
-	workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, role, request.Body.WorkspaceAccess, len(projectGrants) > 0)
+	workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, role, request.Body.WorkspaceAccess, len(namespaceGrants) > 0)
 	if err != nil {
 		return nil, err
 	}
 
-	// A project delete removes grants under the same lock, so no grant
-	// written here outlives its project.
+	// A namespace delete removes grants under the same lock, so no grant
+	// written here outlives its namespace.
 	a.apiKeyWriteMu.Lock()
 	defer a.apiKeyWriteMu.Unlock()
-	if err := a.refuseGrantsOnDeleting(ctx, projectGrants); err != nil {
+	if err := a.refuseGrantsOnDeleting(ctx, namespaceGrants); err != nil {
 		return nil, err
 	}
 
@@ -206,7 +209,7 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 		Password:        request.Body.Password,
 		Role:            role,
 		WorkspaceAccess: workspaceAccess,
-		NamespaceGrants: projectGrants,
+		NamespaceGrants: namespaceGrants,
 	})
 	if err != nil {
 		if errors.Is(err, auth.ErrUserAlreadyExists) {
@@ -234,7 +237,7 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 			return nil, badWorkspaceAccessError(err.Error())
 		}
 		if errors.Is(err, auth.ErrInvalidNamespaceGrant) {
-			return nil, badProjectGrantError(err.Error())
+			return nil, badNamespaceGrantError(err.Error())
 		}
 		return nil, err
 	}
@@ -245,7 +248,7 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 		"role":            string(user.Role),
 	}
 	if named := grants.namedGrants(user.NamespaceGrants); named != nil {
-		createDetails["project_grants"] = named
+		createDetails["namespace_grants"] = named
 	}
 	a.logAudit(ctx, audit.CategoryUser, "user_create", createDetails)
 
@@ -300,7 +303,10 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 			HTTPStatus: http.StatusBadRequest,
 		}
 	}
-	if err := a.requireLicensedAccess(request.Body.Role, request.Body.WorkspaceAccess, request.Body.ProjectGrants); err != nil {
+	if err := readLegacyGrants(request.Body.ProjectGrants, &request.Body.NamespaceGrants); err != nil {
+		return nil, err
+	}
+	if err := a.requireLicensedAccess(request.Body.Role, request.Body.WorkspaceAccess, request.Body.NamespaceGrants); err != nil {
 		return nil, err
 	}
 
@@ -309,7 +315,7 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 		return nil, err
 	}
 	// The lock keeps the grants as checked here until the update writes
-	// them; a project delete removes grants under the same lock.
+	// them; a namespace delete removes grants under the same lock.
 	a.apiKeyWriteMu.Lock()
 	defer a.apiKeyWriteMu.Unlock()
 
@@ -347,19 +353,19 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 		currentUser = user
 		return nil
 	}
-	if grants != nil && request.Body.ProjectGrants != nil {
+	if grants != nil && request.Body.NamespaceGrants != nil {
 		if err := loadCurrent(); err != nil {
 			return nil, err
 		}
-		projectGrants, err := grants.projectGrants(*request.Body.ProjectGrants)
+		namespaceGrants, err := grants.namespaceGrants(*request.Body.NamespaceGrants)
 		if err != nil {
 			return nil, err
 		}
-		if err := a.refuseGrantsOnDeleting(ctx, projectGrants); err != nil {
+		if err := a.refuseGrantsOnDeleting(ctx, namespaceGrants); err != nil {
 			return nil, err
 		}
-		keepFallback(projectGrants, currentUser.NamespaceGrants)
-		input.NamespaceGrants = &projectGrants
+		keepFallback(namespaceGrants, currentUser.NamespaceGrants)
+		input.NamespaceGrants = &namespaceGrants
 	}
 	if request.Body.WorkspaceAccess != nil {
 		var roleForAccess auth.Role
@@ -372,17 +378,17 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 			roleForAccess = currentUser.Role
 		}
 		// A request that leaves the grants out keeps the user's own.
-		var hasProjectGrants bool
+		var hasNamespaceGrants bool
 		switch {
 		case input.NamespaceGrants != nil:
-			hasProjectGrants = len(*input.NamespaceGrants) > 0
+			hasNamespaceGrants = len(*input.NamespaceGrants) > 0
 		case grants != nil:
 			if err := loadCurrent(); err != nil {
 				return nil, err
 			}
-			hasProjectGrants = len(currentUser.NamespaceGrants) > 0
+			hasNamespaceGrants = len(currentUser.NamespaceGrants) > 0
 		}
-		workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, roleForAccess, request.Body.WorkspaceAccess, hasProjectGrants)
+		workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, roleForAccess, request.Body.WorkspaceAccess, hasNamespaceGrants)
 		if err != nil {
 			return nil, err
 		}
@@ -433,7 +439,7 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 			return nil, badWorkspaceAccessError(err.Error())
 		}
 		if errors.Is(err, auth.ErrInvalidNamespaceGrant) {
-			return nil, badProjectGrantError(err.Error())
+			return nil, badNamespaceGrantError(err.Error())
 		}
 		return nil, err
 	}
@@ -449,7 +455,7 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 		changes["workspace_access"] = toAPIWorkspaceAccess(input.WorkspaceAccess)
 	}
 	if input.NamespaceGrants != nil {
-		changes["project_grants"] = grants.namedGrants(*input.NamespaceGrants)
+		changes["namespace_grants"] = grants.namedGrants(*input.NamespaceGrants)
 	}
 	if input.IsDisabled != nil {
 		changes["is_disabled"] = *input.IsDisabled

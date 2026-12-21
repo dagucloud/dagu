@@ -565,8 +565,8 @@ func (a *API) AuditRevocation(ctx context.Context, r connect.Revocation) {
 // owns connections. Either would orphan them, and a workspace created later
 // under the old name would inherit them.
 func (a *API) requireNoConnections(ctx context.Context, workspaceName string) error {
-	// While projects are on, a workspace owns no connection.
-	if a.connectionProject() != "" {
+	// While namespaces are on, a workspace owns no connection.
+	if a.connectionNamespace() != "" {
 		return nil
 	}
 	store := a.connectionStore
@@ -600,7 +600,7 @@ func (a *API) requireNoConnections(ctx context.Context, workspaceName string) er
 // requireWorkspaceExists refuses a connection in a workspace that does not
 // exist, which a workspace created later under that name would inherit.
 func (a *API) requireWorkspaceExists(ctx context.Context, workspaceName string) error {
-	if workspaceName == secretpkg.GlobalWorkspace || a.workspaceStore == nil || a.connectionProject() != "" {
+	if workspaceName == secretpkg.GlobalWorkspace || a.workspaceStore == nil || a.connectionNamespace() != "" {
 		return nil
 	}
 	_, err := a.workspaceStore.GetByName(ctx, workspaceName)
@@ -619,7 +619,7 @@ func (a *API) requireWorkspaceExists(ctx context.Context, workspaceName string) 
 
 // connectionWorkspace returns the owner of the connections that raw names,
 // once the caller is found to have a role there that allowed accepts: the
-// workspace raw names, or, while projects are on, the project the API
+// workspace raw names, or, while namespaces are on, the namespace the API
 // serves, whose connections take no workspace. A caller without access to
 // the owner finds no connection.
 func (a *API) connectionWorkspace(ctx context.Context, raw *string, allowed func(auth.Role) bool) (string, error) {
@@ -630,11 +630,11 @@ func (a *API) connectionWorkspace(ctx context.Context, raw *string, allowed func
 	if err != nil {
 		return "", err
 	}
-	if project := a.connectionProject(); project != "" {
+	if namespace := a.connectionNamespace(); namespace != "" {
 		if ws != secretpkg.GlobalWorkspace {
-			return "", badConnectionRequest("a project's connection takes no workspace")
+			return "", badConnectionRequest("a namespace's connection takes no workspace")
 		}
-		ws = project
+		ws = namespace
 	}
 	role, ok, err := a.effectiveRoleForWorkspace(ctx, ws)
 	if err != nil {
@@ -682,16 +682,16 @@ func (a *API) connectionResponseState(ctx context.Context, conn *connection.Conn
 		state = nil
 	}
 	resp := toConnectionResponse(conn, state)
-	if conn.Workspace != "" && conn.Workspace == a.connectionProject() {
+	if conn.Workspace != "" && conn.Workspace == a.connectionNamespace() {
 		resp.Workspace = globalConnectionWorkspace
 	}
 	return resp, state, nil
 }
 
-// connectionProject returns the project whose connections the API serves
-// while projects are on, or "" while they are off, when workspaces own
+// connectionNamespace returns the namespace whose connections the API serves
+// while namespaces are on, or "" while they are off, when workspaces own
 // connections.
-func (a *API) connectionProject() string {
+func (a *API) connectionNamespace() string {
 	return a.dagRunMgr.Namespace()
 }
 

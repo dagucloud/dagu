@@ -100,11 +100,11 @@ func (p *fakePDP) callCount() int {
 
 var (
 	alice       = Subject{Type: SubjectTypeUser, ID: "alice"}
-	dailyReport = WorkflowResource(Workflow{Project: "default", Name: "daily-report"})
+	dailyReport = WorkflowResource(Workflow{Namespace: "default", Name: "daily-report"})
 )
 
 func workflow(name string) Resource {
-	return WorkflowResource(Workflow{Project: "default", Name: name})
+	return WorkflowResource(Workflow{Namespace: "default", Name: name})
 }
 
 func TestEvaluateAllowAndDeny(t *testing.T) {
@@ -116,7 +116,7 @@ func TestEvaluateAllowAndDeny(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, allowed)
 
-	allowed, err = client.Evaluate(context.Background(), alice, ActionRunsStop, WorkflowResource(Workflow{Project: "default", Name: "daily-report", RunID: "r1"}))
+	allowed, err = client.Evaluate(context.Background(), alice, ActionRunsStop, WorkflowResource(Workflow{Namespace: "default", Name: "daily-report", RunID: "r1"}))
 	require.NoError(t, err)
 	require.False(t, allowed)
 
@@ -138,7 +138,7 @@ func TestEvaluateRequestBody(t *testing.T) {
 	t.Cleanup(srv.Close)
 	client := NewPDPClient(PDPConfig{BaseURL: srv.URL, Timeout: time.Second})
 
-	run := WorkflowResource(Workflow{Project: "analytics", Name: "etl", Library: true, RunID: "r1"})
+	run := WorkflowResource(Workflow{Namespace: "analytics", Name: "etl", Library: true, RunID: "r1"})
 	_, err := client.Evaluate(context.Background(), alice, ActionRunsStop, run)
 	require.NoError(t, err)
 	require.JSONEq(t, `{
@@ -147,7 +147,7 @@ func TestEvaluateRequestBody(t *testing.T) {
 		"resource": {
 			"type": "workflow",
 			"id": "analytics/etl",
-			"properties": {"project": "analytics", "name": "etl", "library": true, "run_id": "r1"}
+			"properties": {"namespace": "analytics", "name": "etl", "library": true, "run_id": "r1"}
 		}
 	}`, string(body))
 }

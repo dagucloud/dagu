@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Config } from '@/contexts/ConfigContext';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { ProjectState, UserRole } from '@/api/v1/schema';
+import { NamespaceState, UserRole } from '@/api/v1/schema';
 import { ProjectSelector } from '@/components/project/ProjectSelector';
 import { useProjects } from '@/contexts/ProjectContext';
 import App from '../App';
@@ -301,11 +301,11 @@ it('loads the project picker on the first external login return', async () => {
   clientGetMock.mockResolvedValue({
     response: { status: 200 },
     data: {
-      projects: ['default', 'ops'].map((name) => ({
+      namespaces: ['default', 'ops'].map((name) => ({
         name,
         displayName: name,
         createdAt: '2026-01-01T00:00:00Z',
-        state: ProjectState.active,
+        state: NamespaceState.active,
         role: UserRole.admin,
       })),
     },

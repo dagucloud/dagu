@@ -20,21 +20,21 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/sse"
 )
 
-// With projects off or on, the server's stream wakes on the queue items,
-// scheduler state, and suspend flags that the default project's stores
+// With namespaces off or on, the server's stream wakes on the queue items,
+// scheduler state, and suspend flags that the default namespace's stores
 // write, wherever its paths place them.
-func TestAppStreamFollowsDefaultProjectStores(t *testing.T) {
+func TestAppStreamFollowsDefaultNamespaceStores(t *testing.T) {
 	t.Parallel()
-	for _, projectsOn := range []bool{false, true} {
-		t.Run(map[bool]string{false: "Off", true: "On"}[projectsOn], func(t *testing.T) {
+	for _, namespacesOn := range []bool{false, true} {
+		t.Run(map[bool]string{false: "Off", true: "On"}[namespacesOn], func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			root := t.TempDir()
-			cfg := &config.Config{NamespacesEnabled: projectsOn}
+			cfg := &config.Config{NamespacesEnabled: namespacesOn}
 			cfg.Core.SkipExamples = true
 			cfg.Paths = config.PathsConfig{
 				DAGsDir:         filepath.Join(root, "dags"),
-				NamespacesDir:   filepath.Join(root, "projects"),
+				NamespacesDir:   filepath.Join(root, "namespaces"),
 				DataDir:         filepath.Join(root, "data"),
 				QueueDir:        filepath.Join(root, "queue"),
 				SuspendFlagsDir: filepath.Join(root, "suspend"),

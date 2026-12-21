@@ -205,8 +205,8 @@ describe('AuditLogsPage', () => {
     stubAuditResponse({
       ...auditEntry,
       workspace: 'platform-team',
-      projectId: 'f3a1c2d4-0000-4000-8000-000000000001',
-      project: 'payments',
+      namespaceId: 'f3a1c2d4-0000-4000-8000-000000000001',
+      namespace: 'payments',
     } as typeof auditEntry);
     renderPage();
 

@@ -281,6 +281,12 @@ type SyncItemState struct {
 	HandedOff bool `json:"handedOff,omitempty"`
 }
 
+// inConflict reports whether the item conflicts with a remote change, also
+// after its file was deleted here.
+func (s *SyncItemState) inConflict() bool {
+	return s.Status == StatusConflict || (s.Status == StatusMissing && s.PreviousStatus == string(StatusConflict))
+}
+
 // StateManager manages the sync state persistence.
 type StateManager struct {
 	statePath string

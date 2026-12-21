@@ -107,7 +107,7 @@ func watchToolInputSchema() json.RawMessage {
 }
 
 func (svc *Service) watchTool(ctx context.Context, req *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
-	input, inputErr := parseWatchToolInput(req.Params.Arguments, svc.projectsEnabled())
+	input, inputErr := parseWatchToolInput(req.Params.Arguments, svc.namespacesEnabled())
 	if inputErr != nil {
 		return readErrorResult(inputErr), nil
 	}
@@ -129,13 +129,18 @@ func (svc *Service) watchTool(ctx context.Context, req *mcpsdk.CallToolRequest) 
 // parseWatchToolInput parses the watch tool's arguments: since and
 // waitTimeoutSeconds, and the fields of the read to watch, which parse as
 // dagu_read parses them.
-func parseWatchToolInput(raw json.RawMessage, projects bool) (watchInput, *readToolError) {
+func parseWatchToolInput(raw json.RawMessage, namespaces bool) (watchInput, *readToolError) {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return watchInput{}, invalidToolInput("Tool input must be a JSON object.", "")
+	}
+	if namespaces {
+		if msg := aliasLegacyNamespace(fields); msg != "" {
+			return watchInput{}, invalidToolInput(msg, fieldNamespace)
+		}
 	}
 
 	input := watchInput{timeout: watchDefaultTimeoutSeconds * time.Second}
@@ -162,7 +167,7 @@ func parseWatchToolInput(raw json.RawMessage, projects bool) (watchInput, *readT
 				return watchInput{}, invalidToolInput(fmt.Sprintf("Field waitTimeoutSeconds must be between 1 and %d.", watchMaxTimeoutSeconds), field)
 			}
 			input.timeout = time.Duration(seconds) * time.Second
-		case readFieldTarget, readFieldName, readFieldDAGRunID, readFieldSubRunID, readFieldURI, fieldProject, fieldLibrary:
+		case readFieldTarget, readFieldName, readFieldDAGRunID, readFieldSubRunID, readFieldURI, fieldNamespace, fieldLibrary:
 			readFields[field] = value
 		default:
 			return watchInput{}, &readToolError{
@@ -177,7 +182,7 @@ func parseWatchToolInput(raw json.RawMessage, projects bool) (watchInput, *readT
 	if err != nil {
 		return watchInput{}, invalidToolInput("Tool input must be a JSON object.", "")
 	}
-	read, readErr := parseReadToolInput(rawRead, projects)
+	read, readErr := parseReadToolInput(rawRead, namespaces)
 	if readErr != nil {
 		return watchInput{}, readErr
 	}

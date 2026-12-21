@@ -1051,6 +1051,34 @@ func TestExtractArchiveWithSubdirectory(t *testing.T) {
 	}
 }
 
+func TestExtractArchiveRejectsUnsafeEntries(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		hdr  tar.Header
+	}{
+		{name: "AbsolutePath", hdr: tar.Header{Name: "/etc/pwned", Typeflag: tar.TypeReg}},
+		{name: "ParentTraversal", hdr: tar.Header{Name: "sub/../../escape.txt", Typeflag: tar.TypeReg}},
+		{name: "Symlink", hdr: tar.Header{Name: "dagu", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"}},
+		{name: "Hardlink", hdr: tar.Header{Name: "dagu", Typeflag: tar.TypeLink, Linkname: "other"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			tmpDir := t.TempDir()
+			archivePath := filepath.Join(tmpDir, "unsafe.tar.gz")
+			createTestTarGzEntry(t, archivePath, &tt.hdr)
+			extractDir := filepath.Join(tmpDir, "extracted")
+			require.NoError(t, os.Mkdir(extractDir, 0o750))
+
+			require.Error(t, extractArchive(context.Background(), archivePath, extractDir))
+		})
+	}
+}
+
 func TestInstall(t *testing.T) {
 	tmpDir := t.TempDir()
 	archivePath := filepath.Join(tmpDir, "dagu_1.30.3_darwin_arm64.tar.gz")
@@ -2005,4 +2033,19 @@ func createTestTarGz(t testing.TB, path string, files map[string]string) {
 			t.Fatalf("Failed to write tar content: %v", err)
 		}
 	}
+}
+
+// createTestTarGzEntry creates a test tar.gz archive holding one entry with
+// the given header and no content.
+func createTestTarGzEntry(t testing.TB, path string, hdr *tar.Header) {
+	t.Helper()
+
+	file, err := os.Create(path)
+	require.NoError(t, err)
+	gzWriter := gzip.NewWriter(file)
+	tarWriter := tar.NewWriter(gzWriter)
+	require.NoError(t, tarWriter.WriteHeader(hdr))
+	require.NoError(t, tarWriter.Close())
+	require.NoError(t, gzWriter.Close())
+	require.NoError(t, file.Close())
 }

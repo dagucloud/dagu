@@ -153,11 +153,13 @@ file adds:
   `kind`, `status`, and `revision`. It pages with `cursor` and `limit`, as
   other list targets do.
 - `target=sync_item` with `item=<id>` returns the item's `status`,
-  `revision`, and three versions: `base`, the content git sync last synced;
-  `local`; and, for a conflict, `remote`, with `remoteCommit`,
-  `remoteAuthor`, and `remoteMessage`. `base` is read from the clone at the
-  item's base commit, and is left out when the clone lacks it. A binary
-  item gives sizes instead of content.
+  `revision`, `local`, and `remote`, the branch's version: the version last
+  synced, or for a conflict the remote's, with `remoteCommit`,
+  `remoteAuthor`, and `remoteMessage`. A conflict also has `base`, the
+  version both sides started from, read at the item's base commit and left
+  out when the clone lacks it. A binary item gives sizes instead of
+  content. An untracked item has no branch version, so it has no
+  `remote`, and neither has an item the remote deleted.
 
 ### `dagu_sync`
 
@@ -229,8 +231,10 @@ refused, so a caller cannot write them.
 
 Preview runs steps 1 to 3 and fetches the branch. It returns the operation
 of each item, a unified diff of each item cut at 64 KiB in all, the message
-with its trailers, the branch, and `behind`: how many commits the remote has
-that the clone lacks, and which listed items they change. It writes nothing.
+with its trailers, the branch, and `remote`: the remote's commit, `behind`,
+whether the clone lacks it, and which listed items the commits it lacks
+change. The clone is shallow, so `behind` does not count commits. It
+writes nothing.
 
 Apply returns `committed`, `commit`, `branch`, the operation of each item,
 and `commitUrl` for a repository on github.com.
@@ -260,7 +264,10 @@ The MCP tool has no `force`.
 
 Preview fetches and returns the items that the new remote commits change,
 and which of them would become conflicts. Apply pulls, as the git sync page
-does, and returns the items synced, deleted, and in conflict. A pull is
+does, and returns the items synced, deleted, and in conflict. A pull keeps a
+local deletion as it keeps a local edit: the file is not written back, and a
+remote change to it makes a conflict, so a publish refused with
+`remote_ahead` keeps its deletions through the pull. A pull is
 allowed in a read-only project, as Spec 102 allows it.
 
 #### `discard`

@@ -153,10 +153,10 @@ func (a *API) ListAuditLogs(ctx context.Context, request api.ListAuditLogsReques
 			entry.Workspace = &e.Workspace
 		}
 		if e.NamespaceID != "" {
-			entry.ProjectId = &e.NamespaceID
+			entry.NamespaceId = &e.NamespaceID
 		}
 		if e.Namespace != "" {
-			entry.Project = &e.Namespace
+			entry.Namespace = &e.Namespace
 		}
 		if e.CredentialID != "" {
 			entry.CredentialId = &e.CredentialID

@@ -88,7 +88,7 @@ async function matchingPage(
       client.GET('/dags/{fileName}', {
         params: {
           path: { fileName: decoded(dag[1]!) },
-          query: { remoteNode: pageNode || remoteNode, project },
+          query: { remoteNode: pageNode || remoteNode, namespace: project },
         },
       })
     );
@@ -107,7 +107,7 @@ async function matchingPage(
         params: {
           query: {
             remoteNode,
-            project,
+            namespace: project,
             path: normalizeWikiPagePathFromURL(decoded(wiki[1]!)),
           },
         },
@@ -121,7 +121,7 @@ async function matchingPage(
       client.GET('/queues/{name}', {
         params: {
           path: { name: decoded(queue[1]!) },
-          query: { remoteNode, project },
+          query: { remoteNode, namespace: project },
         },
       })
     );
@@ -134,7 +134,7 @@ async function matchingPage(
         params: {
           path: { name: decoded(connection[1]!) },
           // The connections page reads the local server only.
-          query: { remoteNode: 'local', project },
+          query: { remoteNode: 'local', namespace: project },
         },
       })
     );

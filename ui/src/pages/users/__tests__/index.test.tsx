@@ -7,7 +7,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
-  ProjectState,
+  NamespaceState,
   UserAuthProvider,
   UserRole,
   type components,
@@ -261,7 +261,7 @@ describe('UsersPage', () => {
     const projectOnly = {
       authProvider: UserAuthProvider.builtin,
       workspaceAccess: { all: false, grants: [] },
-      projectGrants: [{ project: 'weather', role: UserRole.manager }],
+      namespaceGrants: [{ namespace: 'weather', role: UserRole.manager }],
     };
     renderPage(
       {
@@ -572,7 +572,7 @@ describe('UsersPage', () => {
       name,
       displayName,
       createdAt: '2026-01-01T00:00:00Z',
-      state: ProjectState.active,
+      state: NamespaceState.active,
       role: UserRole.admin,
     });
 
@@ -627,7 +627,7 @@ describe('UsersPage', () => {
       password: 'password123',
       role: UserRole.viewer,
       workspaceAccess: { all: false, grants: [] },
-      projectGrants: [{ project: 'payments', role: UserRole.developer }],
+      namespaceGrants: [{ namespace: 'payments', role: UserRole.developer }],
     });
   });
 
@@ -656,8 +656,8 @@ describe('UsersPage', () => {
               open
               user={makeUser({
                 authProvider: UserAuthProvider.builtin,
-                projectGrants: [
-                  { project: 'payments', role: UserRole.operator },
+                namespaceGrants: [
+                  { namespace: 'payments', role: UserRole.operator },
                 ],
               })}
               onClose={() => undefined}
@@ -743,8 +743,8 @@ describe('UsersPage', () => {
               open
               user={makeUser({
                 workspaceAccess: { all: true, grants: [] },
-                projectGrants: [
-                  { project: 'payments', role: UserRole.operator },
+                namespaceGrants: [
+                  { namespace: 'payments', role: UserRole.operator },
                 ],
               })}
               managedRoleProviders={[UserAuthProvider.oidc]}

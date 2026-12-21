@@ -51,12 +51,12 @@ func (a *API) ListModelChoices(ctx context.Context, request api.ListModelChoices
 	}
 	dag, err := a.dagRepository.GetSavedDetails(ctx, name, persis.DAGLoadOptions{AllowBuildErrors: true})
 	if err != nil {
-		// The projects that have the DAG are named only to a caller that
+		// The namespaces that have the DAG are named only to a caller that
 		// the external policy does not decide for.
 		if _, external := extauthz.SubjectFromContext(ctx); external {
 			return nil, notFound
 		}
-		return nil, a.dagNotFoundInProjectBy(ctx, name, notFound, hasSavedDAG)
+		return nil, a.dagNotFoundInNamespaceBy(ctx, name, notFound, hasSavedDAG)
 	}
 	// A DAG the caller cannot see is answered as a missing one.
 	if err := a.requireWorkspaceVisible(ctx, dagWorkspaceName(dag)); err != nil {
@@ -73,9 +73,9 @@ func (a *API) ListModelChoices(ctx context.Context, request api.ListModelChoices
 		return nil, badConnectionRequest(fmt.Sprintf("DAG %q: its workspace labels name no single valid workspace", name))
 	}
 	// The caller reads the owner's connections as GET /connections does. A
-	// project's connections take no workspace.
+	// namespace's connections take no workspace.
 	var workspace *string
-	if a.connectionProject() == "" {
+	if a.connectionNamespace() == "" {
 		workspace = new(connectionWorkspaceToAPI(owner))
 	}
 	if _, err := a.connectionWorkspace(ctx, workspace, auth.Role.IsSet); err != nil {
