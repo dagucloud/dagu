@@ -17,10 +17,14 @@ vi.mock('@/contexts/WikiPageTabContext', () => ({
 it('offers tab actions without deleting the underlying wiki page', async () => {
   const user = userEvent.setup();
   const closeAll = vi.fn();
-  render(<WikiPageTabBar onCloseAllTabs={closeAll} />);
+  // A caller passing the former deletion callback must still get tab actions only.
+  const legacyProps = { onCloseAllTabs: closeAll, onDeleteWikiPage: vi.fn() };
+  render(<WikiPageTabBar {...legacyProps} />);
   await user.click(screen.getByRole('button', { name: 'Actions for Runbook' }));
   const close = await screen.findByRole('menuitem', { name: 'Close All' });
-  expect(screen.queryByText('Delete Wiki page')).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('menuitem', { name: /delete/i })
+  ).not.toBeInTheDocument();
   expect(screen.getByRole('menuitem', { name: 'Close' })).toBeVisible();
   await user.click(close);
   expect(closeAll).toHaveBeenCalledOnce();
