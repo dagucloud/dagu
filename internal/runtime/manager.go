@@ -4,9 +4,9 @@
 package runtime
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
+	"crypto/hkdf"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
@@ -29,6 +30,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/proc"
+	"github.com/golang-jwt/jwt/v5"
 )
 
 const staleLocalRunStartupGrace = 2 * time.Second
@@ -662,15 +664,55 @@ type LiveStepRetry struct {
 	FailureID string
 }
 
+// A status reader can see the failure ID. Only the trusted frontend should
+// delegate the exact action it authorized, never a general socket credential.
+type liveRetryGrant struct {
+	jwt.RegisteredClaims
+	Request LiveStepRetry
+}
+
+func (m *Manager) liveRetryKey() ([]byte, error) {
+	key, err := crypto.LookupKey(m.dataDir)
+	if err != nil || key == "" {
+		return nil, fmt.Errorf("%w: live retry signing key unavailable", sock.ErrRejected)
+	}
+	return hkdf.Key(sha256.New, []byte(key), nil, "dagu live step retry v1", sha256.Size)
+}
+
+// VerifyLiveRetry checks the frontend's short-lived grant for this owner.
+// The graph consumes the signed failure ID at most once.
+func (m *Manager) VerifyLiveRetry(token string, owner ir.DAGRunRef) (LiveStepRetry, error) {
+	key, err := m.liveRetryKey()
+	if err != nil {
+		return LiveStepRetry{}, err
+	}
+	var grant liveRetryGrant
+	_, err = jwt.ParseWithClaims(token, &grant, func(*jwt.Token) (any, error) { return key, nil },
+		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
+		jwt.WithAudience(m.SocketAddr(owner)), jwt.WithExpirationRequired(), jwt.WithTimeFunc(m.nowFunc))
+	if err != nil || grant.Request.Run != owner {
+		return LiveStepRetry{}, sock.ErrRejected
+	}
+	return grant.Request, nil
+}
+
 // RetryStepLive contacts only this install's owner. A lost reply may mean
 // the retry was accepted, so never resend or fall back to a new attempt.
 func (m *Manager) RetryStepLive(ctx context.Context, req LiveStepRetry) error {
-	data, err := json.Marshal(req)
+	key, err := m.liveRetryKey()
 	if err != nil {
 		return err
 	}
-	client := sock.NewClient(m.SocketAddr(req.Run))
-	_, err = client.RequestContext(ctx, "POST", "/retry-step-live", bytes.NewReader(data))
+	addr := m.SocketAddr(req.Run)
+	grant := liveRetryGrant{Request: req, RegisteredClaims: jwt.RegisteredClaims{
+		Audience: jwt.ClaimStrings{addr}, ExpiresAt: jwt.NewNumericDate(m.nowFunc().Add(5 * time.Second)),
+	}}
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, grant).SignedString(key)
+	if err != nil {
+		return err
+	}
+	client := sock.NewClient(addr)
+	_, err = client.RequestContext(ctx, "POST", "/retry-step-live", strings.NewReader(token))
 	return err
 }
 

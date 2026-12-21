@@ -6,10 +6,7 @@ package agent
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -37,9 +34,7 @@ func TestLiveStopBeforeCleanup(t *testing.T) {
 	a.requestStop(t.Context(), syscall.SIGTERM, true)
 	require.ErrorIs(t, startup.Err(), context.Canceled)
 	require.Equal(t, ir.Aborted, r.Status(t.Context(), p))
-	rec := httptest.NewRecorder()
-	a.HandleHTTP(t.Context())(rec, httptest.NewRequest(http.MethodPost, "/retry-step-live", strings.NewReader(`{"run":{"name":"stop","id":"run"},"attemptId":"attempt","stepName":"B","failureId":"first"}`)))
-	require.Equal(t, http.StatusConflict, rec.Code)
+	require.Nil(t, a.liveRunnerLocked())
 }
 
 func TestMailerConfigFromSMTP(t *testing.T) {

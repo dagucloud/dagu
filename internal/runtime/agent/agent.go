@@ -2580,14 +2580,22 @@ func (a *Agent) HandleHTTP(ctx context.Context) sock.HTTPHandlerFunc {
 			// the run (Spec 103).
 			_, _ = w.Write([]byte(a.maskSecrets(string(statusJSON))))
 		case r.Method == http.MethodPost && r.URL.Path == "/retry-step-live":
-			var req runtime.LiveStepRetry
-			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+			token, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+			if err != nil {
 				http.Error(w, "Invalid retry request", http.StatusBadRequest)
 				return
 			}
 			a.lock.RLock()
+			owner := ir.NewDAGRunRef(a.dag.Name, a.dagRunID)
+			a.lock.RUnlock()
+			req, err := a.dagRunMgr.VerifyLiveRetry(string(token), owner)
+			if err != nil {
+				http.Error(w, "Unauthorized step retry", http.StatusForbidden)
+				return
+			}
+			a.lock.RLock()
 			runner := a.liveRunnerLocked()
-			if req.AttemptID != a.dagRunAttemptID || req.Run.Name != a.dag.Name || req.Run.ID != a.dagRunID {
+			if req.AttemptID != a.dagRunAttemptID {
 				runner = nil
 			}
 			a.lock.RUnlock()

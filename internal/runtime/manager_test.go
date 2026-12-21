@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
@@ -1514,6 +1516,39 @@ func TestManagerStopAttemptLeavesOtherAttempt(t *testing.T) {
 	aborting, err := earlier.IsAborting(ctx)
 	require.NoError(t, err)
 	require.False(t, aborting)
+}
+
+func TestLiveRetryGrant(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = t.TempDir()
+	_, err := crypto.ResolveKey(cfg.Paths.DataDir)
+	require.NoError(t, err)
+	now := time.Now()
+	mgr := runtime.NewManager(nil, nil, cfg, runtime.WithManagerClock(func() time.Time { return now }))
+	req := runtime.LiveStepRetry{Run: ir.NewDAGRunRef("test", "run"), AttemptID: "attempt", StepName: "B", FailureID: "one"}
+	sent := make(chan string, 1)
+	stop := startSocketServer(t, t.Context(), mgr.SocketAddr(req.Run), func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		sent <- string(body)
+		w.WriteHeader(http.StatusAccepted)
+	})
+	defer stop()
+	require.NoError(t, mgr.RetryStepLive(t.Context(), req))
+	token := <-sent
+	got, err := mgr.VerifyLiveRetry(token, req.Run)
+	require.NoError(t, err)
+	require.Equal(t, req, got)
+	_, err = mgr.VerifyLiveRetry(token+"x", req.Run)
+	require.ErrorIs(t, err, sock.ErrRejected)
+	other := runtime.NewManager(nil, nil, cfg, runtime.WithManagerNamespace("other"))
+	_, err = other.VerifyLiveRetry(token, req.Run)
+	require.ErrorIs(t, err, sock.ErrRejected)
+	now = now.Add(time.Minute)
+	_, err = mgr.VerifyLiveRetry(token, req.Run)
+	require.ErrorIs(t, err, sock.ErrRejected)
 }
 
 // While the named attempt is the run's latest, StopAttempt reaches the run's

@@ -4,6 +4,7 @@
 package agent_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1925,6 +1926,21 @@ steps:
 				touch("release")
 				want = ir.Failed
 			case "recover":
+				// A status reader knows the entire request but cannot grant it.
+				// Disabling the current definition prevents the frontend from
+				// granting it even though this attempt still has an offer.
+				source, err := os.ReadFile(dag.SourceFile)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(dag.SourceFile, append([]byte("disabled: true\n"), source...), 0600))
+				retry(http.StatusConflict)
+				raw, err := json.Marshal(rt.LiveStepRetry{
+					Run: ref, AttemptID: attempt.ID(), StepName: "B", FailureID: failure,
+				})
+				require.NoError(t, err)
+				_, err = client.RequestContext(ctx, http.MethodPost, "/retry-step-live", bytes.NewReader(raw))
+				require.ErrorIs(t, err, sock.ErrRejected)
+				require.Equal(t, "B\n", count())
+				require.NoError(t, os.WriteFile(dag.SourceFile, source, 0600))
 				retry(http.StatusAccepted)
 				require.Eventually(t, func() bool {
 					status := a.Status(ctx)

@@ -211,6 +211,8 @@ func (r *Runner) acceptLiveRetry(ctx context.Context, plan *Plan, req liveRetryR
 		node.SetRetriedAt(previous.RetriedAt)
 		node.mu.Lock()
 		node.retryLog = strings.TrimSuffix(stdout, filepath.Ext(stdout))
+		node.bypassPreconditions = false
+		node.continueOnStart = -1 // no new output until preparation succeeds
 		node.continueOnDecision = nil
 		node.cmd = nil
 		node.cmdReturned = false
@@ -218,6 +220,7 @@ func (r *Runner) acceptLiveRetry(ctx context.Context, plan *Plan, req liveRetryR
 		node.mu.Unlock()
 		for _, child := range blocked {
 			child.ClearState(child.Step())
+			child.SetBypassPreconditions(false)
 		}
 		return node, blocked
 	}
