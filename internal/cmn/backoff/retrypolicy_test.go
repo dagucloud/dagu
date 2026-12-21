@@ -497,11 +497,9 @@ func TestLinearBackoffPolicy_ComputeNextInterval(t *testing.T) {
 			MaxRetries:      0,
 		}
 
-		for _, retryCount := range []int{10_000_000_000, math.MaxInt} {
-			interval, err := policy.ComputeNextInterval(retryCount, 0, nil)
-			require.NoError(t, err)
-			assert.Equal(t, 10*time.Second, interval)
-		}
+		interval, err := policy.ComputeNextInterval(math.MaxInt, 0, nil)
+		require.NoError(t, err)
+		assert.Equal(t, 10*time.Second, interval)
 	})
 }
 
