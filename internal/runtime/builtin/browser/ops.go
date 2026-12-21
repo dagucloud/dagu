@@ -179,7 +179,7 @@ func newRun(ctx context.Context, e *browserExecutor) (*run, error) {
 	if variables == nil {
 		variables = map[string]string{}
 	}
-	artifacts := agentstep.NewArtifactStore(artifactsDir, artifactsSubdir, stepKey)
+	artifacts := browserArtifacts(artifactsDir, stepKey, env.ForeachItem)
 	r := &run{
 		operator: operator{
 			bridge:         bridge,
@@ -1280,4 +1280,14 @@ func describeActions(actions []recordedAction) string {
 		parts = append(parts, part)
 	}
 	return strings.Join(parts, "; ")
+}
+
+// browserArtifacts isolates every item, including nested items with the
+// same innermost index. The full item path is encoded as a single key.
+func browserArtifacts(root, stepKey, item string) *agentstep.ArtifactStore {
+	step := agentstep.NewArtifactStore(root, artifactsSubdir, stepKey)
+	if item == "" {
+		return step
+	}
+	return agentstep.NewArtifactStore(root, step.RelPath("items"), item)
 }
