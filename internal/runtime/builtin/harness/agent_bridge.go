@@ -27,22 +27,26 @@ import (
 const reasonBridgeUnavailable = "bridge_unavailable"
 
 // bridgeCatalog builds the effective catalog of the DAG tools of the step,
-// with the tools of its skills for a provider that reads them through tools.
-// It returns nil when the step has no such tool. An error fails the step
+// with the tools of its skills for a provider that reads them through tools,
+// and ask_user for a step with ask_user. It returns nil when the step has no
+// such tool. An error fails the step
 // before its CLI starts, also when a tool, DAG or skill name, or the
 // description or input schema of a tool, holds one of secrets: the record and
 // the tools of the CLI hold them.
 func (a *agentHarness) bridgeCatalog(ctx context.Context, secrets []string) (*agenttools.ToolRegistry, error) {
 	cli := a.step.AgentRun.CLI
 	// Only a driven CLI reaches a tool bridge.
-	if cli == nil || a.driver == nil {
+	if a.driver == nil || cli == nil && a.questions == nil {
 		return nil, nil
+	}
+	if cli == nil {
+		cli = &ir.AgentCLIConfig{}
 	}
 	var skills []ir.SkillEntry
 	if _, ok := a.driver.Skills.(agentcli.SkillTools); ok {
 		skills = cli.Skills
 	}
-	if len(cli.Tools) == 0 && len(skills) == 0 {
+	if len(cli.Tools) == 0 && len(skills) == 0 && a.questions == nil {
 		return nil, nil
 	}
 	for i, entry := range skills {
@@ -64,6 +68,11 @@ func (a *agentHarness) bridgeCatalog(ctx context.Context, secrets []string) (*ag
 		}
 		if slices.ContainsFunc(names, func(name string) bool { return holdsSecret(name, secrets) }) {
 			return nil, fmt.Errorf("agent.run: a tool or DAG name of with.dags[%d] holds the value of a secret of the run, which Dagu never records or passes to the CLI", i)
+		}
+	}
+	if a.questions != nil {
+		if registry, err = registry.WithAskUser(a.questions); err != nil {
+			return nil, fmt.Errorf("agent.run: %w", err)
 		}
 	}
 	form := toolForm(a.cli, agentcli.BridgeServer)
@@ -135,29 +144,39 @@ func toolDefinitions(registry *agenttools.ToolRegistry, secrets []string) []ir.T
 	return tools
 }
 
-// startBridge starts the tool bridge of the attempt for registry, whose secret
-// the step's logs mask. A call refuses arguments that hold one of secrets,
-// and calls records each call that the bridge admits. It returns nil when
-// registry is nil.
+// startBridge starts the tool bridge of the attempt for registry, as
+// openBridge does. It returns nil when registry is nil.
 func (a *agentHarness) startBridge(ctx context.Context, registry *agenttools.ToolRegistry, calls *agenttools.CallLog, secrets []string) (*agenttools.Bridge, error) {
 	if registry == nil {
 		return nil, nil
 	}
-	bridge, err := agenttools.StartBridge(ctx, agenttools.BridgeOptions{
-		Registry:       registry,
-		ResultMaxBytes: agenttools.ToolResultMaxBytes(ctx, nil),
-		MaxToolCalls:   a.step.AgentRun.MaxToolCalls,
-		Secrets:        secrets,
-		DAGRunID:       runtime.GetDAGContext(ctx).DAGRunID,
-		Step:           a.step.Name,
-		Calls:          calls,
-		CLIInputs:      a.cli.MCP.AddedInputs,
-	})
+	bridge, err := a.openBridge(ctx, registry, calls, secrets, a.cli, a.step.AgentRun.MaxToolCalls)
 	if err != nil {
 		return nil, executor.NewAgentError(ir.AgentKindError, 1, reasonBridgeUnavailable, err)
 	}
-	if a.maskSecrets != nil {
-		a.maskSecrets(bridge.Secret())
+	return bridge, nil
+}
+
+// openBridge starts the tool bridge of an attempt of cli for registry, whose
+// secret the step's logs mask, with maxCalls as the limit of its calls, 0
+// for the default. A call refuses arguments that hold one of secrets, and
+// calls, when not nil, records each call that the bridge admits.
+func (e *harnessExecutor) openBridge(ctx context.Context, registry *agenttools.ToolRegistry, calls *agenttools.CallLog, secrets []string, cli *agentcli.CLI, maxCalls int) (*agenttools.Bridge, error) {
+	bridge, err := agenttools.StartBridge(ctx, agenttools.BridgeOptions{
+		Registry:       registry,
+		ResultMaxBytes: agenttools.ToolResultMaxBytes(ctx, nil),
+		MaxToolCalls:   maxCalls,
+		Secrets:        secrets,
+		DAGRunID:       runtime.GetDAGContext(ctx).DAGRunID,
+		Step:           e.step.Name,
+		Calls:          calls,
+		CLIInputs:      cli.MCP.AddedInputs,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if e.maskSecrets != nil {
+		e.maskSecrets(bridge.Secret())
 	}
 	return bridge, nil
 }

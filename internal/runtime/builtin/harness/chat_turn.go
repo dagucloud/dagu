@@ -85,7 +85,7 @@ type chatTurn struct {
 // the step's own prompt. harness tells whether the step is a harness.run
 // step, which places the arguments of the turn itself.
 func (e *harnessExecutor) startChatTurn(ctx context.Context, cli *agentcli.CLI, prompt string, harness bool) (*chatTurn, error) {
-	if !e.step.Chat {
+	if !e.step.TalksWithPerson() {
 		return nil, nil
 	}
 	var adapter *agentcli.Conversation
@@ -189,7 +189,7 @@ func (t *chatTurn) readReply(stdout *os.File, limit int) error {
 // runs the step's prompt, and none for one that answers a message, which
 // goes as written.
 func (e *harnessExecutor) turnScript() string {
-	if e.step.Chat && e.chatMessage != nil {
+	if e.step.TalksWithPerson() && e.chatMessage != nil {
 		return ""
 	}
 	return e.script

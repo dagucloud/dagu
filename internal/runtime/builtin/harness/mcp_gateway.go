@@ -10,6 +10,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
@@ -22,7 +23,8 @@ import (
 
 // Spec 095, "Loopback Listener": what an attempt of an agent.run or a
 // harness.run step with mcp_servers builds around its CLI for the MCP gateway
-// of the step.
+// of the step, and an attempt of a harness.run step with ask_user for the
+// tool bridge that serves ask_user (RFC 040).
 
 // reasonGatewayUnavailable is the reason of an attempt whose CLI did not
 // reach the MCP gateway, or whose gateway cannot start.
@@ -137,6 +139,7 @@ type loopbackListener interface {
 	URL() string
 	Secret() string
 	ToolNames() []string
+	Reached() bool
 }
 
 // mcpServer returns the loopback MCP server named name that listener serves
@@ -153,14 +156,15 @@ func (e noFallbackError) Error() string { return e.err.Error() }
 
 func (e noFallbackError) Unwrap() error { return e.err }
 
-// checkMCPServers fails a harness.run step with mcp_servers before its first
-// attempt when it runs in a container, when an attempt of configs runs a CLI
-// that does not reach the MCP gateway or has an option that can set the
-// CLI's MCP servers or tool permissions, by its name or by a value that the
-// CLI would read as an option, or when prompt, the resolved prompt, starts
-// with "-" for the same reason (Spec 067 "MCP servers").
+// checkMCPServers fails a harness.run step with mcp_servers or ask_user
+// before its first attempt when it runs in a container, when an attempt of
+// configs runs a CLI that does not reach the MCP gateway or has an option
+// that can set the CLI's MCP servers or tool permissions, by its name or by
+// a value that the CLI would read as an option, or when prompt, the
+// resolved prompt, starts with "-" for the same reason (Spec 067 "MCP
+// servers").
 func checkMCPServers(step ir.Step, dag *ir.DAG, configs []providerConfig, prompt string) error {
-	if step.HarnessMCPServers == nil {
+	if step.HarnessMCPServers == nil && (!step.AskUser || step.AgentRun != nil) {
 		return nil
 	}
 	if step.Container != nil || (dag != nil && dag.Container != nil) {
@@ -191,51 +195,95 @@ func checkMCPServers(step ir.Step, dag *ir.DAG, configs []providerConfig, prompt
 }
 
 // errMCPPromptSwitch refuses a prompt that the CLI would read as an option.
-var errMCPPromptSwitch = errors.New(`option_conflict: the prompt starts with "-", which the CLI can read as an option that changes the MCP servers or the tool permissions, which mcp_servers decides`)
+var errMCPPromptSwitch = errors.New(`option_conflict: the prompt starts with "-", which the CLI can read as an option that changes the MCP servers or the tool permissions, which mcp_servers and ask_user decide`)
 
-// attemptGateway is the MCP gateway of one attempt of a harness.run step,
-// and what gives the CLI of the attempt the gateway as its only MCP server.
+// attemptGateway is what gives the CLI of one attempt of a harness.run step
+// its only MCP servers: the MCP gateway of mcp_servers and the tool bridge
+// of ask_user, each when the step has it.
 type attemptGateway struct {
-	listener *agenttools.MCPListener
+	// servers are the servers of the attempt, which the CLI must reach.
+	servers []attemptServer
 	// args go before every other argument of the CLI, so that no value of
 	// the step and no "--" can take them or end the options before them.
 	args []string
 	// env holds the variables that the environment of the CLI gets.
-	env   []string
-	close func()
+	env       []string
+	closeOnce sync.Once
 }
 
-// startAttemptGateway starts the MCP gateway of an attempt of cfg in the
-// harness.run step, whose calls write their lines to stepLog, and delivers
-// it to the CLI of cfg through files, with the approval of each tool that
-// the gateway offers. Its error ends the step with no fallback attempt.
-func (e *harnessExecutor) startAttemptGateway(ctx context.Context, cfg providerConfig, stepLog io.Writer, files *attemptFiles) (*attemptGateway, error) {
-	listener, closeGateway, err := e.openGateway(ctx, e.step.HarnessMCPServers, nil, cfg.cli, nil, stepLog)
-	if err != nil {
-		return nil, noFallbackError{fmt.Errorf("harness: %w", err)}
+// attemptServer is a loopback MCP server of an attempt: what names it in an
+// error, its listener, and the func that ends it.
+type attemptServer struct {
+	what     string
+	listener loopbackListener
+	close    func()
+}
+
+// startAttemptGateway starts the MCP gateway and the tool bridge of an
+// attempt of cfg in the harness.run step, whose gateway calls write their
+// lines to stepLog, and delivers them to the CLI of cfg through files, with
+// the approval of each tool that they offer. Its error ends the step with no
+// fallback attempt.
+func (e *harnessExecutor) startAttemptGateway(ctx context.Context, cfg providerConfig, stepLog io.Writer, files *attemptFiles) (_ *attemptGateway, err error) {
+	g := &attemptGateway{}
+	defer func() {
+		if err != nil {
+			g.close()
+		}
+	}()
+	var servers []agentcli.Server
+	secrets := runSecrets(ctx)
+	if e.step.HarnessMCPServers != nil {
+		listener, closeGateway, err := e.openGateway(ctx, e.step.HarnessMCPServers, nil, cfg.cli, nil, stepLog)
+		if err != nil {
+			return nil, noFallbackError{fmt.Errorf("harness: %w", err)}
+		}
+		g.servers = append(g.servers, attemptServer{what: "the MCP gateway", listener: listener, close: closeGateway})
+		servers = append(servers, mcpServer(agentcli.GatewayServer, listener, e.step.Timeout))
+		secrets = append(secrets, listener.Secret())
 	}
-	server := mcpServer(agentcli.GatewayServer, listener, e.step.Timeout)
-	delivery, err := cfg.cli.MCP.Deliver([]agentcli.Server{server}, files)
+	if e.questions != nil {
+		registry, err := (*agenttools.ToolRegistry)(nil).WithAskUser(e.questions)
+		if err != nil {
+			return nil, noFallbackError{fmt.Errorf("harness: %w", err)}
+		}
+		bridge, err := e.openBridge(ctx, registry, nil, secrets, cfg.cli, 0)
+		if err != nil {
+			return nil, noFallbackError{fmt.Errorf("harness: %s: %w", reasonBridgeUnavailable, err)}
+		}
+		g.servers = append(g.servers, attemptServer{what: "the tool bridge", listener: bridge, close: func() { _ = bridge.Close() }})
+		servers = append(servers, mcpServer(agentcli.BridgeServer, bridge, e.step.Timeout))
+	}
+	delivery, err := cfg.cli.MCP.Deliver(servers, files)
 	if err != nil {
-		closeGateway()
 		return nil, noFallbackError{fmt.Errorf("harness: %s: write the MCP config: %w", reasonGatewayUnavailable, err)}
 	}
-	return &attemptGateway{
-		listener: listener,
-		args:     append(delivery.Args, cfg.cli.MCP.Harness.Approve(server)...),
-		env:      delivery.Env,
-		close:    closeGateway,
-	}, nil
+	g.args, g.env = delivery.Args, delivery.Env
+	for _, server := range servers {
+		g.args = append(g.args, cfg.cli.MCP.Harness.Approve(server)...)
+	}
+	return g, nil
 }
 
-// missed closes the listener of an attempt whose CLI exited with 0, so that
-// no later request counts, and returns gateway_unavailable when the gateway
+// close ends the servers of the attempt. It can run more than once.
+func (g *attemptGateway) close() {
+	g.closeOnce.Do(func() {
+		for _, server := range g.servers {
+			server.close()
+		}
+	})
+}
+
+// missed ends the servers of an attempt whose CLI exited with 0, so that no
+// later request counts, and returns gateway_unavailable when a server
 // accepted no request with the secret of the attempt. The CLI may have had
 // effects, so the error ends the step with no fallback attempt.
 func (g *attemptGateway) missed() error {
-	_ = g.listener.Close()
-	if g.listener.Reached() {
-		return nil
+	g.close()
+	for _, server := range g.servers {
+		if !server.listener.Reached() {
+			return noFallbackError{fmt.Errorf("harness: %s: the CLI exited without a request to %s with the secret of the attempt", reasonGatewayUnavailable, server.what)}
+		}
 	}
-	return noFallbackError{fmt.Errorf("harness: %s: the CLI exited without a request to the MCP gateway with the secret of the attempt", reasonGatewayUnavailable)}
+	return nil
 }

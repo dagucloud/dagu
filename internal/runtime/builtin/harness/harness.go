@@ -54,6 +54,7 @@ var _ executor.PushBackPreviousStdoutAware = (*harnessExecutor)(nil)
 var _ executor.RepeatCheckAware = (*harnessExecutor)(nil)
 var _ executor.SecretMaskerAware = (*harnessExecutor)(nil)
 var _ executor.ChatTurnAware = (*harnessExecutor)(nil)
+var _ executor.QuestionAsker = (*harnessExecutor)(nil)
 
 const failedStdoutTailLimit = 1024
 
@@ -115,7 +116,10 @@ type harnessExecutor struct {
 	pushBackPreviousStdout string
 	// chatMessage is the person's message that the turn of a chat step
 	// answers, or nil for a turn on the step's prompt.
-	chatMessage         *ir.ChatMessage
+	chatMessage *ir.ChatMessage
+	// questions records the calls of ask_user of a step with ask_user, or
+	// is nil.
+	questions           *agenttools.Questions
 	repeatCheck         *executor.RepeatCheck
 	agentSession        *ir.AgentSession
 	progressCallback    func()
@@ -300,6 +304,21 @@ func (e *harnessExecutor) SetChatMessage(message ir.ChatMessage) {
 	e.chatMessage = &message
 }
 
+// AskedQuestion implements executor.QuestionAsker: whether the CLI of the
+// turn called ask_user.
+func (e *harnessExecutor) AskedQuestion() bool {
+	return e.questions != nil && e.questions.Asked()
+}
+
+// turnReply returns the reply that the record of a turn keeps: the
+// questions of a turn that asked the person, or reply.
+func (e *harnessExecutor) turnReply(reply string) string {
+	if e.AskedQuestion() {
+		return e.questions.Text()
+	}
+	return reply
+}
+
 func (e *harnessExecutor) SetRepeatCheck(check executor.RepeatCheck) {
 	e.repeatCheck = &check
 }
@@ -334,7 +353,8 @@ func (e *harnessExecutor) pushBackPrompt() string {
 
 // withPushBack returns prompt with the context of the push-back of the
 // step, when it has one. The context names the stdout log of the earlier
-// run, except in a chat step, whose conversation holds that run.
+// run, except in a step that talks with a person, whose conversation holds
+// that run.
 func (e *harnessExecutor) withPushBack(prompt string) string {
 	if e.pushBackIteration == 0 {
 		return prompt
@@ -344,7 +364,7 @@ func (e *harnessExecutor) withPushBack(prompt string) string {
 	sb.WriteString(prompt)
 	sb.WriteString("\n\n## Push-back Context\n\n")
 	fmt.Fprintf(&sb, "Push-back iteration: %d\n", e.pushBackIteration)
-	if e.pushBackPreviousStdout != "" && !e.step.Chat {
+	if e.pushBackPreviousStdout != "" && !e.step.TalksWithPerson() {
 		fmt.Fprintf(&sb, "Previous stdout log: %s\n", e.pushBackPreviousStdout)
 	}
 
@@ -556,7 +576,7 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 		}
 	}
 	var gateway *attemptGateway
-	if e.step.HarnessMCPServers != nil {
+	if e.step.HarnessMCPServers != nil || e.questions != nil {
 		if gateway, err = e.startAttemptGateway(ctx, cfg, stderr, at.files); err != nil {
 			e.exitCode = 1
 			return nil, err
@@ -642,7 +662,7 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 	}
 	if turn != nil {
 		masker := masking.NewValueMasker(runSecrets(ctx))
-		if keepErr := turn.keep(ctx, err == nil && missed == nil, turn.reply, masker.MaskString); keepErr != nil {
+		if keepErr := turn.keep(ctx, err == nil && missed == nil, e.turnReply(turn.reply), masker.MaskString); keepErr != nil {
 			e.exitCode = 1
 			_ = cleanupStdoutSpool(out)
 			return nil, errors.Join(err, missed, keepErr)
@@ -1219,6 +1239,9 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		prompt:        prompt,
 		script:        step.Script,
 		workDir:       env.WorkingDir,
+	}
+	if step.AskUser {
+		e.questions = &agenttools.Questions{}
 	}
 	if step.AgentRun != nil {
 		return newAgentHarness(ctx, e)
