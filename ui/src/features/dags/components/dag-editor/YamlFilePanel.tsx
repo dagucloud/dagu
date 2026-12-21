@@ -8,10 +8,11 @@
  *
  * @module features/dags/components/dag-editor
  */
-import { Lock, Maximize2, Minimize2 } from 'lucide-react';
+import { Expand, Lock, Shrink } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
 import { CopyButton } from '@/components/ui/copy-button';
+import { IconButton } from '@/components/ui/icon-button';
 import {
   Tooltip,
   TooltipContent,
@@ -80,26 +81,21 @@ export function YamlFileBody({
     document.addEventListener('fullscreenchange', sync);
     return () => document.removeEventListener('fullscreenchange', sync);
   }, []);
-  const toggleLabel = ts(fullscreen ? 'Restore panel' : 'Maximize panel');
-  const ToggleIcon = fullscreen ? Minimize2 : Maximize2;
   return (
     <>
       <div
         ref={body}
         hidden={formMode}
         data-testid="yaml-file-body"
-        className="relative flex min-h-0 flex-1 flex-col bg-background"
+        className="relative flex min-h-0 flex-1 flex-col [&:fullscreen]:bg-background"
       >
+        {/* Browser full screen, not the Maximize panel of the frame header:
+            its own name and icon. */}
         {!readOnly && document.fullscreenEnabled && (
-          <button
-            type="button"
-            aria-label={toggleLabel}
-            title={toggleLabel}
-            aria-pressed={fullscreen}
-            className={cn(
-              'absolute right-14 top-1.5 z-10 rounded-md border border-border bg-card/80 p-1.5 hover:bg-muted',
-              FOCUS_RING
-            )}
+          <IconButton
+            label={ts(fullscreen ? 'Exit full screen' : 'Full screen')}
+            icon={fullscreen ? Shrink : Expand}
+            className="absolute right-14 top-1.5 z-10 border-border bg-card/80 backdrop-blur-sm"
             onClick={() => {
               const request = fullscreen
                 ? document.exitFullscreen()
@@ -107,9 +103,7 @@ export function YamlFileBody({
               // A browser policy can deny a request. The event owns the state.
               void request?.catch(() => {});
             }}
-          >
-            <ToggleIcon className="h-4 w-4" aria-hidden="true" />
-          </button>
+          />
         )}
         <CopyButton
           text={text}

@@ -296,9 +296,7 @@ describe('YamlFilePanel', () => {
       renderPanel({ text: 'name: unsaved' });
       const body = screen.getByTestId('yaml-file-body');
       const buffer = screen.getByTestId('yaml-editor');
-      const toggle = within(body).getByRole('button', {
-        name: 'Maximize panel',
-      });
+      const toggle = within(body).getByRole('button', { name: 'Full screen' });
       body.requestFullscreen = vi.fn().mockResolvedValue(undefined);
       fireEvent.click(toggle);
       expect(body.requestFullscreen).toHaveBeenCalledOnce();
@@ -308,9 +306,8 @@ describe('YamlFilePanel', () => {
           value: element,
         });
         fireEvent(document, new Event('fullscreenchange'));
-        expect(toggle).toHaveAttribute(
-          'aria-pressed',
-          String(element === body)
+        expect(toggle).toHaveAccessibleName(
+          element === body ? 'Exit full screen' : 'Full screen'
         );
         expect(screen.getByTestId('yaml-editor')).toBe(buffer);
         expect(buffer).toHaveValue('name: unsaved');
