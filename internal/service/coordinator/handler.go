@@ -3432,12 +3432,15 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 				return nil, status.Error(codes.Internal, "failed to resolve artifact path: "+err.Error())
 			}
 			recordRunOutputs(ctx, bootstrappedAttempt, dagRunStatus)
+			if err := writeChatStepMessages(ctx, bootstrappedAttempt, chatSteps); err != nil {
+				return nil, status.Error(codes.Internal, err.Error())
+			}
 			if err := bootstrappedAttempt.Write(ctx, *dagRunStatus); err != nil {
 				h.closeCachedAttemptForRun(ctx, context.WithoutCancel(ctx), dagRunStatus.DAGRunID, bootstrappedAttempt.ID())
 				return nil, status.Error(codes.Internal, "failed to write status: "+err.Error())
 			}
 
-			h.persistChatMessages(ctx, bootstrappedAttempt, dagRunStatus, chatSteps)
+			h.persistChatMessages(ctx, bootstrappedAttempt, dagRunStatus)
 
 			h.syncReportedStatus(ctx, h.attemptOwnership(), req.WorkerId, dagRunStatus, bootstrappedAttempt.ID())
 			h.closeCachedInactiveAttempt(ctx, dagRunStatus, bootstrappedAttempt)
@@ -3536,6 +3539,11 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 				if !preservesCompletedManualActions(current, dagRunStatus) {
 					return errManualActionCheckpointChange
 				}
+				// The swap holds the run, so a superseded report cannot
+				// write the messages after this one.
+				if err := writeChatStepMessages(ctx, latestAttempt, chatSteps); err != nil {
+					return err
+				}
 				*current = *dagRunStatus
 				return nil
 			}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: dagRunStatus.Root, ExpectedAttemptKey: dagRunStatus.AttemptKey},
@@ -3564,6 +3572,9 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 			return nil, status.Error(codes.Internal, "failed to get/open latest attempt: "+err.Error())
 		}
 		recordRunOutputs(ctx, attempt, dagRunStatus)
+		if err := writeChatStepMessages(ctx, attempt, chatSteps); err != nil {
+			return nil, status.Error(codes.Internal, err.Error())
+		}
 		if err := attempt.Write(ctx, *dagRunStatus); err != nil {
 			h.closeCachedAttemptForRun(ctx, context.WithoutCancel(ctx), dagRunStatus.DAGRunID, attempt.ID())
 			return nil, status.Error(codes.Internal, "failed to write status: "+err.Error())
@@ -3571,7 +3582,7 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	}
 
 	// Persist chat messages for each node.
-	h.persistChatMessages(ctx, attempt, dagRunStatus, chatSteps)
+	h.persistChatMessages(ctx, attempt, dagRunStatus)
 
 	h.syncReportedStatus(ctx, ownership, req.WorkerId, dagRunStatus, attempt.ID())
 	h.closeCachedInactiveAttempt(ctx, dagRunStatus, attempt)
@@ -3978,18 +3989,9 @@ func artifactRunTime(status *ir.DAGRunStatus) time.Time {
 	return time.Now()
 }
 
-// persistChatMessages writes chat messages from status, and those of the
-// chat steps in chatSteps, to the attempt.
+// persistChatMessages writes chat messages from status to the attempt.
 // Errors are logged but don't fail the status update since messages are auxiliary data.
-func (h *Handler) persistChatMessages(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus, chatSteps map[string][]ir.LLMMessage) {
-	write := func(stepName string, messages []ir.LLMMessage) {
-		if err := attempt.WriteStepMessages(ctx, stepName, messages); err != nil {
-			logger.Warn(ctx, "Failed to persist chat messages",
-				tag.Step(stepName),
-				tag.Error(err),
-			)
-		}
-	}
+func (h *Handler) persistChatMessages(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) {
 	// Helper to persist messages for a single node
 	persistNode := func(node *ir.Node, fallbackName string) {
 		if node == nil || len(node.ChatMessages) == 0 {
@@ -4000,10 +4002,12 @@ func (h *Handler) persistChatMessages(ctx context.Context, attempt dagrun.Attemp
 		if stepName == "" {
 			stepName = fallbackName
 		}
-		write(stepName, node.ChatMessages)
-	}
-	for stepName, messages := range chatSteps {
-		write(stepName, messages)
+		if err := attempt.WriteStepMessages(ctx, stepName, node.ChatMessages); err != nil {
+			logger.Warn(ctx, "Failed to persist chat messages",
+				tag.Step(stepName),
+				tag.Error(err),
+			)
+		}
 	}
 
 	// Persist messages for regular nodes
@@ -4021,9 +4025,9 @@ func (h *Handler) persistChatMessages(ctx context.Context, attempt dagrun.Attemp
 }
 
 // takeChatStepMessages removes from status the messages of each chat step
-// and returns them by step. A worker sends them with the status of a step
-// that waits after its turn; the run's messages store keeps them, and a
-// status record leaves them out, as on the server's host.
+// and returns them by step. A worker sends them once a turn changed them;
+// the run's messages store keeps them, and a status record leaves them out,
+// as on the server's host.
 func takeChatStepMessages(status *ir.DAGRunStatus) map[string][]ir.LLMMessage {
 	var taken map[string][]ir.LLMMessage
 	for _, node := range status.Nodes {
@@ -4037,6 +4041,19 @@ func takeChatStepMessages(status *ir.DAGRunStatus) map[string][]ir.LLMMessage {
 		node.ChatMessages = nil
 	}
 	return taken
+}
+
+// writeChatStepMessages writes the messages of the chat steps in chatSteps
+// to the run's messages store. A report is accepted only once they are
+// written, as a turn on the server's host ends only once its messages are
+// saved.
+func writeChatStepMessages(ctx context.Context, attempt dagrun.Attempt, chatSteps map[string][]ir.LLMMessage) error {
+	for stepName, messages := range chatSteps {
+		if err := attempt.WriteStepMessages(ctx, stepName, messages); err != nil {
+			return fmt.Errorf("failed to write the messages of chat step %q: %w", stepName, err)
+		}
+	}
+	return nil
 }
 
 // withChatStepMessages puts in the status of the run that task retries the

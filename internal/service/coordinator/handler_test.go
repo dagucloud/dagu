@@ -5942,6 +5942,41 @@ func TestHandler_ReportStatus(t *testing.T) {
 		require.True(t, attempt.WasWritten())
 	})
 
+	// The messages of a chat step that waits after its turn are part of the
+	// report: when they cannot be written, the report fails and the step
+	// does not wait, as a turn on the server's host fails when it cannot
+	// save them.
+	t.Run("ChatStepMessagesWriteErrorFailsStatus", func(t *testing.T) {
+		t.Parallel()
+
+		for _, reported := range []ir.Status{ir.Waiting, ir.Running} {
+			store := newMockDAGRunStore()
+			h := NewHandler(HandlerConfig{DAGRunRepository: store.repository})
+			ref := ir.DAGRunRef{Name: "chat-dag", ID: "chat-run-" + reported.String()}
+			attempt := store.addAttempt(ref, &ir.DAGRunStatus{
+				Name: ref.Name, DAGRunID: ref.ID, AttemptID: "attempt-1", AttemptKey: "attempt-key-1", Status: ir.Running,
+			})
+			attempt.writeStepMessagesError = errors.New("simulated write failure")
+
+			protoStatus, convErr := convert.DAGRunStatusToProto(&ir.DAGRunStatus{
+				Name: ref.Name, DAGRunID: ref.ID, AttemptID: "attempt-1", AttemptKey: "attempt-key-1", Status: reported,
+				Nodes: []*ir.Node{{
+					Step:         ir.Step{Name: "plan", Chat: true},
+					Status:       ir.NodeWaiting,
+					ChatMessages: []ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "Propose a plan."}},
+				}},
+			})
+			require.NoError(t, convErr)
+
+			_, err := h.ReportStatus(t.Context(), &coordinatorv1.ReportStatusRequest{Status: protoStatus})
+			require.Equal(t, codes.Internal, status.Code(err), reported.String())
+			current, err := attempt.ReadStatus(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, ir.Running, current.Status, reported.String())
+			assert.Empty(t, current.Nodes, reported.String())
+		}
+	})
+
 	t.Run("ReportStatusSyncsSharedLeaseWithoutStampingLeaseAt", func(t *testing.T) {
 		t.Parallel()
 
