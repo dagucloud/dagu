@@ -174,10 +174,8 @@ func (p *Provider) buildRequestBody(req *llm.ChatRequest, stream bool) ([]byte, 
 		Stream:   stream,
 	}
 
-	if req.Temperature != nil {
+	if samplingSupported(req) {
 		chatReq.Temperature = req.Temperature
-	}
-	if req.TopP != nil {
 		chatReq.TopP = req.TopP
 	}
 	if len(req.Stop) > 0 {
@@ -280,6 +278,16 @@ func reasoningEffort(effort llm.ThinkingEffort) llm.ThinkingEffort {
 	default:
 		return llm.ThinkingEffortMedium
 	}
+}
+
+// samplingSupported reports whether a request may customize sampling.
+// Claude models that reject custom sampling, and Claude models while
+// reasoning, drop temperature and top_p; other models keep them.
+func samplingSupported(req *llm.ChatRequest) bool {
+	if _, ok := claudemodel.Parse(req.Model); ok && req.Thinking != nil && req.Thinking.Enabled {
+		return false
+	}
+	return claudemodel.SamplingSupported(req.Model)
 }
 
 // claudeRejectsForcedChoice reports whether a request forces tool use on a
