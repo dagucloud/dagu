@@ -5,12 +5,11 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useWikiPageTabContext } from '@/contexts/WikiPageTabContext';
 import { cn } from '@/lib/utils';
-import { MoreHorizontal, Trash2, X, XCircle } from 'lucide-react';
+import { MoreHorizontal, X, XCircle } from 'lucide-react';
 import React, { useCallback, useRef } from 'react';
 import { I18nProps } from '@/i18n/I18nProps';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -19,11 +18,6 @@ import { I18nText } from '@/i18n/I18nText';
 type Props = {
   className?: string;
   onCloseTabWithUnsaved?: (tabId: string) => void;
-  onDeleteWikiPage?: (
-    wikiPagePath: string,
-    title: string,
-    workspace?: string | null
-  ) => void;
   onCloseAllTabs?: () => void;
   onCloseOtherTabs?: (keepTabId: string) => void;
 };
@@ -31,7 +25,6 @@ type Props = {
 function WikiPageTabBar({
   className,
   onCloseTabWithUnsaved,
-  onDeleteWikiPage,
   onCloseAllTabs,
   onCloseOtherTabs,
 }: Props) {
@@ -196,25 +189,6 @@ function WikiPageTabBar({
                       <XCircle className="h-3.5 w-3.5 mr-2" />
                       <I18nText text={'Close All'} />
                     </DropdownMenuItem>
-                    {onDeleteWikiPage && (
-                      <>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          className="text-destructive focus:text-destructive"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDeleteWikiPage(
-                              tab.wikiPagePath,
-                              tab.title,
-                              tab.workspace
-                            );
-                          }}
-                        >
-                          <Trash2 className="h-3.5 w-3.5 mr-2" />
-                          <I18nText text={'Delete Wiki page'} />
-                        </DropdownMenuItem>
-                      </>
-                    )}
                   </DropdownMenuContent>
                 </DropdownMenu>
 
