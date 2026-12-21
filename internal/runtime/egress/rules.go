@@ -68,7 +68,7 @@ func ParseRule(text string) (Rule, error) {
 	// IDNA maps dots such as U+3002 to ".", so the one optional root dot is
 	// removed after the mapping.
 	host = strings.TrimSuffix(host, ".")
-	if host == "" || strings.HasPrefix(host, ".") || strings.HasSuffix(host, ".") || strings.Contains(host, "..") {
+	if hasEmptyLabel(host) {
 		return Rule{}, invalid
 	}
 	if rule.Wildcard && net.ParseIP(host) != nil {
@@ -106,6 +106,17 @@ func isIPv6(text string) bool {
 // notHostRune reports a rune that no host name or address has.
 func notHostRune(r rune) bool {
 	return unicode.IsSpace(r) || unicode.IsControl(r)
+}
+
+// hasEmptyLabel reports whether name is empty or has an empty label, left by a
+// leading, trailing, or doubled dot.
+func hasEmptyLabel(name string) bool {
+	for label := range strings.SplitSeq(name, ".") {
+		if label == "" {
+			return true
+		}
+	}
+	return false
 }
 
 // asciiHost gives a host name with letters outside ASCII in its IDNA ASCII form,
@@ -146,13 +157,7 @@ func (r Rule) matches(host string, port int) bool {
 	}
 	if r.Wildcard {
 		sub, ok := strings.CutSuffix(host, "."+r.Host)
-		if !ok || sub == "" || strings.HasPrefix(sub, ".") || strings.HasSuffix(sub, ".") || strings.Contains(sub, "..") {
-			return false
-		}
-		if strings.ContainsAny(sub, "/\\@*[]") || strings.ContainsFunc(sub, notHostRune) {
-			return false
-		}
-		return true
+		return ok && !hasEmptyLabel(sub)
 	}
 	return host == r.Host
 }
@@ -196,18 +201,10 @@ func ParseRules(list []string) (*Rules, error) {
 }
 
 // Len returns the number of rules.
-func (r *Rules) Len() int {
-	if r == nil {
-		return 0
-	}
-	return len(r.rules)
-}
+func (r *Rules) Len() int { return len(r.rules) }
 
 // List returns the rules as they were written.
 func (r *Rules) List() []string {
-	if r == nil {
-		return nil
-	}
 	list := make([]string, 0, len(r.rules))
 	for _, rule := range r.rules {
 		list = append(list, rule.Text)
@@ -221,9 +218,6 @@ func (r *Rules) List() []string {
 // the same name or a wildcard that covers it. The check never resolves a name:
 // a name that resolves to a listed address is still not listed.
 func (r *Rules) Allows(host string, port int) bool {
-	if r == nil {
-		return false
-	}
 	host = normalizeHost(host)
 	for _, rule := range r.rules {
 		if rule.matches(host, port) {

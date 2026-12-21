@@ -130,7 +130,8 @@ func describeURL(raw string) string {
 	return strconv.Quote(raw)
 }
 
-// Host returns the host name or address of the upstream, in lower case.
+// Host returns the host name or address of the upstream in the form of
+// Rule.Host.
 func (u *Upstream) Host() string { return u.host }
 
 // Port returns the port of the upstream.

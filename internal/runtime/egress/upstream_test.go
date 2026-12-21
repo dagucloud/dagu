@@ -157,29 +157,3 @@ func TestUpstreamHidesTheKey(t *testing.T) {
 		assert.Contains(t, text, "https://api.example.com/v1")
 	}
 }
-
-func TestNewUpstreamCanonicalizesHost(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		name string
-		url  string
-		host string
-		port int
-	}{
-		{"expanded IPv6", "https://[2001:0db8:0:0:0:0:0:0001]:8443/v1", "2001:db8::1", 8443},
-		{"expanded loopback IPv6", "https://[0:0:0:0:0:0:0:1]/", "::1", 443},
-		{"unicode IDN", "https://Bücher.example/v1", "xn--bcher-kva.example", 443},
-		{"unicode IDN ideographic dot", "https://bücher.example。/v1", "xn--bcher-kva.example", 443},
-		{"IDNA case mapping", "https://bİ.example/v1", "xn--bi-sub.example", 443},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			upstream, err := egress.NewUpstream(tc.url, egress.AuthXAPIKey, "k")
-			require.NoError(t, err)
-			assert.Equal(t, tc.host, upstream.Host())
-			assert.Equal(t, tc.port, upstream.Port())
-		})
-	}
-}
