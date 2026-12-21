@@ -2000,7 +2000,7 @@ steps:
 			require.NoError(t, err)
 			require.Equal(t, attempt.ID(), final.AttemptID)
 			require.Equal(t, want, final.Status)
-			if mode == "dispatch-error" {
+			if queued {
 				require.Equal(t, ir.NodeFailed, final.Nodes[0].Status)
 				require.NotEmpty(t, final.Nodes[0].FinishedAt)
 				require.NotEmpty(t, final.Nodes[0].Stdout)

@@ -4997,6 +4997,9 @@ func TestLiveRetryDispatchFailure(t *testing.T) {
 				return id != "" && p.GetNodeByName("C").Status() == ir.NodeRunning
 			}, 5*time.Second, 10*time.Millisecond)
 			original := p.GetNodeByName("B").State()
+			child := p.GetNodeByName("D")
+			child.SetBypassPreconditions(true)
+			blocked := child.State()
 			require.True(t, r.runner.RetryFailedStep(ctx, "B", id))
 			if mode == "queued-stop" {
 				stop()
@@ -5063,21 +5066,25 @@ func TestLiveRetryDispatchFailure(t *testing.T) {
 				return
 			}
 			require.Equal(t, "B\n", string(count))
+			want := ir.Failed
 			if mode == "contended-stop" || mode == "queued-stop" {
-				require.Len(t, aborted, 1)
-				require.NotZero(t, aborted[0].FinishedAt)
-				require.Equal(t, ir.Aborted, r.runner.Status(ctx, p.Plan))
-				require.Equal(t, ir.NodeAborted, p.GetNodeByName("B").Status())
-				require.Len(t, failures, 1)
-				require.Zero(t, r.runner.GetMetrics()["failedNodes"])
-				return
+				want = ir.Aborted
 			}
+			require.Empty(t, aborted)
 			require.ErrorIs(t, err, original.Error)
 			require.Equal(t, 1, restored)
 			require.Equal(t, original, p.GetNodeByName("B").State())
-			require.Equal(t, ir.Failed, r.runner.Status(ctx, p.Plan))
+			require.Equal(t, want, r.runner.Status(ctx, p.Plan))
 			require.Equal(t, 1, r.runner.GetMetrics()["failedNodes"])
-			require.Equal(t, ir.NodeAborted, p.GetNodeByName("D").Status())
+			if mode == "queued-stop" {
+				// Only the sibling occupying the slot was interrupted.
+				require.Equal(t, ir.NodeAborted, p.GetNodeByName("C").Status())
+				require.Equal(t, 1, r.runner.GetMetrics()["canceledNodes"])
+			} else {
+				require.Zero(t, r.runner.GetMetrics()["canceledNodes"])
+			}
+			require.Equal(t, blocked, child.State())
+			require.True(t, child.BypassPreconditions())
 			require.Len(t, failures, 2)
 			require.NotZero(t, failures[1].FinishedAt)
 			require.Equal(t, failures[1].FinishedAt, p.GetNodeByName("B").State().FinishedAt)

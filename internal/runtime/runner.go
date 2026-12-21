@@ -503,7 +503,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	// Two parents can finish before either completion is processed. Keep
 	// one slot per node, including when a failed node re-enters the queue.
 	// A live retry keeps its declared step for reset at dispatch.
-	queued := make(map[*Node]*ir.Step)
+	queued := make(map[*Node]*queuedLiveRetry)
 	enqueue := func(node *Node) {
 		if _, ok := queued[node]; !ok {
 			queued[node] = nil
@@ -577,18 +577,16 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			retry := queued[node]
 			delete(queued, node)
 			started, err := r.dispatchNode(ctx, plan, node, retry)
-			if err != nil {
-				logger.Warn(ctx, "Could not dispatch live retry", tag.Step(node.Name()), tag.Error(err))
-				r.processCompletedNode(ctx, plan, node, enqueue)
-				if running > 0 || len(queued) > 0 {
-					r.offerLiveRetry(ctx, plan, node, queued)
-				}
-				reportProgress(ctx, progressCh, ProgressUpdate{Node: node, Restored: true})
-				continue
-			}
 			if !started {
+				if err != nil {
+					logger.Warn(ctx, "Could not dispatch live retry", tag.Step(node.Name()), tag.Error(err))
+					r.processCompletedNode(ctx, plan, node, enqueue)
+					if running > 0 || len(queued) > 0 {
+						r.offerLiveRetry(ctx, plan, node, queued)
+					}
+				}
 				if retry != nil {
-					r.report(ctx, progressCh, node)
+					reportProgress(ctx, progressCh, ProgressUpdate{Node: node, Restored: true})
 				}
 				continue
 			}
@@ -671,16 +669,14 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 
 		case req := <-requests:
 			var node *Node
-			var blocked []*Node
 			err := r.guardLiveRetry(req.ctx, func() {
-				node, blocked = r.acceptLiveRetry(ctx, plan, req, queued)
+				node = r.acceptLiveRetry(ctx, plan, req, queued)
 			})
 			req.accepted <- node != nil
 			if err != nil {
 				logger.Warn(ctx, "Could not check stop before step retry", tag.Error(err))
 			}
 			if node != nil {
-				settleBlockedNodes(ctx, plan, blocked)
 				readyCh <- node
 			}
 
@@ -694,8 +690,8 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	// A socket stop can close dispatch before an accepted retry gets a slot.
 	for node, retry := range queued {
 		if retry != nil {
-			r.abortLiveRetry(node)
-			r.report(ctx, progressCh, node)
+			node.SetStatus(ir.NodeFailed)
+			reportProgress(ctx, progressCh, ProgressUpdate{Node: node, Restored: true})
 		}
 	}
 	// The last sibling may finish before the graph receives an in-flight

@@ -353,9 +353,10 @@ func (m *Manager) stopSingleDAGRun(ctx context.Context, dag *ir.DAG, dagRunID, a
 			}
 			return fmt.Errorf("failed to request cancel for dag-run %s: %w", dagRunID, err)
 		}
-		attemptID = run.ID()
 		logger.Info(ctx, "Abort flag created for DAG run")
 	}
+	// A retry can own the socket before its status is visible. Only a
+	// caller that named an attempt should restrict the socket request.
 	if alive {
 		for _, addr := range m.stopSocketCandidates(runRef, dag) {
 			if !fileutil.FileExists(addr) {

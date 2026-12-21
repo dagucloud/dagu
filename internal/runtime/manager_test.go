@@ -1678,8 +1678,8 @@ func TestManagerStopPersistence(t *testing.T) {
 			called := make(chan struct{}, 1)
 			stop := startSocketServer(t, ctx, mgr.SocketAddr(ir.NewDAGRunRef(dag.Name, id)), func(w http.ResponseWriter, r *http.Request) {
 				body, err := io.ReadAll(r.Body)
-				if err != nil || string(body) != attempt.ID() || r.URL.Path != "/stop" {
-					t.Errorf("expected attempt-specific stop, got %s %q: %v", r.URL.Path, body, err)
+				if err != nil || len(body) != 0 || r.URL.Path != "/stop" {
+					t.Errorf("expected run stop, got %s %q: %v", r.URL.Path, body, err)
 				}
 				called <- struct{}{}
 				w.WriteHeader(http.StatusOK)

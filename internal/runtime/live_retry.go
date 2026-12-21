@@ -23,6 +23,11 @@ type liveRetryRequest struct {
 	accepted      chan bool
 }
 
+type queuedLiveRetry struct {
+	step       *ir.Step
+	dependents []*Node
+}
+
 // LiveNodes snapshots node data and failure IDs together. A retry cannot
 // replace a failure between copying its error and copying its offer.
 func (r *Runner) LiveNodes(plan *Plan) ([]NodeData, map[string]string) {
@@ -80,7 +85,7 @@ func (r *Runner) RetryFailedStep(ctx context.Context, step, failure string) bool
 	return <-req.accepted
 }
 
-func (r *Runner) offerLiveRetry(ctx context.Context, plan *Plan, node *Node, queued map[*Node]*ir.Step) {
+func (r *Runner) offerLiveRetry(ctx context.Context, plan *Plan, node *Node, queued map[*Node]*queuedLiveRetry) {
 	step, state := node.Step(), node.State()
 	if !step.ExecutorConfig.IsCommand() || step.RepeatPolicy.RepeatMode != "" || step.Nodes != nil || step.Container != nil || step.Approval != nil || state.Build != nil || state.Unsettled || state.ExitCode <= 0 {
 		return
@@ -102,7 +107,7 @@ func (r *Runner) offerLiveRetry(ctx context.Context, plan *Plan, node *Node, que
 
 // Walk actual edges, including inferred ones. Restored errors do not have
 // the sentinel identity of a block propagated by this graph.
-func liveRetryDependents(plan *Plan, target *Node, queued map[*Node]*ir.Step) ([]*Node, bool) {
+func liveRetryDependents(plan *Plan, target *Node, queued map[*Node]*queuedLiveRetry) ([]*Node, bool) {
 	seen := map[int]bool{target.id: true}
 	work := []*Node{target}
 	for i := 0; i < len(work); i++ {
@@ -168,7 +173,7 @@ func (r *Runner) reserveNode(node *Node) bool {
 // Reserve Running before the final marker read: a stop writer can time out
 // on the file lock and publish independently. Keep the previous command
 // result until the read succeeds so a failed check can restore it.
-func (r *Runner) dispatchNode(ctx context.Context, plan *Plan, node *Node, retry *ir.Step) (bool, error) {
+func (r *Runner) dispatchNode(ctx context.Context, plan *Plan, node *Node, retry *queuedLiveRetry) (bool, error) {
 	if retry == nil {
 		return r.reserveNode(node), nil
 	}
@@ -191,48 +196,35 @@ func (r *Runner) dispatchNode(ctx context.Context, plan *Plan, node *Node, retry
 		}
 		started = r.startLiveRetry(plan, node, retry)
 	})
-	if err != nil || checkErr != nil {
+	if started {
+		settleBlockedNodes(ctx, plan, retry.dependents)
+	} else {
 		node.SetStatus(ir.NodeFailed)
-		return false, errors.Join(err, checkErr)
 	}
-	if !started {
-		r.abortLiveRetry(node)
-	}
-	return started, nil
+	return started, errors.Join(err, checkErr)
 }
 
-func (r *Runner) abortLiveRetry(node *Node) {
-	r.mu.Lock()
-	r.metrics.failedNodes--
-	delete(r.nodeErrors, node)
-	node.ResetError()
-	node.SetStatus(ir.NodeAborted)
-	r.mu.Unlock()
-	r.finishNode(node, nil)
-}
-
-func (r *Runner) acceptLiveRetry(ctx context.Context, plan *Plan, req liveRetryRequest, queued map[*Node]*ir.Step) (*Node, []*Node) {
+func (r *Runner) acceptLiveRetry(ctx context.Context, plan *Plan, req liveRetryRequest, queued map[*Node]*queuedLiveRetry) *Node {
 	node := plan.GetNodeByName(req.step)
 	if node == nil || node.Status() != ir.NodeFailed {
-		return nil, nil
+		return nil
 	}
 	dependents, safe := liveRetryDependents(plan, node, queued)
 	if !safe {
-		return nil, nil
+		return nil
 	}
 	steps := GetDAGContext(ctx).DAG.Steps
 	for i := range steps {
 		if steps[i].Name != req.step {
 			continue
 		}
-		// Serialize the decision with stop and make the reset indivisible to
-		// NodeData snapshots. Only the graph loop mutates the ready queue.
+		// Serialize admission with stop. Only the graph loop mutates the queue.
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		plan.mu.Lock()
 		defer plan.mu.Unlock()
 		if r.canceled != 0 || r.failed != 0 || plan.cancelRequested || ctx.Err() != nil || req.ctx.Err() != nil || r.liveRetries[req.step] != req.failure {
-			return nil, nil
+			return nil
 		}
 		active := len(queued) > 0
 		for _, other := range plan.nodes {
@@ -242,29 +234,18 @@ func (r *Runner) acceptLiveRetry(ctx context.Context, plan *Plan, req liveRetryR
 			}
 		}
 		if !active {
-			return nil, nil
+			return nil
 		}
 		delete(r.liveRetries, req.step)
-		// Reserve the step, retaining its complete failure until dispatch.
-		// A failed lock or stop check must not replace a command result.
-		queued[node] = &steps[i]
+		// Only the scheduling state changes until dispatch commits.
+		queued[node] = &queuedLiveRetry{step: &steps[i], dependents: dependents}
 		node.SetStatus(ir.NodeNotStarted)
-		// A join waiting on another parent can still be NotStarted. It
-		// loses the earlier waiver too, but only blocked nodes need a reset.
-		blocked := dependents[:0]
-		for _, child := range dependents {
-			child.SetBypassPreconditions(false)
-			if child.Status() == ir.NodeAborted {
-				child.ClearState(child.Step())
-				blocked = append(blocked, child)
-			}
-		}
-		return node, blocked
+		return node
 	}
-	return nil, nil
+	return nil
 }
 
-func (r *Runner) startLiveRetry(plan *Plan, node *Node, step *ir.Step) bool {
+func (r *Runner) startLiveRetry(plan *Plan, node *Node, retry *queuedLiveRetry) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	plan.mu.Lock()
@@ -272,10 +253,18 @@ func (r *Runner) startLiveRetry(plan *Plan, node *Node, step *ir.Step) bool {
 	if r.canceled != 0 || plan.cancelRequested {
 		return false
 	}
+	// Reopen blocked descendants and revoke the earlier waiver only when
+	// the command actually gets its slot. A join may still be NotStarted.
+	for _, child := range retry.dependents {
+		child.SetBypassPreconditions(false)
+		if child.Status() == ir.NodeAborted && (child.Error() == ErrUpstreamFailed || child.Error() == ErrUpstreamAborted) {
+			child.ClearState(child.Step())
+		}
+	}
 	r.metrics.failedNodes--
 	delete(r.nodeErrors, node)
 	previous := node.State()
-	node.ResetForRerun(*step)
+	node.ResetForRerun(*retry.step)
 	node.SetStatus(ir.NodeRunning)
 	// A manual execution does not replenish the automatic retry budget.
 	node.SetRetryCount(previous.RetryCount)
