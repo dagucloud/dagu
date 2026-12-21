@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -387,7 +388,7 @@ func (t *chatTurn) fileUpdate(root *os.Root, name string) (dagrun.ConversationFi
 		return update, true, nil
 	}
 	at := t.head.Files[i]
-	file, err := root.Open(reader.name)
+	file, err := fileutil.OpenInRoot(root, reader.name)
 	if err != nil {
 		return update, false, err
 	}
@@ -426,7 +427,7 @@ func (r *fileReader) Read(p []byte) (int, error) {
 		return 0, io.EOF
 	}
 	if r.file == nil {
-		file, err := r.root.Open(r.name)
+		file, err := fileutil.OpenInRoot(r.root, r.name)
 		if err != nil {
 			return 0, err
 		}
@@ -511,7 +512,7 @@ func (t *chatTurn) removeFiles() error {
 	var errs []error
 	folders := map[string]bool{}
 	for _, name := range names {
-		if err := root.Remove(filepath.FromSlash(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := fileutil.RemoveInRoot(root, filepath.FromSlash(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
 		for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
@@ -523,7 +524,7 @@ func (t *chatTurn) removeFiles() error {
 		return strings.Count(b, "/") - strings.Count(a, "/")
 	})
 	for _, dir := range deepest {
-		_ = root.Remove(filepath.FromSlash(dir))
+		_ = fileutil.RemoveInRoot(root, filepath.FromSlash(dir))
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("the files of the conversation in %s were not all removed: %w", t.dir, errors.Join(errs...))
@@ -559,7 +560,7 @@ func (t *chatTurn) removeState() error {
 		if linked {
 			continue
 		}
-		if err := root.RemoveAll(dir); err != nil {
+		if err := fileutil.RemoveAllInRoot(root, dir); err != nil {
 			errs = append(errs, err)
 		}
 	}
