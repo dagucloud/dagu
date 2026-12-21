@@ -190,7 +190,13 @@ func (a *API) ShareOAuthApp(ctx context.Context, request api.ShareOAuthAppReques
 	}
 	resp.Projects = resp.Namespaces
 	details := sharedKeyAuditDetails(app)
-	details["namespaces"] = resp.Namespaces
+	// While namespaces are off, the list holds workspaces under the key that
+	// audit readers of earlier releases expect.
+	if a.sharesWithNamespaces() {
+		details["namespaces"] = resp.Namespaces
+	} else {
+		details["projects"] = resp.Namespaces
+	}
 	details["all"] = all
 	a.logAudit(ctx, audit.CategoryConnection, "oauth_app_share", details)
 	return resp, nil

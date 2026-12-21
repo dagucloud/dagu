@@ -136,6 +136,11 @@ func TestShareSharedKeyUnderProjects(t *testing.T) {
 	resp, err := f.api.ShareOAuthApp(admin, apigen.ShareOAuthAppRequestObject{AppId: app.Id, Body: &apigen.ShareOAuthAppRequest{Projects: &[]string{"ops"}}})
 	require.NoError(t, err)
 	assert.Equal(t, apigen.ShareOAuthApp200JSONResponse{Namespaces: []string{"ops"}, Projects: []string{"ops"}}, resp)
+
+	// The audit entry keeps the key that earlier releases wrote.
+	shared := f.audit.entries[len(f.audit.entries)-1]
+	require.Equal(t, "oauth_app_share", shared.Action)
+	assert.Contains(t, shared.Details, `"projects":["ops"]`)
 }
 
 // A connection request never names a shared key. A connection on one takes
