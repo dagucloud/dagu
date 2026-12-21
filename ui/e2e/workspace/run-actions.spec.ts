@@ -831,6 +831,8 @@ steps:
       steps: ['first', 'second'],
       labels: ['dagu.source=editor'],
     });
+    // Separate a stalled run from a panel that missed the final update.
+    await waitForRunStatus(request, token, dagName, upstreamRun, ['succeeded']);
     await expect(input.getByTestId('upstream-state-first')).toHaveAttribute(
       'data-state',
       'success',
@@ -846,7 +848,6 @@ steps:
     await expect(input.getByTestId('upstream-last-run')).toBeVisible();
     expect(new URL(page.url()).pathname).toBe(dagPath(fileName));
     await expect(ndv).toBeVisible();
-    await waitForRunStatus(request, token, dagName, upstreamRun, ['succeeded']);
 
     // Run step opens the dialog of Run step. Step only runs the step on
     // the outputs of the latest run.
