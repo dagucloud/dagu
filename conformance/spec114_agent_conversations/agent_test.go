@@ -88,11 +88,130 @@ steps:
 		user("hang"), assistant("reply 2"),
 		user("Ship it."), assistant("reply 3"),
 	}, readMessages(t, step))
-	// The CLI writes the conversation below projects of its config
-	// directory, in the home or the temporary folder.
+	expectNoConversationState(t, env)
+}
+
+// Steps that name a conversation continue it: a harness.run step after the
+// agent.run chat step plan, and an agent.run step of a child DAG-run, resume
+// the session of claude with the transcript of the turns before, so the
+// fake counts them. The messages of any of the steps are the turns of the
+// whole conversation, each with the step that ran it.
+func TestConversationAcrossSteps(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	env := agentEnv(t, dagu)
+	const connection = `labels: [workspace=ops]
+llm: { connection: anthropic-main, model: claude-sonnet-4-6 }`
+	dagu.WriteFile(agentFile, fmt.Sprintf(`name: %[1]s
+working_dir: .
+%[2]s
+steps:
+  - id: plan
+    action: agent.run
+    with: { provider: claude, prompt: Propose a plan., chat: true, conversation: main }
+  - id: implement
+    action: harness.run
+    depends: [plan]
+    with: { provider: claude, prompt: Implement the plan., conversation: main }
+  - id: call
+    action: dag.run
+    depends: [implement]
+    with: { dag: spec114_review }
+---
+name: spec114_review
+%[2]s
+steps:
+  - id: review
+    action: agent.run
+    with: { provider: claude, prompt: Review the change., conversation: main }
+`, agentDAG, connection))
+	api := startServer(t, dagu, env)
+	const runID = "spec114-across"
+
+	dagu.RunWithEnv(env, "start", "--run-id="+runID, agentFile).ExpectExitCode(0)
+	dagu.WaitForStatus(env, runID, agentFile, "Waiting")
+	api.step(agentDAG, runID, "plan").post(t, "end-chat", nil).expect(t, http.StatusOK)
+	dagu.WaitForStatus(env, runID, agentFile, "Succeeded")
+
+	var read struct {
+		Messages []struct {
+			Role     string `json:"role"`
+			Content  string `json:"content"`
+			Metadata struct {
+				Step string `json:"step"`
+			} `json:"metadata"`
+		} `json:"messages"`
+	}
+	api.step(agentDAG, runID, "implement").get(t, "messages").expect(t, http.StatusOK).decode(t, &read)
+	var turns []string
+	for _, message := range read.Messages {
+		turns = append(turns, message.Metadata.Step+" "+message.Role)
+	}
+	require.Equal(t, []string{
+		"plan user", "plan assistant", "implement user", "implement assistant", "review user", "review assistant",
+	}, turns)
+	require.Equal(t, "Implement the plan.", read.Messages[2].Content)
+	// The stdout of harness.run is the reply, with the result of the fake.
+	require.Contains(t, read.Messages[3].Content, `"result":"reply 2"`)
+	require.Equal(t, "reply 3", read.Messages[5].Content)
+	expectNoConversationState(t, env)
+}
+
+// The steps of one conversation share a provider and are ordered.
+func TestConversationConfig(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		steps   string
+		message string
+	}{
+		{"providers", `
+  - id: plan
+    action: agent.run
+    with: { provider: claude, prompt: Plan., conversation: main }
+  - id: implement
+    action: agent.run
+    depends: [plan]
+    with: { provider: codex, prompt: Implement., conversation: main }
+`, `name the conversation "main" with the providers "claude" and "codex"`},
+		{"unordered", `
+  - id: plan
+    action: agent.run
+    with: { provider: claude, prompt: Plan., conversation: main }
+  - id: implement
+    action: harness.run
+    with: { provider: claude, prompt: Implement., conversation: main }
+`, `steps "plan" and "implement" name the conversation "main" and could run at once`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			dagu := harness.NewRunner(t)
+			dagu.WriteFile(agentFile, "type: graph\nllm: { connection: anthropic-main, model: claude-sonnet-4-6 }\nsteps:"+tc.steps)
+			result := dagu.Run("validate", agentFile)
+			result.ExpectNonZeroExitCode()
+			result.ExpectStderrContains(tc.message)
+		})
+	}
+}
+
+// expectNoConversationState fails when a file of a conversation stays where
+// a CLI of the environment env wrote it: below projects, session-env, or
+// file-history of its config directory, in the home or the temporary
+// folder. The folders themselves may stay in the config directory of the
+// user, which outlives the turn.
+func expectNoConversationState(t *testing.T, env []string) {
+	t.Helper()
+	held := func(path string) bool {
+		return slices.ContainsFunc(strings.Split(filepath.ToSlash(path), "/"), func(name string) bool {
+			return slices.Contains([]string{"projects", "session-env", "file-history"}, name)
+		})
+	}
 	for _, dir := range []string{envValue(env, "HOME"), envValue(env, "TMPDIR")} {
 		require.NoError(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-			if err == nil && slices.Contains([]string{"projects", "session-env", "file-history"}, d.Name()) {
+			if err == nil && !d.IsDir() && held(path) {
 				t.Errorf("the state of a conversation stays at %s", path)
 			}
 			return err
