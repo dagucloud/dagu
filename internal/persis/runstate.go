@@ -17,13 +17,15 @@ import (
 	"github.com/gofrs/flock"
 )
 
-// WithAttemptCancelLock serializes publication of a durable stop with the
-// local owner's live retry decisions. The lock file stays in the attempt
+// WithAttemptCancelLock serializes live retry with cooperating stop writers.
+// A stop can still publish its marker if locking fails. The file stays in the attempt
 // directory so concurrent openers always lock the same inode.
 func WithAttemptCancelLock(ctx context.Context, dir string, fn func() error) error {
 	if dir == "" {
 		return fn() // in-memory attempt
 	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
 	lock := flock.New(filepath.Join(dir, ".cancel.lock"))
 	locked, err := lock.TryLockContext(ctx, 10*time.Millisecond)
 	if err != nil {

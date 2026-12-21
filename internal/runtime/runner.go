@@ -581,6 +581,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			if err != nil {
 				r.setLastError(err)
 				node.MarkError(err)
+				r.finishNode(node, nil)
 				r.report(ctx, progressCh, node)
 				r.processCompletedNode(ctx, plan, node, enqueue)
 				continue

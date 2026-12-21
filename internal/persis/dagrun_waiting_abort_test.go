@@ -27,7 +27,7 @@ func TestAbortWaitingRunEndsWaitingSubRuns(t *testing.T) {
 	callStep := ir.Step{Name: "call-child", SubDAG: &ir.SubDAG{Name: "child"}, Parallel: &ir.ParallelConfig{}}
 	laterStep := ir.Step{Name: "later"}
 	rootDAG := &ir.DAG{Name: rootRef.Name, Steps: []ir.Step{reviewStep, callStep, laterStep}}
-	createRetryTestAttempt(t, ctx, repository, rootDAG, rootRef.ID, ir.DAGRunRef{}, ir.DAGRunStatus{
+	attempt := createRetryTestAttempt(t, ctx, repository, rootDAG, rootRef.ID, ir.DAGRunRef{}, ir.DAGRunStatus{
 		Name:       rootRef.Name,
 		DAGRunID:   rootRef.ID,
 		Status:     ir.Waiting,
@@ -82,7 +82,7 @@ func TestAbortWaitingRunEndsWaitingSubRuns(t *testing.T) {
 
 	stoppedAt := time.Now()
 	finishedAt := stringutil.FormatTime(stoppedAt)
-	require.NoError(t, repository.AbortWaitingRun(ctx, readRootStatus(t, ctx, repository, rootRef), stoppedAt))
+	require.NoError(t, repository.AbortWaitingRun(ctx, attempt, readRootStatus(t, ctx, repository, rootRef), stoppedAt))
 
 	root := readRootStatus(t, ctx, repository, rootRef)
 	require.Equal(t, ir.Aborted, root.Status)
@@ -139,8 +139,11 @@ func TestAbortWaitingRunRejectsChangedRun(t *testing.T) {
 	require.NoError(t, attempt.Write(ctx, queued))
 	require.NoError(t, attempt.Close(ctx))
 
-	err := repository.AbortWaitingRun(ctx, waiting, time.Now())
+	err := repository.AbortWaitingRun(ctx, attempt, waiting, time.Now())
 	require.ErrorIs(t, err, dagrun.ErrWaitingAbortStateChanged)
+	stopped, err := attempt.IsAborting(ctx)
+	require.NoError(t, err)
+	require.False(t, stopped)
 	require.Equal(t, ir.Queued, readRootStatus(t, ctx, repository, rootRef).Status)
 	require.Equal(t, ir.Waiting, readSubStatus(t, ctx, repository, rootRef, "child-waiting").Status)
 }
@@ -148,7 +151,7 @@ func TestAbortWaitingRunRejectsChangedRun(t *testing.T) {
 func TestAbortWaitingRunRejectsSubRun(t *testing.T) {
 	repository := newRetryPathRepository(filepath.Join(t.TempDir(), "dag-runs"))
 	rootRef := ir.NewDAGRunRef("root", "root-run")
-	err := repository.AbortWaitingRun(context.Background(), &ir.DAGRunStatus{
+	err := repository.AbortWaitingRun(context.Background(), nil, &ir.DAGRunStatus{
 		Root:     rootRef,
 		Parent:   rootRef,
 		Name:     "child",

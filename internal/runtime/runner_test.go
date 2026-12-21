@@ -4905,6 +4905,108 @@ func TestLiveRetryBudget(t *testing.T) {
 	require.Equal(t, 1, p.GetNodeByName("B").GetRetryCount())
 }
 
+func TestLiveRetryDispatchFailure(t *testing.T) {
+	if windowsShellTest() {
+		t.Skip("uses POSIX shell file gates")
+	}
+	for _, mode := range []string{"lock", "read", "final-read", "contended-stop"} {
+		t.Run(mode, func(t *testing.T) {
+			th := test.Setup(t)
+			attempt := createLiveRootAttempt(t, th, th.DAG(t, "steps:\n  - run: echo hold\n").DAG, "dispatch")
+			dir := attempt.(interface{ Dir() string }).Dir()
+			errRead := errors.New("stop marker unavailable")
+			checks := 0
+			var stop func()
+			r := setupRunner(t, withTimeout(10*time.Second), func(cfg *runtime.Config) {
+				cfg.DAGRunIsRoot = true
+				cfg.AttemptDir = dir
+				cfg.MaxActiveSteps = 1
+				cfg.CheckLiveStop = func(ctx context.Context) (bool, error) {
+					checks++
+					if mode == "contended-stop" {
+						stopped, err := attempt.IsAborting(ctx)
+						if checks == 2 {
+							// The dispatcher still owns the lock and just read
+							// a clear marker. Force stop to use its fallback.
+							short, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+							defer cancel()
+							return stopped, attempt.Abort(short)
+						}
+						if stopped {
+							stop()
+						}
+						return stopped, err
+					}
+					if (mode == "read" && checks == 2) || (mode == "final-read" && checks == 3) {
+						return false, errRead
+					}
+					return false, nil
+				}
+			})
+			steps := []ir.Step{
+				newStep("B", withScript("echo B >> count; exit 1")),
+				newStep("C", withScript("while [ ! -f release ]; do sleep 0.05; done")),
+				newStep("D", withDepends("B"), withScript("echo D >> count")),
+			}
+			p := r.newPlan(t, steps...)
+			ctx := runtime.NewContext(r.Context, &ir.DAG{Name: "dispatch", Steps: steps, WorkingDir: p.workDir}, r.cfg.DAGRunID, "")
+			stop = func() { r.runner.RequestStop(p.Plan) }
+			updates := make(chan runtime.ProgressUpdate)
+			var failures []runtime.NodeState
+			reported := make(chan struct{})
+			go func() {
+				defer close(reported)
+				for u := range updates {
+					if u.Node.Name() == "B" && u.Node.Status() == ir.NodeFailed {
+						failures = append(failures, u.Node.State())
+					}
+					u.Ack(nil)
+				}
+			}()
+			done := make(chan error, 1)
+			go func() {
+				done <- r.runner.Run(ctx, p.Plan, updates)
+				close(updates)
+			}()
+			var id string
+			require.Eventually(t, func() bool {
+				_, ids := r.runner.LiveNodes(p.Plan)
+				id = ids["B"]
+				return id != "" && p.GetNodeByName("C").Status() == ir.NodeRunning
+			}, 5*time.Second, 10*time.Millisecond)
+			require.True(t, r.runner.RetryFailedStep(ctx, "B", id))
+			if mode == "lock" {
+				lock := filepath.Join(dir, ".cancel.lock")
+				require.NoError(t, os.Remove(lock))
+				require.NoError(t, os.Symlink(lock, lock))
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "release"), nil, 0600))
+			err := <-done
+			<-reported
+			count, readErr := os.ReadFile(filepath.Join(p.workDir, "count"))
+			require.NoError(t, readErr)
+			require.Equal(t, "B\n", string(count))
+			if mode == "contended-stop" {
+				require.Equal(t, ir.Aborted, r.runner.Status(ctx, p.Plan))
+				require.Equal(t, ir.NodeAborted, p.GetNodeByName("B").Status())
+				require.Len(t, failures, 1)
+				require.Zero(t, r.runner.GetMetrics()["failedNodes"])
+				return
+			}
+			require.Error(t, err)
+			if mode != "lock" {
+				require.ErrorIs(t, err, errRead)
+			}
+			require.Equal(t, ir.Failed, r.runner.Status(ctx, p.Plan))
+			require.Equal(t, 1, r.runner.GetMetrics()["failedNodes"])
+			require.Equal(t, ir.NodeAborted, p.GetNodeByName("D").Status())
+			require.Len(t, failures, 2)
+			require.NotZero(t, failures[1].FinishedAt)
+			require.Equal(t, failures[1].FinishedAt, p.GetNodeByName("B").State().FinishedAt)
+		})
+	}
+}
+
 func TestLiveStepRetry(t *testing.T) {
 	if windowsShellTest() {
 		t.Skip("uses POSIX shell file gates")

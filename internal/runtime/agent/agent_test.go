@@ -1792,12 +1792,12 @@ func TestLiveRetryDurableStop(t *testing.T) {
 		t.Skip("uses POSIX shell gates and a symlink loop")
 	}
 	server := test.SetupServer(t)
-	for _, mode := range []string{"after-stop", "in-flight", "queued", "finish", "read-error", "dispatch-error", "recover"} {
+	for _, mode := range []string{"after-stop", "in-flight", "queued", "finish", "read-error", "dispatch-error", "lock-stop", "queued-lock-stop", "recover"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(server.Context)
 			defer cancel()
 			dir := t.TempDir()
-			queued := mode == "queued" || mode == "dispatch-error"
+			queued := mode == "queued" || mode == "dispatch-error" || mode == "queued-lock-stop"
 			limit := 2
 			if queued {
 				limit = 1 // C takes the only slot when B fails.
@@ -1890,6 +1890,24 @@ steps:
 			require.Equal(t, "B\n", count())
 			want := ir.Aborted
 			switch mode {
+			case "lock-stop", "queued-lock-stop":
+				if queued {
+					retry(http.StatusAccepted)
+				}
+				lock := filepath.Join(attempt.(interface{ Dir() string }).Dir(), ".cancel.lock")
+				// Replace the idle lock file with an unopenable path.
+				if queued {
+					require.NoError(t, os.Remove(lock))
+				}
+				require.NoError(t, os.Symlink(lock, lock))
+				if !queued {
+					retry(http.StatusConflict)
+				}
+				stop()
+				if !queued {
+					retry(http.StatusConflict)
+				}
+				touch("release")
 			case "after-stop":
 				stop()
 				retry(http.StatusConflict)
@@ -1961,6 +1979,10 @@ steps:
 			require.NoError(t, err)
 			require.Equal(t, attempt.ID(), final.AttemptID)
 			require.Equal(t, want, final.Status)
+			if mode == "dispatch-error" {
+				require.Equal(t, ir.NodeFailed, final.Nodes[0].Status)
+				require.NotEmpty(t, final.Nodes[0].FinishedAt)
+			}
 			if want == ir.Succeeded {
 				require.Equal(t, "B\nB\n", count())
 			} else {

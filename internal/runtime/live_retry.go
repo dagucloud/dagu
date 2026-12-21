@@ -133,7 +133,9 @@ func (r *Runner) guardLiveRetry(ctx context.Context, commit func()) error {
 		commit()
 		return nil
 	}
-	return persis.WithAttemptCancelLock(ctx, r.attemptDir, func() error {
+	checked := false
+	err := persis.WithAttemptCancelLock(ctx, r.attemptDir, func() error {
+		checked = true
 		stopped, err := r.checkLiveStop(ctx)
 		if err != nil {
 			return fmt.Errorf("check stop before live retry: %w", err)
@@ -143,9 +145,19 @@ func (r *Runner) guardLiveRetry(ctx context.Context, commit func()) error {
 		}
 		return nil
 	})
+	if !checked {
+		// Stop can publish even when neither side can open the lock.
+		// Honor that stop, but never grant a retry on an unlocked read.
+		if stopped, _ := r.checkLiveStop(ctx); stopped {
+			return nil
+		}
+	}
+	return err
 }
 
-// NodeRunning commits dispatch. A later stop signals the running step.
+// NodeRunning reserves dispatch. Recheck after reservation because a stop
+// writer unable to acquire the lock can still publish a durable marker.
+// A stop after the final read signals an already dispatched step.
 func (r *Runner) dispatchNode(ctx context.Context, node *Node, live bool) (bool, error) {
 	started := false
 	start := func() {
@@ -157,7 +169,24 @@ func (r *Runner) dispatchNode(ctx context.Context, node *Node, live bool) (bool,
 		}
 	}
 	if live {
-		err := r.guardLiveRetry(ctx, start)
+		var checkErr error
+		err := r.guardLiveRetry(ctx, func() {
+			start()
+			if !started || r.checkLiveStop == nil {
+				return
+			}
+			stopped, err := r.checkLiveStop(ctx)
+			if err != nil {
+				checkErr = fmt.Errorf("check stop at live dispatch: %w", err)
+			} else if stopped {
+				started = false
+				node.SetStatus(ir.NodeAborted)
+				r.finishNode(node, nil)
+			}
+		})
+		if checkErr != nil {
+			return false, checkErr
+		}
 		return started, err
 	}
 	start()

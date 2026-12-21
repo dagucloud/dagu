@@ -804,9 +804,20 @@ func (att *Attempt) Abort(ctx context.Context) error {
 	if _, err := os.Stat(cancelFile); err == nil {
 		return nil
 	}
-	if err := persis.WithAttemptCancelLock(ctx, att.Dir(), func() error {
-		return fileutil.WriteFileAtomic(cancelFile, []byte{}, 0600)
-	}); err != nil {
+	// A stop must remain durable even on a filesystem without advisory
+	// locks. Only stop may fall back; live dispatch rechecks the marker
+	// after reserving the node and never proceeds without its lock.
+	attempted := false
+	write := func() error {
+		attempted = true
+		return fileutil.WriteFileAtomic(cancelFile, nil, 0600)
+	}
+	err := persis.WithAttemptCancelLock(ctx, att.Dir(), write)
+	if !attempted {
+		logger.Warn(ctx, "Recording stop without attempt lock", tag.Error(err))
+		err = write()
+	}
+	if err != nil {
 		return fmt.Errorf("failed to create cancel request file: %w", err)
 	}
 	logger.Info(ctx, "Cancel request created for attempt",

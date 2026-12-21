@@ -339,27 +339,17 @@ func (m *Manager) stopSingleDAGRun(ctx context.Context, dag *ir.DAG, dagRunID, a
 		return fmt.Errorf("failed to retrieve status from proc store: %w", err)
 	}
 
-	abortRequested := false
-	requestAbort := func() error {
-		if abortRequested {
-			return nil
-		}
+	// Always try the local socket even if persistence failed. A socket
+	// acknowledgement alone cannot suppress a policy restart.
+	var abortErr error
+	if findErr == nil {
 		if err := run.Abort(ctx); err != nil {
-			return fmt.Errorf("failed to request cancel for dag-run %s: %w", dagRunID, err)
+			abortErr = fmt.Errorf("failed to request cancel for dag-run %s: %w", dagRunID, err)
+		} else {
+			logger.Info(ctx, "Abort flag created for DAG run")
 		}
-		abortRequested = true
-		logger.Info(ctx, "Abort flag created for DAG run")
-		return nil
 	}
-
-	// Running local attempts receive a durable cancel request before the
-	// live socket is notified for immediate process termination.
 	if alive {
-		if findErr == nil {
-			if err := requestAbort(); err != nil {
-				return err
-			}
-		}
 		for _, addr := range m.stopSocketCandidates(runRef, dag) {
 			if !fileutil.FileExists(addr) {
 				continue
@@ -368,7 +358,7 @@ func (m *Manager) stopSingleDAGRun(ctx context.Context, dag *ir.DAG, dagRunID, a
 			_, requestErr := client.Request("POST", "/stop")
 			if requestErr == nil {
 				logger.Info(ctx, "Successfully stopped DAG via socket")
-				return nil
+				return abortErr
 			}
 			logger.Debug(ctx, "Socket stop request failed",
 				tag.Addr(addr),
@@ -377,10 +367,7 @@ func (m *Manager) stopSingleDAGRun(ctx context.Context, dag *ir.DAG, dagRunID, a
 	}
 
 	if findErr == nil {
-		// Request cancel for active runs (works for both local and distributed
-		// execution). This creates an abort flag that the runner or coordinator
-		// can detect on heartbeat.
-		return requestAbort()
+		return abortErr
 	}
 
 	// If we couldn't find the attempt and the process isn't running locally, nothing to do
@@ -401,13 +388,8 @@ func (m *Manager) abortWaitingRun(ctx context.Context, dag *ir.DAG, run dagrun.A
 	if err != nil {
 		return err
 	}
-	if err := m.dagRunRepository.AbortWaitingRun(ctx, status, m.nowFunc()); err != nil {
+	if err := m.dagRunRepository.AbortWaitingRun(ctx, run, status, m.nowFunc()); err != nil {
 		return err
-	}
-	// The cancel request marks an operator stop, which keeps a DAG with a
-	// restart policy from starting again.
-	if err := run.Abort(ctx); err != nil {
-		return fmt.Errorf("record the stop of dag-run %s: %w", status.DAGRunID, err)
 	}
 	logger.Info(ctx, "Stopped waiting DAG run")
 	return nil
