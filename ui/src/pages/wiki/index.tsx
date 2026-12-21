@@ -697,18 +697,27 @@ function WikiPage() {
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
   // Each namespace keeps the tabs of its own wiki.
   const namespace = useRequestNamespace();
-  const wikiTabStorageKey = `dagu_wiki_tabs:${JSON.stringify({
+  const tabScope = {
     userId: user?.id ?? 'anonymous',
     remoteNode,
     workspace: workspaceSelectionKey(appBarContext.workspaceSelection),
+  };
+  const wikiTabStorageKey = `dagu_wiki_tabs:${JSON.stringify({
+    ...tabScope,
     namespace: namespace || undefined,
   })}`;
+  // Releases with projects kept a namespace's tabs, unsaved drafts included,
+  // under a key that names it project.
+  const previousWikiTabStorageKey = namespace
+    ? `dagu_wiki_tabs:${JSON.stringify({ ...tabScope, project: namespace })}`
+    : undefined;
 
   return (
     <UnsavedChangesProvider>
       <WikiPageTabProvider
         key={wikiTabStorageKey}
         storageKey={wikiTabStorageKey}
+        previousStorageKey={previousWikiTabStorageKey}
       >
         <h1 className="sr-only">
           <I18nText text={'Wiki'} />
