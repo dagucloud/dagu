@@ -22,7 +22,7 @@ import (
 )
 
 // unlabeledExport is token_export.yaml without the workspace label, a DAG
-// of the default project.
+// of the default namespace.
 const unlabeledExport = `working_dir: .
 secrets:
   - name: API_TOKEN
@@ -36,9 +36,9 @@ steps:
 // TestConnectionsMoveIntoProjects proves RFC 025 criterion 10 and Spec 107
 // "v3.0". On v2, workspace ops and the DAGs without a workspace label each
 // have a connection work-api whose token needs a refresh. After the first
-// start with projects on, ops's is project ops's, and the other is the
-// default project's. Each exists once, in its project's settings, and a run
-// in its project refreshes its token.
+// start with namespaces on, ops's is namespace ops's, and the other is the
+// default namespace's. Each exists once, in its namespace's settings, and a
+// run in its namespace refreshes its token.
 func TestConnectionsMoveIntoProjects(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
@@ -58,8 +58,8 @@ func TestConnectionsMoveIntoProjects(t *testing.T) {
 	}
 
 	dagu := harness.NewRunner(t)
-	env = append(slices.Clone(env), "DAGU_EXPERIMENTAL_PROJECTS=true")
-	dagu.RunWithEnv(env, "start", "--project", "ops", "token_export.yaml").ExpectExitCode(0)
+	env = append(slices.Clone(env), "DAGU_EXPERIMENTAL_NAMESPACES=true")
+	dagu.RunWithEnv(env, "start", "--namespace", "ops", "token_export.yaml").ExpectExitCode(0)
 	dagu.ExpectFileContent("token.hex", hex.EncodeToString([]byte(refreshedToken)))
 	require.EqualValues(t, 1, refreshes.Load())
 
@@ -68,8 +68,8 @@ func TestConnectionsMoveIntoProjects(t *testing.T) {
 	dagu.ExpectFileContent("default.hex", hex.EncodeToString([]byte(refreshedToken)))
 	require.EqualValues(t, 2, refreshes.Load())
 
-	for _, project := range []string{"ops", "default"} {
-		require.FileExists(t, filepath.Join(data, "projects", project, "settings", "connections", "work-api.json"))
+	for _, namespace := range []string{"ops", "default"} {
+		require.FileExists(t, filepath.Join(data, "namespaces", namespace, "settings", "connections", "work-api.json"))
 	}
 	for _, v2 := range []string{"connections", "connection-tokens"} {
 		for _, workspace := range []string{"ops", secret.GlobalWorkspace} {

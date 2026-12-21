@@ -185,7 +185,7 @@ function renderField(
     schema?: JSONSchema;
     connections?: EditorConnections;
     disabled?: boolean;
-    project?: string;
+    namespace?: string;
   } = {}
 ) {
   const schema = options.schema ?? httpSchema;
@@ -193,7 +193,7 @@ function renderField(
     uiSchema: buildUiSchema(schema, PATTERN),
     connections: options.connections ?? ready([github, drive, tracker, claude]),
     disabled: options.disabled,
-    project: options.project,
+    namespace: options.namespace,
   });
 }
 
@@ -606,13 +606,16 @@ describe('ConnectionField', () => {
     ).toBeTruthy();
   });
 
-  // A new tab takes the project that the link names, not the one that
+  // A new tab takes the namespace that the link names, not the one that
   // another tab selected last.
-  it("links to the connection pages of the editor's project", () => {
-    renderField({ connection: 'drive' }, { project: 'alpha' });
+  it("links to the connection pages of the editor's namespace", () => {
+    renderField({ connection: 'drive' }, { namespace: 'alpha' });
     expect(
       screen.getByRole('link', { name: 'Open connection drive' })
-    ).toHaveAttribute('href', '/connections/drive?workspace=ops&project=alpha');
+    ).toHaveAttribute(
+      'href',
+      '/connections/drive?workspace=ops&namespace=alpha'
+    );
   });
 
   // Connecting needs a manager: a developer reads the list but cannot fix

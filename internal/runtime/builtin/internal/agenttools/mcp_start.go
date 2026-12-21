@@ -174,7 +174,7 @@ func PinMCPServers(ctx context.Context, attempt runctx.MCPAttempt, servers []ir.
 }
 
 // mcpServerConnection returns the connection of server in the run's
-// project, or, for an inline entry, the one that stands for it in attempt,
+// namespace, or, for an inline entry, the one that stands for it in attempt,
 // which StartMCP gives.
 func mcpServerConnection(ctx context.Context, attempt runctx.MCPAttempt, server ir.MCPServer) (*connection.Connection, error) {
 	if !server.Inline() {

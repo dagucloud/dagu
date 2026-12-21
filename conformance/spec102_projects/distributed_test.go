@@ -21,7 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// weatherID is the ID newLibraryInstall registers project weather under.
+// weatherID is the ID newLibraryInstall registers namespace weather under.
 const weatherID = "5b0c43a2-5f0e-4f55-9d0a-4a8f3c1c2e11"
 
 // workerDAG returns a DAG whose one step runs on a worker labeled gpu and
@@ -42,32 +42,32 @@ func TestDistributedProjectRuns(t *testing.T) {
 	markers := t.TempDir()
 	// The default project has a DAG of the same name, which never runs.
 	in.write(t, "dags/gpu.yaml", "steps:\n  - id: noop\n    run: \"true\"\n")
-	in.write(t, "projects/weather/gpu.yaml", workerDAG(filepath.Join(markers, "weather")))
-	in.write(t, "projects/weather/caller.yaml", callerOf("gpu"))
+	in.write(t, "namespaces/weather/gpu.yaml", workerDAG(filepath.Join(markers, "weather")))
+	in.write(t, "namespaces/weather/caller.yaml", callerOf("gpu"))
 	in.write(t, "library/remote.yaml", workerDAG(filepath.Join(markers, "library")))
 	library := in.write(t, "library/etl.yaml", callerOf("remote"))
 	stop := startCluster(t, in)
 	defer stop()
 
-	in.run(true, nil, "start", "--project", "weather", "caller").ExpectExitCode(0)
-	ranOn(t, filepath.Join(markers, "weather"), "@project-"+weatherID)
-	in.run(true, nil, "status", "--project", "weather", "caller").ExpectExitCode(0)
+	in.run(true, nil, "start", "--namespace", "weather", "caller").ExpectExitCode(0)
+	ranOn(t, filepath.Join(markers, "weather"), "@namespace-"+weatherID)
+	in.run(true, nil, "status", "--namespace", "weather", "caller").ExpectExitCode(0)
 	in.run(true, nil, "status", "gpu").ExpectNonZeroExitCode()
 
 	// A top-level run of the project's DAG goes to the worker in the project
 	// too, and its status is the project's.
 	require.NoError(t, os.Remove(filepath.Join(markers, "weather")))
-	in.run(true, nil, "start", "--project", "weather", "gpu").ExpectExitCode(0)
-	ranOn(t, filepath.Join(markers, "weather"), "@project-"+weatherID)
-	in.run(true, nil, "status", "--project", "weather", "gpu").ExpectExitCode(0)
+	in.run(true, nil, "start", "--namespace", "weather", "gpu").ExpectExitCode(0)
+	ranOn(t, filepath.Join(markers, "weather"), "@namespace-"+weatherID)
+	in.run(true, nil, "status", "--namespace", "weather", "gpu").ExpectExitCode(0)
 	in.run(true, nil, "status", "gpu").ExpectNonZeroExitCode()
 
-	in.run(true, nil, "start", "--project", "weather", library).ExpectExitCode(0)
-	ranOn(t, filepath.Join(markers, "library"), filepath.Join("@project-"+weatherID, "@library"))
+	in.run(true, nil, "start", "--namespace", "weather", library).ExpectExitCode(0)
+	ranOn(t, filepath.Join(markers, "library"), filepath.Join("@namespace-"+weatherID, "@library"))
 
 	in.run(true, nil, "start", library).ExpectExitCode(0)
 	got := ranOn(t, filepath.Join(markers, "library"), "@library")
-	require.NotContains(t, got, "@project-")
+	require.NotContains(t, got, "@namespace-")
 }
 
 // TestAPIProjectRunOnWorker proves Spec 102 "Distributed Execution" for a
@@ -81,18 +81,18 @@ func TestAPIProjectRunOnWorker(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "weather")
 	// The default project has a DAG of the same name, which never runs.
 	in.write(t, "dags/gpu.yaml", "steps:\n  - id: noop\n    run: \"true\"\n")
-	in.write(t, "projects/weather/gpu.yaml", workerDAG(marker))
+	in.write(t, "namespaces/weather/gpu.yaml", workerDAG(marker))
 	stop := startCluster(t, in)
 	defer stop()
 
 	in.serve(t, true, nil, func(base string) {
 		// The server opens the project's stores once it has read the registry.
 		require.Eventually(t, func() bool {
-			code, _ := get(t, base+"/dags?project=weather")
+			code, _ := get(t, base+"/dags?namespace=weather")
 			return code == http.StatusOK
 		}, harness.WaitTimeout(t), 50*time.Millisecond)
 
-		code, body := post(t, base+"/dags/gpu/start?project=weather", "", "{}")
+		code, body := post(t, base+"/dags/gpu/start?namespace=weather", "", "{}")
 		require.Equal(t, http.StatusOK, code, body)
 		var started struct {
 			DagRunID string `json:"dagRunId"`
@@ -100,10 +100,10 @@ func TestAPIProjectRunOnWorker(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(body), &started))
 		run := base + "/dag-runs/gpu/" + started.DagRunID
 		require.Eventually(t, func() bool {
-			code, body := get(t, run+"?project=weather")
+			code, body := get(t, run+"?namespace=weather")
 			return code == http.StatusOK && strings.Contains(body, `"statusLabel":"succeeded"`)
 		}, harness.WaitTimeout(t), 100*time.Millisecond)
-		ranOn(t, marker, "@project-"+weatherID)
+		ranOn(t, marker, "@namespace-"+weatherID)
 		code, body = get(t, run)
 		require.Equal(t, http.StatusNotFound, code, body)
 	})
@@ -118,28 +118,28 @@ func TestProjectStepOnWorkerNode(t *testing.T) {
 
 	in := newLibraryInstall(t)
 	marker := filepath.Join(t.TempDir(), "weather")
-	in.write(t, "projects/weather/fanout.yaml", fmt.Sprintf(
+	in.write(t, "namespaces/weather/fanout.yaml", fmt.Sprintf(
 		"steps:\n  - id: mark\n    nodes: gpu=true\n    run: echo \"$DAG_RUN_LOG_FILE\" > %q\n", marker))
 	stop := startCluster(t, in)
 	defer stop()
 
 	in.serve(t, true, nil, func(base string) {
 		require.Eventually(t, func() bool {
-			code, body := get(t, base+"/nodes?project=weather")
+			code, body := get(t, base+"/nodes?namespace=weather")
 			return code == http.StatusOK && strings.Contains(body, `"name":"gpu-1"`) && strings.Contains(body, `"online":true`)
 		}, harness.WaitTimeout(t), 100*time.Millisecond)
 
-		code, body := post(t, base+"/dags/fanout/start?project=weather", "", "{}")
+		code, body := post(t, base+"/dags/fanout/start?namespace=weather", "", "{}")
 		require.Equal(t, http.StatusOK, code, body)
 		var started struct {
 			DagRunID string `json:"dagRunId"`
 		}
 		require.NoError(t, json.Unmarshal([]byte(body), &started))
 		require.Eventually(t, func() bool {
-			code, body := get(t, base+"/dag-runs/fanout/"+started.DagRunID+"?project=weather")
+			code, body := get(t, base+"/dag-runs/fanout/"+started.DagRunID+"?namespace=weather")
 			return code == http.StatusOK && strings.Contains(body, `"statusLabel":"succeeded"`)
 		}, harness.WaitTimeout(t), 100*time.Millisecond)
-		ranOn(t, marker, "@project-"+weatherID)
+		ranOn(t, marker, "@namespace-"+weatherID)
 	})
 }
 
@@ -184,8 +184,8 @@ func TestProjectSkillOnWorker(t *testing.T) {
 	defer llm.Close()
 
 	in := newLibraryInstall(t)
-	in.write(t, "projects/weather/skills/rain/SKILL.md", "---\nname: rain\ndescription: How to report rain\n---\n"+body+"\n")
-	in.write(t, "projects/weather/ask.yaml", fmt.Sprintf(`worker_selector:
+	in.write(t, "namespaces/weather/skills/rain/SKILL.md", "---\nname: rain\ndescription: How to report rain\n---\n"+body+"\n")
+	in.write(t, "namespaces/weather/ask.yaml", fmt.Sprintf(`worker_selector:
   gpu: "true"
 steps:
   - id: ask
@@ -200,7 +200,7 @@ steps:
 	stop := startCluster(t, in)
 	defer stop()
 
-	in.run(true, []string{"DAGU_CHECK_UPDATES=false"}, "start", "--project", "weather", "ask").ExpectExitCode(0)
+	in.run(true, []string{"DAGU_CHECK_UPDATES=false"}, "start", "--namespace", "weather", "ask").ExpectExitCode(0)
 	mu.Lock()
 	defer mu.Unlock()
 	require.Contains(t, toolResult, body)
@@ -218,7 +218,7 @@ func ranOn(t *testing.T, marker, dir string) string {
 }
 
 // startCluster starts a coordinator and a worker labeled gpu for in, with
-// projects on, and returns what stops them.
+// namespaces on, and returns what stops them.
 func startCluster(t *testing.T, in *libraryInstall) func() {
 	t.Helper()
 	coordinator, worker := startClusterWith(t, in, true, true)
@@ -229,17 +229,17 @@ func startCluster(t *testing.T, in *libraryInstall) func() {
 }
 
 // startClusterWith starts a coordinator and a worker labeled gpu for in,
-// each with projects on or off, and stops them when the test ends.
-func startClusterWith(t *testing.T, in *libraryInstall, coordinatorProjects, workerProjects bool) (*harness.Process, *harness.Process) {
+// each with namespaces on or off, and stops them when the test ends.
+func startClusterWith(t *testing.T, in *libraryInstall, coordinatorNamespaces, workerNamespaces bool) (*harness.Process, *harness.Process) {
 	t.Helper()
-	envOf := func(projects bool) []string {
-		if projects {
-			return append(slices.Clone(in.env), "DAGU_EXPERIMENTAL_PROJECTS=true")
+	envOf := func(namespaces bool) []string {
+		if namespaces {
+			return append(slices.Clone(in.env), "DAGU_EXPERIMENTAL_NAMESPACES=true")
 		}
 		return in.env
 	}
 	port := harness.FreePort(t)
-	coordinator := in.dagu.StartWithEnv(envOf(coordinatorProjects),
+	coordinator := in.dagu.StartWithEnv(envOf(coordinatorNamespaces),
 		"coordinator",
 		"--coordinator.host=127.0.0.1",
 		"--coordinator.advertise=127.0.0.1",
@@ -247,7 +247,7 @@ func startClusterWith(t *testing.T, in *libraryInstall, coordinatorProjects, wor
 		"--coordinator.health-port=0",
 	)
 	waitForPort(t, coordinator, fmt.Sprintf("127.0.0.1:%d", port))
-	worker := in.dagu.StartWithEnv(envOf(workerProjects),
+	worker := in.dagu.StartWithEnv(envOf(workerNamespaces),
 		"worker",
 		"--worker.id=gpu-1",
 		"--worker.health-port=0",
@@ -271,9 +271,9 @@ func TestQueuedProjectRunOnWorker(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "weather")
 	// The default project has a DAG of the same name, which never runs.
 	in.write(t, "dags/gpu.yaml", "steps:\n  - id: noop\n    run: \"true\"\n")
-	in.write(t, "projects/weather/gpu.yaml", workerDAG(marker))
+	in.write(t, "namespaces/weather/gpu.yaml", workerDAG(marker))
 	startClusterWith(t, in, true, true)
-	scheduler := in.dagu.StartWithEnv(append(slices.Clone(in.env), "DAGU_EXPERIMENTAL_PROJECTS=true",
+	scheduler := in.dagu.StartWithEnv(append(slices.Clone(in.env), "DAGU_EXPERIMENTAL_NAMESPACES=true",
 		fmt.Sprintf("DAGU_SCHEDULER_PORT=%d", harness.FreePort(t))), "scheduler")
 	t.Cleanup(func() {
 		scheduler.Stop()
@@ -282,19 +282,19 @@ func TestQueuedProjectRunOnWorker(t *testing.T) {
 		}
 	})
 
-	in.run(true, nil, "enqueue", "--project", "weather", "gpu").ExpectExitCode(0)
+	in.run(true, nil, "enqueue", "--namespace", "weather", "gpu").ExpectExitCode(0)
 	// The step creates the marker before it writes the log path to it.
 	require.Eventually(t, func() bool {
 		data, err := os.ReadFile(marker)
 		return err == nil && strings.TrimSpace(string(data)) != ""
 	}, harness.WaitTimeout(t), 100*time.Millisecond, "the queued run did not run on the worker")
-	ranOn(t, marker, "@project-"+weatherID)
-	in.run(true, nil, "status", "--project", "weather", "gpu").ExpectExitCode(0)
+	ranOn(t, marker, "@namespace-"+weatherID)
+	in.run(true, nil, "status", "--namespace", "weather", "gpu").ExpectExitCode(0)
 	in.run(true, nil, "status", "gpu").ExpectNonZeroExitCode()
 }
 
 // TestOlderWorkerGetsDefaultTasks proves Spec 102 "Distributed Execution":
-// a coordinator with projects on gives a worker without them no task of
+// a coordinator with namespaces on gives a worker without them no task of
 // another project, which waits, and logs why, while the worker keeps
 // running default-project runs.
 func TestOlderWorkerGetsDefaultTasks(t *testing.T) {
@@ -303,14 +303,14 @@ func TestOlderWorkerGetsDefaultTasks(t *testing.T) {
 	in := newLibraryInstall(t)
 	markers := t.TempDir()
 	in.write(t, "dags/gpu.yaml", workerDAG(filepath.Join(markers, "default")))
-	in.write(t, "projects/weather/gpu.yaml", workerDAG(filepath.Join(markers, "weather")))
+	in.write(t, "namespaces/weather/gpu.yaml", workerDAG(filepath.Join(markers, "weather")))
 	coordinator, _ := startClusterWith(t, in, true, false)
 	require.Eventually(t, func() bool {
-		return strings.Contains(coordinator.Output(), "Worker gets only tasks of the default project's own DAGs")
+		return strings.Contains(coordinator.Output(), "Worker gets only tasks of the default namespace's own DAGs")
 	}, harness.WaitTimeout(t), 100*time.Millisecond, "the coordinator did not log why")
 
-	weather := in.dagu.StartWithEnv(append(slices.Clone(in.env), "DAGU_EXPERIMENTAL_PROJECTS=true"),
-		"start", "--project", "weather", "gpu")
+	weather := in.dagu.StartWithEnv(append(slices.Clone(in.env), "DAGU_EXPERIMENTAL_NAMESPACES=true"),
+		"start", "--namespace", "weather", "gpu")
 	t.Cleanup(weather.Stop)
 	require.Eventually(t, func() bool {
 		return strings.Contains(coordinator.Output(), "Holding dispatched task until a matching worker registers")
@@ -321,7 +321,7 @@ func TestOlderWorkerGetsDefaultTasks(t *testing.T) {
 }
 
 // TestWorkerRefusesOlderCoordinator proves Spec 102 "Distributed
-// Execution": a worker with projects on takes no task from a coordinator
+// Execution": a worker with namespaces on takes no task from a coordinator
 // without them, and logs why.
 func TestWorkerRefusesOlderCoordinator(t *testing.T) {
 	t.Parallel()
@@ -334,7 +334,7 @@ func TestWorkerRefusesOlderCoordinator(t *testing.T) {
 	t.Cleanup(start.Stop)
 
 	require.Eventually(t, func() bool {
-		return strings.Contains(worker.Output(), "Taking no task from a coordinator that answers without projects")
+		return strings.Contains(worker.Output(), "Taking no task from a coordinator that answers without namespaces")
 	}, harness.WaitTimeout(t), 100*time.Millisecond, "the worker did not log why")
 	require.NoFileExists(t, marker)
 }

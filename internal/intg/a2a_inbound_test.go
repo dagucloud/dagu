@@ -28,10 +28,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -113,23 +113,23 @@ func newA2AEnv(t *testing.T, enabled bool, opts ...test.HelperOption) *a2aEnv {
 	return env
 }
 
-// newA2AProjectsEnv is newA2AEnv with A2A and projects on, and the named
-// projects registered before the server starts. Each project has the
-// default project's DAGs and its agent hello in its own folders.
-func newA2AProjectsEnv(t *testing.T, projects ...string) *a2aEnv {
+// newA2AProjectsEnv is newA2AEnv with A2A and namespaces on, and the named
+// namespaces registered before the server starts. Each namespace has the
+// default namespace's DAGs and its agent hello in its own folders.
+func newA2ANamespacesEnv(t *testing.T, namespaces ...string) *a2aEnv {
 	t.Helper()
 	env := newA2AEnv(t, true,
-		test.WithConfigMutator(func(cfg *config.Config) { cfg.ProjectsEnabled = true }),
+		test.WithConfigMutator(func(cfg *config.Config) { cfg.NamespacesEnabled = true }),
 		test.WithBeforeServe(func(h test.Helper) {
-			registry := projectregistry.New(h.Config.Paths.DataDir)
-			for _, name := range projects {
-				require.NoError(t, os.MkdirAll(filepath.Join(h.Config.Paths.ProjectsDir, name, "a2a"), 0o750))
-				_, err := registry.Create(context.Background(), project.CreateInput{Name: name})
+			registry := namespaceregistry.New(h.Config.Paths.DataDir)
+			for _, name := range namespaces {
+				require.NoError(t, os.MkdirAll(filepath.Join(h.Config.Paths.NamespacesDir, name, "a2a"), 0o750))
+				_, err := registry.Create(context.Background(), namespace.CreateInput{Name: name})
 				require.NoError(t, err)
 			}
 		}))
-	for _, name := range projects {
-		dir := filepath.Join(env.server.Config.Paths.ProjectsDir, name)
+	for _, name := range namespaces {
+		dir := filepath.Join(env.server.Config.Paths.NamespacesDir, name)
 		env.writeDAGTo(t, dir, "hello", a2aDAGSpec)
 		env.publishTo(t, filepath.Join(dir, "a2a"), "hello", "dag: hello\ntext_param: PROMPT\n")
 	}
@@ -473,42 +473,42 @@ func TestA2ATaskLifecycle(t *testing.T) {
 	}
 }
 
-// With projects on, the audit entries of a message and of its cancellation
-// name the default project, as the entries of the REST routes do.
-func TestA2AAuditNamesProject(t *testing.T) {
-	env := newA2AEnv(t, true, test.WithConfigMutator(func(cfg *config.Config) { cfg.ProjectsEnabled = true }))
+// With namespaces on, the audit entries of a message and of its cancellation
+// name the default namespace, as the entries of the REST routes do.
+func TestA2AAuditNamesNamespace(t *testing.T) {
+	env := newA2AEnv(t, true, test.WithConfigMutator(func(cfg *config.Config) { cfg.NamespacesEnabled = true }))
 	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
 	task := taskFrom(t, env.rpc(t, "hello", alice.secret, "SendMessage", a2aMessage("p1", map[string]any{"PROMPT": "x"}, nil)))
 	taskFrom(t, env.rpc(t, "hello", alice.secret, "CancelTask", map[string]any{"id": task.ID}))
 
 	var logs api.AuditLogsResponse
 	env.get(t, "/api/v1/audit?perPage=200", env.admin, http.StatusOK).Unmarshal(t, &logs)
-	projects := map[string]string{}
+	namespaces := map[string]string{}
 	for _, entry := range logs.Entries {
 		if deref(entry.Source) == "a2a" {
-			projects[entry.Action] = deref(entry.Project)
+			namespaces[entry.Action] = deref(entry.Namespace)
 		}
 	}
 	assert.Equal(t, map[string]string{
-		"a2a_send_message": project.DefaultName,
-		"a2a_cancel_task":  project.DefaultName,
-		"dag_dequeue":      project.DefaultName,
-	}, projects)
+		"a2a_send_message": namespace.DefaultName,
+		"a2a_cancel_task":  namespace.DefaultName,
+		"dag_dequeue":      namespace.DefaultName,
+	}, namespaces)
 }
 
-// projectKey creates an a2a key of a new service account whose only roles
-// are operator grants on the named projects.
-func (e *a2aEnv) projectKey(t *testing.T, name string, projects ...string) a2aKey {
+// namespaceKey creates an a2a key of a new service account whose only roles
+// are operator grants on the named namespaces.
+func (e *a2aEnv) namespaceKey(t *testing.T, name string, namespaces ...string) a2aKey {
 	t.Helper()
-	grants := make([]api.ProjectGrant, 0, len(projects))
-	for _, p := range projects {
-		grants = append(grants, api.ProjectGrant{Project: p, Role: api.UserRoleOperator})
+	grants := make([]api.NamespaceGrant, 0, len(namespaces))
+	for _, p := range namespaces {
+		grants = append(grants, api.NamespaceGrant{Namespace: p, Role: api.UserRoleOperator})
 	}
 	req := api.CreateAPIKeyRequest{
 		Name: name, Role: api.UserRoleViewer, AllowedSurfaces: []api.CreateAPIKeyRequestAllowedSurfaces{api.CreateAPIKeyRequestAllowedSurfacesA2a},
 		AttributionClass: api.CreateAPIKeyRequestAttributionClassServiceAccount, ServiceAccountName: &name,
 		WorkspaceAccess: &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}},
-		ProjectGrants:   &grants,
+		NamespaceGrants: &grants,
 	}
 	resp := e.server.Client().Post("/api/v1/api-keys", req).WithBearerToken(e.admin).ExpectStatus(http.StatusCreated).Send(t)
 	var body api.CreateAPIKeyResponse
@@ -529,10 +529,10 @@ func (e *a2aEnv) cardURL(t *testing.T, path, token string) string {
 	return card.SupportedInterfaces[0].URL
 }
 
-// With projects on, an agent published in a project's own folder is served
-// at the project's URLs, and the run it starts belongs to that project.
-func TestA2AProjectAgentRunsInItsProject(t *testing.T) {
-	env := newA2AProjectsEnv(t, "billing")
+// With namespaces on, an agent published in a namespace's own folder is served
+// at the namespace's URLs, and the run it starts belongs to that namespace.
+func TestA2ANamespaceAgentRunsInItsNamespace(t *testing.T) {
+	env := newA2ANamespacesEnv(t, "billing")
 	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
 
 	assert.Equal(t, "http://dagu.example.test/a2a/agents/billing/hello",
@@ -540,7 +540,7 @@ func TestA2AProjectAgentRunsInItsProject(t *testing.T) {
 	task := taskFrom(t, env.rpc(t, "billing/hello", alice.secret, "SendMessage", a2aMessage("b1", map[string]any{"PROMPT": "x"}, nil)))
 
 	var run api.GetDAGRunDetails200JSONResponse
-	env.get(t, "/api/v1/dag-runs/hello/"+task.ID+"?project=billing", env.admin, http.StatusOK).Unmarshal(t, &run)
+	env.get(t, "/api/v1/dag-runs/hello/"+task.ID+"?namespace=billing", env.admin, http.StatusOK).Unmarshal(t, &run)
 	require.NotNil(t, run.DagRunDetails.TriggerType)
 	assert.Equal(t, api.TriggerTypeA2a, *run.DagRunDetails.TriggerType)
 	env.get(t, "/api/v1/dag-runs/hello/"+task.ID, env.admin, http.StatusNotFound)
@@ -548,12 +548,12 @@ func TestA2AProjectAgentRunsInItsProject(t *testing.T) {
 	assert.Equal(t, task.ID, got.ID)
 }
 
-// One agent ID in two projects names two agents. The same message to each
-// starts a run in each project, and each task is found only through its own
-// project's agent. The path that names no project reaches the default
-// project's agent, whose card names the default project.
-func TestA2ASameAgentIDInTwoProjects(t *testing.T) {
-	env := newA2AProjectsEnv(t, "billing")
+// One agent ID in two namespaces names two agents. The same message to each
+// starts a run in each namespace, and each task is found only through its own
+// namespace's agent. The path that names no namespace reaches the default
+// namespace's agent, whose card names the default namespace.
+func TestA2ASameAgentIDInTwoNamespaces(t *testing.T) {
+	env := newA2ANamespacesEnv(t, "billing")
 	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
 	assert.Equal(t, "http://dagu.example.test/a2a/agents/default/hello",
 		env.cardURL(t, "/a2a/agents/hello/.well-known/agent-card.json", alice.secret))
@@ -561,27 +561,27 @@ func TestA2ASameAgentIDInTwoProjects(t *testing.T) {
 	message := a2aMessage("same", map[string]any{"PROMPT": "x"}, nil)
 	inDefault := taskFrom(t, env.rpc(t, "hello", alice.secret, "SendMessage", message))
 	inBilling := taskFrom(t, env.rpc(t, "billing/hello", alice.secret, "SendMessage", message))
-	// The run ID derives from the subject and the message, so each project
+	// The run ID derives from the subject and the message, so each namespace
 	// holds a run of that ID.
 	require.Equal(t, inDefault.ID, inBilling.ID)
 	env.get(t, "/api/v1/dag-runs/hello/"+inDefault.ID, env.admin, http.StatusOK)
-	env.get(t, "/api/v1/dag-runs/hello/"+inBilling.ID+"?project=billing", env.admin, http.StatusOK)
+	env.get(t, "/api/v1/dag-runs/hello/"+inBilling.ID+"?namespace=billing", env.admin, http.StatusOK)
 
 	canceled := taskFrom(t, env.rpc(t, "billing/hello", alice.secret, "CancelTask", map[string]any{"id": inBilling.ID}))
 	assert.Equal(t, "TASK_STATE_CANCELED", canceled.Status.State)
 	kept := taskFrom(t, env.rpc(t, "default/hello", alice.secret, "GetTask", map[string]any{"id": inDefault.ID}))
-	assert.Equal(t, "TASK_STATE_SUBMITTED", kept.Status.State, "the default project's task is another task")
+	assert.Equal(t, "TASK_STATE_SUBMITTED", kept.Status.State, "the default namespace's task is another task")
 }
 
-// A caller reaches only the agents of the projects it can see. A project it
+// A caller reaches only the agents of the namespaces it can see. A namespace it
 // cannot see answers 404 on every path, as an unknown agent does, and the AI
-// Catalog lists the agents of the projects it can see, by project.
-func TestA2AProjectAccess(t *testing.T) {
-	env := newA2AProjectsEnv(t, "billing")
+// Catalog lists the agents of the namespaces it can see, by namespace.
+func TestA2ANamespaceAccess(t *testing.T) {
+	env := newA2ANamespacesEnv(t, "billing")
 	operator := env.key(t, "op", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
-	billing := env.projectKey(t, "billing-runner", "billing")
-	card := func(project string) string {
-		return "http://dagu.example.test/a2a/agents/" + project + "/hello/.well-known/agent-card.json"
+	billing := env.namespaceKey(t, "billing-runner", "billing")
+	card := func(namespace string) string {
+		return "http://dagu.example.test/a2a/agents/" + namespace + "/hello/.well-known/agent-card.json"
 	}
 
 	assert.Equal(t, []string{card("billing"), card("default")}, catalogURLs(t, env, operator.secret))

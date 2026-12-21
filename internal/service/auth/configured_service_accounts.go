@@ -36,7 +36,7 @@ const (
 type ConfiguredServiceAccount struct {
 	Name        string
 	Description string
-	// Role applies to every workspace and project.
+	// Role applies to every workspace and namespace.
 	Role            auth.Role
 	AllowedSurfaces []auth.APIKeySurface
 	// Key is the complete API key that clients send.
@@ -295,7 +295,7 @@ func (s *Service) updateConfiguredServiceAccount(
 		account.Description = entry.Description
 		account.Role = entry.Role
 		account.WorkspaceAccess = auth.AllWorkspaceAccess()
-		account.ProjectGrants = nil
+		account.NamespaceGrants = nil
 	}
 	configured := cloneServiceAccount(account)
 	configure(&configured)

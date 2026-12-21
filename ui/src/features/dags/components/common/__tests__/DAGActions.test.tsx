@@ -139,7 +139,7 @@ describe('DAGActions', () => {
           fileName: 'example-file',
           dagRunId: 'created-run',
           remoteNode: 'edge',
-          project: '',
+          namespace: '',
         })
       );
       expect(screen.getByLabelText('Location')).toHaveTextContent('/dags');
@@ -175,7 +175,7 @@ describe('DAGActions', () => {
         fileName: 'example-file',
         dagRunId: 'created-run',
         remoteNode: 'local',
-        project: '',
+        namespace: '',
       })
     );
     expect(screen.getByLabelText('Location')).toHaveTextContent('/dags');

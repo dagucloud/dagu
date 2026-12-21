@@ -9,7 +9,7 @@ acceptance, `dagu://` resource reads, and the bundled skill that Dagu serves
 through the MCP Skills extension.
 
 This spec does not define the MCP tool specs (`dagu_read`, `dagu_change`,
-`dagu_execute`, or `dagu_watch`), prompts, subscription semantics, audit
+`dagu_execute`, `dagu_watch`, or `dagu_sync`), prompts, subscription semantics, audit
 events, Web UI behavior, storage internals, or MCP SDK internals.
 
 ## Goal
@@ -157,8 +157,8 @@ Rules:
 - Reference collection resources return the available reference resource URIs
   and titles or descriptions when available.
 - The built-in reference topic set includes `authoring`, `tools`, `apps`,
-  `read-tool`, `change-tool`, `execute-tool`, `watch-tool`, and
-  `notifications`.
+  `read-tool`, `change-tool`, `execute-tool`, `watch-tool`, `sync-tool`,
+  and `notifications`.
 - Reference topic resources return Markdown text owned by the Dagu MCP server.
 - DAG collection resources return a paginated or bounded list of DAG summaries
   visible to the caller.
@@ -322,6 +322,7 @@ dagu://reference/read-tool
 dagu://reference/change-tool
 dagu://reference/execute-tool
 dagu://reference/watch-tool
+dagu://reference/sync-tool
 ```
 
 DAG collection with list filters:

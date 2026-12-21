@@ -64,9 +64,9 @@ func TestV2RunStopperRetriesFailedStop(t *testing.T) {
 	requireAborting(t, attempt)
 }
 
-// A process with projects off warns on a data directory that migration
-// moved to projects, and stays quiet on one it did not.
-func TestWarnMigratedWithProjectsOff(t *testing.T) {
+// A process with namespaces off warns on a data directory that migration
+// moved to namespaces, and stays quiet on one it did not.
+func TestWarnMigratedWithNamespacesOff(t *testing.T) {
 	t.Parallel()
 	cfg := v2StopperConfig(t)
 	var out bytes.Buffer
@@ -76,9 +76,9 @@ func TestWarnMigratedWithProjectsOff(t *testing.T) {
 	assert.Empty(t, out.String())
 
 	require.NoError(t, migration.New(cfg, file.NewServiceRegistry(cfg), noLiveRuns).Run(ctx))
-	cfg.ProjectsEnabled = false
+	cfg.NamespacesEnabled = false
 	warnMigrated(ctx, cfg)
-	assert.Contains(t, out.String(), "migrated to projects")
+	assert.Contains(t, out.String(), "migrated to namespaces")
 }
 
 // In desktop mode, a process other than the desktop service refuses state
@@ -123,7 +123,7 @@ func useRuntimeFolderCheck(t *testing.T, check func(desktop.ProfileID) error) {
 }
 
 // A command group run without a subcommand, or with --help, only prints its
-// help: it neither migrates nor creates any state, even with projects on.
+// help: it neither migrates nor creates any state, even with namespaces on.
 func TestHelpReadsNoState(t *testing.T) {
 	t.Parallel()
 	commands := []*cobra.Command{Nodes(), Secret(), Profile(), Connection(), Computer(), Browser(),
@@ -134,7 +134,7 @@ func TestHelpReadsNoState(t *testing.T) {
 		{"browser", "writes"}, {"backfill"}, {"calendar"}, {"human-task"}, {"xlsx", "cache"},
 		{"nodes", "--help"}, {"secret", "--help"}, {"profile", "--help"}, {"connection", "--help"},
 	} {
-		h := newProjectsHome(t, true)
+		h := newNamespacesHome(t, true)
 		before := treeOf(t, h.home)
 		stdout, stderr, err := h.runDagu(t, commands, args...)
 		require.NoError(t, err, "%v: %s", args, stderr)
@@ -160,7 +160,7 @@ var noLiveRuns = migration.StopRuns(func(context.Context) ([]string, []string, e
 func v2StopperConfig(t *testing.T) *config.Config {
 	t.Helper()
 	data := filepath.Join(t.TempDir(), "data")
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{NamespacesEnabled: true}
 	cfg.Paths = config.PathsConfig{
 		DataDir:     data,
 		DAGRunsDir:  filepath.Join(data, "dag-runs"),
@@ -205,9 +205,9 @@ func requireAborting(t *testing.T, attempt dagrun.Attempt) {
 }
 
 // Proxy authentication with no default access key and no mappings keeps
-// v2's meaning, viewer on the default project, on a data directory
+// v2's meaning, viewer on the default namespace, on a data directory
 // migrated from v2, so the upgrade locks no one out. A fresh data
-// directory keeps the project default, no role.
+// directory keeps the namespace default, no role.
 func TestKeepV2ProxyDefault(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -225,7 +225,7 @@ func TestKeepV2ProxyDefault(t *testing.T) {
 			}
 			cfg.Server.Auth.Proxy.Enabled = true
 			cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessBuiltIn = true
-			cfg.Server.Auth.Proxy.RoleMapping.DefaultProjectAccess = "none"
+			cfg.Server.Auth.Proxy.RoleMapping.DefaultNamespaceAccess = "none"
 			ctx := context.Background()
 			stopper := migration.StopRuns(func(context.Context) ([]string, []string, error) { return nil, nil, nil })
 			require.NoError(t, migration.New(cfg, file.NewServiceRegistry(cfg), stopper).Run(ctx))

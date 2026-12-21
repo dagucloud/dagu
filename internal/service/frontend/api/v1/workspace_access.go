@@ -243,13 +243,13 @@ func runtimeWorkspaceName(dag *ir.DAG, labels string) string {
 }
 
 // workspaceFilterForContext returns the workspaces whose DAGs and runs the
-// caller sees, or nil for all of them. In a project, the caller sees every
-// DAG and run of the project, whatever its workspace label.
+// caller sees, or nil for all of them. In a namespace, the caller sees every
+// DAG and run of the namespace, whatever its workspace label.
 func (a *API) workspaceFilterForContext(ctx context.Context) *workspace.WorkspaceFilter {
 	if a.authService == nil {
 		return nil
 	}
-	if _, ok := projectScopeFrom(ctx); ok {
+	if _, ok := namespaceScopeFrom(ctx); ok {
 		return nil
 	}
 	user, ok := auth.UserFromContext(ctx)
@@ -301,10 +301,10 @@ func (a *API) workspaceFilterForSelection(ctx context.Context, selection workspa
 }
 
 // workspaceFilterForParams returns the workspaces that workspaceParam
-// selects among those the caller sees. In a project, a workspace label is
+// selects among those the caller sees. In a namespace, a workspace label is
 // an ordinary label, so the parameter selects every DAG and run.
 func (a *API) workspaceFilterForParams(ctx context.Context, workspaceParam *api.Workspace) (*workspace.WorkspaceFilter, error) {
-	if _, ok := projectScopeFrom(ctx); ok {
+	if _, ok := namespaceScopeFrom(ctx); ok {
 		return nil, nil
 	}
 	selection, err := parseWorkspaceSelection(workspaceParam)
@@ -315,13 +315,13 @@ func (a *API) workspaceFilterForParams(ctx context.Context, workspaceParam *api.
 }
 
 // effectiveRoleForWorkspace returns the caller's role for the DAGs and runs
-// of the workspace, and false when the caller has none. In a project, the
-// caller's role in the project applies to every workspace.
+// of the workspace, and false when the caller has none. In a namespace, the
+// caller's role in the namespace applies to every workspace.
 func (a *API) effectiveRoleForWorkspace(ctx context.Context, workspaceName string) (auth.Role, bool, error) {
 	if !a.rolesApply(ctx) {
 		return auth.RoleAdmin, true, nil
 	}
-	if scope, ok := projectScopeFrom(ctx); ok {
+	if scope, ok := namespaceScopeFrom(ctx); ok {
 		return scope.Role, true, nil
 	}
 	user, ok := auth.UserFromContext(ctx)

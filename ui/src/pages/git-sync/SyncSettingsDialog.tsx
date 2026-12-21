@@ -199,7 +199,7 @@ function parseInterval(text: string): number | null {
 
 /**
  * The request that saves form as authType. A sync that authenticates with
- * a GitHub account names connection, the project's connection to it; any
+ * a GitHub account names connection, the namespace's connection to it; any
  * other drops the connection the settings named.
  */
 function requestOf(
@@ -248,21 +248,21 @@ function requestOf(
 
 type SyncSettingsDialogProps = {
   open: boolean;
-  /** The project's settings as the server returned them. */
+  /** The namespace's settings as the server returned them. */
   config: SyncConfig | undefined;
   /** Why the settings could not be read. */
   configError: unknown;
   onRetry: () => void;
   remoteNode: string;
-  /** The display name of the project the settings belong to, or empty
-   * while projects are off. */
-  projectName: string;
+  /** The display name of the namespace the settings belong to, or empty
+   * while namespaces are off. */
+  namespaceName: string;
   onClose: () => void;
   onSaved: (config: SyncConfig) => void;
 };
 
 /**
- * Edits the Git sync settings of a project.
+ * Edits the Git sync settings of a namespace.
  * Credentials are write-only: the dialog shows only whether each is set,
  * keeps it unless the admin types a new one, and removes it on request. A
  * refused save keeps the dialog open with the server's reason.
@@ -273,7 +273,7 @@ export function SyncSettingsDialog({
   configError,
   onRetry,
   remoteNode,
-  projectName,
+  namespaceName,
   onClose,
   onSaved,
 }: SyncSettingsDialogProps): React.ReactElement {
@@ -317,10 +317,10 @@ export function SyncSettingsDialog({
             {setup ? ts('Set up Git sync') : ts('Git sync settings')}
           </DialogTitle>
           <DialogDescription>
-            {projectName
+            {namespaceName
               ? ts(
-                  'Syncs the DAGs and Wiki pages of {project} with a Git repository. A save takes effect at once, and credentials are stored encrypted.',
-                  { project: projectName }
+                  'Syncs the DAGs and Wiki pages of {namespace} with a Git repository. A save takes effect at once, and credentials are stored encrypted.',
+                  { namespace: namespaceName }
                 )
               : ts(
                   'Syncs DAGs and Wiki pages with a Git repository. A save takes effect at once, and credentials are stored encrypted.'
@@ -357,7 +357,7 @@ function SettingsForm({
   const [reached, setReached] = React.useState(false);
 
   // git_sync in config.yaml or its environment variables set the default
-  // project's settings, which the form then shows without letting them
+  // namespace's settings, which the form then shows without letting them
   // change.
   const fromConfig = config.source === SyncConfigResponseSource.config;
   const setup = !config.repository;
@@ -368,7 +368,7 @@ function SettingsForm({
 
   // The GitHub accounts of Dagu Cloud, read again when the window regains
   // focus after one was linked in Dagu Console. A server that cannot hold
-  // them, without projects or connections, offers no GitHub.
+  // them, without namespaces or connections, offers no GitHub.
   const {
     data: github,
     error: githubError,
@@ -474,7 +474,7 @@ function SettingsForm({
     setSaving(true);
     setError(null);
     try {
-      // The account becomes a connection of the project first, one that
+      // The account becomes a connection of the namespace first, one that
       // writes when the sync publishes. A sync turned off asks Dagu Cloud
       // nothing: it names the account's connection, or, without one, keeps
       // the stored connection. So does a sync that keeps its connection

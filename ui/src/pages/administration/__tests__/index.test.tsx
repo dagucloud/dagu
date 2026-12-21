@@ -8,9 +8,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import {
-  ProjectProvider,
-  type ProjectContextValue,
-} from '@/contexts/ProjectContext';
+  NamespaceProvider,
+  type NamespaceContextValue,
+} from '@/contexts/NamespaceContext';
 import AdministrationPage from '..';
 
 const config = {
@@ -20,26 +20,26 @@ const config = {
 
 function renderPage(
   configOverride: Partial<Config> = {},
-  projectsEnabled = false
+  namespacesEnabled = false
 ) {
   const setTitle = vi.fn();
-  const projects = {
-    enabled: projectsEnabled,
-    projects: [],
+  const namespaces = {
+    enabled: namespacesEnabled,
+    namespaces: [],
     loaded: true,
     error: null,
-    project: projectsEnabled ? 'default' : '',
-    selectProject: vi.fn(),
+    namespace: namespacesEnabled ? 'default' : '',
+    selectNamespace: vi.fn(),
     refresh: vi.fn(),
-  } satisfies ProjectContextValue;
+  } satisfies NamespaceContextValue;
 
   render(
     <MemoryRouter>
       <ConfigContext.Provider value={{ ...config, ...configOverride }}>
         <AppBarContext.Provider value={{ setTitle } as never}>
-          <ProjectProvider value={projects}>
+          <NamespaceProvider value={namespaces}>
             <AdministrationPage />
-          </ProjectProvider>
+          </NamespaceProvider>
         </AppBarContext.Provider>
       </ConfigContext.Provider>
     </MemoryRouter>
@@ -83,16 +83,16 @@ describe('AdministrationPage', () => {
     expect(setTitle).toHaveBeenCalledWith('Administration');
   });
 
-  it('links the projects page only while projects are on', () => {
+  it('links the namespaces page only while namespaces are on', () => {
     renderPage({}, true);
-    expect(screen.getByRole('link', { name: /^projects/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /^namespaces/i })).toHaveAttribute(
       'href',
-      '/projects'
+      '/namespaces'
     );
   });
 
-  it('leaves the projects page out while projects are off', () => {
+  it('leaves the namespaces page out while namespaces are off', () => {
     renderPage();
-    expect(screen.queryByRole('link', { name: /^projects/i })).toBeNull();
+    expect(screen.queryByRole('link', { name: /^namespaces/i })).toBeNull();
   });
 });

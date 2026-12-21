@@ -81,13 +81,13 @@ func TestWebhookRunsQueuedInQueuesFromParams(t *testing.T) {
 	assert.Equal(t, 2, queued)
 }
 
-// The relay the scheduler holds takes the public webhooks of every project
+// The relay the scheduler holds takes the public webhooks of every namespace
 // it schedules, once the units that start with it have started, and a
-// delivery to a project's webhook queues the run in that project. A
-// project whose webhooks cannot be read keeps its URLs as last read, as
+// delivery to a namespace's webhook queues the run in that namespace. A
+// namespace whose webhooks cannot be read keeps its URLs as last read, as
 // does one whose unit stops while the registry holds it; one the registry
 // drops leaves the relay's set.
-func TestPublicWebhooksOfEveryProject(t *testing.T) {
+func TestPublicWebhooksOfEveryNamespace(t *testing.T) {
 	t.Parallel()
 	f := newIdleUnitsFixture(t, 0)
 	report := &auth.Webhook{ID: "d1", DAGName: "report", Public: &auth.WebhookPublic{Token: "t1"}}
@@ -110,9 +110,9 @@ func TestPublicWebhooksOfEveryProject(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		require.FailNow(t, "not ready once the units started")
 	}
-	every := newProjectWebhooks(f.process)
+	every := newNamespaceWebhooks(f.process)
 
-	// Until a project's webhooks were read once, the relay keeps its set.
+	// Until a namespace's webhooks were read once, the relay keeps its set.
 	weatherHooks.fail(errors.New("unreadable record"))
 	_, err := every.ListComplete(context.Background())
 	require.Error(t, err)
@@ -128,9 +128,9 @@ func TestPublicWebhooksOfEveryProject(t *testing.T) {
 	weatherHooks.fail(errors.New("unreadable record"))
 	all, err = every.ListComplete(context.Background())
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []*auth.Webhook{report, forecast}, all, "an unreadable project keeps its URLs")
+	assert.ElementsMatch(t, []*auth.Webhook{report, forecast}, all, "an unreadable namespace keeps its URLs")
 	found, err = every.GetByID(context.Background(), "d1")
-	require.NoError(t, err, "an unreadable project hides no other project's webhook")
+	require.NoError(t, err, "an unreadable namespace hides no other namespace's webhook")
 	assert.Same(t, report, found)
 	weatherHooks.fail(nil)
 
@@ -141,7 +141,7 @@ func TestPublicWebhooksOfEveryProject(t *testing.T) {
 	require.True(t, ok)
 	queued, err := unit.stores.QueueStore.Len(context.Background(), dag.ProcGroup())
 	require.NoError(t, err)
-	assert.Equal(t, 1, queued, "the run waits in the project's queue")
+	assert.Equal(t, 1, queued, "the run waits in the namespace's queue")
 	queued, err = every.Queued(context.Background(), forecast, dag)
 	require.NoError(t, err)
 	assert.Equal(t, 1, queued)
@@ -156,9 +156,9 @@ func TestPublicWebhooksOfEveryProject(t *testing.T) {
 	assert.ErrorIs(t, every.Enqueue(context.Background(), forecast, dag, "delivery-2", ""), publicwebhook.ErrUnavailable,
 		"a stopping unit takes no more deliveries; they wait at the relay")
 
-	// A registered project whose unit stopped, here for its missing DAG
+	// A registered namespace whose unit stopped, here for its missing DAG
 	// directory, keeps its URLs, and its deliveries wait.
-	require.NoError(t, os.RemoveAll(filepath.Join(f.cfg.Paths.ProjectsDir, weather.Name)))
+	require.NoError(t, os.RemoveAll(filepath.Join(f.cfg.Paths.NamespacesDir, weather.Name)))
 	require.Eventually(t, func() bool { return !f.units.isRunning(weather.ID) }, 5*time.Second, 10*time.Millisecond)
 	all, err = every.ListComplete(context.Background())
 	require.NoError(t, err)
@@ -166,7 +166,7 @@ func TestPublicWebhooksOfEveryProject(t *testing.T) {
 	_, err = every.GetByID(context.Background(), "w1")
 	assert.ErrorIs(t, err, publicwebhook.ErrUnavailable)
 
-	// Marked deleting, which a delete may undo, the project keeps its URLs
+	// Marked deleting, which a delete may undo, the namespace keeps its URLs
 	// and its deliveries wait; dropped from the registry, it leaves the set.
 	deleting := weather
 	deleting.Deleting = true
@@ -185,10 +185,10 @@ func TestPublicWebhooksOfEveryProject(t *testing.T) {
 	assert.ErrorIs(t, err, auth.ErrWebhookNotFound)
 }
 
-// A delivery to a project marked deleting queues nothing, even before the
+// A delivery to a namespace marked deleting queues nothing, even before the
 // relay's next read of the webhooks; it waits, since the delete may be
 // refused.
-func TestPublicWebhooksHoldADeletingProject(t *testing.T) {
+func TestPublicWebhooksHoldADeletingNamespace(t *testing.T) {
 	t.Parallel()
 	f := newIdleUnitsFixture(t, 0)
 	forecast := &auth.Webhook{ID: "w1", DAGName: "forecast", Public: &auth.WebhookPublic{Token: "t2"}}
@@ -199,7 +199,7 @@ func TestPublicWebhooksHoldADeletingProject(t *testing.T) {
 	f.startUnits(t)
 	f.registry.show(f.defaults, weather)
 	f.requireRunning(t, weather.ID)
-	every := newProjectWebhooks(f.process)
+	every := newNamespaceWebhooks(f.process)
 	_, err := every.ListComplete(context.Background())
 	require.NoError(t, err)
 
@@ -209,10 +209,10 @@ func TestPublicWebhooksHoldADeletingProject(t *testing.T) {
 	assert.ErrorIs(t, every.Enqueue(context.Background(), forecast, &ir.DAG{Name: "forecast"}, "delivery-1", ""), publicwebhook.ErrUnavailable)
 }
 
-// A registered project whose unit has not run since the scheduler
+// A registered namespace whose unit has not run since the scheduler
 // started holds back the relay's set, which would otherwise drop what
 // waits for its URLs; a missing one does not.
-func TestPublicWebhooksWaitForEveryProject(t *testing.T) {
+func TestPublicWebhooksWaitForEveryNamespace(t *testing.T) {
 	t.Parallel()
 	f := newIdleUnitsFixture(t, 0)
 	f.process.webhooks = &fakeWebhooks{}
@@ -222,18 +222,18 @@ func TestPublicWebhooksWaitForEveryProject(t *testing.T) {
 	f.writeDAG(t, sim, "auction")
 	f.registry.show(f.defaults, sim)
 	f.awaitPasses(t, 1)
-	every := newProjectWebhooks(f.process)
+	every := newNamespaceWebhooks(f.process)
 
 	_, err := every.ListComplete(context.Background())
 	assert.Error(t, err)
 
-	require.NoError(t, os.RemoveAll(filepath.Join(f.cfg.Paths.ProjectsDir, sim.Name)))
+	require.NoError(t, os.RemoveAll(filepath.Join(f.cfg.Paths.NamespacesDir, sim.Name)))
 	f.awaitPasses(t, 2)
 	_, err = every.ListComplete(context.Background())
 	assert.NoError(t, err)
 }
 
-// fakeWebhooks is a project's webhooks.
+// fakeWebhooks is a namespace's webhooks.
 type fakeWebhooks struct {
 	list []*auth.Webhook
 	mu   sync.Mutex
@@ -269,19 +269,19 @@ func (w *fakeWebhooks) GetByID(_ context.Context, id string) (*auth.Webhook, err
 	return nil, auth.ErrWebhookNotFound
 }
 
-// A delivery records its run's events in the project of the webhook.
-func TestPublicWebhookEventsInTheWebhooksProject(t *testing.T) {
+// A delivery records its run's events in the namespace of the webhook.
+func TestPublicWebhookEventsInTheWebhooksNamespace(t *testing.T) {
 	t.Parallel()
 	root, unit := eventstore.New(nil), eventstore.New(nil)
 	source := eventstore.Source{Service: "scheduler"}
 	ctx := eventstore.WithContext(context.Background(), root, source)
 
-	service, got, ok := eventstore.FromContext(inProjectEvents(ctx, &Scheduler{events: unit}))
+	service, got, ok := eventstore.FromContext(inNamespaceEvents(ctx, &Scheduler{events: unit}))
 	require.True(t, ok)
 	assert.Same(t, unit, service)
 	assert.Equal(t, source.Service, got.Service)
-	_, _, ok = eventstore.FromContext(inProjectEvents(ctx, &Scheduler{}))
-	assert.False(t, ok, "a project without an event store records none in another")
+	_, _, ok = eventstore.FromContext(inNamespaceEvents(ctx, &Scheduler{}))
+	assert.False(t, ok, "a namespace without an event store records none in another")
 }
 
 // Stopping the relay waits until it has stopped, so it sends no set after

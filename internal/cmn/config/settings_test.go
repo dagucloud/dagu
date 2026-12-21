@@ -85,17 +85,17 @@ func TestSettingsAutomaticEnv(t *testing.T) {
 	assert.Equal(t, Setting{Key: "metrics", Value: "public", Source: "env:DAGU_METRICS"}, settings["metrics"])
 }
 
-// Keys for projects stay out of the report while projects are off, so the
+// Keys for namespaces stay out of the report while namespaces are off, so the
 // report reads as it does without them.
-func TestSettingsProjectKeys(t *testing.T) {
+func TestSettingsNamespaceKeys(t *testing.T) {
 	t.Run("Off", func(t *testing.T) {
 		settings := loadSettings(t, "")
-		assert.NotContains(t, settings, "paths.projects_dir")
+		assert.NotContains(t, settings, "paths.namespaces_dir")
 	})
 
 	t.Run("On", func(t *testing.T) {
-		settings := loadSettings(t, "experimental_projects: true\npaths:\n  projects_dir: /srv/projects\n")
-		assert.Equal(t, Setting{Key: "paths.projects_dir", Value: "/srv/projects", Source: SourceFile}, settings["paths.projects_dir"])
+		settings := loadSettings(t, "experimental_namespaces: true\npaths:\n  namespaces_dir: /srv/namespaces\n")
+		assert.Equal(t, Setting{Key: "paths.namespaces_dir", Value: "/srv/namespaces", Source: SourceFile}, settings["paths.namespaces_dir"])
 	})
 }
 

@@ -1978,7 +1978,7 @@ func TestTopicErrorsBeyondBufferCloseStream(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { mux.removeSession(result.session) })
 
-	data := []byte(`{"topic":"dag:etl","code":"invalid_project","message":"project \"a\" not found"}`)
+	data := []byte(`{"topic":"dag:etl","code":"invalid_namespace","message":"namespace \"a\" not found"}`)
 	result.session.enqueueTopicError(data)
 	require.False(t, result.session.isClosed(), "an error within the buffer is kept")
 	for range 1024 / len(data) {

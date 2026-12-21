@@ -54,8 +54,8 @@ type pendingRetry struct {
 
 func newLocalChatResumer(ctx *Context, run func(context.Context, launcher.CmdSpec) error) *localChatResumer {
 	builder := launcher.NewSubCmdBuilder(ctx.Config)
-	if name := ctx.DAGRunMgr.Project(); name != "" {
-		builder = builder.ForProject(name)
+	if name := ctx.DAGRunMgr.Namespace(); name != "" {
+		builder = builder.ForNamespace(name)
 	}
 	return &localChatResumer{ctx: ctx, builder: builder, run: run}
 }

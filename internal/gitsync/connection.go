@@ -11,7 +11,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 )
 
@@ -22,12 +22,12 @@ type connectionTokens interface {
 }
 
 // DefaultConnectionOwner returns the owner of the connections that the
-// default project's git sync authenticates with: the default project while
-// projects are on, and otherwise the global workspace, which holds the
+// default namespace's git sync authenticates with: the default namespace while
+// namespaces are on, and otherwise the global workspace, which holds the
 // connections of DAGs without a workspace label.
 func DefaultConnectionOwner(cfg *config.Config) string {
-	if cfg.ProjectsEnabled {
-		return project.DefaultName
+	if cfg.NamespacesEnabled {
+		return namespace.DefaultName
 	}
 	return secret.GlobalWorkspace
 }

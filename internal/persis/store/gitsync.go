@@ -27,7 +27,7 @@ var (
 	}
 )
 
-// GitSyncStore keeps a project's git sync settings. Its token, SSH key, and
+// GitSyncStore keeps a namespace's git sync settings. Its token, SSH key, and
 // SSH key passphrase are stored encrypted with the server's key.
 type GitSyncStore struct {
 	rec *SingleRecord[gitSyncRecord]
@@ -111,7 +111,7 @@ func (s *GitSyncStore) Get(ctx context.Context) (*gitsync.Config, error) {
 }
 
 // Save replaces the stored settings with cfg. SSHKeyPath is not stored: a
-// project's SSH key is kept in the store, not read from the server's disk.
+// namespace's SSH key is kept in the store, not read from the server's disk.
 // It refuses a repository URL that carries credentials, which would be
 // stored in plain text: user information in an HTTP or HTTPS URL, which
 // may be a token, or a password in any other URL.

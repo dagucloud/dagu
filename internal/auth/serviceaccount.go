@@ -59,9 +59,9 @@ type ServiceAccount struct {
 	// WorkspaceAccess restricts access to selected workspaces.
 	// Nil is treated as all workspaces.
 	WorkspaceAccess *WorkspaceAccess `json:"workspace_access,omitempty"`
-	// ProjectGrants give roles in single projects. Role applies to every
-	// project.
-	ProjectGrants []ProjectGrant `json:"project_grants,omitempty"`
+	// NamespaceGrants give roles in single namespaces. Role applies to every
+	// namespace.
+	NamespaceGrants []NamespaceGrant `json:"namespace_grants,omitempty"`
 	// Disabled stops every key of the account.
 	Disabled bool `json:"disabled,omitempty"`
 	// ManagedBy is set when something besides the UI and API manages the

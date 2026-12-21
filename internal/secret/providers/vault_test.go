@@ -208,6 +208,31 @@ func TestVaultResolver_Resolve(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "deep-secret", value)
 	})
+
+	t.Run("KV_V2_SoftDeletedSecret", func(t *testing.T) {
+		mockClient := &MockVaultClient{
+			ReadFunc: func(_ context.Context, _ string) (map[string]any, error) {
+				return map[string]any{
+					"data": nil,
+					"metadata": map[string]any{
+						"deletion_time": "2026-01-01T00:00:00Z",
+						"destroyed":     false,
+						"version":       1,
+					},
+				}, nil
+			},
+		}
+
+		resolver := &vaultResolver{client: mockClient}
+
+		// The field "data" must not resolve to the envelope's null data.
+		_, err := resolver.Resolve(ctx, secretref.Ref{
+			Name:     "DATA_FIELD",
+			Provider: "vault",
+			Key:      "kv/data/app/data",
+		})
+		assert.ErrorContains(t, err, "deleted or destroyed")
+	})
 }
 
 func TestVaultResolver_Concurrency(t *testing.T) {
@@ -523,4 +548,34 @@ func TestVaultResolver_CheckAccessibility_UsesMergedSettingsPath(t *testing.T) {
 		address: "https://vault.example.com",
 		token:   "override-token",
 	}, created[0])
+}
+
+func TestVaultResolver_CanceledContext(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		hits.Add(1)
+	}))
+	defer server.Close()
+
+	ref := secretref.Ref{
+		Name:     "DB_PASSWORD",
+		Provider: "vault",
+		Key:      "kv/data/app/password",
+		Options: map[string]string{
+			"vault_address": server.URL,
+			"vault_token":   "test-token",
+		},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	resolver := &vaultResolver{}
+	_, err := resolver.Resolve(ctx, ref)
+	require.ErrorIs(t, err, context.Canceled)
+
+	err = resolver.CheckAccessibility(ctx, ref)
+	require.ErrorIs(t, err, context.Canceled)
+
+	assert.Zero(t, hits.Load(), "canceled context must not send requests to Vault")
 }

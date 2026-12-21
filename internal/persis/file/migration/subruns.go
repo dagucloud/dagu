@@ -18,17 +18,17 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
-	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 // subRunMovePlanner returns the planner of the moves that put the logs and
 // artifacts of each v2 sub-DAG run beside its record. A sub-DAG run's
 // record lies in its root run's directory, which moved to the root DAG's
-// project, while its logs and artifacts moved by the sub-DAG's name. When
-// the two DAGs are in different projects, the record's project reads the
+// namespace, while its logs and artifacts moved by the sub-DAG's name. When
+// the two DAGs are in different namespaces, the record's namespace reads the
 // sub-DAG run's logs and artifacts under its own directories, where they are
 // not. Each such directory moves there, found by the path the record names.
 func subRunMovePlanner(cfg *config.Config) func(context.Context) ([]move, error) {
@@ -72,23 +72,23 @@ func subRunMovePlanner(cfg *config.Config) func(context.Context) ([]move, error)
 	}
 }
 
-// v2RunHolders returns the paths of the projects that hold runs from v2:
-// the default project and each migrated one. It returns only the default
-// project's when no project was migrated.
-func v2RunHolders(ctx context.Context, cfg *config.Config) ([]config.ProjectPaths, error) {
-	projects, err := projectregistry.New(cfg.Paths.DataDir).List(ctx)
+// v2RunHolders returns the paths of the namespaces that hold runs from v2:
+// the default namespace and each migrated one. It returns only the default
+// namespace's when no namespace was migrated.
+func v2RunHolders(ctx context.Context, cfg *config.Config) ([]config.NamespacePaths, error) {
+	namespaces, err := namespaceregistry.New(cfg.Paths.DataDir).List(ctx)
 	if err != nil {
 		return nil, err
 	}
-	names := []string{project.DefaultName}
-	for _, p := range projects {
+	names := []string{namespace.DefaultName}
+	for _, p := range namespaces {
 		if p.MigratedFrom != "" {
 			names = append(names, p.Name)
 		}
 	}
-	holders := make([]config.ProjectPaths, 0, len(names))
+	holders := make([]config.NamespacePaths, 0, len(names))
 	for _, name := range names {
-		paths, err := cfg.ProjectPaths(name)
+		paths, err := cfg.NamespacePaths(name)
 		if err != nil {
 			return nil, err
 		}
@@ -283,11 +283,11 @@ func artifactUnit(artifactDir, path string, status *ir.DAGRunStatus) string {
 var legacyArtifactYear = regexp.MustCompile(`^[0-9]{4}$`)
 
 // appendStrayArtifact adds the moves of the artifact directory of the run of
-// status at path, and of its sidecar, when they lie in another project's
+// status at path, and of its sidecar, when they lie in another namespace's
 // artifact directory instead of holder's.
 func appendStrayArtifact(
-	moves []move, seen map[string]struct{}, holder config.ProjectPaths, path string,
-	status *ir.DAGRunStatus, others []config.ProjectPaths,
+	moves []move, seen map[string]struct{}, holder config.NamespacePaths, path string,
+	status *ir.DAGRunStatus, others []config.NamespacePaths,
 ) ([]move, error) {
 	rel := artifactUnit(holder.ArtifactDir, path, status)
 	if rel == "" {
@@ -326,7 +326,7 @@ func appendStray(moves []move, seen map[string]struct{}, holderDir, rel string, 
 			continue
 		}
 		from := filepath.Join(dir, rel)
-		// Records of two projects may name one path, as when two root runs
+		// Records of two namespaces may name one path, as when two root runs
 		// share a run ID; the path moves once, for the first record.
 		if _, ok := seen[planKey(from)]; ok {
 			return moves, "", nil
@@ -343,7 +343,7 @@ func appendStray(moves []move, seen map[string]struct{}, holderDir, rel string, 
 	return moves, "", nil
 }
 
-func logDirs(paths []config.ProjectPaths) []string {
+func logDirs(paths []config.NamespacePaths) []string {
 	dirs := make([]string, len(paths))
 	for i, p := range paths {
 		dirs[i] = p.LogDir
@@ -351,7 +351,7 @@ func logDirs(paths []config.ProjectPaths) []string {
 	return dirs
 }
 
-func artifactDirs(paths []config.ProjectPaths) []string {
+func artifactDirs(paths []config.NamespacePaths) []string {
 	dirs := make([]string, len(paths))
 	for i, p := range paths {
 		dirs[i] = p.ArtifactDir

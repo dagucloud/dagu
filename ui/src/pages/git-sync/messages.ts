@@ -10,8 +10,8 @@ export const gitSyncMessages = defineMessages({
     'Git sync settings': 'Git sync settings',
     'Syncs DAGs and Wiki pages with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
       'Syncs DAGs and Wiki pages with a Git repository. A save takes effect at once, and credentials are stored encrypted.',
-    'Syncs the DAGs and Wiki pages of {project} with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
-      'Syncs the DAGs and Wiki pages of {project} with a Git repository. A save takes effect at once, and credentials are stored encrypted.',
+    'Syncs the DAGs and Wiki pages of {namespace} with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
+      'Syncs the DAGs and Wiki pages of {namespace} with a Git repository. A save takes effect at once, and credentials are stored encrypted.',
     'Enter the repository URL.': 'Enter the repository URL.',
     'Enter a branch.': 'Enter a branch.',
     'Enter a token to sync.': 'Enter a token to sync.',
@@ -51,7 +51,7 @@ export const gitSyncMessages = defineMessages({
       'The settings are saved, with a warning',
     'Git sync settings saved': 'Git sync settings saved',
     'Git sync is off': 'Git sync is off',
-    'Git sync is off for {project}': 'Git sync is off for {project}',
+    'Git sync is off for {namespace}': 'Git sync is off for {namespace}',
     '{setting} in the server’s {file} or the {variables} environment variables set these settings. Change them there, or remove them to set them here.':
       '{setting} in the server’s {file} or the {variables} environment variables set these settings. Change them there, or remove them to set them here.',
     '{setting} in the server’s {file} or the {variables} environment variables turn Git sync off. Turn it on there, or remove them to set it up here.':
@@ -155,6 +155,8 @@ export const gitSyncMessages = defineMessages({
       'Not in the repository yet. Publish it to add it.',
     'Changed here and in the repository by {author} at {commit}':
       'Changed here and in the repository by {author} at {commit}',
+    'Deleted here and changed in the repository by {author} at {commit}':
+      'Deleted here and changed in the repository by {author} at {commit}',
     someone: 'someone',
     earlier: 'earlier',
     'Deleted here {time}. The repository still has it.':
@@ -191,8 +193,8 @@ export const gitSyncMessages = defineMessages({
     'Git sync settings': 'Git 同步设置',
     'Syncs DAGs and Wiki pages with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
       '将 DAG 和 Wiki 页面与 Git 仓库同步。保存后立即生效，凭据会加密存储。',
-    'Syncs the DAGs and Wiki pages of {project} with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
-      '将 {project} 的 DAG 和 Wiki 页面与 Git 仓库同步。保存后立即生效，凭据会加密存储。',
+    'Syncs the DAGs and Wiki pages of {namespace} with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
+      '将 {namespace} 的 DAG 和 Wiki 页面与 Git 仓库同步。保存后立即生效，凭据会加密存储。',
     'Enter the repository URL.': '请输入仓库 URL。',
     'Enter a branch.': '请输入分支。',
     'Enter a token to sync.': '同步需要令牌，请输入。',
@@ -230,7 +232,7 @@ export const gitSyncMessages = defineMessages({
     'The settings are saved, with a warning': '设置已保存，但有一条警告',
     'Git sync settings saved': 'Git 同步设置已保存',
     'Git sync is off': 'Git 同步已关闭',
-    'Git sync is off for {project}': '{project} 的 Git 同步已关闭',
+    'Git sync is off for {namespace}': '{namespace} 的 Git 同步已关闭',
     '{setting} in the server’s {file} or the {variables} environment variables set these settings. Change them there, or remove them to set them here.':
       '这些设置由服务器 {file} 中的 {setting} 或 {variables} 环境变量决定。请在那里修改，或删除它们，即可在此处设置。',
     '{setting} in the server’s {file} or the {variables} environment variables turn Git sync off. Turn it on there, or remove them to set it up here.':
@@ -328,6 +330,8 @@ export const gitSyncMessages = defineMessages({
       '尚未在仓库中。发布即可添加。',
     'Changed here and in the repository by {author} at {commit}':
       '此处已更改，仓库中也由 {author} 在 {commit} 更改',
+    'Deleted here and changed in the repository by {author} at {commit}':
+      '此处已删除，仓库中由 {author} 在 {commit} 更改',
     someone: '某人',
     earlier: '之前',
     'Deleted here {time}. The repository still has it.':
@@ -362,8 +366,8 @@ export const gitSyncMessages = defineMessages({
     'Git sync settings': 'Git 同期の設定',
     'Syncs DAGs and Wiki pages with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
       'DAG と Wiki ページを Git リポジトリと同期します。保存するとすぐに反映され、認証情報は暗号化して保存されます。',
-    'Syncs the DAGs and Wiki pages of {project} with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
-      '{project} の DAG と Wiki ページを Git リポジトリと同期します。保存するとすぐに反映され、認証情報は暗号化して保存されます。',
+    'Syncs the DAGs and Wiki pages of {namespace} with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
+      '{namespace} の DAG と Wiki ページを Git リポジトリと同期します。保存するとすぐに反映され、認証情報は暗号化して保存されます。',
     'Enter the repository URL.': 'リポジトリの URL を入力してください。',
     'Enter a branch.': 'ブランチを入力してください。',
     'Enter a token to sync.': '同期するにはトークンを入力してください。',
@@ -403,7 +407,7 @@ export const gitSyncMessages = defineMessages({
       '設定を保存しましたが、警告があります',
     'Git sync settings saved': 'Git 同期の設定を保存しました',
     'Git sync is off': 'Git 同期はオフです',
-    'Git sync is off for {project}': '{project} の Git 同期はオフです',
+    'Git sync is off for {namespace}': '{namespace} の Git 同期はオフです',
     '{setting} in the server’s {file} or the {variables} environment variables set these settings. Change them there, or remove them to set them here.':
       'この設定はサーバーの {file} にある {setting}、または環境変数 {variables} で決まっています。そちらで変更するか、それらを削除すると、ここで設定できます。',
     '{setting} in the server’s {file} or the {variables} environment variables turn Git sync off. Turn it on there, or remove them to set it up here.':
@@ -507,6 +511,8 @@ export const gitSyncMessages = defineMessages({
       'まだリポジトリにありません。公開すると追加されます。',
     'Changed here and in the repository by {author} at {commit}':
       'ここで変更され、リポジトリでも {author} が {commit} で変更しました',
+    'Deleted here and changed in the repository by {author} at {commit}':
+      'ここで削除され、リポジトリでは {author} が {commit} で変更しました',
     someone: '誰か',
     earlier: '以前',
     'Deleted here {time}. The repository still has it.':
@@ -545,8 +551,8 @@ export const gitSyncMessages = defineMessages({
     'Git sync settings': 'Git-Sync-Einstellungen',
     'Syncs DAGs and Wiki pages with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
       'Synchronisiert DAGs und Wiki-Seiten mit einem Git-Repository. Eine Speicherung wirkt sofort, und Zugangsdaten werden verschlüsselt gespeichert.',
-    'Syncs the DAGs and Wiki pages of {project} with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
-      'Synchronisiert die DAGs und Wiki-Seiten von {project} mit einem Git-Repository. Eine Speicherung wirkt sofort, und Zugangsdaten werden verschlüsselt gespeichert.',
+    'Syncs the DAGs and Wiki pages of {namespace} with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
+      'Synchronisiert die DAGs und Wiki-Seiten von {namespace} mit einem Git-Repository. Eine Speicherung wirkt sofort, und Zugangsdaten werden verschlüsselt gespeichert.',
     'Enter the repository URL.': 'Geben Sie die URL des Repositorys ein.',
     'Enter a branch.': 'Geben Sie einen Branch ein.',
     'Enter a token to sync.':
@@ -590,7 +596,7 @@ export const gitSyncMessages = defineMessages({
       'Die Einstellungen sind gespeichert, mit einer Warnung',
     'Git sync settings saved': 'Git-Sync-Einstellungen gespeichert',
     'Git sync is off': 'Git-Sync ist aus',
-    'Git sync is off for {project}': 'Git-Sync ist für {project} aus',
+    'Git sync is off for {namespace}': 'Git-Sync ist für {namespace} aus',
     '{setting} in the server’s {file} or the {variables} environment variables set these settings. Change them there, or remove them to set them here.':
       '{setting} in der {file} des Servers oder die Umgebungsvariablen {variables} legen diese Einstellungen fest. Ändern Sie sie dort, oder entfernen Sie sie, um sie hier festzulegen.',
     '{setting} in the server’s {file} or the {variables} environment variables turn Git sync off. Turn it on there, or remove them to set it up here.':
@@ -696,6 +702,8 @@ export const gitSyncMessages = defineMessages({
       'Noch nicht im Repository. Veröffentlichen fügt die Datei hinzu.',
     'Changed here and in the repository by {author} at {commit}':
       'Hier geändert und im Repository von {author} in {commit}',
+    'Deleted here and changed in the repository by {author} at {commit}':
+      'Hier gelöscht und im Repository von {author} in {commit} geändert',
     someone: 'jemandem',
     earlier: 'früher',
     'Deleted here {time}. The repository still has it.':
@@ -736,8 +744,8 @@ export const gitSyncMessages = defineMessages({
     'Git sync settings': 'Réglages de synchronisation Git',
     'Syncs DAGs and Wiki pages with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
       'Synchronise les DAG et les pages Wiki avec un dépôt Git. Un enregistrement prend effet immédiatement, et les identifiants sont stockés chiffrés.',
-    'Syncs the DAGs and Wiki pages of {project} with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
-      'Synchronise les DAG et les pages Wiki de {project} avec un dépôt Git. Un enregistrement prend effet immédiatement, et les identifiants sont stockés chiffrés.',
+    'Syncs the DAGs and Wiki pages of {namespace} with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
+      'Synchronise les DAG et les pages Wiki de {namespace} avec un dépôt Git. Un enregistrement prend effet immédiatement, et les identifiants sont stockés chiffrés.',
     'Enter the repository URL.': 'Saisissez l’URL du dépôt.',
     'Enter a branch.': 'Saisissez une branche.',
     'Enter a token to sync.': 'Saisissez un jeton pour synchroniser.',
@@ -779,8 +787,8 @@ export const gitSyncMessages = defineMessages({
       'Les réglages sont enregistrés, avec un avertissement',
     'Git sync settings saved': 'Réglages de synchronisation Git enregistrés',
     'Git sync is off': 'La synchronisation Git est désactivée',
-    'Git sync is off for {project}':
-      'La synchronisation Git est désactivée pour {project}',
+    'Git sync is off for {namespace}':
+      'La synchronisation Git est désactivée pour {namespace}',
     '{setting} in the server’s {file} or the {variables} environment variables set these settings. Change them there, or remove them to set them here.':
       '{setting} dans le fichier {file} du serveur ou les variables d’environnement {variables} définissent ces paramètres. Modifiez-les là-bas, ou retirez-les pour les définir ici.',
     '{setting} in the server’s {file} or the {variables} environment variables turn Git sync off. Turn it on there, or remove them to set it up here.':
@@ -886,6 +894,8 @@ export const gitSyncMessages = defineMessages({
       'Pas encore dans le dépôt. Publiez-le pour l’ajouter.',
     'Changed here and in the repository by {author} at {commit}':
       'Modifié ici, et dans le dépôt par {author} dans {commit}',
+    'Deleted here and changed in the repository by {author} at {commit}':
+      'Supprimé ici, et modifié dans le dépôt par {author} dans {commit}',
     someone: 'quelqu’un',
     earlier: 'plus tôt',
     'Deleted here {time}. The repository still has it.':

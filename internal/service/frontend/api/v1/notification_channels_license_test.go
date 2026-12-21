@@ -93,18 +93,18 @@ func TestNotificationChannels_CommandChannelRequiresAdmin(t *testing.T) {
 		WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
 }
 
-// While projects are on, channels are server-wide: only admins change or
+// While namespaces are on, channels are server-wide: only admins change or
 // test them, and a developer sees a channel's name and type, never its URL
-// or a preview of it. With projects off, a developer manages channels as
+// or a preview of it. With namespaces off, a developer manages channels as
 // before.
-func TestNotificationChannels_ProjectsAdminOnly(t *testing.T) {
+func TestNotificationChannels_NamespacesAdminOnly(t *testing.T) {
 	t.Parallel()
 
-	for _, projectsOn := range []bool{true, false} {
-		t.Run(fmt.Sprintf("ProjectsOn=%t", projectsOn), func(t *testing.T) {
+	for _, namespacesOn := range []bool{true, false} {
+		t.Run(fmt.Sprintf("NamespacesOn=%t", namespacesOn), func(t *testing.T) {
 			t.Parallel()
 
-			server := setupWebhookTestServer(t, func(cfg *config.Config) { cfg.ProjectsEnabled = projectsOn })
+			server := setupWebhookTestServer(t, func(cfg *config.Config) { cfg.NamespacesEnabled = namespacesOn })
 			adminToken := getWebhookAdminToken(t, server)
 			developerToken := createRuntimeProfileUserToken(t, server, adminToken, "developer-user", "developer1", api.UserRoleDeveloper)
 			input := api.NotificationChannelInput{
@@ -114,7 +114,7 @@ func TestNotificationChannels_ProjectsAdminOnly(t *testing.T) {
 				Webhook: &api.NotificationWebhookTargetInput{Url: new("https://hooks.example.com/T000/secret")},
 			}
 			changeStatus := http.StatusCreated
-			if projectsOn {
+			if namespacesOn {
 				changeStatus = http.StatusForbidden
 			}
 			server.Client().Post("/api/v1/notification-channels", input).
@@ -138,10 +138,10 @@ func TestNotificationChannels_ProjectsAdminOnly(t *testing.T) {
 			for _, seen := range []api.NotificationChannel{list.Channels[idx], fetched} {
 				assert.Equal(t, "Ops", seen.Name)
 				assert.Equal(t, api.NotificationProviderTypeWebhook, seen.Type)
-				assert.Equal(t, !projectsOn, seen.Webhook != nil)
+				assert.Equal(t, !namespacesOn, seen.Webhook != nil)
 			}
 			for _, body := range []string{listed.Body, got.Body} {
-				assert.Equal(t, !projectsOn, strings.Contains(body, "urlPreview"), body)
+				assert.Equal(t, !namespacesOn, strings.Contains(body, "urlPreview"), body)
 				assert.NotContains(t, body, "hooks.example.com")
 			}
 			server.Client().Get("/api/v1/notification-channels/"+channel.Id).
@@ -166,9 +166,9 @@ func TestNotificationChannels_ProjectsAdminOnly(t *testing.T) {
 			require.NotNil(t, settings.Smtp)
 			assert.True(t, settings.Smtp.PasswordConfigured)
 			for _, value := range []string{"smtp.example.com", "mailer-account", "dagu@example.com"} {
-				assert.Equal(t, !projectsOn, strings.Contains(smtpBody.Body, value), value)
+				assert.Equal(t, !namespacesOn, strings.Contains(smtpBody.Body, value), value)
 			}
-			if !projectsOn {
+			if !namespacesOn {
 				return
 			}
 
@@ -186,17 +186,17 @@ func TestNotificationChannels_ProjectsAdminOnly(t *testing.T) {
 
 // A developer's test send to a saved channel, through a DAG or to the
 // channel itself, reports a failed delivery by the channel's name and type,
-// since the transport error names the channel's URL. With projects off, the
+// since the transport error names the channel's URL. With namespaces off, the
 // report keeps the cause with a URL preview. An admin still gets the error
-// itself. With projects on, only admins test a channel itself.
+// itself. With namespaces on, only admins test a channel itself.
 func TestDAGNotifications_HideChannelErrors(t *testing.T) {
 	t.Parallel()
 
-	for _, projectsOn := range []bool{true, false} {
-		t.Run(fmt.Sprintf("ProjectsOn=%t", projectsOn), func(t *testing.T) {
+	for _, namespacesOn := range []bool{true, false} {
+		t.Run(fmt.Sprintf("NamespacesOn=%t", namespacesOn), func(t *testing.T) {
 			t.Parallel()
 
-			server := setupWebhookTestServer(t, func(cfg *config.Config) { cfg.ProjectsEnabled = projectsOn })
+			server := setupWebhookTestServer(t, func(cfg *config.Config) { cfg.NamespacesEnabled = namespacesOn })
 			adminToken := getWebhookAdminToken(t, server)
 			developerToken := createRuntimeProfileUserToken(t, server, adminToken, "developer-user", "developer1", api.UserRoleDeveloper)
 			// Nothing listens on port 1, so the delivery fails in transport.
@@ -218,7 +218,7 @@ func TestDAGNotifications_HideChannelErrors(t *testing.T) {
 			createTestDAG(t, server, adminToken, "daily-report")
 
 			paths := []string{"/api/v1/dags/daily-report/notifications/test"}
-			if !projectsOn {
+			if !namespacesOn {
 				paths = append(paths, "/api/v1/notification-channels/"+channel.Id+"/test")
 			}
 			for _, path := range paths {
@@ -232,7 +232,7 @@ func TestDAGNotifications_HideChannelErrors(t *testing.T) {
 					message := *resp.Results[0].Error
 					assert.Equal(t, !hidden, strings.Contains(message, "secret-token"), "%s: %s", path, message)
 					switch {
-					case hidden && projectsOn:
+					case hidden && namespacesOn:
 						assert.Equal(t, `delivery to webhook channel "Ops" failed; see the server log`, message, path)
 					case hidden:
 						assert.True(t, strings.HasPrefix(message, `delivery to webhook channel "Ops" failed: Post "http...oken": dial tcp 127.0.0.1:1: `), "%s: %s", path, message)

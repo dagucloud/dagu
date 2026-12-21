@@ -105,7 +105,7 @@ func TestNarrowedRunsRefused(t *testing.T) {
 		nodes     []string
 		wantError string
 	}{
-		{"unknown node", "narrow.yaml", []string{"web1"}, `node "web1" is not a node of the project`},
+		{"unknown node", "narrow.yaml", []string{"web1"}, `node "web1" is not a node of the namespace`},
 		{"nothing to narrow", "plain.yaml", []string{"web01"}, "a node list narrows nothing"},
 		{"node: required with two nodes", "node_required_direct.yaml", []string{"web01", "web03"}, "starts with exactly one node, not 2"},
 		{"node: required with no node", "node_required_direct.yaml", nil, "or started with one node (--node)"},

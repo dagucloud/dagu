@@ -47,7 +47,7 @@ func TestCheckTargetNodes(t *testing.T) {
 		{name: "dag.run in a foreach body", dag: inForeach, names: []string{"web01"}, want: []string{"web01"}},
 		{name: "handler with nodes", dag: inHandler, names: []string{"web01"}, want: []string{"web01"}},
 		{name: "node: required with one node", dag: bound, names: []string{"web01", "WEB01"}, want: []string{"web01"}},
-		{name: "unknown name", dag: nodeStep, names: []string{"web1"}, wantErr: `node "web1" is not a node of the project`},
+		{name: "unknown name", dag: nodeStep, names: []string{"web1"}, wantErr: `node "web1" is not a node of the namespace`},
 		{name: "nothing to narrow", dag: plain, names: []string{"web01"}, wantErr: "has no step with nodes and no dag.run step"},
 		{name: "node: required with two nodes", dag: bound, names: []string{"web01", "db01"}, wantErr: "starts with exactly one node, not 2"},
 		{name: "node: required with no node", dag: bound, wantErr: "starts with exactly one node, not 0"},
@@ -68,7 +68,7 @@ func TestCheckTargetNodes(t *testing.T) {
 	}
 }
 
-// fixedNodes is a project of fixed nodes, read by name as the store reads
+// fixedNodes is a namespace of fixed nodes, read by name as the store reads
 // them.
 type fixedNodes []inventory.ResolvedNode
 

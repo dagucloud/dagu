@@ -65,33 +65,33 @@ func stateRefRoutingKey(ref *coordinatorv1.StateRef) string {
 	if ref == nil {
 		return "\x00"
 	}
-	return ref.GetScope() + "\x00" + ref.GetNamespace()
+	return ref.GetScope() + "\x00" + ref.GetStore()
 }
 
 func stateListRoutingKey(req *coordinatorv1.ListStateRequest) string {
 	if req == nil {
 		return "\x00"
 	}
-	return req.GetScope() + "\x00" + req.GetNamespace()
+	return req.GetScope() + "\x00" + req.GetStore()
 }
 
 type stateStoreClient struct {
-	client  StateClient
-	project *coordinatorv1.ProjectScope
-	caller  *coordinatorv1.CallerAttempt
+	client    StateClient
+	namespace *coordinatorv1.NamespaceScope
+	caller    *coordinatorv1.CallerAttempt
 }
 
 // NewStateStoreClient adapts coordinator state RPCs to the persistent state
-// store interface, for the DAG state of the project of the attempt run
-// names. The zero run addresses the default project's own DAGs.
+// store interface, for the DAG state of the namespace of the attempt run
+// names. The zero run addresses the default namespace's own DAGs.
 func NewStateStoreClient(client StateClient, run WorkerAttempt) dagrun.StateStore {
 	if client == nil {
 		return nil
 	}
 	return &stateStoreClient{
-		client:  client,
-		project: convert.ProjectScopeToProto(run.Project),
-		caller:  callerAttemptOf(run),
+		client:    client,
+		namespace: convert.NamespaceScopeToProto(run.Namespace),
+		caller:    callerAttemptOf(run),
 	}
 }
 
@@ -99,7 +99,7 @@ func (s *stateStoreClient) Get(ctx context.Context, ref dagrun.StateRef) (*dagru
 	if err := ref.Validate(); err != nil {
 		return nil, err
 	}
-	resp, err := s.client.GetState(ctx, &coordinatorv1.GetStateRequest{Ref: stateRefToProto(ref), Project: s.project, Caller: s.caller})
+	resp, err := s.client.GetState(ctx, &coordinatorv1.GetStateRequest{Ref: stateRefToProto(ref), Namespace: s.namespace, Caller: s.caller})
 	if err != nil {
 		return nil, stateClientError(err)
 	}
@@ -122,7 +122,7 @@ func (s *stateStoreClient) Put(ctx context.Context, ref dagrun.StateRef, value j
 		Value:      append([]byte(nil), normalized...),
 		CreateOnly: opts.CreateOnly,
 		UpdatedBy:  stateUpdateSourceToProto(opts.UpdatedBy),
-		Project:    s.project,
+		Namespace:  s.namespace,
 		Caller:     s.caller,
 	}
 	if opts.ExpectedVersion != nil {
@@ -140,7 +140,7 @@ func (s *stateStoreClient) Delete(ctx context.Context, ref dagrun.StateRef) (boo
 	if err := ref.Validate(); err != nil {
 		return false, err
 	}
-	resp, err := s.client.DeleteState(ctx, &coordinatorv1.DeleteStateRequest{Ref: stateRefToProto(ref), Project: s.project, Caller: s.caller})
+	resp, err := s.client.DeleteState(ctx, &coordinatorv1.DeleteStateRequest{Ref: stateRefToProto(ref), Namespace: s.namespace, Caller: s.caller})
 	if err != nil {
 		return false, stateClientError(err)
 	}
@@ -154,10 +154,10 @@ func (s *stateStoreClient) List(ctx context.Context, opts dagrun.StateListOption
 	limit := int32(opts.Limit) //nolint:gosec // ListOptions.Validate bounds-checks limit for the proto field.
 	resp, err := s.client.ListState(ctx, &coordinatorv1.ListStateRequest{
 		Scope:     string(opts.Scope),
-		Namespace: opts.Namespace,
+		Store:     opts.Store,
 		KeyPrefix: opts.KeyPrefix,
 		Limit:     limit,
-		Project:   s.project,
+		Namespace: s.namespace,
 		Caller:    s.caller,
 	})
 	if err != nil {

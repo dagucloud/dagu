@@ -4,6 +4,7 @@
 package backoff
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -103,6 +104,19 @@ func TestJitterFunc(t *testing.T) {
 			jitterFunc := NewJitterFunc(jt)
 			result := jitterFunc(-100 * time.Millisecond)
 			assert.Equal(t, time.Duration(0), result, "JitterType %d should return 0 for negative interval", jt)
+		}
+	})
+
+	t.Run("MaxDuration", func(t *testing.T) {
+		// The largest Duration must stay in range instead of panicking or
+		// wrapping negative.
+		interval := time.Duration(math.MaxInt64)
+		fullJitter := NewJitterFunc(FullJitter)
+		halfJitter := NewJitterFunc(Jitter)
+
+		for range 20 {
+			assert.GreaterOrEqual(t, fullJitter(interval), time.Duration(0))
+			assert.GreaterOrEqual(t, halfJitter(interval), interval/2)
 		}
 	})
 }

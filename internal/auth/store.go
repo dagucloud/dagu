@@ -158,10 +158,10 @@ type UserStore interface {
 	// Count returns the total number of users.
 	Count(ctx context.Context) (int64, error)
 
-	// RemoveProjectGrants removes every user's grant on the project with
+	// RemoveNamespaceGrants removes every user's grant on the namespace with
 	// the given ID. Each user changes only as read last, so an account
 	// change made meanwhile is kept.
-	RemoveProjectGrants(ctx context.Context, projectID string) error
+	RemoveNamespaceGrants(ctx context.Context, namespaceID string) error
 }
 
 // UserPatch contains independently updateable account fields.
@@ -169,10 +169,10 @@ type UserPatch struct {
 	Username        *string
 	Role            *Role
 	WorkspaceAccess *WorkspaceAccess
-	// ProjectGrants, when non-nil, replaces the user's project grants.
-	ProjectGrants *[]ProjectGrant
-	PasswordHash  *string
-	IsDisabled    *bool
+	// NamespaceGrants, when non-nil, replaces the user's namespace grants.
+	NamespaceGrants *[]NamespaceGrant
+	PasswordHash    *string
+	IsDisabled      *bool
 }
 
 // AuthorizationSyncResult describes an atomic authorization synchronization.
@@ -185,23 +185,23 @@ type AuthorizationSyncResult struct {
 	PreviousRole Role
 	// PreviousWorkspaceAccess is the workspace policy observed immediately before synchronization.
 	PreviousWorkspaceAccess *WorkspaceAccess
-	// PreviousProjectGrants are the project grants observed immediately before synchronization.
-	PreviousProjectGrants []ProjectGrant
+	// PreviousNamespaceGrants are the namespace grants observed immediately before synchronization.
+	PreviousNamespaceGrants []NamespaceGrant
 }
 
 // AuthorizationSyncUserStore atomically synchronizes externally managed authorization.
 type AuthorizationSyncUserStore interface {
 	UserStore
 
-	// SyncAuthorization updates role and, when non-nil, workspace access and project grants
-	// on an enabled user. Project grants compare without regard to order.
+	// SyncAuthorization updates role and, when non-nil, workspace access and namespace grants
+	// on an enabled user. Namespace grants compare without regard to order.
 	// It returns the current user and the authorization state observed under the same lock.
 	SyncAuthorization(
 		ctx context.Context,
 		id string,
 		role Role,
 		workspaceAccess *WorkspaceAccess,
-		projectGrants *[]ProjectGrant,
+		namespaceGrants *[]NamespaceGrant,
 	) (AuthorizationSyncResult, error)
 }
 
@@ -239,19 +239,19 @@ type APIKeyStore interface {
 	// UpdateLastUsed records recent API key use without persisting more than once per minute.
 	UpdateLastUsed(ctx context.Context, id string) error
 
-	// CopyServiceAccount sets the role, workspace access, project grants,
+	// CopyServiceAccount sets the role, workspace access, namespace grants,
 	// and service account name of key id to those of account, keeping its
 	// other fields as stored. A write by another process meanwhile is kept.
 	// Returns ErrAPIKeyNotFound if the API key does not exist.
 	CopyServiceAccount(ctx context.Context, id string, account *ServiceAccount) error
 
-	// RemoveProjectGrants removes every key's grant on the project with the
-	// given ID, and deletes each key left with no role: no project grant
+	// RemoveNamespaceGrants removes every key's grant on the namespace with the
+	// given ID, and deletes each key left with no role: no namespace grant
 	// and no server-wide role. A service-account key for whose account
 	// hasAccount reports true is not deleted, since its account decides its
 	// access. Each key changes only as read last, so a change made
 	// meanwhile is kept, and a key it gave another role stays.
-	RemoveProjectGrants(ctx context.Context, projectID string, hasAccount func(accountID string) bool) error
+	RemoveNamespaceGrants(ctx context.Context, namespaceID string, hasAccount func(accountID string) bool) error
 }
 
 // ServiceAccountStore defines the interface for service account persistence
@@ -316,9 +316,9 @@ type ServiceAccountStore interface {
 	// Returns ErrServiceAccountNotFound if the account does not exist.
 	Delete(ctx context.Context, id string, deleteKeys func(ctx context.Context, accountID string) error) error
 
-	// RemoveProjectGrants removes every account's grant on the project with
+	// RemoveNamespaceGrants removes every account's grant on the namespace with
 	// the given ID, and deletes each account left with no role, as
-	// APIKeyStore.RemoveProjectGrants defines it. It deletes such an
+	// APIKeyStore.RemoveNamespaceGrants defines it. It deletes such an
 	// account only after deleteKeys has deleted the account's keys, and
 	// keeps the account and its grant when deleteKeys fails. deleteKeys is
 	// required, and may be called again for the same account, so it must
@@ -326,8 +326,8 @@ type ServiceAccountStore interface {
 	// of the account runs between deleteKeys and its deletion. Each account
 	// changes only as read last, so a change made meanwhile is kept. It
 	// returns the accounts it deleted, also when it fails.
-	RemoveProjectGrants(
-		ctx context.Context, projectID string, deleteKeys func(ctx context.Context, accountID string) error,
+	RemoveNamespaceGrants(
+		ctx context.Context, namespaceID string, deleteKeys func(ctx context.Context, accountID string) error,
 	) ([]ServiceAccount, error)
 }
 

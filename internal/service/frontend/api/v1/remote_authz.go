@@ -57,6 +57,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"PreviewCalendar":                 remoteNodeAccessRead,
 	"GetDAGRunActivity":               remoteNodeAccessRead,
 	"GetDAGListActivity":              remoteNodeAccessRead,
+	"GetDAGListMissedSlots":           remoteNodeAccessRead,
 	"GetDAGRunChanges":                remoteNodeAccessRead,
 	"GetDAGRunNotices":                remoteNodeAccessRead,
 	"ListDAGRuns":                     remoteNodeAccessRead,
@@ -186,8 +187,8 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 
 	// Changes to DAGs, calendars, skills, Wiki pages, and Git sync, which need
 	// write permission.
-	// A project delete removes the project's DAG directory.
-	"DeleteProject":            remoteNodeAccessAdminWrite,
+	// A namespace delete removes the namespace's DAG directory.
+	"DeleteNamespace":          remoteNodeAccessAdminWrite,
 	"CreateCalendar":           remoteNodeAccessWrite,
 	"DeleteCalendar":           remoteNodeAccessWrite,
 	"UpdateCalendar":           remoteNodeAccessWrite,
@@ -247,15 +248,15 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 
 	// Endpoints that act on the stored credential itself or authenticate by
 	// other means.
-	"ChangePassword":        remoteNodeAccessDenied,
-	"Login":                 remoteNodeAccessDenied,
-	"Setup":                 remoteNodeAccessDenied,
-	"DesktopSetup":          remoteNodeAccessDenied,
-	"DesktopBind":           remoteNodeAccessDenied,
-	"DesktopAdministrators": remoteNodeAccessDenied,
-	"GetMetrics":            remoteNodeAccessDenied,
-	"TriggerWebhook":        remoteNodeAccessDenied,
-	"TriggerProjectWebhook": remoteNodeAccessDenied,
+	"ChangePassword":          remoteNodeAccessDenied,
+	"Login":                   remoteNodeAccessDenied,
+	"Setup":                   remoteNodeAccessDenied,
+	"DesktopSetup":            remoteNodeAccessDenied,
+	"DesktopBind":             remoteNodeAccessDenied,
+	"DesktopAdministrators":   remoteNodeAccessDenied,
+	"GetMetrics":              remoteNodeAccessDenied,
+	"TriggerWebhook":          remoteNodeAccessDenied,
+	"TriggerNamespaceWebhook": remoteNodeAccessDenied,
 
 	// Node inventories, host key trust, and node connection tests, which
 	// remote nodes do not support.

@@ -214,6 +214,45 @@ steps:
 			},
 		},
 		{
+			name: "stdout outputs field",
+			yaml: `
+steps:
+  - id: build
+    run: echo ok
+    stdout:
+      outputs: image
+`,
+			expected: []ir.StepOutputDeclaration{
+				{Name: "image", Type: ir.StepDeclaredOutputTypeString, Source: ir.StepDeclaredOutputSourceCapture},
+			},
+		},
+		{
+			name: "stdout outputs text field",
+			yaml: `
+steps:
+  - id: build
+    run: echo ok
+    stdout:
+      outputs: {field: image, decode: text}
+`,
+			expected: []ir.StepOutputDeclaration{
+				{Name: "image", Type: ir.StepDeclaredOutputTypeString, Source: ir.StepDeclaredOutputSourceCapture},
+			},
+		},
+		{
+			name: "stdout outputs json field",
+			yaml: `
+steps:
+  - id: build
+    run: echo ok
+    stdout:
+      outputs: {field: image, decode: json}
+`,
+			expected: []ir.StepOutputDeclaration{
+				{Name: "image", Source: ir.StepDeclaredOutputSourceCapture},
+			},
+		},
+		{
 			name: "outputs write values",
 			yaml: `
 steps:

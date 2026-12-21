@@ -21,7 +21,7 @@ import {
 } from '@/components/ui/table';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useCanManageAPIKeys, useIsAdmin } from '@/contexts/AuthContext';
-import { RoleBadge } from '@/components/project/RoleBadge';
+import { RoleBadge } from '@/components/namespace/RoleBadge';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '@/contexts/ConfigContext';
 import dayjs from '@/lib/dayjs';
@@ -48,7 +48,7 @@ import {
 import { KeyDialog, RotateKeyDialog } from '../service-accounts/dialogs';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
-import { useProjects } from '@/contexts/ProjectContext';
+import { useNamespaces } from '@/contexts/NamespaceContext';
 import { I18nProps } from '@/i18n/I18nProps';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 
@@ -81,14 +81,14 @@ function workspaceRole(
   );
 }
 
-/** The role access has in a project: the higher of the server-wide role and the grant. */
-function projectRole(
+/** The role access has in a namespace: the higher of the server-wide role and the grant. */
+function namespaceRole(
   access: APIKeyAccess,
-  project: string
+  namespace: string
 ): UserRole | undefined {
   const server = serverRole(access);
-  const granted = access.projectGrants?.find(
-    (grant) => grant.project === project
+  const granted = access.namespaceGrants?.find(
+    (grant) => grant.namespace === namespace
   )?.role;
   if (!server || !granted) {
     return server ?? granted;
@@ -112,8 +112,8 @@ function accessSignature(access: APIKeyAccess): string {
     ...access.workspaceAccess.grants.map(
       (grant) => `workspace:${grant.workspace}=${grant.role}`
     ),
-    ...(access.projectGrants ?? []).map(
-      (grant) => `project:${grant.project}=${grant.role}`
+    ...(access.namespaceGrants ?? []).map(
+      (grant) => `namespace:${grant.namespace}=${grant.role}`
     ),
   ].sort();
   return [access.role, String(access.workspaceAccess.all), ...scopes].join('|');
@@ -129,7 +129,7 @@ type ScopeAccess = {
 
 /**
  * Lists the scopes that effective reaches: the server, then each workspace
- * and project, each with the key's own role there.
+ * and namespace, each with the key's own role there.
  */
 function scopesOf(own: APIKeyAccess, effective: APIKeyAccess): ScopeAccess[] {
   const scopes: ScopeAccess[] = [];
@@ -150,12 +150,12 @@ function scopesOf(own: APIKeyAccess, effective: APIKeyAccess): ScopeAccess[] {
       own: workspaceRole(own, grant.workspace),
     });
   }
-  for (const grant of effective.projectGrants ?? []) {
+  for (const grant of effective.namespaceGrants ?? []) {
     scopes.push({
-      key: `project:${grant.project}`,
-      label: grant.project,
-      role: projectRole(effective, grant.project) ?? grant.role,
-      own: projectRole(own, grant.project),
+      key: `namespace:${grant.namespace}`,
+      label: grant.namespace,
+      role: namespaceRole(effective, grant.namespace) ?? grant.role,
+      own: namespaceRole(own, grant.namespace),
     });
   }
   return scopes;
@@ -164,12 +164,12 @@ function scopesOf(own: APIKeyAccess, effective: APIKeyAccess): ScopeAccess[] {
 /**
  * Shows, when a user's key's effective access differs from its own, the
  * whole effective access: the server-wide role and every workspace and
- * project the key reaches, with its own role beside each one the owner
+ * namespace the key reaches, with its own role beside each one the owner
  * lowers. Shows nothing when the two are equal.
  */
 function OwnerLimit({ apiKey }: { apiKey: APIKey }): React.ReactElement | null {
   const { t } = useI18n();
-  const { enabled: projectsOn } = useProjects();
+  const { enabled: namespacesOn } = useNamespaces();
   const effective = apiKey.effectiveAccess;
   if (!effective || accessSignature(effective) === accessSignature(apiKey)) {
     return null;
@@ -181,7 +181,7 @@ function OwnerLimit({ apiKey }: { apiKey: APIKey }): React.ReactElement | null {
     ) : (
       <>
         <I18nText
-          text={scope.key.startsWith('project:') ? 'Project' : 'Workspace'}
+          text={scope.key.startsWith('namespace:') ? 'Namespace' : 'Workspace'}
         />{' '}
         {scope.label}
       </>
@@ -195,7 +195,7 @@ function OwnerLimit({ apiKey }: { apiKey: APIKey }): React.ReactElement | null {
       {scopes.length === 0 && (
         <span>
           <I18nText
-            text={projectsOn ? 'No project roles' : 'No workspace roles'}
+            text={namespacesOn ? 'No namespace roles' : 'No workspace roles'}
           />
         </span>
       )}

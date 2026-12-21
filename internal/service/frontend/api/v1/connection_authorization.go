@@ -441,9 +441,9 @@ func connectError(err error) error {
 
 // workspaceFlag returns the CLI's --workspace flag for ws, or "" for the
 // connections of DAGs without a workspace label, the CLI's default, and
-// for those of the API's project, which take no workspace.
+// for those of the API's namespace, which take no workspace.
 func (a *API) workspaceFlag(ws string) string {
-	if ws == secretpkg.GlobalWorkspace || (ws != "" && ws == a.connectionProject()) {
+	if ws == secretpkg.GlobalWorkspace || (ws != "" && ws == a.connectionNamespace()) {
 		return ""
 	}
 	return " --workspace " + ws

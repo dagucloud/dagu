@@ -128,7 +128,7 @@ steps:
 		}
 	})
 
-	t.Run("a worker node is a node of the project", func(t *testing.T) {
+	t.Run("a worker node is a node of the namespace", func(t *testing.T) {
 		var enqueued api.EnqueueDAGDAGRun200JSONResponse
 		server.Client().Post("/api/v1/dags/narrowed/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{
 			TargetNodes: nodes("Tokyo-GW", "web01"),
@@ -151,7 +151,7 @@ steps:
 		body    api.ExecuteDAGJSONRequestBody
 		message string
 	}{
-		{name: "unknown node", dag: "narrowed", body: api.ExecuteDAGJSONRequestBody{TargetNodes: nodes("web1")}, message: `node "web1" is not a node of the project`},
+		{name: "unknown node", dag: "narrowed", body: api.ExecuteDAGJSONRequestBody{TargetNodes: nodes("web1")}, message: `node "web1" is not a node of the namespace`},
 		{name: "nothing to narrow", dag: "plain", body: api.ExecuteDAGJSONRequestBody{TargetNodes: nodes("web01")}, message: "a node list narrows nothing"},
 		{name: "node: required without a node", dag: "bound", message: "starts with exactly one node, not 0"},
 	} {

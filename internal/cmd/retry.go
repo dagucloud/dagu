@@ -457,7 +457,7 @@ func storedDAGHasNonDefaultWorkingDir(dag *ir.DAG) bool {
 // DAG, when the run records no file or the file cannot be read. A run of a
 // local DAG follows that DAG's own document of the file.
 func runDefinition(ctx *Context, snapshot *ir.DAG) *ir.DAG {
-	current, err := spec.LoadRunMetadata(ctx, snapshot, ctx.projectLoadOptions()...)
+	current, err := spec.LoadRunMetadata(ctx, snapshot, ctx.namespaceLoadOptions()...)
 	if err != nil {
 		return snapshot
 	}
@@ -808,9 +808,9 @@ func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts run
 			TriggerActor:             opts.triggerActor,
 			DefaultExecMode:          ctx.Config.DefaultExecMode,
 			ArtifactDir:              artifactDir,
-			SkillsDir:                ctx.projectSkillsDir(),
-			DAGRunLogDir:             ctx.projectPaths().LogDir,
-			DAGRunArtifactDir:        ctx.projectPaths().ArtifactDir,
+			SkillsDir:                ctx.namespaceSkillsDir(),
+			DAGRunLogDir:             ctx.namespacePaths().LogDir,
+			DAGRunArtifactDir:        ctx.namespacePaths().ArtifactDir,
 		}),
 	)
 

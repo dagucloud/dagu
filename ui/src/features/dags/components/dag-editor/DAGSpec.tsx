@@ -38,7 +38,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { useErrorModal } from '@/components/ui/error-modal';
 import { useSimpleToast } from '@/components/ui/simple-toast';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
-import { useRequestProject } from '@/contexts/ProjectContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useSchema } from '../../../../contexts/SchemaContext';
 import { useUnsavedChanges } from '../../../../contexts/UnsavedChangesContext';
 import { useClient, useQuery } from '../../../../hooks/api';
@@ -362,7 +362,7 @@ function DAGSpec({
 }: Props) {
   const { ts } = useI18n();
   const remoteNode = useRemoteNode();
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   const client = useClient();
   const { schema: baseSchema } = useSchema();
   const { showError } = useErrorModal();
@@ -481,8 +481,8 @@ function DAGSpec({
 
   // Unsaved text stays in browser storage and is offered back after a reload.
   const { draft, discard: discardDraft } = useDraftRecovery({
-    // Two projects may each have a workflow of the same file name.
-    storageKey: `dagu:draft:${remoteNode}:${project ? `${project}/` : ''}${fileName}`,
+    // Two namespaces may each have a workflow of the same file name.
+    storageKey: `dagu:draft:${remoteNode}:${namespace ? `${namespace}/` : ''}${fileName}`,
     serverText: serverSpec ?? undefined,
     currentText: currentValue ?? undefined,
     isDirty: localHasUnsavedChanges,

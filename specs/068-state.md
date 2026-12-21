@@ -14,13 +14,14 @@ process and no network access at all.
 This spec covers:
 
 - the `action: state.get`/`state.set`/`state.delete`/`state.list`/
-  `state.diff` step shapes and their `with:` fields: `scope`, `namespace`,
+  `state.diff` step shapes and their `with:` fields: `scope`, `store`,
   `key`, `prefix`, `value`, `default`, `expected_version`, `create_only`,
-  `required`, `update`, `limit`, `include_values`
+  `required`, `update`, `limit`, `include_values`, and `namespace`, the
+  deprecated name of `store`
 - the four scopes state can live in -- `dag` (default), `root_dag`,
-  `global`, and `custom` -- and, specifically, that `dag` scope namespaces
+  `global`, and `custom` -- and, specifically, that `dag` scope keeps
   state under the *current* DAG's own name (isolated per sub-dag), while
-  `root_dag` scope namespaces it under the *root* dag-run's name, shared by
+  `root_dag` scope keeps it under the *root* dag-run's name, shared by
   every DAG in that run's own nested-call tree
 - that state written with `scope: global` is durable across entirely
   separate `dagu start` invocations, not just across steps within one run
@@ -32,9 +33,11 @@ This spec covers:
 - that, unlike the remote actions in specs 060-066 and like the harness
   executor, `dagu validate` checks some of a state step's configuration
   (that `with.key` is present for `get`/`set`/`delete`/`diff`, and
-  `with.value` is present for `set`/`diff`) without running anything --
-  but scope-specific rules (a `custom` scope needing `with.namespace`,
-  `with.key`'s character restrictions) surface only at run time
+  `with.value` is present for `set`/`diff`, and that `with.store` and
+  `with.namespace` are not both set) without running anything -- but
+  scope-specific rules (a `custom` scope needing `with.store` or
+  `with.namespace`, `with.key`'s character restrictions) surface only at
+  run time
 
 This spec does not define:
 
@@ -85,26 +88,33 @@ volume) for data that only needs to outlive one step.
 
 `with.scope` selects where a key lives, and defaults to `dag`:
 
-- `dag`: namespaced under the *current* DAG's own name. A parent DAG and a
+- `dag`: kept under the *current* DAG's own name. A parent DAG and a
   child DAG it calls (`action: dag.run`) each get their own, isolated
-  `dag`-scoped namespace -- the parent cannot see a key its child wrote
+  `dag`-scoped store -- the parent cannot see a key its child wrote
   under `dag` scope, and vice versa.
-- `root_dag`: namespaced under the *root* dag-run's own DAG name --shared
+- `root_dag`: kept under the *root* dag-run's own DAG name -- shared
   by every DAG in that run's nested-call tree, however deep. A child
   writing under `root_dag` scope is visible to its parent (and any
   sibling) reading the same key under `root_dag` scope.
-- `global`: namespaced under `with.namespace`, or a fixed default
-  namespace when `with.namespace` is not given. Not scoped to any DAG or
-  run at all -- entries persist across entirely separate `dagu start`
-  invocations, the same way a value in an external key-value store would.
-- `custom`: namespaced under `with.namespace`, which is required for this
+- `global`: kept in the store `with.store`, or a fixed default store
+  when `with.store` is not given. Not scoped to any DAG or run at all --
+  entries persist across entirely separate `dagu start` invocations, the
+  same way a value in an external key-value store would.
+- `custom`: kept in the store `with.store`, which is required for this
   scope.
+
+`with.namespace` is the deprecated name of `with.store` and addresses the
+same store, so state written through either key reads through the other.
+A step sets one of them, not both.
 
 ### Result
 
-A state step writes one JSON object to stdout, containing the fields listed
-for its operation above. A declared `output: NAME` makes that JSON available
-to downstream steps, following [Spec 012: Step Outputs](012-step-outputs.md).
+A state step writes one JSON object to stdout, containing `operation`,
+`scope`, `store` (the store that holds the key), `namespace` (the same value
+as `store`, for steps that read the deprecated name), and the fields listed
+for its operation above. Each `state.list` entry carries `store` and
+`namespace` too. A declared `output: NAME` makes that JSON available to
+downstream steps, following [Spec 012: Step Outputs](012-step-outputs.md).
 
 ## Errors
 
@@ -117,24 +127,29 @@ to downstream steps, following [Spec 012: Step Outputs](012-step-outputs.md).
 - `with.value` missing for `state.set`/`state.diff`: `value is required
   for <operation>`.
 - `with.limit` negative: `limit must be greater than or equal to zero`.
+- `with.store` and `with.namespace` both set: `store and namespace are
+  both set; remove namespace, the deprecated name of store`.
 
-It does not check `with.scope: custom` requiring `with.namespace`, or
-`with.key`/`with.namespace`'s character restrictions -- those are runtime
-checks (below).
+A step that sets `with.namespace` passes with a warning: `Step "<id>":
+with.namespace is deprecated. Use with.store.`
+
+It does not check `with.scope: custom` requiring `with.store` or
+`with.namespace`, or `with.key`/`with.store`'s character restrictions --
+those are runtime checks (below).
 
 ### Runtime
 
-- `with.scope: custom` without `with.namespace`: `namespace is required
-  for custom scope`.
-- `with.namespace` still holding a reference to `context.a2a.context_key`
-  after runtime resolution: `namespace contains an unresolved reference:
+- `with.scope: custom` with neither `with.store` nor `with.namespace`:
+  `store is required for custom scope`.
+- `with.store` still holding a reference to `context.a2a.context_key`
+  after runtime resolution: `store contains an unresolved reference:
   context.a2a.context_key`. This fails before any state access and never
-  selects a default namespace. That binding is reserved even when supplied
-  as literal namespace data; other reference-shaped namespace data keeps
-  its existing behavior.
-- `with.key` or `with.namespace` containing a path separator, or equal to
+  selects a default store. That binding is reserved even when supplied
+  as literal store data; other reference-shaped store data keeps its
+  existing behavior.
+- `with.key` or `with.store` containing a path separator, or equal to
   `.`/`..`, or (for `with.key`) starting or ending with `/`: `invalid key
-  "<value>"` / `invalid namespace "<value>"`.
+  "<value>"` / `invalid store "<value>"`.
 - `state.get` with `with.required: true` against a missing key: `dag
   state: not found`.
 - `state.set`/`state.diff` with `with.create_only: true` against an
@@ -159,6 +174,19 @@ steps:
       scope: global
       key: last_successful_run
       value: "${DAG_RUN_ID}"
+```
+
+Share a cursor between DAGs through a named store:
+
+```yaml
+steps:
+  - id: save_cursor
+    action: state.set
+    with:
+      scope: custom
+      store: orders
+      key: cursor
+      value: "${NEXT_CURSOR}"
 ```
 
 Detect whether a value changed since the last run:

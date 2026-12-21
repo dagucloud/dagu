@@ -95,12 +95,17 @@ function legacyStorageKey(storageKey: string): string | null {
   return null;
 }
 
-function readStoredTabState(storageKey: string): StoredTabState | null {
+function readStoredTabState(
+  storageKey: string,
+  previousStorageKey?: string
+): StoredTabState | null {
   try {
     const legacyKey = legacyStorageKey(storageKey);
     const current = localStorage.getItem(storageKey);
     const stored =
-      current ?? (legacyKey ? localStorage.getItem(legacyKey) : null);
+      current ??
+      (legacyKey ? localStorage.getItem(legacyKey) : null) ??
+      (previousStorageKey ? localStorage.getItem(previousStorageKey) : null);
     if (!stored) return null;
 
     const parsed = JSON.parse(stored) as StoredTabState;
@@ -131,8 +136,11 @@ function writeStoredTabState(storageKey: string, state: StoredTabState): void {
   }
 }
 
-function restoreWikiPageTabState(storageKey: string): WikiPageTabState {
-  const stored = readStoredTabState(storageKey);
+function restoreWikiPageTabState(
+  storageKey: string,
+  previousStorageKey?: string
+): WikiPageTabState {
+  const stored = readStoredTabState(storageKey, previousStorageKey);
   const tabs = (stored?.tabs ?? []) as WikiPageTab[];
   const activeTabId =
     stored?.activeTabId && tabs.some((tab) => tab.id === stored.activeTabId)
@@ -174,13 +182,19 @@ function draftKeyMatchesTabId(key: string, tabId: string): boolean {
 export function WikiPageTabProvider({
   children,
   storageKey = STORAGE_KEY,
+  previousStorageKey,
 }: {
   children: React.ReactNode;
   storageKey?: string;
+  /**
+   * Key that an earlier release kept the same tabs under, read while
+   * storageKey holds none.
+   */
+  previousStorageKey?: string;
 }) {
   const { setHasUnsavedChanges } = useUnsavedChanges();
   const [state, setState] = useState<WikiPageTabState>(() =>
-    restoreWikiPageTabState(storageKey)
+    restoreWikiPageTabState(storageKey, previousStorageKey)
   );
   const stateRef = useRef(state);
   stateRef.current = state;

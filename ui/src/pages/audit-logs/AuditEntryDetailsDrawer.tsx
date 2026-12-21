@@ -234,9 +234,9 @@ export function AuditEntryDetailsDrawer({
                 fields={[
                   { label: 'Username', value: entry.username },
                   { label: 'User ID', value: entry.userId },
-                  // Only entries of actions in a project have one.
-                  ...(entry.project
-                    ? [{ label: 'Project', value: entry.project }]
+                  // Only entries of actions in a namespace have one.
+                  ...(entry.namespace
+                    ? [{ label: 'Namespace', value: entry.namespace }]
                     : []),
                   { label: 'Workspace', value: entry.workspace },
                   { label: 'IP address', value: entry.ipAddress },

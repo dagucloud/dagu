@@ -73,9 +73,9 @@ func (a *API) skillsDir() string {
 func (a *API) skillStore() *skill.Store { return skill.NewStore(a.skillsDir()) }
 
 // requireSkillWrite allows skill changes to whoever may change the DAGs of
-// the project a request addresses, and otherwise as a DAG write does.
+// the namespace a request addresses, and otherwise as a DAG write does.
 func (a *API) requireSkillWrite(ctx context.Context) error {
-	if _, ok := projectScopeFrom(ctx); ok {
+	if _, ok := namespaceScopeFrom(ctx); ok {
 		return a.requireDAGWriteForWorkspace(ctx, "")
 	}
 	return a.requireDAGWrite(ctx)
@@ -183,7 +183,7 @@ func (a *API) UpdateSkill(ctx context.Context, request api.UpdateSkillRequestObj
 	return api.UpdateSkill200JSONResponse(toSkillWriteResult(sk)), nil
 }
 
-// ImportSkill validates or publishes a complete skill for the selected project.
+// ImportSkill validates or publishes a complete skill for the selected namespace.
 func (a *API) ImportSkill(ctx context.Context, request api.ImportSkillRequestObject) (api.ImportSkillResponseObject, error) {
 	if err := a.requireSkillWrite(ctx); err != nil {
 		return nil, err

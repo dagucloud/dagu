@@ -148,12 +148,12 @@ type workspaceAttention struct {
 // only itself, and reads each status with the plain token state read: a
 // missing or undecodable state is not one that needs reconnecting. The
 // notification connection, which belongs to no workspace, is under the
-// empty workspace. While projects are on, the connections of the API's
-// project are under secretpkg.GlobalWorkspace, and no other workspace has
+// empty workspace. While namespaces are on, the connections of the API's
+// namespace are under secretpkg.GlobalWorkspace, and no other workspace has
 // any.
 func (a *API) readAttention(ctx context.Context) (map[string]workspaceAttention, error) {
 	workspaces := []string{secretpkg.GlobalWorkspace, ""}
-	if a.workspaceStore != nil && a.connectionProject() == "" {
+	if a.workspaceStore != nil && a.connectionNamespace() == "" {
 		list, err := a.workspaceStore.List(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("failed to list workspaces: %w", err)
@@ -165,8 +165,8 @@ func (a *API) readAttention(ctx context.Context) (map[string]workspaceAttention,
 	counts := make(map[string]workspaceAttention)
 	for _, ws := range workspaces {
 		owner := ws
-		if project := a.connectionProject(); project != "" && ws == secretpkg.GlobalWorkspace {
-			owner = project
+		if namespace := a.connectionNamespace(); namespace != "" && ws == secretpkg.GlobalWorkspace {
+			owner = namespace
 		}
 		conns, err := a.connectionStore.List(ctx, owner)
 		if err != nil {

@@ -356,13 +356,13 @@ func TestUserPatchPreservesUnspecifiedAuthorization(t *testing.T) {
 	assert.Equal(t, u.PasswordHash, patched.PasswordHash)
 }
 
-// Project grants stay when other authorization fields change.
-func TestUserKeepsProjectGrants(t *testing.T) {
+// Namespace grants stay when other authorization fields change.
+func TestUserKeepsNamespaceGrants(t *testing.T) {
 	ctx := context.Background()
 	s := newUserStore(t)
 	u := newUser("granted")
-	grants := []auth.ProjectGrant{{ProjectID: "project-a", Role: auth.RoleManager}}
-	u.ProjectGrants = grants
+	grants := []auth.NamespaceGrant{{NamespaceID: "namespace-a", Role: auth.RoleManager}}
+	u.NamespaceGrants = grants
 	require.NoError(t, s.Create(ctx, u))
 
 	role := auth.RoleOperator
@@ -370,44 +370,44 @@ func TestUserKeepsProjectGrants(t *testing.T) {
 	require.NoError(t, err)
 	result, err := s.SyncAuthorization(ctx, u.ID, auth.RoleViewer, nil, nil)
 	require.NoError(t, err)
-	assert.Equal(t, grants, result.User.ProjectGrants)
+	assert.Equal(t, grants, result.User.NamespaceGrants)
 
 	got, err := s.GetByID(ctx, u.ID)
 	require.NoError(t, err)
 	assert.Equal(t, auth.RoleViewer, got.Role)
-	assert.Equal(t, grants, got.ProjectGrants)
+	assert.Equal(t, grants, got.NamespaceGrants)
 }
 
-func TestUserSyncAuthorizationSetsProjectGrants(t *testing.T) {
+func TestUserSyncAuthorizationSetsNamespaceGrants(t *testing.T) {
 	ctx := context.Background()
 	s := newUserStore(t)
 	u := newUser("mapped")
 	u.Role = auth.RoleViewer
-	before := []auth.ProjectGrant{{ProjectID: "project-a", Role: auth.RoleManager}}
-	u.ProjectGrants = before
+	before := []auth.NamespaceGrant{{NamespaceID: "namespace-a", Role: auth.RoleManager}}
+	u.NamespaceGrants = before
 	require.NoError(t, s.Create(ctx, u))
 
-	mapped := []auth.ProjectGrant{
-		{ProjectID: "project-b", Role: auth.RoleViewer},
-		{ProjectID: "project-a", Role: auth.RoleOperator},
+	mapped := []auth.NamespaceGrant{
+		{NamespaceID: "namespace-b", Role: auth.RoleViewer},
+		{NamespaceID: "namespace-a", Role: auth.RoleOperator},
 	}
 	result, err := s.SyncAuthorization(ctx, u.ID, auth.RoleViewer, nil, &mapped)
 	require.NoError(t, err)
 	assert.True(t, result.Changed)
-	assert.Equal(t, before, result.PreviousProjectGrants)
-	assert.Equal(t, mapped, result.User.ProjectGrants)
+	assert.Equal(t, before, result.PreviousNamespaceGrants)
+	assert.Equal(t, mapped, result.User.NamespaceGrants)
 
-	reordered := []auth.ProjectGrant{mapped[1], mapped[0]}
+	reordered := []auth.NamespaceGrant{mapped[1], mapped[0]}
 	result, err = s.SyncAuthorization(ctx, u.ID, auth.RoleViewer, nil, &reordered)
 	require.NoError(t, err)
 	assert.False(t, result.Changed, "grants in another order are the same grants")
 
-	result, err = s.SyncAuthorization(ctx, u.ID, auth.RoleViewer, nil, &[]auth.ProjectGrant{})
+	result, err = s.SyncAuthorization(ctx, u.ID, auth.RoleViewer, nil, &[]auth.NamespaceGrant{})
 	require.NoError(t, err)
 	assert.True(t, result.Changed)
 	got, err := s.GetByID(ctx, u.ID)
 	require.NoError(t, err)
-	assert.Empty(t, got.ProjectGrants)
+	assert.Empty(t, got.NamespaceGrants)
 }
 
 func TestUserSyncAuthorizationPreservesAdministrativeFields(t *testing.T) {

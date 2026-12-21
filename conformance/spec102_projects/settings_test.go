@@ -40,26 +40,26 @@ steps:
 
 // TestRunUsesProjectSettings proves Spec 102 "Settings". The default
 // project and workspace ops hold a secret and a profile default of the same
-// names with different values. With projects on, a run of a DAG whose label
-// names ops reads the project's values, and its output masks the secret.
-// With projects off, the same run reads the workspace's, as on v2.
+// names with different values. With namespaces on, a run of a DAG whose
+// label names ops reads the namespace's values, and its output masks the
+// secret. With namespaces off, the same run reads the workspace's, as on v2.
 func TestRunUsesProjectSettings(t *testing.T) {
 	t.Parallel()
 
 	dagu := harness.NewRunner(t)
 	for _, tc := range []struct {
-		projectsOn bool
-		scope      string
+		namespacesOn bool
+		scope        string
 	}{
-		{projectsOn: true, scope: "project"},
-		{projectsOn: false, scope: "workspace"},
+		{namespacesOn: true, scope: "project"},
+		{namespacesOn: false, scope: "workspace"},
 	} {
 		// Each install keeps its settings where its first start leaves
 		// them, so each case seeds its own.
 		home := filepath.Join(t.TempDir(), "dagu")
 		env := []string{"DAGU_HOME=" + home}
-		if tc.projectsOn {
-			env = append(env, "DAGU_EXPERIMENTAL_PROJECTS=true")
+		if tc.namespacesOn {
+			env = append(env, "DAGU_EXPERIMENTAL_NAMESPACES=true")
 		}
 		seedSettings(t, dagu, env)
 		dagFile := filepath.Join(home, "dags", "settings.yaml")
@@ -116,17 +116,17 @@ func send(t *testing.T, method, url, body string) {
 	require.NotContains(t, answer.String(), "-token")
 }
 
-// TestRunUsesProjectBaseConfig proves Spec 102 "Base Config". With projects
-// on, a run of weather reads base.yaml in its DAG directory, a run of
-// day-ahead, which has none, reads no base config, not even through a
-// library child, and a default-project DAG whose label names workspace ops
-// reads paths.base_config alone. With projects off, the label's workspace
+// TestRunUsesProjectBaseConfig proves Spec 102 "Base Config". With
+// namespaces on, a run of weather reads base.yaml in its DAG directory, a
+// run of day-ahead, which has none, reads no base config, not even through a
+// library child, and a default-namespace DAG whose label names workspace ops
+// reads paths.base_config alone. With namespaces off, the label's workspace
 // base config layers over paths.base_config, as on v2.
 func TestRunUsesProjectBaseConfig(t *testing.T) {
 	t.Parallel()
 
 	in := newLibraryInstall(t)
-	in.run(true, nil, "project", "create", "day-ahead").ExpectExitCode(0)
+	in.run(true, nil, "namespace", "create", "day-ahead").ExpectExitCode(0)
 	out := t.TempDir()
 	// Each DAG records the base config values its run read.
 	record := func(name string) string {
@@ -135,9 +135,9 @@ func TestRunUsesProjectBaseConfig(t *testing.T) {
 	}
 	in.write(t, "base.yaml", "env:\n  - BASE_MARK: default\n  - DEFAULT_ONLY: \"+server\"\n")
 	in.write(t, "dags/workspaces/ops/base.yaml", "env:\n  - BASE_MARK: ops\n")
-	in.write(t, "projects/weather/base.yaml", "env:\n  - BASE_MARK: weather\n")
-	in.write(t, "projects/weather/forecast.yaml", record("forecast"))
-	in.write(t, "projects/day-ahead/auction.yaml", callerOf("report"))
+	in.write(t, "namespaces/weather/base.yaml", "env:\n  - BASE_MARK: weather\n")
+	in.write(t, "namespaces/weather/forecast.yaml", record("forecast"))
+	in.write(t, "namespaces/day-ahead/auction.yaml", callerOf("report"))
 	in.write(t, "library/report.yaml", record("report"))
 	labelled := in.write(t, "dags/labelled.yaml", "labels: [workspace=ops]\n"+record("labelled"))
 	recorded := func(name string) string {
@@ -147,9 +147,9 @@ func TestRunUsesProjectBaseConfig(t *testing.T) {
 		return string(data)
 	}
 
-	in.run(true, nil, "start", "--project", "weather", "forecast").ExpectExitCode(0)
+	in.run(true, nil, "start", "--namespace", "weather", "forecast").ExpectExitCode(0)
 	require.Equal(t, "weather", recorded("forecast"))
-	in.run(true, nil, "start", "--project", "day-ahead", "auction").ExpectExitCode(0)
+	in.run(true, nil, "start", "--namespace", "day-ahead", "auction").ExpectExitCode(0)
 	require.Empty(t, recorded("report"))
 	in.run(true, nil, "start", labelled).ExpectExitCode(0)
 	require.Equal(t, "default+server", recorded("labelled"))

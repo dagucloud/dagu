@@ -162,7 +162,7 @@ func TestChatEnqueuedSubDAGRun(t *testing.T) {
 // start records it: the step is found and is no chat step.
 func TestChatLibraryRun(t *testing.T) {
 	t.Parallel()
-	h := newProjectsHome(t, true)
+	h := newNamespacesHome(t, true)
 	path := h.write(t, "library/score.yaml", "steps:\n  - name: work\n    run: echo ok\n")
 	_, _, err := h.runDagu(t, []*cobra.Command{Start()}, "start", "--run-id=lib-1", path)
 	require.NoError(t, err)

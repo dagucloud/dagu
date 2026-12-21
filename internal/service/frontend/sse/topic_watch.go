@@ -28,7 +28,7 @@ type TopicWatch struct {
 }
 
 // WatchTopic opens a watch of topic, named as a stream subscribes to it,
-// among the topics of scope. The empty scope holds the default project's
+// among the topics of scope. The empty scope holds the default namespace's
 // topics. The caller closes the watch once done with it.
 func (m *Multiplexer) WatchTopic(scope, topic string) (*TopicWatch, error) {
 	parsed, err := ParseTopic(topic)
@@ -68,7 +68,7 @@ func (w *TopicWatch) Refetched() <-chan struct{} {
 }
 
 // Done returns a channel that is closed when the topic ends before the
-// watch closes, as when its project becomes unavailable or the server shuts
+// watch closes, as when its namespace becomes unavailable or the server shuts
 // down. Err then tells why.
 func (w *TopicWatch) Done() <-chan struct{} {
 	return w.ended
