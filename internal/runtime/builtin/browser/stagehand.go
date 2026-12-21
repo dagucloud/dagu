@@ -1590,11 +1590,31 @@ func (e *stagehandEngine) Handle() browserHandle {
 	return e.handle
 }
 
+// A navigation replaces the watched document. Keep the full grace for
+// an unwatched page: a late observer cannot count requests already in flight.
+// The page is read only before end, as waitContext explains.
+func (e *stagehandEngine) downloadPageQuiet(ctx context.Context, end time.Time) bool {
+	if e.loads == nil || e.loads.Loading() || len(e.heldWindows()) != 0 || !time.Now().Before(end) {
+		return false
+	}
+	ctx, cancel := waitContext(ctx, end)
+	defer cancel()
+	page, err := e.page(ctx)
+	if err != nil {
+		return false
+	}
+	quiet, err := page.Evaluate(ctx, quietExpression)
+	if err != nil {
+		return false
+	}
+	return string(quiet) == "true" && e.loads.Sync(ctx) == nil && !e.loads.Loading()
+}
+
 func (e *stagehandEngine) WaitForDownloads(ctx context.Context, grace, timeout time.Duration) ([]string, error) {
 	if e.downloads == nil {
 		return nil, nil
 	}
-	downloads, err := e.downloads.Wait(ctx, grace, timeout)
+	downloads, err := e.downloads.WaitUntilQuiet(ctx, grace, timeout, e.downloadPageQuiet)
 	names := make([]string, 0, len(downloads))
 	for _, download := range downloads {
 		names = append(names, download.Name)

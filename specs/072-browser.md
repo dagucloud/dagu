@@ -494,7 +494,10 @@ Files the page downloads are saved under `browser/<step id>/downloads/` with
 the name the site suggests, made unique within the directory. Only `act` and
 `goto` operations start downloads. Once one has run, the step waits for running
 downloads after every operation, and before it ends or pauses for an `ask` it
-also waits a few seconds for a download to begin. A download may run for the
+allows up to three seconds for a download to begin. That wait ends early when
+the page still shows a document an `act` ran on and the document has gone
+500 ms with no request in flight and no change. A script that starts a
+download on a later timer can miss this window. A download may run for the
 longest timeout of the acts and gotos run so far. A canceled download, or one
 still running at that timeout, fails the step.
 
