@@ -122,7 +122,7 @@ func Settle(
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-deadline.C:
-			return fmt.Errorf("DAG-run attempt %s did not finish before the manual action timeout", status.AttemptID)
+			return fmt.Errorf("DAG-run attempt %s did not finish within %s", status.AttemptID, timeout)
 		case <-ticker.C:
 			return nil
 		}
