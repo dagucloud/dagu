@@ -189,14 +189,14 @@ type description struct {
 
 // describe returns what an event reports of a write.
 func (r *rules) describe(req request) description {
+	address := r.maskURL(req.URL)
 	u, err := url.Parse(req.URL)
 	if err != nil {
-		maskedURL := r.masker.MaskString(req.URL)
-		return description{URL: maskedURL, Signature: req.Method + " " + maskedURL}
+		return description{URL: address, Signature: req.Method + " " + address}
 	}
 	fields, discriminators := bodyFields(req.ContentType, req.Body, req.complete())
 	return description{
-		URL:       r.masker.MaskString(maskQuery(u).String()),
+		URL:       address,
 		Body:      r.masker.MaskString(strings.ToValidUTF8(string(maskBody(req.ContentType, req.Body)), "\uFFFD")),
 		Fields:    fields,
 		Signature: signature(req.Method, u, fields, discriminators),
@@ -279,22 +279,23 @@ func sensitiveField(name string) bool {
 	return flush()
 }
 
-func maskQuery(u *url.URL) *url.URL {
-	masked := *u
-	if masked.User != nil {
-		if _, hasPassword := masked.User.Password(); hasPassword {
-			masked.User = url.UserPassword(hidden, hidden)
-		} else {
-			masked.User = url.User(hidden)
-		}
+// maskURL returns an address without its credentials, with the values of
+// its sensitive query fields and of the secrets hidden. An address that
+// does not parse has only the secrets hidden.
+func (r *rules) maskURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return r.masker.MaskString(raw)
 	}
-	if u.RawQuery == "" {
-		return &masked
-	}
-	masked.RawQuery = string(maskFormEncoded([]byte(u.RawQuery)))
-	return &masked
+	// Credentials are dropped rather than masked, as a URL would print the
+	// mask escaped.
+	u.User = nil
+	u.RawQuery = string(maskFormEncoded([]byte(u.RawQuery)))
+	return r.masker.MaskString(u.String())
 }
 
+// maskFormEncoded hides the values of the sensitive fields of form-encoded
+// text. A name that does not decode is judged as written.
 func maskFormEncoded(body []byte) []byte {
 	return formPair.ReplaceAllFunc(body, func(m []byte) []byte {
 		parts := formPair.FindSubmatch(m)
