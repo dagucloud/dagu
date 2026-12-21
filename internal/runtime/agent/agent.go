@@ -2387,7 +2387,13 @@ func appendDAGRunError(current string, err error) string {
 // Otherwise, it writes to local storage via the run-state attempt.
 func (a *Agent) writeStatus(ctx context.Context, attempt runstate.Attempt, status ir.DAGRunStatus) error {
 	if a.statusPusher != nil {
-		return a.pushStatus(ctx, withChatMessages(ctx, attempt, status))
+		pushed, _ := attempt.(*pushedAttempt)
+		status, sent := pushed.withChatMessages(status)
+		if err := a.pushStatus(ctx, status); err != nil {
+			return err
+		}
+		pushed.markPushed(sent)
+		return nil
 	}
 	return a.writeStatusLocally(ctx, attempt, status)
 }

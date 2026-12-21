@@ -18,12 +18,17 @@ import (
 // status of the retried run holds, so that a step reads the messages of its
 // earlier turns and of the steps it depends on as on the server's host. The
 // status that goes to the coordinator carries the messages of a chat step
-// (withChatMessages), as it carries those of every other step.
+// once after each change (withChatMessages), and those of every other step
+// as its status records hold them.
 type pushedAttempt struct {
 	runstate.Attempt
 
 	mu       sync.Mutex
 	messages map[string][]ir.LLMMessage
+	// changes counts the writes of each step's messages, and pushed holds
+	// the count whose messages the coordinator accepted.
+	changes map[string]int
+	pushed  map[string]int
 }
 
 func newPushedAttempt(attempt runstate.Attempt, retried *ir.DAGRunStatus) *pushedAttempt {
@@ -35,7 +40,7 @@ func newPushedAttempt(attempt runstate.Attempt, retried *ir.DAGRunStatus) *pushe
 			}
 		}
 	}
-	return &pushedAttempt{Attempt: attempt, messages: messages}
+	return &pushedAttempt{Attempt: attempt, messages: messages, changes: make(map[string]int), pushed: make(map[string]int)}
 }
 
 func (a *pushedAttempt) ReadStepMessages(_ context.Context, stepName string) ([]ir.LLMMessage, error) {
@@ -48,25 +53,47 @@ func (a *pushedAttempt) WriteStepMessages(_ context.Context, stepName string, me
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.messages[stepName] = slices.Clone(messages)
+	a.changes[stepName]++
 	return nil
 }
 
-// withChatMessages returns status with the messages that attempt keeps for
-// each chat step that waits: those of its turns, which the coordinator
-// writes to the run's messages store. A chat step changes its messages only
-// in a turn, after which it waits, so the status of a step in a turn leaves
-// them out, as a status record of a chat step does on the server's host.
-func withChatMessages(ctx context.Context, attempt runstate.Attempt, status ir.DAGRunStatus) ir.DAGRunStatus {
-	if attempt == nil {
-		return status
+// withChatMessages returns status with the messages of each chat step that
+// changed since the coordinator last accepted them, which the coordinator
+// writes to the run's messages store, and the changes that it carries. A
+// status record of a chat step leaves them out, as on the server's host. A
+// nil attempt returns status as it is.
+func (a *pushedAttempt) withChatMessages(status ir.DAGRunStatus) (ir.DAGRunStatus, map[string]int) {
+	if a == nil {
+		return status, nil
 	}
-	for _, node := range status.Nodes {
-		if node == nil || !node.Step.Chat || node.Status != ir.NodeWaiting {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var sent map[string]int
+	for i, node := range status.Nodes {
+		if node == nil || !node.Step.Chat || a.changes[node.Step.Name] == a.pushed[node.Step.Name] {
 			continue
 		}
-		if messages, err := attempt.ReadStepMessages(ctx, node.Step.Name); err == nil {
-			node.ChatMessages = messages
+		if sent == nil {
+			sent = make(map[string]int)
+			// The nodes belong to the caller.
+			status.Nodes = slices.Clone(status.Nodes)
 		}
+		withMessages := *node
+		withMessages.ChatMessages = slices.Clone(a.messages[node.Step.Name])
+		status.Nodes[i] = &withMessages
+		sent[node.Step.Name] = a.changes[node.Step.Name]
 	}
-	return status
+	return status, sent
+}
+
+// markPushed records that the coordinator accepted the changes in sent.
+func (a *pushedAttempt) markPushed(sent map[string]int) {
+	if a == nil || len(sent) == 0 {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for step, change := range sent {
+		a.pushed[step] = max(a.pushed[step], change)
+	}
 }
