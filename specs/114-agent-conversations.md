@@ -202,7 +202,9 @@ Rules:
 
 A DAG-run with a chat step runs on a worker that runs chat steps. The
 conversation stays with the root DAG-run on the coordinator's host, as on
-the server's host; a worker keeps no file of it between turns.
+the server's host. A worker keeps no file of it after a turn that ends; a
+worker that stops during a turn leaves the files in the folder of the CLI,
+and only a later turn of the step on that worker removes them.
 
 ```text
 worker                         coordinator
@@ -231,18 +233,38 @@ Rules:
   coordinator applies both to the store of the root DAG-run, and enforces
   `conversations.max_size` there.
 - The coordinator decides whether the active turn that blocks a start is
-  stale, by the rule of a turn on the server's host, so the rule is the
-  same wherever a turn runs.
+  stale, by the rule of a turn on the server's host: a turn that the same
+  step of the same DAG-run left active is stale. Any other active turn is
+  stale once the latest status of its DAG-run no longer names its attempt
+  as running, or the lease of that attempt is no longer fresh.
 - The coordinator accepts a call only from the worker of a DAG-run's
   attempt, with the claim token of its dispatch or the worker's certificate,
   while the attempt's lease is fresh. A call reaches the conversations of
-  the root DAG-run of that lease alone: a sub DAG-run in the attempt's
-  process reaches its root's conversations, and no call names another
-  DAG-run. The coordinator walks no run history to answer it.
+  the root DAG-run of that lease alone. A turn that a call starts, keeps,
+  or releases belongs to the attempt of the lease, or to a sub DAG-run of
+  the same root whose latest status names the turn's attempt and the
+  caller's worker; any other turn is refused with `PermissionDenied`.
+- While a kept turn streams its files, the coordinator checks the lease
+  again every 10 seconds and once more when the stream ends. A lease that
+  is no longer fresh ends the call and keeps nothing.
+- Keeping a turn twice keeps it once: a keep of the last kept turn returns
+  the head. When the answer to a keep is lost, the worker reads the head,
+  which names the last kept turn.
+- Each call reads the lease and the conversation's head, and finds the
+  root DAG-run's folder as a status report does: it lists the DAG's date
+  folders, newest first, until one holds the run. A turn makes three or
+  four calls. A start, keep, or release of a sub DAG-run's turn also
+  reads the status of that sub DAG-run, and a start that meets an active
+  turn of another DAG-run or step reads the status and lease of its
+  attempt.
+- A turn on another worker starts from the files of the last kept turn
+  alone: edits that an earlier turn made to the workspace of the run do
+  not carry over.
 - A `chat.completion` chat step on a worker sends the coordinator its
-  messages with the status of the step when it waits, and the coordinator
-  writes them to the run's messages. A resumed run on a worker gets them
-  with the status that it retries.
+  messages once after each turn changes them, with the status of the
+  step. The coordinator writes them to the run's messages before it
+  accepts the status, and fails the report when it cannot. A resumed run
+  on a worker gets them with the status that it retries.
 - A waiting run on a worker ends its process, as on the server's host, and
   releases its lease and slot. The next turn runs on whichever worker that
   runs chat steps claims the resumed run.
