@@ -5,7 +5,6 @@ package dag
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
@@ -202,7 +201,7 @@ func (e *dagExecutor) Run(ctx context.Context) error {
 
 	e.setOutputs(declaredChildOutputs(result))
 
-	jsonData, err := json.MarshalIndent(result, "", "  ")
+	jsonData, err := marshalOutput(result)
 	if err != nil {
 		return fmt.Errorf("failed to marshal outputs: %w", execErr)
 	}

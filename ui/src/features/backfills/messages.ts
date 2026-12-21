@@ -99,6 +99,8 @@ export const backfillMessages = defineMessages({
     'About {duration}': 'About {duration}',
     'Backfill running: {done} of {total} slots done':
       'Backfill running: {done} of {total} slots done',
+    '1 missed slot': '1 missed slot',
+    '{count} missed slots': '{count} missed slots',
     '{count} slots passed from {from} to {to} while {why}':
       '{count} slots passed from {from} to {to} while {why}',
     '1 slot passed at {at} while {why}': '1 slot passed at {at} while {why}',
@@ -258,6 +260,8 @@ export const backfillMessages = defineMessages({
     'About {duration}': '约 {duration}',
     'Backfill running: {done} of {total} slots done':
       '回填运行中：{total} 个时段中已完成 {done} 个',
+    '1 missed slot': '错过 1 个时段',
+    '{count} missed slots': '错过 {count} 个时段',
     '{count} slots passed from {from} to {to} while {why}':
       '{why}期间（{from} 至 {to}）错过了 {count} 个时段',
     '1 slot passed at {at} while {why}': '{why}期间错过了 {at} 的 1 个时段',
@@ -414,6 +418,8 @@ export const backfillMessages = defineMessages({
     'About {duration}': '約 {duration}',
     'Backfill running: {done} of {total} slots done':
       'バックフィル実行中: {total} 件のスロットのうち {done} 件が完了',
+    '1 missed slot': '見逃したスロット 1 件',
+    '{count} missed slots': '見逃したスロット {count} 件',
     '{count} slots passed from {from} to {to} while {why}':
       '{why}（{from}〜{to}）に {count} スロットが過ぎました',
     '1 slot passed at {at} while {why}':
@@ -581,6 +587,8 @@ export const backfillMessages = defineMessages({
     'About {duration}': 'Etwa {duration}',
     'Backfill running: {done} of {total} slots done':
       'Nachholen läuft: {done} von {total} Terminen erledigt',
+    '1 missed slot': '1 verpasster Termin',
+    '{count} missed slots': '{count} verpasste Termine',
     '{count} slots passed from {from} to {to} while {why}':
       '{count} Termine verstrichen von {from} bis {to}, während {why}',
     '1 slot passed at {at} while {why}':
@@ -753,6 +761,8 @@ export const backfillMessages = defineMessages({
     'About {duration}': 'Environ {duration}',
     'Backfill running: {done} of {total} slots done':
       'Rattrapage en cours – créneaux terminés\u00a0: {done} sur {total}',
+    '1 missed slot': '1 créneau manqué',
+    '{count} missed slots': '{count} créneaux manqués',
     '{count} slots passed from {from} to {to} while {why}':
       '{count} créneaux sont passés du {from} au {to} pendant que {why}',
     '1 slot passed at {at} while {why}':

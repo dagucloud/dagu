@@ -25,10 +25,10 @@ const (
 	activityRunLimit = 60
 	// activityBucketLimit bounds the buckets that the activity of a service DAG lists.
 	activityBucketLimit = 60
-	// maxActivityFileNames is the most DAGs that one activity request names,
-	// so that the request line stays under the 8 KiB that common proxies
-	// accept.
-	maxActivityFileNames = 100
+	// maxDAGListFileNames is the most DAGs that one request of a DAG list
+	// names, so that the request line stays under the 8 KiB that common
+	// proxies accept.
+	maxDAGListFileNames = 100
 	// activityScanLimit bounds the runs that the activity of one DAG reads
 	// when the runs created last do not show, such as runs canceled in the
 	// queue.
@@ -60,7 +60,7 @@ func (a *API) GetDAGListActivity(ctx context.Context, request api.GetDAGListActi
 	if err != nil {
 		return nil, err
 	}
-	names, err := activityFileNames(p.FileName)
+	names, err := dagListFileNames(p.FileName)
 	if err != nil {
 		return nil, err
 	}
@@ -71,12 +71,12 @@ func (a *API) GetDAGListActivity(ctx context.Context, request api.GetDAGListActi
 	return api.GetDAGListActivity200JSONResponse(page), nil
 }
 
-// activityFileNames checks the count of the names of an activity request and
-// drops repeats, keeping the first.
-func activityFileNames(names []string) ([]string, error) {
-	if len(names) == 0 || len(names) > maxActivityFileNames {
+// dagListFileNames checks the count of the names of a request of a DAG list
+// and drops repeats, keeping the first.
+func dagListFileNames(names []string) ([]string, error) {
+	if len(names) == 0 || len(names) > maxDAGListFileNames {
 		return nil, activityBadRequest(fmt.Sprintf("fileName must be given from 1 to %d times, got %d",
-			maxActivityFileNames, len(names)))
+			maxDAGListFileNames, len(names)))
 	}
 	unique := make([]string, 0, len(names))
 	seen := make(map[string]struct{}, len(names))
