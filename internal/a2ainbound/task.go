@@ -33,7 +33,7 @@ func taskState(status ir.Status) (a2a.TaskState, string) {
 	return a2a.TaskStateWorking, ""
 }
 
-// BuildTask namespaces a run onto a task. It stores nothing, omits history, and
+// BuildTask projects a run onto a task. It stores nothing, omits history, and
 // exposes only the DAG's declared outputs of a successful run.
 func BuildTask(run *Run, textOutput string) *a2a.Task {
 	state, text := taskState(run.Status.Status)
