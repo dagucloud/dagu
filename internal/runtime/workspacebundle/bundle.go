@@ -184,7 +184,7 @@ func packDirectory(root string, opts PackOptions, dest io.Writer) (*Descriptor, 
 			header := &tar.Header{
 				Name:       rel,
 				Mode:       0o644,
-				Size:       int64(len(opts.DAGData)),
+				Size:       dagSize,
 				Typeflag:   tar.TypeReg,
 				ModTime:    zeroTime,
 				AccessTime: zeroTime,
@@ -354,9 +354,6 @@ func Extract(data []byte, dest string, desc Descriptor, limits Limits) error {
 				return fmt.Errorf("create workspace directory %q: %w", rel, err)
 			}
 		case tar.TypeReg:
-			if header.Size < 0 {
-				return fmt.Errorf("workspace bundle file %q has negative size %d", rel, header.Size)
-			}
 			if header.Size > limits.MaxUncompressedSize-unpacked {
 				return fmt.Errorf("workspace bundle exceeds uncompressed size limit %d", limits.MaxUncompressedSize)
 			}
@@ -386,11 +383,7 @@ func Extract(data []byte, dest string, desc Descriptor, limits Limits) error {
 	}
 	gzClosed = true
 
-	dagTarget := filepath.Join(tmp, filepath.FromSlash(dagPath))
-	if !IsPathWithin(tmp, dagTarget) {
-		return errPathEscapesBundle
-	}
-	dagInfo, err := os.Lstat(dagTarget)
+	dagInfo, err := os.Lstat(filepath.Join(tmp, filepath.FromSlash(dagPath)))
 	if err != nil {
 		return fmt.Errorf("workspace bundle DAG %q is missing: %w", desc.DAGPath, err)
 	}
@@ -436,26 +429,21 @@ func NormalizeRelativePath(relPath string) (string, error) {
 	if relPath == "" {
 		return "", fmt.Errorf("path is required")
 	}
-	if filepath.IsAbs(relPath) || path.IsAbs(relPath) || filepath.VolumeName(relPath) != "" {
+	slashPath := path.Clean(strings.ReplaceAll(relPath, `\`, "/"))
+	if path.IsAbs(slashPath) || hasDrivePrefix(slashPath) {
 		return "", fmt.Errorf("path must be relative")
 	}
-	normalized := strings.ReplaceAll(relPath, `\`, "/")
-	if path.IsAbs(normalized) || hasWindowsDrivePrefix(normalized) {
-		return "", fmt.Errorf("path must be relative")
-	}
-	slashPath := path.Clean(normalized)
 	if slashPath == "." || slashPath == ".." || strings.HasPrefix(slashPath, "../") {
 		return "", errPathEscapesBundle
 	}
 	return slashPath, nil
 }
 
-func hasWindowsDrivePrefix(p string) bool {
-	if len(p) < 2 || p[1] != ':' {
-		return false
-	}
-	c := p[0]
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+// hasDrivePrefix reports whether p starts with a drive such as "C:", which
+// Windows treats as volume-qualified. It applies on every OS because a bundle
+// packed on one host may be extracted on another.
+func hasDrivePrefix(p string) bool {
+	return len(p) >= 2 && p[1] == ':'
 }
 
 func IsPathWithin(root, candidate string) bool {

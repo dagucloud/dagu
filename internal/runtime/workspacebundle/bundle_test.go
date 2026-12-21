@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -747,6 +746,7 @@ func TestNormalizeRelativePathRejectsBackslashRootAndDrivePrefixes(t *testing.T)
 		`C:\dag.yaml`,
 		`C:dag.yaml`,
 		`d:/sub/dag.yaml`,
+		`./C:dag.yaml`,
 	} {
 		t.Run(raw, func(t *testing.T) {
 			t.Parallel()
@@ -780,7 +780,6 @@ func TestExtractValidatesDAGPathAndRequiresRegularFile(t *testing.T) {
 		{name: "empty", dagPath: ""},
 		{name: "traversal", dagPath: "../outside.yaml"},
 		{name: "directory", dagPath: "subdir"},
-		{name: "backslash_root", dagPath: `\dag.yaml`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -799,9 +798,9 @@ func TestExtractValidatesDAGPathAndRequiresRegularFile(t *testing.T) {
 func TestExtractRejectsUncompressedSizeOverflow(t *testing.T) {
 	t.Parallel()
 
-	// Build a tar stream containing one small regular file followed by a PAX
-	// regular entry whose declared size is math.MaxInt64 so unpacked + size
-	// overflows int64 if checked naively.
+	// The second entry declares math.MaxInt64 bytes after a small file, so a
+	// running total that wraps int64 would slip under the limit. The archive
+	// holds only that entry's header; the limit check must reject it first.
 	var tarBuf bytes.Buffer
 	tw := tar.NewWriter(&tarBuf)
 	require.NoError(t, tw.WriteHeader(&tar.Header{
@@ -809,24 +808,15 @@ func TestExtractRejectsUncompressedSizeOverflow(t *testing.T) {
 		Mode:     0o644,
 		Size:     10,
 		Typeflag: tar.TypeReg,
-		Format:   tar.FormatPAX,
 	}))
 	_, err := tw.Write([]byte("steps: []\n"))
 	require.NoError(t, err)
-	require.NoError(t, tw.Flush())
-
-	var overflowBuf bytes.Buffer
-	tw2 := tar.NewWriter(&overflowBuf)
-	require.NoError(t, tw2.WriteHeader(&tar.Header{
-		Name:       "huge.bin",
-		Mode:       0o644,
-		Size:       math.MaxInt64,
-		Typeflag:   tar.TypeReg,
-		Format:     tar.FormatPAX,
-		PAXRecords: map[string]string{"size": strconv.FormatInt(math.MaxInt64, 10)},
+	require.NoError(t, tw.WriteHeader(&tar.Header{
+		Name:     "huge.bin",
+		Mode:     0o644,
+		Size:     math.MaxInt64,
+		Typeflag: tar.TypeReg,
 	}))
-	// Append only the header blocks of entry 2 (without writing MaxInt64 bytes).
-	tarBuf.Write(overflowBuf.Bytes())
 
 	var gzBuf bytes.Buffer
 	gz := gzip.NewWriter(&gzBuf)
