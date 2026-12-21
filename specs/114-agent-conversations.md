@@ -8,11 +8,12 @@ Partially implemented. Chat steps of `chat.completion`, `agent.run`, and
 [States of a chat step](#states-of-a-chat-step),
 [Turns of `chat.completion`](#turns-of-chatcompletion),
 [Turns of `agent.run` and `harness.run`](#turns-of-agentrun-and-harnessrun),
+[Steps that ask the person](#steps-that-ask-the-person),
 [Chat steps on workers](#chat-steps-on-workers),
 [The approval gate](#the-approval-gate), [Endpoints](#endpoints), and
 [`dagu chat`](#dagu-chat) state.
-Named conversations, `harness.run` chat steps of `codex`, and `ask_user`
-are not implemented; each adds its section here.
+Named conversations and `harness.run` chat steps of `codex` are not
+implemented; each adds its section here.
 
 ## Scope
 
@@ -20,8 +21,9 @@ This spec defines chat steps: steps that run an agent turn by turn and wait
 for a person between turns. It covers the key that makes a step a chat step,
 the states of a chat step, how a turn of `chat.completion` builds its
 request, how a turn of an agent CLI continues the conversation that Dagu
-keeps, the approval gate on a chat step, and the API endpoints and the
-`dagu chat` commands that send a message and end a chat.
+keeps, steps whose agent asks the person only when it needs to, the
+approval gate on a chat step, and the API endpoints and the `dagu chat`
+commands that send a message and end a chat.
 
 The design and its reasons are in
 [RFC 040](../rfcs/040-agent-conversations.md). The request, response, and
@@ -46,6 +48,8 @@ runs.
   step, and the record of each turn.
 - **Message.** What a person sends to a waiting chat step. It is the prompt
   of the next turn.
+- **Ask_user step.** A step whose `with.ask_user` is `true`. It waits for
+  the person only after a turn in which its agent asked a question.
 
 ## Behavior
 
@@ -188,7 +192,9 @@ Rules:
 - A message is the prompt of its turn as written: Dagu adds no list of
   skills to it, passes no `with.stdin` with it, and does not evaluate
   `${...}` in it. The step's prompt and its `with.stdin` go to the first
-  turn and to a push-back turn.
+  turn and to a push-back turn. The CLI reads the prompt of every turn
+  where it never takes it as an option: `claude` and `codex` on stdin. A
+  message that starts with `-`, such as `- Postgres`, is the prompt.
 - A `harness.run` turn checks its options again after references resolve,
   and fails with the `option_conflict` of the load.
 - The CLI of a turn does not get a variable that, by its name, makes it
@@ -198,13 +204,82 @@ Rules:
   the CLI, such as `~/.claude/settings.json` or `.claude/settings*.json` of
   the working directory, can still set one.
 
+### Steps that ask the person
+
+`with.ask_user: true` on a `chat.completion`, `agent.run`, or `harness.run`
+step gives its agent the tool `ask_user`. The step waits for the person
+only after a turn whose agent called it.
+
+```yaml
+steps:
+  - id: fix
+    action: agent.run
+    with:
+      provider: claude
+      prompt: Fix issue ${params.ISSUE}.
+      ask_user: true
+```
+
+```text
+turn ─┬─ asked ───────▶ waiting ─┬─ message ─▶ turn
+      │                          └─ end ─────▶ succeeded
+      └─ asked nothing ─▶ succeeded
+```
+
+Rules:
+
+- `ask_user` is a boolean. A step cannot set both `chat` and `ask_user`.
+  Every rule of a chat step in [Chat steps](#chat-steps), and its errors,
+  holds for an ask_user step: its keys, the actions and providers that hold
+  a conversation, where it runs, and the refused options, variables, and
+  defaults.
+- The tool is named and shaped as in agent DAGs (Spec 032): `ask_user`,
+  with one string argument, `question`. A call records the question and
+  answers that the person will see it and that the agent ends its turn. A
+  call with no question fails as a tool call. The tool counts against
+  `max_tools` (Spec 090), and no other tool of the step can take its name.
+- In `chat.completion`, `ask_user` joins the step's tools (Spec 059). The
+  response that calls it ends the turn: the calls of that response run,
+  then the questions are the assistant message that ends the turn and its
+  stdout. No further request is sent.
+- In `agent.run` and `harness.run`, the CLI reaches `ask_user` through the
+  tool bridge of Spec 091, also in a step without `dags`. Each turn has its
+  own bridge, which ends with the turn. The reply in the record of a turn
+  that asked is its questions; the step's stdout and outputs stay those of
+  the CLI.
+- In `harness.run`, the bridge is another MCP server of the attempt, beside
+  the gateway of `mcp_servers`, and `ask_user` holds the step to the rules
+  of `mcp_servers` (Spec 067 "MCP servers"), also without `mcp_servers`:
+  - The CLI runs with `--strict-mcp-config` and the MCP config of the
+    attempt, so it loads none of its own MCP servers, such as those of
+    `.mcp.json` or `~/.claude.json`, and `--allowedTools` allows
+    `mcp__dagu__ask_user`.
+  - The step refuses the options `mcp_config`, `strict_mcp_config`,
+    `allowedTools`, `disallowedTools`, and `permission_prompt_tool`, in any
+    spelling and in `args`, a short option in `args`, and an option value
+    that starts with `-`.
+  - A CLI that exits with 0 without reaching the bridge fails the step.
+- A turn that asks more than once has every question as its reply, in the
+  order of the calls, separated by a blank line. Each call told the agent
+  that the person sees its question, so the reply keeps them all: the agent
+  waits for an answer to each.
+- A turn that asked leaves the step `waiting`, as a turn of a chat step
+  does. The person's message, sent as to a chat step, is the prompt of the
+  next turn, in the same conversation. Ending the conversation succeeds the
+  step with the outputs of its last turn.
+- A turn that asked nothing ends the conversation: the step succeeds with
+  the outputs of that turn, and its node has `chat.endedAt` with no
+  `endedBy`. A step with an approval gate waits for its approval instead.
+
 ### Chat steps on workers
 
-A DAG-run with a chat step runs on a worker that runs chat steps. The
-conversation stays with the root DAG-run on the coordinator's host, as on
-the server's host. A worker keeps no file of it after a turn that ends; a
-worker that stops during a turn leaves the files in the folder of the CLI,
-and only a later turn of the step on that worker removes them.
+A DAG-run with a chat step or an ask_user step runs on a worker that runs
+chat steps, and every rule of this section holds for an ask_user step as
+for a chat step. The conversation stays with the root DAG-run on the
+coordinator's host, as on the server's host. A worker keeps no file of it
+after a turn that ends; a worker that stops during a turn leaves the files
+in the folder of the CLI, and only a later turn of the step on that worker
+removes them.
 
 ```text
 worker                         coordinator
@@ -281,7 +356,9 @@ Rules:
 
 ### The approval gate
 
-A chat step may have `approval:`. Its gate opens when the chat ends.
+A chat step or an ask_user step may have `approval:`. Its gate opens when
+the conversation ends: when the chat ends, or after a turn that asked
+nothing.
 
 Rules:
 
@@ -331,10 +408,14 @@ Rules:
   message, its reply, each with `metadata.step`, the step that ran the turn.
   It never serves the files of a conversation.
 
-In the run details, a chat step's `step` has `chat: true`. Its node has
-`chat` once a person acted on it: `messagePending` while a message waits
-for the turn that answers it, and `endedAt` and `endedBy` once the chat
-ended. The node never holds the text of a message.
+The endpoints serve an ask_user step as they serve a chat step.
+
+In the run details, a chat step's `step` has `chat: true`, and an ask_user
+step's has `askUser: true`. Its node has `chat` once a person acted on it:
+`messagePending` while a message waits for the turn that answers it, and
+`endedAt` and `endedBy` once the chat ended. An ask_user step whose agent
+ended the conversation has `endedAt` alone. The node never holds the text
+of a message.
 
 ### `dagu chat`
 
@@ -384,25 +465,33 @@ Rules:
 
 ## Errors
 
-`dagu validate` refuses:
+`dagu validate` refuses the following. For an ask_user step, an error that
+names a chat step names an ask_user step.
 
 | Case | Error |
 | --- | --- |
 | `chat` in a DAG-level `llm` block, with any value | `chat is not valid in a DAG-level llm block` |
+| `ask_user` in a DAG-level `llm` block | `ask_user is not valid in a DAG-level llm block` |
+| `chat` and `ask_user` on one step | `chat and ask_user cannot be set together` |
 | `conversation` in a `chat.completion` step or a DAG-level `llm` block | `conversation is not valid in a chat.completion step` |
 | `output_schema` on a chat step | `output_schema is not valid in a chat step` |
 | `repeat_policy` on a chat step | `repeat_policy is not valid in a chat step` |
-| A chat step in `handler_on` | `chat steps cannot be used in handler_on.<handler>` |
-| A chat step in `foreach.steps` | `chat steps cannot be used inside foreach.steps` |
+| A chat or ask_user step in `handler_on` | `chat and ask_user steps cannot be used in handler_on.<handler>` |
+| A chat or ask_user step in `foreach.steps` | `chat and ask_user steps cannot be used inside foreach.steps` |
 | `chat` in DAG-level `harness` defaults | `chat is not valid in DAG-level harness defaults` |
-| `chat` in a `fallback` entry | `declare chat on the step itself` |
+| `ask_user` in DAG-level `harness` defaults | `ask_user is not valid in DAG-level harness defaults` |
+| `chat` or `ask_user` in a `fallback` entry | `declare <key> on the step itself` |
 | A provider with no conversation adapter | `the provider "<name>" cannot hold a conversation in <action>; use ...` |
 | `session` or `fallback` on an `agent.run` or `harness.run` chat step | `<key> is not valid in a chat step` |
 | A `harness.run` chat step option or `args` option that selects, forks, or turns off a session | `option_conflict: option "<key>" can select, fork, or turn off a session ...` |
+| `--input-format` other than `text` on a `harness.run` chat step, as a key or in `args`: the CLI would ignore the message of each turn | `option_conflict: option "--input-format" makes the CLI read its stdin as other than the text of the prompt ...` |
 | A short option in `args` of a `harness.run` chat step that Dagu cannot tell apart | `option_conflict: Dagu cannot tell whether the short option "<option>" ...` |
 | An option value of a `harness.run` chat step that starts with `-` | `option_conflict: a value of option "<key>" starts with "-" ...` |
 | A variable in `env` or DAG `env` that makes the CLI select, fork, or move a session | `the variable <name> can make the CLI select, fork, or move a session ...` |
-| A `harness.run` chat step in a container | `a harness.run chat step cannot run in a container` |
+| A `harness.run` chat step in a container | `a chat step of harness.run cannot run in a container` |
+| A `harness.run` ask_user step option or `args` option that sets the MCP servers or the tool permissions | `option_conflict: option "<key>" can change the MCP servers or the tool permissions of the CLI ...` |
+| A short option in `args` of a `harness.run` ask_user step | `option_conflict: Dagu cannot tell whether the short option "<option>" changes the MCP servers ...` |
+| An option value of a `harness.run` ask_user step that starts with `-` | `option_conflict: a value of option "<key>" starts with "-" ...` |
 
 ## Examples
 

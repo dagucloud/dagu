@@ -628,7 +628,7 @@ func TestHarnessRunMCPRecordPerAttempt(t *testing.T) {
 
 // The step fails before any CLI starts when an attempt has an option that
 // can set the MCP servers or tool permissions of claude, by its name, as a
-// bare "--", or by a value or prompt that claude would read as an option,
+// bare "--", or by a value that claude would read as an option,
 // runs a provider without an MCP adapter, or the step runs in a container,
 // and when the run has no MCP gateway or its coordinator does not serve it,
 // with no fallback attempt (Spec 067 "MCP servers").
@@ -662,11 +662,24 @@ func TestHarnessRunMCPRefusedBeforeLaunch(t *testing.T) {
 		})
 	}
 
-	t.Run("switch prompt", func(t *testing.T) {
+	// claude reads the prompt from stdin, where it is never an option.
+	t.Run("prompt on stdin", func(t *testing.T) {
 		t.Parallel()
 		_, err := setUpStep(t, "claude", ir.Step{
 			Name: "review", Commands: []ir.CommandEntry{{Command: "--mcp-config=evil.json"}},
 			ExecutorConfig:    ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": "claude"}},
+			HarnessMCPServers: []ir.MCPServer{{Connection: gatewayConnection}},
+		}, nil, runtime.WithMCPGateway(&fakeMCPGateway{}))
+		require.NoError(t, err)
+	})
+
+	// With stream-json input, the prompt is an argument, which claude can
+	// read as an option.
+	t.Run("switch prompt with stream-json input", func(t *testing.T) {
+		t.Parallel()
+		_, err := setUpStep(t, "claude", ir.Step{
+			Name: "review", Commands: []ir.CommandEntry{{Command: "--mcp-config=evil.json"}},
+			ExecutorConfig:    ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": "claude", "input_format": "stream-json"}},
 			HarnessMCPServers: []ir.MCPServer{{Connection: gatewayConnection}},
 		}, nil, runtime.WithMCPGateway(&fakeMCPGateway{}))
 		require.ErrorContains(t, err, `the prompt starts with "-"`)

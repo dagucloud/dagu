@@ -182,7 +182,8 @@ func (s *Service) End(ctx context.Context, target Target, by Actor) (Result, err
 	})
 }
 
-// Conversation reads the conversation of the chat step of target.
+// Conversation reads the conversation of the chat step or the ask_user
+// step of target.
 func (s *Service) Conversation(ctx context.Context, target Target) (*Conversation, error) {
 	attempt, _, err := s.findAttempt(ctx, target)
 	if err != nil {
@@ -196,7 +197,7 @@ func (s *Service) Conversation(ctx context.Context, target Target) (*Conversatio
 	if err != nil {
 		return nil, err
 	}
-	if !node.Step.Chat {
+	if !node.Step.TalksWithPerson() {
 		return nil, fmt.Errorf("%w: %s", dagrun.ErrNotChatStep, target.Step)
 	}
 	messages, err := StepMessages(ctx, s.DAGRunRepository.Conversations(), status.DAGRun(), node, attempt)

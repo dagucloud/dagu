@@ -1929,6 +1929,8 @@ export const baseFrench = {
   'Resize step details': 'Redimensionner les détails de l’étape',
   'Maximize panel': 'Agrandir le panneau',
   'Restore panel': 'Restaurer le panneau',
+  'Full screen': 'Plein écran',
+  'Exit full screen': 'Quitter le plein écran',
   'Resize sub-run view': 'Redimensionner la vue de la sous-exécution',
   'Resize workflow view': 'Redimensionner la vue du workflow',
   'Cmd/Ctrl+Click for new tab':

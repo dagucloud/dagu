@@ -1832,6 +1832,8 @@ export const baseChinese = {
   'Resize step details': '调整步骤详情大小',
   'Maximize panel': '最大化面板',
   'Restore panel': '还原面板',
+  'Full screen': '全屏',
+  'Exit full screen': '退出全屏',
   'Resize sub-run view': '调整子运行视图大小',
   'Resize workflow view': '调整工作流视图大小',
   'Cmd/Ctrl+Click for new tab': 'Cmd/Ctrl+点击在新标签页打开',

@@ -28,7 +28,7 @@ import (
 var agentRunWithKeys = []string{
 	"prompt", "system", "provider", "connection", "model", "effort",
 	"dags", "tools", "skills", "max_tool_iterations", "max_tool_calls", mcpServersKey, "session", "session_config",
-	ir.HarnessChatKey,
+	ir.HarnessChatKey, ir.HarnessAskUserKey,
 }
 
 // agentRunAction is the name of the action.
@@ -162,9 +162,12 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 	if raw := src.raw["session_config"]; raw != nil {
 		compiled.With["session_config"] = raw
 	}
-	// The build of the harness.run step reads chat (takeHarnessChat).
-	if raw, present := src.raw[ir.HarnessChatKey]; present {
-		compiled.With[ir.HarnessChatKey] = raw
+	// The build of the harness.run step reads chat and ask_user
+	// (takeHarnessChat).
+	for _, key := range []string{ir.HarnessChatKey, ir.HarnessAskUserKey} {
+		if raw, present := src.raw[key]; present {
+			compiled.With[key] = raw
+		}
 	}
 	return &compiled, run, nil
 }
@@ -364,10 +367,16 @@ func compileAgentRunToolKeys(ctx stepBuildContext, src agentRunSource, run *ir.A
 		if err != nil {
 			errs = append(errs, err)
 		}
+		// The tool ask_user has the name of its key.
+		askUser, _ := src.raw[ir.HarnessAskUserKey].(bool)
 		for i, entry := range cli.Tools {
-			if name := entry.ToolName(); slices.Contains(reserved, name) {
+			switch name := entry.ToolName(); {
+			case slices.Contains(reserved, name):
 				errs = append(errs, ir.NewValidationError(src.field(fmt.Sprintf("dags[%d]", i)), nil,
 					fmt.Errorf("the tool name %q is reserved for a tool of the provider %q", name, run.Provider)))
+			case askUser && name == ir.HarnessAskUserKey:
+				errs = append(errs, ir.NewValidationError(src.field(fmt.Sprintf("dags[%d]", i)), nil,
+					fmt.Errorf("the tool name %q is reserved for the question of ask_user", name)))
 			}
 		}
 	}

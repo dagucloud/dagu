@@ -13,7 +13,7 @@ import (
 
 // StepMessages reads the messages of the step node of the DAG-run dagRun,
 // whose attempt is attempt, as stored: masked. The messages of an agent.run
-// or harness.run chat step are the kept turns of its agent conversation in
+// or harness.run chat step or ask_user step are the kept turns of its agent conversation in
 // conversations, each a user message, its prompt, and an assistant message,
 // its reply; the conversation is found from attempt, with no second lookup
 // of the run, and its files are never read. Those of any other step are the
@@ -25,7 +25,7 @@ func StepMessages(
 	node *ir.Node,
 	attempt dagrun.Attempt,
 ) ([]ir.LLMMessage, error) {
-	if !node.Step.Chat || node.Step.ExecutorConfig.Type == ir.ExecutorTypeChat {
+	if !node.Step.HoldsConversation() || node.Step.ExecutorConfig.Type == ir.ExecutorTypeChat {
 		return attempt.ReadStepMessages(ctx, node.Step.Name)
 	}
 	runConversations, err := conversations.Of(dagrun.AttemptDir(attempt))

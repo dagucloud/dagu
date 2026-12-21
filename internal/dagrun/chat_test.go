@@ -92,3 +92,21 @@ func TestEndChat(t *testing.T) {
 	assert.Equal(t, ir.NodeWaiting, gated.Status)
 	assert.False(t, dagrun.ChatWaiting(gated))
 }
+
+// An ask_user step that waits on its question takes an answer and an end,
+// as a chat step does. One whose agent ended the conversation and that
+// waits for its approval takes neither.
+func TestAskUserStepActions(t *testing.T) {
+	t.Parallel()
+
+	asking := waitingChatNode(&ir.ApprovalConfig{})
+	asking.Step.Chat, asking.Step.AskUser = false, true
+	require.True(t, dagrun.ChatWaiting(asking))
+	require.NoError(t, dagrun.SendChatMessage(asking, ir.ChatMessage{Content: "Postgres."}))
+
+	ended := waitingChatNode(&ir.ApprovalConfig{})
+	ended.Step.Chat, ended.Step.AskUser = false, true
+	ended.Chat = &ir.NodeChat{EndedAt: "2026-12-20T09:00:00Z"}
+	assert.False(t, dagrun.ChatWaiting(ended))
+	require.ErrorIs(t, dagrun.EndChat(ended, "alice", "u-1", time.Now()), dagrun.ErrChatNotWaiting)
+}

@@ -10,7 +10,10 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
-import { getManualActionState } from '@/features/dag-runs/lib/manualActionState';
+import {
+  getManualActionState,
+  talksWithPerson,
+} from '@/features/dag-runs/lib/manualActionState';
 import { isSubDAGRun } from '@/features/dags/hooks/useStepLogQuery';
 import { useClient } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -21,9 +24,12 @@ import { StepMessagesTable } from './StepMessagesTable';
 type DAGRunDetails = components['schemas']['DAGRunDetails'];
 type NodeData = components['schemas']['Node'];
 
-/** Whether the step is a chat step whose chat has not ended. */
+/**
+ * Whether the step is a chat step or an ask_user step whose conversation has
+ * not ended.
+ */
 function isOpenChat(node: NodeData): boolean {
-  return node.step.chat === true && !node.chat?.endedAt;
+  return talksWithPerson(node.step) && !node.chat?.endedAt;
 }
 
 interface ChatStepConversationProps {

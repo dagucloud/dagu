@@ -63,6 +63,34 @@ func TestChatSend(t *testing.T) {
 	assert.Equal(t, "assistant:\nreply 2\n\nStep plan waits for a message.\n", f.output.String())
 }
 
+// send prints the reply of a turn of an ask_user step that asked nothing,
+// which ended the conversation.
+func TestChatSendAskUserEnds(t *testing.T) {
+	t.Parallel()
+	f := newChatFixture(t)
+	nodes := func() []*ir.Node {
+		nodes := chatTestNodes()
+		nodes[0].Step.Chat, nodes[0].Step.AskUser = false, true
+		return nodes
+	}
+	f.writeRun(t, chatTestRoot, ir.DAGRunRef{}, nodes())
+	f.writeMessages(t, chatTestRoot, ir.DAGRunRef{}, "Which database?")
+	f.onRun = func(launcher.CmdSpec) {
+		f.runTurn(t, chatTestRoot, ir.DAGRunRef{}, "Postgres.", "Done.")
+		attempt := f.attempt(t, chatTestRoot, ir.DAGRunRef{})
+		status, err := attempt.ReadStatusUncached(t.Context())
+		require.NoError(t, err)
+		status.Status = ir.Succeeded
+		status.Nodes = nodes()
+		status.Nodes[0].Status = ir.NodeSucceeded
+		status.Nodes[0].Chat = &ir.NodeChat{EndedAt: "2026-12-20T00:00:00Z"}
+		writeChatStatus(t, attempt, *status)
+	}
+
+	require.NoError(t, runChatSend(f.context(t, chatSendCommand(), ""), []string{"deploy", "Postgres."}, f.deps()))
+	assert.Equal(t, "assistant:\nDone.\n\nThe chat of step plan has ended.\n", f.output.String())
+}
+
 // A message to a chat step of a sub DAG-run resumes the sub DAG-run.
 // Ending its chat resumes the root through the step that called it.
 func TestChatSubDAGRun(t *testing.T) {
