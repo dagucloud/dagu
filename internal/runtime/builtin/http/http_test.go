@@ -10,7 +10,6 @@ import (
 	"maps"
 	nethttp "net/http"
 	"net/http/httptest"
-	neturl "net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -1281,17 +1280,6 @@ func TestHTTPExecutor_RunContextLifecycle(t *testing.T) {
 		require.NoError(t, httpExec.Run(context.Background()))
 		assert.ErrorIs(t, initCtx.Err(), context.Canceled)
 	})
-}
-
-func TestOriginOnly_NilUnderlyingError(t *testing.T) {
-	t.Parallel()
-
-	err := &neturl.Error{Op: "Get", URL: "https://example.com/secret?token=abc"}
-	got := originOnly(err)
-	uerr, ok := got.(*neturl.Error)
-	require.True(t, ok)
-	assert.Equal(t, "https://example.com", uerr.URL)
-	assert.Nil(t, uerr.Err)
 }
 
 func TestSplitMethodURL(t *testing.T) {

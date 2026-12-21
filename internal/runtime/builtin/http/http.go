@@ -461,9 +461,6 @@ func originOnly(err error) error {
 		return err
 	}
 	uerr.URL = origin(uerr.URL)
-	if uerr.Err == nil {
-		return err
-	}
 	msg := uerr.Err.Error()
 	if strings.Contains(msg, "failed to parse Location header") {
 		msg = "failed to parse the redirect's Location header"
