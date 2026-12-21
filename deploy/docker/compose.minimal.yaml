@@ -45,8 +45,8 @@ services:
     # Dev-friendly mounts (persistent data + writable DAGs). ./dags holds the
     # default namespace's DAGs and ./namespaces every other namespace's. An
     # install that turned namespaces on in v2, where they were projects,
-    # keeps those DAGs in ./projects; mount that folder in place of
-    # ./namespaces.
+    # keeps those DAGs in /var/lib/dagu/projects in the dagu-data volume;
+    # move them into ./namespaces before the first v3.0 start.
     volumes:
       - dagu-data:/var/lib/dagu
       - ./dags:/var/lib/dagu/dags

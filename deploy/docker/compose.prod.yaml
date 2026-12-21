@@ -53,8 +53,8 @@ services:
       - ./dags:/var/lib/dagu/dags
       # The DAGs of each namespace but the default one. An install that
       # turned namespaces on in v2, where they were projects, keeps them in
-      # ./projects; mount that folder in place of ./namespaces in every
-      # service.
+      # /var/lib/dagu/projects in the dagu-data volume; move them into
+      # ./namespaces before the first v3.0 start.
       - ./namespaces:/var/lib/dagu/namespaces
       - ./tls:/etc/dagu/tls:ro
     networks: [dagu-net]
