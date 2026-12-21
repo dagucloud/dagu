@@ -34,18 +34,21 @@ func loadTaskNeeds(ctx context.Context, task *coordinatorv1.Task) taskNeeds {
 
 // runConnectionConsumers returns the connection consumers that a run of dag
 // uses, or of its command step with nodes nodeStep when one is named. Such a
-// run has no agent.run step, so it needs no worker that runs agent.run.
+// run has no agent.run or chat step, so it needs no worker that runs
+// either.
 func runConnectionConsumers(dag *ir.DAG, nodeStep string) []string {
 	consumers := spec.ConnectionConsumers(dag)
 	if nodeStep == "" {
 		return consumers
 	}
-	if child, err := dag.NodeStepChild(nodeStep); err == nil && !child.HasAgentRunStep() {
-		consumers = slices.DeleteFunc(consumers, func(consumer string) bool {
-			return spec.IsAgentRunConsumer(consumer)
-		})
+	child, err := dag.NodeStepChild(nodeStep)
+	if err != nil {
+		return consumers
 	}
-	return consumers
+	return slices.DeleteFunc(consumers, func(consumer string) bool {
+		return spec.IsAgentRunConsumer(consumer) && !child.HasAgentRunStep() ||
+			consumer == spec.ConnectionConsumerChat && !child.HasChatSteps()
+	})
 }
 
 // loadNeedsDAG loads the definition of task to read what its steps declare.

@@ -637,6 +637,29 @@ func TestDispatchNodeStepOfAgentRunDAGToOlderWorker(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// A command step with nodes of a DAG that also has a chat step goes to its
+// bound worker node though that worker does not run chat steps.
+func TestDispatchNodeStepOfChatDAGToOlderWorker(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, 0)
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().UnixMilli(), ConnectionTokens: true,
+		ConnectionConsumers: slices.DeleteFunc(spec.SupportedConnectionConsumers(), func(consumer string) bool {
+			return consumer == spec.ConnectionConsumerChat
+		}),
+	}))
+	task := boundTask("run-deploy")
+	task.RootDagRunName, task.RootDagRunId = "rollout", "run-parent"
+	task.ParentDagRunName, task.ParentDagRunId = "rollout", "run-parent"
+	task.Target, task.NodeStep = "rollout", "deploy"
+	task.Definition = "name: rollout\nsteps:\n  - name: plan\n    action: chat.completion\n" +
+		"    with: {provider: local, model: m, base_url: 'http://localhost:1', prompt: hi, chat: true}\n" +
+		"  - name: deploy\n    run: echo deploy\n    nodes: web\n"
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+	require.NoError(t, err)
+}
+
 // A held run with an agent.run step fails, once its wait passes, with the
 // agent.run error while its matching workers still lack only agent.run.
 func TestHeldAgentRunDispatchFailsWithSpecError(t *testing.T) {
