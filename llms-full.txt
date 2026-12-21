@@ -14,7 +14,7 @@ Load only the reference file that matches the task.
 
 - Prefer `type: graph` for new DAGs. It supports both sequential flow via `depends:` and parallel flow.
 - Use an Agent DAG (`type: agent`) only when the step order cannot be written down in advance and an LLM must choose it. It requires `llm:` and a `tasks:` list stating when the run is finished. The model may select multiple distinct, independent actions in one turn; Dagu runs them concurrently up to `max_active_steps` (`0` is unlimited, `1` is serial). Same-batch actions cannot consume sibling outputs, while failures do not cancel siblings. `set_task_status` and `ask_user` must be called alone.
-- For a step that calls a model, name a model connection (`connection` and `model` on the step, or `llm.connection` and `llm.model` for the DAG or namespace, which `harness.run` takes only when the server sets `ai.require_connections: true`) so the DAG holds no API key. Use `chat.completion` for a chat step with optional DAG tools, skills, and MCP servers; `agent.run` for a coding agent limited to the tools the step names, on any `harness.run` provider; and `harness.run` to give a CLI its own flags or its own sign-in.
+- For a step that calls a model, name a model connection (`connection` and `model` on the step, or `llm.connection` and `llm.model` for the DAG or namespace, which `harness.run` takes only when the server sets `ai.require_connections: true`) so the DAG holds no API key. Use `chat.completion` for a model call with optional DAG tools, skills, and MCP servers; `agent.run` for a coding agent limited to the tools the step names, on any `harness.run` provider; and `harness.run` to give a CLI its own flags or its own sign-in.
 - Use `type: build` only for local regular-file pipelines whose unchanged transformations should be reused across runs.
 - Prefer `id` on every step. Omit `name` unless the display label must differ from the step ID.
 - Prefer `dagu schema ...` and `dagu validate ...` over guessing field names or shapes.
@@ -31,6 +31,7 @@ Load only the reference file that matches the task.
 - Prefer object-form `output:` when downstream steps need structured values via `${step_id.output.*}`.
 - Prefer declared step `outputs:` with `$DAGU_OUTPUT_FILE` when a step must publish explicit values for `${steps.<step_id>.outputs.<name>}`.
 - Use `action: human.task` when an operator must provide typed input before downstream steps continue. Human task form outputs use `${steps.<step_id>.outputs.<name>}` without an authored `outputs:` field.
+- Set `with.chat: true` on `chat.completion`, `agent.run` (`claude`, `codex`), or `harness.run` (`claude`) when a person must talk with the agent turn by turn before the run goes on, `with.ask_user: true` when the agent should work alone and ask only when it needs an answer, and `with.conversation: <name>` when a later agent step must continue the same conversation. See `references/steptypes.md`.
 - Prefer `stdout.outputs` or `action: outputs.write` when a DAG or remote action needs to return caller-visible values via `${step_id.outputs.*}`.
 - Prefer `state.*` actions for small persistent JSON state across DAG runs, such as cursors, checkpoints, and previous-value comparisons.
 - Prefer temporary files in the artifacts dir only when downstream steps need file paths; otherwise let commands write large artifact content to stdout and attach it with `stdout.artifact`.
@@ -217,9 +218,9 @@ Complete the task from a local CLI context with `dagu human-task complete --run-
 
 Load only the file you need:
 
-- `references/steptypes.md` when choosing an action or checking action-specific behavior such as `human.task`, `dag.run`, `parallel`, `git.worktree.*`, `jq.filter`, `js.run`, `router.route`, `file.*`, `xlsx.*`, `state.*`, `template.render`, `chat.completion`, `agent.run`, `browser.*`, or `computer.*`, or the model connections, `mcp_servers`, and `skills` of AI steps
+- `references/steptypes.md` when choosing an action or checking action-specific behavior such as `human.task`, `dag.run`, `parallel`, `git.worktree.*`, `jq.filter`, `js.run`, `router.route`, `file.*`, `xlsx.*`, `state.*`, `template.render`, `chat.completion`, `agent.run`, `browser.*`, or `computer.*`, the model connections, `mcp_servers`, and `skills` of AI steps, or chat steps (`chat`, `ask_user`, `conversation`) where a person talks with an agent
 - `references/dagu-action.md` when creating a reusable `dagu-action.yaml` package or checking action input/output schema behavior
-- `references/cli.md` when choosing or using Dagu CLI commands, including workflow inspection, execution, and cleanup operations, writing or running workflow tests (`*.test.yaml` files and `dagu test`), and browser sessions for building a browser step on a site you have not seen
+- `references/cli.md` when choosing or using Dagu CLI commands, including workflow inspection, execution, and cleanup operations, answering a waiting chat step with `dagu chat`, writing or running workflow tests (`*.test.yaml` files and `dagu test`), and browser sessions for building a browser step on a site you have not seen
 - `references/server-operations.md` when the task targets a running Dagu server: reading or changing DAGs, starting, stopping or retrying runs, or checking run status and logs through MCP, REST, or a remote context
 - `references/context.md` when using `${context.*}` metadata references or declared step `outputs:`
 - `references/build.md` when creating or troubleshooting a `type: build` file workflow, path references, reuse decisions, or `--no-reuse`
@@ -441,6 +442,8 @@ An `approval:` gate pauses a step after its execution until an operator approves
 Root approvals, push-backs, agent interaction responses, and agent-session restarts resume directly unless the run belongs to an enabled global queue. Global queues require a running scheduler. For queued local managed OpenCode sessions, use `dagu start-all` so the server and scheduler share the session host. Standalone API servers resume unqueued local runs using their own session host; distributed runs retain their owning worker. The API's `resumed: true` indicates an accepted resume, not that execution has started.
 
 Approvals remain saved if resume admission fails. The approval endpoint returns HTTP 503 with `approvalStored: true` and `resumePending: true` in the error details. Use **Retry resume** in the run view or `POST /api/v1/dag-runs/{name}/{dagRunId}/resume` to retry without approving again. This recovery endpoint accepts no approval inputs and is limited to root runs with saved approvals and ready work. Repeated requests while queued or running do not create another execution.
+
+A chat step's gate opens when its chat ends; see Chat Steps, ask_user, And Conversations.
 
 Child approvals and agent interaction responses resume only after every waiting step in the child is resolved. Independent branch resumption is supported only for root runs.
 
@@ -1813,7 +1816,7 @@ The visual editor's form for an AI step (Model, Tools, Skills, and Limits sectio
 
 ## chat.completion
 
-Send a prompt to a model and print the reply. `with.prompt` (or `with.messages`) is required; every other `with` key (`provider`, `connection`, `model`, `system`, `dags`, `skills`, `mcp_servers`, `max_tool_iterations`, `max_tools`, `tool_result_max_bytes`, `stream`, `thinking`, `web_search`, `files`, `max_file_chars`) configures the model and replaces the DAG-level `llm` block entirely, except that a step setting neither `provider`, `connection`, nor a model list still takes `llm.connection`, and `llm.model` when it sets no `model`. `with.model` can be a list of `{provider, name}` or `{connection, name}` entries tried in order. See the section above for `connection`, `mcp_servers`, and `skills`.
+Send a prompt to a model and print the reply. `with.prompt` (or `with.messages`) is required; every other `with` key (`provider`, `connection`, `model`, `system`, `dags`, `skills`, `mcp_servers`, `max_tool_iterations`, `max_tools`, `tool_result_max_bytes`, `stream`, `thinking`, `web_search`, `files`, `max_file_chars`) configures the model and replaces the DAG-level `llm` block entirely, except that a step setting neither `provider`, `connection`, nor a model list still takes `llm.connection`, and `llm.model` when it sets no `model`. `with.model` can be a list of `{provider, name}` or `{connection, name}` entries tried in order. See the section above for `connection`, `mcp_servers`, and `skills`. `chat: true` or `ask_user: true` makes it a chat or ask_user step; see Chat Steps, ask_user, And Conversations.
 
 `with.dags` offers other DAGs to the model as tools. Each entry has `name` and optional `params`; the tool name is the DAG name with each character outside `[A-Za-z0-9_-]` replaced by `_`, at most 64 characters. The tool's description is the DAG's `description`, and its input schema comes from the DAG's declared params. In `params`, a plain value is a fixed input the model never sees, and `{from_ai: true}` or `{from_ai: {description: ...}}` leaves an input to the model; an input not named stays open to the model. A tool DAG is a DAG of the DAGs directory or of the same file. The older list form `tools: [<dag>, ...]` still works but is deprecated, and `dagu validate` warns about it; do not set both. A fixed input must not reference a secret, since the params of a child run are not masked.
 
@@ -1962,7 +1965,7 @@ steps:
     run: printf 'category=%s amount=%s\n' "$CATEGORY" "$AMOUNT"
 ```
 
-`with` is closed: `prompt` and `provider` are required, and the other keys are `system`, `connection`, `model`, `effort`, `dags`, `tools`, `skills`, `mcp_servers`, `max_tool_iterations`, and `max_tool_calls`.
+`with` is closed: `prompt` and `provider` are required, and the other keys are `system`, `connection`, `model`, `effort`, `dags`, `tools`, `skills`, `mcp_servers`, `max_tool_iterations`, `max_tool_calls`, and `chat`, `ask_user`, and `conversation` for `claude` and `codex` (see Chat Steps, ask_user, And Conversations).
 
 The table of the built-in agent CLIs in the AI Steps section gives the keys that each CLI takes and its built-in tools.
 
@@ -2030,6 +2033,61 @@ Container support:
 - A containerized harness step reads `with.stdin` and a `prompt_mode: stdin` prompt as on the host.
 - Do not set `container.name` for step-level image-mode harness steps. Use `container.exec` when the step must run inside an existing container.
 - Docker or Podman is selected by the Dagu service process, not by a DAG YAML field.
+
+## Chat Steps, ask_user, And Conversations
+
+A chat step runs an agent turn by turn and waits for a person between turns. `with.chat: true` makes a `chat.completion`, `agent.run`, or `harness.run` step one.
+
+```yaml
+steps:
+  - id: plan
+    action: harness.run
+    with:
+      provider: claude
+      prompt: Propose a fix for issue 42. Change no files yet.
+      chat: true
+      conversation: main
+
+  - id: implement
+    action: harness.run
+    depends: [plan]
+    with:
+      provider: claude
+      prompt: Implement the plan that we agreed on.
+      conversation: main
+```
+
+Turns and waiting:
+
+- The first turn runs on the step's prompt. A successful turn leaves the step `waiting`; its reply is the step's stdout and its outputs are the turn's. Dependents do not start. The run waits as for an approval gate, and its process exits: no process and no worker slot while it waits.
+- A person sends a message (UI **Chat** tab, `POST …/steps/{step}/messages` with `{"message": "..."}`, or `dagu chat send`). It is stored, the run resumes, and the message is the next turn's prompt as written: no `${...}` evaluation, no `with.stdin`, no skills list. Up to 65,536 bytes.
+- Ending the chat (`POST …/end-chat`, `dagu chat end`, **End chat**) succeeds the step with its last turn's outputs. Stopping the run abandons it.
+- `POST` answers `409` while the step does not wait for a message (run not `waiting`, a turn pending or running, the chat ended), `400` for a step that is not a chat step or an empty or oversized message, and `404` for a missing run or step. Both `POST`s need permission to run the DAG and are audited.
+- `timeout_sec` limits each turn. A failed turn fails the step and `retry_policy` applies; a retry answers the same message.
+- A chat step cannot be in `handler_on` or `foreach.steps`, and cannot set `repeat_policy` or `output_schema`. `chat` is invalid in the DAG-level `llm` block and `harness:` defaults, and in a `fallback` entry.
+
+Approval gate: a chat step may set `approval:`. The gate opens when the chat ends. While the chat waits for a message, approve, reject, and push-back answer `400`; after the end, a message answers `409`. A push-back runs a turn on the step's prompt and the feedback in the same conversation, and the chat waits again. As for any approval step, the DAG cannot set `worker_selector`.
+
+Agent chat steps:
+
+- Providers: `claude` and `codex` in `agent.run`; `claude` only in `harness.run`. Another provider fails validation and names the supported ones.
+- Dagu keeps the CLI's session with the root DAG-run in `conversations/` of its run directory. Before a turn it places the files where the CLI reads them; the first turn starts a session and later turns resume it. After every turn it removes them from the CLI's folders, `~/.claude` included.
+- A turn whose CLI exits on its own, with success or failure, is kept. A timeout, stop, or kill keeps nothing, and a retry runs from the last kept turn. A turn that wrote no session file, or that would pass the server's `conversations.max_size` (256 MiB), keeps nothing and fails.
+- Refused in a chat step: `session`, `fallback`; in `harness.run` a session option such as `--resume`, `--continue`, `--session-id`, `--fork-session`, `--no-session-persistence`, or `--worktree`, a short option in `args`, an option value that starts with `-`, `--input-format` other than `text`, and a container; and a variable in `env` such as `CLAUDE_CODE_RESUME_FROM_SESSION`.
+- `GET …/messages` and `dagu chat show` serve each kept turn as a user prompt and an assistant reply, masked, with `metadata.step`; never the session files.
+
+`with.ask_user: true` gives the agent the tool `ask_user` (one string argument, `question`) instead. The step waits only after a turn whose agent asked; the question is the reply the person sees, and the answer, sent as a message, is the next turn's prompt. A turn that asked nothing succeeds the step, or opens its approval gate. It takes every rule of a chat step and cannot be set with `chat`. It counts against `max_tools`. In `agent.run` and `harness.run` the CLI reaches it through a per-turn MCP bridge, also without `dags`; a `harness.run` ask_user step runs claude with `--strict-mcp-config` and refuses `--mcp-config`, `--strict-mcp-config`, `--allowed-tools`, `--disallowed-tools`, and `--permission-prompt-tool`.
+
+`with.conversation: <name>` on `agent.run` and `harness.run` continues a named conversation of the root DAG-run:
+
+- The name is 1 to 64 letters, digits, `_`, `.`, or `-`, with no reference. A sub DAG-run that names it continues the root's. Two root runs never share one. A chat step without it has a conversation of its own.
+- Without `chat` or `ask_user`, the step runs one turn from the last kept turn; `output_schema` and `repeat_policy` stay valid. A retry repeats the prompt from the last kept turn, so make such a step safe to repeat.
+- The steps of one conversation use one provider (`agent.run` and `harness.run` may mix) and must be ordered by `depends` or output references, so no two can run at once. Both are validation errors. A turn that meets an active turn of another DAG-run fails, naming the conversation.
+- A sub DAG-run continues it only in the root run's workspace. `conversation` is invalid in `chat.completion`, DAG-level `harness:` defaults, a `fallback` entry, `handler_on`, and `foreach.steps`, and takes every provider rule of an agent chat step.
+
+Workers: a DAG-run with a chat, ask_user, or conversation step goes only to a worker that reports chat support; otherwise it waits with `NoMatchingWorker` or fails with `no worker runs chat steps: upgrade the matching workers`. The conversation stays on the coordinator's host, and each turn on a worker downloads it and uploads what it appended. Each turn may run on a different worker.
+
+Limits: workspace edits of a turn on one worker do not reach a turn on another; a secret that only a sub DAG declares is not masked in other DAG-runs' turns of the same conversation; an older binary rejects `chat`, `ask_user`, and `conversation`, so do not downgrade while a chat step waits.
 
 ## browser.extract / browser.run
 
@@ -2542,6 +2600,21 @@ Feedback is limited to 16 KiB as JSON. The push-back is stored before the run is
 ```sh
 dagu human-task push-back --run-id=run-1 --step=review --input feedback="Add tests" --expected-iteration=0 deploy
 ```
+
+### dagu chat
+
+Read, answer, or end a waiting chat step (`with.chat: true`) or `ask_user` step of a local run. Local context only; no server needed.
+
+```sh
+dagu chat show --run-id=<run-id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
+dagu chat send --run-id=<run-id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file> "<message>"
+dagu chat end  --run-id=<run-id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
+```
+
+- `<dag-name-or-file>` names the root DAG, also with `--sub-run-id`.
+- `show` prints the stored, masked `user:` and `assistant:` messages, then the step's state: `Step <step> waits for a message.`, `The chat of step <step> has ended.`, or `Step <step> is <status>.`
+- `send` and `end` accept and refuse what `POST …/messages` and `POST …/end-chat` do, and write the same audit entries. When the run resumes, they run it in the foreground until it waits again or finishes; `send` then prints the reply. A root run whose queue is configured, or that runs on a worker, is queued for resume instead. A resume that must run on a worker and cannot be queued, such as a sub-run's, is refused and leaves the step as it was.
+- A resumed run that fails makes the command exit non-zero after it prints the step's state.
 
 ### dagu dry
 
@@ -3296,7 +3369,7 @@ Use `action: harness.run` to invoke external coding agents from DAG steps. Dagu 
 |----------|--------|------------|---------------------|
 | `aider` | `aider` | `aider --message "<prompt>" [flags]` | Folded into the prompt |
 | `amp` | `amp` | `amp -x "<prompt>" [flags]` | Piped to stdin |
-| `claude` | `claude` | `claude -p "<prompt>" [flags]` | Piped to stdin |
+| `claude` | `claude` | `claude -p [flags]`, with the prompt on stdin | Piped to stdin after the prompt and a blank line |
 | `cline` | `cline` | `cline " " [flags]`, with the prompt on stdin | Folded into the prompt |
 | `codex` | `codex` | `codex exec "<prompt>" [flags]` | Piped to stdin |
 | `copilot` | `copilot` | `copilot -p "<prompt>" [flags]` | Piped to stdin |
@@ -3322,6 +3395,8 @@ pi attaches the file that a prompt starting with `@` names and runs the command 
 
 The `deepseek` adapter targets the official DeepSeek Harness `dsh` CLI and its headless profile. It does not select DeepSeek as the model backend for another harness.
 
+Claude reads the prompt to the end of stdin, so a prompt that starts with `-` or names a subcommand is never read as one. With `--input-format` other than `text`, Claude reads stdin as messages, so the prompt follows `-p` and `with.stdin` alone is the stdin.
+
 Claude's `bare` flag skips keychain reads among other things, so a subscription login is invisible to the step and the run fails with `Not logged in`. Set it only when the credential comes from `ANTHROPIC_API_KEY` in the step environment.
 
 For host subprocess runs, built-in provider adapters resolve binaries through `PATH`. Host custom harnesses can use a binary name or an explicit path; relative paths with a path separator are resolved from the step working directory. For containerized runs, the binary is executed inside the selected container and must be valid there.
@@ -3334,7 +3409,7 @@ For host subprocess runs, built-in provider adapters resolve binaries through `P
 - Custom providers must be declared under top-level `harnesses:`. A non-null custom definition shadows a built-in provider with the same name; deleting the custom definition exposes the built-in again.
 - `fallback` is an ordered list of provider configs. Dagu tries the next config only when the previous attempt fails and the run context is still active. Fallback configs cannot contain another `fallback`. A step with `mcp_servers` runs no fallback after a `gateway_unavailable` failure, such as an ACP agent without HTTP MCP support or one that makes no gateway request.
 - `provider` may use value references only if they resolve to a concrete provider string before executor creation. If `${...}` remains unresolved at runtime, the harness fails with an unresolved provider template error.
-- `provider`, `fallback`, `skills`, and `mcp_servers` are harness control keys, and so is `connection` on a CLI with a model adapter, one with protocols in the table of the built-in agent CLIs in `references/steptypes.md`. They are not passed as CLI flags.
+- `provider`, `fallback`, `skills`, `mcp_servers`, `chat`, `ask_user`, and `conversation` are harness control keys, and so is `connection` on a CLI with a model adapter, one with protocols in the table of the built-in agent CLIs in `references/steptypes.md`. They are not passed as CLI flags.
 
 ### Managed OpenCode Sessions
 
@@ -3365,6 +3440,10 @@ OpenCode persists managed conversations in the Dagu service user's OpenCode data
 
 The managed server is a shared service-identity boundary for trusted workflows. Use separate Dagu workers or containerized CLI execution when workflows require isolation from one another. Managed compatibility is capability-checked at startup; OpenCode v1.18.11 and v2.1.4 are tested releases. Install v2 with `npm install -g @opencode/cli@2.1.4`; the v1 package is `opencode-ai`. Dagu selects the managed HTTP protocol from the server version. V2 message history is paginated, and pending permissions and question forms are reconciled while a step runs. For v2, specify `model` when using the separate `variant` option, or use `model: provider/model#variant`. CLI-only options must match the installed OpenCode version; v2 no longer accepts the v1 `--variant` and `--command` flags. Use managed mode for Dagu’s `variant` and `command` options. A managed v2 command must submit a prompt to the current session, as configured template commands do; callbacks that only change settings or launch a separate subagent do not produce a harness result. The existing question interface handles OpenCode’s built-in question forms.
 
+### Chat Steps
+
+`with.chat: true`, `with.ask_user: true`, and `with.conversation` work on `provider: claude` only in `harness.run` (`codex` holds a conversation only in `agent.run`). Dagu keeps the session with the root run and passes `--session-id` on the first turn and `--resume` on later ones. A chat, ask_user, or conversation step refuses `session`, `fallback`, a container, a session option such as `--resume`, `--continue`, `--session-id`, `--fork-session`, `--no-session-persistence`, or `--worktree`, a short option in `args`, an option value that starts with `-`, and `--input-format` other than `text`. See the chat steps section of `references/steptypes.md`.
+
 ## How `with` Works
 
 Harness supports built-in provider adapters and named custom harness definitions:
@@ -3381,7 +3460,7 @@ For CLI provider adapters and local ACP startup, non-reserved `with` keys are pa
 - Arrays repeat the flag once per item
 - Built-in provider adapters also normalize `snake_case` keys to kebab-case flags, so `max_turns` becomes `--max-turns`
 
-Reserved keys are `prompt`, `stdin`, `provider`, `fallback`, `managed`, `skills`, and `mcp_servers`, and `connection` for a provider with a model adapter (one with protocols in the table of the built-in agent CLIs in `references/steptypes.md`).
+Reserved keys are `prompt`, `stdin`, `provider`, `fallback`, `managed`, `skills`, `mcp_servers`, `chat`, `ask_user`, and `conversation`, and `connection` for a provider with a model adapter (one with protocols in the table of the built-in agent CLIs in `references/steptypes.md`).
 
 ## Custom Harness Registry
 
@@ -3985,6 +4064,7 @@ Setting `DAGU_HOME` or `DAGU_DAGS_DIR` only points a local CLI at the server's f
 | Remove a worker that joined with an invite (admin; ask first) | not supported | `POST /workers/removals` `{"workerId": "<worker ID>", "certificateId": "<certificate ID>", "runs": "finish"}` (`runs`: `finish` or `stop`) | no |
 | List or manage API keys and service accounts (builtin auth; admin, or with namespaces on a namespace `manager` for accounts and own user keys scoped only to namespaces they manage; no management role answers 403; out-of-scope IDs answer 404 and lists omit them; ask before delete, disable, or expiry changes) | not supported | `GET`/`POST /api-keys` and `GET`/`PATCH`/`DELETE /api-keys/{keyId}` (every key the caller manages, both kinds), `GET`/`POST /service-accounts`, `GET`/`PATCH`/`DELETE /service-accounts/{id}`, `POST /service-accounts/{id}/keys`, `PATCH`/`DELETE /service-accounts/{id}/keys/{keyId}` | no |
 | Approve, reject, push back a waiting step | `dagu_execute` | where supported | not supported |
+| Read, answer, or end a waiting chat or `ask_user` step | not supported | `GET`/`POST /dag-runs/{name}/{id}/steps/{step}/messages` (`{"message": "..."}`), `POST …/end-chat`; sub-run steps under `/dag-runs/{name}/{id}/sub-dag-runs/{subId}/steps/{step}/` | not supported (`dagu chat` is local-only) |
 | Schedule | `schedule:` via `dagu_change` | edit the DAG spec | no separate command |
 
 The live MCP `tools/list` schema and the server's OpenAPI document are authoritative over this table. Commands that cannot run remotely fail with `only supports the local context`; do not retry them locally without saying so.
