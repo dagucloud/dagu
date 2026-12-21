@@ -158,7 +158,7 @@ func (a *API) resolveLiveRetryOwner(ctx context.Context, root *ir.DAGRunStatus, 
 			if status.BoundWorker != "" {
 				workerID = status.WorkerID
 			}
-			if !hasLiveRetryWorker(ctx, workers, workerID, definition.WorkerSelector) {
+			if !a.hasLiveRetryWorker(workers, workerID, definition.WorkerSelector) {
 				return liveRetryConflict(fmt.Sprintf("no compatible worker can retry %s DAG-run %s", kind, status.DAGRun()))
 			}
 		}
@@ -218,9 +218,9 @@ func (a *API) resolveLiveRetryOwner(ctx context.Context, root *ir.DAGRunStatus, 
 	return req, nil
 }
 
-func hasLiveRetryWorker(ctx context.Context, workers []dispatch.WorkerHeartbeatRecord, workerID string, selector map[string]string) bool {
-	scope, scoped := projectScopeFrom(ctx)
-	requiresNamespaces := inLibraryScope(ctx) || (scoped && scope.Namespace.Name != namespace.DefaultName)
+func (a *API) hasLiveRetryWorker(workers []dispatch.WorkerHeartbeatRecord, workerID string, selector map[string]string) bool {
+	name := a.dagRunMgr.Namespace()
+	requiresNamespaces := a.dagRunMgr.Library() || (name != "" && name != namespace.DefaultName)
 	now := time.Now()
 	for _, worker := range workers {
 		if worker.LiveRetryWithLeaf && (!requiresNamespaces || worker.Namespaces) &&

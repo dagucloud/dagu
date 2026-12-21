@@ -14,13 +14,41 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
+
+func TestLiveRetryWorkerNamespace(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		options []runtime.ManagerOption
+		legacy  bool
+	}{
+		{"unscoped", nil, true},
+		{"default", []runtime.ManagerOption{runtime.WithManagerNamespace(namespace.DefaultName)}, true},
+		{"other", []runtime.ManagerOption{runtime.WithManagerNamespace("finance")}, false},
+		{"library", []runtime.ManagerOption{runtime.WithManagerNamespace(namespace.DefaultName), runtime.WithManagerLibrary()}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := API{dagRunMgr: runtime.NewManager(nil, nil, &config.Config{}, tc.options...)}
+			workers := []dispatch.WorkerHeartbeatRecord{{
+				WorkerID: "worker", LiveRetryWithLeaf: true, LastHeartbeatAt: time.Now().UnixMilli(),
+			}}
+			require.Equal(t, tc.legacy, a.hasLiveRetryWorker(workers, "worker", nil))
+			workers[0].Namespaces = true
+			require.True(t, a.hasLiveRetryWorker(workers, "worker", nil))
+		})
+	}
+}
 
 type retryAuditCollection struct {
 	persis.Collection

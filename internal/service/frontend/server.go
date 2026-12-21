@@ -202,7 +202,7 @@ type Server struct {
 	tunnelService        *tunnel.Service
 	dagRepository        *persis.DAGRepository
 	dagRunRepository     *persis.DAGRunRepository
-	projectStores        *persisfile.NamespaceStoreCache
+	namespaceStores      *persisfile.NamespaceStoreCache
 	ephemeralCleanup     ephemeralCleanupConfig
 	licenseManager       *license.Manager
 	remoteNodeResolver   *remotenode.Resolver
@@ -949,7 +949,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		metricsRegistry:      mr,
 		dagRepository:        dr,
 		dagRunRepository:     dagRunRepository,
-		projectStores:        setup.ProjectStores,
 		remoteNodeResolver:   remoteNodeResolver,
 		upgradeStore:         upgradeStore,
 		restartRequested:     restartRequested,
@@ -1079,6 +1078,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			wiki:      stores.ProjectWiki,
 			missing:   projectMissing(stores.ProjectLifecycle),
 		}
+		srv.namespaceStores = apis.stores
 		if srv.notificationService != nil {
 			settings.notifications = newNotificationService
 		}

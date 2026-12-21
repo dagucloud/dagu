@@ -47,8 +47,8 @@ func TestLiveRetryCleanup(t *testing.T) {
 			}
 			runsDirs := []string{stores.Paths.DAGRunsDir}
 			if scenario.namespaces {
-				srv.projectStores = persisfile.NewNamespaceStoreCache(registry, stores, nil, nil)
-				require.NoError(t, srv.projectStores.Refresh(ctx))
+				srv.namespaceStores = persisfile.NewNamespaceStoreCache(registry, stores, nil, nil)
+				require.NoError(t, srv.namespaceStores.Refresh(ctx))
 				runsDirs = append(runsDirs, stores.Library().Paths.DAGRunsDir)
 			}
 

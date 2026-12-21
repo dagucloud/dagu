@@ -80,12 +80,12 @@ func (srv *Server) pruneLiveRetries(ctx context.Context, now time.Time) {
 			logger.Warn(ctx, "Failed to prune live retries", tag.Error(err))
 		}
 	}
-	if srv.projectStores == nil {
+	if srv.namespaceStores == nil {
 		prune(srv.dagRunRepository)
 		return
 	}
-	for _, id := range srv.projectStores.IDs() {
-		if stores, ok := srv.projectStores.Get(id); ok {
+	for _, id := range srv.namespaceStores.IDs() {
+		if stores, ok := srv.namespaceStores.Get(id); ok {
 			prune(stores.DAGRunRepository)
 			if library, _ := stores.LibraryRuns(); library != nil {
 				prune(library)
