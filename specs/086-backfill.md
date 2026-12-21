@@ -303,6 +303,14 @@ dagu backfill start <DAG> (--from <time> [--to <time>] [--by <dates entry>] | --
   it is listed and again when its suspension changes, and for all when the
   list is refreshed or its tab is shown again, at most once a minute for the
   latter.
+- The DAG list offers one action that backfills the listed DAGs that missed
+  slots and that the user may run. It plans each DAG from its first to its
+  last missed slot with the default options, and shows how many slots each
+  DAG would run and what its plan warns of. It then starts one backfill for
+  each DAG the user kept, one DAG after another, with the revision of the plan
+  shown. A DAG with no slot to run, whose plan changed, or whose request fails
+  starts nothing and leaves the others as they are. Each backfill that starts
+  dismisses its DAG's missed slots, as one started from their notice does.
 - The DAG's page reads them as it opens only, as no backfill changes them,
   and then says `12 slots passed from 2026-11-01 09:00 to 2026-11-01 20:00
   while this DAG was suspended` (or while the scheduler was paused or down,
