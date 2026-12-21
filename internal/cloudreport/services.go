@@ -4,16 +4,20 @@
 package cloudreport
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/samples"
 )
 
@@ -23,7 +27,7 @@ import (
 // events of its run history since the last accepted report, and its runs by
 // the hour they started (RFC 024).
 
-// ServiceDAGs reads the server's service DAGs.
+// ServiceDAGs reads the service DAGs of a server, or of one namespace.
 type ServiceDAGs interface {
 	// List returns the service DAGs by name, with their state.
 	List(ctx context.Context) ([]ServiceDAG, error)
@@ -84,15 +88,17 @@ type serviceMark struct {
 
 // serviceDAGEntry is a service DAG as a report lists it.
 type serviceDAGEntry struct {
-	Workflow       string         `json:"workflow"`
-	RestartPolicy  string         `json:"restart_policy"`
-	RestartWaitSec int            `json:"restart_wait_sec"`
-	State          string         `json:"state"`
-	NextRestartAt  string         `json:"next_restart_at,omitempty"`
-	LatestRun      *serviceRun    `json:"latest_run,omitempty"`
-	Outage         *serviceOutage `json:"outage,omitempty"`
-	Events         []serviceEvent `json:"events,omitempty"`
-	Hours          []serviceHour  `json:"hours,omitempty"`
+	// Namespace is zero while namespaces are off.
+	Namespace      reportedNamespace `json:"namespace,omitzero"`
+	Workflow       string            `json:"workflow"`
+	RestartPolicy  string            `json:"restart_policy"`
+	RestartWaitSec int               `json:"restart_wait_sec"`
+	State          string            `json:"state"`
+	NextRestartAt  string            `json:"next_restart_at,omitempty"`
+	LatestRun      *serviceRun       `json:"latest_run,omitempty"`
+	Outage         *serviceOutage    `json:"outage,omitempty"`
+	Events         []serviceEvent    `json:"events,omitempty"`
+	Hours          []serviceHour     `json:"hours,omitempty"`
 }
 
 type serviceRun struct {
@@ -134,56 +140,135 @@ type serviceHour struct {
 	start    time.Time
 }
 
+// sourcedServiceDAG is a service DAG of a namespace, and what reads it.
+type sourcedServiceDAG struct {
+	ServiceDAG
+	namespace reportedNamespace
+	services  ServiceDAGs
+}
+
+// serviceRef names a service DAG by the key of its event source in
+// eventFeed.sources, and its own name.
+type serviceRef struct {
+	source string
+	name   string
+}
+
+// serviceKey is the key of the service DAG called name in ns among what the
+// reporter keeps of each service DAG: the name alone with namespaces off and
+// in the default namespace, so a server that turns namespaces on keeps its
+// services' state, else the namespace's ID and the name. A DAG name holds no
+// slash, so the two never meet.
+func serviceKey(ns reportedNamespace, name string) string {
+	if ns.ID == "" || ns.Name == namespace.DefaultName {
+		return name
+	}
+	return ns.ID + "/" + name
+}
+
 // serviceDAGs lists the service DAGs for the next report as of now, with
 // their errors when withErrors, and their total; nil while they cannot be
 // read. It keeps what the list sends, for the acceptance of the report to
 // record.
 func (f *eventFeed) serviceDAGs(ctx context.Context, withErrors bool, now time.Time) (*[]serviceDAGEntry, *int) {
-	if f == nil || f.services == nil || !f.loaded {
+	if f == nil || !f.loaded {
 		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, serviceReadTimeout)
 	defer cancel()
-	dags, err := f.services.List(ctx)
-	if err != nil {
-		f.warn(ctx, warnServices, err)
+	dags, ok := f.listServiceDAGs(ctx)
+	if !ok {
 		return nil, nil
 	}
-	f.recovered(warnServices)
-	dags = slices.DeleteFunc(dags, func(d ServiceDAG) bool { return d.Name == "" || len(d.Name) > maxNameBytes })
 	total := len(dags)
 	if len(dags) > maxServiceDAGs {
 		dags = dags[:maxServiceDAGs]
 	}
 	entries := make([]serviceDAGEntry, 0, len(dags))
 	marks := make(map[string]serviceMark, len(dags))
+	// A namespace listed without its stores, as while it is being deleted,
+	// keeps what accepted reports sent of its services, as it keeps where
+	// its events stand. The default namespace's stores never close.
+	for _, source := range f.sources {
+		prefix := serviceKey(source.namespace, "")
+		if source.services != nil || prefix == "" {
+			continue
+		}
+		for key, mark := range f.state.Services {
+			if strings.HasPrefix(key, prefix) {
+				marks[key] = mark
+			}
+		}
+	}
 	for _, d := range dags {
-		entry, mark := f.serviceDAG(ctx, d, f.state.Services[d.Name], withErrors, now)
+		key := serviceKey(d.namespace, d.Name)
+		entry, mark := f.serviceDAG(ctx, d, f.state.Services[key], withErrors, now)
 		entries = append(entries, entry)
-		marks[d.Name] = mark
+		marks[key] = mark
 	}
 	entries = fitServiceDAGs(entries)
 	f.sentServices = keptMarks(entries, marks, f.state.Services)
 	return &entries, &total
 }
 
-// keptMarks are what the fitted entries send of each DAG in marks. A DAG
-// whose entry was cut keeps what the last accepted report sent of it, and an
-// entry whose events were all cut keeps its last accepted event, so the next
-// report sends them.
+// listServiceDAGs lists the service DAGs of every event source that reads
+// them, by namespace name, leaving out those whose name Dagu Console does
+// not keep. It reports false when no source reads them, or when one cannot
+// list them, so that a report never lists some namespaces' alone.
+func (f *eventFeed) listServiceDAGs(ctx context.Context) ([]sourcedServiceDAG, bool) {
+	sources := slices.SortedFunc(maps.Values(f.sources), func(a, b eventSource) int {
+		return cmp.Compare(a.namespace.Name, b.namespace.Name)
+	})
+	var dags []sourcedServiceDAG
+	listed := false
+	for _, source := range sources {
+		if source.services == nil {
+			continue
+		}
+		listed = true
+		list, err := source.services.List(ctx)
+		// A listing that ran past the deadline may give the DAGs it could
+		// not read as failing.
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err != nil {
+			if f.namespaces != nil {
+				err = fmt.Errorf("namespace %s: %w", source.namespace.Name, err)
+			}
+			f.warn(ctx, warnServices, err)
+			return nil, false
+		}
+		for _, d := range list {
+			if d.Name != "" && len(d.Name) <= maxNameBytes {
+				dags = append(dags, sourcedServiceDAG{ServiceDAG: d, namespace: source.namespace, services: source.services})
+			}
+		}
+	}
+	if listed {
+		f.recovered(warnServices)
+	}
+	return dags, listed
+}
+
+// keptMarks are what the fitted entries send of each DAG in marks, both by
+// serviceKey. A DAG whose entry was cut keeps what the last accepted report
+// sent of it, and an entry whose events were all cut keeps its last
+// accepted event, so the next report sends them.
 func keptMarks(entries []serviceDAGEntry, marks, accepted map[string]serviceMark) map[string]serviceMark {
 	kept := make(map[string]serviceMark, len(marks))
-	for name := range marks {
-		if mark, ok := accepted[name]; ok {
-			kept[name] = mark
+	for key := range marks {
+		if mark, ok := accepted[key]; ok {
+			kept[key] = mark
 		}
 	}
 	for _, e := range entries {
-		mark := marks[e.Workflow]
+		key := serviceKey(e.Namespace, e.Workflow)
+		mark := marks[key]
 		if len(e.Events) == 0 {
-			mark.EventAt = accepted[e.Workflow].EventAt
+			mark.EventAt = accepted[key].EventAt
 		}
-		kept[e.Workflow] = mark
+		kept[key] = mark
 	}
 	return kept
 }
@@ -191,9 +276,10 @@ func keptMarks(entries []serviceDAGEntry, marks, accepted map[string]serviceMark
 // serviceDAG is one service DAG as the next report lists it, and what the
 // report sends of it after mark. What a run history that cannot be read
 // holds after mark waits for the next report.
-func (f *eventFeed) serviceDAG(ctx context.Context, d ServiceDAG, mark serviceMark, withErrors bool, now time.Time) (serviceDAGEntry, serviceMark) {
+func (f *eventFeed) serviceDAG(ctx context.Context, d sourcedServiceDAG, mark serviceMark, withErrors bool, now time.Time) (serviceDAGEntry, serviceMark) {
 	entry := serviceDAGEntry{
-		Workflow: d.Name, RestartPolicy: d.RestartPolicy, RestartWaitSec: int(d.RestartWait / time.Second), State: d.State,
+		Namespace: d.namespace, Workflow: d.Name, RestartPolicy: d.RestartPolicy,
+		RestartWaitSec: int(d.RestartWait / time.Second), State: d.State,
 	}
 	if d.NextRestartAt != nil {
 		entry.NextRestartAt = formatTime(*d.NextRestartAt)
@@ -214,7 +300,7 @@ func (f *eventFeed) serviceDAG(ctx context.Context, d ServiceDAG, mark serviceMa
 			runStart, _ = stringutil.ParseTime(latest.StartedAt)
 		}
 	}
-	dir, ok := f.services.HistoryDir(d.Name)
+	dir, ok := d.services.HistoryDir(d.Name)
 	if !ok {
 		return entry, mark
 	}
@@ -432,16 +518,13 @@ func oldestFirst(entries []serviceDAGEntry, key func(serviceDAGEntry) (string, b
 	return best
 }
 
-// watchService has the service DAG read for a new outage at the next
-// checks, as its run just ended.
-func (f *eventFeed) watchService(name string) {
-	if f.services == nil {
-		return
-	}
+// watchService has the service DAG called name, of the event source keyed
+// source, read for a new outage at the next checks, as its run just ended.
+func (f *eventFeed) watchService(source, name string) {
 	if f.serviceWatch == nil {
-		f.serviceWatch = make(map[string]int)
+		f.serviceWatch = make(map[serviceRef]int)
 	}
-	f.serviceWatch[name] = serviceWatchChecks
+	f.serviceWatch[serviceRef{source: source, name: name}] = serviceWatchChecks
 }
 
 // serviceNews reports whether a watched service DAG's run history has a
@@ -453,13 +536,17 @@ func (f *eventFeed) watchService(name string) {
 func (f *eventFeed) serviceNews(ctx context.Context) bool {
 	news := false
 	now := f.now()
-	for name, left := range f.serviceWatch {
+	for ref, left := range f.serviceWatch {
 		if left <= 1 {
-			delete(f.serviceWatch, name)
+			delete(f.serviceWatch, ref)
 		} else {
-			f.serviceWatch[name] = left - 1
+			f.serviceWatch[ref] = left - 1
 		}
-		dir, ok := f.services.HistoryDir(name)
+		source, ok := f.sources[ref.source]
+		if !ok || source.services == nil {
+			continue
+		}
+		dir, ok := source.services.HistoryDir(ref.name)
 		if !ok {
 			continue
 		}
@@ -467,17 +554,18 @@ func (f *eventFeed) serviceNews(ctx context.Context) bool {
 		if err != nil || len(page.Events) == 0 {
 			continue
 		}
+		key := serviceKey(source.namespace, ref.name)
 		e := page.Events[0]
-		if e.Kind != samples.EventFailed || !e.Time.After(f.state.Services[name].EventAt) {
+		if e.Kind != samples.EventFailed || !e.Time.After(f.state.Services[key].EventAt) {
 			continue
 		}
-		if last, ok := f.serviceUrgent[name]; ok && now.Sub(last) < serviceUrgentEvery {
+		if last, ok := f.serviceUrgent[key]; ok && now.Sub(last) < serviceUrgentEvery {
 			continue
 		}
 		if f.serviceUrgent == nil {
 			f.serviceUrgent = make(map[string]time.Time)
 		}
-		f.serviceUrgent[name] = now
+		f.serviceUrgent[key] = now
 		news = true
 	}
 	return news

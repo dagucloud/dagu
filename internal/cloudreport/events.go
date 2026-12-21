@@ -87,8 +87,9 @@ const (
 // read from the event store, and the runs in progress.
 type Events struct {
 	// Reader is the event store. A nil Reader leaves runs out of reports.
-	// While namespaces are on, reports read each namespace's own events and
-	// runs in place of Reader, Statuses, and Runs.
+	// While namespaces are on, reports read each namespace's own events,
+	// runs, and service DAGs in place of Reader, Statuses, Runs, and
+	// Services.
 	Reader eventstore.DAGRunReader
 	// RetentionDays is how many days the event store keeps events; 0 keeps
 	// them forever.
@@ -461,7 +462,8 @@ type eventState struct {
 	// Active holds the runs in progress as of the position. It is nil while
 	// they are unknown.
 	Active activeSet `json:"active,omitzero"`
-	// Services holds what the last accepted report sent of each service DAG.
+	// Services holds what the last accepted report sent of each service DAG,
+	// by serviceKey.
 	Services map[string]serviceMark `json:"services,omitempty"`
 	// Namespaces holds where each namespace's events stand, by namespace ID,
 	// while namespaces are on. Its key keeps the name that earlier releases
@@ -590,15 +592,14 @@ type eventFeed struct {
 	warning      string
 	// runKeySet warns, on taking the lease, that a run key goes unused.
 	runKeySet bool
-	// services reads the service DAGs; serviceWatch counts down the checks
-	// that read a service DAG whose run ended for a new failed or recovered
-	// event, and sentServices is what the prepared report sent of each, nil
-	// when it listed none.
-	services     ServiceDAGs
-	serviceWatch map[string]int
+	// serviceWatch counts down the checks that read a service DAG whose run
+	// ended for a new failed or recovered event, and sentServices is what
+	// the prepared report sent of each, by serviceKey, nil when it listed
+	// none.
+	serviceWatch map[serviceRef]int
 	sentServices map[string]serviceMark
 	// serviceUrgent is when each service DAG last called for an early
-	// report.
+	// report, by serviceKey.
 	serviceUrgent map[string]time.Time
 }
 
@@ -609,13 +610,12 @@ func newEventFeed(events Events, namespaces func() ([]Namespace, bool)) *eventFe
 		return nil
 	}
 	f := &eventFeed{
-		server:        eventSource{reader: events.Reader, statuses: events.Statuses, runs: events.Runs, services: true},
+		server:        eventSource{reader: events.Reader, statuses: events.Statuses, runs: events.Runs, services: events.Services},
 		namespaces:    namespaces,
 		retentionDays: events.RetentionDays,
 		store:         events.State,
 		stale:         events.Stale,
 		lease:         events.Lease,
-		services:      events.Services,
 		runKeySet:     events.RunKeySet,
 		maxRuns:       maxFinishedRuns,
 		now:           time.Now,
@@ -945,8 +945,8 @@ func (f *eventFeed) read(ctx context.Context) bool {
 		if !ok {
 			continue
 		}
-		if reported.service && source.services {
-			f.watchService(reported.change.run.Workflow)
+		if reported.service && source.services != nil {
+			f.watchService(e.source, reported.change.run.Workflow)
 		}
 		size := 0
 		if reported.finished != nil {
@@ -1095,10 +1095,10 @@ func (f *eventFeed) startRebuild(ctx context.Context) {
 				Unbounded: true,
 			})
 			// A namespace lists no run of its service DAGs.
-			if err == nil && f.services != nil && f.namespaces == nil {
+			if err == nil && source.services != nil && f.namespaces == nil {
 				// Reports carry no run of a service DAG.
 				var names []string
-				if names, err = f.services.Names(ctx); err == nil {
+				if names, err = source.services.Names(ctx); err == nil {
 					statuses = slices.DeleteFunc(statuses, func(s *ir.DAGRunStatus) bool { return slices.Contains(names, s.Name) })
 				}
 			}
