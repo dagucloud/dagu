@@ -472,7 +472,10 @@ func (er *entryReaderImpl) watch(ctx context.Context) {
 		case <-symlinkPoll:
 			// A pending refresh observes the links itself, and rescheduling it
 			// would postpone it.
-			if refresh == nil && !maps.Equal(er.observeSymlinkTargets(), er.symlinkTargets) {
+			// A recreated base symlink target can lose its create event.
+			// It may be outside every directory of DAG files.
+			if refresh == nil && ((er.baseConfigPath != "" && er.describeInputState() != er.baseConfigState) ||
+				!maps.Equal(er.observeSymlinkTargets(), er.symlinkTargets)) {
 				scheduleRefresh()
 			}
 		case <-markerPoll:
@@ -835,6 +838,7 @@ func (er *entryReaderImpl) refreshRegistry(ctx context.Context) error {
 	// Observed before the scan, so a link changed during the refresh no longer
 	// matches, and kept only once the refresh succeeds, so a failed one is
 	// retried by the next symlink poll.
+	baseState := er.describeInputState()
 	symlinkTargets := er.observeSymlinkTargets()
 	if err := ctx.Err(); err != nil {
 		return err
@@ -863,6 +867,7 @@ func (er *entryReaderImpl) refreshRegistry(ctx context.Context) error {
 	}
 
 	events := er.replaceRegistry(state)
+	er.baseConfigState = baseState
 	er.symlinkTargets = symlinkTargets
 	for i, event := range events {
 		// The events of one refresh form one change.

@@ -2290,3 +2290,31 @@ func TestEntryReaderWatchesAfterCanceledInit(t *testing.T) {
 	assert.Equal(t, int32(1), watchers[0].closes.Load(), "the watcher of the canceled Init is closed")
 	assert.Equal(t, int32(1), watchers[1].adds.Load(), "the later watcher watches the DAG directory")
 }
+
+func TestBaseWatchRecoversMissedTargetEvent(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeDAGFile(t, dir, "scheduled.yaml", "scheduled")
+	target := filepath.Join(t.TempDir(), "target.yaml")
+	base := filepath.Join(t.TempDir(), "base.yaml")
+	// A watcher can lose the create event for either the base itself or
+	// its target. Exercise the direct path where symlinks are unavailable.
+	if err := os.Symlink(target, base); err != nil {
+		require.Equal(t, "windows", runtime.GOOS)
+		base = target
+	}
+	repo := newRepository(dir, WithBaseConfig(base), WithSkipExamples(true))
+	reader := NewFileEntryReader(dir, repo, false, base, "", WithWatcher(newSilentWatcher), withResyncInterval(0), withSymlinkPollInterval(50*time.Millisecond))
+	require.NoError(t, reader.Init(t.Context()))
+	done := make(chan struct{})
+	go func() { defer close(done); reader.Start(t.Context()) }()
+	t.Cleanup(func() { reader.Stop(); <-done })
+	require.NoError(t, os.WriteFile(target, []byte("queue: recovered\n"), 0600))
+	select {
+	case event := <-reader.Events():
+		require.Equal(t, persis.DAGChangeUpdated, event.Type)
+		assert.Equal(t, "recovered", event.DAG.ProcGroup())
+	case <-time.After(3 * time.Second):
+		t.Fatal("base recreation missed by watcher was not observed")
+	}
+}
