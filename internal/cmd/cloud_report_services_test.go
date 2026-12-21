@@ -104,7 +104,10 @@ func TestCloudReportNamespacesListTheirServiceDAGs(t *testing.T) {
 		for _, dag := range dags {
 			listed[ns.Name] = append(listed[ns.Name], dag.Name)
 		}
-		dirs[ns.Name], _ = ns.Services.HistoryDir("web")
+		dir, ok := ns.Services.HistoryDir("web")
+		require.True(t, ok, ns.Name)
+		require.NotEmpty(t, dir, ns.Name)
+		dirs[ns.Name] = dir
 	}
 
 	assert.Equal(t, map[string][]string{namespace.DefaultName: {"web"}, "ops": {"web"}}, listed)

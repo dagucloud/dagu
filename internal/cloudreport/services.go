@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -185,6 +186,20 @@ func (f *eventFeed) serviceDAGs(ctx context.Context, withErrors bool, now time.T
 	}
 	entries := make([]serviceDAGEntry, 0, len(dags))
 	marks := make(map[string]serviceMark, len(dags))
+	// A namespace listed without its stores, as while it is being deleted,
+	// keeps what accepted reports sent of its services, as it keeps where
+	// its events stand. The default namespace's stores never close.
+	for _, source := range f.sources {
+		prefix := serviceKey(source.namespace, "")
+		if source.services != nil || prefix == "" {
+			continue
+		}
+		for key, mark := range f.state.Services {
+			if strings.HasPrefix(key, prefix) {
+				marks[key] = mark
+			}
+		}
+	}
 	for _, d := range dags {
 		key := serviceKey(d.namespace, d.Name)
 		entry, mark := f.serviceDAG(ctx, d, f.state.Services[key], withErrors, now)
@@ -212,6 +227,11 @@ func (f *eventFeed) listServiceDAGs(ctx context.Context) ([]sourcedServiceDAG, b
 		}
 		listed = true
 		list, err := source.services.List(ctx)
+		// A listing that ran past the deadline may give the DAGs it could
+		// not read as failing.
+		if err == nil {
+			err = ctx.Err()
+		}
 		if err != nil {
 			if f.namespaces != nil {
 				err = fmt.Errorf("namespace %s: %w", source.namespace.Name, err)

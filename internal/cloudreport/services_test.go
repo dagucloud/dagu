@@ -268,18 +268,19 @@ func TestReportListsServiceDAGsOfEveryNamespace(t *testing.T) {
 
 // What accepted reports sent of one DAG name in two namespaces is kept
 // apart: after a restart, neither namespace's service sends its events
-// again. A namespace no longer listed takes what was kept of its services
-// with it.
+// again. A namespace listed without its stores keeps what was sent of its
+// services, and one no longer listed takes it with it.
 func TestServiceMarksOfTwoNamespacesStayApart(t *testing.T) {
 	t.Parallel()
 
 	defaultWeb, financeWeb := newServiceHistory(t), newServiceHistory(t)
 	defaultWeb.record(testClockStart.Add(-10*time.Minute), 1, always(true))
 	financeWeb.record(testClockStart.Add(-30*time.Minute), 1, always(true))
+	finance := failingService("web", financeWeb.dir)
 	p := newNamespaceStores(t)
 	p.add("finance")
 	p.serve(namespace.DefaultName, failingService("web", defaultWeb.dir))
-	p.serve("finance", failingService("web", financeWeb.dir))
+	p.serve("finance", finance)
 	console := newFakeConsole(t)
 	reporter, clock := p.start(t.Context(), console.credentials, p.feed(), testClockStart)
 	first := serviceEntries(t, nextReport(t, clock, console))
@@ -291,6 +292,13 @@ func TestServiceMarksOfTwoNamespacesStayApart(t *testing.T) {
 	again := serviceEntries(t, nextReport(t, clock, console))
 	assert.Empty(t, again["default/web"].Events)
 	assert.Empty(t, again["finance/web"].Events)
+
+	p.serve("finance", nil)
+	assert.NotContains(t, serviceEntries(t, nextReport(t, clock, console)), "finance/web")
+	p.serve("finance", finance)
+	reopened := serviceEntries(t, nextReport(t, clock, console))
+	require.Contains(t, reopened, "finance/web")
+	assert.Empty(t, reopened["finance/web"].Events)
 
 	p.remove("finance")
 	assert.Equal(t, []string{"default/web"}, slices.Collect(maps.Keys(serviceEntries(t, nextReport(t, clock, console)))))
