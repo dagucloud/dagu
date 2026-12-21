@@ -29,11 +29,11 @@ import (
 )
 
 // modelChoicesPath is the path of the model choices of a step of dag for
-// consumer, in project when it is not empty.
-func modelChoicesPath(project, dag, consumer string) string {
+// consumer, in namespace when it is not empty.
+func modelChoicesPath(namespace, dag, consumer string) string {
 	query := url.Values{"dag": {dag}, "consumer": {consumer}}
-	if project != "" {
-		query.Set("project", project)
+	if namespace != "" {
+		query.Set("project", namespace)
 	}
 	return "/api/v1/model-choices?" + query.Encode()
 }
@@ -162,14 +162,14 @@ func TestListModelChoices(t *testing.T) {
 		"the choices start no read of a stale or missing catalog")
 }
 
-// While projects are on, the model choices come from the project the
+// While namespaces are on, the model choices come from the namespace the
 // request names, whose DAG the caller must be able to edit: a developer
 // reads them, a viewer is refused, and so is a developer for a library DAG,
-// which only an admin edits. A DAG of another project is not found, and
-// the error names the project that has it.
-func TestModelChoicesInProjects(t *testing.T) {
+// which only an admin edits. A DAG of another namespace is not found, and
+// the error names the namespace that has it.
+func TestModelChoicesInNamespaces(t *testing.T) {
 	t.Parallel()
-	server, token := setupProjectDAGsServerWith(t, func(cfg *config.Config) {
+	server, token := setupNamespaceDAGsServerWith(t, func(cfg *config.Config) {
 		cfg.ConnectionsEnabled = true
 		cfg.Paths.AltDAGsDir = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "library")
 		require.NoError(t, os.MkdirAll(cfg.Paths.AltDAGsDir, 0o750))
@@ -182,7 +182,7 @@ func TestModelChoicesInProjects(t *testing.T) {
 	}).WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
 	userToken := func(name string, role api.UserRole) string {
 		t.Helper()
-		createUser(t, server, token, newProjectUserRequest(name, api.ProjectGrant{Project: "infra", Role: role}))
+		createUser(t, server, token, newNamespaceUserRequest(name, api.ProjectGrant{Project: "infra", Role: role}))
 		return loginAndGetToken(t, server, name, "testpass123")
 	}
 	developer, viewer := userToken("dev", api.UserRoleDeveloper), userToken("view", api.UserRoleViewer)

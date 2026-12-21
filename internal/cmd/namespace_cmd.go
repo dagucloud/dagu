@@ -171,7 +171,7 @@ needed without a terminal.`,
 		if confirmed, err := confirmNamespaceDelete(ctx, args[0]); err != nil || !confirmed {
 			return err
 		}
-		lifecycle, err := frontendfile.NewProjectLifecycle(ctx.Config, ctx.serverStores)
+		lifecycle, err := frontendfile.NewNamespaceLifecycle(ctx.Config, ctx.serverStores)
 		if err != nil {
 			return err
 		}

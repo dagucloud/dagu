@@ -98,9 +98,9 @@ type executeInput struct {
 	Backfill backfillInput
 	// AddWorker holds the fields of the add_worker action.
 	AddWorker addWorkerInput
-	// Project names the project of the action while projects are on.
-	Project string
-	// Library addresses the library DAGs that run in the project.
+	// Namespace names the namespace of the action while namespaces are on.
+	Namespace string
+	// Library addresses the library DAGs that run in the namespace.
 	Library bool
 }
 
@@ -288,14 +288,14 @@ func (svc *Service) executeTool(ctx context.Context, req *mcpsdk.CallToolRequest
 		raw = req.Params.Arguments
 	}
 
-	input, executeErr := parseExecuteToolInput(raw, svc.projectsEnabled())
+	input, executeErr := parseExecuteToolInput(raw, svc.namespacesEnabled())
 	if executeErr != nil {
 		return executeErrorResult(executeErr), nil
 	}
 
 	scoped, scopeErr := ctx, error(nil)
 	if !isServerAction(input.Action) {
-		scoped, scopeErr = svc.inProject(ctx, input.ref())
+		scoped, scopeErr = svc.inNamespace(ctx, input.ref())
 	}
 	result, output, err := auditToolCall(scoped, svc.api, req, toolExecute, executeAuditMetadata(input), func(ctx context.Context) (*mcpsdk.CallToolResult, map[string]any, error) {
 		if scopeErr != nil {
@@ -340,9 +340,9 @@ func (svc *Service) libraryRunName(ctx context.Context, fileName string) string 
 	return dag.Name
 }
 
-// ref returns the project an execute action addresses.
-func (input executeInput) ref() projectRef {
-	return projectRef{name: input.Project, library: input.Library}
+// ref returns the namespace an execute action addresses.
+func (input executeInput) ref() namespaceRef {
+	return namespaceRef{name: input.Namespace, library: input.Library}
 }
 
 func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
@@ -555,9 +555,9 @@ func isTransientWaitError(action string, err error) bool {
 		errors.Is(err, dagrun.ErrNoStatusData)
 }
 
-// parseExecuteToolInput parses the execute tool's arguments. While projects
-// are on, it takes project and library too.
-func parseExecuteToolInput(raw json.RawMessage, projects bool) (executeInput, *executeToolError) {
+// parseExecuteToolInput parses the execute tool's arguments. While namespaces
+// are on, it takes namespace and library too.
+func parseExecuteToolInput(raw json.RawMessage, namespaces bool) (executeInput, *executeToolError) {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)
 	}
@@ -644,14 +644,14 @@ func parseExecuteToolInput(raw json.RawMessage, projects bool) (executeInput, *e
 			input.Reason, parseErr = executeStringField(field, value)
 		case executeFieldAttemptID:
 			input.AttemptID, parseErr = executeStringField(field, value)
-		case fieldProject:
-			if !projects {
+		case fieldNamespace:
+			if !namespaces {
 				parseErr = unknownFieldError(field)
 				break
 			}
-			input.Project, parseErr = executeStringField(field, value)
+			input.Namespace, parseErr = executeStringField(field, value)
 		case fieldLibrary:
-			if !projects {
+			if !namespaces {
 				parseErr = unknownFieldError(field)
 				break
 			}
@@ -675,7 +675,7 @@ func parseExecuteToolInput(raw json.RawMessage, projects bool) (executeInput, *e
 	if executeErr := validateExecuteInput(&input, provided); executeErr != nil {
 		return executeInput{}, executeErr
 	}
-	if executeErr := validateExecuteProject(input, provided); executeErr != nil {
+	if executeErr := validateExecuteNamespace(input, provided); executeErr != nil {
 		return executeInput{}, executeErr
 	}
 	return input, nil
@@ -731,9 +731,9 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 		input.AddWorker.Fields = provided
 		return nil
 	case executeActionUpgrade:
-		// validateExecuteProject refuses project and library.
+		// validateExecuteNamespace refuses namespace and library.
 		for _, field := range slices.Sorted(maps.Keys(provided)) {
-			if field != executeFieldAction && field != fieldProject && field != fieldLibrary {
+			if field != executeFieldAction && field != fieldNamespace && field != fieldLibrary {
 				return executeInputError("The "+field+" field is not valid for upgrade, which takes only action.", field)
 			}
 		}
@@ -881,15 +881,15 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 	return nil
 }
 
-// validateExecuteProject checks the project fields of input, as the REST
+// validateExecuteNamespace checks the namespace fields of input, as the REST
 // path of its action takes them: every action but add_worker and upgrade
-// takes project, and only a start of a DAG, a retry, and a stop take
+// takes namespace, and only a start of a DAG, a retry, and a stop take
 // library.
-func validateExecuteProject(input executeInput, provided map[string]bool) *executeToolError {
+func validateExecuteNamespace(input executeInput, provided map[string]bool) *executeToolError {
 	if isServerAction(input.Action) {
-		for _, field := range []string{fieldProject, fieldLibrary} {
+		for _, field := range []string{fieldNamespace, fieldLibrary} {
 			if provided[field] {
-				return executeInputError(projectFieldHint(field, input.Action), field)
+				return executeInputError(namespaceFieldHint(field, input.Action), field)
 			}
 		}
 		return nil
@@ -908,12 +908,12 @@ func validateExecuteProject(input executeInput, provided map[string]bool) *execu
 		if input.Action == executeActionStart {
 			what = "targetType " + input.TargetType
 		}
-		return executeInputError(projectFieldHint(fieldLibrary, what), fieldLibrary)
+		return executeInputError(namespaceFieldHint(fieldLibrary, what), fieldLibrary)
 	}
 }
 
 // isServerAction reports whether action acts on the server itself, so that
-// it addresses no project, DAG, or run.
+// it addresses no namespace, DAG, or run.
 func isServerAction(action string) bool {
 	return action == executeActionAddWorker || action == executeActionUpgrade
 }

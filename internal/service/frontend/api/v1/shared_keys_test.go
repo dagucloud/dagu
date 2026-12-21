@@ -35,8 +35,8 @@ func (f *connectionsFixture) createSharedKey(ctx context.Context, body *apigen.C
 	return apigen.OAuthApp(resp.(apigen.CreateOAuthApp201JSONResponse)), nil
 }
 
-func (f *connectionsFixture) share(ctx context.Context, appID string, projects ...string) ([]string, error) {
-	resp, err := f.api.ShareOAuthApp(ctx, apigen.ShareOAuthAppRequestObject{AppId: appID, Body: &apigen.ShareOAuthAppRequest{Projects: &projects}})
+func (f *connectionsFixture) share(ctx context.Context, appID string, namespaces ...string) ([]string, error) {
+	resp, err := f.api.ShareOAuthApp(ctx, apigen.ShareOAuthAppRequestObject{AppId: appID, Body: &apigen.ShareOAuthAppRequest{Projects: &namespaces}})
 	if err := expectResponse[apigen.ShareOAuthApp200JSONResponse](resp, err); err != nil {
 		return nil, err
 	}
@@ -55,7 +55,7 @@ func (f *connectionsFixture) getConnection(ctx context.Context, ws, name string)
 // connected connection of the key's name that holds no key and shows the
 // key's preset and name, and the share list names them. A workspace with a
 // connection of the name, also one on the key, refuses the share, named,
-// and so does all projects while projects are off. No response or audit
+// and so does all namespaces while namespaces are off. No response or audit
 // entry holds the key.
 func TestShareSharedKey(t *testing.T) {
 	t.Parallel()
@@ -242,13 +242,13 @@ func (s *statusSink) Head(_ context.Context, status int, _ http.Header) error {
 
 func (*statusSink) Write(context.Context, []byte) error { return nil }
 
-// While projects are on, a key shared with two projects serves both. A 401
+// While namespaces are on, a key shared with two namespaces serves both. A 401
 // through the gateway to a connection of one sets the key invalid, which
 // both connections show; a rotation brings both back, and the gateway sends
-// the new key. The key's one catalog, read in one project, is the stored
-// catalog of the model choices. A key shared with all projects reaches a
-// project created later, and the share list names the projects.
-func TestSharedKeyInProjects(t *testing.T) {
+// the new key. The key's one catalog, read in one namespace, is the stored
+// catalog of the model choices. A key shared with all namespaces reaches a
+// namespace created later, and the share list names the namespaces.
+func TestSharedKeyInNamespaces(t *testing.T) {
 	t.Parallel()
 	var accepted atomic.Value
 	accepted.Store(testModelKey)
@@ -264,7 +264,7 @@ func TestSharedKeyInProjects(t *testing.T) {
 		_, _ = io.WriteString(w, `{"ok":true}`)
 	}))
 	t.Cleanup(provider.Close)
-	server, token := setupProjectDAGsServerWith(t, func(cfg *config.Config) { cfg.ConnectionsEnabled = true })
+	server, token := setupNamespaceDAGsServerWith(t, func(cfg *config.Config) { cfg.ConnectionsEnabled = true })
 	post := func(path string, body any, status int, into any) {
 		t.Helper()
 		resp := server.Client().Post(path, body).WithBearerToken(token).ExpectStatus(status).Send(t)
@@ -272,10 +272,10 @@ func TestSharedKeyInProjects(t *testing.T) {
 			resp.Unmarshal(t, into)
 		}
 	}
-	connectionStatus := func(project, name string) apigen.ConnectionStatus {
+	connectionStatus := func(namespace, name string) apigen.ConnectionStatus {
 		t.Helper()
 		var conn apigen.Connection
-		server.Client().Get("/api/v1/connections/"+name+"?project="+project).WithBearerToken(token).
+		server.Client().Get("/api/v1/connections/"+name+"?project="+namespace).WithBearerToken(token).
 			ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &conn)
 		return conn.Status
 	}

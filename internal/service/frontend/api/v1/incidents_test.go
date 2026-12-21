@@ -52,18 +52,18 @@ func TestIncidentManagement_AcceptsExistingLicenseWithoutFeatureClaim(t *testing
 	assert.Empty(t, result.Providers)
 }
 
-// While projects are on, providers are server-wide: only admins change or
+// While namespaces are on, providers are server-wide: only admins change or
 // test them, and a developer sees a provider's name and type, never its
-// credentials or a preview of them. With projects off, a developer manages
+// credentials or a preview of them. With namespaces off, a developer manages
 // providers as before.
-func TestIncidentManagement_ProjectsAdminOnlyProviders(t *testing.T) {
+func TestIncidentManagement_NamespacesAdminOnlyProviders(t *testing.T) {
 	t.Parallel()
 
-	for _, projectsOn := range []bool{true, false} {
-		t.Run(fmt.Sprintf("ProjectsOn=%t", projectsOn), func(t *testing.T) {
+	for _, namespacesOn := range []bool{true, false} {
+		t.Run(fmt.Sprintf("ProjectsOn=%t", namespacesOn), func(t *testing.T) {
 			t.Parallel()
 
-			server := setupWebhookTestServer(t, func(cfg *config.Config) { cfg.NamespacesEnabled = projectsOn })
+			server := setupWebhookTestServer(t, func(cfg *config.Config) { cfg.NamespacesEnabled = namespacesOn })
 			adminToken := getWebhookAdminToken(t, server)
 			developerToken := createRuntimeProfileUserToken(t, server, adminToken, "developer-user", "developer1", api.UserRoleDeveloper)
 			input := api.IncidentProviderInput{}
@@ -73,7 +73,7 @@ func TestIncidentManagement_ProjectsAdminOnlyProviders(t *testing.T) {
 				PagerDuty: api.IncidentPagerDutyProviderInput{RoutingKey: new("pagerduty-routing-key")},
 			}))
 			changeStatus := http.StatusCreated
-			if projectsOn {
+			if namespacesOn {
 				changeStatus = http.StatusForbidden
 			}
 			server.Client().Post("/api/v1/incident-providers", input).
@@ -97,16 +97,16 @@ func TestIncidentManagement_ProjectsAdminOnlyProviders(t *testing.T) {
 			for _, seen := range []api.IncidentProvider{list.Providers[idx], fetched} {
 				assert.Equal(t, "PagerDuty", seen.Name)
 				assert.Equal(t, api.IncidentProviderTypePagerduty, seen.Type)
-				assert.Equal(t, !projectsOn, seen.PagerDuty != nil)
+				assert.Equal(t, !namespacesOn, seen.PagerDuty != nil)
 			}
 			for _, body := range []string{listed.Body, got.Body} {
-				assert.Equal(t, !projectsOn, strings.Contains(body, "routingKeyPreview"), body)
+				assert.Equal(t, !namespacesOn, strings.Contains(body, "routingKeyPreview"), body)
 				assert.NotContains(t, body, "pagerduty-routing-key")
 			}
 			server.Client().Get("/api/v1/incident-providers/"+provider.Id).
 				WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &fetched)
 			assert.NotNil(t, fetched.PagerDuty)
-			if !projectsOn {
+			if !namespacesOn {
 				return
 			}
 
@@ -123,7 +123,7 @@ func TestIncidentManagement_ProjectsAdminOnlyProviders(t *testing.T) {
 // A developer's test send to a provider reports a failed delivery by the
 // provider's name and type, since the transport error names the provider's
 // webhook URL. The report keeps the cause with a URL preview. An admin still
-// gets the error itself. With projects on, only admins test a provider.
+// gets the error itself. With namespaces on, only admins test a provider.
 func TestIncidentManagement_HideProviderTestErrors(t *testing.T) {
 	t.Parallel()
 

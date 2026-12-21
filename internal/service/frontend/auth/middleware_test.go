@@ -372,7 +372,7 @@ func TestMiddleware_APIKeyValidation_RolesPreserved(t *testing.T) {
 	}
 }
 
-func TestMiddleware_APIKeyProjectGrants(t *testing.T) {
+func TestMiddleware_APIKeyNamespaceGrants(t *testing.T) {
 	grants := []auth.NamespaceGrant{{NamespaceID: "project-a", Role: auth.RoleManager}}
 	apiKeyValidator := newMockAPIKeyValidator()
 	apiKeyValidator.AddKey("dagu_testkey", &auth.APIKey{

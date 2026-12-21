@@ -16,14 +16,14 @@ import (
 )
 
 // ForgetWorkerNode forgets an offline worker node until its worker connects
-// again. Workers are shared by every project, so it needs the server-wide
-// admin role, whatever project the request addresses.
+// again. Workers are shared by every namespace, so it needs the server-wide
+// admin role, whatever namespace the request addresses.
 func (a *API) ForgetWorkerNode(ctx context.Context, request api.ForgetWorkerNodeRequestObject) (api.ForgetWorkerNodeResponseObject, error) {
 	if err := a.requireAdmin(ctx); err != nil {
 		return nil, err
 	}
-	// A worker node belongs to no project, so its audit entry names none.
-	ctx = withAuditProject(ctx, namespace.Namespace{})
+	// A worker node belongs to no namespace, so its audit entry names none.
+	ctx = withAuditNamespace(ctx, namespace.Namespace{})
 	name := request.NodeName
 	err := inventory.ErrWorkerNodeNotFound
 	if a.workerNodeStore != nil {

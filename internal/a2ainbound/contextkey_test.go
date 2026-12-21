@@ -18,10 +18,10 @@ func TestContextKey(t *testing.T) {
 	require.Equal(t, key, ContextKey(subject, "project", "agent", "context"))
 
 	for _, tt := range []struct {
-		subject Subject
-		project string
-		agent   string
-		context string
+		subject   Subject
+		namespace string
+		agent     string
+		context   string
 	}{
 		{Subject{Type: "user", ID: "subject"}, "project", "agent", "context"},
 		{Subject{Type: "service_account", ID: "other"}, "project", "agent", "context"},
@@ -31,10 +31,10 @@ func TestContextKey(t *testing.T) {
 		{subject, "project", "agent", "other"},
 		{subject, "project", "agent", "../会話\\x"},
 	} {
-		got := ContextKey(tt.subject, tt.project, tt.agent, tt.context)
+		got := ContextKey(tt.subject, tt.namespace, tt.agent, tt.context)
 		require.Regexp(t, "^[0-9a-f]{64}$", got)
 		require.NotEqual(t, key, got)
-		require.Equal(t, got, ContextKey(tt.subject, tt.project, tt.agent, tt.context))
+		require.Equal(t, got, ContextKey(tt.subject, tt.namespace, tt.agent, tt.context))
 	}
 
 	require.NotEqual(t, ContextKey(subject, "ab", "c", "d"), ContextKey(subject, "a", "bc", "d"))

@@ -757,7 +757,7 @@ func TestInvalidatorWakesConnectionAttention(t *testing.T) {
 }
 
 // The run events of a scope start in the background, so a slow event store
-// holds up neither server startup nor the watch of a project.
+// holds up neither server startup nor the watch of a namespace.
 func TestInvalidationStartsInBackground(t *testing.T) {
 	t.Parallel()
 
