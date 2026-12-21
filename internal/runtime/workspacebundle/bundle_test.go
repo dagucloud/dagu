@@ -737,7 +737,7 @@ func TestExtractEmptyDest(t *testing.T) {
 	}
 }
 
-func TestNormalizeRelativePathRejectsBackslashRootAndDrivePrefixes(t *testing.T) {
+func TestNormalizeRelativePathRejectsRootAndDrive(t *testing.T) {
 	t.Parallel()
 
 	for _, raw := range []string{
@@ -752,12 +752,12 @@ func TestNormalizeRelativePathRejectsBackslashRootAndDrivePrefixes(t *testing.T)
 			t.Parallel()
 
 			got, err := NormalizeRelativePath(raw)
-			require.Error(t, err, "expected %q to be rejected, got %q", raw, got)
+			require.ErrorContains(t, err, "path must be relative", "normalized to %q", got)
 		})
 	}
 }
 
-func TestExtractValidatesDAGPathAndRequiresRegularFile(t *testing.T) {
+func TestExtractRejectsInvalidDAGPath(t *testing.T) {
 	t.Parallel()
 
 	src := t.TempDir()
@@ -776,10 +776,11 @@ func TestExtractValidatesDAGPathAndRequiresRegularFile(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		dagPath string
+		wantErr string
 	}{
-		{name: "empty", dagPath: ""},
-		{name: "traversal", dagPath: "../outside.yaml"},
-		{name: "directory", dagPath: "subdir"},
+		{name: "empty", dagPath: "", wantErr: "path is required"},
+		{name: "traversal", dagPath: "../outside.yaml", wantErr: "path escapes workspace bundle"},
+		{name: "directory", dagPath: "subdir", wantErr: "must be a regular file"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -788,7 +789,7 @@ func TestExtractValidatesDAGPathAndRequiresRegularFile(t *testing.T) {
 			badDesc.DAGPath = tc.dagPath
 			dest := filepath.Join(parent, "dest-"+tc.name)
 			err := Extract(data, dest, badDesc, DefaultLimits())
-			require.Error(t, err)
+			require.ErrorContains(t, err, tc.wantErr)
 			_, statErr := os.Stat(dest)
 			assert.True(t, os.IsNotExist(statErr), "failed extract must not install destination")
 		})
