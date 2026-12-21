@@ -384,6 +384,8 @@ func (e *StepExecutor) captureExecutorSideChannels(cmd executor.Executor, node *
 	if skillProvider, ok := cmd.(executor.SkillDefinitionProvider); ok {
 		node.SetSkillDefinitions(skillProvider.GetSkillDefinitions())
 	}
+	asker, ok := cmd.(executor.QuestionAsker)
+	node.askedQuestion.Store(ok && asker.AskedQuestion())
 }
 
 // captureExecutorOutputs publishes the outputs the executor reports. It

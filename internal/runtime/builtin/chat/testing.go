@@ -20,9 +20,14 @@ const MockExecutorType = "mock-chat"
 // MockEmptyExecutorType is a test executor type that returns no messages.
 const MockEmptyExecutorType = "mock-empty-chat"
 
+// MockAskPrompt is the prompt on which a turn of MockExecutor asks the
+// person a question.
+const MockAskPrompt = "ask"
+
 // MockExecutor is a mock implementation for testing chat message flow. Its
 // turn asks "test message", or the message of a chat step's turn, and answers
-// "test response" after the messages it continues.
+// "test response" after the messages it continues. A turn on MockAskPrompt
+// asks the person a question.
 type MockExecutor struct {
 	stdout  io.Writer
 	stderr  io.Writer
@@ -33,6 +38,7 @@ type MockExecutor struct {
 var _ executor.Executor = (*MockExecutor)(nil)
 var _ executor.ChatMessageHandler = (*MockExecutor)(nil)
 var _ executor.ChatTurnAware = (*MockExecutor)(nil)
+var _ executor.QuestionAsker = (*MockExecutor)(nil)
 
 // NewMockExecutor creates a new mock chat executor.
 func NewMockExecutor(_ context.Context, _ ir.Step) (executor.Executor, error) {
@@ -50,6 +56,7 @@ func (m *MockExecutor) SetContext(msgs []ir.LLMMessage) { m.context = msgs }
 func (m *MockExecutor) SetChatMessage(message ir.ChatMessage) {
 	m.prompt = message.Content
 }
+func (m *MockExecutor) AskedQuestion() bool { return m.prompt == MockAskPrompt }
 func (m *MockExecutor) GetMessages() []ir.LLMMessage {
 	return append(slices.Clone(m.context),
 		ir.LLMMessage{Role: ir.LLMRoleUser, Content: m.prompt},

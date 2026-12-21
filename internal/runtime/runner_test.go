@@ -5728,6 +5728,48 @@ func TestRunner_ChatStep(t *testing.T) {
 	}
 }
 
+// A turn of an ask_user step that asks leaves the step waiting for the
+// answer. A turn that asks nothing ends the conversation: the step succeeds,
+// or waits for its approval with its conversation ended.
+func TestRunner_AskUserStep(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		message  string
+		approval bool
+		run      ir.Status
+		status   ir.NodeStatus
+		after    ir.NodeStatus
+		ended    bool
+	}{
+		{name: "asks", message: chat.MockAskPrompt, run: ir.Waiting, status: ir.NodeWaiting, after: ir.NodeNotStarted},
+		{name: "no question", message: "Use plan B.", run: ir.Succeeded, status: ir.NodeSucceeded, after: ir.NodeSucceeded, ended: true},
+		{name: "no question with approval", message: "Use plan B.", approval: true, run: ir.Waiting, status: ir.NodeWaiting, after: ir.NodeNotStarted, ended: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			r := setupRunner(t, withMessagesHandler(newMockMessagesHandler()))
+			step := newStep("plan", withExecutorType(chat.MockExecutorType))
+			step.AskUser = true
+			if tc.approval {
+				step.Approval = &ir.ApprovalConfig{}
+			}
+			plan := r.newPlan(t, step, successStep("after", "plan"))
+			node := plan.GetNodeByName("plan")
+			node.SetChat(&ir.NodeChat{Message: &ir.ChatMessage{Content: tc.message}})
+
+			result := plan.assertRun(t, tc.run)
+			result.assertNodeStatus(t, "plan", tc.status)
+			result.assertNodeStatus(t, "after", tc.after)
+			state := node.State()
+			assert.Nil(t, state.Chat.PendingMessage(), "the turn answered the message")
+			assert.Equal(t, tc.ended, state.Chat.Ended())
+		})
+	}
+}
+
 // continue_on.mark_success does not promote a chat turn whose messages were
 // not saved: the step fails and keeps the message it answers.
 func TestRunner_ChatStepMarkSuccess(t *testing.T) {

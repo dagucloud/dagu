@@ -29,14 +29,14 @@ var (
 )
 
 // ChatWaiting reports whether node is a chat step that waits for a person's
-// message.
+// message, or an ask_user step that waits for the answer to its question.
 func ChatWaiting(node *ir.Node) bool {
-	return node != nil && node.Step.Chat && node.Status == ir.NodeWaiting && !node.Chat.Ended()
+	return node != nil && node.Step.TalksWithPerson() && node.Status == ir.NodeWaiting && !node.Chat.Ended()
 }
 
 // CheckChatAction reports why node cannot take a message or an end now.
 func CheckChatAction(node *ir.Node) error {
-	if !node.Step.Chat {
+	if !node.Step.TalksWithPerson() {
 		return fmt.Errorf("%w: %s", ErrNotChatStep, node.Step.Name)
 	}
 	if !ChatWaiting(node) {

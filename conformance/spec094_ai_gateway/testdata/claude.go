@@ -25,7 +25,7 @@ import (
 // claude is a fake Claude Code CLI. It works in the project, the parent of
 // the folder of its executable, since an agent.run step runs it in an empty
 // folder of the attempt. It writes the variables that the adapter sets or
-// removes, and its arguments, to cli.txt, prints the relay secret to
+// removes, its arguments, and its stdin, the prompt, to cli.txt, prints the relay secret to
 // stderr, and sends one message request with the model of --model to
 // ANTHROPIC_BASE_URL, with ANTHROPIC_API_KEY as its key, or the body of
 // body.json when the project holds that file. It sends nothing to a base URL that is not
@@ -66,6 +66,11 @@ func main() {
 	}
 	fmt.Fprintf(&report, "config_entries=%d\n", len(entries))
 	fmt.Fprintf(&report, "args=%s\n", strings.Join(os.Args[1:], " "))
+	prompt, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		fail(err)
+	}
+	fmt.Fprintf(&report, "stdin=%s\n", prompt)
 	if err := os.WriteFile("cli.txt", []byte(report.String()), 0o600); err != nil {
 		fail(err)
 	}

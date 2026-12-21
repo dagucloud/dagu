@@ -1465,8 +1465,8 @@ func TestResolveProvider(t *testing.T) {
 
 		args, stdin, err := cfg.buildInvocation("hello", "context")
 		require.NoError(t, err)
-		assert.Equal(t, []string{"-p", "hello"}, args)
-		assert.Equal(t, "context", string(stdin))
+		assert.Equal(t, []string{"-p"}, args)
+		assert.Equal(t, "hello\n\ncontext", string(stdin))
 	})
 
 	t.Run("custom_definition_shadows_builtin", func(t *testing.T) {

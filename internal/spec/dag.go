@@ -1173,7 +1173,9 @@ func validateHarnessMCPServers(dag *ir.DAG) ir.ErrorList {
 			if _, exists := attempt[ir.HarnessMCPServersKey]; exists {
 				add(prefix+ir.HarnessMCPServersKey, errors.New("declare mcp_servers on the harness.run step itself, not in harness defaults or a fallback entry"))
 			}
-			if step.HarnessMCPServers == nil {
+			// The CLI gets its MCP servers from Dagu for mcp_servers and
+			// for ask_user.
+			if step.HarnessMCPServers == nil && !step.AskUser {
 				continue
 			}
 			provider := harnessProviderName(attempt)
@@ -3444,6 +3446,10 @@ func buildLLM(ctx buildContext, d *dag) (*ir.LLMConfig, error) {
 		return nil, ir.NewValidationError("llm.chat", *cfg.Chat,
 			fmt.Errorf("chat is not valid in a DAG-level llm block; set it on a chat.completion step, under with"))
 	}
+	if cfg.AskUser != nil {
+		return nil, ir.NewValidationError("llm.ask_user", *cfg.AskUser,
+			fmt.Errorf("ask_user is not valid in a DAG-level llm block; set it on a chat.completion step, under with"))
+	}
 	if cfg.Conversation != nil {
 		return nil, ir.NewValidationError("llm.conversation", nil, errChatCompletionConversation)
 	}
@@ -3810,6 +3816,9 @@ func buildHarness(ctx buildContext, d *dag) (*ir.HarnessConfig, error) {
 	}
 	if _, ok := config[ir.HarnessChatKey]; ok {
 		return nil, ir.NewValidationError("harness."+ir.HarnessChatKey, nil, fmt.Errorf("chat is not valid in DAG-level harness defaults; set it on each chat step"))
+	}
+	if _, ok := config[ir.HarnessAskUserKey]; ok {
+		return nil, ir.NewValidationError("harness."+ir.HarnessAskUserKey, nil, fmt.Errorf("ask_user is not valid in DAG-level harness defaults; set it on each step that asks"))
 	}
 	// ACP config option IDs belong to one agent, so no DAG-wide value fits every step.
 	if _, ok := config["session_config"]; ok {
@@ -4211,9 +4220,9 @@ func buildStepDefaults(ctx buildContext, d *dag) (*defaults, error) {
 }
 
 // hasChatStep reports whether step, or a step of its foreach bodies, is a
-// chat step.
+// chat step or an ask_user step.
 func hasChatStep(step ir.Step) bool {
-	if step.Chat {
+	if step.TalksWithPerson() {
 		return true
 	}
 	return step.Foreach != nil && slices.ContainsFunc(step.Foreach.Steps, hasChatStep)
@@ -4242,7 +4251,7 @@ func buildHandlers(ctx buildContext, d *dag, result *ir.DAG, defs *defaults) (ir
 			return nil, fmt.Errorf("action human.task cannot be used in handler_on.%s", handlerFieldName(name))
 		}
 		if hasChatStep(*handler) {
-			return nil, fmt.Errorf("chat steps cannot be used in handler_on.%s", handlerFieldName(name))
+			return nil, fmt.Errorf("chat and ask_user steps cannot be used in handler_on.%s", handlerFieldName(name))
 		}
 		return handler, nil
 	}
