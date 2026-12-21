@@ -62,7 +62,7 @@ func chatShowCommand() *cobra.Command {
 		Short: "Print the conversation of a chat step",
 		Args:  cobra.ExactArgs(1),
 	}, chatFlags, func(ctx *Context, args []string) error {
-		return runChatShow(ctx, args, defaultChatDeps())
+		return runChatShow(ctx, args)
 	})
 }
 
@@ -105,12 +105,12 @@ func defaultChatDeps() chatDeps {
 	return chatDeps{now: time.Now, currentUser: user.Current, run: launcher.Run}
 }
 
-func runChatShow(ctx *Context, args []string, deps chatDeps) error {
+func runChatShow(ctx *Context, args []string) error {
 	target, err := readChatTarget(ctx, args)
 	if err != nil {
 		return err
 	}
-	service, _ := newLocalChatService(ctx, args[0], deps)
+	service := &chatstep.Service{DAGRunRepository: ctx.Persistence.DAGRunRepository}
 	conversation, err := service.Conversation(ctx, target)
 	if err != nil {
 		return err

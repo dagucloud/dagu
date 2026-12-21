@@ -36,7 +36,7 @@ func TestChatShow(t *testing.T) {
 	f.writeRun(t, chatTestRoot, ir.DAGRunRef{}, chatTestNodes())
 	f.writeMessages(t, chatTestRoot, ir.DAGRunRef{}, "reply 1")
 
-	require.NoError(t, runChatShow(f.context(t, chatShowCommand(), ""), []string{"deploy"}, f.deps()))
+	require.NoError(t, runChatShow(f.context(t, chatShowCommand(), ""), []string{"deploy"}))
 
 	assert.Equal(t, "user:\nPropose a plan.\n\nassistant:\nreply 1\n\nStep plan waits for a message.\n", f.output.String())
 }
