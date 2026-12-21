@@ -235,3 +235,20 @@ func TestQueueIndexRefusesHeldItem(t *testing.T) {
 	assert.False(t, idx.appendUnattributed(queue.QueuePriorityLow, low+".json"))
 	assert.Equal(t, 2, idx.total())
 }
+
+func TestQueueCursorRecoversUnindexedItem(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	col := testutil.NewMemoryBackend().Collection("queue")
+	s := NewQueueStore(col)
+	require.NoError(t, s.Enqueue(ctx, "main", queue.QueuePriorityLow, ir.DAGRunRef{Name: "foo", ID: "first"}))
+	_, err := s.createQueueItem(ctx, "main", queue.QueuePriorityHigh, ir.DAGRunRef{Name: "foo", ID: "second"}, "", time.Now().UTC())
+	require.NoError(t, err)
+	page, err := NewQueueStore(col).ListCursor(ctx, "main", "", 1)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1)
+	assert.True(t, page.HasMore)
+	ref, err := page.Items[0].Data()
+	require.NoError(t, err)
+	assert.Equal(t, "second", ref.ID)
+}

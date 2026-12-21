@@ -397,10 +397,41 @@ func (s *QueueStore) loadOrRebuildQueueIndexLocked(ctx context.Context, name str
 	if err != nil {
 		return nil, err
 	}
-	if ok {
+	// A writer can die between creating an item and publishing its index
+	// entry. Such a crash leaves the index version unchanged. Check membership
+	// on the first read and periodically for readers that outlive the writer.
+	if ok && time.Since(s.verified[name]) < 30*time.Second {
 		return idx, nil
 	}
-	return s.rebuildQueueIndexLocked(ctx, name)
+	if ok {
+		ids, err := s.queueRecordIDs(ctx, queueItemPrefix(name))
+		if err != nil {
+			return nil, err
+		}
+		if len(ids) == idx.total() {
+			present := make(map[string]struct{}, len(ids))
+			for _, id := range ids {
+				present[id] = struct{}{}
+			}
+			for i := 0; i < idx.total(); i++ {
+				id, _ := idx.itemIDAt(i)
+				if _, found := present[queueRecordID(name, id)]; !found {
+					ok = false
+					break
+				}
+			}
+		} else {
+			ok = false
+		}
+	}
+	if !ok {
+		idx, err = s.rebuildQueueIndexLocked(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+	}
+	s.verified[name] = time.Now()
+	return idx, nil
 }
 
 // loadQueueIndexLocked returns the named queue's stored index, and false
