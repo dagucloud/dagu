@@ -7444,6 +7444,9 @@ func TestReportStatusRecoversStatuslessSubAttempt(t *testing.T) {
 	runStore := filedagrun.NewStore(filepath.Join(t.TempDir(), "dag-runs"))
 	repo := persis.NewDAGRunRepository(runStore, nil, persis.DAGRunRepositoryOptions{})
 	h := NewHandler(HandlerConfig{DAGRunRepository: repo})
+	// The handler keeps the attempt of a running report open; Windows removes
+	// the temporary directory only once it is closed.
+	t.Cleanup(func() { h.Close(context.Background()) })
 	rootRef := ir.NewDAGRunRef("root-dag", "root-run")
 	root, err := repo.CreateAttempt(ctx, &ir.DAG{Name: rootRef.Name}, time.Now(), rootRef.ID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
