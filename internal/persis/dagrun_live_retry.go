@@ -342,15 +342,15 @@ func (s *LiveRetryInbox) Deliver(ctx context.Context, req dagrun.LiveRetry, regi
 		Accept: func(ctx context.Context) error {
 			return s.Accept(ctx, req.Root, req.ID, "", "", LiveRetryCarrier{})
 		},
-		Confirm: func(ctx context.Context) error {
-			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-			defer cancel()
-			return s.Confirm(ctx, req.Root, req.ID, "", "")
-		},
 	})
-	if err != nil && !errors.Is(err, ErrConflict) {
-		replyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-		defer cancel()
+	if errors.Is(err, ErrConflict) {
+		return
+	}
+	replyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer cancel()
+	if err == nil {
+		_ = s.Confirm(replyCtx, req.Root, req.ID, "", "")
+	} else {
 		_, _ = s.RejectClaim(replyCtx, req.Root, req.ID, "", "", err.Error())
 	}
 }

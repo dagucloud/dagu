@@ -57,10 +57,11 @@ func (a *API) checkNewRunPreview(ctx context.Context, snapshot *ir.DAG, runID st
 var retryPreviewLoadOptions = persis.DAGLoadOptions{WithoutSchemaFetch: true}
 
 type stepRetryRun struct {
-	dag    *ir.DAG
-	status *ir.DAGRunStatus
-	node   *ir.Node
-	step   *ir.Step
+	attempt dagrun.Attempt
+	dag     *ir.DAG
+	status  *ir.DAGRunStatus
+	node    *ir.Node
+	step    *ir.Step
 }
 
 func (a *API) resolveStepRetry(
@@ -91,6 +92,7 @@ func (a *API) resolveStepRetry(
 		path.Step = step
 	}
 	runs := make([]stepRetryRun, 0, len(children)+1)
+	var attempt dagrun.Attempt
 	for i := 0; i <= len(children); i++ {
 		name := step
 		if i < len(path.Hops) {
@@ -109,10 +111,10 @@ func (a *API) resolveStepRetry(
 			err := fmt.Errorf("%w: %s in DAG run %s", dagrun.ErrRetryStepNotFound, name, status.DAGRunID)
 			return dagrun.RetryPath{}, nil, retryPathRequestError(err)
 		}
-		runs = append(runs, stepRetryRun{dag: dag, status: status, node: status.Nodes[nodeIndex], step: definition})
+		runs = append(runs, stepRetryRun{attempt: attempt, dag: dag, status: status, node: status.Nodes[nodeIndex], step: definition})
 		if i < len(children) {
 			child := children[i]
-			status = child.Status
+			attempt, status = child.Attempt, child.Status
 			// Execution resolves the child from its parent invocation. Only
 			// preview needs the saved definition to verify the plan.
 			if !preview {
@@ -120,7 +122,7 @@ func (a *API) resolveStepRetry(
 				continue
 			}
 			var err error
-			dag, err = child.Attempt.ReadDAG(ctx)
+			dag, err = attempt.ReadDAG(ctx)
 			if errors.Is(err, os.ErrNotExist) {
 				return dagrun.RetryPath{}, nil, &Error{
 					HTTPStatus: http.StatusConflict,

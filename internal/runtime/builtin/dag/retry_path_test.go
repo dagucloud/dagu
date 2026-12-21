@@ -55,13 +55,15 @@ func TestParallelLiveRetryBetweenResults(t *testing.T) {
 					accepted++
 					return nil
 				},
-				Confirm: func(context.Context) error {
-					<-confirm
-					return nil
-				},
 			}
 			reply := make(chan error, 1)
-			go func() { reply <- owners.Deliver(ctx, delivery) }()
+			go func() {
+				err := owners.Deliver(ctx, delivery)
+				if err == nil {
+					<-confirm
+				}
+				reply <- err
+			}()
 			synctest.Wait()
 			return reply
 		}

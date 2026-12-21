@@ -3521,7 +3521,7 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts re
 		}
 	}
 	if liveChildRetry {
-		if err := a.retryLiveChild(ctx, prevStatus, retryPath, retryValidationStatus, includeDownstream, bypassPreconditions); !errors.Is(err, errLiveRetryRootFinished) {
+		if err := a.retryLiveChild(ctx, retryPath, steps, includeDownstream, bypassPreconditions); !errors.Is(err, errLiveRetryRootFinished) {
 			return retryDAGRunResult{}, err
 		}
 		latest, err := a.dagRunRepository.FindAttempt(ctx, prevStatus.DAGRun())

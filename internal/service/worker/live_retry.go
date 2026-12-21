@@ -95,14 +95,12 @@ func (w *Worker) deliverLiveRetry(ctx context.Context, client liveRetryClient, o
 			_, err := transition(ctx, coordinatorv1.LiveRetryDecision_LIVE_RETRY_DECISION_ACCEPT, "")
 			return err
 		},
-		Confirm: func(ctx context.Context) error {
-			confirmCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), confirmationDeadline)
-			defer cancel()
-			_, err := transition(confirmCtx, coordinatorv1.LiveRetryDecision_LIVE_RETRY_DECISION_CONFIRM, "")
-			return err
-		},
 	})
-	if err != nil {
+	if err == nil {
+		confirmCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), confirmationDeadline)
+		defer cancel()
+		_, _ = transition(confirmCtx, coordinatorv1.LiveRetryDecision_LIVE_RETRY_DECISION_CONFIRM, "")
+	} else {
 		replyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
 		reason := stringutil.TruncUTF8Bytes(status.Convert(err).Message(), coordinator.MaxLiveRetryReasonBytes)

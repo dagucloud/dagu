@@ -291,6 +291,30 @@ func TestLiveRetryDeadlines(t *testing.T) {
 		Path: dagrun.RetryPath{Hops: []dagrun.RetryHop{{Step: "fanout", RunID: "child-id"}}, Step: "work"},
 	}
 
+	t.Run("local confirmation sync failure", func(t *testing.T) {
+		req := req
+		req.ID, req.OwnerWorker = "local", ""
+		require.NoError(t, writer.Create(ctx, req))
+		records := &failedRetrySync{Collection: file.NewCollection(filepath.Join(dir, ".live-retries"))}
+		inbox := testutil.NewFileDAGRunRepository(dir, persis.DAGRunRepositoryOptions{LiveRetries: records}).LiveRetryInbox()
+		var owners dagrun.LiveRetryRegistry
+		scheduled := 0
+		defer owners.Register(ctx, root, root, req.OwnerAttempt, func(ctx context.Context, delivery dagrun.LiveRetryDelivery) error {
+			if err := delivery.Accept(ctx); err != nil {
+				return err
+			}
+			scheduled++
+			records.err = errors.New("directory sync failed")
+			return nil
+		})()
+		inbox.Deliver(ctx, req, &owners)
+		inbox.Deliver(ctx, req, &owners)
+		require.Equal(t, 1, scheduled)
+		answer, err := reader.Get(ctx, root, req.ID)
+		require.NoError(t, err)
+		require.Equal(t, dagrun.LiveRetryAccepted, answer.State)
+	})
+
 	t.Run("expired offer", func(t *testing.T) {
 		req := req
 		req.ID, req.PickupDeadline = "expired", now.Add(-time.Second)

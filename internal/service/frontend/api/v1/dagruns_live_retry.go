@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
@@ -25,7 +26,10 @@ import (
 
 var errLiveRetryRootFinished = errors.New("root DAG-run finished before retry pickup")
 
-func (a *API) retryLiveChild(ctx context.Context, root *ir.DAGRunStatus, path dagrun.RetryPath, target *ir.DAGRunStatus, includeDownstream, bypassPreconditions bool) error {
+func (a *API) retryLiveChild(ctx context.Context, path dagrun.RetryPath, runs []stepRetryRun, includeDownstream, bypassPreconditions bool) error {
+	root := runs[0].status
+	leaf := runs[len(runs)-1]
+	target, step := leaf.status, leaf.node
 	if root.RetryDisabled {
 		return retryDisabledError(queue.ErrRetryDisabled)
 	}
@@ -39,10 +43,6 @@ func (a *API) retryLiveChild(ctx context.Context, root *ir.DAGRunStatus, path da
 	if err := queue.CheckRetryable(target); err != nil {
 		return retryDisabledError(err)
 	}
-	step, err := target.NodeByName(path.Step)
-	if err != nil {
-		return retryPathRequestError(err)
-	}
 	if step.Status != ir.NodeFailed && step.Status != ir.NodeAborted {
 		return liveRetryConflict("only failed or aborted child steps can be retried while the root runs")
 	}
@@ -50,9 +50,30 @@ func (a *API) retryLiveChild(ctx context.Context, root *ir.DAGRunStatus, path da
 		return liveRetryConflict("the child step does not support live retry")
 	}
 
+	// Admission checks ran after path resolution. Recheck the latest
+	// reported target attempt before publishing the original selection.
+	if err := a.checkLiveRetryTarget(ctx, root.DAGRun(), target.DAGRunID, target.AttemptID); err != nil {
+		return err
+	}
 	var previousOwner, previousReason string
 	for range 2 {
-		req, err := a.resolveLiveRetryOwner(ctx, root, path)
+		if previousOwner != "" {
+			// A different owner may have taken over. Revalidate ancestry and
+			// permissions against the new snapshots before selecting it.
+			fresh, resolved, err := a.resolveStepRetry(ctx, root.DAGRun(), runs[0].dag, root, path.Step, target.DAGRunID, false)
+			if err != nil {
+				var lookup *Error
+				if errors.As(err, &lookup) && lookup.HTTPStatus == http.StatusNotFound {
+					return liveRetryConflict("the child retry path is no longer available")
+				}
+				return err
+			}
+			if !slices.Equal(fresh.Hops, path.Hops) {
+				return liveRetryConflict("the child retry path changed before the retry was scheduled")
+			}
+			runs = resolved
+		}
+		req, err := a.resolveLiveRetryOwner(ctx, path, runs)
 		if err != nil {
 			return err
 		}
@@ -111,7 +132,7 @@ func (a *API) retryLiveChild(ctx context.Context, root *ir.DAGRunStatus, path da
 }
 
 // The coordinator can bootstrap a storage handle with a different ID from
-// the worker's attempt. Compare the two reported statuses on fallback.
+// the worker's attempt. Compare the two reported statuses.
 func (a *API) checkLiveRetryTarget(ctx context.Context, root ir.DAGRunRef, child, expected string) error {
 	target, err := a.dagRunRepository.FindSubAttempt(ctx, root, child)
 	if err == nil {
@@ -128,14 +149,13 @@ func (a *API) checkLiveRetryTarget(ctx context.Context, root ir.DAGRunRef, child
 
 // Walk the already validated path to select the nearest running ancestor and
 // ensure all intervening invocations can be reused by a targeted retry.
-func (a *API) resolveLiveRetryOwner(ctx context.Context, root *ir.DAGRunStatus, path dagrun.RetryPath) (dagrun.LiveRetry, error) {
+func (a *API) resolveLiveRetryOwner(ctx context.Context, path dagrun.RetryPath, runs []stepRetryRun) (dagrun.LiveRetry, error) {
+	root := runs[0].status
 	req := dagrun.LiveRetry{Root: root.DAGRun(), RootAttempt: root.AttemptID}
-	current := root
-	var attempt dagrun.Attempt
-	var invocation *ir.Node
 	var workers []dispatch.WorkerHeartbeatRecord
 	workersLoaded := false
-	checkWorker := func(status *ir.DAGRunStatus, attempt dagrun.Attempt, kind string) error {
+	checkWorker := func(run stepRetryRun, kind string) error {
+		status := run.status
 		// A child running inside a worker task inherits the carrier's
 		// claim key instead of a lease of its own.
 		if status.BoundWorker != "" || (dispatch.IsRemoteWorkerID(status.WorkerID) &&
@@ -150,7 +170,7 @@ func (a *API) resolveLiveRetryOwner(ctx context.Context, root *ir.DAGRunStatus, 
 				}
 				workersLoaded = true
 			}
-			definition, err := attempt.ReadDAG(ctx)
+			definition, err := run.attempt.ReadDAG(ctx)
 			if err != nil {
 				return err
 			}
@@ -165,17 +185,18 @@ func (a *API) resolveLiveRetryOwner(ctx context.Context, root *ir.DAGRunStatus, 
 		return nil
 	}
 	for i, hop := range path.Hops {
-		node, err := current.NodeByName(hop.Step)
-		if err != nil || node.Step.SubDAG == nil || node.Step.Nodes != nil || node.Step.ExecutorConfig.Type == ir.ExecutorTypeAgent {
+		current, node := runs[i].status, runs[i].node
+		if node.Step.SubDAG == nil || node.Step.Nodes != nil || node.Step.ExecutorConfig.Type == ir.ExecutorTypeAgent {
 			return dagrun.LiveRetry{}, liveRetryConflict(fmt.Sprintf("step %q does not support live child retry", hop.Step))
 		}
 		switch {
 		case current.Status == ir.Running:
-			if invocation != nil && invocation.Status != ir.NodeRunning {
-				return dagrun.LiveRetry{}, liveRetryConflict(fmt.Sprintf("parent step %q is no longer running this child", invocation.Step.Name))
+			if i > 0 && runs[i-1].node.Status != ir.NodeRunning {
+				return dagrun.LiveRetry{}, liveRetryConflict(fmt.Sprintf("parent step %q is no longer running this child", runs[i-1].node.Step.Name))
 			}
 			req.Owner = current.DAGRun()
 			req.OwnerAttempt = current.AttemptID
+			req.ChildAttempt = runs[i+1].status.AttemptID
 			req.OwnerWorker = ""
 			if dispatch.IsRemoteWorkerID(current.WorkerID) {
 				req.OwnerWorker = current.WorkerID
@@ -185,31 +206,16 @@ func (a *API) resolveLiveRetryOwner(ctx context.Context, root *ir.DAGRunStatus, 
 			if err := checkFinishedLiveRetryRun(current, hop.Step); err != nil {
 				return dagrun.LiveRetry{}, liveRetryConflict(err.Error())
 			}
-			if err := checkWorker(current, attempt, "intermediate"); err != nil {
+			if err := checkWorker(runs[i], "intermediate"); err != nil {
 				return dagrun.LiveRetry{}, err
 			}
 		default:
 			return dagrun.LiveRetry{}, liveRetryConflict(fmt.Sprintf("DAG-run %s is %s", current.DAGRun(), current.Status))
 		}
-		invocation = node
-		attempt, err = a.dagRunRepository.FindSubAttempt(ctx, req.Root, hop.RunID)
-		if err != nil {
-			return dagrun.LiveRetry{}, err
-		}
-		child, err := attempt.ReadStatus(ctx)
-		if err != nil {
-			return dagrun.LiveRetry{}, err
-		}
-		if child == nil {
-			return dagrun.LiveRetry{}, liveRetryConflict(dagrun.LiveRetryOwnerGone)
-		}
-		if current.Status == ir.Running {
-			req.ChildAttempt = child.AttemptID
-		}
-		current = child
 	}
-	req.TargetAttempt = current.AttemptID
-	if err := checkWorker(current, attempt, "target"); err != nil {
+	target := runs[len(runs)-1]
+	req.TargetAttempt = target.status.AttemptID
+	if err := checkWorker(target, "target"); err != nil {
 		return dagrun.LiveRetry{}, err
 	}
 	if req.OwnerAttempt == "" {

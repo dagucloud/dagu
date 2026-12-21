@@ -33,9 +33,11 @@ type delayedConfirmation struct {
 	request []byte
 	calls   int
 	recover bool
+	last    coordinatorv1.LiveRetryDecision
 }
 
 func (c *delayedConfirmation) TransitionLiveRetryTo(ctx context.Context, _ serviceregistry.HostInfo, req *coordinatorv1.TransitionLiveRetryRequest) (*coordinatorv1.TransitionLiveRetryResponse, error) {
+	c.last = req.Decision
 	if req.Decision == coordinatorv1.LiveRetryDecision_LIVE_RETRY_DECISION_CONFIRM {
 		c.calls++
 		if !c.recover || c.calls == 1 {
@@ -70,6 +72,7 @@ func TestLiveRetryConfirmationDeadline(t *testing.T) {
 				w.deliverLiveRetry(ctx, client, serviceregistry.HostInfo{}, &coordinatorv1.LiveRetryOffer{Id: req.ID, AttemptKey: "lease"}, "proof")
 				require.Equal(t, 1, scheduled)
 				require.Greater(t, client.calls, 1)
+				require.Equal(t, coordinatorv1.LiveRetryDecision_LIVE_RETRY_DECISION_CONFIRM, client.last)
 				elapsed := time.Since(req.DecisionDeadline)
 				if recoverReply {
 					require.Less(t, elapsed, dagrun.LiveRetryConfirmWindow)

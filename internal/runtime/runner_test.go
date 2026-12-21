@@ -3656,22 +3656,16 @@ func TestLiveRetryQueuedStop(t *testing.T) {
 
 				var owners dagrun.LiveRetryRegistry
 				defer owners.Register(ctx, root, root, "owner", r.runner.ReceiveLiveRetry)()
-				confirm := make(chan struct{})
-				confirming := make(chan struct{})
-				delivered := make(chan error, 1)
+				// Leave the delivery goroutine blocked until after shutdown.
+				delivered := make(chan error)
 				go func() {
 					delivered <- owners.Deliver(ctx, dagrun.LiveRetryDelivery{
 						Request: dagrun.LiveRetry{Root: root, Owner: root, OwnerAttempt: "owner",
 							Path: dagrun.RetryPath{Hops: []dagrun.RetryHop{{Step: fanout.Name, RunID: "target"}}, Step: "work"}},
 						Accept: func(context.Context) error { return nil },
-						Confirm: func(context.Context) error {
-							close(confirming)
-							<-confirm
-							return nil
-						},
 					})
 				}()
-				<-confirming
+				synctest.Wait()
 				if mode == "stop" {
 					r.runner.Signal(ctx, plan.Plan, syscall.SIGTERM, nil, false)
 				} else {
@@ -3683,7 +3677,6 @@ func TestLiveRetryQueuedStop(t *testing.T) {
 				default:
 					blocked = true
 				}
-				close(confirm)
 				require.NoError(t, <-delivered)
 				<-done
 				require.True(t, node.State().StartedAt.IsZero())

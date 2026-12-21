@@ -112,7 +112,8 @@ func TestLiveRetryAudit(t *testing.T) {
 			store := &restAuditStore{}
 			a := &API{dagRunRepository: repo, auditService: audit.New(store)}
 			path := dagrun.RetryPath{Hops: []dagrun.RetryHop{{Step: "invoke", RunID: target.DAGRunID}}, Step: "work"}
-			err = a.retryLiveChild(ctx, root, path, target, true, true)
+			runs := []stepRetryRun{{status: root, node: root.Nodes[0]}, {status: target, node: target.Nodes[0], attempt: child}}
+			err = a.retryLiveChild(ctx, path, runs, true, true)
 			want := "unconfirmed"
 			switch mode {
 			case "disconnect":
@@ -147,6 +148,106 @@ func TestLiveRetryAudit(t *testing.T) {
 			require.Equal(t, true, details["bypass_preconditions"])
 		})
 	}
+}
+
+func TestLiveRetryOwnerHandoff(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := ir.NewDAGRunRef("root", "root-run")
+	middle := ir.NewDAGRunRef("middle", "middle-run")
+	leaf := ir.NewDAGRunRef("leaf", "leaf-run")
+	var requests []dagrun.LiveRetry
+	var onHandoff func()
+	records := file.NewCollection(t.TempDir())
+	repo := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{
+		LiveRetries: retryAuditCollection{records, func(record *persis.Record, req dagrun.LiveRetry) {
+			requests = append(requests, req)
+			req.State = dagrun.LiveRetryAccepted
+			if len(requests) == 1 {
+				req.State, req.Reason = dagrun.LiveRetryRejected, dagrun.LiveRetryOwnerGone
+				if onHandoff != nil {
+					onHandoff()
+				}
+			}
+			data, err := json.Marshal(req)
+			require.NoError(t, err)
+			require.NoError(t, records.CompareAndSwap(ctx, record.ID, record.Data, data))
+		}},
+	})
+	store := func(ref, parent, child ir.DAGRunRef) dagrun.Attempt {
+		t.Helper()
+		var opts persis.DAGRunCreateAttemptOptions
+		if ref != root {
+			opts.RootDAGRun = root
+		}
+		node := &ir.Node{Step: ir.Step{Name: "work"}, Status: ir.NodeFailed}
+		if !child.Zero() {
+			node.Step = ir.Step{Name: "call", SubDAG: &ir.SubDAG{Name: child.Name}}
+			node.SubRuns = []ir.SubDAGRun{{DAGRunID: child.ID, DAGName: child.Name}}
+			node.Status = ir.NodeRunning
+		}
+		attempt, err := repo.CreateAttempt(ctx, &ir.DAG{Name: ref.Name, Steps: []ir.Step{node.Step}}, time.Now(), ref.ID, opts)
+		require.NoError(t, err)
+		status := ir.DAGRunStatus{Root: root, Parent: parent, Name: ref.Name, DAGRunID: ref.ID,
+			AttemptID: attempt.ID(), Status: ir.Running, Nodes: []*ir.Node{node}}
+		if ref == leaf {
+			status.Status, status.FinishedAt = ir.Failed, time.Now().Format(time.RFC3339)
+		}
+		require.NoError(t, attempt.Open(ctx))
+		require.NoError(t, attempt.Write(ctx, status))
+		require.NoError(t, attempt.Close(ctx))
+		return attempt
+	}
+	rootAttempt := store(root, ir.DAGRunRef{}, middle)
+	middleAttempt := store(middle, root, leaf)
+	leafAttempt := store(leaf, middle, ir.DAGRunRef{})
+	source, err := rootAttempt.ReadStatus(ctx)
+	require.NoError(t, err)
+	dag, err := rootAttempt.ReadDAG(ctx)
+	require.NoError(t, err)
+	a := &API{dagRunRepository: repo, config: &config.Config{}, authService: struct{ AuthService }{}}
+	denied := auth.WithUser(ctx, &auth.User{Role: auth.RoleViewer})
+	_, _, err = a.resolveStepRetry(denied, root, dag, source, "work", leaf.ID, false)
+	require.ErrorIs(t, err, errInsufficientPermissions)
+
+	user := &auth.User{Role: auth.RoleAdmin}
+	ctx = auth.WithUser(ctx, user)
+	path, runs, err := a.resolveStepRetry(ctx, root, dag, source, "work", leaf.ID, false)
+	require.NoError(t, err)
+	// The first offer uses the authorized snapshot; a rejection requires
+	// a fresh walk that reopens the finished branch from the root.
+	rewriteStatus(t, middleAttempt, func(status *ir.DAGRunStatus) {
+		status.Status, status.FinishedAt = ir.Failed, time.Now().Format(time.RFC3339)
+		status.Nodes[0].Status = ir.NodeFailed
+	})
+	require.NoError(t, a.retryLiveChild(ctx, path, runs, false, false))
+	require.Len(t, requests, 2)
+	require.Equal(t, middle, requests[0].Owner)
+	require.Equal(t, leafAttempt.ID(), requests[0].ChildAttempt)
+	require.Equal(t, root, requests[1].Owner)
+	require.Equal(t, middleAttempt.ID(), requests[1].ChildAttempt)
+	require.Equal(t, leafAttempt.ID(), requests[1].TargetAttempt)
+	require.Equal(t, path, requests[1].Path)
+
+	requests = nil
+	onHandoff = func() { user.Role = auth.RoleViewer }
+	require.ErrorIs(t, a.retryLiveChild(ctx, path, runs, false, false), errInsufficientPermissions)
+	require.Len(t, requests, 1)
+	user.Role = auth.RoleAdmin
+
+	requests = nil
+	onHandoff = func() {
+		rewriteStatus(t, leafAttempt, func(status *ir.DAGRunStatus) { status.Nodes = nil })
+	}
+	var conflict *Error
+	require.ErrorAs(t, a.retryLiveChild(ctx, path, runs, false, false), &conflict)
+	require.Equal(t, http.StatusConflict, conflict.HTTPStatus)
+	require.Len(t, requests, 1)
+
+	rewriteStatus(t, leafAttempt, func(status *ir.DAGRunStatus) { status.AttemptID = "replacement" })
+	require.ErrorAs(t, a.retryLiveChild(ctx, path, runs, false, false), &conflict)
+	require.Equal(t, http.StatusConflict, conflict.HTTPStatus)
+	require.Len(t, requests, 1)
 }
 
 func TestLiveRetryFallbackAttempt(t *testing.T) {

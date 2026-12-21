@@ -62,7 +62,6 @@ func (r LiveRetry) TargetRunID() string {
 type LiveRetryDelivery struct {
 	Request LiveRetry
 	Accept  func(context.Context) error
-	Confirm func(context.Context) error
 }
 
 type LiveRetryReceiver func(context.Context, LiveRetryDelivery) error
@@ -122,6 +121,8 @@ func (r *LiveRetryRegistry) Carrier(root, owner ir.DAGRunRef, attempt string) st
 	return r.receivers[liveRetryOwner{root, owner, attempt}].carrier
 }
 
+// Deliver returns nil once the owner has queued the retry. The caller confirms
+// it outside the graph and parallel executor scheduling loops.
 func (r *LiveRetryRegistry) Deliver(ctx context.Context, delivery LiveRetryDelivery) error {
 	req := delivery.Request
 	r.mu.RLock()
@@ -130,15 +131,7 @@ func (r *LiveRetryRegistry) Deliver(ctx context.Context, delivery LiveRetryDeliv
 	if registration.receive == nil || registration.carrier != req.CarrierAttemptKey {
 		return errors.New(LiveRetryOwnerGone)
 	}
-	if err := registration.receive(ctx, delivery); err != nil {
-		return err
-	}
-	// The receiver has queued the attempt. Keep confirmation and any RPC
-	// retries on the delivery goroutine, outside both scheduling loops.
-	if delivery.Confirm != nil {
-		return delivery.Confirm(ctx)
-	}
-	return nil
+	return registration.receive(ctx, delivery)
 }
 
 func LiveRetryableRun(status ir.Status) bool {
