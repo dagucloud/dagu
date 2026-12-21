@@ -1188,7 +1188,7 @@ mod tests {
 
     fn refused_topic(_: &testing::Received) -> Vec<u8> {
         b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n\
-        event: control\ndata: {\"sessionID\": \"s\", \"subscribed\": [], \"errors\": [{\"topic\": \"t:1\", \"code\": \"invalid_project\", \"message\": \"Projects are unavailable\"}]}\n\n\
+        event: control\ndata: {\"sessionID\": \"s\", \"subscribed\": [], \"errors\": [{\"topic\": \"t:1\", \"code\": \"invalid_namespace\", \"message\": \"Namespaces are unavailable\"}]}\n\n\
         : heartbeat\n\n"
             .to_vec()
     }
@@ -1243,7 +1243,7 @@ mod tests {
             .locator()
             .follow("t:1", PROFILE, |_: u32| true)
             .unwrap_err();
-        assert_eq!(err, "Projects are unavailable");
+        assert_eq!(err, "Namespaces are unavailable");
     }
 
     #[test]

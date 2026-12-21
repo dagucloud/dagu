@@ -35,9 +35,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	notificationmodel "github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
@@ -55,14 +55,14 @@ type Service struct {
 	commandChannelsEnabled     bool
 	commandBaseEnv             []string
 	commandLogs                LogOpener
-	// projectsEnabled keeps a DAG's workspace label from choosing its
+	// namespacesEnabled keeps a DAG's workspace label from choosing its
 	// route set.
-	projectsEnabled bool
-	// project names the project whose runs the service reports.
-	project string
-	// projectDisplayName returns the display name of project as it is
+	namespacesEnabled bool
+	// namespace names the namespace whose runs the service reports.
+	namespace string
+	// namespaceDisplayName returns the display name of namespace as it is
 	// now, or is nil.
-	projectDisplayName func() string
+	namespaceDisplayName func() string
 	// connections hands out the notification connection, or nil.
 	connections broker.Connections
 }
@@ -131,32 +131,32 @@ func WithPublicURLResolver(resolver func() string) Option {
 	}
 }
 
-// WithProjectsEnabled resolves a run's notification routes in its project
+// WithNamespacesEnabled resolves a run's notification routes in its namespace
 // alone while enabled: the workspace its DAG's label names adds no route
 // set.
-func WithProjectsEnabled(enabled bool) Option {
+func WithNamespacesEnabled(enabled bool) Option {
 	return func(s *Service) {
-		s.projectsEnabled = enabled
+		s.namespacesEnabled = enabled
 	}
 }
 
-// WithProject names the project whose runs the service reports. While
-// projects are on, links to a run's page name it, so that they open there.
-func WithProject(name string) Option {
+// WithNamespace names the namespace whose runs the service reports. While
+// namespaces are on, links to a run's page name it, so that they open there.
+func WithNamespace(name string) Option {
 	return func(s *Service) {
-		s.project = name
+		s.namespace = name
 	}
 }
 
-// WithProjectDisplayName sets how the service reads the display name of
-// the project that WithProject names, when it renders a notification.
-// While projects are on, a notification of a project other than the
+// WithNamespaceDisplayName sets how the service reads the display name of
+// the namespace that WithNamespace names, when it renders a notification.
+// While namespaces are on, a notification of a namespace other than the
 // default one names that display name in its title and its default text;
-// the project.displayName template value is it for every project. Without
-// it, the display name is the project's name.
-func WithProjectDisplayName(displayName func() string) Option {
+// the namespace.displayName template value is it for every namespace. Without
+// it, the display name is the namespace's name.
+func WithNamespaceDisplayName(displayName func() string) Option {
 	return func(s *Service) {
-		s.projectDisplayName = displayName
+		s.namespaceDisplayName = displayName
 	}
 }
 
@@ -578,9 +578,9 @@ func (s *Service) NotificationDestinationsForEvent(event chatbridge.Notification
 	if event.Status.BackfillID != "" && event.Type != eventstore.TypeDAGRunWaiting {
 		return nil
 	}
-	// While projects are on, a workspace label is an ordinary label, so a
+	// While namespaces are on, a workspace label is an ordinary label, so a
 	// malformed one stops nothing.
-	if _, state := eventWorkspace(event); state == workspace.WorkspaceLabelInvalid && !s.projectsEnabled {
+	if _, state := eventWorkspace(event); state == workspace.WorkspaceLabelInvalid && !s.namespacesEnabled {
 		return nil
 	}
 	ctx := context.Background()
@@ -852,7 +852,7 @@ func DenyCommandChannels() TestOption {
 // HideChannelErrors logs the error of each failed delivery, which can name
 // the destination's URL or the SMTP host, and reports the delivery by the
 // channel's or target's type and name instead. The report keeps the parts
-// of the cause that hold no secret, except while projects are on.
+// of the cause that hold no secret, except while namespaces are on.
 func HideChannelErrors() TestOption {
 	return func(o *testOptions) { o.hideChannelErrors = true }
 }
@@ -914,9 +914,9 @@ func (s *Service) hiddenTestError(dagName string, target resolvedTarget, provide
 		name = target.ResultID
 	}
 	cause := ""
-	// While projects are on, users see no channel's URL or the SMTP host,
+	// While namespaces are on, users see no channel's URL or the SMTP host,
 	// so no part of the cause is kept.
-	if !s.projectsEnabled {
+	if !s.namespacesEnabled {
 		if c := safeDeliveryCause(err); c != "" {
 			cause = ": " + c
 		}
@@ -1428,17 +1428,17 @@ func (s *Service) routeSetDestinationsForEvent(
 
 func (s *Service) effectiveRouteSetForEvent(ctx context.Context, event chatbridge.NotificationEvent) *notificationmodel.RouteSet {
 	workspaceName, state := eventWorkspace(event)
-	if state == workspace.WorkspaceLabelInvalid && !s.projectsEnabled {
+	if state == workspace.WorkspaceLabelInvalid && !s.namespacesEnabled {
 		return nil
 	}
 	return s.effectiveRouteSet(ctx, workspaceName)
 }
 
 // effectiveRouteSet returns the route set that serves workspaceName: its
-// own unless it inherits the global one. An empty name, or projects being
+// own unless it inherits the global one. An empty name, or namespaces being
 // on, selects the global route set.
 func (s *Service) effectiveRouteSet(ctx context.Context, workspaceName string) *notificationmodel.RouteSet {
-	if workspaceName != "" && !s.projectsEnabled {
+	if workspaceName != "" && !s.namespacesEnabled {
 		workspaceRouteSet, err := s.loadRouteSet(ctx, notificationmodel.RouteScopeWorkspace, workspaceName)
 		if err == nil {
 			if !workspaceRouteSet.InheritGlobal {
@@ -1947,9 +1947,9 @@ func titleForEvents(events []chatbridge.NotificationEvent, links runLinks) strin
 		return "DAG notification"
 	}
 	if len(events) == 1 {
-		return links.withProject(fmt.Sprintf("%s %s", events[0].Status.Name, events[0].Status.Status.String()))
+		return links.withNamespace(fmt.Sprintf("%s %s", events[0].Status.Name, events[0].Status.Status.String()))
 	}
-	return links.withProject(fmt.Sprintf("%s: %d notifications", events[0].Status.Name, len(events)))
+	return links.withNamespace(fmt.Sprintf("%s: %d notifications", events[0].Status.Name, len(events)))
 }
 
 func emailSubjectForEvents(email *notificationmodel.EmailTarget, events []chatbridge.NotificationEvent, links runLinks) string {
@@ -1960,10 +1960,10 @@ func emailSubjectForEvents(email *notificationmodel.EmailTarget, events []chatbr
 			}
 			subject := strings.TrimSpace(renderNotificationTemplate(email.SubjectTemplate, event, links))
 			if subject != "" {
-				if namesProject(email.SubjectTemplate) {
+				if namesNamespace(email.SubjectTemplate) {
 					return subject
 				}
-				return links.withProject(subject)
+				return links.withNamespace(subject)
 			}
 		}
 		return titleForEvents(events, links)
@@ -1996,8 +1996,8 @@ func bodyForEvents(events []chatbridge.NotificationEvent, links runLinks) string
 			b.WriteString("\n\n")
 		}
 		status := event.Status
-		if shown := links.shownProject(); shown != "" {
-			fmt.Fprintf(&b, "Project: %s\n", shown)
+		if shown := links.shownNamespace(); shown != "" {
+			fmt.Fprintf(&b, "Namespace: %s\n", shown)
 		}
 		fmt.Fprintf(&b, "DAG: %s\n", status.Name)
 		fmt.Fprintf(&b, "Run ID: %s\n", status.DAGRunID)
@@ -2036,15 +2036,15 @@ func messageForEvents(
 		}
 		return body
 	}
-	// A template that places no project token is led by the project's
+	// A template that places no namespace token is led by the namespace's
 	// line, as the default body is. An HTML document must start with its
 	// doctype, so it is left as written.
-	projectLine := ""
-	if shown := links.shownProject(); shown != "" && !namesProject(template) && !isHTMLDocument(template) {
+	namespaceLine := ""
+	if shown := links.shownNamespace(); shown != "" && !namesNamespace(template) && !isHTMLDocument(template) {
 		if escape != nil {
 			shown = escape(shown)
 		}
-		projectLine = "Project: " + shown + "\n"
+		namespaceLine = "Namespace: " + shown + "\n"
 	}
 	parts := make([]string, 0, len(events))
 	for _, event := range events {
@@ -2053,16 +2053,17 @@ func messageForEvents(
 		}
 		rendered := strings.TrimSpace(renderTemplateTokens(template, notificationTemplateValues(event, links), escape))
 		if rendered != "" {
-			parts = append(parts, projectLine+rendered)
+			parts = append(parts, namespaceLine+rendered)
 		}
 	}
 	return strings.Join(parts, "\n\n")
 }
 
-// namesProject reports whether template places a token of the project.
-func namesProject(template string) bool {
+// namesNamespace reports whether template places a token of the namespace.
+func namesNamespace(template string) bool {
 	for _, match := range notificationTemplateTokenRE.FindAllStringSubmatch(template, -1) {
-		if match[1] == "project.name" || match[1] == "project.displayName" {
+		switch match[1] {
+		case "namespace.name", "namespace.displayName", legacyNamespaceToken + ".name", legacyNamespaceToken + ".displayName":
 			return true
 		}
 	}
@@ -2121,9 +2122,11 @@ func notificationTemplateValues(event chatbridge.NotificationEvent, links runLin
 	values := map[string]string{
 		"event.type": string(event.Type),
 	}
-	if links.project != "" {
-		values["project.name"] = links.project
-		values["project.displayName"] = links.displayName
+	if links.namespace != "" {
+		values["namespace.name"] = links.namespace
+		values["namespace.displayName"] = links.displayName
+		values[legacyNamespaceToken+".name"] = links.namespace
+		values[legacyNamespaceToken+".displayName"] = links.displayName
 	}
 	if !event.ObservedAt.IsZero() {
 		values["event.observedAt"] = event.ObservedAt.Format(time.RFC3339)
@@ -2258,24 +2261,24 @@ func notificationRunPath(status *ir.DAGRunStatus) string {
 // runLinks builds the links that a message gives to the pages of runs.
 type runLinks struct {
 	publicURL string
-	// project names the project of the runs, or is empty to name none.
-	project string
-	// displayName is the display name of project.
+	// namespace names the namespace of the runs, or is empty to name none.
+	namespace string
+	// displayName is the display name of namespace.
 	displayName string
-	// projects reports that projects are on, so a connection's owner is
-	// its project.
-	projects bool
+	// namespaces reports that namespaces are on, so a connection's owner is
+	// its namespace.
+	namespaces bool
 }
 
 // runLinks returns the links of the service's runs, which name their
-// project only while projects are on.
+// namespace only while namespaces are on.
 func (s *Service) runLinks() runLinks {
-	links := runLinks{publicURL: s.publicURL(), projects: s.projectsEnabled}
-	if s.projectsEnabled && s.project != "" {
-		links.project = s.project
-		links.displayName = s.project
-		if s.projectDisplayName != nil {
-			if name := s.projectDisplayName(); name != "" {
+	links := runLinks{publicURL: s.publicURL(), namespaces: s.namespacesEnabled}
+	if s.namespacesEnabled && s.namespace != "" {
+		links.namespace = s.namespace
+		links.displayName = s.namespace
+		if s.namespaceDisplayName != nil {
+			if name := s.namespaceDisplayName(); name != "" {
 				links.displayName = name
 			}
 		}
@@ -2283,19 +2286,19 @@ func (s *Service) runLinks() runLinks {
 	return links
 }
 
-// shownProject returns the display name a notification names its project
-// by: that of a project other than the default one, and "" for the
-// default project, whose notifications read as they did before projects.
-func (l runLinks) shownProject() string {
-	if l.project == "" || strings.EqualFold(l.project, project.DefaultName) {
+// shownNamespace returns the display name a notification names its namespace
+// by: that of a namespace other than the default one, and "" for the
+// default namespace, whose notifications read as they did before namespaces.
+func (l runLinks) shownNamespace() string {
+	if l.namespace == "" || strings.EqualFold(l.namespace, namespace.DefaultName) {
 		return ""
 	}
 	return l.displayName
 }
 
-// withProject returns title led by the project that shownProject names.
-func (l runLinks) withProject(title string) string {
-	if shown := l.shownProject(); shown != "" {
+// withNamespace returns title led by the namespace that shownNamespace names.
+func (l runLinks) withNamespace(title string) string {
+	if shown := l.shownNamespace(); shown != "" {
 		return shown + " / " + title
 	}
 	return title
@@ -2307,16 +2310,26 @@ func (l runLinks) run(status *ir.DAGRunStatus) string {
 	return l.page(notificationRunPath(status))
 }
 
-// page returns path with ?project= naming the project of the runs.
+// namespacePageParam is the query parameter that names the namespace of a
+// page of the UI.
+const namespacePageParam = "namespace"
+
+// legacyNamespaceToken is the old name of the namespace in templates and in
+// the events of the webhook payload, which both still carry it so templates
+// and receivers made for releases with projects keep working.
+const legacyNamespaceToken = "project"
+
+// page returns path with the query parameter that names the namespace of the
+// runs.
 func (l runLinks) page(path string) string {
-	if path == "" || l.project == "" {
+	if path == "" || l.namespace == "" {
 		return path
 	}
 	separator := "?"
 	if strings.Contains(path, "?") {
 		separator = "&"
 	}
-	return path + separator + "project=" + url.QueryEscape(l.project)
+	return path + separator + namespacePageParam + "=" + url.QueryEscape(l.namespace)
 }
 
 // url returns the link to path, or "" without a public URL.
@@ -2433,8 +2446,9 @@ func webhookPayloadForEvents(events []chatbridge.NotificationEvent, links runLin
 		if runURL := links.url(runPath); runURL != "" {
 			item["runUrl"] = runURL
 		}
-		if links.shownProject() != "" {
-			item["project"] = links.project
+		if links.shownNamespace() != "" {
+			item["namespace"] = links.namespace
+			item[legacyNamespaceToken] = links.namespace
 		}
 		items = append(items, item)
 	}

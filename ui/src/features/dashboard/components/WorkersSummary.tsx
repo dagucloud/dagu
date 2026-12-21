@@ -22,10 +22,10 @@ import {
 import { useRemoteNode } from '../../../contexts/RemoteNodeContext';
 import { buildRunningTaskURL } from '../../dag-runs/lib/dagRunUrls';
 import { useOpenPage } from '../../dag-runs/lib/useOpenPage';
-import { otherProject } from '../../queues/lib/otherProject';
-import RunProjectLabel from '../../queues/components/RunProjectLabel';
-import { useRequestProject } from '@/contexts/ProjectContext';
-import { projectLink } from '@/lib/project';
+import { otherNamespace } from '../../queues/lib/otherNamespace';
+import RunNamespaceLabel from '../../queues/components/RunNamespaceLabel';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
+import { namespaceLink } from '@/lib/namespace';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
 
@@ -303,9 +303,9 @@ function WorkersSummary({ workers, isLoading, errors }: WorkersSummaryProps) {
 function TaskRow({ task }: { task: RunningTask }) {
   const remoteNode = useRemoteNode();
   const openPage = useOpenPage();
-  // Workers run the tasks of every project; one of another project than the
-  // page's opens its run in that project.
-  const project = otherProject(task, useRequestProject()) ?? '';
+  // Workers run the tasks of every namespace; one of another namespace than the
+  // page's opens its run in that namespace.
+  const namespace = otherNamespace(task, useRequestNamespace()) ?? '';
   const duration = React.useMemo(() => {
     if (!task.startedAt) return '';
     const start = new Date(task.startedAt).getTime();
@@ -320,7 +320,10 @@ function TaskRow({ task }: { task: RunningTask }) {
   // A task opens its run on the workflow page; Cmd or Ctrl opens a new tab.
   const handleClick = (e: React.MouseEvent) => {
     e.stopPropagation();
-    openPage(projectLink(buildRunningTaskURL(task, remoteNode), project), e);
+    openPage(
+      namespaceLink(buildRunningTaskURL(task, remoteNode), namespace),
+      e
+    );
   };
 
   return (
@@ -331,7 +334,7 @@ function TaskRow({ task }: { task: RunningTask }) {
       <Clock className="h-3 w-3 text-muted-foreground flex-shrink-0" />
       <span className="font-medium truncate">{task.dagName}</span>
       {/* Outside the name, so a long name does not cut it off. */}
-      <RunProjectLabel dagRun={task} />
+      <RunNamespaceLabel dagRun={task} />
       <span className="text-muted-foreground font-mono truncate">
         {task.dagRunId}
       </span>

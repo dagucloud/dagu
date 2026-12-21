@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -25,6 +26,10 @@ const (
 	tokenRequestTimeout = 15 * time.Second
 	maxTokenResponse    = 1 << 20
 	deviceCodeGrantType = "urn:ietf:params:oauth:grant-type:device_code"
+	// maxExpiresIn caps a token's expires_in, in seconds, as
+	// golang.org/x/oauth2 does, so arithmetic on its lifetime here and in
+	// the token's consumers never overflows a time.Duration.
+	maxExpiresIn = math.MaxInt32
 )
 
 // tokenHTTPClient follows no redirect, so a client secret or refresh token
@@ -236,6 +241,9 @@ func (g Grant) request(ctx context.Context, form url.Values) (*oauth2.Token, err
 	if err != nil {
 		return nil, fmt.Errorf("token request failed: %w", err)
 	}
+	if e := oauthError(data); e != nil {
+		return nil, e
+	}
 	var body struct {
 		AccessToken  string `json:"access_token"`
 		RefreshToken string `json:"refresh_token"`
@@ -250,9 +258,6 @@ func (g Grant) request(ctx context.Context, form url.Values) (*oauth2.Token, err
 	if err := json.Unmarshal(data, &body); err != nil {
 		return nil, &StatusError{StatusCode: status}
 	}
-	if e := oauthError(data); e != nil {
-		return nil, e
-	}
 	if status != http.StatusOK {
 		return nil, &StatusError{StatusCode: status}
 	}
@@ -263,7 +268,7 @@ func (g Grant) request(ctx context.Context, form url.Values) (*oauth2.Token, err
 		RefreshToken: body.RefreshToken,
 	}
 	if body.ExpiresIn > 0 {
-		token.Expiry = time.Now().Add(time.Duration(body.ExpiresIn) * time.Second)
+		token.Expiry = time.Now().Add(time.Duration(min(body.ExpiresIn, maxExpiresIn)) * time.Second)
 	}
 	extra := map[string]any{}
 	if body.Scope != "" {

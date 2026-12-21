@@ -14,7 +14,7 @@ Load only the reference file that matches the task.
 
 - Prefer `type: graph` for new DAGs. It supports both sequential flow via `depends:` and parallel flow.
 - Use an Agent DAG (`type: agent`) only when the step order cannot be written down in advance and an LLM must choose it. It requires `llm:` and a `tasks:` list stating when the run is finished. The model may select multiple distinct, independent actions in one turn; Dagu runs them concurrently up to `max_active_steps` (`0` is unlimited, `1` is serial). Same-batch actions cannot consume sibling outputs, while failures do not cancel siblings. `set_task_status` and `ask_user` must be called alone.
-- For a step that calls a model, name a model connection (`connection` and `model` on the step, or `llm.connection` and `llm.model` for the DAG or project, which `harness.run` takes only when the server sets `ai.require_connections: true`) so the DAG holds no API key. Use `chat.completion` for a chat step with optional DAG tools, skills, and MCP servers; `agent.run` for a coding agent limited to the tools the step names, on any `harness.run` provider; and `harness.run` to give a CLI its own flags or its own sign-in.
+- For a step that calls a model, name a model connection (`connection` and `model` on the step, or `llm.connection` and `llm.model` for the DAG or namespace, which `harness.run` takes only when the server sets `ai.require_connections: true`) so the DAG holds no API key. Use `chat.completion` for a chat step with optional DAG tools, skills, and MCP servers; `agent.run` for a coding agent limited to the tools the step names, on any `harness.run` provider; and `harness.run` to give a CLI its own flags or its own sign-in.
 - Use `type: build` only for local regular-file pipelines whose unchanged transformations should be reused across runs.
 - Prefer `id` on every step. Omit `name` unless the display label must differ from the step ID.
 - Prefer `dagu schema ...` and `dagu validate ...` over guessing field names or shapes.
@@ -654,14 +654,14 @@ steps:
 Scope fields:
 
 - `scope` - state scope: `dag` (default), `root_dag`, `global`, or `custom`
-- `namespace` - namespace override. For `custom` scope, this is required.
+- `store` - name of the store that holds the key. For `custom` scope, this is required. `namespace` is its deprecated name; set one, not both.
 
-Default namespaces:
+Default stores:
 
 - `dag` - current DAG name
 - `root_dag` - root DAG name for nested DAG runs
 - `global` - `_`
-- `custom` - no default; set `namespace`
+- `custom` - no default; set `store`
 
 Operation fields:
 
@@ -671,7 +671,7 @@ Operation fields:
 - `state.list`: optional `prefix`, `limit`, `include_values`
 - `state.diff`: `key`, `value`, optional `expected_version`, `update`
 
-All state actions write JSON to stdout. Common output fields include `operation`, `scope`, `namespace`, and key or prefix information.
+All state actions write JSON to stdout. Common output fields include `operation`, `scope`, `store`, and key or prefix information. `namespace` repeats `store` for steps that read the deprecated name.
 
 - `state.get` returns `found`, and when found, `value`, `version`, and `hash`. If not found and `default` is set, `value` contains the default.
 - `state.set` returns `version`, `hash`, and `created`.
@@ -732,7 +732,7 @@ A completed `parallel` step publishes a JSON array of each successful child run'
 
 ## nodes: Run On Inventory Nodes
 
-`nodes:` runs a step once per node a selector matches: inventory (SSH) nodes and worker nodes, the workers that set `worker.id`, alike. Worker nodes are nodes only for runs that can go to workers: runs of the default project, other than of a library DAG. Other runs match their inventory nodes only. The selector is the label filter that `dagu history --labels` takes: terms separated by commas, all of which must match, such as `web,env=prod,!canary`. Quote a selector that starts with `!`.
+`nodes:` runs a step once per node a selector matches: inventory (SSH) nodes and worker nodes, the workers that set `worker.id`, alike. Worker nodes are nodes only for runs that can go to workers: runs of the default namespace, other than of a library DAG. Other runs match their inventory nodes only. The selector is the label filter that `dagu history --labels` takes: terms separated by commas, all of which must match, such as `web,env=prod,!canary`. Quote a selector that starts with `!`.
 
 ```yaml
 steps:
@@ -1694,7 +1694,7 @@ steps:
 
 - `connection` is a literal name; a `${...}` reference fails validation. `model` may be a reference. Set `model` beside `connection`, unless `llm.connection` names the same connection and `llm.model` gives one model.
 - `effort` (`low`, `medium`, `high`, `xhigh`, `max`) applies to `agent.run` and `harness.run`, within the levels of the CLI in the table below; another level fails with `effort_unsupported`. `chat.completion` keeps `thinking`.
-- `llm.connection` is the default of every `chat.completion` step that sets neither `provider`, `connection`, nor a model list, and of every `agent.run` step without `connection`; such a step keeps its own `model` and takes `llm.model` only when it sets none. In a project's base config it is the project's default model. A `harness.run` attempt of a CLI with protocols in the table below without `connection` takes it only when the process that runs the step (a worker's configuration on a worker) sets `ai.require_connections: true`; the run then fails with `connection_required` when that connection is missing, is not a model connection, or serves none of the CLI's protocols.
+- `llm.connection` is the default of every `chat.completion` step that sets neither `provider`, `connection`, nor a model list, and of every `agent.run` step without `connection`; such a step keeps its own `model` and takes `llm.model` only when it sets none. In a namespace's base config it is the namespace's default model. A `harness.run` attempt of a CLI with protocols in the table below without `connection` takes it only when the process that runs the step (a worker's configuration on a worker) sets `ai.require_connections: true`; the run then fails with `connection_required` when that connection is missing, is not a model connection, or serves none of the CLI's protocols.
 - A `chat.completion` step with `connection` sets no `provider`, `base_url`, or `api_key_name`, and no model list. To fall back across connections, give `with.model` entries of `{connection, name}` instead.
 - `harness.run` takes `connection` on each CLI with protocols in the table below, on the step and on each `fallback` entry. Another built-in CLI fails validation with `adapter_missing`; a local custom harness gets `connection` as a CLI flag, and a remote ACP harness refuses it. A harness step on a connection cannot run in a container or set an option that changes the CLI's provider or credential (`option_conflict`).
 - The connection must serve a protocol of its consumer, and the step uses the first one of the consumer's order that it serves: `chat.completion` uses `anthropic-messages` or `openai-chat`, and each CLI the protocols of the table below. Otherwise the run fails at start with `protocol_mismatch`.
@@ -1708,27 +1708,27 @@ The built-in agent CLIs. A CLI with protocols has a model adapter: it uses them 
 
 | CLI | `agent.run` | Protocols | `effort` | Built-in tools | `skills` | `harness.run` skills | Keys not taken |
 |-----|-------------|-----------|----------|----------------|----------|----------------------|----------------|
-| `aider` | text | `openai-chat`, `anthropic-messages`, `gemini-generate-content` | `low`, `medium`, `high`, `xhigh`, `max`; None on `anthropic-messages`; None on `gemini-generate-content` | None | Working directory | No | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `output_schema` |
-| `amp` | text | None | None | None | Working directory | Yes | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `output_schema`, `connection`, `model`, `effort` |
-| `claude` | driven | `anthropic-messages` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write`, `edit`, `search`, `shell` | Folders | Yes | None |
-| `cline` | driven | `anthropic-messages`, `openai-chat`, `gemini-generate-content` | `low`, `medium`, `high`, `xhigh` | `read`, `write+edit`, `search` | Folders | Yes | `output_schema` |
-| `codex` | driven | `openai-responses` | `low`, `medium`, `high`, `xhigh`, `max` | `write+edit`, `shell`; `shell` not with `write+edit` | Tools | Yes | None |
-| `copilot` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write+edit`, `search` | Tools | Yes | `output_schema` |
-| `cursor` | text | None | None | None | Working directory | Yes | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `output_schema`, `connection`, `model`, `effort` |
-| `deepseek` | driven | `openai-chat`, `openai-responses`, `anthropic-messages`, `gemini-generate-content` | `low`, `medium`, `high`, `xhigh`, `max`; `low`, `medium`, `high`, `xhigh` on `gemini-generate-content` | `read`, `write`, `edit`, `search` | Folders | No | `system`, `output_schema` |
-| `droid` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | `low`, `medium`, `high`, `xhigh` | `read`, `write`, `edit`, `search` | Tools | Yes | `output_schema` |
-| `gemini` | driven | `gemini-generate-content` | `low`, `medium`, `high` | `read`, `write+edit`, `search`, `shell` | Tools | Yes | `output_schema` |
-| `goose` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | None | `write`, `edit` | Folders | Yes | None |
-| `kilo` | driven | `anthropic-messages`, `openai-responses`, `gemini-generate-content`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max`; `low`, `medium`, `high` on `gemini-generate-content` | `read`, `write+edit`, `search`, `shell` | Tools | Yes | `output_schema` |
-| `kiro` | text | None | None | None | Working directory | Yes | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `output_schema`, `connection`, `model`, `effort` |
-| `omp` | text | None | None | None | Working directory | No | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `output_schema`, `connection`, `model`, `effort` |
-| `opencode` | driven | `anthropic-messages`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write+edit`, `search`, `shell` | Tools | Yes | `output_schema` |
-| `pi` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write`, `edit`, `search` | Tools | Yes | `output_schema` |
-| `qwen` | driven | `openai-chat`, `anthropic-messages` | None | `read`, `write+edit`, `shell` | Tools | Yes | None |
+| `aider` | text | `openai-chat`, `anthropic-messages`, `gemini-generate-content` | `low`, `medium`, `high`, `xhigh`, `max`; None on `anthropic-messages`; None on `gemini-generate-content` | None | Working directory | No | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `session_config`, `output_schema`, `session` |
+| `amp` | text | None | None | None | Working directory | Yes | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `session_config`, `output_schema`, `session`, `connection`, `model`, `effort` |
+| `claude` | driven | `anthropic-messages` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write`, `edit`, `search`, `shell` | Folders | Yes | `session_config`, `session` |
+| `cline` | driven | `anthropic-messages`, `openai-chat`, `gemini-generate-content` | `low`, `medium`, `high`, `xhigh` | `read`, `write+edit`, `search` | Folders | Yes | `session_config`, `output_schema`, `session` |
+| `codex` | driven | `openai-responses` | `low`, `medium`, `high`, `xhigh`, `max` | `write+edit`, `shell`; `shell` not with `write+edit` | Tools | Yes | `session_config`, `session` |
+| `copilot` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write+edit`, `search` | Tools | Yes | `session_config`, `output_schema`, `session` |
+| `cursor` | text | None | None | None | Working directory | Yes | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `session_config`, `output_schema`, `session`, `connection`, `model`, `effort` |
+| `deepseek` | driven | `openai-chat`, `openai-responses`, `anthropic-messages`, `gemini-generate-content` | `low`, `medium`, `high`, `xhigh`, `max`; `low`, `medium`, `high`, `xhigh` on `gemini-generate-content` | `read`, `write`, `edit`, `search` | Folders | No | `system`, `session_config`, `output_schema`, `session` |
+| `droid` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | `low`, `medium`, `high`, `xhigh` | `read`, `write`, `edit`, `search` | Tools | Yes | `session_config`, `output_schema`, `session` |
+| `gemini` | driven | `gemini-generate-content` | `low`, `medium`, `high` | `read`, `write+edit`, `search`, `shell` | Tools | Yes | `session_config`, `output_schema`, `session` |
+| `goose` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | None | `write`, `edit` | Folders | Yes | `session_config`, `session` |
+| `kilo` | driven | `anthropic-messages`, `openai-responses`, `gemini-generate-content`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max`; `low`, `medium`, `high` on `gemini-generate-content` | `read`, `write+edit`, `search`, `shell` | Tools | Yes | `session_config`, `output_schema`, `session` |
+| `kiro` | text | None | None | None | Working directory | Yes | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `session_config`, `output_schema`, `session`, `connection`, `model`, `effort` |
+| `omp` | text | None | None | None | Working directory | No | `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, `session_config`, `output_schema`, `session`, `connection`, `model`, `effort` |
+| `opencode` | driven | `anthropic-messages`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write+edit`, `search`, `shell` | Tools | Yes | `session_config`, `output_schema`, `session` |
+| `pi` | driven | `anthropic-messages`, `openai-responses`, `openai-chat` | `low`, `medium`, `high`, `xhigh`, `max` | `read`, `write`, `edit`, `search` | Tools | Yes | `session_config`, `output_schema`, `session` |
+| `qwen` | driven | `openai-chat`, `anthropic-messages` | None | `read`, `write+edit`, `shell` | Tools | Yes | `session_config`, `session` |
 
 <!-- END agent CLIs -->
 
-**MCP servers.** `mcp_servers` lists `mcp` connections of the project: an OAuth sign-in (`dagu connection add mcp`), or a static URL with a token or headers (Connections page, or `POST /connections` with `grant: static`). The step reaches each server through Dagu's MCP gateway and never sees its token. An inline entry names a server in the DAG file instead, with `name` and `url`, and needs no connection.
+**MCP servers.** `mcp_servers` lists `mcp` connections of the namespace: an OAuth sign-in (`dagu connection add mcp`), or a static URL with a token or headers (Connections page, or `POST /connections` with `grant: static`). The step reaches each server through Dagu's MCP gateway and never sees its token. An inline entry names a server in the DAG file instead, with `name` and `url`, and needs no connection.
 
 ```yaml
 steps:
@@ -1749,7 +1749,7 @@ steps:
 - An entry is a connection name, or `{connection, tools, unattended}`. A bare name offers every tool but lets the step call none, since it has no `unattended`. `tools` limits the tools offered; left out, every tool of the server is offered. Names are literals.
 - Every tool of an `mcp` connection counts as a write tool, and these steps refuse a call of a tool that `unattended` does not name (`approval_required`). List in `unattended` each tool the step should call.
 - A name in `tools` or `unattended` that the server does not list fails the step when it starts.
-- Supported on `chat.completion`, on `agent.run` with a driven CLI (see `agent.run`), and on `harness.run` when every attempt, `fallback` entries included, is `claude` outside a container; in a local run and on a worker. Declare it on the step, not in `harness:` defaults or `fallback`. `dagu validate` refuses it on any other provider.
+- Supported on `chat.completion`, on `agent.run` with a driven CLI (see `agent.run`), and on `harness.run` when every attempt, `fallback` entries included, is `claude` or a local ACP agent outside a container; in a local run, and for `claude` on a worker. Declare it on the step, not in `harness:` defaults or `fallback`. `dagu validate` refuses it on any other provider, and on a remote ACP agent.
 
 An inline entry has `name` (required, a connection-style name, not `dagu`), `url` (required, `http` or `https`, no user information), optional `headers` (string values, at most 16), and `tools` and `unattended` as above. An entry has `connection` or `url`, never both.
 
@@ -1778,7 +1778,7 @@ steps:
 - On `agent.run` and `harness.run`, an inline `url` or header cannot refer to a secret, since the CLI would hold it; `dagu validate` refuses it, and a value from any other secret, such as a runtime profile's, fails the step before the CLI starts. Use an `mcp` connection for a server that needs a key there.
 - The step's own process lists and calls the server, also on a worker, so an inline-only step needs no coordinator support. `experimental_connections: false` on the host that runs the step turns inline entries off too. Every tool counts as a write tool; list in `unattended` each tool the step should call.
 
-**Skills.** `skills` lists skill names on `chat.completion` (in `with` or the DAG-level `llm` block) and `agent.run`, at most 20 per step. A skill is a folder `skills/<name>/` at the top of the project's DAGs directory, which DAG discovery skips. Its `SKILL.md` starts with front matter:
+**Skills.** `skills` lists skill names on `chat.completion` (in `with` or the DAG-level `llm` block) and `agent.run`, at most 20 per step. A skill is a folder `skills/<name>/` at the top of the namespace's DAGs directory, which DAG discovery skips. Its `SKILL.md` starts with front matter:
 
 ```markdown
 ---
@@ -1966,7 +1966,7 @@ steps:
 
 The table of the built-in agent CLIs in the AI Steps section gives the keys that each CLI takes and its built-in tools.
 
-- `provider` is a literal name, as on `harness.run`: a `harnesses:` entry, which wins over a built-in CLI of its name, or a built-in CLI. A CLI that the table of the AI Steps section marks `driven` is driven. One that it marks `text`, and an entry without `protocol`, are text agents whose stdout is the result; on a connection, a failed latest model request fails such an attempt with the gateway's reason even when the CLI exits 0; an entry with `protocol: acp` is an ACP agent whose answer is the result. Text and ACP agents take none of `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, `mcp_servers`, and `output_schema`, and publish no `tool_calls`. They take `skills` as `harness.run` does, but a remote ACP agent takes none. A key the provider cannot honor fails validation with `the provider "<name>" lacks <capability>, which <key> needs`.
+- `provider` is a literal name, as on `harness.run`: a `harnesses:` entry, which wins over a built-in CLI of its name, or a built-in CLI. A CLI that the table of the AI Steps section marks `driven` is driven. One that it marks `text`, and an entry without `protocol`, are text agents whose stdout is the result; on a connection, a failed latest model request fails such an attempt with the gateway's reason even when the CLI exits 0; an entry with `protocol: acp` is an ACP agent whose answer is the result. Text and ACP agents take none of `system`, `dags`, `max_tool_calls`, `tools`, `max_tool_iterations`, and `output_schema`, and publish no `tool_calls`; an ACP agent that runs on this host takes `mcp_servers`, and a text agent and a remote ACP agent do not. They take `skills` as `harness.run` does, but a remote ACP agent takes none. A key the provider cannot honor fails validation with `the provider "<name>" lacks <capability>, which <key> needs`.
 - The model comes from `connection` and `model`, or from `llm.connection` and `llm.model`. Without one, a step of a CLI with a model adapter (each CLI with protocols in the table of the AI Steps section) fails `dagu validate` with `connection_required`. Any other provider runs on the CLI's own sign-in and takes none of `connection`, `model`, and `effort`. The AI Steps section lists the protocols and `effort` levels of each CLI.
 - A driven CLI runs in an empty folder of the attempt unless `tools.builtin` names a tool; then it runs in the step's working directory. See the AI Steps section above.
 - `tools.builtin` picks the CLI's own tools of the table of the AI Steps section; it is the only key of `tools`. `read`, `write`, `edit`, and `search` are each `true`. `shell` takes `allow`, a non-empty list of command prefixes where a final ` *` means any arguments, and an optional `deny` that wins over `allow`. `shell: true` and a `*` pattern are invalid; on `codex`, a pattern with another `*`, a quote, or a backslash fails the attempt. A tool the step does not name has no effect.
@@ -2422,6 +2422,8 @@ Flags:
 
 A DAG with `restart_policy: always` or `unless-stopped` has one run at a time: while a run is active, `dagu start`, `dagu enqueue` and `dagu retry` are refused. With no active run they work, which is how a stopped service comes back.
 
+A DAG with `disabled: true` gets no new run: `dagu start`, `dagu enqueue`, `dagu retry`, `dagu restart` and `dagu backfill` are refused, as are the API, the UI, webhooks, its schedule and automatic retries. A step that calls it as a sub-DAG fails. Its queued runs are aborted when their turn comes, and its open backfills are cancelled. Runs already in progress keep running until they end or its `schedule.stop` stops them. `dagu test` still runs it. Remove the line, or set `disabled: false` when the base config disables it, to turn it back on.
+
 `dagu start` places a run as the start request and the scheduler do. A run of a DAG with `worker_selector`, a run with `--worker-label`, and every run under `default_execution_mode: distributed` goes to the coordinator, and a run bound to a worker node goes to that worker. `worker_selector: local` and `coordinator.enabled: false` keep any other run on the Dagu host. A run bound to a worker node always needs the coordinator: with `coordinator.enabled: false` it fails before it starts, and it never runs on the host. A dispatched run's command waits for the run to end, shows its progress as a local run's does, and exits as the run ended. Ctrl+C cancels the run on its worker. A Ctrl+C during the dispatch itself stops further retries and the fallback to other coordinators, and waits up to the request timeout (5 minutes) for the coordinator to answer the call in flight, so a run the coordinator took is cancelled too. A second Ctrl+C exits at once; a run the coordinator took may then keep running, and a `--only` run may stay queued. When no coordinator answers, the command fails (`no coordinators available`) and the run does not run on the host. `dagu exec`, `dagu retry` and `dagu restart` place runs the same way.
 
 ### dagu enqueue
@@ -2551,7 +2553,7 @@ For a build DAG, `--no-reuse` previews the decisions with manifest reuse disable
 
 ### dagu test
 
-Run workflow tests: `dagu test [--run <regexp>] [--timeout 5m] [--format/-f text|json|junit] [--keep] [--update] [-v] [<test file, DAG file, DAG name, or directory>...]`, or write a test file with `dagu test --init <dag file>` (below). With no argument, it runs every test file under the DAGs directory. A directory argument, or the DAGs directory with no argument, also loads each DAG file in it that no test file tests, as `go test ./...` builds packages without tests: one that fails to load prints `ERROR  <dag file>: DAG does not load` with its errors and exits 2, and one that loads is counted in the summary as `DAGs: 1 has no tests` (`untested_dags` in JSON). So CI needs only `dagu test workflows/`. The DAG files are the ones the server loads, found by DAG discovery with the `dag_discovery` settings: only the top of the directory unless `dag_discovery.recursive` is on, skipping `skip_directories`, `skills/`, `workspaces/`, nested projects, and each project's base config, so a Kubernetes manifest in `k8s/` is not checked by default. The child DAGs that those DAGs call (`dag.run`, `dag.enqueue`, `parallel`) by a fixed name are checked the same way wherever they lie, when the name resolves to a file from the caller's directory, so a broken `etl/daily.yaml` that a top-level DAG calls fails the run. A child named by a value reference, or one that resolves to no file, is left to the run and not checked. Test files are found at any depth, skipping directories whose names start with `.` and the `skills/` and `workspaces/` directories directly under the directory, without following symbolic links below it. A directory argument that selects nothing exits 2 with `<dir> has no test file or DAG file`, so a mistyped path fails. A DAG file runs the test files beside it: `dagu test release.yaml` runs `release.test.yaml` and `release.test.yml`, whichever exist, and exits 2 with `release.yaml has no test file; write one with: dagu test --init release.yaml` when neither does. An argument that is not an existing path is a DAG name, resolved as `dagu start` resolves it (`dagu test release` runs the test files of `release.yaml` in the DAGs directory); an existing path wins. Every flag applies to the selected test files as usual. `--run` selects cases by name (RE2, matches anywhere). `--format json` prints one JSON object, `{"cases":[...]}`, once every case has ended. `--format junit` prints one JUnit XML document instead, one `testsuite` per test file and one `testcase` per case, for CI systems that show test results. `--keep` keeps each case's temporary directory, with its logs and redirect files, and prints its path.
+Run workflow tests: `dagu test [--run <regexp>] [--timeout 5m] [--format/-f text|json|junit] [--keep] [--update] [-v] [<test file, DAG file, DAG name, or directory>...]`, or write a test file with `dagu test --init <dag file>` (below). With no argument, it runs every test file under the DAGs directory. A directory argument, or the DAGs directory with no argument, also loads each DAG file in it that no test file tests, as `go test ./...` builds packages without tests: one that fails to load prints `ERROR  <dag file>: DAG does not load` with its errors and exits 2, and one that loads is counted in the summary as `DAGs: 1 has no tests` (`untested_dags` in JSON). So CI needs only `dagu test workflows/`. The DAG files are the ones the server loads, found by DAG discovery with the `dag_discovery` settings: only the top of the directory unless `dag_discovery.recursive` is on, skipping `skip_directories`, `skills/`, `workspaces/`, nested namespaces, and each namespace's base config, so a Kubernetes manifest in `k8s/` is not checked by default. The child DAGs that those DAGs call (`dag.run`, `dag.enqueue`, `parallel`) by a fixed name are checked the same way wherever they lie, when the name resolves to a file from the caller's directory, so a broken `etl/daily.yaml` that a top-level DAG calls fails the run. A child named by a value reference, or one that resolves to no file, is left to the run and not checked. Test files are found at any depth, skipping directories whose names start with `.` and the `skills/` and `workspaces/` directories directly under the directory, without following symbolic links below it. A directory argument that selects nothing exits 2 with `<dir> has no test file or DAG file`, so a mistyped path fails. A DAG file runs the test files beside it: `dagu test release.yaml` runs `release.test.yaml` and `release.test.yml`, whichever exist, and exits 2 with `release.yaml has no test file; write one with: dagu test --init release.yaml` when neither does. An argument that is not an existing path is a DAG name, resolved as `dagu start` resolves it (`dagu test release` runs the test files of `release.yaml` in the DAGs directory); an existing path wins. Every flag applies to the selected test files as usual. `--run` selects cases by name (RE2, matches anywhere). `--format json` prints one JSON object, `{"cases":[...]}`, once every case has ended. `--format junit` prints one JUnit XML document instead, one `testsuite` per test file and one `testcase` per case, for CI systems that show test results. `--keep` keeps each case's temporary directory, with its logs and redirect files, and prints its path.
 
 A test file sits beside its DAG and ends in `.test.yaml` or `.test.yml`: `release.test.yaml` tests `release.yaml`, or set `dag:` to another file. A file named that way is never a DAG, so never name a DAG `*.test.yaml`: the scheduler and server warn at startup about such a file that holds `steps` and no `cases`, and `dagu test` reports it as invalid, both suggesting a rename such as `smoke-test.yaml`. Each case runs the unchanged DAG through the real runner in a temporary directory, with step actions replaced by mocks. Every step whose action has side effects must be mocked, listed under `real`, or covered by `default_mock`; otherwise the case is invalid and nothing runs. Only `router.route`, `outputs.write`, `log.write`, and `noop` run for real unmocked. Retry and repeat intervals are not waited for, except by steps in `real`. A step or handler in `real` that starts a child run, such as `dag.run` or `parallel`, runs its child in the case. Without a `children` entry for the calling step, the child takes no mocks, so any step or source of it that a case would have to handle makes the case invalid. To mock or run chosen steps of a real child, give the case `children: {<calling step>: {mocks: {...}, real: [...]}}`, keyed by the calling step's name or id, or mock the parent step.
 
@@ -2611,7 +2613,7 @@ After a change in behavior, `dagu test --update [<test file, DAG file, DAG name,
 
 ### dagu validate
 
-Validate DAG YAML without executing, for local checks: `dagu validate <DAG file, DAG name, or directory>...`. A directory selects its DAG files by DAG discovery, as the server does: `.yaml` and `.yml` files other than test files (`*.test.yaml`, `*.test.yml`) and the project's base config, only at the top unless `dag_discovery.recursive` is on. It then also validates the child DAG files that those call by a fixed name that resolves to a file, wherever they lie; other children are left to the run. A file argument is validated wherever it lies, without its children. A test file argument exits 2 and validates nothing. Every file is validated even after one fails, and each finding prints one line with its file: `ERROR  <file>: <error>` for each error, such as `Step "backup": unknown field "depnds". Did you mean "depends"?`, and `WARN   <file>: <warning>` for each warning, such as `Step "fetch": command is deprecated. Use run.` The exit status is 1 when any file is invalid, or 2 when the arguments are, such as a directory with no DAG file. A valid DAG prints nothing, or only its warnings; `-v` adds `NOTE` lines such as `build -> deploy is inferred from steps[1].run.`, and `--show-unresolved` adds the references that only a run can resolve. With more than one file validated, the last line counts them, such as `DAGs: 3 valid, 1 invalid, 1 with warnings`. A directory argument that is `paths.a2a_dir` (default `<dags_dir>/a2a`), or a file directly in it, validates A2A publishing files instead of DAGs: strict YAML with `dag`, `name`, `description`, `tags`, `text_param`, and `retired`; a file name that is a valid agent ID (`^[A-Za-z0-9_-]+$`, at most 64 characters, `.yaml`); a DAG that exists and is valid; a `text_param` that names one of its parameters; and no other file that publishes the same DAG, retired ones included. A file directly in that directory that is not a `.yaml` publishing file, such as `notes.txt`, is an argument error: the command exits 2 and validates and reports nothing, including any valid publishing file named alongside it. A file directly in that directory is checked as a publishing file even when its name ends in `.test.yaml`, so the test-file refusal (exit 2) does not apply to it. Example, with the default directory: `dagu validate <dags_dir>/a2a`. In CI, `dagu test workflows/` already checks every DAG, with or without a test file.
+Validate DAG YAML without executing, for local checks: `dagu validate <DAG file, DAG name, or directory>...`. A directory selects its DAG files by DAG discovery, as the server does: `.yaml` and `.yml` files other than test files (`*.test.yaml`, `*.test.yml`) and the namespace's base config, only at the top unless `dag_discovery.recursive` is on. It then also validates the child DAG files that those call by a fixed name that resolves to a file, wherever they lie; other children are left to the run. A file argument is validated wherever it lies, without its children. A test file argument exits 2 and validates nothing. Every file is validated even after one fails, and each finding prints one line with its file: `ERROR  <file>: <error>` for each error, such as `Step "backup": unknown field "depnds". Did you mean "depends"?`, and `WARN   <file>: <warning>` for each warning, such as `Step "fetch": command is deprecated. Use run.` The exit status is 1 when any file is invalid, or 2 when the arguments are, such as a directory with no DAG file. A valid DAG prints nothing, or only its warnings; `-v` adds `NOTE` lines such as `build -> deploy is inferred from steps[1].run.`, and `--show-unresolved` adds the references that only a run can resolve. With more than one file validated, the last line counts them, such as `DAGs: 3 valid, 1 invalid, 1 with warnings`. A directory argument that is `paths.a2a_dir` (default `<dags_dir>/a2a`), or a file directly in it, validates A2A publishing files instead of DAGs: strict YAML with `dag`, `name`, `description`, `tags`, `text_param`, `text_output`, `retired`, and `stream_progress`; a file name that is a valid agent ID (`^[A-Za-z0-9_-]+$`, at most 64 characters, `.yaml`); a DAG that exists and is valid; a `text_param` that names one of its parameters; a `text_output` that names its only output, which is a string; and no other file that publishes the same DAG, retired ones included. A file directly in that directory that is not a `.yaml` publishing file, such as `notes.txt`, is an argument error: the command exits 2 and validates and reports nothing, including any valid publishing file named alongside it. A file directly in that directory is checked as a publishing file even when its name ends in `.test.yaml`, so the test-file refusal (exit 2) does not apply to it. Example, with the default directory: `dagu validate <dags_dir>/a2a`. In CI, `dagu test workflows/` already checks every DAG, with or without a test file.
 
 ### dagu status
 
@@ -2769,7 +2771,7 @@ dagu cleanup <dag-name> [--retention-days <n>] [--dry-run] [--yes/-y]
 
 ### dagu prune-artifacts
 
-Remove artifact directories and index records that no surviving DAG run points to. Orphans appear when a run record is deleted by a route other than `dagu rm`, or when the artifact root moved. Only the artifact layout is examined: `<root>/YYYY/MM/DD/<run>` directories with their index records, and pre-date `<root>/<dag>/dag-run_<ts>_<id>` directories. Liveness is decided by name: an entry is removed only when no run in the current history tree could still claim it, and only when it is older than `--older-than`. A minimum age of 1h is always enforced because a run's artifact directory exists before its record does. Without `--yes`, the command reports how many entries it found before asking to delete them.
+Remove artifact directories and index records that no surviving DAG run points to. Orphans appear when a run record is deleted by a route other than `dagu rm`, or when the artifact root moved. Only the artifact layout is examined: `<root>/YYYY/MM/DD/<run>` directories with their index records, and pre-date `<root>/<dag>/dag-run_<ts>_<id>` directories. Liveness is decided by name: an entry is removed only when no surviving run of any namespace could still claim it, and only when it is older than `--older-than`. A minimum age of 1h is always enforced because a run's artifact directory exists before its record does. Without `--yes`, the command reports how many entries it found before asking to delete them.
 
 ```sh
 dagu prune-artifacts [--older-than|-t <duration>] [--root <dir>] [--dry-run] [--yes/-y]
@@ -2944,6 +2946,18 @@ Write a peer CA certificate, its key, and a peer token into `<dir>` and print th
 dagu peer init --out <dir>
 ```
 
+## Dagu Desktop
+
+Dagu Desktop runs `dagu start-all` as a per-user service, with a tray icon and a window that shows the web UI. It listens only on `127.0.0.1`, at port 8080 or the port its Settings show. The `dagu` it installs uses the app's profile and ignores `DAGU_HOME` and the `DAGU_*` path variables; pass `--dagu-home` or `--config` for another profile.
+
+### dagu mcp
+
+Relay MCP between stdin and stdout and the server of the resolved profile, over its local socket: Dagu Desktop's service, or a `start-all` or `server` with `server.local_socket: true`. MCP clients run it as a local command; Dagu Desktop writes that entry when it sets up an MCP client. Calls act as the API key, which goes only over the socket.
+
+```sh
+DAGU_MCP_API_KEY=<key> dagu mcp [--dagu-home <dir>] [--config <file>]
+```
+
 ## Git Sync
 
 `dagu sync <subcommand>` — Git sync for workflows, Wiki content, calendars, and supporting files.
@@ -2963,7 +2977,7 @@ dagu peer init --out <dir>
 
 - `dagu example [<number>|<name>] [--connection <name>]` — Show built-in example DAGs. Without an argument it lists each example's number and name; either one shows the example. Names such as `parallel-steps` stay the same as examples are added, while numbers shift. Unless `experimental_connections: false` turns connections off, the `connection-*` examples follow the built-in ones; they are starter DAGs that name the connection `--connection` gives (default `work`), such as `dagu example connection-mcp-call --connection tracker`. `--connection` with another example, or without an example, fails, and while the switch is off the flag is unknown
 - `dagu version` — Show version
-- `dagu upgrade [--check] [--version/-v <ver>] [--dry-run] [--yes/-y]` — Self-update binary
+- `dagu upgrade [--check] [--version/-v <ver>] [--dry-run] [--yes/-y]` — Self-update binary; refused for a `dagu` installed by Homebrew, Snap, go install, Dagu Desktop, apt, or dnf, or running in a container, and it prints how to update instead
 - `dagu license <activate [key]|deactivate|check>` — Manage license; `activate` without a key prints a Dagu Console approval URL and waits for an owner to approve this server
 - `dagu secret resolve <ref> [--workspace <name>]` — Print a registry secret's plaintext value to stdout, without a trailing newline; a workspace falls back to global like a DAG's `secrets:` entry, and an unknown workspace fails. Each read is recorded in the audit log. Local context only
 
@@ -3075,6 +3089,7 @@ Run and step metadata:
 | `${context.trigger.type}` | Run trigger type when trigger metadata is available |
 | `${context.trigger.actor}` | Trigger actor when trigger metadata includes one |
 | `${context.a2a.context_id}` | `contextId` of the A2A task of a run an A2A client started: the one the client sent, else the run ID; also `DAGU_A2A_CONTEXT_ID`. The client chooses it, so read `"$DAGU_A2A_CONTEXT_ID"` in shell |
+| `${context.a2a.context_key}` | Stable, storage-safe correlation key for the authenticated A2A subject, namespace, agent and effective context ID. Use it as the `store` of a `state.*` step with custom scope; absent outside authenticated A2A runs with a recorded key. Not an authorization credential |
 
 Path metadata:
 
@@ -3317,7 +3332,7 @@ For host subprocess runs, built-in provider adapters resolve binaries through `P
 - `with.stdin` is optional supplementary input. Each built-in adapter either pipes it to stdin or folds it into the prompt as shown above, on the host and in a container alike.
 - Built-in provider adapters are those of the table above. Non-reserved `with` keys become CLI flags.
 - Custom providers must be declared under top-level `harnesses:`. A non-null custom definition shadows a built-in provider with the same name; deleting the custom definition exposes the built-in again.
-- `fallback` is an ordered list of provider configs. Dagu tries the next config only when the previous attempt fails and the run context is still active. Fallback configs cannot contain another `fallback`.
+- `fallback` is an ordered list of provider configs. Dagu tries the next config only when the previous attempt fails and the run context is still active. Fallback configs cannot contain another `fallback`. A step with `mcp_servers` runs no fallback after a `gateway_unavailable` failure, such as an ACP agent without HTTP MCP support or one that makes no gateway request.
 - `provider` may use value references only if they resolve to a concrete provider string before executor creation. If `${...}` remains unresolved at runtime, the harness fails with an unresolved provider template error.
 - `provider`, `fallback`, `skills`, and `mcp_servers` are harness control keys, and so is `connection` on a CLI with a model adapter, one with protocols in the table of the built-in agent CLIs in `references/steptypes.md`. They are not passed as CLI flags.
 
@@ -3423,6 +3438,9 @@ steps:
       provider: agent
       prompt: Review this project.
       acp_permission: deny
+      session_config:           # optional, applied in order before the prompt
+        - model: ${MODEL}
+        - thought_level: high
     output: REVIEW
 ```
 
@@ -3454,15 +3472,25 @@ HTTP uses the ACP SDK's experimental Streamable HTTP profile, with connection an
 session SSE streams; endpoints must implement that profile.
 
 All transports capture assistant text as stdout and support ordered fallback.
+`with.session` continues an ACP session: a non-empty ID is loaded with `session/load`
+only when the agent advertises `loadSession`; otherwise, or when the load fails, the step
+fails without starting a new session or a fallback provider. History replayed by the load is
+not part of stdout. Declare `outputs: [{name: session_id}]` to read the session ID of a
+successful turn (also for a new session); the same applies to `action: agent.run` with an
+ACP provider. Remote steps accept `session` and `session_config`.
 `with.stdin` is appended to the prompt after a blank line. `with.acp_permission`
 defaults to `deny`; `allow` selects only an offered `allow_once` permission and
-never grants persistent approval. A DAG-level `acp_permission` applies only to
+never grants persistent approval. With `mcp_servers`, a request whose tool-call metadata attributes it to the session's gateway server `dagu_gateway`, as `claude-agent-acp` reports it, gets `allow_once` even when `acp_permission` is `deny`; the gateway still applies the tool restrictions. `with.session_config` (also in `agent.run`) is a
+list of single-key maps from an option ID that the agent advertises to one of its
+values, set with `session/set_config_option` in list order before the prompt, for a new and a loaded
+(`session`) session alike; a
+missing option or unoffered value fails the attempt. A DAG-level `acp_permission` applies only to
 ACP steps; CLI providers never receive it as a flag. A denial selects the agent's reject option and
 fails the attempt. Only `end_turn` succeeds. A graceful Stop sends
 `session/cancel` and waits for the agent to end its turn; a forced Stop (after
 `max_clean_up_time_sec`) or a timeout also closes the connection. Stop skips
 fallback. Use `timeout_sec` to bound a turn. Client filesystem/terminal
-callbacks, interactive authentication, session resume, and local adapters inside
+callbacks, interactive authentication, `session/resume`, and local adapters inside
 containers are unsupported; remote steps ignore a DAG-level `container:`.
 
 ## DAG-Level Defaults and Fallback
@@ -3543,7 +3571,7 @@ See the AI Steps section of `references/steptypes.md` for protocols, errors, and
 
 ## MCP Servers
 
-`with.mcp_servers` gives a `claude` step the MCP servers of `mcp` connections, or of inline entries with `name` and `url`, through Dagu's MCP gateway, in a local run and on a worker. The visual editor does not edit it on `harness.run`; set it in YAML:
+`with.mcp_servers` gives a `claude` step, or a step of a local ACP agent (`protocol: acp`, stdio, advertising HTTP MCP support), the MCP servers of `mcp` connections, or of inline entries with `name` and `url`, through Dagu's MCP gateway, in a local run, and for `claude` also on a worker (a local ACP agent runs only locally). The visual editor does not edit it on `harness.run`; set it in YAML:
 
 ```yaml
 steps:
@@ -3560,7 +3588,7 @@ steps:
           unattended: [search, read_page]
 ```
 
-- Declare it on the step, not in `harness:` defaults or in `fallback`. Every attempt, `fallback` entries included, must be `claude`, outside a container.
+- Declare it on the step, not in `harness:` defaults or in `fallback`. Every attempt, `fallback` entries included, must be `claude` or a local ACP agent (`protocol: acp`, stdio), outside a container.
 - List in `unattended` each tool the agent should call; the gateway refuses any other tool.
 - An inline entry's `url` and headers cannot refer to a secret on `harness.run` or `agent.run`, since the CLI would hold it; `dagu validate` refuses it. Use an `mcp` connection for a server that needs a key. See `references/steptypes.md` for inline entries.
 - Do not also set the CLI's own MCP or permission flags, such as `mcp_config`, `strict_mcp_config`, `allowed_tools`, or `disallowed_tools`.
@@ -3901,7 +3929,7 @@ Use this file when a request targets a running Dagu instance rather than local f
 Do not ask whether the user means a server or local files. Finish this detection before running any list, run or change command; never run a local-only command (`dagu ls`, `validate`, `dry`, `rm`) alongside it. A remote context or a healthy server found here means the answer must come from the server (routing order below), not from local files; local results are allowed only through a disclosed fallback: the no-key fallback in step 4 or the local-only fallback at the end of this file. Decide in this order:
 
 1. The user names a context, URL, or "local": use it. If they name a remote server without a context or URL, ask for it.
-2. Dagu MCP tools (`dagu_read`, `dagu_change`, `dagu_execute`) are already connected: use them.
+2. Dagu MCP tools (`dagu_read`, `dagu_change`, `dagu_execute`, `dagu_watch`, `dagu_sync`) are already connected: use them.
 3. `dagu context list` shows a current remote context: use it. If `local` is current and exactly one remote context exists, use that; if several remote contexts could apply (for example staging and production), ask which.
 4. Probe `GET <url>/api/v1/health` on the first candidate that exists: a configured URL, else the address of a listening `dagu` process (`ss -ltnp` on Linux, `lsof -iTCP -sTCP:LISTEN -nP` on macOS, `netstat -ano` on Windows), else `localhost:8080`. The port is often not 8080. If it is healthy, use it, and send one read without credentials (`GET <url>/api/v1/dags`). Success means authentication is off and no key is needed. A 401 means the server needs a credential, not that it is unusable: `WWW-Authenticate: Bearer` asks for an API key, and `Basic` asks for a username and password instead; look for either as follows. Look for the key by the variable name the user or project instructions give; otherwise list environment variable names only (`awk 'BEGIN { for (k in ENVIRON) print k }'`, or `Get-ChildItem Env: | Select-Object -ExpandProperty Name` in PowerShell) and use one that is clearly meant for this server. Send a key only to a configured URL or a `dagu` process found by that listener check, and only over HTTPS or to a loopback address; for the `localhost:8080` guess or plain HTTP to another host, ask first. Connected MCP tools and a remote context hold their own credential and need no key from the environment. If several variables fit, ask. If none fits and no such tier is available, the server is present but unusable: for a read-only request fall back to the local CLI and files (for example `dagu ls`), and begin the answer with a hint that a server was found at `<url>` but no key was available, so these are local results, and how to query the server (name the key variable in project instructions, or `dagu context add`). For a change, ask first. Send an API key as a Bearer token, and a username and password with Basic auth. If it is not healthy, report the server as unavailable and ask before any local change; do not move on to another candidate. A failed probe of the `localhost:8080` guess alone means no server (step 5).
 5. No candidate exists: no server. Use the local CLI and file edits as usual, saying once that no server was found.
@@ -3912,7 +3940,7 @@ Ask only if a server is detected and the request could equally mean local DAG fi
 
 Once a server is detected, use the first tier that supports the operation and reaches the selected target; a tier pointing at a different server (for example connected MCP tools for production when staging was named) is not eligible. Fall back only when it is unavailable, unsupported, or its key lacks that surface (403 on REST or MCP) (after a timed-out write, check the run list before retrying so it does not start twice), and say which tier was used when it affects the result.
 
-1. **MCP**, either already-connected Dagu tools or the server's `<server>/mcp` endpoint: tools `dagu_read`, `dagu_change`, `dagu_execute`.
+1. **MCP**, either already-connected Dagu tools or the server's `<server>/mcp` endpoint: tools `dagu_read`, `dagu_change`, `dagu_execute`, `dagu_watch`, `dagu_sync`.
 2. **REST API** (`<server>/api/v1`).
 3. **CLI remote context** (`dagu --context <name> ...`), only for commands that support it.
 4. **Local CLI or file edits**, last resort when a server was detected. These act on local files, not on the server.
@@ -3922,6 +3950,7 @@ Setting `DAGU_HOME` or `DAGU_DAGS_DIR` only points a local CLI at the server's f
 ## Prerequisites (check once per session)
 
 - **Endpoint:** find the server's listen address from its configuration or process (listener check from step 4). Do not dump a process environment; it may hold secrets.
+- **Dagu Desktop:** listens on `127.0.0.1`, at port 8080 or the port its Settings show, and needs a credential over TCP like any server. The MCP clients that Dagu Desktop set up run `dagu mcp` over its local socket; use them as connected Dagu MCP tools.
 - **Credential:** check by name only, never print the value. MCP and REST take `Authorization: Bearer <key>`, or a username and password when the server uses `auth.mode: basic`. API keys can be limited to surfaces (`rest_api`, `mcp`, `a2a`), so a REST-only key can be rejected by MCP.
 - **Key owner:** an API key belongs to a service account or to a user. It acts as its owner.
   - A service account's key has the account's role and workspace access.
@@ -3943,14 +3972,18 @@ Setting `DAGU_HOME` or `DAGU_DAGS_DIR` only points a local CLI at the server's f
 | Rename or delete a DAG (ask first) | `dagu_change` `rename_dag` / `delete_dag` | `POST /dags/{fileName}/rename`, `DELETE /dags/{fileName}` | no |
 | Start, enqueue, retry, stop | `dagu_execute` | DAG and DAG-run endpoints | `start`, `enqueue`, `retry`, `stop`, `restart`, `dequeue` |
 | Run status, history, logs | `dagu_read` (`runs`, `run`, `run_logs`) | `GET /dag-runs`, `GET /dag-runs/{name}/{id}` | `history`, `status` |
+| Run diagnosis | `dagu_read` (`diagnose`) | Use the run and child-run endpoints separately | no |
+| Wait until a run, child run, or DAG changes | `dagu_watch` (`run`, `dag`, `dag_spec`): pass the last result's `version` as `since`; a run changes with its own steps, so watch a child run with `subRunId` to follow its steps | Poll `GET /dag-runs/{name}/{id}`, `GET /dags/{fileName}`, or `GET /dags/{fileName}/spec` | no |
 | List or read connections | `dagu_read` (`connections`, `connection`) | `GET /connections`, `GET /connections/{name}`, `GET /connections/{name}/tools` | `dagu connection list`, `show`, `tools` |
 | List, read, or change skills (`skills/<name>/`; ask before delete) | `dagu_read` (`skills`, `skill`, `skill_file`); `dagu_change` `upsert_skill` (`SKILL.md`, creates a missing skill), `upsert_skill_file`, `delete_skill_file`, `delete_skill`: preview, then apply | `GET /skills`, `GET /skills/{name}`; `PUT /skills/{name}` writes `SKILL.md`, `PUT`/`DELETE /skills/{name}/files?path=<path>` one file, `DELETE /skills/{name}` the skill; each write and delete sends `If-Match` with the hash read (428 without), and only a create of `SKILL.md` sends `If-None-Match: *` instead | no |
+| Commit changed DAGs, Wiki pages, or skills to git (git sync on; ask first) | `dagu_read` (`sync`, `sync_item`) for the items and revisions, or the `git.items` a `dagu_change` apply returns; then `dagu_sync` `publish` with them: preview, then apply; `pull` and `discard` | `GET /sync/status`, `POST /sync/publish-all` with `itemIds`, `POST /sync/pull`, `POST /sync/items/{itemId}/discard`; no revision check | not supported (`dagu sync` runs on the server host) |
 | List or read nodes and inventories | `dagu_read` (`nodes`, `node`, `inventories`) | `GET /nodes`, `GET /nodes/{name}`, `GET /inventories` | nodes: `dagu nodes list`, `show`; inventories: `dagu nodes export` prints them with their nodes |
 | Forget an offline worker node (admin; ask first) | not supported | `DELETE /nodes/{name}` | `dagu nodes forget` |
 | Add a worker on another host (admin) | `dagu_execute` `add_worker`: first without `address` for readiness, then with `address` | `GET /workers/join-readiness`, then `POST /workers/invites` | not supported; `dagu worker invite` runs on a host with the coordinator's peer token |
+| Upgrade Dagu to the latest release (admin; ask first; a binary install run by its installer's service, with `allow_web_upgrade` on) | `dagu_read` (`upgrade`) for the versions and why it cannot, then `dagu_execute` `upgrade`; Dagu restarts and the MCP session ends; runs keep running unless `restartStopsRuns` is true, so say so first | `GET /system/upgrade`, then `POST /system/upgrade` | not supported (`dagu upgrade` runs on the server host, then restart Dagu) |
 | List or delete worker invites (admin; ask before deleting) | not supported | `GET /workers/invites`, `DELETE /workers/invites/{id}` | no |
 | Remove a worker that joined with an invite (admin; ask first) | not supported | `POST /workers/removals` `{"workerId": "<worker ID>", "certificateId": "<certificate ID>", "runs": "finish"}` (`runs`: `finish` or `stop`) | no |
-| List or manage API keys and service accounts (builtin auth; admin, or with projects on a project `manager` for accounts and own user keys scoped only to projects they manage; no management role answers 403; out-of-scope IDs answer 404 and lists omit them; ask before delete, disable, or expiry changes) | not supported | `GET`/`POST /api-keys` and `GET`/`PATCH`/`DELETE /api-keys/{keyId}` (every key the caller manages, both kinds), `GET`/`POST /service-accounts`, `GET`/`PATCH`/`DELETE /service-accounts/{id}`, `POST /service-accounts/{id}/keys`, `PATCH`/`DELETE /service-accounts/{id}/keys/{keyId}` | no |
+| List or manage API keys and service accounts (builtin auth; admin, or with namespaces on a namespace `manager` for accounts and own user keys scoped only to namespaces they manage; no management role answers 403; out-of-scope IDs answer 404 and lists omit them; ask before delete, disable, or expiry changes) | not supported | `GET`/`POST /api-keys` and `GET`/`PATCH`/`DELETE /api-keys/{keyId}` (every key the caller manages, both kinds), `GET`/`POST /service-accounts`, `GET`/`PATCH`/`DELETE /service-accounts/{id}`, `POST /service-accounts/{id}/keys`, `PATCH`/`DELETE /service-accounts/{id}/keys/{keyId}` | no |
 | Approve, reject, push back a waiting step | `dagu_execute` | where supported | not supported |
 | Schedule | `schedule:` via `dagu_change` | edit the DAG spec | no separate command |
 
@@ -3959,12 +3992,14 @@ The live MCP `tools/list` schema and the server's OpenAPI document are authorita
 ## Practical notes
 
 - MCP is JSON-RPC over HTTP: `initialize`, `notifications/initialized`, then `tools/call`, sending the returned `Mcp-Session-Id` header on every later request and `Accept: application/json, text/event-stream`. Tool arguments are flat, for example `dagu_change` `{type, name, spec, mode}` and `dagu_execute` `{action, name, dagRunId}`, `dagu_read` `{target: "dags"}`; `mode` defaults to `preview`, so send `mode=apply` to write.
+- For failure diagnosis, call `dagu_read` with `{"target":"diagnose","name":"pipeline","dagRunId":"latest"}` and the same namespace and library fields used to read the run. Each entry of `failures` and `aborts` has the `path` of steps from the root to where a branch ended, the recorded `error`, and a `logUri` to read next. Check `gaps` and `truncated` before treating the result as complete.
 - For create and update, preview, check `valid`, apply, then read the DAG back.
+- To preview a step retry, call `dagu_execute` with `action: "retry"`, `name`, `dagRunId`, `stepName`, and `dryRun: true`. For a nested step, use the root run and add the owning `subDAGRunId`. `includeDownstream: true` includes descendants in that run. Check `retryPlan`, then omit `dryRun` and use the concrete root `dagRunId` to submit.
 - Report a run's `statusLabel` (such as `succeeded`), not the numeric `status`.
 - Pass the key to `curl` through a config file on stdin (`-K -`) so it stays out of argv and output.
 - A new key's secret is in the create response (`key`) only. Prefer asking the user to create keys in the Web UI. When you create one by API, write the response to a file with mode 600, never to tool output or chat, and give the user the path.
 - A service account holds the role and workspace access. Its keys only prove the caller is the account.
-- Key limits: at most 10 keys per account (the 11th answers 409). Without an active paid license, the server rejects an otherwise valid key create with 403 if it already holds at least 2 keys. Expired keys count until deleted.
+- Key limit: at most 10 keys per service account (the 11th answers 409). Expired keys count until deleted.
 - `PATCH /service-accounts/{id}` with `"disabled": true` stops all the account's keys. `false` restores the unexpired ones.
 - `expiresAt` (RFC 3339) makes a key fail from that time. On create it must be in the future. On `PATCH`, a past time expires the key at once, and `null` removes the expiry, which revives an expired key. Answers show `expired: true` once it passes.
 - To rotate a service account's key, confirm the old key's new expiry with the user first, then:
@@ -3991,11 +4026,13 @@ Publishing file fields:
 | Field | Meaning |
 |---|---|
 | file name | Agent ID: letters, digits, `_`, `-`, at most 64. Extension `.yaml`. |
-| `dag` | Required. A DAG name in the default project. Each DAG has at most one publishing file; two files for one DAG, or for DAGs that share a run storage name, are all invalid. |
+| `dag` | Required. A DAG name in the default namespace. Each DAG has at most one publishing file; two files for one DAG, or for DAGs that share a run storage name, are all invalid. |
 | `name`, `description` | Shown to callers. Default to the DAG's. |
 | `tags` | List of strings shown to callers. |
 | `text_param` | The declared param a plain-text message fills. |
+| `text_output` | The DAG's only output, published as one `text/plain` part of the `outputs` artifact instead of a JSON data part. Its step must declare it as a string: an `outputs` entry of type `string` or of no type, a `type: string` property of `output_schema`, or the `field` of `stdout.outputs` when its `decode` is omitted or `text`. The file is invalid when the name is unknown, the output is not such a string, or the DAG declares other outputs. |
 | `retired` | `true` refuses new messages and hides the card and catalog entry. Existing tasks stay readable with direct `GetTask` by the original caller with workspace access, but `a2a.get_task` fails because it reads the card first. |
+| `stream_progress` | `true` lets `SendStreamingMessage` streams carry filtered ACP tool progress (kind and status only). Default `false`. |
 
 Unknown fields make the file invalid.
 
@@ -4004,7 +4041,7 @@ Endpoints, under `public_url`:
 | Path | Purpose |
 |---|---|
 | `GET /a2a/agents/<id>/.well-known/agent-card.json` | Agent Card |
-| `POST /a2a/agents/<id>` | JSON-RPC: `SendMessage`, `GetTask`, `CancelTask` |
+| `POST /a2a/agents/<id>` | JSON-RPC: `SendMessage`, `SendStreamingMessage`, `GetTask`, `SubscribeToTask`, `CancelTask` |
 | `GET /.well-known/ai-catalog.json` | Agents this key may run |
 
 - A message holds exactly one part. A data part (a JSON object) becomes the DAG's params. A text part fills `text_param`, and is refused when the file sets none.
@@ -4012,6 +4049,7 @@ Endpoints, under `public_url`:
 - A `TASK_STATE_COMPLETED` task's `outputs` artifact holds the DAG's root `outputs`. It is absent when the DAG has none, when every result is missing, skipped, or masked, or when they exceed `max_output_size` (the status message then says so).
 - A partially succeeded run is also `TASK_STATE_COMPLETED`. Check the run in Dagu when that difference matters.
 - A blocking `SendMessage` returns when the run ends or waits for a person, or after `a2a.max_wait` (default `30s`, counted from admission). Poll `GetTask` while the task is still submitted or working.
+- `SendStreamingMessage` streams the task until it ends, or for `a2a.max_wait`. `SubscribeToTask` streams a task that has not ended, so a client follows a long run by subscribing again.
 - Another Dagu DAG calls the agent with `a2a.send` and `a2a.get_task` (`steptypes.md`). They need an `https` agent URL. `a2a.send` sends a text part, so the publishing file needs `text_param`.
 
 ## Ask first

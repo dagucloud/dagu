@@ -6,7 +6,7 @@ Partially implemented.
 
 Conformance covers CRUD, enable/disable, and basic variable application at
 the CLI level (`conformance/cli/profile_test.go`). This spec adds the layered
-defaults precedence (project defaults and selected profile), webhook-header
+defaults precedence (namespace defaults and selected profile), webhook-header
 profile selection, webhook profile tokens, and how a selected profile's
 entries interact with a DAG's own `env:` and `secrets:` fields.
 
@@ -15,10 +15,10 @@ entries interact with a DAG's own `env:` and `secrets:` fields.
 This spec covers how a runtime profile's variables and secrets are composed
 into a DAG-run's environment, across two layers:
 
-- Project defaults, set once per project and applied to every run in that
-  project ([Spec 102](102-projects.md#settings)).
+- Namespace defaults, set once per namespace and applied to every run in that
+  namespace ([Spec 102](102-namespaces.md#settings)).
 - The explicitly selected profile, one of the profiles of the run's
-  project, named by `--profile`, the `profile` field on `POST /dag-runs`, or
+  namespace, named by `--profile`, the `profile` field on `POST /dag-runs`, or
   (for a webhook-triggered run) the `X-Dagu-Profile` header or the profile
   bound to the webhook token. A run of an unsaved edit that names its DAG
   file in `draftOf` on `POST /dag-runs` takes that DAG's default profile
@@ -27,7 +27,7 @@ into a DAG-run's environment, across two layers:
 It also covers precedence against a DAG's own `env:` and `secrets:` fields,
 and masking of profile secret values.
 
-It does not define the project secret registry (`ref:`-style
+It does not define the namespace secret registry (`ref:`-style
 secret entries, see spec 069), profile CRUD/enable-disable/basic variable
 application (already covered by `conformance/cli/profile_test.go`), or
 webhook HMAC signing.
@@ -35,7 +35,7 @@ webhook HMAC signing.
 ## Goal
 
 Workflow authors and operators can supply shared configuration and secrets
-to DAG-runs from outside the DAG file, at different scopes (project or
+to DAG-runs from outside the DAG file, at different scopes (namespace or
 per-run), without editing every DAG that needs them.
 
 ## Behavior
@@ -43,8 +43,8 @@ per-run), without editing every DAG that needs them.
 A run's final environment composes, in order (later entries override
 earlier ones with the same name):
 
-1. Project default profile variables.
-2. Project default profile secrets.
+1. Namespace default profile variables.
+2. Namespace default profile secrets.
 3. The DAG's own `env:` field.
 4. The selected profile's variables.
 5. The selected profile's secrets.
@@ -52,9 +52,9 @@ earlier ones with the same name):
 
 A DAG's own `secrets:` field is therefore the final, highest-precedence
 layer: it overrides a same-named entry from any profile layer. The selected
-profile overrides the DAG's own `env:` field. Project defaults are managed
-only through the HTTP API, with the `project` parameter
-([Spec 102](102-projects.md#api)); no CLI command reaches them.
+profile overrides the DAG's own `env:` field. Namespace defaults are managed
+only through the HTTP API, with the `namespace` parameter
+([Spec 102](102-namespaces.md#api)); no CLI command reaches them.
 
 A DAG `secrets:` entry with the `env` provider resolves its `key` against
 layers 1 through 5 in the same order, so it can read any profile variable or
@@ -75,7 +75,7 @@ webhook authenticates with HMAC only.
 A run from `POST /dag-runs` with `draftOf` and no `profile` takes the
 default profile of the DAG file that `draftOf` names, resolved as a start of
 that file resolves it, so a run from the editor behaves like a run of the
-saved file. Naming the file needs write permission for its project, as
+saved file. Naming the file needs write permission for its namespace, as
 saving the spec there would; a protected default profile needs no
 administrator, as for a start of the file. A file that does not exist
 returns HTTP 404. Without `draftOf`, an omitted `profile` runs without a
@@ -96,7 +96,7 @@ disabled) fails the run before any step starts.
 
 ## Examples
 
-A DAG of project `acme` reads `SHARED_VAR` from the project's defaults:
+A DAG of namespace `acme` reads `SHARED_VAR` from the namespace's defaults:
 
 ```yaml
 steps:

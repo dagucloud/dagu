@@ -4,6 +4,7 @@
 package a2ainbound
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -41,9 +42,21 @@ type fakeBackend struct {
 	// Queued before.
 	flipAt time.Time
 	busy   bool
+	// script, when set, answers the successive reads of a run; the last
+	// state repeats.
+	script []fakeState
+	reads  int
 	// endOnCancel, when set, is the status a cancel leaves in place of
 	// Aborted: the run ended on its own after the cancel's last check.
 	endOnCancel ir.Status
+}
+
+// fakeState is one scripted read of a run: its status and the status and tool
+// snapshots of its one node.
+type fakeState struct {
+	status ir.Status
+	node   ir.NodeStatus
+	tools  []ir.ToolProgress
 }
 
 type fakeRun struct {
@@ -92,6 +105,12 @@ func (b *fakeBackend) Run(ctx context.Context, _ a2apub.Entry, id string, access
 	if time.Now().Before(b.flipAt) {
 		return &Run{Status: &ir.DAGRunStatus{DAGRunID: id, Status: ir.Queued}}, nil
 	}
+	if len(b.script) > 0 {
+		state := b.script[min(b.reads, len(b.script)-1)]
+		b.reads++
+		return &Run{Status: &ir.DAGRunStatus{DAGRunID: id, Status: state.status,
+			Nodes: []*ir.Node{{Status: state.node, ToolProgress: state.tools}}}}, nil
+	}
 	return &Run{Status: &ir.DAGRunStatus{DAGRunID: id, Status: run.status}}, nil
 }
 
@@ -116,17 +135,19 @@ func (b *fakeBackend) Audit(_ context.Context, action string, _ a2apub.Entry, id
 	b.mu.Unlock()
 }
 
-// oneProject serves the agents of one project, as while projects are off.
-type oneProject struct{ Project }
+// oneNamespace serves the agents of one namespace, as while namespaces are off.
+type oneNamespace struct{ Namespace }
 
-func (p oneProject) Get(_ context.Context, name string) (Project, error) {
+func (p oneNamespace) Get(_ context.Context, name string) (Namespace, error) {
 	if name != "" {
-		return Project{}, ErrAgentNotFound
+		return Namespace{}, ErrAgentNotFound
 	}
-	return p.Project, nil
+	return p.Namespace, nil
 }
 
-func (p oneProject) List(context.Context) ([]Project, error) { return []Project{p.Project}, nil }
+func (p oneNamespace) List(context.Context) ([]Namespace, error) {
+	return []Namespace{p.Namespace}, nil
+}
 
 type rig struct {
 	backend *fakeBackend
@@ -156,7 +177,7 @@ func newRig(t *testing.T, maxWait time.Duration) *rig {
 	}
 	backend := newBackend()
 	agents := &Server{
-		Projects: oneProject{Project{Registry: a2apub.New(dir, resolve, nil), Backend: backend}}, MaxWait: maxWait,
+		Namespaces: oneNamespace{Namespace{Registry: a2apub.New(dir, resolve, nil), Backend: backend}}, MaxWait: maxWait,
 		AgentURL: func(_, id string) string { return "https://dagu.example.com/base/a2a/agents/" + id },
 	}
 	r := chi.NewRouter()
@@ -439,7 +460,7 @@ func TestUnsupportedMethods(t *testing.T) {
 		assert.Equal(t, -32004, out.Error.Code, method)
 	}
 	// Params may be omitted; the answer is still the method's own.
-	for method, code := range map[string]int{"GetExtendedAgentCard": -32004, "ListTasks": -32004, "GetTask": -32602, "CancelTask": -32602} {
+	for method, code := range map[string]int{"GetExtendedAgentCard": -32004, "ListTasks": -32004, "GetTask": -32602, "SubscribeToTask": -32602, "CancelTask": -32602} {
 		out := g.rawCall(t, `{"jsonrpc":"2.0","id":1,"method":"`+method+`"}`)
 		require.NotNil(t, out.Error, method)
 		assert.Equal(t, code, out.Error.Code, method)
@@ -494,6 +515,56 @@ func TestEndpointStatus(t *testing.T) {
 	g.backend.mayRun = false
 	got, _ := taskOf(t, g.rawCall(t, fmt.Sprintf(`{"jsonrpc":"2.0","id":null,"method":"GetTask","params":{"id":%q}}`, id)))
 	assert.Equal(t, id, got)
+}
+
+// stream calls a streaming method of the incident agent and decodes the
+// JSON-RPC answer of each event of its stream.
+func (g *rig) stream(t *testing.T, subject, method string, params any) []rpcResponse {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+	require.NoError(t, err)
+	resp := g.post(t, "incident", subject, body)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var events []rpcResponse
+	scanner := bufio.NewScanner(resp.Body)
+	for scanner.Scan() {
+		data, ok := strings.CutPrefix(scanner.Text(), "data:")
+		if !ok {
+			continue
+		}
+		var event rpcResponse
+		require.NoError(t, json.Unmarshal([]byte(data), &event), data)
+		events = append(events, event)
+	}
+	require.NoError(t, scanner.Err())
+	return events
+}
+
+// The owner of a task follows it with SubscribeToTask, also without
+// permission to run the agent, until the wait limit. Another subject finds no
+// task, and a terminal task has nothing to stream.
+func TestSubscribeToTask(t *testing.T) {
+	g := newRig(t, 200*time.Millisecond)
+	id, _ := taskOf(t, g.call(t, "incident", "", "SendMessage", send("m1", map[string]any{"PROMPT": "x"}, true)))
+	g.backend.mayRun = false
+
+	events := g.stream(t, "", "SubscribeToTask", map[string]any{"id": id})
+	require.Len(t, events, 1)
+	got, state := taskOf(t, events[0])
+	assert.Equal(t, id, got)
+	assert.Equal(t, "TASK_STATE_SUBMITTED", state)
+
+	events = g.stream(t, "bob", "SubscribeToTask", map[string]any{"id": id})
+	require.Len(t, events, 1)
+	requireErr(t, events[0], -32001)
+
+	g.backend.mu.Lock()
+	g.backend.runs[id].status = ir.Succeeded
+	g.backend.mu.Unlock()
+	events = g.stream(t, "", "SubscribeToTask", map[string]any{"id": id})
+	require.Len(t, events, 1)
+	requireErr(t, events[0], -32004)
 }
 
 // rawCall posts body to the incident agent and decodes the JSON-RPC answer.

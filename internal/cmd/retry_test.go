@@ -294,8 +294,8 @@ steps:
 		queuedDAG.Location = ""
 		attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, queuedDAG, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 		require.NoError(t, err)
-		logPath := filepath.Join(th.Config.Paths.LogDir, "queue-dispatch-test.log")
-		require.NoError(t, os.MkdirAll(filepath.Dir(logPath), 0o750))
+		// Intake leaves the log directory to the run.
+		logPath := filepath.Join(th.Config.Paths.LogDir, "queue-dispatch-run", "queue-dispatch-test.log")
 
 		status := ir.NewStatusBuilder(queuedDAG).Create(
 			runID,
@@ -351,6 +351,7 @@ steps:
 			ir.WithTriggerSubject(subject),
 			ir.WithRetryDisabled(true),
 			ir.WithA2AContextID("ctx-1"),
+			ir.WithA2AContextKey("context-key"),
 		)
 		writeStatus(t, th.Context, attempt, status)
 
@@ -364,6 +365,7 @@ steps:
 		require.True(t, got.RetryDisabled)
 		require.Equal(t, subject, got.TriggerSubject)
 		require.Equal(t, "ctx-1", got.A2AContextID)
+		require.Equal(t, "context-key", got.A2AContextKey)
 	})
 
 	t.Run("QueueDispatchRetryTriggerCreatesNewAttempt", func(t *testing.T) {

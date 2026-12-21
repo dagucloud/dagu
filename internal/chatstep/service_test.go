@@ -1,0 +1,425 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package chatstep_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/chatstep"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	planStep = "plan"
+	nextStep = "next"
+)
+
+var (
+	rootRef  = ir.NewDAGRunRef("deploy", "run-1")
+	childRef = ir.NewDAGRunRef("child", "child-1")
+	alice    = chatstep.Actor{Name: "alice", ID: "u-1"}
+)
+
+// A message waits in the step's status for the turn that the resumed run
+// runs, and is audited with its size, never its text.
+func TestSend(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.writeRun(t, rootRef, ir.DAGRunRef{}, chatNodes(nil))
+
+	result, err := f.service.Send(t.Context(), chatstep.Target{Root: rootRef, Step: planStep}, "use token s3cr3t", alice)
+	require.NoError(t, err)
+
+	assert.True(t, result.Resumed)
+	node := f.node(t, rootRef, ir.DAGRunRef{})
+	assert.Equal(t, ir.NodeNotStarted, node.Status)
+	require.NotNil(t, node.Chat.PendingMessage())
+	assert.Equal(t, "use token s3cr3t", node.Chat.PendingMessage().Content)
+	assert.Equal(t, "alice", node.Chat.PendingMessage().By)
+	assert.Equal(t, []string{"run " + rootRef.String()}, f.resumer.calls)
+	require.Len(t, f.audits, 1)
+	assert.Equal(t, chatstep.AuditMessage, f.audits[0].action)
+	assert.Equal(t, 16, f.audits[0].details["message_bytes"])
+	assert.NotContains(t, f.audits[0].details, "message")
+}
+
+// Ending a chat without an approval gate succeeds the step and resumes the
+// run. With a gate, the step waits for its approval and the run waits too.
+func TestEnd(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		approval *ir.ApprovalConfig
+		status   ir.NodeStatus
+		resumed  bool
+	}{
+		{"NoGate", nil, ir.NodeSucceeded, true},
+		{"Gate", &ir.ApprovalConfig{Prompt: "Proceed?"}, ir.NodeWaiting, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.writeRun(t, rootRef, ir.DAGRunRef{}, chatNodes(tc.approval))
+
+			result, err := f.service.End(t.Context(), chatstep.Target{Root: rootRef, Step: planStep}, alice)
+			require.NoError(t, err)
+
+			assert.Equal(t, tc.resumed, result.Resumed)
+			node := f.node(t, rootRef, ir.DAGRunRef{})
+			assert.Equal(t, tc.status, node.Status)
+			assert.True(t, node.Chat.Ended())
+			assert.Equal(t, "alice", node.Chat.EndedBy)
+			assert.Equal(t, tc.resumed, len(f.resumer.calls) == 1)
+			require.Len(t, f.audits, 1)
+			assert.Equal(t, chatstep.AuditEnd, f.audits[0].action)
+		})
+	}
+}
+
+// A message to a chat step of a sub DAG-run resumes the sub DAG-run, and
+// ending its chat resumes it with the runs that wait on it. Both are audited
+// as actions on a sub DAG-run.
+func TestSubDAGRun(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.writeRun(t, rootRef, ir.DAGRunRef{}, []*ir.Node{{Step: ir.Step{Name: "call"}, Status: ir.NodeWaiting}})
+	child := f.writeRun(t, childRef, rootRef, chatNodes(nil))
+	target := chatstep.Target{Root: rootRef, SubDAGRunID: childRef.ID, Step: planStep}
+
+	_, err := f.service.Send(t.Context(), target, "Take plan B.", alice)
+	require.NoError(t, err)
+	assert.Equal(t, ir.NodeNotStarted, f.node(t, childRef, rootRef).Status)
+
+	f.write(t, childRef, rootRef, child)
+	_, err = f.service.End(t.Context(), target, alice)
+	require.NoError(t, err)
+	assert.Equal(t, ir.NodeSucceeded, f.node(t, childRef, rootRef).Status)
+
+	assert.Equal(t, []string{
+		"sub " + rootRef.String() + " child-1",
+		"resolved " + rootRef.String() + " " + rootRef.String() + " child-1 plan",
+	}, f.resumer.calls)
+	require.Len(t, f.audits, 2)
+	assert.Equal(t, "sub_"+chatstep.AuditMessage, f.audits[0].action)
+	assert.Equal(t, "child-1", f.audits[0].details["sub_dag_run_id"])
+	assert.Equal(t, "sub_"+chatstep.AuditEnd, f.audits[1].action)
+}
+
+// dag.enqueue stores its child as a DAG-run of its own, which a step of the
+// parent lists. A chat step of the child is reached through the parent, which
+// need not wait, and the child resumes as its own storage root.
+func TestEnqueuedSubDAGRun(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	parent := f.writeRun(t, rootRef, ir.DAGRunRef{}, []*ir.Node{{
+		Step:    ir.Step{Name: "enqueue"},
+		Status:  ir.NodeSucceeded,
+		SubRuns: []ir.SubDAGRun{{DAGRunID: childRef.ID, DAGName: childRef.Name}},
+	}})
+	parent.Status = ir.Succeeded
+	f.write(t, rootRef, ir.DAGRunRef{}, parent)
+	f.writeRun(t, childRef, ir.DAGRunRef{}, chatNodes(nil))
+	target := chatstep.Target{Root: rootRef, SubDAGRunID: childRef.ID, Step: planStep}
+
+	result, err := f.service.End(t.Context(), target, alice)
+	require.NoError(t, err)
+
+	assert.True(t, result.Resumed)
+	assert.Equal(t, ir.NodeSucceeded, f.node(t, childRef, ir.DAGRunRef{}).Status)
+	assert.Equal(t, []string{
+		"resolved " + rootRef.String() + " " + childRef.String() + " child-1 plan",
+	}, f.resumer.calls)
+	conversation, err := f.service.Conversation(t.Context(), target)
+	require.NoError(t, err)
+	assert.True(t, conversation.Ended)
+}
+
+// An action that cannot apply changes nothing, resumes nothing, and audits
+// nothing.
+func TestRefused(t *testing.T) {
+	t.Parallel()
+	running := chatNodes(nil)
+	running[0].Status = ir.NodeRunning
+	ended := chatNodes(&ir.ApprovalConfig{})
+	ended[0].Chat = &ir.NodeChat{EndedAt: "2026-12-20T00:00:00Z"}
+	for _, tc := range []struct {
+		name    string
+		nodes   []*ir.Node
+		runOK   bool
+		target  chatstep.Target
+		message string
+		want    error
+	}{
+		{"TurnRuns", running, true, chatstep.Target{Root: rootRef, Step: planStep}, "hi", dagrun.ErrChatNotWaiting},
+		{"Ended", ended, true, chatstep.Target{Root: rootRef, Step: planStep}, "hi", dagrun.ErrChatNotWaiting},
+		{"NotChatStep", chatNodes(nil), true, chatstep.Target{Root: rootRef, Step: nextStep}, "hi", dagrun.ErrNotChatStep},
+		{"EmptyMessage", chatNodes(nil), true, chatstep.Target{Root: rootRef, Step: planStep}, " ", dagrun.ErrInvalidChatMessage},
+		{"MissingStep", chatNodes(nil), true, chatstep.Target{Root: rootRef, Step: "none"}, "hi", chatstep.ErrStepNotFound},
+		{"MissingRun", chatNodes(nil), true, chatstep.Target{Root: ir.NewDAGRunRef("deploy", "none"), Step: planStep}, "hi", chatstep.ErrRunNotFound},
+		{"RunNotWaiting", chatNodes(nil), false, chatstep.Target{Root: rootRef, Step: planStep}, "hi", chatstep.ErrConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			status := f.writeRun(t, rootRef, ir.DAGRunRef{}, tc.nodes)
+			if !tc.runOK {
+				status.Status = ir.Running
+				f.write(t, rootRef, ir.DAGRunRef{}, status)
+			}
+
+			_, err := f.service.Send(t.Context(), tc.target, tc.message, alice)
+			require.ErrorIs(t, err, tc.want)
+
+			assert.Equal(t, tc.nodes[0].Status, f.node(t, rootRef, ir.DAGRunRef{}).Status)
+			assert.Empty(t, f.resumer.calls)
+			assert.Empty(t, f.audits)
+		})
+	}
+}
+
+// A caller that may not act on the run changes nothing.
+func TestAuthorize(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.writeRun(t, rootRef, ir.DAGRunRef{}, chatNodes(nil))
+	denied := errors.New("denied")
+	f.service.Authorize = func(context.Context, *ir.DAGRunStatus) error { return denied }
+
+	_, err := f.service.End(t.Context(), chatstep.Target{Root: rootRef, Step: planStep}, alice)
+	require.ErrorIs(t, err, denied)
+	assert.Equal(t, ir.NodeWaiting, f.node(t, rootRef, ir.DAGRunRef{}).Status)
+}
+
+// A run that cannot be resumed gets its step back as it was, waiting for a
+// message.
+func TestResumeFailure(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.writeRun(t, rootRef, ir.DAGRunRef{}, chatNodes(nil))
+	f.resumer.err = errors.New("no process")
+
+	_, err := f.service.Send(t.Context(), chatstep.Target{Root: rootRef, Step: planStep}, "hi", alice)
+	require.ErrorIs(t, err, f.resumer.err)
+
+	node := f.node(t, rootRef, ir.DAGRunRef{})
+	assert.Equal(t, ir.NodeWaiting, node.Status)
+	assert.Nil(t, node.Chat.PendingMessage())
+	assert.Empty(t, f.audits)
+}
+
+// The undo that a resume gets restores the step as it was before the action,
+// for a retry that exits before it claims the run.
+func TestResumeUndo(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.writeRun(t, rootRef, ir.DAGRunRef{}, chatNodes(nil))
+
+	_, err := f.service.Send(t.Context(), chatstep.Target{Root: rootRef, Step: planStep}, "hi", alice)
+	require.NoError(t, err)
+	require.NotNil(t, f.node(t, rootRef, ir.DAGRunRef{}).Chat.PendingMessage())
+
+	require.NoError(t, f.resumer.undo(t.Context()))
+	node := f.node(t, rootRef, ir.DAGRunRef{})
+	assert.Equal(t, ir.NodeWaiting, node.Status)
+	assert.Nil(t, node.Chat.PendingMessage())
+}
+
+// The conversation is the step's stored messages and its state.
+func TestConversation(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.writeRun(t, rootRef, ir.DAGRunRef{}, chatNodes(nil))
+	messages := []ir.LLMMessage{
+		{Role: ir.LLMRoleUser, Content: "Propose a plan."},
+		{Role: ir.LLMRoleAssistant, Content: "Plan A."},
+	}
+	attempt, err := f.repo.FindAttempt(t.Context(), rootRef)
+	require.NoError(t, err)
+	require.NoError(t, attempt.WriteStepMessages(t.Context(), planStep, messages))
+
+	conversation, err := f.service.Conversation(t.Context(), chatstep.Target{Root: rootRef, Step: planStep})
+	require.NoError(t, err)
+	assert.Equal(t, &chatstep.Conversation{Status: ir.NodeWaiting, Waiting: true, Messages: messages}, conversation)
+
+	_, err = f.service.Conversation(t.Context(), chatstep.Target{Root: rootRef, Step: nextStep})
+	require.ErrorIs(t, err, dagrun.ErrNotChatStep)
+}
+
+// The conversation of an agent.run or harness.run chat step is the kept
+// turns of its agent conversation: each turn's prompt, from the person who
+// sent it, and the agent's reply.
+func TestAgentConversation(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	nodes := chatNodes(nil)
+	nodes[0].Step.ExecutorConfig.Type = "harness"
+	status := f.writeRun(t, rootRef, ir.DAGRunRef{}, nodes)
+	f.keepTurn(t, status, "Propose a plan.", "", "Plan A.")
+	f.keepTurn(t, status, "Take plan B.", "alice", "Plan B.")
+
+	conversation, err := f.service.Conversation(t.Context(), chatstep.Target{Root: rootRef, Step: planStep})
+	require.NoError(t, err)
+
+	assert.Equal(t, []ir.LLMMessage{
+		{Role: ir.LLMRoleUser, Content: "Propose a plan.", Metadata: &ir.LLMMessageMetadata{Step: planStep}},
+		{Role: ir.LLMRoleAssistant, Content: "Plan A.", Metadata: &ir.LLMMessageMetadata{Step: planStep}},
+		{Role: ir.LLMRoleUser, Content: "Take plan B.", Metadata: &ir.LLMMessageMetadata{Step: planStep, SentBy: "alice"}},
+		{Role: ir.LLMRoleAssistant, Content: "Plan B.", Metadata: &ir.LLMMessageMetadata{Step: planStep}},
+	}, conversation.Messages)
+}
+
+type fixture struct {
+	repo    *persis.DAGRunRepository
+	resumer *fakeResumer
+	audits  []audited
+	service *chatstep.Service
+}
+
+type audited struct {
+	action  string
+	details map[string]any
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	f := &fixture{
+		resumer: &fakeResumer{},
+	}
+	store := filedagrun.NewStore(t.TempDir())
+	f.repo = persis.NewDAGRunRepository(store, nil, persis.DAGRunRepositoryOptions{
+		Conversations: filedagrun.NewConversationStore(store, 1<<20),
+	})
+	f.service = &chatstep.Service{
+		DAGRunRepository: f.repo,
+		ProcRepository:   deadProcesses{},
+		Resumer:          f.resumer,
+		Audit: func(_ context.Context, action string, details map[string]any) {
+			f.audits = append(f.audits, audited{action: action, details: details})
+		},
+		Now: func() time.Time { return time.Date(2026, 12, 20, 1, 2, 3, 0, time.UTC) },
+	}
+	return f
+}
+
+// writeRun records a waiting DAG-run ref with nodes, as a sub DAG-run of
+// root when root is set, and returns its status.
+func (f *fixture) writeRun(t *testing.T, ref, root ir.DAGRunRef, nodes []*ir.Node) *ir.DAGRunStatus {
+	t.Helper()
+	dag := &ir.DAG{Name: ref.Name}
+	for _, node := range nodes {
+		dag.Steps = append(dag.Steps, node.Step)
+	}
+	attempt, err := f.repo.CreateAttempt(t.Context(), dag, time.Now(), ref.ID, persis.DAGRunCreateAttemptOptions{RootDAGRun: root})
+	require.NoError(t, err)
+	status := &ir.DAGRunStatus{
+		Name: ref.Name, DAGRunID: ref.ID, AttemptID: attempt.ID(), Root: root,
+		Status: ir.Waiting, FinishedAt: "2026-12-20T00:00:00Z", Nodes: nodes,
+	}
+	writeStatus(t, attempt, status)
+	return status
+}
+
+// keepTurn keeps a turn of the agent conversation of plan in the DAG-run of
+// status, as a turn of an agent CLI keeps it.
+func (f *fixture) keepTurn(t *testing.T, status *ir.DAGRunStatus, prompt, sender, reply string) {
+	t.Helper()
+	conversation, err := f.repo.Conversations().Open(t.Context(), status.DAGRun(), dagrun.StepConversation(status.DAGRun(), planStep))
+	require.NoError(t, err)
+	head, err := conversation.StartTurn(t.Context(), dagrun.StartTurnRequest{DAGRun: status.DAGRun(), AttemptID: status.AttemptID, Step: planStep})
+	require.NoError(t, err)
+	_, err = conversation.KeepTurn(t.Context(), dagrun.KeepTurnRequest{
+		TurnID: head.Active.ID,
+		Files:  []dagrun.ConversationFileUpdate{{Name: "session.jsonl", Data: strings.NewReader(prompt)}},
+		Turn:   dagrun.ConversationTurn{Prompt: prompt, Sender: sender, Reply: reply},
+	})
+	require.NoError(t, err)
+}
+
+func (f *fixture) write(t *testing.T, ref, root ir.DAGRunRef, status *ir.DAGRunStatus) {
+	t.Helper()
+	writeStatus(t, f.attempt(t, ref, root), status)
+}
+
+func writeStatus(t *testing.T, attempt dagrun.Attempt, status *ir.DAGRunStatus) {
+	t.Helper()
+	require.NoError(t, attempt.Open(t.Context()))
+	require.NoError(t, attempt.Write(t.Context(), *status))
+	require.NoError(t, attempt.Close(t.Context()))
+}
+
+func (f *fixture) node(t *testing.T, ref, root ir.DAGRunRef) *ir.Node {
+	t.Helper()
+	status, err := f.attempt(t, ref, root).ReadStatus(t.Context())
+	require.NoError(t, err)
+	node, err := status.NodeByName(planStep)
+	require.NoError(t, err)
+	return node
+}
+
+func (f *fixture) attempt(t *testing.T, ref, root ir.DAGRunRef) dagrun.Attempt {
+	t.Helper()
+	var (
+		attempt dagrun.Attempt
+		err     error
+	)
+	if root.Zero() {
+		attempt, err = f.repo.FindAttempt(t.Context(), ref)
+	} else {
+		attempt, err = f.repo.FindSubAttempt(t.Context(), root, ref.ID)
+	}
+	require.NoError(t, err)
+	return attempt
+}
+
+// chatNodes returns a waiting chat.completion chat step plan, with approval
+// as its gate, and a step next that depends on it.
+func chatNodes(approval *ir.ApprovalConfig) []*ir.Node {
+	return []*ir.Node{
+		{
+			Step:   ir.Step{Name: planStep, Chat: true, Approval: approval, ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeChat}},
+			Status: ir.NodeWaiting,
+		},
+		{Step: ir.Step{Name: nextStep, Depends: []string{planStep}}, Status: ir.NodeNotStarted},
+	}
+}
+
+type fakeResumer struct {
+	calls []string
+	err   error
+	// undo is the undo of the last resume.
+	undo chatstep.Undo
+}
+
+func (r *fakeResumer) ResumeRun(_ context.Context, ref ir.DAGRunRef, _ *ir.DAGRunStatus, undo chatstep.Undo) error {
+	r.calls = append(r.calls, "run "+ref.String())
+	r.undo = undo
+	return r.err
+}
+
+func (r *fakeResumer) ResumeSubRun(_ context.Context, root, _ ir.DAGRunRef, subDAGRunID string, undo chatstep.Undo) error {
+	r.calls = append(r.calls, "sub "+root.String()+" "+subDAGRunID)
+	r.undo = undo
+	return r.err
+}
+
+func (r *fakeResumer) ResumeResolvedSubRun(_ context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string, undo chatstep.Undo) error {
+	r.calls = append(r.calls, "resolved "+root.String()+" "+storageRoot.String()+" "+subDAGRunID+" "+stepName)
+	r.undo = undo
+	return r.err
+}
+
+type deadProcesses struct{}
+
+func (deadProcesses) IsAttemptAlive(context.Context, string, ir.DAGRunRef, string) (bool, error) {
+	return false, nil
+}

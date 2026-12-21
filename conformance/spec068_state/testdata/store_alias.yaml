@@ -1,0 +1,16 @@
+steps:
+  - id: set_with_namespace
+    action: state.set
+    with:
+      scope: custom
+      namespace: orders
+      key: cursor
+      value: from-namespace
+
+  - id: get_with_store
+    depends: set_with_namespace
+    action: state.get
+    with:
+      scope: custom
+      store: orders
+      key: cursor

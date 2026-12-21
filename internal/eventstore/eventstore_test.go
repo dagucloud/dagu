@@ -6,6 +6,7 @@ package eventstore
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -188,6 +189,38 @@ func TestNewDAGRunEventEmbedsDAGRunSnapshot(t *testing.T) {
 		assert.Equal(t, handler.want.Step.Name, handler.got.Step.Name)
 		assert.Equal(t, handler.want.Error, handler.got.Error)
 	}
+}
+
+// A final snapshot keeps model usage only where a report reads it: on
+// handlers and the first MaxSnapshotDependencySteps named steps, for the
+// MaxSnapshotStepModels models with the most tokens, so a run with many
+// steps or models still fits one event line.
+func TestFinalSnapshotBoundsStepModelUsage(t *testing.T) {
+	t.Parallel()
+
+	var models []ir.ModelUsage
+	for i := range MaxSnapshotStepModels + 1 {
+		models = append(models, ir.ModelUsage{Provider: "openai", Model: fmt.Sprint("m", i), Calls: 1, InputTokens: int64(i)})
+	}
+	status := &ir.DAGRunStatus{Name: "agents", DAGRunID: "run-1", AttemptID: "attempt-1", Status: ir.Succeeded,
+		OnExit: &ir.Node{Step: ir.Step{Name: "onExit"}, ModelUsage: &ir.StepModelUsage{NotReported: "gemini"}}}
+	for i := range MaxSnapshotDependencySteps + 1 {
+		status.Nodes = append(status.Nodes, &ir.Node{Step: ir.Step{Name: fmt.Sprint("step-", i)}, Status: ir.NodeSucceeded,
+			ModelUsage: &ir.StepModelUsage{Models: models}})
+	}
+
+	snapshot, err := DAGRunSnapshotFromEvent(NewDAGRunEvent(Source{Service: SourceServiceServer, Instance: "test"},
+		TypeDAGRunSucceeded, status, nil))
+
+	require.NoError(t, err)
+	first := snapshot.Nodes[0].ModelUsage
+	require.NotNil(t, first)
+	require.Len(t, first.Models, MaxSnapshotStepModels)
+	assert.Equal(t, fmt.Sprint("m", MaxSnapshotStepModels), first.Models[0].Model, "the most tokens first")
+	assert.NotContains(t, first.Models, models[0], "the fewest tokens left out")
+	assert.NotNil(t, snapshot.Nodes[MaxSnapshotDependencySteps-1].ModelUsage)
+	assert.Nil(t, snapshot.Nodes[MaxSnapshotDependencySteps].ModelUsage, "a step past the cap keeps none")
+	assert.Equal(t, "gemini", snapshot.OnExit.ModelUsage.NotReported)
 }
 
 func TestDAGRunSnapshotFromEventBackfillsLegacyDAGFile(t *testing.T) {

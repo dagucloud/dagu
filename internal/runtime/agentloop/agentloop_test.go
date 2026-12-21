@@ -638,3 +638,37 @@ func transcriptOf(s *agentloop.State) string {
 	}
 	return out.String()
 }
+
+// Integers beyond float64 precision keep every digit at any depth. Other
+// numbers are normalized: 1.50 becomes 1.5.
+func TestPlanner_ToolCallParamsPreserveLargeIntegers(t *testing.T) {
+	t.Parallel()
+
+	provider := &stubProvider{response: &llm.ChatResponse{
+		FinishReason: "tool_calls",
+		ToolCalls: []llm.ToolCall{{
+			ID:   "call_alpha",
+			Type: "function",
+			Function: llm.ToolCallFunction{
+				Name:      "alpha",
+				Arguments: `{"id":1234567890123456789,"ids":[9007199254740993,1.50],"rate":1.50}`,
+			},
+		}},
+	}}
+	dag := &ir.DAG{
+		Type:  ir.TypeAgent,
+		Steps: []ir.Step{{Name: "alpha"}},
+		Tasks: []ir.AgentTask{{Name: "done", Description: "The action ran."}},
+	}
+	catalog, err := agentloop.NewCatalog(t.Context(), dag)
+	require.NoError(t, err)
+	planner := agentloop.NewPlanner(
+		provider, &ir.LLMConfig{Model: "test"}, catalog, "", nil)
+
+	decisions, err := planner.Next(t.Context(), agentloop.NewState(dag))
+	require.NoError(t, err)
+	require.Len(t, decisions, 1)
+	assert.Equal(t,
+		`id="1234567890123456789" ids="[9007199254740993,1.5]" rate="1.5"`,
+		agentloop.ParamString(decisions[0].Args))
+}

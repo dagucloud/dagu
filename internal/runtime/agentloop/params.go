@@ -79,6 +79,9 @@ func formatArgValue(value any) string {
 		return v
 	case bool:
 		return strconv.FormatBool(v)
+	case json.Number:
+		// Only an integer beyond float64 precision stays a json.Number.
+		return v.String()
 	case float64:
 		// JSON numbers decode as float64; render whole numbers without a fraction.
 		if v == float64(int64(v)) {

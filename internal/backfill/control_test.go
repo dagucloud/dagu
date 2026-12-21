@@ -93,6 +93,9 @@ func TestResumeRunsSlotsThatDidNotSucceed(t *testing.T) {
 	f.finish(f.queued[0], ir.Failed)
 	f.tick()
 	require.Equal(t, backfill.StatusFailed, f.record(record.ID).Status)
+	_, changed, dismissErr := f.service.Dismiss(f.ctx, record.ID, "alice")
+	require.NoError(t, dismissErr)
+	require.True(t, changed)
 
 	req := backfill.ResumeRequest{ID: record.ID, DAG: f.dag, Schedule: f.sched, DryRun: true}
 	var stopped []string
@@ -106,12 +109,33 @@ func TestResumeRunsSlotsThatDidNotSucceed(t *testing.T) {
 	assert.Equal(t, preview.Plan.Revision, resumed.Plan.Revision, "the dry run shows the resume")
 	require.NotNil(t, resumed.Record)
 	assert.True(t, resumed.Record.Open())
+	assert.False(t, f.record(record.ID).Dismissed())
 	assert.Equal(t, 1, resumed.Record.Generation)
 
 	f.tick()
 	require.Len(t, f.queued, 2)
 	assert.Equal(t, backfill.RunID(resumed.Record, at(1, 2)), f.queued[1], "the slot gets a new run")
 	assert.NotEqual(t, f.queued[0], f.queued[1])
+}
+
+// A backfill of a DAG that now sets disabled: true does not resume until the
+// DAG is enabled again.
+func TestResumeRefusesADisabledDAG(t *testing.T) {
+	t.Parallel()
+	f := newDispatchFixture(t)
+	record := f.submit(backfill.Options{})
+	f.tick()
+	f.finish(f.queued[0], ir.Failed)
+	f.tick()
+	require.Equal(t, backfill.StatusFailed, f.record(record.ID).Status)
+
+	disabled := *f.dag
+	disabled.Disabled = true
+	var stopped []string
+	_, err := f.service.Resume(f.ctx, backfill.ResumeRequest{ID: record.ID, DAG: &disabled, Schedule: f.sched}, f.control(&stopped))
+	require.ErrorIs(t, err, backfill.ErrInvalidRequest)
+	require.ErrorIs(t, err, ir.ErrDAGDisabled)
+	assert.Equal(t, backfill.StatusFailed, f.record(record.ID).Status)
 }
 
 // A resume of a DAG edited since the backfill started says so, and marks the
@@ -296,6 +320,9 @@ func TestResumeCarriesARunARetryIsAboutToStart(t *testing.T) {
 	f.finish(runID, ir.Failed)
 	f.tick()
 	require.Equal(t, backfill.StatusFailed, f.record(record.ID).Status)
+	_, changed, dismissErr := f.service.Dismiss(f.ctx, record.ID, "alice")
+	require.NoError(t, dismissErr)
+	require.True(t, changed)
 
 	attempt, err := f.repository.FindAttempt(f.ctx, ir.NewDAGRunRef(f.dag.Name, runID))
 	require.NoError(t, err)
@@ -303,6 +330,7 @@ func TestResumeCarriesARunARetryIsAboutToStart(t *testing.T) {
 	require.NoError(t, err)
 	// The retry has queued the slot again and not yet made the run active.
 	require.NoError(t, backfill.FollowRetry(f.ctx, f.store, status, time.Now()))
+	assert.False(t, f.record(record.ID).Dismissed())
 
 	var stopped []string
 	resumed, err := f.service.Resume(f.ctx, backfill.ResumeRequest{ID: record.ID, DAG: f.dag, Schedule: f.sched}, f.control(&stopped))
@@ -310,4 +338,49 @@ func TestResumeCarriesARunARetryIsAboutToStart(t *testing.T) {
 	require.NotNil(t, resumed.Record)
 	assert.Equal(t, runID, resumed.Record.Slots[0].RunID, "the resumed backfill follows the retried run")
 	assert.Equal(t, backfill.ActionSkipActive, actions(resumed.Plan)[0], "its slot gets no new run")
+}
+
+func TestDismiss(t *testing.T) {
+	t.Parallel()
+	f := newDispatchFixture(t)
+	record := f.submit(backfill.Options{})
+	_, changed, err := f.service.Dismiss(f.ctx, record.ID, "alice")
+	require.ErrorIs(t, err, backfill.ErrOpen)
+	assert.False(t, changed)
+	f.tick()
+	f.finish(f.queued[0], ir.Failed)
+	f.tick()
+	summary, ok := f.summary(record.ID)
+	require.True(t, ok)
+
+	_, changed, err = f.service.Dismiss(f.ctx, record.ID, "alice")
+	require.NoError(t, err)
+	require.True(t, changed)
+	want := backfill.Dismissal{At: f.clock.UTC(), By: "alice"}
+	assert.Equal(t, want, f.record(record.ID).Dismissal)
+	_, ok = f.summary(record.ID)
+	assert.False(t, ok)
+
+	require.NoError(t, f.store.SaveSummary(f.ctx, summary))
+	f.clock = f.clock.Add(time.Minute)
+	_, changed, err = f.service.Dismiss(f.ctx, record.ID, "bob")
+	require.NoError(t, err)
+	assert.False(t, changed)
+	_, ok = f.summary(record.ID)
+	assert.False(t, ok)
+	assert.Equal(t, want, f.record(record.ID).Dismissal)
+	assert.Equal(t, backfill.StatusFailed, f.record(record.ID).Status)
+}
+
+func TestDismissOtherOutcomes(t *testing.T) {
+	t.Parallel()
+	for _, status := range []backfill.Status{backfill.StatusSucceeded, backfill.StatusCancelled} {
+		f := newDispatchFixture(t)
+		record := f.submit(backfill.Options{})
+		require.NoError(t, f.store.End(f.ctx, record.ID, status, f.clock))
+		_, changed, err := f.service.Dismiss(f.ctx, record.ID, "alice")
+		require.NoError(t, err)
+		assert.False(t, changed)
+		assert.False(t, f.record(record.ID).Dismissed())
+	}
 }

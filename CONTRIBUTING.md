@@ -31,6 +31,10 @@ We welcome contributions of all kinds, including:
 - Add new features based on issue discussions
 - Review and provide feedback on PRs
 
+Examples in `examples/` show how to use a Dagu feature. A pull request that
+adds an example to promote a product, website, or service, or that only
+repeats what an existing example already shows, will be closed.
+
 ## Development
 
 Prerequisites depend on your track:

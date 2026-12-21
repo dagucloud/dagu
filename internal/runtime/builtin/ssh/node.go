@@ -13,6 +13,7 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/sshconn"
 )
 
@@ -66,7 +67,7 @@ func namesHost(with map[string]any, key string) bool {
 // clientWith returns a client for the node with the fields set under with in
 // place of the node's.
 func (n *nodeConnection) clientWith(ctx context.Context, with map[string]any) (*sshconn.Client, error) {
-	cfg, err := n.configWith(with)
+	cfg, err := n.configWith(with, runtime.GetEnv(ctx).WorkingDir)
 	if err != nil {
 		return nil, err
 	}
@@ -75,8 +76,8 @@ func (n *nodeConnection) clientWith(ctx context.Context, with map[string]any) (*
 
 // configWith returns the node's connection with the fields set under with in
 // place of the node's. A key or a password replaces all of the node's
-// credentials.
-func (n *nodeConnection) configWith(with map[string]any) (sshconn.Config, error) {
+// credentials. A relative key under with names a file under workDir.
+func (n *nodeConnection) configWith(with map[string]any, workDir string) (sshconn.Config, error) {
 	var def sshMapConfig
 	md, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{Result: &def, WeaklyTypedInput: true})
 	if err != nil {
@@ -111,13 +112,12 @@ func (n *nodeConnection) configWith(with map[string]any) (sshconn.Config, error)
 		if err != nil {
 			return sshconn.Config{}, err
 		}
+		auth.Key = resolveSSHPath(workDir, auth.Key)
 		cfg.SSHAuth = overrideAuth(cfg.SSHAuth, auth)
 	}
 	switch {
 	case has("shell"):
-		if cfg.Shell, cfg.ShellArgs, err = parseShellConfig(def.Shell, def.ShellArgs); err != nil {
-			return sshconn.Config{}, fmt.Errorf("failed to parse shell config: %w", err)
-		}
+		cfg.Shell, cfg.ShellArgs = strings.TrimSpace(def.Shell), def.ShellArgs
 	case has("shell_args"):
 		// shell_args adds arguments to the node's shell.
 		cfg.ShellArgs = append(slices.Clone(cfg.ShellArgs), def.ShellArgs...)

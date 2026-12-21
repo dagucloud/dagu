@@ -23,6 +23,7 @@ import {
   edgeCondition,
   readContinueOn,
   readPreconditions,
+  readStepFailOn,
 } from './conditions';
 import { readRetry } from './retryPolicy';
 import {
@@ -222,6 +223,10 @@ function buildNode(
   const continueOn = readContinueOn(step.value.continue_on);
   if (continueOn) {
     node.continueOn = continueOn;
+  }
+  const failOn = readStepFailOn(step, input.model.text);
+  if (failOn) {
+    node.failOn = failOn;
   }
   const preconditions = readPreconditions(step.value);
   if (preconditions.length > 0) {
@@ -436,7 +441,7 @@ function routeEdges(
 }
 
 /**
- * Project the document model to the graph that the canvas draws. Nodes follow
+ * Namespace the document model to the graph that the canvas draws. Nodes follow
  * the YAML order: main steps first, then handlers.
  */
 /** The step that stands for the agent in the runs of an agent DAG. */

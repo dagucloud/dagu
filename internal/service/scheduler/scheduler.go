@@ -33,6 +33,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -40,7 +41,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -146,7 +146,7 @@ type Scheduler struct {
 	backfillSummaries chan *backfill.Record
 	incidentMonitor   *chatbridge.NotificationMonitor
 	publicWebhooks    *publicwebhook.Service
-	// webhooks are the webhooks of the scheduler's project, nil when it
+	// webhooks are the webhooks of the scheduler's namespace, nil when it
 	// keeps none. A unit's are relayed by the scheduler it runs in, which
 	// queues a delivery's run under relayMu while relayDone is unset.
 	webhooks publicwebhook.Webhooks
@@ -164,23 +164,23 @@ type Scheduler struct {
 	// admission, while closed, holds every tick and every queued run; nil
 	// admits them.
 	admission *intake.Gate
-	// scope is the project the scheduler schedules.
+	// scope is the namespace the scheduler schedules.
 	scope scope
-	// events records the run events of the scheduler's project; nil when
+	// events records the run events of the scheduler's namespace; nil when
 	// the event store is off.
 	events *eventstore.Service
-	// units runs the other projects' units; nil while projects are off.
-	units *projectUnits
-	// serverQueues admits the runs of every project to the queues defined
-	// in config.yaml; nil while projects are off, and in a unit.
+	// units runs the other namespaces' units; nil while namespaces are off.
+	units *namespaceUnits
+	// serverQueues admits the runs of every namespace to the queues defined
+	// in config.yaml; nil while namespaces are off, and in a unit.
 	serverQueues *serverQueues
 	// sharedQueues holds the queues defined in config.yaml, which every
-	// project shares; nil while projects are off.
+	// namespace shares; nil while namespaces are off.
 	sharedQueues *store.ServerQueueStore
 	// stopRetries, in a unit, closes when the units stop, which ends the
 	// retries of a unit that is still starting.
 	stopRetries <-chan struct{}
-	// dirless reports a unit built for a project found with no DAG
+	// dirless reports a unit built for a namespace found with no DAG
 	// directory, which reads only the files that run in place as its.
 	dirless bool
 	// standby is set while the scheduler waits for the scheduler lock that
@@ -235,7 +235,7 @@ type Dependencies struct {
 	LicenseManager          *license.Manager
 	// Webhooks, PublicWebhookStore, and CloudCredentials enable public
 	// webhook URLs; the feature is off unless all are set. A unit's
-	// Webhooks alone puts its project's public URLs in the relay of the
+	// Webhooks alone puts its namespace's public URLs in the relay of the
 	// scheduler it runs in.
 	Webhooks           publicwebhook.Webhooks
 	PublicWebhookStore publicwebhook.Store
@@ -244,28 +244,28 @@ type Dependencies struct {
 	// nil remembers them for the process only.
 	WatchStore schedulerstate.WatchStore
 	// LibraryDAGRunRepository and LibraryProcRepository record the runs of
-	// the library DAGs that run in the project. The scheduler fails their
+	// the library DAGs that run in the namespace. The scheduler fails their
 	// dead runs too. Nil checks none.
 	LibraryDAGRunRepository *persis.DAGRunRepository
 	LibraryProcRepository   *persis.ProcRepository
 	// Nodes reads the node a queued run is bound to, so a run bound to a
 	// worker node goes to that worker. Nil binds no queued run to a worker.
 	Nodes runtime.NodeSelector
-	// Projects, while projects are on, holds the stores of every registered
-	// project. The other dependencies are the default project's; the
-	// scheduler also schedules each other project, from the dependencies
-	// OpenProject returns for it. Nil schedules the default project alone.
-	Projects    *persisfile.ProjectStoreCache
-	OpenProject func(ctx context.Context, p project.Project, stores *persisfile.ProjectStores) (Dependencies, error)
+	// Namespaces, while namespaces are on, holds the stores of every registered
+	// namespace. The other dependencies are the default namespace's; the
+	// scheduler also schedules each other namespace, from the dependencies
+	// OpenNamespace returns for it. Nil schedules the default namespace alone.
+	Namespaces    *persisfile.NamespaceStoreCache
+	OpenNamespace func(ctx context.Context, p namespace.Namespace, stores *persisfile.NamespaceStores) (Dependencies, error)
 	// LibraryDAG reports whether a DAG file is a library DAG, which no
 	// public webhook URL reaches. Nil reports none.
 	LibraryDAG func(ctx context.Context, path string) (bool, error)
-	// InPlace records the files that run in place as each project's. A
-	// project with no DAG directory is scheduled while such a file exists.
+	// InPlace records the files that run in place as each namespace's. A
+	// namespace with no DAG directory is scheduled while such a file exists.
 	// Nil records none.
-	InPlace project.InPlaceRecords
-	// ServerQueues, while projects are on, holds the queues defined in
-	// config.yaml, whose runs the scheduler admits for every project.
+	InPlace namespace.InPlaceRecords
+	// ServerQueues, while namespaces are on, holds the queues defined in
+	// config.yaml, whose runs the scheduler admits for every namespace.
 	ServerQueues *store.ServerQueueStore
 }
 
@@ -282,19 +282,19 @@ type startupState struct {
 // New constructs a Scheduler from its configuration and dependencies.
 func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
 	sc := configScope(cfg)
-	// The units, made below, hear the registry for every project.
-	var units *projectUnits
-	if deps.Projects != nil {
-		sc.displayName = func() string { return units.displayNameOf(project.DefaultName)() }
+	// The units, made below, hear the registry for every namespace.
+	var units *namespaceUnits
+	if deps.Namespaces != nil {
+		sc.displayName = func() string { return units.displayNameOf(namespace.DefaultName)() }
 	}
 	scheduler, err := newWithScope(cfg, deps, sc)
 	if err != nil {
 		return nil, err
 	}
-	if deps.Projects != nil && deps.OpenProject != nil {
-		units = newProjectUnits(scheduler, deps.Projects, deps.InPlace,
-			func(ctx context.Context, p project.Project, stores *persisfile.ProjectStores, dirless bool) (*Scheduler, error) {
-				unitDeps, err := deps.OpenProject(ctx, p, stores)
+	if deps.Namespaces != nil && deps.OpenNamespace != nil {
+		units = newNamespaceUnits(scheduler, deps.Namespaces, deps.InPlace,
+			func(ctx context.Context, p namespace.Namespace, stores *persisfile.NamespaceStores, dirless bool) (*Scheduler, error) {
+				unitDeps, err := deps.OpenNamespace(ctx, p, stores)
 				if err != nil {
 					return nil, err
 				}
@@ -302,7 +302,7 @@ func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
 			})
 		scheduler.units = units
 		if scheduler.publicWebhooks != nil {
-			every := newProjectWebhooks(scheduler)
+			every := newNamespaceWebhooks(scheduler)
 			scheduler.publicWebhooks = newPublicWebhooks(cfg, deps, every, every)
 		}
 		if deps.ServerQueues != nil {
@@ -314,11 +314,11 @@ func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
 	return scheduler, nil
 }
 
-// newWithScope constructs a Scheduler of the project sc names.
+// newWithScope constructs a Scheduler of the namespace sc names.
 func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, error) {
 	var profileResolver DAGProfileResolver
 	if deps.DAGSettingsStore != nil {
-		profileResolver = NewDAGProfileResolver(deps.DAGSettingsStore, deps.ProfileStore, cfg.ProjectsEnabled)
+		profileResolver = NewDAGProfileResolver(deps.DAGSettingsStore, deps.ProfileStore, cfg.NamespacesEnabled)
 	}
 	scheduler, err := newScheduler(
 		cfg,
@@ -348,16 +348,16 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 		if deps.NotificationStore != nil {
 			scheduler.backfillNotifier = newNotificationService(cfg, deps.NotificationStore, deps.DAGRepository, deps.DAGRunRepository,
 				notificationservice.WithConnections(deps.NotificationConnections),
-				notificationservice.WithProject(scheduler.projectName()),
-				notificationservice.WithProjectDisplayName(sc.displayName))
+				notificationservice.WithNamespace(scheduler.namespaceName()),
+				notificationservice.WithNamespaceDisplayName(sc.displayName))
 			scheduler.backfillSummaries = make(chan *backfill.Record, backfillSummaryQueueSize)
 			scheduler.backfills.Ended = scheduler.notifyBackfillEnded
 		}
 	}
 	scheduler.events = deps.EventService
 	if deps.EventService != nil {
-		scheduler.notificationMonitor = newNotificationMonitor(cfg, deps, scheduler.projectName(), sc.displayName)
-		scheduler.incidentMonitor = newIncidentMonitor(cfg, deps, sc.projectID, scheduler.projectName())
+		scheduler.notificationMonitor = newNotificationMonitor(cfg, deps, scheduler.namespaceName(), sc.displayName)
+		scheduler.incidentMonitor = newIncidentMonitor(cfg, deps, sc.namespaceID, scheduler.namespaceName())
 		scheduler.restartScanner.events = deps.EventService
 		if scheduler.backfills != nil {
 			scheduler.restartScanner.onRunEnd = scheduler.wakeBackfills
@@ -374,7 +374,7 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 	scheduler.leaseReleases = deps.LeaseReleases
 	scheduler.queueProcessor.dispatchTaskStore = deps.DispatchTaskStore
 	scheduler.queueProcessor.dispatchAdmissionStore = dispatchAdmissionStoreFromTaskStore(deps.DispatchTaskStore)
-	scheduler.queueProcessor.dispatchScope = dispatch.ProjectScope{ID: sc.projectID}
+	scheduler.queueProcessor.dispatchScope = dispatch.NamespaceScope{ID: sc.namespaceID}
 	scheduler.queueProcessor.workerHeartbeatStore = deps.WorkerHeartbeatStore
 	if deps.WorkerStaleAfter != 0 {
 		scheduler.queueProcessor.workerStaleAfter = deps.WorkerStaleAfter
@@ -445,8 +445,8 @@ func newScheduler(
 	lockDir := filepath.Join(persisfile.SchedulerProcessDir(cfg.Paths), "locks")
 	dirLock := dirlock.New(lockDir, lockOpts)
 	subCmdBuilder := launcher.NewSubCmdBuilder(cfg)
-	if sc.project != "" {
-		subCmdBuilder = subCmdBuilder.ForProject(sc.project)
+	if sc.namespace != "" {
+		subCmdBuilder = subCmdBuilder.ForNamespace(sc.namespace)
 	}
 	dagExecutor := NewDAGExecutor(
 		coordinatorCli,
@@ -462,6 +462,7 @@ func newScheduler(
 	// Resolve IsSuspended once at construction time.
 	eventCh := er.Events()
 	isSuspended := newSuspensionChecker(pauseStore, dagRepository.IsSuspended)
+	isDisabled := newDisabledChecker(sc.dagLoadOptions())
 	processor := NewQueueProcessor(
 		queueStore,
 		dagRunRepository,
@@ -470,6 +471,7 @@ func newScheduler(
 		cfg.Queues,
 		WithIsSuspended(isSuspended),
 		WithIsPaused(newPauseChecker(pauseStore)),
+		WithIsDisabled(isDisabled),
 	)
 	defaultClock := Clock(time.Now)
 
@@ -613,6 +615,7 @@ func newScheduler(
 	}
 	retryScanner.processes = procRepository
 	retryScanner.isPaused = newPauseChecker(pauseStore)
+	retryScanner.isDisabled = isDisabled
 
 	s := &Scheduler{
 		quit:             make(chan any),
@@ -703,7 +706,7 @@ func (s *Scheduler) SetOpenCodeHost(host *opencodehost.Host) {
 	s.dagExecutor.openCodeHost = host
 }
 
-// SetAdmission makes the scheduler, and the units of the other projects,
+// SetAdmission makes the scheduler, and the units of the other namespaces,
 // fire no schedule and dequeue no queued run while gate refuses admission.
 // Queued runs stay queued. It is called before Start.
 func (s *Scheduler) SetAdmission(gate *intake.Gate) {
@@ -892,7 +895,7 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 		}
 		if err := s.serviceRegistry.Register(ctx, serviceregistry.ServiceNameScheduler, hostInfo); err != nil {
 			if s.units != nil {
-				// A project delete waits only for the processes it finds
+				// A namespace delete waits only for the processes it finds
 				// registered, so an unlisted one could still run its DAGs.
 				return fmt.Errorf("failed to register with service registry: %w", err)
 			}
@@ -994,7 +997,7 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 		return err
 	}
 	if err := s.units.start(ctx, &wg); err != nil {
-		return fmt.Errorf("start the project units: %w", err)
+		return fmt.Errorf("start the namespace units: %w", err)
 	}
 	if s.units != nil {
 		s.serverQueues.start(ctx, s.units.ready)
@@ -1016,10 +1019,10 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 	return nil
 }
 
-// The lease directory is shared across projects. Once the file is gone,
+// The lease directory is shared across namespaces. Once the file is gone,
 // only processors with queued work need to recheck their capacity.
 func (s *Scheduler) leaseReleased() {
-	// All projects share the dispatch store. Invalidate cached reservations
+	// All namespaces share the dispatch store. Invalidate cached reservations
 	// before waking any processor, including the shared queues.
 	if tasks := s.queueProcessor.dispatchTaskStore; tasks != nil {
 		tasks.NotifyLeaseRelease()
@@ -1040,7 +1043,7 @@ func (s *Scheduler) leaseReleased() {
 	}
 }
 
-// startUnit starts what schedules the scheduler's project, after the
+// startUnit starts what schedules the scheduler's namespace, after the
 // suspension state is migrated: the queues, the DAG entries, the planner,
 // and the background loops. It records in state what needs stopping when
 // a later step fails.
@@ -1465,7 +1468,7 @@ func (s *Scheduler) runTickSafely(ctx context.Context, tickTime time.Time) time.
 	return processed
 }
 
-// tickUnit runs the tick due at tickTime for the scheduler's project,
+// tickUnit runs the tick due at tickTime for the scheduler's namespace,
 // recovering first the slots a late tick missed, and returns the tick run.
 func (s *Scheduler) tickUnit(ctx context.Context, tickTime time.Time) (processed time.Time) {
 	processed = tickTime
@@ -1514,7 +1517,7 @@ func (s *Scheduler) runHeldTicks(ctx context.Context, since time.Time) time.Time
 	return processed
 }
 
-// heldTicksUnit runs the held ticks for the scheduler's project and
+// heldTicksUnit runs the held ticks for the scheduler's namespace and
 // returns the last tick run.
 func (s *Scheduler) heldTicksUnit(ctx context.Context, since time.Time) (processed time.Time) {
 	processed = since.Truncate(time.Minute)

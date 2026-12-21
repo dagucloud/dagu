@@ -160,9 +160,9 @@ func TestScheduler(t *testing.T) {
 
 		select {
 		case runID := <-runIDCh:
-			// With projects off, the slot's run ID hashes paths.data_dir as
+			// With namespaces off, the slot's run ID hashes paths.data_dir as
 			// v2 does.
-			require.False(t, th.Config.ProjectsEnabled)
+			require.False(t, th.Config.NamespacesEnabled)
 			require.Equal(t, scheduler.GenerateSlotRunID(th.Config.Paths.DataDir, "start-dag", now), runID)
 		case <-time.After(5 * time.Second):
 			t.Fatal("dispatch should have been called for start schedule")

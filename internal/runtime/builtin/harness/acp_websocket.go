@@ -33,7 +33,7 @@ var acpRemoteDefaultHTTPClient = &http.Client{
 // The working directory is passed to the agent unchanged, never created locally.
 func (e *harnessExecutor) runACPRemote(ctx context.Context, cfg providerConfig, client *acpHarnessClient, prompt string) error {
 	for key := range cfg.flags {
-		if !agentcli.IsReservedKey(key) {
+		if !agentcli.IsReservedKey(key) && key != acpSessionKey && key != acpSessionConfigKey {
 			return fmt.Errorf("harness: remote ACP does not accept CLI option %q", key)
 		}
 	}
@@ -90,8 +90,8 @@ func (e *harnessExecutor) runACPRemote(ctx context.Context, cfg providerConfig, 
 	}()
 	defer watchACPCancellation(ctx, conn, client, func() { _ = stream.Close() })()
 	err = e.acpTurn(ctx, conn, client, def.Cwd, prompt)
-	if ctx.Err() != nil {
-		return ctx.Err()
+	if ctxErr := client.turnContextErr(ctx); ctxErr != nil {
+		return ctxErr
 	}
 	if err != nil {
 		return fmt.Errorf("harness: remote ACP: %w", err)

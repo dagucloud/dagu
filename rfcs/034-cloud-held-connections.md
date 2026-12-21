@@ -1,6 +1,6 @@
 # RFC 034: Cloud-Held Connections
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-02
 - **Amends:** [RFC 002](002-dagu-cloud-connector.md) (goal 5 and the
   failure table) and [RFC 025](025-connections.md) (the reserved `holder:
@@ -162,7 +162,7 @@ may act as it.
 1. The Connections page shows **Add from Dagu Cloud** when the server has an
    online license. The CLI has the same flow:
    `dagu connection add cloud [NAME] --account me@example.com --services
-   calendar:write,drive:write [--project ops]`.
+   calendar:write,drive:write [--namespace ops]`.
 2. The server lists the workspace's connections from Dagu Cloud: address,
    granted services, status, and who connected it.
 3. The admin picks an account, a project, a name (the address's local part

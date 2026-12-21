@@ -51,8 +51,29 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 		policy, _ = raw.(string)
 		delete(flags, acpPermissionKey)
 	}
+	session, err := takeACPSession(flags)
+	if err != nil {
+		return nil, noFallbackError{err}
+	}
 	if policy != "deny" && policy != "allow" {
 		return nil, errors.New("harness: acp_permission must be deny or allow")
+	}
+	var sessionConfig []acpConfigOption
+	if raw, ok := flags[acpSessionConfigKey]; ok {
+		if sessionConfig, err = parseACPSessionConfig(raw); err != nil {
+			return nil, noFallbackError{err}
+		}
+		delete(flags, acpSessionConfigKey)
+	}
+	// The session and its options are visible to the agent (Spec 103).
+	secrets := runSecrets(parent)
+	if holdsSecret(session, secrets) {
+		return nil, noFallbackError{errors.New("harness: session holds the value of a secret")}
+	}
+	for _, option := range sessionConfig {
+		if holdsSecret(option.id, secrets) || holdsSecret(option.value, secrets) {
+			return nil, noFallbackError{errors.New("harness: session_config holds the value of a secret")}
+		}
 	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
@@ -67,6 +88,21 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 	}()
 	client, releaseClient := e.newACPClient(spool, policy == "allow")
 	defer releaseClient()
+	// The stored contextId survives a resume, which runs under another trigger.
+	if runtime.GetDAGContext(ctx).A2AContextID != "" {
+		client.tools = &toolTracker{}
+	}
+	client.load = acp.SessionId(session)
+	client.config = sessionConfig
+	defer func() {
+		if err != nil {
+			return
+		}
+		// The turn has run, so a fallback provider must not repeat it.
+		if publishErr := publishACPSession(ctx, e.step, client); publishErr != nil {
+			err = noFallbackError{publishErr}
+		}
+	}()
 	// Register before setup so a Stop that arrives while the agent starts is not lost.
 	e.mu.Lock()
 	if e.stopRequested {
@@ -80,6 +116,14 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 		e.acpCancel, e.acpClient = nil, nil
 		e.mu.Unlock()
 	}()
+	gateway, err := e.startACPGateway(ctx, cfg, e.stderrWriter())
+	if err != nil {
+		return nil, err
+	}
+	if gateway != nil {
+		defer gateway.close()
+		client.gateway = gateway
+	}
 	switch cfg.definition.Transport {
 	case ir.HarnessTransportWebSocket, ir.HarnessTransportHTTP:
 		if err = e.runACPRemote(ctx, cfg, client, prompt); err != nil {
@@ -106,6 +150,9 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 		// An agent of agent.run gets no variable that holds a secret and no
 		// variable of Dagu (Spec 103).
 		cmd.Env = withoutSecretValues(cmd.Env, runSecrets(ctx), tw)
+	}
+	if gateway != nil {
+		cmd.Env = agentcli.LoopbackNoProxy(cmd.Env)
 	}
 	cmd.Dir, err = filepath.Abs(cmd.Dir)
 	if err != nil {
@@ -173,13 +220,18 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 		_, _ = process.Stop(cmdutil.StopRequest{Intent: cmdutil.ForceTermination()})
 	})()
 	if err = e.acpTurn(ctx, conn, client, cmd.Dir, prompt); err != nil {
-		if ctx.Err() != nil {
-			err = ctx.Err()
+		if ctxErr := client.turnContextErr(ctx); ctxErr != nil {
+			err = ctxErr
 		}
 		return nil, fmt.Errorf("harness: ACP: %w", err)
 	}
-	if err = ctx.Err(); err != nil {
+	if err = client.turnContextErr(ctx); err != nil {
 		return nil, err
+	}
+	if gateway != nil {
+		if err = gateway.verify(); err != nil {
+			return nil, err
+		}
 	}
 	if _, err = spool.Seek(0, io.SeekStart); err != nil {
 		return nil, err
@@ -252,17 +304,31 @@ func (e *harnessExecutor) acpTurn(ctx context.Context, conn *acp.ClientSideConne
 	if init.ProtocolVersion < 1 || init.ProtocolVersion > acp.ProtocolVersionNumber {
 		return fmt.Errorf("unsupported protocol version %d", init.ProtocolVersion)
 	}
-	session, err := conn.NewSession(ctx, acp.NewSessionRequest{Cwd: directory, McpServers: []acp.McpServer{}})
+	sessionID, options, err := openACPSession(ctx, conn, client, init, directory)
 	if err != nil {
-		return fmt.Errorf("new session (authenticate the adapter before running Dagu): %w", err)
+		return err
 	}
-	if session.SessionId == "" {
-		return errors.New("agent returned an empty session ID")
+	defer e.closeACPSession(ctx, conn, init, sessionID)
+	defer client.endTurn(ctx)
+	client.mu.Lock()
+	client.conn, client.session = conn, sessionID
+	client.mu.Unlock()
+	if len(client.config) > 0 {
+		if err := applyACPSessionConfig(ctx, conn, sessionID, options, client.config); err != nil {
+			if ctx.Err() != nil {
+				return err
+			}
+			return noFallbackError{err}
+		}
 	}
 	client.mu.Lock()
-	client.conn, client.session = conn, session.SessionId
+	if err := ctx.Err(); err != nil {
+		client.mu.Unlock()
+		return err
+	}
+	client.prompting = true
 	client.mu.Unlock()
-	response, err := conn.Prompt(ctx, acp.PromptRequest{SessionId: session.SessionId, Prompt: []acp.ContentBlock{acp.TextBlock(prompt)}})
+	response, err := conn.Prompt(ctx, acp.PromptRequest{SessionId: sessionID, Prompt: []acp.ContentBlock{acp.TextBlock(prompt)}})
 	client.mu.Lock()
 	defer client.mu.Unlock()
 	// The SDK can still deliver queued updates after the response; they must not
@@ -292,7 +358,23 @@ type acpHarnessClient struct {
 	err       error
 	cancelled bool
 	finished  bool
+	// ended and endErr record the context error when the turn ended, so that
+	// session cleanup running into a deadline cannot replace the turn outcome.
+	ended  bool
+	endErr error
+	// prompting is set once the prompt is about to be submitted; a stop before
+	// that cancels the setup instead.
+	prompting bool
 	progress  chan struct{}
+	// load is the session to load, or "" for a new one. loading is set while
+	// the agent replays its history.
+	load    acp.SessionId
+	loading bool
+	config  []acpConfigOption
+	// tools is set only for A2A-triggered runs.
+	tools *toolTracker
+	// gateway is the MCP gateway of the attempt, or nil for none.
+	gateway *acpGateway
 }
 
 var _ acp.Client = (*acpHarnessClient)(nil)
@@ -330,7 +412,7 @@ func (e *harnessExecutor) newACPClient(out io.Writer, allow bool) (*acpHarnessCl
 func (c *acpHarnessClient) cancelTurn() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.conn == nil || c.finished {
+	if c.conn == nil || c.finished || !c.prompting {
 		return false
 	}
 	if !c.cancelled {
@@ -349,8 +431,11 @@ func (c *acpHarnessClient) cancelTurn() bool {
 func (c *acpHarnessClient) SessionUpdate(_ context.Context, params acp.SessionNotification) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if params.SessionId != c.session || c.finished {
+	if params.SessionId != c.session || c.finished || c.loading {
 		return nil
+	}
+	if c.tools != nil {
+		c.tools.update(params.Update)
 	}
 	select {
 	case c.progress <- struct{}{}:
@@ -374,8 +459,13 @@ func (c *acpHarnessClient) RequestPermission(_ context.Context, params acp.Reque
 	defer c.mu.Unlock()
 	cancelled := acp.RequestPermissionResponse{Outcome: acp.RequestPermissionOutcome{Cancelled: &acp.RequestPermissionOutcomeCancelled{}}}
 	// ACP requires cancelled outcomes for requests pending after session/cancel.
-	if c.cancelled {
+	// A permission requested after the turn ended, such as during session
+	// cleanup, is never granted.
+	if c.cancelled || c.finished {
 		return cancelled, nil
+	}
+	if response, ok := c.approveGatewayTool(params); ok {
+		return response, nil
 	}
 	if params.SessionId == c.session && c.allow {
 		if response, ok := selectPermission(params.Options, acp.PermissionOptionKindAllowOnce); ok {

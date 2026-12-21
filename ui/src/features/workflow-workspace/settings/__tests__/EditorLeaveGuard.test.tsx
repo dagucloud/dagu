@@ -17,7 +17,7 @@ import {
   type LeaveGuard,
   type LeaveGuardHost,
 } from '@/contexts/LeaveGuardHostContext';
-import { ProjectContext } from '@/contexts/ProjectContext';
+import { NamespaceContext } from '@/contexts/NamespaceContext';
 import {
   useWorkspaceEditorBinding,
   WorkspaceEditorProvider,
@@ -271,19 +271,19 @@ describe('EditorLeaveGuard', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  // A Back to a link of another project shows that project's workflow of the
+  // A Back to a link of another namespace shows that namespace's workflow of the
   // same name, so the draft of this one would be lost.
-  it('holds back a Back to the same workflow in another project', async () => {
+  it('holds back a Back to the same workflow in another namespace', async () => {
     const go = vi.spyOn(window.history, 'go').mockImplementation(() => {});
     render(
-      <ProjectContext.Provider
+      <NamespaceContext.Provider
         value={{
           enabled: true,
-          projects: [],
+          namespaces: [],
           loaded: true,
           error: null,
-          project: 'infra',
-          selectProject: () => undefined,
+          namespace: 'infra',
+          selectNamespace: () => undefined,
           refresh: () => undefined,
         }}
       >
@@ -295,10 +295,10 @@ describe('EditorLeaveGuard', () => {
             />
           </Routes>
         </BrowserRouter>
-      </ProjectContext.Provider>
+      </NamespaceContext.Provider>
     );
     act(() => {
-      window.history.replaceState({ idx: 5 }, '', '/dags/etl?project=ops');
+      window.history.replaceState({ idx: 5 }, '', '/dags/etl?namespace=ops');
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
     expect(await screen.findByRole('dialog')).toHaveTextContent(

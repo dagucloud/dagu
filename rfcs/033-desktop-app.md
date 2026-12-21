@@ -239,6 +239,11 @@ that the app sets up run the same copy.
   daily, downloads in the background, and offers "Restart to Update". Apt
   and yum installs update with the system; the app only says "Update with
   apt" or "Update with dnf".
+- An update downloaded in the background posts a notification. Its
+  Restart to Update button restarts with the update at once; a click on
+  it asks first, as Check for Updates does when it finds one. Settings →
+  Notifications has an Updates switch for it, on at first, where the app
+  updates itself.
 - The new app hands the service over to the new Dagu: scheduling pauses for
   a few seconds and admitted runs keep running. Until the handoff, the
   service keeps running the previous Dagu, also across restarts, since it
@@ -597,7 +602,8 @@ token to a server it has not identified through the OS.
   Security Policy limits every fetch to the window's own origin on that
   platform; external links
   open in the default browser after a native confirmation that names the
-  destination; DevTools are off in release builds. WebRTC and speculative
+  destination, which the user can turn off with Always Open or in
+  Settings; DevTools are off in release builds. WebRTC and speculative
   networking are turned off where the runtime has a supported setting, as
   defense in depth.
 - **Browser-only mode:** where the window cannot be used, such as an old

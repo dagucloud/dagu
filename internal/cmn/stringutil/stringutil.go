@@ -61,6 +61,9 @@ func ParseTime(val string) (time.Time, error) {
 
 // TruncString returns truncated string.
 func TruncString(val string, max int) string {
+	if max <= 0 {
+		return ""
+	}
 	if len(val) > max {
 		return val[:max]
 	}
@@ -542,6 +545,9 @@ func ExtractEmailDomain(email string) string {
 
 // RandomString generates a random string of length n using letters from letterBytes.
 func RandomString(n int) string {
+	if n <= 0 {
+		return ""
+	}
 	b := make([]byte, n)
 	randomByte := make([]byte, 1)
 	for i := 0; i < n; {

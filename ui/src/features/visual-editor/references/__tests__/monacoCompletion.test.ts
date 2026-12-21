@@ -409,6 +409,7 @@ describe('computeReferenceCompletions', () => {
       ['step id', 'steps:\n  - id: ${\n    run: a\n'],
       ['step depends', 'steps:\n  - depends: [${]\n    run: a\n'],
       ['step timeout', 'steps:\n  - timeout_sec: ${\n    run: a\n'],
+      ['step fail_on', 'steps:\n  - run: a\n    fail_on:\n      output: ${\n'],
       ['handler name', 'handler_on:\n  exit:\n    name: ${\n    run: a\n'],
       ['output name', 'steps:\n  - run: a\n    outputs:\n      - name: ${\n'],
       [

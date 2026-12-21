@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
@@ -128,15 +129,15 @@ func TestServiceAccounts_Lifecycle(t *testing.T) {
 	assert.Empty(t, listAPIKeyNames(t, server, admin))
 }
 
-// A project manager manages only accounts whose only roles are grants on
-// projects it manages. Any other account is not listed and answers 404, and
+// A namespace manager manages only accounts whose only roles are grants on
+// namespaces it manages. Any other account is not listed and answers 404, and
 // a change that would leave an account the manager cannot manage answers
 // 403.
-func TestServiceAccounts_ProjectManager(t *testing.T) {
+func TestServiceAccounts_NamespaceManager(t *testing.T) {
 	t.Parallel()
-	server := setupProjectsAuthServer(t, "payments", "infra")
+	server := setupNamespacesAuthServer(t, "payments", "infra")
 	admin := getAdminToken(t, server)
-	manager := createProjectManagerKey(t, server, admin)
+	manager := createNamespaceManagerKey(t, server, admin)
 
 	serverWide := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "server-wide", Role: api.UserRoleOperator})
 	serverWidePath := serviceAccountsPath + "/" + serverWide.Id
@@ -147,38 +148,38 @@ func TestServiceAccounts_ProjectManager(t *testing.T) {
 	server.Client().Delete(serverWidePath).WithBearerToken(manager.Key).ExpectStatus(http.StatusNotFound).Send(t)
 
 	noWorkspace := &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}}
-	projectAccount := func(name string, grants ...api.ProjectGrant) api.CreateServiceAccountRequest {
+	namespaceAccount := func(name string, grants ...api.NamespaceGrant) api.CreateServiceAccountRequest {
 		return api.CreateServiceAccountRequest{
-			Name: name, Role: api.UserRoleViewer, WorkspaceAccess: noWorkspace, ProjectGrants: &grants,
+			Name: name, Role: api.UserRoleViewer, WorkspaceAccess: noWorkspace, NamespaceGrants: &grants,
 		}
 	}
 	runner := createServiceAccount(t, server, manager.Key,
-		projectAccount("payments-runner", api.ProjectGrant{Project: "payments", Role: api.UserRoleOperator}))
+		namespaceAccount("payments-runner", api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleOperator}))
 	assert.Equal(t, []string{"payments-runner"}, serviceAccountNames(listServiceAccounts(t, server, manager.Key)))
 
 	server.Client().Post(serviceAccountsPath, api.CreateServiceAccountRequest{Name: "wide", Role: api.UserRoleViewer}).
 		WithBearerToken(manager.Key).ExpectStatus(http.StatusForbidden).Send(t)
 	server.Client().Post(serviceAccountsPath,
-		projectAccount("infra-runner", api.ProjectGrant{Project: "infra", Role: api.UserRoleOperator})).
+		namespaceAccount("infra-runner", api.NamespaceGrant{Namespace: "infra", Role: api.UserRoleOperator})).
 		WithBearerToken(manager.Key).ExpectStatus(http.StatusForbidden).Send(t)
 
 	runnerPath := serviceAccountsPath + "/" + runner.Id
-	withInfra := api.ProjectGrants{
-		{Project: "payments", Role: api.UserRoleOperator},
-		{Project: "infra", Role: api.UserRoleViewer},
+	withInfra := api.NamespaceGrants{
+		{Namespace: "payments", Role: api.UserRoleOperator},
+		{Namespace: "infra", Role: api.UserRoleViewer},
 	}
-	server.Client().Patch(runnerPath, api.UpdateServiceAccountRequest{ProjectGrants: &withInfra}).
+	server.Client().Patch(runnerPath, api.UpdateServiceAccountRequest{NamespaceGrants: &withInfra}).
 		WithBearerToken(manager.Key).ExpectStatus(http.StatusForbidden).Send(t)
-	raised := api.ProjectGrants{{Project: "payments", Role: api.UserRoleManager}}
+	raised := api.NamespaceGrants{{Namespace: "payments", Role: api.UserRoleManager}}
 	var updated api.ServiceAccountResponse
-	server.Client().Patch(runnerPath, api.UpdateServiceAccountRequest{ProjectGrants: &raised}).
+	server.Client().Patch(runnerPath, api.UpdateServiceAccountRequest{NamespaceGrants: &raised}).
 		WithBearerToken(manager.Key).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &updated)
-	assert.Equal(t, raised, *updated.ServiceAccount.ProjectGrants)
+	assert.Equal(t, raised, *updated.ServiceAccount.NamespaceGrants)
 
 	server.Client().Delete(runnerPath).WithBearerToken(manager.Key).ExpectStatus(http.StatusNoContent).Send(t)
 
 	developer := createAPIKey(t, server, admin,
-		newProjectAPIKeyRequest("payments-developer", api.ProjectGrant{Project: "payments", Role: api.UserRoleDeveloper}))
+		newNamespaceAPIKeyRequest("payments-developer", api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleDeveloper}))
 	server.Client().Get(serviceAccountsPath).WithBearerToken(developer.Key).ExpectStatus(http.StatusForbidden).Send(t)
 }
 
@@ -193,9 +194,9 @@ func TestServiceAccounts_HiddenWithoutKeyRead(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("a folder mode of 0 does not stop a read on Windows")
 	}
-	server := setupProjectsAuthServer(t, "payments")
+	server := setupNamespacesAuthServer(t, "payments")
 	admin := getAdminToken(t, server)
-	createUser(t, server, admin, newProjectUserRequest("pm", api.ProjectGrant{Project: "payments", Role: api.UserRoleManager}))
+	createUser(t, server, admin, newNamespaceUserRequest("pm", api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleManager}))
 	var login api.LoginResponse
 	server.Client().Post("/api/v1/auth/login", api.LoginRequest{Username: "pm", Password: "testpass123"}).
 		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &login)
@@ -203,7 +204,7 @@ func TestServiceAccounts_HiddenWithoutKeyRead(t *testing.T) {
 	managed := createServiceAccount(t, server, login.Token, api.CreateServiceAccountRequest{
 		Name: "payments-runner", Role: api.UserRoleViewer,
 		WorkspaceAccess: &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}},
-		ProjectGrants:   &api.ProjectGrants{{Project: "payments", Role: api.UserRoleOperator}},
+		NamespaceGrants: &api.NamespaceGrants{{Namespace: "payments", Role: api.UserRoleOperator}},
 	})
 	createAccountKey(t, server, admin, "ci-1", "ci")
 
@@ -274,22 +275,22 @@ func TestServiceAccounts_Audit(t *testing.T) {
 	}
 }
 
-// Deleting a project deletes an account whose only role was its grant
+// Deleting a namespace deletes an account whose only role was its grant
 // there, and writes the account's service_account_delete entry as the user
-// who deleted the project, with no entry for the account's keys.
-func TestServiceAccounts_ProjectDeleteAudit(t *testing.T) {
+// who deleted the namespace, with no entry for the account's keys.
+func TestServiceAccounts_NamespaceDeleteAudit(t *testing.T) {
 	t.Parallel()
-	server := setupProjectsAuthServerWith(t, func(cfg *config.Config) { cfg.Server.Audit.Enabled = true }, "payments")
+	server := setupNamespacesAuthServerWith(t, func(cfg *config.Config) { cfg.Server.Audit.Enabled = true }, "payments")
 	admin := getAdminToken(t, server)
 	account := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{
 		Name:            "payments-bot",
 		Role:            api.UserRoleViewer,
 		WorkspaceAccess: &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}},
-		ProjectGrants:   &api.ProjectGrants{{Project: "payments", Role: api.UserRoleOperator}},
+		NamespaceGrants: &api.NamespaceGrants{{Namespace: "payments", Role: api.UserRoleOperator}},
 	})
 	key := createServiceAccountKey(t, server, admin, account.Id, "payments-bot-1")
 
-	server.Client().Delete("/api/v1/projects/payments").WithBearerToken(admin).
+	server.Client().Delete("/api/v1/namespaces/payments").WithBearerToken(admin).
 		ExpectStatus(http.StatusNoContent).Send(t)
 
 	resp := server.Client().Get("/api/v1/audit?category=api_key").WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
@@ -326,6 +327,48 @@ func newServiceAccountKeyRequest(name string) api.CreateServiceAccountKeyRequest
 		Name:            name,
 		AllowedSurfaces: []api.CreateServiceAccountKeyRequestAllowedSurfaces{api.CreateServiceAccountKeyRequestAllowedSurfacesRestApi},
 	}
+}
+
+// An account from the configuration is marked as such, with its key, and
+// answers 403 to every change but disable and enable.
+func TestServiceAccounts_Managed(t *testing.T) {
+	t.Parallel()
+	key := "dagu_" + strings.Repeat("a1", 20)
+	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
+		cfg.Server.Auth.Builtin.ServiceAccounts = []config.ServiceAccount{{
+			Name: "orqlet", Role: auth.RoleOperator, AllowedSurfaces: []auth.APIKeySurface{auth.APIKeySurfaceREST}, APIKey: key,
+		}}
+	})
+	admin := getAdminToken(t, server)
+	server.Client().Get("/api/v1/dag-runs").WithBearerToken(key).ExpectStatus(http.StatusOK).Send(t)
+
+	list := listServiceAccounts(t, server, admin)
+	require.Len(t, list, 1)
+	account := list[0]
+	require.NotNil(t, account.ManagedBy)
+	assert.Equal(t, api.ServiceAccountManagerConfig, *account.ManagedBy)
+	var details api.ServiceAccountDetailsResponse
+	accountPath := serviceAccountsPath + "/" + account.Id
+	server.Client().Get(accountPath).WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &details)
+	require.Len(t, details.ApiKeys, 1)
+	keyID := details.ApiKeys[0].Id
+	require.NotNil(t, details.ApiKeys[0].ServiceAccountManagedBy)
+
+	name, disabled := "renamed", true
+	for _, request := range []*test.Request{
+		server.Client().Patch(accountPath, api.UpdateServiceAccountRequest{Name: &name}),
+		server.Client().Delete(accountPath),
+		server.Client().Post(accountPath+"/keys", newServiceAccountKeyRequest("extra")),
+		server.Client().Patch(accountPath+"/keys/"+keyID, api.UpdateServiceAccountKeyRequest{Name: &name}),
+		server.Client().Delete(accountPath + "/keys/" + keyID),
+		server.Client().Patch("/api/v1/api-keys/"+keyID, api.UpdateAPIKeyRequest{Name: &name}),
+		server.Client().Delete("/api/v1/api-keys/" + keyID),
+	} {
+		request.WithBearerToken(admin).ExpectStatus(http.StatusForbidden).Send(t)
+	}
+	server.Client().Patch(accountPath, api.UpdateServiceAccountRequest{Disabled: &disabled}).
+		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	server.Client().Get("/api/v1/dag-runs").WithBearerToken(key).ExpectStatus(http.StatusUnauthorized).Send(t)
 }
 
 // An account's keys run as the account and are listed with it and through
@@ -424,17 +467,17 @@ func TestServiceAccounts_KeyExpiry(t *testing.T) {
 	assert.Equal(t, []bool{true, false}, []bool{valueOf(details.ApiKeys[0].Expired), valueOf(details.ApiKeys[1].Expired)})
 }
 
-// A project manager manages the keys of an account it manages, and gets 404
+// A namespace manager manages the keys of an account it manages, and gets 404
 // for the keys of any other account.
-func TestServiceAccounts_KeysProjectManager(t *testing.T) {
+func TestServiceAccounts_KeysNamespaceManager(t *testing.T) {
 	t.Parallel()
-	server := setupProjectsAuthServer(t, "payments", "infra")
+	server := setupNamespacesAuthServer(t, "payments", "infra")
 	admin := getAdminToken(t, server)
-	manager := createProjectManagerKey(t, server, admin)
+	manager := createNamespaceManagerKey(t, server, admin)
 	runner := createServiceAccount(t, server, manager.Key, api.CreateServiceAccountRequest{
 		Name: "payments-runner", Role: api.UserRoleViewer,
 		WorkspaceAccess: &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}},
-		ProjectGrants:   &api.ProjectGrants{{Project: "payments", Role: api.UserRoleOperator}},
+		NamespaceGrants: &api.NamespaceGrants{{Namespace: "payments", Role: api.UserRoleOperator}},
 	})
 	serverWide := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "server-wide", Role: api.UserRoleOperator})
 	wideKey := createServiceAccountKey(t, server, admin, serverWide.Id, "wide-1")

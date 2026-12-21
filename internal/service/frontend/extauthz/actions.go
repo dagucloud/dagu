@@ -14,12 +14,12 @@ type Action string
 // segment of its path with "-" as "_". Dagu still applies its own checks afterwards,
 // such as permissions.write_dags, so the PDP cannot allow what Dagu denies.
 const (
-	// ActionWorkflowsList lists the workflows of a project with each one's
+	// ActionWorkflowsList lists the workflows of a namespace with each one's
 	// schedule, labels and latest run, and lists their labels, tags,
 	// activity and webhooks.
 	ActionWorkflowsList Action = "workflows.list"
 	// ActionWorkflowsSearch searches the definitions of every workflow of a
-	// project, or of every project when asked on the server: it reads the
+	// namespace, or of every namespace when asked on the server: it reads the
 	// matching lines of any of them.
 	ActionWorkflowsSearch Action = "workflows.search"
 	// ActionWorkflowsRead reads one workflow: its definition, settings,
@@ -28,7 +28,7 @@ const (
 	// ActionWorkflowsWrite creates, edits, renames, deletes or pins one
 	// workflow, or changes its settings, webhook, notifications or incident
 	// policy. Asked on a library workflow, it changes the definition that
-	// every project runs.
+	// every namespace runs.
 	//
 	// It sets the commands the workflow runs, on its schedule too, and the
 	// name its runs are recorded under. Those commands run with Dagu's
@@ -38,7 +38,7 @@ const (
 	ActionWorkflowsWrite Action = "workflows.write"
 
 	// ActionRunsList lists the runs, run activity, artifacts and backfills
-	// of every workflow of a project.
+	// of every workflow of a namespace.
 	ActionRunsList Action = "runs.list"
 	// ActionRunsRead reads the runs of one workflow: history, details,
 	// specs, outputs, artifacts, step events and sub-runs.
@@ -47,13 +47,13 @@ const (
 	// suspends or resumes its schedule, dismisses its missed schedule slots
 	// and clears the browser state its runs keep. A start that records its
 	// run under another workflow's name is asked on that workflow too.
-	// Asked on a project, it resumes a backfill of any of its workflows.
+	// Asked on a namespace, it resumes a backfill of any of its workflows.
 	ActionRunsStart Action = "runs.start"
 	// ActionRunsStartSpec runs a workflow spec sent with the request. It
 	// executes any command the spec holds on the hosts that run it.
 	ActionRunsStartSpec Action = "runs.start_spec"
 	// ActionRunsStop stops or dequeues runs of one workflow. Asked on a
-	// project, it cancels a backfill of any of its workflows.
+	// namespace, it cancels a backfill of any of its workflows.
 	ActionRunsStop Action = "runs.stop"
 	// ActionRunsRetry retries, reschedules or resumes a run. A retry that
 	// records its run under another workflow's name, given by dagName or by
@@ -68,18 +68,19 @@ const (
 	ActionRunsDelete Action = "runs.delete"
 	// ActionLogsRead reads and downloads the logs of a run and its steps.
 	ActionLogsRead Action = "logs.read"
-	// ActionQueuesRead reads the queues of a project and the runs they hold.
+	// ActionQueuesRead reads the queues of a namespace and the runs they hold.
 	ActionQueuesRead Action = "queues.read"
 
-	// ActionStreamRead opens the server-sent event stream of a project. The
-	// stream carries live data of every workflow and run of the project, so
+	// ActionStreamRead opens the server-sent event stream of a namespace. The
+	// stream carries live data of every workflow and run of the namespace, so
 	// this action reads all of them. It is asked again at each heartbeat of
 	// an open stream, which closes once the PDP denies it or gives no
 	// decision.
 	ActionStreamRead Action = "stream.read"
 	// ActionMCPUse uses the MCP endpoint. Its tools call the API directly,
-	// so this action grants what they do on every project: reading, editing
-	// and running workflows and reading their runs and logs.
+	// so this action grants what they do on every namespace: reading, editing
+	// and running workflows and reading their runs and logs. It also grants
+	// their server actions, adding workers and upgrading the server.
 	ActionMCPUse Action = "mcp.use"
 	// ActionRemoteNodesUse forwards a request to a remote node. The node
 	// serves the request without asking the PDP, so this action grants
@@ -168,10 +169,10 @@ const (
 	ActionWorkspacesRead Action = "workspaces.read"
 	// ActionWorkspacesWrite changes workspaces.
 	ActionWorkspacesWrite Action = "workspaces.write"
-	// ActionProjectsRead reads projects and the projects migration report.
-	ActionProjectsRead Action = "projects.read"
-	// ActionProjectsWrite creates, changes, deletes or restores projects.
-	ActionProjectsWrite Action = "projects.write"
+	// ActionNamespacesRead reads namespaces and the namespaces migration report.
+	ActionNamespacesRead Action = "namespaces.read"
+	// ActionNamespacesWrite creates, changes, deletes or restores namespaces.
+	ActionNamespacesWrite Action = "namespaces.write"
 	// ActionLicenseRead reads the license and its connections.
 	ActionLicenseRead Action = "license.read"
 	// ActionLicenseWrite activates, refreshes, connects or deactivates the
@@ -197,13 +198,13 @@ const (
 const (
 	// ResourceTypeServer identifies the Dagu server itself.
 	ResourceTypeServer = "server"
-	// ResourceTypeProject identifies one project by name.
-	ResourceTypeProject = "project"
-	// ResourceTypeWorkflow identifies one workflow of a project. Its id is
-	// "<project>/<name>".
+	// ResourceTypeNamespace identifies one namespace by name.
+	ResourceTypeNamespace = "namespace"
+	// ResourceTypeWorkflow identifies one workflow of a namespace. Its id is
+	// "<namespace>/<name>".
 	ResourceTypeWorkflow = "workflow"
 	// ResourceTypeLibraryWorkflow identifies the definition of one library
-	// workflow, which every project shares, by name.
+	// workflow, which every namespace shares, by name.
 	ResourceTypeLibraryWorkflow = "library_workflow"
 	// ResourceTypeRemoteNode identifies a configured remote node by name.
 	ResourceTypeRemoteNode = "remote_node"
@@ -215,33 +216,33 @@ const (
 // SubjectTypeUser is the AuthZEN subject type sent for token subjects.
 const SubjectTypeUser = "user"
 
-// Workflow names one workflow, or one of its runs, in a project.
+// Workflow names one workflow, or one of its runs, in a namespace.
 type Workflow struct {
-	// Project is the name of the project the request addresses.
-	Project string
+	// Namespace is the name of the namespace the request addresses.
+	Namespace string
 	// Name is the name the request gives the workflow: its file name on
 	// workflow operations, and the name its runs are recorded under on run
 	// operations. The two differ only when the workflow sets another name.
 	Name string
 	// Library tells that the request addresses a library workflow that runs
-	// in Project.
+	// in Namespace.
 	Library bool
 	// RunID, when set, names one run of the workflow.
 	RunID string
 }
 
-// WorkflowResource returns the resource of w. Its id is "<project>/<name>",
-// and its properties repeat the project and name, flag a library workflow
+// WorkflowResource returns the resource of w. Its id is "<namespace>/<name>",
+// and its properties repeat the namespace and name, flag a library workflow
 // with "library", and carry a run ID as "run_id".
 func WorkflowResource(w Workflow) Resource {
-	props := map[string]any{"project": w.Project, "name": w.Name}
+	props := map[string]any{"namespace": w.Namespace, "name": w.Name}
 	if w.Library {
 		props["library"] = true
 	}
 	if w.RunID != "" {
 		props["run_id"] = w.RunID
 	}
-	return Resource{Type: ResourceTypeWorkflow, ID: w.Project + "/" + w.Name, Properties: props}
+	return Resource{Type: ResourceTypeWorkflow, ID: w.Namespace + "/" + w.Name, Properties: props}
 }
 
 // LibraryWorkflowResource returns the resource of the definition of the
@@ -250,9 +251,9 @@ func LibraryWorkflowResource(name string) Resource {
 	return Resource{Type: ResourceTypeLibraryWorkflow, ID: name}
 }
 
-// ProjectResource returns the resource of the project called name.
-func ProjectResource(name string) Resource {
-	return Resource{Type: ResourceTypeProject, ID: name}
+// NamespaceResource returns the resource of the namespace called name.
+func NamespaceResource(name string) Resource {
+	return Resource{Type: ResourceTypeNamespace, ID: name}
 }
 
 // ServerResource returns the resource of the Dagu server.

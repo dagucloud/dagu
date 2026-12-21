@@ -31,7 +31,7 @@ func TestStateStoreClientUsesCoordinatorRPC(t *testing.T) {
 	})
 	stateStore := NewStateStoreClient(fakeStateClient{handler: handler}, WorkerAttempt{})
 	ctx := context.Background()
-	ref := dagrun.StateRef{Scope: dagrun.StateScopeDAG, Namespace: "daily-agent", Key: "cursor"}
+	ref := dagrun.StateRef{Scope: dagrun.StateScopeDAG, Store: "daily-agent", Key: "cursor"}
 
 	entry, err := stateStore.Put(ctx, ref, json.RawMessage(`{"last_id":123}`), dagrun.StatePutOptions{})
 	require.NoError(t, err)
@@ -43,7 +43,7 @@ func TestStateStoreClientUsesCoordinatorRPC(t *testing.T) {
 
 	entries, err := stateStore.List(ctx, dagrun.StateListOptions{
 		Scope:     dagrun.StateScopeDAG,
-		Namespace: "daily-agent",
+		Store:     "daily-agent",
 		KeyPrefix: "cur",
 	})
 	require.NoError(t, err)
@@ -64,15 +64,15 @@ func TestStateStoreClientValidatesBeforeRPC(t *testing.T) {
 	}, WorkerAttempt{})
 	ctx := context.Background()
 
-	_, err := stateStore.Get(ctx, dagrun.StateRef{Scope: dagrun.StateScopeDAG, Namespace: "daily-agent", Key: "../bad"})
+	_, err := stateStore.Get(ctx, dagrun.StateRef{Scope: dagrun.StateScopeDAG, Store: "daily-agent", Key: "../bad"})
 	require.ErrorIs(t, err, dagrun.ErrInvalidStateRef)
 
-	_, err = stateStore.Put(ctx, dagrun.StateRef{Scope: dagrun.StateScopeDAG, Namespace: "daily-agent", Key: "bad-json"}, json.RawMessage(`{`), dagrun.StatePutOptions{})
+	_, err = stateStore.Put(ctx, dagrun.StateRef{Scope: dagrun.StateScopeDAG, Store: "daily-agent", Key: "bad-json"}, json.RawMessage(`{`), dagrun.StatePutOptions{})
 	require.ErrorIs(t, err, dagrun.ErrInvalidStateValue)
 
 	_, err = stateStore.List(ctx, dagrun.StateListOptions{
-		Scope:     dagrun.StateScope("invalid"),
-		Namespace: "daily-agent",
+		Scope: dagrun.StateScope("invalid"),
+		Store: "daily-agent",
 	})
 	require.ErrorIs(t, err, dagrun.ErrInvalidStateRef)
 }
@@ -82,7 +82,7 @@ func TestStateStoreClientNormalizesValueBeforeRPC(t *testing.T) {
 
 	client := &capturingStateClient{}
 	stateStore := NewStateStoreClient(client, WorkerAttempt{})
-	ref := dagrun.StateRef{Scope: dagrun.StateScopeDAG, Namespace: "daily-agent", Key: "cursor"}
+	ref := dagrun.StateRef{Scope: dagrun.StateScopeDAG, Store: "daily-agent", Key: "cursor"}
 
 	entry, err := stateStore.Put(context.Background(), ref, json.RawMessage(`{ "b": 2, "a": 1 }`), dagrun.StatePutOptions{})
 	require.NoError(t, err)
@@ -98,25 +98,25 @@ func TestStateClientErrorPreservesInvalidArgumentSubtype(t *testing.T) {
 	require.ErrorIs(t, stateClientError(status.Error(codes.InvalidArgument, "dag state: invalid value: unexpected end of JSON input")), dagrun.ErrInvalidStateValue)
 }
 
-// The same state reference holds a value of its own in each project: a
-// client for an attempt of a project reads, lists, and writes that project's
-// state alone. A call for another project must name an attempt the worker
+// The same state reference holds a value of its own in each namespace: a
+// client for an attempt of a namespace reads, lists, and writes that namespace's
+// state alone. A call for another namespace must name an attempt the worker
 // holds there.
-func TestStateStoreClientKeepsProjectsApart(t *testing.T) {
+func TestStateStoreClientKeepsNamespacesApart(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 
-	weather := dispatch.ProjectScope{ID: "weather-id"}
+	weather := dispatch.NamespaceScope{ID: "weather-id"}
 	leases := newTestDAGRunLeaseStore(t.TempDir())
-	run := WorkerAttempt{WorkerID: "worker-1", AttemptKey: "key-1", AttemptID: "attempt-1", Project: weather}
+	run := WorkerAttempt{WorkerID: "worker-1", AttemptKey: "key-1", AttemptID: "attempt-1", Namespace: weather}
 	require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
 		AttemptKey: run.AttemptKey, AttemptID: run.AttemptID, WorkerID: run.WorkerID,
-		DAGRun: ir.NewDAGRunRef("forecast", "run-1"), Project: weather, LastHeartbeatAt: time.Now().UnixMilli(),
+		DAGRun: ir.NewDAGRunRef("forecast", "run-1"), Namespace: weather, LastHeartbeatAt: time.Now().UnixMilli(),
 	}))
 	handler := NewHandler(HandlerConfig{
 		StateStore:       store.NewDAGStateStore(testutil.NewMemoryBackend().Collection("dag_state")),
 		DAGRunLeaseStore: leases,
-		Projects: stubProjects{scope: weather, stores: &ProjectStores{
+		Namespaces: stubNamespaces{scope: weather, stores: &NamespaceStores{
 			StateStore: store.NewDAGStateStore(testutil.NewMemoryBackend().Collection("dag_state")),
 		}},
 	})
@@ -126,12 +126,12 @@ func TestStateStoreClientKeepsProjectsApart(t *testing.T) {
 	// is refused.
 	for _, caller := range []*coordinatorv1.CallerAttempt{nil, {WorkerId: "worker-2", AttemptKey: run.AttemptKey, AttemptId: run.AttemptID}} {
 		_, err := handler.GetState(ctx, &coordinatorv1.GetStateRequest{
-			Ref:     &coordinatorv1.StateRef{Scope: string(dagrun.StateScopeDAG), Namespace: "forecast", Key: "cursor"},
-			Project: convert.ProjectScopeToProto(weather), Caller: caller,
+			Ref:       &coordinatorv1.StateRef{Scope: string(dagrun.StateScopeDAG), Store: "forecast", Key: "cursor"},
+			Namespace: convert.NamespaceScopeToProto(weather), Caller: caller,
 		})
 		require.Equal(t, codes.PermissionDenied, status.Code(err), err)
 	}
-	ref := dagrun.StateRef{Scope: dagrun.StateScopeDAG, Namespace: "forecast", Key: "cursor"}
+	ref := dagrun.StateRef{Scope: dagrun.StateScopeDAG, Store: "forecast", Key: "cursor"}
 
 	_, err := defaults.Put(ctx, ref, json.RawMessage(`"default"`), dagrun.StatePutOptions{})
 	require.NoError(t, err)
@@ -142,7 +142,7 @@ func TestStateStoreClientKeepsProjectsApart(t *testing.T) {
 		got, err := client.Get(ctx, ref)
 		require.NoError(t, err)
 		assert.JSONEq(t, want, string(got.Value))
-		entries, err := client.List(ctx, dagrun.StateListOptions{Scope: dagrun.StateScopeDAG, Namespace: "forecast"})
+		entries, err := client.List(ctx, dagrun.StateListOptions{Scope: dagrun.StateScopeDAG, Store: "forecast"})
 		require.NoError(t, err)
 		require.Len(t, entries, 1)
 		assert.JSONEq(t, want, string(entries[0].Value))
@@ -189,9 +189,9 @@ func (c *capturingStateClient) PutState(_ context.Context, req *coordinatorv1.Pu
 	return &coordinatorv1.PutStateResponse{
 		Entry: stateEntryToProto(&dagrun.StateEntry{
 			StateRef: dagrun.StateRef{
-				Scope:     dagrun.StateScope(req.GetRef().GetScope()),
-				Namespace: req.GetRef().GetNamespace(),
-				Key:       req.GetRef().GetKey(),
+				Scope: dagrun.StateScope(req.GetRef().GetScope()),
+				Store: req.GetRef().GetStore(),
+				Key:   req.GetRef().GetKey(),
 			},
 			Value:   append(json.RawMessage(nil), req.GetValue()...),
 			Version: 1,

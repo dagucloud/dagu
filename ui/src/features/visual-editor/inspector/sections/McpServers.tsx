@@ -298,7 +298,7 @@ function EntryCard({
   );
 }
 
-/** The picker of the project's mcp connections that the step does not name yet. */
+/** The picker of the namespace's mcp connections that the step does not name yet. */
 function AddServer({
   connections,
   named,
@@ -378,7 +378,7 @@ function AddServer({
  * The MCP servers of an AI step (Spec 095 Step Forms): an entry for each
  * that `mcp_servers` names, with the tools of its connection's catalog, a
  * check box that offers each one and a toggle that runs it without a
- * person, and a picker that adds one of the project's mcp connections. A
+ * person, and a picker that adds one of the namespace's mcp connections. A
  * step that cannot name MCP servers in this version says why and offers no
  * picker. An entry that names no mcp connection, such as a Google preset,
  * and a list that shares YAML nodes, are edited in YAML.

@@ -24,6 +24,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// monitorWaitTimeout bounds a wait for the monitor goroutine's progress. A
+// loaded CI runner can delay that goroutine for seconds; a wait that passes
+// ends as soon as its condition holds.
+const monitorWaitTimeout = 10 * time.Second
+
 type fakeNotificationTransport struct {
 	destinations []string
 	flushFn      func(context.Context, string, NotificationBatch, bool) bool
@@ -145,7 +150,7 @@ func startPartialProgressMonitor(t *testing.T, transport *partialProgressTranspo
 		monitor.stateMu.Lock()
 		defer monitor.stateMu.Unlock()
 		return monitor.state.Bootstrapped
-	}, time.Second, 10*time.Millisecond)
+	}, monitorWaitTimeout, 10*time.Millisecond)
 	return monitor, stop
 }
 
@@ -401,7 +406,7 @@ func TestNotificationMonitor_PollSourceRoutesEventsPerDestination(t *testing.T) 
 	require.Eventually(t, func() bool {
 		headCalls, _ := store.stats()
 		return headCalls > 0
-	}, time.Second, 10*time.Millisecond)
+	}, monitorWaitTimeout, 10*time.Millisecond)
 
 	for _, status := range []*ir.DAGRunStatus{
 		{Name: "dag-a", Status: ir.Failed, DAGRunID: "run-a", AttemptID: "attempt-a"},
@@ -419,7 +424,7 @@ func TestNotificationMonitor_PollSourceRoutesEventsPerDestination(t *testing.T) 
 		mu.Lock()
 		defer mu.Unlock()
 		return len(calls) == 2
-	}, time.Second, 10*time.Millisecond)
+	}, monitorWaitTimeout, 10*time.Millisecond)
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -512,7 +517,7 @@ func TestNotificationMonitor_PollSourceDeliversDistinctWaitingStates(t *testing.
 	require.Eventually(t, func() bool {
 		headCalls, _ := store.stats()
 		return headCalls > 0
-	}, time.Second, 10*time.Millisecond)
+	}, monitorWaitTimeout, 10*time.Millisecond)
 
 	status := &ir.DAGRunStatus{
 		Name:      "briefing",
@@ -534,7 +539,7 @@ func TestNotificationMonitor_PollSourceDeliversDistinctWaitingStates(t *testing.
 		mu.Lock()
 		defer mu.Unlock()
 		return len(delivered) == 1
-	}, time.Second, 10*time.Millisecond)
+	}, monitorWaitTimeout, 10*time.Millisecond)
 
 	status.Nodes[0].ApprovalIteration = 1
 	require.NoError(t, service.Emit(context.Background(), eventstore.NewDAGRunEvent(
@@ -547,7 +552,7 @@ func TestNotificationMonitor_PollSourceDeliversDistinctWaitingStates(t *testing.
 		mu.Lock()
 		defer mu.Unlock()
 		return len(delivered) == 2
-	}, time.Second, 10*time.Millisecond)
+	}, monitorWaitTimeout, 10*time.Millisecond)
 
 	status.Nodes = []*ir.Node{{
 		Step:   ir.Step{Name: "approve-deploy"},
@@ -563,7 +568,7 @@ func TestNotificationMonitor_PollSourceDeliversDistinctWaitingStates(t *testing.
 		mu.Lock()
 		defer mu.Unlock()
 		return len(delivered) == 3
-	}, time.Second, 10*time.Millisecond)
+	}, monitorWaitTimeout, 10*time.Millisecond)
 
 	status.Nodes[0].Status = ir.NodeSucceeded
 	require.NoError(t, service.Emit(context.Background(), eventstore.NewDAGRunEvent(
@@ -703,7 +708,7 @@ func TestNotificationMonitor_PollSourceSkipsFailedRunWithAutoRetryRemaining(t *t
 	require.Eventually(t, func() bool {
 		headCalls, _ := store.stats()
 		return headCalls > 0
-	}, time.Second, 10*time.Millisecond)
+	}, monitorWaitTimeout, 10*time.Millisecond)
 
 	status := &ir.DAGRunStatus{
 		Name:           "briefing",
@@ -724,7 +729,7 @@ func TestNotificationMonitor_PollSourceSkipsFailedRunWithAutoRetryRemaining(t *t
 	require.Eventually(t, func() bool {
 		_, readCalls := store.stats()
 		return readCalls > 1
-	}, time.Second, 10*time.Millisecond)
+	}, monitorWaitTimeout, 10*time.Millisecond)
 	require.Never(t, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
@@ -932,7 +937,7 @@ func TestNotificationMonitor_BootstrapFailureDoesNotReplayFromZeroCursor(t *test
 	require.Eventually(t, func() bool {
 		headCalls, readCalls := store.stats()
 		return headCalls > 0 && readCalls == 0
-	}, time.Second, 10*time.Millisecond)
+	}, monitorWaitTimeout, 10*time.Millisecond)
 
 	mu.Lock()
 	assert.Empty(t, delivered)
@@ -943,7 +948,7 @@ func TestNotificationMonitor_BootstrapFailureDoesNotReplayFromZeroCursor(t *test
 		monitor.stateMu.Lock()
 		defer monitor.stateMu.Unlock()
 		return monitor.state.Bootstrapped
-	}, time.Second, 10*time.Millisecond)
+	}, monitorWaitTimeout, 10*time.Millisecond)
 
 	mu.Lock()
 	assert.Empty(t, delivered)
@@ -968,7 +973,7 @@ func TestNotificationMonitor_BootstrapFailureDoesNotReplayFromZeroCursor(t *test
 		mu.Lock()
 		defer mu.Unlock()
 		return len(delivered) == 1 && delivered[0] == "run-new"
-	}, time.Second, 10*time.Millisecond)
+	}, monitorWaitTimeout, 10*time.Millisecond)
 }
 
 func TestNotificationMonitor_ShutdownDrainFlushesPendingBatchWithoutLLM(t *testing.T) {
@@ -1075,7 +1080,7 @@ func TestNotificationMonitor_SuccessEventsAreAcknowledgedWithoutDelivery(t *test
 
 	require.Eventually(t, func() bool {
 		return monitor.IsDelivered("dest-1", first) && monitor.IsDelivered("dest-1", second)
-	}, time.Second, 10*time.Millisecond)
+	}, monitorWaitTimeout, 10*time.Millisecond)
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -1096,7 +1101,7 @@ func TestNotificationMonitor_RetrySkipsAcknowledgedEvents(t *testing.T) {
 	require.Eventually(t, func() bool {
 		releaseUrgentBatches(monitor)
 		return monitor.IsDelivered("dest-1", first) && monitor.IsDelivered("dest-1", second)
-	}, 2*time.Second, 10*time.Millisecond)
+	}, monitorWaitTimeout, 10*time.Millisecond)
 
 	batches := transport.flushedBatches()
 	require.Len(t, batches, 2)
@@ -1176,7 +1181,7 @@ func TestNotificationMonitor_PartiallySucceededEventsCanBeDeliveredByOptInTransp
 		mu.Lock()
 		defer mu.Unlock()
 		return len(calls) == 1 && monitor.IsDelivered("dest-1", status)
-	}, time.Second, 10*time.Millisecond)
+	}, monitorWaitTimeout, 10*time.Millisecond)
 
 	mu.Lock()
 	defer mu.Unlock()

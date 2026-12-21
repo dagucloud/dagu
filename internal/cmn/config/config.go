@@ -30,6 +30,7 @@ type Config struct {
 	EventStore      EventStoreConfig
 	DAGRuns         DAGRunsConfig
 	Webhooks        WebhooksConfig
+	Conversations   ConversationsConfig
 	Paths           PathsConfig
 	DAGDiscovery    DAGDiscoveryConfig
 	Secrets         SecretsConfig
@@ -54,11 +55,11 @@ type Config struct {
 	// coordinator.host.
 	Sources map[string]ValueSource
 	// WorkspaceAccessKeys lists the workspace access keys the configuration
-	// sets. v3.0 reads them as their project equivalents until v3.1.
+	// sets. v3.0 reads them as their namespace equivalents until v3.1.
 	WorkspaceAccessKeys []string
-	// ProjectsEnabled turns projects on. It comes from the undocumented
-	// experimental_projects key and is off by default.
-	ProjectsEnabled bool
+	// NamespacesEnabled turns namespaces on. It comes from the undocumented
+	// experimental_namespaces key and is off by default.
+	NamespacesEnabled bool
 	// ConnectionsEnabled turns connections on. It comes from the
 	// experimental_connections key and is on by default.
 	ConnectionsEnabled bool
@@ -188,6 +189,10 @@ type DAGDiscoveryConfig struct {
 
 const DefaultWebhookMaxPayloadSize = 1 * 1024 * 1024
 
+// DefaultConversationMaxSize is the default limit of the files of one agent
+// conversation, in bytes.
+const DefaultConversationMaxSize int64 = 256 * 1024 * 1024
+
 // GitSyncConfig holds the configuration for Git sync functionality.
 type GitSyncConfig struct {
 	Enabled     bool
@@ -204,7 +209,7 @@ type GitSyncConfig struct {
 	InventoryPath string
 }
 
-// IsSet reports whether git_sync sets the default project's git sync: it
+// IsSet reports whether git_sync sets the default namespace's git sync: it
 // turns it on or names a repository.
 func (c GitSyncConfig) IsSet() bool {
 	return c.Enabled || c.Repository != ""
@@ -492,6 +497,14 @@ type WebhooksConfig struct {
 	MaxPayloadSize int // Default: 1MiB
 }
 
+// ConversationsConfig contains configuration for the agent conversations
+// of chat steps.
+type ConversationsConfig struct {
+	// MaxSize bounds the files of one conversation, in bytes. A turn that
+	// would pass it keeps nothing.
+	MaxSize int64 // Default: 256MiB
+}
+
 // SSEConfig contains configuration for multiplexed SSE streaming.
 type SSEConfig struct {
 	MaxTopicsPerConnection int
@@ -556,6 +569,9 @@ type AuthBasic struct {
 type AuthBuiltin struct {
 	Token        TokenConfig
 	InitialAdmin InitialAdmin
+	// ServiceAccounts are the service accounts that the configuration
+	// manages.
+	ServiceAccounts []ServiceAccount
 }
 
 const maxBuiltinAuthTokenTTL = 365 * 24 * time.Hour
@@ -576,6 +592,18 @@ type InitialAdmin struct {
 // IsConfigured returns true when both username and password are set.
 func (ia InitialAdmin) IsConfigured() bool {
 	return ia.Username != "" && ia.Password != ""
+}
+
+// ServiceAccount is a service account that builtin auth keeps as declared,
+// with APIKey as its only API key.
+type ServiceAccount struct {
+	Name        string
+	Description string
+	// Role applies to every workspace and namespace.
+	Role            auth.Role
+	AllowedSurfaces []auth.APIKeySurface
+	// APIKey is the content of api_key_file.
+	APIKey string
 }
 
 // AuthOIDC represents OIDC authentication configuration.
@@ -628,13 +656,13 @@ type OIDCRoleMapping struct {
 	RoleAttributePath      string                          // jq expression for role extraction
 	RoleAttributeStrict    bool                            // Deny login if no global or workspace mapping matches
 	SkipOrgRoleSync        bool                            // Keep first-login role and workspace access assignments
-	// ProjectMappings and DefaultProjectAccess apply in place of the
-	// workspace keys while projects are on, and are empty while they are off.
-	ProjectMappings      map[string][]ProjectMappingGrant // IdP group -> project grants
-	DefaultProjectAccess string                           // Default: "all"; required with project mappings
-	// DefaultAccessFromWorkspaceKey reports that DefaultProjectAccess was
+	// NamespaceMappings and DefaultNamespaceAccess apply in place of the
+	// workspace keys while namespaces are on, and are empty while they are off.
+	NamespaceMappings      map[string][]NamespaceMappingGrant // IdP group -> namespace grants
+	DefaultNamespaceAccess string                             // Default: "all"; required with namespace mappings
+	// DefaultAccessFromWorkspaceKey reports that DefaultNamespaceAccess was
 	// read from default_workspace_access, whose "none" kept v2's meaning:
-	// viewer on the default project for a user no mapping matches.
+	// viewer on the default namespace for a user no mapping matches.
 	DefaultAccessFromWorkspaceKey bool
 }
 
@@ -644,11 +672,14 @@ type OIDCWorkspaceGrant struct {
 	Role      string `mapstructure:"role" json:"role"`
 }
 
-// ProjectMappingGrant assigns a group member a role in the project with the
+// NamespaceMappingGrant assigns a group member a role in the namespace with the
 // given name.
-type ProjectMappingGrant struct {
-	Project string `mapstructure:"project" json:"project" yaml:"project"`
-	Role    string `mapstructure:"role" json:"role" yaml:"role"`
+type NamespaceMappingGrant struct {
+	Namespace string `mapstructure:"namespace" json:"namespace" yaml:"namespace"`
+	Role      string `mapstructure:"role" json:"role" yaml:"role"`
+	// LegacyNamespace holds the deprecated key of Namespace. Load moves it
+	// to Namespace.
+	LegacyNamespace string `mapstructure:"project" json:"project,omitempty" yaml:"project,omitempty"`
 }
 
 const (
@@ -659,11 +690,11 @@ const (
 )
 
 // WorkspaceAccessPolicyActive reports whether OIDC login manages workspace access.
-// While projects are on, it also reports whether login manages project
+// While namespaces are on, it also reports whether login manages namespace
 // grants.
 func (m OIDCRoleMapping) WorkspaceAccessPolicyActive() bool {
 	return len(m.WorkspaceMappings) > 0 || m.DefaultWorkspaceAccess == OIDCDefaultWorkspaceAccessNone ||
-		len(m.ProjectMappings) > 0 || m.DefaultProjectAccess == projectAccessNone
+		len(m.NamespaceMappings) > 0 || m.DefaultNamespaceAccess == namespaceAccessNone
 }
 
 // AuthTrustedProxy configures authentication delegated to an authenticating reverse proxy.
@@ -690,16 +721,16 @@ type TrustedProxyRoleMapping struct {
 	DefaultWorkspaceAccess string
 	RequireMapping         bool
 	SkipOrgRoleSync        bool
-	// ProjectMappings and DefaultProjectAccess apply in place of the
-	// workspace keys while projects are on, and are empty while they are off.
-	ProjectMappings      map[string][]ProjectMappingGrant
-	DefaultProjectAccess string
+	// NamespaceMappings and DefaultNamespaceAccess apply in place of the
+	// workspace keys while namespaces are on, and are empty while they are off.
+	NamespaceMappings      map[string][]NamespaceMappingGrant
+	DefaultNamespaceAccess string
 	// DefaultAccessBuiltIn reports that no default access key and no
-	// mappings are set, so DefaultProjectAccess is the built-in default.
+	// mappings are set, so DefaultNamespaceAccess is the built-in default.
 	DefaultAccessBuiltIn bool
-	// DefaultAccessFromWorkspaceKey reports that DefaultProjectAccess was
+	// DefaultAccessFromWorkspaceKey reports that DefaultNamespaceAccess was
 	// read from default_workspace_access, whose "none" kept v2's meaning:
-	// viewer on the default project for a user no mapping matches.
+	// viewer on the default namespace for a user no mapping matches.
 	DefaultAccessFromWorkspaceKey bool
 }
 
@@ -755,7 +786,7 @@ type ExternalAuthZEN struct {
 // PathsConfig represents the file system paths configuration.
 type PathsConfig struct {
 	DAGsDir         string
-	ProjectsDir     string
+	NamespacesDir   string
 	WikiDir         string
 	WikiDirLegacy   bool
 	Executable      string
@@ -803,6 +834,9 @@ type PathsConfig struct {
 // ExplicitPaths reports, for each path, whether config.yaml or the
 // environment sets it.
 type ExplicitPaths struct {
+	// NamespacesDir reports that paths.namespaces_dir, or its deprecated
+	// paths.projects_dir, is set rather than defaulted.
+	NamespacesDir   bool
 	LogDir          bool
 	ArtifactDir     bool
 	DAGRunsDir      bool
@@ -1120,6 +1154,9 @@ func (c *Config) Validate() error {
 	if err := c.validateWebhooks(); err != nil {
 		return err
 	}
+	if err := c.validateConversations(); err != nil {
+		return err
+	}
 	if err := ValidatePeerToken(c.Core.Peer.Token); err != nil {
 		return fmt.Errorf("peer.token %w", err)
 	}
@@ -1248,6 +1285,13 @@ func (c *Config) validateDAGRuns() error {
 func (c *Config) validateWebhooks() error {
 	if c.Webhooks.MaxPayloadSize <= 0 {
 		return fmt.Errorf("webhooks.max_payload_size must be > 0")
+	}
+	return nil
+}
+
+func (c *Config) validateConversations() error {
+	if c.Conversations.MaxSize <= 0 {
+		return fmt.Errorf("conversations.max_size must be > 0")
 	}
 	return nil
 }
@@ -1427,7 +1471,12 @@ func (c *Config) validateBuiltinAuth() error {
 	if (ia.Username == "") != (ia.Password == "") {
 		return fmt.Errorf("auth.builtin.initial_admin requires both username and password to be set, or neither")
 	}
-	if err := validateOIDCMappings(c.Server.Auth.OIDC.RoleMapping, c.ProjectsEnabled); err != nil {
+	for i, account := range c.Server.Auth.Builtin.ServiceAccounts {
+		if account.APIKey == "" {
+			return fmt.Errorf("auth.builtin.service_accounts[%d].api_key_file is required", i)
+		}
+	}
+	if err := validateOIDCMappings(c.Server.Auth.OIDC.RoleMapping, c.NamespacesEnabled); err != nil {
 		return err
 	}
 
@@ -1543,7 +1592,7 @@ func (c *Config) validateTrustedProxyAuth() error {
 		return err
 	}
 	hasMappings := len(trustedProxy.RoleMapping.GroupMappings) > 0 || len(trustedProxy.RoleMapping.WorkspaceMappings) > 0 ||
-		len(trustedProxy.RoleMapping.ProjectMappings) > 0
+		len(trustedProxy.RoleMapping.NamespaceMappings) > 0
 	if trustedProxy.RoleMapping.RequireMapping && !hasMappings {
 		return fmt.Errorf("auth.proxy.role_mapping.require_mapping requires at least one group_mappings or workspace_mappings entry")
 	}
@@ -1566,8 +1615,8 @@ func (c *Config) validateTrustedProxyAuth() error {
 	if err := validateTrustedProxyRoleMapping(trustedProxy.RoleMapping); err != nil {
 		return err
 	}
-	if c.ProjectsEnabled {
-		return validateTrustedProxyProjectMappings(trustedProxy.RoleMapping)
+	if c.NamespacesEnabled {
+		return validateTrustedProxyNamespaceMappings(trustedProxy.RoleMapping)
 	}
 	return nil
 }

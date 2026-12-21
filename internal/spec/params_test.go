@@ -290,6 +290,21 @@ line3\nend"`,
 			input:    `cmd=` + "`echo \"hello world\"`",
 			expected: []paramPair{{Name: "cmd", Value: "`echo \"hello world\"`"}},
 		},
+		{
+			name:     "TrailingEscapedBackslashBeforeNextQuotedParam",
+			input:    `dir="C:\\" env="prod"`,
+			expected: []paramPair{{Name: "dir", Value: `C:\`}, {Name: "env", Value: "prod"}},
+		},
+		{
+			name:     "MultipleTrailingBackslashesBeforeNextQuotedParam",
+			input:    `a="\\\\" b="ok"`,
+			expected: []paramPair{{Name: "a", Value: `\\`}, {Name: "b", Value: "ok"}},
+		},
+		{
+			name:     "EscapedBackslashAndEscapedQuote",
+			input:    `a="\\\"" b="ok"`,
+			expected: []paramPair{{Name: "a", Value: `\"`}, {Name: "b", Value: "ok"}},
+		},
 	}
 
 	for _, tt := range tests {

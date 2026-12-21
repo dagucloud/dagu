@@ -18,8 +18,10 @@ Use dagu_change with mode=preview before mode=apply when editing DAG YAML, DAG d
 Use dagu_execute for start, enqueue, retry, and stop. retry and stop are actions inside dagu_execute.
 When a run waits for a person, dagu_execute action=approve, reject, or push_back decides the waiting step that dagu_read target=run lists.
 To add a worker on another host, an admin uses dagu_execute action=add_worker, first without address; dagu://reference/execute-tool gives the steps.
+To upgrade Dagu, an admin reads dagu_read target=upgrade, then calls dagu_execute action=upgrade.
 MCP Apps hosts can render run-related dagu_read and dagu_execute results in Dagu's interactive run inspector.
-To follow a run to completion, pass wait=true to dagu_execute, or read the returned dagu://runs/... resource, or subscribe to it to receive a resource update notification when the run reaches a terminal state or stops at a waiting checkpoint.
+When git sync is on, a dagu_change apply returns the git items it changed; dagu_sync action=publish commits them, and dagu_read target=sync lists what is not synced.
+To follow a run, call dagu_watch with the run and the version of its last result as since: it returns when the run or one of its steps changes, as when a child run that a step calls ends or waits for a person. To wait for a run's end, pass wait=true to dagu_execute, or subscribe to the returned dagu://runs/... resource to receive a resource update notification when the run reaches a terminal state or stops at a waiting checkpoint.
 When Dagu misbehaves or its errors or references mislead, read dagu_read target=reference name=feedback before drafting an issue.`
 
 const issuesURL = "https://github.com/dagucloud/dagu/issues"
@@ -113,20 +115,24 @@ Authoring rules:
 			description: "The compact Dagu MCP tool surface.",
 			text: `# Dagu MCP tools
 
-The server intentionally exposes three tools.
+The server intentionally exposes five tools.
 
-- dagu_read: read DAGs, DAG specs, DAG default profiles, Wiki pages, skills, DAG-runs, logs, list views, node inventories, connections, and reference resources.
+- dagu_read: read DAGs, DAG specs, DAG default profiles, Wiki pages, skills, DAG-runs, failure diagnosis, logs, list views, the state of a Dagu upgrade, node inventories, connections, and reference resources.
 - dagu_change: preview or apply DAG YAML, DAG default profile, workspace-aware Wiki, and skill changes.
-- dagu_execute: start, enqueue, retry, or stop a DAG-run, approve, reject, or push back a step that waits for a person, or add a worker on another host.
+- dagu_execute: start, enqueue, retry, or stop a DAG-run, approve, reject, or push back a step that waits for a person, add a worker on another host, or upgrade Dagu.
+- dagu_watch: wait until a DAG-run, a child run, a DAG, or a DAG's YAML changes, instead of polling dagu_read.
+- dagu_sync: publish changes to the git sync repository in one commit, pull the branch, or discard local changes.
 
 Detailed tool references:
 
 - dagu://reference/read-tool: dagu_read inputs, targets, URI mode, query parameters, outputs, and errors.
 - dagu://reference/change-tool: dagu_change preview and apply contract for DAG YAML, DAG profiles, Wiki, and skill changes.
-- dagu://reference/execute-tool: dagu_execute start, enqueue, retry, stop, approve, reject, push_back, and add_worker contract.
+- dagu://reference/execute-tool: dagu_execute start, enqueue, retry, stop, approve, reject, push_back, add_worker, and upgrade contract.
+- dagu://reference/watch-tool: dagu_watch inputs, versions, waiting, outputs, and errors.
+- dagu://reference/sync-tool: dagu_sync revisions, publish, pull, discard, conflicts, and errors.
 - dagu://reference/apps: interactive run inspector behavior for MCP Apps hosts.
 
-Use dagu_execute action=retry with name and dagRunId for retry. Use action=stop with name and dagRunId for stop. Use action=start or action=enqueue with targetType=dag for a stored DAG, or targetType=inline_spec with spec for an ad hoc run. Use action=approve, reject, or push_back with name, dagRunId, stepName, and the attemptId read from the run to decide a step waiting for a person.`,
+Use dagu_execute action=retry with name and dagRunId for retry. Add stepName and the owning subDAGRunId to target a nested step, or dryRun=true to preview a step retry. Use action=stop with name and dagRunId for stop. Use action=start or action=enqueue with targetType=dag for a stored DAG, or targetType=inline_spec with spec for an ad hoc run. Use action=approve, reject, or push_back with name, dagRunId, stepName, and the attemptId read from the run to decide a step waiting for a person.`,
 		},
 		{
 			topic:       "apps",
@@ -159,12 +165,12 @@ Addressing:
 
 Fields:
 
-- target: required in target mode. Values are references, reference, dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, skills, skill, skill_file, runs, run, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, connections, and connection.
-- name: DAG name, node name, connection name, or reference topic name. Required for dag, dag_spec, dag_profile, run, run_logs, step_log, foreach_items, foreach_item, node, and connection. Optional for reference; defaults to authoring. Forbidden for references, dags, runs, nodes, inventories, and connections. For skill and skill_file, the skill name, which they require; skills takes none.
-- dagRunId: required for run, run_logs, step_log, foreach_items, and foreach_item. Forbidden for other targets.
+- target: required in target mode. Values are references, reference, dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, skills, skill, skill_file, sync, sync_item, runs, run, diagnose, run_logs, step_log, foreach_items, foreach_item, upgrade, nodes, node, inventories, connections, and connection.
+- name: DAG name, node name, connection name, or reference topic name. Required for dag, dag_spec, dag_profile, run, diagnose, run_logs, step_log, foreach_items, foreach_item, node, and connection. Optional for reference; defaults to authoring. Forbidden for references, dags, runs, upgrade, nodes, inventories, and connections. For skill and skill_file, the skill name, which they require; skills takes none.
+- dagRunId: required for run, diagnose, run_logs, step_log, foreach_items, and foreach_item. Forbidden for other targets.
 - subRunId: optional child DAG-run ID for run, run_logs, step_log, foreach_items, and foreach_item. The name and dagRunId fields identify its root run.
 - stepName: required for step_log, foreach_items, and foreach_item. Forbidden for other targets.
-- item: foreach item path. Required for foreach_item; optional for step_log together with bodyStepName. A top-level item is its index; an item of a nested foreach is the foreachParent its body step reports, a dot, and the index, such as 2.inner.0.
+- item: foreach item path. Required for foreach_item; optional for step_log together with bodyStepName. A top-level item is its index; an item of a nested foreach is the foreachParent its body step reports, a dot, and the index, such as 2.inner.0. For sync_item, the git sync item ID, which it requires.
 - bodyStepName: body step inside a foreach item for step_log. Requires item. Forbidden for other targets.
 - query: URL query string without a leading question mark. Allowed for dags, wiki, runs, run_logs, step_log, foreach_items, nodes, and connections.
 - workspace: all, default, or a workspace name. Optional for wiki, wiki_search, and dag_search; omitted means all accessible workspaces. Required for wiki_page, where all is not allowed. For connections and connection, global (when omitted; the connections of DAGs without a workspace label) or a workspace name; default is not accepted.
@@ -172,8 +178,8 @@ Fields:
 - password: optional for workbook, the password of a protected workbook. Forbidden for other targets. It is not recorded in the audit log.
 - search: search text. Required for wiki_search and dag_search.
 - prefix: Wiki page path prefix without .md. Optional for wiki and wiki_search.
-- cursor: opaque cursor returned by the same search target. Optional for wiki_search and dag_search.
-- limit: maximum number of results from 1 to 50. Optional for wiki_search and dag_search; defaults to 20.
+- cursor: opaque cursor returned by the same target. Optional for wiki_search, dag_search, and sync.
+- limit: maximum number of results from 1 to 50. Optional for wiki_search and dag_search, where it defaults to 20, and for sync, where it defaults to 50.
 - uri: dagu:// resource URI for URI mode.
 
 Targets:
@@ -194,10 +200,14 @@ Targets:
 - skill_file reads the text of one file of a skill, such as references/guide.md, with the hash of the skill. A file that is not UTF-8 text is refused.
 - runs lists DAG-runs.
 - run reads one DAG-run. With subRunId, it reads the child run under the identified root run. A finished run carries its step outputs under outputs (bounded; see outputsOmitted and outputsError), so read the run before digging through step logs for a result. A run that failed before any step started carries the reason under error.
+- diagnose reads a root run and the child runs under its failed, rejected, and aborted steps in one call. Use name and dagRunId (or latest). failures and aborts list where each branch ended, with the path of steps from the root, the recorded error, and a logUri to read with step_log or run_logs. gaps lists child runs that could not be read. When truncated is true, the lists can be incomplete.
+- sync reads the git sync state of the namespace: enabled, repository, branch, summary, counts, lastSyncAt, lastSyncCommit, lastError, and pendingPath, and one page of the items that are not synced, in ID order, each with id, kind, status, and revision. nextCursor continues the page. While git sync is off, data has enabled=false alone.
+- sync_item reads one git sync item by ID: status, revision, local and remote text, base for a conflict (the version both sides started from, when the server can read it), remoteCommit, remoteAuthor, and remoteMessage. A binary item has localSize and remoteSize instead of text. Pass its revision to dagu_sync.
 - run_logs reads scheduler and step log metadata.
 - step_log reads stdout and stderr for one DAG-run step. With subRunId, it reads a child-run step. With item and bodyStepName, it reads one body step of a foreach item. Use the stream, tail, head, offset, and limit query parameters to bound the returned lines; without positioning parameters the last 1000 lines are returned.
 - foreach_items lists the items a foreach step expanded to, with total, counts per status, and one page of items sorted failed first. A run's step entry links here through foreachUri. Use status to keep one status, page and perPage to page, and parent to list the items of a nested foreach body step.
 - foreach_item reads one foreach item: its status, error, and each body step with status, timestamps, error, hasStdout, hasStderr, and for a nested foreach body step the foreachParent to pass to foreach_items.
+- upgrade, admin only, reads whether this Dagu can upgrade itself and how far an upgrade got: available, unavailableReason (why it cannot, and how to update this install instead), currentVersion, latestVersion (from the last update check, when known), restartStopsRuns (the restart also ends runs in progress), state (idle, downloading, installing, restarting, or failed), targetVersion, downloadedBytes, totalBytes, and error. dagu_execute action=upgrade starts the upgrade.
 - nodes lists nodes in name order, one page at a time: inventory nodes, with each inventory's defaults applied, have kind ssh, name, inventory, host, port, user, auth, labels, timeout, disabled, and the other connection settings; workers that set worker.id have kind worker, name, host, labels, online, and lastSeenAt. auth holds key paths and secret names, never secret values.
 - node reads one node by name, compared without case.
 - inventories lists every inventory with its id, name, description, nodeCount, and version.
@@ -277,6 +287,7 @@ Output:
 - A valid upsert with profile-scoped schedules includes warning code profile_scoped_schedule_requires_default and the sorted profile names. Set a matching effective default with set_dag_profile when the schedule should be active.
 - Wiki output has workspace, path, valid, applied, and wikiPageUri when the target is a page. docUri remains as a compatibility alias.
 - Skill output has skillName, path for a file, valid, and applied. An upsert also has created, updated, and the errors and warnings of the content; valid is false when an error refuses it. After an apply that writes a file, skill holds the new hash of the skill, and its valid, errors, and warnings: a step refuses a skill that is not valid.
+- While git sync is on, an apply of a DAG, Wiki, or skill change has git.items: each git sync item the change wrote or removed that is not synced, with id, revision, and status. A rename lists the old item as missing with revision deleted and the new one as untracked or modified. Pass the items to dagu_sync action=publish to commit them. git.error says why the items could not be read, such as git sync being busy with a pull; the change itself was applied. Profile changes and previews have no git field.
 
 Errors:
 
@@ -294,13 +305,13 @@ Errors:
 			description: "Detailed dagu_execute input, output, and error reference.",
 			text: `# dagu_execute reference
 
-Purpose: control DAG execution through start, enqueue, retry, and stop actions, decide steps that wait for a person through approve, reject, and push_back, and add a worker on another host through add_worker.
+Purpose: control DAG execution through start, enqueue, retry, and stop actions, decide steps that wait for a person through approve, reject, and push_back, add a worker on another host through add_worker, and upgrade Dagu through upgrade.
 
 Fields:
 
-- action: required. Values are start, enqueue, retry, stop, approve, reject, push_back, and add_worker.
+- action: required. Values are start, enqueue, retry, stop, approve, reject, push_back, add_worker, and upgrade.
 - targetType: dag, inline_spec, or run. Defaults to run for retry, stop, approve, reject, and push_back, inline_spec when spec is present, otherwise dag.
-- name: DAG name. Required for every action except add_worker, including inline runs.
+- name: DAG name. Required for every action except add_worker and upgrade, including inline runs.
 - spec: inline DAG YAML for start or enqueue with targetType=inline_spec; otherwise invalid.
 - dagRunId: DAG-run identifier. Required for retry, stop, approve, reject, and push_back. Optional override for start and enqueue.
 - params: run parameters for start and enqueue, as a JSON object or a JSON-encoded string.
@@ -311,8 +322,9 @@ Fields:
 - labels: labels for start and enqueue, each key=value or key-only. For add_worker, worker labels put into the commands, each key or key=value as a worker accepts at start: a key holds only letters, digits, -, _, and ., a value only those and /, each key once, and not os or arch. A refusal names a label by its position.
 - targetNodes: for start and enqueue, the nodes the run is narrowed to. Its steps with nodes, and those of its child runs, run only on listed nodes; a step none of whose nodes is listed is skipped without blocking later steps, and a run whose list leaves every such step without a node fails. A node: required DAG needs exactly one node and runs bound to it, on that worker for a worker node. Each name must be a node, inventory or worker.
 - stepName: optional step name for retry. Required for approve, reject, and push_back: the waiting step to decide.
-- includeDownstream: when true, retry the selected step and every reachable descendant. Requires stepName.
-- subDAGRunId: for approve, reject, and push_back, the sub-DAG run that owns the waiting step when it runs inside a sub-DAG run of dagRunId.
+- includeDownstream: when true, retry the selected step and every reachable descendant in the run that owns that step. Requires stepName.
+- subDAGRunId: for retry, approve, reject, and push_back, the child DAG run of dagRunId that owns stepName. For retry, it may be nested at any depth and requires stepName. Keep name and dagRunId set to the root run.
+- dryRun: for retry with stepName, preview the impact without starting a retry. Omit wait. Also used for backfill and backfill_resume.
 - inputs: object for approve and push_back. An approval gate takes string values for the names its input list declares; a human task takes its form values on approve and its push-back feedback on push_back.
 - reason: optional reason for reject.
 - attemptId: for approve, reject, and push_back, the attemptId from the run details the decision is based on. When the run has moved to another attempt, the decision is refused with conflict.
@@ -324,34 +336,86 @@ Action behavior:
 
 - start runs a stored DAG when targetType=dag and runs an inline spec when targetType=inline_spec.
 - enqueue enqueues a stored DAG or inline spec.
-- retry retries an existing DAG-run and may target a step with stepName, optionally including downstream steps.
+- retry retries an existing DAG-run and may target a root or child step with stepName. A child retry re-enters the ancestor invocation steps and reuses the other parallel child runs. includeDownstream applies inside the target run.
 - stop stops an existing DAG-run.
 - approve, reject, and push_back decide a step that dagu_read target=run reports as waiting with approval or humanTask. For an approval gate, approve lets the step continue with inputs, reject rejects it with reason, and push_back sends it back for re-execution with inputs as feedback. For a human task, approve completes it and push_back pushes it back; human tasks cannot be rejected.
-- Fields unsupported by an action are invalid. params, singleton, noReuse, profile, and targetNodes apply only to start and enqueue; labels only to start, enqueue, and add_worker; queue only to enqueue; includeDownstream only to retry; stepName only to retry, approve, reject, and push_back; subDAGRunId and attemptId only to approve, reject, and push_back; inputs only to approve and push_back; reason only to reject.
+- Fields unsupported by an action are invalid. params, singleton, noReuse, profile, and targetNodes apply only to start and enqueue; labels only to start, enqueue, and add_worker; queue only to enqueue; includeDownstream only to retry; stepName only to retry, approve, reject, and push_back; subDAGRunId only to retry, approve, reject, and push_back; attemptId only to approve, reject, and push_back; inputs only to approve and push_back; reason only to reject.
 - add_worker is admin only and takes only address, reusable, expiresIn, and labels. It walks through Add worker as the Workers section of System status does:
   1. Call it without address. coordinators lists each coordinator with ready, its report, and, when not ready, changes or error and errorReason to show the user. Each change needs a restart of the coordinator; call add_worker again after it. notes hold reminders that apply even when ready, such as publishing the port of a container.
   2. Ask the user for the address workers dial. addressOptions.initial is the address of the last invite or coordinator.advertise; addressOptions.suggestions are the coordinators' own addresses. In a container there are none, and addressOptions.note says to ask for the address of the machine that runs it. Never fill in a host name the result does not give.
   3. Call it with address, reusable, and labels. Once every coordinator is ready, it creates the invite and returns inviteId, invite, kind, expiresAt when the invite expires, and commands: linux and docker, and kubernetes (a manifest) for a reusable invite only, since a new pod has no certificate. The container commands use the image of this server's release; a development build has no published image, so commands has only linux and imageUnavailable says why. While a coordinator is not ready, it creates nothing and returns step 1 again.
+- upgrade is admin only and takes no other field. Ask the user before calling it. It upgrades Dagu to the latest stable release, as Update now in the web UI does, when this is a binary install run by its installer's service with allow_web_upgrade on. Read dagu_read target=upgrade first: it shows currentVersion and latestVersion, and unavailableReason when the install cannot upgrade itself. Dagu exits once the new binary is installed and its service restarts it, which ends the MCP session. Runs in progress keep running, unless restartStopsRuns is true: then tell the user that the restart ends them before upgrading; https://docs.dagu.sh/server-admin/upgrades#keep-runs-across-restarts shows how to keep them. Follow the upgrade with dagu_read target=upgrade. Reads fail while Dagu restarts, and the restart may come before a read shows state restarting: read again once Dagu answers, and compare currentVersion with the version before the upgrade. A failed upgrade has state failed and error; the previous binary stays in place unless error says restoring it failed, which needs repair on the host.
 - The docker command mounts the volume dagu-worker. For a second worker on the same host, change the volume name, since two workers cannot share one.
 - Only the add_worker result that creates the invite contains it. Show it to the user once; no later read returns it. A worker that joins with it lists its inviteId.
 - With wait=true, the call returns once the run reaches a terminal state, stops at a waiting checkpoint, or the timeout elapses. A run stopped at a checkpoint has completed=false and reports each waiting step under run.steps as humanTask or approval with its prompt; resolve them to resume the run. On timeout the run keeps executing and the output has completed=false.
 
 Output:
 
-- For every action except add_worker, successful result text begins with Dagu execute action completed, and structured output has action, targetType, dagName, dagRunId, and references.
-- When a run is identified, output includes runUri and logsUri. Without wait, it also includes subscribe guidance.
+- For every action except add_worker and upgrade, successful result text begins with Dagu execute action completed, and structured output has action, targetType, dagName, dagRunId, and references.
+- When a run is identified, output includes runUri and logsUri. Without wait, execution calls also include subscribe guidance.
+- A targeted retry returns stepName and subDAGRunId when provided. A preview also returns dryRun=true and retryPlan in root-to-target order. Each entry has dagName, dagRunId, attemptId, rerunSteps (steps reset for execution), preservedSteps (existing step results or state carried forward), pendingSteps (unstarted steps that may still run when ready), and reusedSubDAGRunIds (parallel siblings reused at that invocation). The plan reflects persisted state. A preview returns conflict when a child definition has changed or cannot be verified, including an external definition resolved on a distributed worker. Runtime conditions and changes since the preview can affect execution. Build DAGs with includeDownstream require runtime path resolution and cannot be previewed with that option.
 - approve, reject, and push_back output also has stepName, subDAGRunId when given, and, without wait, the run status and statusLabel observed after the decision.
 - With wait=true, output has completed plus the last observed status and statusLabel, and a completed run includes the run detail summary under run with per-step statuses, errors, and the run's outputs.
 - add_worker output has action, ready, coordinators, addressOptions, and references, and once it creates the invite also inviteId, invite, kind, expiresAt when the invite expires, commands, and imageUnavailable on a development build.
+- upgrade output has action, references, and upgrade, the same object as dagu_read target=upgrade returns, as it is when the call returns: usually state downloading, or failed when the release could not be found.
 
 Errors:
 
 - invalid_tool_input for missing fields, unknown action, unsupported targetType, or malformed input, when reject targets a human task, or when inputs do not fit the waiting step.
-- unauthorized when the caller cannot perform the requested execution operation, such as add_worker by a non-admin.
+- unauthorized when the caller cannot perform the requested execution operation, such as add_worker or upgrade by a non-admin.
 - resource_not_found when the named DAG, DAG-run, or step does not exist. A misspelled stored-DAG name carries close existing names under details.didYouMean.
-- conflict when every coordinator runs an earlier Dagu release without worker invites or refuses to create one, when a singleton run is already running or queued, when a DAG with a restart_policy has an active run, when the step to decide is not waiting for a person, or when attemptId differs from the run's current attempt, which details.attemptId reports.
+- conflict when every coordinator runs an earlier Dagu release without worker invites or refuses to create one, when a singleton run is already running or queued, when a DAG with a restart_policy has an active run, when the step to decide is not waiting for a person, or when attemptId differs from the run's current attempt, which details.attemptId reports. upgrade returns conflict when this install cannot upgrade itself, with the reason in message, or while an upgrade runs.
 - resource_unavailable when no coordinator is running or reachable, or the server lacks the peer token, for add_worker; resource_unavailable or internal_error for other runtime failures.
 - An add_worker error carries reason, a stable name such as no_coordinator, older_coordinator, coordinator_refused, coordinator_conflict, or retry_later, when the REST API gives one; after retry_later, call again shortly. Branch on reason, not message.`,
+		},
+		{
+			topic:       "watch-tool",
+			uri:         "dagu://reference/watch-tool",
+			name:        "dagu_mcp_watch_tool_reference",
+			title:       "Dagu MCP watch tool",
+			description: "Detailed dagu_watch input, output, and error reference.",
+			text: `# dagu_watch reference
+
+Purpose: wait until a dagu_read result changes, instead of polling dagu_read.
+
+Fields:
+
+- target: run, dag, or dag_spec, read as dagu_read reads it. Omit with uri.
+- name: DAG name. Required with target.
+- dagRunId: for run, the DAG-run ID of the run, or of the root run of subRunId. latest is refused: watch the run it names.
+- subRunId: for run, a child run under the root run that name and dagRunId identify.
+- uri: instead of target and its fields, the dagu:// URI of a run (dagu://runs/{name}/{dagRunId}), a child run (dagu://runs/{name}/{dagRunId}/sub/{subRunId}), or a DAG spec (dagu://dags/{name}/spec). Watch a DAG with target=dag.
+- since: the version of an earlier dagu_watch result.
+- waitTimeoutSeconds: maximum seconds to wait, from 1 to 300. Defaults to 60.
+
+Behavior:
+
+- The call reads the target as dagu_read does. When since is omitted or differs from the version of the result, it returns the result at once.
+- Otherwise it waits. Each time the server's live updates report that the target may have changed, it reads the target again, and it returns as soon as the version differs from since. At the timeout it returns changed=false.
+- version identifies a result: equal results have equal versions. Pass the version of the last result as since to wait for the next change.
+- Reads of one call start at least one second apart. At the timeout, a call whose live updates reported a possible change since its last read reads the target once more.
+- A run's result holds the states of its own steps, not of its child runs. A step that calls a child run changes once that child run as a whole ends or waits for a person: a child run that keeps other steps running does so only after they end, and a parallel step only once all its child runs have.
+- To follow a child run's own steps, watch it with subRunId.
+
+Output:
+
+- A result that changed is the dagu_read output, with target, data, references, and uri, plus changed=true and version. A call without since returns changed=true.
+- At the timeout, output has changed=false and version, and the target, uri, and references of the dagu_read output, without data.
+
+Errors:
+
+- invalid_tool_input for malformed or unknown fields, a dagRunId of latest, library, or a waitTimeoutSeconds outside 1 to 300.
+- unsupported_read_target for a target other than run, dag, and dag_spec, and unsupported_resource for a URI other than that of a run, a child run, or a DAG spec.
+- resource_not_found and the other dagu_read errors when the read fails.
+- resource_unavailable when live updates cannot follow the target, as while the server shuts down or after the namespace became unavailable.`,
+		},
+		{
+			topic:       "sync-tool",
+			uri:         "dagu://reference/sync-tool",
+			name:        "dagu_mcp_sync_tool_reference",
+			title:       "Dagu MCP sync tool",
+			description: "Detailed dagu_sync input, output, and error reference.",
+			text:        syncToolReference,
 		},
 		{
 			topic:       "notifications",
@@ -365,7 +429,7 @@ dagu_execute returns resource links for the DAG-run and logs when a run can be i
 
 Clients that support MCP resource subscriptions can subscribe to the dagu://runs/{name}/{dagRunId} resource. Dagu sends a resource update notification when the run reaches a terminal state: success, failed, aborted, partial success, or rejected. Dagu also notifies when the run stops at a waiting checkpoint, and keeps watching so the later terminal state is notified too.
 
-Clients without resource subscription support have two options: pass wait=true to dagu_execute to wait for the result inside the tool call, or poll dagu_read target=run with the same name and dagRunId.`,
+Clients without resource subscription support have two options: pass wait=true to dagu_execute to wait for the result inside the tool call, or call dagu_watch target=run with the same name and dagRunId, which returns at each change of the run.`,
 		},
 		{
 			topic:       "feedback",
@@ -422,82 +486,86 @@ func referenceByTopic(topic string) (referenceResource, bool) {
 	return referenceResource{}, false
 }
 
-// promptProject returns the project a prompt names while projects are on,
+// promptNamespace returns the namespace a prompt names while namespaces are on,
 // and the text that passes it to a tool call.
-func promptProject(req *mcpsdk.GetPromptRequest, projects bool) (projectRef, string) {
-	if !projects {
-		return projectRef{}, ""
+func promptNamespace(req *mcpsdk.GetPromptRequest, namespaces bool) (namespaceRef, string) {
+	if !namespaces {
+		return namespaceRef{}, ""
 	}
-	ref := projectRef{name: strings.TrimSpace(req.Params.Arguments[fieldProject])}
+	name := req.Params.Arguments[fieldNamespace]
+	if name == "" {
+		name = req.Params.Arguments[legacyFieldNamespace]
+	}
+	ref := namespaceRef{name: strings.TrimSpace(name)}
 	if ref.name == "" {
 		return ref, ""
 	}
-	return ref, ", project=" + ref.name
+	return ref, ", namespace=" + ref.name
 }
 
-func promptCreateDAG(req *mcpsdk.GetPromptRequest, projects bool) *mcpsdk.GetPromptResult {
+func promptCreateDAG(req *mcpsdk.GetPromptRequest, namespaces bool) *mcpsdk.GetPromptResult {
 	goal := strings.TrimSpace(req.Params.Arguments["goal"])
 	if goal == "" {
 		goal = "Create a Dagu DAG from the user's request."
 	}
-	_, project := promptProject(req, projects)
-	return promptResult("Create a Dagu DAG", "Use dagu://reference/authoring. Draft a YAML spec for this goal: "+goal+"\n\nCall dagu_change with mode=preview"+project+" first. Apply only when the user wants the file written.")
+	_, namespace := promptNamespace(req, namespaces)
+	return promptResult("Create a Dagu DAG", "Use dagu://reference/authoring. Draft a YAML spec for this goal: "+goal+"\n\nCall dagu_change with mode=preview"+namespace+" first. Apply only when the user wants the file written.")
 }
 
-func promptEditDAG(req *mcpsdk.GetPromptRequest, projects bool) *mcpsdk.GetPromptResult {
+func promptEditDAG(req *mcpsdk.GetPromptRequest, namespaces bool) *mcpsdk.GetPromptResult {
 	name := strings.TrimSpace(req.Params.Arguments["name"])
 	change := strings.TrimSpace(req.Params.Arguments["change"])
 	if change == "" {
 		change = "Apply the requested DAG edit."
 	}
-	ref, project := promptProject(req, projects)
-	return promptResult("Edit a Dagu DAG", "Read "+ref.scopeURI(dagSpecURI(name))+", make only this change: "+change+"\n\nValidate with dagu_change mode=preview"+project+". Apply only when the user wants the edit written.")
+	ref, namespace := promptNamespace(req, namespaces)
+	return promptResult("Edit a Dagu DAG", "Read "+ref.scopeURI(dagSpecURI(name))+", make only this change: "+change+"\n\nValidate with dagu_change mode=preview"+namespace+". Apply only when the user wants the edit written.")
 }
 
 // promptWikiPage returns the URI of the page a Wiki prompt names, and the
-// text that passes its workspace or project to dagu_change.
-func promptWikiPage(req *mcpsdk.GetPromptRequest, projects bool) (string, string) {
+// text that passes its workspace or namespace to dagu_change.
+func promptWikiPage(req *mcpsdk.GetPromptRequest, namespaces bool) (string, string) {
 	path := strings.TrimSpace(req.Params.Arguments["path"])
-	if projects {
-		ref, project := promptProject(req, projects)
-		space := wikiSpace{name: ref.projectName(), project: true}
-		return space.pageURI(space.name, path), strings.TrimPrefix(project, ", ") + ", path=" + path
+	if namespaces {
+		ref, namespace := promptNamespace(req, namespaces)
+		space := wikiSpace{name: ref.namespaceName(), namespace: true}
+		return space.pageURI(space.name, path), strings.TrimPrefix(namespace, ", ") + ", path=" + path
 	}
 	workspace := strings.TrimSpace(req.Params.Arguments["workspace"])
 	return wikiPageURI(workspace, path), "workspace=" + workspace + ", path=" + path
 }
 
-func promptCreateWikiPage(req *mcpsdk.GetPromptRequest, projects bool) *mcpsdk.GetPromptResult {
+func promptCreateWikiPage(req *mcpsdk.GetPromptRequest, namespaces bool) *mcpsdk.GetPromptResult {
 	goal := strings.TrimSpace(req.Params.Arguments["goal"])
 	if goal == "" {
 		goal = "Create the Wiki page requested by the user."
 	}
-	_, fields := promptWikiPage(req, projects)
+	_, fields := promptWikiPage(req, namespaces)
 	return promptResult(
 		"Create a Dagu Wiki page",
 		"Draft Markdown for this goal: "+goal+"\n\nCall dagu_change with mode=preview, type=upsert_wiki_page, "+strings.TrimPrefix(fields, ", ")+", and content set to the complete drafted Markdown. Apply only when the user wants the page written.",
 	)
 }
 
-func promptEditWikiPage(req *mcpsdk.GetPromptRequest, projects bool) *mcpsdk.GetPromptResult {
+func promptEditWikiPage(req *mcpsdk.GetPromptRequest, namespaces bool) *mcpsdk.GetPromptResult {
 	change := strings.TrimSpace(req.Params.Arguments["change"])
 	if change == "" {
 		change = "Apply the requested Wiki page edit."
 	}
-	uri, fields := promptWikiPage(req, projects)
+	uri, fields := promptWikiPage(req, namespaces)
 	return promptResult(
 		"Edit a Dagu Wiki page",
 		"Read "+uri+", preserve unrelated content, and make only this change: "+change+"\n\nCall dagu_change with mode=preview, type=upsert_wiki_page, "+strings.TrimPrefix(fields, ", ")+", and content set to the complete edited Markdown. Apply only when the user wants the edit written.",
 	)
 }
 
-func promptDebugRun(req *mcpsdk.GetPromptRequest, projects bool) *mcpsdk.GetPromptResult {
+func promptDebugRun(req *mcpsdk.GetPromptRequest, namespaces bool) *mcpsdk.GetPromptResult {
 	name := strings.TrimSpace(req.Params.Arguments["name"])
 	dagRunID := strings.TrimSpace(req.Params.Arguments["dagRunId"])
-	ref, project := promptProject(req, projects)
+	ref, namespace := promptNamespace(req, namespaces)
 	runURI := ref.scopeURI(runURI(name, dagRunID))
 	logsURI := ref.scopeURI(runLogsURI(name, dagRunID))
-	return promptResult("Debug a Dagu run", "Read "+runURI+" and "+logsURI+". Identify the failing step, summarize the likely cause, and propose the smallest next action. Use dagu_execute action=retry or action=stop"+project+" only when the user asks for it.")
+	return promptResult("Debug a Dagu run", "Read "+runURI+" and "+logsURI+". Identify the failing step, summarize the likely cause, and propose the smallest next action. Use dagu_execute action=retry or action=stop"+namespace+" only when the user asks for it.")
 }
 
 func promptResult(description, text string) *mcpsdk.GetPromptResult {
@@ -509,3 +577,51 @@ func promptResult(description, text string) *mcpsdk.GetPromptResult {
 		}},
 	}
 }
+
+// syncToolReference is the dagu_sync reference topic.
+const syncToolReference = `# dagu_sync reference
+
+Purpose: publish the git sync changes of DAGs, Wiki pages, and skills in one commit, pull the branch, or discard local changes.
+
+Items and revisions:
+
+- A git sync item is one file the repository tracks, named by its ID: a DAG is its name, such as etl; a Wiki page is wiki/ and its path, such as wiki/runbook; a skill file is skills/, the skill, and the file, such as skills/review/SKILL.md.
+- A revision names the content of an item as it was read: an apply of dagu_change returns them under git.items, and dagu_read target=sync and target=sync_item return them too. A missing item has the revision deleted.
+- Each call lists items with the revision you read. When a file changed since then, the call is refused with stale_revision and changes nothing.
+
+Fields:
+
+- action: publish, pull, or discard. Required.
+- mode: preview (default) or apply. preview changes nothing.
+- items: for publish and discard, 1 to 500 objects of id and revision. A publish of an item in conflict adds resolves, the remoteCommit of the conflict you merged with. status and kind are ignored, so the items of dagu_change git.items and dagu_read target=sync pass as they are. pull takes none.
+- message: for publish, the commit message. The server appends a Dagu-Actor trailer that names the caller and a Dagu-Via trailer that names the client; the message may not hold them.
+
+Behavior:
+
+- publish commits every listed item in one commit and pushes it, or changes nothing. A modified or untracked item is written and a missing item is deleted, so the old and new items of a rename go in one commit. An item that matches the branch is left out, and when every item does no commit is made.
+- Items not listed stay as they are, even when they changed too.
+- publish preview returns the commit message with its trailers, each item with its operation, a unified diff, cut at 64 KiB with diffTruncated, where an item over 256 KiB on either side is named with its sizes, and remote: commit, behind (whether the branch has commits the clone lacks), and changedItems (listed items those commits change). remoteError replaces remote when the remote cannot be read.
+- A publish is refused with remote_ahead when the branch has commits the clone lacks. Pull, settle any conflicts, and send the call again.
+- A conflict publishes only with resolves equal to its current remoteCommit: read it with dagu_read target=sync_item, write the merge with dagu_change, and publish the new revision with resolves. A conflict with no resolves is refused, and so is resolves on an item without a conflict.
+- pull applies the branch as the git sync page does. While publishing is on, it keeps local deletions, as it keeps local edits: a deleted item stays missing, and becomes a conflict when the branch changed it. While publishing is off, it writes a deleted item's file back. Its preview lists the items a pull would change and which of them would conflict with local edits or deletions, and inventoriesChange=true when the pull would also make the node inventories match the branch's inventory file; before the first pull it reports firstPull=true instead.
+- discard restores each item from the branch: a modified item to the version synced last, a conflict to the remote version, a missing item back to its file. An untracked item has no branch version and is refused; delete it with dagu_change. discard preview shows what each item would become.
+- publish and discard need the right to write DAGs, as the git sync page does; pull needs the right to pull. Each publish, pull, and discard enters the audit log, with the commit of a publish.
+
+Output:
+
+- action, mode, applied, repository, branch, and items with id, kind, status, revision, and operation (write, delete, unchanged, or restore).
+- publish apply: committed, and when committed, commit and, for a repository on github.com, commitUrl.
+- pull apply: synced, deleted, and conflicts.
+
+Errors:
+
+- invalid_tool_input for malformed or unknown fields, a missing message, duplicate items, and resolves where it does not apply.
+- sync_off while git sync is off for the namespace, and push_off for publish while push is off.
+- pull_pending before the first pull, and while the configured sync path changed and no pull of it has finished.
+- stale_revision when a listed file changed since its revision was read. details.items lists the current status and revision of each.
+- conflict for an item in conflict without the right resolves. details carries remoteCommit, remoteAuthor, and remoteMessage.
+- remote_ahead when the branch moved: pull first.
+- push_rejected when the remote refused the push for another reason, such as a protected branch.
+- resource_not_found for an item ID that names no item.
+- resource_unavailable when the remote cannot be reached or refuses the credentials.
+- unauthorized and unauthenticated when the caller may not make the call.`

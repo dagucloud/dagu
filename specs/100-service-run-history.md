@@ -343,7 +343,7 @@ has no bucket.
 The `dagrunchanges:all` topic of the stream and `GET /dag-run-changes` give a change feed: `since`,
 `readAt` and `changes`. Each change has a `fileName` and a `changedAt`, the newest first, each file
 once. The feed lists every change of the state of a root run of a DAG that the caller can see in
-the feed's project (Spec 102), after `since` and up to `readAt`. A list reads the activity again
+the feed's namespace (Spec 102), after `since` and up to `readAt`. A list reads the activity again
 of the rows whose file has a `changedAt` at or after the `readAt` of their activity, and of the
 rows whose activity it read before `since`. It also reads a service row again 15 seconds after the
 newest bucket of its last read ends, in one request with the other service rows that are due: a

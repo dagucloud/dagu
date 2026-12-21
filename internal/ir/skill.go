@@ -22,7 +22,7 @@ const (
 // SkillEntry is one skill of a chat, agent, or harness step, as the loader
 // found it when it read and checked the folder (Spec 096). The run records
 // the entry and no content of the skill: a step reads the skill from the
-// skills directory of the run's project when it starts.
+// skills directory of the run's namespace when it starts.
 type SkillEntry struct {
 	// Name is the name of the skill folder.
 	Name string `json:"name"`

@@ -19,6 +19,7 @@ const notifications = {
   muted: [] as string[],
   mutedWorkflows: [] as string[],
   mutedWorkspaces: [] as string[],
+  updates: true,
 };
 
 // Load the bundled desktop pages with their native command boundary stubbed.
@@ -440,6 +441,7 @@ test('settings turns off the notices of one status @webkit', async ({
   await expect.poll(() => saved).toEqual([{ key: 'succeeded', on: false }]);
   await expect(succeeded).not.toBeChecked();
   await expect(page.getByRole('checkbox', { name: /^Failed/ })).toBeChecked();
+  await expect(page.getByRole('checkbox', { name: /^Updates/ })).toBeChecked();
 });
 
 // Each muted workflow and workspace has an Unmute button. From the

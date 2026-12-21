@@ -8,7 +8,7 @@ Conformance covers direct provider references declared on a DAG's `secrets:`
 field, build-time validation of that field, live resolution for the
 `env`, `file`, `aws`, and `connection` providers, and a retry that fails a step reading an
 output stored masked while it reuses outputs the step does not read. It does
-not cover the project secret registry (`ref:`-style references),
+not cover the namespace secret registry (`ref:`-style references),
 which requires a running Dagu server and its secrets management API.
 
 ## Scope
@@ -24,10 +24,10 @@ provider (`provider:` plus `key:`), independent of any registry. It covers:
 
 It does not define:
 
-- The project secret registry, its API, or `ref:`-style entries.
+- The namespace secret registry, its API, or `ref:`-style entries.
 - Live network resolution for `gcp`, `azure`, `alibaba`, `kubernetes`, or
   `vault`. Each of these providers only accepts a server address or
-  credential file through `options.*` or the project's configuration,
+  credential file through `options.*` or the namespace's configuration,
   neither of which a DAG's `secrets:` field can set dynamically (`key` and
   `options` values are used literally and are not expanded like `with:` or
   `env:` values). `vault` also falls back to the standard `VAULT_ADDR`,
@@ -170,7 +170,7 @@ Provider-specific behavior covered here:
   credential environment variables. A secret Secrets Manager reports as
   missing fails with `AWS Secrets Manager secret "<key>" was not found`.
 - `connection`: resolves `key`, a connection name, to an access token of
-  that connection in the DAG's project ([Spec 107](107-connections.md)).
+  that connection in the DAG's namespace ([Spec 107](107-connections.md)).
   `key` must be a literal connection name, which `dagu validate` checks,
   and the entry declares the connection, so the run checks it before its
   secrets resolve. The token stays valid for at least 50 minutes, or half

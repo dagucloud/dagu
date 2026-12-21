@@ -133,7 +133,7 @@ Implemented so far:
   DAG's other uses of the connection.
 - `GET /model-choices` ([REST API](#rest-api)), for whoever may edit the
   DAG and read its connections ([Permissions](#permissions)): the model
-  connections of the DAG's project, for a consumer of
+  connections of the DAG's namespace, for a consumer of
   [Choosing the Protocol](#choosing-the-protocol). A connection that
   serves none of the consumer's protocols is listed disabled, with the
   reason. Each other one lists the effort levels that the CLI accepts on
@@ -157,13 +157,13 @@ Implemented so far:
   connection through the same Add.
 - Shared key and Share on the [Connections Page](#connections-page), for
   an admin only: Add of the Connections page offers Shared key, which
-  creates the key and shares it with picked projects, or all projects;
-  a refused share keeps the key and names the projects, and a pick
+  creates the key and shares it with picked namespaces, or all namespaces;
+  a refused share keeps the key and names the namespaces, and a pick
   shares it again. The page lists the shared keys with their preset,
   origins, when the key was set, and status, and a key's dialog shows
   where it is shared, with Share, Rotate key, and Delete, which a key in
   use refuses with the connections that use it. A connection on a shared key shows the key's name, has no
-  Rotate key, and keeps Remove for a manager of its project.
+  Rotate key, and keeps Remove for a manager of its namespace.
 - The [Step Forms](#step-forms) of the visual editor, from `GET
   /model-choices`: the Agent CLI, Connection, Model, and Effort fields of
   `chat.completion`, `agent.run`, and `harness.run`; the first item of the
@@ -177,8 +177,8 @@ Implemented so far:
   DAG's own `harness` and `harnesses`, not those of the base config.
 - [Shared Keys](#shared-keys): `POST /oauth-apps` with `provider: model`,
   `PATCH /oauth-apps/{id}` for its name, key, `protocols`, and
-  `models_url`, `POST /oauth-apps/{id}/shares` with picked projects, or
-  with all projects, and `GET /oauth-apps/{id}/shares`, the share list,
+  `models_url`, `POST /oauth-apps/{id}/shares` with picked namespaces, or
+  with all namespaces, and `GET /oauth-apps/{id}/shares`, the share list,
   all admin only. A connection on the key is `connected` at once, shows
   the key's name and status, and serves the key lookup, its catalog,
   which all its connections share, Test, and `GET /model-choices`. A
@@ -212,7 +212,7 @@ its row and on Remove, and the connection of a model step in its status
   only two records per connection, and the catalog is a third.
 
 This spec extends [Spec 107: Connections](107-connections.md) with the
-provider `model`. It uses [Spec 102: Projects](102-projects.md) for
+provider `model`. It uses [Spec 102: Namespaces](102-namespaces.md) for
 ownership and base config. [Spec 059](059-chat-completion.md),
 [Spec 067](067-harness.md), and [Spec 091](091-agent-node.md) define
 the steps that use a model connection. [Spec 095](095-mcp-servers.md) and
@@ -225,7 +225,7 @@ This spec defines:
 
 - the provider `model` of a connection: its fields, credentials, status,
   and presets
-- shared keys: one key that connections in several projects use
+- shared keys: one key that connections in several namespaces use
 - the models list of a connection
 - the step keys `connection`, `model`, and `effort` of `chat.completion`,
   `agent.run`, and `harness.run`, and the keys `connection` and `model` of
@@ -250,7 +250,7 @@ This spec does not define:
   writes a key in a DAG, in a file, or in an environment variable.
 - The same keys work for `chat.completion` and for every CLI that has an
   adapter, as [CLIs](#clis) lists them.
-- An admin adds a key once, shares it with projects, and rotates it in
+- An admin adds a key once, shares it with namespaces, and rotates it in
   one place.
 - On a personal machine, an agent step runs with the CLI's own sign-in
   and no setup.
@@ -262,21 +262,21 @@ This spec does not define:
 This section is informative. The sections after it state the rules.
 
 An admin adds a provider's API key once, as a shared key, and shares it
-with projects. A manager can instead add a key that only one project
+with namespaces. A manager can instead add a key that only one namespace
 uses. A DAG author names a connection and a model, and never writes the
 key.
 
 ```mermaid
 flowchart LR
   app["Shared key openai-team<br/>server-wide, added by an admin"]
-  mgr["Manager of project A"]
-  subgraph pa["Project A"]
+  mgr["Manager of namespace A"]
+  subgraph pa["Namespace A"]
     ca["Connection openai-team<br/>no key of its own"]
     own["Connection anthropic-main<br/>its own key"]
     s1["Step<br/>connection: openai-team"]
     s2["Step<br/>connection: anthropic-main"]
   end
-  subgraph pb["Project B"]
+  subgraph pb["Namespace B"]
     cb["Connection openai-team<br/>no key of its own"]
   end
   app -- Share --> ca
@@ -328,7 +328,7 @@ A preset is a row group of [Presets](#presets). It gives one provider's
 defaults.
 
 A shared key is an app of Spec 107 with the provider `model`. It holds one
-key, and connections in several projects use it.
+key, and connections in several namespaces use it.
 
 An adapter is the part of Dagu that points one CLI at the gateway of its
 step. A CLI is a harness provider of Spec 067, such as `claude` or
@@ -343,7 +343,7 @@ The gateway, the relay, and the relay secret are as in Spec 094.
 
 ### Fields
 
-A model connection has the Spec 107 metadata fields `name`, `project`,
+A model connection has the Spec 107 metadata fields `name`, `namespace`,
 `provider`, `app`, `grant`, and `holder`, and these fields:
 
 | Field | Values and rules |
@@ -374,9 +374,9 @@ A model connection has the Spec 107 metadata fields `name`, `project`,
 
 | Credential | `grant` and `app` | Where the key is | Who adds it |
 | --- | --- | --- | --- |
-| Own key | `api_key`, no `app` | In the connection's token state, encrypted | `manager` or above in the project |
+| Own key | `api_key`, no `app` | In the connection's token state, encrypted | `manager` or above in the namespace |
 | Shared key | `api_key`, `app` names a [shared key](#shared-keys) | In the app | An admin, through Share |
-| No key | `none`, no `app` | Nowhere. Valid for a local-model preset only | `manager` or above in the project |
+| No key | `none`, no `app` | Nowhere. Valid for a local-model preset only | `manager` or above in the namespace |
 
 - A key is write-only. After a save, no route and no page shows it, or
   any value derived from it. Pages show only that a key is set, and when.
@@ -425,17 +425,17 @@ This spec adds these transitions to Spec 107, for the grants `api_key` and
 - Only an admin creates, changes, rotates, shares, or deletes a shared
   key. A rotation works while connections use the key. Only a delete
   needs the key unused.
-- Only Share attaches a shared key to a project. A connection request
+- Only Share attaches a shared key to a namespace. A connection request
   that names a `model` app is refused.
-- Share picks projects, or all projects. Dagu creates, in each picked
-  project, a connection of the app's name with the grant `api_key` and
-  that app. With all projects, a project created later gets one too.
-  Share refuses a project that already has a connection of that name, and
-  the error names the project.
+- Share picks namespaces, or all namespaces. Dagu creates, in each picked
+  namespace, a connection of the app's name with the grant `api_key` and
+  that app. With all namespaces, a namespace created later gets one too.
+  Share refuses a namespace that already has a connection of that name, and
+  the error names the namespace.
 - A connection on a shared key holds no key. It takes `preset`,
-  `protocols`, and `models_url` from the app. A manager of its project
+  `protocols`, and `models_url` from the app. A manager of its namespace
   may set its `allowed_models`, or remove it. Removing it leaves the
-  connections of other projects working.
+  connections of other namespaces working.
 - An app that a connection uses cannot be deleted, as Spec 107 states.
   The share list shows where each connection is used.
 
@@ -573,7 +573,7 @@ serves all of them with one key.
 
 | Key | Rule |
 | --- | --- |
-| `connection` | The name of a model connection of the run's project. A literal: a reference fails validation. `with.connection` and each `fallback` entry's `connection` on a provider with an adapter, the `connection` of each chat model entry, and `llm.connection` when the DAG has a step that can use it, are sources of Spec 107 [Declared Connections](107-connections.md#declared-connections) |
+| `connection` | The name of a model connection of the run's namespace. A literal: a reference fails validation. `with.connection` and each `fallback` entry's `connection` on a provider with an adapter, the `connection` of each chat model entry, and `llm.connection` when the DAG has a step that can use it, are sources of Spec 107 [Declared Connections](107-connections.md#declared-connections) |
 | `model` | A model ID of the connection, or an alias that the CLI's adapter lists. May be a `${...}` reference |
 | `effort` | `low`, `medium`, `high`, `xhigh`, or `max`. `chat.completion` keeps `thinking` of Spec 059 instead |
 
@@ -614,9 +614,9 @@ flowchart TD
   when it is one model and `llm.connection` names the same connection.
   Otherwise it fails
   validation.
-- A project's base config sets `llm` for every DAG of the project, as
-  Spec 102 [Base Config](102-projects.md#base-config) states. So
-  `llm.connection` in the base config is the project's default model.
+- A namespace's base config sets `llm` for every DAG of the namespace, as
+  Spec 102 [Base Config](102-namespaces.md#base-config) states. So
+  `llm.connection` in the base config is the namespace's default model.
   It does not configure the decision loop of an agent DAG, which keeps
   the model keys of Spec 032. A DAG's `llm` that sets `provider` or a
   model list replaces an inherited `connection` and its model, and one
@@ -633,7 +633,8 @@ flowchart TD
   `api_key_name` applies only to the entries with `provider`.
 - In `harness.run`, `connection` is a reserved key for a provider with an
   adapter, never passed as a CLI flag. A custom harness keeps it as a
-  flag, as Spec 067 states. With `connection`, the adapter handles
+  flag in an attempt without `args`, and cannot take it in one with
+  `args`, as Spec 067 [Arguments](067-harness.md#arguments) states. With `connection`, the adapter handles
   `model` and `effort`, and passes neither as a flag of its own name.
   Without it, both keep their Spec 067 behavior. Each `fallback` entry
   takes the same keys. A step whose `provider` is a reference cannot
@@ -643,7 +644,9 @@ flowchart TD
   server, such as `server` or `managed: true` for `opencode`, or
   `cloud: true` for `codex`, since Codex Cloud uses its own sign-in.
   Such a step fails with `option_conflict`. Each adapter lists such
-  options.
+  options. Dagu reads each long option in `args` by its name, and refuses
+  each short option, such as `-c`, of a CLI whose adapter lists any, since
+  it cannot tell which option a short option names.
 
 ### Choosing the Protocol
 
@@ -752,7 +755,7 @@ DeepSeek Harness (dsh) 0.3.0-rc.2, droid 1.33.0, gemini CLI 0.73.0, goose
 | `goose` | `GOOSE_PROVIDER=anthropic` with `ANTHROPIC_HOST`, or `GOOSE_PROVIDER=openai` with `OPENAI_HOST` and `OPENAI_BASE_PATH` `responses` or `chat/completions`, which keeps the protocol whatever the model ID. The secret is `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`. The openai provider also reads `GET /models` of the relay when it starts | Every `GOOSE_`, `OPENAI_`, and `ANTHROPIC_` variable, since goose reads each key of its config from a variable of the same name, and `CLAUDE_THINKING_TYPE`, `CLAUDE_THINKING_ENABLED`, and `GEMINI3_THINKING_LEVEL`, which goose reads as the thinking effort of the model. A new, empty `GOOSE_PATH_ROOT` for each attempt, so no login and no user config loads, and `GOOSE_DISABLE_KEYRING=1`, so no key of the keyring of the system loads | `--model` | None: goose sends an effort only for a model of its own catalog, so a step on a connection with `effort` fails validation with `effort_unsupported` |
 | `kilo` | A `dagu` provider in `KILO_CONFIG_CONTENT`, the only one of `enabled_providers`, with the AI SDK package of the protocol, the relay `baseURL`, and the secret as `{env:<variable>}` | Every `KILO_` variable but `KILO_PERMISSION`, `KILO_CONFIG`, `KILO_CONFIG_DIR`, and `KILO_CONFIG_CONTENT` among them; `attach` and `cloud-fork` are an `option_conflict`. `KILO_DISABLE_PROJECT_CONFIG=1`, so no project config loads. A new, empty folder for each attempt as `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, and `XDG_CACHE_HOME`, so no login, no global config, and no session of the user loads. `KILO_TELEMETRY_LEVEL=off`, `KILO_DISABLE_MODELS_FETCH=1`, and `KILO_DISABLE_AUTOUPDATE=1`, so the CLI sends no telemetry and fetches no model catalog and no update. `KILO_NO_DAEMON=1`, so the CLI runs the prompt itself and never hands it to a running daemon of the user, which has its own config and login | `--model dagu/<model>` | `--variant`: `low` to `max`, a variant of the model that the config defines with the effort option of the package: `effort` of `@ai-sdk/anthropic`, `reasoningEffort` of `@ai-sdk/openai` and `@ai-sdk/openai-compatible`, and `thinkingConfig.thinkingLevel` of `@ai-sdk/google`, since kilo ignores a variant that it does not define. `@ai-sdk/google` takes no level above `high`, so on `gemini-generate-content` the CLI accepts `low` to `high` |
 | `opencode` | A `dagu` provider in `OPENCODE_CONFIG_CONTENT`, the only one that its `policies` allow, with the provider `package` of the protocol, `@opencode/ai/providers/anthropic` or `@opencode/ai/providers/openai-compatible`, the relay `settings.baseURL`, and the secret as `settings.apiKey` `{env:<variable>}`. `--standalone`, so the CLI runs the prompt itself and never hands it to a background service of the user, which has its own config and login | Every `OPENCODE_` variable, `OPENCODE_AUTH_CONTENT`, `OPENCODE_API_KEY`, `OPENCODE_CONFIG`, and `OPENCODE_CONFIG_DIR` among them; `server` is an `option_conflict`. `OPENCODE_DISABLE_PROJECT_CONFIG=1`, so no project config or project `.opencode` folder loads. New, empty folders of the attempt as `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, and `XDG_CACHE_HOME`, so no login, no global config, and no background service of the user loads. `OPENCODE_DISABLE_CLAUDE_CODE=1`, so no `CLAUDE.md` or skill of Claude Code loads, and a permission that denies every skill, since the CLI loads the skills of `~/.agents/skills` with no switch. No web search, whose providers are outside the connection. `OPENCODE_DISABLE_MODELS_FETCH=1`, so the CLI fetches no model catalog, and `--title dagu`, so no model request names the session | `-m dagu/<model>` | `#<effort>` after the model, with the model listing that effort in `capabilities.reasoning.effort`, since opencode applies only an effort that the model lists |
-| `pi` | A `dagu` provider in a generated `models.json`, with the relay `baseUrl`, the `api` of the protocol, and the secret as `$<variable>`, and a `settings.json` that turns off the retries of the CLI. Both are in a new `PI_CODING_AGENT_DIR` for each attempt, a private folder where the CLI keeps its state and its sessions | `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`, and `PI_PACKAGE_DIR`, so no login and no user settings load; `--agent-dir` is an `option_conflict`. Project-local files, with `--no-approve`, so no project settings, extensions, packages, or project skills load. Instruction files such as `AGENTS.md`, with `--no-context-files`, and the skills of the user, with `--no-skills` | `--provider dagu --model <model>` | `--thinking`: `low` to `max`, with the model marked as one that reasons and that maps `xhigh` and `max`, since pi applies a level only to such a model, and those two only when it maps them |
+| `pi` | A `dagu` provider in a generated `models.json`, with the relay `baseUrl`, the `api` of the protocol, and the secret as `$<variable>`, and a `settings.json` that turns off the retries of the CLI. Both are in a new `PI_CODING_AGENT_DIR` for each attempt, a private folder where the CLI keeps its state and its sessions | `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`, and `PI_PACKAGE_DIR`, so no login and no user settings load; `--agent-dir` is an `option_conflict`, and so is `--provider`, which would replace the provider `dagu`. Project-local files, with `--no-approve`, so no project settings, extensions, packages, or project skills load. Instruction files such as `AGENTS.md`, with `--no-context-files`, and the skills of the user, with `--no-skills` | `--provider dagu --model <model>` | `--thinking`: `low` to `max`, with the model marked as one that reasons and that maps `xhigh` and `max`, since pi applies a level only to such a model, and those two only when it maps them |
 | `qwen` | `--auth-type openai`, with the relay as `OPENAI_BASE_URL` and the secret as `OPENAI_API_KEY`, or `--auth-type anthropic`, with the relay as `ANTHROPIC_BASE_URL` and the secret as `ANTHROPIC_API_KEY` | Every `QWEN_`, `OPENAI_`, and `ANTHROPIC_` variable. A new, empty `QWEN_HOME` for each attempt, with `--bare`, so no settings file of the system, the user or the project, no stored login, and no `modelProviders` entry that changes the route loads; `--auth-type`, `--openai-api-key` and `--openai-base-url` are an `option_conflict` | `--model` | None: a bare run takes no effort level, so `effort` fails with `effort_unsupported` |
 
 - The effort select offers the levels that both the CLI, on the protocol
@@ -840,6 +843,24 @@ DeepSeek Harness (dsh) 0.3.0-rc.2, droid 1.33.0, gemini CLI 0.73.0, goose
   version, and its input and output token counts when the CLI or the
   provider reports them. That adds a few fields to each step, and no
   file.
+- The token counts of a CLI on a model connection are those that the
+  relay reads from the provider's answers ([Spec
+  094](094-ai-gateway.md#the-relay)), one call each, under the preset of
+  the connection, or `custom`, and the model that the answer names, else
+  the model of the step. The counts that the CLI reports of an attempt
+  count only when the relay read none. A `harness.run` attempt whose
+  relay read none names its CLI as not reported.
+- A `harness.run` attempt of `claude` or `codex` on the CLI's own
+  sign-in, on the host, sends the CLI's OpenTelemetry log events, as
+  uncompressed OTLP over HTTP in JSON, to a loopback receiver of the
+  attempt: claude through its telemetry variables, codex through
+  `--config otel.exporter`, in place of a log exporter that the
+  environment or codex's config names. The receiver counts each event of
+  a model request, `api_request` of claude and `codex.sse_event` of the
+  kind `response.completed` of codex, as one call under the CLI's name
+  and the model that the event names. Such an attempt whose receiver
+  read none, one of another CLI, and one in a container name the CLI as
+  not reported.
 - The run page shows them beside the step. A step that failed with
   `key_rejected` shows Rotate for its connection.
 
@@ -894,7 +915,7 @@ Effort      [high            v]   levels both the CLI and the model accept
 - The Connection select reads `GET /model-choices`. A connection that the
   step cannot use is listed disabled, with the reason. Its first item
   names what the step takes with no `connection`, by
-  [Keys](#keys): "Project default (`<name>`)" or "The CLI's own
+  [Keys](#keys): "Namespace default (`<name>`)" or "The CLI's own
   sign-in". On an `agent.run` step, it names the inherited
   `llm.connection` when the step can use it, and the step needs a
   selection otherwise.
@@ -920,10 +941,10 @@ This spec adds to the routes of Spec 107:
 | `GET /connection-providers` | Also lists the provider `model`, its presets, and their protocols |
 | `POST /connections`, `PATCH /connections/{name}` | Create or change a model connection. A `key` field sets or rotates the key. A blank `key` keeps it. A request that names a `model` app is refused |
 | `POST /oauth-apps`, `PATCH /oauth-apps/{id}` | Create or change a shared key, with the provider `model`. `PATCH` rotates its key while connections use it |
-| `POST /oauth-apps/{id}/shares` | Share a shared key with projects, or with all projects |
+| `POST /oauth-apps/{id}/shares` | Share a shared key with namespaces, or with all namespaces |
 | `GET /connections/{name}/models` | The catalog. It waits for no provider call, yet a catalog older than `ai.models_refresh_hours` starts a read in the background, as [When Dagu Reads](#when-dagu-reads) states |
 | `POST /connections/{name}/models/reload` | Read the models now, and answer with the catalog |
-| `GET /model-choices?project=<name>&dag=<name>&consumer=<name>` | The connections that a step of the DAG can use, with models, display names, effort levels, aliases, and the reason a connection is disabled. The models come from the stored catalogs: it starts no read. `consumer` is `chat.completion` or a CLI with an adapter, as in [Choosing the Protocol](#choosing-the-protocol), and another value gives the status 400. It resolves and authorizes the DAG in `project`, as Spec 102 states |
+| `GET /model-choices?namespace=<name>&dag=<name>&consumer=<name>` | The connections that a step of the DAG can use, with models, display names, effort levels, aliases, and the reason a connection is disabled. The models come from the stored catalogs: it starts no read. `consumer` is `chat.completion` or a CLI with an adapter, as in [Choosing the Protocol](#choosing-the-protocol), and another value gives the status 400. It resolves and authorizes the DAG in `namespace`, as Spec 102 states |
 
 - No response holds a key or a value derived from it. A response holds
   `keySet` and `keyUpdatedAt`.
@@ -938,9 +959,9 @@ This spec adds to the routes of Spec 107:
 | Action | Role |
 | --- | --- |
 | Create, change, rotate, share, or delete a shared key | `admin` |
-| Create, change, rotate, or remove a model connection, or set its `allowed_models` | `manager` or above in its project |
-| Reload or test a model connection | `developer` or above in its project |
-| Read the model choices of a DAG | Whoever may edit the DAG and read the connections of its project |
+| Create, change, rotate, or remove a model connection, or set its `allowed_models` | `manager` or above in its namespace |
+| Reload or test a model connection | `developer` or above in its namespace |
+| Read the model choices of a DAG | Whoever may edit the DAG and read the connections of its namespace |
 
 ## Audit
 
@@ -964,8 +985,9 @@ No entry holds a key or a value derived from it.
   or one that it takes from the DAG's `llm`
 - `connection` with no model, when `llm` gives none for that connection
 - `connection` on a built-in CLI with no adapter: `adapter_missing`. A
-  custom harness keeps `connection` as a flag, and only
-  [Policy](#policy) applies to it
+  custom harness keeps `connection` as a flag in an attempt without
+  `args`, and only [Policy](#policy) applies to it; in one with `args`
+  it fails, as Spec 067 [Arguments](067-harness.md#arguments) states
 - `connection` on a `harness.run` step or `fallback` entry whose
   `provider` is a reference
 - an effort level that the CLI accepts on none of its protocols:
@@ -980,7 +1002,7 @@ No entry holds a key or a value derived from it.
 
 Admission, at the start of a run and in the editor, fails with:
 
-- a connection that the run's project lacks, as Spec 107 states
+- a connection that the run's namespace lacks, as Spec 107 states
 - `protocol_mismatch`: the connection serves none of the consumer's
   protocols
 - `connection_required`: the policy needs a connection and the step has
@@ -1038,7 +1060,7 @@ A read of it:
 
 ### Steps
 
-The project's base config sets the default model:
+The namespace's base config sets the default model:
 
 ```yaml
 llm:

@@ -8,9 +8,9 @@ This spec defines the MCP endpoint, authentication contract, API-key surface
 acceptance, `dagu://` resource reads, and the bundled skill that Dagu serves
 through the MCP Skills extension.
 
-This spec does not define the MCP tool specs (`dagu_read`, `dagu_change`, or
-`dagu_execute`), prompts, subscription semantics, audit events, Web UI
-behavior, storage internals, or MCP SDK internals.
+This spec does not define the MCP tool specs (`dagu_read`, `dagu_change`,
+`dagu_execute`, `dagu_watch`, or `dagu_sync`), prompts, subscription semantics, audit
+events, Web UI behavior, storage internals, or MCP SDK internals.
 
 ## Goal
 
@@ -147,8 +147,8 @@ Supported resource families:
 | Foreach item | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach/{item}` | `application/json` | One foreach item with the status of each body step. |
 | Foreach step log | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach/{item}/steps/{bodyStepName}/logs` | `application/json` | Current stdout and stderr data for one body step of a foreach item. |
 | Child foreach items, item, and step log | The three foreach shapes under `dagu://runs/{name}/{dagRunId}/sub/{subRunId}` | `application/json` | The same for a foreach step of a child run. |
-| Wiki collection | `dagu://wiki` and `dagu://wiki/{project}` | `application/json` | Wiki pages visible to the caller. |
-| Wiki page | `dagu://wiki/{project}/{path}` | `text/markdown` | Current Markdown content for the named Wiki page. |
+| Wiki collection | `dagu://wiki` and `dagu://wiki/{namespace}` | `application/json` | Wiki pages visible to the caller. |
+| Wiki page | `dagu://wiki/{namespace}/{path}` | `text/markdown` | Current Markdown content for the named Wiki page. |
 
 ### Resource Content
 
@@ -157,7 +157,8 @@ Rules:
 - Reference collection resources return the available reference resource URIs
   and titles or descriptions when available.
 - The built-in reference topic set includes `authoring`, `tools`, `apps`,
-  `read-tool`, `change-tool`, `execute-tool`, and `notifications`.
+  `read-tool`, `change-tool`, `execute-tool`, `watch-tool`, `sync-tool`,
+  and `notifications`.
 - Reference topic resources return Markdown text owned by the Dagu MCP server.
 - DAG collection resources return a paginated or bounded list of DAG summaries
   visible to the caller.
@@ -172,29 +173,29 @@ Rules:
 - Run log and step log resources may accept query parameters supported by the
   Dagu log reader.
 
-### Projects
+### Namespaces
 
-DAGs, runs, and Wiki pages belong to a project
-([Spec 102](102-projects.md)), and MCP addresses them as the API does:
+DAGs, runs, and Wiki pages belong to a namespace
+([Spec 102](102-namespaces.md)), and MCP addresses them as the API does:
 
-- Every DAG and run resource takes the `project` query parameter, a project
+- Every DAG and run resource takes the `namespace` query parameter, a namespace
   name matched without regard to case, and `library=true` for the library
-  DAGs that run in the project and their runs there. Without `project`, a
-  resource addresses the default project. The parameters select the
-  project; they do not change the identity of the resource inside it.
+  DAGs that run in the namespace and their runs there. Without `namespace`, a
+  resource addresses the default namespace. The parameters select the
+  namespace; they do not change the identity of the resource inside it.
 - Every DAG and run URI that a tool result or a resource returns carries
-  the `project` and `library` parameters of the call that made it, so it
-  reads back the same project. A result of a search of every project names
-  its own project.
-- Wiki URIs are `dagu://wiki/{project}` for a project's page tree and
-  `dagu://wiki/{project}/{path}` for a page. `dagu://wiki` is the default
-  project's page tree. No workspace narrows a project's Wiki: a page of a
-  v2 workspace in the default project is addressed by its path, such as
+  the `namespace` and `library` parameters of the call that made it, so it
+  reads back the same namespace. A result of a search of every namespace names
+  its own namespace.
+- Wiki URIs are `dagu://wiki/{namespace}` for a namespace's page tree and
+  `dagu://wiki/{namespace}/{path}` for a page. `dagu://wiki` is the default
+  namespace's page tree. No workspace narrows a namespace's Wiki: a page of a
+  v2 workspace in the default namespace is addressed by its path, such as
   `ops/runbook`.
-- A resource of a project the caller cannot see is not found, as for a
-  project that does not exist. A resource of a project whose stores are not
+- A resource of a namespace the caller cannot see is not found, as for a
+  namespace that does not exist. A resource of a namespace whose stores are not
   open fails as unavailable.
-- Reference resources and skills belong to no project.
+- Reference resources and skills belong to no namespace.
 - The tool descriptions, the tool reference topics, and the prompts state
   these rules.
 
@@ -316,6 +317,8 @@ Detailed tool reference topics:
 dagu://reference/read-tool
 dagu://reference/change-tool
 dagu://reference/execute-tool
+dagu://reference/watch-tool
+dagu://reference/sync-tool
 ```
 
 DAG collection with list filters:

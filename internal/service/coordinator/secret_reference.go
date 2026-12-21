@@ -41,8 +41,8 @@ type WorkerAttempt struct {
 	// StepName is the step that fetches a registry secret of its list when it
 	// starts (Spec 103). It is empty at the start of the run.
 	StepName string
-	// Project is the project whose run the attempt runs.
-	Project dispatch.ProjectScope
+	// Namespace is the namespace whose run the attempt runs.
+	Namespace dispatch.NamespaceScope
 }
 
 const secretReferenceAccessDenied = "secret reference access denied"
@@ -175,12 +175,12 @@ func secretReferenceRequest(ref secretref.Ref, workspace string, checkOnly bool,
 		AttemptId:  run.AttemptID,
 		DagName:    run.DAGName,
 		StepName:   run.StepName,
-		Project:    convert.ProjectScopeToProto(run.Project),
+		Namespace:  convert.NamespaceScopeToProto(run.Namespace),
 	}
 }
 
 func (h *Handler) ResolveSecretReference(ctx context.Context, req *coordinatorv1.ResolveSecretReferenceRequest) (*coordinatorv1.ResolveSecretReferenceResponse, error) {
-	ctx, err := h.inProjectOf(ctx, req.GetProject())
+	ctx, err := h.inNamespaceOf(ctx, req.GetNamespace())
 	if err != nil {
 		return nil, err
 	}
@@ -226,10 +226,10 @@ func (h *Handler) ResolveSecretReference(ctx context.Context, req *coordinatorv1
 }
 
 // secretReferenceResolver returns the resolver for a request that names
-// workspace. While projects are on, the workspace adds no layer.
+// workspace. While namespaces are on, the workspace adds no layer.
 func (h *Handler) secretReferenceResolver(ctx context.Context, workspace string) *secretpkg.ReferenceResolver {
-	if h.projectsEnabled {
-		return secretpkg.NewProjectReferenceResolver(h.stores(ctx).SecretStore)
+	if h.namespacesEnabled {
+		return secretpkg.NewNamespaceReferenceResolver(h.stores(ctx).SecretStore)
 	}
 	return secretpkg.NewReferenceResolver(h.stores(ctx).SecretStore, workspace)
 }
@@ -315,7 +315,7 @@ func (h *Handler) authorizedAttempt(ctx context.Context, lease *dispatch.DAGRunL
 	if lease == nil {
 		return nil, status.Error(codes.PermissionDenied, deniedMessage)
 	}
-	if err := h.checkLeaseProject(ctx, lease); err != nil {
+	if err := h.checkLeaseNamespace(ctx, lease); err != nil {
 		return nil, err
 	}
 

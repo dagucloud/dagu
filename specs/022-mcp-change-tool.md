@@ -44,7 +44,7 @@ Rules:
 ### Input
 
 Tool input is a JSON object. Fields that neither this table nor
-[Projects](#projects) names fail with `invalid_tool_input`.
+[Namespaces](#namespaces) names fail with `invalid_tool_input`.
 
 | Field | Type | Required rule | Meaning |
 | --- | --- | --- | --- |
@@ -226,27 +226,58 @@ Resource-link content item rules:
 
 URI path segments in returned URIs follow Spec 020 escaping.
 
-### Projects
+### Git Items
 
-DAGs, DAG settings, and Wiki pages belong to a project
-([Spec 102](102-projects.md)), and changes address them as the API does:
+While git sync is on for the DAGs, Wiki, or skills a change addresses, and
+the caller can read git sync, the structured output of a successful apply of
+a DAG, Wiki, or skill change has `git`:
 
-- Every change type takes the optional string field `project`, a project
+| Field | Meaning |
+| --- | --- |
+| `git.items` | Array of the git sync items the change wrote or removed that are not synced. Each has `id`, `revision`, and `status` strings, as `dagu_read` target `sync_item` reports them ([Spec 021](021-mcp-read-tool.md)). |
+| `git.error` | String, in place of `git.items`, when the items could not be read, also when another git sync operation, such as a pull, kept them from being read for 5 seconds. The change itself was applied. |
+
+Rules:
+
+- A rename lists the item it removed, with `status` `missing` and `revision`
+  `deleted` when git sync tracked it, and the item it wrote. A rename or
+  deletion of a Wiki directory, and a deletion of a skill, list every item
+  under it. A rename or deletion of a Wiki page or directory also lists the
+  attachments under it.
+- A rename or deletion of a folder leaves out the items under it whose
+  files were already missing before the change, deletions in conflict
+  included, so it does not publish another writer's deletion. When those items cannot be read before the change,
+  the output has `git.error` instead of `git.items`.
+- An item that matches the branch after the change is left out.
+- `git.items` is read right after the apply. A save of the same item by
+  another writer in between is in it, and the `dagu_sync` preview shows the
+  content each revision publishes.
+- Passing `git.items` to `dagu_sync` `action: publish` commits the change
+  ([Spec 115](115-mcp-sync-tool.md)).
+- Previews, profile changes, and applies while git sync is off have no
+  `git` field. An apply does not commit, push, or pull.
+
+### Namespaces
+
+DAGs, DAG settings, and Wiki pages belong to a namespace
+([Spec 102](102-namespaces.md)), and changes address them as the API does:
+
+- Every change type takes the optional string field `namespace`, a namespace
   name matched without regard to case, defaulting to `default`. The change
-  reads and writes that project's DAGs, DAG settings, Wiki, or skills, with
-  the caller's role in it. A project the caller cannot see fails with
+  reads and writes that namespace's DAGs, DAG settings, Wiki, or skills, with
+  the caller's role in it. A namespace the caller cannot see fails with
   `resource_not_found`, as one that does not exist.
 - Wiki changes take no `workspace`: `upsert_wiki_page` requires `path` and
   `content`, `rename_wiki_page` requires `path` and `newPath`, and
   `delete_wiki_page` requires `path`. A Wiki change with `workspace` fails
-  with `invalid_tool_input`, and the message says to name the project
-  instead. Wiki output carries `project` in place of `workspace`, and its
-  URIs are `dagu://wiki/{project}/{path}`.
-- A change of a DAG the project lacks fails with `resource_not_found`, and
-  the message names the projects the caller can see that have a DAG of that
+  with `invalid_tool_input`, and the message says to name the namespace
+  instead. Wiki output carries `namespace` in place of `workspace`, and its
+  URIs are `dagu://wiki/{namespace}/{path}`.
+- A change of a DAG the namespace lacks fails with `resource_not_found`, and
+  the message names the namespaces the caller can see that have a DAG of that
   name.
-- `dagUri`, `newDagUri`, and the resource links carry `?project=<name>` when
-  the change names a project.
+- `dagUri`, `newDagUri`, and the resource links carry `?namespace=<name>` when
+  the change names a namespace.
 
 ## Errors
 

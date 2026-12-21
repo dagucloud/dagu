@@ -32,6 +32,7 @@ const DESKTOP_USER: &str = "desktopUser";
 const OTHER_PROFILES: &str = "otherProfiles";
 const NOTIFICATIONS: &str = "notifications";
 const LOCALE: &str = "locale";
+const OPEN_LINKS_WITHOUT_ASKING: &str = "openLinksWithoutAsking";
 const MUTED: &str = "muted";
 const MUTED_WORKFLOWS: &str = "mutedWorkflows";
 const MUTED_WORKSPACES: &str = "mutedWorkspaces";
@@ -64,6 +65,10 @@ pub(crate) struct Settings {
     /// The language that the user chose in the web UI of the window, for
     /// the app's own text.
     pub(crate) locale: Option<String>,
+    /// Whether the window opens links to other sites in the browser without
+    /// asking first.
+    #[serde(default)]
+    pub(crate) open_links_without_asking: bool,
     /// What each profile that ran before keeps, which only the app reads.
     #[serde(default)]
     pub(super) other_profiles: Value,
@@ -84,8 +89,8 @@ impl Settings {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Notifications {
-    /// The keys of the statuses of the runs whose notices are off. A status
-    /// that the app tells of later starts on.
+    /// The keys of the kinds of notices that are off: the statuses of runs,
+    /// and updates. A kind that the app tells of later starts on.
     pub(crate) muted: Vec<String>,
     /// The workflows of the profile whose runs have no notices, by name.
     pub(crate) muted_workflows: Vec<String>,
@@ -258,7 +263,12 @@ pub(crate) fn set_locale(settings: &mut Map<String, Value>, locale: &str) {
     settings.insert(LOCALE.to_owned(), locale.into());
 }
 
-/// Turns the notifications of the status with key on or off.
+/// Records whether the window opens links to other sites without asking.
+pub(crate) fn set_open_links_without_asking(settings: &mut Map<String, Value>, on: bool) {
+    settings.insert(OPEN_LINKS_WITHOUT_ASKING.to_owned(), on.into());
+}
+
+/// Turns the notifications of the kind with key on or off.
 pub(crate) fn set_notified(settings: &mut Map<String, Value>, key: &str, on: bool) {
     set_listed(object_in(settings, NOTIFICATIONS), MUTED, key, !on);
 }
@@ -543,6 +553,27 @@ mod tests {
         assert!(saved.startup.start_minimized);
         assert_eq!(saved.desired_state, DesiredState::Stopped);
         assert_eq!(saved.port, Some(8080));
+    }
+
+    #[test]
+    fn links_ask_until_the_user_opts_out() {
+        let dir = TestDir::new();
+        let path = dir.0.join("settings.json");
+        assert!(!read(&path).unwrap().open_links_without_asking);
+
+        fs::write(&path, r#"{"port":8080}"#).unwrap();
+        assert!(!read(&path).unwrap().open_links_without_asking);
+
+        for on in [true, false] {
+            update(&path, |settings| {
+                set_open_links_without_asking(settings, on);
+                true
+            })
+            .unwrap();
+            let saved = read(&path).unwrap();
+            assert_eq!(saved.open_links_without_asking, on);
+            assert_eq!(saved.port, Some(8080));
+        }
     }
 
     #[test]

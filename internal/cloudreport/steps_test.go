@@ -75,7 +75,7 @@ func TestStepsNameTheirDependenciesByPosition(t *testing.T) {
 	}
 	status.OnSuccess = &ir.Node{Step: ir.Step{Name: "onSuccess"}}
 
-	reported := runSteps(status)
+	reported := runSteps(status, false)
 
 	assert.Equal(t, 3, reported.StepsTotal)
 	depends := map[string][]int{}
@@ -90,7 +90,7 @@ func TestStepsNameTheirDependenciesByPosition(t *testing.T) {
 	}
 	many.Nodes[0].Step.Depends = []string{"step-1", fmt.Sprint("step-", maxRunSteps)}
 
-	steps := runSteps(many).Steps
+	steps := runSteps(many, false).Steps
 
 	require.Len(t, steps, maxRunSteps)
 	assert.Equal(t, []int{1}, steps[0].Depends, "a step past those reported is left out")
@@ -118,19 +118,58 @@ func TestStepsBudgetOnlyReportedDependencies(t *testing.T) {
 					omitted = append(omitted, name)
 				}
 			}
-			withoutEdges := runSteps(status)
+			withoutEdges := runSteps(status, false)
 			require.LessOrEqual(t, len(withoutEdges.Steps), tc.firstOmitted)
 			for _, node := range status.Nodes[:50] {
 				node.Step.Depends = omitted
 			}
 			status.Nodes[0].Step.Depends = append([]string{status.Nodes[1].Step.Name}, omitted...)
 
-			reported := runSteps(status)
+			reported := runSteps(status, false)
 			require.Equal(t, len(withoutEdges.Steps), len(reported.Steps))
 			assert.Equal(t, []int{1}, reported.Steps[0].Depends)
 			assert.LessOrEqual(t, encodedLen(reported), maxStepsBytes)
 		})
 	}
+}
+
+// The model usage of a run's handlers counts toward the 32 KiB of its steps.
+// Handlers carry none only when theirs would pass it without any step, so a
+// finished run still fits a report alone; otherwise steps make room for it.
+func TestHandlerModelUsageStaysInTheStepsBudget(t *testing.T) {
+	t.Parallel()
+
+	status := run("etl", "run-1", ir.Succeeded)
+	status.Nodes = []*ir.Node{{Step: ir.Step{Name: "ask"}, Status: ir.NodeSucceeded}}
+	// Every byte of the names encodes as an escape of six.
+	var models []ir.ModelUsage
+	for i := range maxStepModels {
+		models = append(models, ir.ModelUsage{Provider: strings.Repeat("<", maxProviderBytes),
+			Model: fmt.Sprint(i, strings.Repeat("<", maxModelBytes-1)), Calls: 1})
+	}
+	for _, handler := range []**ir.Node{&status.OnInit, &status.OnSuccess, &status.OnFailure, &status.OnAbort, &status.OnExit, &status.OnWait} {
+		*handler = &ir.Node{Status: ir.NodeSucceeded, ModelUsage: &ir.StepModelUsage{Models: models}}
+	}
+
+	reported := runSteps(status, true)
+
+	assert.LessOrEqual(t, encodedLen(reported), maxStepsBytes)
+	assert.Len(t, reported.Steps, 1)
+	assert.Len(t, reported.Handlers, 6)
+
+	many := run("etl", "run-2", ir.Succeeded)
+	for i := range 100 {
+		name := fmt.Sprintf("step-%03d%s", i, strings.Repeat("x", maxStepNameBytes-len("step-000")))
+		many.Nodes = append(many.Nodes, &ir.Node{Step: ir.Step{Name: name}, Status: ir.NodeSucceeded})
+	}
+	many.OnExit = &ir.Node{Status: ir.NodeSucceeded, ModelUsage: &ir.StepModelUsage{
+		Models: []ir.ModelUsage{{Provider: "anthropic", Model: "claude-sonnet-5-5", Calls: 1, InputTokens: 10}}}}
+
+	reported = runSteps(many, true)
+
+	assert.LessOrEqual(t, encodedLen(reported), maxStepsBytes)
+	assert.Less(t, len(reported.Steps), 100)
+	assert.NotEmpty(t, reported.Handlers["onExit"].Models, "steps make room for a handler's usage")
 }
 
 // A run's handlers are reported apart from its steps, by kind.
@@ -146,7 +185,7 @@ func TestHandlersAreReportedByKind(t *testing.T) {
 	status.OnAbort = &ir.Node{Step: ir.Step{Name: "abort"}}
 	status.OnExit = &ir.Node{Step: ir.Step{Name: "exit"}}
 
-	reported := runSteps(status)
+	reported := runSteps(status, false)
 
 	require.Len(t, reported.Steps, 1)
 	assert.Equal(t, "extract", reported.Steps[0].Name)
@@ -169,7 +208,7 @@ func TestHandlerOnlyRunReports(t *testing.T) {
 
 	status.Status = ir.Succeeded
 	status.OnExit.Status = ir.NodeSucceeded
-	finished, err := json.Marshal(newFinishedRun(status, testClockStart).reportedSteps)
+	finished, err := json.Marshal(newFinishedRun(status, nil, testClockStart).reportedSteps)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"handlers":{"onExit":{"status":"succeeded"}}}`, string(finished))
 }
@@ -192,7 +231,7 @@ func TestStepsCarryTheirTimesInSecondsFromTheRunsStart(t *testing.T) {
 	}
 	status.OnExit = &ir.Node{Step: ir.Step{Name: "onExit"}, Status: ir.NodeRunning, StartedAt: "2026-10-10T09:01:15Z"}
 
-	data, err := json.Marshal(runSteps(status))
+	data, err := json.Marshal(runSteps(status, false))
 
 	require.NoError(t, err)
 	assert.JSONEq(t, `{
@@ -206,7 +245,7 @@ func TestStepsCarryTheirTimesInSecondsFromTheRunsStart(t *testing.T) {
 	}`, string(data))
 
 	status.StartedAt = ""
-	for _, step := range runSteps(status).Steps {
+	for _, step := range runSteps(status, false).Steps {
 		assert.Nil(t, step.Start, step.Name)
 		assert.Nil(t, step.Took, step.Name)
 	}
@@ -224,7 +263,7 @@ func TestADependencyNamesTheStepNotTheHandler(t *testing.T) {
 	}
 	status.OnSuccess = &ir.Node{Step: ir.Step{Name: "onSuccess"}}
 
-	steps := runSteps(status).Steps
+	steps := runSteps(status, false).Steps
 
 	require.Len(t, steps, 2)
 	assert.Equal(t, []int{0}, steps[1].Depends)

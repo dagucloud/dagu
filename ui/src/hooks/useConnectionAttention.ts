@@ -3,13 +3,13 @@
 
 import { components } from '@/api/v1/schema';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useProjects } from '@/contexts/ProjectContext';
+import { useNamespaces } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useSSE } from '@/hooks/useSSE';
 import { sseFallbackOptions, useSSECacheSync } from '@/hooks/useSSECacheSync';
-import { DEFAULT_PROJECT_NAME, findProject } from '@/lib/project';
+import { DEFAULT_NAMESPACE_NAME, findNamespace } from '@/lib/namespace';
 import { useEffect, useRef } from 'react';
 
 type ConnectionAttention = components['schemas']['ConnectionAttention'];
@@ -38,27 +38,27 @@ const NO_ATTENTION: ConnectionAttention = {
  * are off, it neither streams nor reads.
  */
 export function useConnectionAttention(): ConnectionAttention {
-  const projects = useProjects();
+  const namespaces = useNamespaces();
   const streamLocal = useRemoteNode() === LOCAL_NODE;
-  // Until the project list holds the selected project, it may be one the
-  // user cannot read, such as the default project before the list answers.
-  // The count of another node names this server's default project, so it
+  // Until the namespace list holds the selected namespace, it may be one the
+  // user cannot read, such as the default namespace before the list answers.
+  // The count of another node names this server's default namespace, so it
   // does not wait.
   const enabled =
     useConfig().connectionsEnabled === true &&
     (!streamLocal ||
-      !projects.enabled ||
-      findProject(projects.projects, projects.project) !== undefined);
+      !namespaces.enabled ||
+      findNamespace(namespaces.namespaces, namespaces.namespace) !== undefined);
   const sse = useSSE<ConnectionAttention>(
     ATTENTION_TOPIC,
     enabled && streamLocal,
     LOCAL_NODE
   );
-  // The project selected for another node may not exist here, so while one
-  // is selected the count is this server's default project's.
+  // The namespace selected for another node may not exist here, so while one
+  // is selected the count is this server's default namespace's.
   const query = streamLocal
     ? { remoteNode: LOCAL_NODE }
-    : { remoteNode: LOCAL_NODE, project: DEFAULT_PROJECT_NAME };
+    : { remoteNode: LOCAL_NODE, namespace: DEFAULT_NAMESPACE_NAME };
   const { data, mutate } = useQuery(
     '/connection-attention',
     whenEnabled(enabled, { params: { query } }),

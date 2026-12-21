@@ -13,7 +13,13 @@ import { STATUS_ORDER, statusMeta, statusTime } from './sync-status';
 
 type SyncItem = components['schemas']['SyncItem'];
 
-export type SyncRow = { itemId: string; item: SyncItem; kind: SyncKind };
+export type SyncRow = {
+  itemId: string;
+  item: SyncItem;
+  kind: SyncKind;
+  /** The status the page files and handles the item under. */
+  status: SyncStatus;
+};
 
 /** The keys that move between rows, by the step each takes. */
 const ROW_STEP: Record<string, 1 | -1> = {
@@ -67,9 +73,9 @@ export function SyncItemList({
   const sections = React.useMemo(() => {
     const byStatus = new Map<SyncStatus, SyncRow[]>();
     for (const row of rows) {
-      const list = byStatus.get(row.item.status) ?? [];
+      const list = byStatus.get(row.status) ?? [];
       list.push(row);
-      byStatus.set(row.item.status, list);
+      byStatus.set(row.status, list);
     }
     return STATUS_ORDER.flatMap((status) => {
       const list = byStatus.get(status);

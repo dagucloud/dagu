@@ -45,7 +45,7 @@ const (
 	// lockName names the catalog among the catalog locks of its connection.
 	lockName = "models"
 	// sharedKeyOwner stands for the owner of a shared key's catalog lock. It
-	// is no valid workspace or project name, so no connection's key is the
+	// is no valid workspace or namespace name, so no connection's key is the
 	// lock's.
 	sharedKeyOwner = ".shared-key"
 )

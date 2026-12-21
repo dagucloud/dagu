@@ -41,16 +41,19 @@ type Context struct {
 	BypassPreconditions bool
 	AttemptID           string
 	WorkerID            string
-	// Project names the run's project while projects are on. It is empty
+	// Namespace names the run's namespace while namespaces are on. It is empty
 	// for a run on a worker.
-	Project string
-	// Library reports that the run is a run of a library DAG of Project.
+	Namespace string
+	// Library reports that the run is a run of a library DAG of Namespace.
 	Library      bool
 	TriggerType  ir.TriggerType
 	TriggerActor string
 	// A2AContextID is the contextId of an A2A run's task, empty for other
 	// runs.
 	A2AContextID string
+	// A2AContextKey is the stored authenticated context key, empty when unavailable.
+	A2AContextKey string
+
 	RunStartedAt string
 	ScheduleTime string
 	// IntervalStart, NextScheduledAt, and ScheduleTimezone describe the
@@ -72,6 +75,11 @@ type Context struct {
 	CoordinatorCli       dispatch.Dispatcher
 	RunStateStore        runstate.Store
 	StateStore           dagrun.StateStore
+	// Conversations keeps the agent conversations of chat steps (RFC 040),
+	// and RunConversations are those of the root DAG-run of the run. Both
+	// are nil where no chat step runs, such as on a worker.
+	Conversations        dagrun.ConversationStore
+	RunConversations     dagrun.RunConversations
 	MaterializationStore build.MaterializationStore
 	DAGRunLogDir         string
 	DAGRunArtifactDir    string
@@ -98,7 +106,7 @@ type Context struct {
 	RunSecrets *RunSecrets
 	// fetchedStep names the step whose fetched secrets the scope holds.
 	fetchedStep string
-	// SkillsDir is the skills directory of the run's project (Spec 096),
+	// SkillsDir is the skills directory of the run's namespace (Spec 096),
 	// from which a step reads its skills. It is empty when the run has none.
 	SkillsDir string
 	// SkillFiles gives the skills of a step in place of SkillsDir. A run on
@@ -299,7 +307,7 @@ type contextOptions struct {
 	workDir            string
 	webhookPayloadFile string
 	artifactDir        string
-	// wikiDir is the wiki directory of the run's project, or empty for the
+	// wikiDir is the wiki directory of the run's namespace, or empty for the
 	// configured one.
 	wikiDir string
 }
@@ -358,22 +366,22 @@ func WithWorkerID(workerID string) ContextOption {
 	}
 }
 
-// WithProject sets the name of the run's project, which every step gets as
-// DAGU_PROJECT.
-func WithProject(name string) ContextOption {
+// WithNamespace sets the name of the run's namespace, which every step gets as
+// DAGU_NAMESPACE.
+func WithNamespace(name string) ContextOption {
 	return func(o *contextOptions) {
-		o.Project = name
+		o.Namespace = name
 	}
 }
 
-// WithLibrary records that the run is a run of a library DAG of its project.
+// WithLibrary records that the run is a run of a library DAG of its namespace.
 func WithLibrary(library bool) ContextOption {
 	return func(o *contextOptions) {
 		o.Library = library
 	}
 }
 
-// WithWikiDir sets the wiki directory of the run's project. Each step gets
+// WithWikiDir sets the wiki directory of the run's namespace. Each step gets
 // its DAG's directory there as DAG_WIKI_DIR, in place of the one under the
 // configured wiki directory. An empty dir keeps the configured one.
 func WithWikiDir(dir string) ContextOption {
@@ -401,6 +409,13 @@ func WithTriggerActor(actor string) ContextOption {
 func WithA2AContextID(contextID string) ContextOption {
 	return func(o *contextOptions) {
 		o.A2AContextID = contextID
+	}
+}
+
+// WithA2AContextKey sets the stored authenticated context key.
+func WithA2AContextKey(key string) ContextOption {
+	return func(o *contextOptions) {
+		o.A2AContextKey = key
 	}
 }
 
@@ -574,6 +589,14 @@ func WithStateStore(store dagrun.StateStore) ContextOption {
 	}
 }
 
+// WithConversations sets the store of the agent conversations, and run,
+// the conversations of the root DAG-run of the run.
+func WithConversations(store dagrun.ConversationStore, run dagrun.RunConversations) ContextOption {
+	return func(o *contextOptions) {
+		o.Conversations, o.RunConversations = store, run
+	}
+}
+
 // WithMaterializationStore sets the build materialization store.
 func WithMaterializationStore(store build.MaterializationStore) ContextOption {
 	return func(o *contextOptions) {
@@ -581,7 +604,7 @@ func WithMaterializationStore(store build.MaterializationStore) ContextOption {
 	}
 }
 
-// NodeSelector finds the project's inventory nodes.
+// NodeSelector finds the namespace's inventory nodes.
 type NodeSelector interface {
 	// Select returns the nodes a selector matches, in name order.
 	Select(ctx context.Context, selector string) ([]inventory.ResolvedNode, error)
@@ -778,7 +801,7 @@ func WithMCPGateway(gateway MCPGateway) ContextOption {
 	}
 }
 
-// WithSkillsDir sets the skills directory of the run's project.
+// WithSkillsDir sets the skills directory of the run's namespace.
 func WithSkillsDir(dir string) ContextOption {
 	return func(o *contextOptions) {
 		o.SkillsDir = dir
@@ -1150,6 +1173,7 @@ func buildDAGRunBuiltinContext(
 	addDAGRunBuiltinValue(values, "context.trigger.type", options.TriggerType.String())
 	addDAGRunBuiltinValue(values, "context.trigger.actor", options.TriggerActor)
 	addDAGRunBuiltinValue(values, "context.a2a.context_id", options.A2AContextID)
+	addDAGRunBuiltinValue(values, "context.a2a.context_key", options.A2AContextKey)
 	addDAGRunBuiltinValue(values, "context.paths.log_file", managedEnvs[runenv.EnvKeyDAGRunLogFile])
 	addDAGRunBuiltinValue(values, "context.paths.work_dir", managedEnvs[runenv.EnvKeyDAGRunWorkDir])
 	addDAGRunBuiltinValue(values, "context.paths.artifacts_dir", managedEnvs[runenv.EnvKeyDAGRunArtifactsDir])

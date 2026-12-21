@@ -102,10 +102,10 @@ func (a *API) checkSingletonQueued(ctx context.Context, dag *ir.DAG) error {
 	return nil
 }
 
-// checkServiceRun returns a conflict if a new run of a DAG that sets restart_policy
-// would run next to its active run.
-func (a *API) checkServiceRun(ctx context.Context, dag *ir.DAG, dagRunID string) error {
-	if err := a.dagRunMgr.CheckServiceRun(ctx, dag, dagRunID); err != nil {
+// checkNewRun returns a conflict if the DAG is disabled, or if a new run of a
+// DAG that sets restart_policy would run next to its active run.
+func (a *API) checkNewRun(ctx context.Context, dag *ir.DAG, dagRunID string) error {
+	if err := a.dagRunMgr.CheckNewRun(ctx, dag, dagRunID); err != nil {
 		return &Error{
 			HTTPStatus: http.StatusConflict,
 			Code:       api.ErrorCodeConflict,
@@ -115,16 +115,44 @@ func (a *API) checkServiceRun(ctx context.Context, dag *ir.DAG, dagRunID string)
 	return nil
 }
 
-// checkServiceRunOfDefinition is checkServiceRun for a DAG from a run snapshot or
-// a request. Its current definition, which the scheduler follows, decides whether
-// it is a service, and the given DAG once the definition is gone.
-func (a *API) checkServiceRunOfDefinition(ctx context.Context, dag *ir.DAG, dagRunID string) error {
-	if a.dagRepository != nil {
+// checkNewRunFromSpec is checkNewRun for dag, a definition sent in a request.
+// A definition that sets disabled: true is refused. Otherwise the stored DAG
+// of its name decides, as the scheduler follows it, or dag when there is
+// none.
+func (a *API) checkNewRunFromSpec(ctx context.Context, dag *ir.DAG, dagRunID string) error {
+	if !dag.Disabled && a.dagRepository != nil {
 		if current, err := a.dagRepository.GetMetadata(ctx, dag.Name); err == nil {
 			dag = current
 		}
 	}
-	return a.checkServiceRun(ctx, dag, dagRunID)
+	return a.checkNewRun(ctx, dag, dagRunID)
+}
+
+// checkNewRunAfter is checkNewRun for dag, the DAG of a new run that follows
+// the run whose saved DAG is prior.
+func (a *API) checkNewRunAfter(ctx context.Context, dag, prior *ir.DAG, dagRunID string) error {
+	return a.checkNewRun(ctx, a.definitionAfter(ctx, dag, prior), dagRunID)
+}
+
+// definitionAfter returns the definition that decides whether dag, the DAG of
+// a new run that follows the run whose saved DAG is prior, may start. A dag
+// that sets disabled: true, as an edited one may, decides. Otherwise the
+// current definition of prior's DAG decides, as the scheduler reads it, or
+// dag when that does not load.
+func (a *API) definitionAfter(ctx context.Context, dag, prior *ir.DAG) *ir.DAG {
+	if dag.Disabled {
+		return dag
+	}
+	current, err := spec.LoadRunMetadata(ctx, prior,
+		spec.WithBaseConfig(a.config.Paths.BaseConfig),
+		spec.WithBaseConfigFallback(a.baseConfigFallback...),
+		spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),
+		spec.WithDAGsDir(a.config.Paths.DAGsDir),
+	)
+	if err != nil {
+		return dag
+	}
+	return current
 }
 
 // ValidateDAGSpec implements api.StrictServerInterface.
@@ -174,7 +202,7 @@ func (a *API) ValidateDAGSpecData(ctx context.Context, name, source string) (*ap
 	a.redactDAGEnvValues(ctx, details)
 	if details != nil {
 		details.UpcomingRuns, details.ScheduleCoincidences = a.scheduleFires(ctx, name, dag)
-		details.UpcomingRunsHold = a.upcomingRunsHold(ctx, name, details.UpcomingRuns)
+		details.UpcomingRunsHold = a.upcomingRunsHold(ctx, name, dag, details.UpcomingRuns)
 	}
 
 	notices := a.specValueReferenceNotices(ctx, name, source)
@@ -384,11 +412,12 @@ func (a *API) GetDAGSpec(ctx context.Context, request api.GetDAGSpecRequestObjec
 			projectionDAG = &ir.DAG{
 				Name:     a.resolveDAGName(ctx, request.FileName),
 				Schedule: dag.Schedule,
+				Disabled: dag.Disabled,
 			}
 		}
 		details.NextRun = a.projectNextRun(ctx, projectionDAG)
 		details.UpcomingRuns, details.ScheduleCoincidences = a.scheduleFires(ctx, request.FileName, dag)
-		details.UpcomingRunsHold = a.upcomingRunsHold(ctx, request.FileName, details.UpcomingRuns)
+		details.UpcomingRunsHold = a.upcomingRunsHold(ctx, request.FileName, dag, details.UpcomingRuns)
 	}
 
 	return &api.GetDAGSpec200JSONResponse{
@@ -725,7 +754,7 @@ func (a *API) getDAGDetailsData(ctx context.Context, fileName string) (api.GetDA
 	if details != nil {
 		details.NextRun = a.projectNextRun(ctx, dag)
 		details.UpcomingRuns, details.ScheduleCoincidences = a.scheduleFires(ctx, fileName, dag)
-		details.UpcomingRunsHold = a.upcomingRunsHold(ctx, fileName, details.UpcomingRuns)
+		details.UpcomingRunsHold = a.upcomingRunsHold(ctx, fileName, dag, details.UpcomingRuns)
 		details.RecentFires = a.recentFires(ctx, fileName, dag)
 	}
 
@@ -1253,7 +1282,7 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 	if dag, err = a.libraryDAGByLink(ctx, request.FileName, dag); err != nil {
 		return nil, err
 	}
-	if err := a.checkProjectDAGRun(ctx, request.FileName, dag); err != nil {
+	if err := a.checkNamespaceDAGRun(ctx, request.FileName, dag); err != nil {
 		return nil, err
 	}
 	if err := a.requireExecuteForWorkspace(ctx, dagWorkspaceName(dag)); err != nil {
@@ -1319,7 +1348,7 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 		}
 	}
 
-	if err := a.checkServiceRun(ctx, dag, dagRunId); err != nil {
+	if err := a.checkNewRun(ctx, dag, dagRunId); err != nil {
 		return nil, err
 	}
 
@@ -1429,7 +1458,7 @@ func (a *API) ExecuteDAGSync(ctx context.Context, request api.ExecuteDAGSyncRequ
 			Message:    fmt.Sprintf("DAG %s not found", request.FileName),
 		}
 	}
-	if err := a.checkProjectDAGRun(ctx, request.FileName, dag); err != nil {
+	if err := a.checkNamespaceDAGRun(ctx, request.FileName, dag); err != nil {
 		return nil, err
 	}
 
@@ -1477,7 +1506,7 @@ func (a *API) ExecuteDAGSync(ctx context.Context, request api.ExecuteDAGSyncRequ
 		}
 	}
 
-	if err := a.checkServiceRun(ctx, dag, dagRunId); err != nil {
+	if err := a.checkNewRun(ctx, dag, dagRunId); err != nil {
 		return nil, err
 	}
 
@@ -2150,7 +2179,7 @@ func (a *API) EnqueueDAGDAGRun(ctx context.Context, request api.EnqueueDAGDAGRun
 			Message:    fmt.Sprintf("DAG %s not found", request.FileName),
 		}
 	}
-	if err := a.checkProjectDAGRun(ctx, request.FileName, dag); err != nil {
+	if err := a.checkNamespaceDAGRun(ctx, request.FileName, dag); err != nil {
 		return nil, err
 	}
 	if err := a.requireExecuteForWorkspace(ctx, dagWorkspaceName(dag)); err != nil {
@@ -2203,7 +2232,7 @@ func (a *API) EnqueueDAGDAGRun(ctx context.Context, request api.EnqueueDAGDAGRun
 
 	singleton := valueOf(request.Body.Singleton)
 
-	if err := a.checkServiceRun(ctx, dag, dagRunId); err != nil {
+	if err := a.checkNewRun(ctx, dag, dagRunId); err != nil {
 		return nil, err
 	}
 
@@ -3120,12 +3149,15 @@ func (a *API) fireDates(dag *ir.DAG, fire ir.ScheduleFire, location *time.Locati
 	return toAPIRunDates(dates)
 }
 
-// upcomingRunsHold reports why listed upcoming runs will not start: the
-// scheduler is paused, or the DAG is suspended. fileName may name a DAG that
-// is not saved yet, which is never suspended.
-func (a *API) upcomingRunsHold(ctx context.Context, fileName string, runs *[]api.UpcomingRun) *api.UpcomingRunsHold {
+// upcomingRunsHold reports why listed upcoming runs of dag will not start:
+// the DAG is disabled, the scheduler is paused, or the DAG is suspended.
+// fileName may name a DAG that is not saved yet, which is never suspended.
+func (a *API) upcomingRunsHold(ctx context.Context, fileName string, dag *ir.DAG, runs *[]api.UpcomingRun) *api.UpcomingRunsHold {
 	if runs == nil || len(*runs) == 0 {
 		return nil
+	}
+	if dag != nil && dag.Disabled {
+		return ptrOf(api.UpcomingRunsHoldDisabled)
 	}
 	if a.schedulerPauseStore != nil {
 		if paused, err := a.schedulerPauseStore.IsPaused(ctx); err == nil && paused {

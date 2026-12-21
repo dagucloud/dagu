@@ -1,8 +1,10 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { components } from '@/api/v1/schema';
-import { RoleBadge } from '@/components/project/RoleBadge';
+import { components, ServiceAccountManager } from '@/api/v1/schema';
+import { RoleBadge } from '@/components/namespace/RoleBadge';
+import { Badge } from '@/components/ui/badge';
+import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 import dayjs from '@/lib/dayjs';
 
@@ -58,18 +60,18 @@ export function refusalMessage(result: APIResult, request: Request): string {
       // A key refusal, the install's key limit included, keeps the
       // server's words.
       if (request === 'account') {
-        return 'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a project you do not manage.';
+        return 'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a namespace you do not manage.';
       }
   }
   return result.error?.message || 'The request failed.';
 }
 
-/** Shows an account's role, and each of its project and workspace grants. */
+/** Shows an account's role, and each of its namespace and workspace grants. */
 export function AccessSummary({ account }: { account: ServiceAccount }) {
   const grants = [
-    ...(account.projectGrants ?? []).map((grant) => ({
-      type: 'Project',
-      name: grant.project,
+    ...(account.namespaceGrants ?? []).map((grant) => ({
+      type: 'Namespace',
+      name: grant.namespace,
       role: grant.role,
     })),
     ...(account.workspaceAccess.all ? [] : account.workspaceAccess.grants).map(
@@ -108,6 +110,26 @@ export function AccountState({ disabled }: { disabled: boolean }) {
     <span className="text-muted-foreground">
       <I18nText text={'Enabled'} />
     </span>
+  );
+}
+
+/**
+ * Marks an account, or a key of an account, that the server configuration
+ * manages. The UI can only disable and enable such an account.
+ */
+export function ManagedBadge({
+  managedBy,
+}: {
+  managedBy?: ServiceAccountManager;
+}) {
+  const { ts } = useI18n();
+  if (managedBy !== ServiceAccountManager.config) {
+    return null;
+  }
+  return (
+    <Badge variant="info">
+      {ts('Managed by {provider}', { provider: 'Config' })}
+    </Badge>
   );
 }
 

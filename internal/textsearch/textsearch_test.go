@@ -4,12 +4,15 @@
 package textsearch
 
 import (
+	"bufio"
+	"bytes"
 	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -210,4 +213,46 @@ func TestGrepUnboundedLimitDoesNotOverflow(t *testing.T) {
 	require.Len(t, matches, 2)
 	require.Equal(t, 2, matches[0].LineNumber)
 	require.Equal(t, 3, matches[1].LineNumber)
+}
+
+func TestGrepScannerError(t *testing.T) {
+	t.Parallel()
+
+	oversized := bytes.Repeat([]byte("a"), fileutil.ScannerMaxTokenSize+1)
+	opts := GrepOptions{IsRegexp: false}
+
+	_, err := Grep(oversized, "needle", opts)
+	require.ErrorIs(t, err, bufio.ErrTooLong)
+
+	_, _, err = GrepWithCount(oversized, "needle", opts)
+	require.ErrorIs(t, err, bufio.ErrTooLong)
+
+	_, err = GrepWindow(oversized, "needle", opts)
+	require.ErrorIs(t, err, bufio.ErrTooLong)
+}
+
+func TestGrepNegativeContextClamped(t *testing.T) {
+	t.Parallel()
+
+	dat := []byte("aa\nbb\nneedle\ndd\nee\n")
+	for _, opts := range []GrepOptions{
+		{Before: -2, After: 0},
+		{Before: 0, After: -2},
+		{Before: -5, After: -3, Limit: 1},
+	} {
+		matches, total, err := GrepWithCount(dat, "needle", opts)
+		require.NoError(t, err)
+		require.Equal(t, 1, total)
+		require.Len(t, matches, 1)
+		require.Equal(t, 3, matches[0].LineNumber)
+		require.Equal(t, 3, matches[0].StartLine)
+		require.Equal(t, "needle", matches[0].Line)
+
+		window, err := GrepWindow(dat, "needle", opts)
+		require.NoError(t, err)
+		require.Len(t, window.Matches, 1)
+		require.Equal(t, 3, window.Matches[0].LineNumber)
+		require.Equal(t, 3, window.Matches[0].StartLine)
+		require.Equal(t, "needle", window.Matches[0].Line)
+	}
 }

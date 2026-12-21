@@ -4,15 +4,15 @@
 package auth
 
 // APIKeyAccess is the access an API key carries: a role, workspace access,
-// and project grants, with the meaning they have on APIKey.
+// and namespace grants, with the meaning they have on APIKey.
 type APIKeyAccess struct {
 	Role            Role
 	WorkspaceAccess *WorkspaceAccess
-	ProjectGrants   []ProjectGrant
+	NamespaceGrants []NamespaceGrant
 }
 
 // OwnerCappedAccess returns the access of a user's key whose owner has the
-// given access now. In each scope, the server, a workspace, and a project,
+// given access now. In each scope, the server, a workspace, and a namespace,
 // the first rule that applies gives the key's role there:
 //
 //  1. If the key or its owner has no role there, the key has none.
@@ -28,34 +28,34 @@ func OwnerCappedAccess(key *APIKey, owner *User) APIKeyAccess {
 	keyServerRole := ServerRole(key.Role, key.WorkspaceAccess)
 	ownerServerRole := ServerRole(owner.Role, owner.WorkspaceAccess)
 
-	var grants []ProjectGrant
-	for _, projectID := range grantedProjects(key.ProjectGrants, owner.ProjectGrants) {
-		keyRole := RoleInProject(keyServerRole, key.ProjectGrants, projectID)
-		ownerRole := RoleInProject(ownerServerRole, owner.ProjectGrants, projectID)
+	var grants []NamespaceGrant
+	for _, namespaceID := range grantedNamespaces(key.NamespaceGrants, owner.NamespaceGrants) {
+		keyRole := RoleInNamespace(keyServerRole, key.NamespaceGrants, namespaceID)
+		ownerRole := RoleInNamespace(ownerServerRole, owner.NamespaceGrants, namespaceID)
 		if !keyRole.IsSet() || !ownerRole.IsSet() {
 			continue
 		}
-		if FallbackOnlyIn(keyServerRole, key.ProjectGrants, projectID) ||
-			FallbackOnlyIn(ownerServerRole, owner.ProjectGrants, projectID) {
-			grants = append(grants, ProjectGrant{ProjectID: projectID, Role: RoleViewer, Fallback: true})
+		if FallbackOnlyIn(keyServerRole, key.NamespaceGrants, namespaceID) ||
+			FallbackOnlyIn(ownerServerRole, owner.NamespaceGrants, namespaceID) {
+			grants = append(grants, NamespaceGrant{NamespaceID: namespaceID, Role: RoleViewer, Fallback: true})
 			continue
 		}
 		capped := lowerRole(keyRole, ownerRole)
 		if capped.Outranks(serverRole) {
-			grants = append(grants, ProjectGrant{ProjectID: projectID, Role: capped})
+			grants = append(grants, NamespaceGrant{NamespaceID: namespaceID, Role: capped})
 			continue
 		}
 		// The server-wide role already gives the capped role; a grant of the
 		// key's own is kept, no higher than that role.
-		for _, grant := range key.ProjectGrants {
-			if grant.ProjectID == projectID {
+		for _, grant := range key.NamespaceGrants {
+			if grant.NamespaceID == namespaceID {
 				grant.Role = lowerRole(grant.Role, capped)
 				grants = append(grants, grant)
 			}
 		}
 	}
 
-	return APIKeyAccess{Role: role, WorkspaceAccess: workspaceAccess, ProjectGrants: grants}
+	return APIKeyAccess{Role: role, WorkspaceAccess: workspaceAccess, NamespaceGrants: grants}
 }
 
 // ownerCappedWorkspaceAccess returns the workspace access of a key capped by
@@ -81,16 +81,16 @@ func ownerCappedWorkspaceAccess(keyRole Role, keyAccess *WorkspaceAccess, ownerR
 	return capped
 }
 
-// grantedProjects returns the IDs of the projects that either list of grants
+// grantedNamespaces returns the IDs of the namespaces that either list of grants
 // names, the first list's first, each once.
-func grantedProjects(first, second []ProjectGrant) []string {
+func grantedNamespaces(first, second []NamespaceGrant) []string {
 	seen := make(map[string]struct{}, len(first)+len(second))
 	var ids []string
-	for _, grants := range [][]ProjectGrant{first, second} {
+	for _, grants := range [][]NamespaceGrant{first, second} {
 		for _, grant := range grants {
-			if _, ok := seen[grant.ProjectID]; !ok {
-				seen[grant.ProjectID] = struct{}{}
-				ids = append(ids, grant.ProjectID)
+			if _, ok := seen[grant.NamespaceID]; !ok {
+				seen[grant.NamespaceID] = struct{}{}
+				ids = append(ids, grant.NamespaceID)
 			}
 		}
 	}

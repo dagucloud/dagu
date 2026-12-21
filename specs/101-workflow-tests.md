@@ -175,7 +175,7 @@ Rules:
 - A directory argument selects every test file under it, at any depth.
   Directories whose names start with `.` are skipped, and so are the
   directories `skills` and `workspaces` directly under it, which hold skill
-  files (Spec 096) and the v2 workspace base configs that migrated projects
+  files (Spec 096) and the v2 workspace base configs that migrated namespaces
   read (Spec 102). A directory argument may be a symbolic link to a
   directory, but symbolic links under it are not followed.
 - A directory argument is read as a DAGs directory. It selects the DAG
@@ -189,7 +189,7 @@ Rules:
     directories that `dag_discovery.skip_directories` names, the
     directories `workspaces` and `skills` directly under it (also when a
     file system that ignores case serves `skills` as `Skills`, Spec 096),
-    and a nested project DAG directory or library (Spec 102).
+    and a nested namespace DAG directory or library (Spec 102).
   - A file symbolic link is selected as `dag_discovery.symlinks` allows,
     and a link that the setting leaves out is not selected. A link whose
     target is gone is judged by where its target path points, so one that
@@ -197,8 +197,8 @@ Rules:
     it is, not an error. A directory or file that discovery cannot read,
     such as an unreadable subdirectory, is an invalid argument, so the DAGs
     in it are not left unchecked.
-  - A file that is the base config of the project whose DAG directory holds
-    it, such as `base.yaml` of another project (Spec 102), is not a DAG and
+  - A file that is the base config of the namespace whose DAG directory holds
+    it, such as `base.yaml` of another namespace (Spec 102), is not a DAG and
     is not selected.
 - A directory argument under which no test file is selected and in which
   discovery finds no DAG file is an invalid argument, so a mistyped path

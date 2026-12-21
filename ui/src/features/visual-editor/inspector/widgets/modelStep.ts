@@ -165,7 +165,7 @@ function useModelChoices(
 
 /**
  * What a step takes with no `connection` (Spec 093 Keys): the inherited
- * connection, the `llm.connection` of the DAG or the project, or the
+ * connection, the `llm.connection` of the DAG or the namespace, or the
  * `connection` of the DAG's `harness` block for a harness.run step; the
  * CLI's own sign-in; or the provider keys of a chat step. `required` for an agent.run step that cannot use the inherited
  * connection, or has none.

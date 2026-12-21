@@ -39,8 +39,9 @@ func buildManagedDAGRunEnvs(
 	if options.artifactDir != "" {
 		envs[runenv.EnvKeyDAGRunArtifactsDir] = options.artifactDir
 	}
-	if options.Project != "" {
-		envs[runenv.EnvKeyProject] = options.Project
+	if options.Namespace != "" {
+		envs[runenv.EnvKeyNamespace] = options.Namespace
+		envs[runenv.EnvKeyProject] = options.Namespace
 	}
 	if options.A2AContextID != "" {
 		envs[runenv.EnvKeyA2AContextID] = options.A2AContextID
@@ -56,11 +57,11 @@ func buildManagedDAGRunEnvs(
 	return envs
 }
 
-// dagWikiDir returns the Wiki directory for the DAG in projectWikiDir, the
-// wiki directory of the run's project when set, or else under the
+// dagWikiDir returns the Wiki directory for the DAG in namespaceWikiDir, the
+// wiki directory of the run's namespace when set, or else under the
 // configured Wiki root. It is empty when neither is set.
-func dagWikiDir(ctx context.Context, dag *ir.DAG, projectWikiDir string) string {
-	dir := projectWikiDir
+func dagWikiDir(ctx context.Context, dag *ir.DAG, namespaceWikiDir string) string {
+	dir := namespaceWikiDir
 	if dir == "" {
 		cfg := config.GetConfig(ctx)
 		if cfg.Paths.WikiDir == "" {

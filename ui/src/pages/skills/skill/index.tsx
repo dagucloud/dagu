@@ -27,7 +27,7 @@ import Title from '@/components/ui/title';
 import { ToggleButton, ToggleGroup } from '@/components/ui/toggle-group';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useLeaveGuardHost } from '@/contexts/LeaveGuardHostContext';
-import { useRequestProject } from '@/contexts/ProjectContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useLeaveGuardLinks } from '@/features/workflow-workspace/settings/useLeaveGuardLinks';
 import { useSettingsLeaveGuard } from '@/features/workflow-workspace/settings/useSettingsLeaveGuard';
 import { useClient, useQuery } from '@/hooks/api';
@@ -48,7 +48,7 @@ import {
   type SkillTarget,
   type WriteFailure,
 } from '../api';
-import { LinkedProjectScope } from '../LinkedProjectScope';
+import { LinkedNamespaceScope } from '../LinkedNamespaceScope';
 import { skillPath, skillsPath } from '../paths';
 import { RefusedBadge, SkillIssues } from '../SkillIssues';
 import { useCanWriteSkills } from '../useCanWriteSkills';
@@ -93,33 +93,33 @@ interface Pending {
 export default function SkillPage(): React.ReactElement {
   const { name = '' } = useParams();
   return (
-    <LinkedProjectScope>
+    <LinkedNamespaceScope>
       <ScopedSkill name={name} />
-    </LinkedProjectScope>
+    </LinkedNamespaceScope>
   );
 }
 
 function ScopedSkill({ name }: { name: string }): React.ReactElement {
   const remoteNode =
     React.useContext(AppBarContext).selectedRemoteNode || 'local';
-  const project = useRequestProject();
-  // A draft belongs to one skill of one project on one node: a draft and
+  const namespace = useRequestNamespace();
+  // A draft belongs to one skill of one namespace on one node: a draft and
   // its hash never reach the skill of the same name elsewhere.
   return (
     <Skill
-      key={`${project}\0${remoteNode}\0${name}`}
+      key={`${namespace}\0${remoteNode}\0${name}`}
       name={name}
-      project={project}
+      namespace={namespace}
     />
   );
 }
 
 function Skill({
   name,
-  project,
+  namespace,
 }: {
   name: string;
-  project: string;
+  namespace: string;
 }): React.ReactElement {
   const { t, ts } = useI18n();
   const appBar = React.useContext(AppBarContext);
@@ -212,7 +212,7 @@ function Skill({
   const register = useLeaveGuardHost()?.register;
   React.useEffect(() => register?.(guard), [register, guard]);
   const baseHref = useHref(skillPath(name)).replace(/\/+$/, '');
-  const listPath = skillsPath(project);
+  const listPath = skillsPath(namespace);
   useLeaveGuardLinks({ dirty, baseHref, guard });
 
   React.useEffect(() => {
@@ -423,7 +423,7 @@ function Skill({
     return isNotFoundQueryError(detail.error) ? (
       <NotFoundState
         title={ts('Skill not found')}
-        description={ts('This project has no skill named {name}.', { name })}
+        description={ts('This namespace has no skill named {name}.', { name })}
         action={{ to: listPath, label: ts('Back to skills') }}
       />
     ) : (

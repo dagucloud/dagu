@@ -297,8 +297,8 @@ func NewDAGRunEvent(source Source, eventType EventType, status *ir.DAGRunStatus,
 	}
 	data = cloneData(data)
 	service, _ := data[ServiceDAGDataKey].(bool)
-	includeDependencies := eventType != TypeDAGRunUpdated && status.Status.IsTerminal() && status.Parent.Zero() && !service
-	if snapshot := newDAGRunStatusSnapshot(status, dagRunFileNameFromData(data), includeDependencies); snapshot != nil {
+	final := eventType != TypeDAGRunUpdated && status.Status.IsTerminal() && status.Parent.Zero() && !service
+	if snapshot := newDAGRunStatusSnapshot(status, dagRunFileNameFromData(data), final); snapshot != nil {
 		if data == nil {
 			data = make(map[string]any, 1)
 		}

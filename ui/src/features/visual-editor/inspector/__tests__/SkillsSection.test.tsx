@@ -7,7 +7,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { components } from '@/api/v1/schema';
 import { SkillIssueSeverity } from '@/api/v1/schema';
-import { WithProjectsOn } from '@/test/projects';
+import { WithNamespacesOn } from '@/test/namespaces';
 import type { DagEditOp } from '../../contracts';
 import { parseDagDocLenient, resolveStepNames } from '../../doc';
 import { catalogSample } from '../../testing/fixtures';
@@ -33,7 +33,7 @@ vi.mock('@/pages/connections/shared', async (importOriginal) => ({
 }));
 
 /**
- * The reads of the form, below the project scoping of `useQuery`. A mount
+ * The reads of the form, below the namespace scoping of `useQuery`. A mount
  * that SWR would read on records the request and reports its outcome,
  * `reads.skills`, which every render of `/skills` shows as the cache.
  * The other reads stay unread.
@@ -123,7 +123,7 @@ const agent = (...lines: string[]) =>
 
 /**
  * Renders the form of the first step of text as the editor does, in the
- * project payments: each edit goes through an edit session, and the step
+ * namespace payments: each edit goes through an edit session, and the step
  * is parsed back from the text.
  */
 function setup(text: string, readOnly = false) {
@@ -154,9 +154,9 @@ function setup(text: string, readOnly = false) {
   // A new element each time, so that a rerender renders the form again.
   const tree = () => (
     <MemoryRouter>
-      <WithProjectsOn>
+      <WithNamespacesOn>
         <Editor />
-      </WithProjectsOn>
+      </WithNamespacesOn>
     </MemoryRouter>
   );
   const view = render(tree());
@@ -192,10 +192,10 @@ afterEach(() => {
 });
 
 describe.skipIf(!realSchema)('Skills section', () => {
-  it('opens the project skills in a new tab without leaving the draft', () => {
+  it('opens the namespace skills in a new tab without leaving the draft', () => {
     setup(agent());
     const link = within(skills()).getByRole('link', { name: 'Manage skills' });
-    expect(link).toHaveAttribute('href', '/skills?project=payments');
+    expect(link).toHaveAttribute('href', '/skills?namespace=payments');
     expect(link).toHaveAttribute('target', '_blank');
     expect(reads.requests).toHaveLength(0);
   });
@@ -218,13 +218,13 @@ describe.skipIf(!realSchema)('Skills section', () => {
     );
   });
 
-  it('reads the skills of the project for an agent step', () => {
+  it('reads the skills of the namespace for an agent step', () => {
     listed([skill('tone')]);
     setup(agent('skills: [tone]'));
 
     expect(entry(0)).toHaveTextContent('About tone');
     expect(reads.requests[reads.requests.length - 1]).toEqual({
-      params: { query: { remoteNode: 'local', project: 'payments' } },
+      params: { query: { remoteNode: 'local', namespace: 'payments' } },
     });
   });
 
@@ -279,7 +279,9 @@ describe.skipIf(!realSchema)('Skills section', () => {
     listed([skill('tone')]);
     setup(chat('skills:', '  - gone'));
 
-    expect(entry(0)).toHaveTextContent('This project has no skill named gone.');
+    expect(entry(0)).toHaveTextContent(
+      'This namespace has no skill named gone.'
+    );
   });
 
   // A partial list cannot tell a missing skill, and a skill past it can
@@ -337,7 +339,7 @@ describe.skipIf(!realSchema)('Skills section', () => {
     expect(screen.queryAllByRole('option')).toEqual([]);
   });
 
-  // The editor reads the list at most once a minute for a project and
+  // The editor reads the list at most once a minute for a namespace and
   // node, also after a failed read.
   it('reuses a read of the last minute', () => {
     reads.skills = { error: new Error('down') };

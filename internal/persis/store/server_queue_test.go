@@ -24,10 +24,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/queue"
 )
 
-// A migrated project shares the default project's run IDs, so a run of the
-// same DAG name and ID can wait in a shared queue for each. Each project
-// sees and removes only its own; other queues stay in each project's store.
-func TestServerQueueProjects(t *testing.T) {
+// A migrated namespace shares the default namespace's run IDs, so a run of the
+// same DAG name and ID can wait in a shared queue for each. Each namespace
+// sees and removes only its own; other queues stay in each namespace's store.
+func TestServerQueueNamespaces(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	server := store.NewServerQueueStore(file.NewCollection(filepath.Join(root, "server")))
@@ -35,8 +35,8 @@ func TestServerQueueProjects(t *testing.T) {
 		return store.NewQueueStore(file.NewCollection(filepath.Join(root, name)))
 	}
 	shared := []string{"shared"}
-	def := server.ForProject("", local("default"), shared)
-	weather := server.ForProject("weather-id", local("weather"), shared)
+	def := server.ForNamespace("", local("default"), shared)
+	weather := server.ForNamespace("weather-id", local("weather"), shared)
 	ref := ir.NewDAGRunRef("etl", "run-1")
 
 	require.NoError(t, def.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ref))
@@ -45,13 +45,13 @@ func TestServerQueueProjects(t *testing.T) {
 
 	all, err := server.List(ctx, "shared")
 	require.NoError(t, err)
-	require.Len(t, all, 2, "both projects' runs wait in one store")
-	assert.Empty(t, mustList(t, local("default"), "shared"), "the shared queue is not in a project's store")
-	assert.Len(t, mustList(t, local("weather"), "etl"), 1, "another queue stays in the project's store")
+	require.Len(t, all, 2, "both namespaces' runs wait in one store")
+	assert.Empty(t, mustList(t, local("default"), "shared"), "the shared queue is not in a namespace's store")
+	assert.Len(t, mustList(t, local("weather"), "etl"), 1, "another queue stays in the namespace's store")
 
 	names, err := def.QueueList(ctx)
 	require.NoError(t, err)
-	assert.Empty(t, names, "a shared queue is not a project's own")
+	assert.Empty(t, names, "a shared queue is not a namespace's own")
 	names, err = weather.QueueList(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"etl"}, names)
@@ -60,31 +60,31 @@ func TestServerQueueProjects(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
 	item := page.Items[0]
-	assert.Equal(t, "weather-id", item.(queue.ProjectItem).ProjectID())
+	assert.Equal(t, "weather-id", item.(queue.NamespaceItem).NamespaceID())
 	_, err = def.GetByItemID(ctx, "shared", item.ID())
-	assert.ErrorIs(t, err, queue.ErrQueueItemNotFound, "one project cannot read another's item")
+	assert.ErrorIs(t, err, queue.ErrQueueItemNotFound, "one namespace cannot read another's item")
 	deleted, err := def.DeleteByItemIDs(ctx, "shared", []string{item.ID()})
 	require.NoError(t, err)
-	assert.Zero(t, deleted, "one project cannot remove another's item")
+	assert.Zero(t, deleted, "one namespace cannot remove another's item")
 
 	removed, err := def.DequeueByDAGRunID(ctx, "shared", ref)
 	require.NoError(t, err)
 	require.Len(t, removed, 1)
 	left, err := weather.List(ctx, "shared")
 	require.NoError(t, err)
-	assert.Len(t, left, 1, "dequeuing the default project's run keeps the migrated project's")
+	assert.Len(t, left, 1, "dequeuing the default namespace's run keeps the migrated namespace's")
 	all, err = server.List(ctx, "shared")
 	require.NoError(t, err)
 	require.Len(t, all, 1)
-	assert.Equal(t, "weather-id", all[0].(queue.ProjectItem).ProjectID())
+	assert.Equal(t, "weather-id", all[0].(queue.NamespaceItem).NamespaceID())
 }
 
 func TestServerQueueRetryAdmissionState(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	server := store.NewServerQueueStore(file.NewCollection(filepath.Join(root, "server")))
-	def := server.ForProject("", store.NewQueueStore(file.NewCollection(filepath.Join(root, "default"))), []string{"shared"}).(queue.RetryAdmissionStore)
-	weather := server.ForProject("weather-id", store.NewQueueStore(file.NewCollection(filepath.Join(root, "weather"))), []string{"shared"}).(queue.RetryAdmissionStore)
+	def := server.ForNamespace("", store.NewQueueStore(file.NewCollection(filepath.Join(root, "default"))), []string{"shared"}).(queue.RetryAdmissionStore)
+	weather := server.ForNamespace("weather-id", store.NewQueueStore(file.NewCollection(filepath.Join(root, "weather"))), []string{"shared"}).(queue.RetryAdmissionStore)
 	ref := ir.NewDAGRunRef("etl", "run-1")
 	identity := queue.RetryAdmissionIdentity{ID: "resume-shared", AttemptID: "att-1", QueuedAt: "2026-10-22T01:02:03.123456789Z"}
 
@@ -97,17 +97,17 @@ func TestServerQueueRetryAdmissionState(t *testing.T) {
 	assert.Equal(t, queue.RetryAdmissionIndexed, state)
 	state, err = def.RetryAdmissionState(ctx, "shared", queue.QueuePriorityHigh, ref, identity)
 	require.NoError(t, err)
-	assert.Equal(t, queue.RetryAdmissionAbsent, state, "another project must not observe this project's shared-queue admission")
+	assert.Equal(t, queue.RetryAdmissionAbsent, state, "another namespace must not observe this namespace's shared-queue admission")
 }
 
-// A project's page through a shared queue skips other projects' items and
+// A namespace's page through a shared queue skips other namespaces' items and
 // resumes after the last item it returned.
-func TestServerQueueProjectPages(t *testing.T) {
+func TestServerQueueNamespacePages(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	server := store.NewServerQueueStore(file.NewCollection(filepath.Join(root, "server")))
-	def := server.ForProject("", store.NewQueueStore(file.NewCollection(filepath.Join(root, "default"))), []string{"shared"})
-	other := server.ForProject("other", store.NewQueueStore(file.NewCollection(filepath.Join(root, "other"))), []string{"shared"})
+	def := server.ForNamespace("", store.NewQueueStore(file.NewCollection(filepath.Join(root, "default"))), []string{"shared"})
+	other := server.ForNamespace("other", store.NewQueueStore(file.NewCollection(filepath.Join(root, "other"))), []string{"shared"})
 	for _, id := range []string{"a", "b", "c", "d", "e"} {
 		require.NoError(t, other.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef("x", id)))
 		require.NoError(t, def.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef("x", id)))
@@ -138,8 +138,8 @@ func TestServerQueueAdmitted(t *testing.T) {
 	ctx := context.Background()
 	dir := filepath.Join(t.TempDir(), "server")
 	server := store.NewServerQueueStore(file.NewCollection(dir))
-	run := queue.AdmittedRun{ProjectID: "p1", DAGRun: ir.NewDAGRunRef("etl", "run-1"), AdmittedAt: time.Now()}
-	sameIDOtherProject := queue.AdmittedRun{DAGRun: run.DAGRun, AdmittedAt: time.Now()}
+	run := queue.AdmittedRun{NamespaceID: "p1", DAGRun: ir.NewDAGRunRef("etl", "run-1"), AdmittedAt: time.Now()}
+	sameIDOtherNamespace := queue.AdmittedRun{DAGRun: run.DAGRun, AdmittedAt: time.Now()}
 
 	ok, err := server.Admit(ctx, "shared", run)
 	require.NoError(t, err)
@@ -147,7 +147,7 @@ func TestServerQueueAdmitted(t *testing.T) {
 	ok, err = server.Admit(ctx, "shared", run)
 	require.NoError(t, err)
 	assert.False(t, ok, "a run holds one slot")
-	ok, err = server.Admit(ctx, "shared", sameIDOtherProject)
+	ok, err = server.Admit(ctx, "shared", sameIDOtherNamespace)
 	require.NoError(t, err)
 	assert.True(t, ok)
 	require.NoError(t, server.Enqueue(ctx, "shared", queue.QueuePriorityHigh, run.DAGRun))
@@ -155,7 +155,7 @@ func TestServerQueueAdmitted(t *testing.T) {
 	admitted, err := server.Admitted(ctx, "shared")
 	require.NoError(t, err)
 	require.Len(t, admitted, 2)
-	assert.Equal(t, "p1", admitted[0].ProjectID)
+	assert.Equal(t, "p1", admitted[0].NamespaceID)
 	items, err := server.List(ctx, "shared")
 	require.NoError(t, err)
 	assert.Len(t, items, 1, "admitted runs are not queued items")
@@ -165,7 +165,7 @@ func TestServerQueueAdmitted(t *testing.T) {
 	admitted, err = server.Admitted(ctx, "shared")
 	require.NoError(t, err)
 	require.Len(t, admitted, 1)
-	assert.Empty(t, admitted[0].ProjectID)
+	assert.Empty(t, admitted[0].NamespaceID)
 
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "shared", "admitted_broken.json"), []byte("{"), 0o600))
 	admitted, err = server.Admitted(ctx, "shared")
@@ -181,7 +181,7 @@ func mustList(t *testing.T, s *store.QueueStore, name string) []queue.QueuedItem
 	return items
 }
 
-// Adding a queue to config.yaml, or removing one, moves the project's
+// Adding a queue to config.yaml, or removing one, moves the namespace's
 // waiting runs to the store the queue now lives in, in their order.
 func TestServerQueueSettles(t *testing.T) {
 	ctx := context.Background()
@@ -191,12 +191,12 @@ func TestServerQueueSettles(t *testing.T) {
 	type settler interface {
 		SettleQueues(context.Context) (int, error)
 	}
-	before := server.ForProject("p1", local, []string{"gone"})
+	before := server.ForNamespace("p1", local, []string{"gone"})
 	require.NoError(t, before.Enqueue(ctx, "gone", queue.QueuePriorityHigh, ir.NewDAGRunRef("a", "1")))
 	require.NoError(t, before.Enqueue(ctx, "added", queue.QueuePriorityHigh, ir.NewDAGRunRef("b", "1")))
 	require.NoError(t, before.Enqueue(ctx, "added", queue.QueuePriorityHigh, ir.NewDAGRunRef("b", "2")))
 
-	after := server.ForProject("p1", local, []string{"added"})
+	after := server.ForNamespace("p1", local, []string{"added"})
 	moved, err := after.(settler).SettleQueues(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, 3, moved)
@@ -207,15 +207,15 @@ func TestServerQueueSettles(t *testing.T) {
 	first, err := shared[0].Data()
 	require.NoError(t, err)
 	assert.Equal(t, "1", first.ID, "the moved runs keep their order")
-	assert.Equal(t, "p1", shared[0].(queue.ProjectItem).ProjectID())
-	assert.Len(t, mustList(t, local, "gone"), 1, "a queue no longer in config.yaml is the project's own again")
+	assert.Equal(t, "p1", shared[0].(queue.NamespaceItem).NamespaceID())
+	assert.Len(t, mustList(t, local, "gone"), 1, "a queue no longer in config.yaml is the namespace's own again")
 	gone, err := server.List(ctx, "gone")
 	require.NoError(t, err)
 	assert.Empty(t, gone)
 }
 
 // A process whose config.yaml does not share a queue yet writes its runs
-// to the project's own store; listing the project's own queues moves them
+// to the namespace's own store; listing the namespace's own queues moves them
 // to the shared store, where the supervisor admits them.
 func TestServerQueueOwnListMovesSharedItems(t *testing.T) {
 	ctx := context.Background()
@@ -224,7 +224,7 @@ func TestServerQueueOwnListMovesSharedItems(t *testing.T) {
 	local := store.NewQueueStore(file.NewCollection(filepath.Join(root, "local")))
 	require.NoError(t, local.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef("a", "1")))
 	require.NoError(t, local.Enqueue(ctx, "own", queue.QueuePriorityHigh, ir.NewDAGRunRef("b", "1")))
-	view := server.ForProject("p1", local, []string{"shared"})
+	view := server.ForNamespace("p1", local, []string{"shared"})
 
 	names, err := view.(interface {
 		OwnQueueList(context.Context) ([]string, error)
@@ -235,7 +235,7 @@ func TestServerQueueOwnListMovesSharedItems(t *testing.T) {
 	shared, err := server.List(ctx, "shared")
 	require.NoError(t, err)
 	require.Len(t, shared, 1)
-	assert.Equal(t, "p1", shared[0].(queue.ProjectItem).ProjectID())
+	assert.Equal(t, "p1", shared[0].(queue.NamespaceItem).NamespaceID())
 }
 
 // Releasing a run frees only the admission it holds: once the run is
@@ -316,7 +316,7 @@ func (c *readLog) reset() []string {
 }
 
 // sharedQueueFixture is a shared queue that holds, in line, the runs
-// a-seen, b-other, c-default, d-seen, e-other, and f-seen of the projects
+// a-seen, b-other, c-default, d-seen, e-other, and f-seen of the namespaces
 // their IDs name, with b-other admitted to a slot.
 type sharedQueueFixture struct {
 	server *store.ServerQueueStore
@@ -333,28 +333,28 @@ func newSharedQueueFixture(t *testing.T) sharedQueueFixture {
 	views := map[string]queue.QueueStore{}
 	for _, p := range []string{"seen", "other", ""} {
 		local := store.NewQueueStore(file.NewCollection(filepath.Join(root, "own-"+p)))
-		views[p] = server.ForProject(p, local, []string{"shared"})
+		views[p] = server.ForNamespace(p, local, []string{"shared"})
 	}
 	// Run IDs sort in the order they are queued, so the line keeps that
 	// order even when two runs are queued at the same instant.
-	for _, run := range []struct{ project, id string }{
+	for _, run := range []struct{ namespace, id string }{
 		{"seen", "a-seen"}, {"other", "b-other"}, {"", "c-default"},
 		{"seen", "d-seen"}, {"other", "e-other"}, {"seen", "f-seen"},
 	} {
-		require.NoError(t, views[run.project].Enqueue(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef("etl", run.id)))
+		require.NoError(t, views[run.namespace].Enqueue(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef("etl", run.id)))
 	}
 	items, err := server.List(ctx, "shared")
 	require.NoError(t, err)
 	require.Len(t, items, 6)
 	_, err = server.Admit(ctx, "shared", queue.AdmittedRun{
-		ProjectID: "other", DAGRun: ir.NewDAGRunRef("etl", "b-other"), ItemID: items[1].ID(), AdmittedAt: time.Now(),
+		NamespaceID: "other", DAGRun: ir.NewDAGRunRef("etl", "b-other"), ItemID: items[1].ID(), AdmittedAt: time.Now(),
 	})
 	require.NoError(t, err)
 	col.reset()
 	return sharedQueueFixture{server: server, col: col, seen: views["seen"]}
 }
 
-func seenOnly(project string) bool { return project == "seen" }
+func seenOnly(namespace string) bool { return namespace == "seen" }
 
 func runIDs(t *testing.T, items []queue.QueuedItemData) []string {
 	t.Helper()
@@ -367,9 +367,9 @@ func runIDs(t *testing.T, items []queue.QueuedItemData) []string {
 	return ids
 }
 
-// A caller who sees some projects reads a shared queue's line and pages
-// through its waiting runs of those projects in line. The line counts the
-// waiting runs of the other projects without reading their items, and a
+// A caller who sees some namespaces reads a shared queue's line and pages
+// through its waiting runs of those namespaces in line. The line counts the
+// waiting runs of the other namespaces without reading their items, and a
 // page reads only the items it returns. The admitted run is starting, so it
 // neither waits nor counts. A page resumes in line after its last run even
 // once that run has left the queue.
@@ -379,7 +379,7 @@ func TestServerQueueReadShared(t *testing.T) {
 
 	line, err := f.server.ReadShared(ctx, "shared", seenOnly)
 	require.NoError(t, err)
-	assert.Equal(t, 2, line.Hidden(), "c-default and e-other wait in other projects")
+	assert.Equal(t, 2, line.Hidden(), "c-default and e-other wait in other namespaces")
 	readByLine := f.col.reset()
 	page, err := line.Page(ctx, "", 2)
 	require.NoError(t, err)
@@ -388,8 +388,8 @@ func TestServerQueueReadShared(t *testing.T) {
 	readByPage := f.col.reset()
 	assert.Len(t, readByPage, 2, "a page reads only the items it returns")
 	for _, id := range append(readByLine, readByPage...) {
-		assert.NotContains(t, id, "-other", "read an item of a project the caller cannot see")
-		assert.NotContains(t, id, "-default", "read an item of a project the caller cannot see")
+		assert.NotContains(t, id, "-other", "read an item of a namespace the caller cannot see")
+		assert.NotContains(t, id, "-default", "read an item of a namespace the caller cannot see")
 	}
 
 	_, err = f.seen.DequeueByDAGRunID(ctx, "shared", ir.NewDAGRunRef("etl", "d-seen"))
@@ -448,14 +448,14 @@ func TestServerQueueReadSharedAfterDequeue(t *testing.T) {
 }
 
 // startOther starts e-other in f: it takes a slot and leaves the line. It
-// returns the slot and a store that queues the runs of e-other's project.
+// returns the slot and a store that queues the runs of e-other's namespace.
 func startOther(t *testing.T, f sharedQueueFixture) (queue.AdmittedRun, queue.QueueStore) {
 	t.Helper()
 	ctx := context.Background()
-	other := f.server.ForProject("other", store.NewQueueStore(file.NewCollection(t.TempDir())), []string{"shared"})
+	other := f.server.ForNamespace("other", store.NewQueueStore(file.NewCollection(t.TempDir())), []string{"shared"})
 	items, err := f.server.List(ctx, "shared")
 	require.NoError(t, err)
-	held := queue.AdmittedRun{ProjectID: "other", DAGRun: ir.NewDAGRunRef("etl", "e-other"), ItemID: items[4].ID(), AdmittedAt: time.Now()}
+	held := queue.AdmittedRun{NamespaceID: "other", DAGRun: ir.NewDAGRunRef("etl", "e-other"), ItemID: items[4].ID(), AdmittedAt: time.Now()}
 	_, err = f.server.Admit(ctx, "shared", held)
 	require.NoError(t, err)
 	_, err = other.DequeueByDAGRunID(ctx, "shared", held.DAGRun)
@@ -493,7 +493,7 @@ func TestServerQueueReadSharedRequeuedSlotHolder(t *testing.T) {
 }
 
 // A run queued again before its slot is released, as a retry or a resume
-// is, holds the slot and does not also wait: neither on its own project's
+// is, holds the slot and does not also wait: neither on its own namespace's
 // pages nor in the hidden count of the others. A run of another DAG that
 // shares its run ID waits.
 func TestServerQueueReadSharedRetriedSlotHolder(t *testing.T) {
@@ -511,7 +511,7 @@ func TestServerQueueReadSharedRetriedSlotHolder(t *testing.T) {
 	line, err := f.server.ReadShared(ctx, "shared", seenOnly)
 	require.NoError(t, err)
 	assert.Equal(t, 1, line.Hidden(), "c-default waits")
-	otherOnly := func(project string) bool { return project == "other" }
+	otherOnly := func(namespace string) bool { return namespace == "other" }
 	line, err = f.server.ReadShared(ctx, "shared", otherOnly)
 	require.NoError(t, err)
 	page, err := line.Page(ctx, "", 10)
@@ -524,7 +524,7 @@ func TestServerQueueReadSharedRetriedSlotHolder(t *testing.T) {
 	assert.Equal(t, 2, line.Hidden(), "c-default and report's run wait")
 }
 
-// The line tells a resume of another project's slot holder from a resume
+// The line tells a resume of another namespace's slot holder from a resume
 // of a run that waits by the queue's index, without reading either item,
 // whether the index was written as the runs were queued or rebuilt.
 func TestServerQueueReadSharedLeavesHiddenResumesUnread(t *testing.T) {
@@ -557,12 +557,12 @@ func TestServerQueueReadSharedLeavesHiddenResumesUnread(t *testing.T) {
 	}
 
 	for _, id := range readLine() {
-		assert.NotContains(t, id, "item_", "read an item of a project the caller cannot see")
+		assert.NotContains(t, id, "item_", "read an item of a namespace the caller cannot see")
 	}
 	require.NoError(t, f.col.CompareAndDelete(ctx, index))
 	readLine()
 	for _, id := range readLine() {
-		assert.NotContains(t, id, "item_", "read an item of a project the caller cannot see")
+		assert.NotContains(t, id, "item_", "read an item of a namespace the caller cannot see")
 	}
 }
 
@@ -588,7 +588,7 @@ func TestServerQueueReadSharedRefreshKeepsHiddenCount(t *testing.T) {
 	assert.Equal(t, 1, line.Hidden(), "e-other holds its slot in the line")
 }
 
-// An item of a visible project that cannot be read is returned in its
+// An item of a visible namespace that cannot be read is returned in its
 // place, so a caller that bounds its reads counts it, instead of a page
 // reading on past it.
 func TestServerQueueReadSharedListsUnreadableItem(t *testing.T) {
@@ -618,7 +618,7 @@ func TestServerQueueReadSharedListsUnreadableItem(t *testing.T) {
 func TestServerQueueReadSharedPagesPastSlotHolder(t *testing.T) {
 	ctx := context.Background()
 	f := newSharedQueueFixture(t)
-	_, err := f.server.Admit(ctx, "shared", queue.AdmittedRun{ProjectID: "seen", DAGRun: ir.NewDAGRunRef("etl", "a-seen"), AdmittedAt: time.Now()})
+	_, err := f.server.Admit(ctx, "shared", queue.AdmittedRun{NamespaceID: "seen", DAGRun: ir.NewDAGRunRef("etl", "a-seen"), AdmittedAt: time.Now()})
 	require.NoError(t, err)
 
 	line, err := f.server.ReadShared(ctx, "shared", seenOnly)
@@ -636,7 +636,7 @@ func TestServerQueueRereadsIndexWrittenElsewhere(t *testing.T) {
 	f := newSharedQueueFixture(t)
 	// A store of its own on the same records stands in for another process.
 	writer := store.NewServerQueueStore(f.col.Collection).
-		ForProject("seen", store.NewQueueStore(file.NewCollection(t.TempDir())), []string{"shared"})
+		ForNamespace("seen", store.NewQueueStore(file.NewCollection(t.TempDir())), []string{"shared"})
 	enqueueOnce := func(written *atomic.Bool, runID string) {
 		if written.CompareAndSwap(false, true) {
 			require.NoError(t, writer.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef("etl", runID)))
@@ -673,7 +673,7 @@ func TestServerQueueRereadsIndexWrittenElsewhere(t *testing.T) {
 	assert.Equal(t, []string{"a-seen", "d-seen", "f-seen", "g-seen", "h-seen", "i-seen", "j-seen"}, readLine())
 }
 
-// An index that an older process wrote names no item's project, so the
+// An index that an older process wrote names no item's namespace, so the
 // next read builds it again from the items, once.
 func TestServerQueueReadSharedRebuildsOlderIndex(t *testing.T) {
 	ctx := context.Background()
@@ -759,7 +759,7 @@ func TestServerQueueReadSharedLeavesContendedIndex(t *testing.T) {
 }
 
 // An item that cannot be read while the index is built again stays in line,
-// so the queue's other runs can still start. Its project is learned once
+// so the queue's other runs can still start. Its namespace is learned once
 // it reads again, and kept, so later lines do not read it to learn it.
 func TestServerQueueRebuildsPastUnreadableItem(t *testing.T) {
 	ctx := context.Background()
@@ -791,15 +791,15 @@ func TestServerQueueRebuildsPastUnreadableItem(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, line.Hidden())
 	for _, id := range f.col.reset() {
-		assert.NotContains(t, id, "a-seen", "read an item whose project was learned")
+		assert.NotContains(t, id, "a-seen", "read an item whose namespace was learned")
 	}
 	page, err = line.Page(ctx, "", 1)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"a-seen"}, runIDs(t, page.Items))
 }
 
-// A corrupt item may queue the run of any project, so a rebuilt index
-// names no project for it: it is counted, unnamed, and no page lists it.
+// A corrupt item may queue the run of any namespace, so a rebuilt index
+// names no namespace for it: it is counted, unnamed, and no page lists it.
 func TestServerQueueReadSharedCountsCorruptItem(t *testing.T) {
 	ctx := context.Background()
 	f := newSharedQueueFixture(t)
@@ -810,7 +810,7 @@ func TestServerQueueReadSharedCountsCorruptItem(t *testing.T) {
 	require.NoError(t, f.col.Put(ctx, &persis.Record{ID: "shared/" + items[4].ID(), Data: []byte(`{"dagRun":5}`), CreatedAt: now, UpdatedAt: now}))
 	writeOlderIndex(t, f)
 
-	defaultOnly := func(project string) bool { return project == "" }
+	defaultOnly := func(namespace string) bool { return namespace == "" }
 	line, err := f.server.ReadShared(ctx, "shared", defaultOnly)
 	require.NoError(t, err)
 	page, err := line.Page(ctx, "", 10)
@@ -820,7 +820,7 @@ func TestServerQueueReadSharedCountsCorruptItem(t *testing.T) {
 }
 
 // writeOlderIndex writes the index of the queue shared as an older process
-// writes it, naming no item's project.
+// writes it, naming no item's namespace.
 func writeOlderIndex(t *testing.T, f sharedQueueFixture) {
 	t.Helper()
 	data, err := persis.Encode(map[string]any{"version": 1, "revision": 1, "high": []string{}})

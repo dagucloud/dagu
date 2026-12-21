@@ -536,7 +536,7 @@ func TestQueryArtifactsRunPaths(t *testing.T) {
 		assert.Equal(t, []string{"report.csv"}, filesOf(page.Items[0]))
 	})
 
-	// A record written before projects names its directory under the v2
+	// A record written before namespaces names its directory under the v2
 	// artifact directory, and lists the directory in its new place.
 	t.Run("V2Dir", func(t *testing.T) {
 		f := newStoreFixture(t)
