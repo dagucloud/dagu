@@ -7,7 +7,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -17,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/samples"
 )
 
@@ -96,12 +100,31 @@ func never(int) bool             { return false }
 
 // loopServices is the loop service DAG, failing, with its history in dir.
 func loopServices(dir string) *fakeServices {
-	latest := run("loop", "run-9", ir.Failed)
+	return failingService("loop", dir)
+}
+
+// failingService is the service DAG called name, failing, with its history
+// in dir.
+func failingService(name, dir string) *fakeServices {
+	latest := run(name, "run-9", ir.Failed)
 	latest.Error = "boom"
 	return &fakeServices{
-		dags: []ServiceDAG{{Name: "loop", RestartPolicy: "always", RestartWait: time.Second, State: "failing", Latest: latest}},
-		dirs: map[string]string{"loop": dir},
+		dags: []ServiceDAG{{Name: name, RestartPolicy: "always", RestartWait: time.Second, State: "failing", Latest: latest}},
+		dirs: map[string]string{name: dir},
 	}
+}
+
+// serviceEntries returns the service DAGs in report by their namespace's
+// name and their own.
+func serviceEntries(t *testing.T, report receivedReport) map[string]serviceDAGEntry {
+	t.Helper()
+	listed := decodeServices(t, report).ServiceDAGs
+	require.NotNil(t, listed)
+	entries := make(map[string]serviceDAGEntry, len(*listed))
+	for _, e := range *listed {
+		entries[e.Namespace.Name+"/"+e.Workflow] = e
+	}
+	return entries
 }
 
 // servicesReport is the part of a report about service DAGs.
@@ -197,6 +220,109 @@ func TestReportListsServiceDAGs(t *testing.T) {
 	assert.Equal(t, "boom", (*errors.ServiceDAGs)[0].Events[0].Message)
 
 	assert.Nil(t, report(t, config.ReportHealth).ServiceDAGs)
+}
+
+// With namespaces off, a service DAG names no namespace, so the report stays
+// as protocol 2 sends it.
+func TestServiceDAGsNameNoNamespaceWhenOff(t *testing.T) {
+	t.Parallel()
+
+	history := newServiceHistory(t)
+	dir := newEventDir(t)
+	console := newFakeConsole(t)
+	_, clock := startServiceReporter(t, console, dir, loopServices(history.dir), config.ReportRuns, testClockStart)
+
+	var got struct {
+		ServiceDAGs []map[string]json.RawMessage `json:"service_dags"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(nextReport(t, clock, console).body), &got))
+	require.Len(t, got.ServiceDAGs, 1)
+	assert.NotContains(t, got.ServiceDAGs[0], "namespace")
+}
+
+// With namespaces on, a report lists the service DAGs of every namespace,
+// each naming its namespace, so one DAG name in two namespaces is two
+// services, each with its own run history.
+func TestReportListsServiceDAGsOfEveryNamespace(t *testing.T) {
+	t.Parallel()
+
+	defaultWeb, financeWeb := newServiceHistory(t), newServiceHistory(t)
+	defaultWeb.record(testClockStart.Add(-20*time.Minute), 1, always(true))
+	financeWeb.record(testClockStart.Add(-20*time.Minute), 2, always(true))
+	p := newNamespaceStores(t)
+	p.add("finance")
+	p.serve(namespace.DefaultName, failingService("web", defaultWeb.dir))
+	p.serve("finance", failingService("web", financeWeb.dir))
+	console := newFakeConsole(t)
+	_, clock := p.start(t.Context(), console.credentials, p.feed(), testClockStart)
+
+	report := nextReport(t, clock, console)
+
+	entries := serviceEntries(t, report)
+	require.Len(t, entries, 2)
+	assert.EqualValues(t, 1, entries["default/web"].Outage.FailedCount)
+	assert.EqualValues(t, 2, entries["finance/web"].Outage.FailedCount)
+	assert.Equal(t, 2, *decodeServices(t, report).Total)
+	assert.Contains(t, report.body, `{"namespace":{"id":"id-finance","name":"finance","display_name":"Finance"},"workflow":"web",`)
+}
+
+// What accepted reports sent of one DAG name in two namespaces is kept
+// apart: after a restart, neither namespace's service sends its events
+// again. A namespace no longer listed takes what was kept of its services
+// with it.
+func TestServiceMarksOfTwoNamespacesStayApart(t *testing.T) {
+	t.Parallel()
+
+	defaultWeb, financeWeb := newServiceHistory(t), newServiceHistory(t)
+	defaultWeb.record(testClockStart.Add(-10*time.Minute), 1, always(true))
+	financeWeb.record(testClockStart.Add(-30*time.Minute), 1, always(true))
+	p := newNamespaceStores(t)
+	p.add("finance")
+	p.serve(namespace.DefaultName, failingService("web", defaultWeb.dir))
+	p.serve("finance", failingService("web", financeWeb.dir))
+	console := newFakeConsole(t)
+	reporter, clock := p.start(t.Context(), console.credentials, p.feed(), testClockStart)
+	first := serviceEntries(t, nextReport(t, clock, console))
+	require.Len(t, first["default/web"].Events, 1)
+	require.Len(t, first["finance/web"].Events, 1)
+	reporter.Stop()
+
+	reporter, clock = p.start(t.Context(), console.credentials, p.feed(), clock.now())
+	again := serviceEntries(t, nextReport(t, clock, console))
+	assert.Empty(t, again["default/web"].Events)
+	assert.Empty(t, again["finance/web"].Events)
+
+	p.remove("finance")
+	assert.Equal(t, []string{"default/web"}, slices.Collect(maps.Keys(serviceEntries(t, nextReport(t, clock, console)))))
+	reporter.Stop()
+	saved, err := os.ReadFile(p.server.stateFile)
+	require.NoError(t, err)
+	assert.NotContains(t, string(saved), "id-finance/web")
+}
+
+// An outage of one DAG name in two namespaces sends a report early for each,
+// as each service has its own wait between early reports.
+func TestServiceOutagesOfTwoNamespacesReportEarly(t *testing.T) {
+	t.Parallel()
+
+	histories := map[string]*serviceHistory{namespace.DefaultName: newServiceHistory(t), "finance": newServiceHistory(t)}
+	p := newNamespaceStores(t)
+	p.add("finance")
+	for name, history := range histories {
+		history.record(testClockStart.Add(-20*time.Minute), 3, never)
+		p.serve(name, failingService("web", history.dir))
+	}
+	console := newFakeConsole(t)
+	_, clock := p.start(t.Context(), console.credentials, p.feed(), testClockStart)
+	nextReport(t, clock, console)
+
+	for _, name := range []string{namespace.DefaultName, "finance"} {
+		histories[name].record(clock.now().Add(-time.Second), 1, always(true))
+		p.emitService(name, eventstore.TypeDAGRunFailed, run("web", "run-"+name, ir.Failed))
+		report, passed := clock.nextReport(console)
+		assert.Equal(t, eventCheckInterval, passed, name)
+		assert.Len(t, serviceEntries(t, report)[name+"/web"].Events, 1, name)
+	}
 }
 
 // A new outage of a service DAG whose run just ended sends a report early,
