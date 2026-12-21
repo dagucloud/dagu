@@ -138,8 +138,11 @@ destination already held it, and for a symbolic link entry whose target,
 read from the directory the link is created in and followed through the
 links on disk, lies outside the destination. An absolute symbolic link
 counts as leading outside. Symbolic links whose targets stay inside the
-destination are extracted. This contract does not require transactional
-extraction or rollback of entries already extracted.
+destination are extracted. An entry whose name is absolute, or climbs
+out through `..`, is rejected even when `with.strip_components` or
+`with.preserve_paths: false` would leave it inside the destination. This
+contract does not require transactional extraction or rollback of
+entries already extracted.
 
 ## Errors
 
