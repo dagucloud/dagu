@@ -65,7 +65,7 @@ steps:
 	// The reply of harness.run is what the CLI prints; the fake claude
 	// counts the turns of the transcript that it resumed.
 	reply := func(n int) string {
-		return `{"type":"system","subtype":"init","model":"sonnet","mcp_servers":[]}` + "\n" +
+		return `{"mcp_servers":[],"model":"sonnet","subtype":"init","type":"system"}` + "\n" +
 			fmt.Sprintf(`{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"reply %d"}`, n)
 	}
 	assert.Equal(t, "user:\nPropose a plan.\n\nassistant:\n"+reply(1)+"\n\n"+
