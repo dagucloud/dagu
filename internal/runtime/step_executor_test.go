@@ -511,3 +511,42 @@ func TestParallelStepReportsModelUsageWhileRunning(t *testing.T) {
 	close(release)
 	require.NoError(t, <-done)
 }
+
+// toolProgressExecutor reports one tool call while it runs and none once it
+// has returned, as an ACP step of an A2A run does.
+type toolProgressExecutor struct {
+	progress func()
+	tools    []ir.ToolProgress
+}
+
+func (e *toolProgressExecutor) SetStdout(io.Writer)                 {}
+func (e *toolProgressExecutor) SetStderr(io.Writer)                 {}
+func (e *toolProgressExecutor) Kill(os.Signal) error                { return nil }
+func (e *toolProgressExecutor) SetProgressCallback(progress func()) { e.progress = progress }
+func (e *toolProgressExecutor) GetToolProgress() []ir.ToolProgress  { return e.tools }
+func (e *toolProgressExecutor) Run(context.Context) error {
+	e.tools = []ir.ToolProgress{{ID: "tool-1", Kind: "read", Status: "in_progress"}}
+	e.progress()
+	e.tools = nil
+	return nil
+}
+
+// A step reports the tool calls of its executor with each progress update,
+// and none once the step has ended.
+func TestStepExecutorReportsLiveToolProgress(t *testing.T) {
+	executorType := "test-step-executor-tool-progress"
+	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return &toolProgressExecutor{}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+	node := runtime.NewNode(ir.Step{Name: "ask", ExecutorConfig: ir.ExecutorConfig{Type: executorType}}, runtime.NodeState{})
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{}, "run-1", "dag.log")
+	var live []ir.ToolProgress
+
+	require.NoError(t, runtime.NewStepExecutor().ExecuteWithProgress(ctx, node, nil, func() {
+		live = node.State().ToolProgress
+	}))
+
+	assert.Equal(t, []ir.ToolProgress{{ID: "tool-1", Kind: "read", Status: "in_progress"}}, live)
+	assert.Empty(t, node.State().ToolProgress)
+}

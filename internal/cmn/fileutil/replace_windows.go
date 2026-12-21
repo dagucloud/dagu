@@ -21,11 +21,11 @@ func installFileNoReplace(source, target string) error {
 }
 
 func moveFile(source, target string, flags uint32) error {
-	sourcePath, err := windows.UTF16PtrFromString(source)
+	sourcePath, err := windows.UTF16PtrFromString(longPath(source))
 	if err != nil {
 		return &os.LinkError{Op: "rename", Old: source, New: target, Err: err}
 	}
-	targetPath, err := windows.UTF16PtrFromString(target)
+	targetPath, err := windows.UTF16PtrFromString(longPath(target))
 	if err != nil {
 		return &os.LinkError{Op: "rename", Old: source, New: target, Err: err}
 	}
@@ -47,7 +47,7 @@ func syncDir(string) error {
 // directory, which then fails to delete with "Access is denied", an error
 // that is retried as a sharing violation would be.
 func clearReadOnlyDir(path string) bool {
-	p, err := syscall.UTF16PtrFromString(path)
+	p, err := syscall.UTF16PtrFromString(longPath(path))
 	if err != nil {
 		return false
 	}

@@ -51,8 +51,8 @@ export const baseFrench = {
     'Cette licence est configurée par une variable d’environnement (DAGU_LICENSE ou DAGU_LICENSE_KEY). Pour la désactiver, supprimez la variable d’environnement et redémarrez Dagu.',
   'This will deactivate the license on this server. Paid features will become unavailable. Existing API keys remain active.':
     'La licence sera désactivée sur ce serveur. Les fonctionnalités payantes deviendront indisponibles. Les clés d’API existantes restent actives.',
-  'Password reset remains available to administrators.':
-    'Les administrateurs peuvent toujours réinitialiser les mots de passe.',
+  'Without a license, every user you add is an admin.':
+    'Sans licence, chaque utilisateur que vous ajoutez est administrateur.',
   'contact your administrator': 'contacter votre administrateur',
   'Artifact preview': 'Aperçu de l’artefact',
   'Task artifacts': 'Artefacts de la tâche',
@@ -621,6 +621,9 @@ export const baseFrench = {
   'Delete entry': 'Supprimer l’entrée',
   'Delete incident connection': 'Supprimer la connexion d’incident',
   'Delete incident connection?': 'Supprimer la connexion d’incident\u00a0?',
+  'Add your secrets to the new profile after copying.':
+    'Ajoutez vos secrets au nouveau profil après la copie.',
+  'Copy profile': 'Copier le profil',
   'Delete profile': 'Supprimer le profil',
   'Delete remote node': 'Supprimer le nœud distant',
   'Delete request accepted': 'Demande de suppression acceptée',
@@ -724,6 +727,8 @@ export const baseFrench = {
   'End of queued items': 'Fin des éléments en file d’attente',
   'End of results': 'Fin des résultats',
   Endpoint: 'Point de terminaison',
+  'Adds this run to the queue so it starts when capacity is available. Uncheck to start it immediately.':
+    'Ajoute cette exécution à la file d’attente afin qu’elle démarre dès qu’une capacité est disponible. Décochez pour la démarrer immédiatement.',
   Enqueue: 'Mettre en file d’attente',
   'Enqueue workflow': 'Mettre le workflow en file d’attente',
   'Enqueuing...': 'Mise en file d’attente…',
@@ -1696,6 +1701,7 @@ export const baseFrench = {
   'Continue on failure': 'Continuer en cas d’échec',
   'Continue when skipped': 'Continuer si l’étape est ignorée',
   'Mark as success': 'Marquer comme réussie',
+  'Fail when the command succeeds': 'Échouer quand la commande réussit',
   'No dependencies': 'Aucune dépendance',
   'Edit dependencies on the canvas': 'Modifiez les dépendances sur le canevas',
   Environment: 'Environnement',
@@ -2404,8 +2410,6 @@ export const baseFrench = {
   'Used for CI/CD pipeline': 'Pour le pipeline CI/CD',
   User: 'Utilisateur',
   'User ID': 'ID de l’utilisateur',
-  'User management features (create, edit, delete) require a':
-    'Les fonctionnalités de gestion des utilisateurs (création, modification, suppression) nécessitent une',
   'User owned': 'Utilisateur propriétaire',
   Username: 'Nom d’utilisateur',
   Users: 'Utilisateurs',
@@ -2757,8 +2761,6 @@ export const baseFrench = {
   'Update “{name}”': 'Mettre à jour «\u00a0{name}\u00a0»',
   'Update available: v{current} → {latest} {guideLink} · Run {command} to update':
     'Mise à jour disponible\u00a0: v{current} → {latest} {guideLink} · Exécutez {command} pour mettre à jour',
-  'User management features (create, edit, delete) require a {licenseLink}. Password reset is available for all admins.':
-    'Les fonctionnalités de gestion des utilisateurs (création, modification, suppression) nécessitent une {licenseLink}. La réinitialisation du mot de passe est disponible pour tous les administrateurs.',
   'Value is unavailable in this context':
     'La valeur n’est pas disponible dans ce contexte',
   Viewer: 'Lecteur',
@@ -3499,6 +3501,10 @@ export const baseFrench = {
   'business day {n} of the month': 'jour ouvré n° {n} du mois',
   'extra business day': 'jour ouvré supplémentaire',
   'skips {day}': 'évite {day}',
+  'This DAG is disabled, so it gets no new run.':
+    'Ce DAG est désactivé et ne reçoit aucune nouvelle exécution.',
+  'This DAG is disabled. None of these runs will start.':
+    'Ce DAG est désactivé. Aucune de ces exécutions ne démarrera.',
   'This DAG is suspended. None of these runs will start until it is resumed.':
     'Ce DAG est suspendu. Aucune de ces exécutions ne démarrera avant sa reprise.',
   'A calendar named {name} already exists.':
@@ -3711,6 +3717,8 @@ export const baseFrench = {
   'No expiry': 'Sans expiration',
   "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
     'Aucune réponse n’est arrivée lors du réglage de l’expiration de l’ancienne clé, elle peut donc expirer ou non. Vérifiez l’ancienne clé et supprimez-la dès que la nouvelle est utilisée.',
+  'auth.builtin.service_accounts in the server configuration decides this account and its key. Here it can only be disabled and enabled.':
+    'auth.builtin.service_accounts dans la configuration du serveur définit ce compte et sa clé. Ici, il peut seulement être désactivé et activé.',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a

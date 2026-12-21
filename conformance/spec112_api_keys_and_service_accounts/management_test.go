@@ -44,7 +44,7 @@ func (in *instance) createKey(t *testing.T, body string) (secret, accountID stri
 // account with a server-wide role.
 func TestManageServiceAccounts(t *testing.T) {
 	t.Parallel()
-	in := start(t, "DAGU_EXPERIMENTAL_PROJECTS=true")
+	in := start(t, "DAGU_EXPERIMENTAL_NAMESPACES=true")
 	code, body := in.do(t, http.MethodPost, "/api/v1/projects", in.admin, `{"name":"payments"}`)
 	require.Equal(t, http.StatusCreated, code, body)
 

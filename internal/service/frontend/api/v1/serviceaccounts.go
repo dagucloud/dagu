@@ -58,7 +58,7 @@ func (a *API) CreateServiceAccount(ctx context.Context, request api.CreateServic
 	if err != nil {
 		return nil, invalidRoleError()
 	}
-	var projectGrants []auth.ProjectGrant
+	var projectGrants []auth.NamespaceGrant
 	if manager.projectsOn && request.Body.ProjectGrants != nil {
 		if projectGrants, err = manager.projectGrants(*request.Body.ProjectGrants); err != nil {
 			return nil, err
@@ -76,7 +76,7 @@ func (a *API) CreateServiceAccount(ctx context.Context, request api.CreateServic
 			HTTPStatus: http.StatusUnauthorized,
 		}
 	}
-	if !manager.managesAccount(&auth.ServiceAccount{WorkspaceAccess: workspaceAccess, ProjectGrants: projectGrants}) {
+	if !manager.managesAccount(&auth.ServiceAccount{WorkspaceAccess: workspaceAccess, NamespaceGrants: projectGrants}) {
 		return nil, errServiceAccountNeedsAdmin
 	}
 
@@ -91,7 +91,7 @@ func (a *API) CreateServiceAccount(ctx context.Context, request api.CreateServic
 		Description:     valueOf(request.Body.Description),
 		Role:            role,
 		WorkspaceAccess: workspaceAccess,
-		ProjectGrants:   projectGrants,
+		NamespaceGrants: projectGrants,
 		// A delete from another process, which marks the project before it
 		// removes its grants, may have removed them since the check above.
 		Admit: func(ctx context.Context) error { return a.refuseGrantsOnDeleting(ctx, projectGrants) },
@@ -184,17 +184,17 @@ func (a *API) UpdateServiceAccount(ctx context.Context, request api.UpdateServic
 		if err := a.refuseGrantsOnDeleting(ctx, projectGrants); err != nil {
 			return nil, err
 		}
-		keepFallback(projectGrants, current.ProjectGrants)
-		input.ProjectGrants = &projectGrants
+		keepFallback(projectGrants, current.NamespaceGrants)
+		input.NamespaceGrants = &projectGrants
 	}
 	if body.WorkspaceAccess != nil {
 		role := current.Role
 		if input.Role != nil {
 			role = *input.Role
 		}
-		hasProjectGrants := len(current.ProjectGrants) > 0
-		if input.ProjectGrants != nil {
-			hasProjectGrants = len(*input.ProjectGrants) > 0
+		hasProjectGrants := len(current.NamespaceGrants) > 0
+		if input.NamespaceGrants != nil {
+			hasProjectGrants = len(*input.NamespaceGrants) > 0
 		}
 		if input.WorkspaceAccess, err = a.parseAPIKeyWorkspaceAccess(ctx, role, body.WorkspaceAccess, hasProjectGrants); err != nil {
 			return nil, err
@@ -431,8 +431,8 @@ func (a *API) managedServiceAccount(
 func (a *API) logServiceAccountCreate(ctx context.Context, account *auth.ServiceAccount) {
 	details := serviceAccountAuditDetails(account)
 	details["role"] = string(account.Role)
-	if len(account.ProjectGrants) > 0 {
-		details["project_grants"] = account.ProjectGrants
+	if len(account.NamespaceGrants) > 0 {
+		details["project_grants"] = account.NamespaceGrants
 	}
 	a.logAudit(ctx, audit.CategoryAPIKey, "service_account_create", details)
 }
@@ -456,8 +456,8 @@ func (a *API) logServiceAccountUpdate(ctx context.Context, before, after *auth.S
 	if !auth.WorkspaceAccessEqual(before.WorkspaceAccess, after.WorkspaceAccess) {
 		details["workspace_access"] = toAPIWorkspaceAccess(after.WorkspaceAccess)
 	}
-	if !auth.ProjectGrantsEqual(before.ProjectGrants, after.ProjectGrants) {
-		details["project_grants"] = after.ProjectGrants
+	if !auth.NamespaceGrantsEqual(before.NamespaceGrants, after.NamespaceGrants) {
+		details["project_grants"] = after.NamespaceGrants
 	}
 	if len(details) > unchanged {
 		a.logAudit(ctx, audit.CategoryAPIKey, "service_account_update", details)
@@ -472,7 +472,7 @@ func keyServiceAccount(key *auth.APIKey) *auth.ServiceAccount {
 		Name:            key.ServiceAccountName,
 		Role:            key.Role,
 		WorkspaceAccess: key.WorkspaceAccess,
-		ProjectGrants:   key.ProjectGrants,
+		NamespaceGrants: key.NamespaceGrants,
 	}
 }
 
@@ -499,8 +499,9 @@ func (m *apiKeyManager) toServiceAccount(account *authservice.ServiceAccountWith
 		Description:     ptrOf(account.Account.Description),
 		Role:            api.UserRole(account.Account.Role),
 		WorkspaceAccess: toAPIWorkspaceAccess(account.Account.WorkspaceAccess),
-		ProjectGrants:   m.namedGrants(account.Account.ProjectGrants),
+		ProjectGrants:   m.namedGrants(account.Account.NamespaceGrants),
 		Disabled:        account.Account.Disabled,
+		ManagedBy:       ptrOf(api.ServiceAccountManager(account.Account.ManagedBy)),
 		KeyCount:        len(account.Keys),
 		LastUsedAt:      lastUsedAt,
 		CreatedAt:       account.Account.CreatedAt,
@@ -515,6 +516,8 @@ func serviceAccountError(err error) error {
 	switch {
 	case errors.Is(err, auth.ErrServiceAccountNotFound):
 		return serviceAccountNotFoundError()
+	case errors.Is(err, auth.ErrServiceAccountManaged):
+		return errServiceAccountManagedByConfig
 	case errors.Is(err, auth.ErrServiceAccountNameTaken):
 		return &Error{
 			Code:       api.ErrorCodeAlreadyExists,
@@ -535,10 +538,19 @@ func serviceAccountError(err error) error {
 		}
 	case errors.Is(err, auth.ErrInvalidWorkspaceAccess):
 		return badWorkspaceAccessError(err.Error())
-	case errors.Is(err, auth.ErrInvalidProjectGrant):
+	case errors.Is(err, auth.ErrInvalidNamespaceGrant):
 		return badProjectGrantError(err.Error())
 	}
 	return err
+}
+
+// errServiceAccountManagedByConfig refuses a change to an account, or to a
+// key of an account, that the server configuration manages.
+var errServiceAccountManagedByConfig = &Error{
+	Code: api.ErrorCodeForbidden,
+	Message: "The server configuration manages this service account and its key in auth.builtin.service_accounts; " +
+		"change them there. Here the account can only be disabled and enabled.",
+	HTTPStatus: http.StatusForbidden,
 }
 
 func serviceAccountNotFoundError() *Error {

@@ -108,7 +108,7 @@ Not implemented:
 
 - a step of `goose` on Windows, which fails before its CLI starts ([Configuration of
   goose](#configuration-of-goose))
-- the token counts of a `claude` step
+- the token counts of a `claude` step on its own sign-in; on a model connection, the relay reads them
 - `mcp_servers` on `harness.run` of a built-in CLI other than `claude`, which has no MCP adapter
   there ([Spec 095](095-mcp-servers.md#clis))
 - the other admission errors of Spec 093
@@ -147,6 +147,8 @@ This spec does not define:
   059](059-chat-completion.md).
 - `harness.run`, which runs a CLI with its own flags and gives its stdout. See [Spec
   067](067-harness.md). `agent.run` gives the same contract for every agent provider.
+- chat steps and conversations, which continue an agent's session across turns and steps of a
+  run. See [Spec 114](114-agent-conversations.md).
 - the items in [Not covered by this spec](#not-covered-by-this-spec)
 
 ## Goal
@@ -187,6 +189,7 @@ examples of this spec show the inner part.
 | `system` | string | Optional. Text that the CLI adds to its instructions. |
 | `provider` | string | The step MUST give it. It MUST be an agent provider. See [Provider](#provider). |
 | `connection`, `model`, `effort` | string | The model of the step, as [Spec 093](093-model-connections.md#keys) defines these keys. See [Model](#model). |
+| `session` | string | Optional. The ACP session to continue; see [Text and ACP agents](#text-and-acp-agents). A non-empty literal. |
 | `dags` | list | Optional. The DAG tools of [Spec 090](090-agent-tools.md). Each entry has a `name` and optional `params`. |
 | `tools` | map | Optional. The tool map of [Spec 090](090-agent-tools.md): the category `builtin`. See [Built-in tools](#built-in-tools). |
 | `mcp_servers` | list | Optional. The MCP servers. An entry names an `mcp` connection ([Spec 095](095-mcp-servers.md#one-key)), or names a server with `url`: the inline entry of [Spec 090](090-agent-tools.md#mcp-servers). |
@@ -363,9 +366,11 @@ The error of `output_schema` names the step key `output_schema`.
 | `tools` | control of its built-in tools |
 | `skills` | a skill delivery |
 | `max_tool_iterations` | a turn limit |
-| `mcp_servers` | an MCP gateway |
+| `mcp_servers` | an MCP gateway (a driven provider with one, or an ACP agent that runs on this host) |
+| `session_config` | an ACP session |
 | `output_schema` | a schema input |
 | `connection`, `model`, `effort` | a model adapter |
+| `session` | an ACP session (an entry with `protocol: acp`) |
 
 ### Text and ACP agents
 
@@ -384,7 +389,17 @@ on its own sign-in.
   answers.
 - An ACP agent is an entry with `protocol: acp`. The text of its answer is the text result. Dagu
   denies each permission that the agent asks for. A failed turn fails the attempt with the kind
-  `error` and the reason `turn_failed`.
+  `error` and the reason `turn_failed`. `with.session` continues an ACP session as
+  [Spec 067](067-harness.md#session-continuation) states: only an ACP provider takes the key, a
+  failed `session/load` fails the step with no new session, and a step that declares the output
+  `session_id` publishes the session ID of a successful turn. An ACP agent that runs on this
+  host takes `mcp_servers` as [Spec 067](067-harness.md#mcp-servers-for-a-local-acp-agent) states,
+  and a step that its agent ignores fails with the reason `gateway_unavailable`. Dagu then
+  accepts the permission requests for the tools of that gateway, and no other.
+  `with.session_config` sets the session configuration options of an ACP agent before the prompt,
+  for a new and a loaded session, as [Spec 067](067-harness.md#session-configuration) states for
+  `harness.run`: a list of single-key maps from an option ID to a string value. An option or
+  value that the agent does not offer fails the attempt.
 
 The step publishes no `tool_calls`, since Dagu cannot see the calls of such an agent.
 
@@ -3045,3 +3060,14 @@ Each item of this table has a default. The default applies until the owner decid
 | The match of a command pattern with no final ` *`, and of a command with a group or a control character. | The CLI decides. |
 | A property schema with no `type` and no `properties`, such as `{}`, accepts any value, an object with any keys included. | Accepted. The rules of [Typed result](#typed-result) apply to a schema with `type: object`, `properties`, `patternProperties`, `additionalProperties` or `unevaluatedProperties`. A schema with only keywords that restrict an object, such as `required`, is not an object schema. |
 
+## ACP session close
+
+`agent.run` over ACP shares the executor of Spec 067: an opened session is closed
+with `session/close` before transport teardown when the agent advertises
+`sessionCapabilities.close`. The request is bounded and best effort; its failure
+is a step-log warning and does not change the result, the output or fallback.
+A closed session stays loadable where the agent supports `session/load`.
+
+## A2A tool progress
+
+`agent.run` steps that drive an ACP agent use the same shared handler as `harness.run`, so the A2A tool progress of [Spec 067](067-harness.md#a2a-tool-progress) applies to them unchanged.

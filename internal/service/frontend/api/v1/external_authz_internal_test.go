@@ -24,11 +24,11 @@ import (
 	generatedapi "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	frontendauth "github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
-	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
+	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
@@ -120,7 +120,9 @@ func newExternalTestEnv(t *testing.T, allowed ...string) externalTestEnv {
 			Header: "X-Identity-Token", Issuer: "gw", Audience: "dagu",
 			MaxAge: time.Minute, PublicKeysFile: keysFile,
 		},
-		AuthZEN: config.ExternalAuthZEN{BaseURL: srv.URL, Timeout: time.Second},
+		// The PDP answers at once; the timeout only has to outlast a busy
+		// runner, as no test waits for it to pass.
+		AuthZEN: config.ExternalAuthZEN{BaseURL: srv.URL, Timeout: 30 * time.Second},
 	})
 	require.NoError(t, err)
 
@@ -197,7 +199,7 @@ func (e externalTestEnv) serve(t *testing.T, route externalRoute, target, sub st
 
 func inProject(name string) func(context.Context) context.Context {
 	return func(ctx context.Context) context.Context {
-		return withProjectScope(ctx, projectaccess.Access{Project: project.Project{Name: name}})
+		return withProjectScope(ctx, namespaceaccess.Access{Namespace: namespace.Namespace{Name: name}})
 	}
 }
 
@@ -409,7 +411,7 @@ func TestExternalAuthzProjectResource(t *testing.T) {
 	code, _ = env.serve(t, users, "/api/v1/users", "alice")
 	require.Equal(t, http.StatusOK, code)
 
-	env.api.projectRequests = &projectaccess.Checker{}
+	env.api.projectRequests = &namespaceaccess.Checker{}
 	feed := externalRoute{
 		method: http.MethodGet, pattern: "/api/v1/dags/search/feed", operationID: "SearchDAGFeed", takesProject: true,
 		scope: func(ctx context.Context) context.Context {
@@ -508,18 +510,18 @@ func (e externalTestEnv) openExternalStream(t *testing.T, query, sub string) (in
 // name, and a stream forwarded to a remote node on that node.
 func TestExternalStreamAuthorization(t *testing.T) {
 	t.Parallel()
-	registry := projectregistry.New(t.TempDir())
+	registry := namespaceregistry.New(t.TempDir())
 	_, err := registry.EnsureDefault(t.Context())
 	require.NoError(t, err)
-	_, err = registry.Create(t.Context(), project.CreateInput{Name: "analytics"})
+	_, err = registry.Create(t.Context(), namespace.CreateInput{Name: "analytics"})
 	require.NoError(t, err)
 
 	env := newExternalTestEnv(t,
 		"alice stream.read project:analytics",
 		"alice remote_nodes.use remote_node:edge",
 	)
-	env.api.projectRequests = projectaccess.New(registry)
-	env.api.projectAPIs = func(project.Project) (*API, bool) { return env.api, true }
+	env.api.projectRequests = namespaceaccess.New(registry)
+	env.api.projectAPIs = func(namespace.Namespace) (*API, bool) { return env.api, true }
 
 	code, _ := env.openExternalStream(t, "?project=analytics", "")
 	require.Equal(t, http.StatusUnauthorized, code)
@@ -571,8 +573,8 @@ func TestExternalLibraryWrite(t *testing.T) {
 	file := filepath.Join(library, "report.yaml")
 	require.NoError(t, os.WriteFile(file, []byte("steps: []\n"), 0o600))
 	env.api.config.Paths.AltDAGsDir = library
-	env.api.projectRequests = &projectaccess.Checker{}
-	env.api.projectAPIs = func(project.Project) (*API, bool) { return env.api, true }
+	env.api.projectRequests = &namespaceaccess.Checker{}
+	env.api.projectAPIs = func(namespace.Namespace) (*API, bool) { return env.api, true }
 	dag := &ir.DAG{Location: file}
 
 	require.NoError(t, env.api.requireLibraryWrite(asSubject("alice"), "report.yaml", dag))

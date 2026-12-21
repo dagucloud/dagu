@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	daguapi "github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -340,15 +340,24 @@ var readProjectFields = map[string]any{
 	fieldProject: map[string]any{
 		"type": "string",
 		"description": projectFieldDescription + " dag_search and wiki_search without project search every project you can see, and each result names its project. " +
-			"Not taken by references, reference, and workbook.",
+			"Not taken by references, reference, workbook, and upgrade.",
 	},
 	fieldLibrary: map[string]any{
 		"type":        "boolean",
-		"description": "true reads the library DAGs that run in project, and their runs there, apart from the project's own DAGs of the same names. For dags, dag, dag_spec, dag_search, runs, run, run_logs, step_log, foreach_items, and foreach_item.",
+		"description": "true reads the library DAGs that run in project, and their runs there, apart from the project's own DAGs of the same names. For dags, dag, dag_spec, dag_search, runs, run, diagnose, run_logs, step_log, foreach_items, and foreach_item.",
 	},
 	readFieldWorkspace: map[string]any{
 		"type":        "string",
 		"description": "Not used while projects are on: Wiki, DAG search, and connection targets take project instead.",
+	},
+}
+
+// watchProjectFields are the watch tool's schema changes while projects
+// are on.
+var watchProjectFields = map[string]any{
+	fieldProject: map[string]any{
+		"type":        "string",
+		"description": projectFieldDescription,
 	},
 }
 
@@ -372,7 +381,7 @@ var changeProjectFields = map[string]any{
 var executeProjectFields = map[string]any{
 	fieldProject: map[string]any{
 		"type":        "string",
-		"description": projectFieldDescription + " Runs that start, queue, or are retried belong to it. Not taken by add_worker.",
+		"description": projectFieldDescription + " Runs that start, queue, or are retried belong to it. Not taken by add_worker or upgrade.",
 	},
 	fieldLibrary: map[string]any{
 		"type":        "boolean",
@@ -417,6 +426,8 @@ func projectsToolDescription(projects bool, tool string) string {
 			"dag_search and wiki_search without project search every project you can see. Wiki URIs are dagu://wiki/{project}/{path}, and DAG and run URIs take ?project=<name>."
 	case toolChange:
 		return " Projects are on: each change addresses the DAGs, Wiki, or skills of project, which defaults to default."
+	case toolWatch:
+		return " Projects are on: DAGs and runs belong to a project. Pass project to watch one; it defaults to default. DAG and run URIs take ?project=<name>."
 	default:
 		return " Projects are on: each action addresses the DAGs and runs of project, which defaults to default."
 	}
@@ -426,7 +437,7 @@ func projectsToolDescription(projects bool, tool string) string {
 // fields.
 func referencesTools(topic string) bool {
 	switch topic {
-	case "tools", "read-tool", "change-tool", "execute-tool":
+	case "tools", "read-tool", "change-tool", "execute-tool", "watch-tool":
 		return true
 	default:
 		return false
@@ -440,8 +451,8 @@ Projects:
 
 Projects are on. DAGs, runs, Wiki pages, and skills belong to a project, and the fields below override what this reference says about workspace for them.
 
-- project: a project name, matched without regard to case. Defaults to default. A project you cannot see is not found, as one that does not exist. dagu_read takes it for every target except references, reference, and workbook; dagu_change for every change type; dagu_execute for every action except add_worker.
-- library: true addresses the library DAGs that run in project, and their runs there, apart from the project's own DAGs of the same names. dagu_read takes it for dags, dag, dag_spec, dag_search, runs, run, run_logs, step_log, foreach_items, and foreach_item; dagu_execute for start with targetType dag, retry, and stop. A library run runs on this server and is not queued.
+- project: a project name, matched without regard to case. Defaults to default. A project you cannot see is not found, as one that does not exist. dagu_read takes it for every target except references, reference, workbook, and upgrade; dagu_change for every change type; dagu_execute for every action except add_worker and upgrade.
+- library: true addresses the library DAGs that run in project, and their runs there, apart from the project's own DAGs of the same names. dagu_read takes it for dags, dag, dag_spec, dag_search, runs, run, diagnose, run_logs, step_log, foreach_items, and foreach_item; dagu_execute for start with targetType dag, retry, and stop. A library run runs on this server and is not queued.
 - dag_search and wiki_search without project search every project you can see, a few at a time, in project name order; each result names its project. With project, they search that project alone. A cursor continues only the search that made it.
 - workspace does not apply to Wiki targets, Wiki changes, dag_search, connections, or connection. A project owns its connections. A page of a v2 workspace in the default project is addressed by its path, such as ops/runbook.
 - Wiki URIs are dagu://wiki/{project} and dagu://wiki/{project}/{path}; dagu://wiki lists the default project's Wiki. DAG and run URIs name their project with ?project=<name>, and library=true for library DAGs. Every URI a result returns carries them, so it reads back the same project.
@@ -451,7 +462,7 @@ Projects are on. DAGs, runs, Wiki pages, and skills belong to a project, and the
 // projectName returns the name a wiki URI uses for the project ref names.
 func (r projectRef) projectName() string {
 	if r.name == "" {
-		return project.DefaultName
+		return namespace.DefaultName
 	}
 	return r.name
 }

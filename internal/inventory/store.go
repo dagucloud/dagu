@@ -19,8 +19,8 @@ var (
 	ErrExists = errors.New("already exists")
 )
 
-// Store keeps a project's inventories. Every change is checked against all of
-// the project's inventories before it is stored, and concurrent changes are
+// Store keeps a namespace's inventories. Every change is checked against all of
+// the namespace's inventories before it is stored, and concurrent changes are
 // applied one at a time. A read that spans inventories sees no change in
 // progress. A change forgets the host key trusted for each node name it adds
 // or removes, so a renamed node is trusted again under its new name.

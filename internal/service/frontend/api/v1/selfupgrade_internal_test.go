@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -78,7 +79,7 @@ func TestGetSelfUpgrade(t *testing.T) {
 
 	resp, err := (&API{}).GetSelfUpgrade(context.Background(), openapiv1.GetSelfUpgradeRequestObject{})
 	require.NoError(t, err)
-	assert.Equal(t, openapiv1.GetSelfUpgrade200JSONResponse{State: openapiv1.SelfUpgradeStateIdle}, resp)
+	assert.Equal(t, openapiv1.GetSelfUpgrade200JSONResponse{CurrentVersion: config.Version, State: openapiv1.SelfUpgradeStateIdle}, resp)
 
 	status := openapiv1.SelfUpgradeStatus{Available: true, State: openapiv1.SelfUpgradeStateRestarting}
 	resp, err = (&API{selfUpgrader: &stubSelfUpgrader{status: status}}).GetSelfUpgrade(context.Background(), openapiv1.GetSelfUpgradeRequestObject{})

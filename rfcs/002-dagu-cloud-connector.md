@@ -20,8 +20,10 @@ seeing exactly what is sent, and then sends metadata only. Remote access is
 off until an administrator of the server turns it on, on the server itself,
 and it never exceeds the role they choose.
 
-Workflows never depend on Dagu Cloud. Losing the connection stops reports and
-remote access, nothing else.
+Workflows never depend on Dagu Cloud, except for steps that use a cloud-held
+connection ([RFC 034](034-cloud-held-connections.md)). Losing the connection
+stops reports and remote access, and those steps once their cached token runs
+low, nothing else.
 
 ## Problem statement
 
@@ -49,7 +51,10 @@ Today they:
 4. **The server decides.** Remote access is opt-in per server, capped by a
    local role, and can be paused from the server at any time.
 5. **No execution dependency.** An unreachable Dagu Cloud changes nothing about
-   how workflows run.
+   how workflows run, except for steps that use a cloud-held connection
+   ([RFC 034](034-cloud-held-connections.md)). Such a step needs Dagu Cloud
+   when its cached access token has less than the step's `minTTL` left (five
+   minutes for most steps), within about an hour for Google.
 6. **Versioned contracts.** Servers upgrade years apart; every message carries
    a protocol version.
 
@@ -285,9 +290,16 @@ activation's heartbeat secret goes in `Authorization: Bearer <heartbeat_secret>`
                              "finished_at": "2026-10-10T01:01:00Z", "retries": 0 },
                            { "name": "load", "status": "failed",
                              "started_at": "2026-10-10T01:01:00Z",
-                             "finished_at": "2026-10-10T01:02:00Z", "retries": 1 },
-                           { "name": "notify", "status": "failed", "retries": 0 }],
-                 "steps_total": 3 }],
+                             "finished_at": "2026-10-10T01:02:00Z", "retries": 1,
+                             "models": [{ "provider": "anthropic", "model": "claude-sonnet-5-5",
+                                          "calls": 3, "input_tokens": 1200,
+                                          "cached_input_tokens": 800, "output_tokens": 300 }] },
+                           { "name": "notify", "status": "failed", "retries": 0,
+                             "not_reported": "gemini" }],
+                 "steps_total": 3,
+                 "model_usage": [{ "provider": "anthropic", "model": "claude-sonnet-5-5",
+                                   "calls": 3, "input_tokens": 1200,
+                                   "cached_input_tokens": 800, "output_tokens": 300 }] }],
   "active": [{ "workflow": "report", "dag_run_id": "…", "attempt_id": "…",
                "status": "running", "trigger_type": "manual",
                "queued_at": null, "started_at": "2026-10-10T01:01:00Z",
@@ -351,6 +363,31 @@ left out when unknown, and its `retries`. A run carries at most 200 steps,
 the first in run order that fit 32 KiB encoded, and `steps_total` counts them
 all. A step's error stays in `errors`; its outputs and logs are never sent.
 Events recorded before Dagu kept a step's finish time carry none.
+
+`model_usage` lists what a finished run used on models over its steps,
+handlers, and sub-runs, one entry per `provider` and `model`: its `calls`,
+always present, and its `input_tokens`, `cached_input_tokens`,
+`cache_write_tokens`, `output_tokens`, and `reasoning_tokens`, each left
+out when zero. `input_tokens` includes the cached and cache-write tokens, and
+`output_tokens` the reasoning tokens. `provider` names what served the calls
+as the step knows it: a model provider, a model connection's preset, or a
+coding agent's CLI. A run carries at most 20 entries, those of the models
+that used the most tokens, most first. It leaves out one whose provider is
+longer than 64 bytes or whose model is longer than 256, and carries none
+when it used no model. Runs recorded before Dagu reported model usage carry
+none. A distributed run whose worker reports its final status before the
+handlers that follow its steps finish leaves out their usage, as it leaves
+out their final status.
+
+Each step and handler of a finished run also carries what it used itself,
+its sub-runs included, as `models`, entries of the form of `model_usage`:
+those of the 5 models that used the most tokens, most first, left out when
+it used no model. `not_reported`, at most 64 bytes, names a tool the step
+ran whose usage Dagu could not read, such as a coding agent on its own
+sign-in that exports none, or one in a container. A sub-run's tool that was
+not reported is not named on its parent step. A run in progress carries
+neither. Handlers drop both only when the handlers alone would not fit in
+32 KiB with them; otherwise the run carries fewer steps.
 
 `cursor`, at most 4096 bytes, identifies the position after `finished`; it
 comes with every `finished`, which is empty when the cursor moves only past
@@ -656,7 +693,7 @@ projects:
 
 | Situation | Behavior |
 | --- | --- |
-| Dagu Cloud unreachable | Workflows unaffected. Reports back off and resume from the cursor. License grace applies as today. |
+| Dagu Cloud unreachable | Workflows unaffected, except steps that use a cloud-held connection: they fail once their cached token has less than the step's `minTTL` left, and recover with the step's retry policy. Reports back off and resume from the cursor. License grace applies as today. |
 | Unreachable longer than event retention | The next report carries a gap. |
 | Relay unreachable | Each connection reconnects with backoff, from 1 second to 1 minute. Dagu Cloud answers its users with the server's last report and when it was last seen. |
 | License revoked or server disconnected | Reporting and the connections stop at once. |

@@ -331,12 +331,12 @@ func (r *jobReporter) activeRequest(status *ir.DAGRunStatus) *jobRequest {
 		run.TriggerType = ""
 	}
 	entry := activeEntry{activeRun: run}
-	entry.reportedSteps = runSteps(status)
+	entry.reportedSteps = runSteps(status, false)
 	return &jobRequest{Protocol: jobProtocol, Active: &jobActive{activeEntry: entry, jobPlace: r.place}}
 }
 
 func (r *jobReporter) finishedRequest(status *ir.DAGRunStatus) *jobRequest {
-	run := newFinishedRun(status, r.now())
+	run := newFinishedRun(status, status.ModelUsageTotal(), r.now())
 	if !r.reports.KeepTrigger {
 		run.TriggerType = ""
 	}

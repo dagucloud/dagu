@@ -19,14 +19,14 @@ import (
 
 func TestDAGStateRecordIDEncodesFilesystemSensitiveParts(t *testing.T) {
 	ref := dagrun.StateRef{
-		Scope:     dagrun.StateScopeDAG,
-		Namespace: "Daily:Agent",
-		Key:       "Cursor/CON:<latest>",
+		Scope: dagrun.StateScopeDAG,
+		Store: "Daily:Agent",
+		Key:   "Cursor/CON:<latest>",
 	}
 
 	id, err := dagStateRecordID(ref)
 	require.NoError(t, err)
-	require.NotContains(t, id, ref.Namespace)
+	require.NotContains(t, id, ref.Store)
 	require.NotContains(t, id, ref.Key)
 	require.NotContains(t, filepath.Base(id), ":")
 	require.NotContains(t, filepath.Base(id), "<")
@@ -43,10 +43,10 @@ func TestDAGStateRefFromRecordIDRejectsUnversionedIDs(t *testing.T) {
 }
 
 func TestDAGStateRecordIDAvoidsHierarchicalKeyPathCollisions(t *testing.T) {
-	plain, err := dagStateRecordID(dagrun.StateRef{Scope: dagrun.StateScopeDAG, Namespace: "daily-agent", Key: "cursor"})
+	plain, err := dagStateRecordID(dagrun.StateRef{Scope: dagrun.StateScopeDAG, Store: "daily-agent", Key: "cursor"})
 	require.NoError(t, err)
 
-	nested, err := dagStateRecordID(dagrun.StateRef{Scope: dagrun.StateScopeDAG, Namespace: "daily-agent", Key: "cursor/feed"})
+	nested, err := dagStateRecordID(dagrun.StateRef{Scope: dagrun.StateScopeDAG, Store: "daily-agent", Key: "cursor/feed"})
 	require.NoError(t, err)
 
 	require.NotEqual(t, plain+"/feed", nested)
@@ -56,16 +56,16 @@ func TestDAGStateRecordIDAvoidsHierarchicalKeyPathCollisions(t *testing.T) {
 func TestDAGStateRecordIDPrefixPreservesStateKeyPrefix(t *testing.T) {
 	prefix, err := dagStateRecordIDPrefix(dagrun.StateListOptions{
 		Scope:     dagrun.StateScopeDAG,
-		Namespace: "daily-agent",
+		Store:     "daily-agent",
 		KeyPrefix: "cursors/",
 	})
 	require.NoError(t, err)
 
-	id, err := dagStateRecordID(dagrun.StateRef{Scope: dagrun.StateScopeDAG, Namespace: "daily-agent", Key: "cursors/feed"})
+	id, err := dagStateRecordID(dagrun.StateRef{Scope: dagrun.StateScopeDAG, Store: "daily-agent", Key: "cursors/feed"})
 	require.NoError(t, err)
 	require.True(t, strings.HasPrefix(id, prefix))
 
-	other, err := dagStateRecordID(dagrun.StateRef{Scope: dagrun.StateScopeDAG, Namespace: "daily-agent", Key: "tokens/feed"})
+	other, err := dagStateRecordID(dagrun.StateRef{Scope: dagrun.StateScopeDAG, Store: "daily-agent", Key: "tokens/feed"})
 	require.NoError(t, err)
 	require.False(t, strings.HasPrefix(other, prefix))
 }
@@ -83,7 +83,7 @@ func TestDAGStateStoreListUsesRecordIDsLimitBeforeDecode(t *testing.T) {
 
 	list, err := s.List(ctx, dagrun.StateListOptions{
 		Scope:     dagrun.StateScopeDAG,
-		Namespace: "daily-agent",
+		Store:     "daily-agent",
 		KeyPrefix: "cursors/",
 		Limit:     1,
 	})
@@ -108,7 +108,7 @@ func TestRetryConflictStopsWhenContextIsCanceled(t *testing.T) {
 }
 
 func stateRefForStoreTest(key string) dagrun.StateRef {
-	return dagrun.StateRef{Scope: dagrun.StateScopeDAG, Namespace: "daily-agent", Key: key}
+	return dagrun.StateRef{Scope: dagrun.StateScopeDAG, Store: "daily-agent", Key: key}
 }
 
 func normalizeStateValueForStoreTest(t *testing.T, value string) json.RawMessage {

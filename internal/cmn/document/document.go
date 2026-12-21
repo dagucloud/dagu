@@ -218,7 +218,8 @@ func encodeFitted(img *image.RGBA) (*Image, error) {
 }
 
 // docxText reads a Word document's paragraphs and tables: a paragraph a
-// line, and a table row a line with its cells set apart by tabs.
+// line, and a table row a line with its cells set apart by tabs. A table
+// inside a cell adds its paragraphs to that cell.
 func docxText(data []byte) (string, error) {
 	book, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -232,6 +233,9 @@ func docxText(data []byte) (string, error) {
 	var out, line strings.Builder
 	var cell, row []string
 	inText, inCell := false, false
+	// tables counts the open tables; only the outermost makes cells and
+	// rows, so text is copied once however deep tables nest.
+	tables := 0
 	decoder := xml.NewDecoder(io.LimitReader(part, 64<<20))
 	for {
 		token, err := decoder.Token()
@@ -250,8 +254,12 @@ func docxText(data []byte) (string, error) {
 				line.WriteString("\t")
 			case "br":
 				line.WriteString(" ")
+			case "tbl":
+				tables++
 			case "tc":
-				inCell, cell = true, nil
+				if tables < 2 {
+					inCell, cell = true, nil
+				}
 			}
 		case xml.EndElement:
 			switch t.Name.Local {
@@ -265,10 +273,16 @@ func docxText(data []byte) (string, error) {
 				}
 				line.Reset()
 			case "tc":
-				inCell, row = false, append(row, strings.Join(cell, " "))
+				if tables < 2 {
+					inCell, row = false, append(row, strings.Join(cell, " "))
+				}
 			case "tr":
-				out.WriteString(strings.Join(row, "\t") + "\n")
-				row = nil
+				if tables < 2 {
+					out.WriteString(strings.Join(row, "\t") + "\n")
+					row = nil
+				}
+			case "tbl":
+				tables--
 			}
 		case xml.CharData:
 			if inText {

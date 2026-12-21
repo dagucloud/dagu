@@ -15,6 +15,7 @@ import {
   APIKeyAllowedSurfaces,
   APIKeyAttributionClass,
   ProjectState,
+  ServiceAccountManager,
   UserRole,
   type components,
 } from '@/api/v1/schema';
@@ -313,6 +314,10 @@ describe('APIKeysPage', () => {
             createdAt: '2026-05-22T00:00:00Z',
             updatedAt: '2026-05-22T00:00:00Z',
           },
+          {
+            ...serviceAccount('sa-2', 'orqlet', UserRole.operator),
+            managedBy: ServiceAccountManager.config,
+          },
         ],
       },
       response: { ok: true, status: 200 },
@@ -332,7 +337,10 @@ describe('APIKeysPage', () => {
     );
     expect(within(dialog).queryByLabelText('Owner User ID')).toBeNull();
     await openAccountPicker(user, dialog);
-    await user.click(await screen.findByRole('option', { name: 'ci-bot' }));
+    const option = await screen.findByRole('option', { name: 'ci-bot' });
+    // The server configuration manages orqlet, which takes no new key.
+    expect(screen.queryByRole('option', { name: 'orqlet' })).toBeNull();
+    await user.click(option);
     expect(within(dialog).getByText('operator')).toBeVisible();
     fireEvent.change(within(dialog).getByLabelText('Name'), {
       target: { value: 'deploy' },

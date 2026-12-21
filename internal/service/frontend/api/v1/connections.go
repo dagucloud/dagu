@@ -692,7 +692,7 @@ func (a *API) connectionResponseState(ctx context.Context, conn *connection.Conn
 // while projects are on, or "" while they are off, when workspaces own
 // connections.
 func (a *API) connectionProject() string {
-	return a.dagRunMgr.Project()
+	return a.dagRunMgr.Namespace()
 }
 
 // storedTokenState returns conn's own token state, or nil when it has none:

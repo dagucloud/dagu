@@ -104,6 +104,7 @@ Run and step metadata:
 | `${context.trigger.type}` | Run trigger type when trigger metadata is available |
 | `${context.trigger.actor}` | Trigger actor when trigger metadata includes one |
 | `${context.a2a.context_id}` | `contextId` of the A2A task of a run an A2A client started: the one the client sent, else the run ID; also `DAGU_A2A_CONTEXT_ID`. The client chooses it, so read `"$DAGU_A2A_CONTEXT_ID"` in shell |
+| `${context.a2a.context_key}` | Stable, storage-safe correlation key for the authenticated A2A subject, project, agent and effective context ID. Use it as the `store` of a `state.*` step with custom scope; absent outside authenticated A2A runs with a recorded key. Not an authorization credential |
 
 Path metadata:
 

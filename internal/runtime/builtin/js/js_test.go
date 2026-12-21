@@ -6,6 +6,7 @@ package js
 import (
 	"bytes"
 	"context"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -167,6 +169,12 @@ func TestResolveTimeout(t *testing.T) {
 		{name: "Zero", configured: 0, wantErr: "invalid timeout"},
 		{name: "Negative", configured: "-5s", wantErr: "invalid timeout"},
 		{name: "Garbage", configured: "soon", wantErr: "invalid timeout"},
+		{name: "NaNString", configured: "NaN", wantErr: "invalid timeout"},
+		{name: "NaNFloat", configured: math.NaN(), wantErr: "invalid timeout"},
+		{name: "InfString", configured: "Inf", wantErr: "invalid timeout"},
+		{name: "InfFloat", configured: math.Inf(1), wantErr: "invalid timeout"},
+		{name: "OverflowFloat", configured: 1e20, wantErr: "invalid timeout"},
+		{name: "SubNanosecond", configured: "1e-10", wantErr: "invalid timeout"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -212,6 +220,18 @@ func TestJS_InputFile(t *testing.T) {
 	t.Run("JSON", func(t *testing.T) {
 		t.Parallel()
 		got := run(t, context.Background(), `return input.city`, map[string]any{"input_file": jsonPath, "format": "json"})
+		require.NoError(t, got.err)
+		assert.Equal(t, "Metropolis\n", got.stdout)
+	})
+
+	t.Run("RelativeWorkingDir", func(t *testing.T) {
+		t.Parallel()
+		step := newStep(`return input.city`, map[string]any{"input_file": "data.json", "format": "json"})
+		dag := &ir.DAG{Name: "js-test", WorkingDir: dir, WorkingDirExplicit: true}
+		ctx := runtime.NewContext(context.Background(), dag, "run-1", "")
+		ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+
+		got := run(t, ctx, step.Script, step.ExecutorConfig.Config)
 		require.NoError(t, got.err)
 		assert.Equal(t, "Metropolis\n", got.stdout)
 	})
@@ -339,6 +359,13 @@ func TestJS_RuntimeErrors(t *testing.T) {
 		{name: "Recursion", script: `function f() { return f() + 1 } return f()`, wantErr: "Maximum call stack size exceeded"},
 		{name: "Circular", script: `const o = {}; o.self = o; return o`, wantErr: "js: TypeError:"},
 		{name: "BigInt", script: `return 1n`, wantErr: "js: TypeError:"},
+		{name: "DeletedErrorStack", script: `const e = new Error("x"); delete e.stack; throw e`, wantErr: "js: Error: x"},
+		{name: "NullProtoError", script: `const e = new Error("x"); Object.setPrototypeOf(e, null); delete e.stack; throw e`, wantErr: "js: Error: x"},
+		{name: "NullProtoObject", script: `throw Object.create(null)`, wantErr: "js: [unprintable object]"},
+		{name: "ThrowingToString", script: `throw { toString() { throw new Error("nested") } }`, wantErr: "js: [unprintable object]"},
+		{name: "ThrowingGetterOnReturn", script: `return { get x() { throw new Error("getter boom") } }`, wantErr: "js: Error: getter boom"},
+		{name: "RevokedProxy", script: `const p = Proxy.revocable({}, {}); p.revoke(); throw p.proxy`, wantErr: "js: [unprintable object]"},
+		{name: "RecursiveToString", script: `throw { toString() { return (function f() { return f() })() } }`, wantErr: "Maximum call stack size exceeded"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -364,10 +391,32 @@ func TestJS_Timeout(t *testing.T) {
 func TestJS_ContextCancel(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	got := run(t, ctx, `while (true) {}`, nil)
-	require.ErrorContains(t, got.err, "js: cancelled")
+	t.Run("ScriptLoop", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		got := run(t, ctx, `while (true) {}`, nil)
+		require.ErrorContains(t, got.err, "js: cancelled")
+		require.ErrorIs(t, got.err, context.DeadlineExceeded)
+	})
+
+	t.Run("StringifyLoop", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		got := run(t, ctx, `return { toJSON() { while (true) {} } }`, nil)
+		require.ErrorContains(t, got.err, "js: cancelled")
+		require.ErrorIs(t, got.err, context.DeadlineExceeded)
+	})
+
+	t.Run("RejectionLoop", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		got := run(t, ctx, `throw { toString() { while (true) {} } }`, nil)
+		require.ErrorContains(t, got.err, "js: cancelled")
+		require.ErrorIs(t, got.err, context.DeadlineExceeded)
+	})
 }
 
 func TestJS_Stop(t *testing.T) {

@@ -188,7 +188,8 @@ var externalOperations = map[string][]externalCheck{
 	"UpdateDAGSuspensionState": {{extauthz.ActionRunsStart, scopeWorkflow}},
 	"ClearDAGBrowserCache":     {{extauthz.ActionRunsStart, scopeWorkflow}},
 
-	"ResumeBackfill": {{extauthz.ActionRunsStart, scopeProject}},
+	"DismissBackfill": {{extauthz.ActionRunsStart, scopeProject}},
+	"ResumeBackfill":  {{extauthz.ActionRunsStart, scopeProject}},
 
 	"ExecuteDAGRunFromSpec":        {{extauthz.ActionRunsStartSpec, scopeProject}},
 	"EnqueueDAGRunFromSpec":        {{extauthz.ActionRunsStartSpec, scopeProject}},
@@ -222,6 +223,8 @@ var externalOperations = map[string][]externalCheck{
 	"ApproveDAGRunStep":                    {{extauthz.ActionRunsUpdate, scopeRun}},
 	"RejectDAGRunStep":                     {{extauthz.ActionRunsUpdate, scopeRun}},
 	"PushBackDAGRunStep":                   {{extauthz.ActionRunsUpdate, scopeRun}},
+	"SendDAGRunStepMessage":                {{extauthz.ActionRunsUpdate, scopeRun}},
+	"EndDAGRunStepChat":                    {{extauthz.ActionRunsUpdate, scopeRun}},
 	"UpdateDAGRunStepStatus":               {{extauthz.ActionRunsUpdate, scopeRun}},
 	"RespondDAGRunStepAgentInteraction":    {{extauthz.ActionRunsUpdate, scopeRun}},
 	"RestartDAGRunStepAgentSession":        {{extauthz.ActionRunsUpdate, scopeRun}},
@@ -230,6 +233,8 @@ var externalOperations = map[string][]externalCheck{
 	"ApproveSubDAGRunStep":                 {{extauthz.ActionRunsUpdate, scopeRun}},
 	"RejectSubDAGRunStep":                  {{extauthz.ActionRunsUpdate, scopeRun}},
 	"PushBackSubDAGRunStep":                {{extauthz.ActionRunsUpdate, scopeRun}},
+	"SendSubDAGRunStepMessage":             {{extauthz.ActionRunsUpdate, scopeRun}},
+	"EndSubDAGRunStepChat":                 {{extauthz.ActionRunsUpdate, scopeRun}},
 	"UpdateSubDAGRunStepStatus":            {{extauthz.ActionRunsUpdate, scopeRun}},
 	"RespondSubDAGRunStepAgentInteraction": {{extauthz.ActionRunsUpdate, scopeRun}},
 	"RestartSubDAGRunStepAgentSession":     {{extauthz.ActionRunsUpdate, scopeRun}},
@@ -274,6 +279,7 @@ var externalOperations = map[string][]externalCheck{
 	"GetWorkspaceRuntimeProfileDefaults": {{extauthz.ActionProfilesRead, scopeProject}},
 
 	"CreateRuntimeProfile":                      {{extauthz.ActionProfilesWrite, scopeProject}},
+	"CopyRuntimeProfile":                        {{extauthz.ActionProfilesRead, scopeProject}, {extauthz.ActionProfilesWrite, scopeProject}},
 	"UpdateRuntimeProfile":                      {{extauthz.ActionProfilesWrite, scopeProject}},
 	"DeleteRuntimeProfile":                      {{extauthz.ActionProfilesWrite, scopeProject}},
 	"DeleteRuntimeProfileEntry":                 {{extauthz.ActionProfilesWrite, scopeProject}},

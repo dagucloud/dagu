@@ -27,7 +27,7 @@ import (
 // agentRunWithKeys lists the keys of the with of an agent.run step.
 var agentRunWithKeys = []string{
 	"prompt", "system", "provider", "connection", "model", "effort",
-	"dags", "tools", "skills", "max_tool_iterations", "max_tool_calls", mcpServersKey,
+	"dags", "tools", "skills", "max_tool_iterations", "max_tool_calls", mcpServersKey, "session", "session_config",
 }
 
 // agentRunAction is the name of the action.
@@ -154,6 +154,12 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 	}
 	if run.Effort != "" {
 		compiled.With["effort"] = run.Effort
+	}
+	if run.Session != "" {
+		compiled.With["session"] = run.Session
+	}
+	if raw := src.raw["session_config"]; raw != nil {
+		compiled.With["session_config"] = raw
 	}
 	return &compiled, run, nil
 }
@@ -301,6 +307,11 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 	if number, present, err := src.integer("max_tool_calls", 1); present {
 		add(err)
 		run.MaxToolCalls = number
+	}
+	run.Session, _, err = src.str("session")
+	add(err)
+	if raw, present := src.raw["session_config"]; present && raw == nil {
+		add(ir.NewValidationError(src.field("session_config"), nil, fmt.Errorf("session_config must be a list of single-key maps, got null")))
 	}
 	add(inheritAgentRunModel(ctx, src, run))
 
@@ -520,9 +531,15 @@ var agentRunNeedTable = []agentRunNeed{
 	{"max_tool_iterations", "a turn limit",
 		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.Turns != nil }},
 	{mcpServersKey, "an MCP gateway",
-		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.GatewayMissed != nil }},
+		func(p agentcli.Provider, d *agentcli.Driver) bool {
+			return d != nil && d.GatewayMissed != nil || p.Type() == ir.AgentACP && !p.Definition.IsRemote()
+		}},
+	{"session_config", "an ACP session",
+		func(p agentcli.Provider, _ *agentcli.Driver) bool { return p.Type() == ir.AgentACP }},
 	{outputSchemaKey, "a schema input",
 		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.Schema }},
+	{"session", "an ACP session",
+		func(p agentcli.Provider, _ *agentcli.Driver) bool { return p.Type() == ir.AgentACP }},
 	{"connection", "a model adapter", hasModelAdapter},
 	{"model", "a model adapter", hasModelAdapter},
 	{"effort", "a model adapter", hasModelAdapter},

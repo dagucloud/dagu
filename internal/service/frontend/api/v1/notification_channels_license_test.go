@@ -104,7 +104,7 @@ func TestNotificationChannels_ProjectsAdminOnly(t *testing.T) {
 		t.Run(fmt.Sprintf("ProjectsOn=%t", projectsOn), func(t *testing.T) {
 			t.Parallel()
 
-			server := setupWebhookTestServer(t, func(cfg *config.Config) { cfg.ProjectsEnabled = projectsOn })
+			server := setupWebhookTestServer(t, func(cfg *config.Config) { cfg.NamespacesEnabled = projectsOn })
 			adminToken := getWebhookAdminToken(t, server)
 			developerToken := createRuntimeProfileUserToken(t, server, adminToken, "developer-user", "developer1", api.UserRoleDeveloper)
 			input := api.NotificationChannelInput{
@@ -196,7 +196,7 @@ func TestDAGNotifications_HideChannelErrors(t *testing.T) {
 		t.Run(fmt.Sprintf("ProjectsOn=%t", projectsOn), func(t *testing.T) {
 			t.Parallel()
 
-			server := setupWebhookTestServer(t, func(cfg *config.Config) { cfg.ProjectsEnabled = projectsOn })
+			server := setupWebhookTestServer(t, func(cfg *config.Config) { cfg.NamespacesEnabled = projectsOn })
 			adminToken := getWebhookAdminToken(t, server)
 			developerToken := createRuntimeProfileUserToken(t, server, adminToken, "developer-user", "developer1", api.UserRoleDeveloper)
 			// Nothing listens on port 1, so the delivery fails in transport.

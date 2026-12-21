@@ -1,15 +1,35 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BackfillStatus } from '@/api/v1/schema';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { I18nProvider } from '@/i18n/I18nProvider';
-import { DISMISSED_BACKFILLS_KEY } from '../../hooks/useBackfillNotice';
 import { DAGBackfillChip } from '../DAGBackfillChip';
 import { preloadStaticCatalogs } from '@/test/catalogs';
+
+const post = vi.fn();
+const showError = vi.fn();
+const mutate = vi.fn();
+vi.mock('@/hooks/api', () => ({
+  useQuery: () => ({ data: undefined }),
+  useClient: () => ({ POST: post }),
+}));
+vi.mock('@/components/ui/error-modal', () => ({
+  useErrorModal: () => ({ showError }),
+}));
+vi.mock('@/contexts/ProjectContext', () => ({ useRequestProject: () => 'ops' }));
+vi.mock('swr', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('swr')>()),
+  useSWRConfig: () => ({ mutate }),
+}));
+const canExecute = vi.fn();
+const refresh = vi.fn();
+vi.mock('@/contexts/AuthContext', () => ({
+  useCanExecuteForWorkspace: (workspace: string) => canExecute(workspace),
+}));
 
 preloadStaticCatalogs();
 
@@ -17,6 +37,8 @@ function renderChip(status: BackfillStatus, failed = 0) {
   return render(
     <MemoryRouter>
       <DAGBackfillChip
+        workspace="ops"
+        refresh={refresh}
         backfill={{ id: 'bf123456', status, slots: 28, done: 12, failed }}
       />
     </MemoryRouter>
@@ -26,6 +48,8 @@ function renderChip(status: BackfillStatus, failed = 0) {
 describe('DAGBackfillChip', () => {
   beforeEach(() => {
     localStorage.clear();
+    vi.clearAllMocks();
+    canExecute.mockReturnValue(true);
   });
 
   it('links an open backfill with its progress', () => {
@@ -37,41 +61,36 @@ describe('DAGBackfillChip', () => {
     expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
   });
 
-  // The workflow page's notice shares the dismissal, so dismissing either
-  // hides both.
-  it('hides a failed backfill once dismissed', () => {
-    const { unmount } = renderChip(BackfillStatus.failed, 3);
-    expect(
-      screen.getByRole('link', { name: 'Backfill failed: 3 slots' })
-    ).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-    expect(screen.queryByRole('link')).toBeNull();
-    expect(localStorage.getItem(DISMISSED_BACKFILLS_KEY)).toContain('bf123456');
-
-    unmount();
+  it('waits for confirmation before hiding the chip and refreshing', async () => {
+    post.mockResolvedValueOnce({ response: { status: 204 } });
     renderChip(BackfillStatus.failed, 3);
-    expect(screen.queryByRole('link')).toBeNull();
+    const button = screen.getByRole('button', { name: 'Dismiss' });
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+    expect(post).toHaveBeenCalledWith('/backfills/{backfillId}/dismissal', {
+      params: { path: { backfillId: 'bf123456' }, query: { remoteNode: 'local' } },
+    });
+    await waitFor(() => expect(screen.queryByRole('link')).toBeNull());
+    expect(refresh).toHaveBeenCalledOnce();
   });
 
-  // The DAG list keeps its card and table views mounted, each with a chip.
-  it('hides every mounted chip of a dismissed backfill', () => {
-    const backfill = {
-      id: 'bf123456',
-      status: BackfillStatus.failed,
-      slots: 28,
-      done: 12,
-      failed: 3,
-    };
-    render(
-      <MemoryRouter>
-        <DAGBackfillChip backfill={backfill} />
-        <DAGBackfillChip backfill={backfill} />
-      </MemoryRouter>
-    );
+  it('keeps the chip and shows an error when dismissal fails', async () => {
+    post.mockResolvedValueOnce({ error: { message: 'still open' } });
+    renderChip(BackfillStatus.failed, 3);
+    const button = screen.getByRole('button', { name: 'Dismiss' });
+    fireEvent.click(button);
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(screen.getByRole('link')).toHaveTextContent('Backfill failed: 3 slots');
+    expect(showError).toHaveBeenCalledWith('still open', expect.any(String));
+    expect(refresh).not.toHaveBeenCalled();
+  });
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Dismiss' })[0]!);
-    expect(screen.queryAllByRole('link')).toHaveLength(0);
+  it('omits Dismiss without execute permission in this workspace', () => {
+    canExecute.mockReturnValue(false);
+    renderChip(BackfillStatus.failed, 3);
+    expect(canExecute).toHaveBeenCalledWith('ops');
+    expect(screen.getByRole('link')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
   });
 
   it('tells the progress and the failure in French', () => {

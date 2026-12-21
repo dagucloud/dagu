@@ -4,6 +4,7 @@
 package http
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -262,9 +264,14 @@ func (e *http) writeJSONResult(rsp *resty.Response, body []byte) error {
 		}
 	}
 
-	if httpJSONResultBytes, err = json.MarshalIndent(httpJSONResultData, "", " "); err != nil {
+	if httpJSONResultBytes, err = jsonutil.MarshalUnescaped(httpJSONResultData); err != nil {
 		return err
 	}
+	var indented bytes.Buffer
+	if err = json.Indent(&indented, httpJSONResultBytes, "", " "); err != nil {
+		return err
+	}
+	httpJSONResultBytes = indented.Bytes()
 
 	if _, err = e.stdout.Write(httpJSONResultBytes); err != nil {
 		return err

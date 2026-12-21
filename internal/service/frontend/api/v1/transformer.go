@@ -98,7 +98,17 @@ func toDAG(dag *ir.DAG) api.DAG {
 
 		RestartPolicy:  toRestartPolicy(dag),
 		RestartWaitSec: toRestartWaitSec(dag),
+		Disabled:       toDisabled(dag),
 	}
+}
+
+// toDisabled returns true for a DAG that sets disabled: true, and nil for any
+// other DAG so a listing sends the field only for a disabled one.
+func toDisabled(dag *ir.DAG) *bool {
+	if !dag.Disabled {
+		return nil
+	}
+	return ptrOf(true)
 }
 
 // toRestartPolicy returns the restart policy of a service DAG, and nil for any
@@ -932,6 +942,7 @@ func toDAGDetails(dag *ir.DAG) *api.DAGDetails {
 		Tasks:             declaredAgentTasks(dag),
 		Artifacts:         artifacts,
 		DateNames:         dateNames,
+		Disabled:          ptrOf(dag.Disabled),
 		Name:              dag.Name,
 		Description:       ptrOf(dag.Description),
 		DefaultParams:     ptrOf(dag.DefaultParams),
@@ -1230,6 +1241,9 @@ func toChatMessage(msg ir.LLMMessage) api.ChatMessage {
 			PromptTokens:     ptrOf(msg.Metadata.PromptTokens),
 			CompletionTokens: ptrOf(msg.Metadata.CompletionTokens),
 			TotalTokens:      ptrOf(msg.Metadata.TotalTokens),
+		}
+		if msg.Metadata.SentBy != "" {
+			apiMsg.Metadata.SentBy = ptrOf(msg.Metadata.SentBy)
 		}
 	}
 

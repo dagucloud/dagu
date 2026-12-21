@@ -174,7 +174,7 @@ func runTest(ctx *Context, args []string) error {
 	if opts.init {
 		return runTestInit(ctx, args[0], opts)
 	}
-	selection, err := selectTestFiles(ctx, ctx.projectPaths().DAGsDir, args)
+	selection, err := selectTestFiles(ctx, ctx.namespacePaths().DAGsDir, args)
 	if err == nil && len(args) == 0 {
 		if selection.files, err = ctx.ownFiles(selection.files); err == nil {
 			selection.dags, err = ctx.ownFiles(selection.dags)
@@ -195,12 +195,12 @@ func runTest(ctx *Context, args []string) error {
 	// A test file that --update cannot write does not stop the others.
 	var updateErrs []error
 	for _, file := range selection.files {
-		// A test file runs in the project of the DAG it tests.
-		projectFile, err := ctx.projectFile(file.path)
+		// A test file runs in the namespace of the DAG it tests.
+		namespaceFile, err := ctx.namespaceFile(file.path)
 		if err != nil {
 			return &exitStatusError{code: testExitInvalid, err: err}
 		}
-		fileCtx, err := ctx.inProjectOf(projectFile)
+		fileCtx, err := ctx.inNamespaceOf(namespaceFile)
 		if err != nil {
 			return &exitStatusError{code: testExitInvalid, err: err}
 		}
@@ -301,7 +301,7 @@ type testSelection struct {
 // directory argument, or under root when there is no argument. Its DAG
 // files are the DAG files that DAG discovery finds in those directories.
 // With no argument, it also selects each file that runs in place as the
-// addressed project's, and the test files beside it. An argument that is no
+// addressed namespace's, and the test files beside it. An argument that is no
 // existing path is a DAG name, resolved under root as dagu start resolves
 // it. A directory argument under which nothing is selected is an error.
 func selectTestFiles(ctx *Context, root string, args []string) (testSelection, error) {
@@ -551,7 +551,7 @@ func runTestFile(ctx *Context, file testFileRef, opts testOptions, report *testR
 // testLoadOptions returns the options a tested DAG loads with, as dagu start
 // loads it.
 func testLoadOptions(ctx *Context) []spec.LoadOption {
-	return ctx.projectLoadOptions()
+	return ctx.namespaceLoadOptions()
 }
 
 // caseExpect returns the assertions that a case's run is checked against,

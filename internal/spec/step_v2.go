@@ -56,6 +56,7 @@ const (
 	artifactActionPrefix = "artifact."
 	browserActionPrefix  = "browser."
 	computerActionPrefix = "computer."
+	stateActionPrefix    = "state."
 )
 
 var builtinActions = map[string]builtinAction{

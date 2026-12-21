@@ -81,6 +81,8 @@ type dag struct {
 	// SkipIfSuccessful is the flag to skip the DAG on schedule when it is
 	// executed manually before the schedule.
 	SkipIfSuccessful *bool `yaml:"skip_if_successful,omitempty"`
+	// Disabled set to true makes the DAG refuse every new run.
+	Disabled *bool `yaml:"disabled,omitempty"`
 	// CatchupWindow is the lookback horizon for missed intervals (e.g. "6h", "2d12h").
 	// An explicit empty string disables inherited catch-up.
 	CatchupWindow *string `yaml:"catchup_window,omitempty"`
@@ -606,6 +608,7 @@ var metadataExecutionPlacementStage = transformStage{
 	dagField("retry_policy", buildDAGRetryPolicy, func(out *ir.DAG, v *ir.DAGRetryPolicy) { out.RetryPolicy = v }),
 	dagField("max_output_size", buildMaxOutputSize, func(out *ir.DAG, v int) { out.MaxOutputSize = v }),
 	dagField("skip_if_successful", buildSkipIfSuccessful, func(out *ir.DAG, v bool) { out.SkipIfSuccessful = v }),
+	dagField("disabled", buildDisabled, func(out *ir.DAG, v bool) { out.Disabled = v }),
 	dagField("catchup_window", buildCatchupWindow, func(out *ir.DAG, v time.Duration) { out.CatchupWindow = v }),
 	dagField("overlap_policy", buildOverlapPolicy, func(out *ir.DAG, v ir.OverlapPolicy) { out.OverlapPolicy = v }),
 }
@@ -1182,11 +1185,16 @@ func validateHarnessMCPServers(dag *ir.DAG) ir.ErrorList {
 				add(prefix+"provider", err)
 				continue
 			}
-			for _, key := range harness.RefusedOptions(attempt) {
+			for _, key := range harness.Refused.Keys(attempt) {
 				add(prefix+key, ir.HarnessMCPOptionConflict(key))
 			}
 			for _, key := range ir.HarnessMCPSwitchValues(attempt) {
 				add(prefix+key, ir.HarnessMCPSwitchValue(key))
+			}
+			// A malformed args fails the load elsewhere.
+			args, _ := ir.HarnessArgs(attempt)
+			for _, option := range harness.Refused.Args(args) {
+				add(prefix+ir.HarnessArgsKey, agentcli.MCPArgConflict(option))
 			}
 		}
 		if step.HarnessMCPServers != nil && (step.Container != nil || dag.Container != nil) {
@@ -1393,6 +1401,9 @@ func (s *dagBuildState) validateResult() {
 				fmt.Errorf("DAG with approval steps cannot be dispatched to workers"),
 			))
 		}
+		if len(s.result.WorkerSelector) > 0 && s.result.HasChatSteps() {
+			s.errs = append(s.errs, ir.NewValidationError("worker_selector", s.result.WorkerSelector, ir.ErrWorkerSelectorChat))
+		}
 
 		s.errs = append(s.errs, validateDAGOutputs(s.result)...)
 
@@ -1506,6 +1517,9 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 	}
 	if currentSpec.SkipIfSuccessful != nil {
 		effective.SkipIfSuccessful = current.SkipIfSuccessful
+	}
+	if currentSpec.Disabled != nil {
+		effective.Disabled = current.Disabled
 	}
 	if currentSpec.CatchupWindow != nil {
 		effective.CatchupWindow = current.CatchupWindow
@@ -1792,6 +1806,10 @@ func buildMaxOutputSize(_ buildContext, d *dag) (int, error) {
 
 func buildSkipIfSuccessful(_ buildContext, d *dag) (bool, error) {
 	return d.SkipIfSuccessful != nil && *d.SkipIfSuccessful, nil
+}
+
+func buildDisabled(_ buildContext, d *dag) (bool, error) {
+	return d.Disabled != nil && *d.Disabled, nil
 }
 
 func buildCatchupWindow(_ buildContext, d *dag) (time.Duration, error) {
@@ -3260,10 +3278,7 @@ func buildSSH(_ buildContext, d *dag) (*ir.SSHConfig, error) {
 		return nil, nil
 	}
 
-	shell, shellArgs, err := parseSSHShell(d.SSH.Shell)
-	if err != nil {
-		return nil, err
-	}
+	shell, shellArgs := parseSSHShell(d.SSH.Shell)
 	auth, err := ir.ParseSSHAuth("ssh", d.SSH.Key, d.SSH.Password, d.SSH.Passphrase)
 	if err != nil {
 		return nil, err
@@ -3287,26 +3302,15 @@ func buildSSH(_ buildContext, d *dag) (*ir.SSHConfig, error) {
 	}, nil
 }
 
-// parseSSHShell parses shell configuration from ShellValue.
-func parseSSHShell(shellVal types.ShellValue) (string, []string, error) {
-	if shellVal.IsZero() {
-		return "", nil, nil
-	}
-
+// parseSSHShell returns the remote shell and its arguments. A string is a
+// command line that the remote shell reads as written, so it is not split.
+// In a list, each item after the first is one argument.
+func parseSSHShell(shellVal types.ShellValue) (string, []string) {
 	command := strings.TrimSpace(shellVal.Command())
 	if command == "" {
-		return "", nil, nil
+		return "", nil
 	}
-
-	if shellVal.IsArray() {
-		return command, shellVal.Arguments(), nil
-	}
-
-	parsed, args, err := cmdutil.SplitCommand(command)
-	if err != nil {
-		return "", nil, ir.NewValidationError("ssh.shell", shellVal.Value(), fmt.Errorf("failed to parse shell command: %w", err))
-	}
-	return strings.TrimSpace(parsed), args, nil
+	return command, shellVal.Arguments()
 }
 
 // buildBastionConfig builds bastion configuration from spec.
@@ -3433,6 +3437,14 @@ func buildLLM(ctx buildContext, d *dag) (*ir.LLMConfig, error) {
 	}
 	if cfg.MCPServers != nil {
 		return nil, ir.NewValidationError("llm.mcp_servers", nil, errMCPServersChatOnly)
+	}
+	// Every step would share them.
+	if cfg.Chat != nil {
+		return nil, ir.NewValidationError("llm.chat", *cfg.Chat,
+			fmt.Errorf("chat is not valid in a DAG-level llm block; set it on a chat.completion step, under with"))
+	}
+	if cfg.Conversation != nil {
+		return nil, ir.NewValidationError("llm.conversation", nil, errChatCompletionConversation)
 	}
 
 	thinking, err := buildThinkingConfig(cfg.Thinking)
@@ -3795,6 +3807,13 @@ func buildHarness(ctx buildContext, d *dag) (*ir.HarnessConfig, error) {
 	if _, ok := config["skills"]; ok {
 		return nil, ir.NewValidationError("harness.skills", nil, fmt.Errorf("declare skills on each harness.run step with with.skills"))
 	}
+	// ACP config option IDs belong to one agent, so no DAG-wide value fits every step.
+	if _, ok := config["session_config"]; ok {
+		return nil, ir.NewValidationError("harness.session_config", nil, fmt.Errorf("declare session_config on each harness.run step with with.session_config"))
+	}
+	if err := validateHarnessArgs("harness.", config); err != nil {
+		return nil, err
+	}
 	fallbacks, err := extractHarnessFallback(config)
 	if err != nil {
 		return nil, ir.NewValidationError("harness", d.Harness, err)
@@ -3816,15 +3835,17 @@ func buildHarness(ctx buildContext, d *dag) (*ir.HarnessConfig, error) {
 		}
 		defs = effective.Harnesses
 	}
+	// The error names the key at fault; the value of a key, args included,
+	// can hold a secret.
 	if err := validateHarnessProviderConfig(defs, config); err != nil {
-		return nil, ir.NewValidationError("harness", d.Harness, err)
+		return nil, ir.NewValidationError("harness", nil, err)
 	}
 	for i := range fallbacks {
 		if err := registry.ValidateExecutorConfig("harness", fallbacks[i]); err != nil {
 			return nil, ir.NewValidationError(fmt.Sprintf("harness.fallback[%d]", i), fallbacks[i], err)
 		}
 		if err := validateHarnessProviderConfig(defs, fallbacks[i]); err != nil {
-			return nil, ir.NewValidationError(fmt.Sprintf("harness.fallback[%d]", i), fallbacks[i], err)
+			return nil, ir.NewValidationError(fmt.Sprintf("harness.fallback[%d]", i), nil, err)
 		}
 	}
 
@@ -4083,15 +4104,11 @@ func validateHarnessProviderConfig(defs ir.HarnessDefinitions, cfg map[string]an
 	if strings.Contains(providerName, "${") {
 		return nil
 	}
-	if defs != nil {
-		if def, ok := defs[providerName]; ok && def != nil {
-			return nil
-		}
+	provider := agentcli.Resolve(providerName, defs)
+	if provider.Definition == nil && provider.CLI == nil {
+		return fmt.Errorf("harness: unknown provider %q", providerName)
 	}
-	if _, ok := agentcli.Lookup(providerName); ok {
-		return nil
-	}
-	return fmt.Errorf("harness: unknown provider %q", providerName)
+	return provider.ArgsError(cfg)
 }
 
 func buildDotenv(_ buildContext, d *dag) ([]string, error) {
@@ -4189,6 +4206,15 @@ func buildStepDefaults(ctx buildContext, d *dag) (*defaults, error) {
 	return mergeDefaults(ctx.baseDefaults, localDefs, d.defaultsRaw), nil
 }
 
+// hasChatStep reports whether step, or a step of its foreach bodies, is a
+// chat step.
+func hasChatStep(step ir.Step) bool {
+	if step.Chat {
+		return true
+	}
+	return step.Foreach != nil && slices.ContainsFunc(step.Foreach.Steps, hasChatStep)
+}
+
 // buildHandlers builds the handler_on steps of d with defs applied.
 func buildHandlers(ctx buildContext, d *dag, result *ir.DAG, defs *defaults) (ir.HandlerOn, error) {
 	buildCtx := stepBuildContext{buildContext: ctx, dag: result}
@@ -4210,6 +4236,9 @@ func buildHandlers(ctx buildContext, d *dag, result *ir.DAG, defs *defaults) (ir
 		}
 		if handler.HumanTask != nil {
 			return nil, fmt.Errorf("action human.task cannot be used in handler_on.%s", handlerFieldName(name))
+		}
+		if hasChatStep(*handler) {
+			return nil, fmt.Errorf("chat steps cannot be used in handler_on.%s", handlerFieldName(name))
 		}
 		return handler, nil
 	}
@@ -4388,7 +4417,7 @@ func validateBuiltStepForDAG(result *ir.DAG, st *ir.Step) error {
 
 // finishBuiltSteps applies the transformations that close out a step list.
 func finishBuiltSteps(steps []ir.Step) ([]ir.Step, error) {
-	// Transform router steps: inject preconditions into targets
+	// Resolve router targets and order each target after its routers.
 	if err := transformRouterSteps(steps); err != nil {
 		return nil, err
 	}
@@ -4561,11 +4590,10 @@ func validateNoRouterForChainType(dag *ir.DAG, step *ir.Step) error {
 	return nil
 }
 
-// transformRouterSteps processes router-type steps and injects preconditions
-// into their target steps. A route names its target by step name or id, and
-// each target is rewritten to the step name. Each target gets one precondition
-// per router, met when any route listing that target matches. It modifies the
-// steps slice in place.
+// transformRouterSteps resolves the targets of router steps. A route names
+// its target by step name or id, and each target is rewritten to the step
+// name. Each target depends on its routers, which decide when it runs
+// (Spec 040). It modifies the steps slice in place.
 func transformRouterSteps(steps []ir.Step) error {
 	// Index steps by name and id; pointers let targets be modified in place.
 	stepIndex := make(map[string]*ir.Step)
@@ -4581,53 +4609,20 @@ func transformRouterSteps(steps []ir.Step) error {
 			continue
 		}
 
-		router := steps[i].Router
 		routerName := steps[i].Name
-
-		// Collect each target's patterns in route order
-		var targetNames []string
-		patterns := make(map[string][]string)
-		for _, route := range router.Routes {
+		for _, route := range steps[i].Router.Routes {
 			for j, ref := range route.Targets {
 				target, ok := stepIndex[ref]
 				if !ok {
 					return ir.NewValidationError("routes", ref,
 						fmt.Errorf("router %q references non-existent step %q", routerName, ref))
 				}
-				targetName := target.Name
-				route.Targets[j] = targetName
-				if _, seen := patterns[targetName]; !seen {
-					targetNames = append(targetNames, targetName)
-				}
-				if !slices.Contains(patterns[targetName], route.Pattern) {
-					patterns[targetName] = append(patterns[targetName], route.Pattern)
+				route.Targets[j] = target.Name
+				if !slices.Contains(target.Depends, routerName) {
+					target.Depends = append(target.Depends, routerName)
 				}
 			}
 		}
-
-		for _, targetName := range targetNames {
-			target := stepIndex[targetName]
-
-			// Inject precondition: check if value matches any of the patterns
-			condition := &ir.Condition{Condition: router.Value}
-			if targetPatterns := patterns[targetName]; len(targetPatterns) == 1 {
-				condition.Expected = targetPatterns[0]
-			} else {
-				condition.ExpectedAny = targetPatterns
-			}
-			target.Preconditions = append(target.Preconditions, condition)
-
-			// Add router as dependency if not already present
-			if !slices.Contains(target.Depends, routerName) {
-				target.Depends = append(target.Depends, routerName)
-			}
-
-			// Enable continueOn.skipped for proper flow
-			target.ContinueOn.Skipped = true
-		}
-
-		// Router itself allows downstream to continue
-		steps[i].ContinueOn.Skipped = true
 	}
 
 	return nil

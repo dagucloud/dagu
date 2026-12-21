@@ -35,7 +35,7 @@ func taskState(status ir.Status) (a2a.TaskState, string) {
 
 // BuildTask projects a run onto a task. It stores nothing, omits history, and
 // exposes only the DAG's declared outputs of a successful run.
-func BuildTask(run *Run) *a2a.Task {
+func BuildTask(run *Run, textOutput string) *a2a.Task {
 	state, text := taskState(run.Status.Status)
 	task := &a2a.Task{
 		ID:        a2a.TaskID(run.Status.DAGRunID),
@@ -46,7 +46,7 @@ func BuildTask(run *Run) *a2a.Task {
 		task.ContextID = run.Status.DAGRunID
 	}
 	if state == a2a.TaskStateCompleted {
-		artifact, note := outputsArtifact(run)
+		artifact, note := outputsArtifact(run, textOutput)
 		if artifact != nil {
 			task.Artifacts = []*a2a.Artifact{artifact}
 		}
@@ -58,7 +58,7 @@ func BuildTask(run *Run) *a2a.Task {
 	return task
 }
 
-func outputsArtifact(run *Run) (*a2a.Artifact, string) {
+func outputsArtifact(run *Run, textOutput string) (*a2a.Artifact, string) {
 	results := ir.ProjectDAGOutputs(run.DAG, run.Status)
 	if len(results) == 0 {
 		return nil, ""
@@ -74,11 +74,27 @@ func outputsArtifact(run *Run) (*a2a.Artifact, string) {
 	if len(encoded) > limit {
 		return nil, "The outputs exceed the DAG's max_output_size and were omitted."
 	}
-	part := a2a.NewDataPart(results)
-	part.MediaType = "application/json"
 	return &a2a.Artifact{
 		ID:    outputsArtifactID,
 		Name:  outputsArtifactID,
-		Parts: a2a.ContentParts{part},
+		Parts: a2a.ContentParts{outputsPart(run.DAG, results, textOutput)},
 	}, ""
+}
+
+// outputsPart is a text part holding the result of textOutput when the DAG
+// stored with the run publishes that string output alone, as publication
+// requires of the current DAG, and a data part holding every result otherwise.
+func outputsPart(dag *ir.DAG, results map[string]json.RawMessage, textOutput string) *a2a.Part {
+	if len(dag.Outputs) == 1 && ir.IsStringDAGOutput(dag, textOutput) {
+		// JSON null decodes to a nil pointer, so only a string becomes text.
+		var text *string
+		if json.Unmarshal(results[textOutput], &text) == nil && text != nil {
+			part := a2a.NewTextPart(*text)
+			part.MediaType = "text/plain"
+			return part
+		}
+	}
+	part := a2a.NewDataPart(results)
+	part.MediaType = "application/json"
+	return part
 }

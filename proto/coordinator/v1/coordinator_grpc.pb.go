@@ -117,7 +117,7 @@ type CoordinatorServiceClient interface {
 	PutState(ctx context.Context, in *PutStateRequest, opts ...grpc.CallOption) (*PutStateResponse, error)
 	// DeleteState removes persistent DAG state.
 	DeleteState(ctx context.Context, in *DeleteStateRequest, opts ...grpc.CallOption) (*DeleteStateResponse, error)
-	// ListState lists persistent DAG state entries by scope, namespace, and key prefix.
+	// ListState lists persistent DAG state entries by scope, store, and key prefix.
 	ListState(ctx context.Context, in *ListStateRequest, opts ...grpc.CallOption) (*ListStateResponse, error)
 	// GetDAG retrieves a DAG definition (raw YAML spec) from the coordinator's DAG store.
 	// Used as a fallback when a worker's local DAG store misses a definition during
@@ -166,7 +166,7 @@ type CoordinatorServiceClient interface {
 	// holds end when it is. It takes the peer token.
 	RemoveWorker(ctx context.Context, in *RemoveWorkerRequest, opts ...grpc.CallOption) (*RemoveWorkerResponse, error)
 	// FetchSkillFiles sends every file of a skill that a step of the caller's
-	// attempt names, as the skills directory of the run's project holds it
+	// attempt names, as the skills directory of the run's namespace holds it
 	// now (Spec 091). It sends no file when the skill has a version that the
 	// request names.
 	FetchSkillFiles(ctx context.Context, in *FetchSkillFilesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SkillFileChunk], error)
@@ -654,7 +654,7 @@ type CoordinatorServiceServer interface {
 	PutState(context.Context, *PutStateRequest) (*PutStateResponse, error)
 	// DeleteState removes persistent DAG state.
 	DeleteState(context.Context, *DeleteStateRequest) (*DeleteStateResponse, error)
-	// ListState lists persistent DAG state entries by scope, namespace, and key prefix.
+	// ListState lists persistent DAG state entries by scope, store, and key prefix.
 	ListState(context.Context, *ListStateRequest) (*ListStateResponse, error)
 	// GetDAG retrieves a DAG definition (raw YAML spec) from the coordinator's DAG store.
 	// Used as a fallback when a worker's local DAG store misses a definition during
@@ -703,7 +703,7 @@ type CoordinatorServiceServer interface {
 	// holds end when it is. It takes the peer token.
 	RemoveWorker(context.Context, *RemoveWorkerRequest) (*RemoveWorkerResponse, error)
 	// FetchSkillFiles sends every file of a skill that a step of the caller's
-	// attempt names, as the skills directory of the run's project holds it
+	// attempt names, as the skills directory of the run's namespace holds it
 	// now (Spec 091). It sends no file when the skill has a version that the
 	// request names.
 	FetchSkillFiles(*FetchSkillFilesRequest, grpc.ServerStreamingServer[SkillFileChunk]) error

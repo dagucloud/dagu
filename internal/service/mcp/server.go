@@ -20,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend/sse"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -27,6 +28,7 @@ const (
 	toolRead    = "dagu_read"
 	toolChange  = "dagu_change"
 	toolExecute = "dagu_execute"
+	toolWatch   = "dagu_watch"
 
 	resourceMIMEJSON = "application/json"
 	resourceMIMEText = "text/markdown"
@@ -55,7 +57,14 @@ type Service struct {
 
 	// remote is set on the server that takes calls from Dagu Cloud.
 	remote *remoteCalls
+	// watchTopic opens the live-update topics that dagu_watch waits on. A
+	// server without it offers no dagu_watch.
+	watchTopic topicWatcher
 }
+
+// topicWatcher opens a watch of topic among the live-update topics of the
+// project whose API is api.
+type topicWatcher func(api *frontendapi.API, topic string) (*sse.TopicWatch, error)
 
 // remoteCalls is what the server that takes calls from Dagu Cloud checks.
 type remoteCalls struct {
@@ -76,8 +85,9 @@ type resourceWatcher struct {
 // session; clients on earlier revisions initialize one. A session ends after
 // an hour with no request in flight; an open event stream counts as one. Open
 // event streams carry periodic SSE comments so proxies keep them open.
-func NewHTTPHandler(api *frontendapi.API) http.Handler {
-	return newHTTPHandler(NewServer(api), sseHeartbeatInterval, sessionIdleTimeout)
+// watchTopic opens the live-update topics that dagu_watch waits on.
+func NewHTTPHandler(api *frontendapi.API, watchTopic func(*frontendapi.API, string) (*sse.TopicWatch, error)) http.Handler {
+	return newHTTPHandler(newServer(api, nil, watchTopic), sseHeartbeatInterval, sessionIdleTimeout)
 }
 
 // newHTTPHandler serves server to clients of every protocol revision, writes
@@ -120,9 +130,10 @@ func newSessionlessHandler(server *mcpsdk.Server) http.Handler {
 // NewCloudHandler returns the stateless MCP handler for the calls Dagu Cloud
 // carries to this server. It offers no resource subscriptions. It decides a
 // step waiting for a person only while approvals reports true, and only for
-// the attempt the call names.
-func NewCloudHandler(api *frontendapi.API, approvals func(context.Context) bool) http.Handler {
-	return newCloudHandler(newServer(api, &remoteCalls{approvals: approvals}))
+// the attempt the call names. watchTopic opens the live-update topics that
+// dagu_watch waits on.
+func NewCloudHandler(api *frontendapi.API, approvals func(context.Context) bool, watchTopic func(*frontendapi.API, string) (*sse.TopicWatch, error)) http.Handler {
+	return newCloudHandler(newServer(api, &remoteCalls{approvals: approvals}, watchTopic))
 }
 
 // newCloudHandler serves server to calls from Dagu Cloud, each in a session
@@ -158,18 +169,20 @@ func endWithRequest(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
 	}
 }
 
-// NewServer builds the MCP server used by the Streamable HTTP transport.
+// NewServer builds the MCP server used by the Streamable HTTP transport,
+// without dagu_watch.
 func NewServer(api *frontendapi.API) *mcpsdk.Server {
-	return newServer(api, nil)
+	return newServer(api, nil, nil)
 }
 
-func newServer(api *frontendapi.API, remote *remoteCalls) *mcpsdk.Server {
+func newServer(api *frontendapi.API, remote *remoteCalls, watchTopic topicWatcher) *mcpsdk.Server {
 	svc := &Service{
 		api:               api,
 		watchers:          make(map[string]*resourceWatcher),
 		watchPollInterval: defaultRunWatchPollInterval,
 		watchMaxErrors:    defaultRunWatchMaxErrors,
 		remote:            remote,
+		watchTopic:        watchTopic,
 	}
 	options := &mcpsdk.ServerOptions{
 		Capabilities: &mcpsdk.ServerCapabilities{
@@ -257,7 +270,7 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 		Meta:        runInspectorToolMeta(),
 		Name:        toolExecute,
 		Title:       "Execute DAG-runs and decide waiting steps",
-		Description: "Run control entry point. action=start or enqueue launches a DAG or inline spec; action=retry retries a DAG-run; action=stop terminates a DAG-run. action=add_worker, admin only, walks through Add worker: it reports what to change until the coordinators accept workers from other hosts, and with address creates a worker invite and the commands that join a worker. When dagu_read target=run shows a step waiting for a person (approval or humanTask), action=approve, reject, or push_back decides that step; pass the run's attemptId from that read so a decision based on a stale read is refused. Set wait=true to wait for the run result." + projectsToolDescription(projects, toolExecute),
+		Description: "Run control entry point. action=start or enqueue launches a DAG or inline spec; action=retry retries a DAG-run or a step in it or one of its child runs; use dryRun=true with stepName to preview the retry scope; action=stop terminates a DAG-run. action=add_worker, admin only, walks through Add worker: it reports what to change until the coordinators accept workers from other hosts, and with address creates a worker invite and the commands that join a worker. action=upgrade, admin only, upgrades Dagu to the latest release and restarts it; dagu_read target=upgrade first shows the versions, and why this install cannot upgrade itself when it cannot. When dagu_read target=run shows a step waiting for a person (approval or humanTask), action=approve, reject, or push_back decides that step; pass the run's attemptId from that read so a decision based on a stale read is refused. Set wait=true to wait for the run result." + projectsToolDescription(projects, toolExecute),
 		InputSchema: withProjectFields(executeToolInputSchema(), projects, executeProjectFields),
 		Annotations: &mcpsdk.ToolAnnotations{
 			DestructiveHint: truePtr,
@@ -265,6 +278,21 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 			Title:           "Execute DAG-runs and decide waiting steps",
 		},
 	}, svc.executeTool)
+
+	if svc.watchTopic != nil {
+		server.AddTool(&mcpsdk.Tool{
+			Name:        toolWatch,
+			Title:       "Wait for a change in Dagu",
+			Description: watchToolDescription + projectsToolDescription(projects, toolWatch),
+			InputSchema: withProjectFields(watchToolInputSchema(), projects, watchProjectFields),
+			Annotations: &mcpsdk.ToolAnnotations{
+				IdempotentHint: true,
+				OpenWorldHint:  falsePtr,
+				ReadOnlyHint:   true,
+				Title:          "Wait for a change in Dagu",
+			},
+		}, svc.watchTool)
+	}
 }
 
 // changeToolDescription describes the change tool. While projects are on,
@@ -281,9 +309,9 @@ func changeToolDescription(projects bool) string {
 // while they are on.
 func readToolDescription(connections bool) string {
 	if connections {
-		return "Read DAG specs and default profiles, workspace-aware Wiki pages, DAG-run details, logs, list views, node inventories, connections, and Dagu MCP reference resources."
+		return "Read DAG specs and default profiles, workspace-aware Wiki pages, DAG-run details, failure diagnosis (target=diagnose), logs, list views, node inventories, the state of a Dagu upgrade, connections, and Dagu MCP reference resources."
 	}
-	return "Read DAG specs and default profiles, workspace-aware Wiki pages, DAG-run details, logs, list views, node inventories, and Dagu MCP reference resources."
+	return "Read DAG specs and default profiles, workspace-aware Wiki pages, DAG-run details, failure diagnosis (target=diagnose), logs, list views, node inventories, the state of a Dagu upgrade, and Dagu MCP reference resources."
 }
 
 func registerResources(server *mcpsdk.Server, svc *Service) {
@@ -924,30 +952,23 @@ func derefWarnings(warnings *[]string) []string {
 	return *warnings
 }
 
-func (svc *Service) retryDAGRun(ctx context.Context, input executeInput) error {
+func (svc *Service) retryDAGRun(ctx context.Context, input executeInput) (string, error) {
 	if err := requireIncludeDownstreamStep(input); err != nil {
-		return err
+		return "", err
 	}
-	body := &daguapi.RetryDAGRunJSONRequestBody{DagRunId: input.DAGRunID}
-	if input.StepName != "" {
-		body.StepName = &input.StepName
-	}
-	if input.IncludeDownstream {
-		body.IncludeDownstream = &input.IncludeDownstream
-	}
-	resp, err := svc.apiIn(ctx).RetryDAGRun(ctx, daguapi.RetryDAGRunRequestObject{
+	return svc.apiIn(ctx).SubmitRetry(ctx, retryDAGRunRequest(input))
+}
+
+func retryDAGRunRequest(input executeInput) daguapi.RetryDAGRunRequestObject {
+	return daguapi.RetryDAGRunRequestObject{
 		Name:     daguapi.DAGName(input.Name),
 		DagRunId: daguapi.DAGRunId(input.DAGRunID),
-		Body:     body,
-	})
-	if err != nil {
-		return err
-	}
-	switch resp.(type) {
-	case daguapi.RetryDAGRun200Response, *daguapi.RetryDAGRun200Response:
-		return nil
-	default:
-		return fmt.Errorf("unexpected retry DAG-run response %T", resp)
+		Body: &daguapi.RetryDAGRunJSONRequestBody{
+			DagRunId:          input.DAGRunID,
+			StepName:          optionalString(input.StepName),
+			SubDAGRunId:       optionalString(input.SubDAGRunID),
+			IncludeDownstream: new(input.IncludeDownstream),
+		},
 	}
 }
 

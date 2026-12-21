@@ -163,7 +163,7 @@ describe.skipIf(!realSchema)('MCP servers section', () => {
   it("writes the allow-list from the catalog's tools", () => {
     const { servers } = setup(chat(['tracker']), ready([tracker()]));
 
-    const boxes = screen.getAllByRole('checkbox');
+    const boxes = ['create_issue', 'list_issues', 'ping'].map(offerBox);
     expect(boxes.map((box) => box.getAttribute('aria-checked'))).toEqual([
       'true',
       'true',
@@ -334,7 +334,7 @@ describe.skipIf(!realSchema)('MCP servers section', () => {
           'These MCP servers share YAML through an anchor or alias. Edit them in YAML.'
         )
       ).toBeVisible();
-      expect(screen.queryByRole('checkbox')).toBeNull();
+      expect(screen.queryByRole('checkbox', { name: 'ping' })).toBeNull();
       expect(addButton()).toBeNull();
     }
   );

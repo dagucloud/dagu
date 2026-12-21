@@ -24,7 +24,7 @@ const (
 	// IndexFileName is the name of the DAG definition index file.
 	IndexFileName = ".dag.index"
 	// IndexVersion is the current index format version.
-	IndexVersion = 8
+	IndexVersion = 9
 )
 
 // YAMLFileMeta holds stat metadata for a single YAML file.
@@ -214,6 +214,7 @@ func buildEntry(
 	entry.Labels = labelsToStrings(dag.Labels)
 	entry.Schedule = scheduleToString(dag.Schedule)
 	entry.Queue = dag.Queue
+	entry.Disabled = dag.Disabled
 	if dag.RestartPolicy.Enabled() {
 		entry.RestartPolicy = string(dag.RestartPolicy)
 		entry.RestartWaitSec = int64(dag.RestartWait / time.Second)
@@ -266,6 +267,7 @@ func DAGFromEntry(entry *indexv1.DAGIndexEntry, baseDir string) *ir.DAG {
 		Description: entry.Description,
 		Labels:      ir.NewLabels(entry.Labels),
 		Queue:       entry.Queue,
+		Disabled:    entry.Disabled,
 	}
 
 	if entry.LoadError != "" {

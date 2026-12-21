@@ -1796,6 +1796,48 @@ func TestDAGRunListOptionsFromQueryStringIncludesWorkspaceFilter(t *testing.T) {
 	})
 }
 
+// A retry becomes current between resolving "latest" and reading the result.
+type retriedRunStore struct {
+	detachedAttemptStore
+	selected dagrun.Attempt
+}
+
+func (s *retriedRunStore) LatestAttempt(context.Context, persis.DAGRunLatestAttemptQuery) (dagrun.Attempt, error) {
+	return s.selected, nil
+}
+
+func TestLatestRunOutputsDuringRetry(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	repo := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+	dag := &ir.DAG{Name: "report"}
+	save := func(retry bool) dagrun.Attempt {
+		t.Helper()
+		attempt, err := repo.CreateAttempt(ctx, dag, time.Now(), "run", persis.DAGRunCreateAttemptOptions{Retry: retry})
+		require.NoError(t, err)
+		require.NoError(t, attempt.Open(ctx))
+		require.NoError(t, attempt.WriteOutputs(ctx, &ir.DAGRunOutputs{
+			Metadata: ir.OutputsMetadata{DAGName: dag.Name, DAGRunID: "run", AttemptID: attempt.ID()},
+			Outputs:  map[string]string{"result": attempt.ID()},
+		}))
+		require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{Name: dag.Name, DAGRunID: "run", AttemptID: attempt.ID(), Status: ir.Failed}))
+		require.NoError(t, attempt.Close(ctx))
+		return attempt
+	}
+	store := &retriedRunStore{selected: save(false)}
+	store.attempt = save(true)
+	repo = persis.NewDAGRunRepository(store, nil, persis.DAGRunRepositoryOptions{})
+	cfg := &config.Config{}
+	a := &API{config: cfg, dagRunRepository: repo, dagRunMgr: runtimepkg.NewManager(repo, nil, cfg)}
+	result, err := a.GetDAGRunDetailsWithOutputsData(ctx, dag.Name, "latest", "")
+	require.NoError(t, err)
+	require.NoError(t, result.OutputsErr)
+	details := result.Details.(openapiv1.GetDAGRunDetails200JSONResponse).DagRunDetails
+	require.NotNil(t, result.Outputs)
+	require.Equal(t, store.selected.ID(), *details.AttemptId)
+	require.Equal(t, *details.AttemptId, result.Outputs.Outputs["result"])
+}
+
 type blockingLatestAttemptStore struct {
 	testutil.DAGRunStoreStub
 }
@@ -1856,6 +1898,9 @@ func TestSubDAGRunDataRequiresRootAndChildWorkspaceAccess(t *testing.T) {
 	rootStatus := ir.InitialStatus(rootDAG)
 	rootStatus.DAGRunID = rootRef.ID
 	rootStatus.AttemptID = rootAttempt.ID()
+	rootStatus.Status = ir.Failed
+	rootStatus.Nodes = []*ir.Node{{Step: ir.Step{Name: "call"}, Status: ir.NodeFailed,
+		SubRuns: []ir.SubDAGRun{{DAGRunID: "child-run"}}}}
 	require.NoError(t, rootAttempt.Write(ctx, rootStatus))
 	require.NoError(t, rootAttempt.Close(ctx))
 
@@ -1869,7 +1914,8 @@ func TestSubDAGRunDataRequiresRootAndChildWorkspaceAccess(t *testing.T) {
 	childStatus.Root = rootRef
 	childStatus.DAGRunID = "child-run"
 	childStatus.AttemptID = childAttempt.ID()
-	childStatus.Nodes = []*ir.Node{{Step: ir.Step{Name: "main"}}}
+	childStatus.Status = ir.Failed
+	childStatus.Nodes = []*ir.Node{{Step: ir.Step{Name: "main"}, Status: ir.NodeFailed, Error: "secret failure"}}
 	require.NoError(t, childAttempt.Write(ctx, childStatus))
 	require.NoError(t, childAttempt.Close(ctx))
 
@@ -1892,6 +1938,12 @@ func TestSubDAGRunDataRequiresRootAndChildWorkspaceAccess(t *testing.T) {
 	var apiErr *Error
 	require.ErrorAs(t, err, &apiErr)
 	require.Equal(t, http.StatusNotFound, apiErr.HTTPStatus)
+
+	// Diagnosis reports the hidden child as a gap and leaves its failure out.
+	diagnosis, err := a.DiagnoseDAGRun(ctx, rootRef.Name, rootRef.ID)
+	require.NoError(t, err)
+	require.Equal(t, []DiagnosisGap{{Path: []DiagnosisHop{{Run: rootRef, Step: "call"}}, SubRunID: "child-run"}}, diagnosis.Gaps)
+	require.NotContains(t, fmt.Sprint(diagnosis), "secret failure")
 
 	ctx = auth.WithUser(t.Context(), &auth.User{
 		Role: auth.RoleViewer,

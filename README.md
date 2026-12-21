@@ -1051,6 +1051,21 @@ OIDC variables: `DAGU_AUTH_OIDC_CLIENT_ID`, `DAGU_AUTH_OIDC_CLIENT_SECRET`, `DAG
 
 The auth, remote node, Git sync and Vault secrets can also be read from files, such as mounted Kubernetes or Docker secrets. Each of those secret keys has a `_file` key, and each of those secret variables a `_FILE` variable, that names the file: `DAGU_AUTH_BASIC_PASSWORD_FILE`, `DAGU_AUTH_TOKEN_SECRET_FILE`, `DAGU_AUTH_BUILTIN_INITIAL_ADMIN_PASSWORD_FILE`, `DAGU_AUTH_OIDC_CLIENT_SECRET_FILE`, `DAGU_GITSYNC_AUTH_TOKEN_FILE`, `DAGU_GITSYNC_AUTH_SSH_PASSPHRASE_FILE`, and `DAGU_SECRETS_VAULT_TOKEN_FILE`; `remote_nodes` entries take `basic_auth_password_file` and `auth_token_file`. Dagu reads the file at startup, not when it uses the secret, and removes the trailing line ends. Setting a non-empty secret and its `_file` form together, or naming a file that cannot be read or is empty, stops the startup. `tunnel.tailscale.auth_key` and `license.key` have no `_file` form.
 
+Service accounts can also be declared in the configuration file, with keys from mounted secret files, so a deployment creates them without an administrative login. This has no environment variable form:
+
+```yaml
+auth:
+  builtin:
+    service_accounts:
+      - name: orqlet-a2a
+        description: Orqlet A2A client  # optional
+        role: operator                  # in every workspace and project
+        allowed_surfaces: [a2a]
+        api_key_file: /run/secrets/orqlet_a2a_key
+```
+
+Each file holds one complete key, such as the output of `echo "dagu_$(openssl rand -hex 32)"`, and is read like the secret files above. Each start makes these accounts match the list: it creates missing ones, applies changed entries, replaces a key whose file holds a new one, and deletes accounts whose entry is gone. The UI and API can only disable and enable them. An entry whose name belongs to an account created in the UI, or whose key is already stored, stops the startup. Every server sharing a data directory needs the same list; a running server accepts a key that another server stored only after it restarts.
+
 ### Scheduler
 
 | Variable | Default | Description |

@@ -1032,6 +1032,17 @@ steps:
       prompt: Review.
       fallback: [{provider: opencode, connection: openai-team, model: m, server: "http://127.0.0.1:4096"}]
 `, wantErr: "with.fallback[0].server"},
+		{name: "ArgsOption", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: codex, connection: openai-team, model: m, prompt: Review., args: ["--config=model_provider=x"]}
+`, wantErr: `with.args': ` + conflict + ` "--config"`},
+		// codex reads -c as --config, which Dagu cannot tell from the letter.
+		{name: "ArgsShortOption", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: codex, connection: openai-team, model: m, prompt: Review., args: ["-c", "model_provider=x"]}
+`, wantErr: `with.args': option_conflict: Dagu cannot tell whether the short option "-c"`},
 		{name: "StepContainer", yaml: `
 steps:
   - action: harness.run

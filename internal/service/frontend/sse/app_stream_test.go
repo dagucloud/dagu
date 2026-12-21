@@ -29,7 +29,7 @@ func TestLegacySuspendFlagEvent(t *testing.T) {
 	flag := filepath.Join(legacy, "alpha.suspend")
 	require.NoError(t, os.WriteFile(flag, nil, 0o600))
 	service, err := NewAppStreamService(AppStreamConfig{
-		Project: config.ProjectPaths{
+		Project: config.NamespacePaths{
 			SuspendFlagsDir:       filepath.Join(root, "suspend"),
 			LegacySuspendFlagsDir: legacy,
 		},
@@ -555,7 +555,7 @@ func TestNewAppStreamServiceDoesNotCreateDAGRunsDir(t *testing.T) {
 
 	service, err := NewAppStreamService(AppStreamConfig{
 		Paths: config.PathsConfig{DAGRunsDir: dagRunsDir},
-		Project: config.ProjectPaths{
+		Project: config.NamespacePaths{
 			SuspendFlagsDir: filepath.Join(root, "suspend"),
 			DAGRunsDir:      dagRunsDir,
 			QueueDir:        filepath.Join(root, "queue"),

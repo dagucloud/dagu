@@ -5,12 +5,19 @@ package agentcli
 
 import (
 	"encoding/json"
+	"fmt"
+	"io/fs"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"golang.org/x/text/unicode/norm"
 )
 
 // The provider claude runs Claude Code.
@@ -26,6 +33,7 @@ func init() {
 			Use:       useClaudeConnection,
 			Environ:   claudeEnvironment,
 		},
+		Telemetry: &Telemetry{Environ: claudeTelemetryEnviron, Usage: claudeRequestUsage},
 		MCP: &MCP{
 			Prefix:      mcpToolPrefix,
 			MaxToolName: 64,
@@ -47,6 +55,20 @@ func init() {
 			BridgeMissed:  claudeBridgeMissed,
 			GatewayMissed: claudeGatewayMissed,
 			ToolCalls:     streamCalls,
+		},
+		Conversation: &Conversation{
+			NewID: derivedConversationID,
+			Place: claudeConversationPlace,
+			Files: claudeConversationFiles,
+			Args:  claudeTurnArgs,
+			// --resume-session-at rewinds the session, --from-pr and
+			// --teleport resume another one, and --cloud,
+			// --environment, and --bg run one away from the files of the
+			// conversation.
+			Refused: Refusal{
+				"resume", "resumesessionat", "continue", "sessionid", "forksession", "nosessionpersistence", "worktree",
+				"frompr", "teleport", "cloud", "environment", "bg", "background",
+			},
 		},
 	})
 }
@@ -137,6 +159,34 @@ func claudeTelemetry(key string) bool {
 	return strings.HasPrefix(key, "CLAUDE_CODE_OTEL_") || slices.Contains(claudeTelemetryEnv, key)
 }
 
+// claudeTelemetryEnviron sends the log events of claude to endpoint,
+// uncompressed whatever compression the operator set for OTLP, and leaves
+// its metrics as the operator set them.
+func claudeTelemetryEnviron(endpoint string) []string {
+	return []string{
+		"CLAUDE_CODE_ENABLE_TELEMETRY=1",
+		"OTEL_LOGS_EXPORTER=otlp",
+		"OTEL_EXPORTER_OTLP_LOGS_PROTOCOL=http/json",
+		"OTEL_EXPORTER_OTLP_LOGS_COMPRESSION=none",
+		"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=" + endpoint,
+	}
+}
+
+// claudeRequestUsage reads the event api_request, which claude exports for
+// each model request. Its input_tokens leaves out the tokens that the cache
+// read and wrote.
+func claudeRequestUsage(event TelemetryEvent) (ir.ModelUsage, bool) {
+	if event.Name != "api_request" {
+		return ir.ModelUsage{}, false
+	}
+	read, written := event.Int("cache_read_tokens"), event.Int("cache_creation_tokens")
+	return ir.ModelUsage{
+		Model: event.Attrs["model"], Calls: 1,
+		InputTokens: event.Int("input_tokens") + read + written, CachedInputTokens: read, CacheWriteTokens: written,
+		OutputTokens: event.Int("output_tokens"),
+	}, true
+}
+
 // claudeMCPServer is a server of the MCP config of an attempt.
 type claudeMCPServer struct {
 	Type    string            `json:"type"`
@@ -208,14 +258,17 @@ const claudeSkillsDir = "skills"
 // absent when its key is absent, and no key of the step becomes a free
 // flag. The CLI gets only the built-in tools of the step, and loads only the
 // settings of the empty config directory of its attempt (Spec 093, "CLIs"),
-// or of the agent directory when a skill is mounted. It needs no stdin.
+// or of the agent directory when a skill is mounted. It needs no stdin. An
+// attempt of a conversation keeps its session, with the arguments of its
+// turn in place of --no-session-persistence.
 func claudeCommand(in Input) (Command, error) {
-	args := []string{
-		"-p", in.Prompt,
-		"--output-format", "stream-json", "--verbose",
-		"--no-session-persistence",
-		"--permission-mode", "dontAsk",
+	args := []string{"-p", in.Prompt, "--output-format", "stream-json", "--verbose"}
+	if in.Turn != nil {
+		args = append(args, claudeTurnArgs(*in.Turn)...)
+	} else {
+		args = append(args, "--no-session-persistence")
 	}
+	args = append(args, "--permission-mode", "dontAsk")
 	if in.Model != "" {
 		args = append(args, "--model", in.Model)
 	}
@@ -277,4 +330,124 @@ func claudeToolArgs(in Input) []string {
 		args = append(append(args, "--disallowedTools"), deny...)
 	}
 	return args
+}
+
+// The conversation adapter of claude: Dagu chooses the session ID, and the
+// session is the transcript <id>.jsonl with the folder <id>/ of its
+// subagents and tool results, in the folder of the working directory under
+// projects/ of the config directory.
+
+const (
+	// claudeProjectDirNameEnv names, in place of the working directory,
+	// the folder of the sessions under projects/.
+	claudeProjectDirNameEnv = "CLAUDE_CODE_PROJECT_DIR_NAME"
+	// claudeMaxProjectDirName is the longest CLAUDE_CODE_PROJECT_DIR_NAME
+	// that claude takes.
+	claudeMaxProjectDirName = 64
+	// claudeHomeConfigDir is the config directory of claude in the home
+	// directory of its user, when CLAUDE_CONFIG_DIR is not set.
+	claudeHomeConfigDir = ".claude"
+	// claudeProjectsDir is the folder of the config directory that holds a
+	// folder of sessions for each working directory.
+	claudeProjectsDir = "projects"
+	// claudeTranscriptExt ends the name of the transcript of a session.
+	claudeTranscriptExt = ".jsonl"
+	// claudeMaxProjectFolder is the longest name of the folder of a working
+	// directory that claude keeps whole.
+	claudeMaxProjectFolder = 200
+)
+
+// claudeTurnArgs returns the arguments of turn: --session-id for the turn
+// that starts the conversation, and --resume for one that continues it.
+func claudeTurnArgs(turn Turn) []string {
+	if turn.Resume {
+		return []string{"--resume", turn.ID}
+	}
+	return []string{"--session-id", turn.ID}
+}
+
+// claudeConversationPlace places the sessions in the config directory that
+// env gives claude, CLAUDE_CONFIG_DIR or .claude in the home directory,
+// under projects/ in the folder that CLAUDE_CODE_PROJECT_DIR_NAME of env
+// names, or else in the folder of workDir. The CLI runs in workDir with
+// every symbolic link resolved, the form after which claude names the
+// folder, so the name does not depend on how claude resolves a path.
+func claudeConversationPlace(env []string, workDir string) (Placement, error) {
+	config, err := configDir(env, claudeConfigDirEnv, claudeHomeConfigDir)
+	if err != nil {
+		return Placement{}, fmt.Errorf("find the config directory of claude: %w", err)
+	}
+	dir, err := filepath.Abs(workDir)
+	if err != nil {
+		return Placement{}, err
+	}
+	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+		return Placement{}, fmt.Errorf("resolve the working directory of claude: %w", err)
+	}
+	folder := envValue(env, claudeProjectDirNameEnv)
+	if !claudeProjectDirName(folder) {
+		folder = claudeProjectFolder(dir)
+	}
+	return Placement{Dir: filepath.Join(config, claudeProjectsDir, folder), WorkDir: dir}, nil
+}
+
+// claudeProjectDirName reports whether claude takes name, the value of
+// CLAUDE_CODE_PROJECT_DIR_NAME, as the folder of the sessions: a name of
+// ASCII letters, digits, "-", and "_", at most claudeMaxProjectDirName
+// long. claude ignores any other value.
+func claudeProjectDirName(name string) bool {
+	return name != "" && len(name) <= claudeMaxProjectDirName && strings.IndexFunc(name, func(r rune) bool {
+		return r >= utf8.RuneSelf || !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_'
+	}) < 0
+}
+
+// claudeProjectFolder returns the name that claude gives the folder of the
+// sessions of dir, an absolute path with no symbolic link: dir in Unicode
+// NFC with each UTF-16 code unit that is no ASCII letter or digit as "-". A
+// longer name than claudeMaxProjectFolder keeps that many characters, then
+// "-" and claudePathHash of dir.
+func claudeProjectFolder(dir string) string {
+	dir = norm.NFC.String(dir)
+	var b strings.Builder
+	for _, r := range dir {
+		if r < utf8.RuneSelf && (unicode.IsLetter(r) || unicode.IsDigit(r)) {
+			b.WriteRune(r)
+			continue
+		}
+		b.WriteString(strings.Repeat("-", utf16.RuneLen(r)))
+	}
+	name := b.String()
+	if len(name) <= claudeMaxProjectFolder {
+		return name
+	}
+	return name[:claudeMaxProjectFolder] + "-" + claudePathHash(dir)
+}
+
+// claudePathHash returns the djb2 hash of the UTF-16 code units of dir as a
+// 32-bit signed integer, without its sign, in base 36.
+func claudePathHash(dir string) string {
+	var hash int32
+	for _, unit := range utf16.Encode([]rune(dir)) {
+		hash = hash<<5 - hash + int32(unit)
+	}
+	return strconv.FormatInt(max(int64(hash), -int64(hash)), 36)
+}
+
+// claudeConversationFiles returns the transcript of session id in fsys and
+// the files of its folder.
+func claudeConversationFiles(fsys fs.FS, id string) ([]string, error) {
+	if !canonicalUUID(id) {
+		return nil, fmt.Errorf("claude session ID %q is no UUID", id)
+	}
+	all := func(string) bool { return true }
+	transcript, err := regularFiles(fsys, id+claudeTranscriptExt, all)
+	if err != nil {
+		return nil, err
+	}
+	folder, err := regularFiles(fsys, id, all)
+	if err != nil {
+		return nil, err
+	}
+	// "." sorts before "/", so the transcript comes first.
+	return append(transcript, folder...), nil
 }

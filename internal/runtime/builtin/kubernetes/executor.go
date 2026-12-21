@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/workpath"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
@@ -262,7 +263,7 @@ func (e *kubernetesExecutor) deleteJob(ctx context.Context, client jobClient) er
 	return client.DeleteJob(cleanupCtx)
 }
 
-func newKubernetes(_ context.Context, step ir.Step) (executor.Executor, error) {
+func newKubernetes(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	execCfg := step.ExecutorConfig
 
 	if len(execCfg.Config) == 0 {
@@ -273,6 +274,8 @@ func newKubernetes(_ context.Context, step ir.Step) (executor.Executor, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to load kubernetes config: %w", err)
 	}
+
+	cfg.Kubeconfig = workpath.Resolve(runtime.GetEnv(ctx).WorkingDir, cfg.Kubeconfig)
 
 	return &kubernetesExecutor{
 		cfg:    cfg,

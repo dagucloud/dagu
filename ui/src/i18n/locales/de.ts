@@ -53,8 +53,8 @@ export const baseGerman = {
     'Diese Lizenz ist über eine Umgebungsvariable eingerichtet (DAGU_LICENSE oder DAGU_LICENSE_KEY). Zum Deaktivieren die Variable entfernen und Dagu neu starten.',
   'This will deactivate the license on this server. Paid features will become unavailable. Existing API keys remain active.':
     'Das deaktiviert die Lizenz auf diesem Server. Bezahlfunktionen sind dann nicht mehr verfügbar. Vorhandene API-Schlüssel bleiben aktiv.',
-  'Password reset remains available to administrators.':
-    'Passwort zurücksetzen bleibt für Administratoren möglich.',
+  'Without a license, every user you add is an admin.':
+    'Ohne Lizenz ist jeder Benutzer, den du hinzufügst, Administrator.',
   'contact your administrator': 'wende dich an deinen Administrator',
   'Artifact preview': 'Artefakt-Vorschau',
   'Task artifacts': 'Aufgaben-Artefakte',
@@ -618,6 +618,9 @@ export const baseGerman = {
   'Delete entry': 'Eintrag löschen',
   'Delete incident connection': 'Störungs-Verbindung löschen',
   'Delete incident connection?': 'Störungs-Verbindung löschen?',
+  'Add your secrets to the new profile after copying.':
+    'Fügen Sie Ihre Geheimnisse nach dem Kopieren zum neuen Profil hinzu.',
+  'Copy profile': 'Profil kopieren',
   'Delete profile': 'Profil löschen',
   'Delete remote node': 'Entfernten Knoten löschen',
   'Delete request accepted': 'Löschanfrage angenommen',
@@ -717,6 +720,8 @@ export const baseGerman = {
   'End of queued items': 'Ende der wartenden Einträge',
   'End of results': 'Ende der Ergebnisse',
   Endpoint: 'Endpunkt',
+  'Adds this run to the queue so it starts when capacity is available. Uncheck to start it immediately.':
+    'Fügt diesen Lauf der Warteschlange hinzu, sodass er startet, sobald Kapazität verfügbar ist. Haken entfernen, um ihn sofort zu starten.',
   Enqueue: 'Einreihen',
   'Enqueue workflow': 'Ablauf einreihen',
   'Enqueuing...': 'Wird eingereiht …',
@@ -1674,6 +1679,8 @@ export const baseGerman = {
   'Continue on failure': 'Bei Fehler weitermachen',
   'Continue when skipped': 'Bei Überspringen weitermachen',
   'Mark as success': 'Als erfolgreich markieren',
+  'Fail when the command succeeds':
+    'Fehlschlagen, wenn der Befehl erfolgreich ist',
   'No dependencies': 'Keine Abhängigkeiten',
   'Edit dependencies on the canvas':
     'Abhängigkeiten auf der Zeichenfläche bearbeiten',
@@ -2371,8 +2378,6 @@ export const baseGerman = {
   'Used for CI/CD pipeline': 'Für CI/CD-Pipeline verwendet',
   User: 'Benutzer',
   'User ID': 'Benutzer-ID',
-  'User management features (create, edit, delete) require a':
-    'Benutzerverwaltung (anlegen, bearbeiten, löschen) braucht eine',
   'User owned': 'Benutzereigen',
   Username: 'Benutzername',
   Users: 'Benutzer',
@@ -2717,8 +2722,6 @@ export const baseGerman = {
   'Update “{name}”': '„{name}“ aktualisieren',
   'Update available: v{current} → {latest} {guideLink} · Run {command} to update':
     'Update verfügbar: v{current} → {latest} {guideLink} · Zum Aktualisieren {command} ausführen',
-  'User management features (create, edit, delete) require a {licenseLink}. Password reset is available for all admins.':
-    'Benutzerverwaltung (anlegen, bearbeiten, löschen) braucht eine {licenseLink}. Passwort zurücksetzen ist für alle Admins möglich.',
   'Value is unavailable in this context': 'Wert ist hier nicht verfügbar',
   Viewer: 'Betrachter',
   'View artifacts for {name} {runId}': 'Artefakte von {name} {runId} ansehen',
@@ -3445,6 +3448,10 @@ export const baseGerman = {
   'business day {n} of the month': '{n}. Arbeitstag im Monat',
   'extra business day': 'zusätzlicher Arbeitstag',
   'skips {day}': 'überspringt {day}',
+  'This DAG is disabled, so it gets no new run.':
+    'Dieser DAG ist deaktiviert und erhält keinen neuen Lauf.',
+  'This DAG is disabled. None of these runs will start.':
+    'Dieser DAG ist deaktiviert. Keiner dieser Läufe startet.',
   'This DAG is suspended. None of these runs will start until it is resumed.':
     'Dieser DAG ist angehalten. Keiner dieser Läufe startet, bis er fortgesetzt wird.',
   'A calendar named {name} already exists.':
@@ -3654,6 +3661,8 @@ export const baseGerman = {
   'No expiry': 'Kein Ablauf',
   "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
     'Beim Setzen des Ablaufs des alten Schlüssels kam keine Antwort, daher ist offen, ob er abläuft. Prüfen Sie den alten Schlüssel und löschen Sie ihn, sobald der neue verwendet wird.',
+  'auth.builtin.service_accounts in the server configuration decides this account and its key. Here it can only be disabled and enabled.':
+    'auth.builtin.service_accounts in der Serverkonfiguration legt dieses Konto und seinen Schlüssel fest. Hier lässt es sich nur abschalten und einschalten.',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a

@@ -146,7 +146,7 @@ value:
   `llm`, `messages`, `params`, `routes`, and `value`
 - shell: `shell`, `shell_args`, and `shell_packages`
 - placement: `container` and step-level `worker_selector`
-- lifecycle: `retry_policy`, `repeat_policy`, `timeout_sec`, and
+- lifecycle: `retry_policy`, `repeat_policy`, `timeout_sec`, `fail_on`, and
   `signal_on_stop`
 - iteration: `foreach` and `parallel`
 - approval: `approval`

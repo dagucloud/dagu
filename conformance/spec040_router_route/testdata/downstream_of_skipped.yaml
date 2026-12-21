@@ -14,3 +14,6 @@ steps:
     run: echo after-a > after_a.out
   - name: branch_b
     run: echo ran-b > b.out
+  - name: join
+    depends: [branch_a, branch_b]
+    run: echo join > join.out

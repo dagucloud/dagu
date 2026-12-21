@@ -129,7 +129,7 @@ func (c *GitClient) getAuth(ctx context.Context) (transport.AuthMethod, error) {
 }
 
 // newPublicKeys parses key, a PEM private key, as the SSH key of user. Key
-// content never names a key in ssh-agent, as a key file may: any project can
+// content never names a key in ssh-agent, as a key file may: any namespace can
 // set it, and the agent's keys are the server's.
 func newPublicKeys(user string, key []byte, passphrase string) (*ssh.PublicKeys, error) {
 	var (

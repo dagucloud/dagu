@@ -22,11 +22,29 @@ type instanceInfo struct {
 	PID       int                           `json:"pid"`
 	Status    serviceregistry.ServiceStatus `json:"status"`
 	StartedAt time.Time                     `json:"startedAt"`
-	// ReleasedProjects lists the delete marks of the projects whose stores
+	// ReleasedNamespaces lists the delete marks of the namespaces whose stores
 	// the instance has released.
-	ReleasedProjects []string `json:"releasedProjects,omitempty"`
+	ReleasedNamespaces []string `json:"releasedNamespaces,omitempty"`
 	// TLS is "builtin" for a coordinator that serves built-in TLS.
 	TLS string `json:"tls,omitempty"`
+}
+
+// UnmarshalJSON also reads the key releasedProjects that older versions
+// wrote. When both keys are present, releasedNamespaces wins.
+func (i *instanceInfo) UnmarshalJSON(data []byte) error {
+	type plain instanceInfo
+	var decoded struct {
+		plain
+		LegacyReleasedNamespaces []string `json:"releasedProjects"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*i = instanceInfo(decoded.plain)
+	if i.ReleasedNamespaces == nil {
+		i.ReleasedNamespaces = decoded.LegacyReleasedNamespaces
+	}
+	return nil
 }
 
 // instanceFilePath returns the file path for an instance

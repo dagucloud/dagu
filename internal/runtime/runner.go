@@ -31,6 +31,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/samples"
@@ -49,6 +50,13 @@ var (
 	// ErrNoListedNode fails a narrowed run whose node list left every step
 	// with nodes that matched nodes without a node (RFC 013).
 	ErrNoListedNode = errors.New("no listed node was selected")
+	// errChatStepOnWorker fails a chat step that a worker runs: its turns and
+	// messages stay on the server's host.
+	errChatStepOnWorker = errors.New("chat steps run only on the server's host, not on a worker")
+	// errChatTurnMessages fails an attempt of a chat step's turn whose stored
+	// messages could not be read or saved. continue_on.mark_success never
+	// promotes it, since the turn's messages are not stored.
+	errChatTurnMessages = errors.New("chat turn messages")
 )
 
 // ChatMessagesHandler handles chat session messages for persistence.
@@ -340,7 +348,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 		} else if plan.preserveRetryFailures && !r.isPartialSuccess(ctx, plan) {
 			var preservedFailure *Node
 			for _, node := range nodes {
-				if plan.inRetrySelection(node) {
+				if plan.IsRetrySelected(node) {
 					continue
 				}
 				status := node.State().Status
@@ -419,7 +427,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 
 		if handlerNode != nil {
 			// Set DAG_WAITING_STEPS environment variable
-			waitingSteps := strings.Join(plan.WaitingStepNames(), ",")
+			waitingSteps := strings.Join(plan.StepNames(ir.NodeWaiting), ",")
 
 			logger.Info(handlerCtx, "Executing onWait handler",
 				slog.String("waitingSteps", waitingSteps),
@@ -464,11 +472,15 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	}
 	r.handlerMu.RUnlock()
 
+	// The handlers that run after the steps learn which of them failed.
+	failedSteps := map[string]string{
+		runenv.EnvKeyDAGFailedSteps: strings.Join(plan.StepNames(ir.NodeFailed), ","),
+	}
 	for _, handlerNode := range handlerNodes {
 		logger.Debug(handlerCtx, "Handler execution started",
 			tag.Handler(handlerNode.Name()),
 		)
-		if err := r.runEventHandler(handlerCtx, plan, handlerNode, nil, progressCh); err != nil {
+		if err := r.runEventHandler(handlerCtx, plan, handlerNode, failedSteps, progressCh); err != nil {
 			r.setLastError(err)
 		}
 
@@ -485,7 +497,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 			logger.Debug(handlerCtx, "Handler execution started",
 				tag.Handler(failureHandler.Name()),
 			)
-			if err := r.runEventHandler(handlerCtx, plan, failureHandler, nil, progressCh); err != nil {
+			if err := r.runEventHandler(handlerCtx, plan, failureHandler, failedSteps, progressCh); err != nil {
 				r.setLastError(err)
 			}
 
@@ -891,7 +903,7 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 	if buildSession != nil {
 		preconditionProgress = nil
 	}
-	met, err := r.meetsPreconditions(ctx, node, preconditionProgress)
+	met, err := r.meetsPreconditions(ctx, plan, node, preconditionProgress)
 	if err != nil {
 		r.markBuildPrecondition(ctx, buildSession, node, ir.BuildReasonPreconditionError, "", progressCh)
 		r.handlePreconditionError(plan, err)
@@ -899,9 +911,12 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 	}
 	if !met {
 		reason, detail := ir.BuildReasonPreconditionNotMet, "step precondition was not met"
-		if node.State().Status == ir.NodeFailed {
+		switch state := node.State(); {
+		case state.Status == ir.NodeFailed:
 			// A precondition that read a masked output failed the step.
 			reason, detail = ir.BuildReasonPreconditionError, ""
+		case len(state.NotRoutedBy) > 0:
+			detail = "step was not routed"
 		}
 		r.markBuildPrecondition(ctx, buildSession, node, reason, detail, progressCh)
 		return
@@ -910,9 +925,13 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 		return
 	}
 
-	// Setup chat messages from dependencies before execution
-	r.setupChatMessages(ctx, node)
-	r.setupPushBackConversation(ctx, node)
+	if err := r.setupChatContext(ctx, node); err != nil {
+		r.setLastError(err)
+		node.MarkError(err)
+		node.SetStatus(ir.NodeFailed)
+		reportPreparedNode()
+		return
+	}
 	declaredStep := node.Step()
 	// A graceful stop does not signal repeating steps, so an attempt that is
 	// running when the stop arrives completes with its own outcome.
@@ -930,7 +949,10 @@ ExecRepeat: // repeat execution
 			return
 		}
 		cont.beforeExecution(node)
-		execErr := r.execNode(attemptCtx, node, progressCh)
+		execErr := r.loadChatTurn(ctx, node)
+		if execErr == nil {
+			execErr = r.execNode(attemptCtx, node, progressCh)
+		}
 		stoppedDuringAttempt = r.isCanceled()
 		if execErr == nil {
 			committed, commitErr := commitBuildAttempt(attemptCtx, node, buildSession, stagingPath)
@@ -938,6 +960,9 @@ ExecRepeat: // repeat execution
 				stagingPath = ""
 			}
 			execErr = commitErr
+		}
+		if execErr == nil {
+			execErr = r.saveChatTurn(ctx, node)
 		}
 		isRetriable := r.handleNodeExecutionError(ctx, plan, node, execErr, !cont.spent())
 		// The sample is of the execution alone, without the retry wait.
@@ -1011,9 +1036,10 @@ ExecRepeat: // repeat execution
 	if node.State().Status == ir.NodeRunning {
 		if !isRepetitive && r.isCanceled() {
 			node.SetStatus(ir.NodeAborted)
-		} else if node.Step().Approval != nil {
+		} else if node.Step().Approval != nil || node.Step().Chat {
 			// Step has approval config — enter waiting state for human review.
-			// Push-back is human-controlled, no iteration limit.
+			// Push-back is human-controlled, no iteration limit. A chat step
+			// waits for a person's message after each turn.
 			node.SetStatus(ir.NodeWaiting)
 		} else {
 			node.SetStatus(ir.NodeSucceeded)
@@ -1034,7 +1060,7 @@ ExecRepeat: // repeat execution
 
 	// Save chat messages after execution (including waiting steps for push-back continuity).
 	if node.State().Status == ir.NodeSucceeded || node.State().Status == ir.NodeWaiting {
-		r.saveChatMessages(ctx, node)
+		r.finishChatMessages(ctx, node)
 	}
 
 	reportPreparedNode()
@@ -1170,9 +1196,9 @@ func (r *Runner) prepareNode(ctx context.Context, node *Node) error {
 
 func (r *Runner) runHumanTask(ctx context.Context, plan *Plan, node *Node, progressCh chan ProgressUpdate) {
 	ctx = r.setupNodeExecutionEnv(ctx, node)
-	// A precondition can decide on the task's env, so a masked read there
-	// fails a task that has preconditions whatever they decide.
-	if len(node.Step().Preconditions) > 0 {
+	// A precondition or route check can decide on the task's env, so a masked
+	// read there fails a task that has either, whatever they decide.
+	if len(node.Step().Preconditions) > 0 || len(plan.routes(node)) > 0 {
 		if err := maskedReadError(ctx, node); err != nil {
 			r.setLastError(err)
 			node.MarkError(err)
@@ -1181,7 +1207,7 @@ func (r *Runner) runHumanTask(ctx context.Context, plan *Plan, node *Node, progr
 			return
 		}
 	}
-	met, err := r.meetsPreconditions(ctx, node, progressCh)
+	met, err := r.meetsPreconditions(ctx, plan, node, progressCh)
 	if err != nil {
 		r.handlePreconditionError(plan, err)
 		return
@@ -1266,6 +1292,64 @@ func (r *Runner) teardownPreparedNode(node *Node) {
 	}
 }
 
+// setupChatContext loads the messages that a step's execution continues. A
+// chat step loads them on each attempt instead (loadChatTurn), and fails
+// when a worker runs it.
+func (r *Runner) setupChatContext(ctx context.Context, node *Node) error {
+	if !node.Step().Chat {
+		r.setupChatMessages(ctx, node)
+		return r.setupPushBackConversation(ctx, node)
+	}
+	if dispatch.IsRemoteWorkerID(GetDAGContext(ctx).WorkerID) {
+		return errChatStepOnWorker
+	}
+	return nil
+}
+
+// loadChatTurn loads the messages that an attempt of a chat step's turn
+// continues, so a retry never answers without them. An error fails the
+// attempt, which the step's retry policy may retry.
+func (r *Runner) loadChatTurn(ctx context.Context, node *Node) error {
+	if !node.Step().Chat {
+		return nil
+	}
+	// A failed attempt leaves the messages it had, which the next one
+	// reads again from the store.
+	node.SetChatMessages(nil)
+	r.setupChatMessages(ctx, node)
+	if err := r.setupPushBackConversation(ctx, node); err != nil {
+		return fmt.Errorf("%w: %w", errChatTurnMessages, err)
+	}
+	return nil
+}
+
+// saveChatTurn saves the messages of a chat step's successful attempt. A turn
+// ends only once they are saved: an error fails the attempt, and the step
+// keeps the message that the turn answered.
+func (r *Runner) saveChatTurn(ctx context.Context, node *Node) error {
+	if !node.Step().Chat {
+		return nil
+	}
+	if err := r.saveChatMessages(ctx, node); err != nil {
+		return fmt.Errorf("%w: saving the messages of the turn: %w", errChatTurnMessages, err)
+	}
+	return nil
+}
+
+// finishChatMessages saves the messages of a step that ran. A chat step's
+// attempt saved them already, so its waiting turn answered its message.
+func (r *Runner) finishChatMessages(ctx context.Context, node *Node) {
+	if node.Step().Chat {
+		if node.State().Status == ir.NodeWaiting {
+			node.finishChatTurn()
+		}
+		return
+	}
+	if err := r.saveChatMessages(ctx, node); err != nil {
+		logger.Warn(ctx, "Failed to write chat messages", tag.Error(err))
+	}
+}
+
 // setupChatMessages loads and merges chat messages from dependent steps.
 func (r *Runner) setupChatMessages(ctx context.Context, node *Node) {
 	if r.messagesHandler == nil {
@@ -1302,46 +1386,49 @@ func (r *Runner) setupChatMessages(ctx context.Context, node *Node) {
 }
 
 // saveChatMessages saves the node's chat messages to the handler.
-func (r *Runner) saveChatMessages(ctx context.Context, node *Node) {
+func (r *Runner) saveChatMessages(ctx context.Context, node *Node) error {
 	if r.messagesHandler == nil {
-		return
+		return nil
 	}
 
 	savedMsgs := node.GetChatMessages()
 	if len(savedMsgs) == 0 {
-		return
+		return nil
 	}
 
 	// Direct write - no read-modify-write cycle
-	if err := r.messagesHandler.WriteStepMessages(ctx, node.Step().Name, savedMsgs); err != nil {
-		logger.Warn(ctx, "Failed to write chat messages", tag.Error(err))
-	}
+	return r.messagesHandler.WriteStepMessages(ctx, node.Step().Name, savedMsgs)
 }
 
 // setupPushBackConversation loads the step's own previous conversation for
-// AI steps being re-executed after push-back. This REPLACES any dependency
-// messages (which are already embedded in the previous conversation from
-// iteration 0). Non-AI steps are unaffected.
-func (r *Runner) setupPushBackConversation(ctx context.Context, node *Node) {
+// AI steps being re-executed after push-back, and for every turn of a chat
+// step, so a retry continues its conversation too. The step's own messages
+// REPLACE any dependency messages, which they already hold from the first
+// execution. Non-AI steps are unaffected. An error means a chat step's
+// earlier messages could not be read; another step goes on without them.
+func (r *Runner) setupPushBackConversation(ctx context.Context, node *Node) error {
 	if r.messagesHandler == nil {
-		return
+		return nil
 	}
 	step := node.Step()
 	if !stepSupportsChatMessages(step) {
-		return
+		return nil
 	}
-	if node.State().ApprovalIteration == 0 {
-		return
+	if !step.Chat && node.State().ApprovalIteration == 0 {
+		return nil
 	}
 
 	ownMessages, err := r.messagesHandler.ReadStepMessages(ctx, step.Name)
 	if err != nil {
+		if step.Chat {
+			return fmt.Errorf("reading the step's earlier messages: %w", err)
+		}
 		logger.Warn(ctx, "Failed to read own messages for push-back",
 			tag.Step(step.Name), tag.Error(err))
-		return
+		return nil
 	}
 	if len(ownMessages) == 0 {
-		return
+		return nil
 	}
 
 	if len(ownMessages) > 200 {
@@ -1353,6 +1440,7 @@ func (r *Runner) setupPushBackConversation(ctx context.Context, node *Node) {
 	// REPLACE (not merge) — dependencies are already embedded in the
 	// previous conversation from iteration 0.
 	node.SetChatMessages(ownMessages)
+	return nil
 }
 
 func stepSupportsChatMessages(step ir.Step) bool {
@@ -1377,8 +1465,25 @@ func (r *Runner) setupVariables(ctx context.Context, plan *Plan, node *Node) (co
 		)
 	}
 
-	// Load output variables and approval inputs from predecessor nodes.
-	for _, predNode := range planPredecessorNodes(plan, node) {
+	if err := addStepVariables(ctx, &env, planPredecessorNodes(plan, node)); err != nil {
+		return ctx, err
+	}
+	if ct := env.stepContainer(); ct != nil {
+		if err := addContainerEnvFileVars(ctx, &env, ct); err != nil {
+			return ctx, err
+		}
+	}
+	if _, err := env.ResolveShell(ctx); err != nil {
+		return ctx, err
+	}
+
+	return WithEnv(ctx, env), nil
+}
+
+// addStepVariables layers saved predecessor outputs and declared step values
+// without fetching secrets, reading environment files, or setting up a shell.
+func addStepVariables(ctx context.Context, env *Env, predecessors []*Node) error {
+	for _, predNode := range predecessors {
 		// Add predecessor outputs to scope
 		if outputs := predNode.OutputVariablesMap(); len(outputs) > 0 {
 			stepID := predNode.Step().ID
@@ -1391,36 +1496,28 @@ func (r *Runner) setupVariables(ctx context.Context, plan *Plan, node *Node) (co
 
 	// Path-dependent environment values are resolved after build paths
 	// enter scope. Output-dependent values are refreshed for every attempt.
-	stepEnv := node.Step().Env
+	stepEnv := env.Step.Env
 	if env.DAG != nil && env.DAG.Type == ir.TypeBuild {
-		_, hasPathOutput := node.Step().PathOutput()
-		if len(node.Step().Inputs) > 0 || hasPathOutput {
+		_, hasPathOutput := env.Step.PathOutput()
+		if len(env.Step.Inputs) > 0 || hasPathOutput {
 			stepEnv = environmentWithoutAttemptPaths(stepEnv)
 		}
 	}
-	if err := addResolvedEnvVars(ctx, &env, stepEnv, "env.", cmnvalue.StepEnvField); err != nil {
-		return ctx, err
+	if err := addResolvedEnvVars(ctx, env, stepEnv, "env.", cmnvalue.StepEnvField); err != nil {
+		return err
 	}
 
-	// Add container environment variables (step-level takes precedence over DAG-level)
-	// This ensures container env vars are available when evaluating command arguments
-	ct := node.Step().Container
-	if ct == nil && env.DAG != nil {
-		ct = env.DAG.Container
+	if ct := env.stepContainer(); ct != nil {
+		return addResolvedEnvVars(ctx, env, ct.Env, "container.env.", cmnvalue.ContainerEnvField)
 	}
-	if ct != nil {
-		if err := addResolvedEnvVars(ctx, &env, ct.Env, "container.env.", cmnvalue.ContainerEnvField); err != nil {
-			return ctx, err
-		}
-		if err := addContainerEnvFileVars(ctx, &env, ct); err != nil {
-			return ctx, err
-		}
-	}
-	if _, err := env.ResolveShell(ctx); err != nil {
-		return ctx, err
-	}
+	return nil
+}
 
-	return WithEnv(ctx, env), nil
+func (env *Env) stepContainer() *ir.Container {
+	if env.Step.Container != nil || env.DAG == nil {
+		return env.Step.Container
+	}
+	return env.DAG.Container
 }
 
 func environmentWithoutAttemptPaths(values []string) []string {
@@ -1807,7 +1904,7 @@ func (r *Runner) noListedNode(ctx context.Context) bool {
 
 func blockedByUpstream(plan *Plan, node *Node) bool {
 	err := node.State().Error
-	return plan.inRetrySelection(node) && (errors.Is(err, ErrUpstreamFailed) || errors.Is(err, ErrUpstreamAborted))
+	return plan.IsRetrySelected(node) && (errors.Is(err, ErrUpstreamFailed) || errors.Is(err, ErrUpstreamAborted))
 }
 
 // settleBlockedNodes ends every node that the restored state of a retry blocks
@@ -1827,10 +1924,16 @@ func settleBlockedNodes(ctx context.Context, plan *Plan, nodes []*Node) {
 	}
 }
 
+// isReady reports whether every dependency of node lets it start. It ends a
+// node that a dependency keeps from starting: aborted after a failure, or
+// skipped after a skipped dependency. A dependency that is not routed leaves
+// the decision to routing (Spec 040), which needs every dependency finished.
 func isReady(ctx context.Context, plan *Plan, node *Node) bool {
+	routing := false
 	for _, depID := range plan.Dependencies(node.id) {
 		dep := plan.GetNode(depID)
-		status := dep.State().Status
+		state := dep.State()
+		status := state.Status
 
 		switch status {
 		case ir.NodeSucceeded, ir.NodePartiallySucceeded:
@@ -1862,6 +1965,12 @@ func isReady(ctx context.Context, plan *Plan, node *Node) bool {
 			if dep.ShouldContinue(ctx) {
 				logger.Debug(ctx, "Dependency skipped but allowed to continue",
 					tag.Step(node.Name()), tag.Dependency(dep.Name()))
+				continue
+			}
+			if len(state.NotRoutedBy) > 0 {
+				logger.Debug(ctx, "Dependency not routed",
+					tag.Step(node.Name()), tag.Dependency(dep.Name()))
+				routing = true
 				continue
 			}
 			logger.Debug(ctx, "Dependency skipped",
@@ -1904,7 +2013,33 @@ func isReady(ctx context.Context, plan *Plan, node *Node) bool {
 			return false
 		}
 	}
+	if routing {
+		if routers := ir.NotRoutedBy(routeDependencies(ctx, plan, node), plan.dependencyNames); len(routers) > 0 {
+			logger.Debug(ctx, "Step not routed",
+				tag.Step(node.Name()), slog.Any("routers", routers))
+			node.markNotRouted(routers)
+			return false
+		}
+	}
 	return true
+}
+
+// routeDependencies returns the finished dependencies of node as routing
+// reads them.
+func routeDependencies(ctx context.Context, plan *Plan, node *Node) []ir.RouteDependency {
+	ids := plan.Dependencies(node.id)
+	deps := make([]ir.RouteDependency, 0, len(ids))
+	for _, id := range ids {
+		dep := plan.GetNode(id)
+		state := dep.State()
+		deps = append(deps, ir.RouteDependency{
+			Step:        dep.Name(),
+			NotRoutedBy: state.NotRoutedBy,
+			Proceeds:    state.SkippedByRetry || state.SkippedByNodeList || dep.ShouldContinue(ctx),
+			RoutesStep:  dep.Step().Router.HasTarget(node.Name()),
+		})
+	}
+	return deps
 }
 
 func (r *Runner) runEventHandler(ctx context.Context, plan *Plan, node *Node, extraEnvs map[string]string, progressCh chan ProgressUpdate) error {
@@ -2073,7 +2208,7 @@ func (r *Runner) isPartialSuccess(ctx context.Context, p *Plan) bool {
 	for _, node := range p.Nodes() {
 		state := node.State()
 		if state.Status == ir.NodeAborted {
-			selected := p.inRetrySelection(node)
+			selected := p.IsRetrySelected(node)
 			if (!selected && p.preserveRetryFailures) || (selected && state.Error != nil && !abortedByUpstream(state)) {
 				return false
 			}
@@ -2141,8 +2276,9 @@ func (r *Runner) GetMetrics() map[string]any {
 func (r *Runner) shouldRetryNode(ctx context.Context, node *Node, execErr error) (shouldRetry bool) {
 	exitCode := 1
 	// The recorded exit code is the one continue_on.exit_code sees, so prefer
-	// it over one parsed from the error text.
-	if code := node.State().ExitCode; code != 0 {
+	// it over one parsed from the error text. A step failed by fail_on keeps
+	// the exit code 0 of its command.
+	if code := node.State().ExitCode; code != 0 || errors.Is(execErr, errFailOn) {
 		exitCode = code
 	} else if code, found := exitCodeFromError(execErr); found {
 		exitCode = code
@@ -2307,15 +2443,20 @@ func (r *Runner) handlePreconditionError(plan *Plan, err error) {
 	}
 }
 
-// evalPreconditions evaluates the node's preconditions, with those that run
-// a command taking the outcome scripted holds when it is not nil. A
-// precondition decides on what it reads, so a masked read fails the step
-// whatever the precondition decides; readErr reports it.
-func evalPreconditions(ctx context.Context, node *Node, scripted *bool) (err, readErr error) {
+// evalPreconditions evaluates the routes of the routers that list the node,
+// then its preconditions, with those that run a command taking the outcome
+// scripted holds when it is not nil. A step that a router does not pick
+// checks no precondition. A precondition decides on what it reads, so a
+// masked read fails the step whatever the precondition decides; readErr
+// reports it.
+func evalPreconditions(ctx context.Context, node *Node, routes []stepRoute, scripted *bool) (err, readErr error) {
 	ctx = cmnvalue.TrackMaskedReads(ctx)
 	// A precondition command does not run on a masked value.
 	cmnvalue.RejectMaskedReads(ctx)
-	err = node.evalPreconditions(ctx, scripted)
+	err = node.evalRoutes(ctx, routes)
+	if err == nil {
+		err = node.evalPreconditions(ctx, scripted)
+	}
 	return err, maskedReadError(ctx, node)
 }
 
@@ -2375,9 +2516,10 @@ func isMaskedRead(err error) bool {
 	return ok
 }
 
-// checkPreconditions evaluates the preconditions for a node and updates its status accordingly.
-func (r *Runner) meetsPreconditions(ctx context.Context, node *Node, progressCh chan ProgressUpdate) (bool, error) {
-	err, readErr := evalPreconditions(ctx, node, r.scriptedPrecondition(ctx, node))
+// meetsPreconditions evaluates the routes and preconditions of a node and
+// updates its status accordingly.
+func (r *Runner) meetsPreconditions(ctx context.Context, plan *Plan, node *Node, progressCh chan ProgressUpdate) (bool, error) {
+	err, readErr := evalPreconditions(ctx, node, plan.routes(node), r.scriptedPrecondition(ctx, node))
 	if readErr != nil && !errors.Is(err, errConditionInterrupted) {
 		node.SetStatus(ir.NodeFailed)
 		node.MarkError(readErr)
@@ -2387,7 +2529,11 @@ func (r *Runner) meetsPreconditions(ctx context.Context, node *Node, progressCh 
 	}
 	if err != nil {
 		if errors.Is(err, ErrConditionNotMet) {
-			node.SetStatus(ir.NodeSkipped)
+			if notRouted, ok := errors.AsType[*notRoutedError](err); ok {
+				node.markNotRouted(notRouted.routers)
+			} else {
+				node.SetStatus(ir.NodeSkipped)
+			}
 			r.report(ctx, progressCh, node)
 			return false, nil
 		}
@@ -2489,7 +2635,7 @@ func (r *Runner) finalizeFailedNode(ctx context.Context, node *Node, execErr err
 	node.SetStatus(ir.NodeFailed)
 	// A step failed by a masked read did not run on the value, so it is not
 	// marked successful.
-	if node.ShouldMarkSuccess(ctx) && !isMaskedRead(execErr) {
+	if node.ShouldMarkSuccess(ctx) && !isMaskedRead(execErr) && !errors.Is(execErr, errChatTurnMessages) {
 		node.SetError(execErr)
 		node.SetStatus(ir.NodeSucceeded)
 		return

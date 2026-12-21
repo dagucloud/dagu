@@ -151,6 +151,10 @@ describe('UpcomingRuns', () => {
 
   it.each([
     [
+      UpcomingRunsHold.disabled,
+      'This DAG is disabled. None of these runs will start.',
+    ],
+    [
       UpcomingRunsHold.suspended,
       'This DAG is suspended. None of these runs will start until it is resumed.',
     ],

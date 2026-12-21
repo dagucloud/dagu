@@ -21,8 +21,47 @@ type WikiLink struct {
 // and [[target#anchor|label]], with an optional leading ! marking an embed.
 var wikiLinkRegexp = regexp.MustCompile(`(!?)\[\[([^\[\]|#]+)(#[^\[\]|]*)?(\|[^\[\]]*)?\]\]`)
 
-// fenceRegexp matches a code fence opening or closing line.
-var fenceRegexp = regexp.MustCompile("^\\s*(```|~~~)")
+type codeFence struct {
+	char   byte
+	length int
+}
+
+// parseCodeFenceOpen reports whether line opens a fenced code block (3+ leading
+// backticks or tildes after optional indentation; backtick fence info strings
+// may not contain backticks per CommonMark section 4.5).
+func parseCodeFenceOpen(line string) (codeFence, bool) {
+	trimmed := strings.TrimLeft(strings.TrimSuffix(line, "\r"), " \t")
+	if len(trimmed) < 3 || (trimmed[0] != '`' && trimmed[0] != '~') {
+		return codeFence{}, false
+	}
+	ch := trimmed[0]
+	n := 0
+	for n < len(trimmed) && trimmed[n] == ch {
+		n++
+	}
+	if n < 3 {
+		return codeFence{}, false
+	}
+	if ch == '`' && strings.IndexByte(trimmed[n:], '`') >= 0 {
+		return codeFence{}, false
+	}
+	return codeFence{char: ch, length: n}, true
+}
+
+// isCodeFenceClose reports whether line closes an open fenced code block:
+// optional indentation, at least fence.length copies of fence.char, and only
+// optional trailing spaces or tabs.
+func isCodeFenceClose(line string, fence codeFence) bool {
+	trimmed := strings.TrimLeft(strings.TrimSuffix(line, "\r"), " \t")
+	n := 0
+	for n < len(trimmed) && trimmed[n] == fence.char {
+		n++
+	}
+	if n < fence.length {
+		return false
+	}
+	return strings.Trim(trimmed[n:], " \t") == ""
+}
 
 // ExtractWikiLinks returns the wiki links in content, in page order.
 // Links inside fenced code blocks and inline code spans are ignored, as are
@@ -30,16 +69,21 @@ var fenceRegexp = regexp.MustCompile("^\\s*(```|~~~)")
 // Targets are returned raw, including scheme-prefixed targets.
 func ExtractWikiLinks(content string) []WikiLink {
 	var links []WikiLink
-	inFence := false
+	var openFence codeFence
 	inlineCodeDelimiter := 0
 	lines := strings.Split(content, "\n")
 	for lineIndex, line := range lines {
-		if fenceRegexp.MatchString(line) {
-			inFence = !inFence
+		if openFence.length > 0 {
+			if isCodeFenceClose(line, openFence) {
+				openFence = codeFence{}
+			}
 			continue
 		}
-		if inFence {
-			continue
+		if inlineCodeDelimiter == 0 {
+			if fence, ok := parseCodeFenceOpen(line); ok {
+				openFence = fence
+				continue
+			}
 		}
 		line = stripInlineCode(line, lines[lineIndex+1:], &inlineCodeDelimiter)
 		for _, m := range wikiLinkRegexp.FindAllStringSubmatch(line, -1) {
@@ -93,7 +137,7 @@ func hasInlineCodeCloser(line string, followingLines []string, delimiter int) bo
 		return true
 	}
 	for _, line := range followingLines {
-		if fenceRegexp.MatchString(line) {
+		if _, ok := parseCodeFenceOpen(line); ok {
 			return false
 		}
 		if hasBacktickRun(line, delimiter) {

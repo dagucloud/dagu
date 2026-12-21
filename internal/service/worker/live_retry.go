@@ -46,16 +46,16 @@ func (w *Worker) processLiveRetries(ctx context.Context, offers []*coordinatorv1
 		}
 		bound := proto.CloneOf(offer)
 		bound.AttemptKey = carrier
-		go w.deliverLiveRetry(ctx, client, task.owner, bound)
+		go w.deliverLiveRetry(ctx, client, task.owner, bound, task.task.GetLiveRetryClaimToken())
 	}
 }
 
-func (w *Worker) deliverLiveRetry(ctx context.Context, client liveRetryClient, owner serviceregistry.HostInfo, offer *coordinatorv1.LiveRetryOffer) {
+func (w *Worker) deliverLiveRetry(ctx context.Context, client liveRetryClient, owner serviceregistry.HostInfo, offer *coordinatorv1.LiveRetryOffer, claimToken string) {
 	defer w.liveRetryOffers.Delete(offer.GetId())
 	claimCtx, cancelClaim := context.WithTimeout(ctx, dagrun.LiveRetryDecisionWindow)
 	defer cancelClaim()
 	transition := func(ctx context.Context, decision coordinatorv1.LiveRetryDecision, reason string) (*coordinatorv1.TransitionLiveRetryResponse, error) {
-		req := &coordinatorv1.TransitionLiveRetryRequest{WorkerId: w.id, Offer: offer, Decision: decision, Reason: reason}
+		req := &coordinatorv1.TransitionLiveRetryRequest{WorkerId: w.id, Offer: offer, Decision: decision, Reason: reason, ClaimToken: claimToken}
 		for {
 			if err := ctx.Err(); err != nil {
 				return nil, err

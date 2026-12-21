@@ -176,11 +176,11 @@ func TestDiscoverRecursiveSkipsSkillsDirInOtherCase(t *testing.T) {
 func TestDiscoverRecursiveSkipsNestedRoots(t *testing.T) {
 	base := t.TempDir()
 	root := filepath.Join(base, "dags")
-	nested := filepath.Join(root, "team", "projects")
+	nested := filepath.Join(root, "team", "namespaces")
 	writeDAGFiles(t,
 		filepath.Join(root, "root.yaml"),
 		filepath.Join(nested, "weather", "nested.yaml"),
-		filepath.Join(root, "other", "projects", "kept.yaml"),
+		filepath.Join(root, "other", "namespaces", "kept.yaml"),
 	)
 	discovered := func(t *testing.T, skipRoots ...string) []string {
 		t.Helper()
@@ -189,12 +189,12 @@ func TestDiscoverRecursiveSkipsNestedRoots(t *testing.T) {
 		require.Empty(t, result.Errors)
 		return relPaths(result)
 	}
-	want := []string{"other/projects/kept.yaml", "root.yaml"}
+	want := []string{"other/namespaces/kept.yaml", "root.yaml"}
 
 	assert.Equal(t, want, discovered(t, nested, filepath.Join(base, "missing")))
 
 	t.Run("RootItself", func(t *testing.T) {
-		assert.Equal(t, append(want, "team/projects/weather/nested.yaml"), discovered(t, root))
+		assert.Equal(t, append(want, "team/namespaces/weather/nested.yaml"), discovered(t, root))
 	})
 
 	t.Run("SymlinkedPath", func(t *testing.T) {
@@ -209,7 +209,7 @@ func TestDiscoverRecursiveSkipsNestedRoots(t *testing.T) {
 		if !fileutil.IsCaseInsensitiveFS(root) {
 			t.Skip("file system distinguishes case")
 		}
-		assert.Equal(t, want, discovered(t, filepath.Join(root, "TEAM", "Projects")))
+		assert.Equal(t, want, discovered(t, filepath.Join(root, "TEAM", "Namespaces")))
 	})
 }
 
@@ -217,7 +217,7 @@ func TestDiscoverRecursiveSkipsNestedRoots(t *testing.T) {
 // recursive and root-only discovery alike. One into another directory stays.
 func TestDiscoverSkipsSymlinksIntoNestedRoots(t *testing.T) {
 	root := t.TempDir()
-	nested := filepath.Join(root, "projects")
+	nested := filepath.Join(root, "namespaces")
 	writeDAGFiles(t,
 		filepath.Join(nested, "weather", "beta.yaml"),
 		filepath.Join(root, "team", "kept.yaml"),
@@ -249,13 +249,13 @@ func TestDiscoverReportsUnreadableSkipRoot(t *testing.T) {
 	root := filepath.Join(base, "dags")
 	writeDAGFiles(t, filepath.Join(root, "root.yaml"))
 	locked := filepath.Join(base, "locked")
-	require.NoError(t, os.MkdirAll(filepath.Join(locked, "projects"), 0750))
+	require.NoError(t, os.MkdirAll(filepath.Join(locked, "namespaces"), 0750))
 	require.NoError(t, os.Chmod(locked, 0))
 	t.Cleanup(func() { _ = os.Chmod(locked, 0750) })
 
 	result, err := Discover(root, DiscoveryOptions{
 		Recursive: true,
-		SkipRoots: []string{filepath.Join(locked, "projects"), filepath.Join(base, "missing")},
+		SkipRoots: []string{filepath.Join(locked, "namespaces"), filepath.Join(base, "missing")},
 	})
 	require.NoError(t, err)
 	require.Len(t, result.Errors, 1)
@@ -403,7 +403,7 @@ func TestDiscoverConfinedSymlinks(t *testing.T) {
 		assert.NotContains(t, files, "external-link.yaml")
 		require.Len(t, result.Errors, 1)
 		assert.ErrorIs(t, result.Errors[0], ErrExternalSymlinkDisabled)
-		assert.ErrorContains(t, result.Errors[0], "a project never follows a symbolic link out of its DAG directory")
+		assert.ErrorContains(t, result.Errors[0], "a namespace never follows a symbolic link out of its DAG directory")
 	}
 }
 

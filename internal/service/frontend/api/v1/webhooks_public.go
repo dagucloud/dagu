@@ -18,7 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 )
@@ -274,8 +274,8 @@ func (a *API) countPublicWebhooks(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	for _, access := range projects {
-		p := access.Project
-		if strings.EqualFold(p.Name, project.DefaultName) {
+		p := access.Namespace
+		if strings.EqualFold(p.Name, namespace.DefaultName) {
 			continue
 		}
 		target, err := a.webhookProjects.Get(ctx, p.Name)

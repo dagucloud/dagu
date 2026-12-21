@@ -12,16 +12,16 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestLiveRetryCleanup(t *testing.T) {
 	for _, scenario := range []struct {
-		name     string
-		projects bool
-		interval time.Duration
+		name       string
+		namespaces bool
+		interval   time.Duration
 	}{
 		{"startup with library", true, time.Hour},
 		{"periodic with library", true, 100 * time.Millisecond},
@@ -31,23 +31,23 @@ func TestLiveRetryCleanup(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			base := t.TempDir()
-			cfg := &config.Config{ProjectsEnabled: scenario.projects}
+			cfg := &config.Config{NamespacesEnabled: scenario.namespaces}
 			cfg.Paths.DataDir = filepath.Join(base, "data")
 			cfg.Paths.DAGsDir = filepath.Join(base, "dags")
-			cfg.Paths.ProjectsDir = filepath.Join(cfg.Paths.DAGsDir, "projects")
+			cfg.Paths.NamespacesDir = filepath.Join(cfg.Paths.DAGsDir, "namespaces")
 			cfg.Paths.DAGRunsDir = filepath.Join(base, "runs")
-			registry := projectregistry.New(cfg.Paths.DataDir)
-			defaultProject, err := registry.EnsureDefault(ctx)
+			registry := namespaceregistry.New(cfg.Paths.DataDir)
+			defaultNamespace, err := registry.EnsureDefault(ctx)
 			require.NoError(t, err)
-			stores, err := persisfile.NewProjectStores(ctx, cfg, persisfile.NewServerStores(cfg), defaultProject, persisfile.ProjectStoreOptions{})
+			stores, err := persisfile.NewNamespaceStores(ctx, cfg, persisfile.NewServerStores(cfg), defaultNamespace, persisfile.NamespaceStoreOptions{})
 			require.NoError(t, err)
 			srv := Server{
 				dagRunRepository: stores.DAGRunRepository,
 				ephemeralCleanup: ephemeralCleanupConfig{interval: scenario.interval},
 			}
 			runsDirs := []string{stores.Paths.DAGRunsDir}
-			if scenario.projects {
-				srv.projectStores = persisfile.NewProjectStoreCache(registry, stores, nil, nil)
+			if scenario.namespaces {
+				srv.projectStores = persisfile.NewNamespaceStoreCache(registry, stores, nil, nil)
 				require.NoError(t, srv.projectStores.Refresh(ctx))
 				runsDirs = append(runsDirs, stores.Library().Paths.DAGRunsDir)
 			}

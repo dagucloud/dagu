@@ -262,8 +262,9 @@ type ArtifactPruneRequest struct {
 	OlderThan TimeInUTC
 	// DryRun reports what would be removed without removing it.
 	DryRun bool
-	// SharedStores are other stores whose runs write to the same artifact
-	// root. Their runs keep their entries, as the runs of the store do.
+	// SharedStores are stores whose runs also write to the artifact root.
+	// Their runs keep their entries, as the runs of the store do. They may
+	// repeat each other or the store itself.
 	SharedStores []DAGRunStore
 }
 

@@ -15,7 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/pagination"
-	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
+	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 )
 
 // searchesProjects holds the IDs of the operations that, while projects are
@@ -109,8 +109,8 @@ func searchProjects[T any](
 		return pagination.EncodeSearchCursor(projectSearchCursor{
 			Version:   projectSearchCursorVersion,
 			Scope:     scope,
-			Project:   visible[i].Project.Name,
-			ProjectID: visible[i].Project.ID,
+			Project:   visible[i].Namespace.Name,
+			ProjectID: visible[i].Namespace.ID,
 			Cursor:    next,
 		})
 	}
@@ -171,7 +171,7 @@ func searchProjects[T any](
 
 // resumeProjectSearch returns the index in visible of the project a search
 // resumes in, and that project's own cursor.
-func resumeProjectSearch(visible []projectaccess.Access, scope, raw string) (int, string, error) {
+func resumeProjectSearch(visible []namespaceaccess.Access, scope, raw string) (int, string, error) {
 	if raw == "" {
 		return 0, "", nil
 	}
@@ -188,7 +188,7 @@ func resumeProjectSearch(visible []projectaccess.Access, scope, raw string) (int
 		}
 	}
 	for i, access := range visible {
-		if strings.EqualFold(access.Project.Name, cursor.Project) && access.Project.ID == cursor.ProjectID {
+		if strings.EqualFold(access.Namespace.Name, cursor.Project) && access.Namespace.ID == cursor.ProjectID {
 			return i, cursor.Cursor, nil
 		}
 	}
@@ -233,8 +233,8 @@ func (a *API) projectSearchCursor(ctx context.Context, scope, raw string) (strin
 		return ptrOf(pagination.EncodeSearchCursor(projectSearchCursor{
 			Version:   projectSearchCursorVersion,
 			Scope:     scope,
-			Project:   access.Project.Name,
-			ProjectID: access.Project.ID,
+			Project:   access.Namespace.Name,
+			ProjectID: access.Namespace.ID,
 			One:       true,
 			Cursor:    *next,
 		}))
@@ -262,16 +262,16 @@ func (a *API) projectSearchCursor(ctx context.Context, scope, raw string) (strin
 // cursorProjectMismatch refuses cursor, made in what, unless it names the
 // project of access, the same project and not one created again under its
 // name.
-func cursorProjectMismatch(cursor projectSearchCursor, access projectaccess.Access, what string) error {
+func cursorProjectMismatch(cursor projectSearchCursor, access namespaceaccess.Access, what string) error {
 	switch {
-	case !strings.EqualFold(cursor.Project, access.Project.Name):
+	case !strings.EqualFold(cursor.Project, access.Namespace.Name):
 		return &Error{
 			HTTPStatus: http.StatusBadRequest,
 			Code:       api.ErrorCodeBadRequest,
 			Message: fmt.Sprintf("this cursor continues %s of project %s: send project=%s, or start again without cursor",
 				what, cursor.Project, cursor.Project),
 		}
-	case cursor.ProjectID != access.Project.ID:
+	case cursor.ProjectID != access.Namespace.ID:
 		return &Error{
 			HTTPStatus: http.StatusBadRequest,
 			Code:       api.ErrorCodeBadRequest,
@@ -289,7 +289,7 @@ func cursorProjectMismatch(cursor projectSearchCursor, access projectaccess.Acce
 func searchProjectBatch[T any](
 	ctx context.Context,
 	a *API,
-	batch []projectaccess.Access,
+	batch []namespaceaccess.Access,
 	cursorOf func(int) string,
 	limit int,
 	search projectSearch[T],
@@ -313,12 +313,12 @@ func searchProjectBatch[T any](
 func searchProject[T any](
 	ctx context.Context,
 	a *API,
-	access projectaccess.Access,
+	access namespaceaccess.Access,
 	cursor string,
 	limit int,
 	search projectSearch[T],
 ) (projectSearchPage[T], error) {
-	p := access.Project
+	p := access.Namespace
 	if p.Deleting {
 		return projectSearchPage[T]{}, nil
 	}
@@ -357,8 +357,8 @@ func (a *API) bindMatchesCursor(ctx context.Context, scope string, next *string)
 	return ptrOf(pagination.EncodeSearchCursor(projectSearchCursor{
 		Version:   projectSearchCursorVersion,
 		Scope:     scope,
-		Project:   access.Project.Name,
-		ProjectID: access.Project.ID,
+		Project:   access.Namespace.Name,
+		ProjectID: access.Namespace.ID,
 		One:       true,
 		Cursor:    *next,
 	}))

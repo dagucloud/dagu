@@ -464,7 +464,14 @@ describe('SkillPage', () => {
     await waitFor(() => expect(editor()).toHaveValue('a text'));
     fireEvent.change(editor(), { target: { value: 'a saved' } });
     await userEvent.click(screen.getByRole('button', { name: /Save/ }));
-    await waitFor(() => expect(h.mutate).toHaveBeenCalled());
+    // The save ends once the draft is gone: opening a file before that asks
+    // to discard the draft.
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: /Discard/ })
+      ).not.toBeInTheDocument()
+    );
+    expect(h.mutate).toHaveBeenCalled();
 
     await userEvent.click(screen.getByRole('button', { name: /b\.md/ }));
     await waitFor(() => expect(editor()).toHaveValue('b text'));

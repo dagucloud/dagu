@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
@@ -17,7 +17,7 @@ import (
 type Key struct {
 	// Workspace is the owner: a workspace name, or secret.GlobalWorkspace
 	// for the connections of DAGs without a workspace label, or, while
-	// projects are on, a project name as the registry spells it. It is
+	// namespaces are on, a namespace name as the registry spells it. It is
 	// empty for the notification connection.
 	Workspace string
 	Name      string
@@ -245,9 +245,9 @@ func (c *Connection) validateResource() error {
 // when it does not.
 func (k Key) Validate() error {
 	switch k.Workspace {
-	case "", secret.GlobalWorkspace, project.DefaultName:
+	case "", secret.GlobalWorkspace, namespace.DefaultName:
 	default:
-		if err := workspace.ValidateName(k.Workspace); err != nil && project.ValidateName(k.Workspace) != nil {
+		if err := workspace.ValidateName(k.Workspace); err != nil && namespace.ValidateName(k.Workspace) != nil {
 			return invalidf("workspace: %v", err)
 		}
 	}

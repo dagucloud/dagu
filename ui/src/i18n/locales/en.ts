@@ -49,8 +49,8 @@ export const baseEnglish = {
     'This license is configured via an environment variable (DAGU_LICENSE or DAGU_LICENSE_KEY). To deactivate, remove the environment variable and restart Dagu.',
   'This will deactivate the license on this server. Paid features will become unavailable. Existing API keys remain active.':
     'This will deactivate the license on this server. Paid features will become unavailable. Existing API keys remain active.',
-  'Password reset remains available to administrators.':
-    'Password reset remains available to administrators.',
+  'Without a license, every user you add is an admin.':
+    'Without a license, every user you add is an admin.',
   'contact your administrator': 'contact your administrator',
   'Artifact preview': 'Artifact preview',
   'Task artifacts': 'Task artifacts',
@@ -603,6 +603,9 @@ export const baseEnglish = {
   'Delete entry': 'Delete entry',
   'Delete incident connection': 'Delete incident connection',
   'Delete incident connection?': 'Delete incident connection?',
+  'Add your secrets to the new profile after copying.':
+    'Add your secrets to the new profile after copying.',
+  'Copy profile': 'Copy profile',
   'Delete profile': 'Delete profile',
   'Delete remote node': 'Delete remote node',
   'Delete request accepted': 'Delete request accepted',
@@ -702,6 +705,8 @@ export const baseEnglish = {
   'End of queued items': 'End of queued items',
   'End of results': 'End of results',
   Endpoint: 'Endpoint',
+  'Adds this run to the queue so it starts when capacity is available. Uncheck to start it immediately.':
+    'Adds this run to the queue so it starts when capacity is available. Uncheck to start it immediately.',
   Enqueue: 'Enqueue',
   'Enqueue workflow': 'Enqueue workflow',
   'Enqueuing...': 'Enqueuing...',
@@ -1642,6 +1647,7 @@ export const baseEnglish = {
   'Continue on failure': 'Continue on failure',
   'Continue when skipped': 'Continue when skipped',
   'Mark as success': 'Mark as success',
+  'Fail when the command succeeds': 'Fail when the command succeeds',
   'No dependencies': 'No dependencies',
   'Edit dependencies on the canvas': 'Edit dependencies on the canvas',
   Environment: 'Environment',
@@ -2341,8 +2347,6 @@ export const baseEnglish = {
   'Used for CI/CD pipeline': 'Used for CI/CD pipeline',
   User: 'User',
   'User ID': 'User ID',
-  'User management features (create, edit, delete) require a':
-    'User management features (create, edit, delete) require a',
   'User owned': 'User owned',
   Username: 'Username',
   Users: 'Users',
@@ -2684,8 +2688,6 @@ export const baseEnglish = {
   'Update “{name}”': 'Update “{name}”',
   'Update available: v{current} → {latest} {guideLink} · Run {command} to update':
     'Update available: v{current} → {latest} {guideLink} · Run {command} to update',
-  'User management features (create, edit, delete) require a {licenseLink}. Password reset is available for all admins.':
-    'User management features (create, edit, delete) require a {licenseLink}. Password reset is available for all admins.',
   'Value is unavailable in this context':
     'Value is unavailable in this context',
   Viewer: 'Viewer',
@@ -3403,6 +3405,10 @@ export const baseEnglish = {
   'business day {n} of the month': 'business day {n} of the month',
   'extra business day': 'extra business day',
   'skips {day}': 'skips {day}',
+  'This DAG is disabled, so it gets no new run.':
+    'This DAG is disabled, so it gets no new run.',
+  'This DAG is disabled. None of these runs will start.':
+    'This DAG is disabled. None of these runs will start.',
   'This DAG is suspended. None of these runs will start until it is resumed.':
     'This DAG is suspended. None of these runs will start until it is resumed.',
   'A calendar named {name} already exists.':
@@ -3605,6 +3611,8 @@ export const baseEnglish = {
   'No expiry': 'No expiry',
   "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
     "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.",
+  'auth.builtin.service_accounts in the server configuration decides this account and its key. Here it can only be disabled and enabled.':
+    'auth.builtin.service_accounts in the server configuration decides this account and its key. Here it can only be disabled and enabled.',
 } as const;
 
 export type BaseStaticMessage = keyof typeof baseEnglish;

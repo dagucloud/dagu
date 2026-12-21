@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
@@ -29,11 +30,17 @@ type CLI struct {
 	// Model runs the CLI on a model connection, or is nil when the CLI has
 	// no adapter for one (Spec 093 "CLIs").
 	Model *ModelAdapter
+	// Telemetry reads the usage of the CLI on its own sign-in, or is nil
+	// when Dagu reads none (Spec 093 "Runs").
+	Telemetry *Telemetry
 	// MCP gives the CLI loopback MCP servers, or is nil when it takes none.
 	MCP *MCP
 	// Agent drives the CLI as the agent of an agent.run step, or is nil
 	// when agent.run runs it as a TextAgent.
 	Agent *Driver
+	// Conversation keeps a conversation of the CLI across turns, or is nil
+	// when the CLI cannot hold one.
+	Conversation *Conversation
 }
 
 // SkillAgent is the agent of a CLI in the pinned skills installer.
@@ -58,6 +65,9 @@ func define(c CLI) {
 	if m := c.Model; m != nil && (len(m.Protocols) == 0 || m.Environ == nil) {
 		panic(fmt.Sprintf("agentcli: the model adapter of CLI %q is incomplete", c.Name))
 	}
+	if t := c.Telemetry; t != nil && (t.Usage == nil || t.Environ == nil && t.Args == nil) {
+		panic(fmt.Sprintf("agentcli: the telemetry of CLI %q is incomplete", c.Name))
+	}
 	if m := c.MCP; m != nil && (m.Prefix == nil || m.MaxToolName <= 0 ||
 		m.Harness != nil && (m.Deliver == nil || m.Harness.Approve == nil)) {
 		panic(fmt.Sprintf("agentcli: the MCP of CLI %q is incomplete", c.Name))
@@ -66,6 +76,10 @@ func define(c CLI) {
 		(c.MCP != nil) != (a.BridgeMissed != nil) || a.GatewayMissed != nil && c.MCP == nil ||
 		!relayTurnsComplete(c)) {
 		panic(fmt.Sprintf("agentcli: the agent driver of CLI %q is incomplete", c.Name))
+	}
+	if v := c.Conversation; v != nil && ((v.NewID == nil) == (v.FindID == nil) || v.Place == nil || v.Files == nil ||
+		len(v.Refused) == 0 || v.Args == nil && c.Agent == nil) {
+		panic(fmt.Sprintf("agentcli: the conversation adapter of CLI %q is incomplete", c.Name))
 	}
 	if _, dup := registry[c.Name]; dup {
 		panic(fmt.Sprintf("agentcli: duplicate CLI %q", c.Name))
@@ -172,6 +186,74 @@ func (p Provider) Type() ir.AgentType {
 		return ir.AgentCustom
 	}
 	return ""
+}
+
+// ArgsError returns the error of attempt, an attempt of the provider, when
+// it holds args and the provider is a remote ACP agent, which takes no
+// args, or a key that FlagHarnessKeys returns (Spec 067 "Arguments"). It is
+// nil for an attempt without args and for a name that selects neither.
+func (p Provider) ArgsError(attempt map[string]any) error {
+	if _, ok := attempt[ir.HarnessArgsKey]; !ok {
+		return nil
+	}
+	if p.Definition != nil && p.Definition.IsRemote() {
+		return fmt.Errorf("harness: provider %q is a remote ACP agent, which takes no args", p.Name)
+	}
+	keys := p.FlagHarnessKeys(attempt)
+	if len(keys) == 0 {
+		return nil
+	}
+	switch key := keys[0]; key {
+	case "session", "session_config":
+		return fmt.Errorf("harness: %s is an option of an ACP agent, which provider %q is not; pass the CLI's own option in args", key, p.Name)
+	case ir.HarnessConnectionKey:
+		return fmt.Errorf("harness: provider %q is an entry of harnesses, which has no model adapter, so it cannot use a model connection; pass the CLI's own option in args", p.Name)
+	default:
+		return fmt.Errorf("harness: the harnesses entry %q maps no flag for %s; add %s to its option_flags, or pass the option in args", p.Name, key, key)
+	}
+}
+
+// FlagHarnessKeys returns the keys of harness.run in attempt, an attempt of
+// the provider, that the provider passes to its CLI as flags, in this
+// order: session and session_config on a provider that is no ACP agent,
+// connection on an entry of harnesses, which has no model adapter, and
+// model and effort on an entry whose option_flags maps no flag for them.
+// An attempt with args cannot hold them (Spec 067 "Arguments"). It is nil
+// for a remote ACP agent, which takes no flag, and for a name that selects
+// neither.
+func (p Provider) FlagHarnessKeys(attempt map[string]any) []string {
+	if p.Definition == nil && p.CLI == nil || p.Definition != nil && p.Definition.IsRemote() {
+		return nil
+	}
+	var candidates []string
+	if p.Type() != ir.AgentACP {
+		candidates = append(candidates, "session", "session_config")
+	}
+	if p.Definition != nil {
+		candidates = append(candidates, ir.HarnessConnectionKey)
+		for _, key := range []string{"model", "effort"} {
+			if strings.TrimSpace(p.Definition.OptionFlags[key]) == "" {
+				candidates = append(candidates, key)
+			}
+		}
+	}
+	var keys []string
+	for _, key := range candidates {
+		if _, ok := attempt[key]; ok {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
+// ManagedKeys returns the keys that the managed server of the CLI of the
+// provider takes, when attempt, an attempt of the provider, can run that
+// server: its managed is not false. args has no form for these keys yet.
+func (p Provider) ManagedKeys(attempt map[string]any) []string {
+	if p.CLI == nil || p.CLI.Harness.Managed == nil || attempt[managedKey] == false {
+		return nil
+	}
+	return p.CLI.Harness.ManagedKeys
 }
 
 // Invocation returns how harness.run runs the provider. It is the zero

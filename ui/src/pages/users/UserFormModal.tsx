@@ -5,6 +5,7 @@ import { useState, useEffect, useContext } from 'react';
 import { useConfig } from '@/contexts/ConfigContext';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useProjects } from '@/contexts/ProjectContext';
+import { useHasFeature, useLicenseState } from '@/hooks/useLicense';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { components, UserAuthProvider, UserRole } from '@/api/v1/schema';
 import {
@@ -21,6 +22,7 @@ import {
   projectAccessPayload,
   type ProjectAccess,
 } from '@/components/project/ProjectAccessEditor';
+import { RoleBadge } from '@/components/project/RoleBadge';
 import { Badge } from '@/components/ui/badge';
 import {
   Dialog,
@@ -96,6 +98,10 @@ export function UserFormModal({
   const config = useConfig();
   const appBarContext = useContext(AppBarContext);
   const projects = useProjects();
+  const hasRbac = useHasFeature('rbac');
+  const { loading: licenseLoading, error: licenseError } = useLicenseState();
+  // Until the license is known, the form cannot tell which access it may set.
+  const licenseUnknown = licenseLoading || !!licenseError;
   const isEditing = !!user;
   const roleManaged =
     isEditing &&
@@ -158,7 +164,8 @@ export function UserFormModal({
       setError('Password must be at least 8 characters');
       return;
     }
-    if (projects.enabled) {
+    // Only a licensed form sets access, so only it checks access.
+    if (hasRbac && projects.enabled) {
       // An edit that leaves access as saved sends none, so needs no check.
       const changed =
         Object.keys(projectAccessPayload(projectAccess, user)).length > 0;
@@ -171,6 +178,7 @@ export function UserFormModal({
         return;
       }
     } else if (
+      hasRbac &&
       !workspaceAccessManaged &&
       !workspaceAccess.all &&
       workspaceAccess.grants.length === 0
@@ -185,9 +193,17 @@ export function UserFormModal({
       const remoteNode = encodeURIComponent(
         appBarContext.selectedRemoteNode || 'local'
       );
-      const access = projects.enabled
-        ? projectAccessPayload(projectAccess, user)
-        : { role: effectiveRole, workspaceAccess, projectGrants: undefined };
+      // Without a license a new user is an admin, and an edit keeps the
+      // user's access as it is.
+      const access = !hasRbac
+        ? {
+            role: user ? undefined : UserRole.admin,
+            workspaceAccess: undefined,
+            projectGrants: undefined,
+          }
+        : projects.enabled
+          ? projectAccessPayload(projectAccess, user)
+          : { role: effectiveRole, workspaceAccess, projectGrants: undefined };
       const payload = {
         username,
         ...(!roleManaged && { role: access.role }),
@@ -284,7 +300,27 @@ export function UserFormModal({
             </div>
           )}
 
-          {projects.enabled ? (
+          {licenseUnknown ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              {ts(
+                licenseLoading
+                  ? 'Checking license…'
+                  : 'License status unavailable'
+              )}
+            </p>
+          ) : !hasRbac ? (
+            <div className="space-y-1.5">
+              <Label className="text-sm">
+                <I18nText text={'Role'} />
+              </Label>
+              <div>
+                <RoleBadge
+                  role={user?.role ?? UserRole.admin}
+                  workspaceAccess={user?.workspaceAccess}
+                />
+              </div>
+            </div>
+          ) : projects.enabled ? (
             <ProjectAccessEditor
               value={projectAccess}
               onChange={setProjectAccess}
@@ -376,7 +412,11 @@ export function UserFormModal({
               <X className="h-4 w-4" />
               <I18nText text={'Cancel'} />
             </Button>
-            <Button type="submit" variant="primary" disabled={isLoading}>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={isLoading || licenseUnknown}
+            >
               {isEditing ? (
                 <Check className="h-4 w-4" />
               ) : (

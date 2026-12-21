@@ -44,7 +44,8 @@ toml_edit = "0.25.21"
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6.2"
 objc2 = { version = "0.6.5", default-features = false, features = ["std"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSDictionary", "NSError", "NSSet", "NSString"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSDictionary", "NSError", "NSObjCRuntime", "NSRunLoop", "NSSet", "NSString"] }
 objc2-service-management = { version = "0.3.2", default-features = false, features = ["std", "SMAppService", "objc2", "objc2-foundation"] }
 objc2-user-notifications = { version = "0.3.2", default-features = false, features = [
   "std",
@@ -93,3 +94,4 @@ windows-sys = { version = "0.61.2", features = [
 
 [dev-dependencies]
 minisign = "0.10.0"
+tauri = { version = "2.13.0", features = ["test"] }

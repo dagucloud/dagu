@@ -838,7 +838,7 @@ type AppStreamConfig struct {
 	Paths config.PathsConfig
 	// Project holds the directories of the project whose scheduler state,
 	// queue, and suspend flags the stream watches.
-	Project config.ProjectPaths
+	Project config.NamespacePaths
 	// SharedQueueDir, when set, holds the queues that every project shares,
 	// which the stream watches as it watches the project's queue.
 	SharedQueueDir string
@@ -857,7 +857,7 @@ func NewAppStreamService(cfg AppStreamConfig) (*AppStreamService, error) {
 // no file watcher of its own. It never makes the project's DAG or wiki
 // directory, and watches a missing one once it appears. Shutdown of the
 // returned stream leaves s running; Shutdown of s ends it.
-func (s *AppStreamService) ForProject(cfg AppStreamConfig) (*AppStreamService, error) {
+func (s *AppStreamService) ForNamespace(cfg AppStreamConfig) (*AppStreamService, error) {
 	service := newAppStream(s.ctx)
 	service.mux = s.mux
 	service.parent = s
@@ -941,7 +941,7 @@ func (s *AppStreamService) start(cfg AppStreamConfig) (*AppStreamService, error)
 	if cfg.Paths.DataDir != "" {
 		// The scheduler state and the pause flag share one watcher while they
 		// share a directory.
-		for _, dir := range uniqueNonEmptyPaths(persisfile.ProjectSchedulerStateDir(cfg.Project), persisfile.SchedulerProcessDir(cfg.Paths)) {
+		for _, dir := range uniqueNonEmptyPaths(persisfile.NamespaceSchedulerStateDir(cfg.Project), persisfile.SchedulerProcessDir(cfg.Paths)) {
 			service.watchers = append(service.watchers, newDirectoryWatcher(
 				service.mux,
 				dir,

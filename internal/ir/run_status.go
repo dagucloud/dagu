@@ -113,16 +113,16 @@ func NoConnectionWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 	}
 }
 
-// NoProjectWorkerConditions are the conditions a run of a project other
+// NoNamespaceWorkerConditions are the conditions a run of a namespace other
 // than the default one waits under when every matching worker runs a Dagu
-// version without projects, or has projects off. The scheduler's queue and
+// version without namespaces, or has namespaces off. The scheduler's queue and
 // the coordinator write the same pair.
-func NoProjectWorkerConditions(checkedAt time.Time) []DAGRunCondition {
+func NoNamespaceWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 	return []DAGRunCondition{
 		NewDAGRunCondition(DAGRunConditionRunnable, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
-			NoProjectWorkerRunnableMessage, checkedAt),
+			NoNamespaceWorkerRunnableMessage, checkedAt),
 		NewDAGRunCondition(DAGRunConditionWorkerReady, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
-			NoProjectWorkerReadyMessage, checkedAt),
+			NoNamespaceWorkerReadyMessage, checkedAt),
 	}
 }
 
@@ -146,10 +146,10 @@ const (
 	NoAgentRunWorkerReadyMessage    = "No healthy matching worker runs agent.run. Upgrade the matching workers."
 )
 
-// Messages of NoProjectWorkerConditions.
+// Messages of NoNamespaceWorkerConditions.
 const (
-	NoProjectWorkerRunnableMessage = "The DAG-run cannot start because it belongs to another project than the default one, and every healthy matching worker runs a Dagu version without projects, or has projects off. Upgrade the matching workers and turn projects on."
-	NoProjectWorkerReadyMessage    = "No healthy matching worker runs other projects' runs. Upgrade the matching workers and turn projects on."
+	NoNamespaceWorkerRunnableMessage = "The DAG-run cannot start because it belongs to another namespace than the default one, and every healthy matching worker runs a Dagu version without namespaces, or has namespaces off. Upgrade the matching workers and turn namespaces on."
+	NoNamespaceWorkerReadyMessage    = "No healthy matching worker runs other namespaces' runs. Upgrade the matching workers and turn namespaces on."
 )
 
 // Messages of NoConnectionWorkerConditions.
@@ -304,6 +304,8 @@ type DAGRunStatus struct {
 	// A2AContextID is the contextId of the run's A2A task: the one the client
 	// sent, else the run ID. Later attempts keep it.
 	A2AContextID string `json:"a2aContextId,omitempty"`
+	// A2AContextKey identifies the authenticated A2A context. Later attempts keep it.
+	A2AContextKey string `json:"a2aContextKey,omitempty"`
 	// RetryDisabled refuses any retry of the run once it is terminal.
 	// Later attempts keep it.
 	RetryDisabled  bool   `json:"retryDisabled,omitempty"`

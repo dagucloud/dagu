@@ -847,7 +847,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: "Requires admin role"
+          description: "Requires admin role, or the key belongs to a service account that the server configuration manages"
           content:
             application/json:
               schema:
@@ -889,7 +889,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: "Requires admin role"
+          description: "Requires admin role, or the key belongs to a service account that the server configuration manages"
           content:
             application/json:
               schema:
@@ -1074,7 +1074,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: "The caller may not give the account this access"
+          description: "The caller may not give the account this access, or the server configuration manages the account and the change does more than disable or enable it"
           content:
             application/json:
               schema:
@@ -1117,7 +1117,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: "Requires admin role, or the manager role in a project"
+          description: "Requires admin role, or the manager role in a project, or the server configuration manages the account"
           content:
             application/json:
               schema:
@@ -1171,7 +1171,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: "Requires admin role, or the manager role in a project"
+          description: "Requires admin role, or the manager role in a project, or the server configuration manages the account"
           content:
             application/json:
               schema:
@@ -1232,7 +1232,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: "Requires admin role, or the manager role in a project"
+          description: "Requires admin role, or the manager role in a project, or the server configuration manages the account"
           content:
             application/json:
               schema:
@@ -1276,7 +1276,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "403":
-          description: "Requires admin role, or the manager role in a project"
+          description: "Requires admin role, or the manager role in a project, or the server configuration manages the account"
           content:
             application/json:
               schema:
@@ -2717,6 +2717,45 @@ paths:
                 $ref: "#/components/schemas/Error"
         "409":
           description: "The backfill has already ended"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /backfills/{backfillId}/dismissal:
+    post:
+      summary: "Dismiss a failed backfill notice"
+      description: "Hides the failed backfill notice for all users until the backfill reopens."
+      operationId: "dismissBackfill"
+      tags:
+        - "backfills"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/BackfillId"
+      responses:
+        "204":
+          description: "The backfill's failure notice is dismissed, or it has none"
+        "403":
+          description: "The user may not execute the DAG"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Backfill not found"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "The backfill is still open"
           content:
             application/json:
               schema:
@@ -5034,7 +5073,7 @@ paths:
                         - stepName
       responses:
         "200":
-          description: "A successful response"
+          description: "Retry scheduled. For a live child retry, the active owner queued the work; if that owner exits before starting the retry, check the child's attempts and retry from the root's final status."
         "409":
           description: "The run or step cannot be retried in its current state. The response message explains the conflict."
           content:
@@ -5810,6 +5849,100 @@ paths:
                 $ref: "#/components/schemas/ChatMessagesResponse"
         "404":
           description: "DAG-run or step not found"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    post:
+      summary: "Send a message to a waiting chat step"
+      description: "Sends a person's message to a waiting chat step (RFC 040). The message is stored in the step's status, and the run resumes so that the step's next turn answers it. Needs the permission to run the DAG, and is audited."
+      operationId: "sendDAGRunStepMessage"
+      tags:
+        - "dag-runs"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/DAGName"
+        - $ref: "#/components/parameters/DAGRunId"
+        - $ref: "#/components/parameters/StepName"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SendStepMessageRequest"
+      responses:
+        "200":
+          description: "The action was accepted"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatStepActionResponse"
+        "400":
+          description: "The step is not a chat step, or the message is empty or too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "DAG-run or step not found"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "The step does not wait for a message: the run is not waiting, a turn runs, or the chat has ended"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /dag-runs/{name}/{dagRunId}/steps/{stepName}/end-chat:
+    post:
+      summary: "End the chat of a waiting chat step"
+      description: "Ends the chat of a waiting chat step (RFC 040). The step succeeds with the outputs of its last turn, or, when it has an approval gate, waits for its approval. Needs the permission to run the DAG, and is audited."
+      operationId: "endDAGRunStepChat"
+      tags:
+        - "dag-runs"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/DAGName"
+        - $ref: "#/components/parameters/DAGRunId"
+        - $ref: "#/components/parameters/StepName"
+      responses:
+        "200":
+          description: "The action was accepted"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatStepActionResponse"
+        "400":
+          description: "The step is not a chat step"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "DAG-run or step not found"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "The step does not wait for a message: the run is not waiting, a turn runs, or the chat has ended"
           content:
             application/json:
               schema:
@@ -6966,6 +7099,112 @@ paths:
                 $ref: "#/components/schemas/ChatMessagesResponse"
         "404":
           description: "Sub DAG-run or step not found"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    post:
+      summary: "Send a message to a waiting chat step in a sub DAG-run"
+      description: "Sends a person's message to a waiting chat step (RFC 040). The message is stored in the step's status, and the run resumes so that the step's next turn answers it. Needs the permission to run the DAG, and is audited."
+      operationId: "sendSubDAGRunStepMessage"
+      tags:
+        - "dag-runs"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/DAGName"
+        - $ref: "#/components/parameters/DAGRunId"
+        - name: "subDAGRunId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+          description: "ID of the sub DAG-run"
+        - $ref: "#/components/parameters/StepName"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SendStepMessageRequest"
+      responses:
+        "200":
+          description: "The action was accepted"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatStepActionResponse"
+        "400":
+          description: "The step is not a chat step, or the message is empty or too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Sub DAG-run or step not found"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "The step does not wait for a message: the run is not waiting, a turn runs, or the chat has ended"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/end-chat:
+    post:
+      summary: "End the chat of a waiting chat step in a sub DAG-run"
+      description: "Ends the chat of a waiting chat step (RFC 040). The step succeeds with the outputs of its last turn, or, when it has an approval gate, waits for its approval. Needs the permission to run the DAG, and is audited."
+      operationId: "endSubDAGRunStepChat"
+      tags:
+        - "dag-runs"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/DAGName"
+        - $ref: "#/components/parameters/DAGRunId"
+        - name: "subDAGRunId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+          description: "ID of the sub DAG-run"
+        - $ref: "#/components/parameters/StepName"
+      responses:
+        "200":
+          description: "The action was accepted"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatStepActionResponse"
+        "400":
+          description: "The step is not a chat step"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Sub DAG-run or step not found"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "The step does not wait for a message: the run is not waiting, a turn runs, or the chat has ended"
           content:
             application/json:
               schema:
@@ -14177,6 +14416,74 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /profiles/{profileName}/copies:
+    post:
+      summary: "Copy runtime profile"
+      description: "Creates a profile with the source status, protection, and variables. Secret entries are omitted."
+      operationId: "copyRuntimeProfile"
+      tags:
+        - "profiles"
+      security:
+        - apiToken: []
+        - basicAuth: []
+      parameters:
+        - name: profileName
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/RuntimeProfileName"
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRuntimeProfileRequest"
+      responses:
+        "201":
+          description: "Runtime profile copied"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RuntimeProfileResponse"
+        "400":
+          description: "Invalid request"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: "Not authenticated"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Not authorized"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Source runtime profile not found"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "Runtime profile already exists"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /profiles/{profileName}/variables/{key}:
     put:
       summary: "Set runtime profile variable"
@@ -18197,6 +18504,35 @@ components:
         - stepName
         - resumed
 
+    SendStepMessageRequest:
+      type: object
+      description: "A person's message to a waiting chat step"
+      properties:
+        message:
+          type: string
+          minLength: 1
+          description: "The message, sent to the agent as written. At most 65,536 bytes."
+      required:
+        - message
+
+    ChatStepActionResponse:
+      type: object
+      description: "Response after sending a message to a chat step or ending its chat"
+      properties:
+        dagRunId:
+          type: string
+          description: "The ID of the DAG-run whose step took the action: the sub DAG-run for a step of one"
+        stepName:
+          type: string
+          description: "The chat step's name"
+        resumed:
+          type: boolean
+          description: "Whether resume execution was accepted, directly or through a queue"
+      required:
+        - dagRunId
+        - stepName
+        - resumed
+
     ChatMessage:
       type: object
       description: "A single chat message in an LLM session"
@@ -18258,6 +18594,9 @@ components:
           type: integer
           minimum: 0
           description: "Total tokens (prompt + completion)"
+        sentBy:
+          type: string
+          description: "The person who sent a user message to a chat step"
 
     ChatMessagesResponse:
       type: object
@@ -21143,6 +21482,9 @@ components:
         restartWaitSec:
           type: integer
           description: "Seconds the scheduler waits after a run ends before it starts the next one. Used with restartPolicy."
+        disabled:
+          type: boolean
+          description: "True when the DAG sets disabled: true, which refuses every new run; omitted otherwise"
         description:
           type: string
           description: "Human-readable description of the DAG's purpose and behavior"
@@ -21530,8 +21872,9 @@ components:
 
     UpcomingRunsHold:
       type: string
-      description: "Why none of the upcoming runs will start: the scheduler is paused, or the DAG is suspended"
+      description: "Why none of the upcoming runs will start: the DAG is disabled, the scheduler is paused, or the DAG is suspended"
       enum:
+        - "disabled"
         - "schedulerPaused"
         - "suspended"
 
@@ -21866,11 +22209,23 @@ components:
 
     SelfUpgradeStatus:
       type: object
-      description: "Whether Dagu can upgrade itself from the web UI, and the state of an upgrade started there"
+      description: "Whether Dagu can upgrade itself from the web UI or MCP, and the state of an upgrade started there"
       properties:
         available:
           type: boolean
-          description: "An administrator can upgrade Dagu from the web UI"
+          description: "An administrator can upgrade Dagu from the web UI or MCP"
+        unavailableReason:
+          type: string
+          description: "Why Dagu cannot upgrade itself, and how to update it instead. Set when available is false."
+        currentVersion:
+          type: string
+          description: "Version of the running Dagu"
+        latestVersion:
+          type: string
+          description: "Latest release found by the last update check, when one is known"
+        restartStopsRuns:
+          type: boolean
+          description: "The restart that ends the upgrade also ends runs in progress, as the service is set up. Set when available is true."
         state:
           $ref: "#/components/schemas/SelfUpgradeState"
         targetVersion:
@@ -21889,17 +22244,18 @@ components:
           description: "Why the last upgrade failed, with state failed"
       required:
         - available
+        - currentVersion
         - state
 
     SelfUpgradeState:
       type: string
       description: |
-        Progress of an upgrade started from the web UI:
+        Progress of an upgrade started from the web UI or MCP:
         - idle: no upgrade has started.
         - downloading: the release is downloading.
         - installing: the release is verified and replaces the binary.
         - restarting: Dagu exits so its service restarts it with the new binary.
-        - failed: the upgrade stopped; error says why, and the binary is unchanged.
+        - failed: the upgrade stopped; error says why. The previous binary stays in place unless error says restoring it failed.
       enum: ["idle", "downloading", "installing", "restarting", "failed"]
 
     WorkerHealthStatus:
@@ -21952,6 +22308,9 @@ components:
           description: "Latest fire times of the recurring start schedules at or before now, latest first, for the DAG's default runtime profile. These are the slots a manual run can be started for with scheduleTime."
           items:
             $ref: "#/components/schemas/RecentFire"
+        disabled:
+          type: boolean
+          description: "Whether the DAG sets disabled: true. A disabled DAG gets no new run: not from its schedule, a retry, a backfill, the API, the UI, a webhook, the CLI, or a parent DAG"
         group:
           type: string
           description: "Logical grouping of related DAGs for organizational purposes"
@@ -26515,6 +26874,8 @@ components:
         serviceAccountName:
           type: string
           description: "Service-account display name when attributionClass is service_account"
+        serviceAccountManagedBy:
+          $ref: "#/components/schemas/ServiceAccountManager"
         migratedAsServiceAccount:
           type: boolean
           description: "True when a legacy key missing attributionClass was defaulted to service_account"
@@ -26693,6 +27054,12 @@ components:
           nullable: true
           description: "New time from which the key fails. A past time expires the key at once; null removes the expiry."
 
+    ServiceAccountManager:
+      type: string
+      description: "What manages a service account besides the UI and API. config: the server configuration's auth.builtin.service_accounts, which decides the account's name, description, access, and key, so the UI and API can only disable and enable it. Absent when the UI and API manage the account."
+      enum:
+        - config
+
     ServiceAccount:
       type: object
       description: "An identity that holds API keys. Its access applies to every request made with any of its keys."
@@ -26715,6 +27082,8 @@ components:
         disabled:
           type: boolean
           description: "True stops every key of the account"
+        managedBy:
+          $ref: "#/components/schemas/ServiceAccountManager"
         keyCount:
           type: integer
           description: "Number of keys the account holds"

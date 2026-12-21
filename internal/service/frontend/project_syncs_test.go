@@ -21,11 +21,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 )
 
@@ -41,17 +41,17 @@ func TestProjectSyncs(t *testing.T) {
 	remote := filepath.Join(root, "remote")
 	initSyncRemote(t, remote, "main.yaml", "ops/etl.yaml", "projects/ops/stray.yaml")
 
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{NamespacesEnabled: true}
 	cfg.Paths.DataDir = filepath.Join(root, "data")
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
-	cfg.Paths.ProjectsDir = filepath.Join(root, "dags", "projects")
+	cfg.Paths.NamespacesDir = filepath.Join(root, "dags", "projects")
 	server := persisfile.NewServerStores(cfg)
-	registry := projectregistry.New(cfg.Paths.DataDir)
+	registry := namespaceregistry.New(cfg.Paths.DataDir)
 	_, err := registry.EnsureDefault(ctx)
 	require.NoError(t, err)
-	ops, err := registry.Create(ctx, project.CreateInput{Name: "ops"})
+	ops, err := registry.Create(ctx, namespace.CreateInput{Name: "ops"})
 	require.NoError(t, err)
-	opsPaths, err := cfg.ProjectPaths("ops")
+	opsPaths, err := cfg.NamespacePaths("ops")
 	require.NoError(t, err)
 	// A create makes the DAG directory; a sync makes none.
 	require.NoError(t, os.MkdirAll(opsPaths.DAGsDir, 0o750))
@@ -65,7 +65,7 @@ func TestProjectSyncs(t *testing.T) {
 		})
 		require.NoError(t, err)
 	}
-	settings, err := persisfile.NewProjectSettings(cfg, server, "ops")
+	settings, err := persisfile.NewNamespaceSettings(cfg, server, "ops")
 	require.NoError(t, err)
 	gitSyncStore, err := settings.GitSyncStore()
 	require.NoError(t, err)
@@ -74,12 +74,12 @@ func TestProjectSyncs(t *testing.T) {
 		Enabled: true, Repository: remote, Branch: "main", Path: "ops", AutoSync: onStartup,
 	}))
 
-	open := func(ctx context.Context, p project.Project) (*persisfile.ProjectStores, error) {
-		return persisfile.NewProjectStores(ctx, cfg, server, p, persisfile.ProjectStoreOptions{})
+	open := func(ctx context.Context, p namespace.Namespace) (*persisfile.NamespaceStores, error) {
+		return persisfile.NewNamespaceStores(ctx, cfg, server, p, persisfile.NamespaceStoreOptions{})
 	}
-	defaults, err := open(ctx, project.Project{Name: project.DefaultName})
+	defaults, err := open(ctx, namespace.Namespace{Name: namespace.DefaultName})
 	require.NoError(t, err)
-	cache := persisfile.NewProjectStoreCache(registry, defaults, open, server.ProjectReleases)
+	cache := persisfile.NewNamespaceStoreCache(registry, defaults, open, server.NamespaceReleases)
 	cacheDone := make(chan struct{})
 	go func() {
 		defer close(cacheDone)
@@ -134,8 +134,8 @@ func TestProjectSyncs(t *testing.T) {
 // a project marked deleting has settings this process never read, as after
 // a restart during a delete.
 func TestProjectSyncsUnknownSettings(t *testing.T) {
-	cfg := &config.Config{ProjectsEnabled: true}
-	cache := persisfile.NewProjectStoreCache(projectregistry.New(t.TempDir()), &persisfile.ProjectStores{}, nil, nil)
+	cfg := &config.Config{NamespacesEnabled: true}
+	cache := persisfile.NewNamespaceStoreCache(namespaceregistry.New(t.TempDir()), &persisfile.NamespaceStores{}, nil, nil)
 	syncs := newProjectSyncs(context.Background(), cfg, cache, &gitsync.Config{}, nil)
 	t.Cleanup(syncs.stop)
 	global := &gitsync.Config{Enabled: true, Repository: "github.com/acme/dags"}
@@ -144,12 +144,12 @@ func TestProjectSyncsUnknownSettings(t *testing.T) {
 	_, err := syncs.excluded(global)
 	require.ErrorIs(t, err, errSettingsUnknown)
 
-	defaults := project.Project{ID: "id-default", Name: project.DefaultName}
-	syncs.heard([]project.Project{defaults, {ID: "id-ops", Name: "ops", Deleting: true}})
+	defaults := namespace.Namespace{ID: "id-default", Name: namespace.DefaultName}
+	syncs.heard([]namespace.Namespace{defaults, {ID: "id-ops", Name: "ops", Deleting: true}})
 	_, err = syncs.excluded(global)
 	require.ErrorIs(t, err, errSettingsUnknown)
 
-	syncs.heard([]project.Project{defaults})
+	syncs.heard([]namespace.Namespace{defaults})
 	_, err = syncs.excluded(global)
 	require.NoError(t, err)
 }
@@ -169,7 +169,7 @@ func TestProjectSyncsConflictAtStart(t *testing.T) {
 	inWiki := &gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "wiki/ops"}
 	syncs, projects := startProjectSyncs(t, cfg, map[string]*gitsync.Config{"ops": inWiki})
 	global := gitsync.NewConfigFromGlobal(cfg.GitSync)
-	conflict := gitsync.CheckProjectSync(global, "ops", inWiki, nil)
+	conflict := gitsync.CheckNamespaceSync(global, "ops", inWiki, nil)
 	require.Error(t, conflict)
 
 	svc := projectSyncService{syncs: syncs, project: projects["ops"]}
@@ -217,7 +217,7 @@ func TestProjectSyncsOverlapAcrossServers(t *testing.T) {
 	syncs, projects := startProjectSyncs(t, cfg, map[string]*gitsync.Config{
 		"alpha": alpha, "beta": beta, "gamma": nil,
 	})
-	conflict := gitsync.CheckProjectSync(nil, "beta", beta, map[string]*gitsync.Config{"alpha": alpha})
+	conflict := gitsync.CheckNamespaceSync(nil, "beta", beta, map[string]*gitsync.Config{"alpha": alpha})
 	require.Error(t, conflict)
 	status, err := projectSyncService{syncs: syncs, project: projects["alpha"]}.GetStatus(t.Context())
 	require.NoError(t, err)
@@ -251,7 +251,7 @@ func TestProjectSyncsOverlapAcrossServers(t *testing.T) {
 	err = <-saved
 	var validation *gitsync.ValidationError
 	require.ErrorAs(t, err, &validation)
-	assert.Contains(t, err.Error(), "project gamma")
+	assert.Contains(t, err.Error(), "namespace gamma")
 
 	// Another server creates delta and saves its settings while it holds
 	// the lock. The save waiting here holds saves, so this server cannot
@@ -270,9 +270,9 @@ func TestProjectSyncsOverlapAcrossServers(t *testing.T) {
 		}
 		return true
 	}, 10*time.Second, 5*time.Millisecond, "the save holds saves while it waits for the lock")
-	_, err = projectregistry.New(cfg.Paths.DataDir).Create(t.Context(), project.CreateInput{Name: "delta"})
+	_, err = namespaceregistry.New(cfg.Paths.DataDir).Create(t.Context(), namespace.CreateInput{Name: "delta"})
 	require.NoError(t, err)
-	delta, err := persisfile.NewProjectSettings(cfg, persisfile.NewServerStores(cfg), "delta")
+	delta, err := persisfile.NewNamespaceSettings(cfg, persisfile.NewServerStores(cfg), "delta")
 	require.NoError(t, err)
 	store, err = delta.GitSyncStore()
 	require.NoError(t, err)
@@ -282,7 +282,7 @@ func TestProjectSyncsOverlapAcrossServers(t *testing.T) {
 	require.NoError(t, lock.Unlock())
 	err = <-saved
 	require.ErrorAs(t, err, &validation)
-	assert.Contains(t, err.Error(), "project delta")
+	assert.Contains(t, err.Error(), "namespace delta")
 
 	// Another server saved the default project's settings, which this one
 	// runs only from its next start. A save here checks against them.
@@ -293,7 +293,7 @@ func TestProjectSyncsOverlapAcrossServers(t *testing.T) {
 		Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "wiki",
 	})
 	require.ErrorAs(t, err, &validation)
-	assert.Contains(t, err.Error(), "the default project's wiki")
+	assert.Contains(t, err.Error(), "the default namespace's wiki")
 }
 
 // An update starts from the settings stored, not from those this server
@@ -365,7 +365,9 @@ func TestProjectSyncsHandoff(t *testing.T) {
 	off := &gitsync.Config{Repository: remote, Branch: "main", Path: "ops"}
 	syncs, projects := startProjectSyncs(t, cfg, map[string]*gitsync.Config{"ops": off})
 	var released []string
-	syncs.onRelease = func(_ context.Context, _ project.Project, removed []string) { released = append(released, removed...) }
+	syncs.onRelease = func(_ context.Context, _ namespace.Namespace, removed []string) {
+		released = append(released, removed...)
+	}
 	running, err := syncs.lookup(projects["ops"])
 	require.NoError(t, err)
 	opsPaths := running.stores.Paths
@@ -491,7 +493,7 @@ func TestProjectSyncsSave(t *testing.T) {
 		"web": {Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "web"},
 	})
 	var saved []string
-	syncs.onSave = func(p project.Project) { saved = append(saved, p.Name) }
+	syncs.onSave = func(p namespace.Namespace) { saved = append(saved, p.Name) }
 	ops := projects["ops"]
 	svc := projectSyncService{syncs: syncs, project: ops}
 	_, err := svc.Pull(t.Context())
@@ -526,7 +528,7 @@ func TestProjectSyncsSave(t *testing.T) {
 	})
 	var validation *gitsync.ValidationError
 	require.ErrorAs(t, err, &validation)
-	assert.Contains(t, err.Error(), "project web")
+	assert.Contains(t, err.Error(), "namespace web")
 	current, err := svc.GetConfig(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "release", current.Branch)
@@ -602,7 +604,7 @@ func TestProjectSyncsGitSyncUpdate(t *testing.T) {
 	err := replaceConfig(t.Context(), checked, gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main"})
 	var validation *gitsync.ValidationError
 	require.ErrorAs(t, err, &validation)
-	assert.Contains(t, err.Error(), "project ops")
+	assert.Contains(t, err.Error(), "namespace ops")
 	current, err := global.GetConfig(t.Context())
 	require.NoError(t, err)
 	assert.False(t, current.Enabled)
@@ -627,7 +629,7 @@ func TestProjectSyncsGitSyncUpdate(t *testing.T) {
 	require.NoError(t, store.Save(t.Context(), &gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "docs"}))
 	err = replaceConfig(t.Context(), checked, gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "wiki"})
 	require.ErrorAs(t, err, &validation)
-	assert.Contains(t, err.Error(), "project ops")
+	assert.Contains(t, err.Error(), "namespace ops")
 }
 
 // While config.yaml sets git_sync, a change of its settings through the
@@ -654,7 +656,7 @@ func TestGitSyncAPIKeepsSettings(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Paths.DataDir = filepath.Join(root, "data")
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
-	defaults, err := persisfile.NewProjectSettings(cfg, persisfile.NewServerStores(cfg), project.DefaultName)
+	defaults, err := persisfile.NewNamespaceSettings(cfg, persisfile.NewServerStores(cfg), namespace.DefaultName)
 	require.NoError(t, err)
 	newAPI := func(running *gitsync.Config) *gitSyncAPI {
 		svc := gitsync.NewService(running, cfg.Paths.DAGsDir, "", "", cfg.Paths.DataDir)
@@ -681,7 +683,7 @@ func TestGitSyncAPIConfigOff(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Paths.DataDir = filepath.Join(root, "data")
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
-	defaults, err := persisfile.NewProjectSettings(cfg, persisfile.NewServerStores(cfg), project.DefaultName)
+	defaults, err := persisfile.NewNamespaceSettings(cfg, persisfile.NewServerStores(cfg), namespace.DefaultName)
 	require.NoError(t, err)
 	off := gitsync.NewConfigFromGlobal(config.GitSyncConfig{Repository: testSyncRepo, Branch: "release"})
 	svc := initSyncService(t.Context(), cfg, off, nil, nil, nil, &persis.DAGRepository{})
@@ -704,7 +706,7 @@ func TestGitSyncAPIRefusedSave(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Paths.DataDir = filepath.Join(root, "data")
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
-	defaults, err := persisfile.NewProjectSettings(cfg, persisfile.NewServerStores(cfg), project.DefaultName)
+	defaults, err := persisfile.NewNamespaceSettings(cfg, persisfile.NewServerStores(cfg), namespace.DefaultName)
 	require.NoError(t, err)
 	running := &gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main"}
 	svc := gitsync.NewService(running, cfg.Paths.DAGsDir, "", "", cfg.Paths.DataDir)
@@ -737,7 +739,7 @@ func TestGitSyncAPIPullsOnStart(t *testing.T) {
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
 	_, err := git.PlainClone(filepath.Join(cfg.Paths.DataDir, "gitsync", "repo"), false, &git.CloneOptions{URL: remote})
 	require.NoError(t, err)
-	defaults, err := persisfile.NewProjectSettings(cfg, persisfile.NewServerStores(cfg), project.DefaultName)
+	defaults, err := persisfile.NewNamespaceSettings(cfg, persisfile.NewServerStores(cfg), namespace.DefaultName)
 	require.NoError(t, err)
 	off := gitsync.Config{Repository: remote, Branch: "main"}
 	svc := gitsync.NewService(&off, cfg.Paths.DAGsDir, "", "", cfg.Paths.DataDir)
@@ -802,41 +804,41 @@ func replaceConfig(ctx context.Context, svc apiv1.SyncService, cfg gitsync.Confi
 // and a project of each name in settings, which has those git sync
 // settings when not nil. It returns, with the projects by name, once every
 // project's settings are read.
-func startProjectSyncs(t *testing.T, cfg *config.Config, settings map[string]*gitsync.Config) (*projectSyncs, map[string]project.Project) {
+func startProjectSyncs(t *testing.T, cfg *config.Config, settings map[string]*gitsync.Config) (*projectSyncs, map[string]namespace.Namespace) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	root := t.TempDir()
-	cfg.ProjectsEnabled = true
+	cfg.NamespacesEnabled = true
 	cfg.Paths.DataDir = filepath.Join(root, "data")
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
-	cfg.Paths.ProjectsDir = filepath.Join(root, "dags", "projects")
+	cfg.Paths.NamespacesDir = filepath.Join(root, "dags", "projects")
 	server := persisfile.NewServerStores(cfg)
-	registry := projectregistry.New(cfg.Paths.DataDir)
+	registry := namespaceregistry.New(cfg.Paths.DataDir)
 	_, err := registry.EnsureDefault(ctx)
 	require.NoError(t, err)
-	projects := make(map[string]project.Project, len(settings))
+	projects := make(map[string]namespace.Namespace, len(settings))
 	for name, saved := range settings {
-		projects[name], err = registry.Create(ctx, project.CreateInput{Name: name})
+		projects[name], err = registry.Create(ctx, namespace.CreateInput{Name: name})
 		require.NoError(t, err)
-		paths, err := cfg.ProjectPaths(name)
+		paths, err := cfg.NamespacePaths(name)
 		require.NoError(t, err)
 		require.NoError(t, os.MkdirAll(paths.DAGsDir, 0o750))
 		if saved == nil {
 			continue
 		}
-		stores, err := persisfile.NewProjectSettings(cfg, server, name)
+		stores, err := persisfile.NewNamespaceSettings(cfg, server, name)
 		require.NoError(t, err)
 		store, err := stores.GitSyncStore()
 		require.NoError(t, err)
 		require.NoError(t, store.Save(ctx, saved))
 	}
 
-	open := func(ctx context.Context, p project.Project) (*persisfile.ProjectStores, error) {
-		return persisfile.NewProjectStores(ctx, cfg, server, p, persisfile.ProjectStoreOptions{})
+	open := func(ctx context.Context, p namespace.Namespace) (*persisfile.NamespaceStores, error) {
+		return persisfile.NewNamespaceStores(ctx, cfg, server, p, persisfile.NamespaceStoreOptions{})
 	}
-	defaults, err := open(ctx, project.Project{Name: project.DefaultName})
+	defaults, err := open(ctx, namespace.Namespace{Name: namespace.DefaultName})
 	require.NoError(t, err)
-	cache := persisfile.NewProjectStoreCache(registry, defaults, open, server.ProjectReleases)
+	cache := persisfile.NewNamespaceStoreCache(registry, defaults, open, server.NamespaceReleases)
 	cacheDone := make(chan struct{})
 	go func() {
 		defer close(cacheDone)

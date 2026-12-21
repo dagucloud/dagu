@@ -250,3 +250,21 @@ func TestRecordingsHeldAcrossPause(t *testing.T) {
 	_, ok = lookup(path, "a")
 	assert.False(t, ok, "the replay before the pause is dropped")
 }
+
+func TestRecordingsNullJSON(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "step.json")
+	require.NoError(t, os.WriteFile(path, []byte("null\n"), 0o600))
+
+	rec := openRecordings(path)
+	_, ok := rec.Lookup("act")
+	assert.False(t, ok)
+
+	rec.Stage("act", "click")
+	require.NoError(t, rec.Commit(context.Background()))
+
+	got, ok := lookup(path, "act")
+	require.True(t, ok)
+	assert.Equal(t, "click", got)
+}

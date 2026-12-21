@@ -22,6 +22,7 @@ import { AccountDialog } from './dialogs';
 import {
   AccessSummary,
   AccountState,
+  ManagedBadge,
   NoPermission,
   orFailure,
   serviceAccountPath,
@@ -159,12 +160,15 @@ function AccountList({ remoteNode }: { remoteNode: string }) {
                 >
                   <TableCell className="font-medium">
                     <div className="flex flex-col">
-                      <Link
-                        to={serviceAccountPath(account.id)}
-                        className="hover:underline"
-                      >
-                        {account.name}
-                      </Link>
+                      <div className="flex items-center gap-2">
+                        <Link
+                          to={serviceAccountPath(account.id)}
+                          className="hover:underline"
+                        >
+                          {account.name}
+                        </Link>
+                        <ManagedBadge managedBy={account.managedBy} />
+                      </div>
                       {account.description && (
                         <span className="whitespace-normal break-words text-xs text-muted-foreground">
                           {account.description}

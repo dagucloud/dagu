@@ -85,6 +85,14 @@ func (p *windowsManagedProcess) stop(cmd *exec.Cmd, req StopRequest) (StopOutcom
 		outcome.Contained = true
 		return outcome, nil
 	}
+	// Release closed the job, which ended every process in it. The root's ID
+	// may name another process by now, so nothing is stopped by it.
+	if p.released {
+		outcome.AppliedMode = req.Intent.Mode
+		outcome.Mechanism = StopMechanismNone
+		outcome.Contained = !p.degraded
+		return outcome, nil
+	}
 	pid := uint32(cmd.Process.Pid) //nolint:gosec // Windows process IDs are DWORDs and always fit in uint32.
 	if p.job != 0 && p.assigned {
 		outcome.Mechanism = StopMechanismJobObject

@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -20,20 +22,6 @@ var (
 	ErrUnexpectedEOF         = errors.New("unexpected end of input after escape character")
 	ErrUnknownEscapeSequence = errors.New("unknown escape sequence")
 )
-
-// MustGetUserHomeDir returns user home directory.
-// Returns empty string if os.UserHomeDir() fails.
-func MustGetUserHomeDir() string {
-	hd, _ := os.UserHomeDir()
-	return hd
-}
-
-// MustGetwd returns current working directory.
-// Returns empty string if os.Getwd() fails.
-func MustGetwd() string {
-	wd, _ := os.Getwd()
-	return wd
-}
 
 // IsDir returns true if path is a directory.
 func IsDir(path string) bool {
@@ -44,11 +32,12 @@ func IsDir(path string) bool {
 	return stat.IsDir()
 }
 
-// FileExists reports whether the named file exists.
-// It returns false if os.Stat reports the file does not exist and true otherwise (including when os.Stat returns a different error).
-func FileExists(file string) bool {
-	_, err := os.Stat(file)
-	return !os.IsNotExist(err)
+// FileExists reports whether a file or directory exists at path. It reports
+// false only when the path is missing; any other error, such as a denied
+// permission, counts as existing.
+func FileExists(path string) bool {
+	_, err := os.Stat(path)
+	return !errors.Is(err, fs.ErrNotExist)
 }
 
 // IsFile reports whether the named path exists and is a regular file.
@@ -392,7 +381,97 @@ func SyncDir(path string) error {
 	if skipSync {
 		return nil
 	}
-	return syncDir(path)
+	return syncDirOp(path)
+}
+
+// syncDirOp is the platform directory-sync implementation; tests replace it
+// via OnSyncDirForTest to observe synced directories.
+var syncDirOp = syncDir
+
+// OnSyncDirForTest makes SyncDir call fn instead of syncing for the rest of
+// the test, even though test binaries normally skip fsync. It changes how the
+// whole process syncs, so a test that calls it must not run in parallel.
+func OnSyncDirForTest(t *testing.T, fn func(path string) error) {
+	t.Helper()
+	prevSkip := skipSync
+	prevOp := syncDirOp
+	skipSync = false
+	syncDirOp = fn
+	t.Cleanup(func() {
+		skipSync = prevSkip
+		syncDirOp = prevOp
+	})
+}
+
+// MkdirAllDurable creates path and any missing parents like MkdirAll, and
+// makes the directories it creates survive a power loss. Once it returns nil,
+// their entries are on stable storage, and so is the entry of the existing
+// directory it created them in, even when another call made that directory
+// and has not synced it. A path that already exists is left as it is.
+func MkdirAllDurable(path string, perm os.FileMode) error {
+	missing, err := missingDirs(filepath.Clean(path))
+	if err != nil || len(missing) == 0 {
+		return err
+	}
+	// The deepest existing directory may be one that another call has just
+	// created and not synced yet, or never will, having failed or died.
+	if err := syncEntry(filepath.Dir(missing[0])); err != nil {
+		return err
+	}
+	// Each directory is created only once the entry of the one it goes in is
+	// synced. A directory that holds another therefore always has its entry on
+	// stable storage, and only the deepest existing one can lack it, which the
+	// sync above covers.
+	for _, dir := range missing {
+		err := retryWindowsFileOp(func() error { return os.Mkdir(dir, perm) })
+		// When a concurrent call created it first, its entry is synced here all
+		// the same, so as not to depend on that call.
+		if err != nil && (!errors.Is(err, os.ErrExist) || !IsDir(dir)) {
+			return err
+		}
+		if err := SyncDir(filepath.Dir(dir)); err != nil {
+			return fmt.Errorf("failed to sync directory %s: %w", filepath.Dir(dir), err)
+		}
+	}
+	return nil
+}
+
+// missingDirs returns the directories missing on the way to path, outermost
+// first.
+func missingDirs(path string) ([]string, error) {
+	var missing []string
+	for dir := path; ; {
+		info, err := Stat(dir)
+		if err == nil {
+			if !info.IsDir() {
+				return nil, &os.PathError{Op: "mkdir", Path: dir, Err: syscall.ENOTDIR}
+			}
+			slices.Reverse(missing)
+			return missing, nil
+		}
+		parent := filepath.Dir(dir)
+		if !errors.Is(err, os.ErrNotExist) || parent == dir {
+			return nil, err
+		}
+		missing = append(missing, dir)
+		dir = parent
+	}
+}
+
+// syncEntry puts the entry of dir in its parent on stable storage.
+func syncEntry(dir string) error {
+	parent := filepath.Dir(dir)
+	if parent == dir {
+		return nil
+	}
+	err := SyncDir(parent)
+	// A parent that cannot be opened is someone else's, such as a home
+	// directory of mode 0711 holding a data directory an administrator made,
+	// and so is the entry it holds.
+	if err != nil && !errors.Is(err, os.ErrPermission) {
+		return fmt.Errorf("failed to sync directory %s: %w", parent, err)
+	}
+	return nil
 }
 
 // Sync commits the contents of f to stable storage. A pipe, terminal or

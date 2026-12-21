@@ -623,7 +623,9 @@ func containsEntry(entries []os.DirEntry, name string) bool {
 // lock never replaces another one. start is when the acquisition began.
 func (l *dirLock) createLock(start time.Time) error {
 	if !l.opts.RequireExistingDir {
-		if err := fileutil.MkdirAll(l.targetDir, 0750); err != nil {
+		// Callers keep their data in the target directory, so creating it must
+		// survive a power loss.
+		if err := fileutil.MkdirAllDurable(l.targetDir, 0750); err != nil {
 			return fmt.Errorf("failed to create target directory: %w", err)
 		}
 	}

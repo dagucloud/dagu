@@ -12,7 +12,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
+	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 )
 
 // apiKeyManager is the caller of an API key route and the keys it manages.
@@ -29,7 +29,7 @@ type apiKeyManager struct {
 	// projectsOn reports that the API surface of projects is on.
 	projectsOn bool
 	// projects holds the projects the caller can see, by ID.
-	projects map[string]projectaccess.Access
+	projects map[string]namespaceaccess.Access
 }
 
 // apiKeyManager returns what the caller of an API key route manages. While
@@ -56,10 +56,10 @@ func (a *API) apiKeyManager(ctx context.Context) (*apiKeyManager, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list projects for API key access: %w", err)
 	}
-	manager.projects = make(map[string]projectaccess.Access, len(visible))
+	manager.projects = make(map[string]namespaceaccess.Access, len(visible))
 	managesProject := false
 	for _, access := range visible {
-		manager.projects[access.Project.ID] = access
+		manager.projects[access.Namespace.ID] = access
 		managesProject = managesProject || access.Role == auth.RoleManager
 	}
 	if !manager.admin && !managesProject {
@@ -78,11 +78,11 @@ func (m *apiKeyManager) manages(key *auth.APIKey) bool {
 		return false
 	}
 	access := auth.NormalizeWorkspaceAccess(key.WorkspaceAccess)
-	if access.All || len(access.Grants) > 0 || len(key.ProjectGrants) == 0 {
+	if access.All || len(access.Grants) > 0 || len(key.NamespaceGrants) == 0 {
 		return false
 	}
-	for _, grant := range key.ProjectGrants {
-		if project, ok := m.projects[grant.ProjectID]; !ok || project.Role != auth.RoleManager {
+	for _, grant := range key.NamespaceGrants {
+		if project, ok := m.projects[grant.NamespaceID]; !ok || project.Role != auth.RoleManager {
 			return false
 		}
 	}
@@ -96,7 +96,7 @@ func (m *apiKeyManager) managesAccount(account *auth.ServiceAccount) bool {
 	return m.manages(&auth.APIKey{
 		AttributionClass: auth.APIKeyAttributionServiceAccount,
 		WorkspaceAccess:  account.WorkspaceAccess,
-		ProjectGrants:    account.ProjectGrants,
+		NamespaceGrants:  account.NamespaceGrants,
 	})
 }
 
@@ -130,12 +130,12 @@ func (m *apiKeyManager) checkAccountChange(
 
 // projectGrants resolves the project names of grants. A project the caller
 // cannot see is reported as one that does not exist.
-func (m *apiKeyManager) projectGrants(grants []api.ProjectGrant) ([]auth.ProjectGrant, error) {
+func (m *apiKeyManager) projectGrants(grants []api.ProjectGrant) ([]auth.NamespaceGrant, error) {
 	idsByName := make(map[string]string, len(m.projects))
 	for id, access := range m.projects {
-		idsByName[strings.ToLower(access.Project.Name)] = id
+		idsByName[strings.ToLower(access.Namespace.Name)] = id
 	}
-	resolved := make([]auth.ProjectGrant, 0, len(grants))
+	resolved := make([]auth.NamespaceGrant, 0, len(grants))
 	for _, grant := range grants {
 		role, err := auth.ParseRole(string(grant.Role))
 		if err != nil {
@@ -145,7 +145,7 @@ func (m *apiKeyManager) projectGrants(grants []api.ProjectGrant) ([]auth.Project
 		if !ok {
 			return nil, badProjectGrantError(fmt.Sprintf("Project %q not found", grant.Project))
 		}
-		resolved = append(resolved, auth.ProjectGrant{ProjectID: id, Role: role})
+		resolved = append(resolved, auth.NamespaceGrant{NamespaceID: id, Role: role})
 	}
 	return resolved, nil
 }
@@ -153,9 +153,9 @@ func (m *apiKeyManager) projectGrants(grants []api.ProjectGrant) ([]auth.Project
 // keepFallback marks each of grants that current holds unchanged as a
 // Fallback grant as one still, since the API shows no such mark and an
 // update resends the grants it leaves as they are.
-func keepFallback(grants, current []auth.ProjectGrant) {
+func keepFallback(grants, current []auth.NamespaceGrant) {
 	for i, grant := range grants {
-		if slices.Contains(current, auth.ProjectGrant{ProjectID: grant.ProjectID, Role: grant.Role, Fallback: true}) {
+		if slices.Contains(current, auth.NamespaceGrant{NamespaceID: grant.NamespaceID, Role: grant.Role, Fallback: true}) {
 			grants[i].Fallback = true
 		}
 	}
@@ -165,7 +165,7 @@ func keepFallback(grants, current []auth.ProjectGrant) {
 // deleting or no longer registered. Call it holding apiKeyWriteMu, which a
 // project delete holds while it removes the project's grants, so a grant
 // written after that removal cannot outlive the project.
-func (a *API) refuseGrantsOnDeleting(ctx context.Context, grants []auth.ProjectGrant) error {
+func (a *API) refuseGrantsOnDeleting(ctx context.Context, grants []auth.NamespaceGrant) error {
 	if len(grants) == 0 || a.projectAccess == nil {
 		return nil
 	}
@@ -174,14 +174,14 @@ func (a *API) refuseGrantsOnDeleting(ctx context.Context, grants []auth.ProjectG
 		return fmt.Errorf("list projects for API key grants: %w", err)
 	}
 	for _, grant := range grants {
-		i := slices.IndexFunc(registered, func(access projectaccess.Access) bool {
-			return access.Project.ID == grant.ProjectID
+		i := slices.IndexFunc(registered, func(access namespaceaccess.Access) bool {
+			return access.Namespace.ID == grant.NamespaceID
 		})
 		if i < 0 {
 			return badProjectGrantError("Project not found")
 		}
-		if registered[i].Project.Deleting {
-			return badProjectGrantError(fmt.Sprintf("Project %q is being deleted", registered[i].Project.Name))
+		if registered[i].Namespace.Deleting {
+			return badProjectGrantError(fmt.Sprintf("Project %q is being deleted", registered[i].Namespace.Name))
 		}
 	}
 	return nil
@@ -191,12 +191,12 @@ func (a *API) refuseGrantsOnDeleting(ctx context.Context, grants []auth.ProjectG
 // can see. Grants are left out while projects are off.
 func (m *apiKeyManager) toAPIKey(key *auth.APIKey) api.APIKey {
 	apiKey := toAPIKey(key)
-	apiKey.ProjectGrants = m.namedGrants(key.ProjectGrants)
+	apiKey.ProjectGrants = m.namedGrants(key.NamespaceGrants)
 	if access := key.EffectiveAccess; access != nil {
 		apiKey.EffectiveAccess = &api.APIKeyAccess{
 			Role:            api.UserRole(access.Role),
 			WorkspaceAccess: toAPIWorkspaceAccess(access.WorkspaceAccess),
-			ProjectGrants:   m.namedGrants(access.ProjectGrants),
+			ProjectGrants:   m.namedGrants(access.NamespaceGrants),
 		}
 	}
 	return apiKey
@@ -204,14 +204,14 @@ func (m *apiKeyManager) toAPIKey(key *auth.APIKey) api.APIKey {
 
 // namedGrants names the project of each of grants that the caller can see.
 // It returns nil while projects are off or when there are no grants.
-func (m *apiKeyManager) namedGrants(projectGrants []auth.ProjectGrant) *api.ProjectGrants {
+func (m *apiKeyManager) namedGrants(projectGrants []auth.NamespaceGrant) *api.ProjectGrants {
 	if m == nil || !m.projectsOn || len(projectGrants) == 0 {
 		return nil
 	}
 	grants := make(api.ProjectGrants, 0, len(projectGrants))
 	for _, grant := range projectGrants {
-		if access, ok := m.projects[grant.ProjectID]; ok {
-			grants = append(grants, api.ProjectGrant{Project: access.Project.Name, Role: api.UserRole(grant.Role)})
+		if access, ok := m.projects[grant.NamespaceID]; ok {
+			grants = append(grants, api.ProjectGrant{Project: access.Namespace.Name, Role: api.UserRole(grant.Role)})
 		}
 	}
 	return &grants

@@ -357,14 +357,18 @@ function DAGActions({
   }
 
   // Determine which buttons should be enabled based on current status
+  // A DAG that sets disabled: true gets no new run, so it can be neither
+  // started nor retried.
+  const disabled = dag?.disabled === true;
   const buttonState = {
-    enqueue: true,
+    enqueue: !disabled,
     terminate: terminateAction !== 'none',
     retry:
       Boolean(status?.dagRunId) &&
       status?.status !== Status.Running &&
       status?.status !== Status.Queued &&
-      !isWaiting,
+      !isWaiting &&
+      !disabled,
   };
 
   const restartAfterSec = getRestartAfterStopSec(dag, service);
@@ -432,32 +436,40 @@ function DAGActions({
     setIsRetryModal(true);
   };
 
+  // A disabled button takes no pointer or focus, so on a disabled DAG the
+  // wrappers of Start and Retry do, letting the tooltip say why.
+  const disabledReason = (
+    <I18nText text={'This DAG is disabled, so it gets no new run.'} />
+  );
+
   const startButton = (
     <Tooltip>
       <TooltipTrigger asChild>
-        <ActionButton
-          label={barStart ? 'wide' : displayMode !== 'compact'}
-          variant={
-            displayMode !== 'compact' || barStart ? 'primary' : undefined
-          }
-          icon={
-            <Play className={cn('h-4 w-4', startIconHidden && 'invisible')} />
-          }
-          aria-label={barStart ? ts('Start') : undefined}
-          disabled={!buttonState['enqueue']}
-          data-ww-action={mark('start')}
-          onClick={openStart}
-          className="cursor-pointer"
-        >
-          {/* Hidden with the icon, under the feedback of the host. */}
-          <span className={cn(startIconHidden && 'invisible')}>
-            <I18nText text={'Start'} />
-          </span>
-        </ActionButton>
+        <span tabIndex={disabled ? 0 : undefined}>
+          <ActionButton
+            label={barStart ? 'wide' : displayMode !== 'compact'}
+            variant={
+              displayMode !== 'compact' || barStart ? 'primary' : undefined
+            }
+            icon={
+              <Play className={cn('h-4 w-4', startIconHidden && 'invisible')} />
+            }
+            aria-label={barStart ? ts('Start') : undefined}
+            disabled={!buttonState['enqueue']}
+            data-ww-action={mark('start')}
+            onClick={openStart}
+            className="cursor-pointer"
+          >
+            {/* Hidden with the icon, under the feedback of the host. */}
+            <span className={cn(startIconHidden && 'invisible')}>
+              <I18nText text={'Start'} />
+            </span>
+          </ActionButton>
+        </span>
       </TooltipTrigger>
       <TooltipContent>
         <p>
-          <I18nText text={'Start a new run'} />
+          {disabled ? disabledReason : <I18nText text={'Start a new run'} />}
         </p>
       </TooltipContent>
     </Tooltip>
@@ -502,20 +514,22 @@ function DAGActions({
   const retryButton = (
     <Tooltip>
       <TooltipTrigger asChild>
-        <ActionButton
-          label={displayMode !== 'compact'}
-          icon={<RotateCcw className="h-4 w-4" />}
-          disabled={!buttonState['retry']}
-          data-ww-action={mark('retry')}
-          onClick={() => void openRetry()}
-          className="cursor-pointer"
-        >
-          <I18nText text={'Retry'} />
-        </ActionButton>
+        <span tabIndex={disabled ? 0 : undefined}>
+          <ActionButton
+            label={displayMode !== 'compact'}
+            icon={<RotateCcw className="h-4 w-4" />}
+            disabled={!buttonState['retry']}
+            data-ww-action={mark('retry')}
+            onClick={() => void openRetry()}
+            className="cursor-pointer"
+          >
+            <I18nText text={'Retry'} />
+          </ActionButton>
+        </span>
       </TooltipTrigger>
       <TooltipContent>
         <p>
-          <I18nText text={'Retry this run'} />
+          {disabled ? disabledReason : <I18nText text={'Retry this run'} />}
         </p>
       </TooltipContent>
     </Tooltip>

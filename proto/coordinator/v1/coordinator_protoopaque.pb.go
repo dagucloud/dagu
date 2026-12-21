@@ -600,7 +600,7 @@ type PollRequest struct {
 	xxx_hidden_Labels              map[string]string      `protobuf:"bytes,3,rep,name=labels,proto3" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	xxx_hidden_ConnectionTokens    bool                   `protobuf:"varint,4,opt,name=connection_tokens,json=connectionTokens,proto3"`
 	xxx_hidden_ConnectionConsumers []string               `protobuf:"bytes,5,rep,name=connection_consumers,json=connectionConsumers,proto3"`
-	xxx_hidden_Projects            bool                   `protobuf:"varint,6,opt,name=projects,proto3"`
+	xxx_hidden_Namespaces          bool                   `protobuf:"varint,6,opt,name=namespaces,proto3"`
 	xxx_hidden_LiveRetryWithLeaf   bool                   `protobuf:"varint,9,opt,name=live_retry_with_leaf,json=liveRetryWithLeaf,proto3"`
 	unknownFields                  protoimpl.UnknownFields
 	sizeCache                      protoimpl.SizeCache
@@ -666,9 +666,9 @@ func (x *PollRequest) GetConnectionConsumers() []string {
 	return nil
 }
 
-func (x *PollRequest) GetProjects() bool {
+func (x *PollRequest) GetNamespaces() bool {
 	if x != nil {
-		return x.xxx_hidden_Projects
+		return x.xxx_hidden_Namespaces
 	}
 	return false
 }
@@ -700,8 +700,8 @@ func (x *PollRequest) SetConnectionConsumers(v []string) {
 	x.xxx_hidden_ConnectionConsumers = v
 }
 
-func (x *PollRequest) SetProjects(v bool) {
-	x.xxx_hidden_Projects = v
+func (x *PollRequest) SetNamespaces(v bool) {
+	x.xxx_hidden_Namespaces = v
 }
 
 func (x *PollRequest) SetLiveRetryWithLeaf(v bool) {
@@ -722,10 +722,10 @@ type PollRequest_builder struct {
 	// "http.request", and "secret". The worker claims only a task whose
 	// connection_consumers it all runs.
 	ConnectionConsumers []string
-	// The worker has projects on and runs the tasks of every project. A
-	// worker that sends none claims only tasks of the default project's own
+	// The worker has namespaces on and runs the tasks of every namespace. A
+	// worker that sends none claims only tasks of the default namespace's own
 	// DAGs.
-	Projects          bool
+	Namespaces        bool
 	LiveRetryWithLeaf bool
 }
 
@@ -738,18 +738,18 @@ func (b0 PollRequest_builder) Build() *PollRequest {
 	x.xxx_hidden_Labels = b.Labels
 	x.xxx_hidden_ConnectionTokens = b.ConnectionTokens
 	x.xxx_hidden_ConnectionConsumers = b.ConnectionConsumers
-	x.xxx_hidden_Projects = b.Projects
+	x.xxx_hidden_Namespaces = b.Namespaces
 	x.xxx_hidden_LiveRetryWithLeaf = b.LiveRetryWithLeaf
 	return m0
 }
 
 // Response message for polling a task.
 type PollResponse struct {
-	state               protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Task     *Task                  `protobuf:"bytes,1,opt,name=task,proto3"`
-	xxx_hidden_Projects bool                   `protobuf:"varint,2,opt,name=projects,proto3"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	state                 protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Task       *Task                  `protobuf:"bytes,1,opt,name=task,proto3"`
+	xxx_hidden_Namespaces bool                   `protobuf:"varint,2,opt,name=namespaces,proto3"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *PollResponse) Reset() {
@@ -784,9 +784,9 @@ func (x *PollResponse) GetTask() *Task {
 	return nil
 }
 
-func (x *PollResponse) GetProjects() bool {
+func (x *PollResponse) GetNamespaces() bool {
 	if x != nil {
-		return x.xxx_hidden_Projects
+		return x.xxx_hidden_Namespaces
 	}
 	return false
 }
@@ -795,8 +795,8 @@ func (x *PollResponse) SetTask(v *Task) {
 	x.xxx_hidden_Task = v
 }
 
-func (x *PollResponse) SetProjects(v bool) {
-	x.xxx_hidden_Projects = v
+func (x *PollResponse) SetNamespaces(v bool) {
+	x.xxx_hidden_Namespaces = v
 }
 
 func (x *PollResponse) HasTask() bool {
@@ -814,10 +814,10 @@ type PollResponse_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	Task *Task
-	// The coordinator has projects on and serves the tasks of every project.
-	// A worker with projects on takes no task from a coordinator that sends
+	// The coordinator has namespaces on and serves the tasks of every namespace.
+	// A worker with namespaces on takes no task from a coordinator that sends
 	// none.
-	Projects bool
+	Namespaces bool
 }
 
 func (b0 PollResponse_builder) Build() *PollResponse {
@@ -825,7 +825,7 @@ func (b0 PollResponse_builder) Build() *PollResponse {
 	b, x := &b0, m0
 	_, _ = b, x
 	x.xxx_hidden_Task = b.Task
-	x.xxx_hidden_Projects = b.Projects
+	x.xxx_hidden_Namespaces = b.Namespaces
 	return m0
 }
 
@@ -1009,7 +1009,7 @@ type Task struct {
 	xxx_hidden_NodeStep                   string                 `protobuf:"bytes,49,opt,name=node_step,json=nodeStep,proto3"`
 	xxx_hidden_NeedsConnectionTokens      bool                   `protobuf:"varint,50,opt,name=needs_connection_tokens,json=needsConnectionTokens,proto3"`
 	xxx_hidden_ConnectionConsumers        []string               `protobuf:"bytes,51,rep,name=connection_consumers,json=connectionConsumers,proto3"`
-	xxx_hidden_Project                    *ProjectScope          `protobuf:"bytes,52,opt,name=project,proto3"`
+	xxx_hidden_Namespace                  *NamespaceScope        `protobuf:"bytes,52,opt,name=namespace,proto3"`
 	xxx_hidden_SkillsJson                 string                 `protobuf:"bytes,53,opt,name=skills_json,json=skillsJson,proto3"`
 	xxx_hidden_ParentSecrets              []string               `protobuf:"bytes,55,rep,name=parent_secrets,json=parentSecrets,proto3"`
 	xxx_hidden_AgentRun                   bool                   `protobuf:"varint,56,opt,name=agent_run,json=agentRun,proto3"`
@@ -1398,9 +1398,9 @@ func (x *Task) GetConnectionConsumers() []string {
 	return nil
 }
 
-func (x *Task) GetProject() *ProjectScope {
+func (x *Task) GetNamespace() *NamespaceScope {
 	if x != nil {
-		return x.xxx_hidden_Project
+		return x.xxx_hidden_Namespace
 	}
 	return nil
 }
@@ -1634,8 +1634,8 @@ func (x *Task) SetConnectionConsumers(v []string) {
 	x.xxx_hidden_ConnectionConsumers = v
 }
 
-func (x *Task) SetProject(v *ProjectScope) {
-	x.xxx_hidden_Project = v
+func (x *Task) SetNamespace(v *NamespaceScope) {
+	x.xxx_hidden_Namespace = v
 }
 
 func (x *Task) SetSkillsJson(v string) {
@@ -1668,11 +1668,11 @@ func (x *Task) HasBaseConfigWorkspace() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[1]), 37)
 }
 
-func (x *Task) HasProject() bool {
+func (x *Task) HasNamespace() bool {
 	if x == nil {
 		return false
 	}
-	return x.xxx_hidden_Project != nil
+	return x.xxx_hidden_Namespace != nil
 }
 
 func (x *Task) ClearPreviousStatus() {
@@ -1684,8 +1684,8 @@ func (x *Task) ClearBaseConfigWorkspace() {
 	x.xxx_hidden_BaseConfigWorkspace = nil
 }
 
-func (x *Task) ClearProject() {
-	x.xxx_hidden_Project = nil
+func (x *Task) ClearNamespace() {
+	x.xxx_hidden_Namespace = nil
 }
 
 type Task_builder struct {
@@ -1779,8 +1779,8 @@ type Task_builder struct {
 	// Connection consumers the definition uses, set by the coordinator, so
 	// only a worker that runs each of them claims the task.
 	ConnectionConsumers []string
-	// Project whose run this is. Unset for the default project's own DAGs.
-	Project *ProjectScope
+	// Namespace whose run this is. Unset for the default namespace's own DAGs.
+	Namespace *NamespaceScope
 	// Skills that the steps of the definition list, as JSON: the snapshot the
 	// run received when it was admitted. Empty when no step lists a skill.
 	SkillsJson string
@@ -1855,7 +1855,7 @@ func (b0 Task_builder) Build() *Task {
 	x.xxx_hidden_NodeStep = b.NodeStep
 	x.xxx_hidden_NeedsConnectionTokens = b.NeedsConnectionTokens
 	x.xxx_hidden_ConnectionConsumers = b.ConnectionConsumers
-	x.xxx_hidden_Project = b.Project
+	x.xxx_hidden_Namespace = b.Namespace
 	x.xxx_hidden_SkillsJson = b.SkillsJson
 	x.xxx_hidden_ParentSecrets = b.ParentSecrets
 	x.xxx_hidden_AgentRun = b.AgentRun
@@ -1863,31 +1863,31 @@ func (b0 Task_builder) Build() *Task {
 	return m0
 }
 
-// ProjectScope addresses the runs of one project: those of its own DAGs, or
+// NamespaceScope addresses the runs of one namespace: those of its own DAGs, or
 // those of the library DAGs that run in it. A call that carries none
-// addresses the runs of the default project's own DAGs.
-type ProjectScope struct {
-	state                protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_ProjectId string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3"`
-	xxx_hidden_Library   bool                   `protobuf:"varint,2,opt,name=library,proto3"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+// addresses the runs of the default namespace's own DAGs.
+type NamespaceScope struct {
+	state                  protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_NamespaceId string                 `protobuf:"bytes,1,opt,name=namespace_id,json=namespaceId,proto3"`
+	xxx_hidden_Library     bool                   `protobuf:"varint,2,opt,name=library,proto3"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
-func (x *ProjectScope) Reset() {
-	*x = ProjectScope{}
+func (x *NamespaceScope) Reset() {
+	*x = NamespaceScope{}
 	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *ProjectScope) String() string {
+func (x *NamespaceScope) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*ProjectScope) ProtoMessage() {}
+func (*NamespaceScope) ProtoMessage() {}
 
-func (x *ProjectScope) ProtoReflect() protoreflect.Message {
+func (x *NamespaceScope) ProtoReflect() protoreflect.Message {
 	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -1899,47 +1899,47 @@ func (x *ProjectScope) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-func (x *ProjectScope) GetProjectId() string {
+func (x *NamespaceScope) GetNamespaceId() string {
 	if x != nil {
-		return x.xxx_hidden_ProjectId
+		return x.xxx_hidden_NamespaceId
 	}
 	return ""
 }
 
-func (x *ProjectScope) GetLibrary() bool {
+func (x *NamespaceScope) GetLibrary() bool {
 	if x != nil {
 		return x.xxx_hidden_Library
 	}
 	return false
 }
 
-func (x *ProjectScope) SetProjectId(v string) {
-	x.xxx_hidden_ProjectId = v
+func (x *NamespaceScope) SetNamespaceId(v string) {
+	x.xxx_hidden_NamespaceId = v
 }
 
-func (x *ProjectScope) SetLibrary(v bool) {
+func (x *NamespaceScope) SetLibrary(v bool) {
 	x.xxx_hidden_Library = v
 }
 
-type ProjectScope_builder struct {
+type NamespaceScope_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	ProjectId string
-	Library   bool
+	NamespaceId string
+	Library     bool
 }
 
-func (b0 ProjectScope_builder) Build() *ProjectScope {
-	m0 := &ProjectScope{}
+func (b0 NamespaceScope_builder) Build() *NamespaceScope {
+	m0 := &NamespaceScope{}
 	b, x := &b0, m0
 	_, _ = b, x
-	x.xxx_hidden_ProjectId = b.ProjectId
+	x.xxx_hidden_NamespaceId = b.NamespaceId
 	x.xxx_hidden_Library = b.Library
 	return m0
 }
 
 // CallerAttempt names the distributed attempt a worker's call acts for. A
-// call for another project than the default one must name it, and the
-// worker must hold the attempt's lease in that project.
+// call for another namespace than the default one must name it, and the
+// worker must hold the attempt's lease in that namespace.
 type CallerAttempt struct {
 	state                 protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_WorkerId   string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3"`
@@ -2071,11 +2071,11 @@ func (b0 GetWorkersRequest_builder) Build() *GetWorkersRequest {
 
 // Response message for getting workers.
 type GetWorkersResponse struct {
-	state               protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Workers  *[]*WorkerInfo         `protobuf:"bytes,1,rep,name=workers,proto3"`
-	xxx_hidden_Projects bool                   `protobuf:"varint,2,opt,name=projects,proto3"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	state                 protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Workers    *[]*WorkerInfo         `protobuf:"bytes,1,rep,name=workers,proto3"`
+	xxx_hidden_Namespaces bool                   `protobuf:"varint,2,opt,name=namespaces,proto3"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *GetWorkersResponse) Reset() {
@@ -2112,9 +2112,9 @@ func (x *GetWorkersResponse) GetWorkers() []*WorkerInfo {
 	return nil
 }
 
-func (x *GetWorkersResponse) GetProjects() bool {
+func (x *GetWorkersResponse) GetNamespaces() bool {
 	if x != nil {
-		return x.xxx_hidden_Projects
+		return x.xxx_hidden_Namespaces
 	}
 	return false
 }
@@ -2123,15 +2123,15 @@ func (x *GetWorkersResponse) SetWorkers(v []*WorkerInfo) {
 	x.xxx_hidden_Workers = &v
 }
 
-func (x *GetWorkersResponse) SetProjects(v bool) {
-	x.xxx_hidden_Projects = v
+func (x *GetWorkersResponse) SetNamespaces(v bool) {
+	x.xxx_hidden_Namespaces = v
 }
 
 type GetWorkersResponse_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	Workers  []*WorkerInfo
-	Projects bool
+	Workers    []*WorkerInfo
+	Namespaces bool
 }
 
 func (b0 GetWorkersResponse_builder) Build() *GetWorkersResponse {
@@ -2139,32 +2139,32 @@ func (b0 GetWorkersResponse_builder) Build() *GetWorkersResponse {
 	b, x := &b0, m0
 	_, _ = b, x
 	x.xxx_hidden_Workers = &b.Workers
-	x.xxx_hidden_Projects = b.Projects
+	x.xxx_hidden_Namespaces = b.Namespaces
 	return m0
 }
 
 // Information about a worker and its pollers.
 type WorkerInfo struct {
-	state                         protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_WorkerId           string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3"`
-	xxx_hidden_PollerId           string                 `protobuf:"bytes,2,opt,name=poller_id,json=pollerId,proto3"`
-	xxx_hidden_Labels             map[string]string      `protobuf:"bytes,3,rep,name=labels,proto3" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	xxx_hidden_ConnectedAt        int64                  `protobuf:"varint,4,opt,name=connected_at,json=connectedAt,proto3"`
-	xxx_hidden_TotalPollers       int32                  `protobuf:"varint,5,opt,name=total_pollers,json=totalPollers,proto3"`
-	xxx_hidden_BusyPollers        int32                  `protobuf:"varint,6,opt,name=busy_pollers,json=busyPollers,proto3"`
-	xxx_hidden_RunningTasks       *[]*RunningTask        `protobuf:"bytes,7,rep,name=running_tasks,json=runningTasks,proto3"`
-	xxx_hidden_LastHeartbeatAt    int64                  `protobuf:"varint,8,opt,name=last_heartbeat_at,json=lastHeartbeatAt,proto3"`
-	xxx_hidden_HealthStatus       WorkerHealthStatus     `protobuf:"varint,9,opt,name=health_status,json=healthStatus,proto3,enum=coordinator.v1.WorkerHealthStatus"`
-	xxx_hidden_Version            string                 `protobuf:"bytes,10,opt,name=version,proto3"`
-	xxx_hidden_Connection         WorkerConnection       `protobuf:"varint,11,opt,name=connection,proto3,enum=coordinator.v1.WorkerConnection"`
-	xxx_hidden_PlaintextReason    string                 `protobuf:"bytes,12,opt,name=plaintext_reason,json=plaintextReason,proto3"`
-	xxx_hidden_Environment        HostEnvironment        `protobuf:"varint,13,opt,name=environment,proto3,enum=coordinator.v1.HostEnvironment"`
-	xxx_hidden_CertificateId      string                 `protobuf:"bytes,14,opt,name=certificate_id,json=certificateId,proto3"`
-	xxx_hidden_InviteId           string                 `protobuf:"bytes,15,opt,name=invite_id,json=inviteId,proto3"`
-	xxx_hidden_Removing           bool                   `protobuf:"varint,16,opt,name=removing,proto3"`
-	xxx_hidden_DefaultProjectOnly bool                   `protobuf:"varint,17,opt,name=default_project_only,json=defaultProjectOnly,proto3"`
-	unknownFields                 protoimpl.UnknownFields
-	sizeCache                     protoimpl.SizeCache
+	state                           protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_WorkerId             string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3"`
+	xxx_hidden_PollerId             string                 `protobuf:"bytes,2,opt,name=poller_id,json=pollerId,proto3"`
+	xxx_hidden_Labels               map[string]string      `protobuf:"bytes,3,rep,name=labels,proto3" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	xxx_hidden_ConnectedAt          int64                  `protobuf:"varint,4,opt,name=connected_at,json=connectedAt,proto3"`
+	xxx_hidden_TotalPollers         int32                  `protobuf:"varint,5,opt,name=total_pollers,json=totalPollers,proto3"`
+	xxx_hidden_BusyPollers          int32                  `protobuf:"varint,6,opt,name=busy_pollers,json=busyPollers,proto3"`
+	xxx_hidden_RunningTasks         *[]*RunningTask        `protobuf:"bytes,7,rep,name=running_tasks,json=runningTasks,proto3"`
+	xxx_hidden_LastHeartbeatAt      int64                  `protobuf:"varint,8,opt,name=last_heartbeat_at,json=lastHeartbeatAt,proto3"`
+	xxx_hidden_HealthStatus         WorkerHealthStatus     `protobuf:"varint,9,opt,name=health_status,json=healthStatus,proto3,enum=coordinator.v1.WorkerHealthStatus"`
+	xxx_hidden_Version              string                 `protobuf:"bytes,10,opt,name=version,proto3"`
+	xxx_hidden_Connection           WorkerConnection       `protobuf:"varint,11,opt,name=connection,proto3,enum=coordinator.v1.WorkerConnection"`
+	xxx_hidden_PlaintextReason      string                 `protobuf:"bytes,12,opt,name=plaintext_reason,json=plaintextReason,proto3"`
+	xxx_hidden_Environment          HostEnvironment        `protobuf:"varint,13,opt,name=environment,proto3,enum=coordinator.v1.HostEnvironment"`
+	xxx_hidden_CertificateId        string                 `protobuf:"bytes,14,opt,name=certificate_id,json=certificateId,proto3"`
+	xxx_hidden_InviteId             string                 `protobuf:"bytes,15,opt,name=invite_id,json=inviteId,proto3"`
+	xxx_hidden_Removing             bool                   `protobuf:"varint,16,opt,name=removing,proto3"`
+	xxx_hidden_DefaultNamespaceOnly bool                   `protobuf:"varint,17,opt,name=default_namespace_only,json=defaultNamespaceOnly,proto3"`
+	unknownFields                   protoimpl.UnknownFields
+	sizeCache                       protoimpl.SizeCache
 }
 
 func (x *WorkerInfo) Reset() {
@@ -2306,9 +2306,9 @@ func (x *WorkerInfo) GetRemoving() bool {
 	return false
 }
 
-func (x *WorkerInfo) GetDefaultProjectOnly() bool {
+func (x *WorkerInfo) GetDefaultNamespaceOnly() bool {
 	if x != nil {
-		return x.xxx_hidden_DefaultProjectOnly
+		return x.xxx_hidden_DefaultNamespaceOnly
 	}
 	return false
 }
@@ -2377,8 +2377,8 @@ func (x *WorkerInfo) SetRemoving(v bool) {
 	x.xxx_hidden_Removing = v
 }
 
-func (x *WorkerInfo) SetDefaultProjectOnly(v bool) {
-	x.xxx_hidden_DefaultProjectOnly = v
+func (x *WorkerInfo) SetDefaultNamespaceOnly(v bool) {
+	x.xxx_hidden_DefaultNamespaceOnly = v
 }
 
 type WorkerInfo_builder struct {
@@ -2408,10 +2408,10 @@ type WorkerInfo_builder struct {
 	InviteId      string
 	// True while the worker's certificate is removing.
 	Removing bool
-	// True when the coordinator has projects on and the worker's last
+	// True when the coordinator has namespaces on and the worker's last
 	// heartbeat did not say it has, so it gets only tasks of the default
-	// project's own DAGs.
-	DefaultProjectOnly bool
+	// namespace's own DAGs.
+	DefaultNamespaceOnly bool
 }
 
 func (b0 WorkerInfo_builder) Build() *WorkerInfo {
@@ -2434,7 +2434,7 @@ func (b0 WorkerInfo_builder) Build() *WorkerInfo {
 	x.xxx_hidden_CertificateId = b.CertificateId
 	x.xxx_hidden_InviteId = b.InviteId
 	x.xxx_hidden_Removing = b.Removing
-	x.xxx_hidden_DefaultProjectOnly = b.DefaultProjectOnly
+	x.xxx_hidden_DefaultNamespaceOnly = b.DefaultNamespaceOnly
 	return m0
 }
 
@@ -2638,7 +2638,7 @@ type HeartbeatRequest struct {
 	xxx_hidden_ConnectionTokens    bool                   `protobuf:"varint,7,opt,name=connection_tokens,json=connectionTokens,proto3"`
 	xxx_hidden_Environment         HostEnvironment        `protobuf:"varint,8,opt,name=environment,proto3,enum=coordinator.v1.HostEnvironment"`
 	xxx_hidden_ConnectionConsumers []string               `protobuf:"bytes,9,rep,name=connection_consumers,json=connectionConsumers,proto3"`
-	xxx_hidden_Projects            bool                   `protobuf:"varint,10,opt,name=projects,proto3"`
+	xxx_hidden_Namespaces          bool                   `protobuf:"varint,10,opt,name=namespaces,proto3"`
 	xxx_hidden_LiveRetryWithLeaf   bool                   `protobuf:"varint,14,opt,name=live_retry_with_leaf,json=liveRetryWithLeaf,proto3"`
 	unknownFields                  protoimpl.UnknownFields
 	sizeCache                      protoimpl.SizeCache
@@ -2732,9 +2732,9 @@ func (x *HeartbeatRequest) GetConnectionConsumers() []string {
 	return nil
 }
 
-func (x *HeartbeatRequest) GetProjects() bool {
+func (x *HeartbeatRequest) GetNamespaces() bool {
 	if x != nil {
-		return x.xxx_hidden_Projects
+		return x.xxx_hidden_Namespaces
 	}
 	return false
 }
@@ -2782,8 +2782,8 @@ func (x *HeartbeatRequest) SetConnectionConsumers(v []string) {
 	x.xxx_hidden_ConnectionConsumers = v
 }
 
-func (x *HeartbeatRequest) SetProjects(v bool) {
-	x.xxx_hidden_Projects = v
+func (x *HeartbeatRequest) SetNamespaces(v bool) {
+	x.xxx_hidden_Namespaces = v
 }
 
 func (x *HeartbeatRequest) SetLiveRetryWithLeaf(v bool) {
@@ -2824,7 +2824,7 @@ type HeartbeatRequest_builder struct {
 	ConnectionTokens    bool
 	Environment         HostEnvironment
 	ConnectionConsumers []string
-	Projects            bool
+	Namespaces          bool
 	LiveRetryWithLeaf   bool
 }
 
@@ -2841,7 +2841,7 @@ func (b0 HeartbeatRequest_builder) Build() *HeartbeatRequest {
 	x.xxx_hidden_ConnectionTokens = b.ConnectionTokens
 	x.xxx_hidden_Environment = b.Environment
 	x.xxx_hidden_ConnectionConsumers = b.ConnectionConsumers
-	x.xxx_hidden_Projects = b.Projects
+	x.xxx_hidden_Namespaces = b.Namespaces
 	x.xxx_hidden_LiveRetryWithLeaf = b.LiveRetryWithLeaf
 	return m0
 }
@@ -3305,7 +3305,7 @@ func (b0 MachineLoad_builder) Build() *MachineLoad {
 type HeartbeatResponse struct {
 	state                    protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_CancelledRuns *[]*CancelledRun       `protobuf:"bytes,1,rep,name=cancelled_runs,json=cancelledRuns,proto3"`
-	xxx_hidden_Projects      bool                   `protobuf:"varint,2,opt,name=projects,proto3"`
+	xxx_hidden_Namespaces    bool                   `protobuf:"varint,2,opt,name=namespaces,proto3"`
 	xxx_hidden_LiveRetries   *[]*LiveRetryOffer     `protobuf:"bytes,3,rep,name=live_retries,json=liveRetries,proto3"`
 	unknownFields            protoimpl.UnknownFields
 	sizeCache                protoimpl.SizeCache
@@ -3345,9 +3345,9 @@ func (x *HeartbeatResponse) GetCancelledRuns() []*CancelledRun {
 	return nil
 }
 
-func (x *HeartbeatResponse) GetProjects() bool {
+func (x *HeartbeatResponse) GetNamespaces() bool {
 	if x != nil {
-		return x.xxx_hidden_Projects
+		return x.xxx_hidden_Namespaces
 	}
 	return false
 }
@@ -3365,8 +3365,8 @@ func (x *HeartbeatResponse) SetCancelledRuns(v []*CancelledRun) {
 	x.xxx_hidden_CancelledRuns = &v
 }
 
-func (x *HeartbeatResponse) SetProjects(v bool) {
-	x.xxx_hidden_Projects = v
+func (x *HeartbeatResponse) SetNamespaces(v bool) {
+	x.xxx_hidden_Namespaces = v
 }
 
 func (x *HeartbeatResponse) SetLiveRetries(v []*LiveRetryOffer) {
@@ -3379,7 +3379,7 @@ type HeartbeatResponse_builder struct {
 	// List of DAG runs that should be cancelled by the worker.
 	// Workers check this on each heartbeat and cancel matching running tasks.
 	CancelledRuns []*CancelledRun
-	Projects      bool
+	Namespaces    bool
 	LiveRetries   []*LiveRetryOffer
 }
 
@@ -3388,7 +3388,7 @@ func (b0 HeartbeatResponse_builder) Build() *HeartbeatResponse {
 	b, x := &b0, m0
 	_, _ = b, x
 	x.xxx_hidden_CancelledRuns = &b.CancelledRuns
-	x.xxx_hidden_Projects = b.Projects
+	x.xxx_hidden_Namespaces = b.Namespaces
 	x.xxx_hidden_LiveRetries = &b.LiveRetries
 	return m0
 }
@@ -3617,7 +3617,7 @@ type ClaimAgentSessionCleanupResponse struct {
 	xxx_hidden_OwnerCoordinatorId   string                 `protobuf:"bytes,7,opt,name=owner_coordinator_id,json=ownerCoordinatorId,proto3"`
 	xxx_hidden_OwnerCoordinatorHost string                 `protobuf:"bytes,8,opt,name=owner_coordinator_host,json=ownerCoordinatorHost,proto3"`
 	xxx_hidden_OwnerCoordinatorPort int32                  `protobuf:"varint,9,opt,name=owner_coordinator_port,json=ownerCoordinatorPort,proto3"`
-	xxx_hidden_Project              *ProjectScope          `protobuf:"bytes,10,opt,name=project,proto3"`
+	xxx_hidden_Namespace            *NamespaceScope        `protobuf:"bytes,10,opt,name=namespace,proto3"`
 	unknownFields                   protoimpl.UnknownFields
 	sizeCache                       protoimpl.SizeCache
 }
@@ -3710,9 +3710,9 @@ func (x *ClaimAgentSessionCleanupResponse) GetOwnerCoordinatorPort() int32 {
 	return 0
 }
 
-func (x *ClaimAgentSessionCleanupResponse) GetProject() *ProjectScope {
+func (x *ClaimAgentSessionCleanupResponse) GetNamespace() *NamespaceScope {
 	if x != nil {
-		return x.xxx_hidden_Project
+		return x.xxx_hidden_Namespace
 	}
 	return nil
 }
@@ -3753,19 +3753,19 @@ func (x *ClaimAgentSessionCleanupResponse) SetOwnerCoordinatorPort(v int32) {
 	x.xxx_hidden_OwnerCoordinatorPort = v
 }
 
-func (x *ClaimAgentSessionCleanupResponse) SetProject(v *ProjectScope) {
-	x.xxx_hidden_Project = v
+func (x *ClaimAgentSessionCleanupResponse) SetNamespace(v *NamespaceScope) {
+	x.xxx_hidden_Namespace = v
 }
 
-func (x *ClaimAgentSessionCleanupResponse) HasProject() bool {
+func (x *ClaimAgentSessionCleanupResponse) HasNamespace() bool {
 	if x == nil {
 		return false
 	}
-	return x.xxx_hidden_Project != nil
+	return x.xxx_hidden_Namespace != nil
 }
 
-func (x *ClaimAgentSessionCleanupResponse) ClearProject() {
-	x.xxx_hidden_Project = nil
+func (x *ClaimAgentSessionCleanupResponse) ClearNamespace() {
+	x.xxx_hidden_Namespace = nil
 }
 
 type ClaimAgentSessionCleanupResponse_builder struct {
@@ -3780,7 +3780,7 @@ type ClaimAgentSessionCleanupResponse_builder struct {
 	OwnerCoordinatorId   string
 	OwnerCoordinatorHost string
 	OwnerCoordinatorPort int32
-	Project              *ProjectScope
+	Namespace            *NamespaceScope
 }
 
 func (b0 ClaimAgentSessionCleanupResponse_builder) Build() *ClaimAgentSessionCleanupResponse {
@@ -3796,7 +3796,7 @@ func (b0 ClaimAgentSessionCleanupResponse_builder) Build() *ClaimAgentSessionCle
 	x.xxx_hidden_OwnerCoordinatorId = b.OwnerCoordinatorId
 	x.xxx_hidden_OwnerCoordinatorHost = b.OwnerCoordinatorHost
 	x.xxx_hidden_OwnerCoordinatorPort = b.OwnerCoordinatorPort
-	x.xxx_hidden_Project = b.Project
+	x.xxx_hidden_Namespace = b.Namespace
 	return m0
 }
 
@@ -3806,7 +3806,7 @@ type CompleteAgentSessionCleanupRequest struct {
 	xxx_hidden_JobId      string                 `protobuf:"bytes,2,opt,name=job_id,json=jobId,proto3"`
 	xxx_hidden_ClaimToken string                 `protobuf:"bytes,3,opt,name=claim_token,json=claimToken,proto3"`
 	xxx_hidden_Error      string                 `protobuf:"bytes,4,opt,name=error,proto3"`
-	xxx_hidden_Project    *ProjectScope          `protobuf:"bytes,5,opt,name=project,proto3"`
+	xxx_hidden_Namespace  *NamespaceScope        `protobuf:"bytes,5,opt,name=namespace,proto3"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -3864,9 +3864,9 @@ func (x *CompleteAgentSessionCleanupRequest) GetError() string {
 	return ""
 }
 
-func (x *CompleteAgentSessionCleanupRequest) GetProject() *ProjectScope {
+func (x *CompleteAgentSessionCleanupRequest) GetNamespace() *NamespaceScope {
 	if x != nil {
-		return x.xxx_hidden_Project
+		return x.xxx_hidden_Namespace
 	}
 	return nil
 }
@@ -3887,19 +3887,19 @@ func (x *CompleteAgentSessionCleanupRequest) SetError(v string) {
 	x.xxx_hidden_Error = v
 }
 
-func (x *CompleteAgentSessionCleanupRequest) SetProject(v *ProjectScope) {
-	x.xxx_hidden_Project = v
+func (x *CompleteAgentSessionCleanupRequest) SetNamespace(v *NamespaceScope) {
+	x.xxx_hidden_Namespace = v
 }
 
-func (x *CompleteAgentSessionCleanupRequest) HasProject() bool {
+func (x *CompleteAgentSessionCleanupRequest) HasNamespace() bool {
 	if x == nil {
 		return false
 	}
-	return x.xxx_hidden_Project != nil
+	return x.xxx_hidden_Namespace != nil
 }
 
-func (x *CompleteAgentSessionCleanupRequest) ClearProject() {
-	x.xxx_hidden_Project = nil
+func (x *CompleteAgentSessionCleanupRequest) ClearNamespace() {
+	x.xxx_hidden_Namespace = nil
 }
 
 type CompleteAgentSessionCleanupRequest_builder struct {
@@ -3909,7 +3909,7 @@ type CompleteAgentSessionCleanupRequest_builder struct {
 	JobId      string
 	ClaimToken string
 	Error      string
-	Project    *ProjectScope
+	Namespace  *NamespaceScope
 }
 
 func (b0 CompleteAgentSessionCleanupRequest_builder) Build() *CompleteAgentSessionCleanupRequest {
@@ -3920,7 +3920,7 @@ func (b0 CompleteAgentSessionCleanupRequest_builder) Build() *CompleteAgentSessi
 	x.xxx_hidden_JobId = b.JobId
 	x.xxx_hidden_ClaimToken = b.ClaimToken
 	x.xxx_hidden_Error = b.Error
-	x.xxx_hidden_Project = b.Project
+	x.xxx_hidden_Namespace = b.Namespace
 	return m0
 }
 
@@ -4287,13 +4287,14 @@ func (b0 LiveRetryOffer_builder) Build() *LiveRetryOffer {
 }
 
 type TransitionLiveRetryRequest struct {
-	state               protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_WorkerId string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3"`
-	xxx_hidden_Offer    *LiveRetryOffer        `protobuf:"bytes,2,opt,name=offer,proto3"`
-	xxx_hidden_Decision LiveRetryDecision      `protobuf:"varint,3,opt,name=decision,proto3,enum=coordinator.v1.LiveRetryDecision"`
-	xxx_hidden_Reason   string                 `protobuf:"bytes,4,opt,name=reason,proto3"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	state                 protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_WorkerId   string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3"`
+	xxx_hidden_Offer      *LiveRetryOffer        `protobuf:"bytes,2,opt,name=offer,proto3"`
+	xxx_hidden_Decision   LiveRetryDecision      `protobuf:"varint,3,opt,name=decision,proto3,enum=coordinator.v1.LiveRetryDecision"`
+	xxx_hidden_Reason     string                 `protobuf:"bytes,4,opt,name=reason,proto3"`
+	xxx_hidden_ClaimToken string                 `protobuf:"bytes,5,opt,name=claim_token,json=claimToken,proto3"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *TransitionLiveRetryRequest) Reset() {
@@ -4349,6 +4350,13 @@ func (x *TransitionLiveRetryRequest) GetReason() string {
 	return ""
 }
 
+func (x *TransitionLiveRetryRequest) GetClaimToken() string {
+	if x != nil {
+		return x.xxx_hidden_ClaimToken
+	}
+	return ""
+}
+
 func (x *TransitionLiveRetryRequest) SetWorkerId(v string) {
 	x.xxx_hidden_WorkerId = v
 }
@@ -4365,6 +4373,10 @@ func (x *TransitionLiveRetryRequest) SetReason(v string) {
 	x.xxx_hidden_Reason = v
 }
 
+func (x *TransitionLiveRetryRequest) SetClaimToken(v string) {
+	x.xxx_hidden_ClaimToken = v
+}
+
 func (x *TransitionLiveRetryRequest) HasOffer() bool {
 	if x == nil {
 		return false
@@ -4379,10 +4391,11 @@ func (x *TransitionLiveRetryRequest) ClearOffer() {
 type TransitionLiveRetryRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	WorkerId string
-	Offer    *LiveRetryOffer
-	Decision LiveRetryDecision
-	Reason   string
+	WorkerId   string
+	Offer      *LiveRetryOffer
+	Decision   LiveRetryDecision
+	Reason     string
+	ClaimToken string
 }
 
 func (b0 TransitionLiveRetryRequest_builder) Build() *TransitionLiveRetryRequest {
@@ -4393,6 +4406,7 @@ func (b0 TransitionLiveRetryRequest_builder) Build() *TransitionLiveRetryRequest
 	x.xxx_hidden_Offer = b.Offer
 	x.xxx_hidden_Decision = b.Decision
 	x.xxx_hidden_Reason = b.Reason
+	x.xxx_hidden_ClaimToken = b.ClaimToken
 	return m0
 }
 
@@ -4605,18 +4619,19 @@ func (b0 WorkerStats_builder) Build() *WorkerStats {
 
 // Information about a running task.
 type RunningTask struct {
-	state                       protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_DagRunId         string                 `protobuf:"bytes,1,opt,name=dag_run_id,json=dagRunId,proto3"`
-	xxx_hidden_DagName          string                 `protobuf:"bytes,2,opt,name=dag_name,json=dagName,proto3"`
-	xxx_hidden_StartedAt        int64                  `protobuf:"varint,3,opt,name=started_at,json=startedAt,proto3"`
-	xxx_hidden_RootDagRunName   string                 `protobuf:"bytes,4,opt,name=root_dag_run_name,json=rootDagRunName,proto3"`
-	xxx_hidden_RootDagRunId     string                 `protobuf:"bytes,5,opt,name=root_dag_run_id,json=rootDagRunId,proto3"`
-	xxx_hidden_ParentDagRunName string                 `protobuf:"bytes,6,opt,name=parent_dag_run_name,json=parentDagRunName,proto3"`
-	xxx_hidden_ParentDagRunId   string                 `protobuf:"bytes,7,opt,name=parent_dag_run_id,json=parentDagRunId,proto3"`
-	xxx_hidden_AttemptKey       string                 `protobuf:"bytes,8,opt,name=attempt_key,json=attemptKey,proto3"`
-	xxx_hidden_Project          *ProjectScope          `protobuf:"bytes,9,opt,name=project,proto3"`
-	unknownFields               protoimpl.UnknownFields
-	sizeCache                   protoimpl.SizeCache
+	state                          protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_DagRunId            string                 `protobuf:"bytes,1,opt,name=dag_run_id,json=dagRunId,proto3"`
+	xxx_hidden_DagName             string                 `protobuf:"bytes,2,opt,name=dag_name,json=dagName,proto3"`
+	xxx_hidden_StartedAt           int64                  `protobuf:"varint,3,opt,name=started_at,json=startedAt,proto3"`
+	xxx_hidden_RootDagRunName      string                 `protobuf:"bytes,4,opt,name=root_dag_run_name,json=rootDagRunName,proto3"`
+	xxx_hidden_RootDagRunId        string                 `protobuf:"bytes,5,opt,name=root_dag_run_id,json=rootDagRunId,proto3"`
+	xxx_hidden_ParentDagRunName    string                 `protobuf:"bytes,6,opt,name=parent_dag_run_name,json=parentDagRunName,proto3"`
+	xxx_hidden_ParentDagRunId      string                 `protobuf:"bytes,7,opt,name=parent_dag_run_id,json=parentDagRunId,proto3"`
+	xxx_hidden_AttemptKey          string                 `protobuf:"bytes,8,opt,name=attempt_key,json=attemptKey,proto3"`
+	xxx_hidden_Namespace           *NamespaceScope        `protobuf:"bytes,9,opt,name=namespace,proto3"`
+	xxx_hidden_LiveRetryClaimToken string                 `protobuf:"bytes,10,opt,name=live_retry_claim_token,json=liveRetryClaimToken,proto3"`
+	unknownFields                  protoimpl.UnknownFields
+	sizeCache                      protoimpl.SizeCache
 }
 
 func (x *RunningTask) Reset() {
@@ -4700,11 +4715,18 @@ func (x *RunningTask) GetAttemptKey() string {
 	return ""
 }
 
-func (x *RunningTask) GetProject() *ProjectScope {
+func (x *RunningTask) GetNamespace() *NamespaceScope {
 	if x != nil {
-		return x.xxx_hidden_Project
+		return x.xxx_hidden_Namespace
 	}
 	return nil
+}
+
+func (x *RunningTask) GetLiveRetryClaimToken() string {
+	if x != nil {
+		return x.xxx_hidden_LiveRetryClaimToken
+	}
+	return ""
 }
 
 func (x *RunningTask) SetDagRunId(v string) {
@@ -4739,33 +4761,38 @@ func (x *RunningTask) SetAttemptKey(v string) {
 	x.xxx_hidden_AttemptKey = v
 }
 
-func (x *RunningTask) SetProject(v *ProjectScope) {
-	x.xxx_hidden_Project = v
+func (x *RunningTask) SetNamespace(v *NamespaceScope) {
+	x.xxx_hidden_Namespace = v
 }
 
-func (x *RunningTask) HasProject() bool {
+func (x *RunningTask) SetLiveRetryClaimToken(v string) {
+	x.xxx_hidden_LiveRetryClaimToken = v
+}
+
+func (x *RunningTask) HasNamespace() bool {
 	if x == nil {
 		return false
 	}
-	return x.xxx_hidden_Project != nil
+	return x.xxx_hidden_Namespace != nil
 }
 
-func (x *RunningTask) ClearProject() {
-	x.xxx_hidden_Project = nil
+func (x *RunningTask) ClearNamespace() {
+	x.xxx_hidden_Namespace = nil
 }
 
 type RunningTask_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	DagRunId         string
-	DagName          string
-	StartedAt        int64
-	RootDagRunName   string
-	RootDagRunId     string
-	ParentDagRunName string
-	ParentDagRunId   string
-	AttemptKey       string
-	Project          *ProjectScope
+	DagRunId            string
+	DagName             string
+	StartedAt           int64
+	RootDagRunName      string
+	RootDagRunId        string
+	ParentDagRunName    string
+	ParentDagRunId      string
+	AttemptKey          string
+	Namespace           *NamespaceScope
+	LiveRetryClaimToken string
 }
 
 func (b0 RunningTask_builder) Build() *RunningTask {
@@ -4780,7 +4807,8 @@ func (b0 RunningTask_builder) Build() *RunningTask {
 	x.xxx_hidden_ParentDagRunName = b.ParentDagRunName
 	x.xxx_hidden_ParentDagRunId = b.ParentDagRunId
 	x.xxx_hidden_AttemptKey = b.AttemptKey
-	x.xxx_hidden_Project = b.Project
+	x.xxx_hidden_Namespace = b.Namespace
+	x.xxx_hidden_LiveRetryClaimToken = b.LiveRetryClaimToken
 	return m0
 }
 
@@ -4792,7 +4820,7 @@ type ReportStatusRequest struct {
 	xxx_hidden_OwnerCoordinatorId string                 `protobuf:"bytes,3,opt,name=owner_coordinator_id,json=ownerCoordinatorId,proto3"`
 	xxx_hidden_SourceFile         string                 `protobuf:"bytes,4,opt,name=source_file,json=sourceFile,proto3"`
 	xxx_hidden_Labels             string                 `protobuf:"bytes,5,opt,name=labels,proto3"`
-	xxx_hidden_Project            *ProjectScope          `protobuf:"bytes,6,opt,name=project,proto3"`
+	xxx_hidden_Namespace          *NamespaceScope        `protobuf:"bytes,6,opt,name=namespace,proto3"`
 	unknownFields                 protoimpl.UnknownFields
 	sizeCache                     protoimpl.SizeCache
 }
@@ -4857,9 +4885,9 @@ func (x *ReportStatusRequest) GetLabels() string {
 	return ""
 }
 
-func (x *ReportStatusRequest) GetProject() *ProjectScope {
+func (x *ReportStatusRequest) GetNamespace() *NamespaceScope {
 	if x != nil {
-		return x.xxx_hidden_Project
+		return x.xxx_hidden_Namespace
 	}
 	return nil
 }
@@ -4884,8 +4912,8 @@ func (x *ReportStatusRequest) SetLabels(v string) {
 	x.xxx_hidden_Labels = v
 }
 
-func (x *ReportStatusRequest) SetProject(v *ProjectScope) {
-	x.xxx_hidden_Project = v
+func (x *ReportStatusRequest) SetNamespace(v *NamespaceScope) {
+	x.xxx_hidden_Namespace = v
 }
 
 func (x *ReportStatusRequest) HasStatus() bool {
@@ -4895,19 +4923,19 @@ func (x *ReportStatusRequest) HasStatus() bool {
 	return x.xxx_hidden_Status != nil
 }
 
-func (x *ReportStatusRequest) HasProject() bool {
+func (x *ReportStatusRequest) HasNamespace() bool {
 	if x == nil {
 		return false
 	}
-	return x.xxx_hidden_Project != nil
+	return x.xxx_hidden_Namespace != nil
 }
 
 func (x *ReportStatusRequest) ClearStatus() {
 	x.xxx_hidden_Status = nil
 }
 
-func (x *ReportStatusRequest) ClearProject() {
-	x.xxx_hidden_Project = nil
+func (x *ReportStatusRequest) ClearNamespace() {
+	x.xxx_hidden_Namespace = nil
 }
 
 type ReportStatusRequest_builder struct {
@@ -4918,7 +4946,7 @@ type ReportStatusRequest_builder struct {
 	OwnerCoordinatorId string
 	SourceFile         string
 	Labels             string
-	Project            *ProjectScope
+	Namespace          *NamespaceScope
 }
 
 func (b0 ReportStatusRequest_builder) Build() *ReportStatusRequest {
@@ -4930,7 +4958,7 @@ func (b0 ReportStatusRequest_builder) Build() *ReportStatusRequest {
 	x.xxx_hidden_OwnerCoordinatorId = b.OwnerCoordinatorId
 	x.xxx_hidden_SourceFile = b.SourceFile
 	x.xxx_hidden_Labels = b.Labels
-	x.xxx_hidden_Project = b.Project
+	x.xxx_hidden_Namespace = b.Namespace
 	return m0
 }
 
@@ -5097,7 +5125,7 @@ type LogChunk struct {
 	xxx_hidden_OwnerCoordinatorId string                 `protobuf:"bytes,12,opt,name=owner_coordinator_id,json=ownerCoordinatorId,proto3"`
 	xxx_hidden_AttemptKey         string                 `protobuf:"bytes,13,opt,name=attempt_key,json=attemptKey,proto3"`
 	xxx_hidden_ByteOffset         uint64                 `protobuf:"varint,14,opt,name=byte_offset,json=byteOffset,proto3,oneof"`
-	xxx_hidden_Project            *ProjectScope          `protobuf:"bytes,15,opt,name=project,proto3"`
+	xxx_hidden_Namespace          *NamespaceScope        `protobuf:"bytes,15,opt,name=namespace,proto3"`
 	XXX_raceDetectHookData        protoimpl.RaceDetectHookData
 	XXX_presence                  [1]uint32
 	unknownFields                 protoimpl.UnknownFields
@@ -5227,9 +5255,9 @@ func (x *LogChunk) GetByteOffset() uint64 {
 	return 0
 }
 
-func (x *LogChunk) GetProject() *ProjectScope {
+func (x *LogChunk) GetNamespace() *NamespaceScope {
 	if x != nil {
-		return x.xxx_hidden_Project
+		return x.xxx_hidden_Namespace
 	}
 	return nil
 }
@@ -5294,8 +5322,8 @@ func (x *LogChunk) SetByteOffset(v uint64) {
 	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 13, 15)
 }
 
-func (x *LogChunk) SetProject(v *ProjectScope) {
-	x.xxx_hidden_Project = v
+func (x *LogChunk) SetNamespace(v *NamespaceScope) {
+	x.xxx_hidden_Namespace = v
 }
 
 func (x *LogChunk) HasByteOffset() bool {
@@ -5305,11 +5333,11 @@ func (x *LogChunk) HasByteOffset() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 13)
 }
 
-func (x *LogChunk) HasProject() bool {
+func (x *LogChunk) HasNamespace() bool {
 	if x == nil {
 		return false
 	}
-	return x.xxx_hidden_Project != nil
+	return x.xxx_hidden_Namespace != nil
 }
 
 func (x *LogChunk) ClearByteOffset() {
@@ -5317,8 +5345,8 @@ func (x *LogChunk) ClearByteOffset() {
 	x.xxx_hidden_ByteOffset = 0
 }
 
-func (x *LogChunk) ClearProject() {
-	x.xxx_hidden_Project = nil
+func (x *LogChunk) ClearNamespace() {
+	x.xxx_hidden_Namespace = nil
 }
 
 type LogChunk_builder struct {
@@ -5343,7 +5371,7 @@ type LogChunk_builder struct {
 	AttemptKey string
 	// When present, data is written at this absolute byte position; otherwise it is appended.
 	ByteOffset *uint64
-	Project    *ProjectScope
+	Namespace  *NamespaceScope
 }
 
 func (b0 LogChunk_builder) Build() *LogChunk {
@@ -5367,7 +5395,7 @@ func (b0 LogChunk_builder) Build() *LogChunk {
 		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 13, 15)
 		x.xxx_hidden_ByteOffset = *b.ByteOffset
 	}
-	x.xxx_hidden_Project = b.Project
+	x.xxx_hidden_Namespace = b.Namespace
 	return m0
 }
 
@@ -5472,7 +5500,7 @@ type ArtifactChunk struct {
 	xxx_hidden_AttemptId          string                 `protobuf:"bytes,10,opt,name=attempt_id,json=attemptId,proto3"`
 	xxx_hidden_OwnerCoordinatorId string                 `protobuf:"bytes,11,opt,name=owner_coordinator_id,json=ownerCoordinatorId,proto3"`
 	xxx_hidden_AttemptKey         string                 `protobuf:"bytes,12,opt,name=attempt_key,json=attemptKey,proto3"`
-	xxx_hidden_Project            *ProjectScope          `protobuf:"bytes,13,opt,name=project,proto3"`
+	xxx_hidden_Namespace          *NamespaceScope        `protobuf:"bytes,13,opt,name=namespace,proto3"`
 	unknownFields                 protoimpl.UnknownFields
 	sizeCache                     protoimpl.SizeCache
 }
@@ -5586,9 +5614,9 @@ func (x *ArtifactChunk) GetAttemptKey() string {
 	return ""
 }
 
-func (x *ArtifactChunk) GetProject() *ProjectScope {
+func (x *ArtifactChunk) GetNamespace() *NamespaceScope {
 	if x != nil {
-		return x.xxx_hidden_Project
+		return x.xxx_hidden_Namespace
 	}
 	return nil
 }
@@ -5644,19 +5672,19 @@ func (x *ArtifactChunk) SetAttemptKey(v string) {
 	x.xxx_hidden_AttemptKey = v
 }
 
-func (x *ArtifactChunk) SetProject(v *ProjectScope) {
-	x.xxx_hidden_Project = v
+func (x *ArtifactChunk) SetNamespace(v *NamespaceScope) {
+	x.xxx_hidden_Namespace = v
 }
 
-func (x *ArtifactChunk) HasProject() bool {
+func (x *ArtifactChunk) HasNamespace() bool {
 	if x == nil {
 		return false
 	}
-	return x.xxx_hidden_Project != nil
+	return x.xxx_hidden_Namespace != nil
 }
 
-func (x *ArtifactChunk) ClearProject() {
-	x.xxx_hidden_Project = nil
+func (x *ArtifactChunk) ClearNamespace() {
+	x.xxx_hidden_Namespace = nil
 }
 
 type ArtifactChunk_builder struct {
@@ -5678,7 +5706,7 @@ type ArtifactChunk_builder struct {
 	OwnerCoordinatorId string
 	// Durable attempt identity used to fence artifact writes.
 	AttemptKey string
-	Project    *ProjectScope
+	Namespace  *NamespaceScope
 }
 
 func (b0 ArtifactChunk_builder) Build() *ArtifactChunk {
@@ -5697,7 +5725,7 @@ func (b0 ArtifactChunk_builder) Build() *ArtifactChunk {
 	x.xxx_hidden_AttemptId = b.AttemptId
 	x.xxx_hidden_OwnerCoordinatorId = b.OwnerCoordinatorId
 	x.xxx_hidden_AttemptKey = b.AttemptKey
-	x.xxx_hidden_Project = b.Project
+	x.xxx_hidden_Namespace = b.Namespace
 	return m0
 }
 
@@ -6268,7 +6296,7 @@ type GetDAGRunStatusRequest struct {
 	xxx_hidden_DagRunId       string                 `protobuf:"bytes,2,opt,name=dag_run_id,json=dagRunId,proto3"`
 	xxx_hidden_RootDagRunName string                 `protobuf:"bytes,3,opt,name=root_dag_run_name,json=rootDagRunName,proto3"`
 	xxx_hidden_RootDagRunId   string                 `protobuf:"bytes,4,opt,name=root_dag_run_id,json=rootDagRunId,proto3"`
-	xxx_hidden_Project        *ProjectScope          `protobuf:"bytes,5,opt,name=project,proto3"`
+	xxx_hidden_Namespace      *NamespaceScope        `protobuf:"bytes,5,opt,name=namespace,proto3"`
 	xxx_hidden_Caller         *CallerAttempt         `protobuf:"bytes,6,opt,name=caller,proto3"`
 	unknownFields             protoimpl.UnknownFields
 	sizeCache                 protoimpl.SizeCache
@@ -6327,9 +6355,9 @@ func (x *GetDAGRunStatusRequest) GetRootDagRunId() string {
 	return ""
 }
 
-func (x *GetDAGRunStatusRequest) GetProject() *ProjectScope {
+func (x *GetDAGRunStatusRequest) GetNamespace() *NamespaceScope {
 	if x != nil {
-		return x.xxx_hidden_Project
+		return x.xxx_hidden_Namespace
 	}
 	return nil
 }
@@ -6357,19 +6385,19 @@ func (x *GetDAGRunStatusRequest) SetRootDagRunId(v string) {
 	x.xxx_hidden_RootDagRunId = v
 }
 
-func (x *GetDAGRunStatusRequest) SetProject(v *ProjectScope) {
-	x.xxx_hidden_Project = v
+func (x *GetDAGRunStatusRequest) SetNamespace(v *NamespaceScope) {
+	x.xxx_hidden_Namespace = v
 }
 
 func (x *GetDAGRunStatusRequest) SetCaller(v *CallerAttempt) {
 	x.xxx_hidden_Caller = v
 }
 
-func (x *GetDAGRunStatusRequest) HasProject() bool {
+func (x *GetDAGRunStatusRequest) HasNamespace() bool {
 	if x == nil {
 		return false
 	}
-	return x.xxx_hidden_Project != nil
+	return x.xxx_hidden_Namespace != nil
 }
 
 func (x *GetDAGRunStatusRequest) HasCaller() bool {
@@ -6379,8 +6407,8 @@ func (x *GetDAGRunStatusRequest) HasCaller() bool {
 	return x.xxx_hidden_Caller != nil
 }
 
-func (x *GetDAGRunStatusRequest) ClearProject() {
-	x.xxx_hidden_Project = nil
+func (x *GetDAGRunStatusRequest) ClearNamespace() {
+	x.xxx_hidden_Namespace = nil
 }
 
 func (x *GetDAGRunStatusRequest) ClearCaller() {
@@ -6396,7 +6424,7 @@ type GetDAGRunStatusRequest_builder struct {
 	// When set, the coordinator looks up the status as a sub-DAG.
 	RootDagRunName string
 	RootDagRunId   string
-	Project        *ProjectScope
+	Namespace      *NamespaceScope
 	// The attempt the call acts for; unset on a call that acts for none.
 	Caller *CallerAttempt
 }
@@ -6409,7 +6437,7 @@ func (b0 GetDAGRunStatusRequest_builder) Build() *GetDAGRunStatusRequest {
 	x.xxx_hidden_DagRunId = b.DagRunId
 	x.xxx_hidden_RootDagRunName = b.RootDagRunName
 	x.xxx_hidden_RootDagRunId = b.RootDagRunId
-	x.xxx_hidden_Project = b.Project
+	x.xxx_hidden_Namespace = b.Namespace
 	x.xxx_hidden_Caller = b.Caller
 	return m0
 }
@@ -6518,7 +6546,7 @@ type RequestCancelRequest struct {
 	xxx_hidden_DagRunId       string                 `protobuf:"bytes,2,opt,name=dag_run_id,json=dagRunId,proto3"`
 	xxx_hidden_RootDagRunName string                 `protobuf:"bytes,3,opt,name=root_dag_run_name,json=rootDagRunName,proto3"`
 	xxx_hidden_RootDagRunId   string                 `protobuf:"bytes,4,opt,name=root_dag_run_id,json=rootDagRunId,proto3"`
-	xxx_hidden_Project        *ProjectScope          `protobuf:"bytes,5,opt,name=project,proto3"`
+	xxx_hidden_Namespace      *NamespaceScope        `protobuf:"bytes,5,opt,name=namespace,proto3"`
 	unknownFields             protoimpl.UnknownFields
 	sizeCache                 protoimpl.SizeCache
 }
@@ -6576,9 +6604,9 @@ func (x *RequestCancelRequest) GetRootDagRunId() string {
 	return ""
 }
 
-func (x *RequestCancelRequest) GetProject() *ProjectScope {
+func (x *RequestCancelRequest) GetNamespace() *NamespaceScope {
 	if x != nil {
-		return x.xxx_hidden_Project
+		return x.xxx_hidden_Namespace
 	}
 	return nil
 }
@@ -6599,19 +6627,19 @@ func (x *RequestCancelRequest) SetRootDagRunId(v string) {
 	x.xxx_hidden_RootDagRunId = v
 }
 
-func (x *RequestCancelRequest) SetProject(v *ProjectScope) {
-	x.xxx_hidden_Project = v
+func (x *RequestCancelRequest) SetNamespace(v *NamespaceScope) {
+	x.xxx_hidden_Namespace = v
 }
 
-func (x *RequestCancelRequest) HasProject() bool {
+func (x *RequestCancelRequest) HasNamespace() bool {
 	if x == nil {
 		return false
 	}
-	return x.xxx_hidden_Project != nil
+	return x.xxx_hidden_Namespace != nil
 }
 
-func (x *RequestCancelRequest) ClearProject() {
-	x.xxx_hidden_Project = nil
+func (x *RequestCancelRequest) ClearNamespace() {
+	x.xxx_hidden_Namespace = nil
 }
 
 type RequestCancelRequest_builder struct {
@@ -6622,7 +6650,7 @@ type RequestCancelRequest_builder struct {
 	// Root DAG run info for sub-DAG cancellation
 	RootDagRunName string
 	RootDagRunId   string
-	Project        *ProjectScope
+	Namespace      *NamespaceScope
 }
 
 func (b0 RequestCancelRequest_builder) Build() *RequestCancelRequest {
@@ -6633,7 +6661,7 @@ func (b0 RequestCancelRequest_builder) Build() *RequestCancelRequest {
 	x.xxx_hidden_DagRunId = b.DagRunId
 	x.xxx_hidden_RootDagRunName = b.RootDagRunName
 	x.xxx_hidden_RootDagRunId = b.RootDagRunId
-	x.xxx_hidden_Project = b.Project
+	x.xxx_hidden_Namespace = b.Namespace
 	return m0
 }
 
@@ -6710,12 +6738,12 @@ func (b0 RequestCancelResponse_builder) Build() *RequestCancelResponse {
 }
 
 type StateRef struct {
-	state                protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Scope     string                 `protobuf:"bytes,1,opt,name=scope,proto3"`
-	xxx_hidden_Namespace string                 `protobuf:"bytes,2,opt,name=namespace,proto3"`
-	xxx_hidden_Key       string                 `protobuf:"bytes,3,opt,name=key,proto3"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Scope string                 `protobuf:"bytes,1,opt,name=scope,proto3"`
+	xxx_hidden_Store string                 `protobuf:"bytes,2,opt,name=store,proto3"`
+	xxx_hidden_Key   string                 `protobuf:"bytes,3,opt,name=key,proto3"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *StateRef) Reset() {
@@ -6750,9 +6778,9 @@ func (x *StateRef) GetScope() string {
 	return ""
 }
 
-func (x *StateRef) GetNamespace() string {
+func (x *StateRef) GetStore() string {
 	if x != nil {
-		return x.xxx_hidden_Namespace
+		return x.xxx_hidden_Store
 	}
 	return ""
 }
@@ -6768,8 +6796,8 @@ func (x *StateRef) SetScope(v string) {
 	x.xxx_hidden_Scope = v
 }
 
-func (x *StateRef) SetNamespace(v string) {
-	x.xxx_hidden_Namespace = v
+func (x *StateRef) SetStore(v string) {
+	x.xxx_hidden_Store = v
 }
 
 func (x *StateRef) SetKey(v string) {
@@ -6779,9 +6807,9 @@ func (x *StateRef) SetKey(v string) {
 type StateRef_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	Scope     string
-	Namespace string
-	Key       string
+	Scope string
+	Store string
+	Key   string
 }
 
 func (b0 StateRef_builder) Build() *StateRef {
@@ -6789,7 +6817,7 @@ func (b0 StateRef_builder) Build() *StateRef {
 	b, x := &b0, m0
 	_, _ = b, x
 	x.xxx_hidden_Scope = b.Scope
-	x.xxx_hidden_Namespace = b.Namespace
+	x.xxx_hidden_Store = b.Store
 	x.xxx_hidden_Key = b.Key
 	return m0
 }
@@ -7060,12 +7088,12 @@ func (b0 StateEntry_builder) Build() *StateEntry {
 }
 
 type GetStateRequest struct {
-	state              protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Ref     *StateRef              `protobuf:"bytes,1,opt,name=ref,proto3"`
-	xxx_hidden_Project *ProjectScope          `protobuf:"bytes,2,opt,name=project,proto3"`
-	xxx_hidden_Caller  *CallerAttempt         `protobuf:"bytes,3,opt,name=caller,proto3"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	state                protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Ref       *StateRef              `protobuf:"bytes,1,opt,name=ref,proto3"`
+	xxx_hidden_Namespace *NamespaceScope        `protobuf:"bytes,2,opt,name=namespace,proto3"`
+	xxx_hidden_Caller    *CallerAttempt         `protobuf:"bytes,3,opt,name=caller,proto3"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *GetStateRequest) Reset() {
@@ -7100,9 +7128,9 @@ func (x *GetStateRequest) GetRef() *StateRef {
 	return nil
 }
 
-func (x *GetStateRequest) GetProject() *ProjectScope {
+func (x *GetStateRequest) GetNamespace() *NamespaceScope {
 	if x != nil {
-		return x.xxx_hidden_Project
+		return x.xxx_hidden_Namespace
 	}
 	return nil
 }
@@ -7118,8 +7146,8 @@ func (x *GetStateRequest) SetRef(v *StateRef) {
 	x.xxx_hidden_Ref = v
 }
 
-func (x *GetStateRequest) SetProject(v *ProjectScope) {
-	x.xxx_hidden_Project = v
+func (x *GetStateRequest) SetNamespace(v *NamespaceScope) {
+	x.xxx_hidden_Namespace = v
 }
 
 func (x *GetStateRequest) SetCaller(v *CallerAttempt) {
@@ -7133,11 +7161,11 @@ func (x *GetStateRequest) HasRef() bool {
 	return x.xxx_hidden_Ref != nil
 }
 
-func (x *GetStateRequest) HasProject() bool {
+func (x *GetStateRequest) HasNamespace() bool {
 	if x == nil {
 		return false
 	}
-	return x.xxx_hidden_Project != nil
+	return x.xxx_hidden_Namespace != nil
 }
 
 func (x *GetStateRequest) HasCaller() bool {
@@ -7151,8 +7179,8 @@ func (x *GetStateRequest) ClearRef() {
 	x.xxx_hidden_Ref = nil
 }
 
-func (x *GetStateRequest) ClearProject() {
-	x.xxx_hidden_Project = nil
+func (x *GetStateRequest) ClearNamespace() {
+	x.xxx_hidden_Namespace = nil
 }
 
 func (x *GetStateRequest) ClearCaller() {
@@ -7162,9 +7190,9 @@ func (x *GetStateRequest) ClearCaller() {
 type GetStateRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	Ref     *StateRef
-	Project *ProjectScope
-	Caller  *CallerAttempt
+	Ref       *StateRef
+	Namespace *NamespaceScope
+	Caller    *CallerAttempt
 }
 
 func (b0 GetStateRequest_builder) Build() *GetStateRequest {
@@ -7172,7 +7200,7 @@ func (b0 GetStateRequest_builder) Build() *GetStateRequest {
 	b, x := &b0, m0
 	_, _ = b, x
 	x.xxx_hidden_Ref = b.Ref
-	x.xxx_hidden_Project = b.Project
+	x.xxx_hidden_Namespace = b.Namespace
 	x.xxx_hidden_Caller = b.Caller
 	return m0
 }
@@ -7267,7 +7295,7 @@ type PutStateRequest struct {
 	xxx_hidden_ExpectedVersion    int64                  `protobuf:"varint,4,opt,name=expected_version,json=expectedVersion,proto3"`
 	xxx_hidden_CreateOnly         bool                   `protobuf:"varint,5,opt,name=create_only,json=createOnly,proto3"`
 	xxx_hidden_UpdatedBy          *StateUpdateSource     `protobuf:"bytes,6,opt,name=updated_by,json=updatedBy,proto3"`
-	xxx_hidden_Project            *ProjectScope          `protobuf:"bytes,7,opt,name=project,proto3"`
+	xxx_hidden_Namespace          *NamespaceScope        `protobuf:"bytes,7,opt,name=namespace,proto3"`
 	xxx_hidden_Caller             *CallerAttempt         `protobuf:"bytes,8,opt,name=caller,proto3"`
 	unknownFields                 protoimpl.UnknownFields
 	sizeCache                     protoimpl.SizeCache
@@ -7340,9 +7368,9 @@ func (x *PutStateRequest) GetUpdatedBy() *StateUpdateSource {
 	return nil
 }
 
-func (x *PutStateRequest) GetProject() *ProjectScope {
+func (x *PutStateRequest) GetNamespace() *NamespaceScope {
 	if x != nil {
-		return x.xxx_hidden_Project
+		return x.xxx_hidden_Namespace
 	}
 	return nil
 }
@@ -7381,8 +7409,8 @@ func (x *PutStateRequest) SetUpdatedBy(v *StateUpdateSource) {
 	x.xxx_hidden_UpdatedBy = v
 }
 
-func (x *PutStateRequest) SetProject(v *ProjectScope) {
-	x.xxx_hidden_Project = v
+func (x *PutStateRequest) SetNamespace(v *NamespaceScope) {
+	x.xxx_hidden_Namespace = v
 }
 
 func (x *PutStateRequest) SetCaller(v *CallerAttempt) {
@@ -7403,11 +7431,11 @@ func (x *PutStateRequest) HasUpdatedBy() bool {
 	return x.xxx_hidden_UpdatedBy != nil
 }
 
-func (x *PutStateRequest) HasProject() bool {
+func (x *PutStateRequest) HasNamespace() bool {
 	if x == nil {
 		return false
 	}
-	return x.xxx_hidden_Project != nil
+	return x.xxx_hidden_Namespace != nil
 }
 
 func (x *PutStateRequest) HasCaller() bool {
@@ -7425,8 +7453,8 @@ func (x *PutStateRequest) ClearUpdatedBy() {
 	x.xxx_hidden_UpdatedBy = nil
 }
 
-func (x *PutStateRequest) ClearProject() {
-	x.xxx_hidden_Project = nil
+func (x *PutStateRequest) ClearNamespace() {
+	x.xxx_hidden_Namespace = nil
 }
 
 func (x *PutStateRequest) ClearCaller() {
@@ -7442,7 +7470,7 @@ type PutStateRequest_builder struct {
 	ExpectedVersion    int64
 	CreateOnly         bool
 	UpdatedBy          *StateUpdateSource
-	Project            *ProjectScope
+	Namespace          *NamespaceScope
 	Caller             *CallerAttempt
 }
 
@@ -7456,7 +7484,7 @@ func (b0 PutStateRequest_builder) Build() *PutStateRequest {
 	x.xxx_hidden_ExpectedVersion = b.ExpectedVersion
 	x.xxx_hidden_CreateOnly = b.CreateOnly
 	x.xxx_hidden_UpdatedBy = b.UpdatedBy
-	x.xxx_hidden_Project = b.Project
+	x.xxx_hidden_Namespace = b.Namespace
 	x.xxx_hidden_Caller = b.Caller
 	return m0
 }
@@ -7530,12 +7558,12 @@ func (b0 PutStateResponse_builder) Build() *PutStateResponse {
 }
 
 type DeleteStateRequest struct {
-	state              protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Ref     *StateRef              `protobuf:"bytes,1,opt,name=ref,proto3"`
-	xxx_hidden_Project *ProjectScope          `protobuf:"bytes,2,opt,name=project,proto3"`
-	xxx_hidden_Caller  *CallerAttempt         `protobuf:"bytes,3,opt,name=caller,proto3"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	state                protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Ref       *StateRef              `protobuf:"bytes,1,opt,name=ref,proto3"`
+	xxx_hidden_Namespace *NamespaceScope        `protobuf:"bytes,2,opt,name=namespace,proto3"`
+	xxx_hidden_Caller    *CallerAttempt         `protobuf:"bytes,3,opt,name=caller,proto3"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *DeleteStateRequest) Reset() {
@@ -7570,9 +7598,9 @@ func (x *DeleteStateRequest) GetRef() *StateRef {
 	return nil
 }
 
-func (x *DeleteStateRequest) GetProject() *ProjectScope {
+func (x *DeleteStateRequest) GetNamespace() *NamespaceScope {
 	if x != nil {
-		return x.xxx_hidden_Project
+		return x.xxx_hidden_Namespace
 	}
 	return nil
 }
@@ -7588,8 +7616,8 @@ func (x *DeleteStateRequest) SetRef(v *StateRef) {
 	x.xxx_hidden_Ref = v
 }
 
-func (x *DeleteStateRequest) SetProject(v *ProjectScope) {
-	x.xxx_hidden_Project = v
+func (x *DeleteStateRequest) SetNamespace(v *NamespaceScope) {
+	x.xxx_hidden_Namespace = v
 }
 
 func (x *DeleteStateRequest) SetCaller(v *CallerAttempt) {
@@ -7603,11 +7631,11 @@ func (x *DeleteStateRequest) HasRef() bool {
 	return x.xxx_hidden_Ref != nil
 }
 
-func (x *DeleteStateRequest) HasProject() bool {
+func (x *DeleteStateRequest) HasNamespace() bool {
 	if x == nil {
 		return false
 	}
-	return x.xxx_hidden_Project != nil
+	return x.xxx_hidden_Namespace != nil
 }
 
 func (x *DeleteStateRequest) HasCaller() bool {
@@ -7621,8 +7649,8 @@ func (x *DeleteStateRequest) ClearRef() {
 	x.xxx_hidden_Ref = nil
 }
 
-func (x *DeleteStateRequest) ClearProject() {
-	x.xxx_hidden_Project = nil
+func (x *DeleteStateRequest) ClearNamespace() {
+	x.xxx_hidden_Namespace = nil
 }
 
 func (x *DeleteStateRequest) ClearCaller() {
@@ -7632,9 +7660,9 @@ func (x *DeleteStateRequest) ClearCaller() {
 type DeleteStateRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	Ref     *StateRef
-	Project *ProjectScope
-	Caller  *CallerAttempt
+	Ref       *StateRef
+	Namespace *NamespaceScope
+	Caller    *CallerAttempt
 }
 
 func (b0 DeleteStateRequest_builder) Build() *DeleteStateRequest {
@@ -7642,7 +7670,7 @@ func (b0 DeleteStateRequest_builder) Build() *DeleteStateRequest {
 	b, x := &b0, m0
 	_, _ = b, x
 	x.xxx_hidden_Ref = b.Ref
-	x.xxx_hidden_Project = b.Project
+	x.xxx_hidden_Namespace = b.Namespace
 	x.xxx_hidden_Caller = b.Caller
 	return m0
 }
@@ -7707,10 +7735,10 @@ func (b0 DeleteStateResponse_builder) Build() *DeleteStateResponse {
 type ListStateRequest struct {
 	state                protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_Scope     string                 `protobuf:"bytes,1,opt,name=scope,proto3"`
-	xxx_hidden_Namespace string                 `protobuf:"bytes,2,opt,name=namespace,proto3"`
+	xxx_hidden_Store     string                 `protobuf:"bytes,2,opt,name=store,proto3"`
 	xxx_hidden_KeyPrefix string                 `protobuf:"bytes,3,opt,name=key_prefix,json=keyPrefix,proto3"`
 	xxx_hidden_Limit     int32                  `protobuf:"varint,4,opt,name=limit,proto3"`
-	xxx_hidden_Project   *ProjectScope          `protobuf:"bytes,5,opt,name=project,proto3"`
+	xxx_hidden_Namespace *NamespaceScope        `protobuf:"bytes,5,opt,name=namespace,proto3"`
 	xxx_hidden_Caller    *CallerAttempt         `protobuf:"bytes,6,opt,name=caller,proto3"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
@@ -7748,9 +7776,9 @@ func (x *ListStateRequest) GetScope() string {
 	return ""
 }
 
-func (x *ListStateRequest) GetNamespace() string {
+func (x *ListStateRequest) GetStore() string {
 	if x != nil {
-		return x.xxx_hidden_Namespace
+		return x.xxx_hidden_Store
 	}
 	return ""
 }
@@ -7769,9 +7797,9 @@ func (x *ListStateRequest) GetLimit() int32 {
 	return 0
 }
 
-func (x *ListStateRequest) GetProject() *ProjectScope {
+func (x *ListStateRequest) GetNamespace() *NamespaceScope {
 	if x != nil {
-		return x.xxx_hidden_Project
+		return x.xxx_hidden_Namespace
 	}
 	return nil
 }
@@ -7787,8 +7815,8 @@ func (x *ListStateRequest) SetScope(v string) {
 	x.xxx_hidden_Scope = v
 }
 
-func (x *ListStateRequest) SetNamespace(v string) {
-	x.xxx_hidden_Namespace = v
+func (x *ListStateRequest) SetStore(v string) {
+	x.xxx_hidden_Store = v
 }
 
 func (x *ListStateRequest) SetKeyPrefix(v string) {
@@ -7799,19 +7827,19 @@ func (x *ListStateRequest) SetLimit(v int32) {
 	x.xxx_hidden_Limit = v
 }
 
-func (x *ListStateRequest) SetProject(v *ProjectScope) {
-	x.xxx_hidden_Project = v
+func (x *ListStateRequest) SetNamespace(v *NamespaceScope) {
+	x.xxx_hidden_Namespace = v
 }
 
 func (x *ListStateRequest) SetCaller(v *CallerAttempt) {
 	x.xxx_hidden_Caller = v
 }
 
-func (x *ListStateRequest) HasProject() bool {
+func (x *ListStateRequest) HasNamespace() bool {
 	if x == nil {
 		return false
 	}
-	return x.xxx_hidden_Project != nil
+	return x.xxx_hidden_Namespace != nil
 }
 
 func (x *ListStateRequest) HasCaller() bool {
@@ -7821,8 +7849,8 @@ func (x *ListStateRequest) HasCaller() bool {
 	return x.xxx_hidden_Caller != nil
 }
 
-func (x *ListStateRequest) ClearProject() {
-	x.xxx_hidden_Project = nil
+func (x *ListStateRequest) ClearNamespace() {
+	x.xxx_hidden_Namespace = nil
 }
 
 func (x *ListStateRequest) ClearCaller() {
@@ -7833,10 +7861,10 @@ type ListStateRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	Scope     string
-	Namespace string
+	Store     string
 	KeyPrefix string
 	Limit     int32
-	Project   *ProjectScope
+	Namespace *NamespaceScope
 	Caller    *CallerAttempt
 }
 
@@ -7845,10 +7873,10 @@ func (b0 ListStateRequest_builder) Build() *ListStateRequest {
 	b, x := &b0, m0
 	_, _ = b, x
 	x.xxx_hidden_Scope = b.Scope
-	x.xxx_hidden_Namespace = b.Namespace
+	x.xxx_hidden_Store = b.Store
 	x.xxx_hidden_KeyPrefix = b.KeyPrefix
 	x.xxx_hidden_Limit = b.Limit
-	x.xxx_hidden_Project = b.Project
+	x.xxx_hidden_Namespace = b.Namespace
 	x.xxx_hidden_Caller = b.Caller
 	return m0
 }
@@ -7917,12 +7945,12 @@ func (b0 ListStateResponse_builder) Build() *ListStateResponse {
 // sub-DAG execution. This eliminates race conditions in git-synced setups where
 // a new DAG YAML may not yet be present on the worker.
 type GetDAGRequest struct {
-	state              protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Name    string                 `protobuf:"bytes,1,opt,name=name,proto3"`
-	xxx_hidden_Project *ProjectScope          `protobuf:"bytes,2,opt,name=project,proto3"`
-	xxx_hidden_Caller  *CallerAttempt         `protobuf:"bytes,3,opt,name=caller,proto3"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	state                protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Name      string                 `protobuf:"bytes,1,opt,name=name,proto3"`
+	xxx_hidden_Namespace *NamespaceScope        `protobuf:"bytes,2,opt,name=namespace,proto3"`
+	xxx_hidden_Caller    *CallerAttempt         `protobuf:"bytes,3,opt,name=caller,proto3"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *GetDAGRequest) Reset() {
@@ -7957,9 +7985,9 @@ func (x *GetDAGRequest) GetName() string {
 	return ""
 }
 
-func (x *GetDAGRequest) GetProject() *ProjectScope {
+func (x *GetDAGRequest) GetNamespace() *NamespaceScope {
 	if x != nil {
-		return x.xxx_hidden_Project
+		return x.xxx_hidden_Namespace
 	}
 	return nil
 }
@@ -7975,19 +8003,19 @@ func (x *GetDAGRequest) SetName(v string) {
 	x.xxx_hidden_Name = v
 }
 
-func (x *GetDAGRequest) SetProject(v *ProjectScope) {
-	x.xxx_hidden_Project = v
+func (x *GetDAGRequest) SetNamespace(v *NamespaceScope) {
+	x.xxx_hidden_Namespace = v
 }
 
 func (x *GetDAGRequest) SetCaller(v *CallerAttempt) {
 	x.xxx_hidden_Caller = v
 }
 
-func (x *GetDAGRequest) HasProject() bool {
+func (x *GetDAGRequest) HasNamespace() bool {
 	if x == nil {
 		return false
 	}
-	return x.xxx_hidden_Project != nil
+	return x.xxx_hidden_Namespace != nil
 }
 
 func (x *GetDAGRequest) HasCaller() bool {
@@ -7997,8 +8025,8 @@ func (x *GetDAGRequest) HasCaller() bool {
 	return x.xxx_hidden_Caller != nil
 }
 
-func (x *GetDAGRequest) ClearProject() {
-	x.xxx_hidden_Project = nil
+func (x *GetDAGRequest) ClearNamespace() {
+	x.xxx_hidden_Namespace = nil
 }
 
 func (x *GetDAGRequest) ClearCaller() {
@@ -8008,9 +8036,9 @@ func (x *GetDAGRequest) ClearCaller() {
 type GetDAGRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	Name    string
-	Project *ProjectScope
-	Caller  *CallerAttempt
+	Name      string
+	Namespace *NamespaceScope
+	Caller    *CallerAttempt
 }
 
 func (b0 GetDAGRequest_builder) Build() *GetDAGRequest {
@@ -8018,7 +8046,7 @@ func (b0 GetDAGRequest_builder) Build() *GetDAGRequest {
 	b, x := &b0, m0
 	_, _ = b, x
 	x.xxx_hidden_Name = b.Name
-	x.xxx_hidden_Project = b.Project
+	x.xxx_hidden_Namespace = b.Namespace
 	x.xxx_hidden_Caller = b.Caller
 	return m0
 }
@@ -8106,7 +8134,7 @@ type ResolveSecretReferenceRequest struct {
 	xxx_hidden_AttemptId  string                 `protobuf:"bytes,7,opt,name=attempt_id,json=attemptId,proto3"`
 	xxx_hidden_DagName    string                 `protobuf:"bytes,8,opt,name=dag_name,json=dagName,proto3"`
 	xxx_hidden_Node       string                 `protobuf:"bytes,9,opt,name=node,proto3"`
-	xxx_hidden_Project    *ProjectScope          `protobuf:"bytes,10,opt,name=project,proto3"`
+	xxx_hidden_Namespace  *NamespaceScope        `protobuf:"bytes,10,opt,name=namespace,proto3"`
 	xxx_hidden_StepName   string                 `protobuf:"bytes,11,opt,name=step_name,json=stepName,proto3"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
@@ -8200,9 +8228,9 @@ func (x *ResolveSecretReferenceRequest) GetNode() string {
 	return ""
 }
 
-func (x *ResolveSecretReferenceRequest) GetProject() *ProjectScope {
+func (x *ResolveSecretReferenceRequest) GetNamespace() *NamespaceScope {
 	if x != nil {
-		return x.xxx_hidden_Project
+		return x.xxx_hidden_Namespace
 	}
 	return nil
 }
@@ -8250,23 +8278,23 @@ func (x *ResolveSecretReferenceRequest) SetNode(v string) {
 	x.xxx_hidden_Node = v
 }
 
-func (x *ResolveSecretReferenceRequest) SetProject(v *ProjectScope) {
-	x.xxx_hidden_Project = v
+func (x *ResolveSecretReferenceRequest) SetNamespace(v *NamespaceScope) {
+	x.xxx_hidden_Namespace = v
 }
 
 func (x *ResolveSecretReferenceRequest) SetStepName(v string) {
 	x.xxx_hidden_StepName = v
 }
 
-func (x *ResolveSecretReferenceRequest) HasProject() bool {
+func (x *ResolveSecretReferenceRequest) HasNamespace() bool {
 	if x == nil {
 		return false
 	}
-	return x.xxx_hidden_Project != nil
+	return x.xxx_hidden_Namespace != nil
 }
 
-func (x *ResolveSecretReferenceRequest) ClearProject() {
-	x.xxx_hidden_Project = nil
+func (x *ResolveSecretReferenceRequest) ClearNamespace() {
+	x.xxx_hidden_Namespace = nil
 }
 
 type ResolveSecretReferenceRequest_builder struct {
@@ -8282,9 +8310,9 @@ type ResolveSecretReferenceRequest_builder struct {
 	DagName    string
 	// Node whose connection uses ref, set in place of name. The ref is served
 	// only to an attempt that targets nodes.
-	Node     string
-	Project  *ProjectScope
-	StepName string
+	Node      string
+	Namespace *NamespaceScope
+	StepName  string
 }
 
 func (b0 ResolveSecretReferenceRequest_builder) Build() *ResolveSecretReferenceRequest {
@@ -8300,7 +8328,7 @@ func (b0 ResolveSecretReferenceRequest_builder) Build() *ResolveSecretReferenceR
 	x.xxx_hidden_AttemptId = b.AttemptId
 	x.xxx_hidden_DagName = b.DagName
 	x.xxx_hidden_Node = b.Node
-	x.xxx_hidden_Project = b.Project
+	x.xxx_hidden_Namespace = b.Namespace
 	x.xxx_hidden_StepName = b.StepName
 	return m0
 }
@@ -8370,7 +8398,7 @@ type ResolveRuntimeProfileRequest struct {
 	xxx_hidden_ProfileName string                 `protobuf:"bytes,4,opt,name=profile_name,json=profileName,proto3"`
 	xxx_hidden_Workspace   string                 `protobuf:"bytes,5,opt,name=workspace,proto3"`
 	xxx_hidden_DagName     string                 `protobuf:"bytes,6,opt,name=dag_name,json=dagName,proto3"`
-	xxx_hidden_Project     *ProjectScope          `protobuf:"bytes,7,opt,name=project,proto3"`
+	xxx_hidden_Namespace   *NamespaceScope        `protobuf:"bytes,7,opt,name=namespace,proto3"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -8442,9 +8470,9 @@ func (x *ResolveRuntimeProfileRequest) GetDagName() string {
 	return ""
 }
 
-func (x *ResolveRuntimeProfileRequest) GetProject() *ProjectScope {
+func (x *ResolveRuntimeProfileRequest) GetNamespace() *NamespaceScope {
 	if x != nil {
-		return x.xxx_hidden_Project
+		return x.xxx_hidden_Namespace
 	}
 	return nil
 }
@@ -8473,19 +8501,19 @@ func (x *ResolveRuntimeProfileRequest) SetDagName(v string) {
 	x.xxx_hidden_DagName = v
 }
 
-func (x *ResolveRuntimeProfileRequest) SetProject(v *ProjectScope) {
-	x.xxx_hidden_Project = v
+func (x *ResolveRuntimeProfileRequest) SetNamespace(v *NamespaceScope) {
+	x.xxx_hidden_Namespace = v
 }
 
-func (x *ResolveRuntimeProfileRequest) HasProject() bool {
+func (x *ResolveRuntimeProfileRequest) HasNamespace() bool {
 	if x == nil {
 		return false
 	}
-	return x.xxx_hidden_Project != nil
+	return x.xxx_hidden_Namespace != nil
 }
 
-func (x *ResolveRuntimeProfileRequest) ClearProject() {
-	x.xxx_hidden_Project = nil
+func (x *ResolveRuntimeProfileRequest) ClearNamespace() {
+	x.xxx_hidden_Namespace = nil
 }
 
 type ResolveRuntimeProfileRequest_builder struct {
@@ -8497,7 +8525,7 @@ type ResolveRuntimeProfileRequest_builder struct {
 	ProfileName string
 	Workspace   string
 	DagName     string
-	Project     *ProjectScope
+	Namespace   *NamespaceScope
 }
 
 func (b0 ResolveRuntimeProfileRequest_builder) Build() *ResolveRuntimeProfileRequest {
@@ -8510,7 +8538,7 @@ func (b0 ResolveRuntimeProfileRequest_builder) Build() *ResolveRuntimeProfileReq
 	x.xxx_hidden_ProfileName = b.ProfileName
 	x.xxx_hidden_Workspace = b.Workspace
 	x.xxx_hidden_DagName = b.DagName
-	x.xxx_hidden_Project = b.Project
+	x.xxx_hidden_Namespace = b.Namespace
 	return m0
 }
 
@@ -10533,7 +10561,7 @@ type ResolveNodesRequest struct {
 	xxx_hidden_DagName    string                 `protobuf:"bytes,4,opt,name=dag_name,json=dagName,proto3"`
 	xxx_hidden_Selector   string                 `protobuf:"bytes,5,opt,name=selector,proto3"`
 	xxx_hidden_Names      []string               `protobuf:"bytes,6,rep,name=names,proto3"`
-	xxx_hidden_Project    *ProjectScope          `protobuf:"bytes,7,opt,name=project,proto3"`
+	xxx_hidden_Namespace  *NamespaceScope        `protobuf:"bytes,7,opt,name=namespace,proto3"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -10605,9 +10633,9 @@ func (x *ResolveNodesRequest) GetNames() []string {
 	return nil
 }
 
-func (x *ResolveNodesRequest) GetProject() *ProjectScope {
+func (x *ResolveNodesRequest) GetNamespace() *NamespaceScope {
 	if x != nil {
-		return x.xxx_hidden_Project
+		return x.xxx_hidden_Namespace
 	}
 	return nil
 }
@@ -10636,19 +10664,19 @@ func (x *ResolveNodesRequest) SetNames(v []string) {
 	x.xxx_hidden_Names = v
 }
 
-func (x *ResolveNodesRequest) SetProject(v *ProjectScope) {
-	x.xxx_hidden_Project = v
+func (x *ResolveNodesRequest) SetNamespace(v *NamespaceScope) {
+	x.xxx_hidden_Namespace = v
 }
 
-func (x *ResolveNodesRequest) HasProject() bool {
+func (x *ResolveNodesRequest) HasNamespace() bool {
 	if x == nil {
 		return false
 	}
-	return x.xxx_hidden_Project != nil
+	return x.xxx_hidden_Namespace != nil
 }
 
-func (x *ResolveNodesRequest) ClearProject() {
-	x.xxx_hidden_Project = nil
+func (x *ResolveNodesRequest) ClearNamespace() {
+	x.xxx_hidden_Namespace = nil
 }
 
 type ResolveNodesRequest_builder struct {
@@ -10660,7 +10688,7 @@ type ResolveNodesRequest_builder struct {
 	DagName    string
 	Selector   string
 	Names      []string
-	Project    *ProjectScope
+	Namespace  *NamespaceScope
 }
 
 func (b0 ResolveNodesRequest_builder) Build() *ResolveNodesRequest {
@@ -10673,7 +10701,7 @@ func (b0 ResolveNodesRequest_builder) Build() *ResolveNodesRequest {
 	x.xxx_hidden_DagName = b.DagName
 	x.xxx_hidden_Selector = b.Selector
 	x.xxx_hidden_Names = b.Names
-	x.xxx_hidden_Project = b.Project
+	x.xxx_hidden_Namespace = b.Namespace
 	return m0
 }
 
@@ -13751,25 +13779,29 @@ var File_proto_coordinator_v1_coordinator_proto protoreflect.FileDescriptor
 
 const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\n" +
-	"&proto/coordinator/v1/coordinator.proto\x12\x0ecoordinator.v1\"\xa0\x03\n" +
+	"&proto/coordinator/v1/coordinator.proto\x12\x0ecoordinator.v1\"\xa4\x03\n" +
 	"\vPollRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1b\n" +
 	"\tpoller_id\x18\x02 \x01(\tR\bpollerId\x12?\n" +
 	"\x06labels\x18\x03 \x03(\v2'.coordinator.v1.PollRequest.LabelsEntryR\x06labels\x12+\n" +
 	"\x11connection_tokens\x18\x04 \x01(\bR\x10connectionTokens\x121\n" +
-	"\x14connection_consumers\x18\x05 \x03(\tR\x13connectionConsumers\x12\x1a\n" +
-	"\bprojects\x18\x06 \x01(\bR\bprojects\x12/\n" +
+	"\x14connection_consumers\x18\x05 \x03(\tR\x13connectionConsumers\x12\x1e\n" +
+	"\n" +
+	"namespaces\x18\x06 \x01(\bR\n" +
+	"namespaces\x12/\n" +
 	"\x14live_retry_with_leaf\x18\t \x01(\bR\x11liveRetryWithLeaf\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01J\x04\b\a\x10\bJ\x04\b\b\x10\tR\fsandbox_modeR\x14confirmed_live_retry\"T\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01J\x04\b\a\x10\bJ\x04\b\b\x10\tR\fsandbox_modeR\x14confirmed_live_retry\"X\n" +
 	"\fPollResponse\x12(\n" +
-	"\x04task\x18\x01 \x01(\v2\x14.coordinator.v1.TaskR\x04task\x12\x1a\n" +
-	"\bprojects\x18\x02 \x01(\bR\bprojects\"{\n" +
+	"\x04task\x18\x01 \x01(\v2\x14.coordinator.v1.TaskR\x04task\x12\x1e\n" +
+	"\n" +
+	"namespaces\x18\x02 \x01(\bR\n" +
+	"namespaces\"{\n" +
 	"\x0fDispatchRequest\x12(\n" +
 	"\x04task\x18\x01 \x01(\v2\x14.coordinator.v1.TaskR\x04task\x12>\n" +
 	"\x1badmission_reservation_token\x18\x02 \x01(\tR\x19admissionReservationToken\"\x12\n" +
-	"\x10DispatchResponse\"\xf6\x12\n" +
+	"\x10DispatchResponse\"\xfc\x12\n" +
 	"\x04Task\x127\n" +
 	"\toperation\x18\x06 \x01(\x0e2\x19.coordinator.v1.OperationR\toperation\x12)\n" +
 	"\x11root_dag_run_name\x18\x01 \x01(\tR\x0erootDagRunName\x12%\n" +
@@ -13834,8 +13866,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"bound_node\x180 \x01(\tR\tboundNode\x12\x1b\n" +
 	"\tnode_step\x181 \x01(\tR\bnodeStep\x126\n" +
 	"\x17needs_connection_tokens\x182 \x01(\bR\x15needsConnectionTokens\x121\n" +
-	"\x14connection_consumers\x183 \x03(\tR\x13connectionConsumers\x126\n" +
-	"\aproject\x184 \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\x12\x1f\n" +
+	"\x14connection_consumers\x183 \x03(\tR\x13connectionConsumers\x12<\n" +
+	"\tnamespace\x184 \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\x12\x1f\n" +
 	"\vskills_json\x185 \x01(\tR\n" +
 	"skillsJson\x12%\n" +
 	"\x0eparent_secrets\x187 \x03(\tR\rparentSecrets\x12\x1b\n" +
@@ -13845,10 +13877,9 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x13WorkerSelectorEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x18\n" +
-	"\x16_base_config_workspaceJ\x04\b6\x107R\rneeds_sandbox\"G\n" +
-	"\fProjectScope\x12\x1d\n" +
-	"\n" +
-	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x18\n" +
+	"\x16_base_config_workspaceJ\x04\b6\x107R\rneeds_sandbox\"M\n" +
+	"\x0eNamespaceScope\x12!\n" +
+	"\fnamespace_id\x18\x01 \x01(\tR\vnamespaceId\x12\x18\n" +
 	"\alibrary\x18\x02 \x01(\bR\alibrary\"l\n" +
 	"\rCallerAttempt\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1f\n" +
@@ -13856,10 +13887,12 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"attemptKey\x12\x1d\n" +
 	"\n" +
 	"attempt_id\x18\x03 \x01(\tR\tattemptId\"\x13\n" +
-	"\x11GetWorkersRequest\"f\n" +
+	"\x11GetWorkersRequest\"j\n" +
 	"\x12GetWorkersResponse\x124\n" +
-	"\aworkers\x18\x01 \x03(\v2\x1a.coordinator.v1.WorkerInfoR\aworkers\x12\x1a\n" +
-	"\bprojects\x18\x02 \x01(\bR\bprojects\"\xbf\x06\n" +
+	"\aworkers\x18\x01 \x03(\v2\x1a.coordinator.v1.WorkerInfoR\aworkers\x12\x1e\n" +
+	"\n" +
+	"namespaces\x18\x02 \x01(\bR\n" +
+	"namespaces\"\xc3\x06\n" +
 	"\n" +
 	"WorkerInfo\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1b\n" +
@@ -13880,8 +13913,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\venvironment\x18\r \x01(\x0e2\x1f.coordinator.v1.HostEnvironmentR\venvironment\x12%\n" +
 	"\x0ecertificate_id\x18\x0e \x01(\tR\rcertificateId\x12\x1b\n" +
 	"\tinvite_id\x18\x0f \x01(\tR\binviteId\x12\x1a\n" +
-	"\bremoving\x18\x10 \x01(\bR\bremoving\x120\n" +
-	"\x14default_project_only\x18\x11 \x01(\bR\x12defaultProjectOnly\x1a9\n" +
+	"\bremoving\x18\x10 \x01(\bR\bremoving\x124\n" +
+	"\x16default_namespace_only\x18\x11 \x01(\bR\x14defaultNamespaceOnly\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x16\n" +
@@ -13892,7 +13925,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12 \n" +
 	"\flast_call_at\x18\x03 \x01(\x03R\n" +
-	"lastCallAt\"\x82\x05\n" +
+	"lastCallAt\"\x86\x05\n" +
 	"\x10HeartbeatRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12D\n" +
 	"\x06labels\x18\x02 \x03(\v2,.coordinator.v1.HeartbeatRequest.LabelsEntryR\x06labels\x121\n" +
@@ -13902,9 +13935,11 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\aversion\x18\x06 \x01(\tR\aversion\x12+\n" +
 	"\x11connection_tokens\x18\a \x01(\bR\x10connectionTokens\x12A\n" +
 	"\venvironment\x18\b \x01(\x0e2\x1f.coordinator.v1.HostEnvironmentR\venvironment\x121\n" +
-	"\x14connection_consumers\x18\t \x03(\tR\x13connectionConsumers\x12\x1a\n" +
-	"\bprojects\x18\n" +
-	" \x01(\bR\bprojects\x12/\n" +
+	"\x14connection_consumers\x18\t \x03(\tR\x13connectionConsumers\x12\x1e\n" +
+	"\n" +
+	"namespaces\x18\n" +
+	" \x01(\bR\n" +
+	"namespaces\x12/\n" +
 	"\x14live_retry_with_leaf\x18\x0e \x01(\bR\x11liveRetryWithLeaf\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
@@ -13933,10 +13968,12 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\vMachineLoad\x12\x14\n" +
 	"\x05load1\x18\x01 \x01(\x01R\x05load1\x12\x14\n" +
 	"\x05load5\x18\x02 \x01(\x01R\x05load5\x12\x16\n" +
-	"\x06load15\x18\x03 \x01(\x01R\x06load15\"\xb7\x01\n" +
+	"\x06load15\x18\x03 \x01(\x01R\x06load15\"\xbb\x01\n" +
 	"\x11HeartbeatResponse\x12C\n" +
-	"\x0ecancelled_runs\x18\x01 \x03(\v2\x1c.coordinator.v1.CancelledRunR\rcancelledRuns\x12\x1a\n" +
-	"\bprojects\x18\x02 \x01(\bR\bprojects\x12A\n" +
+	"\x0ecancelled_runs\x18\x01 \x03(\v2\x1c.coordinator.v1.CancelledRunR\rcancelledRuns\x12\x1e\n" +
+	"\n" +
+	"namespaces\x18\x02 \x01(\bR\n" +
+	"namespaces\x12A\n" +
 	"\flive_retries\x18\x03 \x03(\v2\x1e.coordinator.v1.LiveRetryOfferR\vliveRetries\"t\n" +
 	"\x13AckTaskClaimRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1f\n" +
@@ -13948,7 +13985,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\">\n" +
 	"\x1fClaimAgentSessionCleanupRequest\x12\x1b\n" +
-	"\tworker_id\x18\x01 \x01(\tR\bworkerId\"\x9f\x03\n" +
+	"\tworker_id\x18\x01 \x01(\tR\bworkerId\"\xa5\x03\n" +
 	" ClaimAgentSessionCleanupResponse\x12\x14\n" +
 	"\x05found\x18\x01 \x01(\bR\x05found\x12\x15\n" +
 	"\x06job_id\x18\x02 \x01(\tR\x05jobId\x12\x1f\n" +
@@ -13960,16 +13997,16 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\tdirectory\x18\x06 \x01(\tR\tdirectory\x120\n" +
 	"\x14owner_coordinator_id\x18\a \x01(\tR\x12ownerCoordinatorId\x124\n" +
 	"\x16owner_coordinator_host\x18\b \x01(\tR\x14ownerCoordinatorHost\x124\n" +
-	"\x16owner_coordinator_port\x18\t \x01(\x05R\x14ownerCoordinatorPort\x126\n" +
-	"\aproject\x18\n" +
-	" \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\"\xc7\x01\n" +
+	"\x16owner_coordinator_port\x18\t \x01(\x05R\x14ownerCoordinatorPort\x12<\n" +
+	"\tnamespace\x18\n" +
+	" \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\"\xcd\x01\n" +
 	"\"CompleteAgentSessionCleanupRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x15\n" +
 	"\x06job_id\x18\x02 \x01(\tR\x05jobId\x12\x1f\n" +
 	"\vclaim_token\x18\x03 \x01(\tR\n" +
 	"claimToken\x12\x14\n" +
-	"\x05error\x18\x04 \x01(\tR\x05error\x126\n" +
-	"\aproject\x18\x05 \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\"%\n" +
+	"\x05error\x18\x04 \x01(\tR\x05error\x12<\n" +
+	"\tnamespace\x18\x05 \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\"%\n" +
 	"#CompleteAgentSessionCleanupResponse\"\x8b\x02\n" +
 	"\x13RunHeartbeatRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x120\n" +
@@ -13989,12 +14026,14 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"owner_name\x18\x05 \x01(\tR\townerName\x12 \n" +
 	"\fowner_run_id\x18\x06 \x01(\tR\n" +
 	"ownerRunId\x12(\n" +
-	"\x10owner_attempt_id\x18\a \x01(\tR\x0eownerAttemptId\"\xc6\x01\n" +
+	"\x10owner_attempt_id\x18\a \x01(\tR\x0eownerAttemptId\"\xe7\x01\n" +
 	"\x1aTransitionLiveRetryRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x124\n" +
 	"\x05offer\x18\x02 \x01(\v2\x1e.coordinator.v1.LiveRetryOfferR\x05offer\x12=\n" +
 	"\bdecision\x18\x03 \x01(\x0e2!.coordinator.v1.LiveRetryDecisionR\bdecision\x12\x16\n" +
-	"\x06reason\x18\x04 \x01(\tR\x06reason\"@\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\x12\x1f\n" +
+	"\vclaim_token\x18\x05 \x01(\tR\n" +
+	"claimToken\"@\n" +
 	"\x1bTransitionLiveRetryResponse\x12!\n" +
 	"\frequest_json\x18\x01 \x01(\fR\vrequestJson\"/\n" +
 	"\fCancelledRun\x12\x1f\n" +
@@ -14003,7 +14042,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\vWorkerStats\x12#\n" +
 	"\rtotal_pollers\x18\x01 \x01(\x05R\ftotalPollers\x12!\n" +
 	"\fbusy_pollers\x18\x02 \x01(\x05R\vbusyPollers\x12@\n" +
-	"\rrunning_tasks\x18\x03 \x03(\v2\x1b.coordinator.v1.RunningTaskR\frunningTasks\"\xea\x02\n" +
+	"\rrunning_tasks\x18\x03 \x03(\v2\x1b.coordinator.v1.RunningTaskR\frunningTasks\"\xa5\x03\n" +
 	"\vRunningTask\x12\x1c\n" +
 	"\n" +
 	"dag_run_id\x18\x01 \x01(\tR\bdagRunId\x12\x19\n" +
@@ -14015,22 +14054,24 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x13parent_dag_run_name\x18\x06 \x01(\tR\x10parentDagRunName\x12)\n" +
 	"\x11parent_dag_run_id\x18\a \x01(\tR\x0eparentDagRunId\x12\x1f\n" +
 	"\vattempt_key\x18\b \x01(\tR\n" +
-	"attemptKey\x126\n" +
-	"\aproject\x18\t \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\"\x90\x02\n" +
+	"attemptKey\x12<\n" +
+	"\tnamespace\x18\t \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\x123\n" +
+	"\x16live_retry_claim_token\x18\n" +
+	" \x01(\tR\x13liveRetryClaimToken\"\x96\x02\n" +
 	"\x13ReportStatusRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x129\n" +
 	"\x06status\x18\x02 \x01(\v2!.coordinator.v1.DAGRunStatusProtoR\x06status\x120\n" +
 	"\x14owner_coordinator_id\x18\x03 \x01(\tR\x12ownerCoordinatorId\x12\x1f\n" +
 	"\vsource_file\x18\x04 \x01(\tR\n" +
 	"sourceFile\x12\x16\n" +
-	"\x06labels\x18\x05 \x01(\tR\x06labels\x126\n" +
-	"\aproject\x18\x06 \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\"r\n" +
+	"\x06labels\x18\x05 \x01(\tR\x06labels\x12<\n" +
+	"\tnamespace\x18\x06 \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\"r\n" +
 	"\x14ReportStatusResponse\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x12(\n" +
 	"\x10saved_attempt_id\x18\x03 \x01(\tR\x0esavedAttemptId\"0\n" +
 	"\x11DAGRunStatusProto\x12\x1b\n" +
-	"\tjson_data\x18\x01 \x01(\tR\bjsonData\"\xba\x04\n" +
+	"\tjson_data\x18\x01 \x01(\tR\bjsonData\"\xc0\x04\n" +
 	"\bLogChunk\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1c\n" +
 	"\n" +
@@ -14051,13 +14092,13 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\vattempt_key\x18\r \x01(\tR\n" +
 	"attemptKey\x12$\n" +
 	"\vbyte_offset\x18\x0e \x01(\x04H\x00R\n" +
-	"byteOffset\x88\x01\x01\x126\n" +
-	"\aproject\x18\x0f \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aprojectB\x0e\n" +
+	"byteOffset\x88\x01\x01\x12<\n" +
+	"\tnamespace\x18\x0f \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespaceB\x0e\n" +
 	"\f_byte_offset\"x\n" +
 	"\x12StreamLogsResponse\x12'\n" +
 	"\x0fchunks_received\x18\x01 \x01(\x04R\x0echunksReceived\x12#\n" +
 	"\rbytes_written\x18\x02 \x01(\x04R\fbytesWritten\x12\x14\n" +
-	"\x05error\x18\x03 \x01(\tR\x05error\"\xd1\x03\n" +
+	"\x05error\x18\x03 \x01(\tR\x05error\"\xd7\x03\n" +
 	"\rArtifactChunk\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1c\n" +
 	"\n" +
@@ -14074,8 +14115,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	" \x01(\tR\tattemptId\x120\n" +
 	"\x14owner_coordinator_id\x18\v \x01(\tR\x12ownerCoordinatorId\x12\x1f\n" +
 	"\vattempt_key\x18\f \x01(\tR\n" +
-	"attemptKey\x126\n" +
-	"\aproject\x18\r \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\"}\n" +
+	"attemptKey\x12<\n" +
+	"\tnamespace\x18\r \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\"}\n" +
 	"\x17StreamArtifactsResponse\x12'\n" +
 	"\x0fchunks_received\x18\x01 \x01(\x04R\x0echunksReceived\x12#\n" +
 	"\rbytes_written\x18\x02 \x01(\x04R\fbytesWritten\x12\x14\n" +
@@ -14099,32 +14140,32 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x1aHasWorkspaceBundleResponse\x12\x16\n" +
 	"\x06exists\x18\x01 \x01(\bR\x06exists\"3\n" +
 	"\x19GetWorkspaceBundleRequest\x12\x16\n" +
-	"\x06digest\x18\x01 \x01(\tR\x06digest\"\x92\x02\n" +
+	"\x06digest\x18\x01 \x01(\tR\x06digest\"\x98\x02\n" +
 	"\x16GetDAGRunStatusRequest\x12\x19\n" +
 	"\bdag_name\x18\x01 \x01(\tR\adagName\x12\x1c\n" +
 	"\n" +
 	"dag_run_id\x18\x02 \x01(\tR\bdagRunId\x12)\n" +
 	"\x11root_dag_run_name\x18\x03 \x01(\tR\x0erootDagRunName\x12%\n" +
-	"\x0froot_dag_run_id\x18\x04 \x01(\tR\frootDagRunId\x126\n" +
-	"\aproject\x18\x05 \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\x125\n" +
+	"\x0froot_dag_run_id\x18\x04 \x01(\tR\frootDagRunId\x12<\n" +
+	"\tnamespace\x18\x05 \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\x125\n" +
 	"\x06caller\x18\x06 \x01(\v2\x1d.coordinator.v1.CallerAttemptR\x06caller\"\x80\x01\n" +
 	"\x17GetDAGRunStatusResponse\x12\x14\n" +
 	"\x05found\x18\x01 \x01(\bR\x05found\x129\n" +
 	"\x06status\x18\x02 \x01(\v2!.coordinator.v1.DAGRunStatusProtoR\x06status\x12\x14\n" +
-	"\x05error\x18\x03 \x01(\tR\x05error\"\xd9\x01\n" +
+	"\x05error\x18\x03 \x01(\tR\x05error\"\xdf\x01\n" +
 	"\x14RequestCancelRequest\x12\x19\n" +
 	"\bdag_name\x18\x01 \x01(\tR\adagName\x12\x1c\n" +
 	"\n" +
 	"dag_run_id\x18\x02 \x01(\tR\bdagRunId\x12)\n" +
 	"\x11root_dag_run_name\x18\x03 \x01(\tR\x0erootDagRunName\x12%\n" +
-	"\x0froot_dag_run_id\x18\x04 \x01(\tR\frootDagRunId\x126\n" +
-	"\aproject\x18\x05 \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\"I\n" +
+	"\x0froot_dag_run_id\x18\x04 \x01(\tR\frootDagRunId\x12<\n" +
+	"\tnamespace\x18\x05 \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\"I\n" +
 	"\x15RequestCancelResponse\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12\x14\n" +
-	"\x05error\x18\x02 \x01(\tR\x05error\"P\n" +
+	"\x05error\x18\x02 \x01(\tR\x05error\"H\n" +
 	"\bStateRef\x12\x14\n" +
-	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x1c\n" +
-	"\tnamespace\x18\x02 \x01(\tR\tnamespace\x12\x10\n" +
+	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x14\n" +
+	"\x05store\x18\x02 \x01(\tR\x05store\x12\x10\n" +
 	"\x03key\x18\x03 \x01(\tR\x03key\"\x88\x01\n" +
 	"\x11StateUpdateSource\x12\x19\n" +
 	"\bdag_name\x18\x01 \x01(\tR\adagName\x12\x1c\n" +
@@ -14144,14 +14185,14 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\n" +
 	"updated_at\x18\x06 \x01(\x03R\tupdatedAt\x12@\n" +
 	"\n" +
-	"updated_by\x18\a \x01(\v2!.coordinator.v1.StateUpdateSourceR\tupdatedBy\"\xac\x01\n" +
+	"updated_by\x18\a \x01(\v2!.coordinator.v1.StateUpdateSourceR\tupdatedBy\"\xb2\x01\n" +
 	"\x0fGetStateRequest\x12*\n" +
-	"\x03ref\x18\x01 \x01(\v2\x18.coordinator.v1.StateRefR\x03ref\x126\n" +
-	"\aproject\x18\x02 \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\x125\n" +
+	"\x03ref\x18\x01 \x01(\v2\x18.coordinator.v1.StateRefR\x03ref\x12<\n" +
+	"\tnamespace\x18\x02 \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\x125\n" +
 	"\x06caller\x18\x03 \x01(\v2\x1d.coordinator.v1.CallerAttemptR\x06caller\"Z\n" +
 	"\x10GetStateResponse\x12\x14\n" +
 	"\x05found\x18\x01 \x01(\bR\x05found\x120\n" +
-	"\x05entry\x18\x02 \x01(\v2\x1a.coordinator.v1.StateEntryR\x05entry\"\x82\x03\n" +
+	"\x05entry\x18\x02 \x01(\v2\x1a.coordinator.v1.StateEntryR\x05entry\"\x88\x03\n" +
 	"\x0fPutStateRequest\x12*\n" +
 	"\x03ref\x18\x01 \x01(\v2\x18.coordinator.v1.StateRefR\x03ref\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\fR\x05value\x120\n" +
@@ -14160,34 +14201,34 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\vcreate_only\x18\x05 \x01(\bR\n" +
 	"createOnly\x12@\n" +
 	"\n" +
-	"updated_by\x18\x06 \x01(\v2!.coordinator.v1.StateUpdateSourceR\tupdatedBy\x126\n" +
-	"\aproject\x18\a \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\x125\n" +
+	"updated_by\x18\x06 \x01(\v2!.coordinator.v1.StateUpdateSourceR\tupdatedBy\x12<\n" +
+	"\tnamespace\x18\a \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\x125\n" +
 	"\x06caller\x18\b \x01(\v2\x1d.coordinator.v1.CallerAttemptR\x06caller\"D\n" +
 	"\x10PutStateResponse\x120\n" +
-	"\x05entry\x18\x01 \x01(\v2\x1a.coordinator.v1.StateEntryR\x05entry\"\xaf\x01\n" +
+	"\x05entry\x18\x01 \x01(\v2\x1a.coordinator.v1.StateEntryR\x05entry\"\xb5\x01\n" +
 	"\x12DeleteStateRequest\x12*\n" +
-	"\x03ref\x18\x01 \x01(\v2\x18.coordinator.v1.StateRefR\x03ref\x126\n" +
-	"\aproject\x18\x02 \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\x125\n" +
+	"\x03ref\x18\x01 \x01(\v2\x18.coordinator.v1.StateRefR\x03ref\x12<\n" +
+	"\tnamespace\x18\x02 \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\x125\n" +
 	"\x06caller\x18\x03 \x01(\v2\x1d.coordinator.v1.CallerAttemptR\x06caller\"/\n" +
 	"\x13DeleteStateResponse\x12\x18\n" +
-	"\adeleted\x18\x01 \x01(\bR\adeleted\"\xea\x01\n" +
+	"\adeleted\x18\x01 \x01(\bR\adeleted\"\xe8\x01\n" +
 	"\x10ListStateRequest\x12\x14\n" +
-	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x1c\n" +
-	"\tnamespace\x18\x02 \x01(\tR\tnamespace\x12\x1d\n" +
+	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x14\n" +
+	"\x05store\x18\x02 \x01(\tR\x05store\x12\x1d\n" +
 	"\n" +
 	"key_prefix\x18\x03 \x01(\tR\tkeyPrefix\x12\x14\n" +
-	"\x05limit\x18\x04 \x01(\x05R\x05limit\x126\n" +
-	"\aproject\x18\x05 \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\x125\n" +
+	"\x05limit\x18\x04 \x01(\x05R\x05limit\x12<\n" +
+	"\tnamespace\x18\x05 \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\x125\n" +
 	"\x06caller\x18\x06 \x01(\v2\x1d.coordinator.v1.CallerAttemptR\x06caller\"I\n" +
 	"\x11ListStateResponse\x124\n" +
-	"\aentries\x18\x01 \x03(\v2\x1a.coordinator.v1.StateEntryR\aentries\"\x92\x01\n" +
+	"\aentries\x18\x01 \x03(\v2\x1a.coordinator.v1.StateEntryR\aentries\"\x98\x01\n" +
 	"\rGetDAGRequest\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x126\n" +
-	"\aproject\x18\x02 \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\x125\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12<\n" +
+	"\tnamespace\x18\x02 \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\x125\n" +
 	"\x06caller\x18\x03 \x01(\v2\x1d.coordinator.v1.CallerAttemptR\x06caller\":\n" +
 	"\x0eGetDAGResponse\x12\x12\n" +
 	"\x04spec\x18\x01 \x01(\tR\x04spec\x12\x14\n" +
-	"\x05error\x18\x02 \x01(\tR\x05error\"\xe3\x02\n" +
+	"\x05error\x18\x02 \x01(\tR\x05error\"\xe9\x02\n" +
 	"\x1dResolveSecretReferenceRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03ref\x18\x02 \x01(\tR\x03ref\x12\x1c\n" +
@@ -14200,12 +14241,12 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\n" +
 	"attempt_id\x18\a \x01(\tR\tattemptId\x12\x19\n" +
 	"\bdag_name\x18\b \x01(\tR\adagName\x12\x12\n" +
-	"\x04node\x18\t \x01(\tR\x04node\x126\n" +
-	"\aproject\x18\n" +
-	" \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\x12\x1b\n" +
+	"\x04node\x18\t \x01(\tR\x04node\x12<\n" +
+	"\tnamespace\x18\n" +
+	" \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\x12\x1b\n" +
 	"\tstep_name\x18\v \x01(\tR\bstepName\"6\n" +
 	"\x1eResolveSecretReferenceResponse\x12\x14\n" +
-	"\x05value\x18\x01 \x01(\tR\x05value\"\x8f\x02\n" +
+	"\x05value\x18\x01 \x01(\tR\x05value\"\x95\x02\n" +
 	"\x1cResolveRuntimeProfileRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1f\n" +
 	"\vattempt_key\x18\x02 \x01(\tR\n" +
@@ -14214,8 +14255,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"attempt_id\x18\x03 \x01(\tR\tattemptId\x12!\n" +
 	"\fprofile_name\x18\x04 \x01(\tR\vprofileName\x12\x1c\n" +
 	"\tworkspace\x18\x05 \x01(\tR\tworkspace\x12\x19\n" +
-	"\bdag_name\x18\x06 \x01(\tR\adagName\x126\n" +
-	"\aproject\x18\a \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\"Q\n" +
+	"\bdag_name\x18\x06 \x01(\tR\adagName\x12<\n" +
+	"\tnamespace\x18\a \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\"Q\n" +
 	"\x13RuntimeProfileEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x14\n" +
@@ -14313,7 +14354,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"?\n" +
 	"\x11ConnectionService\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
-	"\x06access\x18\x02 \x01(\tR\x06access\"\xf7\x01\n" +
+	"\x06access\x18\x02 \x01(\tR\x06access\"\xfd\x01\n" +
 	"\x13ResolveNodesRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1f\n" +
 	"\vattempt_key\x18\x02 \x01(\tR\n" +
@@ -14322,8 +14363,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"attempt_id\x18\x03 \x01(\tR\tattemptId\x12\x19\n" +
 	"\bdag_name\x18\x04 \x01(\tR\adagName\x12\x1a\n" +
 	"\bselector\x18\x05 \x01(\tR\bselector\x12\x14\n" +
-	"\x05names\x18\x06 \x03(\tR\x05names\x126\n" +
-	"\aproject\x18\a \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\"\xd0\x01\n" +
+	"\x05names\x18\x06 \x03(\tR\x05names\x12<\n" +
+	"\tnamespace\x18\a \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\"\xd0\x01\n" +
 	"\x14ResolveNodesResponse\x122\n" +
 	"\x05nodes\x18\x01 \x03(\v2\x1c.coordinator.v1.ResolvedNodeR\x05nodes\x128\n" +
 	"\bbastions\x18\x02 \x03(\v2\x1c.coordinator.v1.ResolvedNodeR\bbastions\x12J\n" +
@@ -14629,7 +14670,7 @@ var file_proto_coordinator_v1_coordinator_proto_goTypes = []any{
 	(*DispatchRequest)(nil),                     // 14: coordinator.v1.DispatchRequest
 	(*DispatchResponse)(nil),                    // 15: coordinator.v1.DispatchResponse
 	(*Task)(nil),                                // 16: coordinator.v1.Task
-	(*ProjectScope)(nil),                        // 17: coordinator.v1.ProjectScope
+	(*NamespaceScope)(nil),                      // 17: coordinator.v1.NamespaceScope
 	(*CallerAttempt)(nil),                       // 18: coordinator.v1.CallerAttempt
 	(*GetWorkersRequest)(nil),                   // 19: coordinator.v1.GetWorkersRequest
 	(*GetWorkersResponse)(nil),                  // 20: coordinator.v1.GetWorkersResponse
@@ -14747,7 +14788,7 @@ var file_proto_coordinator_v1_coordinator_proto_depIdxs = []int32{
 	0,   // 3: coordinator.v1.Task.operation:type_name -> coordinator.v1.Operation
 	124, // 4: coordinator.v1.Task.worker_selector:type_name -> coordinator.v1.Task.WorkerSelectorEntry
 	46,  // 5: coordinator.v1.Task.previous_status:type_name -> coordinator.v1.DAGRunStatusProto
-	17,  // 6: coordinator.v1.Task.project:type_name -> coordinator.v1.ProjectScope
+	17,  // 6: coordinator.v1.Task.namespace:type_name -> coordinator.v1.NamespaceScope
 	21,  // 7: coordinator.v1.GetWorkersResponse.workers:type_name -> coordinator.v1.WorkerInfo
 	125, // 8: coordinator.v1.WorkerInfo.labels:type_name -> coordinator.v1.WorkerInfo.LabelsEntry
 	43,  // 9: coordinator.v1.WorkerInfo.running_tasks:type_name -> coordinator.v1.RunningTask
@@ -14765,46 +14806,46 @@ var file_proto_coordinator_v1_coordinator_proto_depIdxs = []int32{
 	28,  // 21: coordinator.v1.MachineSample.load:type_name -> coordinator.v1.MachineLoad
 	41,  // 22: coordinator.v1.HeartbeatResponse.cancelled_runs:type_name -> coordinator.v1.CancelledRun
 	38,  // 23: coordinator.v1.HeartbeatResponse.live_retries:type_name -> coordinator.v1.LiveRetryOffer
-	17,  // 24: coordinator.v1.ClaimAgentSessionCleanupResponse.project:type_name -> coordinator.v1.ProjectScope
-	17,  // 25: coordinator.v1.CompleteAgentSessionCleanupRequest.project:type_name -> coordinator.v1.ProjectScope
+	17,  // 24: coordinator.v1.ClaimAgentSessionCleanupResponse.namespace:type_name -> coordinator.v1.NamespaceScope
+	17,  // 25: coordinator.v1.CompleteAgentSessionCleanupRequest.namespace:type_name -> coordinator.v1.NamespaceScope
 	43,  // 26: coordinator.v1.RunHeartbeatRequest.running_tasks:type_name -> coordinator.v1.RunningTask
 	41,  // 27: coordinator.v1.RunHeartbeatResponse.cancelled_runs:type_name -> coordinator.v1.CancelledRun
 	38,  // 28: coordinator.v1.RunHeartbeatResponse.live_retries:type_name -> coordinator.v1.LiveRetryOffer
 	38,  // 29: coordinator.v1.TransitionLiveRetryRequest.offer:type_name -> coordinator.v1.LiveRetryOffer
 	3,   // 30: coordinator.v1.TransitionLiveRetryRequest.decision:type_name -> coordinator.v1.LiveRetryDecision
 	43,  // 31: coordinator.v1.WorkerStats.running_tasks:type_name -> coordinator.v1.RunningTask
-	17,  // 32: coordinator.v1.RunningTask.project:type_name -> coordinator.v1.ProjectScope
+	17,  // 32: coordinator.v1.RunningTask.namespace:type_name -> coordinator.v1.NamespaceScope
 	46,  // 33: coordinator.v1.ReportStatusRequest.status:type_name -> coordinator.v1.DAGRunStatusProto
-	17,  // 34: coordinator.v1.ReportStatusRequest.project:type_name -> coordinator.v1.ProjectScope
+	17,  // 34: coordinator.v1.ReportStatusRequest.namespace:type_name -> coordinator.v1.NamespaceScope
 	4,   // 35: coordinator.v1.LogChunk.stream_type:type_name -> coordinator.v1.LogStreamType
-	17,  // 36: coordinator.v1.LogChunk.project:type_name -> coordinator.v1.ProjectScope
-	17,  // 37: coordinator.v1.ArtifactChunk.project:type_name -> coordinator.v1.ProjectScope
+	17,  // 36: coordinator.v1.LogChunk.namespace:type_name -> coordinator.v1.NamespaceScope
+	17,  // 37: coordinator.v1.ArtifactChunk.namespace:type_name -> coordinator.v1.NamespaceScope
 	51,  // 38: coordinator.v1.WorkspaceBundleChunk.bundle:type_name -> coordinator.v1.WorkspaceBundle
-	17,  // 39: coordinator.v1.GetDAGRunStatusRequest.project:type_name -> coordinator.v1.ProjectScope
+	17,  // 39: coordinator.v1.GetDAGRunStatusRequest.namespace:type_name -> coordinator.v1.NamespaceScope
 	18,  // 40: coordinator.v1.GetDAGRunStatusRequest.caller:type_name -> coordinator.v1.CallerAttempt
 	46,  // 41: coordinator.v1.GetDAGRunStatusResponse.status:type_name -> coordinator.v1.DAGRunStatusProto
-	17,  // 42: coordinator.v1.RequestCancelRequest.project:type_name -> coordinator.v1.ProjectScope
+	17,  // 42: coordinator.v1.RequestCancelRequest.namespace:type_name -> coordinator.v1.NamespaceScope
 	61,  // 43: coordinator.v1.StateEntry.ref:type_name -> coordinator.v1.StateRef
 	62,  // 44: coordinator.v1.StateEntry.updated_by:type_name -> coordinator.v1.StateUpdateSource
 	61,  // 45: coordinator.v1.GetStateRequest.ref:type_name -> coordinator.v1.StateRef
-	17,  // 46: coordinator.v1.GetStateRequest.project:type_name -> coordinator.v1.ProjectScope
+	17,  // 46: coordinator.v1.GetStateRequest.namespace:type_name -> coordinator.v1.NamespaceScope
 	18,  // 47: coordinator.v1.GetStateRequest.caller:type_name -> coordinator.v1.CallerAttempt
 	63,  // 48: coordinator.v1.GetStateResponse.entry:type_name -> coordinator.v1.StateEntry
 	61,  // 49: coordinator.v1.PutStateRequest.ref:type_name -> coordinator.v1.StateRef
 	62,  // 50: coordinator.v1.PutStateRequest.updated_by:type_name -> coordinator.v1.StateUpdateSource
-	17,  // 51: coordinator.v1.PutStateRequest.project:type_name -> coordinator.v1.ProjectScope
+	17,  // 51: coordinator.v1.PutStateRequest.namespace:type_name -> coordinator.v1.NamespaceScope
 	18,  // 52: coordinator.v1.PutStateRequest.caller:type_name -> coordinator.v1.CallerAttempt
 	63,  // 53: coordinator.v1.PutStateResponse.entry:type_name -> coordinator.v1.StateEntry
 	61,  // 54: coordinator.v1.DeleteStateRequest.ref:type_name -> coordinator.v1.StateRef
-	17,  // 55: coordinator.v1.DeleteStateRequest.project:type_name -> coordinator.v1.ProjectScope
+	17,  // 55: coordinator.v1.DeleteStateRequest.namespace:type_name -> coordinator.v1.NamespaceScope
 	18,  // 56: coordinator.v1.DeleteStateRequest.caller:type_name -> coordinator.v1.CallerAttempt
-	17,  // 57: coordinator.v1.ListStateRequest.project:type_name -> coordinator.v1.ProjectScope
+	17,  // 57: coordinator.v1.ListStateRequest.namespace:type_name -> coordinator.v1.NamespaceScope
 	18,  // 58: coordinator.v1.ListStateRequest.caller:type_name -> coordinator.v1.CallerAttempt
 	63,  // 59: coordinator.v1.ListStateResponse.entries:type_name -> coordinator.v1.StateEntry
-	17,  // 60: coordinator.v1.GetDAGRequest.project:type_name -> coordinator.v1.ProjectScope
+	17,  // 60: coordinator.v1.GetDAGRequest.namespace:type_name -> coordinator.v1.NamespaceScope
 	18,  // 61: coordinator.v1.GetDAGRequest.caller:type_name -> coordinator.v1.CallerAttempt
-	17,  // 62: coordinator.v1.ResolveSecretReferenceRequest.project:type_name -> coordinator.v1.ProjectScope
-	17,  // 63: coordinator.v1.ResolveRuntimeProfileRequest.project:type_name -> coordinator.v1.ProjectScope
+	17,  // 62: coordinator.v1.ResolveSecretReferenceRequest.namespace:type_name -> coordinator.v1.NamespaceScope
+	17,  // 63: coordinator.v1.ResolveRuntimeProfileRequest.namespace:type_name -> coordinator.v1.NamespaceScope
 	77,  // 64: coordinator.v1.RuntimeProfileLayer.entries:type_name -> coordinator.v1.RuntimeProfileEntry
 	78,  // 65: coordinator.v1.ResolveRuntimeProfileResponse.defaults:type_name -> coordinator.v1.RuntimeProfileLayer
 	78,  // 66: coordinator.v1.ResolveRuntimeProfileResponse.selected:type_name -> coordinator.v1.RuntimeProfileLayer
@@ -14820,7 +14861,7 @@ var file_proto_coordinator_v1_coordinator_proto_depIdxs = []int32{
 	91,  // 76: coordinator.v1.RelayServerMessage.error:type_name -> coordinator.v1.RelayError
 	92,  // 77: coordinator.v1.RelayServerMessage.end:type_name -> coordinator.v1.RelayEnd
 	85,  // 78: coordinator.v1.RelayResponseHead.headers:type_name -> coordinator.v1.RelayHeader
-	17,  // 79: coordinator.v1.ResolveNodesRequest.project:type_name -> coordinator.v1.ProjectScope
+	17,  // 79: coordinator.v1.ResolveNodesRequest.namespace:type_name -> coordinator.v1.NamespaceScope
 	96,  // 80: coordinator.v1.ResolveNodesResponse.nodes:type_name -> coordinator.v1.ResolvedNode
 	96,  // 81: coordinator.v1.ResolveNodesResponse.bastions:type_name -> coordinator.v1.ResolvedNode
 	97,  // 82: coordinator.v1.ResolveNodesResponse.trusted_host_keys:type_name -> coordinator.v1.TrustedHostKey

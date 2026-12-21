@@ -74,6 +74,9 @@ type NodeState struct {
 	// SkippedByNodeList marks a step with nodes that the run's node list
 	// left with no node. It does not block downstream steps either.
 	SkippedByNodeList bool
+	// NotRoutedBy names the routers that did not route the skipped step
+	// (Spec 040).
+	NotRoutedBy []string
 	// RetryNodeRunsDir is the directory of the node run records whose nodes
 	// a retry of a step with nodes keeps.
 	RetryNodeRunsDir string
@@ -86,6 +89,8 @@ type NodeState struct {
 	PreconditionResults []ir.ConditionResult
 	// StatusDetails tracks independently executed items within the node.
 	StatusDetails []ir.NodeStatusDetail
+	// ToolProgress is the live tool state of an A2A-triggered ACP step.
+	ToolProgress []ir.ToolProgress
 	// Build explains the materialization decision for this node.
 	Build *ir.BuildExecution
 	// ExitCode is the exit code that the command exited with.
@@ -172,6 +177,8 @@ type NodeState struct {
 	// PushBackPreviousStdout stores the stdout log path from the execution that
 	// was reset by the latest push-back.
 	PushBackPreviousStdout string
+	// Chat is the state of a chat step between its turns.
+	Chat *ir.NodeChat
 }
 
 // Parallel represents the evaluated parallel execution configuration for a node.
@@ -324,6 +331,14 @@ func (d *Data) SetStatusDetails(details []ir.NodeStatusDetail) {
 	defer d.mu.Unlock()
 
 	d.inner.State.StatusDetails = append([]ir.NodeStatusDetail(nil), details...)
+}
+
+// SetToolProgress replaces the live tool snapshots of the step.
+func (d *Data) SetToolProgress(tools []ir.ToolProgress) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.inner.State.ToolProgress = slices.Clone(tools)
 }
 
 // setExecutionStart records where the latest execution's output begins in
@@ -858,6 +873,18 @@ func (d *Data) SetSkippedByNodeList(skipped bool) {
 	d.inner.State.SkippedByNodeList = skipped
 }
 
+// markNotRouted skips the step as one that routers did not route. It sets
+// the status, the routers, and the error together, so a reader that sees the
+// step skipped also sees why.
+func (d *Data) markNotRouted(routers []string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.inner.State.Status = ir.NodeSkipped
+	d.inner.State.NotRoutedBy = slices.Clone(routers)
+	d.inner.State.Error = &notRoutedError{routers: slices.Clone(routers)}
+}
+
 func (d *Data) IsRepeated() bool {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
@@ -923,8 +950,26 @@ func (d *Data) clearStateForRetry(s ir.Step) {
 		PushBackPreviousStdout: previous.PushBackPreviousStdout,
 		ModelUsage:             previous.ModelUsage,
 		RetryNodeRunsDir:       nodeRunsToRetry(d.inner.Step, previous),
+		Chat:                   chatToRetry(previous.Chat),
 	}
 	d.inner.Step = s
+}
+
+// chatToRetry returns the chat state that a retry of a chat step keeps: the
+// message that its failed turn answered, which the retry answers again.
+func chatToRetry(chat *ir.NodeChat) *ir.NodeChat {
+	message := chat.PendingMessage()
+	if message == nil {
+		return nil
+	}
+	return &ir.NodeChat{Message: message}
+}
+
+// finishChatTurn records that a turn of a chat step answered its message.
+func (d *Data) finishChatTurn() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inner.State.Chat = nil
 }
 
 func (d *Data) MarkError(err error) {

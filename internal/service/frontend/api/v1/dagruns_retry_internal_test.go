@@ -1090,10 +1090,18 @@ func TestRetryDAGRun_LiveChildStatusBeforeStepLookup(t *testing.T) {
 					config.PermissionRunDAGs: true,
 				}}},
 			}
-			_, err = apiServer.RetryDAGRun(ctx, openapiv1.RetryDAGRunRequestObject{
+			request := openapiv1.RetryDAGRunRequestObject{
 				Name: root.Name, DagRunId: root.ID,
 				Body: &openapiv1.RetryDAGRunJSONRequestBody{SubDAGRunId: &childID, StepName: &stepName},
-			})
+			}
+			if tc.root == ir.Running {
+				_, err = apiServer.PreviewStepRetry(ctx, request)
+				var conflict *Error
+				require.ErrorAs(t, err, &conflict)
+				require.Equal(t, http.StatusConflict, conflict.HTTPStatus)
+				require.Contains(t, conflict.Message, "is active")
+			}
+			_, err = apiServer.RetryDAGRun(ctx, request)
 			var response *Error
 			require.ErrorAs(t, err, &response)
 			require.Equal(t, tc.code, response.HTTPStatus)

@@ -19,6 +19,7 @@ import (
 
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -49,10 +50,9 @@ func TestNewSSHExecutor_WithShellConfig(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name          string
-		config        map[string]any
-		expectedShell string
-		expectedArgs  []string
+		name            string
+		config          map[string]any
+		expectedCommand string
 	}{
 		{
 			name: "ShellFromConfig",
@@ -64,7 +64,7 @@ func TestNewSSHExecutor_WithShellConfig(t *testing.T) {
 				"strict_host_key": false,
 				"shell":           "/bin/bash",
 			},
-			expectedShell: "/bin/bash",
+			expectedCommand: "/bin/bash",
 		},
 		{
 			name: "ShellFromConfigWithArgs",
@@ -76,8 +76,22 @@ func TestNewSSHExecutor_WithShellConfig(t *testing.T) {
 				"strict_host_key": false,
 				"shell":           "/bin/bash -e",
 			},
-			expectedShell: "/bin/bash",
-			expectedArgs:  []string{"-e"},
+			expectedCommand: "/bin/bash -e",
+		},
+		{
+			// The remote shell reads shell as written; each shell_args item
+			// reaches it as one argument.
+			name: "ShellAsWrittenWithShellArgs",
+			config: map[string]any{
+				"user":            "testuser",
+				"ip":              "testip",
+				"port":            22,
+				"password":        "testpassword",
+				"strict_host_key": false,
+				"shell":           `~/bin/bash --rcfile '/opt/my rc'`,
+				"shell_args":      []any{"-o", "two words"},
+			},
+			expectedCommand: `~/bin/bash --rcfile '/opt/my rc' -o 'two words'`,
 		},
 		{
 			name: "NoShellInConfig",
@@ -88,7 +102,7 @@ func TestNewSSHExecutor_WithShellConfig(t *testing.T) {
 				"password":        "testpassword",
 				"strict_host_key": false,
 			},
-			expectedShell: "/bin/sh", // Fallback to POSIX shell when no shell configured
+			expectedCommand: "/bin/sh", // Fallback to POSIX shell when no shell configured
 		},
 	}
 
@@ -107,8 +121,7 @@ func TestNewSSHExecutor_WithShellConfig(t *testing.T) {
 
 			sshExec, ok := exec.(*sshExecutor)
 			require.True(t, ok)
-			assert.Equal(t, tt.expectedShell, sshExec.shell)
-			assert.Equal(t, tt.expectedArgs, sshExec.shellArgs)
+			assert.Equal(t, tt.expectedCommand, sshExec.buildShellCommand())
 		})
 	}
 }
@@ -117,11 +130,10 @@ func TestSSHExecutor_ShellPriority(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name          string
-		client        *sshconn.Client
-		step          ir.Step
-		expectedShell string
-		expectedArgs  []string
+		name            string
+		client          *sshconn.Client
+		step            ir.Step
+		expectedCommand string
 	}{
 		{
 			name: "DAGLevelShell",
@@ -133,8 +145,7 @@ func TestSSHExecutor_ShellPriority(t *testing.T) {
 				Name:           "ssh-step",
 				ExecutorConfig: ir.ExecutorConfig{Type: "ssh", Config: nil},
 			},
-			expectedShell: "/bin/bash",
-			expectedArgs:  []string{"-e"},
+			expectedCommand: "/bin/bash -e",
 		},
 		{
 			name: "StepLevelShellOverridesDAGLevel",
@@ -156,8 +167,7 @@ func TestSSHExecutor_ShellPriority(t *testing.T) {
 					},
 				},
 			},
-			expectedShell: "/bin/zsh",
-			expectedArgs:  []string{"-o", "pipefail"},
+			expectedCommand: "/bin/zsh -o pipefail",
 		},
 		{
 			name: "StepShellFallbackWhenNoSSHConfigShell",
@@ -170,8 +180,20 @@ func TestSSHExecutor_ShellPriority(t *testing.T) {
 				ShellArgs:      []string{"-e"},
 				ExecutorConfig: ir.ExecutorConfig{Type: "ssh", Config: nil},
 			},
-			expectedShell: "/bin/bash",
-			expectedArgs:  []string{"-e"},
+			expectedCommand: "/bin/bash -e",
+		},
+		{
+			// The step's shell reaches the executor split into words, which
+			// keep their shell syntax for the server's shell to read.
+			name:   "StepShellWordsAsWritten",
+			client: &sshconn.Client{},
+			step: ir.Step{
+				Name:           "ssh-step",
+				Shell:          "bash",
+				ShellArgs:      []string{"--rcfile", "~/.rc", "--opt='a b'", "HOME=$HOME"},
+				ExecutorConfig: ir.ExecutorConfig{Type: "ssh", Config: nil},
+			},
+			expectedCommand: "bash --rcfile ~/.rc --opt='a b' HOME=$HOME",
 		},
 		{
 			name: "SSHConfigShellTakesPriorityOverStepShell",
@@ -185,8 +207,7 @@ func TestSSHExecutor_ShellPriority(t *testing.T) {
 				ShellArgs:      []string{"-o", "pipefail"},
 				ExecutorConfig: ir.ExecutorConfig{Type: "ssh", Config: nil},
 			},
-			expectedShell: "/bin/zsh",
-			expectedArgs:  []string{"-e"},
+			expectedCommand: "/bin/zsh -e",
 		},
 		{
 			name: "StepSSHConfigWithoutShellIgnoresDAGShell",
@@ -206,8 +227,7 @@ func TestSSHExecutor_ShellPriority(t *testing.T) {
 					},
 				},
 			},
-			expectedShell: "/bin/sh",
-			expectedArgs:  nil,
+			expectedCommand: "/bin/sh",
 		},
 	}
 
@@ -219,8 +239,7 @@ func TestSSHExecutor_ShellPriority(t *testing.T) {
 
 			sshExec, ok := exec.(*sshExecutor)
 			require.True(t, ok)
-			assert.Equal(t, tt.expectedShell, sshExec.shell)
-			assert.Equal(t, tt.expectedArgs, sshExec.shellArgs)
+			assert.Equal(t, tt.expectedCommand, sshExec.buildShellCommand())
 		})
 	}
 }
@@ -291,6 +310,47 @@ func TestSSHExecutorCommandResolution(t *testing.T) {
 			require.Equal(t, !tt.expectSkipShell, command.ShellConfigured)
 		})
 	}
+}
+
+func TestSSHStepShellResolution(t *testing.T) {
+	t.Parallel()
+
+	t.Run("StepShellWithConfig", func(t *testing.T) {
+		step := ir.Step{
+			Shell: "/bin/bash",
+			ExecutorConfig: ir.ExecutorConfig{
+				Type:   "ssh",
+				Config: map[string]any{"host": "prod", "user": "deploy"},
+			},
+		}
+		require.True(t, registry.CommandResolution(context.Background(), step).ShellConfigured)
+		require.True(t, registry.ScriptResolution(context.Background(), step).ShellConfigured)
+	})
+
+	t.Run("NodeClearedByEmptyWithShell", func(t *testing.T) {
+		ctx, err := WithNodeConnection(context.Background(), sshconn.Config{
+			Host: "prod", User: "deploy", Password: "pw", Shell: "/bin/bash",
+		})
+		require.NoError(t, err)
+
+		cleared := ir.Step{
+			ExecutorConfig: ir.ExecutorConfig{
+				Type:   "ssh",
+				Config: map[string]any{"shell": ""},
+			},
+		}
+		require.False(t, registry.CommandResolution(ctx, cleared).ShellConfigured)
+		require.False(t, registry.ScriptResolution(ctx, cleared).ShellConfigured)
+
+		withStepShell := ir.Step{
+			Shell: "/bin/zsh",
+			ExecutorConfig: ir.ExecutorConfig{
+				Type:   "ssh",
+				Config: map[string]any{"shell": ""},
+			},
+		}
+		require.True(t, registry.CommandResolution(ctx, withStepShell).ShellConfigured)
+	})
 }
 
 func TestSSHExecutor_BuildScript_WithWorkingDir(t *testing.T) {
@@ -384,18 +444,16 @@ func TestSSHExecutor_ResolveShell_Fallback(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name          string
-		step          ir.Step
-		client        *sshconn.Client
-		expectedShell string
-		expectedArgs  []string
+		name            string
+		step            ir.Step
+		client          *sshconn.Client
+		expectedCommand string
 	}{
 		{
-			name:          "FallbackToSh",
-			step:          ir.Step{},
-			client:        &sshconn.Client{},
-			expectedShell: "/bin/sh",
-			expectedArgs:  nil,
+			name:            "FallbackToSh",
+			step:            ir.Step{},
+			client:          &sshconn.Client{},
+			expectedCommand: "/bin/sh",
 		},
 		{
 			name: "ClientShellTakesPriority",
@@ -404,23 +462,19 @@ func TestSSHExecutor_ResolveShell_Fallback(t *testing.T) {
 				Shell:     "/bin/bash",
 				ShellArgs: []string{"-e"},
 			},
-			expectedShell: "/bin/bash",
-			expectedArgs:  []string{"-e"},
+			expectedCommand: "/bin/bash -e",
 		},
 		{
-			name:          "StepShellWhenNoClient",
-			step:          ir.Step{Shell: "/bin/zsh", ShellArgs: []string{"-x"}},
-			client:        &sshconn.Client{},
-			expectedShell: "/bin/zsh",
-			expectedArgs:  []string{"-x"},
+			name:            "StepShellWhenNoClient",
+			step:            ir.Step{Shell: "/bin/zsh", ShellArgs: []string{"-x"}},
+			client:          &sshconn.Client{},
+			expectedCommand: "/bin/zsh -x",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			shell, args := resolveShell(tt.step, tt.client)
-			assert.Equal(t, tt.expectedShell, shell)
-			assert.Equal(t, tt.expectedArgs, args)
+			assert.Equal(t, tt.expectedCommand, sshconn.ShellCommand(resolveShell(tt.step, tt.client)))
 		})
 	}
 }
@@ -779,6 +833,85 @@ func TestSFTPClientInheritance(t *testing.T) {
 
 			_, err = NewSFTPExecutor(context.Background(), step)
 			require.ErrorContains(t, err, "ssh configuration is not found for sftp step")
+		})
+	}
+}
+
+func TestSFTPResolvesRelativeLocalPathAgainstWorkingDir(t *testing.T) {
+	t.Parallel()
+
+	workDir := t.TempDir()
+	absLocal := filepath.Join(t.TempDir(), "abs.bin")
+	dagClient := &sshconn.Client{}
+
+	for _, tc := range []struct {
+		name      string
+		direction string
+		source    string
+		dest      string
+		wantSrc   string
+		wantDst   string
+	}{
+		{
+			name:      "UploadResolvesRelativeSourceOnly",
+			direction: "upload",
+			source:    filepath.Join("dist", "app.bin"),
+			dest:      "releases/app.bin",
+			wantSrc:   filepath.Join(workDir, "dist", "app.bin"),
+			wantDst:   "releases/app.bin",
+		},
+		{
+			name:      "DownloadResolvesRelativeDestinationOnly",
+			direction: "download",
+			source:    "remote/out.csv",
+			dest:      filepath.Join("out", "data.csv"),
+			wantSrc:   "remote/out.csv",
+			wantDst:   filepath.Join(workDir, "out", "data.csv"),
+		},
+		{
+			name:      "UploadPreservesAbsoluteSource",
+			direction: "upload",
+			source:    absLocal,
+			dest:      "releases/abs.bin",
+			wantSrc:   absLocal,
+			wantDst:   "releases/abs.bin",
+		},
+		{
+			name:      "DownloadPreservesAbsoluteDestination",
+			direction: "download",
+			source:    "remote/abs.bin",
+			dest:      absLocal,
+			wantSrc:   "remote/abs.bin",
+			wantDst:   absLocal,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			step := ir.Step{
+				Name: "sftp-workdir",
+				ExecutorConfig: ir.ExecutorConfig{
+					Type: "sftp",
+					Config: map[string]any{
+						"direction":   tc.direction,
+						"source":      tc.source,
+						"destination": tc.dest,
+					},
+				},
+			}
+			dag := &ir.DAG{
+				WorkingDir:         workDir,
+				WorkingDirExplicit: true,
+			}
+			ctx := runtime.NewContext(context.Background(), dag, "run-1", "")
+			ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+			ctx = WithSSHClient(ctx, dagClient)
+
+			exec, err := NewSFTPExecutor(ctx, step)
+			require.NoError(t, err)
+			sftpExec := exec.(*sftpExecutor)
+			assert.Equal(t, tc.wantSrc, sftpExec.source)
+			assert.Equal(t, tc.wantDst, sftpExec.destination)
 		})
 	}
 }

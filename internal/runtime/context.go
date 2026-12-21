@@ -74,11 +74,11 @@ var (
 	WithAttemptID = runctx.WithAttemptID
 	// WithWorkerID sets the execution host identifier.
 	WithWorkerID = runctx.WithWorkerID
-	// WithProject sets the name of the run's project.
-	WithProject = runctx.WithProject
+	// WithNamespace sets the name of the run's namespace.
+	WithNamespace = runctx.WithNamespace
 	// WithLibrary records that the run is a run of a library DAG.
 	WithLibrary = runctx.WithLibrary
-	// WithWikiDir sets the wiki directory of the run's project.
+	// WithWikiDir sets the wiki directory of the run's namespace.
 	WithWikiDir = runctx.WithWikiDir
 	// WithTriggerType sets the DAG-run trigger type.
 	WithTriggerType = runctx.WithTriggerType
@@ -86,6 +86,8 @@ var (
 	WithTriggerActor = runctx.WithTriggerActor
 	// WithA2AContextID sets the contextId of the run's A2A task.
 	WithA2AContextID = runctx.WithA2AContextID
+	// WithA2AContextKey sets the stored authenticated context key.
+	WithA2AContextKey = runctx.WithA2AContextKey
 	// WithRunStartedAt sets the recorded DAG-run start timestamp.
 	WithRunStartedAt = runctx.WithRunStartedAt
 	// WithScheduleTime sets the logical schedule time.
@@ -142,7 +144,7 @@ var (
 	WithModelGateway = runctx.WithModelGateway
 	// WithMCPGateway sets the gateway of the MCP servers of the run's steps.
 	WithMCPGateway = runctx.WithMCPGateway
-	// WithSkillsDir sets the skills directory of the run's project.
+	// WithSkillsDir sets the skills directory of the run's namespace.
 	WithSkillsDir = runctx.WithSkillsDir
 	// WithSkillFiles sets the source of the files of the run's skills.
 	WithSkillFiles = runctx.WithSkillFiles

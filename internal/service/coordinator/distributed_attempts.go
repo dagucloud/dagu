@@ -306,7 +306,7 @@ func (o *attemptOwnership) upsertLeaseFromStatus(
 		Owner:           o.owner,
 		ClaimedAt:       now.UnixMilli(),
 		LastHeartbeatAt: now.UnixMilli(),
-		Project:         scopeOf(ctx),
+		Namespace:       scopeOf(ctx),
 	}
 	// A lease written again names the certificate that accepted the run, so
 	// the worker's later calls for the run pass: the reporting worker's, or
@@ -421,7 +421,7 @@ func (o *attemptOwnership) upsertActiveFromStatus(
 		WorkerID:   workerID,
 		Status:     runStatus.Status,
 		UpdatedAt:  o.now().UnixMilli(),
-		Project:    scopeOf(ctx),
+		Namespace:  scopeOf(ctx),
 	}
 	if err := o.activeRunStore.Upsert(ctx, record); err != nil {
 		logger.Warn(ctx, "Failed to upsert active distributed run",
@@ -477,7 +477,7 @@ func (o *attemptOwnership) upsertActiveFromTask(
 		WorkerID:  workerID,
 		Status:    ir.Queued,
 		UpdatedAt: now.UnixMilli(),
-		Project:   convert.ProtoToProjectScope(task.GetProject()),
+		Namespace: convert.ProtoToNamespaceScope(task.GetNamespace()),
 	}
 	if err := o.activeRunStore.Upsert(ctx, record); err != nil {
 		logger.Warn(ctx, "Failed to upsert active distributed run from task claim",
@@ -525,7 +525,7 @@ func (o *attemptOwnership) leaseFromTask(
 		WorkspaceBundleDigest: task.WorkspaceBundleDigest,
 		ClaimedAt:             now.UnixMilli(),
 		LastHeartbeatAt:       now.UnixMilli(),
-		Project:               convert.ProtoToProjectScope(task.GetProject()),
+		Namespace:             convert.ProtoToNamespaceScope(task.GetNamespace()),
 	}
 }
 

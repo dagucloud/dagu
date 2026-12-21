@@ -7,7 +7,7 @@ Use this file when a request targets a running Dagu instance rather than local f
 Do not ask whether the user means a server or local files. Finish this detection before running any list, run or change command; never run a local-only command (`dagu ls`, `validate`, `dry`, `rm`) alongside it. A remote context or a healthy server found here means the answer must come from the server (routing order below), not from local files; local results are allowed only through a disclosed fallback: the no-key fallback in step 4 or the local-only fallback at the end of this file. Decide in this order:
 
 1. The user names a context, URL, or "local": use it. If they name a remote server without a context or URL, ask for it.
-2. Dagu MCP tools (`dagu_read`, `dagu_change`, `dagu_execute`) are already connected: use them.
+2. Dagu MCP tools (`dagu_read`, `dagu_change`, `dagu_execute`, `dagu_watch`) are already connected: use them.
 3. `dagu context list` shows a current remote context: use it. If `local` is current and exactly one remote context exists, use that; if several remote contexts could apply (for example staging and production), ask which.
 4. Probe `GET <url>/api/v1/health` on the first candidate that exists: a configured URL, else the address of a listening `dagu` process (`ss -ltnp` on Linux, `lsof -iTCP -sTCP:LISTEN -nP` on macOS, `netstat -ano` on Windows), else `localhost:8080`. The port is often not 8080. If it is healthy, use it, and send one read without credentials (`GET <url>/api/v1/dags`). Success means authentication is off and no key is needed. A 401 means the server needs a credential, not that it is unusable: `WWW-Authenticate: Bearer` asks for an API key, and `Basic` asks for a username and password instead; look for either as follows. Look for the key by the variable name the user or project instructions give; otherwise list environment variable names only (`awk 'BEGIN { for (k in ENVIRON) print k }'`, or `Get-ChildItem Env: | Select-Object -ExpandProperty Name` in PowerShell) and use one that is clearly meant for this server. Send a key only to a configured URL or a `dagu` process found by that listener check, and only over HTTPS or to a loopback address; for the `localhost:8080` guess or plain HTTP to another host, ask first. Connected MCP tools and a remote context hold their own credential and need no key from the environment. If several variables fit, ask. If none fits and no such tier is available, the server is present but unusable: for a read-only request fall back to the local CLI and files (for example `dagu ls`), and begin the answer with a hint that a server was found at `<url>` but no key was available, so these are local results, and how to query the server (name the key variable in project instructions, or `dagu context add`). For a change, ask first. Send an API key as a Bearer token, and a username and password with Basic auth. If it is not healthy, report the server as unavailable and ask before any local change; do not move on to another candidate. A failed probe of the `localhost:8080` guess alone means no server (step 5).
 5. No candidate exists: no server. Use the local CLI and file edits as usual, saying once that no server was found.
@@ -18,7 +18,7 @@ Ask only if a server is detected and the request could equally mean local DAG fi
 
 Once a server is detected, use the first tier that supports the operation and reaches the selected target; a tier pointing at a different server (for example connected MCP tools for production when staging was named) is not eligible. Fall back only when it is unavailable, unsupported, or its key lacks that surface (403 on REST or MCP) (after a timed-out write, check the run list before retrying so it does not start twice), and say which tier was used when it affects the result.
 
-1. **MCP**, either already-connected Dagu tools or the server's `<server>/mcp` endpoint: tools `dagu_read`, `dagu_change`, `dagu_execute`.
+1. **MCP**, either already-connected Dagu tools or the server's `<server>/mcp` endpoint: tools `dagu_read`, `dagu_change`, `dagu_execute`, `dagu_watch`.
 2. **REST API** (`<server>/api/v1`).
 3. **CLI remote context** (`dagu --context <name> ...`), only for commands that support it.
 4. **Local CLI or file edits**, last resort when a server was detected. These act on local files, not on the server.
@@ -28,6 +28,7 @@ Setting `DAGU_HOME` or `DAGU_DAGS_DIR` only points a local CLI at the server's f
 ## Prerequisites (check once per session)
 
 - **Endpoint:** find the server's listen address from its configuration or process (listener check from step 4). Do not dump a process environment; it may hold secrets.
+- **Dagu Desktop:** listens on `127.0.0.1`, at port 8080 or the port its Settings show, and needs a credential over TCP like any server. The MCP clients that Dagu Desktop set up run `dagu mcp` over its local socket; use them as connected Dagu MCP tools.
 - **Credential:** check by name only, never print the value. MCP and REST take `Authorization: Bearer <key>`, or a username and password when the server uses `auth.mode: basic`. API keys can be limited to surfaces (`rest_api`, `mcp`, `a2a`), so a REST-only key can be rejected by MCP.
 - **Key owner:** an API key belongs to a service account or to a user. It acts as its owner.
   - A service account's key has the account's role and workspace access.
@@ -49,11 +50,14 @@ Setting `DAGU_HOME` or `DAGU_DAGS_DIR` only points a local CLI at the server's f
 | Rename or delete a DAG (ask first) | `dagu_change` `rename_dag` / `delete_dag` | `POST /dags/{fileName}/rename`, `DELETE /dags/{fileName}` | no |
 | Start, enqueue, retry, stop | `dagu_execute` | DAG and DAG-run endpoints | `start`, `enqueue`, `retry`, `stop`, `restart`, `dequeue` |
 | Run status, history, logs | `dagu_read` (`runs`, `run`, `run_logs`) | `GET /dag-runs`, `GET /dag-runs/{name}/{id}` | `history`, `status` |
+| Run diagnosis | `dagu_read` (`diagnose`) | Use the run and child-run endpoints separately | no |
+| Wait until a run, child run, or DAG changes | `dagu_watch` (`run`, `dag`, `dag_spec`): pass the last result's `version` as `since`; a run changes with its own steps, so watch a child run with `subRunId` to follow its steps | Poll `GET /dag-runs/{name}/{id}`, `GET /dags/{fileName}`, or `GET /dags/{fileName}/spec` | no |
 | List or read connections | `dagu_read` (`connections`, `connection`) | `GET /connections`, `GET /connections/{name}`, `GET /connections/{name}/tools` | `dagu connection list`, `show`, `tools` |
 | List, read, or change skills (`skills/<name>/`; ask before delete) | `dagu_read` (`skills`, `skill`, `skill_file`); `dagu_change` `upsert_skill` (`SKILL.md`, creates a missing skill), `upsert_skill_file`, `delete_skill_file`, `delete_skill`: preview, then apply | `GET /skills`, `GET /skills/{name}`; `PUT /skills/{name}` writes `SKILL.md`, `PUT`/`DELETE /skills/{name}/files?path=<path>` one file, `DELETE /skills/{name}` the skill; each write and delete sends `If-Match` with the hash read (428 without), and only a create of `SKILL.md` sends `If-None-Match: *` instead | no |
 | List or read nodes and inventories | `dagu_read` (`nodes`, `node`, `inventories`) | `GET /nodes`, `GET /nodes/{name}`, `GET /inventories` | nodes: `dagu nodes list`, `show`; inventories: `dagu nodes export` prints them with their nodes |
 | Forget an offline worker node (admin; ask first) | not supported | `DELETE /nodes/{name}` | `dagu nodes forget` |
 | Add a worker on another host (admin) | `dagu_execute` `add_worker`: first without `address` for readiness, then with `address` | `GET /workers/join-readiness`, then `POST /workers/invites` | not supported; `dagu worker invite` runs on a host with the coordinator's peer token |
+| Upgrade Dagu to the latest release (admin; ask first; a binary install run by its installer's service, with `allow_web_upgrade` on) | `dagu_read` (`upgrade`) for the versions and why it cannot, then `dagu_execute` `upgrade`; Dagu restarts and the MCP session ends; runs keep running unless `restartStopsRuns` is true, so say so first | `GET /system/upgrade`, then `POST /system/upgrade` | not supported (`dagu upgrade` runs on the server host, then restart Dagu) |
 | List or delete worker invites (admin; ask before deleting) | not supported | `GET /workers/invites`, `DELETE /workers/invites/{id}` | no |
 | Remove a worker that joined with an invite (admin; ask first) | not supported | `POST /workers/removals` `{"workerId": "<worker ID>", "certificateId": "<certificate ID>", "runs": "finish"}` (`runs`: `finish` or `stop`) | no |
 | List or manage API keys and service accounts (builtin auth; admin, or with projects on a project `manager` for accounts and own user keys scoped only to projects they manage; no management role answers 403; out-of-scope IDs answer 404 and lists omit them; ask before delete, disable, or expiry changes) | not supported | `GET`/`POST /api-keys` and `GET`/`PATCH`/`DELETE /api-keys/{keyId}` (every key the caller manages, both kinds), `GET`/`POST /service-accounts`, `GET`/`PATCH`/`DELETE /service-accounts/{id}`, `POST /service-accounts/{id}/keys`, `PATCH`/`DELETE /service-accounts/{id}/keys/{keyId}` | no |
@@ -65,7 +69,9 @@ The live MCP `tools/list` schema and the server's OpenAPI document are authorita
 ## Practical notes
 
 - MCP is JSON-RPC over HTTP: `initialize`, `notifications/initialized`, then `tools/call`, sending the returned `Mcp-Session-Id` header on every later request and `Accept: application/json, text/event-stream`. Tool arguments are flat, for example `dagu_change` `{type, name, spec, mode}` and `dagu_execute` `{action, name, dagRunId}`, `dagu_read` `{target: "dags"}`; `mode` defaults to `preview`, so send `mode=apply` to write.
+- For failure diagnosis, call `dagu_read` with `{"target":"diagnose","name":"pipeline","dagRunId":"latest"}` and the same project and library fields used to read the run. Each entry of `failures` and `aborts` has the `path` of steps from the root to where a branch ended, the recorded `error`, and a `logUri` to read next. Check `gaps` and `truncated` before treating the result as complete.
 - For create and update, preview, check `valid`, apply, then read the DAG back.
+- To preview a step retry, call `dagu_execute` with `action: "retry"`, `name`, `dagRunId`, `stepName`, and `dryRun: true`. For a nested step, use the root run and add the owning `subDAGRunId`. `includeDownstream: true` includes descendants in that run. Check `retryPlan`, then omit `dryRun` and use the concrete root `dagRunId` to submit.
 - Report a run's `statusLabel` (such as `succeeded`), not the numeric `status`.
 - Pass the key to `curl` through a config file on stdin (`-K -`) so it stays out of argv and output.
 - A new key's secret is in the create response (`key`) only. Prefer asking the user to create keys in the Web UI. When you create one by API, write the response to a file with mode 600, never to tool output or chat, and give the user the path.
@@ -101,7 +107,9 @@ Publishing file fields:
 | `name`, `description` | Shown to callers. Default to the DAG's. |
 | `tags` | List of strings shown to callers. |
 | `text_param` | The declared param a plain-text message fills. |
+| `text_output` | The DAG's only output, published as one `text/plain` part of the `outputs` artifact instead of a JSON data part. Its step must declare it as a string: an `outputs` entry of type `string` or of no type, or a `type: string` property of `output_schema`. The file is invalid when the name is unknown, the output is not such a string, or the DAG declares other outputs. |
 | `retired` | `true` refuses new messages and hides the card and catalog entry. Existing tasks stay readable with direct `GetTask` by the original caller with workspace access, but `a2a.get_task` fails because it reads the card first. |
+| `stream_progress` | `true` lets `SendStreamingMessage` streams carry filtered ACP tool progress (kind and status only). Default `false`. |
 
 Unknown fields make the file invalid.
 
@@ -110,7 +118,7 @@ Endpoints, under `public_url`:
 | Path | Purpose |
 |---|---|
 | `GET /a2a/agents/<id>/.well-known/agent-card.json` | Agent Card |
-| `POST /a2a/agents/<id>` | JSON-RPC: `SendMessage`, `GetTask`, `CancelTask` |
+| `POST /a2a/agents/<id>` | JSON-RPC: `SendMessage`, `SendStreamingMessage`, `GetTask`, `SubscribeToTask`, `CancelTask` |
 | `GET /.well-known/ai-catalog.json` | Agents this key may run |
 
 - A message holds exactly one part. A data part (a JSON object) becomes the DAG's params. A text part fills `text_param`, and is refused when the file sets none.
@@ -118,6 +126,7 @@ Endpoints, under `public_url`:
 - A `TASK_STATE_COMPLETED` task's `outputs` artifact holds the DAG's root `outputs`. It is absent when the DAG has none, when every result is missing, skipped, or masked, or when they exceed `max_output_size` (the status message then says so).
 - A partially succeeded run is also `TASK_STATE_COMPLETED`. Check the run in Dagu when that difference matters.
 - A blocking `SendMessage` returns when the run ends or waits for a person, or after `a2a.max_wait` (default `30s`, counted from admission). Poll `GetTask` while the task is still submitted or working.
+- `SendStreamingMessage` streams the task until it ends, or for `a2a.max_wait`. `SubscribeToTask` streams a task that has not ended, so a client follows a long run by subscribing again.
 - Another Dagu DAG calls the agent with `a2a.send` and `a2a.get_task` (`steptypes.md`). They need an `https` agent URL. `a2a.send` sends a text part, so the publishing file needs `text_param`.
 
 ## Ask first

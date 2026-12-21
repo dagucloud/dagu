@@ -86,9 +86,11 @@ type TopicMutationError struct {
 
 // StreamControlEvent is sent before any data messages on a stream.
 type StreamControlEvent struct {
-	SessionID  string               `json:"sessionID"`
-	Subscribed []string             `json:"subscribed"`
-	Errors     []TopicMutationError `json:"errors,omitempty"`
+	SessionID           string               `json:"sessionID"`
+	Epoch               string               `json:"epoch,omitempty"`
+	HeartbeatIntervalMs int64                `json:"heartbeatIntervalMs,omitempty"`
+	Subscribed          []string             `json:"subscribed"`
+	Errors              []TopicMutationError `json:"errors,omitempty"`
 }
 
 // TopicMutationResponse reports the post-mutation subscription set.
@@ -178,6 +180,7 @@ type Multiplexer struct {
 	metrics             *Metrics
 	ctx                 context.Context
 	cancel              context.CancelFunc
+	epoch               string
 	eventIDMu           sync.Mutex
 	nextEventID         uint64
 	// serviceWakes limits the wakes that the runs of service DAGs cause.
@@ -236,6 +239,7 @@ func NewMultiplexer(cfg StreamConfig, metrics *Metrics) *Multiplexer {
 		metrics:             metrics,
 		ctx:                 ctx,
 		cancel:              cancel,
+		epoch:               uuid.NewString(),
 		serviceWakes:        newWakeLimiter(serviceWakeWindow),
 		watchScope:          cfg.WatchScope,
 		scopeTopics:         make(map[string]int),
@@ -468,6 +472,7 @@ func (m *Multiplexer) Shutdown() {
 		session.close()
 	}
 	for _, topic := range m.topics {
+		topic.endWatches(errStopped)
 		topic.stop()
 	}
 
@@ -511,9 +516,11 @@ func (m *Multiplexer) createScopedSession(ctx context.Context, w http.ResponseWr
 	}
 
 	control := StreamControlEvent{
-		SessionID:  session.id,
-		Subscribed: result.response.Subscribed,
-		Errors:     result.response.Errors,
+		SessionID:           session.id,
+		Epoch:               m.epoch,
+		HeartbeatIntervalMs: m.heartbeatInterval.Milliseconds(),
+		Subscribed:          result.response.Subscribed,
+		Errors:              result.response.Errors,
 	}
 	if m.metrics != nil {
 		m.metrics.ObserveTopicsPerSession(len(control.Subscribed))
@@ -1013,6 +1020,9 @@ func (m *Multiplexer) endScopeTopics(scope string, err error, serving func() boo
 		if !serving() {
 			return false
 		}
+		if topic.endWatches(err) {
+			ended = true
+		}
 		data, marshalErr := json.Marshal(TopicMutationError{
 			Topic:   topic.key,
 			Code:    topicErrorCodeInvalidProject,
@@ -1137,15 +1147,20 @@ func (m *Multiplexer) detachTopic(session *streamSession, topicKey string) *mult
 	return nil
 }
 
-func (m *Multiplexer) removeSession(session *streamSession) {
+// detachSession removes session from the multiplexer, detaches all of its
+// topics, closes it, and returns any topics that became unused so the caller
+// can retire them synchronously or asynchronously.
+func (m *Multiplexer) detachSession(session *streamSession) []*multiplexTopic {
 	if session == nil {
-		return
+		return nil
 	}
 
 	session.mutationMu.Lock()
-	topicKeys := session.topicKeys()
-	for _, topicKey := range topicKeys {
-		m.unsubscribeTopic(session, topicKey)
+	var unused []*multiplexTopic
+	for _, topicKey := range session.topicKeys() {
+		if topic := m.detachTopic(session, topicKey); topic != nil {
+			unused = append(unused, topic)
+		}
 	}
 
 	session.close()
@@ -1158,6 +1173,28 @@ func (m *Multiplexer) removeSession(session *streamSession) {
 	if m.metrics != nil {
 		m.metrics.MultiplexSessionDisconnected()
 	}
+	return unused
+}
+
+func (m *Multiplexer) removeSession(session *streamSession) {
+	for _, topic := range m.detachSession(session) {
+		m.retireTopicIfUnused(topic)
+	}
+}
+
+// removeSessionAsync detaches and closes session immediately, then retires
+// unused topics off the handler goroutine so a blocked polling fetch cannot
+// delay closing the HTTP response or releasing the session slot.
+func (m *Multiplexer) removeSessionAsync(session *streamSession) {
+	unused := m.detachSession(session)
+	if len(unused) == 0 {
+		return
+	}
+	go func() {
+		for _, topic := range unused {
+			m.retireTopicIfUnused(topic)
+		}
+	}()
 }
 
 func (m *Multiplexer) nextID() uint64 {
@@ -1165,6 +1202,23 @@ func (m *Multiplexer) nextID() uint64 {
 	defer m.eventIDMu.Unlock()
 	m.nextEventID++
 	return m.nextEventID
+}
+
+func (m *Multiplexer) currentEventID() uint64 {
+	m.eventIDMu.Lock()
+	defer m.eventIDMu.Unlock()
+	return m.nextEventID
+}
+
+// acceptsLastEventID reports whether lastEventID belongs to this multiplexer's
+// current process epoch and event sequence. A missing or mismatched epoch, or
+// an ID ahead of nextEventID, means the cursor cannot be trusted against this
+// process's in-memory sequence, so the stream must bootstrap fresh snapshots.
+func (m *Multiplexer) acceptsLastEventID(streamEpoch string, lastEventID uint64) bool {
+	if streamEpoch != m.epoch {
+		return false
+	}
+	return lastEventID <= m.currentEventID()
 }
 
 func parseTopicList(rawTopics []string) ([]ParsedTopic, error) {
@@ -1606,24 +1660,12 @@ func (s *streamSession) writeFrame(eventID uint64, eventType string, data []byte
 	return nil
 }
 
+// writeHeartbeat sends a named heartbeat event (with no id so it does not
+// overwrite the client's Last-Event-ID). Unlike an SSE comment, browsers
+// deliver a named event to EventSource listeners so clients can detect a
+// silently dropped stream.
 func (s *streamSession) writeHeartbeat() error {
-	if s.slowClientTimeout > 0 {
-		_ = s.controller.SetWriteDeadline(time.Now().Add(s.slowClientTimeout))
-	}
-	if _, err := fmt.Fprint(s.w, ": heartbeat\n\n"); err != nil {
-		if s.mux.metrics != nil {
-			s.mux.metrics.BackpressureDisconnect()
-		}
-		return err
-	}
-	s.flusher.Flush()
-	if s.slowClientTimeout > 0 {
-		_ = s.controller.SetWriteDeadline(time.Time{})
-	}
-	if s.mux.metrics != nil {
-		s.mux.metrics.MessageSent(EventTypeHeartbeat)
-	}
-	return nil
+	return s.writeFrame(0, EventTypeHeartbeat, []byte("{}"))
 }
 
 func (s *streamSession) Serve(ctx context.Context) error {
@@ -1743,6 +1785,12 @@ type multiplexTopic struct {
 	// fetch. Only the topic's goroutine reads and writes settled.
 	settledCheck func(payload []byte) bool
 	settled      bool
+	// watches are the in-process readers that hold the topic besides its
+	// sessions. clientsMu guards them.
+	watches map[*TopicWatch]struct{}
+	// started reports that the topic's goroutine runs, from the arrival of
+	// its first holder until the topic stops. clientsMu guards it.
+	started bool
 }
 
 func newMultiplexTopic(
@@ -1767,6 +1815,7 @@ func newMultiplexTopic(
 		refreshMode:              refreshMode,
 		publishOnWake:            publishOnWake,
 		sessions:                 make(map[*streamSession]struct{}),
+		watches:                  make(map[*TopicWatch]struct{}),
 		lastHashBySession:        make(map[*streamSession]string),
 		lastPublishedIDBySession: make(map[*streamSession]uint64),
 		attachmentIDBySession:    make(map[*streamSession]uint64),
@@ -1790,10 +1839,18 @@ func (t *multiplexTopic) addSession(session *streamSession) bool {
 	t.nextAttachmentID++
 	t.sessions[session] = struct{}{}
 	t.attachmentIDBySession[session] = t.nextAttachmentID
-	if len(t.sessions) == 1 {
-		t.start()
-	}
+	t.startLocked()
 	return true
+}
+
+// startLocked starts the topic's goroutine unless it runs already. The
+// caller holds clientsMu.
+func (t *multiplexTopic) startLocked() {
+	if t.started {
+		return
+	}
+	t.started = true
+	t.start()
 }
 
 func (t *multiplexTopic) removeSession(session *streamSession) {
@@ -1836,7 +1893,7 @@ func (t *multiplexTopic) isRetiring() bool {
 func (t *multiplexTopic) markRetiringIfUnused() bool {
 	t.clientsMu.Lock()
 	defer t.clientsMu.Unlock()
-	if t.retiring || len(t.sessions) > 0 {
+	if t.retiring || len(t.sessions) > 0 || len(t.watches) > 0 {
 		return false
 	}
 	t.retiring = true
@@ -2014,7 +2071,17 @@ func (t *multiplexTopic) poll(forcePublish bool, batch *persis.DAGRunListReadBat
 	for session := range t.sessions {
 		sessions = append(sessions, session)
 	}
+	watches := make([]*TopicWatch, 0, len(t.watches))
+	for w := range t.watches {
+		watches = append(watches, w)
+	}
 	t.clientsMu.RUnlock()
+
+	// A watch's reader reads the resource itself, so the watch learns only
+	// that the topic refetched.
+	for _, w := range watches {
+		w.signal()
+	}
 
 	var totalSuccessFetchDuration time.Duration
 	var successCount int
@@ -2083,6 +2150,9 @@ func (t *multiplexTopic) poll(forcePublish bool, batch *persis.DAGRunListReadBat
 		return
 	}
 	if successCount == 0 {
+		// Only watches hold the topic, so no failed fetch holds it back.
+		t.backoffUntil = time.Time{}
+		t.errorBackoff.Reset()
 		return
 	}
 

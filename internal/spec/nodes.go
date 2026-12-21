@@ -218,8 +218,8 @@ func validateNodeRequired(dag *ir.DAG) ir.ErrorList {
 }
 
 // errWorkspaceNodes refuses node targeting in a DAG of a workspace. Until RFC
-// 003 ships, inventories belong to the installation's one project, and its
-// migration moves a workspace's DAGs into a project without them (RFC 012
+// 003 ships, inventories belong to the installation's one namespace, and its
+// migration moves a workspace's DAGs into a namespace without them (RFC 012
 // §Inventories).
 var errWorkspaceNodes = errors.New("a DAG in a workspace cannot target nodes")
 

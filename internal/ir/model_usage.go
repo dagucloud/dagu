@@ -105,6 +105,12 @@ func MergeModelUsage(into []ModelUsage, usage ...ModelUsage) []ModelUsage {
 	return into
 }
 
+// MoreTokensFirst orders a before b when a used more input and output
+// tokens, so sorting usage with it puts the most used models first.
+func MoreTokensFirst(a, b ModelUsage) int {
+	return cmp.Compare(b.InputTokens+b.OutputTokens, a.InputTokens+a.OutputTokens)
+}
+
 // ModelUsageTotal sums what every step of the run, its handlers included,
 // used, by model. It is nil when no step reports any usage.
 func (st *DAGRunStatus) ModelUsageTotal() []ModelUsage {

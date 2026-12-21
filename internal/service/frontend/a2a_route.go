@@ -50,7 +50,7 @@ func (srv *Server) setupA2ARoute(r *chi.Mux) {
 		// as before projects.
 		r.Get(base+"/agents/{id}/.well-known/agent-card.json", agents.Card)
 		r.Post(base+"/agents/{id}", agents.Message)
-		if srv.config.ProjectsEnabled {
+		if srv.config.NamespacesEnabled {
 			r.Get(base+"/agents/{project}/{id}/.well-known/agent-card.json", agents.Card)
 			r.Post(base+"/agents/{project}/{id}", agents.Message)
 		}

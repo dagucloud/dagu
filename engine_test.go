@@ -193,7 +193,7 @@ func TestEngineRunProjectSettings(t *testing.T) {
 
 			engine, err := dagu.New(ctx, dagu.Options{HomeDir: home, ConfigFile: configFile, DataDir: dataDir})
 			if tc.projectsOn {
-				require.ErrorContains(t, err, "does not support projects")
+				require.ErrorContains(t, err, "does not support namespaces")
 				return
 			}
 			require.NoError(t, err, "New()")

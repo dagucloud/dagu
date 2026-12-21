@@ -858,6 +858,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/backfills/{backfillId}/dismissal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss a failed backfill notice
+         * @description Hides the failed backfill notice for all users until the backfill reopens.
+         */
+        post: operations["dismissBackfill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/backfills/{backfillId}/resume": {
         parameters: {
             query?: never;
@@ -2067,7 +2087,31 @@ export interface paths {
          */
         get: operations["getDAGRunStepMessages"];
         put?: never;
-        post?: never;
+        /**
+         * Send a message to a waiting chat step
+         * @description Sends a person's message to a waiting chat step (RFC 040). The message is stored in the step's status, and the run resumes so that the step's next turn answers it. Needs the permission to run the DAG, and is audited.
+         */
+        post: operations["sendDAGRunStepMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dag-runs/{name}/{dagRunId}/steps/{stepName}/end-chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End the chat of a waiting chat step
+         * @description Ends the chat of a waiting chat step (RFC 040). The step succeeds with the outputs of its last turn, or, when it has an approval gate, waits for its approval. Needs the permission to run the DAG, and is audited.
+         */
+        post: operations["endDAGRunStepChat"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2568,7 +2612,31 @@ export interface paths {
          */
         get: operations["getSubDAGRunStepMessages"];
         put?: never;
-        post?: never;
+        /**
+         * Send a message to a waiting chat step in a sub DAG-run
+         * @description Sends a person's message to a waiting chat step (RFC 040). The message is stored in the step's status, and the run resumes so that the step's next turn answers it. Needs the permission to run the DAG, and is audited.
+         */
+        post: operations["sendSubDAGRunStepMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/end-chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End the chat of a waiting chat step in a sub DAG-run
+         * @description Ends the chat of a waiting chat step (RFC 040). The step succeeds with the outputs of its last turn, or, when it has an approval gate, waits for its approval. Needs the permission to run the DAG, and is audited.
+         */
+        post: operations["endSubDAGRunStepChat"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5093,6 +5161,26 @@ export interface paths {
         patch: operations["updateRuntimeProfile"];
         trace?: never;
     };
+    "/profiles/{profileName}/copies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Copy runtime profile
+         * @description Creates a profile with the source status, protection, and variables. Secret entries are omitted.
+         */
+        post: operations["copyRuntimeProfile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/profiles/{profileName}/variables/{key}": {
         parameters: {
             query?: never;
@@ -6622,6 +6710,20 @@ export interface components {
             /** @description Whether resume execution was accepted, directly or through a queue */
             resumed: boolean;
         };
+        /** @description A person's message to a waiting chat step */
+        SendStepMessageRequest: {
+            /** @description The message, sent to the agent as written. At most 65,536 bytes. */
+            message: string;
+        };
+        /** @description Response after sending a message to a chat step or ending its chat */
+        ChatStepActionResponse: {
+            /** @description The ID of the DAG-run whose step took the action: the sub DAG-run for a step of one */
+            dagRunId: string;
+            /** @description The chat step's name */
+            stepName: string;
+            /** @description Whether resume execution was accepted, directly or through a queue */
+            resumed: boolean;
+        };
         /** @description A single chat message in an LLM session */
         ChatMessage: {
             /**
@@ -6656,6 +6758,8 @@ export interface components {
             completionTokens?: number;
             /** @description Total tokens (prompt + completion) */
             totalTokens?: number;
+            /** @description The person who sent a user message to a chat step */
+            sentBy?: string;
         };
         /** @description Response containing chat messages for a step */
         ChatMessagesResponse: {
@@ -8178,6 +8282,8 @@ export interface components {
             restartPolicy?: components["schemas"]["RestartPolicy"];
             /** @description Seconds the scheduler waits after a run ends before it starts the next one. Used with restartPolicy. */
             restartWaitSec?: number;
+            /** @description True when the DAG sets disabled: true, which refuses every new run; omitted otherwise */
+            disabled?: boolean;
             /** @description Human-readable description of the DAG's purpose and behavior */
             description?: string;
             /** @description List of parameter names that can be passed to DAG-runs created from this DAG */
@@ -8368,7 +8474,7 @@ export interface components {
             name?: string;
         };
         /**
-         * @description Why none of the upcoming runs will start: the scheduler is paused, or the DAG is suspended
+         * @description Why none of the upcoming runs will start: the DAG is disabled, the scheduler is paused, or the DAG is suspended
          * @enum {string}
          */
         UpcomingRunsHold: UpcomingRunsHold;
@@ -8561,10 +8667,18 @@ export interface components {
             /** @description Whether the tunnel provides public internet access */
             isPublic?: boolean;
         };
-        /** @description Whether Dagu can upgrade itself from the web UI, and the state of an upgrade started there */
+        /** @description Whether Dagu can upgrade itself from the web UI or MCP, and the state of an upgrade started there */
         SelfUpgradeStatus: {
-            /** @description An administrator can upgrade Dagu from the web UI */
+            /** @description An administrator can upgrade Dagu from the web UI or MCP */
             available: boolean;
+            /** @description Why Dagu cannot upgrade itself, and how to update it instead. Set when available is false. */
+            unavailableReason?: string;
+            /** @description Version of the running Dagu */
+            currentVersion: string;
+            /** @description Latest release found by the last update check, when one is known */
+            latestVersion?: string;
+            /** @description The restart that ends the upgrade also ends runs in progress, as the service is set up. Set when available is true. */
+            restartStopsRuns?: boolean;
             state: components["schemas"]["SelfUpgradeState"];
             /** @description Release the upgrade installs, once known */
             targetVersion?: string;
@@ -8582,12 +8696,12 @@ export interface components {
             error?: string;
         };
         /**
-         * @description Progress of an upgrade started from the web UI:
+         * @description Progress of an upgrade started from the web UI or MCP:
          *     - idle: no upgrade has started.
          *     - downloading: the release is downloading.
          *     - installing: the release is verified and replaces the binary.
          *     - restarting: Dagu exits so its service restarts it with the new binary.
-         *     - failed: the upgrade stopped; error says why, and the binary is unchanged.
+         *     - failed: the upgrade stopped; error says why. The previous binary stays in place unless error says restoring it failed.
          *
          * @enum {string}
          */
@@ -8621,6 +8735,8 @@ export interface components {
             dateNames?: string[];
             /** @description Latest fire times of the recurring start schedules at or before now, latest first, for the DAG's default runtime profile. These are the slots a manual run can be started for with scheduleTime. */
             recentFires?: components["schemas"]["RecentFire"][];
+            /** @description Whether the DAG sets disabled: true. A disabled DAG gets no new run: not from its schedule, a retry, a backfill, the API, the UI, a webhook, the CLI, or a parent DAG */
+            disabled?: boolean;
             /** @description Logical grouping of related DAGs for organizational purposes */
             group?: string;
             /** @description Unique identifier for the DAG within its group */
@@ -11064,6 +11180,7 @@ export interface components {
             serviceAccountId?: string;
             /** @description Service-account display name when attributionClass is service_account */
             serviceAccountName?: string;
+            serviceAccountManagedBy?: components["schemas"]["ServiceAccountManager"];
             /** @description True when a legacy key missing attributionClass was defaulted to service_account */
             migratedAsServiceAccount?: boolean;
             /** @description First 8 characters for identification */
@@ -11165,6 +11282,11 @@ export interface components {
              */
             expiresAt?: string | null;
         };
+        /**
+         * @description What manages a service account besides the UI and API. config: the server configuration's auth.builtin.service_accounts, which decides the account's name, description, access, and key, so the UI and API can only disable and enable it. Absent when the UI and API manage the account.
+         * @enum {string}
+         */
+        ServiceAccountManager: ServiceAccountManager;
         /** @description An identity that holds API keys. Its access applies to every request made with any of its keys. */
         ServiceAccount: {
             /** @description Unique identifier. Never changes. */
@@ -11178,6 +11300,7 @@ export interface components {
             projectGrants?: components["schemas"]["ProjectGrants"];
             /** @description True stops every key of the account */
             disabled: boolean;
+            managedBy?: components["schemas"]["ServiceAccountManager"];
             /** @description Number of keys the account holds */
             keyCount: number;
             /**
@@ -14222,7 +14345,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Requires admin role */
+            /** @description Requires admin role, or the key belongs to a service account that the server configuration manages */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14294,7 +14417,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Requires admin role */
+            /** @description Requires admin role, or the key belongs to a service account that the server configuration manages */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14547,7 +14670,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Requires admin role, or the manager role in a project */
+            /** @description Requires admin role, or the manager role in a project, or the server configuration manages the account */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14622,7 +14745,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The caller may not give the account this access */
+            /** @description The caller may not give the account this access, or the server configuration manages the account and the change does more than disable or enable it */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14706,7 +14829,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Requires admin role, or the manager role in a project */
+            /** @description Requires admin role, or the manager role in a project, or the server configuration manages the account */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14777,7 +14900,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Requires admin role, or the manager role in a project */
+            /** @description Requires admin role, or the manager role in a project, or the server configuration manages the account */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14854,7 +14977,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Requires admin role, or the manager role in a project */
+            /** @description Requires admin role, or the manager role in a project, or the server configuration manages the account */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16410,6 +16533,68 @@ export interface operations {
                 };
             };
             /** @description The backfill has already ended */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    dismissBackfill: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path: {
+                /** @description the ID of the backfill */
+                backfillId: components["parameters"]["BackfillId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The backfill's failure notice is dismissed, or it has none */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The user may not execute the DAG */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Backfill not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The backfill is still open */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18956,7 +19141,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description A successful response */
+            /** @description Retry scheduled. For a live child retry, the active owner queued the work; if that owner exits before starting the retry, check the child's attempts and retry from the root's final status. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -20035,6 +20220,146 @@ export interface operations {
             };
             /** @description DAG-run or step not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    sendDAGRunStepMessage: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path: {
+                /** @description name of the DAG */
+                name: components["parameters"]["DAGName"];
+                /** @description ID of the DAG-run or 'latest' to get the most recent DAG-run */
+                dagRunId: components["parameters"]["DAGRunId"];
+                /** @description name of the step */
+                stepName: components["parameters"]["StepName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendStepMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description The action was accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatStepActionResponse"];
+                };
+            };
+            /** @description The step is not a chat step, or the message is empty or too large */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description DAG-run or step not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The step does not wait for a message: the run is not waiting, a turn runs, or the chat has ended */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    endDAGRunStepChat: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path: {
+                /** @description name of the DAG */
+                name: components["parameters"]["DAGName"];
+                /** @description ID of the DAG-run or 'latest' to get the most recent DAG-run */
+                dagRunId: components["parameters"]["DAGRunId"];
+                /** @description name of the step */
+                stepName: components["parameters"]["StepName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The action was accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatStepActionResponse"];
+                };
+            };
+            /** @description The step is not a chat step */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description DAG-run or step not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The step does not wait for a message: the run is not waiting, a turn runs, or the chat has ended */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -21567,6 +21892,150 @@ export interface operations {
             };
             /** @description Sub DAG-run or step not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    sendSubDAGRunStepMessage: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path: {
+                /** @description name of the DAG */
+                name: components["parameters"]["DAGName"];
+                /** @description ID of the DAG-run or 'latest' to get the most recent DAG-run */
+                dagRunId: components["parameters"]["DAGRunId"];
+                /** @description ID of the sub DAG-run */
+                subDAGRunId: string;
+                /** @description name of the step */
+                stepName: components["parameters"]["StepName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendStepMessageRequest"];
+            };
+        };
+        responses: {
+            /** @description The action was accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatStepActionResponse"];
+                };
+            };
+            /** @description The step is not a chat step, or the message is empty or too large */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sub DAG-run or step not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The step does not wait for a message: the run is not waiting, a turn runs, or the chat has ended */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    endSubDAGRunStepChat: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path: {
+                /** @description name of the DAG */
+                name: components["parameters"]["DAGName"];
+                /** @description ID of the DAG-run or 'latest' to get the most recent DAG-run */
+                dagRunId: components["parameters"]["DAGRunId"];
+                /** @description ID of the sub DAG-run */
+                subDAGRunId: string;
+                /** @description name of the step */
+                stepName: components["parameters"]["StepName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The action was accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatStepActionResponse"];
+                };
+            };
+            /** @description The step is not a chat step */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sub DAG-run or step not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The step does not wait for a message: the run is not waiting, a turn runs, or the chat has ended */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -30718,6 +31187,91 @@ export interface operations {
             };
         };
     };
+    copyRuntimeProfile: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+            };
+            header?: never;
+            path: {
+                profileName: components["schemas"]["RuntimeProfileName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRuntimeProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description Runtime profile copied */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeProfileResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authorized */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Source runtime profile not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Runtime profile already exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     setRuntimeProfileVariable: {
         parameters: {
             query?: {
@@ -34931,6 +35485,7 @@ export enum CalendarWeekday {
     SUN = "SUN"
 }
 export enum UpcomingRunsHold {
+    disabled = "disabled",
     schedulerPaused = "schedulerPaused",
     suspended = "suspended"
 }
@@ -35368,6 +35923,9 @@ export enum UpdateAPIKeyRequestAllowedSurfaces {
 export enum UpdateAPIKeyRequestAttributionClass {
     user_owned = "user_owned",
     service_account = "service_account"
+}
+export enum ServiceAccountManager {
+    config = "config"
 }
 export enum CreateServiceAccountKeyRequestAllowedSurfaces {
     rest_api = "rest_api",

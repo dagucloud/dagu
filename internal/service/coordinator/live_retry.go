@@ -43,7 +43,7 @@ func liveRetryRoutingLabels(labels map[string]string, supports bool) map[string]
 type liveRetryCache struct {
 	mu      sync.Mutex
 	expires time.Time
-	scopes  map[dispatch.ProjectScope]func() liveRetrySnapshot
+	scopes  map[dispatch.NamespaceScope]func() liveRetrySnapshot
 }
 
 type liveRetrySnapshot map[liveRetryRecipient][]dagrun.LiveRetry
@@ -79,7 +79,8 @@ func (h *Handler) liveRetryOffers(ctx context.Context, worker string, supportsRe
 		// Heartbeats include cancelled tasks. Check ownership after the scan
 		// and before either disclosing an offer or rejecting it for a legacy worker.
 		lease, err := h.attemptLease(taskCtx, identity)
-		if err != nil || !lease.IsFresh(time.Now(), h.staleLeaseThreshold) {
+		if err != nil || !lease.IsFresh(time.Now(), h.staleLeaseThreshold) ||
+			!h.dispatchedToCaller(taskCtx, lease, task.GetLiveRetryClaimToken()) {
 			continue
 		}
 		for _, req := range pending {
@@ -106,11 +107,11 @@ func (c *liveRetryCache) pending(ctx context.Context, inbox *persis.LiveRetryInb
 	now := time.Now()
 	if !now.Before(c.expires) {
 		c.expires = now.Add(time.Second)
-		c.scopes = make(map[dispatch.ProjectScope]func() liveRetrySnapshot)
+		c.scopes = make(map[dispatch.NamespaceScope]func() liveRetrySnapshot)
 	}
 	snapshot := c.scopes[scope]
 	if snapshot == nil {
-		// Share a single scan per project without blocking unrelated projects.
+		// Share a single scan per namespace without blocking unrelated namespaces.
 		snapshot = sync.OnceValue(func() liveRetrySnapshot {
 			pending, err := inbox.Pending(ctx, ir.DAGRunRef{})
 			if err != nil {
@@ -132,7 +133,7 @@ func (c *liveRetryCache) pending(ctx context.Context, inbox *persis.LiveRetryInb
 }
 
 // TransitionLiveRetry checks the lease held by the worker and uses the lease's
-// project and root to address the inbox.
+// namespace and root to address the inbox.
 func (h *Handler) TransitionLiveRetry(ctx context.Context, req *coordinatorv1.TransitionLiveRetryRequest) (*coordinatorv1.TransitionLiveRetryResponse, error) {
 	offer := req.GetOffer()
 	if h.dagRunLeaseStore == nil || req.GetWorkerId() == "" || offer.GetAttemptKey() == "" {
@@ -146,10 +147,11 @@ func (h *Handler) TransitionLiveRetry(ctx context.Context, req *coordinatorv1.Tr
 		return nil, status.Error(codes.Unavailable, "failed to read live retry task lease")
 	}
 	if err != nil || !lease.MatchesClaim(offer.GetAttemptKey(), req.GetWorkerId()) ||
-		!h.heldByCaller(ctx, lease) || !lease.IsFresh(time.Now().UTC(), h.staleLeaseThreshold) {
+		!h.heldByCaller(ctx, lease) || !h.dispatchedToCaller(ctx, lease, req.GetClaimToken()) ||
+		!lease.IsFresh(time.Now().UTC(), h.staleLeaseThreshold) {
 		return nil, status.Error(codes.PermissionDenied, "the caller does not hold the live retry task lease")
 	}
-	ctx, err = h.inProject(ctx, lease.Project)
+	ctx, err = h.inNamespace(ctx, lease.Namespace)
 	if err != nil {
 		return nil, err
 	}

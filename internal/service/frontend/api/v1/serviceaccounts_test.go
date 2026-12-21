@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
@@ -326,6 +327,48 @@ func newServiceAccountKeyRequest(name string) api.CreateServiceAccountKeyRequest
 		Name:            name,
 		AllowedSurfaces: []api.CreateServiceAccountKeyRequestAllowedSurfaces{api.CreateServiceAccountKeyRequestAllowedSurfacesRestApi},
 	}
+}
+
+// An account from the configuration is marked as such, with its key, and
+// answers 403 to every change but disable and enable.
+func TestServiceAccounts_Managed(t *testing.T) {
+	t.Parallel()
+	key := "dagu_" + strings.Repeat("a1", 20)
+	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
+		cfg.Server.Auth.Builtin.ServiceAccounts = []config.ServiceAccount{{
+			Name: "orqlet", Role: auth.RoleOperator, AllowedSurfaces: []auth.APIKeySurface{auth.APIKeySurfaceREST}, APIKey: key,
+		}}
+	})
+	admin := getAdminToken(t, server)
+	server.Client().Get("/api/v1/dag-runs").WithBearerToken(key).ExpectStatus(http.StatusOK).Send(t)
+
+	list := listServiceAccounts(t, server, admin)
+	require.Len(t, list, 1)
+	account := list[0]
+	require.NotNil(t, account.ManagedBy)
+	assert.Equal(t, api.ServiceAccountManagerConfig, *account.ManagedBy)
+	var details api.ServiceAccountDetailsResponse
+	accountPath := serviceAccountsPath + "/" + account.Id
+	server.Client().Get(accountPath).WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &details)
+	require.Len(t, details.ApiKeys, 1)
+	keyID := details.ApiKeys[0].Id
+	require.NotNil(t, details.ApiKeys[0].ServiceAccountManagedBy)
+
+	name, disabled := "renamed", true
+	for _, request := range []*test.Request{
+		server.Client().Patch(accountPath, api.UpdateServiceAccountRequest{Name: &name}),
+		server.Client().Delete(accountPath),
+		server.Client().Post(accountPath+"/keys", newServiceAccountKeyRequest("extra")),
+		server.Client().Patch(accountPath+"/keys/"+keyID, api.UpdateServiceAccountKeyRequest{Name: &name}),
+		server.Client().Delete(accountPath + "/keys/" + keyID),
+		server.Client().Patch("/api/v1/api-keys/"+keyID, api.UpdateAPIKeyRequest{Name: &name}),
+		server.Client().Delete("/api/v1/api-keys/" + keyID),
+	} {
+		request.WithBearerToken(admin).ExpectStatus(http.StatusForbidden).Send(t)
+	}
+	server.Client().Patch(accountPath, api.UpdateServiceAccountRequest{Disabled: &disabled}).
+		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
+	server.Client().Get("/api/v1/dag-runs").WithBearerToken(key).ExpectStatus(http.StatusUnauthorized).Send(t)
 }
 
 // An account's keys run as the account and are listed with it and through

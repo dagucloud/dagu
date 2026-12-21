@@ -145,6 +145,11 @@ func inheritedAttemptErrors(dag *ir.DAG, step ir.Step, use agentcli.ModelConnect
 	for _, key := range use.ConflictingOptions(attempt) {
 		errs = append(errs, ir.NewValidationError(prefix+key, nil, use.OptionConflict(key)))
 	}
+	// A malformed args fails the load elsewhere.
+	args, _ := ir.HarnessArgs(attempt)
+	for _, option := range use.ConflictingArgs(args) {
+		errs = append(errs, ir.NewValidationError(prefix+ir.HarnessArgsKey, nil, use.ArgConflict(option)))
+	}
 	if step.Container != nil || dag.Container != nil {
 		errs = append(errs, ir.NewValidationError("container", nil, use.ContainerConflict()))
 	}

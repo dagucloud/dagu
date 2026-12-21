@@ -45,7 +45,7 @@ func TestLiveRetryRejection(t *testing.T) {
 	leases := store.NewDAGRunLeaseStore(file.NewCollection(t.TempDir()))
 	now := time.Now().UnixMilli()
 	require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
-		DAGRun: root, AttemptKey: "lease", AttemptID: attempt.ID(), WorkerID: w.id, ClaimedAt: now, LastHeartbeatAt: now,
+		DAGRun: root, AttemptKey: "lease", AttemptID: attempt.ID(), WorkerID: w.id, ClaimToken: "task-claim", ClaimedAt: now, LastHeartbeatAt: now,
 	}))
 	h := coordinator.NewHandler(coordinator.HandlerConfig{DAGRunRepository: repo, DAGRunLeaseStore: leases, StaleLeaseThreshold: time.Minute})
 	defer h.Close(ctx)
@@ -63,7 +63,7 @@ func TestLiveRetryRejection(t *testing.T) {
 				return errors.New(tc.reason)
 			})
 			defer unregister()
-			w.deliverLiveRetry(ctx, localRetryClient{h}, serviceregistry.HostInfo{}, &coordinatorv1.LiveRetryOffer{Id: req.ID, AttemptKey: "lease"})
+			w.deliverLiveRetry(ctx, localRetryClient{h}, serviceregistry.HostInfo{}, &coordinatorv1.LiveRetryOffer{Id: req.ID, AttemptKey: "lease"}, "task-claim")
 			answer, err := inbox.Get(ctx, root, req.ID)
 			require.NoError(t, err)
 			require.Equal(t, dagrun.LiveRetryRejected, answer.State)

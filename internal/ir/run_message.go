@@ -43,6 +43,8 @@ type LLMMessageMetadata struct {
 	CompletionTokens int     `json:"completionTokens,omitempty"`
 	TotalTokens      int     `json:"totalTokens,omitempty"`
 	Cost             float64 `json:"cost,omitempty"`
+	// SentBy names the person who sent a user message to a chat step.
+	SentBy string `json:"sentBy,omitempty"`
 }
 
 // ToolDefinition represents a tool that was available to the LLM.

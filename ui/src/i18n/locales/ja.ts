@@ -51,8 +51,8 @@ export const baseJapanese = {
     'このライセンスは環境変数（DAGU_LICENSEまたはDAGU_LICENSE_KEY）で設定されています。無効にするには環境変数を削除してDaguを再起動してください。',
   'This will deactivate the license on this server. Paid features will become unavailable. Existing API keys remain active.':
     'このサーバーのライセンスを無効にします。有料機能は利用できなくなります。既存のAPIキーは引き続き有効です。',
-  'Password reset remains available to administrators.':
-    '管理者は引き続きパスワードをリセットできます。',
+  'Without a license, every user you add is an admin.':
+    'ライセンスがない場合、追加するユーザーはすべて管理者です。',
   'contact your administrator': '管理者にお問い合わせください',
   'Artifact preview': '成果物プレビュー',
   'Task artifacts': 'タスク成果物',
@@ -613,6 +613,9 @@ export const baseJapanese = {
   'Delete entry': 'エントリを削除',
   'Delete incident connection': 'インシデント接続を削除',
   'Delete incident connection?': 'インシデント接続を削除しますか？',
+  'Add your secrets to the new profile after copying.':
+    'コピー後、新しいプロファイルにシークレットを追加してください。',
+  'Copy profile': 'プロファイルをコピー',
   'Delete profile': 'プロファイルを削除',
   'Delete remote node': 'リモートノードを削除',
   'Delete request accepted': '削除リクエストが受け入れられました',
@@ -710,6 +713,8 @@ export const baseJapanese = {
   'End of queued items': 'キュー項目の末尾',
   'End of results': '結果の末尾',
   Endpoint: 'エンドポイント',
+  'Adds this run to the queue so it starts when capacity is available. Uncheck to start it immediately.':
+    'この実行をキューに追加し、キャパシティに空きができたら開始します。チェックを外すとすぐに開始します。',
   Enqueue: 'キューに追加',
   'Enqueue workflow': 'ワークフローをキューに追加',
   'Enqueuing...': 'キューに追加中...',
@@ -1661,6 +1666,7 @@ export const baseJapanese = {
   'Continue on failure': '失敗時も続行',
   'Continue when skipped': 'スキップ時も続行',
   'Mark as success': '成功としてマーク',
+  'Fail when the command succeeds': 'コマンド成功時に失敗にする',
   'No dependencies': '依存関係なし',
   'Edit dependencies on the canvas': '依存関係はキャンバスで編集してください',
   Environment: '環境変数',
@@ -2367,8 +2373,6 @@ export const baseJapanese = {
   'Used for CI/CD pipeline': 'CI/CD パイプラインで使用',
   User: 'ユーザー',
   'User ID': 'ユーザー ID',
-  'User management features (create, edit, delete) require a':
-    'ユーザー管理機能（作成、編集、削除）には',
   'User owned': 'ユーザー所有',
   Username: 'ユーザー名',
   Users: 'ユーザー',
@@ -2711,8 +2715,6 @@ export const baseJapanese = {
   'Update “{name}”': '「{name}」を更新',
   'Update available: v{current} → {latest} {guideLink} · Run {command} to update':
     '更新があります：v{current} → {latest} {guideLink} · {command} を実行して更新',
-  'User management features (create, edit, delete) require a {licenseLink}. Password reset is available for all admins.':
-    'ユーザー管理機能（作成・編集・削除）には{licenseLink}が必要です。すべての管理者がパスワードをリセットできます。',
   'Value is unavailable in this context':
     'このコンテキストでは値を利用できません',
   Viewer: '閲覧者',
@@ -3437,6 +3439,10 @@ export const baseJapanese = {
   'business day {n} of the month': '第 {n} 営業日',
   'extra business day': '臨時営業日',
   'skips {day}': '{day} はスキップ',
+  'This DAG is disabled, so it gets no new run.':
+    'このDAGは無効なため、新しい実行は開始されません。',
+  'This DAG is disabled. None of these runs will start.':
+    'このDAGは無効です。これらの実行は開始されません。',
   'This DAG is suspended. None of these runs will start until it is resumed.':
     'このDAGは停止中です。再開するまで、これらの実行は開始されません。',
   'A calendar named {name} already exists.':
@@ -3640,6 +3646,8 @@ export const baseJapanese = {
   'No expiry': '期限なし',
   "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
     '旧キーの有効期限を設定した応答が返りませんでした。期限が設定されたかどうかは分かりません。旧キーを確認し、新しいキーに切り替えたら削除してください。',
+  'auth.builtin.service_accounts in the server configuration decides this account and its key. Here it can only be disabled and enabled.':
+    'このアカウントとそのキーは、サーバー設定の auth.builtin.service_accounts で定義されます。ここでは無効化と有効化のみ行えます。',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a

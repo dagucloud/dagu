@@ -19,12 +19,12 @@ import (
 // TestFirstStartMakesWorkspacesProjects proves Spec 102 "What Moves",
 // "Files That Run in Place", and "Webhooks" for an install with a
 // workspace. On v2, workspace billing has the DAG invoices, which has run
-// once and has a webhook. After the first start with projects on, billing is
-// a project, invoices runs in place as billing's with its past run, and its
+// once and has a webhook. After the first start with namespaces on, billing is
+// a namespace, invoices runs in place as billing's with its past run, and its
 // v2 webhook URL reaches it there with its v2 token, while the default
 // project no longer reaches it. The DAG file is not changed. It also proves
 // "`workspace` Labels After Migration": a default-project DAG labelled
-// billing afterwards does not load, and the error names the project.
+// billing afterwards does not load, and the error names the namespace.
 func TestFirstStartMakesWorkspacesProjects(t *testing.T) {
 	t.Parallel()
 
@@ -70,11 +70,11 @@ func TestFirstStartMakesWorkspacesProjects(t *testing.T) {
 		requireTrigger(t, base, "cleanup", tokens["cleanup"], http.StatusOK)
 	})
 
-	history := in.run(true, nil, "history", "--project", "billing", "invoices")
+	history := in.run(true, nil, "history", "--namespace", "billing", "invoices")
 	history.ExpectExitCode(0)
 	require.Contains(t, history.Stdout(), "Succeeded")
-	require.DirExists(t, filepath.Join(in.home, "data", "projects", "billing", "runs", "invoices"))
-	require.NoDirExists(t, filepath.Join(in.home, "data", "projects", "default", "runs", "invoices"))
+	require.DirExists(t, filepath.Join(in.home, "data", "namespaces", "billing", "runs", "invoices"))
+	require.NoDirExists(t, filepath.Join(in.home, "data", "namespaces", "default", "runs", "invoices"))
 	data, err := os.ReadFile(invoices)
 	require.NoError(t, err)
 	require.Equal(t, invoicesSpec, string(data))
@@ -82,7 +82,7 @@ func TestFirstStartMakesWorkspacesProjects(t *testing.T) {
 	in.write(t, "dags/late.yaml", "labels:\n  - workspace: billing\nsteps:\n  - run: echo late\n")
 	late := in.run(true, nil, "start", "late")
 	require.NotEqual(t, 0, late.ExitCode())
-	requireOutput(t, late, `its workspace label names project "billing"`)
+	requireOutput(t, late, `its workspace label names namespace "billing"`)
 }
 
 // migratedSettingsDAG is workspace billing's DAG on v2. Its step runs only
@@ -106,8 +106,8 @@ steps:
 // TestFirstStartGivesWorkspaceSettings proves Spec 102 "Settings of
 // Migrated Projects". On v2, workspace billing has its own secret db/pass
 // and profile default TIER, and inherits the global secret api/token and
-// profile default REGION. After the first start with projects on, billing's
-// DAG reads the same values in project billing, and its output masks the
+// profile default REGION. After the first start with namespaces on, billing's
+// DAG reads the same values in namespace billing, and its output masks the
 // secrets.
 func TestFirstStartGivesWorkspaceSettings(t *testing.T) {
 	t.Parallel()
@@ -137,7 +137,7 @@ func TestFirstStartGivesWorkspaceSettings(t *testing.T) {
 
 	dagFile := filepath.Join(home, "dags", "invoices.yaml")
 	require.NoError(t, os.WriteFile(dagFile, []byte(migratedSettingsDAG), 0o600))
-	result := dagu.RunWithEnv(append(env, "DAGU_EXPERIMENTAL_PROJECTS=true"), "start", "--project", "billing", dagFile)
+	result := dagu.RunWithEnv(append(env, "DAGU_EXPERIMENTAL_NAMESPACES=true"), "start", "--namespace", "billing", dagFile)
 	result.ExpectExitCode(0)
 	require.Contains(t, result.Stdout(), "settings billing")
 	require.NotContains(t, result.Stdout()+result.Stderr(), "-token")

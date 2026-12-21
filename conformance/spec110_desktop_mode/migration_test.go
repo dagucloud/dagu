@@ -20,9 +20,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// projectsEnv turns projects on. The first start with projects on migrates
-// the state of the data folder.
-var projectsEnv = []string{"DAGU_HOME=", "DAGU_EXPERIMENTAL_PROJECTS=true"}
+// namespacesEnv turns namespaces on. The first start with namespaces on
+// migrates the state of the data folder.
+var namespacesEnv = []string{"DAGU_HOME=", "DAGU_EXPERIMENTAL_NAMESPACES=true"}
 
 // migrationHealth is the health answer while a migration waits.
 type migrationHealth struct {
@@ -61,7 +61,7 @@ func TestMigrationWaitsForRuns(t *testing.T) {
     run: touch %[1]q && until [ -e %[2]q ]; do sleep 0.05; done
 `, started, release))
 	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0o600) })
-	// With projects off, the run keeps its state where the migration finds
+	// With namespaces off, the run keeps its state where the migration finds
 	// it.
 	run := install.dagu.StartWithEnv(append([]string{"DAGU_HOME="}, install.env...), "start", "--run-id=run-1", "long")
 	require.Eventually(t, func() bool { return fileutil.FileExists(started) },
@@ -87,7 +87,7 @@ func TestMigrationWaitsForRuns(t *testing.T) {
 	overTCP := pollHealth(t, service, http.DefaultClient, apiURL(port), waiting)
 	assert.Equal(t, migrationHealth{Status: overSocket.Status, Migration: overSocket.Migration}, overTCP)
 	assert.Equal(t, http.StatusServiceUnavailable, call(t, http.MethodGet, apiURL(port)+"/dags", nil, nil))
-	result := install.run(t, projectsEnv, "status", "--run-id=run-1", "long")
+	result := install.run(t, namespacesEnv, "status", "--run-id=run-1", "long")
 	result.ExpectExitCode(1)
 	result.ExpectStderrContains(refused)
 	private := filepath.Join(install.folder, runtimeFolder, webServersFolder, report.InstanceID+".json")
@@ -101,7 +101,7 @@ func TestMigrationWaitsForRuns(t *testing.T) {
 	require.NoError(t, lifeline.Close())
 	requireExit(t, service, 0)
 	assert.NoFileExists(t, private)
-	install.run(t, projectsEnv, "status", "--run-id=run-1", "long").ExpectStderrContains(refused)
+	install.run(t, namespacesEnv, "status", "--run-id=run-1", "long").ExpectStderrContains(refused)
 
 	service, lifeline, pipe = install.startReportingService(t, migrationEnv(0))
 	report = decodeLaunchReport(t, readPipe(t, pipe))
@@ -114,7 +114,7 @@ func TestMigrationWaitsForRuns(t *testing.T) {
 	private = filepath.Join(install.folder, runtimeFolder, webServersFolder, report.InstanceID+".json")
 	require.Eventually(t, func() bool { return fileutil.FileExists(private) },
 		harness.WaitTimeout(t), 50*time.Millisecond, "the service wrote no record once it migrated")
-	result = install.run(t, projectsEnv, "status", "--run-id=run-1", "long")
+	result = install.run(t, namespacesEnv, "status", "--run-id=run-1", "long")
 	result.ExpectExitCode(0)
 	assert.Contains(t, result.Stdout(), "Succeeded")
 	require.NoError(t, lifeline.Close())
@@ -131,17 +131,17 @@ func TestDesktopCLIMigratesWhereDesktopCannotRun(t *testing.T) {
 	install.useFolder(t, filepath.Join(shortTempDir(t), strings.Repeat("d", 110)))
 	p := install.writeServerProfile(t)
 
-	result := install.run(t, projectsEnv, "history")
+	result := install.run(t, namespacesEnv, "history")
 
 	result.ExpectExitCode(0)
 	result.ExpectStderrNotContains("needs an update that Dagu Desktop runs")
-	assert.DirExists(t, filepath.Join(p.dataDir, "projects"))
+	assert.DirExists(t, filepath.Join(p.dataDir, "namespaces"))
 }
 
-// migrationEnv is the environment of a desktop service with projects on,
+// migrationEnv is the environment of a desktop service with namespaces on,
 // whose web server listens on port of 127.0.0.1.
 func migrationEnv(port int) []string {
-	return append(serverEnv(port), projectsEnv...)
+	return append(serverEnv(port), namespacesEnv...)
 }
 
 // pollHealth waits until the health of api, which client reaches, answers

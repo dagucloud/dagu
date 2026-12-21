@@ -65,13 +65,20 @@ func (w *Writer) Open() error {
 	}
 
 	dir := filepath.Dir(w.target)
-	if err := fileutil.MkdirAll(dir, 0750); err != nil {
+	if err := fileutil.MkdirAllDurable(dir, 0750); err != nil {
 		return fmt.Errorf("failed to create directory %s: %w", dir, err)
 	}
 
+	existed := fileutil.FileExists(w.target)
 	file, err := fileutil.OpenOrCreateFile(w.target)
 	if err != nil {
 		return fmt.Errorf("failed to open file %s: %w", w.target, err)
+	}
+	if !existed {
+		if err := fileutil.SyncDir(dir); err != nil {
+			_ = file.Close()
+			return fmt.Errorf("failed to sync directory %s: %w", dir, err)
+		}
 	}
 
 	w.file = file

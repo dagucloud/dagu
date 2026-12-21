@@ -17,7 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
@@ -39,7 +39,7 @@ func TestProjectParam_SettingsStayInProject(t *testing.T) {
 	spec := "env:\n  - REGION: eu\n"
 	server.Client().Put("/api/v1/settings/base-config?project=infra", api.UpdateBaseConfigJSONBody{Spec: spec}).
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
-	infraPaths, err := server.Config.ProjectPaths("infra")
+	infraPaths, err := server.Config.NamespacePaths("infra")
 	require.NoError(t, err)
 	written, err := os.ReadFile(filepath.Join(infraPaths.DAGsDir, "base.yaml"))
 	require.NoError(t, err)
@@ -206,7 +206,7 @@ func TestProjectParam_WikiInProject(t *testing.T) {
 	server.Client().Post("/api/v1/wiki?project=infra", api.CreateWikiPageJSONRequestBody{Id: "runbook", Content: "# Runbook\n"}).
 		WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 
-	infraPaths, err := server.Config.ProjectPaths("infra")
+	infraPaths, err := server.Config.NamespacePaths("infra")
 	require.NoError(t, err)
 	assert.FileExists(t, filepath.Join(infraPaths.DAGsDir, "wiki", "runbook.md"))
 	server.Client().Get("/api/v1/wiki/page?project=infra&path=runbook").WithBearerToken(adminToken).
@@ -252,10 +252,10 @@ func TestProjectParam_WebhooksInProject(t *testing.T) {
 		entry = result.Entries[0]
 		return true
 	}, 10*time.Second, 50*time.Millisecond)
-	infra, err := projectregistry.New(server.Config.Paths.DataDir).Get(server.Context, "infra")
+	infra, err := namespaceregistry.New(server.Config.Paths.DataDir).Get(server.Context, "infra")
 	require.NoError(t, err)
-	assert.Equal(t, infra.ID, entry.ProjectID)
-	assert.Equal(t, "infra", entry.Project)
+	assert.Equal(t, infra.ID, entry.NamespaceID)
+	assert.Equal(t, "infra", entry.Namespace)
 }
 
 // A public URL is managed in the project a request names. Two projects'
@@ -395,7 +395,7 @@ func TestProjectParam_BaseConfigOfMissingProject(t *testing.T) {
 	t.Parallel()
 	server := setupProjectsAuthServerWith(t, func(*config.Config) {}, "gone")
 	token := getAdminToken(t, server)
-	paths, err := server.Config.ProjectPaths("gone")
+	paths, err := server.Config.NamespacePaths("gone")
 	require.NoError(t, err)
 	require.NoDirExists(t, paths.DAGsDir)
 
@@ -467,7 +467,7 @@ func TestProjectParam_GitSyncSettings(t *testing.T) {
 	overlap.Path = new("infra/payments")
 	resp = server.Client().Put("/api/v1/sync/config?project=payments", overlap).WithBearerToken(admin).
 		ExpectStatus(http.StatusBadRequest).Send(t)
-	assert.Contains(t, errorMessage(t, resp), "that project infra syncs")
+	assert.Contains(t, errorMessage(t, resp), "that namespace infra syncs")
 	keyFile := settings
 	keyFile.Path = new("payments")
 	keyFile.Auth = &api.SyncAuthConfig{Type: api.SyncAuthConfigTypeSsh, SshKeyPath: new("/etc/dagu/id_ed25519")}
@@ -487,7 +487,7 @@ func TestProjectParam_GitSyncSettings(t *testing.T) {
 		return len(entries) == 2
 	}, 10*time.Second, 50*time.Millisecond)
 	for _, entry := range entries {
-		assert.Equal(t, "infra", entry.Project)
+		assert.Equal(t, "infra", entry.Namespace)
 		assert.NotContains(t, entry.Details, token)
 	}
 	assert.Contains(t, entries[0].Details+entries[1].Details, `"credentials_changed":["token"]`)
@@ -539,7 +539,7 @@ func TestProjectParam_GitSyncReadOnlyPull(t *testing.T) {
 	server.Client().Put("/api/v1/sync/config?project=infra", api.UpdateSyncConfigJSONRequestBody{
 		Enabled: new(true), Repository: new(remote), Branch: new("main"), Path: new("infra"),
 	}).WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
-	paths, err := server.Config.ProjectPaths("infra")
+	paths, err := server.Config.NamespacePaths("infra")
 	require.NoError(t, err)
 	// The clone is made beforehand where the sync keeps it.
 	_, err = git.PlainClone(filepath.Join(paths.StateDir, "gitsync", "repo"), false, &git.CloneOptions{
@@ -575,7 +575,7 @@ func TestProjectParam_ChannelDeleteNeedsReadableRoutes(t *testing.T) {
 		Routes:  []api.NotificationRouteInput{},
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
 
-	paths, err := file.ProjectStorePaths(server.Config, "infra")
+	paths, err := file.NamespaceStorePaths(server.Config, "infra")
 	require.NoError(t, err)
 	routes := filepath.Join(paths.SettingsDir, "notifications", "routes", "global.json")
 	require.FileExists(t, routes)

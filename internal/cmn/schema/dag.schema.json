@@ -213,6 +213,11 @@
       "type": "boolean",
       "description": "When true, Dagu checks if this DAG has already succeeded since the last scheduled time. If it has, Dagu will skip the current scheduled run. This is useful for resource-intensive tasks or data processing jobs that shouldn't run twice. Note: Manual triggers always run regardless of this setting."
     },
+    "disabled": {
+      "type": "boolean",
+      "default": false,
+      "description": "When true, the DAG gets no new run: not from its schedule, a retry, a backfill, the API, the UI, a webhook, the CLI, or a parent DAG, whose step that calls it fails. Queued runs are aborted when their turn comes; runs already in progress keep running until they end or its stop schedule stops them. A DAG sets false to override true in the base config."
+    },
     "catchup_window": {
       "type": "string",
       "description": "Lookback horizon for replaying missed cron runs when the scheduler restarts. Accepts Go duration syntax with day support (e.g. \"6h\", \"2d12h\", \"30m\"). Must be positive. If omitted, missed runs are not replayed."
@@ -2126,6 +2131,45 @@
           ],
           "description": "Conditions under which the DAG should continue executing even if this step fails or is skipped. Can be a string ('skipped' or 'failed') or an object with detailed configuration."
         },
+        "fail_on": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "exit_code": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "const": 0,
+                  "description": "Fails the step when its command exits with 0. Any other exit code already fails it."
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "const": 0
+                  },
+                  "description": "Fails the step when its command exits with 0. Any other exit code already fails it."
+                }
+              ]
+            },
+            "output": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "description": "Output text or pattern that fails the step. Supports regex with 're:' prefix. Numeric comparison with 'num:' is not supported here."
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "description": "Output text or patterns that fail the step. Supports regex with 're:' prefix. Numeric comparison with 'num:' is not supported here."
+                  }
+                }
+              ]
+            }
+          },
+          "description": "Conditions that fail this step even though its command succeeded: exit code 0, or a line of the attempt's stdout or stderr that matches a pattern. The step then fails as if its command had failed, so retry_policy, continue_on, and handler_on.failure apply."
+        },
         "retry_policy": {
           "$ref": "#/definitions/stepRetryPolicy"
         },
@@ -2628,6 +2672,19 @@
         },
         {
           "if": {
+            "anyOf": [
+              { "required": ["parallel"] },
+              { "required": ["foreach"] }
+            ]
+          },
+          "then": {
+            "properties": {
+              "fail_on": { "not": { "required": ["output"] } }
+            }
+          }
+        },
+        {
+          "if": {
             "required": ["run"]
           },
           "then": {
@@ -2704,6 +2761,7 @@
               "anyOf": [
                 { "required": ["approval"] },
                 { "required": ["container"] },
+                { "required": ["fail_on"] },
                 { "required": ["foreach"] },
                 { "required": ["log_output"] },
                 { "required": ["mail_on_error"] },
@@ -3654,9 +3712,9 @@
           "if": { "properties": { "type": { "const": "harness" } }, "required": ["type"] },
           "then": {
             "properties": {
-              "with": { "$ref": "#/definitions/harnessExecutorConfig" },
+              "with": { "$ref": "#/definitions/harnessOptionsConfig" },
               "config": {
-                "$ref": "#/definitions/harnessExecutorConfig",
+                "$ref": "#/definitions/harnessOptionsConfig",
                 "deprecated": true,
                 "doNotSuggest": true
               }
@@ -5887,25 +5945,30 @@
         "provider": {
           "$ref": "#/definitions/harnessProvider"
         },
+        "args": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Arguments of the CLI, each passed as written, after the options that Dagu builds from the other keys. Beside args, no key passes to the CLI as a flag."
+        },
         "model": {
           "type": "string",
-          "description": "Provider model passed through as a CLI flag. With connection, a model ID of the connection, or an alias that the CLI lists; it can be a reference. With connection and no model, the step takes llm.model when llm.connection names the same connection."
+          "description": "Provider model passed through as a CLI flag; beside args, a custom harness passes it only through option_flags.model. With connection, a model ID of the connection, or an alias that the CLI lists; it can be a reference. With connection and no model, the step takes llm.model when llm.connection names the same connection."
         },
         "connection": {
           "$ref": "#/definitions/harnessConfigValue",
-          "description": "For a built-in CLI with a model adapter (Spec 093 \"CLIs\"), the name of the model connection that serves the model, a literal name. A built-in CLI with no adapter cannot take it. A custom harness passes it as a CLI flag."
+          "description": "For a built-in CLI with a model adapter (Spec 093 \"CLIs\"), the name of the model connection that serves the model, a literal name. A built-in CLI with no adapter cannot take it. A custom harness passes it as a CLI flag only in a config without args, the deprecated form."
         },
         "effort": {
           "$ref": "#/definitions/harnessConfigValue",
-          "description": "Provider effort passed through as a CLI flag. With connection, one of low, medium, high, xhigh, or max that the CLI accepts (Spec 093 \"CLIs\")."
+          "description": "Provider effort passed through as a CLI flag; beside args, a custom harness passes it only through option_flags.effort. With connection, one of low, medium, high, xhigh, or max that the CLI accepts (Spec 093 \"CLIs\")."
         }
       },
       "additionalProperties": {
         "$ref": "#/definitions/harnessConfigValue"
       },
       "required": ["provider"],
-      "allOf": [{ "$ref": "#/definitions/harnessConnectionRules" }],
-      "description": "Primary or fallback harness provider configuration. Reserved keys are provider and fallback, and connection for a provider with an adapter; all other keys are passed through to the CLI as flags."
+      "allOf": [{ "$ref": "#/definitions/harnessConnectionRules" }, { "$ref": "#/definitions/harnessArgsRules" }],
+      "description": "Primary or fallback harness provider configuration. Pass the options of the CLI in args. Without args, every key that is no key of harness.run passes to the CLI as a flag; that form is deprecated."
     },
     "harnessExecutorConfig": {
       "type": "object",
@@ -5925,17 +5988,22 @@
           },
           "description": "Ordered fallback harness provider configs tried after the primary config fails. The fallback key is reserved and is not passed through as a CLI flag."
         },
+        "args": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Arguments of the CLI, each passed as written, after the options that Dagu builds from the other keys. Beside args, no key passes to the CLI as a flag."
+        },
         "model": {
           "type": "string",
-          "description": "Provider model passed through as a CLI flag. With connection, a model ID of the connection, or an alias that the CLI lists; it can be a reference. With connection and no model, the step takes llm.model when llm.connection names the same connection."
+          "description": "Provider model passed through as a CLI flag; beside args, a custom harness passes it only through option_flags.model. With connection, a model ID of the connection, or an alias that the CLI lists; it can be a reference. With connection and no model, the step takes llm.model when llm.connection names the same connection."
         },
         "connection": {
           "$ref": "#/definitions/harnessConfigValue",
-          "description": "For a built-in CLI with a model adapter (Spec 093 \"CLIs\"), the name of the model connection that serves the model, a literal name. A built-in CLI with no adapter cannot take it. A custom harness passes it as a CLI flag."
+          "description": "For a built-in CLI with a model adapter (Spec 093 \"CLIs\"), the name of the model connection that serves the model, a literal name. A built-in CLI with no adapter cannot take it. A custom harness passes it as a CLI flag only in a config without args, the deprecated form."
         },
         "effort": {
           "$ref": "#/definitions/harnessConfigValue",
-          "description": "Provider effort passed through as a CLI flag. With connection, one of low, medium, high, xhigh, or max that the CLI accepts (Spec 093 \"CLIs\")."
+          "description": "Provider effort passed through as a CLI flag; beside args, a custom harness passes it only through option_flags.effort. With connection, one of low, medium, high, xhigh, or max that the CLI accepts (Spec 093 \"CLIs\")."
         },
         "skills": {
           "$ref": "#/definitions/harnessSkills"
@@ -5949,7 +6017,30 @@
         "$ref": "#/definitions/harnessConfigValue"
       },
       "allOf": [{ "$ref": "#/definitions/harnessConnectionRules" }],
-      "description": "Harness step configuration. Unknown keys are passed through to the CLI as flags. When no DAG-level harness defaults exist, specify provider."
+      "description": "Harness step configuration. Pass the options of the CLI in args. Without args, every key that is no key of harness.run passes to the CLI as a flag; that form is deprecated. When no DAG-level harness defaults exist, specify provider."
+    },
+    "harnessOptionsConfig": {
+      "allOf": [{ "$ref": "#/definitions/harnessExecutorConfig" }, { "$ref": "#/definitions/harnessArgsRules" }],
+      "description": "Harness configuration with no input: the DAG-level defaults, or the config of a step of type harness, whose command is the prompt."
+    },
+    "harnessArgsRules": {
+      "if": { "type": "object", "required": ["args"] },
+      "then": { "propertyNames": { "$ref": "#/definitions/harnessKey" } },
+      "description": "A config with args holds no option of the CLI beside it: each other key is a key of harness.run (Spec 067 \"Arguments\")."
+    },
+    "harnessRunArgsRules": {
+      "if": { "type": "object", "required": ["args"] },
+      "then": {
+        "propertyNames": { "anyOf": [{ "$ref": "#/definitions/harnessKey" }, { "enum": ["prompt", "stdin"] }] }
+      },
+      "description": "The with of a harness.run step with args holds no option of the CLI beside it: each other key is a key of harness.run or one of the inputs prompt and stdin (Spec 067 \"Arguments\")."
+    },
+    "harnessKey": {
+      "enum": [
+        "prompt_files", "provider", "fallback", "skills", "mcp_servers", "managed", "acp_permission",
+        "connection", "model", "effort", "session", "session_config", "args"
+      ],
+      "description": "A key of harness.run that a config with args can hold. The inputs prompt and stdin are keys only of the with of a harness.run step; elsewhere they pass to the CLI as flags."
     },
     "harnessConnectionRules": {
       "if": {
@@ -5989,12 +6080,13 @@
     "harnessDefaultsConfig": {
       "allOf": [
         {
-          "$ref": "#/definitions/harnessExecutorConfig"
+          "$ref": "#/definitions/harnessOptionsConfig"
         },
         { "required": ["provider"] },
-        { "not": { "required": ["skills"] } }
+        { "not": { "required": ["skills"] } },
+        { "not": { "required": ["session_config"] } }
       ],
-      "description": "DAG-level harness defaults. Specify provider plus optional CLI flags and fallback providers."
+      "description": "DAG-level harness defaults. Specify provider plus optional args and fallback providers. A step with args of its own replaces the args of the defaults."
     },
     "kubernetesKeySelector": {
       "type": "object",
@@ -7437,9 +7529,15 @@
         },
         "max_tool_iterations": { "type": "integer", "minimum": 1, "description": "Limit of turns of the CLI. An attempt that reaches it before an answer fails. This differs from chat.completion, where reaching the limit does not fail the step." },
         "max_tool_calls": { "type": "integer", "minimum": 1, "default": 100, "description": "Limit of the calls of the tool bridge in one attempt." },
+        "session": { "type": "string", "description": "ACP session to continue with session/load. Only an ACP agent takes it. Declare the output session_id to get the session ID." },
         "mcp_servers": {
           "$ref": "#/definitions/mcpServers",
           "description": "MCP servers that the CLI reaches through the MCP gateway of the step, each an mcp connection (Spec 095). The provider needs an MCP gateway (Spec 091 \"Capabilities\")."
+        },
+        "session_config": {
+          "type": "array",
+          "items": { "type": "object", "minProperties": 1, "maxProperties": 1, "additionalProperties": { "type": "string" } },
+          "description": "ACP session configuration options to set before the prompt, in order: each item maps an option ID that the agent advertises to one of its values. Only an ACP provider accepts it (Spec 067)."
         }
       },
       "required": ["prompt", "provider"],
@@ -7455,67 +7553,71 @@
       "allOf": [
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*aider[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false, "session_config": false, "session": false } }, "output_schema": false } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*amp[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false, "connection": false, "model": false, "effort": false } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false, "session_config": false, "session": false, "connection": false, "model": false, "effort": false } }, "output_schema": false } }
+        },
+        {
+          "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*claude[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
+          "then": { "properties": { "with": { "properties": { "session_config": false, "session": false } } } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*cline[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "properties": { "shell": false }, "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "session_config": false, "session": false, "tools": { "properties": { "builtin": { "properties": { "shell": false }, "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } }, "output_schema": false } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*codex[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "properties": { "read": false, "search": false }, "dependencies": { "write": ["edit"], "edit": ["write"] }, "not": { "anyOf": [{ "required": ["shell", "write"] }, { "required": ["shell", "edit"] }] } } } } } } } }
+          "then": { "properties": { "with": { "properties": { "session_config": false, "session": false, "tools": { "properties": { "builtin": { "properties": { "read": false, "search": false }, "dependencies": { "write": ["edit"], "edit": ["write"] }, "not": { "anyOf": [{ "required": ["shell", "write"] }, { "required": ["shell", "edit"] }] } } } } } } } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*copilot[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "properties": { "shell": false }, "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "session_config": false, "session": false, "tools": { "properties": { "builtin": { "properties": { "shell": false }, "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } }, "output_schema": false } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*cursor[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false, "connection": false, "model": false, "effort": false } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false, "session_config": false, "session": false, "connection": false, "model": false, "effort": false } }, "output_schema": false } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*deepseek[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "system": false, "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "system": false, "session_config": false, "session": false, "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } }, "output_schema": false } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*droid[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "session_config": false, "session": false, "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } }, "output_schema": false } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*gemini[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "session_config": false, "session": false, "tools": { "properties": { "builtin": { "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } }, "output_schema": false } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*goose[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "properties": { "read": false, "search": false, "shell": false } } } } } } } }
+          "then": { "properties": { "with": { "properties": { "session_config": false, "session": false, "tools": { "properties": { "builtin": { "properties": { "read": false, "search": false, "shell": false } } } } } } } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*kilo[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "session_config": false, "session": false, "tools": { "properties": { "builtin": { "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } }, "output_schema": false } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*kiro[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false, "connection": false, "model": false, "effort": false } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false, "session_config": false, "session": false, "connection": false, "model": false, "effort": false } }, "output_schema": false } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*omp[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false, "connection": false, "model": false, "effort": false } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false, "session_config": false, "session": false, "connection": false, "model": false, "effort": false } }, "output_schema": false } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*opencode[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "session_config": false, "session": false, "tools": { "properties": { "builtin": { "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } }, "output_schema": false } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*pi[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "session_config": false, "session": false, "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } }, "output_schema": false } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*qwen[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "tools": { "properties": { "builtin": { "properties": { "search": false }, "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } } } }
+          "then": { "properties": { "with": { "properties": { "session_config": false, "session": false, "tools": { "properties": { "builtin": { "properties": { "search": false }, "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } } } }
         }
       ],
       "description": "The rules of an agent.run step whose provider names a built-in CLI, with the white space around it that the loader removes (Spec 091 \"Capabilities\"): the step has none of the keys that the CLI lacks, output_schema included, and only the built-in tools that the CLI turns on, with those that turn on only together and without a pair that it cannot turn on together. An entry of harnesses that takes the name of a built-in CLI lacks them too. make schema writes allOf from the definitions of the CLIs."
@@ -8110,6 +8212,7 @@
     "harnessRunActionConfig": {
       "allOf": [
         { "$ref": "#/definitions/harnessExecutorConfig" },
+        { "$ref": "#/definitions/harnessRunArgsRules" },
         { "$ref": "#/definitions/harnessRunReservedKeys" },
         {
           "type": "object",
@@ -8898,6 +9001,10 @@
         },
         "mcp_servers": {
           "$ref": "#/definitions/mcpServers"
+        },
+        "chat": {
+          "type": "boolean",
+          "description": "Makes the step a chat step: after each turn it waits for a person's message, and it succeeds with the outputs of its last turn when a person ends the chat. Not valid with output_schema or in a DAG-level llm block."
         },
         "provider": {
           "$ref": "#/definitions/llmConfig/properties/provider"
@@ -10805,11 +10912,18 @@
             "required": ["scope"]
           },
           "then": {
-            "required": ["namespace"],
+            "anyOf": [
+              { "required": ["store"] },
+              { "required": ["namespace"] }
+            ],
             "properties": {
+              "store": { "type": "string", "minLength": 1 },
               "namespace": { "type": "string", "minLength": 1 }
             }
           }
+        },
+        {
+          "not": { "required": ["store", "namespace"] }
         }
       ],
       "properties": {
@@ -10818,9 +10932,14 @@
           "enum": ["dag", "root_dag", "global", "custom"],
           "description": "State scope. Defaults to dag."
         },
+        "store": {
+          "type": "string",
+          "description": "Name of the state store. Required for custom scope; otherwise defaults from scope."
+        },
         "namespace": {
           "type": "string",
-          "description": "State namespace. Required for custom scope; otherwise defaults from scope."
+          "deprecated": true,
+          "description": "Deprecated name of store. Use store."
         },
         "key": {
           "type": "string",
@@ -11210,7 +11329,7 @@
           "if": { "properties": { "type": { "const": "harness" } }, "required": ["type"] },
           "then": {
             "properties": {
-              "config": { "$ref": "#/definitions/harnessExecutorConfig" }
+              "config": { "$ref": "#/definitions/harnessOptionsConfig" }
             }
           }
         },

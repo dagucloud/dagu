@@ -157,6 +157,10 @@ Rules:
 
 - A step with `parallel` must not define `foreach`.
 
+- A step with `parallel` must not define `fail_on.output`. The step writes
+  only its aggregate output, which the patterns would match in place of the
+  output of its child runs.
+
 - `parallel` accepts a string item source:
 
 ```yaml
@@ -462,6 +466,9 @@ Rules:
 - A step with `foreach` must not define another execution selector, such as
   `run`, `action`, `command`, `script`, `call`, or `parallel`.
 
+- A step with `foreach` must not define `fail_on.output`. The step writes only
+  its aggregate output; body steps define their own `fail_on`.
+
 - `foreach` must be an object.
 
 - `foreach.items` is required.
@@ -748,6 +755,7 @@ Validation must fail when:
 
 - `parallel` appears on a step whose action is not `dag.run` or `dag.enqueue`.
 - `parallel` and `foreach` appear on the same step.
+- `fail_on.output` appears on a step with `parallel`.
 - `parallel` has an invalid shape.
 - object-form `parallel` omits `items`.
 - object-form `parallel` contains an unknown field.
@@ -775,6 +783,7 @@ Runtime execution must fail when:
 Validation must fail when:
 
 - `foreach` appears with another execution selector.
+- `fail_on.output` appears on a step with `foreach`.
 - `foreach` has an invalid shape.
 - `foreach.items` is missing.
 - `foreach.steps` is missing or empty.

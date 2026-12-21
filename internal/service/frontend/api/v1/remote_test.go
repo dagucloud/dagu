@@ -188,6 +188,9 @@ func TestRemoteNodeAuthorization(t *testing.T) {
 		{name: "viewer cannot dismiss missed slots", method: http.MethodPost, path: "/api/v1/dags/deploy/missed-slots/dismissal", user: viewer, permissions: writeAndRun},
 		{name: "operator dismisses missed slots", method: http.MethodPost, path: "/api/v1/dags/deploy/missed-slots/dismissal", user: operator, permissions: writeAndRun, wantCall: true},
 		{name: "dismissal needs run permission", method: http.MethodPost, path: "/api/v1/dags/deploy/missed-slots/dismissal", user: admin, permissions: writeOnly},
+		{name: "viewer cannot dismiss a failed backfill", method: http.MethodPost, path: "/api/v1/backfills/bf123456/dismissal", user: viewer, permissions: writeAndRun},
+		{name: "operator dismisses a failed backfill", method: http.MethodPost, path: "/api/v1/backfills/bf123456/dismissal", user: operator, permissions: writeAndRun, wantCall: true},
+		{name: "backfill dismissal needs run permission", method: http.MethodPost, path: "/api/v1/backfills/bf123456/dismissal", user: admin, permissions: writeOnly},
 		{name: "viewer cannot start a run", method: http.MethodPost, path: "/api/v1/dags/deploy/start", user: viewer, permissions: writeAndRun},
 		{name: "operator starts a run", method: http.MethodPost, path: "/api/v1/dags/deploy/start", user: operator, permissions: writeAndRun, wantCall: true},
 		{name: "run permission applies to admins", method: http.MethodPost, path: "/api/v1/dags/deploy/start", user: admin, permissions: writeOnly},
@@ -358,7 +361,7 @@ func TestRemoteNodeProjectListNeedsAdmin(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"projects":[]}`))
 		})
-		status := serveRemoteNodeRequestWith(t, remote, &config.Config{ProjectsEnabled: true}, tc.user,
+		status := serveRemoteNodeRequestWith(t, remote, &config.Config{NamespacesEnabled: true}, tc.user,
 			http.MethodGet, "/api/v1/projects", "", nil)
 		assert.Equal(t, tc.wantCall, called.Load(), tc.user.Role)
 		if !tc.wantCall {
@@ -377,7 +380,7 @@ func TestRemoteNodeProjectDeleteNeedsDAGWrites(t *testing.T) {
 			called.Store(true)
 			w.WriteHeader(http.StatusNoContent)
 		})
-		cfg := &config.Config{ProjectsEnabled: true}
+		cfg := &config.Config{NamespacesEnabled: true}
 		cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: writes}
 		status := serveRemoteNodeRequestWith(t, remote, cfg, admin, http.MethodDelete, "/api/v1/projects/ops", "", nil)
 		assert.Equal(t, writes, called.Load(), "DAG writes %t", writes)
@@ -741,6 +744,38 @@ func TestRemoteNodeProxyKeepsEscapedPath(t *testing.T) {
 	t.Cleanup(func() { _ = response.Body.Close() })
 
 	assert.Equal(t, "/api/v1/dag-runs/job%2Frun-1%2Fdequeue", <-received)
+}
+
+func TestRemoteNodeProxyCopyProfileOnLegacyServer(t *testing.T) {
+	t.Parallel()
+
+	const createPath = "/api/v1/profiles"
+	const copyPath = "/api/v1/profiles/prod/copies"
+	paths := make(chan string, 2)
+	legacy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths <- r.URL.Path
+		if r.Method == http.MethodPost && r.URL.Path == createPath {
+			w.WriteHeader(http.StatusCreated)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(legacy.Close)
+	resolver := remotenode.NewResolver([]config.RemoteNode{{
+		Name:       "legacy",
+		APIBaseURL: legacy.URL + "/api/v1",
+	}}, nil)
+	handler := withRemoteNode(resolver, "/api/v1", nil)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "local handler called", http.StatusInternalServerError)
+	}))
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, copyPath+"?remoteNode=legacy", strings.NewReader(`{"name":"staging"}`))
+	handler.ServeHTTP(recorder, request)
+
+	assert.Equal(t, http.StatusNotFound, recorder.Code)
+	require.Len(t, paths, 1)
+	assert.Equal(t, copyPath, <-paths)
 }
 
 func TestRemoteNodeProxyPreservesStructuredError(t *testing.T) {

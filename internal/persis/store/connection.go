@@ -65,9 +65,9 @@ type ConnectionStore struct {
 	// records, across every process that shares the collections.
 	lifecycle persis.Lock
 	codec     connectionCodec
-	// project, when set, is the one project whose connections the store
-	// keeps. See NewProjectConnectionStore.
-	project string
+	// namespace, when set, is the one namespace whose connections the store
+	// keeps. See NewNamespaceConnectionStore.
+	namespace string
 }
 
 // NewConnectionStore creates a connection store that keeps apps,
@@ -98,26 +98,26 @@ func NewConnectionStore(
 	}, nil
 }
 
-// NewProjectConnectionStore creates a store of the connections of the
-// project called project alone, as NewConnectionStore does. A connection's
+// NewNamespaceConnectionStore creates a store of the connections of the
+// namespace called namespace alone, as NewConnectionStore does. A connection's
 // records are named by its name, and every connection the store returns
-// belongs to project, whatever owner its record names, so the records of a
-// connection keep their content when they move into the project. A key or
+// belongs to namespace, whatever owner its record names, so the records of a
+// connection keep their content when they move into the namespace. A key or
 // connection of another owner is not found, and Create refuses it.
-func NewProjectConnectionStore(
-	project string,
+func NewNamespaceConnectionStore(
+	namespace string,
 	apps, conns, tokens, catalogs persis.Collection,
 	lifecycle persis.Lock,
 	enc *crypto.Encryptor,
 ) (*ConnectionStore, error) {
-	if project == "" {
-		return nil, errors.New("connection store: project cannot be empty")
+	if namespace == "" {
+		return nil, errors.New("connection store: namespace cannot be empty")
 	}
 	s, err := NewConnectionStore(apps, conns, tokens, catalogs, lifecycle, enc)
 	if err != nil {
 		return nil, err
 	}
-	s.project = project
+	s.namespace = namespace
 	return s, nil
 }
 
@@ -213,8 +213,8 @@ func (s *ConnectionStore) UpdateApp(ctx context.Context, id string, fn func(*con
 			if err := app.Validate(); err != nil {
 				return nil, err
 			}
-			// Each project created later gets one connection per key shared
-			// with all projects, named after the key.
+			// Each namespace created later gets one connection per key shared
+			// with all namespaces, named after the key.
 			if app.SharedWithAll && (!before.SharedWithAll || app.Name != before.Name) {
 				if err := s.requireSharedWithAllName(ctx, app); err != nil {
 					return nil, err
@@ -231,7 +231,7 @@ func (s *ConnectionStore) UpdateApp(ctx context.Context, id string, fn func(*con
 }
 
 // requireSharedWithAllName returns ErrInvalid when another key shared with
-// all projects has app's name.
+// all namespaces has app's name.
 func (s *ConnectionStore) requireSharedWithAllName(ctx context.Context, app *connection.App) error {
 	apps, err := s.ListApps(ctx)
 	if err != nil {
@@ -239,7 +239,7 @@ func (s *ConnectionStore) requireSharedWithAllName(ctx context.Context, app *con
 	}
 	for _, other := range apps {
 		if other.ID != app.ID && other.SharedWithAll && other.Name == app.Name {
-			return fmt.Errorf("%w: shared key %q, which is shared with all projects, has the name %q already", connection.ErrInvalid, other.ID, app.Name)
+			return fmt.Errorf("%w: shared key %q, which is shared with all namespaces, has the name %q already", connection.ErrInvalid, other.ID, app.Name)
 		}
 	}
 	return nil
@@ -333,7 +333,7 @@ func (s *ConnectionStore) appOwners(ctx context.Context, id string) ([]string, e
 			return nil, fmt.Errorf("connection store: decode connection %q: %w", rec.ID, err)
 		}
 		if stored.App == id {
-			owners = append(owners, cmp.Or(s.project, stored.Workspace))
+			owners = append(owners, cmp.Or(s.namespace, stored.Workspace))
 		}
 	}
 	slices.Sort(owners)
@@ -341,10 +341,10 @@ func (s *ConnectionStore) appOwners(ctx context.Context, id string) ([]string, e
 }
 
 // ShareApp shares the key with workspaces, which hold the connections
-// while projects are off. The caller checks that each workspace exists.
+// while namespaces are off. The caller checks that each workspace exists.
 func (s *ConnectionStore) ShareApp(ctx context.Context, id string, owners []string, all bool) ([]*connection.Connection, error) {
 	if all {
-		return nil, fmt.Errorf("%w: a shared key is shared with all projects only while projects are on", connection.ErrInvalid)
+		return nil, fmt.Errorf("%w: a shared key is shared with all namespaces only while namespaces are on", connection.ErrInvalid)
 	}
 	var created []*connection.Connection
 	err := s.lifecycle.Do(ctx, func(held func() error) error {
@@ -437,7 +437,7 @@ func (s *ConnectionStore) create(ctx context.Context, conn *connection.Connectio
 		return nil, err
 	}
 	if !s.holds(stored.Key()) {
-		return nil, fmt.Errorf("%w: the connection belongs to %q, not to project %q", connection.ErrInvalid, stored.Workspace, s.project)
+		return nil, fmt.Errorf("%w: the connection belongs to %q, not to namespace %q", connection.ErrInvalid, stored.Workspace, s.namespace)
 	}
 	data, err := persis.Encode(connectionToRecord(&stored))
 	if err != nil {
@@ -508,8 +508,8 @@ func (s *ConnectionStore) Get(ctx context.Context, key connection.Key) (*connect
 
 func (s *ConnectionStore) List(ctx context.Context, workspace string) ([]*connection.Connection, error) {
 	prefix := workspaceSegment(workspace) + "/"
-	if s.project != "" {
-		if workspace != s.project {
+	if s.namespace != "" {
+		if workspace != s.namespace {
 			return []*connection.Connection{}, nil
 		}
 		prefix = ""
@@ -941,7 +941,7 @@ func (s *ConnectionStore) decodeConnectionFor(ctx context.Context, rec *persis.R
 // ID, so connections on one key read it once.
 type sharedKeys map[string]*connection.App
 
-// decodeConnection decodes rec. A project's store owns each connection it
+// decodeConnection decodes rec. A namespace's store owns each connection it
 // holds, whatever owner the record names. A connection on a shared key takes
 // the key's settings, read through apps. A key that is gone leaves the
 // connection without them, so it can still be listed and removed.
@@ -951,8 +951,8 @@ func (s *ConnectionStore) decodeConnection(ctx context.Context, rec *persis.Reco
 		return nil, fmt.Errorf("connection store: decode connection: %w", err)
 	}
 	conn := connectionFromRecord(&stored)
-	if s.project != "" {
-		conn.Workspace = s.project
+	if s.namespace != "" {
+		conn.Workspace = s.namespace
 	}
 	if conn.App == "" || !conn.Provider.HoldsModelKey() {
 		return conn, nil
@@ -1044,14 +1044,14 @@ func swapRecord(
 
 // holds reports whether key names a connection the store may keep.
 func (s *ConnectionStore) holds(key connection.Key) bool {
-	return key.Validate() == nil && (s.project == "" || key.Workspace == s.project)
+	return key.Validate() == nil && (s.namespace == "" || key.Workspace == s.namespace)
 }
 
 // recordID names the records of the connection with key in the connection
-// and token collections. Its catalogs are below it. A project's store,
+// and token collections. Its catalogs are below it. A namespace's store,
 // which holds one owner's connections, names them by name alone.
 func (s *ConnectionStore) recordID(key connection.Key) string {
-	if s.project != "" {
+	if s.namespace != "" {
 		return key.Name
 	}
 	return workspaceSegment(key.Workspace) + "/" + key.Name

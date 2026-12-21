@@ -16,12 +16,14 @@ import (
 // TestProjectLifecycle proves Spec 102 "Lifecycle": an admin creates a
 // project over the API, lists it, and deletes it once the server that
 // serves it has released it; the default project cannot be deleted; and
-// dagu project delete removes a project the same way. With projects off,
-// /projects does not exist.
+// dagu namespace delete removes a namespace the same way. With namespaces
+// off, /projects does not exist.
 func TestProjectLifecycle(t *testing.T) {
 	t.Parallel()
 
 	in := newLibraryInstall(t)
+	// A release with projects kept weather's DAG directory at projects/weather,
+	// where the DAGs of namespaces stay until the folder is renamed.
 	in.write(t, "projects/weather/forecast.yaml", "steps:\n  - run: echo forecast\n")
 	auth := []string{
 		"DAGU_AUTH_MODE=builtin",
@@ -61,18 +63,18 @@ func TestProjectLifecycle(t *testing.T) {
 		code, body = authorized(t, http.MethodDelete, base+"/projects/OPS", session, "")
 		require.Equal(t, http.StatusNoContent, code, body)
 		assert.NoDirExists(t, filepath.Join(in.home, "projects", "ops"))
-		assert.NoDirExists(t, filepath.Join(in.home, "data", "projects", "ops"))
+		assert.NoDirExists(t, filepath.Join(in.home, "data", "namespaces", "ops"))
 	})
 
 	// The binary runs with no terminal, where delete asks nothing and
 	// needs --yes.
-	result := in.run(true, nil, "project", "delete", "weather")
+	result := in.run(true, nil, "namespace", "delete", "weather")
 	require.NotEqual(t, 0, result.ExitCode())
 	requireOutput(t, result, "pass --yes to delete it")
 	assert.DirExists(t, filepath.Join(in.home, "projects", "weather"))
-	result = in.run(true, nil, "project", "delete", "--yes", "weather")
+	result = in.run(true, nil, "namespace", "delete", "--yes", "weather")
 	require.Equal(t, 0, result.ExitCode(), result.Stdout()+result.Stderr())
-	requireOutput(t, result, "Deleted project weather.")
+	requireOutput(t, result, "Deleted namespace weather.")
 	assert.NoDirExists(t, filepath.Join(in.home, "projects", "weather"))
-	requireOutput(t, in.run(true, nil, "project", "delete", "default"), "the default project cannot be deleted")
+	requireOutput(t, in.run(true, nil, "namespace", "delete", "default"), "the default namespace cannot be deleted")
 }

@@ -16,8 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// libraryInstall is a Dagu home with a library and a registered project
-// weather besides the default project.
+// libraryInstall is a Dagu home with a library and a registered namespace
+// weather besides the default namespace.
 type libraryInstall struct {
 	dagu    *harness.Runner
 	home    string
@@ -34,7 +34,8 @@ func newLibraryInstall(t *testing.T) *libraryInstall {
 		library: filepath.Join(home, "library"),
 	}
 	in.env = []string{"DAGU_HOME=" + home, "DAGU_ALT_DAGS_DIR=" + in.library}
-	// The registry is written as `dagu project create` would write it.
+	// The registry is written as a release with projects wrote it; the first
+	// command with namespaces on renames it.
 	in.write(t, "data/projects.json", `{"schema_version":1,"projects":[`+
 		`{"id":"5b0c43a2-5f0e-4f55-9d0a-4a8f3c1c2e11","name":"weather","display_name":"weather",`+
 		`"created_at":"2026-01-01T00:00:00Z","slot_seed":"5b0c43a2-5f0e-4f55-9d0a-4a8f3c1c2e11"}]}`)
@@ -50,11 +51,11 @@ func (in *libraryInstall) write(t *testing.T, rel, content string) string {
 	return path
 }
 
-// run runs dagu with projects on or off.
-func (in *libraryInstall) run(projectsOn bool, extraEnv []string, args ...string) *harness.Result {
+// run runs dagu with namespaces on or off.
+func (in *libraryInstall) run(namespacesOn bool, extraEnv []string, args ...string) *harness.Result {
 	env := append(slices.Clone(in.env), extraEnv...)
-	if projectsOn {
-		env = append(env, "DAGU_EXPERIMENTAL_PROJECTS=true")
+	if namespacesOn {
+		env = append(env, "DAGU_EXPERIMENTAL_NAMESPACES=true")
 	}
 	return in.dagu.RunWithEnv(env, args...)
 }
@@ -90,29 +91,29 @@ func TestLibraryDAGRunsInCaller(t *testing.T) {
 }
 
 // TestDAGRunOutsideProject proves Spec 102 "Resolution" and "Loading": a
-// target in neither the caller's project nor the library fails the step
-// with a load error that names the caller's project and the library, and a
-// path into another project names both projects.
+// target in neither the caller's namespace nor the library fails the step
+// with a load error that names the caller's namespace and the library, and
+// a path into another namespace names both namespaces.
 func TestDAGRunOutsideProject(t *testing.T) {
 	t.Parallel()
 
 	in := newLibraryInstall(t)
-	forecast := in.write(t, "projects/weather/forecast.yaml", "steps:\n  - id: noop\n    run: \"true\"\n")
+	forecast := in.write(t, "namespaces/weather/forecast.yaml", "steps:\n  - id: noop\n    run: \"true\"\n")
 	byName := in.write(t, "dags/by-name.yaml", callerOf("forecast"))
 	byPath := in.write(t, "dags/by-path.yaml", callerOf(filepath.ToSlash(forecast)))
 
 	result := in.run(true, nil, "start", byName)
 	result.ExpectNonZeroExitCode()
-	requireOutput(t, result, `DAG forecast is in neither project "default" nor the library`)
+	requireOutput(t, result, `DAG forecast is in neither namespace "default" nor the library`)
 
 	result = in.run(true, nil, "start", byPath)
 	result.ExpectNonZeroExitCode()
-	requireOutput(t, result, `belongs to project "weather"; project "default" runs only its own DAGs and library DAGs`)
+	requireOutput(t, result, `belongs to namespace "weather"; namespace "default" runs only its own DAGs and library DAGs`)
 }
 
-// TestDAGRunSymlinkOutOfProject proves Spec 102 "Discovery": with projects
-// on, dag.run does not follow a file symlink out of the project's DAG
-// directory, though dag_discovery.symlinks is on. With projects off, it
+// TestDAGRunSymlinkOutOfProject proves Spec 102 "Discovery": with namespaces
+// on, dag.run does not follow a file symlink out of the namespace's DAG
+// directory, though dag_discovery.symlinks is on. With namespaces off, it
 // follows the link as before.
 func TestDAGRunSymlinkOutOfProject(t *testing.T) {
 	t.Parallel()
@@ -130,7 +131,7 @@ func TestDAGRunSymlinkOutOfProject(t *testing.T) {
 	in.run(false, symlinksOn, "start", caller).ExpectExitCode(0)
 	result := in.run(true, symlinksOn, "start", caller)
 	result.ExpectNonZeroExitCode()
-	requireOutput(t, result, "a project never follows a symbolic link out of its DAG directory")
+	requireOutput(t, result, "a namespace never follows a symbolic link out of its DAG directory")
 }
 
 // TestShadowedLibraryDAGStartRefused proves Spec 102 "Runs of Library DAGs":
@@ -146,7 +147,7 @@ func TestShadowedLibraryDAGStartRefused(t *testing.T) {
 
 	result := in.run(true, nil, "start", shared)
 	result.ExpectNonZeroExitCode()
-	requireOutput(t, result, `cannot start in project "default", which has a DAG named ABC`)
+	requireOutput(t, result, `cannot start in namespace "default", which has a DAG named ABC`)
 	in.run(true, nil, "start", cleanup).ExpectExitCode(0)
 	in.run(false, nil, "start", shared).ExpectExitCode(0)
 }
@@ -244,18 +245,18 @@ func TestLibraryRunsApart(t *testing.T) {
 	in := newLibraryInstall(t)
 	out := filepath.Join(t.TempDir(), "state.json")
 	library := in.write(t, "library/etl.yaml", setStateDAG("owner", "library", "dag", "root_dag", "global"))
-	in.run(true, nil, "start", "--project", "weather", "--run-id", "lib-1", library).ExpectExitCode(0)
+	in.run(true, nil, "start", "--namespace", "weather", "--run-id", "lib-1", library).ExpectExitCode(0)
 
-	in.write(t, "projects/weather/etl.yaml", stateDAG(out, "owner", "dag", "root_dag", "global"))
-	in.run(true, nil, "start", "--project", "weather", "--run-id", "own-1", "etl").ExpectExitCode(0)
+	in.write(t, "namespaces/weather/etl.yaml", stateDAG(out, "owner", "dag", "root_dag", "global"))
+	in.run(true, nil, "start", "--namespace", "weather", "--run-id", "own-1", "etl").ExpectExitCode(0)
 	require.Equal(t, map[string]string{"global": "library"}, stateFound(t, out))
 
-	in.run(true, nil, "status", "--project", "weather", "--run-id", "lib-1", library).ExpectExitCode(0)
-	in.run(true, nil, "status", "--project", "weather", "--run-id", "lib-1", "etl").ExpectNonZeroExitCode()
-	in.run(true, nil, "status", "--project", "weather", "--run-id", "own-1", library).ExpectNonZeroExitCode()
-	in.run(true, nil, "retry", "--project", "weather", "--run-id", "lib-1", library).ExpectExitCode(0)
+	in.run(true, nil, "status", "--namespace", "weather", "--run-id", "lib-1", library).ExpectExitCode(0)
+	in.run(true, nil, "status", "--namespace", "weather", "--run-id", "lib-1", "etl").ExpectNonZeroExitCode()
+	in.run(true, nil, "status", "--namespace", "weather", "--run-id", "own-1", library).ExpectNonZeroExitCode()
+	in.run(true, nil, "retry", "--namespace", "weather", "--run-id", "lib-1", library).ExpectExitCode(0)
 
-	weather := filepath.Join(in.home, "data", "projects", "weather")
+	weather := filepath.Join(in.home, "data", "namespaces", "weather")
 	requireFileUnder(t, filepath.Join(weather, "library", "runs"), "status.jsonl")
 	require.DirExists(t, filepath.Join(weather, "library", "logs", "etl"))
 	requireFileUnder(t, filepath.Join(weather, "library", "artifacts"), "kept.txt")
@@ -275,44 +276,44 @@ func TestLibraryChildStateApart(t *testing.T) {
 	in.write(t, "library/ABC.yaml", setStateDAG("owner", "child", "dag", "root_dag", "global"))
 	reads := strings.TrimPrefix(stateDAG(callerOut, "owner", "root_dag", "global"), "steps:\n")
 	reads = strings.ReplaceAll(reads, "    action: state.get\n", "    depends: call\n    action: state.get\n")
-	in.write(t, "projects/weather/caller.yaml", callerOf("ABC")+reads)
-	in.run(true, nil, "start", "--project", "weather", "caller").ExpectExitCode(0)
+	in.write(t, "namespaces/weather/caller.yaml", callerOf("ABC")+reads)
+	in.run(true, nil, "start", "--namespace", "weather", "caller").ExpectExitCode(0)
 	require.Equal(t, map[string]string{"root_dag": "child", "global": "child"}, stateFound(t, callerOut))
 
-	in.write(t, "projects/weather/ABC.yaml", stateDAG(ownOut, "owner", "dag", "global"))
-	in.run(true, nil, "start", "--project", "weather", "ABC").ExpectExitCode(0)
+	in.write(t, "namespaces/weather/ABC.yaml", stateDAG(ownOut, "owner", "dag", "global"))
+	in.run(true, nil, "start", "--namespace", "weather", "ABC").ExpectExitCode(0)
 	require.Equal(t, map[string]string{"global": "child"}, stateFound(t, ownOut))
 }
 
-// TestLibraryRunsProjectsOff proves that with projects off a library DAG's
-// DAG state is the default project's, as before, and no library directory
-// is made. With projects on, the default project keeps it in its library
-// directory.
-func TestLibraryRunsProjectsOff(t *testing.T) {
+// TestLibraryRunsNamespacesOff proves that with namespaces off a library
+// DAG's DAG state is the default namespace's, as before, and no library
+// directory is made. With namespaces on, the default namespace keeps it in
+// its library directory.
+func TestLibraryRunsNamespacesOff(t *testing.T) {
 	t.Parallel()
 
-	for _, projectsOn := range []bool{false, true} {
+	for _, namespacesOn := range []bool{false, true} {
 		in := newLibraryInstall(t)
 		out := filepath.Join(t.TempDir(), "state.json")
 		library := in.write(t, "library/etl.yaml", setStateDAG("owner", "library", "dag"))
-		in.run(projectsOn, nil, "start", library).ExpectExitCode(0)
+		in.run(namespacesOn, nil, "start", library).ExpectExitCode(0)
 		in.write(t, "dags/etl.yaml", stateDAG(out, "owner", "dag"))
-		in.run(projectsOn, nil, "start", "etl").ExpectExitCode(0)
+		in.run(namespacesOn, nil, "start", "etl").ExpectExitCode(0)
 
-		libraryDir := filepath.Join(in.home, "data", "projects", "default", "library")
-		if projectsOn {
+		libraryDir := filepath.Join(in.home, "data", "namespaces", "default", "library")
+		if namespacesOn {
 			require.Empty(t, stateFound(t, out))
 			requireFileUnder(t, filepath.Join(libraryDir, "runs"), "status.jsonl")
 			continue
 		}
 		require.Equal(t, map[string]string{"dag": "library"}, stateFound(t, out))
-		require.NoDirExists(t, filepath.Join(in.home, "data", "projects"))
+		require.NoDirExists(t, filepath.Join(in.home, "data", "namespaces"))
 	}
 }
 
-// TestLibraryQueueRefused proves that, with projects on, a library DAG's run
-// is not queued, by `dagu enqueue` or by dag.enqueue, since no scheduler
-// reads a project's library queues. With projects off, it is queued as
+// TestLibraryQueueRefused proves that, with namespaces on, a library DAG's
+// run is not queued, by `dagu enqueue` or by dag.enqueue, since no scheduler
+// reads a namespace's library queues. With namespaces off, it is queued as
 // before.
 func TestLibraryQueueRefused(t *testing.T) {
 	t.Parallel()
@@ -320,7 +321,7 @@ func TestLibraryQueueRefused(t *testing.T) {
 	in := newLibraryInstall(t)
 	library := in.write(t, "library/etl.yaml", "steps:\n  - id: noop\n    run: \"true\"\n")
 	caller := in.write(t, "dags/caller.yaml", "steps:\n  - id: queue\n    action: dag.enqueue\n    with:\n      dag: etl\n")
-	const refusal = "library DAGs cannot be queued; no scheduler reads a project's library queues; run it with dagu start instead"
+	const refusal = "library DAGs cannot be queued; no scheduler reads a namespace's library queues; run it with dagu start instead"
 
 	result := in.run(true, nil, "enqueue", library)
 	result.ExpectNonZeroExitCode()
@@ -345,7 +346,7 @@ func TestLibraryEnqueueOfProjectDAG(t *testing.T) {
 	result := in.run(true, nil, "status", "forecast")
 	result.ExpectExitCode(0)
 	require.NotContains(t, filepath.ToSlash(result.Stdout()), "/library/logs/")
-	require.NoDirExists(t, filepath.Join(in.home, "data", "projects", "default", "library", "logs", "forecast"))
+	require.NoDirExists(t, filepath.Join(in.home, "data", "namespaces", "default", "library", "logs", "forecast"))
 }
 
 // TestLibraryLocalDAGState proves Spec 102 "Runs of Library DAGs" for a DAG

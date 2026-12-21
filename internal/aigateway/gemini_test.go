@@ -32,7 +32,7 @@ func startGeminiRelay(t *testing.T, gateway aigateway.Doer, turns *aigateway.Tur
 	relay, err := aigateway.StartRelay(context.Background(), gemini, func() aigateway.RelayTransport {
 		subject := aigateway.Subject{RunID: "run-1", DAGName: "fix-bug", StepName: "code", AttemptKey: "run-1"}
 		return aigateway.NewTransport(gateway, subject, testConnection(), gemini, nil)
-	}, nil, turns)
+	}, nil, turns, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = relay.Close() })
 	return relay

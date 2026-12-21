@@ -11,29 +11,29 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// layout is a v2 install and the directories of its default project after
-// projects are on.
+// layout is a v2 install and the directories of its default namespace after
+// namespaces are on.
 type layout struct {
-	project runpath.Dirs
-	legacy  runpath.Dirs
+	namespace runpath.Dirs
+	legacy    runpath.Dirs
 }
 
 func newLayout(t *testing.T) layout {
 	t.Helper()
 	home := t.TempDir()
-	state := filepath.Join(home, "data", "projects", "default")
+	state := filepath.Join(home, "data", "namespaces", "default")
 	return layout{
-		project: runpath.Dirs{Log: filepath.Join(state, "logs"), Artifact: filepath.Join(state, "artifacts")},
-		legacy:  runpath.Dirs{Log: filepath.Join(home, "logs"), Artifact: filepath.Join(home, "data", "artifacts")},
+		namespace: runpath.Dirs{Log: filepath.Join(state, "logs"), Artifact: filepath.Join(state, "artifacts")},
+		legacy:    runpath.Dirs{Log: filepath.Join(home, "logs"), Artifact: filepath.Join(home, "data", "artifacts")},
 	}
 }
 
 func TestStoreRelative(t *testing.T) {
 	l := newLayout(t)
-	m := runpath.New(l.project, l.legacy, true)
+	m := runpath.New(l.namespace, l.legacy, true)
 
-	logFile := filepath.Join(l.project.Log, "etl", "dag-run_1", "dag-run_1.log")
-	artifactDir := filepath.Join(l.project.Artifact, "2026", "11", "25", "120000_etl_0123456789abcdef")
+	logFile := filepath.Join(l.namespace.Log, "etl", "dag-run_1", "dag-run_1.log")
+	artifactDir := filepath.Join(l.namespace.Artifact, "2026", "11", "25", "120000_etl_0123456789abcdef")
 
 	assert.Equal(t, "./etl/dag-run_1/dag-run_1.log", m.StoreLog(logFile))
 	assert.Equal(t, "./2026/11/25/120000_etl_0123456789abcdef", m.StoreArtifact(artifactDir))
@@ -42,46 +42,46 @@ func TestStoreRelative(t *testing.T) {
 	assert.True(t, m.StoresRelative())
 }
 
-// With projects off, a record stores every path as given, as v2 does.
+// With namespaces off, a record stores every path as given, as v2 does.
 func TestStoreAsGiven(t *testing.T) {
 	l := newLayout(t)
-	m := runpath.New(l.project, l.project, false)
+	m := runpath.New(l.namespace, l.namespace, false)
 
-	logFile := filepath.Join(l.project.Log, "etl", "dag-run_1", "dag-run_1.log")
+	logFile := filepath.Join(l.namespace.Log, "etl", "dag-run_1", "dag-run_1.log")
 	assert.Equal(t, logFile, m.StoreLog(logFile))
 	assert.Equal(t, logFile, m.ResolveLog(logFile))
 	assert.False(t, m.StoresRelative())
 }
 
-func TestResolveRelativeWithProjectsOff(t *testing.T) {
+func TestResolveRelativeWithNamespacesOff(t *testing.T) {
 	l := newLayout(t)
-	m := runpath.New(l.project, l.project, false)
+	m := runpath.New(l.namespace, l.namespace, false)
 
 	assert.Equal(t,
-		filepath.Join(l.project.Log, "etl", "dag-run_1", "dag-run_1.log"),
+		filepath.Join(l.namespace.Log, "etl", "dag-run_1", "dag-run_1.log"),
 		m.ResolveLog("./etl/dag-run_1/dag-run_1.log"))
 }
 
 func TestResolveLegacy(t *testing.T) {
 	l := newLayout(t)
-	m := runpath.New(l.project, l.legacy, true)
+	m := runpath.New(l.namespace, l.legacy, true)
 
 	assert.Equal(t,
-		filepath.Join(l.project.Log, "etl", "dag-run_1", "step.out"),
+		filepath.Join(l.namespace.Log, "etl", "dag-run_1", "step.out"),
 		m.ResolveLog(filepath.Join(l.legacy.Log, "etl", "dag-run_1", "step.out")))
 	assert.Equal(t,
-		filepath.Join(l.project.Artifact, "2026", "11", "25", "run"),
+		filepath.Join(l.namespace.Artifact, "2026", "11", "25", "run"),
 		m.ResolveArtifact(filepath.Join(l.legacy.Artifact, "2026", "11", "25", "run")))
 }
 
-// A path a DAG set outside the project's directories is stored and read as
+// A path a DAG set outside the namespace's directories is stored and read as
 // the DAG set it.
 func TestKeepPathsOutside(t *testing.T) {
 	l := newLayout(t)
-	m := runpath.New(l.project, l.legacy, true)
+	m := runpath.New(l.namespace, l.legacy, true)
 	elsewhere := filepath.Join(t.TempDir(), "custom", "etl", "dag-run_1.log")
 	// A sibling whose name extends the log directory's is outside it.
-	sibling := l.project.Log + "-old" + string(filepath.Separator) + "x.log"
+	sibling := l.namespace.Log + "-old" + string(filepath.Separator) + "x.log"
 
 	for _, path := range []string{
 		elsewhere,
@@ -94,16 +94,16 @@ func TestKeepPathsOutside(t *testing.T) {
 	}
 }
 
-// When paths.log_dir is set, the project's log directory lies inside the v2
+// When paths.log_dir is set, the namespace's log directory lies inside the v2
 // one, and a path already under it stays where it is.
 func TestResolveSetApart(t *testing.T) {
 	logRoot := t.TempDir()
-	project := runpath.Dirs{Log: filepath.Join(logRoot, ".projects", "weather")}
-	m := runpath.New(project, runpath.Dirs{Log: logRoot}, true)
+	namespace := runpath.Dirs{Log: filepath.Join(logRoot, ".namespaces", "weather")}
+	m := runpath.New(namespace, runpath.Dirs{Log: logRoot}, true)
 
-	inProject := filepath.Join(project.Log, "etl", "dag-run_1.log")
-	assert.Equal(t, inProject, m.ResolveLog(inProject))
-	assert.Equal(t, inProject, m.ResolveLog(filepath.Join(logRoot, "etl", "dag-run_1.log")))
+	inNamespace := filepath.Join(namespace.Log, "etl", "dag-run_1.log")
+	assert.Equal(t, inNamespace, m.ResolveLog(inNamespace))
+	assert.Equal(t, inNamespace, m.ResolveLog(filepath.Join(logRoot, "etl", "dag-run_1.log")))
 }
 
 func TestZeroMapper(t *testing.T) {

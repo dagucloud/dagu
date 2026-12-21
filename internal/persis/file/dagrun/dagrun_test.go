@@ -237,7 +237,7 @@ func TestListLogFiles(t *testing.T) {
 		require.NoError(t, att.Write(run.Context, dagRunStatus))
 		require.NoError(t, att.Close(run.Context))
 
-		logFiles, err := run.listLogFiles(run.Context)
+		logFiles, _, err := run.listLogFiles(run.Context)
 		require.NoError(t, err)
 
 		expectedFiles := []string{
@@ -284,7 +284,7 @@ func TestListLogFiles(t *testing.T) {
 		require.NoError(t, att.Write(run.Context, dagRunStatus))
 		require.NoError(t, att.Close(run.Context))
 
-		logFiles, err := run.listLogFiles(run.Context)
+		logFiles, _, err := run.listLogFiles(run.Context)
 		require.NoError(t, err)
 
 		expectedFiles := []string{
@@ -366,6 +366,40 @@ func TestRemoveLogFiles(t *testing.T) {
 			_, err := os.Stat(logFile)
 			assert.True(t, os.IsNotExist(err), "log file should be removed: %s", logFile)
 		}
+	})
+
+	// A coordinator keeps the logs of a worker run in <dag>/<run>/<attempt>/.
+	t.Run("RemoveWorkerRunLogDir", func(t *testing.T) {
+		dagLogDir := filepath.Join(t.TempDir(), "remote")
+		runID, attemptID := "worker-run-1", "attempt-1"
+		runLogDir := filepath.Join(dagLogDir, runID)
+		attemptLogDir := filepath.Join(runLogDir, attemptID)
+		require.NoError(t, os.MkdirAll(attemptLogDir, 0750))
+		schedulerLog := filepath.Join(attemptLogDir, "scheduler.log")
+		stepLog := filepath.Join(attemptLogDir, "step1.stdout.log")
+		for _, f := range []string{schedulerLog, stepLog} {
+			require.NoError(t, os.WriteFile(f, []byte("worker log"), 0600))
+		}
+
+		root := setupTestDataRoot(t)
+		run := root.CreateTestDAGRun(t, runID, persis.NewUTC(time.Now()))
+		status := ir.InitialStatus(&ir.DAG{Name: "remote"})
+		status.DAGRunID = runID
+		status.AttemptID = attemptID
+		status.Status = ir.Succeeded
+		status.Log = schedulerLog
+		status.Nodes = []*ir.Node{{Step: ir.Step{Name: "step1"}, Stdout: stepLog}}
+
+		att, err := run.CreateAttempt(run.Context, persis.NewUTC(time.Now()), nil, "")
+		require.NoError(t, err)
+		require.NoError(t, att.Open(run.Context))
+		require.NoError(t, att.Write(run.Context, status))
+		require.NoError(t, att.Close(run.Context))
+
+		require.NoError(t, run.removeLogFiles(run.Context))
+
+		assert.NoDirExists(t, runLogDir)
+		assert.DirExists(t, dagLogDir)
 	})
 
 	t.Run("RemoveSubDAGRunLogFiles", func(t *testing.T) {

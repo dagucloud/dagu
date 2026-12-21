@@ -99,8 +99,8 @@ func (a *API) GetWorkers(ctx context.Context, _ api.GetWorkersRequestObject) (ap
 		if w.Removing {
 			worker.Removing = &w.Removing
 		}
-		if w.DefaultProjectOnly {
-			worker.DefaultProjectOnly = &w.DefaultProjectOnly
+		if w.DefaultNamespaceOnly {
+			worker.DefaultProjectOnly = &w.DefaultNamespaceOnly
 		}
 		if environment, ok := hostEnvironments[w.Environment]; ok {
 			worker.Environment = &environment
@@ -132,7 +132,7 @@ func (a *API) runningTaskProjects(ctx context.Context) (map[string]string, error
 	}
 	names := make(map[string]string, len(visible))
 	for _, access := range visible {
-		names[queuedProjectID(access.Project)] = access.Project.Name
+		names[queuedProjectID(access.Namespace)] = access.Namespace.Name
 	}
 	return names, nil
 }
@@ -153,7 +153,7 @@ func transformRunningTasks(tasks []*coordinatorv1.RunningTask, projects map[stri
 			ParentDagRunId:   &task.ParentDagRunId,
 		}
 		if projects != nil {
-			name, ok := projects[task.GetProject().GetProjectId()]
+			name, ok := projects[task.GetNamespace().GetNamespaceId()]
 			if !ok {
 				continue
 			}

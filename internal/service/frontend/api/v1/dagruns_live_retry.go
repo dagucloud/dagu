@@ -15,8 +15,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
@@ -225,10 +225,10 @@ func (a *API) resolveLiveRetryOwner(ctx context.Context, root *ir.DAGRunStatus, 
 
 func hasLiveRetryWorker(ctx context.Context, workers []dispatch.WorkerHeartbeatRecord, workerID string, selector map[string]string) bool {
 	scope, scoped := projectScopeFrom(ctx)
-	requiresProjects := inLibraryScope(ctx) || (scoped && scope.Project.Name != project.DefaultName)
+	requiresNamespaces := inLibraryScope(ctx) || (scoped && scope.Namespace.Name != namespace.DefaultName)
 	now := time.Now()
 	for _, worker := range workers {
-		if worker.LiveRetryWithLeaf && (!requiresProjects || worker.Projects) &&
+		if worker.LiveRetryWithLeaf && (!requiresNamespaces || worker.Namespaces) &&
 			dispatch.WorkerHeartbeatFresh(worker, now, dispatch.DefaultStaleWorkerHeartbeatThreshold) &&
 			dispatch.WorkerHeartbeatMatches(worker, selector, workerID) {
 			return true

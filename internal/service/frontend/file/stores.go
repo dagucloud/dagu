@@ -35,6 +35,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
 	filebaseconfig "github.com/dagucloud/dagu/v2/internal/persis/file/baseconfig"
@@ -42,10 +43,9 @@ import (
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
 	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	filewiki "github.com/dagucloud/dagu/v2/internal/persis/file/wiki"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
@@ -58,7 +58,7 @@ func NewStores(
 	ctx context.Context,
 	cfg *config.Config,
 	server *persisfile.ServerStores,
-	project *persisfile.ProjectSettings,
+	project *persisfile.NamespaceSettings,
 ) (frontend.Stores, error) {
 	stores := frontend.Stores{}
 
@@ -89,7 +89,7 @@ func initStores(
 	ctx context.Context,
 	cfg *config.Config,
 	server *persisfile.ServerStores,
-	project *persisfile.ProjectSettings,
+	project *persisfile.NamespaceSettings,
 	stores *frontend.Stores,
 ) error {
 	// Base config edits change every DAG definition, so they signal the
@@ -120,8 +120,8 @@ func initStores(
 	}
 
 	stores.DefaultGitSync = project.GitSyncStore
-	if cfg.ProjectsEnabled {
-		stores.Projects = projectregistry.New(cfg.Paths.DataDir)
+	if cfg.NamespacesEnabled {
+		stores.Projects = namespaceregistry.New(cfg.Paths.DataDir)
 	}
 
 	var apiKeyStore authmodel.APIKeyStore
@@ -146,14 +146,14 @@ func initStores(
 	}
 	stores.Wiki = wikiStore
 	var wikis *projectWikis
-	if cfg.ProjectsEnabled && wikiStore != nil {
+	if cfg.NamespacesEnabled && wikiStore != nil {
 		// The API addresses the default project's wiki.
 		wikis = newProjectWikis(cfg, stores.Projects, wikiStore)
 		stores.Wiki = wikis.defaults
 		stores.ProjectWiki = wikis.projectStore
 		stores.ProjectWikiDir = wikis.dirOf
 	}
-	if cfg.ProjectsEnabled {
+	if cfg.NamespacesEnabled {
 		// A delete edits the grants through the stores the API serves, so
 		// their indexes stay current.
 		stores.ProjectLifecycle = newProjectLifecycle(cfg, server, stores.Projects, wikis, stores.UserStore, apiKeyStore)
@@ -291,7 +291,7 @@ func initEncryptedStores(
 	ctx context.Context,
 	cfg *config.Config,
 	server *persisfile.ServerStores,
-	project *persisfile.ProjectSettings,
+	project *persisfile.NamespaceSettings,
 	stores *frontend.Stores,
 ) {
 	encryptor, err := server.Encryptor()
@@ -351,10 +351,10 @@ func initEncryptedStores(
 // the changes of apps and of the notification connection, go to server,
 // the default project's.
 func connectionEventsOf(cfg *config.Config, server *eventstore.Service, owner string) *eventstore.Service {
-	if server == nil || !cfg.ProjectsEnabled || owner == "" || strings.EqualFold(owner, project.DefaultName) {
+	if server == nil || !cfg.NamespacesEnabled || owner == "" || strings.EqualFold(owner, namespace.DefaultName) {
 		return server
 	}
-	paths, err := persisfile.ProjectStorePaths(cfg, owner)
+	paths, err := persisfile.NamespaceStorePaths(cfg, owner)
 	if err != nil {
 		slog.Default().Warn("Failed to find the event store of a connection's project", slog.String("project", owner), tag.Error(err))
 		return nil
@@ -526,7 +526,7 @@ func newBuiltinAuth(
 	ctx context.Context,
 	cfg *config.Config,
 	server *persisfile.ServerStores,
-	project *persisfile.ProjectSettings,
+	project *persisfile.NamespaceSettings,
 ) (builtinAuth, error) {
 	tokenSecret, err := resolveTokenSecret(ctx, cfg)
 	if err != nil {
@@ -558,9 +558,14 @@ func newBuiltinAuth(
 	},
 		authservice.WithAPIKeyStore(apiKeyStore, server.ServiceAccountStore()),
 		authservice.WithWebhookStore(webhookStore),
+		authservice.WithUserLock(server.UserLock()),
 	)
 	if err := authSvc.SyncServiceAccounts(ctx); err != nil {
 		return builtinAuth{}, fmt.Errorf("failed to sync the service accounts of API keys: %w", err)
+	}
+
+	if err := applyConfiguredServiceAccounts(ctx, authSvc, apiKeyStore, server, cfg.Server.Auth.Builtin.ServiceAccounts); err != nil {
+		return builtinAuth{}, err
 	}
 
 	count, err := authSvc.CountUsers(ctx)
@@ -606,6 +611,39 @@ func newBuiltinAuth(
 
 	logger.Info(ctx, "Builtin auth initialized", slog.Bool("setupRequired", setupRequired))
 	return builtinAuth{service: authSvc, userStore: userStore, apiKeyStore: apiKeyStore, setupRequired: setupRequired, boundUser: boundUser}, nil
+}
+
+// applyConfiguredServiceAccounts makes the service accounts that the
+// configuration manages match it. With entries, it then reloads the keys,
+// since another server may have stored theirs while this one waited for the
+// lock.
+func applyConfiguredServiceAccounts(
+	ctx context.Context,
+	authSvc *authservice.Service,
+	keys *store.APIKeyStore,
+	server *persisfile.ServerStores,
+	configured []config.ServiceAccount,
+) error {
+	accounts := make([]authservice.ConfiguredServiceAccount, len(configured))
+	for i, account := range configured {
+		accounts[i] = authservice.ConfiguredServiceAccount{
+			Name:            account.Name,
+			Description:     account.Description,
+			Role:            account.Role,
+			AllowedSurfaces: account.AllowedSurfaces,
+			Key:             account.APIKey,
+		}
+	}
+	if err := authSvc.ApplyConfiguredServiceAccounts(ctx, server.ConfiguredServiceAccountLock(), accounts); err != nil {
+		return fmt.Errorf("failed to apply auth.builtin.service_accounts: %w", err)
+	}
+	if len(accounts) == 0 {
+		return nil
+	}
+	if err := keys.Reindex(ctx); err != nil {
+		return fmt.Errorf("failed to reload the API keys: %w", err)
+	}
+	return nil
 }
 
 // newBoundUser returns the desktop user of the desktop service, bound as

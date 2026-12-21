@@ -36,16 +36,16 @@ func (c slowRetryCollection) List(ctx context.Context, q persis.ListQuery) (*per
 	return c.Collection.List(ctx, q)
 }
 
-func TestLiveRetryProjectScans(t *testing.T) {
+func TestLiveRetryNamespaceScans(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	slow := slowRetryCollection{file.NewCollection(t.TempDir()), make(chan struct{}), make(chan struct{})}
 	defaults := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{LiveRetries: slow})
-	project := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{LiveRetries: file.NewCollection(t.TempDir())})
+	repo := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{LiveRetries: file.NewCollection(t.TempDir())})
 	recipient := liveRetryRecipient{"worker", ir.NewDAGRunRef("root", "run")}
 	req := dagrun.LiveRetry{ID: uuid.NewString(), Root: recipient.root, OwnerWorker: recipient.worker, State: dagrun.LiveRetryPending}
-	require.NoError(t, project.LiveRetryInbox().Create(ctx, req))
-	other := context.WithValue(ctx, scopedStoresKey{}, scopedStores{scope: dispatch.ProjectScope{ID: "other"}, stores: &ProjectStores{DAGRunRepository: project}})
+	require.NoError(t, repo.LiveRetryInbox().Create(ctx, req))
+	other := context.WithValue(ctx, scopedStoresKey{}, scopedStores{scope: dispatch.NamespaceScope{ID: "other"}, stores: &NamespaceStores{DAGRunRepository: repo}})
 
 	var cache liveRetryCache
 	done := make(chan struct{})
@@ -60,14 +60,14 @@ func TestLiveRetryProjectScans(t *testing.T) {
 	}()
 	ready := make(chan []dagrun.LiveRetry, 1)
 	go func() {
-		ready <- cache.pending(other, project.LiveRetryInbox(), recipient)
+		ready <- cache.pending(other, repo.LiveRetryInbox(), recipient)
 	}()
 	select {
 	case got := <-ready:
 		require.Len(t, got, 1)
 		require.Equal(t, req.ID, got[0].ID)
 	case <-time.After(time.Second):
-		t.Fatal("a slow inbox blocked a different project's heartbeat")
+		t.Fatal("a slow inbox blocked a different namespace's heartbeat")
 	}
 }
 
@@ -158,6 +158,7 @@ func testLiveRetryCarrierAndStop(t *testing.T, stopped string) {
 		{DAGRun: root, AttemptKey: "root-lease", AttemptID: rootID},
 	} {
 		lease.Root, lease.WorkerID, lease.CertificateID = root, "worker", "test-cert"
+		lease.ClaimToken = lease.AttemptKey + "-token"
 		lease.LastHeartbeatAt, lease.ClaimedAt = now, now
 		require.NoError(t, leases.Upsert(ctx, lease))
 	}
@@ -173,11 +174,14 @@ func testLiveRetryCarrierAndStop(t *testing.T, stopped string) {
 		require.NoError(t, inbox.Create(ctx, req))
 		return req
 	}
-	transition := func(ctx context.Context, id, lease string, decision coordinatorv1.LiveRetryDecision) error {
+	transitionWithToken := func(ctx context.Context, id, lease, token string, decision coordinatorv1.LiveRetryDecision) error {
 		_, err := h.TransitionLiveRetry(ctx, &coordinatorv1.TransitionLiveRetryRequest{
-			WorkerId: "worker", Offer: &coordinatorv1.LiveRetryOffer{Id: id, AttemptKey: lease}, Decision: decision,
+			WorkerId: "worker", Offer: &coordinatorv1.LiveRetryOffer{Id: id, AttemptKey: lease}, Decision: decision, ClaimToken: token,
 		})
 		return err
+	}
+	transition := func(ctx context.Context, id, lease string, decision coordinatorv1.LiveRetryDecision) error {
+		return transitionWithToken(ctx, id, lease, lease+"-token", decision)
 	}
 	const (
 		claim   = coordinatorv1.LiveRetryDecision_LIVE_RETRY_DECISION_CLAIM
@@ -189,6 +193,7 @@ func testLiveRetryCarrierAndStop(t *testing.T, stopped string) {
 	running := func(ref ir.DAGRunRef, key string) *coordinatorv1.RunningTask {
 		return &coordinatorv1.RunningTask{
 			DagName: ref.Name, DagRunId: ref.ID, RootDagRunName: root.Name, RootDagRunId: root.ID, AttemptKey: key,
+			LiveRetryClaimToken: key + "-token",
 		}
 	}
 	stale := time.Now().Add(-time.Hour).UnixMilli()
@@ -202,6 +207,12 @@ func testLiveRetryCarrierAndStop(t *testing.T, stopped string) {
 	invalid := []*coordinatorv1.RunningTask{
 		running(sibling, "carrier-lease"), running(carrier, "missing-lease"),
 		running(carrier, "stale-lease"), running(carrier, "foreign-lease"),
+	}
+	for _, token := range []string{"", "sibling-lease-token"} {
+		task := running(carrier, "carrier-lease")
+		task.LiveRetryClaimToken = token
+		invalid = append(invalid, task)
+		require.Equal(t, codes.PermissionDenied, status.Code(transitionWithToken(ctx, local.ID, "carrier-lease", token, claim)))
 	}
 	require.Empty(t, h.liveRetryOffers(ctx, "worker", true, invalid))
 	h.liveRetryOffers(ctx, "worker", false, invalid)
@@ -226,8 +237,11 @@ func testLiveRetryCarrierAndStop(t *testing.T, stopped string) {
 	require.Equal(t, codes.Unavailable, status.Code(transition(ctx, local.ID, "carrier-lease", claim)))
 	records.fail = false
 	require.NoError(t, transition(ctx, local.ID, "carrier-lease", claim))
+	reject := coordinatorv1.LiveRetryDecision_LIVE_RETRY_DECISION_REJECT
+	require.Equal(t, codes.PermissionDenied, status.Code(transitionWithToken(ctx, local.ID, "carrier-lease", "", reject)))
 	require.Error(t, transition(ctx, local.ID, "sibling-lease", accept))
 	require.NoError(t, transition(ctx, local.ID, "carrier-lease", accept))
+	require.Equal(t, codes.PermissionDenied, status.Code(transitionWithToken(ctx, local.ID, "carrier-lease", "", confirm)))
 
 	direct := makeRequest(carrier, carrierID)
 	require.NoError(t, transition(ctx, direct.ID, "carrier-lease", claim))

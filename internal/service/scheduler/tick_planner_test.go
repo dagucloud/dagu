@@ -402,7 +402,7 @@ func TestTickPlanner_InitWithMissedRuns(t *testing.T) {
 }
 
 // A planner with no saved tick whose DAGs came to be scheduled at 10:30, as
-// those of a project created then, replays only the slots after that time.
+// those of a namespace created then, replays only the slots after that time.
 // It records no outage: no scheduler that ran them was down.
 func TestTickPlanner_InitReplaysSinceScheduled(t *testing.T) {
 	t.Parallel()
@@ -1614,6 +1614,43 @@ func TestTickPlanner_PlanSuspendedStopSkipped(t *testing.T) {
 	now := time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC)
 	runs := tp.Plan(context.Background(), now)
 	assert.Len(t, runs, 0, "suspended DAG's stop schedule should be skipped")
+}
+
+// A disabled DAG starts no run, from its start or restart schedule, but its
+// stop schedule still stops a run in progress.
+func TestTickPlanner_PlanDisabledDAGStopsOnly(t *testing.T) {
+	t.Parallel()
+
+	tp := NewTickPlanner(TickPlannerConfig{
+		IsSuspended: func(_ context.Context, _ string) (bool, error) {
+			return false, nil
+		},
+		GetLatestStatus: func(_ context.Context, _ *ir.DAG) (ir.DAGRunStatus, error) {
+			return ir.DAGRunStatus{Status: ir.Running}, nil
+		},
+		IsRunning: func(_ context.Context, _ *ir.DAG) (bool, error) {
+			return false, nil
+		},
+		Clock: func() time.Time {
+			return time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC)
+		},
+		Location: time.UTC,
+		Events:   make(chan DAGChangeEvent, 256),
+	})
+
+	hourly := mustParseSchedule(t, "0 * * * *")
+	dag := &ir.DAG{
+		Name:            "disabled-dag",
+		Disabled:        true,
+		Schedule:        []ir.Schedule{hourly},
+		StopSchedule:    []ir.Schedule{hourly},
+		RestartSchedule: []ir.Schedule{hourly},
+	}
+	require.NoError(t, tp.Init(context.Background(), testDAGEntries(dag)))
+
+	runs := tp.Plan(context.Background(), time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC))
+	require.Len(t, runs, 1)
+	assert.Equal(t, ScheduleTypeStop, runs[0].ScheduleType)
 }
 
 func TestTickPlanner_AdvanceIgnoresStopRestartWatermarks(t *testing.T) {

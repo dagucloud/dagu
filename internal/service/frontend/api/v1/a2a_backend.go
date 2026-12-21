@@ -25,7 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
+	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
@@ -36,7 +36,7 @@ type a2aBackend struct {
 	api *API
 	// access is the caller's access to the API's project while projects are
 	// on, and nil otherwise.
-	access    *projectaccess.Access
+	access    *namespaceaccess.Access
 	admitting *a2aAdmissions
 }
 
@@ -95,7 +95,7 @@ func (b a2aBackend) scoped(ctx context.Context) context.Context {
 	if b.access == nil {
 		return ctx
 	}
-	return withAuditProject(withProjectScope(ctx, *b.access), b.access.Project)
+	return withAuditProject(withProjectScope(ctx, *b.access), b.access.Namespace)
 }
 
 // a2aAdmissionWait bounds how long a replay waits for the request that is
@@ -123,7 +123,7 @@ func (b a2aBackend) Admit(ctx context.Context, entry a2apub.Entry, adm a2ainboun
 	// Run IDs are scoped to a DAG of one project.
 	key := entry.Target.Name + "/" + adm.RunID
 	if b.access != nil {
-		key = b.access.Project.ID + "/" + key
+		key = b.access.Namespace.ID + "/" + key
 	}
 	release, err := b.admitting.acquire(ctx, key)
 	if err != nil {
@@ -146,7 +146,10 @@ func (b a2aBackend) Admit(ctx context.Context, entry a2apub.Entry, adm a2ainboun
 	if reason, closed := a.admission.Closed(); closed {
 		return fmt.Errorf("%w: %s", a2ainbound.ErrBusy, reason)
 	}
-	if err := a.checkServiceRun(ctx, dag, adm.RunID); err != nil {
+	if dag.Disabled {
+		return fmt.Errorf("%w: the DAG of the agent is disabled", a2ainbound.ErrBusy)
+	}
+	if err := a.checkNewRun(ctx, dag, adm.RunID); err != nil {
 		return fmt.Errorf("%w: the DAG of the agent is a service that already runs", a2ainbound.ErrBusy)
 	}
 	if !a.config.Queues.Enabled {
@@ -177,6 +180,12 @@ func (b a2aBackend) enqueue(ctx context.Context, entry a2apub.Entry, dag *ir.DAG
 	if err := a.checkDates(dag, profileName, slot); err != nil {
 		return invalidParams(ctx, err)
 	}
+	var projectID string
+	if b.access != nil {
+		projectID = b.access.Namespace.ID
+	}
+	contextID := cmp.Or(adm.ContextID, adm.RunID)
+	contextKey := a2ainbound.ContextKey(adm.Subject, projectID, entry.ID, contextID)
 	err = a.enqueuePreparedDAGRunIn(ctx, a.defaultRunQueue(), dag, adm.Params, adm.RunID,
 		ir.TriggerTypeA2A, profileName, false, nil, nil, slot,
 		func(req *intake.QueueRequest) {
@@ -184,7 +193,8 @@ func (b a2aBackend) enqueue(ctx context.Context, entry a2apub.Entry, dag *ir.DAG
 			req.RetryDisabled = true
 			// Stored even when the message has none, so every attempt of the
 			// run reads the contextId GetTask reports, a resume included.
-			req.A2AContextID = cmp.Or(adm.ContextID, adm.RunID)
+			req.A2AContextID = contextID
+			req.A2AContextKey = contextKey
 		})
 	return invalidParams(ctx, err)
 }

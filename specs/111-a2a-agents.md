@@ -6,9 +6,9 @@ Implemented.
 
 ## Scope
 
-This spec defines how Dagu serves a published DAG as an A2A 1.0 agent over the JSON-RPC binding: the endpoints, the authenticated Agent Card, the AI Catalog, the `a2a` API-key surface and its access checks, `SendMessage` admission and deduplication, the task a run projects to, `GetTask`, `CancelTask`, and the failure answers. [RFC 023](../rfcs/023-a2a-agents.md) holds the rationale.
+This spec defines how Dagu serves a published DAG as an A2A 1.0 agent over the JSON-RPC binding: the endpoints, the authenticated Agent Card, the AI Catalog, the `a2a` API-key surface and its access checks, `SendMessage` admission and deduplication, the task a run projects to, `GetTask`, `CancelTask`, the task streams of `SendStreamingMessage` and `SubscribeToTask`, and the failure answers. [RFC 023](../rfcs/023-a2a-agents.md) holds the rationale.
 
-It does not define the publishing files and their loader (`a2a.enabled`, `a2a.max_wait`, `paths.a2a_dir`), DAG outputs (Spec 106), run ownership and retry refusal, or outbound delegation (Spec 099). It does not define `ListTasks`, streaming, push notifications, extended or public cards, or multi-turn tasks.
+It does not define the publishing files and their loader (`a2a.enabled`, `a2a.max_wait`, `paths.a2a_dir`), DAG outputs (Spec 106), run ownership and retry refusal, or outbound delegation (Spec 099). It does not define `ListTasks`, push notifications, extended or public cards, or multi-turn tasks.
 
 ## Behavior
 
@@ -40,12 +40,12 @@ All paths are under the server's base path.
 | Operation | Needs |
 | --- | --- |
 | Agent Card, AI Catalog entry, `SendMessage` | permission to run the agent's DAG, as REST enqueue |
-| `GetTask` | the run's `triggerSubject` equals the subject, and access to the run's workspace |
+| `GetTask`, `SubscribeToTask` | the run's `triggerSubject` equals the subject, and access to the run's workspace |
 | `CancelTask` | the run's `triggerSubject` equals the subject, and permission to run the DAG |
 
-- A card, `SendMessage`, or any request other than a single `GetTask` or `CancelTask` without permission to run the DAG answers HTTP 404 (a batch or malformed body included). A body over 1 MiB answers 413 and an unreadable one 400.
-- A card or `SendMessage` without permission answers HTTP 404. A `GetTask` or `CancelTask` without ownership or permission answers `TaskNotFoundError`. A task of another agent's DAG is not found through this agent. Runs are found by DAG name, so two publishing files are both invalid when their DAGs are one file or keep their runs under one name. Names are compared as run storage keeps them, without a YAML extension, and without regard to letter case on every system. A DAG that fails validation publishes nothing, so it makes no other file invalid. A DAG name that the DAG store cannot resolve to one file publishes no agent. A DAG that takes the name of a deleted or renamed DAG inherits its tasks, each still readable only by its own subject.
-- `GetTask` does not require permission to run the DAG.
+- A card, `SendMessage`, or any request other than a single `GetTask`, `SubscribeToTask`, or `CancelTask` without permission to run the DAG answers HTTP 404 (a batch or malformed body included). A body over 1 MiB answers 413 and an unreadable one 400.
+- A card or `SendMessage` without permission answers HTTP 404. A `GetTask`, `SubscribeToTask`, or `CancelTask` without ownership or permission answers `TaskNotFoundError`. A task of another agent's DAG is not found through this agent. Runs are found by DAG name, so two publishing files are both invalid when their DAGs are one file or keep their runs under one name. Names are compared as run storage keeps them, without a YAML extension, and without regard to letter case on every system. A DAG that fails validation publishes nothing, so it makes no other file invalid. A DAG name that the DAG store cannot resolve to one file publishes no agent. A DAG that takes the name of a deleted or renamed DAG inherits its tasks, each still readable only by its own subject.
+- `GetTask` and `SubscribeToTask` do not require permission to run the DAG.
 
 ### Agent Card
 
@@ -54,8 +54,8 @@ The card is `application/json` with `Cache-Control: private, no-store`. A retire
 - One JSON-RPC interface, protocol version `1.0`, at the absolute URL `public_url` + `/a2a/agents/{id}`. `public_url` includes the base path, as in every link Dagu generates.
 - `version` is a short digest of the publication fields, the DAG's parameter schema, its output types, and its YAML, so any change to the DAG other than leading or trailing whitespace changes it.
 - One skill with the agent's ID, name, description, and tags. Name and description default to those of the DAG. Tags come only from the publishing file and are empty when it sets none.
-- `defaultInputModes` is `application/json`, plus `text/plain` only when the publication sets `text_param`. `defaultOutputModes` is `application/json`.
-- `capabilities` set `streaming` and `pushNotifications` to false and carry the extension `urn:dagu:a2a:workflow:v1` with `inputSchema` (the DAG's parameter schema as Dagu keeps it: the schema of the params its UI can render, else one built from the parameter definitions; a richer schema is still enforced by `SendMessage` but not shown), `outputs` (name to type; `json` for an output whose step does not declare it, since its source keeps the JSON value it published), and `maxWaitSeconds` (`a2a.max_wait`).
+- `defaultInputModes` is `application/json`, plus `text/plain` only when the publication sets `text_param`. `defaultOutputModes` is `application/json`, plus `text/plain` only when the publication sets `text_output`.
+- `capabilities` set `streaming` to true and `pushNotifications` to false and carry the extension `urn:dagu:a2a:workflow:v1` with `inputSchema` (the DAG's parameter schema as Dagu keeps it: the schema of the params its UI can render, else one built from the parameter definitions; a richer schema is still enforced by `SendMessage` but not shown), `outputs` (name to type; `json` for an output whose step does not declare it, since its source keeps the JSON value it published), and `maxWaitSeconds` (`a2a.max_wait`).
 - `securitySchemes` is one HTTP `Bearer` scheme, required by `securityRequirements`.
 
 ### AI Catalog
@@ -70,15 +70,26 @@ The card is `application/json` with `Cache-Control: private, no-store`. A retire
 
 ### SendMessage
 
-Admission rules: A new message answers `UnsupportedOperationError` while the DAG is a service (`restart_policy`) that already runs, as REST enqueue answers 409, while `queues.enabled` is false, and while Dagu admits no new runs, such as while it stops; the answer then carries the reason REST answers with 503. Admissions of one message are serialized within a server process, so a replay answers only after the first request committed or rolled back its run.
+Admission rules: A new message answers `UnsupportedOperationError` while the DAG sets `disabled: true` or is a service (`restart_policy`) that already runs, as REST enqueue answers 409, while `queues.enabled` is false, and while Dagu admits no new runs, such as while it stops; the answer then carries the reason REST answers with 503. Admissions of one message are serialized within a server process, so a replay answers only after the first request committed or rolled back its run.
 
 1. **Validate.** The message has `messageId`, role `ROLE_USER`, and exactly one part. A data part holds a JSON object and becomes the params, as compact JSON. Numbers in a data part pass through the SDK's JSON decoder as 64-bit floats, so an integer beyond 2^53 loses precision; send such values as strings. A text part becomes `{"<text_param>": "<text>"}` and is invalid when the publication has no `text_param`. `taskId` answers `UnsupportedOperationError`. `referenceTaskIds` is ignored. `messageId` and `contextId` are at most 256 characters. Any other failure, including params that fail ordinary enqueue validation, answers `InvalidParamsError` and starts no run. A refusal by ordinary enqueue validation names no cause, since parameter evaluators may print private output.
 2. **Run ID.** The run ID is the base62 form of the UUIDv5 over the JSON array `[subject type, subject ID, messageId]`, 22 characters. Run IDs are scoped to the DAG.
-3. **Admit.** The run is enqueued as REST enqueue does, with `triggerType: a2a`, `triggerSubject`, `retryDisabled: true`, and `a2aContextId`: the message's `contextId`, else the run ID.
+3. **Admit.** The run is enqueued as REST enqueue does, with `triggerType: a2a`, `triggerSubject`, `retryDisabled: true`, and `a2aContextId`: the message's `contextId`, else the run ID. The run also records `a2aContextKey`, the lowercase hexadecimal SHA-256 digest of the JSON string array `[subject type, subject ID, project ID, agent ID, effective context ID]`. The project ID is the registered immutable UUID, or the empty string while projects are off. The agent ID is the publishing file's ID. Every attempt of the run keeps this key. Other messages in the same authenticated context derive the same key, independent of the credential or process. Workflows read it as `${context.a2a.context_key}` (Spec 017); it is not an authorization credential. Enabling projects changes the identity of the default project for new admissions.
 4. **Duplicate.** When the run ID exists, its stored `triggerSubject` must equal the subject, and the resolved params of the message must equal the stored ones. Equal params answer with the existing task. Params resolve against the DAG as it is when the replay arrives, so a replay after the DAG's parameter defaults changed, or one whose parameter default is computed when the DAG loads (an `eval`), can read as other params. Params the run computes as it starts (deferred params, dates) are left out of the comparison. Other params answer `InvalidParamsError`. A replay never enqueues a run. A replay that finds a run still being admitted waits up to 5 seconds for its status, then answers `InternalError`. A crash after the queued status was written but before the queue item was inserted leaves a run that replays as its submitted task and never starts; only an attempt with no status at all answers `InternalError`. An attempt left with no status is never enqueued again: the replay answers `InternalError` with no cause in the message, and so does every later replay of that message.
 5. **Retired agent.** A matching replay answers as above. A new message answers `UnsupportedOperationError` and starts no run.
 6. **Answer.** The answer is always the task variant. With `returnImmediately: true` it answers at once. Otherwise it polls the run's status (100 ms, doubling to 2 s) until the task is terminal or waits for a person, or `a2a.max_wait` passes, and answers with the task as it is. It stops when the client disconnects. Answering a task that is still running at the limit deviates from A2A 1.0, which expects a blocking call to wait. The response write deadline is extended to `a2a.max_wait` plus 15 seconds.
 7. **Failure.** A store or queue failure answers `InternalError` with no cause in the message. The cause is logged.
+
+### Context key deployment
+
+Before using `context.a2a.context_key`, upgrade every server, coordinator and
+worker that can admit, execute or write status for the affected runs. Older
+executors can treat the unresolved binding as a shared literal state store;
+older status writers can discard the stored key. Mixed-version execution of
+key-dependent workflows is not supported. Before rollback, stop new keyed
+admissions and finish or isolate existing keyed runs (including waiting runs)
+from older status writers. Upgrading again does not restore keys discarded by
+older writers or separate state already written to a shared literal store.
 
 ### Task
 
@@ -95,6 +106,7 @@ Admission rules: A new message answers `UnsupportedOperationError` while the DAG
 | `rejected` | `TASK_STATE_REJECTED` |
 
 - A completed task of a DAG with `outputs` carries one artifact, `outputs`, with one `application/json` data part built by `ir.ProjectDAGOutputs` (Spec 106) from the DAG stored with the run. Missing, skipped, and masked results are omitted, and when none is left the completed task has no artifact. JSON and string types are kept.
+- The publishing file may set `text_output`, the name of a DAG output. It is valid only when the DAG declares exactly that one output and its step declares it as a string: a value output (Spec 012) of type `string` or of no type, or a captured output of type `string`, such as a `type: string` property of `output_schema`. An unknown name, an output that is not such a string, such as a `json` output or an `outputs.write` value, or any other DAG output makes the file invalid, so no result is dropped. With it, the `outputs` artifact holds one text part (`{"text": "...", "mediaType": "text/plain"}`) instead of the JSON data part. Projection, masking, omission, and `max_output_size` are those of the JSON artifact, and the same representation is returned by `SendMessage`, `SendStreamingMessage`, `GetTask`, and `SubscribeToTask`. A run saved with a DAG that declares other outputs or does not declare the output as a string keeps the JSON artifact, and so does a result that is not a JSON string. Without `text_output` the card, its version, and the artifact are unchanged, even for a DAG with one string output.
 - When the encoded result is larger than the DAG's `max_output_size`, the artifact is omitted and the status message says so.
 - Failed, canceled, and rejected tasks carry no artifact and a fixed status message. No step, path, log, or error text is exposed.
 - Cost: a blocking `SendMessage` holds one connection and one goroutine while it polls for at most `a2a.max_wait`, which starts after admission, so the whole call can last somewhat longer. It reads the status every 100 ms, doubling to 2 s: about twenty reads in the default 30 s, the one at the limit included, and one more every 2 s beyond that, so a long `a2a.max_wait` raises the reads in proportion. Concurrent blocking calls multiply both, and `a2a.max_wait` is the only bound; the server adds no cap or per-key limit.
@@ -108,9 +120,29 @@ Admission rules: A new message answers `UnsupportedOperationError` while the DAG
 - A terminal task answers `TaskNotCancelableError`. When the run ends while the cancel is on its way, the same answer applies.
 - A run with `retryDisabled` is refused any retry once terminal, on every surface. A run waiting for a person still resumes.
 
+### SendStreamingMessage
+
+- Admission, deduplication, access, and errors are those of `SendMessage`.
+- The stream is the task, then one status update for each change of task state or status message, then, for a completed run, the `outputs` artifact, then the terminal status update. It ends there, when the client disconnects, or after `a2a.max_wait`; the client continues with `SubscribeToTask` or `GetTask`. No history is replayed.
+- The stream reads the run status with the polling of a blocking `SendMessage`.
+
+### SubscribeToTask
+
+- Access, ownership, and errors are those of `GetTask`. A terminal task answers `UnsupportedOperationError`, as A2A 1.0 requires, since it has nothing left to stream.
+- The stream is that of `SendStreamingMessage`, from the task as it is when the subscription starts. Each poll applies the access of `GetTask`. A client follows a run longer than `a2a.max_wait` by subscribing again.
+
+### Tool progress (`stream_progress`)
+
+- The publishing file may set `stream_progress: true` (default false). A Dagu version without this key rejects a file that contains it, even with `false`, so remove the key before a downgrade. It is independent of the `streaming` capability. When false, a stream forwards no ACP data and the ACP converter is never invoked.
+- Source: an ACP step of an A2A run (found by the run's stored contextId, so a run resumed after a human task still qualifies) keeps up to 8 sanitized tool snapshots in its node status (`toolProgress`: opaque ID unique within the task, even across the processes of a resumed run, a known ACP kind else `other`, a known ACP status), written with the executor's existing throttled status updates and cleared when the step ends. Only `tool_call` and `tool_call_update` notifications are read; plans, thoughts, assistant text, tool titles, inputs, results, files, and agent IDs are never stored. Sparse updates are merged; updates of unknown calls are ignored. History replay and notifications after the turn are ignored.
+- Stream: with the flag, each status poll of a stream of either method first sends any lifecycle update and then compares the snapshots of the run's nodes with what it already sent and, for each status change, builds a new snapshot (opaque ID, kind as both kind and title, status), converts it with the official A2A Go SDK (`a2aacp.ConvertUpdate`), and sends the SDK's parts unchanged as a working status message. A conversion that yields nothing, such as `pending`, sends nothing. A stream keeps no record of what an earlier stream sent, so it first reports the current status of each snapshot the run still holds; the `toolCall` ID correlates the reports. Progress is sent only while the run is `running`, so a waiting-for-a-person message is never replaced. No progress follows the terminal status.
+- Latency and coalescing: a change shows after one status write and one stream poll tick (100 ms backing off to 2 s). Quick calls can coalesce, because only the latest 8 are kept.
+- Distributed runs: the snapshots travel in the status a worker already pushes, so they work as on one host. A sub-DAG run has its own node status and is not forwarded to its parent's stream.
+- A tool failure is not a task failure.
+
 ### Other methods
 
-`ListTasks`, `SubscribeToTask`, `SendStreamingMessage`, `GetExtendedAgentCard`, and the push-notification methods answer `UnsupportedOperationError`.
+`ListTasks`, `GetExtendedAgentCard`, and the push-notification methods answer `UnsupportedOperationError`.
 
 ### Audit
 
@@ -131,9 +163,9 @@ paths.a2a_dir/hello.yaml               ──▶  /a2a/agents/default/hello
 - **Folder.** A project's publishing folder is `a2a` in its DAG directory, so the project's git sync syncs it with the project's DAG files. The default project's is `paths.a2a_dir`, so a configured path keeps working. `dagu validate` checks a project's folder, and each file directly in it, as that project's publishing files, against its DAGs, whatever project the command addresses.
 - **Endpoints.** The Agent Card is at `GET /a2a/agents/{project}/{id}/.well-known/agent-card.json`, and JSON-RPC at `POST /a2a/agents/{project}/{id}`. `{project}` matches a project's name without regard to case. The paths without `{project}` reach the default project's agents, so v2 clients keep working. While projects are off, a path with `{project}` answers 404.
 - **IDs.** An agent ID is unique within its project. Two projects may each publish an agent of the same ID; they are two agents with their own tasks.
-- **Access.** A card, a catalog entry, and `SendMessage` need permission to run the DAG in the agent's project: the caller's role there, from a server-wide role or a grant on the project, as REST enqueue checks it for a request that names the project. `GetTask` needs a role in the project. The `a2a` surface of a key reaches the projects the key's access reaches.
+- **Access.** A card, a catalog entry, and `SendMessage` need permission to run the DAG in the agent's project: the caller's role there, from a server-wide role or a grant on the project, as REST enqueue checks it for a request that names the project. `GetTask` and `SubscribeToTask` need a role in the project. The `a2a` surface of a key reaches the projects the key's access reaches.
 - A project the caller cannot see, one that does not exist, and one marked deleting answer HTTP 404 on every path, as an unknown agent does. A project whose stores are not open yet answers HTTP 503.
-- **Runs and tasks.** A publishing file's `dag` is looked up in the project's DAG directory, then in the library, as `dag.run` does. A run an agent starts belongs to the agent's project and waits in its queue. `GetTask` and `CancelTask` find tasks in the agent's project alone, so the same message to the agents of two projects makes two tasks. Audit entries name the agent's project.
+- **Runs and tasks.** A publishing file's `dag` is looked up in the project's DAG directory, then in the library, as `dag.run` does. A run an agent starts belongs to the agent's project and waits in its queue. `GetTask`, `SubscribeToTask`, and `CancelTask` find tasks in the agent's project alone, so the same message to the agents of two projects makes two tasks. Audit entries name the agent's project.
 - **Library DAGs.** A publishing file whose `dag` is a library DAG is invalid, since a library DAG's runs cannot be queued: it answers HTTP 404, as a missing DAG does, and the server log and `dagu validate` say the DAG is a library DAG.
 - **Agent Card.** The card's JSON-RPC URL is `public_url` + `/a2a/agents/{project}/{id}`, with the project's name as Dagu stores it, also for a card read at a path without `{project}`. The card is otherwise unchanged.
 - **AI Catalog.** The catalog lists the agents of every project the caller may run, ordered by project name, then by agent ID, and each entry's URLs name the project. A project marked deleting, or whose stores are not open yet, is left out. A project whose publishing folder cannot be read is left out too, and the server logs why, so it does not hide the agents of other projects. Each request reads the publishing folder of each project the caller can see once, a few projects at a time.
@@ -146,13 +178,13 @@ paths.a2a_dir/hello.yaml               ──▶  /a2a/agents/default/hello
 | Unknown, retired (card), deleted, or not permitted agent | HTTP 404 |
 | Body over 1 MiB | HTTP 413 |
 | Invalid message or params, or `messageId` reused with other params | `InvalidParamsError` |
-| `taskId`, a new message to a retired agent or one the admission rules refuse, or an unsupported method | `UnsupportedOperationError` |
+| `taskId`, a new message to a retired agent or one the admission rules refuse, a subscription to a terminal task, or an unsupported method | `UnsupportedOperationError` |
 | Unknown, foreign, or not permitted task | `TaskNotFoundError` |
 | Cancel of a terminal task | `TaskNotCancelableError` |
 | Store or queue failure | `InternalError` |
 
 ## Verification
 
-- `internal/a2ainbound` tests: run-ID derivation, message validation, state mapping, output projection, endpoints, concurrent duplicates, and unsupported methods.
+- `internal/a2ainbound` tests: run-ID derivation, message validation, state mapping, output projection, endpoints, concurrent duplicates, unsupported methods, both streams, and tool progress.
 - `internal/intg` `TestA2A*`: disabled routes, the credential matrix and its audit entries, the task lifecycle against real runs with the `contextId` a step reads and a replay after the run ended, closed admission, cancellation of queued and active runs, ownership with narrowed permissions, failed tasks, retirement and deletion, the body limit, and concurrent duplicates. With projects on: an agent of a project and its run there, one agent ID in two projects, a project the caller cannot see, and the AI Catalog of the projects a key can see.
-- `conformance/spec111_a2a_agents`: against the binary, the endpoints, the credential matrix, the AI Catalog, the task lifecycle, retirement and deletion, two publishing files whose DAGs share a name, and a task that a second key of the same service account reads and cancels, also after the first key is deleted, while a key of another account gets `TaskNotFoundError`. With projects on: the project endpoints and the paths without a project, a run in the agent's project, a project hidden from a key, the AI Catalog by project, and a library DAG that publishes nothing.
+- `conformance/spec111_a2a_agents`: against the binary, the endpoints, the credential matrix, the AI Catalog, the task lifecycle, both streams, the tool progress of a real ACP agent, retirement and deletion, two publishing files whose DAGs share a name, and a task that a second key of the same service account reads and cancels, also after the first key is deleted, while a key of another account gets `TaskNotFoundError`. With projects on: the project endpoints and the paths without a project, a run in the agent's project, a project hidden from a key, the AI Catalog by project, and a library DAG that publishes nothing.

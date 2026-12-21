@@ -50,7 +50,8 @@ export const baseChinese = {
     '此许可证通过环境变量（DAGU_LICENSE 或 DAGU_LICENSE_KEY）配置。要停用，请删除环境变量并重启 Dagu。',
   'This will deactivate the license on this server. Paid features will become unavailable. Existing API keys remain active.':
     '这将停用此服务器上的许可证。付费功能将不可用。现有 API 密钥仍保持有效。',
-  'Password reset remains available to administrators.': '管理员仍可重置密码。',
+  'Without a license, every user you add is an admin.':
+    '没有许可证时，您添加的每个用户都是管理员。',
   'contact your administrator': '联系您的管理员',
   'Artifact preview': '产物预览',
   'Task artifacts': '任务产物',
@@ -594,6 +595,9 @@ export const baseChinese = {
   'Delete entry': '删除条目',
   'Delete incident connection': '删除事件连接',
   'Delete incident connection?': '删除事件连接？',
+  'Add your secrets to the new profile after copying.':
+    '复制后，请将密钥添加到新配置中。',
+  'Copy profile': '复制配置文件',
   'Delete profile': '删除配置文件',
   'Delete remote node': '删除远程节点',
   'Delete request accepted': '删除请求已接受',
@@ -688,6 +692,8 @@ export const baseChinese = {
   'End of queued items': '队列项末尾',
   'End of results': '结果末尾',
   Endpoint: '端点',
+  'Adds this run to the queue so it starts when capacity is available. Uncheck to start it immediately.':
+    '将此运行加入队列，以便在有可用容量时启动。取消勾选可立即启动。',
   Enqueue: '入队',
   'Enqueue workflow': '将工作流加入队列',
   'Enqueuing...': '正在加入队列...',
@@ -1600,6 +1606,7 @@ export const baseChinese = {
   'Continue on failure': '失败时继续',
   'Continue when skipped': '跳过时继续',
   'Mark as success': '标记为成功',
+  'Fail when the command succeeds': '命令成功时判为失败',
   'No dependencies': '没有依赖',
   'Edit dependencies on the canvas': '请在画布上编辑依赖',
   Environment: '环境变量',
@@ -2277,8 +2284,6 @@ export const baseChinese = {
   'Used for CI/CD pipeline': '用于 CI/CD 流水线',
   User: '用户',
   'User ID': '用户 ID',
-  'User management features (create, edit, delete) require a':
-    '用户管理功能（创建、编辑、删除）需要',
   'User owned': '用户所有',
   Username: '用户名',
   Users: '用户',
@@ -2611,8 +2616,6 @@ export const baseChinese = {
   'Update “{name}”': '更新“{name}”',
   'Update available: v{current} → {latest} {guideLink} · Run {command} to update':
     '有可用更新：v{current} → {latest} {guideLink} · 运行 {command} 进行更新',
-  'User management features (create, edit, delete) require a {licenseLink}. Password reset is available for all admins.':
-    '用户管理功能（创建、编辑、删除）需要{licenseLink}。所有管理员均可重置密码。',
   'Value is unavailable in this context': '该值在此上下文中不可用',
   Viewer: '查看者',
   'View artifacts for {name} {runId}': '查看 {name} {runId} 的制品',
@@ -3308,6 +3311,10 @@ export const baseChinese = {
   'business day {n} of the month': '当月第 {n} 个工作日',
   'extra business day': '额外工作日',
   'skips {day}': '跳过 {day}',
+  'This DAG is disabled, so it gets no new run.':
+    '此 DAG 已禁用，不会开始新的运行。',
+  'This DAG is disabled. None of these runs will start.':
+    '此 DAG 已禁用。这些运行都不会开始。',
   'This DAG is suspended. None of these runs will start until it is resumed.':
     '此 DAG 已暂停。恢复之前，这些运行都不会开始。',
   'A calendar named {name} already exists.': '已存在名为 {name} 的日历。',
@@ -3501,6 +3508,8 @@ export const baseChinese = {
   'No expiry': '永不过期',
   "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
     '设置旧密钥过期时间时没有收到响应，因此无法确定它是否会过期。请检查旧密钥，并在新密钥投入使用后将其删除。',
+  'auth.builtin.service_accounts in the server configuration decides this account and its key. Here it can only be disabled and enabled.':
+    '此账号及其密钥由服务器配置中的 auth.builtin.service_accounts 定义。此处只能禁用和启用。',
 } as const satisfies Record<BaseStaticMessage, string>;
 
 // Base entries are listed last: an existing translation always wins over a

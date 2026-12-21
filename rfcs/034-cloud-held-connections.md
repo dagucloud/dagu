@@ -1,6 +1,6 @@
 # RFC 034: Cloud-Held Connections
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-02
 - **Amends:** [RFC 002](002-dagu-cloud-connector.md) (goal 5 and the
   failure table) and [RFC 025](025-connections.md) (the reserved `holder:

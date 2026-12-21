@@ -5,7 +5,6 @@ package dag
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -783,7 +782,7 @@ func (e *parallelExecutor) outputResults() error {
 	}
 
 	// Marshal to JSON
-	jsonData, err := json.MarshalIndent(output, "", "  ")
+	jsonData, err := marshalOutput(output)
 	if err != nil {
 		return fmt.Errorf("failed to marshal outputs: %w", err)
 	}
@@ -864,6 +863,10 @@ func (e *parallelExecutor) newChildExecutor(
 		return nil, runParams, err
 	}
 	if err := validateSubDAG(child.DAG, target, runParams.WorkerSelector); err != nil {
+		_ = child.Cleanup(context.WithoutCancel(ctx))
+		return nil, runParams, err
+	}
+	if err := validateChatHost(ctx, child.DAG, target, runParams); err != nil {
 		_ = child.Cleanup(context.WithoutCancel(ctx))
 		return nil, runParams, err
 	}

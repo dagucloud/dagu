@@ -170,7 +170,7 @@ func TestProjectParam_SSEDAGDetailsNeedProjectAccess(t *testing.T) {
 func TestProjectParam_SSETopicsByProject(t *testing.T) {
 	t.Parallel()
 	server, token := setupProjectDAGsServer(t)
-	paths, err := server.Config.ProjectPaths("payments")
+	paths, err := server.Config.NamespacePaths("payments")
 	require.NoError(t, err)
 	paymentsETL := filepath.Join(paths.DAGsDir, "etl.yaml")
 	require.NoError(t, os.WriteFile(paymentsETL, []byte("description: payments etl\n"+projectTestDAG), 0o600))
@@ -222,22 +222,22 @@ func TestProjectParam_SSEUnwatchedFilesEndTopics(t *testing.T) {
 	for name, tc := range map[string]struct {
 		// blocked is the directory of infra's live updates that a file
 		// takes the place of, so that it cannot be opened.
-		blocked func(config.ProjectPaths) string
+		blocked func(config.NamespacePaths) string
 		want    string
 	}{
 		"files": {
-			blocked: func(paths config.ProjectPaths) string { return filepath.Join(paths.OtherStateDir, "scheduler") },
+			blocked: func(paths config.NamespacePaths) string { return filepath.Join(paths.OtherStateDir, "scheduler") },
 			want:    `live updates of project "infra" stopped: its files cannot be watched`,
 		},
 		"run events": {
-			blocked: func(paths config.ProjectPaths) string { return paths.EventStoreDir },
+			blocked: func(paths config.NamespacePaths) string { return paths.EventStoreDir },
 			want:    `live updates of project "infra" stopped: its run events cannot be read`,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			server, token := setupProjectDAGsServer(t)
-			paths, err := server.Config.ProjectPaths("infra")
+			paths, err := server.Config.NamespacePaths("infra")
 			require.NoError(t, err)
 			blocked := tc.blocked(paths)
 			require.NoError(t, os.RemoveAll(blocked))

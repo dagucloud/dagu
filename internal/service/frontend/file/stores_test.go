@@ -4,8 +4,10 @@
 package file
 
 import (
+	"crypto/rand"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,10 +21,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
 	persiststore "github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 )
 
@@ -53,7 +55,7 @@ func storesTestConfig(tmpDir string, ia config.InitialAdmin) *config.Config {
 func newTestBuiltinAuth(t *testing.T, cfg *config.Config) (builtinAuth, error) {
 	t.Helper()
 	server := persisfile.NewServerStores(cfg)
-	settings, err := persisfile.NewProjectSettings(cfg, server, project.DefaultName)
+	settings, err := persisfile.NewNamespaceSettings(cfg, server, namespace.DefaultName)
 	require.NoError(t, err)
 	return newBuiltinAuth(t.Context(), cfg, server, settings)
 }
@@ -324,12 +326,12 @@ func TestNewStoresRecordConnectionEventsInProject(t *testing.T) {
 	root := t.TempDir()
 	cfg := &config.Config{
 		Paths: config.PathsConfig{
-			DAGsDir:     filepath.Join(root, "dags"),
-			ProjectsDir: filepath.Join(root, "projects"),
-			DataDir:     filepath.Join(root, "data"),
+			DAGsDir:       filepath.Join(root, "dags"),
+			NamespacesDir: filepath.Join(root, "projects"),
+			DataDir:       filepath.Join(root, "data"),
 		},
 		Server:             config.Server{Auth: config.Auth{Mode: config.AuthModeNone}},
-		ProjectsEnabled:    true,
+		NamespacesEnabled:  true,
 		ConnectionsEnabled: true,
 	}
 	cfg.EventStore.Enabled = true
@@ -342,7 +344,7 @@ func TestNewStoresRecordConnectionEventsInProject(t *testing.T) {
 	}
 
 	recorded := func(name string) []string {
-		paths, err := persisfile.ProjectStorePaths(cfg, name)
+		paths, err := persisfile.NamespaceStorePaths(cfg, name)
 		require.NoError(t, err)
 		collector, err := fileeventstore.NewCollector(paths.EventStoreDir, 0)
 		require.NoError(t, err)
@@ -360,7 +362,7 @@ func TestNewStoresRecordConnectionEventsInProject(t *testing.T) {
 		return keys
 	}
 	assert.Equal(t, []string{"ops/mail"}, recorded("ops"))
-	assert.Equal(t, []string{".notification/notify"}, recorded(project.DefaultName))
+	assert.Equal(t, []string{".notification/notify"}, recorded(namespace.DefaultName))
 }
 
 // A server whose secret store failed to start cannot mask the stored secret
@@ -528,9 +530,55 @@ func newStores(t *testing.T, cfg *config.Config) (frontend.Stores, error) {
 	return NewStores(t.Context(), cfg, server, defaultSettings(t, cfg, server))
 }
 
-func defaultSettings(t *testing.T, cfg *config.Config, server *persisfile.ServerStores) *persisfile.ProjectSettings {
+func defaultSettings(t *testing.T, cfg *config.Config, server *persisfile.ServerStores) *persisfile.NamespaceSettings {
 	t.Helper()
-	settings, err := persisfile.NewProjectSettings(cfg, server, project.DefaultName)
+	settings, err := persisfile.NewNamespaceSettings(cfg, server, namespace.DefaultName)
 	require.NoError(t, err)
 	return settings
+}
+
+// Servers that start together with the same service accounts each accept
+// every key, including the ones another server stored, and store each account
+// once.
+func TestNewBuiltinAuthAppliesConfiguredServiceAccounts(t *testing.T) {
+	t.Parallel()
+	cfg := storesTestConfig(t.TempDir(), config.InitialAdmin{})
+	keys := []string{"dagu_" + rand.Text() + rand.Text(), "dagu_" + rand.Text() + rand.Text()}
+	for i, name := range []string{"orqlet-a2a", "orqlet-mcp"} {
+		cfg.Server.Auth.Builtin.ServiceAccounts = append(cfg.Server.Auth.Builtin.ServiceAccounts, config.ServiceAccount{
+			Name:            name,
+			Role:            authmodel.RoleOperator,
+			AllowedSurfaces: []authmodel.APIKeySurface{authmodel.APIKeySurfaceA2A},
+			APIKey:          keys[i],
+		})
+	}
+
+	servers := make([]*persisfile.ServerStores, 3)
+	settings := make([]*persisfile.NamespaceSettings, len(servers))
+	for i := range servers {
+		servers[i] = persisfile.NewServerStores(cfg)
+		settings[i] = defaultSettings(t, cfg, servers[i])
+	}
+	results := make([]builtinAuth, len(servers))
+	errs := make([]error, len(servers))
+	var wg sync.WaitGroup
+	for i := range servers {
+		wg.Go(func() { results[i], errs[i] = newBuiltinAuth(t.Context(), cfg, servers[i], settings[i]) })
+	}
+	wg.Wait()
+
+	for i, result := range results {
+		require.NoError(t, errs[i])
+		for _, key := range keys {
+			got, err := result.service.ValidateAPIKey(t.Context(), key)
+			require.NoError(t, err)
+			assert.Equal(t, authmodel.RoleOperator, got.Role)
+		}
+	}
+	accounts, err := results[0].service.ListServiceAccounts(t.Context())
+	require.NoError(t, err)
+	require.Len(t, accounts, 2)
+	for _, account := range accounts {
+		assert.Len(t, account.Keys, 1)
+	}
 }

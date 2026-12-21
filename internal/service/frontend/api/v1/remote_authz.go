@@ -161,6 +161,8 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"RestartDAGRunStepAgentSession":        remoteNodeAccessExecute,
 	"ApproveDAGRunStep":                    remoteNodeAccessExecute,
 	"PushBackDAGRunStep":                   remoteNodeAccessExecute,
+	"SendDAGRunStepMessage":                remoteNodeAccessExecute,
+	"EndDAGRunStepChat":                    remoteNodeAccessExecute,
 	"RejectDAGRunStep":                     remoteNodeAccessExecute,
 	"UpdateDAGRunStepStatus":               remoteNodeAccessExecute,
 	"TerminateDAGRun":                      remoteNodeAccessExecute,
@@ -168,6 +170,8 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"RestartSubDAGRunStepAgentSession":     remoteNodeAccessExecute,
 	"ApproveSubDAGRunStep":                 remoteNodeAccessExecute,
 	"PushBackSubDAGRunStep":                remoteNodeAccessExecute,
+	"SendSubDAGRunStepMessage":             remoteNodeAccessExecute,
+	"EndSubDAGRunStepChat":                 remoteNodeAccessExecute,
 	"RejectSubDAGRunStep":                  remoteNodeAccessExecute,
 	"UpdateSubDAGRunStepStatus":            remoteNodeAccessExecute,
 	"ClearDAGBrowserCache":                 remoteNodeAccessExecute,
@@ -177,6 +181,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"ExecuteDAGSync":                       remoteNodeAccessExecute,
 	"StopAllDAGRuns":                       remoteNodeAccessExecute,
 	"UpdateDAGSuspensionState":             remoteNodeAccessExecute,
+	"DismissBackfill":                      remoteNodeAccessExecute,
 	"DismissDAGMissedSlots":                remoteNodeAccessExecute,
 
 	// Changes to DAGs, calendars, skills, Wiki pages, and Git sync, which need
