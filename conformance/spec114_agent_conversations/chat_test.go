@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -413,12 +412,16 @@ func startServer(t *testing.T, dagu *harness.Runner, env []string) apiServer {
 			t.Fatalf("server exited during startup: %s", server.FailureOutput())
 		default:
 		}
-		if conn, err := net.DialTimeout("tcp", address, 100*time.Millisecond); err == nil {
-			require.NoError(t, conn.Close())
-			return apiServer{base: "http://" + address + "/api/v1"}
+		// The server answers once it has migrated the fresh home.
+		if resp, err := http.Get("http://" + address + "/api/v1/health"); err == nil {
+			body, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK && bytes.Contains(body, []byte(`"status":"healthy"`)) {
+				return apiServer{base: "http://" + address + "/api/v1"}
+			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("server did not listen on %s", address)
+			t.Fatalf("server on %s did not become healthy", address)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

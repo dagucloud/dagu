@@ -94,7 +94,7 @@ func TestPublishSyncChangesRefusesServerTrailers(t *testing.T) {
 func TestSyncDataAsksExternalPolicy(t *testing.T) {
 	t.Parallel()
 
-	env := newExternalTestEnv(t, "alice sync.read project:default")
+	env := newExternalTestEnv(t, "alice sync.read namespace:default")
 	a := newSyncAPIForTest(&mockSyncService{
 		getStatusFn: func(context.Context) (*gitsync.OverallStatus, error) {
 			return &gitsync.OverallStatus{}, nil
@@ -111,9 +111,9 @@ func TestSyncDataAsksExternalPolicy(t *testing.T) {
 	_, err = a.PublishSyncChanges(asSubject("alice"), SyncChanges{Message: "Update etl"})
 	require.Equal(t, errExternalDenied, err)
 	assert.Equal(t, []string{
-		"alice sync.read project:default",
-		"alice sync.read project:default",
-		"alice sync.write project:default",
+		"alice sync.read namespace:default",
+		"alice sync.read namespace:default",
+		"alice sync.write namespace:default",
 	}, env.pdp.questions())
 }
 
