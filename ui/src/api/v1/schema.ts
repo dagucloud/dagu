@@ -1330,12 +1330,12 @@ export interface paths {
         };
         /**
          * Get the slots that DAGs of a DAG list missed
-         * @description Gives the missed slots of each DAG that a `fileName` names, as
-         *     `GET /dags/{fileName}/missed-slots` gives them, in the order of the
-         *     request, each name once. A DAG that missed none is left out, and so
-         *     is, with no error, a name that names no DAG of `GET /dags` that the
-         *     caller can see. A DAG whose missed slots cannot be read adds to
-         *     `errors` and leaves the others as they are.
+         * @description Gives each DAG that a `fileName` names, in the order of the request,
+         *     each name once, with its missed slots as
+         *     `GET /dags/{fileName}/missed-slots` gives them: none when it missed
+         *     none. A name that names no DAG of `GET /dags` that the caller can see
+         *     is left out, with no error. A DAG whose missed slots cannot be read is
+         *     left out too, adds to `errors`, and leaves the others as they are.
          *
          */
         get: operations["getDAGListMissedSlots"];
@@ -7216,17 +7216,17 @@ export interface components {
              */
             until: string;
         };
-        /** @description The DAGs that missed slots, of those that a request names, in the order of the request */
+        /** @description The missed slots of the DAGs that a request names, in the order of the request */
         DAGListMissedSlotsPage: {
             dags: components["schemas"]["DAGListMissedSlotsEntry"][];
             /** @description Errors encountered while reading the missed slots of the DAGs */
             errors: string[];
         };
-        /** @description The slots that one DAG missed */
+        /** @description One DAG whose missed slots were read */
         DAGListMissedSlotsEntry: {
             /** @description The fileName of the DAG, as the request names it */
             fileName: string;
-            missedSlots: components["schemas"]["MissedSlots"];
+            missedSlots?: components["schemas"]["MissedSlots"];
         };
         /**
          * @description The DAG was suspended, the scheduler paused, or no scheduler ran

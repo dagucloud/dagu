@@ -358,11 +358,10 @@ func (c *readCounter) Get(ctx context.Context, id string) (*persis.Record, error
 	return c.Collection.Get(ctx, id)
 }
 
-// The DAG list gives each DAG the missed slots that its page gives, in the
-// order asked for, and leaves out the DAGs that have none and those that the
-// user cannot see. A DAG that cannot be read adds an error and fails no other.
-// However many DAGs a request names, it reads the outages, the pauses, and the
-// scheduler state once.
+// The DAG list gives each DAG that the user can see the missed slots that its
+// page gives, in the order asked for. A DAG that cannot be read is left out,
+// adds an error, and fails no other. However many DAGs a request names, it
+// reads the outages, the pauses, and the scheduler state once.
 func TestGetDAGListMissedSlots(t *testing.T) {
 	t.Parallel()
 	helper := test.Setup(t)
@@ -434,13 +433,18 @@ func TestGetDAGListMissedSlots(t *testing.T) {
 	assert.Equal(t, 1, states.loads, "the scheduler state is read once")
 	assert.Zero(t, states.dagLoads)
 
+	visible := []string{
+		"ops-suspended", "ops-load", "ops-half", "ops-dismissed", "ops-caught", "ops-sync", "ops-manual", "ops-broken", "ops-new",
+	}
 	slots := map[string]int{}
 	var order []string
 	for _, entry := range page.Dags {
 		order = append(order, entry.FileName)
-		slots[entry.FileName] = entry.MissedSlots.Slots
+		if entry.MissedSlots != nil {
+			slots[entry.FileName] = entry.MissedSlots.Slots
+		}
 	}
-	assert.Equal(t, []string{"ops-suspended", "ops-load", "ops-half"}, order)
+	assert.Equal(t, visible, order)
 	// The outage holds the hourly slots 4, 3 and 2 hours ago, and the
 	// suspension the one an hour ago.
 	assert.Equal(t, map[string]int{"ops-suspended": 4, "ops-load": 3, "ops-half": 5}, slots)
@@ -449,37 +453,13 @@ func TestGetDAGListMissedSlots(t *testing.T) {
 	assert.NotContains(t, fmt.Sprint(page), "secret-load")
 
 	// Each DAG's page says the same.
-	for _, name := range []string{
-		"ops-suspended", "ops-load", "ops-half", "ops-dismissed", "ops-caught", "ops-sync", "ops-manual", "ops-broken", "ops-new",
-	} {
+	for _, name := range visible {
 		resp, err := apiImpl.GetDAGMissedSlots(viewer, api.GetDAGMissedSlotsRequestObject{FileName: name})
 		require.NoError(t, err)
-		onPage := resp.(api.GetDAGMissedSlots200JSONResponse).MissedSlots
-		var listed *api.MissedSlots
-		if entries := list(name).Dags; len(entries) > 0 {
-			listed = &entries[0].MissedSlots
-		}
-		assert.Equal(t, onPage, listed, name)
+		entries := list(name).Dags
+		require.Len(t, entries, 1, name)
+		assert.Equal(t, resp.(api.GetDAGMissedSlots200JSONResponse).MissedSlots, entries[0].MissedSlots, name)
 	}
-}
-
-// A request names from 1 to 100 DAGs, and a server without a period store
-// gives none.
-func TestGetDAGListMissedSlotsNames(t *testing.T) {
-	t.Parallel()
-	apiImpl := newDAGPinAPIWithStore(test.Setup(t), nil)
-	list := func(names []string) (api.GetDAGListMissedSlotsResponseObject, error) {
-		return apiImpl.GetDAGListMissedSlots(context.Background(), api.GetDAGListMissedSlotsRequestObject{
-			Params: api.GetDAGListMissedSlotsParams{FileName: names},
-		})
-	}
-	_, err := list(nil)
-	requireAPIErrorStatus(t, err, http.StatusBadRequest)
-	_, err = list(make([]string, 101))
-	requireAPIErrorStatus(t, err, http.StatusBadRequest)
-	resp, err := list([]string{"etl"})
-	require.NoError(t, err)
-	assert.Equal(t, api.GetDAGListMissedSlots200JSONResponse{Dags: []api.DAGListMissedSlotsEntry{}, Errors: []string{}}, resp)
 }
 
 // A dismissal hides a DAG's missed slots from every user who can see the

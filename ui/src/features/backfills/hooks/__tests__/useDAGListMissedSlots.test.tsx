@@ -31,6 +31,16 @@ const row = (fileName: string, suspended = false) =>
 let gaps: string[];
 let visibility: DocumentVisibilityState;
 
+/** The server's answer to a read: each DAG named, with slots if in gaps. */
+const answer = (init: { params: { query: { fileName: string[] } } }) => ({
+  data: {
+    dags: init.params.query.fileName.map((fileName) =>
+      gaps.includes(fileName) ? { fileName, missedSlots: missed } : { fileName }
+    ),
+    errors: [],
+  },
+});
+
 const reads = () =>
   get.mock.calls.map(([path, init]) => {
     expect(path).toBe('/dag-list-missed-slots');
@@ -76,14 +86,7 @@ describe('useDAGListMissedSlots', () => {
       () => visibility
     );
     get.mockReset();
-    get.mockImplementation(async (_path, init) => ({
-      data: {
-        dags: (init.params.query.fileName as string[])
-          .filter((name) => gaps.includes(name))
-          .map((fileName) => ({ fileName, missedSlots: missed })),
-        errors: [],
-      },
-    }));
+    get.mockImplementation(async (_path, init) => answer(init));
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -150,12 +153,39 @@ describe('useDAGListMissedSlots', () => {
     expect(list.names()).toEqual(['b']);
   });
 
-  it('names at most 100 DAGs in a request', async () => {
+  it('reads one request at a time, and none while the tab is hidden', async () => {
+    let settle = () => {};
+    get.mockImplementationOnce(
+      (_path, init) =>
+        new Promise((resolve) => {
+          settle = () => resolve(answer(init));
+        })
+    );
     await renderList({
       dags: Array.from({ length: 101 }, (_, i) => row(`dag-${i}`)),
     });
+    expect(get).toHaveBeenCalledTimes(1);
 
-    expect(reads().map((query) => query.fileName.length)).toEqual([100, 1]);
+    await show('hidden');
+    await act(async () => settle());
+    expect(get).toHaveBeenCalledTimes(1);
+
+    await show('visible');
+    expect(reads()[1]?.fileName).toEqual(['dag-100']);
+  });
+
+  it('keeps the marker of a DAG whose read failed', async () => {
+    const list = await renderList();
+
+    get.mockImplementation(async () => ({
+      data: {
+        dags: [{ fileName: 'b' }],
+        errors: ['read the missed slots of a'],
+      },
+    }));
+    await list.reread();
+
+    expect(list.names()).toEqual(['a']);
   });
 
   it.each([

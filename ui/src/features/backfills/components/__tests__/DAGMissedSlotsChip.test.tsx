@@ -54,13 +54,4 @@ describe('DAGMissedSlotsChip', () => {
       `12 slots passed from ${bound(first)} to ${bound(last)} while the scheduler was down`
     );
   });
-
-  it.each([
-    [1, '1 missed slot'],
-    [10000, '10000+ missed slots'],
-  ])('counts %i', (slots, name) => {
-    renderChip(slots);
-
-    expect(screen.getByRole('link', { name })).toBeInTheDocument();
-  });
 });

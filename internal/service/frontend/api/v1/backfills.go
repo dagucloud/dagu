@@ -163,22 +163,25 @@ func (a *API) GetDAGMissedSlots(ctx context.Context, request api.GetDAGMissedSlo
 	if err := a.requireWorkspaceVisible(ctx, dagWorkspaceName(dag)); err != nil {
 		return nil, err
 	}
-	if a.periodStore == nil {
-		return api.GetDAGMissedSlots200JSONResponse{}, nil
+	none := api.GetDAGMissedSlots200JSONResponse{}
+	if a.periodStore == nil || !canMissSlots(dag) {
+		return none, nil
 	}
-	missed, err := a.missedSlots(ctx, request.FileName, dag, func() ([]schedulerstate.Period, error) {
-		return undismissedPeriods(ctx, a.periodStore.Ended, request.FileName)
-	}, func() time.Time { return a.dagFirstSeen(ctx, dag.Name) })
+	periods, err := undismissedPeriods(ctx, a.periodStore.Ended, request.FileName)
+	if err != nil || len(periods) == 0 {
+		return none, err
+	}
+	missed, err := a.missedSlots(ctx, request.FileName, dag, periods, a.dagFirstSeen(ctx, dag.Name))
 	if err != nil {
 		return nil, err
 	}
 	return api.GetDAGMissedSlots200JSONResponse{MissedSlots: missed}, nil
 }
 
-// GetDAGListMissedSlots returns the missed slots, as GetDAGMissedSlots does,
-// of each DAG that fileName names and the caller can see, in request order. A
-// DAG that missed none is left out. The periods that hold for every DAG and
-// the scheduler state are read at most once.
+// GetDAGListMissedSlots returns each DAG that fileName names and the caller
+// can see, in request order, with its missed slots as GetDAGMissedSlots gives
+// them. The periods that hold for every DAG and the scheduler state are read
+// at most once.
 func (a *API) GetDAGListMissedSlots(ctx context.Context, request api.GetDAGListMissedSlotsRequestObject) (api.GetDAGListMissedSlotsResponseObject, error) {
 	names, err := dagListFileNames(request.Params.FileName)
 	if err != nil {
@@ -201,28 +204,40 @@ func (a *API) GetDAGListMissedSlots(ctx context.Context, request api.GetDAGListM
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if metadata, ok := dags[name]; !ok || len(metadata.Schedule) == 0 {
+		listed, ok := dags[name]
+		if !ok {
 			continue
 		}
-		missed, err := a.listedMissedSlots(ctx, name, ended, state)
+		missed, err := a.listedMissedSlots(ctx, name, listed, ended, state)
 		if err != nil {
 			page.Errors = append(page.Errors, fmt.Sprintf("read the missed slots of %s: %v", name, err))
 			continue
 		}
-		if missed != nil {
-			page.Dags = append(page.Dags, api.DAGListMissedSlotsEntry{FileName: name, MissedSlots: *missed})
-		}
+		page.Dags = append(page.Dags, api.DAGListMissedSlotsEntry{FileName: name, MissedSlots: missed})
 	}
 	return page, nil
 }
 
-// listedMissedSlots returns the missed slots of a DAG of a list, or nil. The
-// DAG's definition, which the listing does not hold, is loaded only when a
-// period remains.
-func (a *API) listedMissedSlots(ctx context.Context, fileName string, ended schedulerstate.EndedPeriods, state func() *schedulerstate.State) (*api.MissedSlots, error) {
+// listedMissedSlots returns the missed slots of a listed DAG, or nil. The
+// listing holds the DAG's schedule, and what only the definition holds can
+// only leave slots out: catch-up, slot retention, build errors, and runs that
+// do not read their slot. So the definition is loaded only when the listed
+// schedule came due in a period.
+func (a *API) listedMissedSlots(ctx context.Context, fileName string, listed *ir.DAG, ended schedulerstate.EndedPeriods, state func() *schedulerstate.State) (*api.MissedSlots, error) {
+	if len(listed.Schedule) == 0 {
+		return nil, nil
+	}
 	periods, err := undismissedPeriods(ctx, ended, fileName)
 	if err != nil || len(periods) == 0 {
 		return nil, err
+	}
+	sched, err := a.slotSchedule(ctx, fileName, listed)
+	if err != nil {
+		return nil, err
+	}
+	firstSeen := state().DAGs[listed.Name].FirstSeen
+	if backfill.FindMissed(listed, sched, periods, backfill.Catchup{}, firstSeen, time.Now()).Slots == 0 {
+		return nil, nil
 	}
 	dag, err := a.dagRepository.GetDetails(ctx, fileName, persis.DAGLoadOptions{AllowBuildErrors: true})
 	if err != nil {
@@ -232,9 +247,10 @@ func (a *API) listedMissedSlots(ctx context.Context, fileName string, ended sche
 	if !a.workspaceFilterForContext(ctx).MatchesLabels(dag.Labels) {
 		return nil, nil
 	}
-	return a.missedSlots(ctx, fileName, dag,
-		func() ([]schedulerstate.Period, error) { return periods, nil },
-		func() time.Time { return state().DAGs[dag.Name].FirstSeen })
+	if !canMissSlots(dag) {
+		return nil, nil
+	}
+	return a.missedSlots(ctx, fileName, dag, periods, firstSeen)
 }
 
 // undismissedPeriods returns the ended periods of a DAG that count: a
@@ -247,29 +263,22 @@ func undismissedPeriods(ctx context.Context, ended schedulerstate.EndedPeriods, 
 	return slices.DeleteFunc(periods, func(period schedulerstate.Period) bool { return !period.To.After(dismissal.At) }), nil
 }
 
-// missedSlots returns the slots that came due in periods, or nil when there
-// are none, the DAG has build errors, or its runs do not read their slot. The
-// DAG's page and the DAG list both tell missed slots by it. It calls periods
-// and firstSeen only when it needs them.
-func (a *API) missedSlots(ctx context.Context, fileName string, dag *ir.DAG, periods func() ([]schedulerstate.Period, error), firstSeen func() time.Time) (*api.MissedSlots, error) {
-	if len(dag.BuildErrors) > 0 || !backfill.ReadsSlot(dag) {
-		return nil, nil
-	}
-	counted, err := periods()
-	if err != nil || len(counted) == 0 {
+// canMissSlots reports whether a DAG can miss slots: it builds, and its runs
+// read their slot. The runs of any other DAG all do the same work.
+func canMissSlots(dag *ir.DAG) bool {
+	return len(dag.BuildErrors) == 0 && backfill.ReadsSlot(dag)
+}
+
+// missedSlots returns the slots that came due in periods for a DAG that can
+// miss slots, or nil when none did. The DAG's page and the DAG list both tell
+// missed slots by it.
+func (a *API) missedSlots(ctx context.Context, fileName string, dag *ir.DAG, periods []schedulerstate.Period, firstSeen time.Time) (*api.MissedSlots, error) {
+	sched, err := a.slotSchedule(ctx, fileName, dag)
+	if err != nil {
 		return nil, err
 	}
-	var profile string
-	if slices.ContainsFunc(dag.Schedule, func(s ir.Schedule) bool { return s.Profile != "" }) {
-		if profile, err = a.defaultRunProfileName(ctx, fileName, dagWorkspaceName(dag)); err != nil {
-			return nil, err
-		}
-	}
-	schedules := slices.Clone(dag.Schedule)
-	spec.BindScheduleCalendars(schedules, a.calendarSource())
-	sched := backfill.SlotSchedule{Schedules: schedules, Profile: profile, Location: a.serverLocation()}
 	catchup := scheduler.CatchupAfterOutage(dag, a.config.Queues.Enabled)
-	missed := backfill.FindMissed(dag, sched, counted, catchup, firstSeen(), time.Now())
+	missed := backfill.FindMissed(dag, sched, periods, catchup, firstSeen, time.Now())
 	if missed.Slots == 0 {
 		return nil, nil
 	}
@@ -280,6 +289,20 @@ func (a *API) missedSlots(ctx context.Context, fileName string, dag *ir.DAG, per
 	return &api.MissedSlots{
 		Slots: missed.Slots, First: missed.First, Last: missed.Last, Reasons: reasons, Until: missed.Until,
 	}, nil
+}
+
+// slotSchedule returns the schedule whose slots the runs of a DAG read.
+func (a *API) slotSchedule(ctx context.Context, fileName string, dag *ir.DAG) (backfill.SlotSchedule, error) {
+	var profile string
+	if slices.ContainsFunc(dag.Schedule, func(s ir.Schedule) bool { return s.Profile != "" }) {
+		var err error
+		if profile, err = a.defaultRunProfileName(ctx, fileName, dagWorkspaceName(dag)); err != nil {
+			return backfill.SlotSchedule{}, err
+		}
+	}
+	schedules := slices.Clone(dag.Schedule)
+	spec.BindScheduleCalendars(schedules, a.calendarSource())
+	return backfill.SlotSchedule{Schedules: schedules, Profile: profile, Location: a.serverLocation()}, nil
 }
 
 // DismissDAGMissedSlots hides a DAG's missed slots from every user until a
@@ -335,8 +358,6 @@ func (a *API) missedSlotsState(ctx context.Context) *schedulerstate.State {
 	state, err := a.schedulerStateStore.Load(ctx)
 	if err != nil {
 		logger.Warn(ctx, "Failed to load scheduler state for missed slots", tag.Error(err))
-	}
-	if state == nil {
 		return &schedulerstate.State{}
 	}
 	return state

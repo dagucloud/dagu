@@ -269,7 +269,8 @@ export const backfillMessages = defineMessages({
     'the scheduler was paused': '调度器暂停',
     'the scheduler was down': '调度器停止',
     'this DAG could not run': 'DAG 无法运行',
-    'The backfill notice was not dismissed.': '未能忽略回填通知。',
+    'The backfill notice was not dismissed.':
+      '未能忽略回填通知。',
     'The missed slots were not dismissed.': '未能忽略错过的时间槽。',
     'Please try again or check the server connection.':
       '请重试，或检查与服务器的连接。',
