@@ -17,7 +17,7 @@ import (
 )
 
 // connectionsPagePath is the UI page that lists connections. A
-// connection's page is below it, with its project as a query parameter.
+// connection's page is below it, with its namespace as a query parameter.
 const connectionsPagePath = "/connections"
 
 // notificationsPagePath is the UI page of the notification settings, which
@@ -25,11 +25,11 @@ const connectionsPagePath = "/connections"
 const notificationsPagePath = "/notifications"
 
 // notificationScope is the routing scope of the notification connection.
-// It is no project name, so no project shares it.
+// It is no namespace name, so no namespace shares it.
 const notificationScope = ".notification"
 
 // connectionRoute is a route destination of a connection event, its
-// channel, and the scopes whose routes reach that channel: project names,
+// channel, and the scopes whose routes reach that channel: namespace names,
 // or notificationScope.
 type connectionRoute struct {
 	destination string
@@ -38,7 +38,7 @@ type connectionRoute struct {
 }
 
 // connectionRoutes returns the routes of a connection event: the routes of
-// each project the event names, and those of the notification connection,
+// each namespace the event names, and those of the notification connection,
 // with at most one route per channel, so that each channel gets one
 // message. Scopes are visited in name order, so a channel keeps the same
 // route from one call to the next.
@@ -78,7 +78,7 @@ func (s *Service) emailChannel(ctx context.Context, id string) bool {
 // connectionCauseChannels returns the channels that send no failure
 // message for event's run: for a run whose recorded cause is a broken
 // connection, each channel that receives connection.needs_attention
-// through the routes of the run's project, which the cause's connection
+// through the routes of the run's namespace, which the cause's connection
 // events also go through (Spec 107 §Events). The decision reads only the
 // run's record, so a run read after a reconnect is decided the same way.
 func (s *Service) connectionCauseChannels(ctx context.Context, event chatbridge.NotificationEvent) map[string]struct{} {
@@ -110,7 +110,7 @@ func (s *Service) connectionDestinations(event chatbridge.NotificationEvent) []s
 
 // connectionEventFor returns event as destination receives it on
 // channelID, naming only the connections of the scopes whose routes reach
-// that channel, so that no channel learns another project's
+// that channel, so that no channel learns another namespace's
 // connections. A destination whose route now names another channel
 // receives nothing.
 func (s *Service) connectionEventFor(event chatbridge.NotificationEvent, destination, channelID string) (chatbridge.NotificationEvent, bool) {
@@ -153,13 +153,13 @@ func connectionScopes(change *eventstore.ConnectionChange) []string {
 	return slices.Compact(scopes)
 }
 
-// connectionScope returns the routing scope of conn: its project, or
+// connectionScope returns the routing scope of conn: its namespace, or
 // notificationScope for the notification connection.
 func connectionScope(conn eventstore.ConnectionName) string {
 	if conn.Notification {
 		return notificationScope
 	}
-	return conn.Project
+	return conn.Namespace
 }
 
 // plainTextTarget returns target without its message templates, so that a
@@ -279,8 +279,8 @@ func connectionAction(change *eventstore.ConnectionChange, links runLinks) strin
 	}
 	if base == "" {
 		command := "dagu connection reconnect " + conn.Name
-		if conn.Project != "" {
-			command += " --project " + conn.Project
+		if conn.Namespace != "" {
+			command += " --namespace " + conn.Namespace
 		}
 		return "Reconnect it on the Connections page, or run: " + command
 	}
@@ -294,13 +294,13 @@ func connectionURL(base string, conn eventstore.ConnectionName) string {
 		return base + notificationsPagePath
 	}
 	link := base + connectionsPagePath + "/" + url.PathEscape(conn.Name)
-	if conn.Project != "" {
-		link += "?" + url.Values{"project": {conn.Project}}.Encode()
+	if conn.Namespace != "" {
+		link += "?" + url.Values{namespacePageParam: {conn.Namespace}}.Encode()
 	}
 	return link
 }
 
-// connectionNames lists connections as name, or name (project).
+// connectionNames lists connections as name, or name (namespace).
 func connectionNames(conns []eventstore.ConnectionName) string {
 	names := make([]string, 0, len(conns))
 	for _, conn := range conns {
@@ -308,11 +308,11 @@ func connectionNames(conns []eventstore.ConnectionName) string {
 			names = append(names, conn.Name+" (notification settings)")
 			continue
 		}
-		if conn.Project == "" {
+		if conn.Namespace == "" {
 			names = append(names, conn.Name)
 			continue
 		}
-		names = append(names, conn.Name+" ("+conn.Project+")")
+		names = append(names, conn.Name+" ("+conn.Namespace+")")
 	}
 	if len(names) == 0 {
 		return "none"
@@ -325,7 +325,7 @@ func connectionWebhookItem(event chatbridge.NotificationEvent, links runLinks) m
 	change := event.Connection
 	conns := make([]map[string]any, 0, len(change.Connections))
 	for _, conn := range change.Connections {
-		item := map[string]any{"project": conn.Project, "name": conn.Name}
+		item := map[string]any{"namespace": conn.Namespace, "name": conn.Name}
 		if conn.Notification {
 			item["notification"] = true
 		}

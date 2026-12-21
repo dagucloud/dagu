@@ -20,8 +20,11 @@ import {
 } from 'react-router-dom';
 import { components } from '../../../api/v1/schema';
 import { AppBarContext } from '../../../contexts/AppBarContext';
-import { useProjectLabel, useProjects } from '../../../contexts/ProjectContext';
-import { findProject, projectLink } from '@/lib/project';
+import {
+  useNamespaceLabel,
+  useNamespaces,
+} from '../../../contexts/NamespaceContext';
+import { findNamespace, namespaceLink } from '@/lib/namespace';
 import {
   useFullBleed,
   useHideBreadcrumb,
@@ -74,20 +77,20 @@ function runFileURL(
   return `/dags/${encodeURIComponent(file)}?${query.toString()}`;
 }
 
-/** The projects that a 404 of a DAG names as having a DAG of that name. */
-function projectsWithDAG(error: unknown): string[] {
-  const projects = (error as { details?: { projects?: unknown } } | null)
-    ?.details?.projects;
-  return Array.isArray(projects)
-    ? projects.filter((name): name is string => typeof name === 'string')
+/** The namespaces that a 404 of a DAG names as having a DAG of that name. */
+function namespacesWithDAG(error: unknown): string[] {
+  const namespaces = (error as { details?: { namespaces?: unknown } } | null)
+    ?.details?.namespaces;
+  return Array.isArray(namespaces)
+    ? namespaces.filter((name): name is string => typeof name === 'string')
     : [];
 }
 
 /**
- * Says that the project shown has no workflow called fileName, and links the
- * page in each project that the 404 error names as having one.
+ * Says that the namespace shown has no workflow called fileName, and links the
+ * page in each namespace that the 404 error names as having one.
  */
-function NotInProject({
+function NotInNamespace({
   fileName,
   error,
 }: {
@@ -96,25 +99,25 @@ function NotInProject({
 }): ReactNode {
   const { ts } = useI18n();
   const location = useLocation();
-  const { projects } = useProjects();
-  const shown = useProjectLabel();
+  const { namespaces } = useNamespaces();
+  const shown = useNamespaceLabel();
   const page = `${location.pathname}${location.search}`;
   return (
     <>
       <span className="block">
         <I18nTemplate
-          text="{project} has no workflow named {name}."
-          values={{ project: shown, name: <code>{fileName}</code> }}
+          text="{namespace} has no workflow named {name}."
+          values={{ namespace: shown, name: <code>{fileName}</code> }}
         />
       </span>
-      {projectsWithDAG(error).map((name) => (
+      {namespacesWithDAG(error).map((name) => (
         <Link
           key={name}
-          to={projectLink(page, name)}
+          to={namespaceLink(page, name)}
           className="mt-2 block font-medium text-primary underline underline-offset-4"
         >
-          {ts('Open it in {project}', {
-            project: findProject(projects, name)?.displayName || name,
+          {ts('Open it in {namespace}', {
+            namespace: findNamespace(namespaces, name)?.displayName || name,
           })}
         </Link>
       ))}
@@ -411,7 +414,7 @@ function DAGDetails() {
                   <NotFoundState
                     title={ts('Run not found')}
                     description={
-                      <NotInProject fileName={fileName} error={dagError} />
+                      <NotInNamespace fileName={fileName} error={dagError} />
                     }
                     action={{
                       to: buildUrl(
@@ -432,7 +435,7 @@ function DAGDetails() {
                   <NotFoundState
                     title={ts('Workflow not found')}
                     description={
-                      <NotInProject fileName={fileName} error={dagError} />
+                      <NotInNamespace fileName={fileName} error={dagError} />
                     }
                     action={{
                       to: buildUrl('/dags'),

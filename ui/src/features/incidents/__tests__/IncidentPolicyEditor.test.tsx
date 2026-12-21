@@ -29,7 +29,7 @@ describe('IncidentPolicyEditor', () => {
           providers={[]}
           allowInherit
           inheritTitle="DAG override"
-          inheritDescription="DAG settings can inherit the project's."
+          inheritDescription="DAG settings can inherit the namespace's."
           onChange={vi.fn()}
         />
       </MemoryRouter>

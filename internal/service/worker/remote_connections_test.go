@@ -97,7 +97,7 @@ func newTestConnections(client coordinator.ConnectionTokenClient) (*remoteConnec
 	return c, clock
 }
 
-var workConnection = &connection.Connection{Project: "ops", Name: "work"}
+var workConnection = &connection.Connection{Namespace: "ops", Name: "work"}
 
 // A kept token serves requests until it falls below the asked lifetime, and
 // each request names the run's attempt, its DAG, and its task's claim token.

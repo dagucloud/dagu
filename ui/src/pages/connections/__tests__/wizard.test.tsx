@@ -277,7 +277,7 @@ describe('NewConnectionDialog', () => {
     ]);
     created({
       name: 'work',
-      project: 'ops',
+      namespace: 'ops',
       provider: ConnectionProviderName.google,
       app: 'agent-web',
       grant: ConnectionGrant.authorization_code,
@@ -423,11 +423,11 @@ describe('NewConnectionDialog', () => {
     ).toBeDisabled();
   });
 
-  it('flags a name the project already has', async () => {
+  it('flags a name the namespace already has', async () => {
     const user = userEvent.setup();
     routes([app({})]);
     mocks.routes['GET /connections'] = () => ({
-      connections: [{ name: 'work', project: 'ops' }],
+      connections: [{ name: 'work', namespace: 'ops' }],
     });
 
     renderPage();
@@ -532,7 +532,7 @@ async function fill(
 function createdConnectionRoute(grant: ConnectionGrant) {
   created({
     name: 'work',
-    project: 'ops',
+    namespace: 'ops',
     provider: ConnectionProviderName.oauth2,
     app: 'example',
     grant,
@@ -964,7 +964,7 @@ function mcpApp(overrides: Partial<OAuthApp> = {}): OAuthApp {
 function createdMCPRoute(): Connection {
   const record: Connection = {
     name: 'linear',
-    project: 'ops',
+    namespace: 'ops',
     provider: ConnectionProviderName.mcp,
     app: 'cimd-1',
     grant: ConnectionGrant.authorization_code,

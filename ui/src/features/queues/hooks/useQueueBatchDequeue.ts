@@ -126,18 +126,21 @@ export function useQueueBatchDequeue({
       const fallback = 'Failed to dequeue DAG run';
 
       try {
-        const { error } = await client.GET('/dag-runs/{name}/{dagRunId}/dequeue', {
-          params: {
-            path: {
-              name: dagRun.name,
-              dagRunId: dagRun.dagRunId,
+        const { error } = await client.GET(
+          '/dag-runs/{name}/{dagRunId}/dequeue',
+          {
+            params: {
+              path: {
+                name: dagRun.name,
+                dagRunId: dagRun.dagRunId,
+              },
+              query: {
+                remoteNode: batchRemoteNode,
+                namespace: dagRun.namespace,
+              },
             },
-            query: {
-              remoteNode: batchRemoteNode,
-              project: dagRun.project,
-            },
-          },
-        });
+          }
+        );
 
         if (error) {
           const skippedMessage = getSkippedResultMessage(error);

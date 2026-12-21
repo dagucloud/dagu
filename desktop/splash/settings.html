@@ -119,11 +119,15 @@ SPDX-License-Identifier: GPL-3.0-or-later
               <span><span data-i18n="notifications.succeeded">Succeeded</span><span class="hint" data-i18n="notifications.succeededHint">A run succeeds.</span></span>
               <input type="checkbox" class="switch" data-status="succeeded" />
             </label>
+            <label class="row" id="update-notices" hidden>
+              <span><span data-i18n="notifications.updates">Updates</span><span class="hint" data-i18n="notifications.updatesHint">An update is ready to install.</span></span>
+              <input type="checkbox" class="switch" data-status="update" />
+            </label>
             <div id="muted">
               <h3 data-i18n="notifications.muted" tabindex="-1">Muted</h3>
               <p class="hint" id="muted-hint"></p>
             </div>
-            <!-- A row for each muted workflow and project follows. -->
+            <!-- A row for each muted workflow and namespace follows. -->
           </div>
         </section>
 
@@ -137,6 +141,16 @@ SPDX-License-Identifier: GPL-3.0-or-later
               </div>
               <button type="button" id="show-shortcuts" data-i18n="settings.customize">Customize…</button>
             </div>
+          </div>
+        </section>
+
+        <section>
+          <h2 data-i18n="settings.links">Links</h2>
+          <div class="group">
+            <label class="row">
+              <span><span data-i18n="settings.openLinksWithoutAsking">Open links without asking</span><span class="hint" data-i18n="settings.openLinksWithoutAskingHint">Links to other sites open in your browser without a dialog that shows their address.</span></span>
+              <input type="checkbox" class="switch" id="open-links" />
+            </label>
           </div>
         </section>
 

@@ -50,7 +50,7 @@ export function mergeProfileLayers(
   return [...merged.values()].sort((a, b) => a.key.localeCompare(b.key));
 }
 
-export type ProfileSelectionSource = 'workflow' | 'project' | 'none';
+export type ProfileSelectionSource = 'workflow' | 'namespace' | 'none';
 
 export interface ProfileSelection {
   name: string;
@@ -59,13 +59,13 @@ export interface ProfileSelection {
 
 /**
  * The profile that a run without an explicit choice uses: the default of the
- * workflow, else the default of its project.
+ * workflow, else the default of its namespace.
  */
 export function selectProfile(
   workflowDefault: string | undefined,
-  projectDefault: string | undefined
+  namespaceDefault: string | undefined
 ): ProfileSelection {
   if (workflowDefault) return { name: workflowDefault, source: 'workflow' };
-  if (projectDefault) return { name: projectDefault, source: 'project' };
+  if (namespaceDefault) return { name: namespaceDefault, source: 'namespace' };
   return { name: '', source: 'none' };
 }

@@ -35,7 +35,7 @@ func TestNodeRunsView(t *testing.T) {
 	dagu := harness.NewRunner(t)
 	dataDir := nodesDataDir(t)
 	// The test server sets its runs and log directories, so the command sets
-	// the same ones: both then keep the default project's runs and logs in
+	// the same ones: both then keep the default namespace's runs and logs in
 	// one place.
 	runsDir, logDir := filepath.Join(dataDir, "dag-runs"), filepath.Join(dataDir, "logs")
 	dagu.RunWithEnv([]string{"DAGU_DATA_DIR=" + dataDir, "DAGU_DAG_RUNS_DIR=" + runsDir, "DAGU_LOG_DIR=" + logDir},

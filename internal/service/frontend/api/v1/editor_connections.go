@@ -41,12 +41,12 @@ type connectionField struct {
 }
 
 // connectionIssues returns one warning for each connection that dag
-// declares and the API's project lacks, for each that fails the admission
+// declares and the API's namespace lacks, for each that fails the admission
 // checks, and for each field that names a connection of a provider the
 // field cannot use, located in doc, the DAG's first YAML document. It reads
 // the record of each connection dag declares once, and no token state. It
 // reports nothing while connections are off, when dag declares none, or
-// when the caller has no role in the project.
+// when the caller has no role in the namespace.
 func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG, doc map[string]any) []api.ValidationIssue {
 	if dag == nil || !a.ConnectionsEnabled() || a.connectionStore == nil {
 		return nil
@@ -65,20 +65,20 @@ func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG, doc map[string]
 		return nil
 	}
 	fields := connectionFields(dag, doc, required)
-	project := a.connectionProject()
-	// The result reveals which connections the project has.
-	if role, ok, err := a.effectiveRoleForWorkspace(ctx, project); err != nil || !ok || !role.IsSet() {
+	namespace := a.connectionNamespace()
+	// The result reveals which connections the namespace has.
+	if role, ok, err := a.effectiveRoleForWorkspace(ctx, namespace); err != nil || !ok || !role.IsSet() {
 		return nil
 	}
 	var issues []api.ValidationIssue
 	byName := make(map[string]*connection.Connection, len(refs))
 	for _, ref := range refs {
-		conn, err := a.connectionStore.Get(ctx, connection.Key{Project: project, Name: ref.Name})
+		conn, err := a.connectionStore.Get(ctx, connection.Key{Namespace: namespace, Name: ref.Name})
 		switch {
 		case err == nil:
 			byName[ref.Name] = conn
 		case errors.Is(err, connection.ErrNotFound):
-			issues = append(issues, connectionIssue(firstField(fields, ref.Name), missingConnectionMessage(ref, project)))
+			issues = append(issues, connectionIssue(firstField(fields, ref.Name), missingConnectionMessage(ref, namespace)))
 		default:
 			// A record that cannot be read is skipped; the others are still
 			// checked.
@@ -236,14 +236,14 @@ func connectionFits(consumer string, provider connection.Provider) bool {
 	}
 }
 
-// missingConnectionMessage says that project lacks ref's connection and
+// missingConnectionMessage says that namespace lacks ref's connection and
 // what fails because of it.
-func missingConnectionMessage(ref ir.ConnectionRef, project string) string {
+func missingConnectionMessage(ref ir.ConnectionRef, namespace string) string {
 	effect := "a run fails before its first step"
 	if ref.CheckAtUse {
 		effect = "mail sent through it fails"
 	}
-	return fmt.Sprintf("connection %q is not in project %q; %s", ref.Name, project, effect)
+	return fmt.Sprintf("connection %q is not in namespace %q; %s", ref.Name, namespace, effect)
 }
 
 // connectionIssue returns a warning with message, located at field when

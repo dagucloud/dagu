@@ -48,7 +48,7 @@ import { worksWith } from './model';
 const COLUMN_COUNT = 4;
 
 /**
- * Lists the connections of the page's project with their provider, account,
+ * Lists the connections of the page's namespace with their provider, account,
  * and status.
  */
 export default function ConnectionsPage(): React.ReactElement {
@@ -133,7 +133,7 @@ function ConnectionList(): React.ReactElement {
           <Title>{t('navigation.connections')}</Title>
           <p className="text-sm text-muted-foreground">
             {ts(
-              'Accounts that DAGs in this project use by name. Dagu keeps and refreshes their tokens.'
+              'Accounts that DAGs in this namespace use by name. Dagu keeps and refreshes their tokens.'
             )}
           </p>
         </div>
@@ -199,7 +199,7 @@ function ConnectionList(): React.ReactElement {
                 </TableCell>
               </TableRow>
             ) : connections.length === 0 ? (
-              message(ts('No connections in this project.'))
+              message(ts('No connections in this namespace.'))
             ) : (
               connections.map((connection) => (
                 <TableRow key={connection.name}>

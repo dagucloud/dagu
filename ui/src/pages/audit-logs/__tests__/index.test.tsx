@@ -200,17 +200,18 @@ describe('AuditLogsPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('names the project of an action in a project', async () => {
+  it('names the namespace of an action in a namespace', async () => {
     stubAuditResponse({
       ...auditEntry,
       workspace: 'platform-team',
-      projectId: 'f3a1c2d4-0000-4000-8000-000000000001',
-      project: 'payments',
+      namespaceId: 'f3a1c2d4-0000-4000-8000-000000000001',
+      namespace: 'payments',
     } as typeof auditEntry);
     renderPage();
 
-    const row = (await screen.findByText('notification_route_set_update'))
-      .closest('tr') as HTMLElement;
+    const row = (
+      await screen.findByText('notification_route_set_update')
+    ).closest('tr') as HTMLElement;
     expect(within(row).getByText('payments')).toBeInTheDocument();
     expect(within(row).queryByText('platform-team')).not.toBeInTheDocument();
 
@@ -218,7 +219,7 @@ describe('AuditLogsPage', () => {
     const dialog = await screen.findByRole('dialog', {
       name: 'Audit entry',
     });
-    const label = within(dialog).getByText('Project');
+    const label = within(dialog).getByText('Namespace');
     expect(label.nextElementSibling).toHaveTextContent('payments');
   });
 

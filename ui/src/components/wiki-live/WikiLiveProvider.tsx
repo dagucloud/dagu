@@ -15,7 +15,7 @@ type Props = {
   children: React.ReactNode;
 };
 
-// One page covers realistic project sizes; refs beyond it resolve
+// One page covers realistic namespace sizes; refs beyond it resolve
 // not-found. All page-embedded live UI shares this single SSE topic, keeping
 // the per-connection topic budget constant regardless of chip count.
 const DAG_LIST_PER_PAGE = 1000;

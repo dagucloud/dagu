@@ -334,7 +334,7 @@ mod tests {
     #[test]
     fn the_id_of_a_notice_names_its_target() {
         let run = Target::Run {
-            project: "ops".to_owned(),
+            namespace: "ops".to_owned(),
             name: "etl".to_owned(),
             dag_run_id: "0193a".to_owned(),
             approval: true,

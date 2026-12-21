@@ -29,7 +29,7 @@ type Props = {
 
 /** Rename and Delete of a DAG file, for any trigger (buttons or a menu). */
 export interface DAGEditActions {
-  /** The user may rename and delete the DAG in its project. */
+  /** The user may rename and delete the DAG in its namespace. */
   canWrite: boolean;
   openRename(): void;
   openDelete(): void;

@@ -63,11 +63,12 @@ type Record struct {
 	DAGName  string `json:"dagName"`
 	DAGRunID string `json:"dagRunId"`
 	StepName string `json:"stepName"`
-	// Project names the DAG run's project, so a sweep reads the run's
-	// status from that project's runs.
-	Project string `json:"project,omitempty"`
+	// Namespace names the DAG run's namespace, so a sweep reads the run's
+	// status from that namespace's runs. Its key keeps the name that earlier
+	// releases stored.
+	Namespace string `json:"project,omitempty"`
 	// Library reports that the run is a run of a library DAG, which the
-	// project keeps apart from its own runs.
+	// namespace keeps apart from its own runs.
 	Library bool `json:"library,omitempty"`
 	// Generation is the agent-session generation that owns the browser.
 	Generation int   `json:"generation"`

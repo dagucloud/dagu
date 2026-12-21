@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -162,6 +163,7 @@ func registerClosingExecutor(t *testing.T) (string, *closingExecutor) {
 // as executors such as dag.run do.
 type reportedStatusExecutor struct {
 	status ir.NodeStatus
+	err    error
 }
 
 func (reportedStatusExecutor) SetStdout(io.Writer) {}
@@ -173,17 +175,25 @@ func (reportedStatusExecutor) Run(context.Context) error { return nil }
 func (reportedStatusExecutor) Kill(os.Signal) error { return nil }
 
 func (e reportedStatusExecutor) DetermineNodeStatus() (ir.NodeStatus, error) {
-	return e.status, nil
+	return e.status, e.err
 }
 
 func registerReportedStatusExecutor(t *testing.T, status ir.NodeStatus) string {
+	t.Helper()
+
+	return registerReportedResultExecutor(t, status, nil)
+}
+
+// registerReportedResultExecutor registers an executor that reports status
+// and err as its result.
+func registerReportedResultExecutor(t *testing.T, status ir.NodeStatus, err error) string {
 	t.Helper()
 
 	executorType := "test-reported-status-" + uuid.Must(uuid.NewV7()).String()
 	runtimeexec.RegisterExecutor(
 		executorType,
 		func(context.Context, ir.Step) (runtimeexec.Executor, error) {
-			return reportedStatusExecutor{status: status}, nil
+			return reportedStatusExecutor{status: status, err: err}, nil
 		},
 		nil,
 		registry.ExecutorCapabilities{},
@@ -824,6 +834,302 @@ func TestRunner(t *testing.T) {
 		// 1, 2 should be executed even though 1 failed
 		result.assertNodeStatus(t, "1", ir.NodeSucceeded)
 		result.assertNodeStatus(t, "2", ir.NodeSucceeded)
+	})
+	t.Run("FailOnExitCode", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+
+		// 1 (exit code 0, failed by fail_on) -> 2
+		plan := r.newPlan(t,
+			newStep("1",
+				withCommand("true"),
+				withFailOn(ir.FailOn{ExitCode: []int{0}}),
+			),
+			successStep("2", "1"),
+		)
+
+		result := plan.assertRun(t, ir.Failed)
+
+		result.assertNodeStatus(t, "1", ir.NodeFailed)
+		result.assertNodeStatus(t, "2", ir.NodeAborted)
+		node := result.nodeByName(t, "1")
+		require.ErrorContains(t, node.State().Error, "fail_on.exit_code")
+		require.Equal(t, 0, node.State().ExitCode)
+	})
+	t.Run("FailOnOutput", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+
+		plan := r.newPlan(t,
+			newStep("1",
+				withCommand("echo FATAL: disk full"),
+				withFailOn(ir.FailOn{Output: []string{"re:^FATAL"}}),
+			),
+		)
+
+		result := plan.assertRun(t, ir.Failed)
+
+		result.assertNodeStatus(t, "1", ir.NodeFailed)
+		require.ErrorContains(t, result.nodeByName(t, "1").State().Error, "fail_on.output")
+	})
+	t.Run("FailOnNoMatch", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+
+		plan := r.newPlan(t,
+			newStep("1",
+				withCommand("echo all good"),
+				withFailOn(ir.FailOn{Output: []string{"FATAL"}}),
+			),
+		)
+
+		result := plan.assertRun(t, ir.Succeeded)
+
+		result.assertNodeStatus(t, "1", ir.NodeSucceeded)
+	})
+	t.Run("FailOnContinueOnFailure", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+
+		// A step failed by fail_on is a failed step, so continue_on applies.
+		plan := r.newPlan(t,
+			newStep("1",
+				withCommand("true"),
+				withFailOn(ir.FailOn{ExitCode: []int{0}}),
+				withContinueOn(ir.ContinueOn{Failure: true}),
+			),
+			successStep("2", "1"),
+		)
+
+		result := plan.assertRun(t, ir.PartiallySucceeded)
+
+		result.assertNodeStatus(t, "1", ir.NodeFailed)
+		result.assertNodeStatus(t, "2", ir.NodeSucceeded)
+	})
+	t.Run("FailOnOutputRetry", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+		testFile := path.Join(t.TempDir(), "testfile.txt")
+
+		// The first attempt prints FATAL and is retried. The retry reads only
+		// its own output, so the FATAL left in the log does not fail it.
+		plan := r.newPlan(t,
+			newStep("1",
+				withScript(func() string {
+					if windowsShellTest() {
+						return fmt.Sprintf(`
+							if (-not (Test-Path %s)) {
+								%s
+								Write-Output "FATAL"
+							}
+							exit 0
+						`, test.PowerShellQuote(testFile), createEmptyFileCommand(testFile))
+					}
+					return fmt.Sprintf(`
+						if [ ! -f %s ]; then
+							%s
+							echo FATAL
+						fi
+						exit 0
+					`, test.PosixQuote(testFile), createEmptyFileCommand(testFile))
+				}()),
+				withFailOn(ir.FailOn{Output: []string{"FATAL"}}),
+				withRetryPolicy(1, time.Millisecond*50),
+			),
+		)
+
+		result := plan.assertRun(t, ir.Succeeded)
+
+		result.assertNodeStatus(t, "1", ir.NodeSucceeded)
+		require.Equal(t, 1, result.nodeByName(t, "1").State().RetryCount)
+	})
+	t.Run("FailOnOutputStderr", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+
+		plan := r.newPlan(t,
+			newStep("1",
+				withCommand(test.JoinShellCommands(test.Stderr("FATAL"), "exit 0")),
+				withFailOn(ir.FailOn{Output: []string{"FATAL"}}),
+			),
+		)
+
+		result := plan.assertRun(t, ir.Failed)
+
+		result.assertNodeStatus(t, "1", ir.NodeFailed)
+		require.ErrorContains(t, result.nodeByName(t, "1").State().Error, "fail_on.output")
+	})
+	t.Run("FailOnReportedStatus", func(t *testing.T) {
+		t.Parallel()
+
+		// An executor that reports success, as dag.run does, or that leaves
+		// it to the runner by reporting the step still running, as agent.run
+		// does, does not undo the failure.
+		for _, status := range []ir.NodeStatus{ir.NodeSucceeded, ir.NodeRunning} {
+			t.Run(status.String(), func(t *testing.T) {
+				t.Parallel()
+				r := setupRunner(t)
+
+				plan := r.newPlan(t,
+					newStep("1",
+						withExecutorType(registerReportedStatusExecutor(t, status)),
+						withFailOn(ir.FailOn{ExitCode: []int{0}}),
+					),
+				)
+
+				result := plan.assertRun(t, ir.Failed)
+
+				result.assertNodeStatus(t, "1", ir.NodeFailed)
+			})
+		}
+	})
+	t.Run("FailOnRetryExitCodes", func(t *testing.T) {
+		t.Parallel()
+
+		for _, tc := range []struct {
+			name      string
+			exitCodes []int
+			retries   int
+		}{
+			{name: "Unfiltered", retries: 1},
+			{name: "ListsZero", exitCodes: []int{0}, retries: 1},
+			{name: "OmitsZero", exitCodes: []int{1}, retries: 0},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				r := setupRunner(t)
+
+				plan := r.newPlan(t,
+					newStep("1",
+						withCommand("true"),
+						withFailOn(ir.FailOn{ExitCode: []int{0}}),
+						withRetryPolicy(1, 0),
+						func(step *ir.Step) { step.RetryPolicy.ExitCodes = tc.exitCodes },
+					),
+				)
+
+				result := plan.assertRun(t, ir.Failed)
+
+				require.Equal(t, tc.retries, result.nodeByName(t, "1").State().RetryCount)
+			})
+		}
+	})
+	t.Run("FailOnReportedResult", func(t *testing.T) {
+		t.Parallel()
+
+		// fail_on judges only a result that its executor reports as a
+		// success. A dag.run child that waits for approval, whose
+		// precondition is not met, or that fails unsettled keeps its result,
+		// and the unsettled failure is not retried.
+		for _, tc := range []struct {
+			name    string
+			status  ir.NodeStatus
+			err     error
+			wantRun ir.Status
+		}{
+			{name: "Waiting", status: ir.NodeWaiting, wantRun: ir.Waiting},
+			{name: "Skipped", status: ir.NodeSkipped, wantRun: ir.Succeeded},
+			{name: "UnsettledFailure", status: ir.NodeFailed, err: runtimeexec.Unsettled(errors.New("child run rejected")), wantRun: ir.Failed},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				r := setupRunner(t)
+
+				plan := r.newPlan(t,
+					newStep("1",
+						withExecutorType(registerReportedResultExecutor(t, tc.status, tc.err)),
+						withFailOn(ir.FailOn{ExitCode: []int{0}}),
+						withRetryPolicy(1, 0),
+					),
+				)
+
+				result := plan.assertRun(t, tc.wantRun)
+
+				result.assertNodeStatus(t, "1", tc.status)
+				require.Zero(t, result.nodeByName(t, "1").State().RetryCount)
+			})
+		}
+	})
+	t.Run("FailOnOutputCaptureError", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+
+		// The output variable overflows max_output_size after fail_on matched.
+		// The retry still sees the fail_on failure and its exit code 0.
+		plan := r.newPlan(t,
+			newStep("1",
+				withScript(test.ForOS(
+					"echo FATAL; for i in $(seq 1 40); do echo xxxxxxxx; done",
+					"Write-Output FATAL; 1..40 | ForEach-Object { Write-Output xxxxxxxx }",
+				)),
+				func(step *ir.Step) { step.Output = "RESULT" },
+				withFailOn(ir.FailOn{Output: []string{"FATAL"}}),
+				withRetryPolicy(1, 0),
+				func(step *ir.Step) { step.RetryPolicy.ExitCodes = []int{0} },
+			),
+		)
+		plan.maxOutputSize = 64
+
+		result := plan.assertRun(t, ir.Failed)
+
+		require.Equal(t, 1, result.nodeByName(t, "1").State().RetryCount)
+	})
+	t.Run("FailOnStreamedLogs", func(t *testing.T) {
+		t.Parallel()
+
+		// A step whose logs stream to a coordinator, as on a worker, keeps no
+		// local log, and its output is still matched.
+		for _, tc := range []struct {
+			name   string
+			output string
+			want   ir.Status
+		}{
+			{name: "Match", output: "FATAL", want: ir.Failed},
+			{name: "NoMatch", output: "all good", want: ir.Succeeded},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				r := setupRunner(t)
+
+				plan := r.newPlan(t,
+					newStep("1",
+						withCommand("echo "+tc.output),
+						withFailOn(ir.FailOn{Output: []string{"FATAL"}}),
+					),
+				)
+				plan.contextOpts = []runtime.ContextOption{runtime.WithLogWriterFactory(&closeTrackingLogWriterFactory{})}
+
+				result := plan.assertRun(t, tc.want)
+
+				if tc.want == ir.Failed {
+					require.ErrorContains(t, result.nodeByName(t, "1").State().Error, "output matched fail_on.output")
+				}
+			})
+		}
+	})
+	t.Run("FailOnNodes", func(t *testing.T) {
+		t.Parallel()
+		r := setupRunner(t)
+		r.Context = runtimeexec.WithSubWorkflowRunner(r.Context, &childRuns{})
+
+		// A step with nodes leaves fail_on to the child run of each node, so
+		// the summary it writes of its nodes, with a "failed" count, is not
+		// matched.
+		step := newStep("rollout",
+			withCommand("./deploy.sh"),
+			withNodes("web"),
+			withFailOn(ir.FailOn{Output: []string{"failed"}}),
+		)
+		plan := r.newPlan(t, step)
+		plan.steps = []ir.Step{step}
+		plan.contextOpts = []runtime.ContextOption{
+			runtime.WithRootDAGRun(runtime.NewDAGRunRef("test_dag", r.cfg.DAGRunID)),
+			runtime.WithNodeSelector(webNodes{}),
+		}
+
+		result := plan.assertRun(t, ir.Succeeded)
+
+		require.Contains(t, readLog(t, result.nodeByName(t, "rollout").GetStdout()), `"failed"`)
 	})
 	t.Run("Cancel", func(t *testing.T) {
 		t.Parallel()
@@ -2408,6 +2714,68 @@ func TestRunner(t *testing.T) {
 		output, ok := node.NodeData().State.OutputVariables.Load("RESULT")
 		require.True(t, ok, "output variable not found")
 		require.Equal(t, "RESULT=output_attempt_3_success", output, "expected final output, got %q", output)
+	})
+	t.Run("RetryStructuredOutput", func(t *testing.T) {
+		t.Parallel()
+		// The first attempt writes "boom" to stdout and stderr and fails. The
+		// retry writes {"attempt":"2"}, which alone must be published.
+		const (
+			failCommand = iota
+			failOutputFile
+			failDecode // the only failure that reads the output
+		)
+		stdoutJSON := ir.StepOutputEntry{From: ir.StepOutputSourceStdout, Decode: ir.StepOutputDecodeJSON, Select: ".attempt"}
+		stderrJSON := ir.StepOutputEntry{From: ir.StepOutputSourceStderr, Decode: ir.StepOutputDecodeJSON, Select: ".attempt"}
+		for _, tc := range []struct {
+			name  string
+			entry ir.StepOutputEntry
+			fail  int
+			want  string
+		}{
+			{name: "StdoutJSON", entry: stdoutJSON, fail: failCommand, want: `{"result":"2"}`},
+			{name: "StdoutText", entry: ir.StepOutputEntry{From: ir.StepOutputSourceStdout}, fail: failCommand, want: `{"result":"{\"attempt\":\"2\"}"}`},
+			{name: "StderrText", entry: ir.StepOutputEntry{From: ir.StepOutputSourceStderr}, fail: failCommand, want: `{"result":"{\"attempt\":\"2\"}"}`},
+			{name: "InvalidOutputFile", entry: stdoutJSON, fail: failOutputFile, want: `{"result":"2"}`},
+			{name: "StdoutDecodeFails", entry: stdoutJSON, fail: failDecode, want: `{"result":"2"}`},
+			{name: "StderrDecodeFails", entry: stderrJSON, fail: failDecode, want: `{"result":"2"}`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				r := setupRunner(t)
+				attempt := 0
+				executorType := registerDeclaredOutputExecutor(t, func(ctx context.Context, e *declaredOutputExecutor) error {
+					out := io.MultiWriter(e.stdout, e.stderr)
+					attempt++
+					if attempt > 1 {
+						_, err := fmt.Fprintf(out, `{"attempt":"%d"}`, attempt)
+						return err
+					}
+					if _, err := fmt.Fprintln(out, "boom"); err != nil {
+						return err
+					}
+					switch tc.fail {
+					case failOutputFile:
+						return os.WriteFile(outputFilePathFromContext(t, ctx), []byte("invalid"), 0o600)
+					case failDecode:
+						return nil
+					default:
+						return errors.New("first attempt failed")
+					}
+				})
+				plan := r.newPlan(t, newStep("flaky",
+					withExecutorType(executorType), withRetryPolicy(1, time.Millisecond),
+					func(step *ir.Step) {
+						step.StructuredOutput = map[string]ir.StepOutputEntry{"result": tc.entry}
+					},
+				))
+
+				result := plan.assertRun(t, ir.Succeeded)
+				state := result.nodeByName(t, "flaky").State()
+				require.Equal(t, 1, state.RetryCount)
+				require.NotNil(t, state.OutputValue)
+				assert.JSONEq(t, tc.want, *state.OutputValue)
+			})
+		}
 	})
 	t.Run("FailedStepWithOutputCapture", func(t *testing.T) {
 		t.Parallel()
@@ -5291,6 +5659,116 @@ func TestRunner_ChatMessagesHandler(t *testing.T) {
 
 }
 
+// A turn of a chat step continues the step's stored messages and leaves the
+// step waiting. A turn that cannot read or save them fails the step and keeps
+// the message it answers, and a chat step does not run on a worker.
+func TestRunner_ChatStep(t *testing.T) {
+	t.Parallel()
+
+	earlier := []ir.LLMMessage{
+		{Role: ir.LLMRoleUser, Content: "Propose a plan."},
+		{Role: ir.LLMRoleAssistant, Content: "Plan A."},
+	}
+	message := &ir.ChatMessage{Content: "Take plan B."}
+	answered := func(prompt string) []ir.LLMMessage {
+		return append(slices.Clone(earlier),
+			ir.LLMMessage{Role: ir.LLMRoleUser, Content: prompt},
+			ir.LLMMessage{Role: ir.LLMRoleAssistant, Content: "test response"},
+		)
+	}
+	for _, tc := range []struct {
+		name         string
+		message      *ir.ChatMessage
+		readErr      error
+		readFailures int
+		retries      int
+		writeErr     error
+		workerID     string
+		status       ir.NodeStatus
+		pending      bool
+		stored       []ir.LLMMessage
+	}{
+		// A message turn answers the message after the earlier messages.
+		{name: "message", message: message, status: ir.NodeWaiting, stored: answered("Take plan B.")},
+		// A retry with no message runs the prompt again in the conversation.
+		{name: "retry", status: ir.NodeWaiting, stored: answered("test message")},
+		{name: "read error", message: message, readErr: errors.New("read"), status: ir.NodeFailed, pending: true, stored: earlier},
+		// A retry of the turn reads the earlier messages again.
+		{name: "read error retried", message: message, readFailures: 1, retries: 1, status: ir.NodeWaiting, stored: answered("Take plan B.")},
+		{name: "write error", message: message, writeErr: errors.New("write"), status: ir.NodeFailed, pending: true, stored: earlier},
+		{name: "on a worker", message: message, workerID: "worker-1", status: ir.NodeFailed, pending: true, stored: earlier},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			handler := newMockMessagesHandler()
+			handler.messages["plan"] = earlier
+			handler.readErr, handler.readFailures, handler.writeErr = tc.readErr, tc.readFailures, tc.writeErr
+			r := setupRunner(t, withMessagesHandler(handler))
+
+			step := newStep("plan", withExecutorType(chat.MockExecutorType), withRetryPolicy(tc.retries, 0))
+			step.Chat = true
+			plan := r.newPlan(t, step, successStep("after", "plan"))
+			if tc.workerID != "" {
+				plan.contextOpts = append(plan.contextOpts, runtime.WithWorkerID(tc.workerID))
+			}
+			node := plan.GetNodeByName("plan")
+			node.SetChat(&ir.NodeChat{Message: tc.message})
+
+			runStatus, after := ir.Waiting, ir.NodeNotStarted
+			if tc.status == ir.NodeFailed {
+				runStatus, after = ir.Failed, ir.NodeAborted
+			}
+			result := plan.assertRun(t, runStatus)
+			result.assertNodeStatus(t, "plan", tc.status)
+			result.assertNodeStatus(t, "after", after)
+			assert.Equal(t, tc.pending, node.State().Chat.PendingMessage() != nil)
+			assert.Equal(t, tc.stored, handler.messages["plan"])
+		})
+	}
+}
+
+// continue_on.mark_success does not promote a chat turn whose messages were
+// not saved: the step fails and keeps the message it answers.
+func TestRunner_ChatStepMarkSuccess(t *testing.T) {
+	t.Parallel()
+
+	handler := newMockMessagesHandler()
+	handler.writeErr = errors.New("write")
+	r := setupRunner(t, withMessagesHandler(handler))
+
+	step := newStep("plan", withExecutorType(chat.MockExecutorType),
+		withContinueOn(ir.ContinueOn{Failure: true, MarkSuccess: true}))
+	step.Chat = true
+	plan := r.newPlan(t, step)
+	node := plan.GetNodeByName("plan")
+	node.SetChat(&ir.NodeChat{Message: &ir.ChatMessage{Content: "Take plan B."}})
+
+	result := plan.assertRun(t, ir.Failed)
+	result.assertNodeStatus(t, "plan", ir.NodeFailed)
+	assert.NotNil(t, node.State().Chat.PendingMessage())
+}
+
+// A retry of a chat step keeps the message that its failed turn answered.
+func TestRetryKeepsChatMessage(t *testing.T) {
+	t.Parallel()
+
+	step := newStep("plan", withExecutorType(chat.MockExecutorType))
+	step.Chat = true
+	dag := &ir.DAG{Name: "test_dag", Steps: []ir.Step{step}}
+	message := &ir.ChatMessage{Content: "Take plan B.", By: "alice"}
+
+	plan, err := runtime.CreateRetryPlan(context.Background(), dag, runtime.NewNode(step, runtime.NodeState{
+		Status: ir.NodeFailed,
+		Chat:   &ir.NodeChat{Message: message},
+	}))
+	require.NoError(t, err)
+
+	node := plan.GetNodeByName("plan")
+	assert.Equal(t, ir.NodeNotStarted, node.State().Status)
+	assert.Equal(t, message, node.State().Chat.PendingMessage())
+}
+
 func TestSetupPushBackConversation(t *testing.T) {
 	t.Parallel()
 
@@ -5329,7 +5807,7 @@ func TestSetupPushBackConversation(t *testing.T) {
 		require.Len(t, msgs, 1)
 		assert.Equal(t, "dep message", msgs[0].Content)
 
-		r.runner.SetupPushBackConversation(ctx, node)
+		require.NoError(t, r.runner.SetupPushBackConversation(ctx, node))
 		msgs = node.GetChatMessages()
 		require.Len(t, msgs, 3)
 		assert.Equal(t, "be concise", msgs[0].Content)
@@ -5357,7 +5835,7 @@ func TestSetupPushBackConversation(t *testing.T) {
 		// ApprovalIteration is 0 (default) — no push-back
 
 		ctx := context.Background()
-		r.runner.SetupPushBackConversation(ctx, node)
+		require.NoError(t, r.runner.SetupPushBackConversation(ctx, node))
 
 		// Should not load any messages.
 		msgs := node.GetChatMessages()
@@ -5384,7 +5862,7 @@ func TestSetupPushBackConversation(t *testing.T) {
 		node.SetApprovalIteration(1)
 
 		ctx := context.Background()
-		r.runner.SetupPushBackConversation(ctx, node)
+		require.NoError(t, r.runner.SetupPushBackConversation(ctx, node))
 
 		msgs := node.GetChatMessages()
 		assert.Empty(t, msgs)
@@ -5410,7 +5888,7 @@ func TestSetupPushBackConversation(t *testing.T) {
 		node.SetApprovalIteration(1)
 
 		ctx := context.Background()
-		r.runner.SetupPushBackConversation(ctx, node)
+		require.NoError(t, r.runner.SetupPushBackConversation(ctx, node))
 
 		msgs := node.GetChatMessages()
 		require.Len(t, msgs, 2)
@@ -5437,7 +5915,7 @@ func TestSetupPushBackConversation(t *testing.T) {
 
 		ctx := context.Background()
 		// Should not panic on read error.
-		r.runner.SetupPushBackConversation(ctx, node)
+		require.NoError(t, r.runner.SetupPushBackConversation(ctx, node))
 
 		msgs := node.GetChatMessages()
 		assert.Empty(t, msgs)

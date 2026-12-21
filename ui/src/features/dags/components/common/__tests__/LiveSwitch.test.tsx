@@ -5,7 +5,7 @@ import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import LiveSwitch from '../LiveSwitch';
 
-// Whether the user may run DAGs in the project.
+// Whether the user may run DAGs in the namespace.
 const execute = vi.hoisted(() => ({ allowed: true }));
 
 vi.mock('@/contexts/AuthContext', () => ({
@@ -25,7 +25,7 @@ beforeEach(() => {
 });
 
 describe('LiveSwitch', () => {
-  // Suspending a schedule takes the operator role in the project.
+  // Suspending a schedule takes the operator role in the namespace.
   it('is read-only to a user who cannot run the DAG', () => {
     execute.allowed = false;
     render(

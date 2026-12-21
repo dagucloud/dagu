@@ -41,26 +41,26 @@ type ConnectionChange struct {
 
 // ConnectionName names a connection.
 type ConnectionName struct {
-	// Project is the project that owns the connection, empty for the
+	// Namespace is the namespace that owns the connection, empty for the
 	// notification connection. It keeps the JSON name of earlier events.
-	Project string `json:"workspace,omitempty"`
-	Name    string `json:"name"`
+	Namespace string `json:"workspace,omitempty"`
+	Name      string `json:"name"`
 	// Notification marks the notification connection, which belongs to no
-	// project.
+	// namespace.
 	Notification bool `json:"notification,omitempty"`
 }
 
 // notificationKeyScope keys the notification connection. It is no
-// project name, so no other connection shares its keys.
+// namespace name, so no other connection shares its keys.
 const notificationKeyScope = ".notification"
 
-// Key identifies the connection among every connection: project/name, or
+// Key identifies the connection among every connection: namespace/name, or
 // .notification/name for the notification connection.
 func (n ConnectionName) Key() string {
 	if n.Notification {
 		return notificationKeyScope + "/" + n.Name
 	}
-	return n.Project + "/" + n.Name
+	return n.Namespace + "/" + n.Name
 }
 
 // NotificationReader reads the events that notifications report: DAG-run

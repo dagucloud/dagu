@@ -444,7 +444,7 @@ describe.skipIf(!realSchema)('ParametersSection connection field', () => {
     const issue: ValidationIssue = {
       severity: ValidationIssueSeverity.warning,
       source: ValidationIssueSource.connection,
-      message: 'connection "gone" is not in project "ops"',
+      message: 'connection "gone" is not in namespace "ops"',
       fieldPath: 'steps[0].with.connection',
     };
     setup(step('gone'), {

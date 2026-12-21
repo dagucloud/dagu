@@ -68,11 +68,11 @@ func (s *ServerStores) connectionLocks(dirName string) *connectionLocks {
 }
 
 func (l *connectionLocks) TryLock(ctx context.Context, key connection.Key) (connection.Lock, error) {
-	return l.tryLock(ctx, key.Project+"/"+key.Name)
+	return l.tryLock(ctx, key.Namespace+"/"+key.Name)
 }
 
 func (l *connectionLocks) WaitUnlocked(ctx context.Context, key connection.Key) error {
-	return l.waitUnlocked(ctx, key.Project+"/"+key.Name)
+	return l.waitUnlocked(ctx, key.Namespace+"/"+key.Name)
 }
 
 func (l *connectionLocks) StaleThreshold() time.Duration {
@@ -87,10 +87,10 @@ func (l catalogLocks) WaitUnlocked(ctx context.Context, key connection.Key, serv
 	return l.locks.waitUnlocked(ctx, catalogLockID(key, service))
 }
 
-// catalogLockID separates its parts with "/", which no project,
+// catalogLockID separates its parts with "/", which no namespace,
 // connection, or service name holds.
 func catalogLockID(key connection.Key, service string) string {
-	return key.Project + "/" + key.Name + "/" + service
+	return key.Namespace + "/" + key.Name + "/" + service
 }
 
 func (l *connectionLocks) tryLock(ctx context.Context, id string) (connection.Lock, error) {

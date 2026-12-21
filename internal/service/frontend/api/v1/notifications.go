@@ -110,7 +110,7 @@ func (a *API) ListNotificationRoutes(ctx context.Context, _ api.ListNotification
 	}, nil
 }
 
-func (a *API) GetProjectNotificationRoutes(ctx context.Context, _ api.GetProjectNotificationRoutesRequestObject) (api.GetProjectNotificationRoutesResponseObject, error) {
+func (a *API) GetNamespaceNotificationRoutes(ctx context.Context, _ api.GetNamespaceNotificationRoutesRequestObject) (api.GetNamespaceNotificationRoutesResponseObject, error) {
 	if err := a.requireNotificationManagement(ctx); err != nil {
 		return nil, err
 	}
@@ -118,10 +118,10 @@ func (a *API) GetProjectNotificationRoutes(ctx context.Context, _ api.GetProject
 	if err != nil {
 		return nil, err
 	}
-	return api.GetProjectNotificationRoutes200JSONResponse(toAPINotificationRouteSet(routeSet)), nil
+	return api.GetNamespaceNotificationRoutes200JSONResponse(toAPINotificationRouteSet(routeSet)), nil
 }
 
-func (a *API) UpdateProjectNotificationRoutes(ctx context.Context, request api.UpdateProjectNotificationRoutesRequestObject) (api.UpdateProjectNotificationRoutesResponseObject, error) {
+func (a *API) UpdateNamespaceNotificationRoutes(ctx context.Context, request api.UpdateNamespaceNotificationRoutesRequestObject) (api.UpdateNamespaceNotificationRoutesResponseObject, error) {
 	if err := a.requireNotificationManagement(ctx); err != nil {
 		return nil, err
 	}
@@ -144,7 +144,7 @@ func (a *API) UpdateProjectNotificationRoutes(ctx context.Context, request api.U
 		"scope":  saved.Scope,
 		"routes": len(saved.Routes),
 	})
-	return api.UpdateProjectNotificationRoutes200JSONResponse(toAPINotificationRouteSet(saved)), nil
+	return api.UpdateNamespaceNotificationRoutes200JSONResponse(toAPINotificationRouteSet(saved)), nil
 }
 
 func (a *API) ListNotificationChannels(ctx context.Context, _ api.ListNotificationChannelsRequestObject) (api.ListNotificationChannelsResponseObject, error) {
@@ -255,9 +255,9 @@ func (a *API) DeleteNotificationChannel(ctx context.Context, request api.DeleteN
 	if err := a.requireChannelManagement(ctx); err != nil {
 		return nil, err
 	}
-	err := a.checkProjects(ctx, notificationmodel.ErrChannelInUse, func(ctx context.Context, target *API) error {
+	err := a.checkNamespaces(ctx, notificationmodel.ErrChannelInUse, func(ctx context.Context, target *API) error {
 		if target.notificationService == nil {
-			return errProjectSettingsUnreadable
+			return errNamespaceSettingsUnreadable
 		}
 		return target.notificationService.CheckChannelUnused(ctx, request.ChannelId)
 	})

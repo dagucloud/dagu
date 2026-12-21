@@ -1153,7 +1153,7 @@ describe('DagsPage', () => {
     expect(listMutateMock).toHaveBeenCalledTimes(reloadsBefore + 1);
   });
 
-  // The role in the project decides edits and pins of every workflow.
+  // The role in the namespace decides edits and pins of every workflow.
   it('checks edit and pin permission against the write role', () => {
     permissions.write = false;
     onTestFinished(() => {
@@ -1280,6 +1280,22 @@ describe('DagsPage', () => {
             page: 2,
             perPage: 200,
           }),
+        },
+      })
+    );
+  });
+
+  it('reads the missed slots of the listed workflows on the selected node', async () => {
+    renderPage();
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(clientGetMock).toHaveBeenCalledWith(
+      '/dag-list-missed-slots',
+      expect.objectContaining({
+        params: {
+          query: { fileName: ['demo.yaml'], remoteNode: 'remote-a' },
         },
       })
     );

@@ -5,7 +5,8 @@ package sshconn
 
 import (
 	"fmt"
-	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 )
 
 // DefaultShell runs a remote script when neither the connection nor the step
@@ -13,12 +14,14 @@ import (
 const DefaultShell = "/bin/sh"
 
 // ShellCommand returns the command that starts shell with args on the
-// server, which then reads its script from stdin.
+// server, which then reads its script from stdin. shell is a command line in
+// the syntax of the server's shell, such as "bash -e", and is sent as written.
+// Each of args reaches the shell as one argument.
 func ShellCommand(shell string, args []string) string {
 	if len(args) == 0 {
 		return shell
 	}
-	return shell + " " + strings.Join(args, " ")
+	return shell + " " + cmdutil.ShellQuoteArgs(args)
 }
 
 // Script wraps body in a function, so the shell reads the whole script before

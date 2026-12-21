@@ -46,15 +46,15 @@ func (t reportTime) MarshalJSON() ([]byte, error) {
 // activeRun is a top-level DAG-run attempt in progress: queued, running, or
 // waiting.
 type activeRun struct {
-	// Project is zero in a report of protocol 2.
-	Project     reportedProject `json:"project,omitzero"`
-	Workflow    string          `json:"workflow"`
-	DAGRunID    string          `json:"dag_run_id"`
-	AttemptID   string          `json:"attempt_id"`
-	Status      string          `json:"status"`
-	TriggerType string          `json:"trigger_type"`
-	QueuedAt    reportTime      `json:"queued_at"`
-	StartedAt   reportTime      `json:"started_at"`
+	// Namespace is zero in a report of protocol 2.
+	Namespace   reportedNamespace `json:"namespace,omitzero"`
+	Workflow    string            `json:"workflow"`
+	DAGRunID    string            `json:"dag_run_id"`
+	AttemptID   string            `json:"attempt_id"`
+	Status      string            `json:"status"`
+	TriggerType string            `json:"trigger_type"`
+	QueuedAt    reportTime        `json:"queued_at"`
+	StartedAt   reportTime        `json:"started_at"`
 }
 
 func newActiveRun(status *ir.DAGRunStatus) activeRun {
@@ -71,7 +71,7 @@ func newActiveRun(status *ir.DAGRunStatus) activeRun {
 
 // key identifies the DAG run. A run has one attempt in progress at a time.
 func (r activeRun) key() string {
-	return r.Project.ID + "\x00" + r.Workflow + "\x00" + r.DAGRunID
+	return r.Namespace.ID + "\x00" + r.Workflow + "\x00" + r.DAGRunID
 }
 
 // since is when the run started, or was queued if it has not started.
@@ -109,12 +109,12 @@ type runChange struct {
 type activeSet map[string]activeRun
 
 // addStatuses adds the reportable runs in progress among statuses, which
-// are runs of project.
-func (s activeSet) addStatuses(statuses []*ir.DAGRunStatus, project reportedProject) {
+// are runs of namespace.
+func (s activeSet) addStatuses(statuses []*ir.DAGRunStatus, namespace reportedNamespace) {
 	for _, status := range statuses {
 		if status.Status.IsActive() && reportable(status) {
 			run := newActiveRun(status)
-			run.Project = project
+			run.Namespace = namespace
 			s.apply(runChange{run: run})
 		}
 	}
@@ -146,14 +146,14 @@ func (s activeSet) with(changes []runChange) activeSet {
 	return next
 }
 
-// following returns s with the runs of the projects in sources alone, each
-// naming its project as sources do, and reports whether that changed s. An
+// following returns s with the runs of the namespaces in sources alone, each
+// naming its namespace as sources do, and reports whether that changed s. An
 // unknown set stays unknown.
 func (s activeSet) following(sources map[string]eventSource) (activeSet, bool) {
 	var next activeSet
 	for key, run := range s {
-		source, ok := sources[run.Project.ID]
-		if ok && run.Project == source.project {
+		source, ok := sources[run.Namespace.ID]
+		if ok && run.Namespace == source.namespace {
 			continue
 		}
 		if next == nil {
@@ -161,7 +161,7 @@ func (s activeSet) following(sources map[string]eventSource) (activeSet, bool) {
 		}
 		delete(next, key)
 		if ok {
-			run.Project = source.project
+			run.Namespace = source.namespace
 			next[run.key()] = run
 		}
 	}
@@ -182,18 +182,31 @@ func (s activeSet) list() []activeRun {
 			cmp.Compare(b.since(), a.since()),
 			cmp.Compare(a.Workflow, b.Workflow),
 			cmp.Compare(a.DAGRunID, b.DAGRunID),
-			cmp.Compare(a.Project.ID, b.Project.ID),
+			cmp.Compare(a.Namespace.ID, b.Namespace.ID),
 		)
 	})
 	return runs
 }
 
+// savedActiveRun is a run in progress as the reporter saves it. It repeats
+// the namespace under project, the key of releases with projects, so a
+// release on either side of the rename reads the run's namespace.
+type savedActiveRun struct {
+	activeRun
+	LegacyNamespace reportedNamespace `json:"project,omitzero"`
+}
+
 func (s activeSet) MarshalJSON() ([]byte, error) {
-	return json.Marshal(s.list())
+	runs := s.list()
+	saved := make([]savedActiveRun, len(runs))
+	for i, run := range runs {
+		saved[i] = savedActiveRun{activeRun: run, LegacyNamespace: run.Namespace}
+	}
+	return json.Marshal(saved)
 }
 
 func (s *activeSet) UnmarshalJSON(data []byte) error {
-	var runs []activeRun
+	var runs []savedActiveRun
 	if err := json.Unmarshal(data, &runs); err != nil {
 		return err
 	}
@@ -202,7 +215,11 @@ func (s *activeSet) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	set := make(activeSet, len(runs))
-	for _, run := range runs {
+	for _, saved := range runs {
+		run := saved.activeRun
+		if run.Namespace.ID == "" {
+			run.Namespace = saved.LegacyNamespace
+		}
 		set[run.key()] = run
 	}
 	*s = set

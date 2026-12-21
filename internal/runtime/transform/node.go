@@ -5,6 +5,7 @@ package transform
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
@@ -13,6 +14,32 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
+
+// RetryNodes restores attempt state using the DAG definition's step configuration.
+func RetryNodes(dag *ir.DAG, previous []*ir.Node) ([]*runtime.Node, error) {
+	steps := make(map[string]ir.Step, len(dag.Steps))
+	for _, step := range dag.Steps {
+		steps[step.Name] = step
+	}
+
+	nodes := make([]*runtime.Node, 0, len(previous))
+	for _, node := range previous {
+		if node == nil {
+			continue
+		}
+		step, ok := steps[node.Step.Name]
+		if !ok {
+			return nil, fmt.Errorf("%w: %s", runtime.ErrMissingNode, node.Step.Name)
+		}
+		// Carry the persisted human-task snapshot; the retry plan decides
+		// whether the task keeps it.
+		if step.HumanTask != nil && node.Step.HumanTask != nil {
+			step.HumanTask = node.Step.HumanTask
+		}
+		nodes = append(nodes, ToNodeWithStep(node, step))
+	}
+	return nodes, nil
+}
 
 // ToNode converts a persistence Node back to a runtime Node
 func ToNode(n *ir.Node) *runtime.Node {
@@ -54,6 +81,7 @@ func ToNodeWithStep(n *ir.Node, step ir.Step) *runtime.Node {
 		Continuous:             n.Continuous,
 		SkippedByRetry:         n.SkippedByRetry,
 		SkippedByNodeList:      n.SkippedByNodeList,
+		NotRoutedBy:            slices.Clone(n.NotRoutedBy),
 		RetryNodeRunsDir:       n.RetryNodeRunsDir,
 		Error:                  err,
 		Unsettled:              n.Unsettled,
@@ -93,6 +121,7 @@ func ToNodeWithStep(n *ir.Node, step ir.Step) *runtime.Node {
 		PushBackInputs:         n.PushBackInputs,
 		PushBackHistory:        dagrun.ClonePushBackHistory(n.PushBackHistory),
 		PushBackPreviousStdout: n.PushBackPreviousStdout,
+		Chat:                   n.Chat.Clone(),
 	})
 }
 
@@ -128,10 +157,12 @@ func newNode(node runtime.NodeData) *ir.Node {
 		Continuous:             node.State.Continuous,
 		SkippedByRetry:         node.State.SkippedByRetry,
 		SkippedByNodeList:      node.State.SkippedByNodeList,
+		NotRoutedBy:            slices.Clone(node.State.NotRoutedBy),
 		RetryNodeRunsDir:       node.State.RetryNodeRunsDir,
 		Error:                  errText,
 		Unsettled:              node.State.Unsettled || executor.IsUnsettled(node.State.Error),
 		StatusDetails:          append([]ir.NodeStatusDetail(nil), node.State.StatusDetails...),
+		ToolProgress:           slices.Clone(node.State.ToolProgress),
 		Build:                  node.State.Build,
 		SubRuns:                children,
 		SubRunsRepeated:        childrenRepeated,
@@ -144,7 +175,7 @@ func newNode(node runtime.NodeData) *ir.Node {
 		AgentState:             append([]byte(nil), node.State.AgentState...),
 		HumanTaskCompletedBy:   node.State.HumanTaskCompletedBy,
 		HumanTaskCompletedByID: node.State.HumanTaskCompletedByID,
-		ChatMessages:           node.State.ChatMessages,
+		ChatMessages:           statusChatMessages(node),
 		ToolDefinitions:        node.State.ToolDefinitions,
 		SkillDefinitions:       node.State.SkillDefinitions,
 		AgentSession:           ir.CloneAgentSession(node.State.AgentSession),
@@ -166,5 +197,17 @@ func newNode(node runtime.NodeData) *ir.Node {
 		PushBackInputs:         node.State.PushBackInputs,
 		PushBackHistory:        dagrun.ClonePushBackHistory(node.State.PushBackHistory),
 		PushBackPreviousStdout: node.State.PushBackPreviousStdout,
+		Chat:                   node.State.Chat.Clone(),
 	}
+}
+
+// statusChatMessages returns the messages that a status record of node holds.
+// A chat step runs on the server's host, whose messages store already keeps
+// its conversation, so its records leave out the conversation that grows with
+// every turn.
+func statusChatMessages(node runtime.NodeData) []ir.LLMMessage {
+	if node.Step.Chat {
+		return nil
+	}
+	return node.State.ChatMessages
 }

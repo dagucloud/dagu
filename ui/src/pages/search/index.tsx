@@ -11,7 +11,7 @@ import { useLocation, useSearchParams } from 'react-router-dom';
 import { ToggleButton, ToggleGroup } from '@/components/ui/toggle-group';
 import { components } from '@/api/v1/schema';
 import { AppBarContext } from '../../contexts/AppBarContext';
-import { useRequestProject } from '../../contexts/ProjectContext';
+import { useRequestNamespace } from '../../contexts/NamespaceContext';
 import { useSearchState } from '../../contexts/SearchStateContext';
 import Title from '@/components/ui/title';
 import { I18nText } from '@/i18n/I18nText';
@@ -22,6 +22,10 @@ type SearchScope = 'dags' | 'wiki';
 type DagResult = components['schemas']['DAGSearchPageItem'];
 type WikiPageResult = components['schemas']['WikiPageSearchPageItem'];
 type SearchPageResult = DagResult | WikiPageResult;
+
+// The refusal of a remote node that does not take the namespace parameter;
+// a release with projects names it project.
+const REFUSED_NAMESPACE = /does not take the (namespace|project) parameter/;
 
 type SearchFilters = {
   searchVal: string;
@@ -246,11 +250,9 @@ function CursorSearchFeed<T extends SearchPageResult>({
   const sentinelRef = useRef<HTMLDivElement>(null);
   // A node of an earlier version with projects on refuses the project
   // parameter on search; it searches its default project without it.
-  const [refusingNode, setRefusingNode] = React.useState<string | null>(
-    null
-  );
-  const projectRefused = refusingNode === remoteNode;
-  const project = useRequestProject();
+  const [refusingNode, setRefusingNode] = React.useState<string | null>(null);
+  const namespaceRefused = refusingNode === remoteNode;
+  const namespace = useRequestNamespace();
   const { data, error, isLoading, isValidating, setSize, mutate } = useInfinite(
     endpoint,
     (pageIndex, previousPage: SearchFeedPage | null) => {
@@ -267,12 +269,14 @@ function CursorSearchFeed<T extends SearchPageResult>({
             remoteNode,
             q: query,
             cursor: pageIndex === 0 ? undefined : previousPage?.nextCursor,
-            // The DAG and Wiki pages open the selected project's items, so
-            // the page searches that project alone, on this server and on
-            // remote nodes. A remote node with projects off ignores the
+            // The DAG and Wiki pages open the selected namespace's items, so
+            // the page searches that namespace alone, on this server and on
+            // remote nodes. A remote node with namespaces off ignores the
             // parameter; an older one refuses it and is asked again
-            // without it, which null asks for (see withProject).
-            project: projectRefused ? (null as never) : project || 'default',
+            // without it, which null asks for (see withNamespace).
+            namespace: namespaceRefused
+              ? (null as never)
+              : namespace || 'default',
           },
         },
       };
@@ -287,15 +291,13 @@ function CursorSearchFeed<T extends SearchPageResult>({
 
   useEffect(() => {
     if (
-      !projectRefused &&
+      !namespaceRefused &&
       error &&
-      getErrorMessage(error, '').includes(
-        'does not take the project parameter'
-      )
+      REFUSED_NAMESPACE.test(getErrorMessage(error, ''))
     ) {
       setRefusingNode(remoteNode);
     }
-  }, [error, projectRefused, remoteNode]);
+  }, [error, namespaceRefused, remoteNode]);
 
   const pages = (data ?? []) as SearchFeedPage[];
   const results = pages.flatMap((page) => page.results ?? []) as T[];

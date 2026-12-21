@@ -512,7 +512,7 @@ func (h *Handler) mcpStartWait() time.Duration {
 // pinned, the ID of the connection that its attempt started with, and gets
 // connection_changed once connName no longer resolves to it, before the
 // checks of the connection that now has the name. It returns ctx
-// addressing the attempt's project, or the refusal.
+// addressing the attempt's namespace, or the refusal.
 func (h *Handler) authorizeMCP(ctx context.Context, id relayIdentity, connName, pinned string) (context.Context, *mcpAuth, *coordinatorv1.MCPGatewayError) {
 	if !h.connectionsEnabled {
 		return ctx, nil, mcpRefusal(runctx.MCPConnectionForbidden,
@@ -528,7 +528,7 @@ func (h *Handler) authorizeMCP(ctx context.Context, id relayIdentity, connName, 
 	if err != nil {
 		return ctx, nil, mcpStatusRefusal(err)
 	}
-	if ctx, err = h.inProject(ctx, lease.Project); err != nil {
+	if ctx, err = h.inNamespace(ctx, lease.Namespace); err != nil {
 		return ctx, nil, mcpStatusRefusal(err)
 	}
 	attempt, dag, err := h.mcpAttempt(ctx, lease)
@@ -554,12 +554,12 @@ func (h *Handler) authorizeMCP(ctx context.Context, id relayIdentity, connName, 
 	if err := h.awaitMCPStep(ctx, auth); err != nil {
 		return ctx, nil, mcpStatusRefusal(err)
 	}
-	conn, err := h.connectionStore.Get(ctx, connection.Key{Project: h.connectionProject(ctx), Name: connName})
+	conn, err := h.connectionStore.Get(ctx, connection.Key{Namespace: h.connectionNamespace(ctx), Name: connName})
 	switch {
 	case pinned != "" && (errors.Is(err, connection.ErrNotFound) || err == nil && conn.ID != pinned):
 		return ctx, nil, mcpConnectionChanged(connName)
 	case errors.Is(err, connection.ErrNotFound):
-		return ctx, nil, mcpRefusal(runctx.MCPConnectionForbidden, "connection %q does not resolve in the run's project", connName)
+		return ctx, nil, mcpRefusal(runctx.MCPConnectionForbidden, "connection %q does not resolve in the run's namespace", connName)
 	case err != nil:
 		return ctx, nil, mcpRefusal(runctx.MCPUpstreamUnavailable, "connection %q cannot be read", connName)
 	case conn.Provider != connection.ProviderMCP:
@@ -581,7 +581,7 @@ func (h *Handler) authorizeMCP(ctx context.Context, id relayIdentity, connName, 
 // opens the run's latest attempt as a status report of its worker does,
 // once, and keeps it open for the later requests and reports.
 func (h *Handler) mcpAttempt(ctx context.Context, lease *dispatch.DAGRunLease) (dagrun.Attempt, *ir.DAG, error) {
-	if err := h.checkLeaseProject(ctx, lease); err != nil {
+	if err := h.checkLeaseNamespace(ctx, lease); err != nil {
 		return nil, nil, err
 	}
 	if attempt, dag := h.mcpAttempts.run(lease.AttemptKey); attempt != nil && attempt.ID() == lease.AttemptID {

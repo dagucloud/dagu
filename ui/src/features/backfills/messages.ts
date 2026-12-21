@@ -99,6 +99,8 @@ export const backfillMessages = defineMessages({
     'About {duration}': 'About {duration}',
     'Backfill running: {done} of {total} slots done':
       'Backfill running: {done} of {total} slots done',
+    '1 missed slot': '1 missed slot',
+    '{count} missed slots': '{count} missed slots',
     '{count} slots passed from {from} to {to} while {why}':
       '{count} slots passed from {from} to {to} while {why}',
     '1 slot passed at {at} while {why}': '1 slot passed at {at} while {why}',
@@ -106,6 +108,8 @@ export const backfillMessages = defineMessages({
     'the scheduler was paused': 'the scheduler was paused',
     'the scheduler was down': 'the scheduler was down',
     'this DAG could not run': 'this DAG could not run',
+    'The backfill notice was not dismissed.':
+      'The backfill notice was not dismissed.',
     'The missed slots were not dismissed.':
       'The missed slots were not dismissed.',
     'Please try again or check the server connection.':
@@ -256,6 +260,8 @@ export const backfillMessages = defineMessages({
     'About {duration}': '约 {duration}',
     'Backfill running: {done} of {total} slots done':
       '回填运行中：{total} 个时段中已完成 {done} 个',
+    '1 missed slot': '错过 1 个时段',
+    '{count} missed slots': '错过 {count} 个时段',
     '{count} slots passed from {from} to {to} while {why}':
       '{why}期间（{from} 至 {to}）错过了 {count} 个时段',
     '1 slot passed at {at} while {why}': '{why}期间错过了 {at} 的 1 个时段',
@@ -263,6 +269,7 @@ export const backfillMessages = defineMessages({
     'the scheduler was paused': '调度器暂停',
     'the scheduler was down': '调度器停止',
     'this DAG could not run': 'DAG 无法运行',
+    'The backfill notice was not dismissed.': '未能忽略回填通知。',
     'The missed slots were not dismissed.': '未能忽略错过的时间槽。',
     'Please try again or check the server connection.':
       '请重试，或检查与服务器的连接。',
@@ -410,6 +417,8 @@ export const backfillMessages = defineMessages({
     'About {duration}': '約 {duration}',
     'Backfill running: {done} of {total} slots done':
       'バックフィル実行中: {total} 件のスロットのうち {done} 件が完了',
+    '1 missed slot': '見逃したスロット 1 件',
+    '{count} missed slots': '見逃したスロット {count} 件',
     '{count} slots passed from {from} to {to} while {why}':
       '{why}（{from}〜{to}）に {count} スロットが過ぎました',
     '1 slot passed at {at} while {why}':
@@ -418,6 +427,8 @@ export const backfillMessages = defineMessages({
     'the scheduler was paused': 'スケジューラーの一時停止中',
     'the scheduler was down': 'スケジューラーの停止中',
     'this DAG could not run': 'DAG が実行できない間',
+    'The backfill notice was not dismissed.':
+      'バックフィルの通知を非表示にできませんでした。',
     'The missed slots were not dismissed.':
       '見逃したスロットを非表示にできませんでした。',
     'Please try again or check the server connection.':
@@ -575,6 +586,8 @@ export const backfillMessages = defineMessages({
     'About {duration}': 'Etwa {duration}',
     'Backfill running: {done} of {total} slots done':
       'Nachholen läuft: {done} von {total} Terminen erledigt',
+    '1 missed slot': '1 verpasster Termin',
+    '{count} missed slots': '{count} verpasste Termine',
     '{count} slots passed from {from} to {to} while {why}':
       '{count} Termine verstrichen von {from} bis {to}, während {why}',
     '1 slot passed at {at} while {why}':
@@ -583,6 +596,8 @@ export const backfillMessages = defineMessages({
     'the scheduler was paused': 'der Scheduler pausiert war',
     'the scheduler was down': 'der Scheduler aus war',
     'this DAG could not run': 'dieser DAG nicht laufen konnte',
+    'The backfill notice was not dismissed.':
+      'Der Backfill-Hinweis konnte nicht ausgeblendet werden.',
     'The missed slots were not dismissed.':
       'Die verpassten Termine wurden nicht verworfen.',
     'Please try again or check the server connection.':
@@ -745,6 +760,8 @@ export const backfillMessages = defineMessages({
     'About {duration}': 'Environ {duration}',
     'Backfill running: {done} of {total} slots done':
       'Rattrapage en cours – créneaux terminés\u00a0: {done} sur {total}',
+    '1 missed slot': '1 créneau manqué',
+    '{count} missed slots': '{count} créneaux manqués',
     '{count} slots passed from {from} to {to} while {why}':
       '{count} créneaux sont passés du {from} au {to} pendant que {why}',
     '1 slot passed at {at} while {why}':
@@ -753,6 +770,8 @@ export const backfillMessages = defineMessages({
     'the scheduler was paused': 'le planificateur était en pause',
     'the scheduler was down': 'le planificateur était arrêté',
     'this DAG could not run': 'ce DAG ne pouvait pas s’exécuter',
+    'The backfill notice was not dismissed.':
+      'Impossible de masquer la notification de rattrapage.',
     'The missed slots were not dismissed.':
       'Impossible de masquer les créneaux manqués.',
     'Please try again or check the server connection.':

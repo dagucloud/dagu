@@ -1221,6 +1221,25 @@ func mapsKeys[M ~map[string]V, V any](m M) []string {
 	return keys
 }
 
+// A webhook starts no run of a DAG that sets disabled: true.
+func TestWebhooks_DisabledDAG(t *testing.T) {
+	t.Parallel()
+	server := setupWebhookTestServer(t)
+	token := getWebhookAdminToken(t, server)
+
+	const dagName = "webhook-disabled"
+	createTestDAGWithSpec(t, server, token, dagName, `disabled: true
+steps:
+  - run: echo ok
+`)
+	var created api.WebhookCreateResponse
+	server.Client().Post("/api/v1/dags/"+dagName+"/webhook", nil).
+		WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &created)
+
+	server.Client().Post("/api/v1/webhooks/"+dagName, api.WebhookRequest{}).
+		WithBearerToken(created.Token).ExpectStatus(http.StatusConflict).Send(t)
+}
+
 // A webhook starts no run next to the active run of a DAG with a restart_policy.
 func TestWebhooks_ServiceDAGRunsOneAtATime(t *testing.T) {
 	t.Parallel()

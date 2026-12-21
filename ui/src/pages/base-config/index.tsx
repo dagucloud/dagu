@@ -6,8 +6,8 @@ import { useSimpleToast } from '@/components/ui/simple-toast';
 import DAGEditorWithDocs from '@/features/dags/components/dag-editor/DAGEditorWithDocs';
 import { useClient, useQuery } from '@/hooks/api';
 import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
-import { useProjectSwitchGuard } from '@/components/project/useProjectSwitchGuard';
-import { useProjectLabel } from '@/contexts/ProjectContext';
+import { useNamespaceSwitchGuard } from '@/components/namespace/useNamespaceSwitchGuard';
+import { useNamespaceLabel } from '@/contexts/NamespaceContext';
 import { AppBarContext } from '../../contexts/AppBarContext';
 import { useConfig } from '../../contexts/ConfigContext';
 import { I18nText } from '@/i18n/I18nText';
@@ -25,7 +25,7 @@ function BaseConfigPage(): React.ReactNode {
   const [globalValue, setGlobalValue] = React.useState<string | null>(null);
   const [globalDirty, setGlobalDirty] = React.useState(false);
   useHoldUnsavedEdits(globalDirty);
-  const switchGuard = useProjectSwitchGuard(globalDirty);
+  const switchGuard = useNamespaceSwitchGuard(globalDirty);
 
   const saveHandlerRef = useRef<(() => Promise<void>) | null>(null);
 
@@ -63,7 +63,7 @@ function BaseConfigPage(): React.ReactNode {
 
   const editable = !!config.permissions.writeDags;
   const loadError = !globalData && globalError;
-  const projectLabel = useProjectLabel();
+  const namespaceLabel = useNamespaceLabel();
 
   const handleChange = useCallback((newValue?: string) => {
     setGlobalValue(newValue || '');
@@ -95,7 +95,7 @@ function BaseConfigPage(): React.ReactNode {
 
     if (error) {
       showError(
-        error.message || `Failed to save ${projectLabel} project config`,
+        error.message || `Failed to save ${namespaceLabel} namespace config`,
         'Please check the YAML syntax and try again.'
       );
       return;
@@ -113,7 +113,7 @@ function BaseConfigPage(): React.ReactNode {
 
     setGlobalDirty(false);
     mutateGlobal();
-    showToast(`${projectLabel} project base config saved successfully`);
+    showToast(`${namespaceLabel} namespace base config saved successfully`);
   }, [
     globalValue,
     remoteNode,
@@ -121,7 +121,7 @@ function BaseConfigPage(): React.ReactNode {
     showError,
     showToast,
     mutateGlobal,
-    projectLabel,
+    namespaceLabel,
   ]);
 
   useEffect(() => {
@@ -154,8 +154,8 @@ function BaseConfigPage(): React.ReactNode {
         </h1>
         <p className="text-sm text-muted-foreground">
           <I18nText
-            text="{project} project defaults inherited by its workflows"
-            values={{ project: projectLabel }}
+            text="{namespace} namespace defaults inherited by its workflows"
+            values={{ namespace: namespaceLabel }}
           />
         </p>
       </div>

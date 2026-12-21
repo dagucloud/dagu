@@ -23,9 +23,9 @@ import {
 } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import {
-  ProjectContext,
-  type ProjectContextValue,
-} from '@/contexts/ProjectContext';
+  NamespaceContext,
+  type NamespaceContextValue,
+} from '@/contexts/NamespaceContext';
 import ConnectionsPage from '..';
 import ConnectionPage from '../ConnectionPage';
 
@@ -102,7 +102,7 @@ vi.mock('@/contexts/ConfigContext', () => ({
 function connection(overrides: Partial<Connection> = {}): Connection {
   return {
     name: 'work',
-    project: 'ops',
+    namespace: 'ops',
     provider: ConnectionProviderName.google,
     app: 'app-1',
     grant: ConnectionGrant.authorization_code,
@@ -122,7 +122,7 @@ function connection(overrides: Partial<Connection> = {}): Connection {
   };
 }
 
-function renderAt(path: string, projects?: ProjectContextValue) {
+function renderAt(path: string, namespaces?: NamespaceContextValue) {
   const routes = (
     <MemoryRouter initialEntries={[path]}>
       <Routes>
@@ -141,10 +141,10 @@ function renderAt(path: string, projects?: ProjectContextValue) {
           } as never
         }
       >
-        {projects ? (
-          <ProjectContext.Provider value={projects}>
+        {namespaces ? (
+          <NamespaceContext.Provider value={namespaces}>
             {routes}
-          </ProjectContext.Provider>
+          </NamespaceContext.Provider>
         ) : (
           routes
         )}
@@ -299,32 +299,32 @@ describe('ConnectionsPage', () => {
   });
 });
 
-/** The selected project, default, with the user's role in it. */
-function inProject(role: UserRole): ProjectContextValue {
+/** The selected namespace, default, with the user's role in it. */
+function inNamespace(role: UserRole): NamespaceContextValue {
   return {
-    projects: [{ name: 'default', role }],
+    namespaces: [{ name: 'default', role }],
     loaded: true,
     error: null,
-    project: 'default',
-    selectProject: vi.fn(),
+    namespace: 'default',
+    selectNamespace: vi.fn(),
     refresh: vi.fn(),
-  } as unknown as ProjectContextValue;
+  } as unknown as NamespaceContextValue;
 }
 
-/** The user a manager of the selected project. */
-const PROJECTS_ON = inProject(UserRole.manager);
+/** The user a manager of the selected namespace. */
+const NAMESPACES_ON = inNamespace(UserRole.manager);
 
-// The page's project owns its connections. The client adds the selected
-// project to each request, so the pages name no other scope.
-describe('Connections in a project', () => {
-  it('lists the project connections', async () => {
+// The page's namespace owns its connections. The client adds the selected
+// namespace to each request, so the pages name no other scope.
+describe('Connections in a namespace', () => {
+  it('lists the namespace connections', async () => {
     const queries: unknown[] = [];
     mocks.routes['GET /connections'] = ({ params }) => {
       queries.push((params as { query: unknown }).query);
-      return { connections: [connection({ project: 'default' })] };
+      return { connections: [connection({ namespace: 'default' })] };
     };
 
-    renderAt('/connections', PROJECTS_ON);
+    renderAt('/connections', NAMESPACES_ON);
 
     expect(await screen.findByRole('link', { name: 'work' })).toBeVisible();
     expect(queries).toEqual([{ remoteNode: 'local' }]);
@@ -333,24 +333,24 @@ describe('Connections in a project', () => {
       .setup()
       .click(screen.getByRole('button', { name: 'New connection' }));
     expect(
-      await screen.findByText('The connection belongs to project default.')
+      await screen.findByText('The connection belongs to namespace default.')
     ).toBeVisible();
   });
 
-  it('opens a project connection', async () => {
+  it('opens a namespace connection', async () => {
     const queries: unknown[] = [];
     mocks.routes['GET /connections/{name}'] = ({ params }) => {
       queries.push((params as { query: unknown }).query);
-      return connection({ project: 'default' });
+      return connection({ namespace: 'default' });
     };
     mocks.routes['GET /connections/{name}/tools'] = () => ({ servers: [] });
 
-    renderAt('/connections/work', PROJECTS_ON);
+    renderAt('/connections/work', NAMESPACES_ON);
 
     expect(await screen.findByText('ops@example.com')).toBeVisible();
     expect(queries[0]).toEqual({ remoteNode: 'local' });
-    // The details name the project.
-    expect(screen.getByText('Project').nextElementSibling).toHaveTextContent(
+    // The details name the namespace.
+    expect(screen.getByText('Namespace').nextElementSibling).toHaveTextContent(
       'default'
     );
   });
@@ -758,7 +758,7 @@ describe('ConnectionPage', () => {
   });
 
   // Done offers the starter DAGs, which become DAGs of the connection's
-  // project.
+  // namespace.
   it('creates a DAG from a starter once connected', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
@@ -1075,7 +1075,7 @@ describe('OAuth2 connection page', () => {
     ).toBeNull();
   });
 
-  // Reading apps needs developer or above, or manager in some project,
+  // Reading apps needs developer or above, or manager in some namespace,
   // so a viewer sees the app's ID without asking for it.
   it('shows a viewer the app ID', async () => {
     mocks.role = UserRole.viewer;
@@ -1331,7 +1331,7 @@ describe('MCP connection page', () => {
 
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(
-      await screen.findByText('No connections in this project.')
+      await screen.findByText('No connections in this namespace.')
     ).toBeVisible();
   });
 
@@ -1622,19 +1622,19 @@ describe('Tools panel', () => {
     expect(await screen.findByText('The call has ended.')).toBeVisible();
   });
 
-  // The role that counts is the one in the page's project; while requests
-  // name no project, the server-wide role.
+  // The role that counts is the one in the page's namespace; while requests
+  // name no namespace, the server-wide role.
   it.each([
-    { role: UserRole.viewer, projectRole: undefined, tryIt: false },
-    { role: UserRole.admin, projectRole: UserRole.viewer, tryIt: false },
-    { role: UserRole.viewer, projectRole: UserRole.developer, tryIt: true },
+    { role: UserRole.viewer, namespaceRole: undefined, tryIt: false },
+    { role: UserRole.admin, namespaceRole: UserRole.viewer, tryIt: false },
+    { role: UserRole.viewer, namespaceRole: UserRole.developer, tryIt: true },
   ])(
-    'offers Try it only to a developer of the project: $role, $projectRole',
-    async ({ role, projectRole, tryIt }) => {
+    'offers Try it only to a developer of the namespace: $role, $namespaceRole',
+    async ({ role, namespaceRole, tryIt }) => {
       mocks.role = role;
       renderAt(
         '/connections/work',
-        projectRole ? inProject(projectRole) : undefined
+        namespaceRole ? inNamespace(namespaceRole) : undefined
       );
       expect(await screen.findByText('Connected')).toBeVisible();
 

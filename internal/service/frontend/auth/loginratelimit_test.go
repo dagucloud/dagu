@@ -362,6 +362,49 @@ func TestLoginRateLimitMiddleware(t *testing.T) {
 		assert.Equal(t, http.StatusTooManyRequests, w.Code, "rightmost XFF (proxy-added) must be used as rate-limit key")
 	})
 
+	t.Run("loopback proxy: multiple XFF headers use rightmost header", func(t *testing.T) {
+		t.Parallel()
+		mw := LoginRateLimitMiddleware(loginPath)
+		handler := mw(failHandler)
+
+		for i := range loginMaxAttempts {
+			r := httptest.NewRequest(http.MethodPost, loginPath, nil)
+			r.RemoteAddr = "127.0.0.1:1234"
+			r.Header.Add("X-Forwarded-For", fmt.Sprintf("198.51.100.%d", i+1))
+			r.Header.Add("X-Forwarded-For", "203.0.113.7")
+			handler.ServeHTTP(httptest.NewRecorder(), r)
+		}
+
+		// Even with a spoofed loopback first XFF header, the proxy-appended final header must be rate-limited.
+		r := httptest.NewRequest(http.MethodPost, loginPath, nil)
+		r.RemoteAddr = "127.0.0.1:1234"
+		r.Header.Add("X-Forwarded-For", "127.0.0.1")
+		r.Header.Add("X-Forwarded-For", "203.0.113.7")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		assert.Equal(t, http.StatusTooManyRequests, w.Code, "rightmost XFF header (proxy-added) must be used as rate-limit key")
+	})
+
+	t.Run("loopback proxy: trailing comma in XFF uses rightmost non-empty entry", func(t *testing.T) {
+		t.Parallel()
+		mw := LoginRateLimitMiddleware(loginPath)
+		handler := mw(failHandler)
+
+		for range loginMaxAttempts {
+			r := httptest.NewRequest(http.MethodPost, loginPath, nil)
+			r.RemoteAddr = "127.0.0.1:1234"
+			r.Header.Set("X-Forwarded-For", "203.0.113.9, ")
+			handler.ServeHTTP(httptest.NewRecorder(), r)
+		}
+
+		r := httptest.NewRequest(http.MethodPost, loginPath, nil)
+		r.RemoteAddr = "127.0.0.1:1234"
+		r.Header.Set("X-Forwarded-For", "203.0.113.9, ")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		assert.Equal(t, http.StatusTooManyRequests, w.Code, "trailing comma in XFF must not fall back to loopback exemption")
+	})
+
 	t.Run("loopback proxy: True-Client-IP honored", func(t *testing.T) {
 		t.Parallel()
 		mw := LoginRateLimitMiddleware(loginPath)

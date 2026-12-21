@@ -29,7 +29,7 @@ export type EditorConnectionTools =
     };
 
 /**
- * A connection of the DAG's project as the server listed it, with the
+ * A connection of the DAG's namespace as the server listed it, with the
  * tools that the editor read for it.
  */
 export interface EditorConnectionHint extends Connection {
@@ -37,7 +37,7 @@ export interface EditorConnectionHint extends Connection {
 }
 
 /**
- * The connections of the DAG's project, as the editor reads them.
+ * The connections of the DAG's namespace, as the editor reads them.
  * `unavailable` while connections are off, and for a DAG of a remote node,
  * whose connections this server does not serve. `refresh` reads the list
  * again, and the tools that failed to list, and resolves
@@ -45,7 +45,7 @@ export interface EditorConnectionHint extends Connection {
  * it is the list read before. `readTools` asks for the tools of a
  * connection that a field shows, once. `dag` names the saved DAG of the
  * editor, whose model steps read their model choices from the DAG's
- * project. `choicesRevision` changes when the list or the saved DAG
+ * namespace. `choicesRevision` changes when the list or the saved DAG
  * changes: choices read before it are stale.
  */
 export type EditorConnections =

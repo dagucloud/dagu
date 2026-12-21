@@ -377,6 +377,15 @@ export interface ContinueOnView {
 }
 
 /**
+ * What `fail_on` of a step fails it on, though its command succeeded: that
+ * success itself (`exit_code: 0`), or a matching output.
+ */
+export interface FailOnView {
+  success?: true;
+  output?: true;
+}
+
+/**
  * The condition on a link, from a precondition of the step that the link
  * reaches that reads the step that the link leaves. `failed` and `succeeded`
  * come from a test of `${step.exit_code}` against 0. `text` is the
@@ -414,6 +423,8 @@ export interface CanvasNode {
   routeValue?: string;
   /** The `continue_on` of the step, when it has one. */
   continueOn?: ContinueOnView;
+  /** The `fail_on` of the step, when it has one. */
+  failOn?: FailOnView;
   /** The preconditions of the step, one line each, when it has some. */
   preconditions?: string[];
   /** The number of tasks of an agent DAG, on its agent node. */

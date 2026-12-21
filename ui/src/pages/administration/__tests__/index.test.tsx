@@ -65,11 +65,11 @@ describe('AdministrationPage', () => {
     expect(setTitle).toHaveBeenCalledWith('Administration');
   });
 
-  it('links the projects page', () => {
+  it('links the namespaces page', () => {
     renderPage();
-    expect(screen.getByRole('link', { name: /^projects/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /^namespaces/i })).toHaveAttribute(
       'href',
-      '/projects'
+      '/namespaces'
     );
   });
 });

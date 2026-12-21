@@ -11,7 +11,7 @@ type EditSlot = Pick<BarSlotProps, 'fileName'>;
 
 /**
  * The Rename button, a pencil that sits next to the workflow name. It opens
- * the rename dialog. Without write permission in the project of the
+ * the rename dialog. Without write permission in the namespace of the
  * workflow, it renders nothing.
  */
 export function WorkflowRenameButton({ fileName }: EditSlot) {
@@ -39,7 +39,7 @@ export function WorkflowRenameButton({ fileName }: EditSlot) {
 
 /**
  * The Delete button, a trash icon at the end of the bar. It opens the delete
- * confirmation. Without write permission in the project of the workflow,
+ * confirmation. Without write permission in the namespace of the workflow,
  * it renders nothing.
  */
 export function WorkflowDeleteButton({ fileName }: EditSlot) {

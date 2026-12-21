@@ -23,7 +23,7 @@ export function useWorkspacePermissions(): WorkspacePermissions {
   const fileWritable = !standaloneRun;
   const canWrite = useCanWrite() && fileWritable;
   const canExecute = useCanExecute();
-  // The server lets the operator role in the project run the workflow.
+  // The server lets the operator role in the namespace run the workflow.
   const canRunDags = canExecute;
   const isAdmin = useIsAdmin();
   const canManageProfiles = useCanManageProfiles() && fileWritable;

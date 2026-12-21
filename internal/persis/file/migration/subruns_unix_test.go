@@ -45,7 +45,7 @@ func TestRunRetriesUnreadableSubRun(t *testing.T) {
 	require.NoError(t, os.Chmod(subs[0], 0))
 	errRun := newStateMigrator(t, in.cfg).Run(context.Background())
 	// The run directory moved into billing with its root run.
-	moved, err := filepath.Glob(filepath.Join(in.cfg.Paths.DataDir, "projects", "billing", "runs", "invoices", "dag-runs", "*", "*", "*", "*root_b", "sub", "sub_c"))
+	moved, err := filepath.Glob(filepath.Join(in.cfg.Paths.DataDir, "namespaces", "billing", "runs", "invoices", "dag-runs", "*", "*", "*", "*root_b", "sub", "sub_c"))
 	require.NoError(t, err)
 	require.Len(t, moved, 1)
 	require.NoError(t, os.Chmod(moved[0], 0o750))
@@ -53,11 +53,11 @@ func TestRunRetriesUnreadableSubRun(t *testing.T) {
 
 	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
 
-	assert.FileExists(t, filepath.Join(in.cfg.Paths.DataDir, "projects", "billing", "logs", "cleanup", "dag-run_sub_c", "run.log"))
+	assert.FileExists(t, filepath.Join(in.cfg.Paths.DataDir, "namespaces", "billing", "logs", "cleanup", "dag-run_sub_c", "run.log"))
 }
 
 // A secret record the disk fails to read stops the migration, so the
-// project never gets the global secret of the ref in its place; the next
+// namespace never gets the global secret of the ref in its place; the next
 // start moves the workspace's own.
 func TestRunRetriesUnreadableSecret(t *testing.T) {
 	t.Parallel()
@@ -74,12 +74,12 @@ func TestRunRetriesUnreadableSecret(t *testing.T) {
 	require.NoError(t, os.Chmod(record, 0))
 
 	errRun := newStateMigrator(t, in.cfg).Run(ctx)
-	moved := filepath.Join(in.cfg.Paths.DataDir, "projects", "default", "settings", "secrets", own+".json")
+	moved := filepath.Join(in.cfg.Paths.DataDir, "namespaces", "default", "settings", "secrets", own+".json")
 	require.NoError(t, os.Chmod(moved, 0o600))
 	require.Error(t, errRun)
 	require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
 
-	settings, err := persisfile.NewProjectSettings(in.cfg, persisfile.NewServerStores(in.cfg), "billing")
+	settings, err := persisfile.NewNamespaceSettings(in.cfg, persisfile.NewServerStores(in.cfg), "billing")
 	require.NoError(t, err)
 	secrets := settings.SecretStore(ctx)
 	require.NotNil(t, secrets)
@@ -109,5 +109,5 @@ func TestRunMovesSubRunLogsThroughLink(t *testing.T) {
 
 	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
 
-	assert.FileExists(t, filepath.Join(in.cfg.Paths.DataDir, "projects", "billing", "logs", "cleanup", "dag-run_sub_l", "run.log"))
+	assert.FileExists(t, filepath.Join(in.cfg.Paths.DataDir, "namespaces", "billing", "logs", "cleanup", "dag-run_sub_l", "run.log"))
 }

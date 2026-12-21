@@ -744,7 +744,7 @@ func TestNewRemoteTaskHandler(t *testing.T) {
 		require.True(t, ok)
 		require.NotNil(t, rh.stateStore)
 
-		ref := dagrun.StateRef{Scope: dagrun.StateScopeDAG, Namespace: "daily-agent", Key: "cursor"}
+		ref := dagrun.StateRef{Scope: dagrun.StateScopeDAG, Store: "daily-agent", Key: "cursor"}
 		_, err := rh.stateStore.Put(context.Background(), ref, json.RawMessage(`{"last_id":123}`), dagrun.StatePutOptions{})
 		require.NoError(t, err)
 
@@ -1542,15 +1542,15 @@ func TestHandleRetryLoadErrorRecordsTrigger(t *testing.T) {
 	}
 }
 
-// A task of a project other than the default one reports its status to that
-// project, even when its run fails before it starts.
-func TestHandleProjectTaskReportsInProject(t *testing.T) {
+// A task of a namespace other than the default one reports its status to that
+// namespace, even when its run fails before it starts.
+func TestHandleNamespaceTaskReportsInNamespace(t *testing.T) {
 	t.Parallel()
 
-	var reported *coordinatorv1.ProjectScope
+	var reported *coordinatorv1.NamespaceScope
 	client := newMockRemoteCoordinatorClient()
 	client.ReportStatusFunc = func(_ context.Context, req *coordinatorv1.ReportStatusRequest) (*coordinatorv1.ReportStatusResponse, error) {
-		reported = req.GetProject()
+		reported = req.GetNamespace()
 		return &coordinatorv1.ReportStatusResponse{Accepted: true}, nil
 	}
 	handler := NewRemoteTaskHandler(RemoteTaskHandlerConfig{
@@ -1559,17 +1559,17 @@ func TestHandleProjectTaskReportsInProject(t *testing.T) {
 		Config:            &config.Config{Paths: config.PathsConfig{DAGsDir: t.TempDir()}},
 	})
 
-	project := &coordinatorv1.ProjectScope{ProjectId: "weather-id", Library: true}
+	namespace := &coordinatorv1.NamespaceScope{NamespaceId: "weather-id", Library: true}
 	err := handler.Handle(context.Background(), &coordinatorv1.Task{
 		Operation:  coordinatorv1.Operation_OPERATION_START,
 		Target:     "forecast",
 		DagRunId:   "run-1",
 		Definition: `invalid: yaml: content: [[[`,
-		Project:    project,
+		Namespace:  namespace,
 	})
 	require.ErrorContains(t, err, "failed to load DAG")
 	require.NotNil(t, reported)
-	assert.Equal(t, "weather-id", reported.GetProjectId())
+	assert.Equal(t, "weather-id", reported.GetNamespaceId())
 	assert.True(t, reported.GetLibrary())
 }
 
@@ -3828,4 +3828,15 @@ func TestExecuteDAGRun_FailedExecutionWithArtifactUploadFailurePreservesFailedSt
 	reportedMu.Unlock()
 	assert.Equal(t, ir.Failed, final.Status)
 	assert.Contains(t, final.Error, "failed to upload artifacts")
+}
+
+// The files of a namespace's runs stay in the directory that a release with
+// projects made for them.
+func TestNamespaceDirReadsLegacyDir(t *testing.T) {
+	root := t.TempDir()
+	handler := &remoteTaskHandler{namespace: dispatch.NamespaceScope{ID: "weather-id", Library: true}}
+	assert.Equal(t, filepath.Join(root, "@namespace-weather-id", "@library"), handler.namespaceDir(root))
+
+	require.NoError(t, os.Mkdir(filepath.Join(root, "@project-weather-id"), 0o750))
+	assert.Equal(t, filepath.Join(root, "@project-weather-id", "@library"), handler.namespaceDir(root))
 }

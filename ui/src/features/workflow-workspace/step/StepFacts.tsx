@@ -55,7 +55,7 @@ import { isHarnessStep } from '@/lib/harness-step';
 import { isActiveNodeStatus, nodeStatusText } from '@/lib/status-utils';
 import { statusClasses, toneClasses } from '@/lib/statusPalette';
 import { nodesToRetry } from '@/lib/nodeRuns';
-import { projectLink } from '@/lib/project';
+import { namespaceLink } from '@/lib/namespace';
 import { cn } from '@/lib/utils';
 import {
   connectionPath,
@@ -291,7 +291,7 @@ function ConnectionFacts({
   if (!conn && cause.length === 0) return null;
   return (
     <>
-      {conn && <ConnectionLine conn={conn} project={holder.project} />}
+      {conn && <ConnectionLine conn={conn} namespace={holder.namespace} />}
       {cause.length > 0 && (
         <ConnectionCauseFacts
           node={node}
@@ -308,7 +308,7 @@ function ConnectionFacts({
  * The connections that caused the sub-DAG runs of a `call` or `parallel`
  * step, or of a step with nodes, to fail, each once. It links to the
  * sub-runs, or to the Nodes tab where the panel sends a step with nodes. A
- * cause names only connections that need attention, in the project of the
+ * cause names only connections that need attention, in the namespace of the
  * step's run.
  */
 function ConnectionCauseFacts({
@@ -332,7 +332,7 @@ function ConnectionCauseFacts({
         <ConnectionLine
           key={name}
           conn={{ name, failure: NodeConnectionFailure.needs_attention }}
-          project={holder.project}
+          namespace={holder.namespace}
         />
       ))}
       {node.nodeRuns && onOpenNodes ? (
@@ -369,15 +369,15 @@ function ConnectionCauseFacts({
 }
 
 /**
- * A connection of the step. Reconnect opens its page in the run's project,
- * or in the current project when the run names none.
+ * A connection of the step. Reconnect opens its page in the run's namespace,
+ * or in the current namespace when the run names none.
  */
 function ConnectionLine({
   conn,
-  project,
+  namespace,
 }: {
   conn: NonNullable<ApiNode['connection']>;
-  project?: string;
+  namespace?: string;
 }) {
   const { ts } = useI18n();
   const connectionsEnabled = useConfig().connectionsEnabled === true;
@@ -398,7 +398,9 @@ function ConnectionLine({
           </span>
           {connectionsEnabled && canManage && (
             <Button asChild variant="outline" size="xs" className="ml-1.5">
-              <Link to={projectLink(connectionPath(conn.name), project ?? '')}>
+              <Link
+                to={namespaceLink(connectionPath(conn.name), namespace ?? '')}
+              >
                 {ts('Reconnect')}
               </Link>
             </Button>

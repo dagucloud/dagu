@@ -16,16 +16,16 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 )
 
-// Each workspace's connections move into the project made from it, and
-// those of DAGs without a workspace label into the default project, with
+// Each workspace's connections move into the namespace made from it, and
+// those of DAGs without a workspace label into the default namespace, with
 // their token state and tool catalogs. Each exists once after the move and
 // keeps its refresh token; the notification connection stays server-wide.
 // The report lists the moves before they are made.
@@ -63,12 +63,12 @@ func TestConnectionsPlannerMovesConnections(t *testing.T) {
 	data := cfg.Paths.DataDir
 	assert.Contains(t, report.Moves, ReportMove{
 		From: filepath.Join(data, "connections", "ops"),
-		To:   filepath.Join(data, "projects", "ops", "settings", "connections"),
+		To:   filepath.Join(data, "namespaces", "ops", "settings", "connections"),
 	})
 	assert.Len(t, report.Moves, 5, "the connections and token state of both owners, and the catalogs of ops")
 
-	// The registry need not list the default project yet.
-	_, err = projectregistry.New(data).Create(ctx, project.CreateInput{Name: "ops", MigratedFrom: "ops"})
+	// The registry need not list the default namespace yet.
+	_, err = namespaceregistry.New(data).Create(ctx, namespace.CreateInput{Name: "ops", MigratedFrom: "ops"})
 	require.NoError(t, err)
 	moves, err := connectionsPlanner(cfg)(ctx)
 	require.NoError(t, err)
@@ -78,15 +78,15 @@ func TestConnectionsPlannerMovesConnections(t *testing.T) {
 
 	conns, err := persisfile.NewServerStores(cfg).ConnectionStore()
 	require.NoError(t, err)
-	for owner, v2Conn := range map[string]*connection.Connection{project.DefaultName: shared, "ops": work} {
-		got, err := conns.Get(ctx, connection.Key{Project: owner, Name: v2Conn.Name})
+	for owner, v2Conn := range map[string]*connection.Connection{namespace.DefaultName: shared, "ops": work} {
+		got, err := conns.Get(ctx, connection.Key{Namespace: owner, Name: v2Conn.Name})
 		require.NoError(t, err, owner)
 		assert.Equal(t, v2Conn.ID, got.ID, "the connection of %s moved with its ID", owner)
 		state, err := conns.TokenState(ctx, got)
 		require.NoError(t, err)
 		assert.Equal(t, "rt-"+v2Conn.Name, state.RefreshToken)
 	}
-	moved, err := conns.Get(ctx, connection.Key{Project: "ops", Name: work.Name})
+	moved, err := conns.Get(ctx, connection.Key{Namespace: "ops", Name: work.Name})
 	require.NoError(t, err)
 	_, err = conns.Catalog(ctx, moved, "gmail")
 	require.NoError(t, err)
@@ -122,7 +122,7 @@ func TestConnectionsPlannerReadsLinkedDir(t *testing.T) {
 	require.NoError(t, addConnectionMoves(cfg, workspacePlan{names: map[string]string{"ops": "ops"}}, report))
 	assert.Contains(t, report.Moves, ReportMove{
 		From: filepath.Join(data, "connections", "ops"),
-		To:   filepath.Join(data, "projects", "ops", "settings", "connections"),
+		To:   filepath.Join(data, "namespaces", "ops", "settings", "connections"),
 	})
 }
 
@@ -145,14 +145,14 @@ func v2ConnectionStore(t *testing.T, cfg *config.Config, workspace string) conne
 	under := func(dir string) persis.Collection {
 		return persisfile.NewCollection(filepath.Join(cfg.Paths.DataDir, dir, workspace))
 	}
-	// A project's store names records by name alone, as v2 does below the
-	// workspace. It takes a project name, which .global is not.
+	// A namespace's store names records by name alone, as v2 does below the
+	// workspace. It takes a namespace name, which .global is not.
 	owner := workspace
 	if owner == secret.GlobalWorkspace {
-		owner = project.DefaultName
+		owner = namespace.DefaultName
 	}
 	conns := under("connections")
-	s, err := store.NewProjectConnectionStore(owner, apps, conns, under("connection-tokens"), under("connection-catalogs"), lock, enc)
+	s, err := store.NewNamespaceConnectionStore(owner, apps, conns, under("connection-tokens"), under("connection-catalogs"), lock, enc)
 	require.NoError(t, err)
 	return v2Store{Store: s, conns: conns, owner: owner, workspace: workspace}
 }
@@ -166,7 +166,7 @@ type v2Store struct {
 
 func (s v2Store) Create(ctx context.Context, conn *connection.Connection) (*connection.Connection, error) {
 	in := *conn
-	in.Project = s.owner
+	in.Namespace = s.owner
 	created, err := s.Store.Create(ctx, &in)
 	if err != nil {
 		return nil, err

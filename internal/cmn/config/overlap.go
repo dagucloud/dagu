@@ -16,8 +16,8 @@ import (
 
 // DAG roots and state never share a directory:
 //
-//	DAG roots    paths.dags_dir, paths.projects_dir, paths.alt_dags_dir
-//	state roots  <data_dir>/projects, each path set apart, and the
+//	DAG roots    paths.dags_dir, paths.namespaces_dir, paths.alt_dags_dir
+//	state roots  <data_dir>/namespaces, each path set apart, and the
 //	             directory of each server-wide store
 //
 // A DAG root must not be or contain paths.data_dir, must not be, contain, or
@@ -38,33 +38,29 @@ const (
 	relationInside   = "lies inside"
 )
 
-// projectsDirKey is the setting of the directory that holds the projects'
-// DAG directories.
-const projectsDirKey = "paths.projects_dir"
-
-// CheckProjectPaths returns an error that names every overlap PathOverlaps
-// reports and how to end it. An overlap of paths.projects_dir, which an
+// CheckNamespacePaths returns an error that names every overlap PathOverlaps
+// reports and how to end it. An overlap of paths.namespaces_dir, which an
 // install that keeps paths.data_dir at its Dagu home meets at its default,
 // gets a fix that names the setting.
-func (c *Config) CheckProjectPaths() error {
+func (c *Config) CheckNamespacePaths() error {
 	overlaps := c.pathOverlaps()
 	if len(overlaps) == 0 {
 		return nil
 	}
 	descs := make([]string, 0, len(overlaps))
-	projectsDir, others := false, false
+	namespacesDir, others := false, false
 	for _, o := range overlaps {
 		descs = append(descs, o.desc)
-		projectsDir = projectsDir || o.projectsDir
-		others = others || !o.projectsDir
+		namespacesDir = namespacesDir || o.namespacesDir
+		others = others || !o.namespacesDir
 	}
 	var msg strings.Builder
 	msg.WriteString("DAG directories must not share a directory with state or with each other:\n  ")
 	msg.WriteString(strings.Join(descs, "\n  "))
-	if projectsDir {
-		msg.WriteString("\nSet " + projectsDirKey + " (DAGU_PROJECTS_DIR) to a directory apart from state and from the other DAG directories")
+	if namespacesDir {
+		msg.WriteString("\nSet " + namespacesDirKey + " (DAGU_NAMESPACES_DIR) to a directory apart from state and from the other DAG directories")
 		if c.Paths.DataDir != "" {
-			fmt.Fprintf(&msg, ", such as %q", filepath.Join(c.Paths.DataDir, "dag-projects"))
+			fmt.Fprintf(&msg, ", such as %q", filepath.Join(c.Paths.DataDir, "dag-namespaces"))
 		}
 		msg.WriteString(".")
 	}
@@ -88,9 +84,9 @@ func (c *Config) PathOverlaps() []string {
 // pathOverlap is one overlap that PathOverlaps describes.
 type pathOverlap struct {
 	desc string
-	// projectsDir reports whether paths.projects_dir is one of the two
+	// namespacesDir reports whether paths.namespaces_dir is one of the two
 	// directories.
-	projectsDir bool
+	namespacesDir bool
 }
 
 func (c *Config) pathOverlaps() []pathOverlap {
@@ -132,7 +128,7 @@ func (c *Config) pathOverlaps() []pathOverlap {
 func (c *Config) dagRoots() []namedPath {
 	return []namedPath{
 		{"paths.dags_dir", c.Paths.DAGsDir},
-		{projectsDirKey, c.Paths.ProjectsDir},
+		{namespacesDirKey, c.Paths.NamespacesDir},
 		{"paths.alt_dags_dir", c.Paths.AltDAGsDir},
 	}
 }
@@ -143,7 +139,7 @@ func (c *Config) stateRoots() []namedPath {
 		return namedPath{"<data_dir>/" + name, filepath.Join(c.Paths.DataDir, name)}
 	}
 	if c.Paths.DataDir != "" {
-		roots = append(roots, inData(projectStatesDirName))
+		roots = append(roots, inData(namespaceStatesDirName))
 	}
 	explicit := c.Paths.Explicit
 	for _, setApart := range []struct {
@@ -182,7 +178,7 @@ func describeOverlap(root locatedPath, relation string, other locatedPath) pathO
 	if other.path != root.path {
 		desc += fmt.Sprintf(" %q", other.path)
 	}
-	return pathOverlap{desc: desc, projectsDir: root.name == projectsDirKey || other.name == projectsDirKey}
+	return pathOverlap{desc: desc, namespacesDir: root.name == namespacesDirKey || other.name == namespacesDirKey}
 }
 
 // locatePaths returns the location of each path that is set.

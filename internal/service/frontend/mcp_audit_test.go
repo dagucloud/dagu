@@ -13,7 +13,7 @@ import (
 )
 
 // An MCP request records no workspace, even when its URL names one: the
-// project a tool call names is recorded instead.
+// namespace a tool call names is recorded instead.
 func TestMCPAuditSeedMiddlewareRecordsNoWorkspace(t *testing.T) {
 	t.Parallel()
 

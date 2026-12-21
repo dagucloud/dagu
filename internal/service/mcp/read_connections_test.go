@@ -21,9 +21,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/google"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 )
@@ -34,9 +34,9 @@ const (
 	testConnectionAccessToken  = "access-token-value"
 )
 
-// The connection targets show a project's connections to its viewers,
+// The connection targets show a namespace's connections to its viewers,
 // tools from the saved catalog only to developers, and no secret to
-// anyone. A user without the project sees none of it.
+// anyone. A user without the namespace sees none of it.
 func TestReadConnections(t *testing.T) {
 	svc, store := newConnectionReadFixture(t)
 	opsRole := func(role auth.Role) context.Context {
@@ -47,7 +47,7 @@ func TestReadConnections(t *testing.T) {
 	}
 	viewer, developer := opsRole(auth.RoleViewer), opsRole(auth.RoleDeveloper)
 
-	conn, err := store.Get(t.Context(), connection.Key{Project: "ops", Name: "work"})
+	conn, err := store.Get(t.Context(), connection.Key{Namespace: "ops", Name: "work"})
 	require.NoError(t, err)
 	_, err = store.UpdateTokenState(t.Context(), conn, func(st *connection.TokenState) error {
 		st.Status = connection.TokenStatusConnected
@@ -72,7 +72,7 @@ func TestReadConnections(t *testing.T) {
 	assert.EqualValues(t, 1, listed["data"].(map[string]any)["pagination"].(map[string]any)["totalRecords"])
 	item := items[0].(map[string]any)
 	assert.Equal(t, "work", item["name"])
-	assert.Equal(t, "ops", item["project"])
+	assert.Equal(t, "ops", item["namespace"])
 	assert.Equal(t, "google", item["provider"])
 	assert.Equal(t, "connected", item["status"])
 	assert.Equal(t, "ops@example.com", item["account"])
@@ -106,7 +106,7 @@ func TestReadConnections(t *testing.T) {
 		ID: "cloud:outsider", Username: "outsider", Role: auth.RoleViewer, AuthProvider: auth.AuthProviderCloud,
 		WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "sales", Role: auth.RoleDeveloper}}},
 	})
-	// A hidden project reads as not found, so it is not revealed.
+	// A hidden namespace reads as not found, so it is not revealed.
 	for _, args := range []map[string]any{
 		{"target": readTargetConnections},
 		{"target": readTargetConnection, "name": "work"},
@@ -172,7 +172,7 @@ func readConnectionTarget(t *testing.T, ctx context.Context, svc *Service, args 
 	return failed, decoded
 }
 
-// newConnectionReadFixture returns a service over an API of project ops
+// newConnectionReadFixture returns a service over an API of namespace ops
 // that holds the connection work, created on a Google app.
 func newConnectionReadFixture(t *testing.T) (*Service, connection.Store) {
 	t.Helper()
@@ -181,7 +181,7 @@ func newConnectionReadFixture(t *testing.T) (*Service, connection.Store) {
 		Paths:              config.PathsConfig{DataDir: dataDir},
 		ConnectionsEnabled: true,
 	}
-	_, err := projectregistry.New(dataDir).Create(t.Context(), project.CreateInput{Name: "ops"})
+	_, err := namespaceregistry.New(dataDir).Create(t.Context(), namespace.CreateInput{Name: "ops"})
 	require.NoError(t, err)
 	stores := persisfile.NewServerStores(cfg)
 	store, err := stores.ConnectionStore()
@@ -199,7 +199,7 @@ func newConnectionReadFixture(t *testing.T) (*Service, connection.Store) {
 		Providers: map[connection.Provider]connect.Provider{connection.ProviderGoogle: googleProvider},
 	})
 	require.NoError(t, err)
-	runs := runtime.NewManager(nil, nil, cfg, runtime.WithManagerProject("ops"))
+	runs := runtime.NewManager(nil, nil, cfg, runtime.WithManagerNamespace("ops"))
 	api := frontendapi.New(nil, nil, nil, nil, runs, cfg, nil, nil, prometheus.NewRegistry(), nil,
 		frontendapi.WithConnections(store, engine, catalog, nil))
 

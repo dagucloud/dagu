@@ -181,7 +181,7 @@ func newDesktopReport(ctx context.Context, cfg *config.Config, env config.Profil
 	return &desktopReport{
 		ProfileID:             string(profileID),
 		ConfigFile:            configFile,
-		Paths:                 config.ProfilePaths(cfg.Paths),
+		Paths:                 config.ProfilePaths(cfg.Paths, true),
 		BasePath:              basePath,
 		APIPath:               apiPath,
 		Kept:                  env.Kept,

@@ -23,17 +23,17 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
 )
 
-// A DAG's policy set inherits its project's policies alone: the policy set
+// A DAG's policy set inherits its namespace's policies alone: the policy set
 // of the workspace its label names is passed over.
-func TestServiceProjectsSkipWorkspacePolicies(t *testing.T) {
+func TestServiceNamespacesSkipWorkspacePolicies(t *testing.T) {
 	store := newMemoryStore(t)
-	projectProvider := store.saveProvider(t, "Project", incidentmodel.ProviderPagerDuty)
+	namespaceProvider := store.saveProvider(t, "Namespace", incidentmodel.ProviderPagerDuty)
 	workspaceProvider := store.saveProvider(t, "Workspace", incidentmodel.ProviderPagerDuty)
 	dagProvider := store.saveProvider(t, "DAG", incidentmodel.ProviderPagerDuty)
-	projectSet := store.savePolicySet(t, &incidentmodel.PolicySet{
+	namespaceSet := store.savePolicySet(t, &incidentmodel.PolicySet{
 		Scope:    incidentmodel.PolicyScopeGlobal,
 		Enabled:  true,
-		Policies: []incidentmodel.Policy{{ProviderID: projectProvider.ID, Enabled: true}},
+		Policies: []incidentmodel.Policy{{ProviderID: namespaceProvider.ID, Enabled: true}},
 	})
 	store.savePolicySet(t, &incidentmodel.PolicySet{
 		Scope:     incidentmodel.PolicyScopeWorkspace,
@@ -59,7 +59,7 @@ func TestServiceProjectsSkipWorkspacePolicies(t *testing.T) {
 	store.savePolicySet(t, dagSet)
 	destinations = svc.NotificationDestinationsForEvent(event)
 	require.Len(t, destinations, 1)
-	assert.Equal(t, projectSet.Policies[0].ID, parsePolicyDestinationID(destinations[0]).PolicyID)
+	assert.Equal(t, namespaceSet.Policies[0].ID, parsePolicyDestinationID(destinations[0]).PolicyID)
 }
 
 func TestServiceSuppressesFailureIncidentUntilAutoRetriesAreExhausted(t *testing.T) {
@@ -265,7 +265,7 @@ func TestServiceIgnoresBackfillRuns(t *testing.T) {
 
 // A malformed workspace label is an ordinary label: a failure of its run
 // opens an incident, and its recovery resolves it.
-func TestServiceProjectsIgnoreMalformedWorkspaceLabel(t *testing.T) {
+func TestServiceNamespacesIgnoreMalformedWorkspaceLabel(t *testing.T) {
 	store := newMemoryStore(t)
 	provider := store.saveProvider(t, "PagerDuty", incidentmodel.ProviderPagerDuty)
 	store.savePolicySet(t, &incidentmodel.PolicySet{
@@ -429,8 +429,8 @@ func TestServiceSolarWindsTriggerAndResolvePayloads(t *testing.T) {
 	assert.NotContains(t, requests[1], "description")
 }
 
-// Run links name the run's project.
-func TestIncidentRunLinksProject(t *testing.T) {
+// Run links name the run's namespace.
+func TestIncidentRunLinksNamespace(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -439,14 +439,14 @@ func TestIncidentRunLinksProject(t *testing.T) {
 		wantURL string
 	}{
 		{
-			name:    "WithoutProject",
+			name:    "WithoutNamespace",
 			opts:    []Option{},
 			wantURL: "https://dagu.example.com/dag-runs/daily/run-1",
 		},
 		{
-			name:    "Project",
-			opts:    []Option{WithProject("p-1", "ops team")},
-			wantURL: "https://dagu.example.com/dag-runs/daily/run-1?project=ops+team",
+			name:    "Namespace",
+			opts:    []Option{WithNamespace("p-1", "ops team")},
+			wantURL: "https://dagu.example.com/dag-runs/daily/run-1?namespace=ops+team",
 		},
 	}
 	for _, tt := range tests {
@@ -461,10 +461,10 @@ func TestIncidentRunLinksProject(t *testing.T) {
 	}
 }
 
-// A DAG name can repeat across projects, so the dedup key of an incident in
-// a project other than the default one names the project's ID, which a
-// rename keeps. The default project's keys stay those that v2 sent.
-func TestIncidentDedupKeyProject(t *testing.T) {
+// A DAG name can repeat across namespaces, so the dedup key of an incident in
+// a namespace other than the default one names the namespace's ID, which a
+// rename keeps. The default namespace's keys stay those that v2 sent.
+func TestIncidentDedupKeyNamespace(t *testing.T) {
 	t.Parallel()
 
 	const v2Key = "dagu:v1:44bc243c79d93e2b0c71757a91a31449"
@@ -474,11 +474,11 @@ func TestIncidentDedupKeyProject(t *testing.T) {
 		return New(nil, opts...).dedupKey("pd-1", event)
 	}
 
-	assert.Equal(t, v2Key, key(WithProject("p-0", "default")))
-	payments := key(WithProject("p-1", "payments"))
+	assert.Equal(t, v2Key, key(WithNamespace("p-0", "default")))
+	payments := key(WithNamespace("p-1", "payments"))
 	assert.NotEqual(t, v2Key, payments)
-	assert.NotEqual(t, payments, key(WithProject("p-2", "infra")))
-	assert.Equal(t, payments, key(WithProject("p-1", "billing")))
+	assert.NotEqual(t, payments, key(WithNamespace("p-2", "infra")))
+	assert.Equal(t, payments, key(WithNamespace("p-1", "billing")))
 }
 
 // A step failure leaves the run-level error empty; incident text and details

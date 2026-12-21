@@ -1527,6 +1527,26 @@ steps:
 	require.NoError(t, err)
 	require.Empty(t, errList)
 	require.Empty(t, results)
+
+	// The query is literal text, not a regular expression
+	err = store.Create(ctx, "search-dag-4", []byte(`name: search-dag-4
+steps:
+  - name: step1
+    run: echo "call(a.b)"`))
+	require.NoError(t, err)
+
+	for _, query := range []string{"call(", "A.B"} {
+		results, errList, err = store.Grep(ctx, query)
+		require.NoError(t, err)
+		require.Empty(t, errList, query)
+		require.Len(t, results, 1, query)
+		assert.Equal(t, "search-dag-4", results[0].Name)
+	}
+
+	results, errList, err = store.Grep(ctx, "search.pattern")
+	require.NoError(t, err)
+	require.Empty(t, errList)
+	require.Empty(t, results)
 }
 
 func TestLabelList(t *testing.T) {

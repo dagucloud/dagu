@@ -141,14 +141,68 @@ func TestCommunityMode_ListUsersAndResetPassword(t *testing.T) {
 	var newLoginResult api.LoginResponse
 	resp.Unmarshal(t, &newLoginResult)
 	require.NotEmpty(t, newLoginResult.Token)
-	freshToken := newLoginResult.Token
+}
 
-	// CreateUser should fail — RBAC-gated (community mode has no license for user management).
+// A server without a license adds, edits, and deletes any number of users,
+// all of them admins: another role or a limit on access needs the license.
+func TestCommunityMode_ManageAdminUsers(t *testing.T) {
+	t.Parallel()
+	server := setupAuditTestServer(t)
+	adminToken := getWebhookAdminToken(t, server)
+
+	var created api.UserResponse
 	server.Client().Post("/api/v1/users", api.CreateUserRequest{
-		Username: "should-fail",
+		Username: "alice",
 		Password: "password123",
-		Role:     new(api.UserRoleViewer),
-	}).WithBearerToken(freshToken).ExpectStatus(http.StatusForbidden).Send(t)
+		Role:     new(api.UserRoleAdmin),
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &created)
+	userPath := "/api/v1/users/" + created.User.Id
+
+	opsViewer := &api.NamespaceGrants{{Namespace: "ops", Role: api.UserRoleViewer}}
+	for _, request := range []api.CreateUserRequest{
+		{Username: "bob", Password: "password123", Role: new(api.UserRoleViewer)},
+		{Username: "bob", Password: "password123"},
+		{Username: "bob", Password: "password123", Role: new(api.UserRoleAdmin), NamespaceGrants: opsViewer},
+	} {
+		server.Client().Post("/api/v1/users", request).
+			WithBearerToken(adminToken).ExpectStatus(http.StatusForbidden).Send(t)
+	}
+	// Access that is not admin everywhere, including a grant that keeps the
+	// role, is refused.
+	operator := api.UserRoleOperator
+	for _, request := range []api.UpdateUserRequest{
+		{Role: &operator},
+		{ClearRole: new(true)},
+		{NamespaceGrants: opsViewer},
+	} {
+		server.Client().Patch(userPath, request).
+			WithBearerToken(adminToken).ExpectStatus(http.StatusForbidden).Send(t)
+	}
+
+	username, disabled := "alice-renamed", true
+	server.Client().Patch(userPath, api.UpdateUserRequest{Username: &username, IsDisabled: &disabled}).
+		WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
+	server.Client().Delete(userPath).
+		WithBearerToken(adminToken).ExpectStatus(http.StatusNoContent).Send(t)
+}
+
+// An admin API key cannot delete the only admin user, which would leave the
+// server with no user and reopen first-run setup.
+func TestDeleteLastAdmin(t *testing.T) {
+	t.Parallel()
+	server := setupAuditTestServer(t)
+	adminToken := getWebhookAdminToken(t, server)
+	key := createAPIKeyForRole(t, server, adminToken, "automation", api.UserRoleAdmin)
+
+	var list api.UsersListResponse
+	server.Client().Get("/api/v1/users").
+		WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &list)
+	require.Len(t, list.Users, 1)
+
+	var refused api.Error
+	server.Client().Delete("/api/v1/users/"+list.Users[0].Id).
+		WithBearerToken(key).ExpectStatus(http.StatusForbidden).Send(t).Unmarshal(t, &refused)
+	require.Equal(t, "At least one enabled admin must remain", refused.Message)
 }
 
 // A failed sign-in is recorded as failed, and the server masks the values

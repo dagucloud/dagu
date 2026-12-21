@@ -18,9 +18,10 @@ import (
 var ErrBuildRequiresLocal = errors.New("build workflows require local execution; distributed fencing is not implemented")
 
 // ShouldDispatchToCoordinator decides whether a DAG should be dispatched
-// to the coordinator for distributed execution.
+// to the coordinator for distributed execution. A DAG with chat steps runs on
+// the server's host.
 func ShouldDispatchToCoordinator(dag *ir.DAG, hasCoordinator bool, defaultMode config.ExecutionMode) bool {
-	if dag.ForceLocal {
+	if dag.ForceLocal || dag.HasChatSteps() {
 		return false
 	}
 	if !hasCoordinator {

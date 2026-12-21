@@ -6,7 +6,7 @@ import { Fragment } from 'react';
 import { Link } from 'react-router-dom';
 import { RefreshButton } from '@/components/ui/refresh-button';
 import StatusIcon from '@/components/ui/status-icon';
-import { useRequestProject } from '@/contexts/ProjectContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import DAGRunActions from '@/features/dag-runs/components/common/DAGRunActions';
 import { RunMetaLine } from '@/features/dag-runs/components/common/RunMetaLine';
@@ -16,7 +16,7 @@ import {
 } from '@/features/dag-runs/lib/dagRunUrls';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
-import { projectLink } from '@/lib/project';
+import { namespaceLink } from '@/lib/namespace';
 import { runDisplayStatus } from '@/lib/runDisplayStatus';
 import type { ApiDAGDetails, ApiDAGRunDetails } from '../contracts';
 
@@ -66,7 +66,7 @@ export function PopoutBar({
 }: PopoutBarProps) {
   const { ts } = useI18n();
   const remoteNode = useRemoteNode();
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   const sub = isSubRun(run);
 
   const crumbs: { label: string; href: string }[] = [];
@@ -115,7 +115,7 @@ export function PopoutBar({
 
   const workflowHref =
     run && !sub
-      ? projectLink(
+      ? namespaceLink(
           buildDAGPageURL({
             fileName,
             remoteNode,
@@ -124,7 +124,7 @@ export function PopoutBar({
             step: kind === 'step' ? (step ?? undefined) : undefined,
             dock: 'log',
           }),
-          project
+          namespace
         )
       : null;
 

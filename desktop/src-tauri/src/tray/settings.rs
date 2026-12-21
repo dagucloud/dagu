@@ -83,6 +83,8 @@ pub(crate) struct View {
     /// The MCP clients that the app can set up.
     #[cfg(unix)]
     mcp_clients: Vec<&'static crate::tools::mcp::Client>,
+    /// Whether the window opens links to other sites without asking.
+    open_links_without_asking: bool,
     /// Whether the page offers Remove Dagu Desktop.
     removable: bool,
     /// Whether the app bundles the third-party notices, as on macOS and
@@ -240,6 +242,12 @@ pub(crate) async fn save_coordinator(app: AppHandle, enabled: bool) -> Result<()
     restart()?;
     poll_now(&app);
     Ok(())
+}
+
+/// Saves whether the window opens links to other sites without asking.
+#[tauri::command]
+pub(crate) async fn save_open_links_without_asking(enabled: bool) -> Result<(), String> {
+    save(|settings| settings::set_open_links_without_asking(settings, enabled))
 }
 
 /// Shows the peer token in a native dialog.
@@ -454,6 +462,7 @@ fn view(
         command_line_tool: cfg!(unix),
         #[cfg(unix)]
         mcp_clients: Vec::new(),
+        open_links_without_asking: settings.open_links_without_asking,
         removable: removable(),
         notices: cfg!(unix),
     }

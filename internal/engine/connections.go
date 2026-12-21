@@ -10,7 +10,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	rtagent "github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/secret"
@@ -21,14 +21,14 @@ import (
 // ambiguous workspace labels name no workspace.
 var errNoWorkspace = errors.New("the DAG's workspace labels name no single valid workspace")
 
-// The engine has no projects and keeps v2's layout, so its runs find
+// The engine has no namespaces and keeps v2's layout, so its runs find
 // connections as v2 runs do:
 //
 //	DAG without a workspace label ──▶ the .global connections
 //	DAG labelled workspace=X      ──▶ X's connections, no fallback
 //
 // Each workspace's connections open as a store of their own, whose keys
-// name the default project.
+// name the default namespace.
 
 // v2ConnectionChecker checks the connections of a run of one DAG among
 // those of the v2 workspace its label names.
@@ -65,7 +65,7 @@ func (c v2ConnectionChecker) CheckConnection(ctx context.Context, _ string, ref 
 	if c.err != nil {
 		return fmt.Errorf("connection %q: %w", ref.Name, c.err)
 	}
-	err := c.checker.CheckConnection(ctx, project.DefaultName, ref)
+	err := c.checker.CheckConnection(ctx, namespace.DefaultName, ref)
 	if !errors.Is(err, connection.ErrNotFound) {
 		return err
 	}
@@ -79,7 +79,7 @@ func (c v2ConnectionChecker) Connections(string) runtime.Connections {
 	if c.err != nil {
 		return nil
 	}
-	return c.checker.Connections(project.DefaultName)
+	return c.checker.Connections(namespace.DefaultName)
 }
 
 // ModelGateway gives the run the model gateway of its workspace's

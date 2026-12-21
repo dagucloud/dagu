@@ -4,12 +4,12 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
-import { ProjectState, UserRole } from '@/api/v1/schema';
+import { NamespaceState, UserRole } from '@/api/v1/schema';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import {
-  ProjectContext,
-  type ProjectContextValue,
-} from '@/contexts/ProjectContext';
+  NamespaceContext,
+  type NamespaceContextValue,
+} from '@/contexts/NamespaceContext';
 import { ProtectedRoute } from '../ProtectedRoute';
 
 // A server-wide viewer who is developer in payments only.
@@ -23,31 +23,31 @@ vi.mock('@/contexts/AuthContext', async (importOriginal) => ({
   }),
 }));
 
-function projects(project: string): ProjectContextValue {
+function namespaces(namespace: string): NamespaceContextValue {
   const entry = (name: string, role: UserRole) => ({
     name,
     displayName: name,
     createdAt: '2026-01-01T00:00:00Z',
-    state: ProjectState.active,
+    state: NamespaceState.active,
     role,
   });
   return {
-    projects: [
+    namespaces: [
       entry('payments', UserRole.developer),
       entry('infra', UserRole.viewer),
     ],
     loaded: true,
     error: null,
-    project,
-    selectProject: () => undefined,
+    namespace,
+    selectNamespace: () => undefined,
     refresh: () => undefined,
   };
 }
 
-function renderAt(project: string, projectScoped: boolean): void {
+function renderAt(namespace: string, namespaceScoped: boolean): void {
   render(
     <ConfigContext.Provider value={{ authMode: 'builtin' } as Config}>
-      <ProjectContext.Provider value={projects(project)}>
+      <NamespaceContext.Provider value={namespaces(namespace)}>
         <MemoryRouter initialEntries={['/base-config']}>
           <Routes>
             <Route path="/" element={<h1>Home</h1>} />
@@ -56,7 +56,7 @@ function renderAt(project: string, projectScoped: boolean): void {
               element={
                 <ProtectedRoute
                   requiredRole={UserRole.developer}
-                  projectScoped={projectScoped}
+                  namespaceScoped={namespaceScoped}
                 >
                   <h1>Base config</h1>
                 </ProtectedRoute>
@@ -64,18 +64,18 @@ function renderAt(project: string, projectScoped: boolean): void {
             />
           </Routes>
         </MemoryRouter>
-      </ProjectContext.Provider>
+      </NamespaceContext.Provider>
     </ConfigContext.Provider>
   );
 }
 
 describe('ProtectedRoute', () => {
-  it('opens a project page by the role in the selected project', () => {
+  it('opens a namespace page by the role in the selected namespace', () => {
     renderAt('payments', true);
     expect(screen.getByRole('heading', { name: 'Base config' })).toBeVisible();
   });
 
-  it('sends the user home from a project where the role is too low', () => {
+  it('sends the user home from a namespace where the role is too low', () => {
     renderAt('infra', true);
     expect(screen.getByRole('heading', { name: 'Home' })).toBeVisible();
   });

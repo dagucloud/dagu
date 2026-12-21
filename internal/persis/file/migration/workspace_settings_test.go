@@ -17,14 +17,14 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/incident"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/view"
 	"github.com/stretchr/testify/assert"
@@ -33,8 +33,8 @@ import (
 
 // A sub-DAG run's record lies in its root run's directory, while v2 kept its
 // logs by the sub-DAG's name. When the root DAG and the sub-DAG land in
-// different projects, the sub-DAG run's logs and artifacts move to the
-// project of its record, both from a workspace into the default project and
+// different namespaces, the sub-DAG run's logs and artifacts move to the
+// namespace of its record, both from a workspace into the default namespace and
 // back.
 func TestRunMovesSubRunLogsToRecord(t *testing.T) {
 	t.Parallel()
@@ -98,7 +98,7 @@ func TestRunMovesSubRunLogsToRecord(t *testing.T) {
 
 	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
 
-	state := filepath.Join(in.cfg.Paths.DataDir, "projects")
+	state := filepath.Join(in.cfg.Paths.DataDir, "namespaces")
 	assert.FileExists(t, filepath.Join(state, "billing/logs/cleanup/dag-run_sub_c/run.log"))
 	assert.NoDirExists(t, filepath.Join(state, "default/logs/cleanup/dag-run_sub_c"))
 	assert.FileExists(t, filepath.Join(state, "billing/artifacts/2026/01/02", filepath.Base(cleanupArtifacts), "out.md"))
@@ -174,12 +174,12 @@ func (s v2Settings) putSecret(t *testing.T, ws, ref, value string) string {
 	return sec.ID
 }
 
-// Workspace billing's project gets billing's settings and a copy of each
+// Workspace billing's namespace gets billing's settings and a copy of each
 // global one billing inherited on v2, keeping billing's own entry of a
 // name. Workspace con's route and policy sets did not inherit, so its
-// project gets only its own. The default project keeps the global settings
+// namespace gets only its own. The default namespace keeps the global settings
 // and loses the workspaces'.
-func TestRunGivesProjectsWorkspaceSettings(t *testing.T) {
+func TestRunGivesNamespacesWorkspaceSettings(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	in := newWorkspaceInstall(t)
@@ -194,7 +194,7 @@ func TestRunGivesProjectsWorkspaceSettings(t *testing.T) {
 	lookalike := "runtime-profile-defaults/workspaces/" + hex.EncodeToString([]byte("billing")) + "/key-00"
 	v2.putSecret(t, "", lookalike, "lookalike")
 	// billing's ordinary secret holds the ref billing's TOKEN default takes
-	// in the project. Both keep their values.
+	// in the namespace. Both keep their values.
 	tokenRef := profile.GlobalInheritedRef().SecretRef("TOKEN")
 	v2.putSecret(t, "billing", tokenRef, "ordinary")
 
@@ -255,7 +255,7 @@ func TestRunGivesProjectsWorkspaceSettings(t *testing.T) {
 	}))
 
 	// An open incident of billing's invoices moves; one of the default
-	// project's cleanup, labelled billing after an earlier release, stays.
+	// namespace's cleanup, labelled billing after an earlier release, stays.
 	for _, dag := range []string{"invoices", "cleanup"} {
 		require.NoError(t, v2.incidents.SaveState(ctx, &incident.IncidentState{
 			ID: dag, ProviderID: "pd", PolicyID: "global", Workspace: "billing", DAGName: dag,
@@ -266,8 +266,8 @@ func TestRunGivesProjectsWorkspaceSettings(t *testing.T) {
 	require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
 
 	server := persisfile.NewServerStores(in.cfg)
-	open := func(name string) (*persisfile.ProjectSettings, secret.Store) {
-		settings, err := persisfile.NewProjectSettings(in.cfg, server, name)
+	open := func(name string) (*persisfile.NamespaceSettings, secret.Store) {
+		settings, err := persisfile.NewNamespaceSettings(in.cfg, server, name)
 		require.NoError(t, err)
 		secrets := settings.SecretStore(ctx)
 		require.NotNil(t, secrets)
@@ -286,7 +286,7 @@ func TestRunGivesProjectsWorkspaceSettings(t *testing.T) {
 	billingSettings, billingSecrets := open("billing")
 	assert.Equal(t, "billing-pass", resolve(billingSecrets, "db/pass"))
 	assert.Equal(t, "global-token", resolve(billingSecrets, "api/token"))
-	runtime, err := profile.NewProjectResolver(billingSettings.ProfileStore(ctx), billingSecrets).
+	runtime, err := profile.NewNamespaceResolver(billingSettings.ProfileStore(ctx), billingSecrets).
 		ResolveRuntime(ctx, profile.RuntimeRequest{ProfileName: "prod"})
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"REGION": "eu", "TIER": "billing"}, runtime.Defaults.Variables)
@@ -327,7 +327,7 @@ func TestRunGivesProjectsWorkspaceSettings(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"con"}, policyIDs(policies))
 
-	defaultSettings, defaultSecrets := open(project.DefaultName)
+	defaultSettings, defaultSecrets := open(namespace.DefaultName)
 	assert.Equal(t, "global-pass", resolve(defaultSecrets, "db/pass"))
 	assert.Equal(t, "lookalike", resolve(defaultSecrets, lookalike))
 	assert.Equal(t, "lookalike", resolve(billingSecrets, lookalike))
@@ -350,10 +350,10 @@ func TestRunGivesProjectsWorkspaceSettings(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// A view v2 saved for workspace billing moves to billing's project, where it
-// serves the whole project, as billing's other settings do. A view of every
-// workspace stays in the default project.
-func TestRunGivesProjectsWorkspaceViews(t *testing.T) {
+// A view v2 saved for workspace billing moves to billing's namespace, where it
+// serves the whole namespace, as billing's other settings do. A view of every
+// workspace stays in the default namespace.
+func TestRunGivesNamespacesWorkspaceViews(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	in := newWorkspaceInstall(t)
@@ -371,7 +371,7 @@ func TestRunGivesProjectsWorkspaceViews(t *testing.T) {
 	server := persisfile.NewServerStores(in.cfg)
 	views := func(name string) []*view.View {
 		t.Helper()
-		settings, err := persisfile.NewProjectSettings(in.cfg, server, name)
+		settings, err := persisfile.NewNamespaceSettings(in.cfg, server, name)
 		require.NoError(t, err)
 		list, err := settings.ViewStore().List(ctx)
 		require.NoError(t, err)
@@ -383,7 +383,7 @@ func TestRunGivesProjectsWorkspaceViews(t *testing.T) {
 	assert.Empty(t, billing[0].Workspace)
 	assert.Equal(t, view.WorkspaceScopeAll, billing[0].WorkspaceScope)
 	assert.True(t, billing[0].Default)
-	defaults := views(project.DefaultName)
+	defaults := views(namespace.DefaultName)
 	require.Len(t, defaults, 1)
 	assert.Equal(t, "all-runs", defaults[0].ID)
 }
@@ -399,8 +399,8 @@ func policyIDs(set *incident.PolicySet) []string {
 }
 
 // A user, API key, or service account limited to workspaces gets its role
-// in each as a grant on the workspace's project, and viewer on the default
-// project. One with every workspace keeps its server-wide role and gets no
+// in each as a grant on the workspace's namespace, and viewer on the default
+// namespace. One with every workspace keeps its server-wide role and gets no
 // grant.
 func TestRunGrantsWorkspaceRoles(t *testing.T) {
 	t.Parallel()
@@ -430,12 +430,12 @@ func TestRunGrantsWorkspaceRoles(t *testing.T) {
 	key.WorkspaceAccess = &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "con", Role: auth.RoleDeveloper}}}
 	key.ServiceAccountID = "sa-ci"
 	require.NoError(t, keys.Create(ctx, key))
-	// A key that holds project grants keeps them as they are.
-	projectKey, err := auth.NewAPIKey("deploy", "", auth.RoleViewer, "deploy-hash", "dagu_deploy", "admin")
+	// A key that holds namespace grants keeps them as they are.
+	namespaceKey, err := auth.NewAPIKey("deploy", "", auth.RoleViewer, "deploy-hash", "dagu_deploy", "admin")
 	require.NoError(t, err)
-	projectKey.WorkspaceAccess = &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}
-	projectKey.ProjectGrants = []auth.ProjectGrant{{ProjectID: "p-1", Role: auth.RoleOperator}}
-	require.NoError(t, keys.Create(ctx, projectKey))
+	namespaceKey.WorkspaceAccess = &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}
+	namespaceKey.NamespaceGrants = []auth.NamespaceGrant{{NamespaceID: "p-1", Role: auth.RoleOperator}}
+	require.NoError(t, keys.Create(ctx, namespaceKey))
 	// A service-account key's account holds the same access as the key.
 	accounts := server.ServiceAccountStore()
 	account := &auth.ServiceAccount{
@@ -445,7 +445,7 @@ func TestRunGrantsWorkspaceRoles(t *testing.T) {
 
 	require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
 
-	registry := projectregistry.New(in.cfg.Paths.DataDir)
+	registry := namespaceregistry.New(in.cfg.Paths.DataDir)
 	id := func(name string) string {
 		p, err := registry.Get(ctx, name)
 		require.NoError(t, err)
@@ -455,36 +455,36 @@ func TestRunGrantsWorkspaceRoles(t *testing.T) {
 	require.NoError(t, err)
 	got, err := users.GetByID(ctx, limited.ID)
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []auth.ProjectGrant{
-		{ProjectID: id("billing"), Role: auth.RoleOperator},
-		{ProjectID: id("con-2"), Role: auth.RoleViewer},
-		{ProjectID: id(project.DefaultName), Role: auth.RoleViewer, Fallback: true},
-	}, got.ProjectGrants)
+	assert.ElementsMatch(t, []auth.NamespaceGrant{
+		{NamespaceID: id("billing"), Role: auth.RoleOperator},
+		{NamespaceID: id("con-2"), Role: auth.RoleViewer},
+		{NamespaceID: id(namespace.DefaultName), Role: auth.RoleViewer, Fallback: true},
+	}, got.NamespaceGrants)
 	assert.Equal(t, auth.RoleNone, auth.ServerRole(got.Role, got.WorkspaceAccess))
 	got, err = users.GetByID(ctx, everyone.ID)
 	require.NoError(t, err)
-	assert.Empty(t, got.ProjectGrants)
+	assert.Empty(t, got.NamespaceGrants)
 	got, err = users.GetByID(ctx, mapped.ID)
 	require.NoError(t, err)
-	assert.Equal(t, []auth.ProjectGrant{{ProjectID: id(project.DefaultName), Role: auth.RoleViewer, Fallback: true}}, got.ProjectGrants)
+	assert.Equal(t, []auth.NamespaceGrant{{NamespaceID: id(namespace.DefaultName), Role: auth.RoleViewer, Fallback: true}}, got.NamespaceGrants)
 
 	keys, err = server.APIKeyStore()
 	require.NoError(t, err)
 	gotKey, err := keys.GetByID(ctx, key.ID)
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []auth.ProjectGrant{
-		{ProjectID: id("con-2"), Role: auth.RoleDeveloper},
-		{ProjectID: id(project.DefaultName), Role: auth.RoleViewer, Fallback: true},
-	}, gotKey.ProjectGrants)
+	assert.ElementsMatch(t, []auth.NamespaceGrant{
+		{NamespaceID: id("con-2"), Role: auth.RoleDeveloper},
+		{NamespaceID: id(namespace.DefaultName), Role: auth.RoleViewer, Fallback: true},
+	}, gotKey.NamespaceGrants)
 	gotAccount, err := accounts.GetByID(ctx, account.ID)
 	require.NoError(t, err)
-	assert.Equal(t, gotKey.ProjectGrants, gotAccount.ProjectGrants, "an account gets the grants its key gets")
-	gotKey, err = keys.GetByID(ctx, projectKey.ID)
+	assert.Equal(t, gotKey.NamespaceGrants, gotAccount.NamespaceGrants, "an account gets the grants its key gets")
+	gotKey, err = keys.GetByID(ctx, namespaceKey.ID)
 	require.NoError(t, err)
-	assert.Equal(t, projectKey.ProjectGrants, gotKey.ProjectGrants)
+	assert.Equal(t, namespaceKey.NamespaceGrants, gotKey.NamespaceGrants)
 }
 
-// Settings a project saved after an earlier release migrated it stay: the
+// Settings a namespace saved after an earlier release migrated it stay: the
 // routes, policies, and open incident of a DAG are not replaced by v2's.
 func TestRunKeepsSettingsSavedAfterEarlierRelease(t *testing.T) {
 	t.Parallel()
@@ -518,7 +518,7 @@ func TestRunKeepsSettingsSavedAfterEarlierRelease(t *testing.T) {
 	}
 	require.ErrorIs(t, earlier.Run(ctx), errStop)
 
-	settings, err := persisfile.NewProjectSettings(in.cfg, persisfile.NewServerStores(in.cfg), "billing")
+	settings, err := persisfile.NewNamespaceSettings(in.cfg, persisfile.NewServerStores(in.cfg), "billing")
 	require.NoError(t, err)
 	routes, err := settings.NotificationStore()
 	require.NoError(t, err)
@@ -534,7 +534,7 @@ func TestRunKeepsSettingsSavedAfterEarlierRelease(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, liveDefaults.SetVariable("REGION", "live", "", time.Time{}))
 	require.NoError(t, settings.ProfileStore(ctx).Create(ctx, liveDefaults))
-	// A TOKEN default the project set and then removed leaves its secret,
+	// A TOKEN default the namespace set and then removed leaves its secret,
 	// which holds the ref billing's TOKEN takes.
 	secrets := settings.SecretStore(ctx)
 	require.NotNil(t, secrets)
@@ -558,8 +558,8 @@ func TestRunKeepsSettingsSavedAfterEarlierRelease(t *testing.T) {
 		values[entry.Key] = entry.Value
 	}
 	assert.Equal(t, map[string]string{"REGION": "live", "TIER": "billing", "TOKEN": ""}, values,
-		"the project's own key stays and the workspace's other keys join it")
-	resolved, err := profile.NewProjectResolver(settings.ProfileStore(ctx), settings.SecretStore(ctx)).
+		"the namespace's own key stays and the workspace's other keys join it")
+	resolved, err := profile.NewNamespaceResolver(settings.ProfileStore(ctx), settings.SecretStore(ctx)).
 		ResolveRuntime(ctx, profile.RuntimeRequest{})
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"TOKEN": "billing-default"}, resolved.Defaults.Secrets)

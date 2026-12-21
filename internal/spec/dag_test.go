@@ -1485,19 +1485,19 @@ func TestBuildSSH(t *testing.T) {
 			},
 		},
 		{
-			name: "ShellStringWithArgs",
+			// The remote shell reads a string as written, so it is not split.
+			name: "ShellStringAsWritten",
 			input: &ssh{
 				User:  "admin",
 				Host:  "server.example.com",
-				Shell: shellValue("/bin/bash -e"),
+				Shell: shellValue(`~/bin/bash --rcfile '/opt/my rc' -e`),
 			},
 			expected: &ir.SSHConfig{
 				User:          "admin",
 				Host:          "server.example.com",
 				Port:          "22",
 				StrictHostKey: true,
-				Shell:         "/bin/bash",
-				ShellArgs:     []string{"-e"},
+				Shell:         `~/bin/bash --rcfile '/opt/my rc' -e`,
 			},
 		},
 		{
@@ -3944,8 +3944,8 @@ func TestRouterNotAllowedInChainType(t *testing.T) {
 }
 
 // A step listed under several routes of one router runs when any of them
-// matches, so those patterns share one precondition. Another router targeting
-// the same step adds its own precondition, which must also pass.
+// matches, so those patterns share one route condition. Another router
+// targeting the same step has its own route condition, which must also pass.
 func TestRouterSharedTarget(t *testing.T) {
 	t.Parallel()
 
@@ -3982,17 +3982,18 @@ func TestRouterSharedTarget(t *testing.T) {
 	for _, step := range built.Steps {
 		steps[step.Name] = step
 	}
-	assert.Equal(t, []*ir.Condition{
-		{Condition: "${MODE}", ExpectedAny: []string{"full", "minimal", "re:^m"}},
-		{Condition: "${REGION}", Expected: "eu"},
-	}, steps["shared"].Preconditions)
+	router, router2 := steps["router"].Router, steps["router2"].Router
+	assert.Equal(t, &ir.Condition{Condition: "${MODE}", ExpectedAny: []string{"full", "minimal", "re:^m"}},
+		router.RouteCondition("shared"))
+	assert.Equal(t, &ir.Condition{Condition: "${REGION}", Expected: "eu"}, router2.RouteCondition("shared"))
 	assert.Equal(t, []string{"router", "router2"}, steps["shared"].Depends)
-	assert.Equal(t, []*ir.Condition{{Condition: "${MODE}", Expected: "full"}}, steps["single"].Preconditions)
-	assert.Equal(t, []*ir.Condition{{Condition: "${MODE}", Expected: "x"}}, steps["repeated"].Preconditions)
+	assert.Equal(t, &ir.Condition{Condition: "${MODE}", Expected: "full"}, router.RouteCondition("single"))
+	assert.Equal(t, &ir.Condition{Condition: "${MODE}", Expected: "x"}, router.RouteCondition("repeated"))
+	assert.Nil(t, router2.RouteCondition("single"))
 }
 
 // A route names its target by id or by name, as depends does. Either way the
-// built route lists the step name, and both forms share one precondition.
+// built route lists the step name, and both forms share one route condition.
 func TestRouterTargetByID(t *testing.T) {
 	t.Parallel()
 
@@ -4025,11 +4026,11 @@ func TestRouterTargetByID(t *testing.T) {
 		{Pattern: "b", Targets: []string{"Route B"}},
 		{Pattern: "re:^b", Targets: []string{"Route B"}},
 	}, steps["Pick route"].Router.Routes)
-	assert.Equal(t, []*ir.Condition{{Condition: "${MODE}", Expected: "a"}}, steps["Route A"].Preconditions)
+	router := steps["Pick route"].Router
+	assert.Equal(t, &ir.Condition{Condition: "${MODE}", Expected: "a"}, router.RouteCondition("Route A"))
 	assert.Equal(t, []string{"Pick route"}, steps["Route A"].Depends)
-	assert.Equal(t, []*ir.Condition{
-		{Condition: "${MODE}", ExpectedAny: []string{"b", "re:^b"}},
-	}, steps["Route B"].Preconditions)
+	assert.Equal(t, &ir.Condition{Condition: "${MODE}", ExpectedAny: []string{"b", "re:^b"}},
+		router.RouteCondition("Route B"))
 	assert.Equal(t, []string{"Pick route"}, steps["Route B"].Depends)
 }
 

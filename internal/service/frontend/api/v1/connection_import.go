@@ -20,7 +20,7 @@ import (
 // ImportConnection creates a connected oauth2 connection from an existing
 // refresh token, with no consent.
 func (a *API) ImportConnection(ctx context.Context, request api.ImportConnectionRequestObject) (api.ImportConnectionResponseObject, error) {
-	project, err := a.connectionProjectFor(ctx, auth.Role.CanManageAudit)
+	namespace, err := a.connectionNamespaceFor(ctx, auth.Role.CanManageAudit)
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +44,7 @@ func (a *API) ImportConnection(ctx context.Context, request api.ImportConnection
 		BoundHosts: &body.BoundHosts,
 	}
 	conn := &connection.Connection{
-		Project:    project,
+		Namespace:  namespace,
 		Name:       request.Name,
 		Provider:   connection.ProviderOAuth2,
 		App:        body.App,
@@ -57,10 +57,10 @@ func (a *API) ImportConnection(ctx context.Context, request api.ImportConnection
 	// spends it there, and an import that waited for the lock may find its
 	// name taken.
 	precheck := func(ctx context.Context) error {
-		return a.checkImport(ctx, project, create, grant)
+		return a.checkImport(ctx, namespace, create, grant)
 	}
 	result, err := a.connectEngine.Import(ctx, conn, refreshToken, precheck, func(ctx context.Context) (*connection.Connection, error) {
-		return a.createConnection(ctx, project, create, grant, nil)
+		return a.createConnection(ctx, namespace, create, grant, nil)
 	})
 	if err != nil {
 		return nil, importError(err)
@@ -75,12 +75,12 @@ func (a *API) ImportConnection(ctx context.Context, request api.ImportConnection
 	return api.ImportConnection201JSONResponse{Connection: resp, Duplicates: nonNil(result.Duplicates)}, nil
 }
 
-// checkImport refuses an import into project that create, for grant,
+// checkImport refuses an import into namespace that create, for grant,
 // describes before its token fetch: the name is invalid or taken, the app
 // is not an oauth2 app that a connection of grant can use, or a field is
 // invalid. The create that follows the fetch checks again.
-func (a *API) checkImport(ctx context.Context, project string, create *api.CreateConnectionRequest, grant connection.Grant) error {
-	key := connection.Key{Project: project, Name: create.Name}
+func (a *API) checkImport(ctx context.Context, namespace string, create *api.CreateConnectionRequest, grant connection.Grant) error {
+	key := connection.Key{Namespace: namespace, Name: create.Name}
 	if err := key.Validate(); err != nil {
 		return badConnectionRequest(err.Error())
 	}
@@ -99,7 +99,7 @@ func (a *API) checkImport(ctx context.Context, project string, create *api.Creat
 		return badConnectionRequest(fmt.Sprintf("OAuth app %q is a %s app; an import takes an %s app", app.Name, app.Provider, connection.ProviderOAuth2))
 	}
 	return validateConnectionFields(&connection.Connection{
-		Project:    project,
+		Namespace:  namespace,
 		Name:       create.Name,
 		Provider:   app.Provider,
 		App:        app.ID,

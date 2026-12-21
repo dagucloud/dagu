@@ -69,8 +69,8 @@ func (a *API) startAuthorization(ctx context.Context, conn *connection.Connectio
 	// A client that cannot show a user code learns where to sign in
 	// instead.
 	if conn.Grant == connection.GrantDeviceCode && valueOf(body.Mode) != api.ConnectionRedirectModeDeviceCode {
-		return api.ConnectionAuthorizationStart{}, badConnectionRequest(fmt.Sprintf("Connection %q signs in with a code entered on another device, which needs mode device_code. Sign in from the CLI with 'dagu connection reconnect %s --project %s'",
-			conn.Name, conn.Name, conn.Project))
+		return api.ConnectionAuthorizationStart{}, badConnectionRequest(fmt.Sprintf("Connection %q signs in with a code entered on another device, which needs mode device_code. Sign in from the CLI with 'dagu connection reconnect %s --namespace %s'",
+			conn.Name, conn.Name, conn.Namespace))
 	}
 	state, err := storedTokenState(ctx, a.connectionStore, conn)
 	if err != nil {
@@ -453,8 +453,8 @@ func connectUser(ctx context.Context) string {
 // connectionAuditKey returns the audit details that name conn.
 func connectionAuditKey(conn *connection.Connection) map[string]any {
 	return map[string]any{
-		"project": conn.Project,
-		"name":    conn.Name,
-		"id":      conn.ID,
+		"namespace": conn.Namespace,
+		"name":      conn.Name,
+		"id":        conn.ID,
 	}
 }

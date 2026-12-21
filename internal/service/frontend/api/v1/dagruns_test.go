@@ -137,12 +137,12 @@ func describeRun(status *ir.DAGRunStatus, readErr error) string {
 	return text
 }
 
-// storedRunRepository returns a function that opens the default project's
+// storedRunRepository returns a function that opens the default namespace's
 // run records afresh, with the paths of logs and artifacts resolved as the
 // server resolves them.
 func storedRunRepository(t *testing.T, server test.Server) func() *persis.DAGRunRepository {
 	t.Helper()
-	paths := server.ProjectPaths
+	paths := server.NamespacePaths
 	runPaths := filedagrun.WithRunPaths(runpath.New(runpath.Dirs{Log: paths.LogDir, Artifact: paths.ArtifactDir}, runpath.Dirs{}, true))
 	return func() *persis.DAGRunRepository {
 		return testutil.NewFileDAGRunRepository(paths.DAGRunsDir, persis.DAGRunRepositoryOptions{
@@ -561,7 +561,7 @@ func postLogForm(t *testing.T, server test.Server, path, token string) (int, htt
 
 func TestStepLogFormAuth(t *testing.T) {
 	t.Parallel()
-	server := setupProjectsAuthServerWith(t, func(cfg *config.Config) { cfg.Server.StrictValidation = true }, "other")
+	server := setupNamespacesAuthServerWith(t, func(cfg *config.Config) { cfg.Server.StrictValidation = true }, "other")
 	token := getAdminToken(t, server)
 	for _, path := range []string{
 		"/api/v1/dag-runs/missing/run/steps/log/download",
@@ -591,7 +591,7 @@ func TestStepLogFormAuth(t *testing.T) {
 	require.Equal(t, http.StatusOK, code)
 	require.Empty(t, readLogArchive(t, body))
 
-	keyRequest := newProjectAPIKeyRequest("other-project", api.ProjectGrant{Project: "other", Role: api.UserRoleViewer})
+	keyRequest := newNamespaceAPIKeyRequest("other-namespace", api.NamespaceGrant{Namespace: "other", Role: api.UserRoleViewer})
 	var key api.CreateAPIKeyResponse
 	server.Client().Post("/api/v1/api-keys", keyRequest).WithBearerToken(token).
 		ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &key)

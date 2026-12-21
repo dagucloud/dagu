@@ -28,13 +28,13 @@ const dagRunChangesIdentifier = "all"
 const connectionAttentionIdentifier = "all"
 
 // dagRunNoticesIdentifier is the identifier of the topic of the latest
-// changes of the runs of the stream's project.
+// changes of the runs of the stream's namespace.
 const dagRunNoticesIdentifier = "all"
 
-// dagRunNoticesEveryProject is the identifier of the topic of the latest
-// changes of the runs of every project, whose subscribers each see the
-// projects they can.
-const dagRunNoticesEveryProject = "allprojects"
+// dagRunNoticesEveryNamespace is the identifier of the topic of the latest
+// changes of the runs of every namespace, whose subscribers each see the
+// namespaces they can.
+const dagRunNoticesEveryNamespace = "allnamespaces"
 
 // ParsedTopic is the canonical representation of a topic string.
 type ParsedTopic struct {
@@ -44,10 +44,10 @@ type ParsedTopic struct {
 }
 
 // scopeIn returns the scope of the topic on a stream of scope: the stream's
-// own, or EveryProjectScope for a topic of every project.
+// own, or EveryNamespaceScope for a topic of every namespace.
 func (p ParsedTopic) scopeIn(scope string) string {
-	if p.Type == TopicTypeDAGRunNotices && p.Identifier == dagRunNoticesEveryProject {
-		return EveryProjectScope
+	if p.Type == TopicTypeDAGRunNotices && p.Identifier == dagRunNoticesEveryNamespace {
+		return EveryNamespaceScope
 	}
 	return scope
 }
@@ -121,8 +121,8 @@ func canonicalizeTopicIdentifier(topicType TopicType, identifier string) (string
 		}
 		return identifier, nil
 	case TopicTypeDAGRunNotices:
-		if identifier != dagRunNoticesIdentifier && identifier != dagRunNoticesEveryProject {
-			return "", fmt.Errorf("topic %q takes only the identifier %q or %q", topicType, dagRunNoticesIdentifier, dagRunNoticesEveryProject)
+		if identifier != dagRunNoticesIdentifier && identifier != dagRunNoticesEveryNamespace {
+			return "", fmt.Errorf("topic %q takes only the identifier %q or %q", topicType, dagRunNoticesIdentifier, dagRunNoticesEveryNamespace)
 		}
 		return identifier, nil
 	case TopicTypeConnectionAttention:

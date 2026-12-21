@@ -72,14 +72,14 @@ describe('mergeProfileLayers', () => {
 });
 
 describe('selectProfile', () => {
-  it('prefers the default of the workflow to the default of the project', () => {
+  it('prefers the default of the workflow to the default of the namespace', () => {
     expect(selectProfile('prod', 'staging')).toEqual({
       name: 'prod',
       source: 'workflow',
     });
     expect(selectProfile(undefined, 'staging')).toEqual({
       name: 'staging',
-      source: 'project',
+      source: 'namespace',
     });
     expect(selectProfile('', '')).toEqual({ name: '', source: 'none' });
   });

@@ -6,7 +6,7 @@ import { useId, useMemo, useState, type ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { useRequestProject } from '@/contexts/ProjectContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 import { skillsPath } from '@/pages/skills/paths';
@@ -59,7 +59,7 @@ function SkillEntry({
     choices.state === 'ready'
       ? choices.skills.find((skill) => skill.name === name)
       : undefined;
-  // A partial list cannot tell that the project lacks a skill.
+  // A partial list cannot tell that the namespace lacks a skill.
   const missing =
     choices.state === 'ready' && !choices.truncated && choice === undefined;
   return (
@@ -98,7 +98,7 @@ function SkillEntry({
       {missing && (
         <p className="text-xs text-warning">
           <I18nText
-            text="This project has no skill named {name}."
+            text="This namespace has no skill named {name}."
             values={{ name }}
           />
         </p>
@@ -187,7 +187,7 @@ function NameField({
 }
 
 /**
- * The control that adds a skill: a picker of the project's skills that the
+ * The control that adds a skill: a picker of the namespace's skills that the
  * step does not name yet, where a skill with an error shows its reason and
  * cannot be picked. Its trigger stays the same element and can take the
  * focus while the list loads; until a press opens it, nothing is read. A
@@ -306,7 +306,7 @@ function AddSkill({
 /**
  * The skills of an AI step (Spec 090 UI contract): an entry for each name
  * of `with.skills`, with the description of the skill, and a control that
- * adds one of the skills that `GET /skills` lists for the project of the
+ * adds one of the skills that `GET /skills` lists for the namespace of the
  * page, up to the limit of a step. A name that the list lacks is flagged.
  * The list is read only for a form that can add a skill, and for a step
  * with no skill only once the author asks to add one. A list that shares
@@ -321,7 +321,7 @@ export function SkillsSection({
   docText,
 }: SkillsSectionProps): ReactElement {
   const { t } = useI18n();
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   const names = readStepSkills(step.value.with);
   const shared = useMemo(() => {
     const path = ['with', SKILLS_PROPERTY];
@@ -403,7 +403,7 @@ export function SkillsSection({
         }
       />
       <Link
-        to={skillsPath(project)}
+        to={skillsPath(namespace)}
         target="_blank"
         rel="noreferrer"
         className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground hover:underline"

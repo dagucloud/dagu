@@ -36,6 +36,15 @@ func NumberedServiceAccountName(name string, n int) string {
 	return strings.TrimSpace(string(runes)) + suffix
 }
 
+// ServiceAccountManager names what manages a service account besides the UI
+// and API.
+type ServiceAccountManager string
+
+// ServiceAccountManagedByConfig marks an account that the server
+// configuration declares. The configuration decides its name, description,
+// access, and key; the UI and API can only disable and enable it.
+const ServiceAccountManagedByConfig ServiceAccountManager = "config"
+
 // ServiceAccount is an identity that holds API keys. Its access applies to
 // every request made with any of its keys. It never signs in to the UI.
 type ServiceAccount struct {
@@ -50,11 +59,14 @@ type ServiceAccount struct {
 	// WorkspaceAccess restricts access to selected workspaces.
 	// Nil is treated as all workspaces.
 	WorkspaceAccess *WorkspaceAccess `json:"workspace_access,omitempty"`
-	// ProjectGrants give roles in single projects. Role applies to every
-	// project.
-	ProjectGrants []ProjectGrant `json:"project_grants,omitempty"`
+	// NamespaceGrants give roles in single namespaces. Role applies to every
+	// namespace.
+	NamespaceGrants []NamespaceGrant `json:"namespace_grants,omitempty"`
 	// Disabled stops every key of the account.
 	Disabled bool `json:"disabled,omitempty"`
+	// ManagedBy is set when something besides the UI and API manages the
+	// account. It never changes.
+	ManagedBy ServiceAccountManager `json:"managed_by,omitempty"`
 	// CreatedAt is the time the account was created.
 	CreatedAt time.Time `json:"created_at"`
 	// CreatedBy is the ID of the user who created the account.

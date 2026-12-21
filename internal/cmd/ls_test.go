@@ -123,7 +123,7 @@ steps:
 
 		future := scheduledAt.Add(24 * time.Hour)
 		stateStore := store.NewSchedulerStateStore(
-			file.NewCollection(file.ProjectSchedulerStateDir(th.ProjectPaths), file.WithIndentedJSON()),
+			file.NewCollection(file.NamespaceSchedulerStateDir(th.NamespacePaths), file.WithIndentedJSON()),
 		)
 		require.NoError(t, stateStore.Save(th.Context, &schedulerstate.State{
 			DAGs: map[string]schedulerstate.DAGWatermark{
@@ -186,7 +186,7 @@ steps:
 	winterNext := time.Date(2026, time.November, 30, 11, 0, 0, 0, time.UTC)
 	summerNext := time.Date(2026, time.July, 15, 11, 0, 0, 0, time.UTC)
 	stateStore := store.NewSchedulerStateStore(
-		file.NewCollection(file.ProjectSchedulerStateDir(th.ProjectPaths), file.WithIndentedJSON()),
+		file.NewCollection(file.NamespaceSchedulerStateDir(th.NamespacePaths), file.WithIndentedJSON()),
 	)
 	require.NoError(t, stateStore.Save(th.Context, &schedulerstate.State{
 		DAGs: map[string]schedulerstate.DAGWatermark{

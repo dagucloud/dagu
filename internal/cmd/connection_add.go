@@ -65,7 +65,7 @@ client and the client ID that a Workspace admin may have to trust. After
 consent, it asks to confirm the account and checks each service.`,
 		Example: `  dagu connection add google work-google --services gmail,calendar --agent \
       --client-file ~/Downloads/client_secret_123.json
-  dagu connection add google team-google --project ops --services gmail \
+  dagu connection add google team-google --namespace ops --services gmail \
       --agent --app google-agent --no-browser`,
 		Args: cobra.MaximumNArgs(1),
 	}, []commandLineFlag{

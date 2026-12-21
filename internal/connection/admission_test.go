@@ -13,12 +13,12 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 )
 
-// The fixture follows Spec 107's examples: projects ops and sales, a
+// The fixture follows Spec 107's examples: namespaces ops and sales, a
 // Google app with the agent flag and one without, and a connection that
 // signs in no user.
 func TestAdmit(t *testing.T) {
@@ -28,7 +28,7 @@ func TestAdmit(t *testing.T) {
 
 	tests := []struct {
 		name      string
-		project   string
+		namespace string
 		conn      string
 		consumers []connection.Consumer
 		servers   []string
@@ -37,62 +37,62 @@ func TestAdmit(t *testing.T) {
 		wantErr  string
 		notFound bool
 	}{
-		{name: "AgentApp", project: "ops", conn: "work-google", servers: []string{"gmail"}},
-		{name: "SameNameOtherProject", project: "sales", conn: "work-google", servers: []string{"gmail"}},
-		{name: "NoServer", project: "ops", conn: "ops-mail"},
-		{name: "ClientCredentialsNeedsNoAgent", project: "ops", conn: "ops-robot", servers: []string{"gmail"}},
-		{name: "DefaultProject", project: project.DefaultName, conn: "shared"},
+		{name: "AgentApp", namespace: "ops", conn: "work-google", servers: []string{"gmail"}},
+		{name: "SameNameOtherNamespace", namespace: "sales", conn: "work-google", servers: []string{"gmail"}},
+		{name: "NoServer", namespace: "ops", conn: "ops-mail"},
+		{name: "ClientCredentialsNeedsNoAgent", namespace: "ops", conn: "ops-robot", servers: []string{"gmail"}},
+		{name: "DefaultNamespace", namespace: namespace.DefaultName, conn: "shared"},
 		// Admission reads no token state, so a broken connection runs its
 		// other steps and fails only where a step asks for a token.
-		{name: "NeedsReconnectOnInvalidApp", project: "ops", conn: "broken", servers: []string{"gmail"}},
+		{name: "NeedsReconnectOnInvalidApp", namespace: "ops", conn: "broken", servers: []string{"gmail"}},
 		{
-			name: "Missing", project: "ops", conn: "missing", notFound: true,
-			wantErr: `connection not found: "missing" in project "ops"`,
+			name: "Missing", namespace: "ops", conn: "missing", notFound: true,
+			wantErr: `connection not found: "missing" in namespace "ops"`,
 		},
 		{
-			name: "DefaultIsNoFallback", project: "ops", conn: "shared", notFound: true,
+			name: "DefaultIsNoFallback", namespace: "ops", conn: "shared", notFound: true,
 			wantErr: `connection not found: "shared"`,
 		},
 		{
-			name: "OtherProjectIsNoFallback", project: project.DefaultName, conn: "work-google", notFound: true,
+			name: "OtherNamespaceIsNoFallback", namespace: namespace.DefaultName, conn: "work-google", notFound: true,
 			wantErr: `connection not found: "work-google"`,
 		},
 		{
-			// The notification connection's empty project serves no run.
-			name: "NoProject", conn: "shared", notFound: true,
+			// The notification connection's empty namespace serves no run.
+			name: "NoNamespace", conn: "shared", notFound: true,
 			wantErr: `connection not found: "shared"`,
 		},
 		{
-			name: "ServerNotAService", project: "ops", conn: "work-google", servers: []string{"drive"},
+			name: "ServerNotAService", namespace: "ops", conn: "work-google", servers: []string{"drive"},
 			wantErr: `connection "work-google": server "drive" is not one of its services (gmail)`,
 		},
 		{
 			// mcp.call cannot call a service whose preset has no MCP server.
-			name: "ServiceWithoutMCPServer", project: "ops", conn: "ops-mail", servers: []string{"mailbox"},
+			name: "ServiceWithoutMCPServer", namespace: "ops", conn: "ops-mail", servers: []string{"mailbox"},
 			wantErr: `connection "ops-mail": service "mailbox" has no MCP server`,
 		},
 		{
-			name: "AppLacksAgent", project: "ops", conn: "ops-mail", servers: []string{"gmail"},
+			name: "AppLacksAgent", namespace: "ops", conn: "ops-mail", servers: []string{"gmail"},
 			wantErr: `connection "ops-mail": app "google-std" lacks the agent flag, which Google MCP server "gmail" needs`,
 		},
-		{name: "BoundURL", project: "ops", conn: "ops-mail", urls: []string{"https://gmail.googleapis.com/gmail/v1/users/me/messages"}},
+		{name: "BoundURL", namespace: "ops", conn: "ops-mail", urls: []string{"https://gmail.googleapis.com/gmail/v1/users/me/messages"}},
 		{
-			name: "URLNotHTTPS", project: "ops", conn: "ops-mail", urls: []string{"http://gmail.googleapis.com/gmail/v1/users/me/messages"},
+			name: "URLNotHTTPS", namespace: "ops", conn: "ops-mail", urls: []string{"http://gmail.googleapis.com/gmail/v1/users/me/messages"},
 			wantErr: `connection "ops-mail": http.request URL http://gmail.googleapis.com is not HTTPS`,
 		},
 		{
 			// A subdomain of a bound host is not bound.
-			name: "URLOffBoundHosts", project: "ops", conn: "ops-mail", urls: []string{"https://api.gmail.googleapis.com/v1"},
+			name: "URLOffBoundHosts", namespace: "ops", conn: "ops-mail", urls: []string{"https://api.gmail.googleapis.com/v1"},
 			wantErr: `connection "ops-mail": http.request URL host api.gmail.googleapis.com is not one of its bound hosts (`,
 		},
 		{
-			name: "ModelConsumer", project: "ops", conn: "work-google", consumers: []connection.Consumer{claudeConsumer},
+			name: "ModelConsumer", namespace: "ops", conn: "work-google", consumers: []connection.Consumer{claudeConsumer},
 			wantErr: `connection "work-google": a model step needs a model connection, not a google connection (claude)`,
 		},
 		{
 			// A model step beside another consumer fails on a connection of
 			// any provider.
-			name: "MixedConsumers", project: "ops", conn: "work-google", servers: []string{"gmail"},
+			name: "MixedConsumers", namespace: "ops", conn: "work-google", servers: []string{"gmail"},
 			consumers: []connection.Consumer{{Name: "mcp.call"}, codexConsumer},
 			wantErr:   `connection "work-google": a model step needs a model connection, not a google connection (codex)`,
 		},
@@ -100,7 +100,7 @@ func TestAdmit(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			err := connection.Admit(ctx, store, tt.project, tt.conn, tt.consumers, tt.servers, tt.urls)
+			err := connection.Admit(ctx, store, tt.namespace, tt.conn, tt.consumers, tt.servers, tt.urls)
 			if tt.wantErr == "" {
 				assert.NoError(t, err)
 				return
@@ -117,7 +117,7 @@ func admissionStore(t *testing.T) connection.Store {
 	ctx := context.Background()
 	cfg := &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}}
 	for _, name := range []string{"ops", "sales"} {
-		_, err := projectregistry.New(cfg.Paths.DataDir).Create(ctx, project.CreateInput{Name: name})
+		_, err := namespaceregistry.New(cfg.Paths.DataDir).Create(ctx, namespace.CreateInput{Name: name})
 		require.NoError(t, err)
 	}
 	store, err := file.NewServerStores(cfg).ConnectionStore()
@@ -142,18 +142,18 @@ func admissionStore(t *testing.T) connection.Store {
 
 	gmailRead := []connection.Service{{Name: "gmail", Access: connection.AccessRead}}
 	for _, conn := range []connection.Connection{
-		{Project: "ops", Name: "work-google", App: agentApp.ID, Services: gmailRead},
-		{Project: "sales", Name: "work-google", App: agentApp.ID, Services: gmailRead},
-		{Project: "ops", Name: "ops-mail", App: stdApp.ID, Services: []connection.Service{
+		{Namespace: "ops", Name: "work-google", App: agentApp.ID, Services: gmailRead},
+		{Namespace: "sales", Name: "work-google", App: agentApp.ID, Services: gmailRead},
+		{Namespace: "ops", Name: "ops-mail", App: stdApp.ID, Services: []connection.Service{
 			{Name: "gmail", Access: connection.AccessWrite},
 			{Name: "mailbox", Access: connection.AccessWrite},
 		}},
 		{
-			Project: "ops", Name: "ops-robot", App: stdApp.ID, Services: gmailRead,
+			Namespace: "ops", Name: "ops-robot", App: stdApp.ID, Services: gmailRead,
 			Grant: connection.GrantClientCredentials,
 		},
-		{Project: "ops", Name: "broken", App: invalidApp.ID, Services: gmailRead},
-		{Project: project.DefaultName, Name: "shared", App: stdApp.ID, Services: gmailRead},
+		{Namespace: "ops", Name: "broken", App: invalidApp.ID, Services: gmailRead},
+		{Namespace: namespace.DefaultName, Name: "shared", App: stdApp.ID, Services: gmailRead},
 	} {
 		conn.Provider = connection.ProviderGoogle
 		if conn.Grant == "" {
@@ -185,7 +185,7 @@ func TestAdmitMCPConnection(t *testing.T) {
 	})
 	require.NoError(t, err)
 	_, err = store.Create(ctx, &connection.Connection{
-		Project: "ops", Name: "tracker", Provider: connection.ProviderMCP, App: app.ID,
+		Namespace: "ops", Name: "tracker", Provider: connection.ProviderMCP, App: app.ID,
 		Grant: connection.GrantAuthorizationCode, Resource: "https://mcp.example.com/mcp",
 	})
 	require.NoError(t, err)
@@ -201,7 +201,7 @@ func TestAdmitGitHubConnection(t *testing.T) {
 	ctx := context.Background()
 	store := admissionStore(t)
 	_, err := store.Create(ctx, &connection.Connection{
-		Project: "ops", Name: "github-acme", Provider: connection.ProviderGitHub, Holder: connection.HolderCloud,
+		Namespace: "ops", Name: "github-acme", Provider: connection.ProviderGitHub, Holder: connection.HolderCloud,
 		CloudAccount: "42", Services: []connection.Service{{Name: "repos", Access: connection.AccessWrite}},
 	})
 	require.NoError(t, err)
@@ -216,7 +216,7 @@ func TestAdmitMCPServers(t *testing.T) {
 	ctx := context.Background()
 	store := admissionStore(t)
 	_, err := store.Create(ctx, &connection.Connection{
-		Project: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Namespace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
 		Resource: "https://docs.example.com",
 	})
 	require.NoError(t, err)
@@ -237,7 +237,7 @@ func TestAdmitModelConnection(t *testing.T) {
 	ctx := context.Background()
 	store := admissionStore(t)
 	_, err := store.Create(ctx, &connection.Connection{
-		Project: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Namespace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
 			connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
 		}},

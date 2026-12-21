@@ -10,7 +10,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { useIsAdmin } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { PROJECT_PARAM, projectLink } from '@/lib/project';
+import { linkedNamespace, namespaceLink } from '@/lib/namespace';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/i18n/I18nProvider';
 import { translate, type TranslationKey } from '@/i18n/messages';
@@ -50,7 +50,7 @@ const STATIC_ROUTE_LABELS: Record<string, TranslationKey> = {
   '/artifacts': 'navigation.artifacts',
   '/system-status': 'navigation.systemStatus',
   '/users': 'navigation.users',
-  '/projects': 'navigation.projects',
+  '/namespaces': 'navigation.namespaces',
   '/administration': 'navigation.administration',
   '/remote-nodes': 'navigation.remoteNodes',
   '/api-keys': 'navigation.apiKeys',
@@ -167,10 +167,10 @@ export function getBreadcrumbItems(
     return items;
   }
 
-  if (normalized === '/projects/migration-report') {
+  if (normalized === '/namespaces/migration-report') {
     items.push(
       { label: t('navigation.administration'), to: '/administration' },
-      { label: t('navigation.projects'), to: '/projects' },
+      { label: t('navigation.namespaces'), to: '/namespaces' },
       { label: t('navigation.migrationReport'), to: normalized }
     );
     return items;
@@ -188,16 +188,16 @@ export function getBreadcrumbItems(
   }
 
   if (segments[0] === 'skills') {
-    // A skill's name is unique only in its project.
-    const project = new URLSearchParams(search).get(PROJECT_PARAM) ?? '';
+    // A skill's name is unique only in its namespace.
+    const namespace = linkedNamespace(new URLSearchParams(search)) ?? '';
     items.push({
       label: t('navigation.skills'),
-      to: projectLink('/skills', project),
+      to: namespaceLink('/skills', namespace),
     });
     if (segments[1]) {
       items.push({
         label: decodePathSegment(segments[1]),
-        to: projectLink(`/skills/${segments[1]}`, project),
+        to: namespaceLink(`/skills/${segments[1]}`, namespace),
       });
     }
     return items;
@@ -261,7 +261,7 @@ export function getBreadcrumbItems(
   if (
     [
       'users',
-      'projects',
+      'namespaces',
       'administration',
       'remote-nodes',
       'api-keys',

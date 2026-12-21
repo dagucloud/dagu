@@ -55,7 +55,7 @@ type RuntimeStores struct {
 	MaterializationStore build.MaterializationStore
 	// OpenConnectionStore opens the connections that v2 keeps for workspace,
 	// secret.GlobalWorkspace for the DAGs without a workspace label, whose
-	// keys name the default project. A run checks its declared connections
+	// keys name the default namespace. A run checks its declared connections
 	// against the store of its DAG's workspace, opened once per run on the
 	// first check. When nil, runs do not check their connections.
 	OpenConnectionStore func(workspace string) (connection.Store, error)
@@ -72,7 +72,7 @@ type RuntimeStores struct {
 	// are off.
 	connectionChecker func(*ir.DAG) rtagent.ConnectionChecker
 	// secretResolver and profileResolver resolve in the engine's settings
-	// alone, whatever workspace a DAG's label names, as in a project.
+	// alone, whatever workspace a DAG's label names, as in a namespace.
 	secretResolver  providers.ReferenceResolver
 	profileResolver profile.RuntimeResolver
 }

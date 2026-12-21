@@ -533,7 +533,7 @@ func (c *Collection) writeFile(path string, rec *persis.Record, exclusive bool, 
 		}
 		body = buf.Bytes()
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+	if err := fileutil.MkdirAllDurable(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
 	if err := fileutil.WriteFileAtomicChecked(path, body, 0o600, exclusive, check); err != nil {

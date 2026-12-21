@@ -21,7 +21,7 @@ import {
 } from '@/components/ui/table';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useCanManageAPIKeys, useIsAdmin } from '@/contexts/AuthContext';
-import { RoleBadge } from '@/components/project/RoleBadge';
+import { RoleBadge } from '@/components/namespace/RoleBadge';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '@/contexts/ConfigContext';
 import dayjs from '@/lib/dayjs';
@@ -40,7 +40,11 @@ import { useCallback, useContext, useEffect, useState } from 'react';
 import { ConnectAgentDialog } from '@/features/mcp-clients/ConnectAgentDialog';
 import { APIKeyFormModal } from './APIKeyFormModal';
 import { surfaceLabel } from './keyForm';
-import { KeyExpiry, serviceAccountPath } from '../service-accounts/shared';
+import {
+  KeyExpiry,
+  ManagedBadge,
+  serviceAccountPath,
+} from '../service-accounts/shared';
 import { KeyDialog, RotateKeyDialog } from '../service-accounts/dialogs';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -59,19 +63,19 @@ const ROLE_RANK: string[] = [
   UserRole.admin,
 ];
 
-/** The role access has in every project, if any. */
+/** The role access has in every namespace, if any. */
 function serverRole(access: APIKeyAccess): UserRole | undefined {
   return access.role;
 }
 
-/** The role access has in a project: the higher of the server-wide role and the grant. */
-function projectRole(
+/** The role access has in a namespace: the higher of the server-wide role and the grant. */
+function namespaceRole(
   access: APIKeyAccess,
-  project: string
+  namespace: string
 ): UserRole | undefined {
   const server = serverRole(access);
-  const granted = access.projectGrants?.find(
-    (grant) => grant.project === project
+  const granted = access.namespaceGrants?.find(
+    (grant) => grant.namespace === namespace
   )?.role;
   if (!server || !granted) {
     return server ?? granted;
@@ -91,8 +95,8 @@ function ranksBelow(role: UserRole, other: UserRole): boolean {
  * access in any order compares equal.
  */
 function accessSignature(access: APIKeyAccess): string {
-  const scopes = (access.projectGrants ?? [])
-    .map((grant) => `project:${grant.project}=${grant.role}`)
+  const scopes = (access.namespaceGrants ?? [])
+    .map((grant) => `namespace:${grant.namespace}=${grant.role}`)
     .sort();
   return [access.role ?? '', ...scopes].join('|');
 }
@@ -106,7 +110,7 @@ type ScopeAccess = {
 };
 
 /**
- * Lists the scopes that effective reaches: the server, then each project,
+ * Lists the scopes that effective reaches: the server, then each namespace,
  * each with the key's own role there.
  */
 function scopesOf(own: APIKeyAccess, effective: APIKeyAccess): ScopeAccess[] {
@@ -120,12 +124,12 @@ function scopesOf(own: APIKeyAccess, effective: APIKeyAccess): ScopeAccess[] {
       own: serverRole(own),
     });
   }
-  for (const grant of effective.projectGrants ?? []) {
+  for (const grant of effective.namespaceGrants ?? []) {
     scopes.push({
-      key: `project:${grant.project}`,
-      label: grant.project,
-      role: projectRole(effective, grant.project) ?? grant.role,
-      own: projectRole(own, grant.project),
+      key: `namespace:${grant.namespace}`,
+      label: grant.namespace,
+      role: namespaceRole(effective, grant.namespace) ?? grant.role,
+      own: namespaceRole(own, grant.namespace),
     });
   }
   return scopes;
@@ -133,7 +137,7 @@ function scopesOf(own: APIKeyAccess, effective: APIKeyAccess): ScopeAccess[] {
 
 /**
  * Shows, when a user's key's effective access differs from its own, the
- * whole effective access: the server-wide role and every project the key
+ * whole effective access: the server-wide role and every namespace the key
  * reaches, with its own role beside each one the owner
  * lowers. Shows nothing when the two are equal.
  */
@@ -149,7 +153,7 @@ function OwnerLimit({ apiKey }: { apiKey: APIKey }): React.ReactElement | null {
       t('common.serverWideRole')
     ) : (
       <>
-        <I18nText text="Project" /> {scope.label}
+        <I18nText text="Namespace" /> {scope.label}
       </>
     );
   return (
@@ -160,7 +164,7 @@ function OwnerLimit({ apiKey }: { apiKey: APIKey }): React.ReactElement | null {
       </span>
       {scopes.length === 0 && (
         <span>
-          <I18nText text="No project roles" />
+          <I18nText text="No namespace roles" />
         </span>
       )}
       {scopes.map((scope) => (
@@ -446,6 +450,7 @@ function APIKeysList() {
                           {attributionLabel(key)}
                         </span>
                       )}
+                      <ManagedBadge managedBy={key.serviceAccountManagedBy} />
                     </div>
                   </TableCell>
                   <TableCell>
@@ -467,44 +472,49 @@ function APIKeysList() {
                     <KeyExpiry apiKey={key} />
                   </TableCell>
                   <TableCell>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon">
-                          <MoreHorizontal className="h-4 w-4" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        {/* A service-account key from a node older than
+                    {/* The server configuration decides a managed key. */}
+                    {!key.serviceAccountManagedBy && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button variant="ghost" size="icon">
+                            <MoreHorizontal className="h-4 w-4" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          {/* A service-account key from a node older than
                             service accounts names no account; that node
                             edits it. */}
-                        {(!isServiceAccountKey(key) ||
-                          key.serviceAccountId) && (
-                          <DropdownMenuItem onClick={() => setEditingKey(key)}>
-                            <Pencil className="h-4 w-4 mr-2" />
-                            <I18nText text={'Edit'} />
-                          </DropdownMenuItem>
-                        )}
-                        {/* Rotate keeps the subject, which only a service
-                            account's keys share. */}
-                        {isServiceAccountKey(key) &&
-                          key.serviceAccountId &&
-                          !key.expired && (
+                          {(!isServiceAccountKey(key) ||
+                            key.serviceAccountId) && (
                             <DropdownMenuItem
-                              onClick={() => setRotatingKey(key)}
+                              onClick={() => setEditingKey(key)}
                             >
-                              <RotateCw className="h-4 w-4 mr-2" />
-                              <I18nText text={'Rotate'} />
+                              <Pencil className="h-4 w-4 mr-2" />
+                              <I18nText text={'Edit'} />
                             </DropdownMenuItem>
                           )}
-                        <DropdownMenuItem
-                          onClick={() => setDeletingKey(key)}
-                          className="text-destructive"
-                        >
-                          <Trash2 className="h-4 w-4 mr-2" />
-                          <I18nText text={'Revoke'} />
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                          {/* Rotate keeps the subject, which only a service
+                            account's keys share. */}
+                          {isServiceAccountKey(key) &&
+                            key.serviceAccountId &&
+                            !key.expired && (
+                              <DropdownMenuItem
+                                onClick={() => setRotatingKey(key)}
+                              >
+                                <RotateCw className="h-4 w-4 mr-2" />
+                                <I18nText text={'Rotate'} />
+                              </DropdownMenuItem>
+                            )}
+                          <DropdownMenuItem
+                            onClick={() => setDeletingKey(key)}
+                            className="text-destructive"
+                          >
+                            <Trash2 className="h-4 w-4 mr-2" />
+                            <I18nText text={'Revoke'} />
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
                   </TableCell>
                 </TableRow>
               ))

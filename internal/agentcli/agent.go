@@ -271,6 +271,10 @@ type Input struct {
 	// SchemaJSON is the output_schema of the step as one line of JSON, or
 	// "" when it has none. Only a CLI with Schema reads it.
 	SchemaJSON string
+	// Turn is the turn of the conversation that the attempt runs, or nil
+	// for an attempt of no conversation. Only a CLI with Conversation reads
+	// it.
+	Turn *Turn
 }
 
 // Command is the command of the CLI of one attempt, which runs in

@@ -26,14 +26,14 @@ const (
 	// admittedRecordPrefix starts the IDs of the admitted runs' records,
 	// which sit in each queue beside its items.
 	admittedRecordPrefix = "admitted_"
-	// projectScanChunk is how many items a project's view reads at a time
-	// when it pages through a queue that every project shares.
-	projectScanChunk = 100
+	// namespaceScanChunk is how many items a namespace's view reads at a time
+	// when it pages through a queue that every namespace shares.
+	namespaceScanChunk = 100
 )
 
 // ServerQueueStore holds the queues defined in config.yaml: the items of
-// every project's runs, each recording its project, and the runs admitted
-// to each queue. Its QueueStore methods address every project's items.
+// every namespace's runs, each recording its namespace, and the runs admitted
+// to each queue. Its QueueStore methods address every namespace's items.
 type ServerQueueStore struct {
 	*QueueStore
 }
@@ -43,13 +43,13 @@ var _ queue.SharedQueues = (*ServerQueueStore)(nil)
 // NewServerQueueStore creates a ServerQueueStore backed by col.
 func NewServerQueueStore(col persis.Collection) *ServerQueueStore {
 	s := NewQueueStore(col)
-	s.projects = true
+	s.namespaces = true
 	return &ServerQueueStore{QueueStore: s}
 }
 
 // admittedPayload is the record of an admitted run.
 type admittedPayload struct {
-	Project    string       `json:"project,omitempty"`
+	Namespace  string       `json:"namespace,omitempty"`
 	DAGRun     ir.DAGRunRef `json:"dagRun"`
 	Item       string       `json:"item,omitempty"`
 	AdmittedAt time.Time    `json:"admittedAt"`
@@ -65,7 +65,7 @@ func (s *ServerQueueStore) Admit(ctx context.Context, name string, run queue.Adm
 		run.AdmittedAt = time.Now()
 	}
 	at := run.AdmittedAt.UTC()
-	data, err := persis.Encode(admittedPayload{Project: run.ProjectID, DAGRun: run.DAGRun, Item: run.ItemID, AdmittedAt: at})
+	data, err := persis.Encode(admittedPayload{Namespace: run.NamespaceID, DAGRun: run.DAGRun, Item: run.ItemID, AdmittedAt: at})
 	if err != nil {
 		return false, fmt.Errorf("queue store: encode admitted run: %w", err)
 	}
@@ -160,7 +160,7 @@ func (s *ServerQueueStore) admitted(ctx context.Context, name string, repair boo
 			continue
 		}
 		runs = append(runs, queue.AdmittedRun{
-			ProjectID: payload.Project, DAGRun: payload.DAGRun, ItemID: payload.Item, AdmittedAt: payload.AdmittedAt,
+			NamespaceID: payload.Namespace, DAGRun: payload.DAGRun, ItemID: payload.Item, AdmittedAt: payload.AdmittedAt,
 		})
 	}
 	slices.SortStableFunc(runs, func(a, b queue.AdmittedRun) int { return a.AdmittedAt.Compare(b.AdmittedAt) })
@@ -170,7 +170,7 @@ func (s *ServerQueueStore) admitted(ctx context.Context, name string, repair boo
 // ReadShared implements queue.SharedQueues. It lists the queue's admitted
 // runs and walks its index once; the line's pages read only the items they
 // return, and those they pass over.
-func (s *ServerQueueStore) ReadShared(ctx context.Context, name string, visible func(projectID string) bool) (queue.SharedLine, error) {
+func (s *ServerQueueStore) ReadShared(ctx context.Context, name string, visible func(namespaceID string) bool) (queue.SharedLine, error) {
 	line := &sharedLine{store: s, name: name, visible: visible}
 	// The index is read before the admitted runs. A run admitted in between
 	// is then starting and left out, and a run released and queued again in
@@ -186,17 +186,17 @@ func (s *ServerQueueStore) ReadShared(ctx context.Context, name string, visible 
 	}
 	line.admitted = admitted
 	line.starting = make(map[string]struct{}, len(admitted))
-	line.holders = make(map[projectRun]struct{}, len(admitted))
+	line.holders = make(map[namespaceRun]struct{}, len(admitted))
 	line.heldRunIDs = make(map[string]map[string]struct{})
 	for _, run := range admitted {
 		if run.ItemID != "" {
 			line.starting[run.ItemID] = struct{}{}
 		}
-		line.holders[projectRun{project: run.ProjectID, dagRun: run.DAGRun}] = struct{}{}
-		if line.heldRunIDs[run.ProjectID] == nil {
-			line.heldRunIDs[run.ProjectID] = make(map[string]struct{})
+		line.holders[namespaceRun{namespace: run.NamespaceID, dagRun: run.DAGRun}] = struct{}{}
+		if line.heldRunIDs[run.NamespaceID] == nil {
+			line.heldRunIDs[run.NamespaceID] = make(map[string]struct{})
 		}
-		line.heldRunIDs[run.ProjectID][run.DAGRun.ID] = struct{}{}
+		line.heldRunIDs[run.NamespaceID][run.DAGRun.ID] = struct{}{}
 	}
 	line.index = idx
 	if line.positions, line.hidden, err = line.walk(ctx, idx); err != nil {
@@ -205,10 +205,10 @@ func (s *ServerQueueStore) ReadShared(ctx context.Context, name string, visible 
 	return line, nil
 }
 
-// projectRun names a run: its project and its dag-run.
-type projectRun struct {
-	project string
-	dagRun  ir.DAGRunRef
+// namespaceRun names a run: its namespace and its dag-run.
+type namespaceRun struct {
+	namespace string
+	dagRun    ir.DAGRunRef
 }
 
 // sharedLine is a shared queue's line as ReadShared found it. It holds the
@@ -216,19 +216,19 @@ type projectRun struct {
 type sharedLine struct {
 	store    *ServerQueueStore
 	name     string
-	visible  func(projectID string) bool
+	visible  func(namespaceID string) bool
 	admitted []queue.AdmittedRun
 	// starting holds the items of the admitted runs, and holders the runs.
 	starting map[string]struct{}
-	holders  map[projectRun]struct{}
+	holders  map[namespaceRun]struct{}
 	index    *queueReadIndex
-	// heldRunIDs holds the admitted runs' IDs by project, which pick out
-	// the items of other projects that may queue a run holding a slot.
+	// heldRunIDs holds the admitted runs' IDs by namespace, which pick out
+	// the items of other namespaces that may queue a run holding a slot.
 	heldRunIDs map[string]map[string]struct{}
-	// positions are the index offsets of the visible projects' waiting
+	// positions are the index offsets of the visible namespaces' waiting
 	// items, in line.
 	positions []int32
-	// hidden counts the other projects' waiting runs as first read, along
+	// hidden counts the other namespaces' waiting runs as first read, along
 	// with the admitted runs.
 	hidden int
 	// refreshed reports that the line was read again, after an item it
@@ -247,13 +247,13 @@ func (l *sharedLine) load(ctx context.Context, rebuild bool) (*queueReadIndex, e
 	return l.store.loadOrRebuildQueueIndexLocked(ctx, l.name)
 }
 
-// walk returns the index offsets of the visible projects' waiting items in
-// idx, and how many of the other projects' runs wait. It records in the
-// index the runs and projects it learns of items whose project the index
+// walk returns the index offsets of the visible namespaces' waiting items in
+// idx, and how many of the other namespaces' runs wait. It records in the
+// index the runs and namespaces it learns of items whose namespace the index
 // did not know, so later reads need not read those items, also when ctx
 // ends before it is done.
 func (l *sharedLine) walk(ctx context.Context, idx *queueReadIndex) (positions []int32, hidden int, err error) {
-	learned := make(map[string]projectRun)
+	learned := make(map[string]namespaceRun)
 	defer func() {
 		if len(learned) > 0 {
 			l.store.mu.Lock()
@@ -266,7 +266,7 @@ func (l *sharedLine) walk(ctx context.Context, idx *queueReadIndex) (positions [
 		if _, ok := l.starting[id]; ok {
 			continue
 		}
-		project, known := idx.projectAt(pos)
+		namespace, known := idx.namespaceAt(pos)
 		run, runKnown := idx.Runs[id]
 		if !known {
 			if ctx.Err() != nil {
@@ -278,12 +278,12 @@ func (l *sharedLine) walk(ctx context.Context, idx *queueReadIndex) (positions [
 			}
 			if learnedOwner {
 				learned[id] = owner
-				project, known, run, runKnown = owner.project, true, owner.dagRun, true
+				namespace, known, run, runKnown = owner.namespace, true, owner.dagRun, true
 			}
 		}
-		// A run whose project cannot be learned is counted, unnamed.
-		if !known || !l.visible(project) {
-			if !known || !l.holdsSlot(ctx, project, id, run, runKnown) {
+		// A run whose namespace cannot be learned is counted, unnamed.
+		if !known || !l.visible(namespace) {
+			if !known || !l.holdsSlot(ctx, namespace, id, run, runKnown) {
 				hidden++
 			}
 			continue
@@ -293,14 +293,14 @@ func (l *sharedLine) walk(ctx context.Context, idx *queueReadIndex) (positions [
 	return positions, hidden, nil
 }
 
-// holdsSlot reports whether the item with the given ID, of the project,
+// holdsSlot reports whether the item with the given ID, of the namespace,
 // queues a run that holds a slot, as a retry queued before its slot is
 // released does. run is the run the item queues when runKnown. Otherwise
-// the item's ID ends with its run's ID, and only an item of a project that
+// the item's ID ends with its run's ID, and only an item of a namespace that
 // holds a slot whose ID ends with a slot holder's run ID is read, to learn
 // its run: a run ID is unique only within its DAG.
-func (l *sharedLine) holdsSlot(ctx context.Context, project, itemID string, run ir.DAGRunRef, runKnown bool) bool {
-	runs := l.heldRunIDs[project]
+func (l *sharedLine) holdsSlot(ctx context.Context, namespace, itemID string, run ir.DAGRunRef, runKnown bool) bool {
+	runs := l.heldRunIDs[namespace]
 	if len(runs) == 0 {
 		return false
 	}
@@ -316,7 +316,7 @@ func (l *sharedLine) holdsSlot(ctx context.Context, project, itemID string, run 
 			return false
 		}
 	}
-	_, held := l.holders[projectRun{project: project, dagRun: run}]
+	_, held := l.holders[namespaceRun{namespace: namespace, dagRun: run}]
 	return held
 }
 
@@ -384,7 +384,7 @@ func (l *sharedLine) Page(ctx context.Context, cursor string, limit int) (pagina
 		return result, nil
 	}
 	// An item that has left the queue since the line was read, or whose
-	// record names a project the line does not list, is passed over, and
+	// record names a namespace the line does not list, is passed over, and
 	// the page reads on in line to fill up.
 	last := -1
 	for next := start; len(result.Items) < limit && next < len(l.positions); {
@@ -424,10 +424,10 @@ func (l *sharedLine) Page(ctx context.Context, cursor string, limit int) (pagina
 }
 
 // lists reports whether a page lists item, read at one of the line's
-// places of the visible projects' runs. An item that cannot be read is
-// listed, under the project the index gives it, so that the caller's read
+// places of the visible namespaces' runs. An item that cannot be read is
+// listed, under the namespace the index gives it, so that the caller's read
 // budget pays for it. A readable one is left out when its record names a
-// project the line does not list, or a run that held a slot when the line
+// namespace the line does not list, or a run that held a slot when the line
 // was read: a slot that an older binary admitted names no item, and a line
 // read again may find the run queued again since.
 func (l *sharedLine) lists(item queue.QueuedItemData) bool {
@@ -435,11 +435,11 @@ func (l *sharedLine) lists(item queue.QueuedItemData) bool {
 	if err != nil {
 		return true
 	}
-	p, ok := item.(queue.ProjectItem)
-	if !ok || !l.visible(p.ProjectID()) {
+	p, ok := item.(queue.NamespaceItem)
+	if !ok || !l.visible(p.NamespaceID()) {
 		return false
 	}
-	_, held := l.holders[projectRun{project: p.ProjectID(), dagRun: *ref}]
+	_, held := l.holders[namespaceRun{namespace: p.NamespaceID(), dagRun: *ref}]
 	return !held
 }
 
@@ -477,28 +477,28 @@ func (l *sharedLine) resume(cursor queueReadCursor) (int, error) {
 }
 
 func admittedRecordID(name string, run queue.AdmittedRun) string {
-	sum := sha256.Sum256([]byte(run.ProjectID + "\x00" + run.DAGRun.Name + "\x00" + run.DAGRun.ID))
+	sum := sha256.Sum256([]byte(run.NamespaceID + "\x00" + run.DAGRun.Name + "\x00" + run.DAGRun.ID))
 	return queuePrefix(name) + admittedRecordPrefix + hex.EncodeToString(sum[:16])
 }
 
-// Restore puts item, read from the own queue store of the project with ID
-// originID, into the named queue as a run of the project with ID projectID,
-// keeping its place in line. "" names the default project. It returns
+// Restore puts item, read from the own queue store of the namespace with ID
+// originID, into the named queue as a run of the namespace with ID namespaceID,
+// keeping its place in line. "" names the default namespace. It returns
 // false when the item is there already.
-func (s *ServerQueueStore) Restore(ctx context.Context, name string, item queue.QueuedItemData, projectID, originID string) (bool, error) {
-	return s.restore(ctx, name, item, projectID, originID)
+func (s *ServerQueueStore) Restore(ctx context.Context, name string, item queue.QueuedItemData, namespaceID, originID string) (bool, error) {
+	return s.restore(ctx, name, item, namespaceID, originID)
 }
 
 // restore puts item, read from another queue store, into the named queue
-// as a run of the project with the given ID, keeping its place in line. It
+// as a run of the namespace with the given ID, keeping its place in line. It
 // returns false when the item is there already.
-func (s *QueueStore) restore(ctx context.Context, name string, item queue.QueuedItemData, projectID, originID string) (bool, error) {
-	_, created, err := s.restoreItem(ctx, name, item, projectID, originID)
+func (s *QueueStore) restore(ctx context.Context, name string, item queue.QueuedItemData, namespaceID, originID string) (bool, error) {
+	_, created, err := s.restoreItem(ctx, name, item, namespaceID, originID)
 	return created, err
 }
 
 // restoreItem is restore, also returning the ID the item has in s.
-func (s *QueueStore) restoreItem(ctx context.Context, name string, item queue.QueuedItemData, projectID, originID string) (string, bool, error) {
+func (s *QueueStore) restoreItem(ctx context.Context, name string, item queue.QueuedItemData, namespaceID, originID string) (string, bool, error) {
 	from, ok := item.(*queueItem)
 	if !ok || from.dataErr != nil {
 		return "", false, fmt.Errorf("queue store: item %s cannot be read", item.ID())
@@ -513,13 +513,13 @@ func (s *QueueStore) restoreItem(ctx context.Context, name string, item queue.Qu
 		itemID := from.id
 		switch {
 		case from.admission != nil:
-			itemID = retryAdmissionItemID(from.priority, from.admission.ID, projectID, from.queuedAt)
+			itemID = retryAdmissionItemID(from.priority, from.admission.ID, namespaceID, from.queuedAt)
 		case attempt > 0:
 			itemID = newQueueItemID(from.priority, from.dagRun.ID, from.queuedAt.Add(time.Duration(attempt)))
 		}
 		data, err := persis.Encode(queueItemPayload{
 			FileName: itemID + ".json", DAGRun: from.dagRun, QueuedAt: from.queuedAt,
-			Admission: from.admission, Project: projectID, Origin: originID + "/" + from.id,
+			Admission: from.admission, Namespace: namespaceID, Origin: originID + "/" + from.id,
 		})
 		if err != nil {
 			return "", false, fmt.Errorf("queue store: encode item: %w", err)
@@ -531,7 +531,7 @@ func (s *QueueStore) restoreItem(ctx context.Context, name string, item queue.Qu
 			return "", false, err
 		}
 		if !created {
-			mine, err := s.holdsRestored(ctx, recordID, from, projectID)
+			mine, err := s.holdsRestored(ctx, recordID, from, namespaceID)
 			if err != nil {
 				return "", false, err
 			}
@@ -555,8 +555,8 @@ func (s *QueueStore) restoreItem(ctx context.Context, name string, item queue.Qu
 }
 
 // holdsRestored reports whether the record recordID is from, restored as a
-// run of the project with the given ID.
-func (s *QueueStore) holdsRestored(ctx context.Context, recordID string, from *queueItem, projectID string) (bool, error) {
+// run of the namespace with the given ID.
+func (s *QueueStore) holdsRestored(ctx context.Context, recordID string, from *queueItem, namespaceID string) (bool, error) {
 	rec, err := s.col.Get(ctx, recordID)
 	if err != nil {
 		return false, fmt.Errorf("queue store: read item %s: %w", recordID, err)
@@ -565,86 +565,86 @@ func (s *QueueStore) holdsRestored(ctx context.Context, recordID string, from *q
 	if err := persis.Decode(rec, &existing); err != nil {
 		return false, fmt.Errorf("queue store: decode item %s: %w", recordID, err)
 	}
-	return existing.Project == projectID && existing.DAGRun == from.dagRun && existing.QueuedAt.Equal(from.queuedAt), nil
+	return existing.Namespace == namespaceID && existing.DAGRun == from.dagRun && existing.QueuedAt.Equal(from.queuedAt), nil
 }
 
-// ForProject returns the queues of the project with the given ID ("" for
-// the default project): the queues named in shared live in s and show only
-// that project's items, and every other queue is local.
-func (s *ServerQueueStore) ForProject(projectID string, local *QueueStore, shared []string) queue.QueueStore {
+// ForNamespace returns the queues of the namespace with the given ID ("" for
+// the default namespace): the queues named in shared live in s and show only
+// that namespace's items, and every other queue is local.
+func (s *ServerQueueStore) ForNamespace(namespaceID string, local *QueueStore, shared []string) queue.QueueStore {
 	names := make(map[string]struct{}, len(shared))
 	for _, name := range shared {
 		names[name] = struct{}{}
 	}
-	return &projectQueues{server: s, local: local, project: projectID, shared: names}
+	return &namespaceQueues{server: s, local: local, namespace: namespaceID, shared: names}
 }
 
-// projectQueues is one project's view of its queues.
-type projectQueues struct {
-	server  *ServerQueueStore
-	local   *QueueStore
-	project string
-	shared  map[string]struct{}
+// namespaceQueues is one namespace's view of its queues.
+type namespaceQueues struct {
+	server    *ServerQueueStore
+	local     *QueueStore
+	namespace string
+	shared    map[string]struct{}
 }
 
 var (
-	_ queue.QueueStore          = (*projectQueues)(nil)
-	_ queue.Summarizer          = (*projectQueues)(nil)
-	_ queue.RetryAdmissionStore = (*projectQueues)(nil)
+	_ queue.QueueStore          = (*namespaceQueues)(nil)
+	_ queue.Summarizer          = (*namespaceQueues)(nil)
+	_ queue.RetryAdmissionStore = (*namespaceQueues)(nil)
 )
 
-func (v *projectQueues) isShared(name string) bool {
+func (v *namespaceQueues) isShared(name string) bool {
 	_, ok := v.shared[name]
 	return ok
 }
 
-func (v *projectQueues) owns(item queue.QueuedItemData) bool {
-	p, ok := item.(queue.ProjectItem)
-	return ok && p.ProjectID() == v.project
+func (v *namespaceQueues) owns(item queue.QueuedItemData) bool {
+	p, ok := item.(queue.NamespaceItem)
+	return ok && p.NamespaceID() == v.namespace
 }
 
-// items lists the project's items in the shared queue name.
-func (v *projectQueues) items(ctx context.Context, name string) ([]*queueItem, error) {
+// items lists the namespace's items in the shared queue name.
+func (v *namespaceQueues) items(ctx context.Context, name string) ([]*queueItem, error) {
 	items, err := v.server.listQueue(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(items, func(item *queueItem) bool { return item.project != v.project }), nil
+	return slices.DeleteFunc(items, func(item *queueItem) bool { return item.namespace != v.namespace }), nil
 }
 
-func (v *projectQueues) Enqueue(ctx context.Context, name string, priority queue.QueuePriority, dagRun ir.DAGRunRef) error {
+func (v *namespaceQueues) Enqueue(ctx context.Context, name string, priority queue.QueuePriority, dagRun ir.DAGRunRef) error {
 	if !v.isShared(name) {
 		return v.local.Enqueue(ctx, name, priority, dagRun)
 	}
-	return v.server.enqueue(ctx, name, priority, dagRun, v.project)
+	return v.server.enqueue(ctx, name, priority, dagRun, v.namespace)
 }
 
-func (v *projectQueues) EnsureRetryAdmission(ctx context.Context, name string, priority queue.QueuePriority, dagRun ir.DAGRunRef, identity queue.RetryAdmissionIdentity) (bool, error) {
+func (v *namespaceQueues) EnsureRetryAdmission(ctx context.Context, name string, priority queue.QueuePriority, dagRun ir.DAGRunRef, identity queue.RetryAdmissionIdentity) (bool, error) {
 	if !v.isShared(name) {
 		return v.local.EnsureRetryAdmission(ctx, name, priority, dagRun, identity)
 	}
-	return v.server.ensureRetryAdmission(ctx, name, priority, dagRun, identity, v.project)
+	return v.server.ensureRetryAdmission(ctx, name, priority, dagRun, identity, v.namespace)
 }
 
-func (v *projectQueues) RetryAdmissionState(ctx context.Context, name string, priority queue.QueuePriority, dagRun ir.DAGRunRef, identity queue.RetryAdmissionIdentity) (queue.RetryAdmissionState, error) {
+func (v *namespaceQueues) RetryAdmissionState(ctx context.Context, name string, priority queue.QueuePriority, dagRun ir.DAGRunRef, identity queue.RetryAdmissionIdentity) (queue.RetryAdmissionState, error) {
 	if !v.isShared(name) {
 		return v.local.RetryAdmissionState(ctx, name, priority, dagRun, identity)
 	}
-	return v.server.retryAdmissionState(ctx, name, priority, dagRun, identity, v.project)
+	return v.server.retryAdmissionState(ctx, name, priority, dagRun, identity, v.namespace)
 }
 
-func (v *projectQueues) DequeueByDAGRunID(ctx context.Context, name string, dagRun ir.DAGRunRef) ([]queue.QueuedItemData, error) {
+func (v *namespaceQueues) DequeueByDAGRunID(ctx context.Context, name string, dagRun ir.DAGRunRef) ([]queue.QueuedItemData, error) {
 	if !v.isShared(name) {
 		return v.local.DequeueByDAGRunID(ctx, name, dagRun)
 	}
-	return v.server.dequeueRun(ctx, name, dagRun, func(item *queueItem) bool { return item.project == v.project })
+	return v.server.dequeueRun(ctx, name, dagRun, func(item *queueItem) bool { return item.namespace == v.namespace })
 }
 
-func (v *projectQueues) DeleteByItemIDs(ctx context.Context, name string, itemIDs []string) (int, error) {
+func (v *namespaceQueues) DeleteByItemIDs(ctx context.Context, name string, itemIDs []string) (int, error) {
 	if !v.isShared(name) {
 		return v.local.DeleteByItemIDs(ctx, name, itemIDs)
 	}
-	// The record deleted is the one read as the project's, so an item that
+	// The record deleted is the one read as the namespace's, so an item that
 	// took the ID meanwhile stays.
 	s := v.server.QueueStore
 	s.mu.Lock()
@@ -657,7 +657,7 @@ func (v *projectQueues) DeleteByItemIDs(ctx context.Context, name string, itemID
 		}
 		ok, err := s.deleteQueueRecordIf(ctx, queueRecordID(name, id), func(rec *persis.Record) bool {
 			item, err := queueItemFromRecord(rec)
-			return err == nil && item.project == v.project
+			return err == nil && item.namespace == v.namespace
 		})
 		if err != nil {
 			return len(deletedIDs), err
@@ -670,7 +670,7 @@ func (v *projectQueues) DeleteByItemIDs(ctx context.Context, name string, itemID
 	return len(deletedIDs), nil
 }
 
-func (v *projectQueues) Len(ctx context.Context, name string) (int, error) {
+func (v *namespaceQueues) Len(ctx context.Context, name string) (int, error) {
 	if !v.isShared(name) {
 		return v.local.Len(ctx, name)
 	}
@@ -678,7 +678,7 @@ func (v *projectQueues) Len(ctx context.Context, name string) (int, error) {
 	return len(items), err
 }
 
-func (v *projectQueues) List(ctx context.Context, name string) ([]queue.QueuedItemData, error) {
+func (v *namespaceQueues) List(ctx context.Context, name string) ([]queue.QueuedItemData, error) {
 	if !v.isShared(name) {
 		return v.local.List(ctx, name)
 	}
@@ -689,7 +689,7 @@ func (v *projectQueues) List(ctx context.Context, name string) ([]queue.QueuedIt
 	return queueItemsAsData(items), nil
 }
 
-func (v *projectQueues) GetByItemID(ctx context.Context, name, itemID string) (queue.QueuedItemData, error) {
+func (v *namespaceQueues) GetByItemID(ctx context.Context, name, itemID string) (queue.QueuedItemData, error) {
 	if !v.isShared(name) {
 		return v.local.GetByItemID(ctx, name, itemID)
 	}
@@ -703,9 +703,9 @@ func (v *projectQueues) GetByItemID(ctx context.Context, name, itemID string) (q
 	return item, nil
 }
 
-// ListCursor pages through the project's items of a shared queue. Its
+// ListCursor pages through the namespace's items of a shared queue. Its
 // cursor is the shared queue's, after the last item it returned.
-func (v *projectQueues) ListCursor(ctx context.Context, name, cursor string, limit int) (pagination.CursorResult[queue.QueuedItemData], error) {
+func (v *namespaceQueues) ListCursor(ctx context.Context, name, cursor string, limit int) (pagination.CursorResult[queue.QueuedItemData], error) {
 	if !v.isShared(name) {
 		return v.local.ListCursor(ctx, name, cursor, limit)
 	}
@@ -713,7 +713,7 @@ func (v *projectQueues) ListCursor(ctx context.Context, name, cursor string, lim
 	var out []queue.QueuedItemData
 	next := cursor
 	for {
-		page, err := v.server.ListCursor(ctx, name, next, max(limit, projectScanChunk))
+		page, err := v.server.ListCursor(ctx, name, next, max(limit, namespaceScanChunk))
 		if err != nil {
 			return pagination.CursorResult[queue.QueuedItemData]{}, err
 		}
@@ -741,14 +741,14 @@ func (v *projectQueues) ListCursor(ctx context.Context, name, cursor string, lim
 	}
 }
 
-func (v *projectQueues) Revision(ctx context.Context, name string) (int64, error) {
+func (v *namespaceQueues) Revision(ctx context.Context, name string) (int64, error) {
 	if !v.isShared(name) {
 		return v.local.Revision(ctx, name)
 	}
 	return v.server.Revision(ctx, name)
 }
 
-func (v *projectQueues) All(ctx context.Context) ([]queue.QueuedItemData, error) {
+func (v *namespaceQueues) All(ctx context.Context) ([]queue.QueuedItemData, error) {
 	items, err := v.local.All(ctx)
 	if err != nil {
 		return nil, err
@@ -763,7 +763,7 @@ func (v *projectQueues) All(ctx context.Context) ([]queue.QueuedItemData, error)
 	return items, nil
 }
 
-func (v *projectQueues) ListByDAGName(ctx context.Context, name, dagName string) ([]queue.QueuedItemData, error) {
+func (v *namespaceQueues) ListByDAGName(ctx context.Context, name, dagName string) ([]queue.QueuedItemData, error) {
 	if !v.isShared(name) {
 		return v.local.ListByDAGName(ctx, name, dagName)
 	}
@@ -775,13 +775,13 @@ func (v *projectQueues) ListByDAGName(ctx context.Context, name, dagName string)
 	return queueItemsAsData(items), nil
 }
 
-// OwnQueueList lists the project's own queues with an item: those not
+// OwnQueueList lists the namespace's own queues with an item: those not
 // defined in config.yaml. It reads no shared item.
 //
-// An item of a shared queue in the project's own store, which a process
+// An item of a shared queue in the namespace's own store, which a process
 // whose config.yaml did not share the queue yet wrote, moves to the shared
 // store, so it is not left where no processor reads it.
-func (v *projectQueues) OwnQueueList(ctx context.Context) ([]string, error) {
+func (v *namespaceQueues) OwnQueueList(ctx context.Context) ([]string, error) {
 	names, err := v.local.QueueList(ctx)
 	if err != nil {
 		return nil, err
@@ -795,28 +795,28 @@ func (v *projectQueues) OwnQueueList(ctx context.Context) ([]string, error) {
 			return nil, err
 		}
 		// A move that fails leaves its items where they are, to move on a
-		// later listing, and keeps the project's other queues running.
-		if _, err := v.moveItems(ctx, name, items, v.local, v.server.QueueStore, v.project); err != nil {
-			logger.Error(ctx, "Failed to move runs of a queue every project now shares to the shared store; they stay queued and move on a later pass",
+		// later listing, and keeps the namespace's other queues running.
+		if _, err := v.moveItems(ctx, name, items, v.local, v.server.QueueStore, v.namespace); err != nil {
+			logger.Error(ctx, "Failed to move runs of a queue every namespace now shares to the shared store; they stay queued and move on a later pass",
 				tag.Queue(name), tag.Error(err))
 		}
 	}
 	return slices.DeleteFunc(names, v.isShared), nil
 }
 
-// SettleQueues moves the project's items whose queue changed sides since
+// SettleQueues moves the namespace's items whose queue changed sides since
 // they were queued: those of a queue config.yaml now defines move from the
-// project's own store to the shared one, and those of a queue it no longer
+// namespace's own store to the shared one, and those of a queue it no longer
 // defines move back. Each item keeps its place in line. It returns how
 // many items moved; an item that cannot be read stays and is logged.
-func (v *projectQueues) SettleQueues(ctx context.Context) (int, error) {
+func (v *namespaceQueues) SettleQueues(ctx context.Context) (int, error) {
 	moved := 0
 	for _, name := range slices.Sorted(maps.Keys(v.shared)) {
 		items, err := v.local.listQueue(ctx, name)
 		if err != nil {
 			return moved, err
 		}
-		n, err := v.moveItems(ctx, name, items, v.local, v.server.QueueStore, v.project)
+		n, err := v.moveItems(ctx, name, items, v.local, v.server.QueueStore, v.namespace)
 		moved += n
 		if err != nil {
 			return moved, err
@@ -844,10 +844,10 @@ func (v *projectQueues) SettleQueues(ctx context.Context) (int, error) {
 }
 
 // moveItems moves items of the named queue from one store to another,
-// where each records project, and returns how many moved. An unreadable
+// where each records namespace, and returns how many moved. An unreadable
 // item stays where it is. The sources go in one removal, so a large
 // backlog rewrites each queue's index once rather than once per item.
-func (v *projectQueues) moveItems(ctx context.Context, name string, items []*queueItem, from, to *QueueStore, project string) (int, error) {
+func (v *namespaceQueues) moveItems(ctx context.Context, name string, items []*queueItem, from, to *QueueStore, namespace string) (int, error) {
 	moved := make([]string, 0, len(items))
 	type indexed struct {
 		priority queue.QueuePriority
@@ -862,7 +862,7 @@ func (v *projectQueues) moveItems(ctx context.Context, name string, items []*que
 				tag.Queue(name), tag.ID(item.id), tag.Error(item.dataErr))
 			continue
 		}
-		id, _, restoreErr := to.restoreItem(ctx, name, item, project, v.project)
+		id, _, restoreErr := to.restoreItem(ctx, name, item, namespace, v.namespace)
 		if restoreErr != nil {
 			err = fmt.Errorf("queue store: move item %s of queue %s: %w", item.id, name, restoreErr)
 			break
@@ -878,7 +878,7 @@ func (v *projectQueues) moveItems(ctx context.Context, name string, items []*que
 		indexErr := to.mutateQueueIndexLocked(ctx, name, func(idx *queueReadIndex) bool {
 			changed := false
 			for _, c := range copies {
-				changed = idx.append(c.priority, c.id, project, c.dagRun) || changed
+				changed = idx.append(c.priority, c.id, namespace, c.dagRun) || changed
 			}
 			return changed
 		})
@@ -895,10 +895,10 @@ func (v *projectQueues) moveItems(ctx context.Context, name string, items []*que
 	return len(moved), err
 }
 
-// QueueList lists the project's own queues with an item. It leaves out the
-// shared queues, whose runs of every project ReadShared reads, and reads
+// QueueList lists the namespace's own queues with an item. It leaves out the
+// shared queues, whose runs of every namespace ReadShared reads, and reads
 // none of their items.
-func (v *projectQueues) QueueList(ctx context.Context) ([]string, error) {
+func (v *namespaceQueues) QueueList(ctx context.Context) ([]string, error) {
 	names, err := v.local.QueueList(ctx)
 	if err != nil {
 		return nil, err
@@ -906,7 +906,7 @@ func (v *projectQueues) QueueList(ctx context.Context) ([]string, error) {
 	return slices.DeleteFunc(names, v.isShared), nil
 }
 
-func (v *projectQueues) Summaries(ctx context.Context) ([]queue.Summary, error) {
+func (v *namespaceQueues) Summaries(ctx context.Context) ([]queue.Summary, error) {
 	local, err := v.local.Summaries(ctx)
 	if err != nil {
 		return nil, err
@@ -930,8 +930,8 @@ func (v *projectQueues) Summaries(ctx context.Context) ([]queue.Summary, error) 
 }
 
 // sharedSummaries sums up the shared queues that hold an item of the
-// project.
-func (v *projectQueues) sharedSummaries(ctx context.Context) ([]queue.Summary, error) {
+// namespace.
+func (v *namespaceQueues) sharedSummaries(ctx context.Context) ([]queue.Summary, error) {
 	names, err := v.server.QueueList(ctx)
 	if err != nil {
 		return nil, err
@@ -955,8 +955,8 @@ func (v *projectQueues) sharedSummaries(ctx context.Context) ([]queue.Summary, e
 	return summaries, nil
 }
 
-// QueueWatcher signals when the project's local queues change. The shared
+// QueueWatcher signals when the namespace's local queues change. The shared
 // queues are the supervisor's, which watches s itself.
-func (v *projectQueues) QueueWatcher(ctx context.Context) queue.QueueWatcher {
+func (v *namespaceQueues) QueueWatcher(ctx context.Context) queue.QueueWatcher {
 	return v.local.QueueWatcher(ctx)
 }

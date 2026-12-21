@@ -239,7 +239,7 @@ export function GroupScheduleCell({
   if (switchable.length === 0) {
     return <span className="text-xs text-muted-foreground">-</span>;
   }
-  // Suspending takes the operator role in the project, where every workflow
+  // Suspending takes the operator role in the namespace, where every workflow
   // of the group belongs.
   const canToggle = canExecute;
   return (

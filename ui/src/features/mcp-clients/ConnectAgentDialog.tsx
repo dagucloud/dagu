@@ -235,7 +235,7 @@ export function ConnectAgentDialog({
           body: {
             name,
             description: `Connects ${client.name} to Dagu over MCP`,
-            // The role holds in every project.
+            // The role holds in every namespace.
             role,
             allowedSurfaces: [CreateAPIKeyRequestAllowedSurfaces.mcp],
             attributionClass: CreateAPIKeyRequestAttributionClass.user_owned,

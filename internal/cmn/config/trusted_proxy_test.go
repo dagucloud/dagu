@@ -31,7 +31,7 @@ func validProxyConfig() *Config {
 				DefaultRole:            "viewer",
 				DefaultWorkspaceAccess: TrustedProxyDefaultWorkspaceAccessNone,
 				SkipOrgRoleSync:        false,
-				DefaultProjectAccess:   projectAccessNone,
+				DefaultNamespaceAccess: namespaceAccessNone,
 			},
 		},
 	}
@@ -60,8 +60,8 @@ func TestConfigValidateProxy(t *testing.T) {
 		cfg.Server.Auth.Proxy.RoleMapping.RequireMapping = true
 		cfg.Server.Auth.Proxy.Headers.Groups = "X-Auth-Request-Groups"
 		cfg.Server.Auth.Proxy.RoleMapping.GroupMappings = map[string]string{"admins": "admin"}
-		cfg.Server.Auth.Proxy.RoleMapping.ProjectMappings = map[string][]ProjectMappingGrant{
-			"operators": {{Project: "payments", Role: "operator"}},
+		cfg.Server.Auth.Proxy.RoleMapping.NamespaceMappings = map[string][]NamespaceMappingGrant{
+			"operators": {{Namespace: "payments", Role: "operator"}},
 		}
 		require.NoError(t, cfg.Validate())
 	})

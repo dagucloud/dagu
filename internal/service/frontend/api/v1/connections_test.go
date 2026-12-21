@@ -38,9 +38,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
 	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
@@ -114,7 +114,7 @@ func TestConnectionsHideSecrets(t *testing.T) {
 }
 
 // Each role can do what RFC 025's permissions list for apps and
-// connections, and nothing more. A user who cannot see the project finds
+// connections, and nothing more. A user who cannot see the namespace finds
 // no connection in it.
 func TestConnectionsRoles(t *testing.T) {
 	t.Parallel()
@@ -122,14 +122,14 @@ func TestConnectionsRoles(t *testing.T) {
 	admin := f.admin()
 	app := f.createApp(t, admin)
 	f.createConnection(t, admin, "work", app.Id)
-	grant := func(project string, role auth.Role) context.Context {
-		return asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: project, Role: role}}})
+	grant := func(namespace string, role auth.Role) context.Context {
+		return asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: namespace, Role: role}}})
 	}
 	viewer, developer, manager := grant("ops", auth.RoleViewer), grant("ops", auth.RoleDeveloper), grant("ops", auth.RoleManager)
 	globalDeveloper := asConnectionUser(auth.RoleDeveloper, auth.AllWorkspaceAccess())
-	projectManager := auth.WithUser(context.Background(), &auth.User{
-		ID: "cloud:project-manager", Username: "project-manager", Role: auth.RoleViewer, AuthProvider: auth.AuthProviderCloud,
-		ProjectGrants: []auth.ProjectGrant{{ProjectID: "ops-id", Role: auth.RoleManager}},
+	namespaceManager := auth.WithUser(context.Background(), &auth.User{
+		ID: "cloud:namespace-manager", Username: "namespace-manager", Role: auth.RoleViewer, AuthProvider: auth.AuthProviderCloud,
+		NamespaceGrants: []auth.NamespaceGrant{{NamespaceID: "ops-id", Role: auth.RoleManager}},
 	})
 
 	create := func(ctx context.Context, name string, export bool) error {
@@ -165,7 +165,7 @@ func TestConnectionsRoles(t *testing.T) {
 
 	requireForbidden(t, createApp(manager))
 	require.NoError(t, createApp(admin))
-	require.NoError(t, listApps(projectManager), "a manager in a project picks an app")
+	require.NoError(t, listApps(namespaceManager), "a manager in a namespace picks an app")
 	require.NoError(t, listApps(globalDeveloper), "a developer may change the notification settings")
 	requireForbidden(t, listApps(viewer))
 
@@ -225,7 +225,7 @@ func TestDeleteConnectionRevokes(t *testing.T) {
 	resp, err := f.api.DeleteConnection(admin, apigen.DeleteConnectionRequestObject{Name: "work"})
 	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](resp, err))
 
-	_, err = f.store.Get(t.Context(), connection.Key{Project: "ops", Name: "work"})
+	_, err = f.store.Get(t.Context(), connection.Key{Namespace: "ops", Name: "work"})
 	require.ErrorIs(t, err, connection.ErrNotFound)
 	assert.Equal(t, []string{testRefreshToken}, f.provider.revoked)
 	actions := auditActions(f.audit)
@@ -236,7 +236,7 @@ func TestDeleteConnectionRevokes(t *testing.T) {
 
 // An app that a connection uses cannot be deleted, nor change the client
 // type its connections were created for. The refusal names the connection
-// with its project.
+// with its namespace.
 func TestOAuthAppInUse(t *testing.T) {
 	t.Parallel()
 	f := newConnectionsFixture(t)
@@ -397,7 +397,7 @@ func TestCreateConnectionValidation(t *testing.T) {
 
 	resp, err := f.api.GetConnection(admin, apigen.GetConnectionRequestObject{Name: "work"})
 	require.NoError(t, err)
-	assert.Equal(t, "ops", resp.(apigen.GetConnection200JSONResponse).Project)
+	assert.Equal(t, "ops", resp.(apigen.GetConnection200JSONResponse).Namespace)
 	requireStatus(t, http.StatusConflict, create("gmail", nil))
 }
 
@@ -435,7 +435,7 @@ func newConnectionsFixtureWith(t *testing.T, readsModels bool, opts ...apiv1.API
 		// The handlers run as they do behind experimental_connections.
 		ConnectionsEnabled: true,
 	}
-	registerProject(t, dataDir, "ops")
+	registerNamespace(t, dataDir, "ops")
 	stores := persisfile.NewServerStores(cfg)
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
@@ -493,16 +493,16 @@ func newConnectionsFixtureWith(t *testing.T, readsModels bool, opts ...apiv1.API
 		require.NoError(t, err)
 		opts = append(opts, apiv1.WithModelCatalog(modelCatalog))
 	}
-	runs := runtime.NewManager(nil, nil, cfg, runtime.WithManagerProject("ops"))
+	runs := runtime.NewManager(nil, nil, cfg, runtime.WithManagerNamespace("ops"))
 	f.api = apiv1.New(nil, nil, nil, nil, runs, cfg, nil, nil, prometheus.NewRegistry(), nil, opts...)
 	return f
 }
 
-// registerProject registers the project name in dataDir, so the connection
+// registerNamespace registers the namespace name in dataDir, so the connection
 // store holds connections whose owner is name.
-func registerProject(t *testing.T, dataDir, name string) {
+func registerNamespace(t *testing.T, dataDir, name string) {
 	t.Helper()
-	_, err := projectregistry.New(dataDir).Create(t.Context(), project.CreateInput{Name: name})
+	_, err := namespaceregistry.New(dataDir).Create(t.Context(), namespace.CreateInput{Name: name})
 	require.NoError(t, err)
 }
 
@@ -532,7 +532,7 @@ func (f *connectionsFixture) createConnection(t *testing.T, ctx context.Context,
 // connect gives the connection the tokens a confirmed consent leaves.
 func (f *connectionsFixture) connect(t *testing.T, name string) {
 	t.Helper()
-	conn, err := f.store.Get(t.Context(), connection.Key{Project: "ops", Name: name})
+	conn, err := f.store.Get(t.Context(), connection.Key{Namespace: "ops", Name: name})
 	require.NoError(t, err)
 	_, err = f.store.UpdateTokenState(t.Context(), conn, func(st *connection.TokenState) error {
 		st.Status = connection.TokenStatusConnected
@@ -548,12 +548,12 @@ func (f *connectionsFixture) connect(t *testing.T, name string) {
 	require.NoError(t, err)
 }
 
-// tokenFiles returns the token state files of the connections of project
+// tokenFiles returns the token state files of the connections of namespace
 // ops.
 func (f *connectionsFixture) tokenFiles(t *testing.T) []string {
 	t.Helper()
 	var files []string
-	err := filepath.WalkDir(filepath.Join(f.dataDir, "projects", "ops", "settings", "connection-tokens"), func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(filepath.Join(f.dataDir, "namespaces", "ops", "settings", "connection-tokens"), func(path string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && strings.HasSuffix(path, ".json") {
 			files = append(files, path)
 		}
@@ -581,8 +581,8 @@ func asConnectionUser(role auth.Role, access *auth.WorkspaceAccess) context.Cont
 	})
 }
 
-func viewerIn(project string) context.Context {
-	return asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: project, Role: auth.RoleViewer}}})
+func viewerIn(namespace string) context.Context {
+	return asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: namespace, Role: auth.RoleViewer}}})
 }
 
 func requireStatus(t *testing.T, status int, err error) {
@@ -680,7 +680,7 @@ func auditActions(store *recordingAuditStore) []string {
 	return actions
 }
 
-// The attention count covers the connections of the project for a caller
+// The attention count covers the connections of the namespace for a caller
 // who can see it, and only those that need reconnecting; the signed-in
 // count leaves out a pending connection. A removal and a reported status
 // change each read the connections again.
@@ -695,7 +695,7 @@ func TestConnectionAttention(t *testing.T) {
 	}
 	f.createConnection(t, admin, "pending", app.Id)
 	setStatus := func(name string, status connection.TokenStatus) {
-		conn, err := f.store.Get(t.Context(), connection.Key{Project: "ops", Name: name})
+		conn, err := f.store.Get(t.Context(), connection.Key{Namespace: "ops", Name: name})
 		require.NoError(t, err)
 		_, err = f.store.UpdateTokenState(t.Context(), conn, func(st *connection.TokenState) error {
 			st.Status = status
@@ -784,7 +784,7 @@ func TestConnectionAttentionExpiry(t *testing.T) {
 	} {
 		f.createConnection(t, admin, c.name, app.Id)
 		f.connect(t, c.name)
-		conn, err := f.store.Get(t.Context(), connection.Key{Project: "ops", Name: c.name})
+		conn, err := f.store.Get(t.Context(), connection.Key{Namespace: "ops", Name: c.name})
 		require.NoError(t, err)
 		_, err = f.store.UpdateTokenState(t.Context(), conn, func(st *connection.TokenState) error {
 			st.Status = c.status
@@ -809,8 +809,8 @@ func TestConnectionAttentionExpiry(t *testing.T) {
 // permissions list for it, and every role above, and refuses the roles
 // below with 403. A call names what does not exist or sends what is not
 // valid, so an admitted call fails past the check and changes little.
-// Roles here hold every project; TestConnectionsRoles covers grants in
-// one project.
+// Roles here hold every namespace; TestConnectionsRoles covers grants in
+// one namespace.
 func TestConnectionEndpointRoles(t *testing.T) {
 	t.Parallel()
 	const missing = "missing"
@@ -1070,7 +1070,7 @@ func TestConnectionEndpointRoles(t *testing.T) {
 	}
 }
 
-// newRolesFixture returns a fixture whose project ops holds work, an
+// newRolesFixture returns a fixture whose namespace ops holds work, an
 // authorization code connection, and robot, a client_credentials one whose
 // token endpoint is local, and whose notification connection waits to
 // connect.
@@ -1082,7 +1082,7 @@ func newRolesFixture(t *testing.T) *connectionsFixture {
 	server := oauth2test.New(t, oauth2test.Options{ClientID: "client-id", ClientSecret: testClientSecret, ExpiresIn: 3600})
 	app := f.createOAuth2App(t, endpoints(server.URL), testClientSecret)
 	_, err := f.store.Create(t.Context(), &connection.Connection{
-		Project: "ops", Name: "robot", Provider: connection.ProviderOAuth2, App: app.Id,
+		Namespace: "ops", Name: "robot", Provider: connection.ProviderOAuth2, App: app.Id,
 		Grant: connection.GrantClientCredentials, Scopes: []string{"read"}, BoundHosts: []string{"api.example.com"},
 	})
 	require.NoError(t, err)

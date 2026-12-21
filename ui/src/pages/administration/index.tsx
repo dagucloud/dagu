@@ -63,9 +63,9 @@ export default function AdministrationPage(): React.ReactElement {
       title: t('navigation.access'),
       links: [
         {
-          to: '/projects',
-          label: t('navigation.projects'),
-          description: t('administration.projectsDescription'),
+          to: '/namespaces',
+          label: t('navigation.namespaces'),
+          description: t('administration.namespacesDescription'),
         },
         ...(config.authMode === 'builtin'
           ? [

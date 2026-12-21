@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The project's defaults apply first, then the explicitly selected profile
+// The namespace's defaults apply first, then the explicitly selected profile
 // overrides them. A DAG's `workspace` label adds no layer.
 func TestLayeredDefaults(t *testing.T) {
 	t.Parallel()
@@ -66,7 +66,7 @@ func TestProfileSecretIsMasked(t *testing.T) {
 }
 
 // A DAG secrets: entry with the env provider reads profile entries: a
-// project default secret and a selected profile variable. The run fails before any
+// namespace default secret and a selected profile variable. The run fails before any
 // step starts when an env secret's key is unset, so success shows both
 // resolved; their values are masked as DAG secrets.
 func TestEnvSecretReadsProfileEntries(t *testing.T) {

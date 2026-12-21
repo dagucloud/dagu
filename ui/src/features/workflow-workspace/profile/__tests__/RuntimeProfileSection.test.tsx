@@ -5,12 +5,12 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  ProjectState,
+  NamespaceState,
   RuntimeProfileEntryKind,
   RuntimeProfileStatus,
   UserRole,
 } from '@/api/v1/schema';
-import { ProjectContext } from '@/contexts/ProjectContext';
+import { NamespaceContext } from '@/contexts/NamespaceContext';
 import { RuntimeProfileSection } from '../RuntimeProfileSection';
 
 const state = vi.hoisted(() => ({
@@ -146,7 +146,7 @@ describe('RuntimeProfileSection', () => {
       .getByTestId('ww-rp-list')
       .querySelectorAll('[role="group"]');
     expect(Array.from(groups).map((g) => g.getAttribute('aria-label'))).toEqual(
-      ['Project defaults', 'prod']
+      ['Namespace defaults', 'prod']
     );
     const global = within(screen.getByTestId('ww-rp-group-global'));
     expect(
@@ -162,7 +162,7 @@ describe('RuntimeProfileSection', () => {
     expect(row('REGION')).toHaveTextContent('REGION=eu');
     expect(row('TZ')).toHaveTextContent('TZ=JST');
     expect(
-      within(row('TZ')).getByText('overrides Project defaults')
+      within(row('TZ')).getByText('overrides Namespace defaults')
     ).toBeVisible();
   });
 
@@ -204,14 +204,14 @@ describe('RuntimeProfileSection', () => {
     expect(block.getAllByRole('listitem')).toHaveLength(8);
   });
 
-  it('uses the default profile of the project when the workflow has none', () => {
+  it('uses the default profile of the namespace when the workflow has none', () => {
     state.settings = {};
     state.globalLayer = layer([entry('LANG', 'C')], {
       defaultProfile: 'prod',
     });
     renderSection();
     expect(screen.getByTestId('ww-rp-applies')).toHaveTextContent(
-      'Yes: the default profile of the project'
+      'Yes: the default profile of the namespace'
     );
     expect(screen.getByTestId('ww-rp-name')).toHaveTextContent('prod');
   });
@@ -252,42 +252,42 @@ describe('RuntimeProfileSection', () => {
     expect(screen.queryByTestId('ww-rp-list')).toBeNull();
     expect(screen.queryByRole('link', { name: 'Manage profiles' })).toBeNull();
     expect(
-      screen.getByText('Project defaults are hidden from your role.')
+      screen.getByText('Namespace defaults are hidden from your role.')
     ).toBeVisible();
     expect(screen.getByTestId('settings-tab')).toBeInTheDocument();
   });
 
-  // The server lets a developer of a project other than the default one read
-  // the defaults of the project.
-  it('shows the defaults of a project to its developer', () => {
+  // The server lets a developer of a namespace other than the default one read
+  // the defaults of the namespace.
+  it('shows the defaults of a namespace to its developer', () => {
     state.isAdmin = false;
     render(
       <MemoryRouter>
-        <ProjectContext.Provider
+        <NamespaceContext.Provider
           value={{
-            projects: [
+            namespaces: [
               {
                 name: 'payments',
                 displayName: 'Payments',
                 createdAt: at,
-                state: ProjectState.active,
+                state: NamespaceState.active,
                 role: UserRole.developer,
               },
             ],
             loaded: true,
             error: null,
-            project: 'payments',
-            selectProject: () => undefined,
+            namespace: 'payments',
+            selectNamespace: () => undefined,
             refresh: () => undefined,
           }}
         >
           <RuntimeProfileSection fileName="etl.yaml" />
-        </ProjectContext.Provider>
+        </NamespaceContext.Provider>
       </MemoryRouter>
     );
     expect(row('LANG')).toHaveTextContent('LANG=C');
     expect(
-      screen.queryByText('Project defaults are hidden from your role.')
+      screen.queryByText('Namespace defaults are hidden from your role.')
     ).toBeNull();
   });
 
@@ -298,7 +298,7 @@ describe('RuntimeProfileSection', () => {
     expect(row('TZ')).toHaveTextContent('TZ=JST');
     expect(screen.queryByTestId('ww-rp-row-LANG')).toBeNull();
     expect(
-      screen.getByText('Project defaults are hidden from your role.')
+      screen.getByText('Namespace defaults are hidden from your role.')
     ).toBeVisible();
   });
 

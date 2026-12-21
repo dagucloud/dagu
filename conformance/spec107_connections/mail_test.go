@@ -45,7 +45,7 @@ func TestMailAccountCheckedAtUse(t *testing.T) {
 		{
 			name: "Missing",
 			home: func(t *testing.T) (string, []string) {
-				dir, env, _ := newHome(t, opsProject)
+				dir, env, _ := newHome(t, opsNamespace)
 				return dir, env
 			},
 			want: "connection not found",

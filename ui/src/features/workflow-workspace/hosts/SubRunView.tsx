@@ -364,7 +364,7 @@ function SubRunActivity({
           )}
           {tab === 'chat' && (
             <div className="p-2">
-              <ChatHistoryTab dagRun={run} />
+              <ChatHistoryTab dagRun={run} onChanged={() => onChanged?.()} />
             </div>
           )}
           {tab === 'tasks' && (

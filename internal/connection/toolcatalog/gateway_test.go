@@ -426,7 +426,7 @@ func newGatewayFixtureAt(t *testing.T, list listFunc, tokenURL string, state fun
 	})
 	require.NoError(t, err)
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Project: "ops", Name: "docs", Provider: connection.ProviderMCP, App: app.ID,
+		Namespace: "ops", Name: "docs", Provider: connection.ProviderMCP, App: app.ID,
 		Grant: connection.GrantAuthorizationCode, Resource: srv.srv.URL + gatewayPath,
 	})
 	require.NoError(t, err)

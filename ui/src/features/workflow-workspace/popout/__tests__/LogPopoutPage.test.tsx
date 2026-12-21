@@ -9,7 +9,7 @@ import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
 import { buildDAGRunPageURL } from '@/features/dag-runs/lib/dagRunUrls';
 import ExecutionLog from '@/features/dags/components/dag-execution/ExecutionLog';
 import StepLog from '@/features/dags/components/dag-execution/StepLog';
-import { WithProjectsOn } from '@/test/projects';
+import { WithNamespacesOn } from '@/test/namespaces';
 import type { ApiDAGRunDetails, DAGPageData } from '../../contracts';
 import { LogPopoutPage, type LogPopoutPageProps } from '../LogPopoutPage';
 
@@ -93,7 +93,7 @@ const dagData = {
 function renderPopout(
   url: string,
   props: Partial<LogPopoutPageProps> = {},
-  wrapper?: typeof WithProjectsOn
+  wrapper?: typeof WithNamespacesOn
 ): { refresh: ReturnType<typeof vi.fn> } {
   const refresh = vi.fn(() => Promise.resolve());
   const tab = new URL(url, 'http://x').pathname.split('/')[3];
@@ -169,7 +169,7 @@ describe('LogPopoutPage', () => {
     renderPopout(
       '/dags/release.yaml/log?dagRunId=run-7',
       { dagRun: pinnedRun },
-      WithProjectsOn
+      WithNamespacesOn
     );
 
     expect(stepLog).not.toHaveBeenCalled();
@@ -182,7 +182,7 @@ describe('LogPopoutPage', () => {
       screen.getByRole('link', { name: 'Open the workflow' })
     ).toHaveAttribute(
       'href',
-      '/dags/release.yaml?remoteNode=local&run=run-7&project=payments'
+      '/dags/release.yaml?remoteNode=local&run=run-7&namespace=payments'
     );
   });
 

@@ -34,7 +34,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 )
 
 const (
@@ -418,13 +418,13 @@ func expectRunDetailRecord(t *testing.T, dagu *harness.Runner, env []string) {
 }
 
 // addDocs adds the static mcp connection docs of the server at url, with
-// the token mcpSecret and the header X-Tenant, to the default project of
+// the token mcpSecret and the header X-Tenant, to the default namespace of
 // store.
 func addDocs(t *testing.T, store connection.Store, url string) {
 	t.Helper()
 	ctx := context.Background()
 	docs, err := store.Create(ctx, &connection.Connection{
-		Project: project.DefaultName, Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic, Resource: url,
+		Namespace: namespace.DefaultName, Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic, Resource: url,
 	})
 	require.NoError(t, err)
 	_, err = store.UpdateTokenState(ctx, docs, func(st *connection.TokenState) error {
@@ -580,7 +580,7 @@ steps:
 	coordinatorHome := strings.TrimPrefix(env[0], "DAGU_HOME=")
 	// The token record of the connection keeps its account as it is, and
 	// only that field may hold the header value.
-	paths, err := (&config.Config{Paths: config.PathsConfig{DataDir: filepath.Join(coordinatorHome, "data")}}).ProjectPaths(project.DefaultName)
+	paths, err := (&config.Config{Paths: config.PathsConfig{DataDir: filepath.Join(coordinatorHome, "data")}}).NamespacePaths(namespace.DefaultName)
 	require.NoError(t, err)
 	tokenRecord := filepath.Join(paths.SettingsDir, "connection-tokens", "docs.json")
 	leaked := append([]string{mcpSecret, mcpTenant}, secrets...)

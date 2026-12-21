@@ -16,6 +16,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -124,6 +125,119 @@ func TestStateExecutorGetDefaultListAndDelete(t *testing.T) {
 		"key": "cursors/api",
 	})
 	assertJSONField(t, deleteOut, "deleted", true)
+}
+
+// with.store names the store of custom scope. Every operation's output
+// names it as store, and as namespace for steps that read the deprecated
+// key.
+func TestStateStore(t *testing.T) {
+	t.Parallel()
+
+	stateStore := newStateStoreForTest(t)
+	cfg := map[string]any{"scope": "custom", "store": "orders", "key": "cursor", "value": "next"}
+	for _, op := range []string{opSet, opGet, opDiff, opList, opDelete} {
+		out := runStateAction(t, stateStore, op, cfg)
+		assertJSONField(t, out, "store", "orders")
+		assertJSONField(t, out, "namespace", "orders")
+		if op == opGet {
+			assertJSONField(t, out, "found", true)
+			assertJSONField(t, out, "value", "next")
+		}
+	}
+}
+
+// with.namespace, the deprecated name of with.store, addresses the same
+// store, including state that an earlier version wrote.
+func TestStateNamespaceAlias(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	col := testutil.NewMemoryBackend().Collection("dag_state")
+	// The ID and data of a record that an earlier version wrote for key
+	// cursor in custom store orders.
+	require.NoError(t, col.Create(ctx, &persis.Record{
+		ID:   "v1/custom/6f7264657273/637572736f72",
+		Data: []byte(`{"scope":"custom","namespace":"orders","key":"cursor","value":"stored","version":1,"hash":"h","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}`),
+	}))
+	stateStore := store.NewDAGStateStore(col)
+
+	for _, key := range []string{"namespace", "store"} {
+		got := runStateAction(t, stateStore, opGet, map[string]any{"scope": "custom", key: "orders", "key": "cursor"})
+		assertJSONField(t, got, "found", true)
+		assertJSONField(t, got, "value", "stored")
+	}
+
+	runStateAction(t, stateStore, opSet, map[string]any{"scope": "custom", "namespace": "orders", "key": "cursor", "value": "next"})
+	got := runStateAction(t, stateStore, opGet, map[string]any{"scope": "custom", "store": "orders", "key": "cursor"})
+	assertJSONField(t, got, "value", "next")
+}
+
+// Setting both store and its deprecated name namespace fails validation,
+// even when they name the same store.
+func TestStateStoreAndNamespaceConflict(t *testing.T) {
+	t.Parallel()
+
+	err := validateStep(stateStep(opGet, map[string]any{
+		"scope":     "custom",
+		"store":     "orders",
+		"namespace": "orders",
+		"key":       "cursor",
+	}))
+	require.ErrorContains(t, err, "store and namespace are both set")
+}
+
+func TestStateCustomScopeRequiresStore(t *testing.T) {
+	t.Parallel()
+
+	exec, err := newStateExecutorForTest(t, newStateStoreForTest(t), opGet, map[string]any{"scope": "custom", "key": "cursor"})
+	require.NoError(t, err)
+	require.ErrorContains(t, exec.Run(context.Background()), "store is required for custom scope")
+}
+
+func TestStateUnresolvedStore(t *testing.T) {
+	t.Parallel()
+
+	for _, op := range []string{opGet, opSet, opDelete, opList, opDiff} {
+		t.Run(op, func(t *testing.T) {
+			for _, storeName := range []string{
+				"${context.a2a.context_key}",
+				"sessions-${context.a2a.context_key}",
+			} {
+				exec, err := newStateExecutorForTest(t, newStateStoreForTest(t), op, map[string]any{
+					"scope": "custom",
+					"store": storeName,
+					"key":   "session_id",
+					"value": "session",
+				})
+				require.NoError(t, err)
+				require.ErrorContains(t, exec.Run(context.Background()), "store contains an unresolved reference")
+			}
+		})
+	}
+}
+
+func TestStateLiteralReferenceStore(t *testing.T) {
+	t.Parallel()
+
+	stateStore := newStateStoreForTest(t)
+	for _, storeName := range []string{"price-$USD", "${params.STORE}", "literal-${context.a2a.context_id}"} {
+		t.Run(storeName, func(t *testing.T) {
+			runStateAction(t, stateStore, opSet, map[string]any{
+				"scope": "custom",
+				"store": storeName,
+				"key":   "session_id",
+				"value": storeName,
+			})
+			got := runStateAction(t, stateStore, opGet, map[string]any{
+				"scope": "custom",
+				"store": storeName,
+				"key":   "session_id",
+			})
+			assertJSONField(t, got, "found", true)
+			assertJSONField(t, got, "store", storeName)
+			assertJSONField(t, got, "value", storeName)
+		})
+	}
 }
 
 func TestStateExecutorRequiresStateStore(t *testing.T) {

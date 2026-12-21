@@ -574,7 +574,7 @@ func newStaticFixtureAt(t *testing.T, path string, list listFunc) *staticFixture
 	srv := newStaticMCP(t, list)
 	ctx := testCtx(t)
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Project: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Namespace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
 		Resource: srv.srv.URL,
 	})
 	require.NoError(t, err)

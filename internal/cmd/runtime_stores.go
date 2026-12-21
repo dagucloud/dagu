@@ -27,7 +27,7 @@ type executionStores struct {
 	SecretStore  secret.Store
 	ProfileStore profile.Store
 	// SecretResolver and ProfileResolver resolve a run's secrets and
-	// profiles in the command's project alone. Each is nil while its store
+	// profiles in the command's namespace alone. Each is nil while its store
 	// is.
 	SecretResolver       providers.ReferenceResolver
 	ProfileResolver      profile.RuntimeResolver
@@ -46,12 +46,12 @@ func (c *Context) runtimeStores() executionStores {
 	stores := executionStores{
 		SecretStore:          c.settings.SecretStore(c),
 		ProfileStore:         c.settings.ProfileStore(c),
-		MaterializationStore: c.projectStores.MaterializationStore,
+		MaterializationStore: c.namespaceStores.MaterializationStore,
 		Inventory:            inventories,
 		HostKeys:             c.runtimeHostKeyStore(),
 	}
 	if inventories != nil {
-		stores.Nodes = inventory.NewProjectNodes(inventories, c.runtimeWorkerNodeStore())
+		stores.Nodes = inventory.NewNamespaceNodes(inventories, c.runtimeWorkerNodeStore())
 	}
 	switch {
 	case !c.Config.ConnectionsEnabled:
@@ -62,10 +62,10 @@ func (c *Context) runtimeStores() executionStores {
 			c.serverStores.ConnectionCatalogLocks(), recorder.Record)
 	}
 	if stores.SecretStore != nil {
-		stores.SecretResolver = secret.NewProjectReferenceResolver(stores.SecretStore)
+		stores.SecretResolver = secret.NewNamespaceReferenceResolver(stores.SecretStore)
 	}
 	if stores.ProfileStore != nil {
-		stores.ProfileResolver = profile.NewProjectResolver(stores.ProfileStore, stores.SecretStore)
+		stores.ProfileResolver = profile.NewNamespaceResolver(stores.ProfileStore, stores.SecretStore)
 	}
 	return stores
 }

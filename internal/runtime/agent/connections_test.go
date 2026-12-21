@@ -21,9 +21,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
@@ -38,23 +38,23 @@ type missingConnections struct {
 	checks []string
 }
 
-func (c *missingConnections) CheckConnection(_ context.Context, project string, ref ir.ConnectionRef) error {
+func (c *missingConnections) CheckConnection(_ context.Context, namespace string, ref ir.ConnectionRef) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.checks = append(c.checks, fmt.Sprintf("%s/%s%v", project, ref.Name, ref.Servers))
+	c.checks = append(c.checks, fmt.Sprintf("%s/%s%v", namespace, ref.Name, ref.Servers))
 	return fmt.Errorf("connection %q not found", ref.Name)
 }
 
 func (c *missingConnections) Connections(string) runtime.Connections { return nil }
 
 // Every declared connection, those of mcp_servers included, is checked in
-// the run's project, and a failed check fails the run before its first
+// the run's namespace, and a failed check fails the run before its first
 // step, naming each connection.
 func TestAgent_ConnectionCheckFailsBeforeAnyStep(t *testing.T) {
 	t.Parallel()
 
 	th := test.Setup(t)
-	th.DAGRunMgr = runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config, runtime.WithManagerProject("ops"))
+	th.DAGRunMgr = runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config, runtime.WithManagerNamespace("ops"))
 	dag := th.DAG(t, `
 steps:
   - name: local
@@ -128,12 +128,12 @@ steps:
 func TestAgent_InheritedConnectionUnusable(t *testing.T) {
 	t.Parallel()
 
-	stores := projectStores(t, "ops")
+	stores := namespaceStores(t, "ops")
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	ctx := context.Background()
 	_, err = store.Create(ctx, &connection.Connection{
-		Project: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Namespace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
 			connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
 		}},
@@ -146,7 +146,7 @@ func TestAgent_InheritedConnectionUnusable(t *testing.T) {
 	})
 	require.NoError(t, err)
 	_, err = store.Create(ctx, &connection.Connection{
-		Project: "ops", Name: "work", Provider: connection.ProviderOAuth2,
+		Namespace: "ops", Name: "work", Provider: connection.ProviderOAuth2,
 		App: app.ID, Grant: connection.GrantAuthorizationCode,
 	})
 	require.NoError(t, err)
@@ -160,7 +160,7 @@ func TestAgent_InheritedConnectionUnusable(t *testing.T) {
 			th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) {
 				cfg.AI.RequireConnections = true
 			}))
-			th.DAGRunMgr = runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config, runtime.WithManagerProject("ops"))
+			th.DAGRunMgr = runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config, runtime.WithManagerNamespace("ops"))
 			dag := th.DAG(t, fmt.Sprintf(`
 llm: {connection: %s, model: gpt-5}
 steps:
@@ -265,14 +265,14 @@ func (c *notFoundConnections) CheckConnection(ctx context.Context, owner string,
 	return fmt.Errorf("%w: %q", connection.ErrNotFound, ref.Name)
 }
 
-// A run in a project checks its connections in the project, whatever the
+// A run in a namespace checks its connections in the namespace, whatever the
 // DAG's workspace labels, and a missing connection's error names the
-// project.
-func TestAgent_ConnectionCheckInProject(t *testing.T) {
+// namespace.
+func TestAgent_ConnectionCheckInNamespace(t *testing.T) {
 	t.Parallel()
 
 	th := test.Setup(t)
-	th.DAGRunMgr = runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config, runtime.WithManagerProject("ops"))
+	th.DAGRunMgr = runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config, runtime.WithManagerNamespace("ops"))
 	dag := th.DAG(t, `
 labels:
   - workspace=sales
@@ -284,30 +284,30 @@ steps:
 `)
 	checker := &notFoundConnections{}
 	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: checker}))
-	dagAgent.RunCheckErr(t, `connection not found: "work-google" in project "ops"`)
+	dagAgent.RunCheckErr(t, `connection not found: "work-google" in namespace "ops"`)
 	require.Equal(t, []string{"ops/work-google[gmail]"}, checker.checks)
 }
 
-// projectStores returns the server stores of a new data directory in which
-// projects are registered.
-func projectStores(t *testing.T, projects ...string) *file.ServerStores {
+// namespaceStores returns the server stores of a new data directory in which
+// namespaces are registered.
+func namespaceStores(t *testing.T, namespaces ...string) *file.ServerStores {
 	t.Helper()
 	dataDir := t.TempDir()
-	for _, name := range projects {
-		_, err := projectregistry.New(dataDir).Create(context.Background(), project.CreateInput{Name: name})
+	for _, name := range namespaces {
+		_, err := namespaceregistry.New(dataDir).Create(context.Background(), namespace.CreateInput{Name: name})
 		require.NoError(t, err)
 	}
 	return file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: dataDir}})
 }
 
-// A run's steps get the connections of the run's project, and the run
+// A run's steps get the connections of the run's namespace, and the run
 // keeps each token it receives, so a later change of the stored token does
 // not reach it.
 func TestStoreConnections(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	stores := projectStores(t, "ops", "sales")
+	stores := namespaceStores(t, "ops", "sales")
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	app, err := store.CreateApp(ctx, &connection.App{
@@ -317,7 +317,7 @@ func TestStoreConnections(t *testing.T) {
 	})
 	require.NoError(t, err)
 	stored, err := store.Create(ctx, &connection.Connection{
-		Project: "ops", Name: "work", Provider: connection.ProviderOAuth2,
+		Namespace: "ops", Name: "work", Provider: connection.ProviderOAuth2,
 		App: app.ID, Grant: connection.GrantAuthorizationCode,
 	})
 	require.NoError(t, err)
@@ -360,7 +360,7 @@ func TestRefusedConnectionGetsNoToken(t *testing.T) {
 
 	ctx := context.Background()
 	provider := oauth2test.New(t, oauth2test.Options{ClientID: "client"})
-	stores := projectStores(t, "ops")
+	stores := namespaceStores(t, "ops")
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	app, err := store.CreateApp(ctx, &connection.App{
@@ -370,7 +370,7 @@ func TestRefusedConnectionGetsNoToken(t *testing.T) {
 	})
 	require.NoError(t, err)
 	stored, err := store.Create(ctx, &connection.Connection{
-		Project: "ops", Name: "work", Provider: connection.ProviderMCP, Resource: "https://mcp.example.com/mcp",
+		Namespace: "ops", Name: "work", Provider: connection.ProviderMCP, Resource: "https://mcp.example.com/mcp",
 		App: app.ID, Grant: connection.GrantAuthorizationCode,
 	})
 	require.NoError(t, err)
@@ -404,7 +404,7 @@ func TestMCPGatewayPending(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	stores := projectStores(t, "ops")
+	stores := namespaceStores(t, "ops")
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	app, err := store.CreateApp(ctx, &connection.App{
@@ -414,7 +414,7 @@ func TestMCPGatewayPending(t *testing.T) {
 	})
 	require.NoError(t, err)
 	conn, err := store.Create(ctx, &connection.Connection{
-		Project: "ops", Name: "docs", Provider: connection.ProviderMCP, Resource: "https://docs.example.com/mcp",
+		Namespace: "ops", Name: "docs", Provider: connection.ProviderMCP, Resource: "https://docs.example.com/mcp",
 		App: app.ID, Grant: connection.GrantAuthorizationCode,
 	})
 	require.NoError(t, err)
@@ -435,7 +435,7 @@ func TestMCPGatewayCheckRefreshesNothing(t *testing.T) {
 
 	ctx := context.Background()
 	provider := oauth2test.New(t, oauth2test.Options{ClientID: "client"})
-	stores := projectStores(t, "ops")
+	stores := namespaceStores(t, "ops")
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	app, err := store.CreateApp(ctx, &connection.App{
@@ -445,7 +445,7 @@ func TestMCPGatewayCheckRefreshesNothing(t *testing.T) {
 	})
 	require.NoError(t, err)
 	conn, err := store.Create(ctx, &connection.Connection{
-		Project: "ops", Name: "docs", Provider: connection.ProviderMCP, Resource: "https://docs.example.com/mcp",
+		Namespace: "ops", Name: "docs", Provider: connection.ProviderMCP, Resource: "https://docs.example.com/mcp",
 		App: app.ID, Grant: connection.GrantAuthorizationCode,
 	})
 	require.NoError(t, err)
@@ -477,7 +477,7 @@ func TestMCPGatewayCallReconnected(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
 	t.Cleanup(srv.Close)
 	ctx := context.Background()
-	stores := projectStores(t, "ops")
+	stores := namespaceStores(t, "ops")
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	app, err := store.CreateApp(ctx, &connection.App{
@@ -487,7 +487,7 @@ func TestMCPGatewayCallReconnected(t *testing.T) {
 	})
 	require.NoError(t, err)
 	conn, err := store.Create(ctx, &connection.Connection{
-		Project: "ops", Name: "docs", Provider: connection.ProviderMCP, Resource: srv.URL + "/mcp",
+		Namespace: "ops", Name: "docs", Provider: connection.ProviderMCP, Resource: srv.URL + "/mcp",
 		App: app.ID, Grant: connection.GrantAuthorizationCode,
 	})
 	require.NoError(t, err)

@@ -49,7 +49,7 @@ func New(ctx context.Context, opts Options) (*Engine, error) {
 		return nil, err
 	}
 	applyOptions(cfg, opts)
-	if err := refuseProjectsDataDir(cfg); err != nil {
+	if err := refuseNamespacesDataDir(cfg); err != nil {
 		return nil, err
 	}
 
@@ -99,11 +99,11 @@ func New(ctx context.Context, opts Options) (*Engine, error) {
 	}, nil
 }
 
-// refuseProjectsDataDir refuses a data directory that a Dagu server or CLI
-// has migrated to projects. The engine keeps its runs and settings in the
-// directories the paths settings name and reads no project's, so a server
+// refuseNamespacesDataDir refuses a data directory that a Dagu server or CLI
+// has migrated to namespaces. The engine keeps its runs and settings in the
+// directories the paths settings name and reads no namespace's, so a server
 // would not see the runs it records there.
-func refuseProjectsDataDir(cfg *config.Config) error {
+func refuseNamespacesDataDir(cfg *config.Config) error {
 	if cfg.Paths.DataDir == "" {
 		return nil
 	}
@@ -112,7 +112,7 @@ func refuseProjectsDataDir(cfg *config.Config) error {
 		return fmt.Errorf("read the migration state of data directory %s: %w", cfg.Paths.DataDir, err)
 	}
 	if done {
-		return fmt.Errorf("data directory %s holds the projects of a Dagu server, which the embedded engine does not read; set Options.DataDir to a directory of the engine's own", cfg.Paths.DataDir)
+		return fmt.Errorf("data directory %s holds the namespaces of a Dagu server, which the embedded engine does not read; set Options.DataDir to a directory of the engine's own", cfg.Paths.DataDir)
 	}
 	return nil
 }

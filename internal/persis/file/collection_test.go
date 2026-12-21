@@ -152,14 +152,14 @@ func TestFileBackendCollectionsAreIsolated(t *testing.T) {
 	assert.ErrorIs(t, err, persis.ErrNotFound)
 }
 
-// A server-wide collection and a project collection that share a directory
+// A server-wide collection and a namespace collection that share a directory
 // each read, write, and list only their own records, and list each once.
 func TestFileBackendSplitCollectionsKeepTheirRecords(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		server, project       string
-		serverIDs, projectIDs []string
+		server, namespace       string
+		serverIDs, namespaceIDs []string
 	}{
 		{
 			persis.CollectionSchedulerProcess, persis.CollectionSchedulerState,
@@ -182,11 +182,11 @@ func TestFileBackendSplitCollectionsKeepTheirRecords(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			backend := file.NewBackend(config.PathsConfig{DataDir: t.TempDir()})
-			server, project := backend.Collection(tt.server), backend.Collection(tt.project)
+			server, namespace := backend.Collection(tt.server), backend.Collection(tt.namespace)
 			for _, side := range []struct {
 				col, other persis.Collection
 				ids        []string
-			}{{server, project, tt.serverIDs}, {project, server, tt.projectIDs}} {
+			}{{server, namespace, tt.serverIDs}, {namespace, server, tt.namespaceIDs}} {
 				for _, id := range side.ids {
 					require.NoError(t, side.col.Put(ctx, &persis.Record{ID: id, Data: []byte(`{}`)}), id)
 					_, err := side.other.Get(ctx, id)
@@ -194,7 +194,7 @@ func TestFileBackendSplitCollectionsKeepTheirRecords(t *testing.T) {
 					assert.Error(t, side.other.Put(ctx, &persis.Record{ID: id, Data: []byte(`{}`)}), id)
 				}
 			}
-			for col, want := range map[persis.Collection][]string{server: tt.serverIDs, project: tt.projectIDs} {
+			for col, want := range map[persis.Collection][]string{server: tt.serverIDs, namespace: tt.namespaceIDs} {
 				page, err := col.List(ctx, persis.ListQuery{})
 				require.NoError(t, err)
 				var ids []string

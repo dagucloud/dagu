@@ -236,6 +236,7 @@ func resetStepRetryNode(node *Node, template ir.Step, resumeRetry bool) {
 	step.HumanTask = template.HumanTask
 	clearNodeForRetry(node, step)
 	node.SetRetryCount(retryCount)
+	node.resumesRetry = resumeRetry
 	if resumeRetry {
 		node.setDoneCount(doneCount)
 		return
@@ -296,7 +297,8 @@ func (p *Plan) reachableDescendants(node *Node) []*Node {
 // markSkippedSidePrerequisites converts preserved ordinary skipped
 // prerequisites of reset join descendants to SkippedByRetry so the runner
 // can re-execute those descendants without treating the skipped side as a
-// hard skip.
+// hard skip. A prerequisite that is not routed keeps its state, so routing
+// still decides its descendants (Spec 040).
 func (p *Plan) markSkippedSidePrerequisites(resetIDs map[int]struct{}) {
 	for id := range resetIDs {
 		for _, depID := range p.DependencyMap[id] {
@@ -308,7 +310,7 @@ func (p *Plan) markSkippedSidePrerequisites(resetIDs map[int]struct{}) {
 				continue
 			}
 			state := dep.State()
-			if state.Status == ir.NodeSkipped && !state.SkippedByRetry {
+			if state.Status == ir.NodeSkipped && !state.SkippedByRetry && len(state.NotRoutedBy) == 0 {
 				dep.SetSkippedByRetry(true)
 			}
 		}
@@ -561,8 +563,8 @@ func clearNodeForRetry(node *Node, step ir.Step) {
 
 // --- Accessors ---
 
-// inRetrySelection reports whether this plan set out to run node.
-func (p *Plan) inRetrySelection(node *Node) bool {
+// IsRetrySelected reports whether this plan set out to run node.
+func (p *Plan) IsRetrySelected(node *Node) bool {
 	if p.retrySelection == nil {
 		return true
 	}
@@ -602,6 +604,40 @@ func (p *Plan) Dependencies(nodeID int) []int {
 	result := make([]int, len(deps))
 	copy(result, deps)
 	return result
+}
+
+// stepRoute is a router that lists a step, with the condition under which
+// it picks the step.
+type stepRoute struct {
+	router    string
+	condition *ir.Condition
+}
+
+// routes returns the routers that list node, which it depends on.
+func (p *Plan) routes(node *Node) []stepRoute {
+	var routes []stepRoute
+	for _, depID := range p.Dependencies(node.id) {
+		dep := p.GetNode(depID)
+		if condition := dep.Step().Router.RouteCondition(node.Name()); condition != nil {
+			routes = append(routes, stepRoute{router: dep.Name(), condition: condition})
+		}
+	}
+	return routes
+}
+
+// dependencyNames returns the names of the steps the named step depends on.
+func (p *Plan) dependencyNames(step string) []string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	node := p.nodeByName[step]
+	if node == nil {
+		return nil
+	}
+	names := make([]string, 0, len(p.DependencyMap[node.id]))
+	for _, id := range p.DependencyMap[node.id] {
+		names = append(names, p.nodeByID[id].Name())
+	}
+	return names
 }
 
 // Dependents returns the IDs of the nodes that depend on the given node.
@@ -701,13 +737,13 @@ func (p *Plan) NodeStates() PlanNodeStates {
 	return states
 }
 
-// WaitingStepNames returns the names of steps that require manual action.
-func (p *Plan) WaitingStepNames() []string {
+// StepNames returns the names of the steps with the given status.
+func (p *Plan) StepNames(status ir.NodeStatus) []string {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	var names []string
 	for _, node := range p.nodes {
-		if node.State().Status == ir.NodeWaiting {
+		if node.State().Status == status {
 			names = append(names, node.Name())
 		}
 	}

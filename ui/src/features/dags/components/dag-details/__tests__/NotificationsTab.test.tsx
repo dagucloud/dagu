@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
-import { projectsOn, WithProjectsOn } from '@/test/projects';
+import { namespacesOn, WithNamespacesOn } from '@/test/namespaces';
 import NotificationsTab from '../NotificationsTab';
 
 const commandAccess = vi.hoisted(() => ({ canManage: true }));
@@ -143,7 +143,7 @@ beforeEach(() => {
         ],
       });
     }
-    if (url === '/api/v1/notification-routes/project?remoteNode=local') {
+    if (url === '/api/v1/notification-routes/namespace?remoteNode=local') {
       return jsonResponse({
         enabled: true,
         routes: [
@@ -350,7 +350,7 @@ describe('NotificationsTab', () => {
 
     expect(await screen.findByText('Inherited')).toBeVisible();
     expect(
-      screen.getByText('This workflow inherits default project rules.')
+      screen.getByText('This workflow inherits default namespace rules.')
     ).toBeVisible();
     expect(screen.getByText('Effective Inherited Routes')).toBeVisible();
     expect(await screen.findByText('Slack Ops')).toBeVisible();
@@ -360,19 +360,21 @@ describe('NotificationsTab', () => {
     expect(screen.queryByText('Send to')).not.toBeInTheDocument();
   });
 
-  it('names the project whose rules it inherits', async () => {
+  it('names the namespace whose rules it inherits', async () => {
     const answer = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation((input: RequestInfo | URL) =>
-      answer(String(input).replace(`&project=${projectsOn.project}`, ''))
+      answer(String(input).replace(`&namespace=${namespacesOn.namespace}`, ''))
     );
-    renderTab('local', undefined, WithProjectsOn);
+    renderTab('local', undefined, WithNamespacesOn);
 
     expect(
-      await screen.findByText('This workflow inherits Payments project rules.')
+      await screen.findByText(
+        'This workflow inherits Payments namespace rules.'
+      )
     ).toBeVisible();
     expect(
       screen.getByText(
-        'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.'
+        'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then namespace.'
       )
     ).toBeVisible();
   });

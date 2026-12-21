@@ -19,11 +19,11 @@ type connectionTokens interface {
 }
 
 // ConnectionTokens returns the tokens that a git sync authenticates with:
-// those tokens hands out for the GitHub connection of project that the sync
+// those tokens hands out for the GitHub connection of namespace that the sync
 // names.
-func ConnectionTokens(conns connection.Store, tokens connectionTokens, project string) TokenSource {
+func ConnectionTokens(conns connection.Store, tokens connectionTokens, namespace string) TokenSource {
 	return func(ctx context.Context, name, repository string) (string, error) {
-		conn, err := conns.Get(ctx, connection.Key{Project: project, Name: name})
+		conn, err := conns.Get(ctx, connection.Key{Namespace: namespace, Name: name})
 		if err != nil {
 			return "", err
 		}

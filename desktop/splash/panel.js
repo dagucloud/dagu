@@ -4,9 +4,9 @@
 'use strict';
 
 const element = (id) => document.getElementById(id);
-// The project of Dagu that each install has, whose name a muted workflow
+// The namespace of Dagu that each install has, whose name a muted workflow
 // goes without.
-const defaultProject = 'default';
+const defaultNamespace = 'default';
 
 function showValue(id, value, placeholder) {
   const field = element(id);
@@ -16,14 +16,17 @@ function showValue(id, value, placeholder) {
 
 // Shows whether the OS shows the app's notifications, and what turns them
 // on: the OS's question while the user was never asked, else its settings.
-// A page with a switch for each status of a run shows which are on, and
-// Settings scrolls to them when a notice opened it there.
+// A page with a switch for each kind of notice, the statuses of a run and
+// updates, shows which are on, and Settings scrolls to them when a notice
+// opened it there. The switch of updates shows only where the app checks
+// for them.
 function showNotifications({
   permission,
   settings,
   muted,
   mutedWorkflows,
-  mutedProjects,
+  mutedNamespaces,
+  updates,
 }) {
   const hint = element('notifications-hint');
   const button = element('notifications');
@@ -43,7 +46,9 @@ function showNotifications({
   for (const status of switches) {
     status.checked = !muted.includes(status.dataset.status);
   }
-  showMuted(mutedWorkflows, mutedProjects);
+  const updateNotices = element('update-notices');
+  if (updateNotices) updateNotices.hidden = !updates;
+  showMuted(mutedWorkflows, mutedNamespaces);
   revealNotifications();
 }
 
@@ -61,13 +66,13 @@ window.addEventListener('dagu:notifications', () => {
   revealNotifications();
 });
 
-// Lists the workflows and projects whose notifications are muted, each
+// Lists the workflows and namespaces whose notifications are muted, each
 // with a button that unmutes it, on a page with the list. A workflow of a
-// project other than the default one names its project. A focused button
+// namespace other than the default one names its namespace. A focused button
 // stays focused when its row is drawn again; when its row is gone, as after
 // an unmute, the focus moves to the row that takes its place, or to the
 // heading of an empty list.
-function showMuted(workflows, projects) {
+function showMuted(workflows, namespaces) {
   const heading = element('muted');
   if (!heading) return;
   const t = desktopText.t;
@@ -75,17 +80,17 @@ function showMuted(workflows, projects) {
   const index = shown.indexOf(document.activeElement);
   const focused = shown[index]?.dataset;
   const rows = [
-    ...workflows.map(({ project, name }) => ({ kind: 'workflow', project, name })),
-    ...projects.map((name) => ({ kind: 'project', project: '', name })),
-  ].map(({ kind, project, name }) => {
-    const inProject = project && project !== defaultProject;
+    ...workflows.map(({ namespace, name }) => ({ kind: 'workflow', namespace, name })),
+    ...namespaces.map((name) => ({ kind: 'namespace', namespace: '', name })),
+  ].map(({ kind, namespace, name }) => {
+    const inNamespace = namespace && namespace !== defaultNamespace;
     const title = document.createElement('span');
     title.className = 'muted-name';
     title.textContent = name;
     const hint = document.createElement('span');
     hint.className = 'hint';
-    hint.textContent = inProject
-      ? t('notifications.workflowIn', { project })
+    hint.textContent = inNamespace
+      ? t('notifications.workflowIn', { namespace })
       : t(`notifications.${kind}`);
     const label = document.createElement('span');
     label.append(title, hint);
@@ -94,10 +99,10 @@ function showMuted(workflows, projects) {
     button.textContent = t('notify.unmute');
     button.setAttribute(
       'aria-label',
-      t('notifications.unmuteName', { name: inProject ? `${name} (${project})` : name }),
+      t('notifications.unmuteName', { name: inNamespace ? `${name} (${namespace})` : name }),
     );
     button.dataset.unmute = kind;
-    button.dataset.project = project;
+    button.dataset.namespace = namespace;
     button.dataset.name = name;
     const row = document.createElement('div');
     row.className = 'row muted-row';
@@ -114,7 +119,7 @@ function showMuted(workflows, projects) {
   const again =
     buttons.find(({ dataset }) =>
       dataset.unmute === focused.unmute &&
-      dataset.project === focused.project &&
+      dataset.namespace === focused.namespace &&
       dataset.name === focused.name
     ) ??
     buttons[Math.min(index, buttons.length - 1)] ??

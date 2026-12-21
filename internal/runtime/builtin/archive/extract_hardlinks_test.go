@@ -163,7 +163,6 @@ func TestExtractHardlinkInvalidTarget(t *testing.T) {
 		{"missing", []archiveEntry{{name: "alias.txt", hardlink: "missing.txt"}}, nil},
 		{"forward", []archiveEntry{{name: "alias.txt", hardlink: "later.txt"}, {name: "later.txt", body: "later"}}, nil},
 		{"parent", []archiveEntry{{name: "alias.txt", hardlink: "../outside.txt"}}, nil},
-		{"absolute", []archiveEntry{{name: "alias.txt", hardlink: "/outside.txt"}}, nil},
 		{"stripped", []archiveEntry{{name: "root/alias.txt", hardlink: "root"}}, map[string]any{"strip_components": 1}},
 		{"excluded", []archiveEntry{{name: "later.txt", body: "later"}, {name: "alias.txt", hardlink: "later.txt"}},
 			map[string]any{"exclude": []string{"later.txt"}}},

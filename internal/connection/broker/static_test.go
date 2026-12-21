@@ -26,7 +26,7 @@ func (f *fixture) staticConnection(t *testing.T, status connection.TokenStatus) 
 	t.Helper()
 	ctx := context.Background()
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Project: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Namespace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
 		Resource: "https://docs.example.com",
 	})
 	require.NoError(t, err)

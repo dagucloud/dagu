@@ -8,14 +8,13 @@ Implemented.
 
 This spec defines service accounts, the API keys they and users hold, how a
 request with a key authenticates, the subject it runs as, the management
-API, `/api-keys` compatibility, project delete, and the migration of
-existing keys. [RFC 036](../rfcs/036-service-accounts.md) holds the
+API, accounts from the server configuration, `/api-keys` compatibility,
+namespace delete, and the migration of existing keys. [RFC 036](../rfcs/036-service-accounts.md) holds the
 rationale.
 
-It does not define roles, workspace access, or project grants
-([Spec 102](102-projects.md)), the `a2a` surface and A2A tasks
-([Spec 111](111-a2a-agents.md)), or the key limit of a server without a
-license. That limit counts every key, whichever API created it.
+It does not define roles, workspace access, or namespace grants
+([Spec 102](102-namespaces.md)), or the `a2a` surface and A2A tasks
+([Spec 111](111-a2a-agents.md)).
 
 ## Behavior
 
@@ -35,8 +34,8 @@ key of an account runs as the same account, so rotating a key keeps the
 subject. A user's key keeps its own role and grants, but never gets more
 than its owner has now.
 
-"Access" below means a role, workspace access, and, while projects are on,
-project grants, as Spec 102 defines them.
+"Access" below means a role, workspace access, and, while namespaces are on,
+namespace grants, as Spec 102 defines them.
 
 ### Service Accounts
 
@@ -47,14 +46,14 @@ An account is an identity with access and keys. It never signs in to the UI.
 | `id` | A UUID for a new account. Never changes. |
 | `name` | 1 to 64 characters after trimming spaces. Unique, ignoring case. Can be renamed. |
 | `description` | Optional, at most 500 characters. |
-| `role`, `workspaceAccess`, `projectGrants` | The account's access, checked as a key's access is. An invalid value answers 400. As in Spec 102, `role` is server-wide only while `workspaceAccess.all` is true. |
+| `role`, `workspaceAccess`, `namespaceGrants` | The account's access, checked as a key's access is. An invalid value answers 400. As in Spec 102, `role` is server-wide only while `workspaceAccess.all` is true. |
 | `disabled` | `true` stops every key of the account. New accounts are enabled. |
+| `managedBy` | `config` on an account from the [configuration](#accounts-from-the-configuration), absent otherwise. Never changes. |
 | `createdAt`, `createdBy`, `updatedAt` | Bookkeeping. |
 
 - An account holds 0 to 10 keys. Expired keys count until deleted. An 11th
-  key answers 409, before the key limit of a server without a license is
-  checked. Creates that race, also from several processes, never leave
-  more than 10.
+  key answers 409. Creates that race, also from several processes, never
+  leave more than 10.
 - An account named from a key takes the key's `serviceAccountName`, else
   its name, else its ID, cut to 64 characters. A taken name gets `-2`,
   `-3`, and so on, within 64 characters.
@@ -73,7 +72,7 @@ across all keys. These fields are new or change meaning:
 | `serviceAccountId` | The key's account. Set at creation, never changed. Absent on a user's key. |
 | `expiresAt` | Optional on any key. The key fails from this time on. Absent means no expiry. |
 | `expired` | In answers only: `true` from `expiresAt` on, so clients need not compare clocks. |
-| `effectiveAccess` | User's keys only: the key's access after the [owner cap](#a-users-key-follows-its-owner), in the shape of `role`, `workspaceAccess`, and `projectGrants`. Absent while the owner is missing, disabled, or cannot be read, since the key then fails. |
+| `effectiveAccess` | User's keys only: the key's access after the [owner cap](#a-users-key-follows-its-owner), in the shape of `role`, `workspaceAccess`, and `namespaceGrants`. Absent while the owner is missing, disabled, or cannot be read, since the key then fails. |
 
 - A service-account key has no access of its own. Answers show its
   account's access, and `serviceAccountName` shows the account's current
@@ -86,7 +85,7 @@ across all keys. These fields are new or change meaning:
   9999 answers 400.
 - An expired key stays listed, with `expired: true`, until it is deleted.
 - The secret is returned once, when the key is created.
-- Grants on projects the caller cannot see are left out of every answer.
+- Grants on namespaces the caller cannot see are left out of every answer.
 
 ### Authentication
 
@@ -128,7 +127,7 @@ the other.
 ### A User's Key Follows Its Owner
 
 A user's key never has more access than its owner has now. A scope is the
-server, a workspace, or a project. In each scope, the first rule that
+server, a workspace, or a namespace. In each scope, the first rule that
 applies gives the key's role there:
 
 1. If the key or its owner has no role there, the key has none.
@@ -137,7 +136,7 @@ applies gives the key's role there:
 3. Otherwise the key has the lower of the two roles, ranked `viewer` <
    `operator` < `developer` < `manager` < `admin`.
 
-- The owner's role in a project is the higher of the owner's server-wide
+- The owner's role in a namespace is the higher of the owner's server-wide
   role and the owner's grants there, group grants included.
 - The owner is read on every request, so a change applies at once.
 - The key's own access never changes. Raising the owner restores the key
@@ -166,17 +165,17 @@ keys can still be managed.
 Who may manage an account, and its keys:
 
 - An admin manages every account.
-- While projects are on, a user who is `manager` in a project manages an
-  account whose only roles are grants on projects where that user is
+- While namespaces are on, a user who is `manager` in a namespace manages an
+  account whose only roles are grants on namespaces where that user is
   `manager`. An account with a server-wide role or a workspace grant needs
   an admin.
-- While projects are off, only admins manage accounts.
-- A caller who is neither an admin nor, while projects are on, `manager`
-  in some project gets 403 on every path.
+- While namespaces are off, only admins manage accounts.
+- A caller who is neither an admin nor, while namespaces are on, `manager`
+  in some namespace gets 403 on every path.
 - An account the caller cannot manage is not listed, and its paths answer
   404.
-- A grant on a project the caller cannot see gets the same answer, status
-  and body, as a project that does not exist: 400.
+- A grant on a namespace the caller cannot see gets the same answer, status
+  and body, as a namespace that does not exist: 400.
 - Any other create or change that would leave an account the caller
   cannot manage answers 403.
 
@@ -187,14 +186,14 @@ and create and change accept `expiresAt`.
 
 - The list shows every key the caller manages. A caller manages a
   service-account key when it manages the account. A user's key is
-  managed by an admin, or by its owner under the same project-manager
+  managed by an admin, or by its owner under the same namespace-manager
   rule as an account.
 - Creating a service-account key also creates its account, named from
   the key, with the request's access. If the account cannot be created,
   the request creates nothing.
 - A change to a service-account key's `name`, `description`,
   `allowedSurfaces`, or `expiresAt` changes the key.
-- A change to its `role`, `workspaceAccess`, `projectGrants`, or
+- A change to its `role`, `workspaceAccess`, `namespaceGrants`, or
   `serviceAccountName` changes the account, if the account has one key.
   A new name follows the same naming rule. `/api-keys` never refuses a
   request because of the account's name.
@@ -255,18 +254,63 @@ the account and, for a key change, the key. No entry holds a secret.
 
 - A `PATCH` that changes `disabled` and other fields writes two entries.
 - Deleting an account writes only `service_account_delete`.
-- Deleting a project writes `service_account_delete` for each account it
-  deletes, as the user who deleted the project. With
-  `dagu project delete`, that is the OS user who ran it.
+- Deleting a namespace writes `service_account_delete` for each account it
+  deletes, as the user who deleted the namespace. With
+  `dagu namespace delete`, that is the OS user who ran it.
 - Through `/api-keys`, creating a service-account key also writes
   `service_account_create`, and changing its account writes
   `service_account_update`.
 
-### Project Delete
+### Namespace Delete
 
-Deleting a project removes its grants from accounts, as from users and
+Deleting a namespace removes its grants from accounts, as from users and
 keys. It then deletes each account left with no role, with its keys, and
 each user's key left with no role.
+
+### Accounts From the Configuration
+
+`auth.builtin.service_accounts` in the server configuration declares
+service accounts, each with one key:
+
+| Key | Meaning |
+| --- | --- |
+| `name` | The account's name and its key's name. Unique among entries, ignoring case. |
+| `description` | Optional, at most 500 characters. |
+| `role` | Server-wide role. The account has access to every workspace and no namespace grants. |
+| `allowed_surfaces` | The key's surfaces. At least one. |
+| `api_key_file` | A file holding the complete key: `dagu_` followed by 32 to 67 of `A-Z`, `a-z`, `0-9`, `-`, and `_`. Read at startup as other secret files are. |
+
+On every start, under a lock that every server sharing the data directory
+honors, the server makes the accounts with `managedBy: config` match the
+entries:
+
+- An entry matches the account of its name, ignoring case. Renaming an
+  entry other than in case deletes its account and creates a new one with
+  a new ID.
+- An entry with no account gets a new account, created by `config`, with
+  the entry's key as its only key.
+- An account with an entry takes the entry's name, description, and
+  role. Its key takes the entry's name and surfaces, and no expiry. A key
+  file with a new key replaces the account's key.
+- An account with no entry is deleted with its keys, first, so its name
+  and key are free for the entries.
+- Whether an account is disabled stays as the UI or API set it.
+- These changes write no audit entry. The server log records each.
+
+Startup stops, with an error that names the entry and never holds the key,
+when an entry is invalid, when an account without `managedBy: config` has
+an entry's name, or when a key of any other account or user has an entry's
+key or name. Nothing is written unless every entry is valid. An entry that
+conflicts writes nothing; the entries before it stay applied.
+
+Through the API, a change to such an account other than to `disabled`,
+and any change to its keys, answers 403. Its keys carry
+`serviceAccountManagedBy: config`.
+
+Every server that shares a data directory needs the same entries, since
+each start applies its own. A running server accepts a key that another
+server stored only after it restarts. A key that another server deleted
+stops working at once.
 
 ### Migration
 
@@ -296,7 +340,7 @@ an account to every service-account key that has none:
 - Users' keys do not migrate. After the upgrade, a user's key has its
   `effectiveAccess`.
 - Where Spec 102 converts or removes a key's workspace access or grants,
-  as when projects are turned on, it does so on a service-account key's
+  as when namespaces are turned on, it does so on a service-account key's
   account, fallback grant included.
 
 ### Downgrade
@@ -315,6 +359,12 @@ an account to every service-account key that has none:
 - An older binary that edits a service-account key sets its subject ID to
   `api_key:<key id>`. The next start with this spec gives that key an
   account of that ID if none exists.
+- An older binary ignores `managedBy`: it lets the UI and API change an
+  account from the configuration, and any change it saves drops the mark.
+  The next start with this spec then stops, since an account without the
+  mark has an entry's name or key. Deleting that account, which deletes
+  its keys, lets the start create it again. Renaming it is not enough: it
+  keeps the entry's key.
 
 ### User Interface
 
@@ -329,6 +379,9 @@ an account to every service-account key that has none:
   Editing it there changes its name, description, and surfaces. Rotate
   there works as on its account's page.
 - Both pages show when each key expires, and mark an expired key.
+- An account from the configuration, and each of its keys, is marked
+  "Managed by Config". Its page offers only Disable or Enable, and its
+  keys offer no action.
 - No page changes whom a key belongs to.
 - A user's key whose `effectiveAccess` differs from its own access is
   marked and shows both.
@@ -343,13 +396,14 @@ A refused request changes nothing.
 | Key of a missing or disabled account, or of a missing or disabled owner | 401 |
 | Key without the request's surface | 403 on REST and MCP, 401 on A2A |
 | Account name empty or over 64 characters, on `/service-accounts` | 400 |
-| Invalid role, workspace access, grant, or surface, or a grant on a project the caller cannot see | 400 |
+| Invalid role, workspace access, grant, or surface, or a grant on a namespace the caller cannot see | 400 |
 | `expiresAt` on create that is not in the future, or any `expiresAt` whose UTC year is outside 1 through 9999 | 400 |
 | `attributionClass` change through `/api-keys` | 400 |
 | Account name taken, ignoring case, on `/service-accounts` | 409 |
 | Key name taken | 409 |
 | 11th key on an account | 409 |
 | Access or account name change through `/api-keys` on an account with other keys | 409, naming the account |
-| Caller who is neither an admin nor a project `manager` | 403 |
+| Caller who is neither an admin nor a namespace `manager` | 403 |
+| Change to an account from the configuration other than to `disabled`, or any change to its keys | 403 |
 | Create or change the caller may not make | 403 |
 | Account or key that does not exist or that the caller cannot manage | 404 |

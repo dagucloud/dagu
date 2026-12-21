@@ -46,7 +46,7 @@ func Connection() *cobra.Command {
 		Aliases: []string{"connections"},
 		Short:   "Add, list, test, reconnect, and remove connections",
 		Long: `Work with connections: named OAuth sign-ins, such as a Google Workspace
-account, that a project's DAGs name from steps such as mcp.call, and
+account, that a namespace's DAGs name from steps such as mcp.call, and
 model connections, which hold a model provider's API key.
 
 Every subcommand calls the server's REST API. With a remote context it
@@ -118,10 +118,10 @@ func connectionCommand(cmd *cobra.Command, flags []commandLineFlag, run func(ctx
 }
 
 func newConnectionCLI(ctx *Context) (*connectionCLI, error) {
-	// A project owns connections, and a local command acts in the project
-	// that --project, $DAGU_PROJECT, or the current directory addresses. A
-	// remote context names none, so its server's default project serves.
-	c := &connectionCLI{term: stdConnectionTerm(), sessionLifetime: sessionLifetime, owner: connectionOwner{project: ctx.project.Name}}
+	// A namespace owns connections, and a local command acts in the namespace
+	// that --namespace, $DAGU_NAMESPACE, or the current directory addresses. A
+	// remote context names none, so its server's default namespace serves.
+	c := &connectionCLI{term: stdConnectionTerm(), sessionLifetime: sessionLifetime, owner: connectionOwner{namespace: ctx.namespace.Name}}
 	if ctx.IsRemote() {
 		c.client, c.remoteContext = ctx.Remote, ctx.ContextName
 		return c, nil
@@ -317,11 +317,11 @@ func (c *connectionCLI) explain(err error) error {
 // connection named name of this CLI's owner, on this CLI's server.
 func (c *connectionCLI) command(sub, name string) string {
 	s := "dagu connection " + sub + " " + name
-	// The project is named even when it is the default one, since
-	// $DAGU_PROJECT or the directory may address another where the command
+	// The namespace is named even when it is the default one, since
+	// $DAGU_NAMESPACE or the directory may address another where the command
 	// runs.
-	if c.owner.project != "" {
-		s += " --" + projectFlag.name + " " + c.owner.project
+	if c.owner.namespace != "" {
+		s += " --" + namespaceFlag.name + " " + c.owner.namespace
 	}
 	return s + c.contextFlag()
 }

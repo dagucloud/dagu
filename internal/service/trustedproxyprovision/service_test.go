@@ -425,7 +425,7 @@ func (f failingAuthorizationSyncStore) SyncAuthorization(
 	string,
 	auth.Role,
 	*auth.WorkspaceAccess,
-	*[]auth.ProjectGrant,
+	*[]auth.NamespaceGrant,
 ) (auth.AuthorizationSyncResult, error) {
 	return auth.AuthorizationSyncResult{}, errors.New("write failed")
 }
@@ -458,7 +458,7 @@ func (s *disableBeforeAuthorizationSyncStore) SyncAuthorization(
 	id string,
 	role auth.Role,
 	workspaceAccess *auth.WorkspaceAccess,
-	projectGrants *[]auth.ProjectGrant,
+	namespaceGrants *[]auth.NamespaceGrant,
 ) (auth.AuthorizationSyncResult, error) {
 	var disableErr error
 	s.once.Do(func() {
@@ -473,7 +473,7 @@ func (s *disableBeforeAuthorizationSyncStore) SyncAuthorization(
 	if disableErr != nil {
 		return auth.AuthorizationSyncResult{}, disableErr
 	}
-	return s.AuthorizationSyncUserStore.SyncAuthorization(ctx, id, role, workspaceAccess, projectGrants)
+	return s.AuthorizationSyncUserStore.SyncAuthorization(ctx, id, role, workspaceAccess, namespaceGrants)
 }
 
 func TestProcessLoginPreservesConcurrentDisable(t *testing.T) {

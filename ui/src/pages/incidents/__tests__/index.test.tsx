@@ -25,7 +25,7 @@ vi.mock('@/components/ui/simple-toast', async (importOriginal) => ({
 }));
 
 import IncidentsPage, { IncidentPoliciesPage, IncidentProvidersPage } from '..';
-import { WithProjectsOn } from '@/test/projects';
+import { WithNamespacesOn } from '@/test/namespaces';
 
 function renderPage() {
   const setTitle = vi.fn();
@@ -60,38 +60,38 @@ describe('IncidentsPage', () => {
       screen.getByText('Connect PagerDuty or SolarWinds Incident Response.')
     ).toBeVisible();
     expect(
-      screen.getByText('Choose where incidents of the selected project go.')
+      screen.getByText('Choose where incidents of the selected namespace go.')
     ).toBeVisible();
     expect(setTitle).toHaveBeenCalledWith('Incidents');
   });
 });
 
 describe('IncidentPoliciesPage', () => {
-  // The selected project's routing has no Global or workspace layer.
-  it('names the selected project', () => {
+  // The selected namespace's routing has no Global or workspace layer.
+  it('names the selected namespace', () => {
     render(
       <MemoryRouter>
         <AppBarContext.Provider
           value={{ setTitle: vi.fn(), selectedRemoteNode: 'local' } as never}
         >
-          <WithProjectsOn>
+          <WithNamespacesOn>
             <IncidentPoliciesPage />
-          </WithProjectsOn>
+          </WithNamespacesOn>
         </AppBarContext.Provider>
       </MemoryRouter>
     );
 
     expect(
-      screen.getByText('Effective order is workflow, then project.')
+      screen.getByText('Effective order is workflow, then namespace.')
     ).toBeVisible();
-    expect(screen.getByText('Payments project')).toBeVisible();
+    expect(screen.getByText('Payments namespace')).toBeVisible();
     expect(screen.queryByText('Global')).not.toBeInTheDocument();
     expect(screen.queryByText('Workspace')).not.toBeInTheDocument();
   });
 });
 
 describe('IncidentProvidersPage', () => {
-  // Project and workflow routing select connections.
+  // Namespace and workflow routing select connections.
   it('leaves Global and workspace routing out', () => {
     render(
       <MemoryRouter>
@@ -105,7 +105,7 @@ describe('IncidentProvidersPage', () => {
 
     expect(
       screen.getByText(
-        'Connections are configured once, then selected by project or workflow incident routing.'
+        'Connections are configured once, then selected by namespace or workflow incident routing.'
       )
     ).toBeVisible();
   });

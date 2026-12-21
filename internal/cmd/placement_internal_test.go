@@ -20,7 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin"
 )
 
@@ -101,13 +101,13 @@ func TestPlaceRunLocalWithoutClient(t *testing.T) {
 	require.ErrorContains(t, err, "invalid coordinator client configuration")
 }
 
-// A run of a project other than the default one is placed by the same rules
-// as a run of the default project.
-func TestPlaceRunOtherProject(t *testing.T) {
+// A run of a namespace other than the default one is placed by the same rules
+// as a run of the default namespace.
+func TestPlaceRunOtherNamespace(t *testing.T) {
 	t.Parallel()
 
 	ctx := placementContext(t, true, config.ExecutionModeLocal, false)
-	ctx.project = project.Project{Name: "weather"}
+	ctx.namespace = namespace.Namespace{Name: "weather"}
 
 	placement, err := placeRun(ctx, &ir.DAG{WorkerSelector: map[string]string{"gpu": "true"}}, nil, "")
 	require.NoError(t, err)

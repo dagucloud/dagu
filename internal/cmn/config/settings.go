@@ -70,6 +70,10 @@ func (l *ConfigLoader) Settings(cfg *Config) []Setting {
 		if b.requires != SectionNone && !l.requires(b.requires) {
 			continue
 		}
+		// A renamed key reports what its old key gives.
+		if isLegacyNamespaceKey(b.key) {
+			continue
+		}
 		info, ok := infos[b.key]
 		if !ok {
 			info = &keyInfo{}

@@ -253,11 +253,11 @@ func TestReportLeavesSchedulesToTheLeaseHolder(t *testing.T) {
 	assert.Nil(t, decodeSchedules(t, nextReport(t, clock, console)).Schedules)
 }
 
-// Every project's schedules are listed in one order, each with its
-// project, up to the limits across projects, and the total counts them
-// all. A project without its stores lists none, and one whose state cannot
+// Every namespace's schedules are listed in one order, each with its
+// namespace, up to the limits across namespaces, and the total counts them
+// all. A namespace without its stores lists none, and one whose state cannot
 // be read leaves the schedules out.
-func TestSchedulesAcrossProjects(t *testing.T) {
+func TestSchedulesAcrossNamespaces(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -267,7 +267,7 @@ func TestSchedulesAcrossProjects(t *testing.T) {
 	state := func(dags map[string]schedulerstate.DAGWatermark) fakeSchedulerState {
 		return fakeSchedulerState{state: &schedulerstate.State{LastTick: now, DAGs: dags}}
 	}
-	projects := []Project{
+	namespaces := []Namespace{
 		{ID: "id-default", Name: "default", DisplayName: "Default", Schedules: state(map[string]schedulerstate.DAGWatermark{
 			"etl": scheduled(next, at(11, 0), schedulerstate.SlotDispatched),
 		})},
@@ -278,15 +278,15 @@ func TestSchedulesAcrossProjects(t *testing.T) {
 		{ID: "id-closed", Name: "closed"},
 	}
 
-	read, ok := readProjectSchedules(ctx, projects, now)
+	read, ok := readNamespaceSchedules(ctx, namespaces, now)
 
 	require.True(t, ok)
-	inDefault := reportedProject{ID: "id-default", Name: "default", DisplayName: "Default"}
-	inSales := reportedProject{ID: "id-sales", Name: "sales", DisplayName: "Sales"}
+	inDefault := reportedNamespace{ID: "id-default", Name: "default", DisplayName: "Default"}
+	inSales := reportedNamespace{ID: "id-sales", Name: "sales", DisplayName: "Sales"}
 	assert.Equal(t, []schedule{
-		{Project: inSales, Workflow: "etl", NextRun: "2026-10-21T13:00:00Z", LastSlot: "2026-10-21T10:00:00Z", LastOutcome: "planned"},
-		{Project: inSales, Workflow: "load", NextRun: "2026-10-21T13:00:00Z", LastSlot: "2026-10-21T11:30:00Z", LastOutcome: "dispatched"},
-		{Project: inDefault, Workflow: "etl", NextRun: "2026-10-21T13:00:00Z", LastSlot: "2026-10-21T11:00:00Z", LastOutcome: "dispatched"},
+		{Namespace: inSales, Workflow: "etl", NextRun: "2026-10-21T13:00:00Z", LastSlot: "2026-10-21T10:00:00Z", LastOutcome: "planned"},
+		{Namespace: inSales, Workflow: "load", NextRun: "2026-10-21T13:00:00Z", LastSlot: "2026-10-21T11:30:00Z", LastOutcome: "dispatched"},
+		{Namespace: inDefault, Workflow: "etl", NextRun: "2026-10-21T13:00:00Z", LastSlot: "2026-10-21T11:00:00Z", LastOutcome: "dispatched"},
 	}, read.schedules)
 	assert.Equal(t, 3, read.total)
 
@@ -298,17 +298,17 @@ func TestSchedulesAcrossProjects(t *testing.T) {
 		return state(dags)
 	}
 	half := maxSchedules/2 + 50
-	read, ok = readProjectSchedules(ctx, []Project{
+	read, ok = readNamespaceSchedules(ctx, []Namespace{
 		{ID: "id-a", Name: "a", Schedules: many(half, schedulerstate.SlotDispatched)},
 		{ID: "id-b", Name: "b", Schedules: many(half, schedulerstate.SlotPlanned)},
 	}, now)
 	require.True(t, ok)
 	assert.Len(t, read.schedules, maxSchedules)
 	assert.Equal(t, 2*half, read.total)
-	inB := slices.IndexFunc(read.schedules, func(s schedule) bool { return s.Project.Name != "b" })
+	inB := slices.IndexFunc(read.schedules, func(s schedule) bool { return s.Namespace.Name != "b" })
 	assert.Equal(t, half, inB, "the unsettled slots of b come first, though a sorts first by name")
 
-	_, ok = readProjectSchedules(ctx, []Project{{ID: "id-a", Name: "a", Schedules: fakeSchedulerState{err: errors.New("unreadable")}}}, now)
+	_, ok = readNamespaceSchedules(ctx, []Namespace{{ID: "id-a", Name: "a", Schedules: fakeSchedulerState{err: errors.New("unreadable")}}}, now)
 	assert.False(t, ok)
 }
 
@@ -323,15 +323,15 @@ func (s countedSchedulerState) Load(ctx context.Context) (*schedulerstate.State,
 	return s.fakeSchedulerState.Load(ctx)
 }
 
-// Reports sent within a minute of a read of the projects' schedules and
+// Reports sent within a minute of a read of the namespaces' schedules and
 // queues reuse it.
-func TestReportReadsProjectsAtMostEveryMinute(t *testing.T) {
+func TestReportReadsNamespacesAtMostEveryMinute(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	loads := 0
 	queues := &fakeQueueStore{queues: []queue.Summary{etlQueue}}
 	r := newReporter(nil, nil, fixedLevel(config.ReportRuns))
-	r.projects = listedProjects(Project{ID: "id-sales", Name: "sales", DisplayName: "Sales",
+	r.namespaces = listedNamespaces(Namespace{ID: "id-sales", Name: "sales", DisplayName: "Sales",
 		Schedules: countedSchedulerState{fakeSchedulerState{state: &schedulerstate.State{}}, &loads}, Queues: queues})
 	r.queues = Queues{Store: &fakeQueueStore{}}
 
@@ -340,7 +340,7 @@ func TestReportReadsProjectsAtMostEveryMinute(t *testing.T) {
 	r.readSchedules(ctx, nil, false, testClockStart.Add(time.Minute/2))
 	r.readQueues(ctx, testClockStart.Add(time.Minute/2))
 	assert.Equal(t, 0, *schedules)
-	assert.Equal(t, []string{"sales"}, []string{listed[0].Project.Name})
+	assert.Equal(t, []string{"sales"}, []string{listed[0].Namespace.Name})
 	assert.Equal(t, 1, loads)
 	assert.Equal(t, 1, queues.reads)
 
@@ -350,9 +350,9 @@ func TestReportReadsProjectsAtMostEveryMinute(t *testing.T) {
 	assert.Equal(t, 2, queues.reads)
 }
 
-// Without projects, a report speaks protocol 2 and lists the server's
-// schedules and queues, naming no project.
-func TestReportWithoutProjects(t *testing.T) {
+// Without namespaces, a report speaks protocol 2 and lists the server's
+// schedules and queues, naming no namespace.
+func TestReportWithoutNamespaces(t *testing.T) {
 	t.Parallel()
 
 	tick := testClockStart.Add(-time.Minute)

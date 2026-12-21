@@ -97,7 +97,7 @@ vi.mock('@/contexts/ConfigContext', () => ({
 function staticConnection(overrides: Partial<Connection> = {}): Connection {
   return {
     name: 'tracker',
-    project: 'default',
+    namespace: 'default',
     provider: ConnectionProviderName.mcp,
     app: '',
     grant: ConnectionGrant.static,

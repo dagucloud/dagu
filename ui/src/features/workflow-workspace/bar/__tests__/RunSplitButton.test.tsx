@@ -241,6 +241,7 @@ function setup({
     waiting: {
       approvals: 0,
       humanTasks: 0,
+      chats: 0,
       agent: 0,
       firstWaitingStep: null,
     },
@@ -427,7 +428,7 @@ describe('RunSplitButton', () => {
           fileName: 'etl.yaml',
           dagRunId: 'new-run',
           remoteNode: 'local',
-          project: '',
+          namespace: '',
         })
       );
       expect(h.client.POST).toHaveBeenCalledWith(path, {

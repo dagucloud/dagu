@@ -33,7 +33,7 @@ func TestGitHubConnectionValidate(t *testing.T) {
 	}
 	valid := func() *connection.Connection {
 		return &connection.Connection{
-			Project:      "payments",
+			Namespace:    "payments",
 			Name:         "github-acme",
 			Provider:     connection.ProviderGitHub,
 			Holder:       connection.HolderCloud,
@@ -53,7 +53,7 @@ func TestGitHubConnectionValidate(t *testing.T) {
 
 	// Only a provider that Dagu Cloud holds takes a cloud account.
 	google := &connection.Connection{
-		Project: "payments", Name: "mail", Provider: connection.ProviderGoogle, App: "app-1",
+		Namespace: "payments", Name: "mail", Provider: connection.ProviderGoogle, App: "app-1",
 		Grant: connection.GrantAuthorizationCode, Holder: connection.HolderLocal, CloudAccount: "42",
 	}
 	assert.ErrorIs(t, google.Validate(), connection.ErrInvalid)

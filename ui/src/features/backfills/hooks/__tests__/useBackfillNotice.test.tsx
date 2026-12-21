@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { act, renderHook } from '@testing-library/react';
+import { renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -11,10 +11,7 @@ import {
   BackfillStatus,
   type components,
 } from '@/api/v1/schema';
-import {
-  DISMISSED_BACKFILLS_KEY,
-  useBackfillNotice,
-} from '../useBackfillNotice';
+import { useBackfillNotice } from '../useBackfillNotice';
 
 type Backfill = components['schemas']['Backfill'];
 
@@ -35,8 +32,23 @@ vi.mock('@/hooks/useBackfillSSE', () => ({
     };
   },
 }));
-// A read while the feed is down; these tests keep the feed up or ended.
-vi.mock('@/hooks/api', () => ({ useQuery: () => ({ data: undefined }) }));
+const post = vi.fn();
+const showError = vi.fn();
+const mutate = vi.fn();
+vi.mock('@/hooks/api', () => ({
+  useQuery: () => ({ data: undefined }),
+  useClient: () => ({ POST: post }),
+}));
+vi.mock('@/components/ui/error-modal', () => ({
+  useErrorModal: () => ({ showError }),
+}));
+vi.mock('@/contexts/NamespaceContext', () => ({
+  useRequestNamespace: () => 'ops',
+}));
+vi.mock('swr', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('swr')>()),
+  useSWRConfig: () => ({ mutate }),
+}));
 
 const wrapper = ({ children }: { children: ReactNode }) => (
   <MemoryRouter>{children}</MemoryRouter>
@@ -59,7 +71,7 @@ function backfill(overrides: Partial<Backfill> = {}): Backfill {
 
 describe('useBackfillNotice', () => {
   beforeEach(() => {
-    localStorage.clear();
+    vi.clearAllMocks();
     sse.data = null;
     sse.connected = true;
     sse.calls = [];
@@ -68,7 +80,7 @@ describe('useBackfillNotice', () => {
   it('shows the progress of an open backfill from its live feed', () => {
     sse.data = backfill({ counts: { succeeded: 13, failed: 1, pending: 14 } });
     const { result } = renderHook(
-      () => useBackfillNotice(backfill(), 'local'),
+      () => useBackfillNotice(backfill(), 'local', true),
       { wrapper }
     );
 
@@ -83,12 +95,12 @@ describe('useBackfillNotice', () => {
     ]);
   });
 
-  it('keeps a failure notice until it is dismissed, then for good', () => {
+  it('dismisses a failure in both DAG caches for this node and namespace', async () => {
     const failed = backfill({
       status: BackfillStatus.failed,
       counts: { succeeded: 8, failed: 1, 'not run': 19 },
     });
-    const first = renderHook(() => useBackfillNotice(failed, 'local'), {
+    const first = renderHook(() => useBackfillNotice(failed, 'local', true), {
       wrapper,
     });
     expect(first.result.current?.message).toBe(
@@ -100,22 +112,70 @@ describe('useBackfillNotice', () => {
       'local',
     ]);
 
-    act(() => {
-      first.result.current?.dismiss?.();
+    post.mockResolvedValueOnce({ response: { status: 204 } });
+    expect(first.result.current?.dismissible).toBe(true);
+    expect(await first.result.current?.dismiss?.()).toBe(true);
+    expect(post).toHaveBeenCalledWith('/backfills/{backfillId}/dismissal', {
+      params: {
+        path: { backfillId: failed.id },
+        query: { remoteNode: 'local' },
+      },
     });
-    expect(first.result.current).toBeNull();
-    expect(localStorage.getItem(DISMISSED_BACKFILLS_KEY)).toContain('bf123456');
+    const [matches, update, options] = mutate.mock.calls[0]!;
+    const key = (path: string, remoteNode = 'local', namespace = 'ops') => [
+      'get',
+      path,
+      { params: { query: { remoteNode, namespace } } },
+    ];
+    expect(matches(key('/dags'))).toBe(true);
+    expect(matches(key('/dags/{fileName}'))).toBe(true);
+    expect(matches(key('/dags', 'other'))).toBe(false);
+    expect(matches(key('/dags', 'local', 'other'))).toBe(false);
+    expect(matches(key('/backfills'))).toBe(false);
+    const other = { id: 'other' };
+    expect(update({ latestBackfill: failed }).latestBackfill).toBeUndefined();
+    expect(update({ latestBackfill: other }).latestBackfill).toBe(other);
+    expect(
+      update({ dags: [{ backfill: failed }, { backfill: other }] }).dags
+    ).toEqual([{ backfill: undefined }, { backfill: other }]);
+    expect(options).toEqual({ revalidate: true });
+  });
 
-    const again = renderHook(() => useBackfillNotice(failed, 'local'), {
-      wrapper,
-    });
-    expect(again.result.current).toBeNull();
+  it.each(['server', 'network'])(
+    'keeps the notice on %s failure',
+    async (kind) => {
+      const failed = backfill({ status: BackfillStatus.failed });
+      const { result } = renderHook(
+        () => useBackfillNotice(failed, 'local', true),
+        { wrapper }
+      );
+      if (kind === 'server')
+        post.mockResolvedValueOnce({ error: { message: 'open' } });
+      else post.mockRejectedValueOnce(new Error('offline'));
+      expect(await result.current?.dismiss?.()).toBe(false);
+      expect(result.current?.dismissible).toBe(true);
+      expect(showError).toHaveBeenCalledOnce();
+      expect(mutate).not.toHaveBeenCalled();
+    }
+  );
+
+  it('shows viewers the failure without a dismiss action', () => {
+    const failed = backfill({ status: BackfillStatus.failed });
+    const { result } = renderHook(
+      () => useBackfillNotice(failed, 'local', false),
+      { wrapper }
+    );
+    expect(result.current?.dismissible).toBe(false);
+    expect(result.current?.dismiss).toBeUndefined();
   });
 
   it('shows nothing without a latest backfill', () => {
-    const { result } = renderHook(() => useBackfillNotice(undefined, 'local'), {
-      wrapper,
-    });
+    const { result } = renderHook(
+      () => useBackfillNotice(undefined, 'local', true),
+      {
+        wrapper,
+      }
+    );
     expect(result.current).toBeNull();
   });
 
@@ -125,7 +185,7 @@ describe('useBackfillNotice', () => {
       counts: { succeeded: 28 },
     });
     const { result } = renderHook(
-      () => useBackfillNotice(backfill(), 'local'),
+      () => useBackfillNotice(backfill(), 'local', true),
       { wrapper }
     );
 
@@ -141,7 +201,7 @@ describe('useBackfillNotice', () => {
     sse.data = backfill({ counts: { succeeded: 20, pending: 8 } });
     sse.connected = false;
     const { result } = renderHook(
-      () => useBackfillNotice(backfill(), 'local'),
+      () => useBackfillNotice(backfill(), 'local', true),
       { wrapper }
     );
 
@@ -153,7 +213,7 @@ describe('useBackfillNotice', () => {
   it("opens the backfill in a new tab under the app's base path", () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
     const { result } = renderHook(
-      () => useBackfillNotice(backfill(), 'local'),
+      () => useBackfillNotice(backfill(), 'local', true),
       {
         wrapper: ({ children }: { children: ReactNode }) => (
           <MemoryRouter basename="/dagu" initialEntries={['/dagu/dags/etl']}>
@@ -177,7 +237,7 @@ describe('useBackfillNotice', () => {
   it('keeps a newer read over an older snapshot of the feed', () => {
     sse.data = backfill({ counts: { succeeded: 14, pending: 14 } });
     const { result, rerender } = renderHook(
-      ({ latest }) => useBackfillNotice(latest, 'local'),
+      ({ latest }) => useBackfillNotice(latest, 'local', true),
       { wrapper, initialProps: { latest: backfill() } }
     );
     expect(result.current?.message).toBe(

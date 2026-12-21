@@ -73,7 +73,7 @@ export function useNotificationSettings({
         headers: authHeaders(),
       });
       const globalRoutesRequest = fetch(
-        `${apiURL}/notification-routes/project${query}`,
+        `${apiURL}/notification-routes/namespace${query}`,
         {
           headers: authHeaders(),
         }

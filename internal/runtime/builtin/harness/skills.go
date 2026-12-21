@@ -124,6 +124,10 @@ func validateSkillWorkingDirectory(cfg providerConfig, workDir string) error {
 	if key == "" {
 		return nil
 	}
+	args, _ := cfg.flags[ir.HarnessArgsKey].([]string)
+	if err := cfg.cli.Harness.WorkDirArgsError(args); err != nil {
+		return err
+	}
 	raw, ok := cfg.flags[key]
 	if !ok || raw == nil {
 		return nil
@@ -598,7 +602,7 @@ func (e *harnessExecutor) runSkillCommand(ctx context.Context, cmd *exec.Cmd, st
 		e.mu.Unlock()
 		return err
 	}
-	output, err := e.startAndWaitLocked(ctx, cmd, spool, tw, encoding)
+	output, err := e.startAndWaitLocked(ctx, cmd, spool, tw, encoding, nil)
 	e.mu.Lock()
 	e.process = nil
 	stopped := e.stopRequested

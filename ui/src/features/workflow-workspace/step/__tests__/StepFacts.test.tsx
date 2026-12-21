@@ -35,7 +35,7 @@ vi.mock('../../data/context', () => ({
 }));
 const gates = vi.hoisted(() => ({ retry: false, setStatus: false }));
 const settings = { connectionsEnabled: true };
-// Whether the user manages the connections of the page's project.
+// Whether the user manages the connections of the page's namespace.
 const access = vi.hoisted(() => ({ manages: true }));
 const openSubRun = vi.fn();
 vi.mock('@/pages/connections/shared', async (importOriginal) => ({
@@ -357,7 +357,7 @@ describe('StepFacts connection', () => {
     expect(screen.queryByRole('link', { name: 'Reconnect' })).toBeNull();
   });
 
-  it('links to the connection page of the run project to reconnect', () => {
+  it('links to the connection page of the run namespace to reconnect', () => {
     renderFacts(
       node('unread', NodeStatus.Failed, {
         statusLabel: NodeStatusLabel.failed,
@@ -367,19 +367,19 @@ describe('StepFacts connection', () => {
         },
       }),
       Status.Failed,
-      { project: 'ops' }
+      { namespace: 'ops' }
     );
 
     expect(screen.getByText('Reconnect required')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Reconnect' })).toHaveAttribute(
       'href',
-      '/connections/work-google?project=ops'
+      '/connections/work-google?namespace=ops'
     );
   });
 
-  // A run names its project only where a list mixes projects; the page
-  // otherwise shows the current project's run.
-  it('links to the connection page of the current project', () => {
+  // A run names its namespace only where a list mixes namespaces; the page
+  // otherwise shows the current namespace's run.
+  it('links to the connection page of the current namespace', () => {
     renderFacts(
       node('unread', NodeStatus.Failed, {
         statusLabel: NodeStatusLabel.failed,
@@ -408,7 +408,7 @@ describe('StepFacts connection', () => {
         },
       }),
       Status.Failed,
-      { project: 'ops' }
+      { namespace: 'ops' }
     );
 
     expect(screen.getByTestId('ww-step-connection')).toHaveTextContent(
@@ -426,7 +426,7 @@ describe('StepFacts connection', () => {
         connectionCause: ['work-google'],
       }),
       Status.Failed,
-      { project: 'ops' }
+      { namespace: 'ops' }
     );
 
     expect(screen.getByTestId('ww-step-connection-cause')).toHaveTextContent(
@@ -434,7 +434,7 @@ describe('StepFacts connection', () => {
     );
     expect(screen.getByRole('link', { name: 'Reconnect' })).toHaveAttribute(
       'href',
-      '/connections/work-google?project=ops'
+      '/connections/work-google?namespace=ops'
     );
     fireEvent.click(screen.getByRole('button', { name: 'Open sub-run' }));
     expect(openSubRun).toHaveBeenCalledWith({
@@ -458,7 +458,7 @@ describe('StepFacts connection', () => {
         connectionCause: ['work-google', 'work-slack'],
       }),
       Status.Failed,
-      { project: 'ops' }
+      { namespace: 'ops' }
     );
 
     expect(
@@ -466,8 +466,8 @@ describe('StepFacts connection', () => {
         .getAllByRole('link', { name: 'Reconnect' })
         .map((link) => link.getAttribute('href'))
     ).toEqual([
-      '/connections/work-google?project=ops',
-      '/connections/work-slack?project=ops',
+      '/connections/work-google?namespace=ops',
+      '/connections/work-slack?namespace=ops',
     ]);
     expect(
       screen.getByRole('button', { name: 'Choose sub-run' })
@@ -496,7 +496,7 @@ describe('StepFacts connection', () => {
         connectionCause: ['work-google'],
       }),
       Status.Failed,
-      { project: 'ops' },
+      { namespace: 'ops' },
       onOpenNodes
     );
 
@@ -518,7 +518,7 @@ describe('StepFacts connection', () => {
         connectionCause: ['work-google'],
       }),
       Status.Failed,
-      { project: 'ops' }
+      { namespace: 'ops' }
     );
 
     expect(screen.getByText('Reconnect required')).toBeInTheDocument();
@@ -536,7 +536,7 @@ describe('StepFacts connection', () => {
         },
       }),
       Status.Failed,
-      { project: 'ops' }
+      { namespace: 'ops' }
     );
 
     expect(screen.getByText('Reconnect required')).toBeInTheDocument();

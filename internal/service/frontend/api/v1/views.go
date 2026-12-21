@@ -14,7 +14,7 @@ import (
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/view"
 	"github.com/google/uuid"
 )
@@ -354,12 +354,12 @@ func (a *API) requireViewWriteForWorkspace(ctx context.Context, workspace string
 }
 
 // viewRole returns the caller's role for a view scoped to workspace, and
-// false when the caller may not see it. In a project, the role there
-// applies, except that a view scoped to a workspace in the default project,
+// false when the caller may not see it. In a namespace, the role there
+// applies, except that a view scoped to a workspace in the default namespace,
 // where migration keeps such views, keeps the role that workspace gives.
 func (a *API) viewRole(ctx context.Context, workspace string) (auth.Role, bool, error) {
-	scope, scoped := projectScopeFrom(ctx)
-	if workspace == "" || !a.rolesApply(ctx) || (scoped && scope.Project.Name != project.DefaultName) {
+	scope, scoped := namespaceScopeFrom(ctx)
+	if workspace == "" || !a.rolesApply(ctx) || (scoped && scope.Namespace.Name != namespace.DefaultName) {
 		return a.effectiveRoleForWorkspace(ctx, workspace)
 	}
 	user, ok := auth.UserFromContext(ctx)

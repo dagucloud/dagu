@@ -5,8 +5,8 @@
  */
 import { Button } from '@/components/ui/button';
 import { useCanWrite } from '@/contexts/AuthContext';
-import { useRequestProject } from '@/contexts/ProjectContext';
-import { projectLink } from '@/lib/project';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
+import { namespaceLink } from '@/lib/namespace';
 import { Plus } from 'lucide-react';
 import React from 'react';
 import { DAGNameInputModal } from '../../../../components/DAGNameInputModal';
@@ -24,7 +24,7 @@ function CreateDAGButton({ label }: { label?: string } = {}) {
   const appBarContext = React.useContext(AppBarContext);
   const canWrite = useCanWrite();
   const client = useClient();
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   const [error, setError] = React.useState<string | null>(null);
   const [isOpen, setIsOpen] = React.useState(false);
   const [isLoading, setIsLoading] = React.useState(false);
@@ -63,9 +63,9 @@ function CreateDAGButton({ label }: { label?: string } = {}) {
 
       // Redirect to the DAG specification page
       const basePath = window.location.pathname.split('/dags')[0] || '';
-      window.location.href = `${basePath}${projectLink(
+      window.location.href = `${basePath}${namespaceLink(
         `/dags/${name}/spec`,
-        project
+        namespace
       )}`;
     } catch {
       setError('An unexpected error occurred');
@@ -80,10 +80,16 @@ function CreateDAGButton({ label }: { label?: string } = {}) {
           <I18nText text={label} />
         </Button>
       ) : (
-        <I18nProps><Button aria-label="Create new DAG" variant="primary" onClick={() => setIsOpen(true)}>
-          <Plus className="h-4 w-4" />
-          <I18nText text={"New"} />
-        </Button></I18nProps>
+        <I18nProps>
+          <Button
+            aria-label="Create new DAG"
+            variant="primary"
+            onClick={() => setIsOpen(true)}
+          >
+            <Plus className="h-4 w-4" />
+            <I18nText text={'New'} />
+          </Button>
+        </I18nProps>
       )}
 
       <DAGNameInputModal

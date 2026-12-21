@@ -143,6 +143,7 @@ func (w *referenceFieldWalker) walkStep(path string, step ir.Step) {
 	w.add(base.withPathValue(path+".working_dir", step.Dir).withField(cmnvalue.StepDirField(path + ".working_dir")))
 	w.walkEnvWith(path+".env", step.Env, base, cmnvalue.StepEnvField)
 	w.walkConditions(path+".preconditions", step.Preconditions, base)
+	w.walkRouter(path+".with", step.Router, base)
 	w.walkRetryPolicy(path+".retry_policy", step.RetryPolicy, base)
 	w.walkRepeatPolicy(path+".repeat_policy", step.RepeatPolicy, base)
 	if step.RepeatPolicy.Condition != nil {
@@ -335,6 +336,19 @@ func (w *referenceFieldWalker) walkConditions(path string, conditions []*ir.Cond
 		for j, expected := range condition.ExpectedAny {
 			w.addNumericExpected(fmt.Sprintf("%s[%d].expected_any[%d]", path, i, j), expected, base)
 		}
+	}
+}
+
+// walkRouter adds the value of a router step and the numeric patterns of its
+// routes, which the route condition of each target resolves.
+func (w *referenceFieldWalker) walkRouter(path string, router *ir.RouterConfig, base ReferenceField) {
+	if router == nil {
+		return
+	}
+	valuePath := path + ".value"
+	w.add(base.withPathValue(valuePath, router.Value).withField(cmnvalue.ConditionValueField(valuePath)))
+	for _, route := range router.Routes {
+		w.addNumericExpected(path+".routes."+route.Pattern, route.Pattern, base)
 	}
 }
 

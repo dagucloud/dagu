@@ -17,8 +17,9 @@ const notifications = {
   permission: 'allowed',
   settings: 'System Settings',
   muted: [] as string[],
-  mutedWorkflows: [] as { project: string; name: string }[],
-  mutedProjects: [] as string[],
+  mutedWorkflows: [] as { namespace: string; name: string }[],
+  mutedNamespaces: [] as string[],
+  updates: true,
 };
 
 // Load the bundled desktop pages with their native command boundary stubbed.
@@ -440,19 +441,20 @@ test('settings turns off the notices of one status @webkit', async ({
   await expect.poll(() => saved).toEqual([{ key: 'succeeded', on: false }]);
   await expect(succeeded).not.toBeChecked();
   await expect(page.getByRole('checkbox', { name: /^Failed/ })).toBeChecked();
+  await expect(page.getByRole('checkbox', { name: /^Updates/ })).toBeChecked();
 });
 
-// Each muted workflow and project has an Unmute button, and a workflow
-// names its project. From the keyboard, the focus moves on to the next
+// Each muted workflow and namespace has an Unmute button, and a workflow
+// names its namespace. From the keyboard, the focus moves on to the next
 // one, or to the list's heading once it is empty. The notifications reach
 // the page after the view, so they come late here.
-test('settings unmutes a muted workflow or project @webkit', async ({
+test('settings unmutes a muted workflow or namespace @webkit', async ({
   page,
 }) => {
   const saved: unknown[] = [];
   const muted = {
-    workflow: [{ project: 'data', name: 'etl' }],
-    project: ['ops'],
+    workflow: [{ namespace: 'data', name: 'etl' }],
+    namespace: ['ops'],
   };
   await openPanel(
     page,
@@ -469,7 +471,7 @@ test('settings unmutes a muted workflow or project @webkit', async ({
           (listed) => listed.name !== name
         );
       } else {
-        muted.project = muted.project.filter((listed) => listed !== name);
+        muted.namespace = muted.namespace.filter((listed) => listed !== name);
       }
       return null;
     },
@@ -477,7 +479,7 @@ test('settings unmutes a muted workflow or project @webkit', async ({
       const read = {
         ...notifications,
         mutedWorkflows: muted.workflow,
-        mutedProjects: muted.project,
+        mutedNamespaces: muted.namespace,
       };
       await new Promise((resolve) => setTimeout(resolve, 300));
       return read;
@@ -502,10 +504,10 @@ test('settings unmutes a muted workflow or project @webkit', async ({
   await expect(page.getByRole('heading', { name: 'Muted' })).toBeFocused();
   expect(saved).toEqual([
     {
-      source: { kind: 'workflow', project: 'data', name: 'etl' },
+      source: { kind: 'workflow', namespace: 'data', name: 'etl' },
       muted: false,
     },
-    { source: { kind: 'project', name: 'ops' }, muted: false },
+    { source: { kind: 'namespace', name: 'ops' }, muted: false },
   ]);
 });
 

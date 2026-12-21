@@ -18,7 +18,7 @@ import {
 } from '@/components/ui/table';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useAuth, useIsAdmin } from '@/contexts/AuthContext';
-import { RoleBadge } from '@/components/project/RoleBadge';
+import { RoleBadge } from '@/components/namespace/RoleBadge';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useHasFeature } from '@/hooks/useLicense';
@@ -46,11 +46,11 @@ type UsersListResponse = components['schemas']['UsersListResponse'];
 function AuthProviderBadge({
   user,
   managedRoleProviders,
-  managedProjectAccessProviders,
+  managedNamespaceAccessProviders,
 }: {
   user: User;
   managedRoleProviders: UserAuthProvider[];
-  managedProjectAccessProviders: UserAuthProvider[];
+  managedNamespaceAccessProviders: UserAuthProvider[];
 }) {
   const { ts } = useI18n();
   const provider = user.authProvider ?? UserAuthProvider.builtin;
@@ -59,18 +59,19 @@ function AuthProviderBadge({
   }
   const providerLabel = provider === UserAuthProvider.oidc ? 'SSO' : 'Proxy';
   const roleManaged = managedRoleProviders.includes(provider);
-  const projectAccessManaged = managedProjectAccessProviders.includes(provider);
-  if (!roleManaged && !projectAccessManaged) {
+  const namespaceAccessManaged =
+    managedNamespaceAccessProviders.includes(provider);
+  if (!roleManaged && !namespaceAccessManaged) {
     return providerLabel;
   }
-  if (roleManaged && projectAccessManaged) {
+  if (roleManaged && namespaceAccessManaged) {
     return (
       <Badge variant="info">
         {ts('Managed by {provider}', { provider: providerLabel })}
       </Badge>
     );
   }
-  const scope = ts(roleManaged ? 'Role' : 'Project access');
+  const scope = ts(roleManaged ? 'Role' : 'Namespace access');
   return (
     <Badge variant="info">
       {ts('{scope} managed by {provider}', { scope, provider: providerLabel })}
@@ -100,7 +101,7 @@ export default function UsersPage() {
   const [managedRoleProviders, setManagedRoleProviders] = useState<
     UserAuthProvider[]
   >([]);
-  const [managedProjectAccessProviders, setManagedProjectAccessProviders] =
+  const [managedNamespaceAccessProviders, setManagedNamespaceAccessProviders] =
     useState<UserAuthProvider[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -123,7 +124,7 @@ export default function UsersPage() {
     setError(null);
     setUsers([]);
     setManagedRoleProviders([]);
-    setManagedProjectAccessProviders([]);
+    setManagedNamespaceAccessProviders([]);
     setShowCreateModal(false);
     setEditingUser(null);
     setResetPasswordUser(null);
@@ -150,10 +151,10 @@ export default function UsersPage() {
       setUsers(data.users || []);
       const roleProviders =
         data.managedRoleProviders ??
-        (data.oidcProjectAccessSyncEnabled ? [UserAuthProvider.oidc] : []);
+        (data.oidcNamespaceAccessSyncEnabled ? [UserAuthProvider.oidc] : []);
       setManagedRoleProviders(roleProviders);
-      setManagedProjectAccessProviders(
-        data.managedProjectAccessProviders ?? roleProviders
+      setManagedNamespaceAccessProviders(
+        data.managedNamespaceAccessProviders ?? roleProviders
       );
       setError(null);
     } catch (err) {
@@ -240,17 +241,15 @@ export default function UsersPage() {
             <I18nText text={'Manage user accounts and their roles'} />
           </p>
         </div>
-        {hasRbac && (
-          <Button
-            onClick={() => setShowCreateModal(true)}
-            size="sm"
-            variant="primary"
-            className="h-8"
-          >
-            <UserPlus className="h-4 w-4 mr-1.5" />
-            <I18nText text={'Add user'} />
-          </Button>
-        )}
+        <Button
+          onClick={() => setShowCreateModal(true)}
+          size="sm"
+          variant="primary"
+          className="h-8"
+        >
+          <UserPlus className="h-4 w-4 mr-1.5" />
+          <I18nText text={'Add user'} />
+        </Button>
       </div>
 
       {error && (
@@ -263,7 +262,7 @@ export default function UsersPage() {
         <div className="space-y-2">
           <LicenseFeaturePrompt feature="rbac" inline />
           <p className="text-xs text-muted-foreground">
-            <I18nText text="Password reset remains available to administrators." />
+            <I18nText text="Without a license, every user you add is an admin." />
           </p>
         </div>
       )}
@@ -339,8 +338,8 @@ export default function UsersPage() {
                     <AuthProviderBadge
                       user={user}
                       managedRoleProviders={managedRoleProviders}
-                      managedProjectAccessProviders={
-                        managedProjectAccessProviders
+                      managedNamespaceAccessProviders={
+                        managedNamespaceAccessProviders
                       }
                     />
                   </TableCell>
@@ -373,14 +372,10 @@ export default function UsersPage() {
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        {hasRbac && (
-                          <DropdownMenuItem
-                            onClick={() => setEditingUser(user)}
-                          >
-                            <Pencil className="h-4 w-4 mr-2" />
-                            <I18nText text={'Edit'} />
-                          </DropdownMenuItem>
-                        )}
+                        <DropdownMenuItem onClick={() => setEditingUser(user)}>
+                          <Pencil className="h-4 w-4 mr-2" />
+                          <I18nText text={'Edit'} />
+                        </DropdownMenuItem>
                         {isAdmin && canUsePassword(user) && (
                           <DropdownMenuItem
                             onClick={() => setResetPasswordUser(user)}
@@ -389,7 +384,7 @@ export default function UsersPage() {
                             <I18nText text={'Reset password'} />
                           </DropdownMenuItem>
                         )}
-                        {hasRbac && isAdmin && user.id !== currentUser?.id && (
+                        {isAdmin && user.id !== currentUser?.id && (
                           <DropdownMenuItem
                             onClick={() => handleToggleDisabled(user)}
                           >
@@ -406,16 +401,14 @@ export default function UsersPage() {
                             )}
                           </DropdownMenuItem>
                         )}
-                        {hasRbac && (
-                          <DropdownMenuItem
-                            onClick={() => setDeletingUser(user)}
-                            className="text-destructive"
-                            disabled={user.id === currentUser?.id}
-                          >
-                            <Trash2 className="h-4 w-4 mr-2" />
-                            <I18nText text={'Delete'} />
-                          </DropdownMenuItem>
-                        )}
+                        <DropdownMenuItem
+                          onClick={() => setDeletingUser(user)}
+                          className="text-destructive"
+                          disabled={user.id === currentUser?.id}
+                        >
+                          <Trash2 className="h-4 w-4 mr-2" />
+                          <I18nText text={'Delete'} />
+                        </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </TableCell>
@@ -441,7 +434,7 @@ export default function UsersPage() {
         open={!!editingUser}
         user={editingUser || undefined}
         managedRoleProviders={managedRoleProviders}
-        managedProjectAccessProviders={managedProjectAccessProviders}
+        managedNamespaceAccessProviders={managedNamespaceAccessProviders}
         onClose={() => setEditingUser(null)}
         onSuccess={() => {
           setEditingUser(null);

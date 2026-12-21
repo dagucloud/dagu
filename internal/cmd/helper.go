@@ -228,11 +228,11 @@ func boundStartSchedules(ctx *Context, dag *ir.DAG) []ir.Schedule {
 	return schedules
 }
 
-// restoreRunDAG restores a DAG of the addressed project from a previous run's
+// restoreRunDAG restores a DAG of the addressed namespace from a previous run's
 // status and YAML, as restoreDAGFromStatus does, with SMTP from the
-// project's base config.
+// namespace's base config.
 func (c *Context) restoreRunDAG(dag *ir.DAG, status *ir.DAGRunStatus) (*ir.DAG, error) {
-	return restoreDAGFromStatus(c.Context, dag, status, c.projectBaseConfigOptions())
+	return restoreDAGFromStatus(c.Context, dag, status, c.namespaceBaseConfigOptions())
 }
 
 // restoreDAGFromStatus restores a DAG from a previous run's status and YAML.
@@ -296,7 +296,7 @@ func extractDAGName(ctx *Context, name string) (string, error) {
 }
 
 // loadDAGArg loads the DAG that arg names, by DAG name or by the path of its
-// file, with the addressed project's load options and then opts. Every
+// file, with the addressed namespace's load options and then opts. Every
 // command given a DAG loads it so, so each finds the file that dagu start
 // runs and gives it the name its runs are stored under.
 func (c *Context) loadDAGArg(arg string, opts ...spec.LoadOption) (*ir.DAG, error) {
@@ -304,7 +304,7 @@ func (c *Context) loadDAGArg(arg string, opts ...spec.LoadOption) (*ir.DAG, erro
 	if err != nil {
 		return nil, err
 	}
-	return spec.Load(c, target, append(c.projectLoadOptions(), opts...)...)
+	return spec.Load(c, target, append(c.namespaceLoadOptions(), opts...)...)
 }
 
 // localOSSubject returns the local OS account running the command as an actor

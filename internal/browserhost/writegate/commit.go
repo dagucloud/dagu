@@ -127,6 +127,9 @@ func (s *CommitStore) Note(ctx context.Context, dag, step string, seen ...Commit
 				continue
 			}
 			approved, approvedAt := points[i].Approved, points[i].ApprovedAt
+			if approvedAt == nil {
+				approvedAt = point.ApprovedAt
+			}
 			actions := point.Actions
 			if len(actions) == 0 {
 				actions = points[i].Actions

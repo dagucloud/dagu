@@ -108,15 +108,15 @@ func useRuntimeFolderCheck(t *testing.T, check func(desktop.ProfileID) error) {
 func TestHelpReadsNoState(t *testing.T) {
 	t.Parallel()
 	commands := []*cobra.Command{Nodes(), Secret(), Profile(), Connection(), Computer(), Browser(),
-		Backfill(), Calendar(), HumanTask(), Xlsx(), Project()}
+		Backfill(), Calendar(), HumanTask(), Xlsx(), Namespace()}
 	for _, args := range [][]string{
 		{"nodes"}, {"secret"}, {"profile"}, {"connection"}, {"connection", "add"}, {"connection", "apps"},
 		{"computer"}, {"computer", "cache"}, {"browser"}, {"browser", "cache"}, {"browser", "session"},
-		{"browser", "writes"}, {"backfill"}, {"calendar"}, {"human-task"}, {"xlsx", "cache"}, {"project"},
+		{"browser", "writes"}, {"backfill"}, {"calendar"}, {"human-task"}, {"xlsx", "cache"}, {"namespace"},
 		{"nodes", "--help"}, {"secret", "--help"}, {"profile", "--help"}, {"connection", "--help"},
-		{"project", "--help"},
+		{"namespace", "--help"},
 	} {
-		h := newProjectsHome(t)
+		h := newNamespacesHome(t)
 		before := treeOf(t, h.home)
 		stdout, stderr, err := h.runDagu(t, commands, args...)
 		require.NoError(t, err, "%v: %s", args, stderr)
@@ -187,9 +187,9 @@ func requireAborting(t *testing.T, attempt dagrun.Attempt) {
 }
 
 // Proxy authentication with no default access key and no mappings keeps
-// v2's meaning, viewer on the default project, on a data directory
+// v2's meaning, viewer on the default namespace, on a data directory
 // migrated from v2, so the upgrade locks no one out. A fresh data
-// directory keeps the project default, no role.
+// directory keeps the namespace default, no role.
 func TestKeepV2ProxyDefault(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -207,7 +207,7 @@ func TestKeepV2ProxyDefault(t *testing.T) {
 			}
 			cfg.Server.Auth.Proxy.Enabled = true
 			cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessBuiltIn = true
-			cfg.Server.Auth.Proxy.RoleMapping.DefaultProjectAccess = "none"
+			cfg.Server.Auth.Proxy.RoleMapping.DefaultNamespaceAccess = "none"
 			ctx := context.Background()
 			stopper := migration.StopRuns(func(context.Context) ([]string, []string, error) { return nil, nil, nil })
 			require.NoError(t, migration.New(cfg, file.NewServiceRegistry(cfg), stopper).Run(ctx))

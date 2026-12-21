@@ -23,7 +23,7 @@ Dagu turns existing scripts and runbooks into production workflows with scheduli
 
 - Single binary installation.
 - Self-contained: no external DBMS or message broker required.
-- Runs on Linux, macOS, and Windows.
+- Runs on Linux, macOS, and Windows, or as a desktop app (beta).
 - Declarative YAML format for defining DAGs.
 - Run existing shell commands, Docker containers, Kubernetes Jobs, and remote commands over SSH without modifications.
 - Compose reusable Sub-DAGs and run work in parallel with concurrency controls.
@@ -155,6 +155,16 @@ helm install dagu dagu/dagu
 
 > The default runs Dagu in one pod on a `ReadWriteOnce` volume from the cluster's default StorageClass. Distributed mode needs a `ReadWriteMany` StorageClass. See [charts/dagu/README.md](./charts/dagu/README.md) for chart configuration.
 
+**Dagu Desktop (beta):**
+
+Runs Dagu in the background on your computer, with its own window, a menu bar or tray icon, and automatic updates.
+
+- macOS 13 or later, Apple silicon and Intel: [DMG](https://dagu.sh/api/desktop-download/macos)
+- Windows: [x64 installer](https://dagu.sh/api/desktop-download/windows-x64), [arm64 installer](https://dagu.sh/api/desktop-download/windows-arm64)
+- Linux: [x86_64 AppImage](https://dagu.sh/api/desktop-download/linux-x64), [arm64 AppImage](https://dagu.sh/api/desktop-download/linux-arm64)
+
+The app can add the `dagu` command to your PATH. See the [Dagu Desktop guide](https://docs.dagu.sh/getting-started/installation/desktop) for setup and the `.deb` and `.rpm` packages.
+
 The script installers run a guided wizard that can add Dagu to your PATH, set it up as a background service, and create the initial admin account. The Windows installer can add Dagu to your PATH and run it as a Windows service. Homebrew, npm, Scoop, Docker, and Helm install without a wizard. See the [Installation documentation](https://docs.dagu.sh/getting-started/installation/) for all options.
 
 ### Create and run a workflow
@@ -182,6 +192,8 @@ dagu start-all --dags .
 ```
 
 Open http://localhost:8080. On first launch, create the admin account unless a script installer already created one.
+
+With Dagu Desktop, skip this step and open Dagu from the app.
 
 If an installer set Dagu up as a background service, it is already running (on port 8080 by default), so add workflows from the UI or put `hello.yaml` in its DAGs directory: the one the script installer printed, or `C:\ProgramData\Dagu\dags` for the Windows installer.
 
@@ -941,7 +953,7 @@ Proxy authentication (`auth.proxy`) accepts identity headers only from
 | `DAGU_DAG_DISCOVERY_RECURSIVE` | `false` | Discover DAGs in subdirectories |
 | `DAGU_DAG_DISCOVERY_SYMLINKS` | `false` | Include recursive file symlinks and allow external targets |
 | `DAGU_DAG_DISCOVERY_SKIP_DIRECTORIES` | - | Comma-separated directories directly under the DAGs directory that recursive discovery skips |
-| `DAGU_A2A_DIR` | `<dags_dir>/a2a` | A2A publishing files (`<agent-id>.yaml`, RFC 023). Reserved: DAG discovery skips it, so a DAG folder named `a2a` must move or this must point elsewhere. In a project's DAG directory, the `a2a` folder is always reserved, whatever this is set to |
+| `DAGU_A2A_DIR` | `<dags_dir>/a2a` | A2A publishing files (`<agent-id>.yaml`, RFC 023). Reserved: DAG discovery skips it, so a DAG folder named `a2a` must move or this must point elsewhere. In a namespace's DAG directory, the `a2a` folder is always reserved, whatever this is set to |
 | `DAGU_A2A_ENABLED` | `false` | Serves the published A2A agents ([Spec 111](./specs/111-a2a-agents.md)). Requires `public_url`, checked when the full configuration loads (the server and the CLI commands that load it, not the scheduler, worker, or coordinator). Only built-in API-key authentication with the `a2a` surface is accepted; other authentication modes answer 401 |
 | `DAGU_A2A_MAX_WAIT` | `30s` | Longest wait of a blocking A2A `SendMessage`; a task still running then is returned as it is (a documented A2A deviation) and the client polls `GetTask` |
 | `DAGU_LOG_DIR` | `~/.local/share/dagu/logs` | Log files |
@@ -1032,6 +1044,21 @@ dag_discovery:
 OIDC variables: `DAGU_AUTH_OIDC_CLIENT_ID`, `DAGU_AUTH_OIDC_CLIENT_SECRET`, `DAGU_AUTH_OIDC_ISSUER`, `DAGU_AUTH_OIDC_SCOPES`, `DAGU_AUTH_OIDC_WHITELIST`, `DAGU_AUTH_OIDC_AUTO_SIGNUP`, `DAGU_AUTH_OIDC_DEFAULT_ROLE`, `DAGU_AUTH_OIDC_ALLOWED_DOMAINS`.
 
 The auth, remote node, Git sync and Vault secrets can also be read from files, such as mounted Kubernetes or Docker secrets. Each of those secret keys has a `_file` key, and each of those secret variables a `_FILE` variable, that names the file: `DAGU_AUTH_BASIC_PASSWORD_FILE`, `DAGU_AUTH_TOKEN_SECRET_FILE`, `DAGU_AUTH_BUILTIN_INITIAL_ADMIN_PASSWORD_FILE`, `DAGU_AUTH_OIDC_CLIENT_SECRET_FILE`, `DAGU_GITSYNC_AUTH_TOKEN_FILE`, `DAGU_GITSYNC_AUTH_SSH_PASSPHRASE_FILE`, and `DAGU_SECRETS_VAULT_TOKEN_FILE`; `remote_nodes` entries take `basic_auth_password_file` and `auth_token_file`. Dagu reads the file at startup, not when it uses the secret, and removes the trailing line ends. Setting a non-empty secret and its `_file` form together, or naming a file that cannot be read or is empty, stops the startup. `tunnel.tailscale.auth_key` and `license.key` have no `_file` form.
+
+Service accounts can also be declared in the configuration file, with keys from mounted secret files, so a deployment creates them without an administrative login. This has no environment variable form:
+
+```yaml
+auth:
+  builtin:
+    service_accounts:
+      - name: orqlet-a2a
+        description: Orqlet A2A client  # optional
+        role: operator                  # in every workspace and namespace
+        allowed_surfaces: [a2a]
+        api_key_file: /run/secrets/orqlet_a2a_key
+```
+
+Each file holds one complete key, such as the output of `echo "dagu_$(openssl rand -hex 32)"`, and is read like the secret files above. Each start makes these accounts match the list: it creates missing ones, applies changed entries, replaces a key whose file holds a new one, and deletes accounts whose entry is gone. The UI and API can only disable and enable them. An entry whose name belongs to an account created in the UI, or whose key is already stored, stops the startup. Every server sharing a data directory needs the same list; a running server accepts a key that another server stored only after it restarts.
 
 ### Scheduler
 

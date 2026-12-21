@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Notifications of the OS, which open what they tell of when the user
-//! clicks them and offer to mute the runs they tell of, and the permission
-//! that the OS asks the user for (RFC 033 §Everyday use).
+//! clicks them and offer to mute the runs they tell of or to restart with
+//! the update they tell of, and the permission that the OS asks the user
+//! for (RFC 033 §Everyday use, §Updates).
 //!
 //! ```text
 //!                 +--> macOS: UNUserNotificationCenter ---+--> click --> open(target)
@@ -27,19 +28,22 @@ use tauri::{AppHandle, Manager};
 
 use crate::i18n::{t, tf};
 pub(crate) use crate::service::settings::Source;
-use crate::service::settings::{DEFAULT_PROJECT, MutedWorkflow};
-use crate::{runs, service, startup, tray, window};
+use crate::service::settings::{DEFAULT_NAMESPACE, MutedWorkflow};
+use crate::{runs, service, startup, tray, update, window};
 
 // The pages that the text of a target names first.
 const RUN_PAGE: &str = "run";
 const APPROVAL_PAGE: &str = "approval";
 const DAGU_PAGE: &str = "dagu";
 const SETTINGS_PAGE: &str = "settings";
+const UPDATE_PAGE: &str = "update";
 // The verbs and kinds of the text of an action of an earlier version.
 const MUTE: &str = "mute";
 const UNMUTE: &str = "unmute";
 const WORKFLOW: &str = "workflow";
 const WORKSPACE: &str = "workspace";
+/// The key of the button that restarts with the downloaded update.
+const RESTART_TO_UPDATE: &str = "restartToUpdate";
 /// The kind of the notice that tells that a mute took effect.
 const MUTED: &str = "muted";
 
@@ -59,14 +63,14 @@ pub(crate) struct Notice {
     pub(crate) actions: Vec<Action>,
 }
 
-/// What the button of a notice does, to the runs of source in the profile
-/// with the ID profile, which posted the notice. The user may have switched
-/// profiles since.
+/// What the button of a notice does. A mute acts on the runs of source in
+/// the profile with the ID profile, which posted the notice. The user may
+/// have switched profiles since.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "verb", rename_all = "camelCase")]
 pub(crate) enum Action {
     /// Stops the notices of the runs. label names source in the notice that
-    /// tells of the mute: the display name of a project.
+    /// tells of the mute: the display name of a namespace.
     Mute {
         profile: String,
         source: Source,
@@ -74,15 +78,17 @@ pub(crate) enum Action {
     },
     /// Lets the notices of the runs show again.
     Unmute { profile: String, source: Source },
+    /// Restarts the app with the downloaded update.
+    RestartToUpdate,
 }
 
 /// What a click on a notice or a run of the tray opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
-    /// The page of the run dag_run_id of the DAG name of the project, at
+    /// The page of the run dag_run_id of the DAG name of the namespace, at
     /// its approval with approval.
     Run {
-        project: String,
+        namespace: String,
         name: String,
         dag_run_id: String,
         approval: bool,
@@ -91,6 +97,8 @@ pub(crate) enum Target {
     Dagu,
     /// The notifications in Settings.
     Settings,
+    /// The question whether to restart with the downloaded update.
+    Update,
 }
 
 /// Whether the OS shows the notifications of the app. Only macOS asks the
@@ -118,20 +126,23 @@ pub(crate) struct Notifications {
     /// The name of the OS settings that turn them on and off, where they
     /// have any.
     settings: Option<&'static str>,
-    /// The keys of the statuses whose notices the user turned off.
+    /// The keys of the kinds of notices that the user turned off.
     muted: Vec<String>,
     /// The workflows of the profile whose notices the user muted.
     muted_workflows: Vec<MutedWorkflow>,
-    /// The projects of the profile whose notices the user muted.
-    muted_projects: Vec<String>,
+    /// The namespaces of the profile whose notices the user muted.
+    muted_namespaces: Vec<String>,
+    /// Whether the app tells of its updates, which only an app that checks
+    /// for them does.
+    updates: bool,
 }
 
 impl Action {
     /// Returns the buttons of the notice of a run of the workflow of the
-    /// project, by its name and display name, of the profile with the ID
+    /// namespace, by its name and display name, of the profile with the ID
     /// profile.
-    pub(crate) fn mutes(profile: &str, project: (&str, &str), workflow: &str) -> Vec<Action> {
-        let (project, display_name) = project;
+    pub(crate) fn mutes(profile: &str, namespace: (&str, &str), workflow: &str) -> Vec<Action> {
+        let (namespace, display_name) = namespace;
         let mute = |source, label: &str| Action::Mute {
             profile: profile.to_owned(),
             source,
@@ -140,14 +151,14 @@ impl Action {
         vec![
             mute(
                 Source::Workflow {
-                    project: project.to_owned(),
+                    namespace: namespace.to_owned(),
                     name: workflow.to_owned(),
                 },
                 workflow,
             ),
             mute(
-                Source::Project {
-                    name: project.to_owned(),
+                Source::Namespace {
+                    name: namespace.to_owned(),
                 },
                 display_name,
             ),
@@ -158,13 +169,14 @@ impl Action {
     /// sources of no name, for an OS that learns them before it shows a
     /// notice.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub(crate) fn lists() -> [Vec<Action>; 2] {
-        let none = Source::Project {
+    pub(crate) fn lists() -> [Vec<Action>; 3] {
+        let none = Source::Namespace {
             name: String::new(),
         };
         [
             Action::mutes("", ("", ""), ""),
             muted_notice("", &none, "").actions,
+            vec![Action::RestartToUpdate],
         ]
     }
 
@@ -177,10 +189,11 @@ impl Action {
                 ..
             } => "muteWorkflow",
             Action::Mute {
-                source: Source::Project { .. },
+                source: Source::Namespace { .. },
                 ..
-            } => "muteProject",
+            } => "muteNamespace",
             Action::Unmute { .. } => "unmute",
+            Action::RestartToUpdate => RESTART_TO_UPDATE,
         }
     }
 
@@ -192,10 +205,11 @@ impl Action {
                 ..
             } => t("notify.muteWorkflow"),
             Action::Mute {
-                source: Source::Project { .. },
+                source: Source::Namespace { .. },
                 ..
-            } => t("notify.muteProject"),
+            } => t("notify.muteNamespace"),
             Action::Unmute { .. } => t("notify.unmute"),
+            Action::RestartToUpdate => t("notify.restartToUpdate"),
         }
     }
 
@@ -215,7 +229,7 @@ impl Action {
 
     /// Returns the action that the text of an earlier version names: its
     /// verb, profile, kind, and name, each on a line. A workflow then was
-    /// one of the default project, and a workspace is the project that
+    /// one of the default namespace, and a workspace is the namespace that
     /// migration made of it.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn read_earlier(text: &str) -> Option<Action> {
@@ -228,10 +242,10 @@ impl Action {
         );
         let source = match kind {
             WORKFLOW => Source::Workflow {
-                project: DEFAULT_PROJECT.to_owned(),
+                namespace: DEFAULT_NAMESPACE.to_owned(),
                 name: name.clone(),
             },
-            WORKSPACE => Source::Project { name: name.clone() },
+            WORKSPACE => Source::Namespace { name: name.clone() },
             _ => return None,
         };
         match verb {
@@ -251,39 +265,44 @@ impl Target {
     pub(crate) fn text(&self) -> String {
         match self {
             Target::Run {
-                project,
+                namespace,
                 name,
                 dag_run_id,
                 approval,
             } => {
                 let page = if *approval { APPROVAL_PAGE } else { RUN_PAGE };
-                format!("{page}\n{project}\n{name}\n{dag_run_id}")
+                format!("{page}\n{namespace}\n{name}\n{dag_run_id}")
             }
             Target::Dagu => DAGU_PAGE.to_owned(),
             Target::Settings => SETTINGS_PAGE.to_owned(),
+            Target::Update => UPDATE_PAGE.to_owned(),
         }
     }
 
     /// Returns the target that text names, or None when it names none. A
-    /// run that an earlier version named without its project is one of the
-    /// default project.
+    /// run that an earlier version named without its namespace is one of the
+    /// default namespace.
     pub(crate) fn read(text: &str) -> Option<Target> {
         let parts: Vec<&str> = text.splitn(4, '\n').collect();
-        let run = |page: &str, project: &str, name: &str, dag_run_id: &str| Target::Run {
-            project: project.to_owned(),
+        let run = |page: &str, namespace: &str, name: &str, dag_run_id: &str| Target::Run {
+            namespace: namespace.to_owned(),
             name: name.to_owned(),
             dag_run_id: dag_run_id.to_owned(),
             approval: page == APPROVAL_PAGE,
         };
         match parts[..] {
-            [page @ (RUN_PAGE | APPROVAL_PAGE), project, name, dag_run_id] => {
-                Some(run(page, project, name, dag_run_id))
-            }
+            [
+                page @ (RUN_PAGE | APPROVAL_PAGE),
+                namespace,
+                name,
+                dag_run_id,
+            ] => Some(run(page, namespace, name, dag_run_id)),
             [page @ (RUN_PAGE | APPROVAL_PAGE), name, dag_run_id] => {
-                Some(run(page, DEFAULT_PROJECT, name, dag_run_id))
+                Some(run(page, DEFAULT_NAMESPACE, name, dag_run_id))
             }
             [DAGU_PAGE] => Some(Target::Dagu),
             [SETTINGS_PAGE] => Some(Target::Settings),
+            [UPDATE_PAGE] => Some(Target::Update),
             _ => None,
         }
     }
@@ -310,14 +329,18 @@ pub(crate) async fn read_notifications() -> Result<Notifications, String> {
         settings: os::SETTINGS.map(t),
         muted: notifications.muted,
         muted_workflows: notifications.muted_workflows,
-        muted_projects: notifications.muted_projects,
+        muted_namespaces: notifications.muted_namespaces,
+        updates: update::notifies(),
     })
 }
 
-/// Turns the notices of the status with key on or off.
+/// Turns the notices of the kind with key on or off: those of a status of
+/// runs, or of updates.
 #[tauri::command]
 pub(crate) async fn set_notified(key: String, on: bool) -> Result<(), String> {
-    if !runs::TOLD_STATUSES.iter().any(|(_, told)| *told == key) {
+    let known =
+        key == update::NOTICE_KIND || runs::TOLD_STATUSES.iter().any(|(_, told)| *told == key);
+    if !known {
         return Err(tf("notify.unknownStatus", &[("key", &key)]));
     }
     service::settings::update(&settings_file()?, |settings| {
@@ -351,6 +374,18 @@ fn settings_file() -> Result<std::path::PathBuf, String> {
 
 fn read_settings() -> Result<service::settings::Settings, String> {
     service::settings::read(&settings_file()?).map_err(|err| err.to_string())
+}
+
+/// Reports whether the notices of kind are on: Settings did not turn them
+/// off, or the settings cannot be read.
+pub(crate) fn notified(kind: &str) -> bool {
+    !read_settings().is_ok_and(|settings| {
+        settings
+            .notifications
+            .muted
+            .iter()
+            .any(|muted| muted == kind)
+    })
 }
 
 /// Asks the user to allow the notifications, or opens the OS settings of
@@ -397,24 +432,25 @@ fn open(app: &AppHandle, target: Target) {
 /// effect, with a notice that offers to undo it; a failure shows a dialog,
 /// as no window may be open.
 fn act(app: &AppHandle, action: Action) {
+    let (profile, source, label) = match action {
+        Action::Mute {
+            profile,
+            source,
+            label,
+        } => (profile, source, Some(label)),
+        Action::Unmute { profile, source } => (profile, source, None),
+        Action::RestartToUpdate => return update::update_now(app),
+    };
     let app = app.clone();
     thread::spawn(move || {
-        let (profile, source, label) = match &action {
-            Action::Mute {
-                profile,
-                source,
-                label,
-            } => (profile, source, Some(label)),
-            Action::Unmute { profile, source } => (profile, source, None),
-        };
-        if let Err(err) = save_muted(Some(profile), source, label.is_some()) {
+        if let Err(err) = save_muted(Some(&profile), &source, label.is_some()) {
             let message = tf("notify.cannotSaveMute", &[("err", &err)]);
             window::ask(&app, message, MessageButtons::Ok, |_| {});
             return;
         }
         refresh_panels(&app);
         if let Some(label) = label {
-            post(&muted_notice(profile, source, label));
+            post(&muted_notice(&profile, &source, &label));
         }
     });
 }
@@ -425,7 +461,7 @@ fn act(app: &AppHandle, action: Action) {
 fn muted_notice(profile: &str, source: &Source, label: &str) -> Notice {
     let key = match source {
         Source::Workflow { .. } => "notice.mutedWorkflow",
-        Source::Project { .. } => "notice.mutedProject",
+        Source::Namespace { .. } => "notice.mutedNamespace",
     };
     let title = tf(key, &[("name", &label)]);
     Notice {
@@ -444,13 +480,14 @@ fn muted_notice(profile: &str, source: &Source, label: &str) -> Notice {
 pub(crate) fn show(app: &AppHandle, target: &Target) {
     match target {
         Target::Run {
-            project,
+            namespace,
             name,
             dag_run_id,
             approval,
-        } => window::show_run(app, project, name, dag_run_id, *approval),
+        } => window::show_run(app, namespace, name, dag_run_id, *approval),
         Target::Dagu => startup::open(app),
         Target::Settings => tray::settings::open_notifications(app),
+        Target::Update => update::ask_to_restart(app),
     }
 }
 
@@ -459,11 +496,11 @@ mod tests {
     use super::*;
 
     // A target reads back from its text, and a run that an earlier version
-    // named without its project is one of the default project.
+    // named without its namespace is one of the default namespace.
     #[test]
     fn the_text_of_a_target_reads_back() {
-        let run = |project: &str, approval| Target::Run {
-            project: project.to_owned(),
+        let run = |namespace: &str, approval| Target::Run {
+            namespace: namespace.to_owned(),
             name: "etl".to_owned(),
             dag_run_id: "0193a".to_owned(),
             approval,
@@ -473,26 +510,28 @@ mod tests {
             run("ops", true),
             Target::Dagu,
             Target::Settings,
+            Target::Update,
         ] {
             assert_eq!(Target::read(&target.text()), Some(target));
         }
         assert_eq!(
             Target::read("approval\netl\n0193a"),
-            Some(run(DEFAULT_PROJECT, true))
+            Some(run(DEFAULT_NAMESPACE, true))
         );
         assert_eq!(Target::read("open"), None);
     }
 
     // An action reads back from its text. Those of an earlier version, whose
-    // notices the OS may still show, act on the default project's workflow
-    // and on the project that migration made of a workspace.
+    // notices the OS may still show, act on the default namespace's workflow
+    // and on the namespace that migration made of a workspace.
     #[test]
     fn the_text_of_an_action_reads_back() {
         let mut actions = Action::mutes("0b1c", ("ops", "Ops\nTeam"), "etl");
-        let ops = Source::Project {
+        let ops = Source::Namespace {
             name: "ops".to_owned(),
         };
         actions.extend(muted_notice("0b1c", &ops, "Ops\nTeam").actions);
+        actions.push(Action::RestartToUpdate);
         for action in actions {
             assert_eq!(Action::read(&action.text()), Some(action));
         }
@@ -501,7 +540,7 @@ mod tests {
             Some(Action::Mute {
                 profile: "0b1c".to_owned(),
                 source: Source::Workflow {
-                    project: DEFAULT_PROJECT.to_owned(),
+                    namespace: DEFAULT_NAMESPACE.to_owned(),
                     name: "etl".to_owned(),
                 },
                 label: "etl".to_owned(),

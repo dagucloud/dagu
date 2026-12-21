@@ -32,7 +32,7 @@ export interface AiSectionsProps extends Omit<ParametersSectionProps, 'keys'> {
 /**
  * The form of an AI step in the sections of its action (`aiSections`).
  * Each section edits its keys of `with` with a form of its own, Skills
- * picks the skills of the project, and Output edits the step key
+ * picks the skills of the namespace, and Output edits the step key
  * `output_schema`. The keys of `with` that the schema
  * lacks follow the sections, read-only. Without a schema of the action,
  * the form is one Parameters section.

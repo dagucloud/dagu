@@ -147,7 +147,7 @@ func (r *Runner) ShouldRun(_ context.Context, req executor.SubWorkflowRequest) b
 	if req.TargetWorkerID != "" {
 		return true
 	}
-	if req.DAG.ForceLocal {
+	if req.DAG.ForceLocal || req.DAG.HasChatSteps() {
 		return false
 	}
 	// A run bound to an SSH node runs on the host that runs its parent.
@@ -554,7 +554,7 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 				// The child's outcome is unknown, not failed, so the wait
 				// outlasts a coordinator restart. An outage past the limit
 				// has made the child's worker cancel it, or has a lasting
-				// cause, such as a project the coordinator never opens, so
+				// cause, such as a namespace the coordinator never opens, so
 				// it ends the wait. A child whose worker still reaches a
 				// coordinator may run on, which the error reports. Each
 				// poll that reaches no coordinator logs in the client, so

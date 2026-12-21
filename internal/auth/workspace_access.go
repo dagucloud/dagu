@@ -139,7 +139,7 @@ func ValidateWorkspaceAccess(globalRole Role, access *WorkspaceAccess, workspace
 		return fmt.Errorf("%w: an account without server-wide access has the role viewer, and its grants give its roles", ErrInvalidWorkspaceAccess)
 	}
 	if len(normalized.Grants) == 0 {
-		return fmt.Errorf("%w: an account needs a server-wide role or a role in at least one project", ErrInvalidWorkspaceAccess)
+		return fmt.Errorf("%w: an account needs a server-wide role or a role in at least one namespace", ErrInvalidWorkspaceAccess)
 	}
 
 	seen := make(map[string]struct{}, len(normalized.Grants))

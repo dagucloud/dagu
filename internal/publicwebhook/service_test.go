@@ -180,7 +180,7 @@ func digestOf(token string) string {
 
 // fakeRuns records the runs deliveries queue.
 type fakeRuns struct {
-	// unavailable makes DAG report the project unavailable.
+	// unavailable makes DAG report the namespace unavailable.
 	unavailable atomic.Bool
 	mu          sync.Mutex
 	queued      int
@@ -199,7 +199,7 @@ func (r *fakeRuns) DAG(_ context.Context, wh *auth.Webhook) (*ir.DAG, error) {
 	if wh.DAGName == "missing" {
 		return nil, errors.New("DAG missing not found")
 	}
-	return &ir.DAG{Name: wh.DAGName, Webhook: &ir.WebhookConfig{ForwardHeaders: []string{"x-github-event"}}}, nil
+	return &ir.DAG{Name: wh.DAGName, Disabled: wh.DAGName == "disabled", Webhook: &ir.WebhookConfig{ForwardHeaders: []string{"x-github-event"}}}, nil
 }
 
 func (r *fakeRuns) Queued(context.Context, *auth.Webhook, *ir.DAG) (int, error) {
@@ -395,6 +395,7 @@ func TestServiceDeliveryOutcomes(t *testing.T) {
 	plain := h.addWebhook(t, "plain", &auth.WebhookPublic{Token: "t-plain", CreatedAt: now.Add(2 * time.Second)})
 	missing := h.addWebhook(t, "missing", &auth.WebhookPublic{Token: "t-missing", CreatedAt: now.Add(3 * time.Second)})
 	off := h.addWebhook(t, "off", &auth.WebhookPublic{Token: "t-off", CreatedAt: now.Add(4 * time.Second)})
+	disabled := h.addWebhook(t, "disabled", &auth.WebhookPublic{Token: "t-disabled", CreatedAt: now.Add(5 * time.Second)})
 	_, err := h.webhooks.UpdateByDAGName(context.Background(), "off", func(wh *auth.Webhook) error {
 		wh.Enabled = false
 		return nil
@@ -426,6 +427,7 @@ func TestServiceDeliveryOutcomes(t *testing.T) {
 		{"a storage failure", 0, errors.New("disk full"), plain, hookOf(plain), unsigned, "retry", float64(30), publicwebhook.OutcomeWaiting},
 		{"a DAG that does not load", 0, nil, missing, hookOf(missing), unsigned, "failed", nil, publicwebhook.OutcomeFailed},
 		{"a webhook turned off", 0, nil, off, hookOf(off), unsigned, "ignored", nil, publicwebhook.OutcomeIgnored},
+		{"a disabled DAG", 0, nil, disabled, hookOf(disabled), unsigned, "ignored", nil, publicwebhook.OutcomeIgnored},
 	} {
 		h.runs.set(tc.queued, tc.err)
 		id := "d-" + strings.ReplaceAll(tc.name, " ", "-")
@@ -487,9 +489,9 @@ func TestServiceReportsLeftOutWithTheSetUnchanged(t *testing.T) {
 	ws.none(t, "hooks", 100*time.Millisecond)
 }
 
-// A delivery whose webhook's project cannot take it now waits at the
+// A delivery whose webhook's namespace cannot take it now waits at the
 // relay.
-func TestServiceRetriesUnavailableProject(t *testing.T) {
+func TestServiceRetriesUnavailableNamespace(t *testing.T) {
 	h := newHarness(t, 1000)
 	wh := h.addWebhook(t, "nightly", &auth.WebhookPublic{Token: "token-1", CreatedAt: time.Now()})
 	h.runs.unavailable.Store(true)

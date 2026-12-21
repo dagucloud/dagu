@@ -17,9 +17,9 @@ import (
 
 // addInitialWatches watches dirs and the base config directories. A
 // directory that cannot be watched now, as while a shared watcher is busy
-// with another project's stalled file system, leaves the reader to watch
+// with another namespace's stalled file system, leaves the reader to watch
 // it at its first refresh, which then comes at once, rather than failing
-// the reader: the scheduler of the reader's project then starts on time.
+// the reader: the scheduler of the reader's namespace then starts on time.
 func (er *entryReaderImpl) addInitialWatches(ctx context.Context, dirs []string) error {
 	dirs, err := er.withBaseWatchDirs(dirs)
 	if err != nil {

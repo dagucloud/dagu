@@ -80,29 +80,29 @@ type Run struct {
 	DAG    *ir.DAG
 }
 
-// Project is the agents of one project: its publishing files and the runs
+// Namespace is the agents of one namespace: its publishing files and the runs
 // of its DAGs.
-type Project struct {
-	// Name is the project's name, or "" while projects are off.
+type Namespace struct {
+	// Name is the namespace's name, or "" while namespaces are off.
 	Name     string
 	Registry *a2apub.Registry
 	Backend  Backend
 }
 
-// Projects finds the projects whose agents the caller of a request reaches.
-type Projects interface {
-	// Get returns the project called name, given in any case; "" names the
-	// default project. It returns ErrAgentNotFound when no such project
-	// exists or the caller cannot see it. Any other error means the project
+// Namespaces finds the namespaces whose agents the caller of a request reaches.
+type Namespaces interface {
+	// Get returns the namespace called name, given in any case; "" names the
+	// default namespace. It returns ErrAgentNotFound when no such namespace
+	// exists or the caller cannot see it. Any other error means the namespace
 	// cannot be served now.
-	Get(ctx context.Context, name string) (Project, error)
-	// List returns the projects the caller can see that can be served now,
+	Get(ctx context.Context, name string) (Namespace, error)
+	// List returns the namespaces the caller can see that can be served now,
 	// ordered by name.
-	List(ctx context.Context) ([]Project, error)
+	List(ctx context.Context) ([]Namespace, error)
 }
 
 // Backend reaches Dagu's run, queue, and permission machinery in one
-// project.
+// namespace.
 type Backend interface {
 	// MayRun reports whether the caller may run the agent's DAG.
 	MayRun(ctx context.Context, entry a2apub.Entry) bool

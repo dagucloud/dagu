@@ -19,6 +19,7 @@ import (
 var (
 	errManualStepNotApproval = errors.New("manual step is not an approval")
 	errManualStepHumanTask   = errors.New("human-task state requires the human-task completion API")
+	errManualStepChat        = errors.New("chat step waits for a message; end its chat before its approval")
 )
 
 const manualStepRollbackTimeout = 10 * time.Second
@@ -123,6 +124,10 @@ func requireApprovalNode(node *ir.Node, stepName string) error {
 	}
 	if node.Step.Approval == nil {
 		return fmt.Errorf("%w: step %s does not have approval configuration", errManualStepNotApproval, stepName)
+	}
+	// The approval gate of a chat step opens when its chat ends.
+	if dagrun.ChatWaiting(node) {
+		return fmt.Errorf("%w: step %s", errManualStepChat, stepName)
 	}
 	return nil
 }

@@ -290,10 +290,10 @@ describe.skipIf(!realSchema)('Model section', () => {
     );
 
     expect(await picker('Connection')).toHaveTextContent(
-      'Project default (anthropic-main)'
+      'Namespace default (anthropic-main)'
     );
     const options = await open('Connection');
-    expect(options[0]).toHaveTextContent('Project default (anthropic-main)');
+    expect(options[0]).toHaveTextContent('Namespace default (anthropic-main)');
     const unusable = screen.getByRole('option', { name: /^openai-team/ });
     expect(unusable).toHaveAttribute('aria-disabled', 'true');
     expect(unusable).toHaveTextContent(MISMATCH);
@@ -309,7 +309,7 @@ describe.skipIf(!realSchema)('Model section', () => {
 
     expect(await picker('Connection')).toHaveTextContent('Choose a connection');
     const options = await open('Connection');
-    expect(options[0]).not.toHaveTextContent('Project default');
+    expect(options[0]).not.toHaveTextContent('Namespace default');
   });
 
   it("names the CLI's own sign-in on a harness.run step", async () => {
@@ -340,7 +340,7 @@ describe.skipIf(!realSchema)('Model section', () => {
     );
 
     expect(await picker('Model')).toHaveTextContent(
-      'Project default model (claude-sonnet-4-6)'
+      'Namespace default model (claude-sonnet-4-6)'
     );
     await open('Model');
     fireEvent.click(screen.getByRole('option', { name: /^Claude Opus 4\.7/ }));
@@ -610,10 +610,10 @@ describe.skipIf(!realSchema)('Model section', () => {
       );
 
       expect(await picker('Connection')).toHaveTextContent(
-        'Project default (anthropic-main)'
+        'Namespace default (anthropic-main)'
       );
       expect(await picker('Model')).toHaveTextContent(
-        'Project default model (claude-opus-4-7)'
+        'Namespace default model (claude-opus-4-7)'
       );
     });
 
@@ -716,7 +716,7 @@ describe.skipIf(!realSchema)('Model section', () => {
     );
 
     expect(await picker('Connection')).toHaveTextContent(
-      'Project default (stale)'
+      'Namespace default (stale)'
     );
     // The warnings check the inherited model.
     expect(

@@ -162,24 +162,24 @@ func TestNewContext_RemoteSkipsLocalEventStore(t *testing.T) {
 	require.NoDirExists(t, eventStoreDir)
 }
 
-func TestNewContext_ProjectsDirFlag(t *testing.T) {
+func TestNewContext_NamespacesDirFlag(t *testing.T) {
 	t.Parallel()
 
 	home := t.TempDir()
-	projectsDir := filepath.Join(home, "team-projects")
+	namespacesDir := filepath.Join(home, "team-namespaces")
 	command := &cobra.Command{Use: "status"}
-	initFlags(command, projectsDirFlag)
+	initFlags(command, namespacesDirFlag)
 	command.SetContext(context.Background())
 	require.NoError(t, command.Flags().Set("dagu-home", home))
-	require.NoError(t, command.Flags().Set("projects-dir", projectsDir))
+	require.NoError(t, command.Flags().Set("namespaces-dir", namespacesDir))
 
-	ctx, err := NewContext(command, []commandLineFlag{projectsDirFlag})
+	ctx, err := NewContext(command, []commandLineFlag{namespacesDirFlag})
 	require.NoError(t, err)
-	assert.Equal(t, projectsDir, ctx.Config.Paths.ProjectsDir)
+	assert.Equal(t, namespacesDir, ctx.Config.Paths.NamespacesDir)
 }
 
-// With paths.data_dir set to the Dagu home, the default projects_dir is
-// <data_dir>/projects, which holds project state.
+// With paths.data_dir set to the Dagu home, the default namespaces_dir is
+// <data_dir>/namespaces, which holds namespace state.
 func TestNewContext_OverlappingPaths(t *testing.T) {
 	t.Parallel()
 
@@ -196,7 +196,7 @@ func TestNewContext_OverlappingPaths(t *testing.T) {
 
 	_, err := NewContext(command, nil)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "paths.projects_dir "+strconv.Quote(filepath.Join(home, "projects"))+" is <data_dir>/projects")
+	assert.Contains(t, err.Error(), "paths.namespaces_dir "+strconv.Quote(filepath.Join(home, "namespaces"))+" is <data_dir>/namespaces")
 	assert.NoDirExists(t, filepath.Join(home, "contexts"), "refused before any store starts")
 }
 

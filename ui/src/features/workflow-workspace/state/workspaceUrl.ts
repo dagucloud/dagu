@@ -134,7 +134,7 @@ const OWNED_KEYS: ReadonlySet<string> = new Set<string>([
   'subRun',
   // ?view (List or Grid) is gone: a URL write drops it.
   'view',
-  // ?workspace, the scope that projects replace, is gone too.
+  // ?workspace, the scope that namespaces replace, is gone too.
   'workspace',
   // ?yaml (the legacy /spec link) is gone once the editor has opened the YAML.
   'yaml',

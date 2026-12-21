@@ -24,7 +24,7 @@ export const CUSTOM_PRESET = 'custom';
 
 /**
  * The key choice of a new model API that creates a shared key, which an
- * admin's Share attaches to projects (Spec 093 "Shared Keys").
+ * admin's Share attaches to namespaces (Spec 093 "Shared Keys").
  */
 export const SHARED_KEY = 'shared';
 
@@ -228,13 +228,15 @@ export function sharedKeyRequest(
 }
 
 /**
- * Where Share attaches a shared key: every project, now and later, or the
- * named projects.
+ * Where Share attaches a shared key: every namespace, now and later, or the
+ * named namespaces.
  */
-export type ShareTarget = { all: boolean; projects: string[] };
+export type ShareTarget = { all: boolean; namespaces: string[] };
 
 /** The share request of target, or null while it names nowhere. */
 export function shareRequest(target: ShareTarget): ShareOAuthAppRequest | null {
   if (target.all) return { all: true };
-  return target.projects.length > 0 ? { projects: target.projects } : null;
+  return target.namespaces.length > 0
+    ? { namespaces: target.namespaces }
+    : null;
 }

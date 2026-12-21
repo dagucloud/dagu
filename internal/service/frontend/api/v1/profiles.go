@@ -138,6 +138,63 @@ func (a *API) CreateRuntimeProfile(ctx context.Context, request api.CreateRuntim
 	return api.CreateRuntimeProfile201JSONResponse(toRuntimeProfileResponse(item)), nil
 }
 
+func (a *API) CopyRuntimeProfile(ctx context.Context, request api.CopyRuntimeProfileRequestObject) (api.CopyRuntimeProfileResponseObject, error) {
+	source, err := a.getRuntimeProfileForManage(ctx, request.ProfileName)
+	if errors.Is(err, profilepkg.ErrNotFound) {
+		return api.CopyRuntimeProfile404JSONResponse(runtimeProfileNotFound()), nil
+	}
+	if errors.Is(err, profilepkg.ErrInvalidName) {
+		return api.CopyRuntimeProfile400JSONResponse(runtimeProfileBadRequest(err.Error())), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if request.Body == nil {
+		return api.CopyRuntimeProfile400JSONResponse(runtimeProfileBadRequest("Request body is required")), nil
+	}
+	if valueOf(request.Body.Protected) {
+		if err := a.requireAdmin(ctx); err != nil {
+			return nil, err
+		}
+	}
+	description := source.Description
+	if request.Body.Description != nil {
+		description = *request.Body.Description
+	}
+	now := time.Now().UTC()
+	actor := currentActorID(ctx)
+	item, err := profilepkg.New(profilepkg.CreateInput{
+		Name:        strings.TrimSpace(request.Body.Name),
+		Description: description,
+		Protected:   source.Protected || valueOf(request.Body.Protected),
+		CreatedBy:   actor,
+	}, now)
+	if err != nil {
+		return api.CopyRuntimeProfile400JSONResponse(runtimeProfileBadRequest(err.Error())), nil
+	}
+	item.Status = source.Status
+	for _, entry := range source.Entries {
+		if entry.Kind == profilepkg.EntryKindVariable {
+			if err := item.SetVariable(entry.Key, entry.Value, actor, now); err != nil {
+				return api.CopyRuntimeProfile400JSONResponse(runtimeProfileBadRequest(err.Error())), nil
+			}
+		}
+	}
+
+	if err := a.profileStore.Create(ctx, item); err != nil {
+		if errors.Is(err, profilepkg.ErrAlreadyExists) {
+			return api.CopyRuntimeProfile409JSONResponse(runtimeProfileConflict("Runtime profile already exists")), nil
+		}
+		if isRuntimeProfileValidationError(err) {
+			return api.CopyRuntimeProfile400JSONResponse(runtimeProfileBadRequest(err.Error())), nil
+		}
+		return nil, fmt.Errorf("failed to copy runtime profile: %w", err)
+	}
+
+	a.logAudit(ctx, audit.CategorySecret, "runtime_profile_create", runtimeProfileAuditDetails(item))
+	return api.CopyRuntimeProfile201JSONResponse(toRuntimeProfileResponse(item)), nil
+}
+
 func (a *API) GetRuntimeProfileDefaults(
 	ctx context.Context,
 	_ api.GetRuntimeProfileDefaultsRequestObject,
@@ -625,7 +682,7 @@ func (a *API) getRuntimeProfileForView(ctx context.Context, name string) (*profi
 		return nil, err
 	}
 	trimmed := strings.TrimSpace(name)
-	// The stored name of the project's defaults is no runtime profile; its
+	// The stored name of the namespace's defaults is no runtime profile; its
 	// paths are under /profiles/_defaults.
 	if profilepkg.IsInheritedStorageName(trimmed) {
 		return nil, profilepkg.ErrNotFound
@@ -679,7 +736,7 @@ func (a *API) ensureRunnableRuntimeProfileAccess(ctx context.Context, name strin
 }
 
 // ensureRunnableProfileIn is ensureRunnableRuntimeProfileAccess for a
-// project's profiles.
+// namespace's profiles.
 func (a *API) ensureRunnableProfileIn(ctx context.Context, profiles profilepkg.Store, name string, requireProtectedAccess bool) (string, error) {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {

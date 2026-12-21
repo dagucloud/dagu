@@ -47,9 +47,9 @@ type wikiWorkspaceVisibility struct {
 }
 
 func (a *API) knownWikiWorkspaceNames(ctx context.Context, required bool) (map[string]struct{}, error) {
-	// A project other than the default one has no v2 workspaces, so a
+	// A namespace other than the default one has no v2 workspaces, so a
 	// directory of its wiki is an ordinary page directory.
-	if a.inOtherProject() {
+	if a.inOtherNamespace() {
 		return map[string]struct{}{}, nil
 	}
 	if a.workspaceStore == nil {
@@ -79,8 +79,8 @@ func (a *API) wikiWorkspaceVisibility(ctx context.Context) (wikiWorkspaceVisibil
 		return visibility, err
 	}
 	visibility.known = known
-	// In a project, the caller's role in the project covers its whole wiki.
-	if _, ok := projectScopeFrom(ctx); ok || a.authService == nil {
+	// In a namespace, the caller's role in the namespace covers its whole wiki.
+	if _, ok := namespaceScopeFrom(ctx); ok || a.authService == nil {
 		return visibility, nil
 	}
 	user, ok := auth.UserFromContext(ctx)
@@ -116,20 +116,20 @@ func (a *API) noWorkspaceWikiVisibility(ctx context.Context) (wikiWorkspaceVisib
 }
 
 // wikiPointReadVisibility returns the pages a read of one page may return.
-// In a project, the caller's role in the project covers its whole wiki, so a
+// In a namespace, the caller's role in the namespace covers its whole wiki, so a
 // page of a v2 workspace reads by its path, as it lists.
 func (a *API) wikiPointReadVisibility(ctx context.Context) (wikiWorkspaceVisibility, error) {
-	if _, ok := projectScopeFrom(ctx); ok {
+	if _, ok := namespaceScopeFrom(ctx); ok {
 		return wikiWorkspaceVisibility{all: true}, nil
 	}
 	return a.noWorkspaceWikiVisibility(ctx)
 }
 
-// wikiPageMutationPath validates the path of a page to write. In a project,
-// the caller's role in the project covers its whole wiki, so a page of a v2
+// wikiPageMutationPath validates the path of a page to write. In a namespace,
+// the caller's role in the namespace covers its whole wiki, so a page of a v2
 // workspace is written by its path.
 func (a *API) wikiPageMutationPath(ctx context.Context, path string) (string, error) {
-	if _, inProject := projectScopeFrom(ctx); !inProject {
+	if _, inNamespace := namespaceScopeFrom(ctx); !inNamespace {
 		known, err := a.knownWikiWorkspaceNames(ctx, a.workspaceStore != nil)
 		if err != nil {
 			return "", err

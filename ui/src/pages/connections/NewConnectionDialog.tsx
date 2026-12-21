@@ -34,7 +34,10 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useIsAdmin } from '@/contexts/AuthContext';
-import { useProjectLabel, useRequestProject } from '@/contexts/ProjectContext';
+import {
+  useNamespaceLabel,
+  useRequestNamespace,
+} from '@/contexts/NamespaceContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -202,7 +205,7 @@ function clientFileType(text: string): OAuthClientType | null {
 }
 
 /**
- * Adds a connection to the current project: the provider gallery, then the
+ * Adds a connection to the current namespace: the provider gallery, then the
  * Google wizard's Services, Agents, and OAuth app steps, the OAuth2 wizard's
  * OAuth app and connection steps, the MCP wizard's one step, whose client
  * the server discovers as it creates the connection, or the model wizard's
@@ -213,7 +216,7 @@ function clientFileType(text: string): OAuthClientType | null {
  * mcp connection holds its credential and has its tools listed. With
  * onShared, an admin may also create a shared key and share it, after
  * which the dialog closes and hands onShared its name and whether the
- * project got a connection on it.
+ * namespace got a connection on it.
  */
 export function NewConnectionDialog({
   existing,
@@ -224,7 +227,7 @@ export function NewConnectionDialog({
   onCreated,
   onShared,
 }: {
-  /** The names of the project's connections, which a new one cannot take. */
+  /** The names of the namespace's connections, which a new one cannot take. */
   existing: string[];
   /** Whether the gallery offers provider; every provider by default. */
   offers?: (provider: ConnectionProviderName) => boolean;
@@ -241,7 +244,7 @@ export function NewConnectionDialog({
   onShared?: (shared: { name: string; here: boolean }) => void;
 }): React.ReactElement {
   const { ts } = useI18n();
-  const projectLabel = useProjectLabel();
+  const namespaceLabel = useNamespaceLabel();
   const client = useClient();
   const [step, setStep] = useState<Step>('gallery');
   const [name, setName] = useState('');
@@ -258,13 +261,13 @@ export function NewConnectionDialog({
   // The model key stays in its field, out of any state, until it is sent.
   const keyRef = useRef<HTMLInputElement>(null);
   const [keyEntered, setKeyEntered] = useState(false);
-  // The project of the connections that the dialog adds, as Share names it.
-  const here = useRequestProject();
-  // Until the person picks, a shared key goes to this project alone.
+  // The namespace of the connections that the dialog adds, as Share names it.
+  const here = useRequestNamespace();
+  // Until the person picks, a shared key goes to this namespace alone.
   const [pickedTarget, setShareTarget] = useState<ShareTarget | null>(null);
   const shareTarget = pickedTarget ?? {
     all: false,
-    projects: here ? [here] : [],
+    namespaces: here ? [here] : [],
   };
   // A shared key that the dialog created and has not yet shared, which a
   // retry shares rather than creating it again.
@@ -326,7 +329,7 @@ export function NewConnectionDialog({
     (preset) => chosen[preset.name]
   );
   const nameValid = NAME_PATTERN.test(name);
-  // A shared key may skip this project, so only Share refuses its name.
+  // A shared key may skip this namespace, so only Share refuses its name.
   const taken = !sharing && existing.includes(name);
   // A client credentials connection has its token once created, a model
   // connection its key, and a static mcp connection its credential, so no
@@ -560,8 +563,8 @@ export function NewConnectionDialog({
                     : ts('Connect Google Workspace')}
           </DialogTitle>
           <DialogDescription>
-            {ts('The connection belongs to project {project}.', {
-              project: projectLabel,
+            {ts('The connection belongs to namespace {namespace}.', {
+              namespace: namespaceLabel,
             })}
           </DialogDescription>
         </DialogHeader>

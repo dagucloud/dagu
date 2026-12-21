@@ -8,15 +8,15 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 )
 
-// Key identifies a connection. A name is unique in its project.
+// Key identifies a connection. A name is unique in its namespace.
 type Key struct {
-	// Project is the project, as the registry spells it, that owns the
+	// Namespace is the namespace, as the registry spells it, that owns the
 	// connection. It is empty for the notification connection.
-	Project string
-	Name    string
+	Namespace string
+	Name      string
 }
 
 // NotificationName is the name of the notification connection, the one
@@ -24,7 +24,7 @@ type Key struct {
 const NotificationName = "notifications"
 
 // NotificationKey returns the key of the notification connection, which
-// belongs to no project.
+// belongs to no namespace.
 func NotificationKey() Key {
 	return Key{Name: NotificationName}
 }
@@ -35,11 +35,11 @@ type Connection struct {
 	// ID tells a connection apart from an earlier one with the same Key.
 	// The store assigns it when the connection is created.
 	ID string
-	// Project is the project, as the registry spells it, that owns the
+	// Namespace is the namespace, as the registry spells it, that owns the
 	// connection. It is empty for the notification connection.
-	Project  string
-	Name     string
-	Provider Provider
+	Namespace string
+	Name      string
+	Provider  Provider
 	// App is the ID of the App that holds the client, or the shared key of a
 	// model connection. It is empty for a model connection with its own key
 	// or none, and for a static mcp connection.
@@ -113,7 +113,7 @@ var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 // Key returns the key that identifies c.
 func (c *Connection) Key() Key {
-	return Key{Project: c.Project, Name: c.Name}
+	return Key{Namespace: c.Namespace, Name: c.Name}
 }
 
 // Validate reports whether the connection can be stored. A reserved holder
@@ -240,11 +240,11 @@ func (c *Connection) validateResource() error {
 }
 
 // Validate reports whether k names a connection, failing with ErrInvalid
-// when it does not. Its project is empty or a valid project name.
+// when it does not. Its namespace is empty or a valid namespace name.
 func (k Key) Validate() error {
-	if k.Project != "" && k.Project != project.DefaultName {
-		if err := project.ValidateName(k.Project); err != nil {
-			return invalidf("project: %v", err)
+	if k.Namespace != "" && k.Namespace != namespace.DefaultName {
+		if err := namespace.ValidateName(k.Namespace); err != nil {
+			return invalidf("namespace: %v", err)
 		}
 	}
 	return ValidateName(k.Name)

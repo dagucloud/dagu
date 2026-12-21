@@ -18,7 +18,7 @@ import (
 )
 
 // toolsNeedDeveloper explains a connection read without tools.
-const toolsNeedDeveloper = "Listing a connection's tools needs developer or above in its project."
+const toolsNeedDeveloper = "Listing a connection's tools needs developer or above in its namespace."
 
 // textReplacement is one mention of connections and the text that takes
 // its place while connections are off.
@@ -38,8 +38,8 @@ var withoutConnectionSchema = []textReplacement{
 var withoutConnectionText = []textReplacement{
 	{"node inventories, connections, and reference resources", "node inventories, and reference resources"},
 	{"nodes, node, inventories, connections, and connection.", "nodes, node, and inventories."},
-	{"DAG name, node name, connection name, or reference topic name. Required for dag, dag_spec, dag_profile, run, run_logs, step_log, foreach_items, foreach_item, node, and connection.", "DAG name, node name, or reference topic name. Required for dag, dag_spec, dag_profile, run, run_logs, step_log, foreach_items, foreach_item, and node."},
-	{"Forbidden for references, dags, runs, nodes, inventories, and connections.", "Forbidden for references, dags, runs, nodes, and inventories."},
+	{"DAG name, node name, connection name, or reference topic name. Required for dag, dag_spec, dag_profile, run, diagnose, run_logs, step_log, foreach_items, foreach_item, node, and connection.", "DAG name, node name, or reference topic name. Required for dag, dag_spec, dag_profile, run, diagnose, run_logs, step_log, foreach_items, foreach_item, and node."},
+	{"Forbidden for references, dags, runs, upgrade, nodes, inventories, and connections.", "Forbidden for references, dags, runs, upgrade, nodes, and inventories."},
 	{"foreach_items, nodes, and connections.\n", "foreach_items, and nodes.\n"},
 }
 
@@ -52,15 +52,15 @@ func (svc *Service) connectionsEnabled() bool {
 }
 
 // referenceText returns ref's text, without its connection text while
-// connections are off, and with the project rules while calls name
-// projects.
+// connections are off, and with the namespace rules while calls name
+// namespaces.
 func (svc *Service) referenceText(ref referenceResource) string {
 	text := ref.text
 	if !svc.connectionsEnabled() {
 		text = withoutConnections(text)
 	}
-	if svc.projectsEnabled() && referencesTools(ref.topic) {
-		text += projectsReferenceText
+	if svc.namespacesEnabled() && referencesTools(ref.topic) {
+		text += namespacesReferenceText
 	}
 	return text
 }
@@ -87,11 +87,11 @@ func replaceAll(text string, replacements []textReplacement) string {
 // connectionView is what dagu_read shows of a connection: never a token,
 // client secret, or key.
 type connectionView struct {
-	Name     string                         `json:"name"`
-	Project  string                         `json:"project"`
-	Provider daguapi.ConnectionProviderName `json:"provider"`
-	Account  string                         `json:"account,omitempty"`
-	Services []daguapi.ConnectionService    `json:"services"`
+	Name      string                         `json:"name"`
+	Namespace string                         `json:"namespace"`
+	Provider  daguapi.ConnectionProviderName `json:"provider"`
+	Account   string                         `json:"account,omitempty"`
+	Services  []daguapi.ConnectionService    `json:"services"`
 	// BoundHosts and Resource tell where a step may send the token, for a
 	// with.url beside with.connection.
 	BoundHosts   []string                 `json:"boundHosts"`
@@ -104,7 +104,7 @@ type connectionView struct {
 	ToolsOmitted string                         `json:"toolsOmitted,omitempty"`
 }
 
-// listConnections returns one page of the connections of the project, as
+// listConnections returns one page of the connections of the namespace, as
 // the Connections page lists them. Without page and perPage it returns the
 // first page at the API's default size, so a read never reads every
 // connection's status.
@@ -180,7 +180,7 @@ func connectionReadError(target string, err error) error {
 func toConnectionView(conn daguapi.Connection) connectionView {
 	view := connectionView{
 		Name:       conn.Name,
-		Project:    conn.Project,
+		Namespace:  conn.Namespace,
 		Provider:   conn.Provider,
 		Services:   conn.Services,
 		BoundHosts: conn.BoundHosts,

@@ -43,7 +43,7 @@ type cluster struct {
 	home string
 }
 
-// newCluster keeps the home outside the project directory, which is the
+// newCluster keeps the home outside the namespace directory, which is the
 // DAG directory: a DAG directory must not contain state.
 func newCluster(t *testing.T) *cluster {
 	t.Helper()

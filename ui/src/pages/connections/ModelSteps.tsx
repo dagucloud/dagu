@@ -283,7 +283,7 @@ export function ModelConnectionStep({
                     grant: SHARED_KEY,
                     label: ts('Shared key'),
                     description: ts(
-                      'One key that several projects use: each one you share it with gets a connection of this name.'
+                      'One key that several namespaces use: each one you share it with gets a connection of this name.'
                     ),
                   },
                 ]

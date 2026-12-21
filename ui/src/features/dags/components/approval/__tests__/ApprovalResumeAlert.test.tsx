@@ -67,10 +67,10 @@ describe('ApprovalResumeAlert', () => {
     expect(screen.getByRole('button', { name: 'Retry resume' })).toBeEnabled();
   });
 
-  it.each(['project', 'server'])(
+  it.each(['namespace', 'server'])(
     'respects %s execution permission',
     (permission) => {
-      if (permission === 'project')
+      if (permission === 'namespace')
         vi.mocked(useCanExecute).mockReturnValue(false);
       else
         vi.mocked(useConfig).mockReturnValue({

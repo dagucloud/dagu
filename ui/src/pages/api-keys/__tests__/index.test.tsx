@@ -14,16 +14,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   APIKeyAllowedSurfaces,
   APIKeyAttributionClass,
-  ProjectState,
+  NamespaceState,
+  ServiceAccountManager,
   UserRole,
   type components,
 } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import {
-  ProjectContext,
-  type ProjectContextValue,
-} from '@/contexts/ProjectContext';
+  NamespaceContext,
+  type NamespaceContextValue,
+} from '@/contexts/NamespaceContext';
 import APIKeysPage from '..';
 import { APIKeyFormModal } from '../APIKeyFormModal';
 import { accessDraftOf, accessError } from '../keyForm';
@@ -148,22 +149,22 @@ function makeAPIKey(id: string): APIKey {
   };
 }
 
-const NO_PROJECTS: ProjectContextValue = {
-  projects: [],
+const NO_NAMESPACES: NamespaceContextValue = {
+  namespaces: [],
   loaded: false,
   error: null,
-  project: '',
-  selectProject: () => undefined,
+  namespace: '',
+  selectNamespace: () => undefined,
   refresh: () => undefined,
 };
 
 function renderPage({
   apiKeys,
-  projects = NO_PROJECTS,
+  namespaces = NO_NAMESPACES,
   authMode,
 }: {
   apiKeys: APIKey[];
-  projects?: ProjectContextValue;
+  namespaces?: NamespaceContextValue;
   authMode?: Config['authMode'];
 }) {
   const fetchMock = vi.fn().mockResolvedValue({
@@ -175,11 +176,11 @@ function renderPage({
   render(
     <ConfigContext.Provider value={makeConfig(authMode)}>
       <AppBarContext.Provider value={appBarValue}>
-        <ProjectContext.Provider value={projects}>
+        <NamespaceContext.Provider value={namespaces}>
           <MemoryRouter>
             <APIKeysPage />
           </MemoryRouter>
-        </ProjectContext.Provider>
+        </NamespaceContext.Provider>
       </AppBarContext.Provider>
     </ConfigContext.Provider>
   );
@@ -205,11 +206,11 @@ describe('APIKeysPage', () => {
    */
   async function openCreateAsManager() {
     auth.admin = false;
-    const project = (name: string, displayName: string, role: UserRole) => ({
+    const namespace = (name: string, displayName: string, role: UserRole) => ({
       name,
       displayName,
       createdAt: '2026-01-01T00:00:00Z',
-      state: ProjectState.active,
+      state: NamespaceState.active,
       role,
     });
     const { fetchMock } = renderPage({
@@ -217,20 +218,20 @@ describe('APIKeysPage', () => {
         {
           ...makeAPIKey('1'),
           role: undefined,
-          projectGrants: [{ project: 'weather', role: UserRole.operator }],
+          namespaceGrants: [{ namespace: 'weather', role: UserRole.operator }],
         },
       ],
-      projects: {
-        ...NO_PROJECTS,
+      namespaces: {
+        ...NO_NAMESPACES,
         loaded: true,
-        project: 'weather',
-        projects: [
-          project('weather', 'Weather', UserRole.manager),
-          project('infra', 'Infrastructure', UserRole.developer),
+        namespace: 'weather',
+        namespaces: [
+          namespace('weather', 'Weather', UserRole.manager),
+          namespace('infra', 'Infrastructure', UserRole.developer),
         ],
       },
     });
-    expect(await screen.findByText('Project roles only')).toBeVisible();
+    expect(await screen.findByText('Namespace roles only')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: /create api key/i }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Name'), {
@@ -307,6 +308,10 @@ describe('APIKeysPage', () => {
             createdAt: '2026-05-22T00:00:00Z',
             updatedAt: '2026-05-22T00:00:00Z',
           },
+          {
+            ...serviceAccount('sa-2', 'orqlet', UserRole.operator),
+            managedBy: ServiceAccountManager.config,
+          },
         ],
       },
       response: { ok: true, status: 200 },
@@ -326,7 +331,10 @@ describe('APIKeysPage', () => {
     );
     expect(within(dialog).queryByLabelText('Owner User ID')).toBeNull();
     await openAccountPicker(user, dialog);
-    await user.click(await screen.findByRole('option', { name: 'ci-bot' }));
+    const option = await screen.findByRole('option', { name: 'ci-bot' });
+    // The server configuration manages orqlet, which takes no new key.
+    expect(screen.queryByRole('option', { name: 'orqlet' })).toBeNull();
+    await user.click(option);
     expect(within(dialog).getByText('operator')).toBeVisible();
     fireEvent.change(within(dialog).getByLabelText('Name'), {
       target: { value: 'deploy' },
@@ -550,9 +558,9 @@ describe('APIKeysPage', () => {
     expect(client.PATCH).toHaveBeenCalledTimes(1);
   });
 
-  // A manager of a project who is not an admin manages the keys limited
-  // to the projects they manage.
-  it('lets a project manager create a key for the projects they manage', async () => {
+  // A manager of a namespace who is not an admin manages the keys limited
+  // to the namespaces they manage.
+  it('lets a namespace manager create a key for the namespaces they manage', async () => {
     const { dialog, fetchMock } = await openCreateAsManager();
 
     expect(within(dialog).getByLabelText('Server-wide role')).toBeDisabled();
@@ -561,14 +569,14 @@ describe('APIKeysPage', () => {
     ).not.toBeInTheDocument();
     const body = await createKey(dialog, fetchMock);
     expect(body).toMatchObject({
-      projectGrants: [{ project: 'weather', role: UserRole.viewer }],
+      namespaceGrants: [{ namespace: 'weather', role: UserRole.viewer }],
     });
     expect(body).not.toHaveProperty('role');
   });
 
   // The server lets a manager own only the user-owned keys they create, so
   // the dialog fills in the manager rather than ask for a user ID.
-  it('makes a project manager the owner of a user-owned key', async () => {
+  it('makes a namespace manager the owner of a user-owned key', async () => {
     const { dialog, fetchMock } = await openCreateAsManager();
 
     const owner = within(dialog).getByLabelText('Owner User ID');
@@ -600,11 +608,11 @@ describe('APIKeysPage', () => {
             selectedRemoteNode: node,
           }}
         >
-          <ProjectContext.Provider value={NO_PROJECTS}>
+          <NamespaceContext.Provider value={NO_NAMESPACES}>
             <MemoryRouter>
               <APIKeysPage />
             </MemoryRouter>
-          </ProjectContext.Provider>
+          </NamespaceContext.Provider>
         </AppBarContext.Provider>
       </ConfigContext.Provider>
     );
@@ -618,11 +626,11 @@ describe('APIKeysPage', () => {
 
   // When a user's key's effective access differs from its own, the row
   // shows the whole effective access: the server-wide role and every
-  // project the key reaches, each with the key's own role beside it where
+  // namespace the key reaches, each with the key's own role beside it where
   // the owner lowers it. Equal access is not marked.
   const OWNER_LIMIT = "Limited by the owner's access";
   const userKey = (
-    access: Pick<APIKey, 'role' | 'projectGrants'>,
+    access: Pick<APIKey, 'role' | 'namespaceGrants'>,
     effectiveAccess: APIKey['effectiveAccess']
   ): APIKey => ({
     ...makeAPIKey('user'),
@@ -640,30 +648,36 @@ describe('APIKeysPage', () => {
       shown: ['Server-wide role: developer → viewer'],
     },
     {
-      name: 'project grant',
+      name: 'namespace grant',
       key: userKey(
-        { projectGrants: [{ project: 'intraday', role: UserRole.developer }] },
-        { projectGrants: [{ project: 'intraday', role: UserRole.viewer }] }
+        {
+          namespaceGrants: [
+            { namespace: 'intraday', role: UserRole.developer },
+          ],
+        },
+        { namespaceGrants: [{ namespace: 'intraday', role: UserRole.viewer }] }
       ),
-      shown: ['Project intraday: developer → viewer'],
+      shown: ['Namespace intraday: developer → viewer'],
     },
     {
-      name: 'project grant the owner lacks',
+      name: 'namespace grant the owner lacks',
       key: userKey(
-        { projectGrants: [{ project: 'intraday', role: UserRole.operator }] },
+        {
+          namespaceGrants: [{ namespace: 'intraday', role: UserRole.operator }],
+        },
         {}
       ),
-      shown: ['No project roles'],
+      shown: ['No namespace roles'],
     },
     {
-      // The server-wide role becomes a grant on one project with the same
+      // The server-wide role becomes a grant on one namespace with the same
       // role, which the row still names.
-      name: 'server-wide role kept in one project',
+      name: 'server-wide role kept in one namespace',
       key: userKey(
         { role: UserRole.viewer },
-        { projectGrants: [{ project: 'intraday', role: UserRole.viewer }] }
+        { namespaceGrants: [{ namespace: 'intraday', role: UserRole.viewer }] }
       ),
-      shown: ['Project intraday: viewer'],
+      shown: ['Namespace intraday: viewer'],
     },
   ])('shows an owner limit of a $name', async ({ key, shown }) => {
     renderPage({ apiKeys: [key] });
@@ -818,7 +832,7 @@ describe('APIKeysPage', () => {
 
   it('does not mark a user key its owner does not limit', async () => {
     const access = {
-      projectGrants: [{ project: 'intraday', role: UserRole.operator }],
+      namespaceGrants: [{ namespace: 'intraday', role: UserRole.operator }],
     };
     renderPage({ apiKeys: [userKey(access, access)] });
 
@@ -827,28 +841,28 @@ describe('APIKeysPage', () => {
   });
 });
 
-// An edit that drops the last project grant needs a server-wide role, and an
+// An edit that drops the last namespace grant needs a server-wide role, and an
 // edit that leaves access as saved sends none, so needs no check.
 describe('accessError', () => {
   const saved = {
     role: UserRole.viewer,
-    projectGrants: [{ project: 'weather', role: UserRole.operator }],
+    namespaceGrants: [{ namespace: 'weather', role: UserRole.operator }],
   };
 
   it.each([
     ['keeps the server-wide role', saved, UserRole.viewer, null],
     ['leaves no role', saved, null, 'need a role'],
   ])(
-    'lets an edit drop the last project grant when it %s',
+    'lets an edit drop the last namespace grant when it %s',
     (_c, s, role, want) => {
       const draft = accessDraftOf(s, true);
-      draft.projectAccess = { role, grants: [] };
+      draft.namespaceAccess = { role, grants: [] };
       expect(accessError(draft, 'need a role', s)).toBe(want);
     }
   );
 
   it('needs no role for an edit that changes no access', () => {
-    const roleless = { projectGrants: [] };
+    const roleless = { namespaceGrants: [] };
     const draft = accessDraftOf(roleless, true);
     expect(accessError(draft, 'need a role', roleless)).toBeNull();
   });

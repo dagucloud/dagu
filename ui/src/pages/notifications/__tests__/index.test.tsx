@@ -154,7 +154,7 @@ function renderRulesPage(
         ...extraChannels,
       ],
     },
-    '/notification-routes/project': {
+    '/notification-routes/namespace': {
       enabled: true,
       routes: [
         {
@@ -227,7 +227,7 @@ describe('NotificationsPage', () => {
         Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
     expect(
-      screen.getByText('Set the rules of the selected project.')
+      screen.getByText('Set the rules of the selected namespace.')
     ).toBeVisible();
     expect(
       screen.getByText(
@@ -776,7 +776,7 @@ describe('Notification connection', () => {
   };
   const connection = {
     name: 'notifications',
-    project: '',
+    namespace: '',
     provider: 'oauth2',
     app: 'app-1',
     grant: 'authorization_code',
@@ -1085,7 +1085,7 @@ describe('NotificationRulesPage', () => {
     const { changeNode } = renderRulesPage();
     const loaded = mocks.useQuery.getMockImplementation()!;
     mocks.useQuery.mockImplementation((path: string, init: object) =>
-      path === '/notification-routes/project'
+      path === '/notification-routes/namespace'
         ? { error: { message: 'Rules are unavailable' }, isLoading: false }
         : loaded(path, init)
     );
@@ -1144,7 +1144,7 @@ describe('NotificationRulesPage', () => {
     );
   });
 
-  // Only admins change channels, which serve every project, so a project
+  // Only admins change channels, which serve every namespace, so a namespace
   // developer edits rules without channel controls.
   it('leaves channel controls to admins', async () => {
     mocks.canChangeChannels = false;
@@ -1169,18 +1169,18 @@ describe('NotificationRulesPage', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('reports the project rules saved', async () => {
+  it('reports the namespace rules saved', async () => {
     const user = userEvent.setup();
     renderRulesPage();
 
     expect(
       screen.getByText(
-        'Choose where the default project sends workflow updates, and when.'
+        'Choose where the default namespace sends workflow updates, and when.'
       )
     ).toBeVisible();
     await user.click(screen.getByRole('checkbox', { name: 'Failed' }));
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
-    expect(await screen.findByText('Project rules saved')).toBeVisible();
+    expect(await screen.findByText('Namespace rules saved')).toBeVisible();
   });
 
   it('adds a route for an unused channel', async () => {
@@ -1280,7 +1280,7 @@ describe('NotificationRulesPage', () => {
 
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(mocks.client.PUT).toHaveBeenCalledWith(
-      '/notification-routes/project',
+      '/notification-routes/namespace',
       {
         params: { query: { remoteNode: 'local' } },
         body: {

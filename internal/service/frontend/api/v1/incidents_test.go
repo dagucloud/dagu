@@ -51,7 +51,7 @@ func TestIncidentManagement_AcceptsExistingLicenseWithoutFeatureClaim(t *testing
 // Providers are server-wide: only admins change or test them, and a
 // developer sees a provider's name and type, never its credentials or a
 // preview of them.
-func TestIncidentManagement_ProjectsAdminOnlyProviders(t *testing.T) {
+func TestIncidentManagement_NamespacesAdminOnlyProviders(t *testing.T) {
 	t.Parallel()
 
 	server := setupWebhookTestServer(t)
@@ -133,7 +133,7 @@ func TestIncidentManagement_ProviderTestErrors(t *testing.T) {
 	assert.Contains(t, *resp.Result.Error, "secret-token")
 }
 
-func TestIncidentManagement_ProjectAndDAGPolicySets(t *testing.T) {
+func TestIncidentManagement_NamespaceAndDAGPolicySets(t *testing.T) {
 	t.Parallel()
 
 	server := test.SetupServer(t,
@@ -160,7 +160,7 @@ func TestIncidentManagement_ProjectAndDAGPolicySets(t *testing.T) {
 	messageTemplate := "Dagu DAG {{dag.name}} failed"
 	descriptionTemplate := "Run {{run.id}} failed\n{{run.link}}"
 	dedupKeyTemplate := "dagu:{{workspace}}:{{dag.name}}"
-	globalResp := server.Client().Put("/api/v1/incident-policies/project", api.IncidentPolicySetInput{
+	globalResp := server.Client().Put("/api/v1/incident-policies/namespace", api.IncidentPolicySetInput{
 		Enabled: true,
 		Policies: []api.IncidentPolicyInput{{
 			Id:                  new("global-policy"),
@@ -178,7 +178,7 @@ func TestIncidentManagement_ProjectAndDAGPolicySets(t *testing.T) {
 	require.Len(t, globalSet.Policies, 1)
 	assert.Equal(t, "global-policy", globalSet.Policies[0].Id)
 	assert.True(t, globalSet.Policies[0].ResolveOnRecovery)
-	// The project's routing has no scope and no parent to inherit, and a
+	// The namespace's routing has no scope and no parent to inherit, and a
 	// route shows no deprecated dedup key template.
 	var globalJSON map[string]any
 	globalResp.Unmarshal(t, &globalJSON)

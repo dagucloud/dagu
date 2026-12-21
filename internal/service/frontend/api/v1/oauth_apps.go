@@ -17,7 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 )
 
 var errOAuthAppNotFound = &Error{
@@ -229,8 +229,8 @@ func (a *API) DeleteOAuthApp(ctx context.Context, request api.DeleteOAuthAppRequ
 		}
 		return nil, &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: fmt.Sprintf("Shared key %q is in use. Try again", app.Name)}
 	}
-	if errors.Is(err, project.ErrLifecycleBusy) {
-		return nil, projectError(err)
+	if errors.Is(err, namespace.ErrLifecycleBusy) {
+		return nil, namespaceError(err)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to delete OAuth app: %w", err)
@@ -273,7 +273,7 @@ func (a *API) requireAppUnused(ctx context.Context, app *connection.App, action 
 
 // requireOAuthAppRead allows those who may change the notification
 // settings, developer or above, and those who manage connections in some
-// project.
+// namespace.
 func (a *API) requireOAuthAppRead(ctx context.Context) error {
 	if a.connectionStore == nil || a.connectEngine == nil {
 		return errConnectionsUnavailable
@@ -282,7 +282,7 @@ func (a *API) requireOAuthAppRead(ctx context.Context) error {
 		return err
 	}
 	user, _ := auth.UserFromContext(ctx)
-	for _, grant := range user.ProjectGrants {
+	for _, grant := range user.NamespaceGrants {
 		if grant.Role.CanManageAudit() {
 			return nil
 		}
@@ -383,13 +383,13 @@ func toAppEndpoints(e *connection.Endpoints) *api.OAuthAppEndpoints {
 	}
 }
 
-// connectionLabel names conn with its project, since names repeat across
-// projects.
+// connectionLabel names conn with its namespace, since names repeat across
+// namespaces.
 func connectionLabel(conn *connection.Connection) string {
-	if conn.Project == "" {
+	if conn.Namespace == "" {
 		return conn.Name + " (notifications)"
 	}
-	return conn.Project + "/" + conn.Name
+	return conn.Namespace + "/" + conn.Name
 }
 
 func oauthAppAuditDetails(app *connection.App, secretChanged bool) map[string]any {

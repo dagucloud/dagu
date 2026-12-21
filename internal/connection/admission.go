@@ -17,18 +17,18 @@ import (
 // experimental_connections switch is off.
 var ErrDisabled = errors.New("connections are not enabled; set experimental_connections: true to use them")
 
-// Admit checks that a run in project may use the connection named name
+// Admit checks that a run in namespace may use the connection named name
 // from consumers, calling servers through it as MCP servers and sending its
 // token to origins, each a URL or its scheme and host. It fails with an
-// error that names the connection when the project has no such connection,
-// or when Connection.Admit fails. A run in no project has no connection.
-func Admit(ctx context.Context, store Store, project, name string, consumers []Consumer, servers, origins []string) error {
-	if project == "" {
+// error that names the connection when the namespace has no such connection,
+// or when Connection.Admit fails. A run in no namespace has no connection.
+func Admit(ctx context.Context, store Store, namespace, name string, consumers []Consumer, servers, origins []string) error {
+	if namespace == "" {
 		return fmt.Errorf("%w: %q", ErrNotFound, name)
 	}
-	conn, err := store.Get(ctx, Key{Project: project, Name: name})
+	conn, err := store.Get(ctx, Key{Namespace: namespace, Name: name})
 	if errors.Is(err, ErrNotFound) {
-		return fmt.Errorf("%w: %q in project %q", ErrNotFound, name, project)
+		return fmt.Errorf("%w: %q in namespace %q", ErrNotFound, name, namespace)
 	}
 	if err != nil {
 		return fmt.Errorf("connection %q: %w", name, err)

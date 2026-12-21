@@ -43,23 +43,23 @@ export const messages = {
     'common.confirm': 'Confirm',
     'common.copy': 'Copy',
     'common.reset': 'Reset',
-    'common.project': 'Project',
-    'common.newProject': 'New project…',
-    'common.manageProjects': 'Manage projects',
-    'common.projectsFailed': 'Projects failed to load: {message}',
-    'common.noProjects':
-      'You have no role in any project. Ask an administrator for one.',
-    'common.projectNotFound':
-      'Project "{project}" does not exist, or you have no role in it.',
+    'common.namespace': 'Namespace',
+    'common.newNamespace': 'New namespace…',
+    'common.manageNamespaces': 'Manage namespaces',
+    'common.namespacesFailed': 'Namespaces failed to load: {message}',
+    'common.noNamespaces':
+      'You have no role in any namespace. Ask an administrator for one.',
+    'common.namespaceNotFound':
+      'Namespace "{namespace}" does not exist, or you have no role in it.',
     'common.serverWideRole': 'Server-wide role',
-    'common.serverWideRoleHint': 'Applies to every project.',
-    'common.noServerWideRole': 'None, project roles only',
-    'common.projectRolesOnly': 'Project roles only',
-    'common.projectRoles': 'Project roles',
-    'common.noProjectRoles': 'No role in a single project.',
+    'common.serverWideRoleHint': 'Applies to every namespace.',
+    'common.noServerWideRole': 'None, namespace roles only',
+    'common.namespaceRolesOnly': 'Namespace roles only',
+    'common.namespaceRoles': 'Namespace roles',
+    'common.noNamespaceRoles': 'No role in a single namespace.',
     'common.needRole':
-      'Choose a server-wide role or a role in at least one project.',
-    'common.runsInOtherProjects': 'Runs in other projects: {count}',
+      'Choose a server-wide role or a role in at least one namespace.',
+    'common.runsInOtherNamespaces': 'Runs in other namespaces: {count}',
     'common.pagination': 'pagination',
     'common.goToPreviousPage': 'Go to previous page',
     'common.goToNextPage': 'Go to next page',
@@ -121,7 +121,7 @@ export const messages = {
     'navigation.users': 'Users',
     'navigation.apiKeys': 'API Keys',
     'navigation.serviceAccounts': 'Service Accounts',
-    'navigation.projects': 'Projects',
+    'navigation.namespaces': 'Namespaces',
     'navigation.migrationReport': 'Migration report',
     'navigation.library': 'Library',
     'navigation.skills': 'Skills',
@@ -162,8 +162,8 @@ export const messages = {
       'License, Dagu Cloud connection, monitoring, and remote MCP.',
     'administration.security': 'Security',
     'administration.usersDescription': 'Manage accounts and roles.',
-    'administration.projectsDescription':
-      'Create and delete projects, and change their display names.',
+    'administration.namespacesDescription':
+      'Create and delete namespaces, and change their display names.',
     'administration.apiKeysDescription': 'Issue access tokens for automation.',
     'administration.serviceAccountsDescription':
       'Give automation its own identity, access, and keys.',
@@ -252,20 +252,21 @@ export const messages = {
     'common.confirm': '确认',
     'common.copy': '复制',
     'common.reset': '重置',
-    'common.project': '项目',
-    'common.newProject': '新建项目…',
-    'common.manageProjects': '管理项目',
-    'common.projectsFailed': '项目加载失败：{message}',
-    'common.noProjects': '您在任何项目中都没有角色。请向管理员申请。',
-    'common.projectNotFound': '项目“{project}”不存在，或您在其中没有角色。',
+    'common.namespace': '命名空间',
+    'common.newNamespace': '新建命名空间…',
+    'common.manageNamespaces': '管理命名空间',
+    'common.namespacesFailed': '命名空间加载失败：{message}',
+    'common.noNamespaces': '您在任何命名空间中都没有角色。请向管理员申请。',
+    'common.namespaceNotFound':
+      '命名空间“{namespace}”不存在，或您在其中没有角色。',
     'common.serverWideRole': '服务器级角色',
-    'common.serverWideRoleHint': '适用于所有项目。',
-    'common.noServerWideRole': '无，仅项目角色',
-    'common.projectRolesOnly': '仅项目角色',
-    'common.projectRoles': '项目角色',
-    'common.noProjectRoles': '没有单个项目中的角色。',
-    'common.needRole': '请选择服务器级角色，或至少一个项目中的角色。',
-    'common.runsInOtherProjects': '其他项目中的运行：{count}',
+    'common.serverWideRoleHint': '适用于所有命名空间。',
+    'common.noServerWideRole': '无，仅命名空间角色',
+    'common.namespaceRolesOnly': '仅命名空间角色',
+    'common.namespaceRoles': '命名空间角色',
+    'common.noNamespaceRoles': '没有单个命名空间中的角色。',
+    'common.needRole': '请选择服务器级角色，或至少一个命名空间中的角色。',
+    'common.runsInOtherNamespaces': '其他命名空间中的运行：{count}',
     'common.pagination': '分页',
     'common.goToPreviousPage': '转到上一页',
     'common.goToNextPage': '转到下一页',
@@ -325,7 +326,7 @@ export const messages = {
     'navigation.users': '用户',
     'navigation.apiKeys': 'API 密钥',
     'navigation.serviceAccounts': '服务账号',
-    'navigation.projects': '项目',
+    'navigation.namespaces': '命名空间',
     'navigation.migrationReport': '迁移报告',
     'navigation.library': '工作流库',
     'navigation.skills': '技能',
@@ -362,7 +363,8 @@ export const messages = {
     'home.licenseDescription': '许可证、Dagu Cloud 连接、监控和远程 MCP。',
     'administration.security': '安全',
     'administration.usersDescription': '管理账户和角色。',
-    'administration.projectsDescription': '创建和删除项目，并更改其显示名称。',
+    'administration.namespacesDescription':
+      '创建和删除命名空间，并更改其显示名称。',
     'administration.apiKeysDescription': '为自动化签发访问令牌。',
     'administration.serviceAccountsDescription':
       '为自动化提供独立的身份、权限和密钥。',
@@ -449,23 +451,23 @@ export const messages = {
     'common.confirm': '確認',
     'common.copy': 'コピー',
     'common.reset': 'リセット',
-    'common.project': 'プロジェクト',
-    'common.newProject': '新しいプロジェクト…',
-    'common.manageProjects': 'プロジェクトを管理',
-    'common.projectsFailed': 'プロジェクトを読み込めませんでした: {message}',
-    'common.noProjects':
-      'どのプロジェクトにもロールがありません。管理者に依頼してください。',
-    'common.projectNotFound':
-      'プロジェクト「{project}」は存在しないか、そこでのロールがありません。',
+    'common.namespace': '名前空間',
+    'common.newNamespace': '新しい名前空間…',
+    'common.manageNamespaces': '名前空間を管理',
+    'common.namespacesFailed': '名前空間を読み込めませんでした: {message}',
+    'common.noNamespaces':
+      'どの名前空間にもロールがありません。管理者に依頼してください。',
+    'common.namespaceNotFound':
+      '名前空間「{namespace}」は存在しないか、そこでのロールがありません。',
     'common.serverWideRole': 'サーバー全体のロール',
-    'common.serverWideRoleHint': 'すべてのプロジェクトに適用されます。',
-    'common.noServerWideRole': 'なし（プロジェクトのロールのみ）',
-    'common.projectRolesOnly': 'プロジェクトのロールのみ',
-    'common.projectRoles': 'プロジェクトのロール',
-    'common.noProjectRoles': '個別のプロジェクトでのロールはありません。',
+    'common.serverWideRoleHint': 'すべての名前空間に適用されます。',
+    'common.noServerWideRole': 'なし（名前空間のロールのみ）',
+    'common.namespaceRolesOnly': '名前空間のロールのみ',
+    'common.namespaceRoles': '名前空間のロール',
+    'common.noNamespaceRoles': '個別の名前空間でのロールはありません。',
     'common.needRole':
-      'サーバー全体のロールか、少なくとも1つのプロジェクトでのロールを選んでください。',
-    'common.runsInOtherProjects': 'ほかのプロジェクトの実行: {count}',
+      'サーバー全体のロールか、少なくとも1つの名前空間でのロールを選んでください。',
+    'common.runsInOtherNamespaces': 'ほかの名前空間の実行: {count}',
     'common.pagination': 'ページネーション',
     'common.goToPreviousPage': '前のページへ移動',
     'common.goToNextPage': '次のページへ移動',
@@ -527,7 +529,7 @@ export const messages = {
     'navigation.users': 'ユーザー',
     'navigation.apiKeys': 'API キー',
     'navigation.serviceAccounts': 'サービスアカウント',
-    'navigation.projects': 'プロジェクト',
+    'navigation.namespaces': '名前空間',
     'navigation.migrationReport': '移行レポート',
     'navigation.library': 'ライブラリ',
     'navigation.skills': 'スキル',
@@ -566,8 +568,8 @@ export const messages = {
       'ライセンス、Dagu Cloud との接続、監視、リモート MCP。',
     'administration.security': 'セキュリティ',
     'administration.usersDescription': 'アカウントとロールを管理します。',
-    'administration.projectsDescription':
-      'プロジェクトを作成・削除し、表示名を変更します。',
+    'administration.namespacesDescription':
+      '名前空間を作成・削除し、表示名を変更します。',
     'administration.apiKeysDescription':
       '自動化用のアクセストークンを発行します。',
     'administration.serviceAccountsDescription':
@@ -657,23 +659,24 @@ export const messages = {
     'common.confirm': 'Bestätigen',
     'common.copy': 'Kopieren',
     'common.reset': 'Zurücksetzen',
-    'common.project': 'Projekt',
-    'common.newProject': 'Neues Projekt…',
-    'common.manageProjects': 'Projekte verwalten',
-    'common.projectsFailed': 'Projekte konnten nicht geladen werden: {message}',
-    'common.noProjects':
-      'Sie haben in keinem Projekt eine Rolle. Bitten Sie einen Administrator darum.',
-    'common.projectNotFound':
-      'Das Projekt „{project}“ existiert nicht, oder Sie haben darin keine Rolle.',
+    'common.namespace': 'Namespace',
+    'common.newNamespace': 'Neuer Namespace…',
+    'common.manageNamespaces': 'Namespaces verwalten',
+    'common.namespacesFailed':
+      'Namespaces konnten nicht geladen werden: {message}',
+    'common.noNamespaces':
+      'Sie haben in keinem Namespace eine Rolle. Bitten Sie einen Administrator darum.',
+    'common.namespaceNotFound':
+      'Der Namespace „{namespace}“ existiert nicht, oder Sie haben darin keine Rolle.',
     'common.serverWideRole': 'Serverweite Rolle',
-    'common.serverWideRoleHint': 'Gilt für jedes Projekt.',
-    'common.noServerWideRole': 'Keine, nur Projektrollen',
-    'common.projectRolesOnly': 'Nur Projektrollen',
-    'common.projectRoles': 'Projektrollen',
-    'common.noProjectRoles': 'Keine Rolle in einem einzelnen Projekt.',
+    'common.serverWideRoleHint': 'Gilt für jeden Namespace.',
+    'common.noServerWideRole': 'Keine, nur Namespace-Rollen',
+    'common.namespaceRolesOnly': 'Nur Namespace-Rollen',
+    'common.namespaceRoles': 'Namespace-Rollen',
+    'common.noNamespaceRoles': 'Keine Rolle in einem einzelnen Namespace.',
     'common.needRole':
-      'Wählen Sie eine serverweite Rolle oder eine Rolle in mindestens einem Projekt.',
-    'common.runsInOtherProjects': 'Läufe in anderen Projekten: {count}',
+      'Wählen Sie eine serverweite Rolle oder eine Rolle in mindestens einem Namespace.',
+    'common.runsInOtherNamespaces': 'Läufe in anderen Namespaces: {count}',
     'common.pagination': 'Seitenauswahl',
     'common.goToPreviousPage': 'Zur vorherigen Seite',
     'common.goToNextPage': 'Zur nächsten Seite',
@@ -736,7 +739,7 @@ export const messages = {
     'navigation.users': 'Benutzer',
     'navigation.apiKeys': 'API-Schlüssel',
     'navigation.serviceAccounts': 'Dienstkonten',
-    'navigation.projects': 'Projekte',
+    'navigation.namespaces': 'Namespaces',
     'navigation.migrationReport': 'Migrationsbericht',
     'navigation.library': 'Bibliothek',
     'navigation.skills': 'Skills',
@@ -778,8 +781,8 @@ export const messages = {
       'Lizenz, Verbindung zu Dagu Cloud, Überwachung und Remote-MCP.',
     'administration.security': 'Sicherheit',
     'administration.usersDescription': 'Konten und Rollen verwalten.',
-    'administration.projectsDescription':
-      'Projekte anlegen und löschen und ihre Anzeigenamen ändern.',
+    'administration.namespacesDescription':
+      'Namespaces anlegen und löschen und ihre Anzeigenamen ändern.',
     'administration.apiKeysDescription':
       'Zugriffstoken für Automatisierung ausstellen.',
     'administration.serviceAccountsDescription':
@@ -869,25 +872,26 @@ export const messages = {
     'common.confirm': 'Confirmer',
     'common.copy': 'Copier',
     'common.reset': 'Réinitialiser',
-    'common.project': 'Projet',
-    'common.newProject': 'Nouveau projet…',
-    'common.manageProjects': 'Gérer les projets',
-    'common.projectsFailed':
-      'Impossible de charger les projets\u00a0: {message}',
-    'common.noProjects':
-      'Vous n’avez de rôle dans aucun projet. Demandez-en un à un administrateur.',
-    'common.projectNotFound':
-      'Le projet «\u00a0{project}\u00a0» n’existe pas, ou vous n’y avez aucun rôle.',
+    'common.namespace': 'Espace de noms',
+    'common.newNamespace': 'Nouvel espace de noms…',
+    'common.manageNamespaces': 'Gérer les espaces de noms',
+    'common.namespacesFailed':
+      'Impossible de charger les espaces de noms\u00a0: {message}',
+    'common.noNamespaces':
+      'Vous n’avez de rôle dans aucun espace de noms. Demandez-en un à un administrateur.',
+    'common.namespaceNotFound':
+      'L’espace de noms «\u00a0{namespace}\u00a0» n’existe pas, ou vous n’y avez aucun rôle.',
     'common.serverWideRole': 'Rôle sur tout le serveur',
-    'common.serverWideRoleHint': 'S’applique à chaque projet.',
-    'common.noServerWideRole': 'Aucun, rôles de projet seulement',
-    'common.projectRolesOnly': 'Rôles de projet seulement',
-    'common.projectRoles': 'Rôles de projet',
-    'common.noProjectRoles': 'Aucun rôle dans un projet en particulier.',
+    'common.serverWideRoleHint': 'S’applique à chaque espace de noms.',
+    'common.noServerWideRole': 'Aucun, rôles d’espace de noms seulement',
+    'common.namespaceRolesOnly': 'Rôles d’espace de noms seulement',
+    'common.namespaceRoles': 'Rôles d’espace de noms',
+    'common.noNamespaceRoles':
+      'Aucun rôle dans un espace de noms en particulier.',
     'common.needRole':
-      'Choisissez un rôle sur tout le serveur ou un rôle dans au moins un projet.',
-    'common.runsInOtherProjects':
-      'Exécutions dans d’autres projets\u00a0: {count}',
+      'Choisissez un rôle sur tout le serveur ou un rôle dans au moins un espace de noms.',
+    'common.runsInOtherNamespaces':
+      'Exécutions dans d’autres espaces de noms\u00a0: {count}',
     'common.pagination': 'pagination',
     'common.goToPreviousPage': 'Aller à la page précédente',
     'common.goToNextPage': 'Aller à la page suivante',
@@ -950,7 +954,7 @@ export const messages = {
     'navigation.users': 'Utilisateurs',
     'navigation.apiKeys': 'Clés d’API',
     'navigation.serviceAccounts': 'Comptes de service',
-    'navigation.projects': 'Projets',
+    'navigation.namespaces': 'Espaces de noms',
     'navigation.migrationReport': 'Rapport de migration',
     'navigation.library': 'Bibliothèque',
     'navigation.skills': 'Compétences',
@@ -998,8 +1002,8 @@ export const messages = {
       'Licence, connexion à Dagu Cloud, supervision et MCP distant.',
     'administration.security': 'Sécurité',
     'administration.usersDescription': 'Gérer les comptes et les rôles.',
-    'administration.projectsDescription':
-      'Créer et supprimer des projets, et modifier leur nom d’affichage.',
+    'administration.namespacesDescription':
+      'Créer et supprimer des espaces de noms, et modifier leur nom d’affichage.',
     'administration.apiKeysDescription':
       'Émettre des jetons d’accès pour l’automatisation.',
     'administration.serviceAccountsDescription':

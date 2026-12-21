@@ -214,7 +214,7 @@ func newCloudFixture(t *testing.T) (*fixture, *connection.Connection) {
 		t.Error("a cloud-held connection asked an OAuth token endpoint")
 	})
 	conn, err := f.store.Create(context.Background(), &connection.Connection{
-		Project:      "ops",
+		Namespace:    "ops",
 		Name:         "github-acme",
 		Provider:     connection.ProviderGitHub,
 		Holder:       connection.HolderCloud,

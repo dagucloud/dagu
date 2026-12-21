@@ -258,7 +258,7 @@ function routeFetch(input: RequestInfo | URL, init?: RequestInit) {
   if (url === `/api/v1/notification-channels${q}`) {
     return json({ channels: [] });
   }
-  if (url === `/api/v1/notification-routes/project${q}`) {
+  if (url === `/api/v1/notification-routes/namespace${q}`) {
     return json({
       enabled: true,
       routes: [],
@@ -413,7 +413,7 @@ describe('WorkflowTabsPanel', () => {
     await user.click(tab('Notifications'));
     expect(await screen.findByText('Workflow notifications')).toBeVisible();
     expect(
-      (await screen.findAllByText(/project rules/)).length
+      (await screen.findAllByText(/namespace rules/)).length
     ).toBeGreaterThan(0);
 
     await user.click(tab('Incidents'));

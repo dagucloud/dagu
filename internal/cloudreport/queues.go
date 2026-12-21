@@ -14,7 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 )
 
@@ -39,11 +39,11 @@ const (
 // tells. A report whose read of the queues or of the runs in progress
 // fails leaves the queues out, rather than send counts that are short.
 //
-// When the reporter lists projects, Store holds the queues config.yaml
-// defines, which every project shares, and Shared names them. Each
-// project's own queues and its runs on the server's processes come from the
-// project (Project.Queues and Project.Procs), and its queued runs are read
-// through Project.Runs; Procs and Runs are not used.
+// When the reporter lists namespaces, Store holds the queues config.yaml
+// defines, which every namespace shares, and Shared names them. Each
+// namespace's own queues and its runs on the server's processes come from the
+// namespace (Namespace.Queues and Namespace.Procs), and its queued runs are read
+// through Namespace.Runs; Procs and Runs are not used.
 type Queues struct {
 	// Store sums up the queues that hold queued runs, and reads a queue's
 	// next run in line.
@@ -60,9 +60,9 @@ type Queues struct {
 	// Shared names the queues config.yaml defines.
 	Shared []string
 
-	// projects lists the projects, or is nil for reports of protocol 2.
+	// namespaces lists the namespaces, or is nil for reports of protocol 2.
 	// Reports set it from the reporter.
-	projects func() ([]Project, bool)
+	namespaces func() ([]Namespace, bool)
 }
 
 // QueueStore sums up the queues that hold queued runs and reads a queued
@@ -92,15 +92,15 @@ type RunFinder interface {
 // how many may run at once, when the next run in line was queued, and,
 // when the server knows, why it cannot start.
 type queueHealth struct {
-	// Project is the project whose own queue it is, and zero for a queue
+	// Namespace is the namespace whose own queue it is, and zero for a queue
 	// config.yaml defines or in a report of protocol 2.
-	Project       reportedProject `json:"project,omitzero"`
-	Name          string          `json:"name"`
-	Queued        int             `json:"queued"`
-	Running       int             `json:"running"`
-	MaxActive     int             `json:"max_active"`
-	NextQueuedAt  string          `json:"next_queued_at,omitempty"`
-	BlockedReason string          `json:"blocked_reason,omitempty"`
+	Namespace     reportedNamespace `json:"namespace,omitzero"`
+	Name          string            `json:"name"`
+	Queued        int               `json:"queued"`
+	Running       int               `json:"running"`
+	MaxActive     int               `json:"max_active"`
+	NextQueuedAt  string            `json:"next_queued_at,omitempty"`
+	BlockedReason string            `json:"blocked_reason,omitempty"`
 
 	// next is the next run in line, by its item ID and when it was queued.
 	next   string
@@ -117,10 +117,10 @@ type queueRead struct {
 }
 
 // queueKey identifies a queue in a read: by its name, and by the ID of the
-// project whose own queue it is, empty for any other.
-type queueKey struct{ project, name string }
+// namespace whose own queue it is, empty for any other.
+type queueKey struct{ namespace, name string }
 
-func (h *queueHealth) key() queueKey { return queueKey{project: h.Project.ID, name: h.Name} }
+func (h *queueHealth) key() queueKey { return queueKey{namespace: h.Namespace.ID, name: h.Name} }
 
 // reasonChecks are, by queue, why its next run waited when a read last
 // asked, when it asked, and that run's item ID.
@@ -135,7 +135,7 @@ type reasonCheck struct {
 // read lists the queues that hold queued or running runs as of now, up to
 // maxQueues, in the order queueRank gives, and counts them all. checks are
 // what earlier reads asked of why queues' next runs wait. It returns false
-// when the projects, the queues, or the runs in progress cannot be read.
+// when the namespaces, the queues, or the runs in progress cannot be read.
 func (q Queues) read(ctx context.Context, now time.Time, checks reasonChecks) (queueRead, bool) {
 	lines, ok := q.lines()
 	if !ok {
@@ -145,7 +145,7 @@ func (q Queues) read(ctx context.Context, now time.Time, checks reasonChecks) (q
 	add := func(key queueKey) *queueHealth {
 		h, ok := byKey[key]
 		if !ok {
-			h = &queueHealth{Project: lines.project(key.project), Name: key.name, MaxActive: q.capacity(key.name)}
+			h = &queueHealth{Namespace: lines.namespace(key.namespace), Name: key.name, MaxActive: q.capacity(key.name)}
 			byKey[key] = h
 		}
 		return h
@@ -157,10 +157,10 @@ func (q Queues) read(ctx context.Context, now time.Time, checks reasonChecks) (q
 			return queueRead{}, false
 		}
 		for _, s := range summaries {
-			if src.project != "" && lines.shares(s.Name) {
+			if src.namespace != "" && lines.shares(s.Name) {
 				continue
 			}
-			h := add(queueKey{project: src.project, name: s.Name})
+			h := add(queueKey{namespace: src.namespace, name: s.Name})
 			h.Queued, h.next, h.nextAt = s.Queued, s.Next, s.NextQueuedAt
 			if !s.NextQueuedAt.IsZero() {
 				h.NextQueuedAt = formatTime(s.NextQueuedAt)
@@ -187,54 +187,54 @@ func (q Queues) read(ctx context.Context, now time.Time, checks reasonChecks) (q
 			cmp.Compare(queueRank(a), queueRank(b)),
 			compareWaiting(a.nextAt, b.nextAt),
 			cmp.Compare(a.Name, b.Name),
-			cmp.Compare(a.Project.Name, b.Project.Name),
+			cmp.Compare(a.Namespace.Name, b.Namespace.Name),
 		)
 	})
 	total := len(queues)
 	return queueRead{queues: queues[:min(total, maxQueues)], total: total, at: now, checks: checks}, true
 }
 
-// queueLines is what one read lists: the queues every project shares and
-// each project's own, or the server's queues when projects is nil.
+// queueLines is what one read lists: the queues every namespace shares and
+// each namespace's own, or the server's queues when namespaces is nil.
 type queueLines struct {
 	Queues
-	// projects are the projects by ID, and scopes their IDs by the project
+	// namespaces are the namespaces by ID, and scopes their IDs by the namespace
 	// ID their runs' leases and queued items carry. Both are nil while
-	// Queues.projects is.
-	projects map[string]Project
-	scopes   map[string]string
-	shared   map[string]struct{}
+	// Queues.namespaces is.
+	namespaces map[string]Namespace
+	scopes     map[string]string
+	shared     map[string]struct{}
 }
 
-// queueSource is a store of queues and the ID of the project whose own
+// queueSource is a store of queues and the ID of the namespace whose own
 // queues it holds, empty for any other.
 type queueSource struct {
-	project string
-	store   QueueStore
+	namespace string
+	store     QueueStore
 }
 
 // procSource lists the runs in progress on the server's processes of the
-// project that scope names.
+// namespace that scope names.
 type procSource struct {
 	scope string
 	procs ProcLister
 }
 
-// lines returns what a read lists, and false when the projects are not
+// lines returns what a read lists, and false when the namespaces are not
 // known.
 func (q Queues) lines() (queueLines, bool) {
 	lines := queueLines{Queues: q}
-	if q.projects == nil {
+	if q.namespaces == nil {
 		return lines, true
 	}
-	projects, ok := q.projects()
+	namespaces, ok := q.namespaces()
 	if !ok {
 		return queueLines{}, false
 	}
-	lines.projects = make(map[string]Project, len(projects))
-	lines.scopes = make(map[string]string, len(projects))
-	for _, p := range projects {
-		lines.projects[p.ID] = p
+	lines.namespaces = make(map[string]Namespace, len(namespaces))
+	lines.scopes = make(map[string]string, len(namespaces))
+	for _, p := range namespaces {
+		lines.namespaces[p.ID] = p
 		lines.scopes[scopeID(p)] = p.ID
 	}
 	lines.shared = make(map[string]struct{}, len(q.Shared))
@@ -244,24 +244,24 @@ func (q Queues) lines() (queueLines, bool) {
 	return lines, true
 }
 
-// scopeID is the project ID that p's runs' leases and queued items carry:
-// empty for the default project.
-func scopeID(p Project) string {
-	if p.Name == project.DefaultName {
+// scopeID is the namespace ID that p's runs' leases and queued items carry:
+// empty for the default namespace.
+func scopeID(p Namespace) string {
+	if p.Name == namespace.DefaultName {
 		return ""
 	}
 	return p.ID
 }
 
-func (l queueLines) project(id string) reportedProject {
-	p, ok := l.projects[id]
+func (l queueLines) namespace(id string) reportedNamespace {
+	p, ok := l.namespaces[id]
 	if !ok {
-		return reportedProject{}
+		return reportedNamespace{}
 	}
-	return reportedProject{ID: p.ID, Name: p.Name, DisplayName: p.DisplayName}
+	return reportedNamespace{ID: p.ID, Name: p.Name, DisplayName: p.DisplayName}
 }
 
-// shares reports whether every project shares the queue called name.
+// shares reports whether every namespace shares the queue called name.
 func (l queueLines) shares(name string) bool {
 	_, ok := l.shared[name]
 	return ok
@@ -270,23 +270,23 @@ func (l queueLines) shares(name string) bool {
 // stores returns the stores of the queues listed.
 func (l queueLines) stores() []queueSource {
 	stores := []queueSource{{store: l.Store}}
-	for _, p := range l.projects {
+	for _, p := range l.namespaces {
 		if p.Queues != nil {
-			stores = append(stores, queueSource{project: p.ID, store: p.Queues})
+			stores = append(stores, queueSource{namespace: p.ID, store: p.Queues})
 		}
 	}
 	return stores
 }
 
 func (l queueLines) procs() []procSource {
-	if l.projects == nil {
+	if l.namespaces == nil {
 		if l.Procs == nil {
 			return nil
 		}
 		return []procSource{{procs: l.Procs}}
 	}
 	var procs []procSource
-	for _, p := range l.projects {
+	for _, p := range l.namespaces {
 		if p.Procs != nil {
 			procs = append(procs, procSource{scope: scopeID(p), procs: p.Procs})
 		}
@@ -294,11 +294,11 @@ func (l queueLines) procs() []procSource {
 	return procs
 }
 
-// owner returns the ID of the project whose own queue name is, for a run of
-// the project that scope names: empty without projects or for a queue
-// every project shares, and false for a project not listed.
+// owner returns the ID of the namespace whose own queue name is, for a run of
+// the namespace that scope names: empty without namespaces or for a queue
+// every namespace shares, and false for a namespace not listed.
 func (l queueLines) owner(scope, name string) (string, bool) {
-	if l.projects == nil || l.shares(name) {
+	if l.namespaces == nil || l.shares(name) {
 		return "", true
 	}
 	id, ok := l.scopes[scope]
@@ -323,7 +323,7 @@ func (l queueLines) running(ctx context.Context, now time.Time) (map[queueKey]in
 		}
 		for name, runs := range alive {
 			owner, _ := l.owner(src.scope, name)
-			counts[queueKey{project: owner, name: name}] += len(runs)
+			counts[queueKey{namespace: owner, name: name}] += len(runs)
 			for _, run := range runs {
 				counted[runKey{scope: src.scope, run: run}] = struct{}{}
 			}
@@ -337,14 +337,14 @@ func (l queueLines) running(ctx context.Context, now time.Time) (map[queueKey]in
 		}
 		// Leases are kept per attempt, so a run can hold more than one.
 		for _, lease := range leases {
-			key := runKey{scope: lease.Project.ID, run: lease.DAGRun}
+			key := runKey{scope: lease.Namespace.ID, run: lease.DAGRun}
 			if _, seen := counted[key]; seen || !lease.IsFresh(now, dagrun.DefaultStaleLeaseThreshold) {
 				continue
 			}
 			counted[key] = struct{}{}
 			name := cmp.Or(lease.QueueName, lease.DAGRun.Name)
-			if owner, ok := l.owner(lease.Project.ID, name); ok {
-				counts[queueKey{project: owner, name: name}]++
+			if owner, ok := l.owner(lease.Namespace.ID, name); ok {
+				counts[queueKey{namespace: owner, name: name}]++
 			}
 		}
 	}
@@ -360,7 +360,7 @@ func (l queueLines) running(ctx context.Context, now time.Time) (map[queueKey]in
 // earlier reads asked of the queues still waiting.
 func (l queueLines) explain(ctx context.Context, queues []queueHealth, now time.Time, prev reasonChecks) reasonChecks {
 	checks := make(reasonChecks)
-	if l.projects == nil && l.Runs == nil {
+	if l.namespaces == nil && l.Runs == nil {
 		return checks
 	}
 	var waiting []*queueHealth
@@ -382,7 +382,7 @@ func (l queueLines) explain(ctx context.Context, queues []queueHealth, now time.
 	}
 	slices.SortFunc(waiting, func(a, b *queueHealth) int {
 		return cmp.Or(askedAt(a).Compare(askedAt(b)), a.nextAt.Compare(b.nextAt), cmp.Compare(a.Name, b.Name),
-			cmp.Compare(a.Project.Name, b.Project.Name))
+			cmp.Compare(a.Namespace.Name, b.Namespace.Name))
 	})
 	for i, h := range waiting {
 		if i < maxQueueReasons {
@@ -410,15 +410,15 @@ func (l queueLines) blockedReason(ctx context.Context, h *queueHealth) string {
 // is about the run its check names.
 func (l queueLines) readBlockedReason(ctx context.Context, h *queueHealth) (string, error) {
 	store := l.Store
-	if h.Project.ID != "" {
-		store = l.projects[h.Project.ID].Queues
+	if h.Namespace.ID != "" {
+		store = l.namespaces[h.Namespace.ID].Queues
 	}
 	item, err := store.GetByItemID(ctx, h.Name, h.next)
 	if err != nil {
 		return "", err
 	}
 	ref, err := item.Data()
-	runs := l.runsOf(h.Project.ID, item)
+	runs := l.runsOf(h.Namespace.ID, item)
 	if err != nil || ref == nil || runs == nil {
 		return "", err
 	}
@@ -434,22 +434,22 @@ func (l queueLines) readBlockedReason(ctx context.Context, h *queueHealth) (stri
 }
 
 // runsOf returns what reads the run of item, queued in the own queue of the
-// project with the given ID or, when it is empty, in a queue no single
-// project owns. It returns nil when nothing does.
-func (l queueLines) runsOf(projectID string, item queue.QueuedItemData) RunFinder {
-	if l.projects == nil {
+// namespace with the given ID or, when it is empty, in a queue no single
+// namespace owns. It returns nil when nothing does.
+func (l queueLines) runsOf(namespaceID string, item queue.QueuedItemData) RunFinder {
+	if l.namespaces == nil {
 		return l.Runs
 	}
-	if projectID == "" {
-		scoped, ok := item.(queue.ProjectItem)
+	if namespaceID == "" {
+		scoped, ok := item.(queue.NamespaceItem)
 		if !ok {
 			return nil
 		}
-		if projectID, ok = l.scopes[scoped.ProjectID()]; !ok {
+		if namespaceID, ok = l.scopes[scoped.NamespaceID()]; !ok {
 			return nil
 		}
 	}
-	return l.projects[projectID].Runs
+	return l.namespaces[namespaceID].Runs
 }
 
 // workerBlockReason is the reason a run's conditions give for why it cannot

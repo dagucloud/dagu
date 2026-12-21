@@ -34,7 +34,7 @@ func secretResolveCommand() *cobra.Command {
 	return NewCommand(&cobra.Command{
 		Use:   "resolve <ref>",
 		Short: "Print a secret's plaintext value",
-		Long: `Print the current plaintext value of a secret of the addressed project,
+		Long: `Print the current plaintext value of a secret of the addressed namespace,
 resolved the same way as a DAG's secrets entry with that ref.
 
 The value is written to stdout exactly, without a trailing newline. When
@@ -50,7 +50,7 @@ value is not printed if the entry cannot be written.`,
 		if secrets == nil {
 			return fmt.Errorf("secret store is not configured")
 		}
-		sec, value, err := secret.NewProjectReferenceResolver(secrets).
+		sec, value, err := secret.NewNamespaceReferenceResolver(secrets).
 			ReadReference(ctx, secretref.Ref{Ref: ref})
 		if err != nil {
 			return fmt.Errorf("failed to resolve secret %q: %w", ref, err)
@@ -88,6 +88,6 @@ func auditSecretResolve(ctx *Context, secrets secret.Store, sec *secret.Secret) 
 	entry.Source = "cli"
 	entry.ResourceType = "secret"
 	entry.ResourceID = sec.ID
-	entry.ProjectID, entry.Project = ctx.project.ID, ctx.project.Name
+	entry.NamespaceID, entry.Namespace = ctx.namespace.ID, ctx.namespace.Name
 	return auditStore.Append(ctx, entry)
 }

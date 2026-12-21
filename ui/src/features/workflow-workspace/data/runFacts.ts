@@ -87,25 +87,31 @@ function isAgentWaiting(node: ApiNode): boolean {
 export const NO_WAITING: WaitingCounts = {
   approvals: 0,
   humanTasks: 0,
+  chats: 0,
   agent: 0,
   firstWaitingStep: null,
 };
 
-/** Approvals and human tasks as getManualActionState, plus agent sessions that wait. */
+/**
+ * Approvals, human tasks, and chats as getManualActionState, plus agent
+ * sessions that wait.
+ */
 export function waitingCounts(details: ApiDAGRunDetails | null): WaitingCounts {
   if (!details) return NO_WAITING;
-  const { waitingApprovalNodes, waitingHumanTaskNodes } =
+  const { waitingApprovalNodes, waitingHumanTaskNodes, waitingChatNodes } =
     getManualActionState(details);
   const waitingAgentNodes = (details.nodes ?? []).filter(isAgentWaiting);
   const waitingNodes = new Set<ApiNode>([
     ...waitingApprovalNodes,
     ...waitingHumanTaskNodes,
+    ...waitingChatNodes,
     ...waitingAgentNodes,
   ]);
   const first = (details.nodes ?? []).find((node) => waitingNodes.has(node));
   return {
     approvals: waitingApprovalNodes.length,
     humanTasks: waitingHumanTaskNodes.length,
+    chats: waitingChatNodes.length,
     agent: waitingAgentNodes.length,
     firstWaitingStep: first?.step.name ?? null,
   };

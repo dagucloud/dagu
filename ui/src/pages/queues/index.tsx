@@ -132,9 +132,7 @@ function Queues() {
   // name of the DAG. A server older than the queue field leaves it out.
   const filteredServiceDAGs = React.useMemo(() => {
     const search = searchText.toLowerCase();
-    return serviceDAGs.filter((dag) =>
-      dag.name.toLowerCase().includes(search)
-    );
+    return serviceDAGs.filter((dag) => dag.name.toLowerCase().includes(search));
   }, [serviceDAGs, searchText]);
   // The count includes the queues of service DAGs that the page draws as idle.
   const totalQueues =
@@ -154,7 +152,9 @@ function Queues() {
         <div className="space-y-2 text-center">
           <Layers className="mx-auto h-12 w-12 text-muted-foreground" />
           <p className="text-sm text-muted-foreground">
-            {errorData?.message || <I18nText text={"Failed to load queue information"} />}
+            {errorData?.message || (
+              <I18nText text={'Failed to load queue information'} />
+            )}
           </p>
         </div>
       </div>
@@ -164,27 +164,31 @@ function Queues() {
   return (
     <div className="flex h-full flex-col gap-4 overflow-hidden">
       <div className="flex flex-col gap-1">
-        <Title><I18nText text={"Queues"} /></Title>
+        <Title>
+          <I18nText text={'Queues'} />
+        </Title>
         <p className="text-sm text-muted-foreground">
-          <I18nText text={"Concurrency limits and backlog for each queue."} />
+          <I18nText text={'Concurrency limits and backlog for each queue.'} />
         </p>
       </div>
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="relative w-full max-w-sm">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <I18nProps><Input
-            type="text"
-            placeholder="Search queues..."
-            value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
-            className="h-9 pl-9 text-sm"
-          /></I18nProps>
+          <I18nProps>
+            <Input
+              type="text"
+              placeholder="Search queues..."
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              className="h-9 pl-9 text-sm"
+            />
+          </I18nProps>
         </div>
         <div className="flex items-center gap-2">
           {hiddenTotal > 0 && (
             <span className="text-xs text-muted-foreground">
-              {t('common.runsInOtherProjects', { count: hiddenTotal })}
+              {t('common.runsInOtherNamespaces', { count: hiddenTotal })}
             </span>
           )}
           {data?.queues && (

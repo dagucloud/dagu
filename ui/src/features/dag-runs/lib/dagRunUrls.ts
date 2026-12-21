@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { PROJECT_PARAM, projectLink } from '@/lib/project';
+import { linkedNamespace, namespaceLink } from '@/lib/namespace';
 
 type DAGRunPageURLInput = {
   rootDAGRunName: string;
@@ -213,7 +213,7 @@ const LEGACY_RUN_TAB_DOCK: Readonly<Record<string, string>> = {
  * The workflow page URL for a link to the removed run page
  * /dag-runs/:name/:dagRunId. A sub-run link (?subDAGRunId with the root run
  * in ?dagRunId and ?dagRunName) opens its root run with the sub-run in
- * ?subRun, and ?step is a step of the sub-run. remoteNode and project stay;
+ * ?subRun, and ?step is a step of the sub-run. remoteNode and namespace stay;
  * the old ?tab becomes ?dock.
  */
 export function legacyRunPageRedirectURL(
@@ -238,8 +238,8 @@ export function legacyRunPageRedirectURL(
     step: search.get('step') || undefined,
     dock: (tab && LEGACY_RUN_TAB_DOCK[tab]) || undefined,
   });
-  // A link that names a project opens the run in it.
-  return projectLink(url, search.get(PROJECT_PARAM)?.trim() || '');
+  // A link that names a namespace opens the run in it.
+  return namespaceLink(url, linkedNamespace(search)?.trim() || '');
 }
 
 type RunningTaskLike = {

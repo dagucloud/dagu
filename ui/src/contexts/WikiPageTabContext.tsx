@@ -66,9 +66,14 @@ type StoredWikiPageTab = Omit<WikiPageTab, 'wikiPagePath'> & {
   workspace?: string | null;
 };
 
-/** Tabs that v2 stored for its workspace selections. */
+/** Tabs that earlier releases stored for this wiki. */
 interface PreviousWikiTabStorage {
-  /** The keys of the selections that showed this wiki's pages. */
+  /**
+   * Keys under which a release with namespaces as an option kept these
+   * same tabs, read in order before the keys of v2's selections.
+   */
+  namespaceKeys?: string[];
+  /** The keys of v2's workspace selections that showed this wiki's pages. */
   keys: string[];
   /** Workspace whose tabs belong here; null keeps the tabs of no workspace. */
   workspace: string | null;
@@ -107,7 +112,12 @@ function readStoredTabState(
   try {
     const legacyKey = legacyStorageKey(storageKey);
     const current = localStorage.getItem(storageKey);
-    const own = current ?? (legacyKey ? localStorage.getItem(legacyKey) : null);
+    const own =
+      current ??
+      [legacyKey, ...(previous?.namespaceKeys ?? [])]
+        .map((key) => (key ? localStorage.getItem(key) : null))
+        .find((stored) => stored !== null) ??
+      null;
     const normalized = own
       ? normalizeTabState(JSON.parse(own) as StoredTabState)
       : previous
@@ -161,7 +171,7 @@ function readPreviousTabState(
 
 // keepWorkspaceTabs keeps the tabs of state that v2 opened in workspace,
 // with their drafts and unsaved marks. A tab of another workspace names a
-// page that has moved to that workspace's project.
+// page that has moved to that workspace's namespace.
 function keepWorkspaceTabs(
   state: StoredTabState,
   workspace: string | null
@@ -239,7 +249,7 @@ export function WikiPageTabProvider({
 }: {
   children: React.ReactNode;
   storageKey?: string;
-  /** Where v2 stored these tabs; read while storageKey holds none. */
+  /** Where earlier releases stored these tabs; read while storageKey holds none. */
   previous?: PreviousWikiTabStorage;
 }) {
   const { setHasUnsavedChanges } = useUnsavedChanges();

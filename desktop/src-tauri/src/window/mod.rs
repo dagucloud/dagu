@@ -19,6 +19,8 @@
 //! This module also runs the app: the window, the tray and Settings of
 //! [`crate::tray`], and the startup of [`crate::startup`].
 
+#[cfg(target_os = "macos")]
+pub(crate) mod activation;
 mod downloads;
 mod http;
 #[cfg_attr(unix, path = "os_unix.rs")]
@@ -188,6 +190,7 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             tray::settings::set_schedules_paused,
             tray::settings::save_port,
             tray::settings::save_coordinator,
+            tray::settings::save_open_links_without_asking,
             tray::settings::show_peer_token,
             tray::settings::show_browser_password,
             tray::settings::change_browser_password,
@@ -292,22 +295,22 @@ pub(crate) fn show(app: &AppHandle) {
     }
 }
 
-/// Shows the page of the run dag_run_id of the DAG name of the project in
+/// Shows the page of the run dag_run_id of the DAG name of the namespace in
 /// the window of Dagu, at its approval with approval. The link names the
-/// project, so that the UI opens the run there whichever project the user
+/// namespace, so that the UI opens the run there whichever namespace the user
 /// chose.
 pub(crate) fn show_run(
     app: &AppHandle,
-    project: &str,
+    namespace: &str,
     name: &str,
     dag_run_id: &str,
     approval: bool,
 ) {
     let mut page = format!(
-        "/dag-runs/{}/{}?project={}&remoteNode={RUN_NODE}",
+        "/dag-runs/{}/{}?namespace={}&remoteNode={RUN_NODE}",
         utf8_percent_encode(name, PATH_SEGMENT),
         utf8_percent_encode(dag_run_id, PATH_SEGMENT),
-        utf8_percent_encode(project, NON_ALPHANUMERIC)
+        utf8_percent_encode(namespace, NON_ALPHANUMERIC)
     );
     if approval {
         page.push_str(&format!("&tab={APPROVAL_TAB}"));
@@ -316,7 +319,7 @@ pub(crate) fn show_run(
 }
 
 /// Shows the activity of Dagu, which lists the runs that need the user, in
-/// the project that the user last chose.
+/// the namespace that the user last chose.
 pub(crate) fn show_activity(app: &AppHandle) {
     // The overview at / opens the tab the user last chose, which may not
     // list runs.
@@ -377,9 +380,7 @@ pub(crate) fn present(
     };
     // Restore the Dock, app switcher and menu before requesting focus.
     #[cfg(target_os = "macos")]
-    window
-        .app_handle()
-        .set_activation_policy(tauri::ActivationPolicy::Regular)?;
+    window.run_on_main_thread(activation::regular)?;
     let _ = window.unminimize();
     let _ = window.show();
     let _ = window.set_focus();

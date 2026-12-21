@@ -16,9 +16,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	notificationmodel "github.com/dagucloud/dagu/v2/internal/notification"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
@@ -94,7 +94,7 @@ func TestNotificationChannels_CommandChannelRequiresAdmin(t *testing.T) {
 // Channels are server-wide: only admins change or test them, and a
 // developer sees a channel's name and type, never its URL or a preview of
 // it.
-func TestNotificationChannels_ProjectsAdminOnly(t *testing.T) {
+func TestNotificationChannels_NamespacesAdminOnly(t *testing.T) {
 	t.Parallel()
 
 	server := setupWebhookTestServer(t)
@@ -190,7 +190,7 @@ func TestDAGNotifications_HideChannelErrors(t *testing.T) {
 			AllowPrivateNetwork: new(true),
 		},
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &channel)
-	server.Client().Put("/api/v1/notification-routes/project", api.NotificationRouteSetInput{
+	server.Client().Put("/api/v1/notification-routes/namespace", api.NotificationRouteSetInput{
 		Enabled: true,
 		Routes:  []api.NotificationRouteInput{{ChannelId: channel.Id, Enabled: true}},
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
@@ -439,7 +439,7 @@ func TestNotificationRoutes_AvailableWithoutLicense(t *testing.T) {
 	t.Parallel()
 
 	server := test.SetupServer(t)
-	resp := server.Client().Get("/api/v1/notification-routes/project").
+	resp := server.Client().Get("/api/v1/notification-routes/namespace").
 		ExpectStatus(http.StatusOK).Send(t)
 
 	var result api.NotificationRouteSet
@@ -447,7 +447,7 @@ func TestNotificationRoutes_AvailableWithoutLicense(t *testing.T) {
 	assert.True(t, result.Enabled)
 }
 
-func TestNotificationRoutes_ProjectRouteSet(t *testing.T) {
+func TestNotificationRoutes_NamespaceRouteSet(t *testing.T) {
 	t.Parallel()
 
 	server := test.SetupServer(t)
@@ -463,7 +463,7 @@ func TestNotificationRoutes_ProjectRouteSet(t *testing.T) {
 	var channel api.NotificationChannel
 	channelResp.Unmarshal(t, &channel)
 
-	globalResp := server.Client().Put("/api/v1/notification-routes/project", api.NotificationRouteSetInput{
+	globalResp := server.Client().Put("/api/v1/notification-routes/namespace", api.NotificationRouteSetInput{
 		Enabled: true,
 		Routes: []api.NotificationRouteInput{{
 			Id:        new("global-route"),
@@ -477,7 +477,7 @@ func TestNotificationRoutes_ProjectRouteSet(t *testing.T) {
 	}).ExpectStatus(http.StatusOK).Send(t)
 	var globalRoutes api.NotificationRouteSet
 	globalResp.Unmarshal(t, &globalRoutes)
-	// The project's routes have no scope and nothing to inherit.
+	// The namespace's routes have no scope and nothing to inherit.
 	var globalJSON map[string]any
 	globalResp.Unmarshal(t, &globalJSON)
 	assert.NotContains(t, globalJSON, "scope")
@@ -752,9 +752,9 @@ func TestDAGNotifications_SubscriptionUpdatesWithoutLicense(t *testing.T) {
 func seedReusableNotificationSubscription(t *testing.T, server test.Server, dagName string) notificationmodel.Store {
 	t.Helper()
 
-	projectSettings, err := persisfile.NewProjectSettings(server.Config, persisfile.NewServerStores(server.Config), project.DefaultName)
+	namespaceSettings, err := persisfile.NewNamespaceSettings(server.Config, persisfile.NewServerStores(server.Config), namespace.DefaultName)
 	require.NoError(t, err)
-	store, err := projectSettings.NotificationStore()
+	store, err := namespaceSettings.NotificationStore()
 	require.NoError(t, err)
 
 	channel, err := notificationmodel.NormalizeChannel(&notificationmodel.Channel{

@@ -225,7 +225,7 @@ func read[T any](path string) (map[string]T, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read replay cache: %w", err)
 	}
-	if err := json.Unmarshal(data, &entries); err != nil {
+	if err := json.Unmarshal(data, &entries); err != nil || entries == nil {
 		return map[string]T{}, nil
 	}
 	return entries, nil

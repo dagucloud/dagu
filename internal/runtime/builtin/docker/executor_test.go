@@ -4,11 +4,19 @@
 package docker
 
 import (
+	"bytes"
 	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/moby/moby/api/types/container"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -88,4 +96,65 @@ func TestNewDocker_SelectsDaemonHostFromServiceEnv(t *testing.T) {
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), ContainerRuntimeEnv)
 	})
+}
+
+func TestDockerExecutor_KillBeforeRunCancelsImmediately(t *testing.T) {
+	t.Parallel()
+
+	var dialed atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		dialed.Store(true)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	step := ir.Step{Name: "early-kill", Commands: []ir.CommandEntry{{Command: "echo", Args: []string{"hi"}}}}
+	ctx := runtime.WithEnv(context.Background(), runtime.NewEnv(context.Background(), step))
+	cli := &Client{cfg: &Config{Container: &container.Config{}}, cli: newFakeDaemonSDK(t, server), containerID: "cid-1"}
+	ctx = WithContainerClient(ctx, cli)
+
+	exec := &docker{step: step, stdout: &bytes.Buffer{}, stderr: &bytes.Buffer{}}
+	require.NoError(t, exec.Kill(syscall.SIGTERM))
+
+	err := exec.Run(ctx)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.False(t, dialed.Load(), "Run must not dial daemon after early Kill")
+}
+
+// Kill runs on another goroutine and may land at any point of Run. Each one
+// must end Run with context.Canceled, and the race detector checks the state
+// Kill shares with Run.
+func TestDockerExecutor_KillDuringRun(t *testing.T) {
+	t.Parallel()
+
+	// The daemon answers no request, so only Kill can end Run.
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, req *http.Request) {
+		select {
+		case <-req.Context().Done():
+		case <-release:
+		}
+	}))
+	defer server.Close()
+	defer close(release)
+
+	cfg, err := LoadConfigFromMap(map[string]any{"image": "alpine", "platform": "linux/amd64", "pull": "never"}, nil)
+	require.NoError(t, err)
+	cfg.DaemonHost = "tcp://" + strings.TrimPrefix(server.URL, "http://")
+
+	step := ir.Step{Name: "kill-during-run", Commands: []ir.CommandEntry{{Command: "true"}}}
+	ctx := runtime.NewContextForTest(context.Background(), &ir.DAG{Name: "dag", MaxCleanUpTime: time.Minute}, "run-1", "test.log")
+	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+	exec := &docker{cfg: cfg, step: step, stdout: &bytes.Buffer{}, stderr: &bytes.Buffer{}}
+
+	runErr := make(chan error, 1)
+	go func() { runErr <- exec.Run(ctx) }()
+	require.NoError(t, exec.Kill(syscall.SIGTERM))
+
+	select {
+	case err := <-runErr:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after Kill")
+	}
 }

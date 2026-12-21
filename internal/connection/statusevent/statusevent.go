@@ -38,7 +38,7 @@ type Config struct {
 	// connections.
 	Store func() (connection.Store, error)
 	// Events returns the service that receives the event of a change made
-	// to the connections that owner holds: owner is the project of the
+	// to the connections that owner holds: owner is the namespace of the
 	// changed connection's key, or "" for the change of an app or of the
 	// notification connection. Nil, or a nil service, records no event.
 	Events func(owner string) *eventstore.Service
@@ -94,7 +94,7 @@ func (r *Recorder) events(change broker.StatusChange) *eventstore.Service {
 	if r.cfg.Events == nil {
 		return nil
 	}
-	owner := change.Connection.Project
+	owner := change.Connection.Namespace
 	if change.AppTo != "" {
 		owner = ""
 	}
@@ -176,7 +176,7 @@ func (r *Recorder) audit(ctx context.Context, change broker.StatusChange, appNam
 	details := map[string]any{"app": change.App}
 	// An app's change names the connection whose refresh found it, if any.
 	if change.ConnectionID != "" {
-		details["project"] = change.Connection.Project
+		details["namespace"] = change.Connection.Namespace
 		details["name"] = change.Connection.Name
 		details["id"] = change.ConnectionID
 	}
@@ -204,8 +204,8 @@ func (r *Recorder) audit(ctx context.Context, change broker.StatusChange, appNam
 
 // connectionName names key in an event.
 func connectionName(key connection.Key) eventstore.ConnectionName {
-	if key.Project == "" {
+	if key.Namespace == "" {
 		return eventstore.ConnectionName{Name: key.Name, Notification: true}
 	}
-	return eventstore.ConnectionName{Project: key.Project, Name: key.Name}
+	return eventstore.ConnectionName{Namespace: key.Namespace, Name: key.Name}
 }

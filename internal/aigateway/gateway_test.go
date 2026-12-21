@@ -130,7 +130,7 @@ func sourceFor(url string, protocol connection.Protocol, auth connection.Auth) *
 
 func testConnection() *connection.Connection {
 	return &connection.Connection{
-		Project: "ops", Name: "cle1", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Namespace: "ops", Name: "cle1", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "custom"},
 	}
 }

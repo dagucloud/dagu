@@ -12,31 +12,22 @@ import (
 // SyncMap wraps a sync.Map to make it JSON serializable.
 type SyncMap struct {
 	sync.Map
-	variables map[string]string
-	dirty     bool
 }
 
-func (m *SyncMap) Store(key, value any) {
-	m.Map.Store(key, value)
-	m.dirty = true
-}
-
-// Variables returns the map of variables.
-// A variable is a string in the form of "key=value".
+// Variables returns a new map of the string entries in "key=value" form.
+// Other entries are skipped.
 func (m *SyncMap) Variables() map[string]string {
-	if !m.dirty && m.variables != nil {
-		return m.variables
-	}
 	vars := make(map[string]string)
 	m.Range(func(_, value any) bool {
-		key, val, found := strings.Cut(value.(string), "=")
-		if found {
+		s, ok := value.(string)
+		if !ok {
+			return true
+		}
+		if key, val, found := strings.Cut(s, "="); found {
 			vars[key] = val
 		}
 		return true
 	})
-	m.variables = vars
-	m.dirty = false
 	return vars
 }
 

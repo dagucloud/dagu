@@ -851,7 +851,7 @@ steps:
 // The coordinator stores the log and artifact paths of a worker's run
 // relative to its directories, and they still name the files the worker
 // sent.
-func TestExecution_RunPathsWithProjects(t *testing.T) {
+func TestExecution_RunPathsWithNamespaces(t *testing.T) {
 	parallelUnlessWindows(t)
 
 	stdout, stderr, artifact := "run-paths-stdout", "run-paths-stderr", "run-paths-artifact"

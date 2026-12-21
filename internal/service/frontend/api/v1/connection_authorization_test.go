@@ -137,7 +137,7 @@ func TestReconnectRefreshesAttention(t *testing.T) {
 	admin := f.admin()
 	f.createConnection(t, admin, "work", f.createDesktopApp(t, admin).Id)
 	f.connect(t, "work")
-	conn, err := f.store.Get(t.Context(), connection.Key{Project: "ops", Name: "work"})
+	conn, err := f.store.Get(t.Context(), connection.Key{Namespace: "ops", Name: "work"})
 	require.NoError(t, err)
 	_, err = f.store.UpdateTokenState(t.Context(), conn, func(st *connection.TokenState) error {
 		st.RefreshTokenExpiresAt = time.Now().Add(time.Hour)
@@ -446,7 +446,7 @@ func TestTestConnectionAndTools(t *testing.T) {
 	assert.ErrorContains(t, err, "HTTP 503")
 	f.tokens.err = nil
 
-	conn, err := f.store.Get(t.Context(), connection.Key{Project: "ops", Name: "work"})
+	conn, err := f.store.Get(t.Context(), connection.Key{Namespace: "ops", Name: "work"})
 	require.NoError(t, err)
 	_, err = f.store.SaveCatalog(t.Context(), conn, &connection.Catalog{
 		Service:  "gmail",
@@ -497,7 +497,7 @@ func TestStoredConnectionTools(t *testing.T) {
 	assert.Empty(t, servers[0].Tools)
 	assert.Contains(t, valueOf(servers[0].Error), "not listed yet")
 
-	conn, err := f.store.Get(t.Context(), connection.Key{Project: "ops", Name: "work"})
+	conn, err := f.store.Get(t.Context(), connection.Key{Namespace: "ops", Name: "work"})
 	require.NoError(t, err)
 	listedAt := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
 	_, err = f.store.SaveCatalog(t.Context(), conn, &connection.Catalog{
@@ -568,11 +568,11 @@ func (f *connectionsFixture) session(t *testing.T, ctx context.Context, session 
 	return resp.(apigen.GetConnectionAuthorization200JSONResponse)
 }
 
-// managerIn returns a user named id who manages project alone.
-func managerIn(project, id string) context.Context {
+// managerIn returns a user named id who manages namespace alone.
+func managerIn(namespace, id string) context.Context {
 	return auth.WithUser(context.Background(), &auth.User{
 		ID: id, Username: id, Role: auth.RoleViewer,
-		WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: project, Role: auth.RoleManager}}},
+		WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: namespace, Role: auth.RoleManager}}},
 		AuthProvider:    auth.AuthProviderCloud,
 	})
 }

@@ -67,8 +67,8 @@ function DAGWikiTab({ dagName }: Props) {
   const { showToast } = useSimpleToast();
   const appBarContext = useContext(AppBarContext);
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
-  const canWriteProject = useCanWrite();
-  const canWrite = config.permissions.writeDags && canWriteProject;
+  const canWriteNamespace = useCanWrite();
+  const canWrite = config.permissions.writeDags && canWriteNamespace;
 
   const validSegment = isValidWikiPageSegment(dagName);
   const [createOpen, setCreateOpen] = useState(false);

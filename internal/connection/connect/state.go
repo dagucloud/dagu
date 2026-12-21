@@ -25,7 +25,7 @@ var errBadState = errors.New("the state parameter is not valid")
 // carries, so that any frontend replica completes its callback.
 type authState struct {
 	Purpose      string `json:"p"`
-	Project      string `json:"w,omitempty"`
+	Namespace    string `json:"w,omitempty"`
 	Name         string `json:"n"`
 	ConnectionID string `json:"c"`
 	SessionID    string `json:"s"`
@@ -41,7 +41,7 @@ type authState struct {
 }
 
 func (s authState) key() connection.Key {
-	return connection.Key{Project: s.Project, Name: s.Name}
+	return connection.Key{Namespace: s.Namespace, Name: s.Name}
 }
 
 // sealState encrypts s into a URL-safe state parameter.

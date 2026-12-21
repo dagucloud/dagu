@@ -20,9 +20,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
 )
 
-// createModel creates the model connection that body describes in project.
-func (a *API) createModel(ctx context.Context, project string, body *api.CreateConnectionRequest) (api.CreateConnectionResponseObject, error) {
-	created, err := a.createModelConnection(ctx, project, body)
+// createModel creates the model connection that body describes in namespace.
+func (a *API) createModel(ctx context.Context, namespace string, body *api.CreateConnectionRequest) (api.CreateConnectionResponseObject, error) {
+	created, err := a.createModelConnection(ctx, namespace, body)
 	if err != nil {
 		return nil, err
 	}
@@ -38,14 +38,14 @@ func (a *API) createModel(ctx context.Context, project string, body *api.CreateC
 }
 
 // errSharedKeyConnection refuses a connection request that names a shared
-// key: only the key's Share attaches it to a project.
-var errSharedKeyConnection = badConnectionRequest("A connection request names no shared key: an admin attaches a shared key to a project with its Share, POST /oauth-apps/{appId}/shares")
+// key: only the key's Share attaches it to a namespace.
+var errSharedKeyConnection = badConnectionRequest("A connection request names no shared key: an admin attaches a shared key to a namespace with its Share, POST /oauth-apps/{appId}/shares")
 
 // createModelConnection creates the model connection that body describes in
-// project, connected with its key, or with no key for the none grant. A
+// namespace, connected with its key, or with no key for the none grant. A
 // credential write that fails removes the record again, so no connection
 // is left without the key it was created with.
-func (a *API) createModelConnection(ctx context.Context, project string, body *api.CreateConnectionRequest) (*connection.Connection, error) {
+func (a *API) createModelConnection(ctx context.Context, namespace string, body *api.CreateConnectionRequest) (*connection.Connection, error) {
 	if valueOf(body.Provider) != api.CreateConnectionRequestProviderModel {
 		return nil, badConnectionRequest("provider is given only as model; other connections take the provider of their app")
 	}
@@ -83,10 +83,10 @@ func (a *API) createModelConnection(ctx context.Context, project string, body *a
 		customModels = modelsURL.Shown()
 	}
 	conn := &connection.Connection{
-		Project:  project,
-		Name:     body.Name,
-		Provider: connection.ProviderModel,
-		Grant:    grant,
+		Namespace: namespace,
+		Name:      body.Name,
+		Provider:  connection.ProviderModel,
+		Grant:     grant,
 		// The record refuses these fields, naming them.
 		Services:         connectionServices(body.Services),
 		Scopes:           valueOf(body.Scopes),

@@ -39,7 +39,8 @@ func testSelfUpgrader(t *testing.T, latest string, install func(func(downloaded,
 		install: func(_ context.Context, _ *upgrade.ReleaseInfo, onProgress func(downloaded, total int64)) error {
 			return install(onProgress)
 		},
-		status: api.SelfUpgradeStatus{State: api.SelfUpgradeStateIdle},
+		service: func() *upgrade.Service { return nil },
+		status:  api.SelfUpgradeStatus{State: api.SelfUpgradeStateIdle},
 	}
 	return u, restarted
 }
@@ -164,27 +165,52 @@ func TestSelfUpgraderDownloadStartsOver(t *testing.T) {
 	assert.Equal(t, api.SelfUpgradeStateDownloading, u.Status().State)
 }
 
+// An install that cannot upgrade itself says why, both in its status and in
+// the refusal to start.
 func TestSelfUpgraderUnavailable(t *testing.T) {
 	t.Parallel()
 
 	u, _ := testSelfUpgrader(t, "v9.9.9", func(func(downloaded, total int64)) error { return nil })
 	u.available = false
-
-	assert.ErrorIs(t, u.Start(), apiv1.ErrSelfUpgradeUnavailable)
-	assert.Equal(t, api.SelfUpgradeStatus{State: api.SelfUpgradeStateIdle}, u.Status())
-}
-
-// An install that another updater owns names that updater in the refusal.
-func TestSelfUpgraderUnavailableNamesOwner(t *testing.T) {
-	t.Parallel()
-
-	u, _ := testSelfUpgrader(t, "v9.9.9", func(func(downloaded, total int64)) error { return nil })
-	u.available = false
-	u.updateInstead = "Installed with apt. Update with apt."
+	u.unavailableReason = "Installed with apt. Update with apt."
 
 	err := u.Start()
 	assert.ErrorIs(t, err, apiv1.ErrSelfUpgradeUnavailable)
 	assert.ErrorContains(t, err, "Update with apt.")
+	status := u.Status()
+	assert.Equal(t, api.SelfUpgradeStateIdle, status.State)
+	require.NotNil(t, status.UnavailableReason)
+	assert.Equal(t, "Installed with apt. Update with apt.", *status.UnavailableReason)
+}
+
+// The status names the running version, the latest release that the last
+// update check found, and whether the restart ends runs in progress.
+func TestSelfUpgraderStatus(t *testing.T) {
+	t.Parallel()
+
+	u, _ := testSelfUpgrader(t, "v9.9.9", nil)
+	u.cache = &cacheStoreStub{cache: &upgrade.UpgradeCheckCache{LastCheck: time.Now(), LatestVersion: "v9.9.9"}}
+	u.service = func() *upgrade.Service { return &upgrade.Service{RestartsOnExit: true, StopsRuns: true} }
+
+	status := u.Status()
+	assert.Equal(t, "1.0.0", status.CurrentVersion)
+	require.NotNil(t, status.LatestVersion)
+	assert.Equal(t, "v9.9.9", *status.LatestVersion)
+	require.NotNil(t, status.RestartStopsRuns)
+	assert.True(t, *status.RestartStopsRuns)
+	assert.Nil(t, status.UnavailableReason)
+}
+
+// cacheStoreStub holds the result of an update check.
+type cacheStoreStub struct {
+	cache *upgrade.UpgradeCheckCache
+}
+
+func (s *cacheStoreStub) Load() (*upgrade.UpgradeCheckCache, error) { return s.cache, nil }
+
+func (s *cacheStoreStub) Save(cache *upgrade.UpgradeCheckCache) error {
+	s.cache = cache
+	return nil
 }
 
 // Serving ends with a restart request, so the service starts the new binary.

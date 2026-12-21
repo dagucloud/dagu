@@ -14,24 +14,24 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 )
 
-// A git sync takes the token of the project's GitHub connection that it
-// names, for the repository it syncs, and of no other project's.
+// A git sync takes the token of the namespace's GitHub connection that it
+// names, for the repository it syncs, and of no other namespace's.
 func TestConnectionTokens(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
 	for _, name := range []string{"ops", "weather"} {
-		_, err := projectregistry.New(dataDir).Create(t.Context(), project.CreateInput{Name: name})
+		_, err := namespaceregistry.New(dataDir).Create(t.Context(), namespace.CreateInput{Name: name})
 		require.NoError(t, err)
 	}
 	conns, err := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: dataDir}}).ConnectionStore()
 	require.NoError(t, err)
 	_, err = conns.Create(t.Context(), &connection.Connection{
-		Project: "ops", Name: "github-acme", Provider: connection.ProviderGitHub,
+		Namespace: "ops", Name: "github-acme", Provider: connection.ProviderGitHub,
 		Holder: connection.HolderCloud, CloudAccount: "42",
 		Services: []connection.Service{{Name: "repos", Access: connection.AccessRead}},
 	})
@@ -41,7 +41,7 @@ func TestConnectionTokens(t *testing.T) {
 	token, err := gitsync.ConnectionTokens(conns, tokens, "ops")(t.Context(), "github-acme", "acme/dags")
 	require.NoError(t, err)
 	assert.Equal(t, "ghs-acme/dags", token)
-	assert.Equal(t, connection.Key{Project: "ops", Name: "github-acme"}, tokens.asked)
+	assert.Equal(t, connection.Key{Namespace: "ops", Name: "github-acme"}, tokens.asked)
 
 	_, err = gitsync.ConnectionTokens(conns, tokens, "weather")(t.Context(), "github-acme", "acme/dags")
 	assert.ErrorIs(t, err, connection.ErrNotFound)
