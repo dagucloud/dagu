@@ -450,3 +450,116 @@ func TestHarnessChatTurn(t *testing.T) {
 	require.NoError(t, err, "a folder from before the turn stays")
 	assert.Empty(t, entries)
 }
+
+// liveAttempts reports every attempt as alive or not.
+type liveAttempts bool
+
+func (l liveAttempts) AttemptAlive(context.Context, ir.DAGRunRef, ir.DAGRunRef, string) (bool, error) {
+	return bool(l), nil
+}
+
+// conversationStep is an agent.run step of claude called name that names
+// the conversation main.
+func conversationStep(name, prompt string) ir.Step {
+	step := agentRunStep(ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: prompt})
+	step.Name, step.Conversation = name, "main"
+	return step
+}
+
+// planConversation runs the first turn of the conversation main of store
+// in the chat step plan, whose CLI writes "turn 1" to the transcript, and
+// returns the session ID.
+func planConversation(t *testing.T, store *memoryConversations) string {
+	t.Helper()
+	first := chatRun(t, store, "claude", conversationStep("plan", "Plan the release."), nil)
+	env, done := first.start(t, first.ctx)
+	id := argAfter(argsOf(t, first), "--session-id")
+	require.NotEmpty(t, id)
+	require.NoError(t, os.WriteFile(filepath.Join(conversationDir(t, first, env), id+".jsonl"), []byte("turn 1\n"), 0o600))
+	first.finish(t, claudeResult, "0")
+	require.NoError(t, <-done)
+	return id
+}
+
+// implementRun prepares the step implement, which continues the
+// conversation main of store with no chat.
+func implementRun(t *testing.T, store *memoryConversations, opts ...runtime.ContextOption) *cliRun {
+	t.Helper()
+	run, err := setUpStep(t, "claude", conversationStep("implement", "Implement the plan."), nil,
+		append(opts, runtime.WithConversations(nil, store))...)
+	require.NoError(t, err)
+	return run
+}
+
+// A step that names a conversation, with no chat, continues the turns of
+// another step: it resumes the session with the files of the earlier
+// turns, keeps its turn, and finishes as an agent step does.
+func TestConversationStepTurn(t *testing.T) {
+	t.Parallel()
+	store := &memoryConversations{}
+	id := planConversation(t, store)
+
+	run := implementRun(t, store)
+	env, done := run.start(t, run.ctx)
+	args := argsOf(t, run)
+	assert.Equal(t, id, argAfter(args, "--resume"))
+	assert.Equal(t, "Implement the plan.", argAfter(args, "-p"))
+	transcript := filepath.Join(conversationDir(t, run, env), id+".jsonl")
+	data, err := os.ReadFile(transcript)
+	require.NoError(t, err)
+	assert.Equal(t, "turn 1\n", string(data), "the turn reads the files of the turns of plan")
+	appendFile(t, transcript, "turn 2\n")
+	run.finish(t, claudeResult, "0")
+	require.NoError(t, <-done)
+
+	assert.Equal(t, "turn 1\nturn 2\n", store.file(id+".jsonl"))
+	turns := keptTurns(t, store)
+	require.Len(t, turns, 2)
+	assert.Equal(t, "plan", turns[0].Step)
+	assert.Equal(t, "implement", turns[1].Step)
+}
+
+// A turn that finds the conversation's turn of another DAG-run active
+// fails, naming the conversation, while that turn's attempt runs, and
+// replaces the turn once its attempt has ended.
+func TestConversationStepBusy(t *testing.T) {
+	t.Parallel()
+	for _, alive := range []bool{true, false} {
+		store := &memoryConversations{name: "main", files: map[string][]byte{}, active: &dagrun.ActiveTurn{
+			ID: "child-turn", DAGRun: ir.NewDAGRunRef("child", "child-1"), AttemptID: "attempt-1", Step: "review",
+		}}
+		run := implementRun(t, store, runtime.WithAttemptLiveness(liveAttempts(alive)))
+		if alive {
+			err := run.exec.Run(run.ctx)
+			require.ErrorIs(t, err, dagrun.ErrConversationBusy)
+			assert.ErrorContains(t, err, `the conversation "main"`)
+			continue
+		}
+		_, done := run.start(t, run.ctx)
+		run.finish(t, claudeResult, "0")
+		// The CLI wrote no file of the conversation.
+		require.ErrorContains(t, <-done, "wrote no file")
+		assert.Nil(t, store.active)
+	}
+}
+
+// A push-back of the approval gate of a step that names a conversation runs
+// a turn in the conversation on the step's prompt and the feedback, which
+// names no stdout log.
+func TestConversationStepPushBack(t *testing.T) {
+	t.Parallel()
+	store := &memoryConversations{}
+	id := planConversation(t, store)
+
+	pushed := implementRun(t, store)
+	pushed.exec.(executor.PushBackAware).SetPushBackContext(map[string]string{"FEEDBACK": "smaller"}, 1)
+	pushed.exec.(executor.PushBackPreviousStdoutAware).SetPushBackPreviousStdout("/logs/implement.out")
+	_, done := pushed.start(t, pushed.ctx)
+	assert.Equal(t, id, argAfter(argsOf(t, pushed), "--resume"))
+	args := pushed.file(t, "args")
+	assert.Contains(t, args, "Implement the plan.")
+	assert.Contains(t, args, "FEEDBACK: smaller")
+	assert.NotContains(t, args, "/logs/implement.out")
+	pushed.finish(t, claudeResult, "0")
+	require.NoError(t, <-done)
+}

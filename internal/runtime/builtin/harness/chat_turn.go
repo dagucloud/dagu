@@ -47,9 +47,9 @@ var (
 	errNoConversationFile = errors.New("the CLI wrote no file of its conversation, so the conversation cannot continue")
 )
 
-// chatTurn is one turn of the conversation of a chat step. A nil chatTurn
-// is the turn of a step that is no chat step: each method then does
-// nothing.
+// chatTurn is one turn of the conversation of a chat step or of a step that
+// names a conversation. A nil chatTurn is the turn of a step that holds no
+// conversation: each method then does nothing.
 type chatTurn struct {
 	conv    dagrun.Conversation
 	adapter *agentcli.Conversation
@@ -79,13 +79,14 @@ type chatTurn struct {
 	log io.Writer
 }
 
-// startChatTurn starts the turn of the chat step of e, whose CLI is cli,
-// in the store of the run, and returns nil for a step that is no chat
-// step. prompt is the prompt of the turn: the message that it answers, or
-// the step's own prompt. harness tells whether the step is a harness.run
-// step, which places the arguments of the turn itself.
+// startChatTurn starts the turn of the step of e, whose CLI is cli, in the
+// conversation that the step continues, in the store of the run, and
+// returns nil for a step that holds no conversation. prompt is the prompt
+// of the turn: the message that it answers, or the step's own prompt.
+// harness tells whether the step is a harness.run step, which places the
+// arguments of the turn itself.
 func (e *harnessExecutor) startChatTurn(ctx context.Context, cli *agentcli.CLI, prompt string, harness bool) (*chatTurn, error) {
-	if !e.step.Chat {
+	if !e.holdsConversation() {
 		return nil, nil
 	}
 	var adapter *agentcli.Conversation
@@ -114,22 +115,34 @@ func (e *harnessExecutor) startChatTurn(ctx context.Context, cli *agentcli.CLI, 
 	if root.Zero() {
 		root = dagRun
 	}
-	name := dagrun.StepConversation(dagRun, e.step.Name)
+	name := dagrun.StepConversation(dagRun, e.step)
+	label := fmt.Sprintf("the conversation of step %q", e.step.Name)
+	if e.step.Conversation != "" {
+		label = fmt.Sprintf("the conversation %q", e.step.Conversation)
+	}
 	conv, err := rCtx.RunConversations.Open(ctx, name)
 	if err != nil {
-		return nil, fmt.Errorf("chat: open the conversation: %w", err)
+		return nil, fmt.Errorf("chat: open %s: %w", label, err)
 	}
 	head, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{
 		DAGRun: dagRun, AttemptID: rCtx.AttemptID, Step: e.step.Name,
-		// Only this step runs turns of its conversation, one at a time, in
-		// the one attempt of its DAG-run that runs. A turn of the step that
-		// is still active ended with the process that ran it.
-		Stale: func(_ context.Context, active dagrun.ActiveTurn) (bool, error) {
-			return active.DAGRun == dagRun && active.Step == e.step.Name, nil
+		Stale: func(ctx context.Context, active dagrun.ActiveTurn) (bool, error) {
+			// The steps of one DAG that share a conversation are ordered,
+			// and one attempt of a DAG-run runs at a time, so a turn of
+			// this DAG-run that is still active ended with the process
+			// that ran it.
+			if active.DAGRun == dagRun {
+				return true, nil
+			}
+			if rCtx.Attempts == nil {
+				return false, nil
+			}
+			alive, err := rCtx.Attempts.AttemptAlive(ctx, root, active.DAGRun, active.AttemptID)
+			return !alive, err
 		},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("chat: start a turn of the conversation of step %q: %w", e.step.Name, err)
+		return nil, fmt.Errorf("chat: start a turn of %s: %w", label, err)
 	}
 	t := &chatTurn{
 		conv: conv, adapter: adapter, activeID: head.Active.ID, head: head, log: e.stderrWriter(),
@@ -183,6 +196,12 @@ func (t *chatTurn) readReply(stdout *os.File, limit int) error {
 	}
 	t.reply = string(reply)
 	return nil
+}
+
+// holdsConversation reports whether the step continues a conversation that
+// Dagu keeps: a chat step, or a step that names a conversation.
+func (e *harnessExecutor) holdsConversation() bool {
+	return e.step.Chat || e.step.Conversation != ""
 }
 
 // turnScript returns the stdin of a turn: the step's stdin for a turn that

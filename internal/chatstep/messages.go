@@ -13,8 +13,9 @@ import (
 
 // StepMessages reads the messages of the step node of the DAG-run dagRun,
 // whose attempt is attempt, as stored: masked. The messages of an agent.run
-// or harness.run chat step are the kept turns of its agent conversation in
-// conversations, each a user message, its prompt, and an assistant message,
+// or harness.run step that is a chat step or names a conversation are the
+// kept turns of its agent conversation in conversations, of every step
+// that ran one, each a user message, its prompt, and an assistant message,
 // its reply; the conversation is found from attempt, with no second lookup
 // of the run, and its files are never read. Those of any other step are the
 // messages that attempt keeps.
@@ -25,14 +26,14 @@ func StepMessages(
 	node *ir.Node,
 	attempt dagrun.Attempt,
 ) ([]ir.LLMMessage, error) {
-	if !node.Step.Chat || node.Step.ExecutorConfig.Type == ir.ExecutorTypeChat {
+	if !holdsAgentConversation(node.Step) {
 		return attempt.ReadStepMessages(ctx, node.Step.Name)
 	}
 	runConversations, err := conversations.Of(dagrun.AttemptDir(attempt))
 	if err != nil {
 		return nil, fmt.Errorf("open the conversations of the run: %w", err)
 	}
-	conversation, err := runConversations.Open(ctx, dagrun.StepConversation(dagRun, node.Step.Name))
+	conversation, err := runConversations.Open(ctx, dagrun.StepConversation(dagRun, node.Step))
 	if err != nil {
 		return nil, fmt.Errorf("open the conversation: %w", err)
 	}
@@ -41,6 +42,14 @@ func StepMessages(
 		return nil, fmt.Errorf("read the conversation: %w", err)
 	}
 	return turnMessages(turns), nil
+}
+
+// holdsAgentConversation reports whether step continues an agent
+// conversation that Dagu keeps: an agent.run or harness.run step that is a
+// chat step or names a conversation. A chat.completion chat step keeps its
+// messages instead.
+func holdsAgentConversation(step ir.Step) bool {
+	return step.Conversation != "" || step.Chat && step.ExecutorConfig.Type != ir.ExecutorTypeChat
 }
 
 // turnMessages returns each turn as a user message, its prompt from the

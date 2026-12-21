@@ -77,9 +77,11 @@ type Context struct {
 	StateStore           dagrun.StateStore
 	// Conversations keeps the agent conversations of chat steps (RFC 040),
 	// and RunConversations are those of the root DAG-run of the run. Both
-	// are nil where no chat step runs, such as on a worker.
+	// are nil where no chat step runs, such as on a worker. Attempts tells
+	// whether an attempt of a DAG-run of the root DAG-run still runs.
 	Conversations        dagrun.ConversationStore
 	RunConversations     dagrun.RunConversations
+	Attempts             dagrun.AttemptLiveness
 	MaterializationStore build.MaterializationStore
 	DAGRunLogDir         string
 	DAGRunArtifactDir    string
@@ -594,6 +596,14 @@ func WithStateStore(store dagrun.StateStore) ContextOption {
 func WithConversations(store dagrun.ConversationStore, run dagrun.RunConversations) ContextOption {
 	return func(o *contextOptions) {
 		o.Conversations, o.RunConversations = store, run
+	}
+}
+
+// WithAttemptLiveness sets what tells whether an attempt of a DAG-run of
+// the root DAG-run still runs.
+func WithAttemptLiveness(attempts dagrun.AttemptLiveness) ContextOption {
+	return func(o *contextOptions) {
+		o.Attempts = attempts
 	}
 }
 

@@ -264,8 +264,8 @@ func TestAgentConversation(t *testing.T) {
 	nodes := chatNodes(nil)
 	nodes[0].Step.ExecutorConfig.Type = "harness"
 	status := f.writeRun(t, rootRef, ir.DAGRunRef{}, nodes)
-	f.keepTurn(t, status, "Propose a plan.", "", "Plan A.")
-	f.keepTurn(t, status, "Take plan B.", "alice", "Plan B.")
+	f.keepTurn(t, status, nodes[0].Step, "Propose a plan.", "", "Plan A.")
+	f.keepTurn(t, status, nodes[0].Step, "Take plan B.", "alice", "Plan B.")
 
 	conversation, err := f.service.Conversation(t.Context(), chatstep.Target{Root: rootRef, Step: planStep})
 	require.NoError(t, err)
@@ -275,6 +275,31 @@ func TestAgentConversation(t *testing.T) {
 		{Role: ir.LLMRoleAssistant, Content: "Plan A.", Metadata: &ir.LLMMessageMetadata{Step: planStep}},
 		{Role: ir.LLMRoleUser, Content: "Take plan B.", Metadata: &ir.LLMMessageMetadata{Step: planStep, SentBy: "alice"}},
 		{Role: ir.LLMRoleAssistant, Content: "Plan B.", Metadata: &ir.LLMMessageMetadata{Step: planStep}},
+	}, conversation.Messages)
+}
+
+// The conversation of a step that names one is the kept turns of every step
+// that continued it.
+func TestNamedConversation(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	nodes := chatNodes(nil)
+	for _, node := range nodes {
+		node.Step.ExecutorConfig.Type, node.Step.Conversation = "harness", "main"
+	}
+	status := f.writeRun(t, rootRef, ir.DAGRunRef{}, nodes)
+	f.keepTurn(t, status, nodes[0].Step, "Propose a plan.", "", "Plan A.")
+	f.keepTurn(t, status, nodes[1].Step, "Implement it.", "", "Done.")
+
+	conversation, err := f.service.Conversation(t.Context(), chatstep.Target{Root: rootRef, Step: nextStep})
+	require.NoError(t, err)
+
+	assert.False(t, conversation.Waiting)
+	assert.Equal(t, []ir.LLMMessage{
+		{Role: ir.LLMRoleUser, Content: "Propose a plan.", Metadata: &ir.LLMMessageMetadata{Step: planStep}},
+		{Role: ir.LLMRoleAssistant, Content: "Plan A.", Metadata: &ir.LLMMessageMetadata{Step: planStep}},
+		{Role: ir.LLMRoleUser, Content: "Implement it.", Metadata: &ir.LLMMessageMetadata{Step: nextStep}},
+		{Role: ir.LLMRoleAssistant, Content: "Done.", Metadata: &ir.LLMMessageMetadata{Step: nextStep}},
 	}, conversation.Messages)
 }
 
@@ -329,13 +354,13 @@ func (f *fixture) writeRun(t *testing.T, ref, root ir.DAGRunRef, nodes []*ir.Nod
 	return status
 }
 
-// keepTurn keeps a turn of the agent conversation of plan in the DAG-run of
+// keepTurn keeps a turn of the agent conversation of step in the DAG-run of
 // status, as a turn of an agent CLI keeps it.
-func (f *fixture) keepTurn(t *testing.T, status *ir.DAGRunStatus, prompt, sender, reply string) {
+func (f *fixture) keepTurn(t *testing.T, status *ir.DAGRunStatus, step ir.Step, prompt, sender, reply string) {
 	t.Helper()
-	conversation, err := f.repo.Conversations().Open(t.Context(), status.DAGRun(), dagrun.StepConversation(status.DAGRun(), planStep))
+	conversation, err := f.repo.Conversations().Open(t.Context(), status.DAGRun(), dagrun.StepConversation(status.DAGRun(), step))
 	require.NoError(t, err)
-	head, err := conversation.StartTurn(t.Context(), dagrun.StartTurnRequest{DAGRun: status.DAGRun(), AttemptID: status.AttemptID, Step: planStep})
+	head, err := conversation.StartTurn(t.Context(), dagrun.StartTurnRequest{DAGRun: status.DAGRun(), AttemptID: status.AttemptID, Step: step.Name})
 	require.NoError(t, err)
 	_, err = conversation.KeepTurn(t.Context(), dagrun.KeepTurnRequest{
 		TurnID: head.Active.ID,

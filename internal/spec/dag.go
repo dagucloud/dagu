@@ -3811,6 +3811,9 @@ func buildHarness(ctx buildContext, d *dag) (*ir.HarnessConfig, error) {
 	if _, ok := config[ir.HarnessChatKey]; ok {
 		return nil, ir.NewValidationError("harness."+ir.HarnessChatKey, nil, fmt.Errorf("chat is not valid in DAG-level harness defaults; set it on each chat step"))
 	}
+	if _, ok := config[ir.HarnessConversationKey]; ok {
+		return nil, ir.NewValidationError("harness."+ir.HarnessConversationKey, nil, fmt.Errorf("conversation is not valid in DAG-level harness defaults; set it on each step that continues the conversation"))
+	}
 	// ACP config option IDs belong to one agent, so no DAG-wide value fits every step.
 	if _, ok := config["session_config"]; ok {
 		return nil, ir.NewValidationError("harness.session_config", nil, fmt.Errorf("declare session_config on each harness.run step with with.session_config"))
@@ -4243,6 +4246,9 @@ func buildHandlers(ctx buildContext, d *dag, result *ir.DAG, defs *defaults) (ir
 		}
 		if hasChatStep(*handler) {
 			return nil, fmt.Errorf("chat steps cannot be used in handler_on.%s", handlerFieldName(name))
+		}
+		if handler.Conversation != "" {
+			return nil, fmt.Errorf("conversation steps cannot be used in handler_on.%s", handlerFieldName(name))
 		}
 		return handler, nil
 	}

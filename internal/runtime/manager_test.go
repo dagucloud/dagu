@@ -1799,3 +1799,39 @@ func writeServiceRun(t *testing.T, th test.Helper, dag *ir.DAG, runID string, cr
 	require.NoError(t, attempt.Close(th.Context))
 	return attempt.ID()
 }
+
+// An attempt of a child DAG-run is alive while it is the child's latest
+// attempt and the child runs.
+func TestManagerAttemptAlive(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	rootDAG := th.DAG(t, "name: alive-root\nsteps:\n  - run: echo child\n")
+	childDAG := th.DAG(t, "name: alive-child\nsteps:\n  - run: echo ok\n")
+	rootRunID, childRunID := uuid.Must(uuid.NewV7()).String(), uuid.Must(uuid.NewV7()).String()
+	now := time.Now().UTC()
+	// The startup grace keeps the child, which no process holds, running.
+	mgr := runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config,
+		runtime.WithManagerClock(func() time.Time { return now }))
+	status := testNewStatus(childDAG.DAG, childRunID, ir.Running, ir.NodeRunning)
+	status.WorkerID, status.StartedAt, status.CreatedAt = "local", stringutil.FormatTime(now), now.UnixMilli()
+	attempt := createRunningSubAttempt(t, th, rootDAG.DAG, childDAG.DAG, rootRunID, childRunID, status)
+	root, child := ir.NewDAGRunRef(rootDAG.Name, rootRunID), ir.NewDAGRunRef(childDAG.Name, childRunID)
+
+	alive, err := mgr.AttemptAlive(th.Context, root, child, attempt.ID())
+	require.NoError(t, err)
+	require.True(t, alive)
+	alive, err = mgr.AttemptAlive(th.Context, root, child, "another-attempt")
+	require.NoError(t, err)
+	require.False(t, alive)
+
+	finished, err := attempt.ReadStatus(th.Context)
+	require.NoError(t, err)
+	finished.Status = ir.Succeeded
+	require.NoError(t, attempt.Open(th.Context))
+	require.NoError(t, attempt.Write(th.Context, *finished))
+	require.NoError(t, attempt.Close(th.Context))
+	alive, err = mgr.AttemptAlive(th.Context, root, child, attempt.ID())
+	require.NoError(t, err)
+	require.False(t, alive)
+}

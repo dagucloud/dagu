@@ -150,6 +150,9 @@ type Step struct {
 	// Chat makes the step a chat step (RFC 040): after each turn it waits for
 	// a person's message, and it succeeds when a person ends the chat.
 	Chat bool `json:"chat,omitempty"`
+	// Conversation names the conversation of the root DAG-run that the step
+	// continues (RFC 040), or is empty.
+	Conversation string `json:"conversation,omitempty"`
 	// HumanTask configures a processless step completed by a local operator.
 	HumanTask *HumanTaskConfig `json:"humanTask,omitempty"`
 	// AgentRun is the compiled form of a step that was written as action

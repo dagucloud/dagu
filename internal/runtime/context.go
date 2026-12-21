@@ -132,6 +132,8 @@ var (
 	WithStateStore = runctx.WithStateStore
 	// WithConversations sets the store of the agent conversations.
 	WithConversations = runctx.WithConversations
+	// WithAttemptLiveness sets what tells whether an attempt still runs.
+	WithAttemptLiveness = runctx.WithAttemptLiveness
 	// WithMaterializationStore sets the build materialization store.
 	WithMaterializationStore = runctx.WithMaterializationStore
 	// WithNodeSelector sets where steps with nodes find their nodes.

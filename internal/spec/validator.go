@@ -47,6 +47,7 @@ func ValidateSteps(dag *ir.DAG) error {
 	resolveForeachStepDependencies(dag.Steps)
 	validateDependenciesExist(dag, stepNames, &errs)
 	inferStepOutputDependencies(dag, &errs)
+	validateConversationSteps(dag, &errs)
 	validateApprovalRewindTargets(dag, stepNames, &errs)
 	validateHumanTaskRewindTargets(dag, stepNames, &errs)
 	validateBuildSteps(dag, &errs)
@@ -543,6 +544,10 @@ func validateForeachConfig(step ir.Step, visibleNames, visibleIDs map[string]str
 		if bodyStep.Chat {
 			*errs = append(*errs, ir.NewValidationError("foreach.steps", bodyStep.ID,
 				fmt.Errorf("chat steps cannot be used inside foreach.steps")))
+		}
+		if bodyStep.Conversation != "" {
+			*errs = append(*errs, ir.NewValidationError("foreach.steps", bodyStep.ID,
+				fmt.Errorf("conversation steps cannot be used inside foreach.steps, whose iterations could run at once")))
 		}
 		*errs = append(*errs, validateStep(bodyStep)...)
 		validateForeachConfig(bodyStep, bodyNames, bodyIDs, errs)

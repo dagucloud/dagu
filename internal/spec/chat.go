@@ -14,10 +14,11 @@ import (
 )
 
 // RFC 040 makes an agent.run or harness.run step a chat step with the key
-// chat of its with. agent.run compiles the key into the harness.run step it
-// becomes, so one build reads it for both actions, and validateChatSteps
-// checks the step against its provider once the harness defaults are
-// merged in.
+// chat of its with, and lets it continue a conversation of its root DAG-run
+// with the key conversation. agent.run compiles the keys into the
+// harness.run step it becomes, so one build reads them for both actions,
+// and validateChatSteps checks the step against its provider once the
+// harness defaults are merged in.
 
 // takeHarnessChat removes chat from cfg, the with of a harness.run step,
 // and makes the step a chat step when the key is true. It returns cfg, or
@@ -44,6 +45,24 @@ func takeHarnessChat(s *step, cfg map[string]any, result *ir.Step) (map[string]a
 	return cfg, nil
 }
 
+// takeHarnessConversation removes conversation from cfg, the with of a
+// harness.run step, and makes the step continue the conversation that it
+// names. It returns cfg, or a clone of it without the key.
+func takeHarnessConversation(s *step, cfg map[string]any, result *ir.Step) (map[string]any, error) {
+	raw, ok := cfg[ir.HarnessConversationKey]
+	if !ok {
+		return cfg, nil
+	}
+	name, _ := raw.(string)
+	if err := ir.ValidateConversationName(name); err != nil {
+		return nil, ir.NewValidationError(s.executorConfigFieldName()+"."+ir.HarnessConversationKey, nil, err)
+	}
+	cfg = maps.Clone(cfg)
+	delete(cfg, ir.HarnessConversationKey)
+	result.Conversation = name
+	return cfg, nil
+}
+
 // checkChatStepKeys refuses the step keys that a chat step of any action
 // cannot have.
 func checkChatStepKeys(s *step) error {
@@ -58,11 +77,11 @@ func checkChatStepKeys(s *step) error {
 	return nil
 }
 
-// validateChatSteps checks each agent.run and harness.run chat step of the
-// DAG, at any depth, against its provider: the provider holds a
-// conversation, and nothing in the step can make the CLI select, fork, or
-// move a session in place of the one that Dagu keeps (RFC 040
-// "Providers"). The errors carry no value.
+// validateChatSteps checks each agent.run and harness.run step of the DAG,
+// at any depth, that is a chat step or names a conversation against its
+// provider: the provider holds a conversation, and nothing in the step can
+// make the CLI select, fork, or move a session in place of the one that
+// Dagu keeps (RFC 040 "Providers"). The errors carry no value.
 func validateChatSteps(dag *ir.DAG) ir.ErrorList {
 	var errs ir.ErrorList
 	walkSteps(dag, func(step ir.Step, path string) {
@@ -74,25 +93,31 @@ func validateChatSteps(dag *ir.DAG) ir.ErrorList {
 		}
 		attempts := ir.HarnessAttempts(step.ExecutorConfig.Config)
 		for i, attempt := range attempts {
-			if _, ok := attempt[ir.HarnessChatKey]; ok {
-				add(harnessAttemptField(i)+ir.HarnessChatKey, errors.New("declare chat on the step itself, not in harness defaults or a fallback entry"))
+			for _, key := range []string{ir.HarnessChatKey, ir.HarnessConversationKey} {
+				if _, ok := attempt[key]; ok {
+					add(harnessAttemptField(i)+key, fmt.Errorf("declare %s on the step itself, not in harness defaults or a fallback entry", key))
+				}
 			}
 		}
-		if !step.Chat {
+		if !step.Chat && step.Conversation == "" {
 			return
+		}
+		kind := "chat step"
+		if !step.Chat {
+			kind = "conversation step"
 		}
 		var adapter *agentcli.Conversation
 		var err error
 		if run := step.AgentRun; run != nil {
 			adapter, err = agentcli.Resolve(run.Provider, dag.Harnesses).Conversation(false)
 		} else {
-			adapter, err = harnessChatAdapter(dag, attempts, add)
+			adapter, err = harnessChatAdapter(dag, attempts, kind, add)
 		}
 		if err != nil {
 			add("with.provider", err)
 		}
 		if _, ok := step.ExecutorConfig.Config["session"]; ok {
-			add("with.session", errors.New("session is not valid in a chat step; Dagu keeps the conversation of the step"))
+			add("with.session", fmt.Errorf("session is not valid in a %s; Dagu keeps the conversation of the step", kind))
 		}
 		if adapter == nil {
 			return
@@ -103,7 +128,7 @@ func validateChatSteps(dag *ir.DAG) ir.ErrorList {
 		}{{"env", step.Env}, {"dag.env", dag.Env}} {
 			for _, entry := range env.entries {
 				if key, _, _ := strings.Cut(entry, "="); adapter.RefusesEnv(key) {
-					add(env.field, fmt.Errorf("the variable %s can make the CLI select, fork, or move a session, which a chat step decides", key))
+					add(env.field, fmt.Errorf("the variable %s can make the CLI select, fork, or move a session, which a %s decides", key, kind))
 				}
 			}
 		}
@@ -115,22 +140,117 @@ func validateChatSteps(dag *ir.DAG) ir.ErrorList {
 			add("with."+conflict.Key, conflict.Err)
 		}
 		if step.Container != nil || dag.Container != nil {
-			add("container", errors.New("a harness.run chat step cannot run in a container; its conversation is placed on the host"))
+			add("container", fmt.Errorf("a harness.run %s cannot run in a container; its conversation is placed on the host", kind))
 		}
 	})
 	return errs
 }
 
 // harnessChatAdapter returns the conversation adapter of the provider of a
-// harness.run chat step with the provider attempts attempts, and reports
-// through add what keeps the step from one conversation.
-func harnessChatAdapter(dag *ir.DAG, attempts []map[string]any, add func(string, error)) (*agentcli.Conversation, error) {
+// harness.run step of kind, a chat or conversation step, with the provider
+// attempts attempts, and reports through add what keeps the step from one
+// conversation.
+func harnessChatAdapter(dag *ir.DAG, attempts []map[string]any, kind string, add func(string, error)) (*agentcli.Conversation, error) {
 	if len(attempts) > 1 {
-		add("with.fallback", errors.New("fallback is not valid in a chat step; a fallback provider would hold another conversation"))
+		add("with.fallback", fmt.Errorf("fallback is not valid in a %s; a fallback provider would hold another conversation", kind))
 	}
 	provider := harnessProviderName(attempts[0])
 	if strings.Contains(provider, "${") {
-		return nil, errors.New("the provider of a chat step must be a literal name, since Dagu checks its conversation when it loads the DAG")
+		return nil, fmt.Errorf("the provider of a %s must be a literal name, since Dagu checks its conversation when it loads the DAG", kind)
 	}
 	return agentcli.Resolve(provider, dag.Harnesses).Conversation(true)
+}
+
+// validateConversationSteps refuses two steps of the DAG that name one
+// conversation with different providers, or that could run at once, since
+// a conversation runs one turn at a time: each step of a conversation must
+// depend, at any depth, on the one before it. agent.run and harness.run
+// steps of one provider may share a conversation. The steps of a
+// conversation in the DAG are a chain when no two have the same depth, the
+// number of its steps on the longest path of dependencies that ends at the
+// step; one walk of the steps and their edges per conversation computes
+// the depths.
+func validateConversationSteps(dag *ir.DAG, errs *ir.ErrorList) {
+	index := make(map[string]int, len(dag.Steps))
+	var names []string
+	first := map[string]ir.Step{}
+	for i, step := range dag.Steps {
+		index[step.Name] = i
+		if step.Conversation == "" {
+			continue
+		}
+		earlier, seen := first[step.Conversation]
+		if !seen {
+			first[step.Conversation] = step
+			names = append(names, step.Conversation)
+			continue
+		}
+		if a, b := conversationProvider(earlier), conversationProvider(step); a != b && !strings.Contains(a+b, "${") {
+			*errs = append(*errs, ir.NewValidationError("steps."+step.Name+".with.provider", nil, fmt.Errorf(
+				"steps %q and %q name the conversation %q with the providers %q and %q; the steps of a conversation use one provider",
+				earlier.Name, step.Name, step.Conversation, a, b)))
+		}
+	}
+	for _, name := range names {
+		depths := conversationDepths(dag, index, name)
+		atDepth := map[int]string{}
+		for i, step := range dag.Steps {
+			if step.Conversation != name {
+				continue
+			}
+			if other, ok := atDepth[depths[i]]; ok {
+				*errs = append(*errs, ir.NewValidationError("steps."+step.Name+".depends", nil, fmt.Errorf(
+					"steps %q and %q name the conversation %q and could run at once; order them with depends", other, step.Name, name)))
+				continue
+			}
+			atDepth[depths[i]] = step.Name
+		}
+	}
+}
+
+// conversationDepths returns, for each step of the DAG, the number of steps
+// of the conversation name on the longest path of dependencies that ends at
+// the step, the step included. index maps the name of each step to its
+// index. A cycle, which ValidateSteps reports, counts no step.
+func conversationDepths(dag *ir.DAG, index map[string]int, name string) []int {
+	const unknown, visiting = -1, -2
+	depths := make([]int, len(dag.Steps))
+	for i := range depths {
+		depths[i] = unknown
+	}
+	var depth func(i int) int
+	depth = func(i int) int {
+		switch depths[i] {
+		case visiting:
+			return 0
+		case unknown:
+		default:
+			return depths[i]
+		}
+		depths[i] = visiting
+		deepest := 0
+		for _, dep := range dag.Steps[i].AllDepends() {
+			if j, ok := index[dep]; ok {
+				deepest = max(deepest, depth(j))
+			}
+		}
+		if dag.Steps[i].Conversation == name {
+			deepest++
+		}
+		depths[i] = deepest
+		return deepest
+	}
+	for i := range dag.Steps {
+		depth(i)
+	}
+	return depths
+}
+
+// conversationProvider returns the name of the provider of step, an
+// agent.run or harness.run step.
+func conversationProvider(step ir.Step) string {
+	if run := step.AgentRun; run != nil {
+		return run.Provider
+	}
+	return harnessProviderName(step.ExecutorConfig.Config)
 }

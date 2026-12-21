@@ -228,8 +228,8 @@ type agentAttempt struct {
 // arguments of the CLI hold none of secrets (Spec 091): a reference to the
 // output of another step can carry one that the load cannot see, and a
 // shell pattern passes as written. The prompt of a turn of a chat step that
-// answers a message is the message as written, and that of a turn after a
-// push-back has its feedback.
+// answers a message is the message as written, and that of a turn of a step
+// that holds a conversation after a push-back has its feedback.
 func (a *agentHarness) resolveText(ctx context.Context, secrets []string) (prompt, system string, err error) {
 	run := a.step.AgentRun
 	if prompt, err = runtime.ResolveString(ctx, run.Prompt, cmnvalue.WorkflowField("prompt")); err != nil {
@@ -238,7 +238,7 @@ func (a *agentHarness) resolveText(ctx context.Context, secrets []string) (promp
 	switch {
 	case a.step.Chat && a.chatMessage != nil:
 		prompt = a.chatMessage.Content
-	case a.step.Chat:
+	case a.holdsConversation():
 		prompt = a.withPushBack(prompt)
 	}
 	if system, err = runtime.ResolveString(ctx, run.System, cmnvalue.WorkflowField("system")); err != nil {

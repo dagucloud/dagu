@@ -1088,7 +1088,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 				logger.Warn(ctx, "The run keeps no agent conversations", tag.Error(err))
 			}
 		}
-		contextOpts = append(contextOpts, runtime.WithConversations(a.conversations, conversations))
+		contextOpts = append(contextOpts, runtime.WithConversations(a.conversations, conversations), runtime.WithAttemptLiveness(&a.dagRunMgr))
 	}
 	if a.materializationStore != nil {
 		contextOpts = append(contextOpts, runtime.WithMaterializationStore(a.materializationStore))

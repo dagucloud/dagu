@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -166,6 +167,25 @@ const HarnessMCPServersKey = "mcp_servers"
 // HarnessChatKey is the key of a harness.run or agent.run step that makes it
 // a chat step (RFC 040). It never becomes a CLI flag.
 const HarnessChatKey = "chat"
+
+// HarnessConversationKey is the key of a harness.run or agent.run step that
+// names the conversation of its root DAG-run that the step continues
+// (RFC 040). It never becomes a CLI flag.
+const HarnessConversationKey = "conversation"
+
+// conversationNamePattern is the form of the name of a conversation: no
+// slash, so no name is that of the conversation of a chat step that names
+// none.
+var conversationNamePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+
+// ValidateConversationName reports an error when name cannot name a
+// conversation.
+func ValidateConversationName(name string) error {
+	if !conversationNamePattern.MatchString(name) {
+		return fmt.Errorf("conversation must be a name of 1 to 64 letters, digits, '_', '.', or '-', got %q", name)
+	}
+	return nil
+}
 
 // HarnessArgsKey is the key of a harness attempt whose list of strings the
 // CLI gets as arguments, each as written (Spec 067 "Arguments").
