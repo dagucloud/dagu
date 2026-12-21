@@ -198,6 +198,10 @@ func TestNamespacesOff(t *testing.T) {
 		server.Client().Patch("/api/v1/namespaces/ops", api.UpdateNamespaceRequest{DisplayName: new("Ops")}),
 		server.Client().Delete("/api/v1/namespaces/ops"),
 		server.Client().Get("/api/v1/namespaces/migration-report"),
+		// The paths of releases with projects stay closed too, also for a
+		// remote node, as they were before the rename.
+		server.Client().Get("/api/v1/projects?remoteNode=edge"),
+		server.Client().Delete("/api/v1/projects/ops?remoteNode=edge"),
 	} {
 		resp := request.WithBearerToken(adminToken).Send(t)
 		assert.Equal(t, absent.Response.StatusCode(), resp.Response.StatusCode())

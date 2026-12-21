@@ -273,14 +273,18 @@ func (a *API) toAPINamespace(ctx context.Context, access namespaceaccess.Access)
 	}, nil
 }
 
-// namespacesOffMiddleware answers every /namespaces request while namespaces are
-// off as the router answers a path that does not exist, before the body is
-// read.
+// namespacesOffMiddleware answers every /namespaces request, and every
+// /projects request of releases with projects, while namespaces are off as
+// the router answers a path that does not exist, before the body is read or
+// the request reaches a remote node.
 func (a *API) namespacesOffMiddleware(mountedAPIPath string) func(http.Handler) http.Handler {
-	base := strings.TrimRight(mountedAPIPath, "/") + "/namespaces"
+	root := strings.TrimRight(mountedAPIPath, "/")
+	bases := []string{root + "/namespaces", root + "/projects"}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !a.config.NamespacesEnabled && (r.URL.Path == base || strings.HasPrefix(r.URL.Path, base+"/")) {
+			if !a.config.NamespacesEnabled && slices.ContainsFunc(bases, func(base string) bool {
+				return r.URL.Path == base || strings.HasPrefix(r.URL.Path, base+"/")
+			}) {
 				http.NotFound(w, r)
 				return
 			}
