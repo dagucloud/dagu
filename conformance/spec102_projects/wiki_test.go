@@ -107,7 +107,7 @@ func TestStepWritesProjectWiki(t *testing.T) {
 	dagu.RunWithEnv(env, "start", "--namespace", "ops", "report").ExpectExitCode(0)
 
 	base := startWikiServer(t, dagu, env)
-	for _, page := range []string{"path=forecast/note&project=weather", "path=report/note&project=ops"} {
+	for _, page := range []string{"path=forecast/note&namespace=weather", "path=report/note&namespace=ops"} {
 		code, body := get(t, base+"/wiki/page?"+page)
 		require.Equal(t, http.StatusOK, code, "%s: %s", page, body)
 	}
@@ -129,15 +129,15 @@ func TestMissingProjectWiki(t *testing.T) {
 	server, base := startNamespacesServer(t, in)
 	defer server.Stop()
 
-	code, body := get(t, base+"/wiki?flat=true&project=day-ahead")
+	code, body := get(t, base+"/wiki?flat=true&namespace=day-ahead")
 	require.Equal(t, http.StatusOK, code, "%s", body)
 	require.NotContains(t, body, `"id":`)
 
 	code, body = get(t, base+"/search/wiki?q=needle")
 	require.Equal(t, http.StatusOK, code, "%s", body)
-	require.Contains(t, body, `"project":"intraday"`)
+	require.Contains(t, body, `"namespace":"intraday"`)
 
-	code, body = request(t, http.MethodPost, base+"/wiki?project=day-ahead", "application/json", `{"id":"notes","content":"x"}`)
+	code, body = request(t, http.MethodPost, base+"/wiki?namespace=day-ahead", "application/json", `{"id":"notes","content":"x"}`)
 	require.GreaterOrEqual(t, code, http.StatusBadRequest, "%s", body)
 	require.NoDirExists(t, dayAhead)
 }

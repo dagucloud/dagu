@@ -25,7 +25,7 @@ var workspaceDeprecationKinds = map[deprecation.Kind]api.WorkspaceDeprecationIte
 }
 
 // GetWorkspaceDeprecation lists the workspace settings in use that v3.0
-// moves into projects. Requires admin role.
+// moves into namespaces. Requires admin role.
 func (a *API) GetWorkspaceDeprecation(ctx context.Context, _ api.GetWorkspaceDeprecationRequestObject) (api.GetWorkspaceDeprecationResponseObject, error) {
 	if err := a.requireAdmin(ctx); err != nil {
 		return nil, err

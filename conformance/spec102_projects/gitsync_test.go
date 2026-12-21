@@ -56,13 +56,13 @@ func TestProjectGitSync(t *testing.T) {
 	settings := fmt.Sprintf(`{"enabled":true,"repository":%q,"branch":"main","path":"intraday","pushEnabled":true,`+
 		`"auth":{"type":"token","token":%q},"commit":{"authorName":"Dagu","authorEmail":"dagu@example.com"}}`,
 		repoURL, gitSyncToken)
-	code, body := authorized(t, http.MethodPut, base+"/sync/config?project=intraday", developer, settings)
+	code, body := authorized(t, http.MethodPut, base+"/sync/config?namespace=intraday", developer, settings)
 	require.Equal(t, http.StatusForbidden, code, body)
-	code, body = authorized(t, http.MethodPut, base+"/sync/config?project=intraday", admin, settings)
+	code, body = authorized(t, http.MethodPut, base+"/sync/config?namespace=intraday", admin, settings)
 	require.Equal(t, http.StatusOK, code, body)
 	require.NotContains(t, body, gitSyncToken)
 
-	code, body = authorized(t, http.MethodGet, base+"/sync/config?project=intraday", developer, "")
+	code, body = authorized(t, http.MethodGet, base+"/sync/config?namespace=intraday", developer, "")
 	require.Equal(t, http.StatusOK, code, body)
 	require.NotContains(t, body, gitSyncToken)
 	var saved struct {
@@ -78,7 +78,7 @@ func TestProjectGitSync(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, body)
 	require.NotContains(t, body, repoURL, "the default project's git sync is git_sync's")
 
-	code, body = post(t, base+"/sync/pull?project=intraday", developer, "")
+	code, body = post(t, base+"/sync/pull?namespace=intraday", developer, "")
 	require.Equal(t, http.StatusOK, code, body)
 	dagDir := filepath.Join(in.home, "namespaces", "intraday")
 	require.FileExists(t, filepath.Join(dagDir, "etl.yaml"))
@@ -88,7 +88,7 @@ func TestProjectGitSync(t *testing.T) {
 	require.DirExists(t, filepath.Join(in.home, "data", "namespaces", "intraday", "gitsync", "repo", ".git"))
 
 	// forecast.yaml is a DAG of the project that the repository lacks.
-	code, body = post(t, base+"/sync/publish-all?project=intraday", developer, `{"message":"Add forecast"}`)
+	code, body = post(t, base+"/sync/publish-all?namespace=intraday", developer, `{"message":"Add forecast"}`)
 	require.Equal(t, http.StatusOK, code, body)
 	pushed := runGitOutput(t, remote, "show", "main:intraday/forecast.yaml")
 	require.Contains(t, pushed, "DAGU_NAMESPACE")
@@ -173,7 +173,7 @@ func createProjectAPIKey(t *testing.T, base, admin, project, role string) string
 	t.Helper()
 	code, body := post(t, base+"/api-keys", admin, fmt.Sprintf(
 		`{"name":"%[1]s-%[2]s","role":"viewer","allowedSurfaces":["rest_api"],"attributionClass":"service_account",`+
-			`"workspaceAccess":{"all":false,"grants":[]},"projectGrants":[{"project":%[1]q,"role":%[2]q}]}`,
+			`"workspaceAccess":{"all":false,"grants":[]},"namespaceGrants":[{"namespace":%[1]q,"role":%[2]q}]}`,
 		project, role))
 	require.Equal(t, http.StatusCreated, code, body)
 	var created struct {

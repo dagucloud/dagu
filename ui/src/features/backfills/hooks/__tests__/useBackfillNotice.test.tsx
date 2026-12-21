@@ -118,7 +118,7 @@ describe('useBackfillNotice', () => {
     });
     const [matches, update, options] = mutate.mock.calls[0]!;
     const key = (path: string, remoteNode = 'local', project = 'ops') => [
-      'get', path, { params: { query: { remoteNode, project } } },
+      'get', path, { params: { query: { remoteNode, namespace: project } } },
     ];
     expect(matches(key('/dags'))).toBe(true);
     expect(matches(key('/dags/{fileName}'))).toBe(true);

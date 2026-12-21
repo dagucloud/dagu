@@ -4,7 +4,7 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
-import { ProjectState, UserRole } from '@/api/v1/schema';
+import { NamespaceState, UserRole } from '@/api/v1/schema';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import {
   ProjectContext,
@@ -28,7 +28,7 @@ function projects(project: string): ProjectContextValue {
     name,
     displayName: name,
     createdAt: '2026-01-01T00:00:00Z',
-    state: ProjectState.active,
+    state: NamespaceState.active,
     role,
   });
   return {

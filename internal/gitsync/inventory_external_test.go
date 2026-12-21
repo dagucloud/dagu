@@ -53,6 +53,9 @@ func TestPullSyncsInventoryFile(t *testing.T) {
 	t.Run("LeavesMatchingInventoriesUnwritten", func(t *testing.T) {
 		before, err := f.inventories.List(ctx)
 		require.NoError(t, err)
+		preview, err := f.svc.PreviewPull(ctx)
+		require.NoError(t, err)
+		assert.False(t, preview.InventoriesChange)
 
 		result, err := f.svc.Pull(ctx)
 		require.NoError(t, err)
@@ -62,14 +65,31 @@ func TestPullSyncsInventoryFile(t *testing.T) {
 		assert.Equal(t, before, after)
 	})
 
+	// The import refuses an inventory that names its own ID, which decoding
+	// accepts, so the preview fails as the pull would.
+	t.Run("PreviewRefusesInvalidFile", func(t *testing.T) {
+		commitPullExternalTestFile(t, f.remote, f.remotePath, inventoryTestFile,
+			`[{"id": "fixed", "name": "Prod", "nodes": []}]`, "set an id")
+
+		_, err := f.svc.PreviewPull(ctx)
+		require.ErrorContains(t, err, inventoryTestFile)
+		f.assertInventories(t, "Prod")
+	})
+
 	t.Run("AppliesChangedFile", func(t *testing.T) {
 		commitPullExternalTestFile(t, f.remote, f.remotePath, inventoryTestFile,
 			`[{"name": "Prod", "nodes": [{"name": "web01", "host": "10.0.0.1"}, {"name": "web02", "host": "10.0.0.2"}]}]`,
 			"add web02")
-
-		_, err := f.svc.Pull(ctx)
+		preview, err := f.svc.PreviewPull(ctx)
 		require.NoError(t, err)
+		assert.True(t, preview.InventoriesChange)
 		nodes, err := f.inventories.Nodes(ctx)
+		require.NoError(t, err)
+		require.Len(t, nodes, 1, "a preview changes no inventory")
+
+		_, err = f.svc.Pull(ctx)
+		require.NoError(t, err)
+		nodes, err = f.inventories.Nodes(ctx)
 		require.NoError(t, err)
 		require.Len(t, nodes, 2)
 		assert.Equal(t, "web02", nodes[1].Name)

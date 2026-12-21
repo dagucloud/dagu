@@ -10,7 +10,7 @@ type Worker = components['schemas']['Worker'];
 // from the server's, and whether the worker is too old for other projects'
 // runs.
 export function WorkerVersion({ worker }: { worker: Worker }) {
-  const defaultProjectOnly = worker.defaultProjectOnly && (
+  const defaultProjectOnly = worker.defaultNamespaceOnly && (
     <span className="text-warning">
       <I18nText text="gets only default-project runs" />
     </span>

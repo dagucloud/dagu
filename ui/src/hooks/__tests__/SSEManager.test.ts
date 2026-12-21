@@ -188,7 +188,7 @@ describe('SSEManager', () => {
 
     expect(
       MockEventSource.instances.map((source) =>
-        new URL(source.url).searchParams.get('project')
+        new URL(source.url).searchParams.get('namespace')
       )
     ).toEqual(['ops', 'infra']);
 
@@ -1790,7 +1790,7 @@ describe('SSEManager', () => {
       // the caller unsubscribes and resubscribes before the POST returns.
       source.emit('topic_error', {
         topic: 'dag:b.yaml',
-        code: 'invalid_project',
+        code: 'invalid_namespace',
         message: 'scope reset',
       });
       unsubB1();

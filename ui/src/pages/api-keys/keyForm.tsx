@@ -47,13 +47,13 @@ import {
 } from '@/features/mcp-clients/mcpSetupPrompt';
 
 type WorkspaceAccess = components['schemas']['WorkspaceAccess'];
-type ProjectGrant = components['schemas']['ProjectGrant'];
+type ProjectGrant = components['schemas']['NamespaceGrant'];
 
 /** Access as the API returns it for a key or a service account. */
 type SavedAccess = {
   role: UserRole;
   workspaceAccess: WorkspaceAccess;
-  projectGrants?: ProjectGrant[];
+  namespaceGrants?: ProjectGrant[];
 };
 
 /** The access a form edits, in both of its shapes: projects on and off. */
@@ -84,7 +84,7 @@ export function accessDraftOf(
       projectAccess: projectAccessOf(
         saved.role,
         saved.workspaceAccess,
-        saved.projectGrants
+        saved.namespaceGrants
       ),
     };
   }
@@ -110,7 +110,7 @@ export function accessPayload(
   return {
     role: draft.workspaceAccess.all ? draft.role : UserRole.viewer,
     workspaceAccess: draft.workspaceAccess,
-    projectGrants: undefined,
+    namespaceGrants: undefined,
   };
 }
 

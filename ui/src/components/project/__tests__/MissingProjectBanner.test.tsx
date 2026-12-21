@@ -4,7 +4,7 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ProjectState, UserRole } from '@/api/v1/schema';
+import { NamespaceState, UserRole } from '@/api/v1/schema';
 import { useIsAdmin } from '@/contexts/AuthContext';
 import { ProjectContext } from '@/contexts/ProjectContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
@@ -21,7 +21,7 @@ vi.mock('@/contexts/AuthContext', () => ({
 
 const useIsAdminMock = vi.mocked(useIsAdmin);
 
-function project(state: ProjectState): Project {
+function project(state: NamespaceState): Project {
   return {
     name: 'weather',
     displayName: 'Weather',
@@ -61,7 +61,7 @@ describe('MissingProjectBanner', () => {
   });
 
   it('tells an admin the DAG directory is missing and links to Projects', () => {
-    renderBanner(project(ProjectState.missing));
+    renderBanner(project(NamespaceState.missing));
 
     expect(screen.getByRole('status')).toHaveTextContent(
       'The DAG directory of Weather is missing'
@@ -74,7 +74,7 @@ describe('MissingProjectBanner', () => {
 
   it('asks other users to turn to an admin', () => {
     useIsAdminMock.mockReturnValue(false);
-    renderBanner(project(ProjectState.missing));
+    renderBanner(project(NamespaceState.missing));
 
     expect(screen.getByRole('status')).toHaveTextContent(
       'Ask an admin to restore its directory.'
@@ -83,7 +83,7 @@ describe('MissingProjectBanner', () => {
   });
 
   it('shows nothing for a project that has its directory', () => {
-    const { container } = renderBanner(project(ProjectState.active));
+    const { container } = renderBanner(project(NamespaceState.active));
 
     expect(container).toBeEmptyDOMElement();
   });

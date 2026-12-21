@@ -98,12 +98,12 @@ func TestConfigQueuePageAcrossProjects(t *testing.T) {
 	})
 	session := login(t, base)
 	require.Eventually(t, func() bool {
-		code, _ := authorized(t, http.MethodGet, base+"/dags?project=intraday", session, "")
+		code, _ := authorized(t, http.MethodGet, base+"/dags?namespace=intraday", session, "")
 		return code == http.StatusOK
 	}, harness.WaitTimeout(t), 50*time.Millisecond)
 	code, body := post(t, base+"/api-keys", session, `{"name":"intraday-viewer","role":"viewer",`+
 		`"allowedSurfaces":["rest_api"],"attributionClass":"service_account",`+
-		`"workspaceAccess":{"all":false,"grants":[]},"projectGrants":[{"project":"intraday","role":"viewer"}]}`)
+		`"workspaceAccess":{"all":false,"grants":[]},"namespaceGrants":[{"namespace":"intraday","role":"viewer"}]}`)
 	require.Equal(t, http.StatusCreated, code, body)
 	var created struct {
 		Key string `json:"key"`
@@ -112,8 +112,8 @@ func TestConfigQueuePageAcrossProjects(t *testing.T) {
 
 	type page struct {
 		Items []struct {
-			DagRunID string `json:"dagRunId"`
-			Project  string `json:"project"`
+			DagRunID  string `json:"dagRunId"`
+			Namespace string `json:"namespace"`
 		} `json:"items"`
 		NextCursor        string `json:"nextCursor"`
 		HiddenQueuedCount int    `json:"hiddenQueuedCount"`
@@ -126,13 +126,13 @@ func TestConfigQueuePageAcrossProjects(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(body), &p))
 		return p, body
 	}
-	first, body1 := read("/queues/shared/items?project=intraday&limit=1")
+	first, body1 := read("/queues/shared/items?namespace=intraday&limit=1")
 	require.Len(t, first.Items, 1)
 	require.Equal(t, "seen-1", first.Items[0].DagRunID)
-	require.Equal(t, "intraday", first.Items[0].Project)
+	require.Equal(t, "intraday", first.Items[0].Namespace)
 	require.Equal(t, 2, first.HiddenQueuedCount)
 	require.NotEmpty(t, first.NextCursor)
-	second, body2 := read("/queues/shared/items?project=intraday&limit=1&cursor=" + url.QueryEscape(first.NextCursor))
+	second, body2 := read("/queues/shared/items?namespace=intraday&limit=1&cursor=" + url.QueryEscape(first.NextCursor))
 	require.Len(t, second.Items, 1)
 	require.Equal(t, "seen-2", second.Items[0].DagRunID)
 	require.Equal(t, 2, second.HiddenQueuedCount, "every page counts the whole queue")
@@ -140,7 +140,7 @@ func TestConfigQueuePageAcrossProjects(t *testing.T) {
 		require.NotContains(t, body1+body2, hidden)
 	}
 
-	code, body = authorized(t, http.MethodGet, base+"/queues?project=intraday", created.Key, "")
+	code, body = authorized(t, http.MethodGet, base+"/queues?namespace=intraday", created.Key, "")
 	require.Equal(t, http.StatusOK, code, body)
 	var list struct {
 		Queues []struct {

@@ -3,7 +3,7 @@
 
 import { AlertTriangle } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
-import { ProjectState } from '@/api/v1/schema';
+import { NamespaceState } from '@/api/v1/schema';
 import { useIsAdmin } from '@/contexts/AuthContext';
 import { useProjectLabel, useProjects } from '@/contexts/ProjectContext';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -23,7 +23,7 @@ export function MissingProjectBanner(): React.ReactElement | null {
   const { enabled, projects, project } = useProjects();
   const label = useProjectLabel();
   const missing =
-    enabled && findProject(projects, project)?.state === ProjectState.missing;
+    enabled && findProject(projects, project)?.state === NamespaceState.missing;
   if (!missing || pathname === PROJECTS_PATH) return null;
 
   return (

@@ -16,31 +16,31 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestWikiAuditRecordsProject proves that a wiki change records the project
-// whose wiki it changed, and records none while projects are off.
-func TestWikiAuditRecordsProject(t *testing.T) {
+// TestWikiAuditRecordsNamespace proves that a wiki change records the namespace
+// whose wiki it changed, and records none while namespaces are off.
+func TestWikiAuditRecordsNamespace(t *testing.T) {
 	t.Parallel()
 
 	registry := namespaceregistry.New(t.TempDir())
-	defaultProject, err := registry.EnsureDefault(t.Context())
+	defaultNamespace, err := registry.EnsureDefault(t.Context())
 	require.NoError(t, err)
 
 	for _, tc := range []struct {
-		name        string
-		projectsOn  bool
-		wantID      string
-		wantProject string
+		name          string
+		namespacesOn  bool
+		wantID        string
+		wantNamespace string
 	}{
-		{name: "projects on", projectsOn: true, wantID: defaultProject.ID, wantProject: "default"},
-		{name: "projects off"},
+		{name: "namespaces on", namespacesOn: true, wantID: defaultNamespace.ID, wantNamespace: "default"},
+		{name: "namespaces off"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
 			auditStore := &recordingAuditStore{}
 			options := []apiv1.APIOption{apiv1.WithAuditService(audit.New(auditStore))}
-			if tc.projectsOn {
-				options = append(options, apiv1.WithProjectAccess(namespaceaccess.New(registry)))
+			if tc.namespacesOn {
+				options = append(options, apiv1.WithNamespaceAccess(namespaceaccess.New(registry)))
 			}
 			setup := newWikiPageTestSetupWithStoreOptions(t, &mockWikiStore{pages: map[string]*wiki.Page{}}, nil, options...)
 
@@ -56,7 +56,7 @@ func TestWikiAuditRecordsProject(t *testing.T) {
 			require.Len(t, auditStore.entries, 2)
 			for _, entry := range auditStore.entries {
 				assert.Equal(t, tc.wantID, entry.NamespaceID, entry.Action)
-				assert.Equal(t, tc.wantProject, entry.Namespace, entry.Action)
+				assert.Equal(t, tc.wantNamespace, entry.Namespace, entry.Action)
 			}
 		})
 	}

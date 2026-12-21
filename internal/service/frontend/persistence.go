@@ -66,9 +66,9 @@ type Stores struct {
 	HostKeys             inventory.HostKeyStore
 	WorkerNodes          inventory.WorkerNodeStore
 	PublicWebhooks       publicwebhook.Store
-	// Projects is the project registry. It is nil while projects are off.
-	Projects namespace.Registry
-	// DefaultGitSync opens the default project's git sync settings, which
+	// Namespaces is the namespace registry. It is nil while namespaces are off.
+	Namespaces namespace.Registry
+	// DefaultGitSync opens the default namespace's git sync settings, which
 	// the UI and API set when git_sync in config.yaml does not.
 	DefaultGitSync func() (*store.GitSyncStore, error)
 	// Connections keeps OAuth apps and connections. It is nil without
@@ -105,17 +105,17 @@ type Stores struct {
 	// RecordConnectionStatus records a status change that this process
 	// made to a connection or an OAuth app.
 	RecordConnectionStatus func(context.Context, broker.StatusChange)
-	// ProjectLifecycle creates and deletes the registry's projects. It is
-	// nil while projects are off.
-	ProjectLifecycle apiv1.ProjectLifecycle
-	// ProjectWiki returns the wiki of a registered project other than the
-	// default one. It is nil while projects are off.
-	ProjectWiki func(namespace.Namespace) wiki.PageStore
-	// ProjectWikiDir returns the wiki directory of a registered project
+	// NamespaceLifecycle creates and deletes the registry's namespaces. It is
+	// nil while namespaces are off.
+	NamespaceLifecycle apiv1.NamespaceLifecycle
+	// NamespaceWiki returns the wiki of a registered namespace other than the
+	// default one. It is nil while namespaces are off.
+	NamespaceWiki func(namespace.Namespace) wiki.PageStore
+	// NamespaceWikiDir returns the wiki directory of a registered namespace
 	// other than the default one, whether or not it exists yet. The pages of
-	// a project migrated from a v2 workspace stay in the default wiki
-	// directory until it does. It is nil while projects are off.
-	ProjectWikiDir func(context.Context, namespace.Namespace) (string, error)
+	// a namespace migrated from a v2 workspace stay in the default wiki
+	// directory until it does. It is nil while namespaces are off.
+	NamespaceWikiDir func(context.Context, namespace.Namespace) (string, error)
 	// BoundUser is the desktop user of the desktop service under builtin
 	// authentication. It is nil otherwise.
 	BoundUser *authservice.BoundUser

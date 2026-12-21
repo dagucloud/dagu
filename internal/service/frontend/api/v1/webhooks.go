@@ -670,7 +670,7 @@ func (a *API) TriggerWebhook(ctx context.Context, request api.TriggerWebhookRequ
 	if err := a.requireWebhookTriggering(); err != nil {
 		return nil, err
 	}
-	target, err := a.legacyWebhookProject(ctx, request.FileName)
+	target, err := a.legacyWebhookNamespace(ctx, request.FileName)
 	if err != nil {
 		return nil, err
 	}
@@ -691,10 +691,10 @@ func (a *API) requireWebhookTriggering() error {
 }
 
 // triggerWebhook authorizes the request against the webhook of the target
-// project's DAG and queues a run of that DAG in the project.
+// namespace's DAG and queues a run of that DAG in the namespace.
 func (a *API) triggerWebhook(
 	ctx context.Context,
-	target *WebhookProject,
+	target *WebhookNamespace,
 	request api.TriggerWebhookRequestObject,
 ) (api.TriggerWebhookResponseObject, error) {
 	if err := a.requireAdmission(); err != nil {
@@ -893,7 +893,7 @@ func invalidWebhookProfileHeader() *Error {
 
 func (a *API) webhookRunProfile(
 	ctx context.Context,
-	target *WebhookProject,
+	target *WebhookNamespace,
 	authz *authservice.WebhookAuthorization,
 	dagName string,
 	workspaceName string,

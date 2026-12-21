@@ -94,21 +94,21 @@ func TestPreviewChangesNothing(t *testing.T) {
 	waitForHealth(t, server, base, func(body string) bool {
 		return strings.Contains(body, `"status":"healthy"`)
 	})
-	code, body := get(t, base+"/projects/migration-report")
+	code, body := get(t, base+"/namespaces/migration-report")
 	require.Equal(t, http.StatusOK, code, body)
 	var report migrationReport
 	require.NoError(t, json.Unmarshal([]byte(body), &report))
-	require.Len(t, report.Projects, 1)
-	assert.Equal(t, "billing", report.Projects[0].Name)
+	require.Len(t, report.Namespaces, 1)
+	assert.Equal(t, "billing", report.Namespaces[0].Name)
 	assert.True(t, report.lists("unsettled-label", typo), body)
 }
 
 // migrationReport is the part of the migration report the API returns that
 // the tests read.
 type migrationReport struct {
-	Projects []struct {
+	Namespaces []struct {
 		Name string `json:"name"`
-	} `json:"projects"`
+	} `json:"namespaces"`
 	Attention []struct {
 		Kind  string   `json:"kind"`
 		Items []string `json:"items"`

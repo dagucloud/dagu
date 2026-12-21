@@ -145,7 +145,7 @@ describe('useConnectionAttention', () => {
     renderAttention(true, { loaded: false });
 
     expect(useQueryMock.mock.calls[0]?.[1]).toEqual({
-      params: { query: { remoteNode: 'local', project: 'default' } },
+      params: { query: { remoteNode: 'local', namespace: 'default' } },
     });
   });
 
@@ -161,7 +161,7 @@ describe('useConnectionAttention', () => {
       'local'
     );
     expect(useQueryMock.mock.calls[0]?.[1]).toEqual({
-      params: { query: { remoteNode: 'local', project: 'default' } },
+      params: { query: { remoteNode: 'local', namespace: 'default' } },
     });
   });
 });

@@ -67,6 +67,21 @@ func TestDiscover(t *testing.T) {
 	}
 }
 
+// Discovery works when DefaultTransport has been replaced by another
+// RoundTripper. The test replaces the process-wide DefaultTransport, so it
+// does not run in parallel.
+func TestDiscoverFallbackTransport(t *testing.T) {
+	as := oauth2test.New(t, oauth2test.Options{ClientID: clientID, TLS: true})
+	mcp := newMCPServer(t, as.URL, true)
+
+	orig := http.DefaultTransport
+	http.DefaultTransport = struct{ http.RoundTripper }{orig}
+	defer func() { http.DefaultTransport = orig }()
+
+	_, err := trusting(as.Certificate(), mcp.Certificate()).Discover(t.Context(), mcp.URL+"/mcp")
+	require.NoError(t, err)
+}
+
 // Discovery accepts authorization server metadata only for its issuer, and
 // fetches only HTTPS URLs.
 func TestDiscoverRefuses(t *testing.T) {

@@ -224,7 +224,7 @@ describe.skipIf(!realSchema)('Skills section', () => {
 
     expect(entry(0)).toHaveTextContent('About tone');
     expect(reads.requests[reads.requests.length - 1]).toEqual({
-      params: { query: { remoteNode: 'local', project: 'payments' } },
+      params: { query: { remoteNode: 'local', namespace: 'payments' } },
     });
   });
 

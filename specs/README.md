@@ -111,6 +111,7 @@ It must not be treated as product behavior until implementation catches up.
 | [112: API Keys and Service Accounts](112-api-keys-and-service-accounts.md) | Implemented |
 | [113: MCP Watch Tool](113-mcp-watch-tool.md) | Implemented |
 | [114: Agent Conversations](114-agent-conversations.md) | Partially implemented |
+| [115: MCP Sync Tool](115-mcp-sync-tool.md) | Implemented |
 
 **Writing guidelines:**
 

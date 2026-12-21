@@ -144,8 +144,8 @@ func (srv *Server) newFrontendServer(t *testing.T, listener net.Listener) (*fron
 		frontend.WithAPIOption(apiv1.WithWorkerHeartbeatStore(srv.WorkerHeartbeatStore)),
 	}
 	if namespaces != nil {
-		webhooks := frontendfile.NewWebhookProjects(srv.Config, serverStores, namespaceregistry.New(srv.Config.Paths.DataDir), namespaces)
-		serverOpts = append(serverOpts, frontend.WithAPIOption(apiv1.WithWebhookProjects(webhooks)))
+		webhooks := frontendfile.NewWebhookNamespaces(srv.Config, serverStores, namespaceregistry.New(srv.Config.Paths.DataDir), namespaces)
+		serverOpts = append(serverOpts, frontend.WithAPIOption(apiv1.WithWebhookNamespaces(webhooks)))
 		if serverStores.QueueStore != nil {
 			serverOpts = append(serverOpts, frontend.WithAPIOption(apiv1.WithSharedQueues(serverStores.QueueStore)))
 		}
@@ -189,7 +189,7 @@ func (srv *Server) newFrontendServer(t *testing.T, listener net.Listener) (*fron
 		BackfillStore:        filebackfill.New(filebackfill.Dir(srv.Config.Paths.DataDir)),
 		PeriodStore:          periods,
 		Stores:               stores,
-		ProjectStores:        namespaces,
+		NamespaceStores:      namespaces,
 	}, serverOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create server: %w", err)

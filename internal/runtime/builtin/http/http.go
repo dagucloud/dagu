@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
@@ -368,6 +369,19 @@ func (e *http) hasFileOutput() bool {
 }
 
 func (e *http) Run(ctx context.Context) error {
+	defer e.reqCancel()
+
+	// Kill and the context passed to newHTTP also cancel the request. A Kill
+	// before Run sends no request.
+	killCtx := e.req.Context()
+	if err := killCtx.Err(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(killCtx, cancel)()
+	e.req.SetContext(ctx)
+
 	rsp, err := e.send(ctx)
 	if err != nil {
 		return err
@@ -428,7 +442,7 @@ func (e *http) send(ctx context.Context) (*resty.Response, error) {
 	if err := auth.renew(ctx); err != nil {
 		return nil, fmt.Errorf("http.request: %w", err)
 	}
-	rsp, err = newRequest(e.req.Context(), e.client, e.cfg).Execute(method, e.url)
+	rsp, err = newRequest(ctx, e.client, e.cfg).Execute(method, e.url)
 	return rsp, originOnly(err)
 }
 
@@ -607,11 +621,12 @@ func decodeHTTPConfigFromString(_ context.Context, source string, target *httpCo
 
 // splitMethodURL splits "METHOD URL" into method and URL parts.
 func splitMethodURL(cmdWithArgs string) (string, string) {
-	parts := strings.SplitN(strings.TrimSpace(cmdWithArgs), " ", 2)
-	if len(parts) == 1 {
-		return parts[0], ""
+	trimmed := strings.TrimSpace(cmdWithArgs)
+	idx := strings.IndexFunc(trimmed, unicode.IsSpace)
+	if idx < 0 {
+		return trimmed, ""
 	}
-	return parts[0], strings.TrimSpace(parts[1])
+	return trimmed[:idx], strings.TrimSpace(trimmed[idx:])
 }
 
 func init() {

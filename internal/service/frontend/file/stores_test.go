@@ -51,7 +51,7 @@ func storesTestConfig(tmpDir string, ia config.InitialAdmin) *config.Config {
 	}
 }
 
-// newTestBuiltinAuth sets up builtin auth for the default project.
+// newTestBuiltinAuth sets up builtin auth for the default namespace.
 func newTestBuiltinAuth(t *testing.T, cfg *config.Config) (builtinAuth, error) {
 	t.Helper()
 	server := persisfile.NewServerStores(cfg)
@@ -316,18 +316,18 @@ func TestNewStoresReportConnectionChanges(t *testing.T) {
 	assert.Equal(t, int32(2), changes.Load())
 }
 
-// While projects are on, the server records the status change of a
-// project's connection in that project's event store, where the project's
+// While namespaces are on, the server records the status change of a
+// namespace's connection in that namespace's event store, where the namespace's
 // notification monitor reads it, and the notification connection's in the
-// default project's.
-func TestNewStoresRecordConnectionEventsInProject(t *testing.T) {
+// default namespace's.
+func TestNewStoresRecordConnectionEventsInNamespace(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
 	cfg := &config.Config{
 		Paths: config.PathsConfig{
 			DAGsDir:       filepath.Join(root, "dags"),
-			NamespacesDir: filepath.Join(root, "projects"),
+			NamespacesDir: filepath.Join(root, "namespaces"),
 			DataDir:       filepath.Join(root, "data"),
 		},
 		Server:             config.Server{Auth: config.Auth{Mode: config.AuthModeNone}},
@@ -523,7 +523,7 @@ func TestStoresBumpDAGChangeMarker(t *testing.T) {
 	}
 }
 
-// newStores opens the stores of a server that serves the default project.
+// newStores opens the stores of a server that serves the default namespace.
 func newStores(t *testing.T, cfg *config.Config) (frontend.Stores, error) {
 	t.Helper()
 	server := persisfile.NewServerStores(cfg)

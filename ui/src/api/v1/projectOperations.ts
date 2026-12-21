@@ -13,11 +13,11 @@ type QueryOf<Operation> = Operation extends {
 
 type TakesProject<Operation> = [QueryOf<Operation>] extends [never]
   ? false
-  : 'project' extends keyof QueryOf<Operation>
+  : 'namespace' extends keyof QueryOf<Operation>
     ? true
     : false;
 
-/** An operation that takes the project parameter, as "METHOD /path". */
+/** An operation that takes the namespace parameter, as "METHOD /path". */
 type ProjectOperation = {
   [Path in keyof paths]: {
     [M in Method]: TakesProject<paths[Path][M]> extends true
@@ -307,7 +307,7 @@ const projectOperations: ReadonlySet<string> = new Set<
 
 /**
  * Reports whether the operation of method and path template, such as
- * "get" and "/dags/{fileName}", takes the project parameter.
+ * "get" and "/dags/{fileName}", takes the namespace parameter.
  */
 export function takesProject(method: string, path: string): boolean {
   return projectOperations.has(`${method.toUpperCase()} ${path}`);

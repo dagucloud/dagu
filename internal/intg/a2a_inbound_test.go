@@ -486,7 +486,7 @@ func TestA2AAuditNamesNamespace(t *testing.T) {
 	namespaces := map[string]string{}
 	for _, entry := range logs.Entries {
 		if deref(entry.Source) == "a2a" {
-			namespaces[entry.Action] = deref(entry.Project)
+			namespaces[entry.Action] = deref(entry.Namespace)
 		}
 	}
 	assert.Equal(t, map[string]string{
@@ -500,15 +500,15 @@ func TestA2AAuditNamesNamespace(t *testing.T) {
 // are operator grants on the named namespaces.
 func (e *a2aEnv) namespaceKey(t *testing.T, name string, namespaces ...string) a2aKey {
 	t.Helper()
-	grants := make([]api.ProjectGrant, 0, len(namespaces))
+	grants := make([]api.NamespaceGrant, 0, len(namespaces))
 	for _, p := range namespaces {
-		grants = append(grants, api.ProjectGrant{Project: p, Role: api.UserRoleOperator})
+		grants = append(grants, api.NamespaceGrant{Namespace: p, Role: api.UserRoleOperator})
 	}
 	req := api.CreateAPIKeyRequest{
 		Name: name, Role: api.UserRoleViewer, AllowedSurfaces: []api.CreateAPIKeyRequestAllowedSurfaces{api.CreateAPIKeyRequestAllowedSurfacesA2a},
 		AttributionClass: api.CreateAPIKeyRequestAttributionClassServiceAccount, ServiceAccountName: &name,
 		WorkspaceAccess: &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}},
-		ProjectGrants:   &grants,
+		NamespaceGrants: &grants,
 	}
 	resp := e.server.Client().Post("/api/v1/api-keys", req).WithBearerToken(e.admin).ExpectStatus(http.StatusCreated).Send(t)
 	var body api.CreateAPIKeyResponse
@@ -540,7 +540,7 @@ func TestA2ANamespaceAgentRunsInItsNamespace(t *testing.T) {
 	task := taskFrom(t, env.rpc(t, "billing/hello", alice.secret, "SendMessage", a2aMessage("b1", map[string]any{"PROMPT": "x"}, nil)))
 
 	var run api.GetDAGRunDetails200JSONResponse
-	env.get(t, "/api/v1/dag-runs/hello/"+task.ID+"?project=billing", env.admin, http.StatusOK).Unmarshal(t, &run)
+	env.get(t, "/api/v1/dag-runs/hello/"+task.ID+"?namespace=billing", env.admin, http.StatusOK).Unmarshal(t, &run)
 	require.NotNil(t, run.DagRunDetails.TriggerType)
 	assert.Equal(t, api.TriggerTypeA2a, *run.DagRunDetails.TriggerType)
 	env.get(t, "/api/v1/dag-runs/hello/"+task.ID, env.admin, http.StatusNotFound)
@@ -565,7 +565,7 @@ func TestA2ASameAgentIDInTwoNamespaces(t *testing.T) {
 	// holds a run of that ID.
 	require.Equal(t, inDefault.ID, inBilling.ID)
 	env.get(t, "/api/v1/dag-runs/hello/"+inDefault.ID, env.admin, http.StatusOK)
-	env.get(t, "/api/v1/dag-runs/hello/"+inBilling.ID+"?project=billing", env.admin, http.StatusOK)
+	env.get(t, "/api/v1/dag-runs/hello/"+inBilling.ID+"?namespace=billing", env.admin, http.StatusOK)
 
 	canceled := taskFrom(t, env.rpc(t, "billing/hello", alice.secret, "CancelTask", map[string]any{"id": inBilling.ID}))
 	assert.Equal(t, "TASK_STATE_CANCELED", canceled.Status.State)

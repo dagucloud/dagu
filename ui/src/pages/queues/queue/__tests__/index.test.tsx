@@ -268,7 +268,10 @@ describe('QueueDetailsPage', () => {
   it('reloads items when a slot passes to a run of another project', async () => {
     const holder = (project: string): components['schemas']['Queue'] => ({
       ...activeQueue,
-      running: activeQueue.running.map((dagRun) => ({ ...dagRun, project })),
+      running: activeQueue.running.map((dagRun) => ({
+        ...dagRun,
+        namespace: project,
+      })),
     });
     const rerender = renderPage(holder('a'));
     await waitFor(() => {

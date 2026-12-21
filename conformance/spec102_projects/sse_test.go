@@ -78,7 +78,8 @@ func awaitEvent(t *testing.T, events <-chan streamEvent, match func(streamEvent)
 // TestLiveUpdatesChooseProject proves Spec 102 "Choosing a Project", Live
 // Updates: a stream's topics read the project it names, a run in that
 // project wakes them, and a project that does not exist refuses each
-// project topic with invalid_project.
+// project topic with invalid_namespace. A stream that names it project, as
+// clients of releases with projects do, reads the same namespace.
 func TestLiveUpdatesChooseProject(t *testing.T) {
 	t.Parallel()
 	in := newNamespacesInstall(t)
@@ -86,8 +87,8 @@ func TestLiveUpdatesChooseProject(t *testing.T) {
 	defer server.Stop()
 
 	events := openEventStream(t, base, url.Values{
-		"project": {"Intraday"},
-		"topic":   {"dag:forecast", "daghistory:forecast"},
+		"namespace": {"Intraday"},
+		"topic":     {"dag:forecast", "daghistory:forecast"},
 	})
 	control := awaitEvent(t, events, func(e streamEvent) bool { return e.event == "control" })
 	require.Contains(t, control.data, `"subscribed":["dag:forecast","daghistory:forecast"]`)
@@ -95,7 +96,7 @@ func TestLiveUpdatesChooseProject(t *testing.T) {
 		return e.event == "message" && strings.Contains(e.data, `"topic":"dag:forecast"`) && strings.Contains(e.data, "forecast")
 	})
 
-	resp, err := http.Post(base+"/dags/forecast/start?project=intraday", "application/json", strings.NewReader("{}"))
+	resp, err := http.Post(base+"/dags/forecast/start?namespace=intraday", "application/json", strings.NewReader("{}"))
 	require.NoError(t, err)
 	_ = resp.Body.Close()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -115,6 +116,6 @@ func TestLiveUpdatesChooseProject(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(control.data), &parsed))
 	require.Empty(t, parsed.Subscribed)
 	require.Len(t, parsed.Errors, 1)
-	require.Equal(t, "invalid_project", parsed.Errors[0].Code)
-	require.Equal(t, `project "nowhere" not found`, parsed.Errors[0].Message)
+	require.Equal(t, "invalid_namespace", parsed.Errors[0].Code)
+	require.Equal(t, `namespace "nowhere" not found`, parsed.Errors[0].Message)
 }

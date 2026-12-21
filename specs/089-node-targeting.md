@@ -406,6 +406,8 @@ this version has no rows and no counts.
 - `with.host` or `with.ip` is set on an `ssh.run` or `sftp.*` step with
   `nodes`, since each node gives the host;
 - `with.shell_packages` is set on a step with `nodes`;
+- a `dag.run` step with `nodes` sets `fail_on.output`, since the step writes
+  only a summary of its node runs; set it in the child DAG;
 - an `sftp.download` step with `nodes` has a `with.destination` that does not
   use `${node.name}`, since every node would write the same local path;
 - a selector without a reference has an invalid term or no terms, or a list

@@ -145,7 +145,10 @@ export function useProjectRole(): UserRole | null | undefined {
  * The query that names the project of a request built by hand, for a path
  * that takes project; empty while projects are off.
  */
-export function useProjectQuery(): { project?: string } {
+export function useProjectQuery(): { namespace?: string } {
   const project = useRequestProject();
-  return React.useMemo(() => (project ? { project } : {}), [project]);
+  return React.useMemo(
+    () => (project ? { namespace: project } : {}),
+    [project]
+  );
 }

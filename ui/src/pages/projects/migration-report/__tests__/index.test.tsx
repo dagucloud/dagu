@@ -34,7 +34,7 @@ function renderReport(answer: { data?: Report; error?: unknown }) {
 const many = Array.from({ length: 250 }, (_, i) => `/dags/file-${i}.yaml`);
 
 const REPORT = {
-  projects: [
+  namespaces: [
     {
       name: 'billing-ops',
       displayName: 'Billing Ops',

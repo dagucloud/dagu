@@ -549,7 +549,7 @@ func TestProjects(t *testing.T) {
 	in.login(t)
 	key := in.key(t, "agent", "a2a")
 	billing := in.createKey(t, "/api/v1/api-keys", `{"name":"billing","role":"viewer","workspaceAccess":{"all":false,"grants":[]},`+
-		`"projectGrants":[{"project":"billing","role":"operator"}],"allowedSurfaces":["a2a"],`+
+		`"namespaceGrants":[{"namespace":"billing","role":"operator"}],"allowedSurfaces":["a2a"],`+
 		`"attributionClass":"service_account","serviceAccountName":"billing"}`).secret
 	card := func(path string) string { return "/a2a/agents/" + path + "/.well-known/agent-card.json" }
 	url := func(path string) string { return "https://dagu.example.test/dagu/a2a/agents/" + path }
@@ -566,7 +566,7 @@ func TestProjects(t *testing.T) {
 	}
 	created, errCode := in.rpcTo(t, "billing/hello", key, "SendMessage", message("m1", map[string]any{"PROMPT": "hi"}))
 	require.Zero(t, errCode)
-	code, body := in.do(t, http.MethodGet, "/api/v1/dag-runs/hello/"+created.ID+"?project=billing", in.admin, "")
+	code, body := in.do(t, http.MethodGet, "/api/v1/dag-runs/hello/"+created.ID+"?namespace=billing", in.admin, "")
 	require.Equal(t, http.StatusOK, code, body)
 	require.Contains(t, body, `"triggerType":"a2a"`)
 	code, body = in.do(t, http.MethodGet, "/api/v1/dag-runs/hello/"+created.ID, in.admin, "")

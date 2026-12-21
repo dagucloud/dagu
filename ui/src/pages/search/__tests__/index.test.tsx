@@ -151,8 +151,8 @@ describe('SearchPage', () => {
     const getKey = calls[calls.length - 1]![1] as (
       index: number,
       previous: null
-    ) => { params: { query: { project?: string } } };
-    expect(getKey(0, null).params.query.project).toBe('infra');
+    ) => { params: { query: { namespace?: string } } };
+    expect(getKey(0, null).params.query.namespace).toBe('infra');
   });
 
   it('treats the legacy docs scope as Wiki search', () => {

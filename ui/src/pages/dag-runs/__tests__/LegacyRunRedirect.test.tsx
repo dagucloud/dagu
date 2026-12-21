@@ -96,7 +96,7 @@ describe('LegacyRunRedirect', () => {
       {
         params: {
           path: { name: 'nightly', dagRunId: 'latest' },
-          query: { remoteNode: 'local', project: 'ops' },
+          query: { remoteNode: 'local', namespace: 'ops' },
         },
       },
     ]);
