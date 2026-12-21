@@ -133,6 +133,18 @@ describe('useProjectState', () => {
     expect(result.current.error).toBeNull();
   });
 
+  // A remote node of a release with projects lists them under projects.
+  it('reads the list of a remote node that names it projects', async () => {
+    clientGET.mockResolvedValue({
+      data: { projects: [project('default'), project('infra')] },
+      response: { status: 200 },
+    });
+    const { result } = renderState(true, 'edge');
+
+    await waitFor(() => expect(result.current.projects).toHaveLength(2));
+    expect(result.current.error).toBeNull();
+  });
+
   // Another user may sign in on the same page.
   it('drops the list when the user signs out', async () => {
     clientGET.mockResolvedValue(listed(project('default'), project('infra')));

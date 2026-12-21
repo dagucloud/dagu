@@ -42,6 +42,11 @@ function initialProject(): string {
   return linked || getStoredProject() || DEFAULT_PROJECT_NAME;
 }
 
+/** The list of a remote node of a release with projects, which names it so. */
+function legacyListing(data: object): Project[] {
+  return (data as { projects?: Project[] }).projects ?? [];
+}
+
 /**
  * Reads the projects the user can see on the selected node and keeps the
  * selected one. A node that answers that projects are off turns them off
@@ -85,7 +90,9 @@ export function useProjectState({
         setListing({
           remoteNode,
           enabled: true,
-          projects: selectableProjects(response.data.namespaces),
+          projects: selectableProjects(
+            response.data.namespaces ?? legacyListing(response.data)
+          ),
           error: null,
         });
       } catch (error) {
