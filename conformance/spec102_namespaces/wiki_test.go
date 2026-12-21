@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package spec102_projects_test
+package spec102_namespaces_test
 
 import (
 	"fmt"
@@ -19,12 +19,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestDefaultWikiLeavesOutMigratedProject proves Spec 102 "Wiki of Migrated
-// Projects". Migration made project ops from workspace ops, whose pages are
-// in ops/ of the default project's wiki directory. With namespaces on, the
-// default project's wiki lists, reads, and writes none of them. With
+// TestDefaultWikiLeavesOutMigratedNamespace proves Spec 102 "Wiki of Migrated
+// Namespaces". Migration made namespace ops from workspace ops, whose pages are
+// in ops/ of the default namespace's wiki directory. With namespaces on, the
+// default namespace's wiki lists, reads, and writes none of them. With
 // namespaces off, the wiki holds them as on v2.
-func TestDefaultWikiLeavesOutMigratedProject(t *testing.T) {
+func TestDefaultWikiLeavesOutMigratedNamespace(t *testing.T) {
 	t.Parallel()
 
 	dagu := harness.NewRunner(t)
@@ -77,11 +77,11 @@ func TestDefaultWikiLeavesOutMigratedProject(t *testing.T) {
 	})
 }
 
-// TestStepWritesProjectWiki proves Spec 102 "Steps": a step's DAG_WIKI_DIR
+// TestStepWritesNamespaceWiki proves Spec 102 "Steps": a step's DAG_WIKI_DIR
 // is its DAG's folder in the wiki that the server serves for its run's
-// project. Project ops, which migration made, has no wiki/ of its own, so
-// its wiki is ops/ of the default project's wiki directory.
-func TestStepWritesProjectWiki(t *testing.T) {
+// namespace. Namespace ops, which migration made, has no wiki/ of its own, so
+// its wiki is ops/ of the default namespace's wiki directory.
+func TestStepWritesNamespaceWiki(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the step is a POSIX command")
@@ -114,11 +114,11 @@ func TestStepWritesProjectWiki(t *testing.T) {
 	require.FileExists(t, filepath.Join(home, "dags", "wiki", "ops", "report", "note.md"))
 }
 
-// TestMissingProjectWiki proves Spec 102 "Changed on Disk": a missing
-// project has no wiki pages. Its wiki lists none, a wiki search of every
-// project still covers the others, and creating a page in it fails and
+// TestMissingNamespaceWiki proves Spec 102 "Changed on Disk": a missing
+// namespace has no wiki pages. Its wiki lists none, a wiki search of every
+// namespace still covers the others, and creating a page in it fails and
 // makes no directory.
-func TestMissingProjectWiki(t *testing.T) {
+func TestMissingNamespaceWiki(t *testing.T) {
 	t.Parallel()
 	in := newNamespacesInstall(t)
 	notes := filepath.Join(in.home, "namespaces", "intraday", "wiki", "notes.md")

@@ -811,6 +811,8 @@ func handoffPaths(cfg *config.Config, global, held, settings *gitsync.Config) []
 
 // settingsLockFile is the file in the data directory that servers sharing
 // it lock while one reads, checks, and saves a namespace's git sync settings.
+// It keeps its name, since servers of different releases that share the
+// directory must take the same lock.
 const settingsLockFile = "project-git-sync.lock"
 
 // lockSettings waits, until ctx ends, for the lock of settingsLockFile in

@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package spec102_projects_test
+package spec102_namespaces_test
 
 import (
 	"encoding/json"
@@ -19,11 +19,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestConfigQueueAdmitsAcrossProjects proves Spec 102 "Queues": the runs of
-// every project that use a queue defined in config.yaml wait in one store
-// in <data_dir>/server/, and the queue's one limit holds across projects,
-// so with a limit of one the two projects' runs never overlap.
-func TestConfigQueueAdmitsAcrossProjects(t *testing.T) {
+// TestConfigQueueAdmitsAcrossNamespaces proves Spec 102 "Queues": the runs of
+// every namespace that use a queue defined in config.yaml wait in one store
+// in <data_dir>/server/, and the queue's one limit holds across namespaces,
+// so with a limit of one the two namespaces' runs never overlap.
+func TestConfigQueueAdmitsAcrossNamespaces(t *testing.T) {
 	t.Parallel()
 	in := newNamespacesInstall(t)
 	require.NoError(t, os.WriteFile(filepath.Join(in.home, "config.yaml"),
@@ -43,7 +43,7 @@ func TestConfigQueueAdmitsAcrossProjects(t *testing.T) {
 	}
 	items, err := filepath.Glob(filepath.Join(in.home, "data", "server", "queues", "shared", "item_*.json"))
 	require.NoError(t, err)
-	require.Len(t, items, 2, "both projects' runs wait in the server-wide store")
+	require.Len(t, items, 2, "both namespaces' runs wait in the server-wide store")
 
 	env := append(slices.Clone(in.env), fmt.Sprintf("DAGU_SCHEDULER_PORT=%d", harness.FreePort(t)))
 	scheduler := in.dagu.StartWithEnv(env, "scheduler")
@@ -58,15 +58,15 @@ func TestConfigQueueAdmitsAcrossProjects(t *testing.T) {
 		_, errB := os.Stat(filepath.Join(marks, "done-day-ahead"))
 		return errA == nil && errB == nil
 	}, harness.WaitTimeout(t), 100*time.Millisecond, "both queued runs did not finish")
-	require.NoFileExists(t, filepath.Join(marks, "overlap"), "the two projects' runs ran at once")
+	require.NoFileExists(t, filepath.Join(marks, "overlap"), "the two namespaces' runs ran at once")
 }
 
-// TestConfigQueuePageAcrossProjects proves Spec 102 "Queues": the page of a
-// queue defined in config.yaml lists the waiting runs of every project the
-// caller can see, each with its project, and counts the waiting runs of the
-// other projects without naming them, the same on every page and on the
+// TestConfigQueuePageAcrossNamespaces proves Spec 102 "Queues": the page of a
+// queue defined in config.yaml lists the waiting runs of every namespace the
+// caller can see, each with its namespace, and counts the waiting runs of the
+// other namespaces without naming them, the same on every page and on the
 // queue list.
-func TestConfigQueuePageAcrossProjects(t *testing.T) {
+func TestConfigQueuePageAcrossNamespaces(t *testing.T) {
 	t.Parallel()
 	in := newNamespacesInstall(t)
 	require.NoError(t, os.WriteFile(filepath.Join(in.home, "config.yaml"),

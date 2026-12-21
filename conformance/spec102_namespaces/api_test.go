@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package spec102_projects_test
+package spec102_namespaces_test
 
 import (
 	"encoding/json"
@@ -17,13 +17,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestAPIChoosesProject proves Spec 102 "Choosing a Project", API: a DAG
-// path addresses the project its project parameter names, without regard
-// to case, else the default project; a run started there runs in that
-// project and is read only through it; a missing project gets 404; and a
-// request for a DAG the project lacks gets 404 naming the projects that
+// TestAPIChoosesNamespace proves Spec 102 "Choosing a Namespace", API: a DAG
+// path addresses the namespace its namespace parameter names, without regard
+// to case, else the default namespace; a run started there runs in that
+// namespace and is read only through it; a missing namespace gets 404; and a
+// request for a DAG the namespace lacks gets 404 naming the namespaces that
 // have one.
-func TestAPIChoosesProject(t *testing.T) {
+func TestAPIChoosesNamespace(t *testing.T) {
 	t.Parallel()
 	in := newNamespacesInstall(t)
 	port := harness.FreePort(t)
@@ -33,7 +33,7 @@ func TestAPIChoosesProject(t *testing.T) {
 	waitForHealth(t, server, base, func(body string) bool {
 		return strings.Contains(body, `"status":"healthy"`)
 	})
-	// The server opens each project's stores once it has read the registry.
+	// The server opens each namespace's stores once it has read the registry.
 	require.Eventually(t, func() bool {
 		for _, name := range []string{"day-ahead", "intraday"} {
 			if code, _ := get(t, base+"/dags?namespace="+name); code != http.StatusOK {
@@ -87,12 +87,12 @@ func listedDAGs(t *testing.T, url string) []string {
 	return names
 }
 
-// TestAPIProjectSettings proves Spec 102 "Choosing a Project", API, for
-// settings and the wiki: base config written through a project's API is
-// that project's base.yaml, and its runs use it while the default project's
-// base config stays as it was; a wiki page written through a project's API
-// is a page of that project's wiki only.
-func TestAPIProjectSettings(t *testing.T) {
+// TestAPINamespaceSettings proves Spec 102 "Choosing a Namespace", API, for
+// settings and the wiki: base config written through a namespace's API is
+// that namespace's base.yaml, and its runs use it while the default namespace's
+// base config stays as it was; a wiki page written through a namespace's API
+// is a page of that namespace's wiki only.
+func TestAPINamespaceSettings(t *testing.T) {
 	t.Parallel()
 	in := newNamespacesInstall(t)
 	out := filepath.ToSlash(filepath.Join(in.out, "region"))
@@ -137,11 +137,11 @@ func TestAPIProjectSettings(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, code, body)
 }
 
-// TestAPICalendarInUseAcrossProjects proves Spec 102 "Server-Wide and
-// Project State": calendars are server-wide, so a calendar that a DAG of
-// another project than the default one uses is not deleted, and the
-// refusal names the DAG with its project.
-func TestAPICalendarInUseAcrossProjects(t *testing.T) {
+// TestAPICalendarInUseAcrossNamespaces proves Spec 102 "Server-Wide and
+// Namespace State": calendars are server-wide, so a calendar that a DAG of
+// another namespace than the default one uses is not deleted, and the
+// refusal names the DAG with its namespace.
+func TestAPICalendarInUseAcrossNamespaces(t *testing.T) {
 	t.Parallel()
 	in := newNamespacesInstall(t)
 	// The install has no library directory, which holds no DAGs then.
@@ -181,9 +181,9 @@ func startNamespacesServer(t *testing.T, in namespacesInstall) (*harness.Process
 }
 
 // TestAPILibraryRuns proves Spec 102 "Runs of Library DAGs": with library
-// beside project, the API reads a library DAG's run in the project that ran
-// it, also after a project DAG takes its name; without library, the name
-// addresses the project's DAG.
+// beside namespace, the API reads a library DAG's run in the namespace that ran
+// it, also after a namespace DAG takes its name; without library, the name
+// addresses the namespace's DAG.
 func TestAPILibraryRuns(t *testing.T) {
 	t.Parallel()
 	in := newNamespacesInstall(t)
@@ -211,10 +211,10 @@ func TestAPILibraryRuns(t *testing.T) {
 	require.NotContains(t, body, "record")
 }
 
-// TestAPISearchAcrossProjects proves Spec 102 "Search": a search that names
-// no project returns the matches of every project, each naming its
-// project, and one that names a project returns that project's alone.
-func TestAPISearchAcrossProjects(t *testing.T) {
+// TestAPISearchAcrossNamespaces proves Spec 102 "Search": a search that names
+// no namespace returns the matches of every namespace, each naming its
+// namespace, and one that names a namespace returns that namespace's alone.
+func TestAPISearchAcrossNamespaces(t *testing.T) {
 	t.Parallel()
 	in := newNamespacesInstall(t)
 	server, base := startNamespacesServer(t, in)

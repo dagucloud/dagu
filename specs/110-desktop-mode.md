@@ -63,7 +63,7 @@ without Dagu Desktop see no change.
   its reasons.
 - [Spec 020: MCP Server](020-mcp-server.md) defines the endpoint that the
   [MCP Bridge](#mcp-bridge) relays to.
-- [Spec 102: Projects](102-projects.md) defines the state migration that
+- [Spec 102: Namespaces](102-namespaces.md) defines the state migration that
   [Migration Wait](#migration-wait) holds back.
 - [Spec 108: Peer Transport](108-peer-transport.md) defines built-in TLS,
   the published CA certificate, and the peer token.
@@ -626,7 +626,7 @@ login shell on first start and records what it needs.
 | --- | --- |
 | `profileId` | The [profile ID](#profile-id) |
 | `configFile` | The absolute config file |
-| `paths` | Every `paths.*` setting that has a value, with the absolute value it resolves to, except `paths.executable`, the deprecated `paths.docs_dir`, and those of `paths.dag_runs_dir`, `paths.dag_run_work_dir`, `paths.queue_dir`, `paths.suspend_flags_dir`, and `paths.proc_dir` that the configuration leaves to follow `paths.data_dir`. Setting one of those changes how Dagu reads it: where projects keep their runs, or, for `paths.suspend_flags_dir`, whether legacy suspend flags are read |
+| `paths` | Every `paths.*` setting that has a value, with the absolute value it resolves to, except `paths.executable`, the deprecated `paths.docs_dir`, and those of `paths.dag_runs_dir`, `paths.dag_run_work_dir`, `paths.queue_dir`, `paths.suspend_flags_dir`, and `paths.proc_dir` that the configuration leaves to follow `paths.data_dir`. Setting one of those changes how Dagu reads it: where namespaces keep their runs, or, for `paths.suspend_flags_dir`, whether legacy suspend flags are read |
 | `basePath` | `base_path` as the server resolves it |
 | `apiPath` | `<api>` as the server resolves it, from `base_path` and `api_base_path` |
 | `kept` | Each `DAGU_*` variable of the environment that the configuration reads and that is not a credential, with its value. A path is absolute, except a `browser.slots_dir` that holds a `$`, which stays unexpanded since the variable it names may hold a credential. The configuration reads the variables of the settings that `dagu config --values` lists, `DAGU_HOME`, and the deprecated path variables. |
@@ -893,7 +893,7 @@ cannot be recovered. One key always gives one fingerprint.
 ### Migration Wait
 
 A desktop service that finds state that needs a migration before it can
-open it, such as the migration of [Spec 102](102-projects.md):
+open it, such as the migration of [Spec 102](102-namespaces.md):
 
 - keeps every admission path closed, as [Lifeline](#lifeline) states, and
   cancels no run
@@ -911,7 +911,7 @@ before this spec. On the socket, the answer adds the fields of
   "instanceId": "4b3f6f8e-2d1c-4a9e-9f0e-6c5d4b3a2f10",
   "profileId": "3c9e...a41f",
   "admission": "closed",
-  "admissionReason": "Dagu is migrating state to projects; retry later",
+  "admissionReason": "Dagu is migrating state to namespaces; retry later",
   "migration": {
     "phase": "waiting-for-runs",
     "waitingFor": ["nightly-backup:0193f1c2", "etl:0193f1c9", "report:0193f1d0"],

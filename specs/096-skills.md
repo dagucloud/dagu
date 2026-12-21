@@ -61,9 +61,9 @@ can share the folder.
 A skill is a folder `skills/<name>/` of the skills directory. The file `SKILL.md` of the folder
 defines it.
 
-Each project of [Spec 102](102-projects.md) has one skills directory: the directory `skills` at
-the top of its DAG directory. For the default project, it is the directory `skills` at the root
-of the DAGs directory. The API reads and writes the skills of one project.
+Each namespace of [Spec 102](102-namespaces.md) has one skills directory: the directory `skills` at
+the top of its DAG directory. For the default namespace, it is the directory `skills` at the root
+of the DAGs directory. The API reads and writes the skills of one namespace.
 
 DAG discovery never enters the directory `skills` at the root of a directory that it scans for DAG
 files, also when it is recursive. On a file system that ignores case, this is also a directory
@@ -334,7 +334,7 @@ read access to the DAGs directory, to the API or to the ZIP file can read every 
 ## The API
 
 The routes are under `/api/v1`. They use camelCase names. All routes accept the `remoteNode` query
-parameter, and the `project` parameter of [Spec 102](102-projects.md#api). A read needs a
+parameter, and the `namespace` parameter of [Spec 102](102-namespaces.md#api). A read needs a
 signed-in user when authentication is on. A write, a delete and a file write need the developer
 role or above, and the permission `write_dags`.
 
@@ -467,7 +467,7 @@ resource ID is the name when it holds one skill.
 ## User interface
 
 The sidebar lists **Skills** under **Resources**. The Skills section of a chat or agent step
-links to the same page in a new tab. The page works on the skills of the selected project
+links to the same page in a new tab. The page works on the skills of the selected namespace
 through the API, also on a remote node.
 
 - The page lists the skills by name, with the description, the errors and the warnings that the API
@@ -489,8 +489,8 @@ through the API, also on a remote node.
   which discards the text. The UI never retries a write with the new hash by itself. A refused
   write shows the issues of the answer.
 - Leaving the page, by a link, by Back or Forward or by a reload, asks first while a change is not
-  saved. The address of a skill names its project, and a change never moves to the skill of the
-  same name in another project or on another node.
+  saved. The address of a skill names its namespace, and a change never moves to the skill of the
+  same name in another namespace or on another node.
 - The delete of a skill and of a file asks first, and the question names the skill or the file.
 - **Add skill** accepts a Markdown file, folder, ZIP or public GitHub URL. The page also accepts
   local files and folders by drag and drop. The browser reads GitHub files at one commit.

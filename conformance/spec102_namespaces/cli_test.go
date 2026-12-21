@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package spec102_projects_test
+package spec102_namespaces_test
 
 import (
 	"encoding/json"
@@ -77,7 +77,7 @@ func (in namespacesInstall) namespaceOf(t *testing.T, name string) string {
 	return string(data)
 }
 
-// TestCLIChoosesNamespace proves Spec 102 "Choosing a Project in the CLI"
+// TestCLIChoosesNamespace proves Spec 102 "Choosing a Namespace in the CLI"
 // and "Steps": a command addresses --namespace, else DAGU_NAMESPACE, else
 // the namespace of the current directory, else the default namespace, and
 // each step of the run gets DAGU_NAMESPACE set to its run's namespace. The
@@ -316,9 +316,9 @@ func TestCLIFilesOutsideNamespaces(t *testing.T) {
 	require.Contains(t, test.Stdout(), "PASS   suite/child.test.yaml: runs")
 }
 
-// TestCLIProjectsOff proves that with projects off the CLI is as before:
+// TestCLINamespacesOff proves that with namespaces off the CLI is as before:
 // --project is an unknown flag and DAGU_PROJECT changes nothing.
-func TestCLIProjectsOff(t *testing.T) {
+func TestCLINamespacesOff(t *testing.T) {
 	t.Parallel()
 	dagu := harness.NewRunner(t)
 	env := []string{"DAGU_HOME=" + filepath.Join(t.TempDir(), "dagu"), "DAGU_PROJECT=nowhere"}

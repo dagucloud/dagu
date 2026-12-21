@@ -95,7 +95,7 @@ Implemented so far:
   and the node status has the same record.
 - The [Step Forms](#step-forms) of `chat.completion`, `agent.run`, and
   `harness.run`. The MCP servers of a `chat.completion` step, and of an
-  `agent.run` step whose provider has an MCP gateway, list the project's
+  `agent.run` step whose provider has an MCP gateway, list the namespace's
   `mcp` connections, and each entry shows the tools of its catalog with
   check boxes and a toggle "Run without a person". Another `agent.run`
   step says that its CLI cannot use MCP servers, a `harness.run` step
@@ -379,7 +379,7 @@ mcp_servers:
     unattended: [add_comment]
 ```
 
-Here `docs` and `tracker` are `mcp` connections of the step's project.
+Here `docs` and `tracker` are `mcp` connections of the step's namespace.
 
 - An entry is a connection name, or an object with `connection` and the
   optional `tools` and `unattended`, each a list of tool names. The
@@ -393,7 +393,7 @@ Here `docs` and `tracker` are `mcp` connections of the step's project.
   connection. The checks that need a connection record run at
   admission, as Spec 107
   [Admission Checks](107-connections.md#admission-checks) states: the
-  connection exists in the run's project and is an `mcp` connection. The
+  connection exists in the run's namespace and is an `mcp` connection. The
   checks that need the connection's status or a catalog run when the step
   starts, as [MCP Gateway](#mcp-gateway) states.
 - The [MCP gateway](#mcp-gateway) offers the agent only the tools in
@@ -727,7 +727,7 @@ A CLI step reaches the gateway of its attempt through one listener.
     running before the handler runs. The status of a foreach item stays
     on the worker, so a step of a foreach body counts as running while
     its foreach step runs;
-  - the connection resolves in the run's project, and the step names it
+  - the connection resolves in the run's namespace, and the step names it
     in `mcp_servers`. When several steps of that DAG have the step's name,
     each of them names it, and the step gets only the tools and the
     `unattended` names that all of them allow.
@@ -869,7 +869,7 @@ with these differences:
 
 ### Step Forms
 
-- The Tools section lists the project's MCP connections. A pick adds an
+- The Tools section lists the namespace's MCP connections. A pick adds an
   `mcp_servers` entry.
 - The entry shows the catalog's tools with check boxes. Each write tool
   has a toggle "Run without a person", which writes `unattended`.
@@ -959,7 +959,7 @@ A read of it:
 
 ### A Step
 
-The step needs the connection `docs` above in its project. The tools of a
+The step needs the connection `docs` above in its namespace. The tools of a
 static server count as write tools, so a harness step lists the ones it
 calls in `unattended`:
 

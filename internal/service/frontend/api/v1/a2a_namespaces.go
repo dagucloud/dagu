@@ -21,7 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 )
 
-// A2AProjects returns the namespaces whose agents A2A requests reach. While
+// A2ANamespaces returns the namespaces whose agents A2A requests reach. While
 // namespaces are off, it serves the API's own DAGs. While they are on, it
 // serves each namespace the caller can see through that namespace's API, with
 // the caller's role there.

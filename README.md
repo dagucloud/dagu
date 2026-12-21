@@ -953,7 +953,7 @@ Proxy authentication (`auth.proxy`) accepts identity headers only from
 | `DAGU_DAG_DISCOVERY_RECURSIVE` | `false` | Discover DAGs in subdirectories |
 | `DAGU_DAG_DISCOVERY_SYMLINKS` | `false` | Include recursive file symlinks and allow external targets |
 | `DAGU_DAG_DISCOVERY_SKIP_DIRECTORIES` | - | Comma-separated directories directly under the DAGs directory that recursive discovery skips |
-| `DAGU_A2A_DIR` | `<dags_dir>/a2a` | A2A publishing files (`<agent-id>.yaml`, RFC 023). Reserved: DAG discovery skips it, so a DAG folder named `a2a` must move or this must point elsewhere. In a project's DAG directory, the `a2a` folder is always reserved, whatever this is set to |
+| `DAGU_A2A_DIR` | `<dags_dir>/a2a` | A2A publishing files (`<agent-id>.yaml`, RFC 023). Reserved: DAG discovery skips it, so a DAG folder named `a2a` must move or this must point elsewhere. In a namespace's DAG directory, the `a2a` folder is always reserved, whatever this is set to |
 | `DAGU_A2A_ENABLED` | `false` | Serves the published A2A agents ([Spec 111](./specs/111-a2a-agents.md)). Requires `public_url`, checked when the full configuration loads (the server and the CLI commands that load it, not the scheduler, worker, or coordinator). Only built-in API-key authentication with the `a2a` surface is accepted; other authentication modes answer 401 |
 | `DAGU_A2A_MAX_WAIT` | `30s` | Longest wait of a blocking A2A `SendMessage`; a task still running then is returned as it is (a documented A2A deviation) and the client polls `GetTask` |
 | `DAGU_LOG_DIR` | `~/.local/share/dagu/logs` | Log files |
@@ -1053,7 +1053,7 @@ auth:
     service_accounts:
       - name: orqlet-a2a
         description: Orqlet A2A client  # optional
-        role: operator                  # in every workspace and project
+        role: operator                  # in every workspace and namespace
         allowed_surfaces: [a2a]
         api_key_file: /run/secrets/orqlet_a2a_key
 ```

@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package spec102_projects_test
+package spec102_namespaces_test
 
 import (
 	"encoding/json"
@@ -16,14 +16,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestMCPChoosesProject proves Spec 102 "Choosing a Project", MCP: a tool
-// call addresses the project its project field names, else the default
-// project; a run it starts runs in that project; the URIs it returns name
-// the project; a DAG the project lacks is not found and the error names the
-// projects that have it; and a Wiki page is dagu://wiki/{namespace}/{path}.
+// TestMCPChoosesNamespace proves Spec 102 "Choosing a Namespace", MCP: a tool
+// call addresses the namespace its namespace field names, else the default
+// namespace; a run it starts runs in that namespace; the URIs it returns name
+// the namespace; a DAG the namespace lacks is not found and the error names the
+// namespaces that have it; and a Wiki page is dagu://wiki/{namespace}/{path}.
 // A call that names it project, as clients of releases with projects do,
 // addresses the same namespace.
-func TestMCPChoosesProject(t *testing.T) {
+func TestMCPChoosesNamespace(t *testing.T) {
 	t.Parallel()
 	in := newNamespacesInstall(t)
 	port := harness.FreePort(t)

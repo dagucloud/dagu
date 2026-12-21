@@ -1,9 +1,9 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package spec102_projects_test holds black-box conformance tests for
-// Spec 102: Projects.
-package spec102_projects_test
+// Package spec102_namespaces_test holds black-box conformance tests for
+// Spec 102: Namespaces.
+package spec102_namespaces_test
 
 import (
 	"path/filepath"

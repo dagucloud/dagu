@@ -607,6 +607,125 @@ auth:
 	}
 }
 
+func TestConfigSchemaNamespaces(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveConfigSchema(t)
+	tests := []struct {
+		name    string
+		spec    string
+		wantErr bool
+	}{
+		{
+			name: "Valid",
+			spec: `
+experimental_namespaces: true
+paths:
+  namespaces_dir: /srv/dagu/namespaces
+auth:
+  mode: builtin
+  oidc:
+    role_mapping:
+      namespace_mappings:
+        sre-team:
+          - namespace: payments
+            role: operator
+          - namespace: default
+            role: viewer
+      default_namespace_access: none
+  proxy:
+    enabled: true
+    headers:
+      user: X-Auth-Request-User
+      groups: X-Auth-Request-Groups
+    role_mapping:
+      require_mapping: true
+      namespace_mappings:
+        developers:
+          - namespace: payments
+            role: developer
+      default_namespace_access: all
+`,
+		},
+		{
+			name: "AdminGrant",
+			spec: `
+auth:
+  oidc:
+    role_mapping:
+      namespace_mappings:
+        sre-team:
+          - namespace: payments
+            role: admin
+      default_namespace_access: none
+`,
+			wantErr: true,
+		},
+		{
+			// OIDC needs the access of a user whom no namespace mapping
+			// matches once it has namespace mappings.
+			name: "OIDCMappingsWithoutDefaultAccess",
+			spec: `
+auth:
+  oidc:
+    role_mapping:
+      namespace_mappings:
+        sre-team:
+          - namespace: payments
+            role: operator
+`,
+			wantErr: true,
+		},
+		{
+			// default_workspace_access gives that access while namespaces
+			// are on too.
+			name: "OIDCMappingsWithWorkspaceDefaultAccess",
+			spec: `
+auth:
+  oidc:
+    role_mapping:
+      namespace_mappings:
+        sre-team:
+          - namespace: payments
+            role: operator
+      default_workspace_access: none
+`,
+		},
+		{
+			// The proxy reads the groups of a namespace mapping from its
+			// groups header, as it does for the other mappings.
+			name: "ProxyMappingsWithoutGroupsHeader",
+			spec: `
+auth:
+  mode: builtin
+  proxy:
+    enabled: true
+    headers:
+      user: X-Auth-Request-User
+    role_mapping:
+      namespace_mappings:
+        developers:
+          - namespace: payments
+            role: developer
+`,
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			doc := mustParseYAMLDocument(t, tt.spec)
+			err := resolved.Validate(doc)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestConfigSchemaRepoCopyMatchesEmbeddedSchema(t *testing.T) {
 	t.Parallel()
 

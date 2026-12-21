@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package spec102_projects_test
+package spec102_namespaces_test
 
 import (
 	"fmt"
@@ -17,11 +17,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestSchedulerServesEveryProject proves two Spec 102 "Scheduling"
-// bullets: the runs waiting in each project's queues start in that
-// project, and a project created while the scheduler runs is scheduled
+// TestSchedulerServesEveryNamespace proves two Spec 102 "Scheduling"
+// bullets: the runs waiting in each namespace's queues start in that
+// namespace, and a namespace created while the scheduler runs is scheduled
 // without a restart.
-func TestSchedulerServesEveryProject(t *testing.T) {
+func TestSchedulerServesEveryNamespace(t *testing.T) {
 	t.Parallel()
 	in := newNamespacesInstall(t)
 	env := append(slices.Clone(in.env), fmt.Sprintf("DAGU_SCHEDULER_PORT=%d", harness.FreePort(t)))
@@ -42,11 +42,11 @@ func TestSchedulerServesEveryProject(t *testing.T) {
 	require.Equal(t, "weather", in.waitNamespaceOf(t, "nowcast"))
 }
 
-// TestSchedulerServesMigratedProject proves Spec 102 "Changed on Disk" and
-// "Scheduling" for a v2 workspace: the project migration makes of it has an
+// TestSchedulerServesMigratedNamespace proves Spec 102 "Changed on Disk" and
+// "Scheduling" for a v2 workspace: the namespace migration makes of it has an
 // empty DAG directory, since its DAG file runs in place, it is not missing,
 // and the runs waiting in its queues start in it.
-func TestSchedulerServesMigratedProject(t *testing.T) {
+func TestSchedulerServesMigratedNamespace(t *testing.T) {
 	t.Parallel()
 	in := newLibraryInstall(t)
 	out := filepath.Join(t.TempDir(), "invoices")

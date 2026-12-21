@@ -7516,7 +7516,7 @@
         "connection": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
-          "description": "Name of a model connection of the project (Spec 093). The value is a name, not a reference. The step then needs a model."
+          "description": "Name of a model connection of the namespace (Spec 093). The value is a name, not a reference. The step then needs a model."
         },
         "model": { "type": "string", "minLength": 1, "description": "Model ID of the connection, or an alias that the CLI lists. The value can be a reference. Model names do not translate between providers." },
         "effort": {
@@ -9041,7 +9041,7 @@
         "oneOf": [
           {
             "$ref": "#/definitions/connectionName",
-            "description": "The name of an mcp connection of the run's project."
+            "description": "The name of an mcp connection of the run's namespace."
           },
           {
             "type": "object",
@@ -9051,7 +9051,7 @@
               "connection": {
                 "type": "string",
                 "minLength": 1,
-                "description": "The name of an mcp connection of the run's project."
+                "description": "The name of an mcp connection of the run's namespace."
               },
               "tools": {
                 "type": "array",

@@ -15,7 +15,7 @@ through `dagu start-all` and a worker. Bound runs and steps with nodes on
 SSH nodes run on workers too, worker nodes match as SSH nodes do, and a
 run bound to a worker node runs on that worker, whether it is a child or
 was started bound to the node; Go integration tests cover these. With
-projects on, conformance covers a step of another project's DAG on a worker
+namespaces on, conformance covers a step of another namespace's DAG on a worker
 node, started through the API. Further sections are added as RFC 013
 lands.
 
@@ -69,11 +69,11 @@ enqueued is refused, since the bound node decides where it runs.
 ### Running a step on its nodes
 
 When a step with `nodes` starts, after its dependencies and preconditions,
-its selector is resolved and matched against the project's nodes: the nodes
+its selector is resolved and matched against the namespace's nodes: the nodes
 of its inventories and its worker nodes
-([Spec 088](088-node-inventory.md#worker-nodes)), alike. Every project
-shares the worker nodes ([Spec 088](088-node-inventory.md#projects)), so a
-run of any project, or of a library DAG, matches them.
+([Spec 088](088-node-inventory.md#worker-nodes)), alike. Every namespace
+shares the worker nodes ([Spec 088](088-node-inventory.md#namespaces)), so a
+run of any namespace, or of a library DAG, matches them.
 
 - Each part of a term that holds a reference must resolve to one label key
   or value, so a value from the run cannot add a term, negate one, or widen
@@ -265,7 +265,7 @@ it and the list names it. The 1,000-node limit applies after the list.
 The list is checked when the run is started or enqueued, before it exists,
 and a mistake fails the request:
 
-- each name must be a node of the project, compared without case, so a
+- each name must be a node of the namespace, compared without case, so a
   mistyped name never starts a run;
 - a `node: required` DAG takes exactly one node, an inventory node or a
   worker node, and the run is bound to it as a child of a `dag.run` step
@@ -277,10 +277,10 @@ and a mistake fails the request:
 - a start of selected steps takes no list.
 
 A narrowed run is dispatched as any run is, and a run dispatched to a
-worker carries its list there. A run of any project may name a worker
-node, since every project shares them; it may not name another project's
-inventory node (`node "web1" is not a node of the project`). The scheduler
-does not yet send a queued run of a project other than the default one to
+worker carries its list there. A run of any namespace may name a worker
+node, since every namespace shares them; it may not name another namespace's
+inventory node (`node "web1" is not a node of the namespace`). The scheduler
+does not yet send a queued run of a namespace other than the default one to
 a worker, so such a run bound to a worker node fails when it leaves the
 queue.
 
@@ -418,8 +418,8 @@ this version has no rows and no counts.
 - a `node: required` DAG sets `ssh`, `container`, or `worker_selector`
   (`local` included), or has a step with `nodes`;
 - a DAG with a `workspace` label sets `node: required` or has a step with
-  `nodes`, since inventories belong to the installation's one project until
-  workspaces become projects.
+  `nodes`, since inventories belong to the installation's one namespace until
+  workspaces become namespaces.
 - a command step in a `foreach` body sets `nodes`, since each node's child
   run finds its step by name among the DAG's steps and handlers; a `dag.run`
   step there may set `nodes`;
@@ -428,7 +428,7 @@ this version has no rows and no counts.
 
 `dagu start`, `dagu enqueue`, and the start and enqueue requests fail
 before any run exists when a node list names a name that is not a node of
-the project (`node "web1" is not a node of the project`), is given for a DAG
+the namespace (`node "web1" is not a node of the namespace`), is given for a DAG
 that has nothing to narrow, or starts selected steps. The
 start, enqueue, and reschedule requests also fail so for a `node: required`
 DAG without exactly one node, and a reschedule for a list that no longer

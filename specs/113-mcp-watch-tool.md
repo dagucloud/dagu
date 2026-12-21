@@ -108,20 +108,20 @@ Structured output rules:
   with `changed: true` and `version`. A call without `since` returns
   `changed: true`.
 - At the timeout, output has `target`, `references`, `changed: false`,
-  `version`, and `uri` and `project` when the `dagu_read` output has them,
+  `version`, and `uri` and `namespace` when the `dagu_read` output has them,
   and no `data`.
 
-## Projects
+## Namespaces
 
-While `experimental_projects` is on ([Spec 102](102-projects.md)):
+While `experimental_namespaces` is on ([Spec 102](102-namespaces.md)):
 
-- `project` names the project of the target, as for `dagu_read`. A project the
+- `namespace` names the namespace of the target, as for `dagu_read`. A namespace the
   caller cannot see fails with `resource_not_found`, as one that does not
-  exist. DAG and run URIs take `?project=<name>`.
+  exist. DAG and run URIs take `?namespace=<name>`.
 - `library`, as a field or in a URI, fails with `invalid_tool_input`: live
   updates do not follow library DAGs and their runs.
 
-While `experimental_projects` is off, `project` and `library` are unknown
+While `experimental_namespaces` is off, `namespace` and `library` are unknown
 fields.
 
 ## Errors
@@ -137,7 +137,7 @@ not parse `message`.
 | `target` is not `run`, `dag`, or `dag_spec`. | `unsupported_read_target` |
 | `uri` is not that of a run, a child run, or a DAG spec. | `unsupported_resource` |
 | A read fails. | The `dagu_read` code of the failure, such as `resource_not_found`. |
-| Live updates cannot follow the target, as while the server shuts down or after its project became unavailable. | `resource_unavailable` |
+| Live updates cannot follow the target, as while the server shuts down or after its namespace became unavailable. | `resource_unavailable` |
 
 ## Examples
 
