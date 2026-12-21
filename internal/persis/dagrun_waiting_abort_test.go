@@ -5,6 +5,7 @@ package persis_test
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -146,6 +147,33 @@ func TestAbortWaitingRunRejectsChangedRun(t *testing.T) {
 	require.False(t, stopped)
 	require.Equal(t, ir.Queued, readRootStatus(t, ctx, repository, rootRef).Status)
 	require.Equal(t, ir.Waiting, readSubStatus(t, ctx, repository, rootRef, "child-waiting").Status)
+}
+
+func TestAbortWaitingRunStatusFailure(t *testing.T) {
+	ctx := t.Context()
+	repo := newRetryPathRepository(t.TempDir())
+	ref := ir.NewDAGRunRef("root", "waiting")
+	attempt := createRetryTestAttempt(t, ctx, repo, &ir.DAG{Name: ref.Name}, ref.ID, ir.DAGRunRef{}, ir.DAGRunStatus{
+		Name: ref.Name, DAGRunID: ref.ID, Status: ir.Waiting,
+	})
+	waiting := readRootStatus(t, ctx, repo, ref)
+	store := &failedAutoRetryCancelStoreStub{
+		compareAndSwap: func(_ context.Context, req persis.DAGRunCompareAndSwapStatusRequest) (*ir.DAGRunStatus, bool, error) {
+			snapshot := *waiting
+			require.NoError(t, req.Mutate(&snapshot))
+			return nil, false, os.ErrPermission
+		},
+	}
+	failing := persis.NewDAGRunRepository(store, nil, persis.DAGRunRepositoryOptions{})
+	err := failing.AbortWaitingRun(ctx, attempt, waiting, time.Now())
+	require.ErrorIs(t, err, os.ErrPermission)
+	require.ErrorContains(t, err, "stop recorded")
+	stopped, err := attempt.IsAborting(ctx)
+	require.NoError(t, err)
+	require.True(t, stopped)
+	require.Equal(t, ir.Waiting, readRootStatus(t, ctx, repo, ref).Status)
+	require.NoError(t, repo.AbortWaitingRun(ctx, attempt, waiting, time.Now()))
+	require.Equal(t, ir.Aborted, readRootStatus(t, ctx, repo, ref).Status)
 }
 
 func TestAbortWaitingRunRejectsSubRun(t *testing.T) {

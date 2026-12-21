@@ -37,6 +37,7 @@ func (r *DAGRunRepository) AbortWaitingRun(ctx context.Context, run dagrun.Attem
 
 	// Suppress policy restart before publishing Aborted, but only once the
 	// checkpoint is known to still belong to this waiting root.
+	var recorded bool
 	stopRoot := func(latest *ir.DAGRunStatus) error {
 		if latest.AttemptID != run.ID() {
 			return dagrun.ErrWaitingAbortStateChanged
@@ -44,12 +45,16 @@ func (r *DAGRunRepository) AbortWaitingRun(ctx context.Context, run dagrun.Attem
 		if err := run.Abort(ctx); err != nil {
 			return fmt.Errorf("record the stop of dag-run %s: %w", latest.DAGRunID, err)
 		}
+		recorded = true
 		return abort(latest)
 	}
 	latest, swapped, err := r.CompareAndSwapLatestAttemptStatus(
 		ctx, root, status.AttemptID, ir.Waiting, stopRoot, DAGRunCompareAndSwapOptions{},
 	)
 	if err != nil {
+		if recorded {
+			return fmt.Errorf("stop recorded for %s but status update unconfirmed; retry stop if still waiting: %w", root, err)
+		}
 		return fmt.Errorf("stop waiting dag-run %s: %w", root, err)
 	}
 	if !swapped {

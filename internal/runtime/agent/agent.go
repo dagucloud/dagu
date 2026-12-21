@@ -2608,11 +2608,13 @@ func (a *Agent) HandleHTTP(ctx context.Context) sock.HTTPHandlerFunc {
 				return
 			}
 			w.WriteHeader(http.StatusAccepted)
-		case r.Method == http.MethodPost && (stopRe.MatchString(r.URL.Path) || r.URL.Path == "/stop-attempt"):
-			if r.URL.Path == "/stop-attempt" {
+		case r.Method == http.MethodPost && stopRe.MatchString(r.URL.Path):
+			// Older clients send an empty body. A named attempt may have
+			// handed the socket to a successor since the marker was written.
+			if r.Body != nil {
 				id, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1024))
 				a.lock.RLock()
-				match := err == nil && len(id) != 0 && string(id) == a.dagRunAttemptID
+				match := err == nil && (len(id) == 0 || string(id) == a.dagRunAttemptID)
 				a.lock.RUnlock()
 				if !match {
 					http.Error(w, "Attempt no longer owns this socket", http.StatusConflict)

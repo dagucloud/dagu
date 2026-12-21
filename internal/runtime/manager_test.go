@@ -1521,6 +1521,8 @@ func TestManagerStopAttemptLeavesOtherAttempt(t *testing.T) {
 func TestLiveRetryGrant(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Paths.DataDir = t.TempDir()
+	// Windows CI's shared TEMP grants write access to the Users group.
+	require.NoError(t, fileutil.RestrictToOwner(cfg.Paths.DataDir))
 	now := time.Now()
 	mgr := runtime.NewManager(nil, nil, cfg, runtime.WithManagerClock(func() time.Time { return now }))
 	req := runtime.LiveStepRetry{Run: ir.NewDAGRunRef("test", "run"), AttemptID: "attempt", StepName: "B", FailureID: "one"}
@@ -1554,10 +1556,10 @@ func TestLiveRetryGrant(t *testing.T) {
 	// A matching digest in an inherited Windows DACL or a shared Unix
 	// directory must not be trusted, even before the first legitimate grant.
 	saved := dir + "-private"
-	require.NoError(t, os.Rename(dir, saved))
+	require.NoError(t, fileutil.Rename(dir, saved))
 	require.NoError(t, os.Mkdir(dir, 0750))
 	require.NoError(t, os.Chmod(dir, 0750))
-	entries, err := os.ReadDir(saved)
+	entries, err := fileutil.ReadDir(saved)
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
 	require.NoError(t, os.Mkdir(filepath.Join(dir, entries[0].Name()), 0700))
@@ -1565,8 +1567,8 @@ func TestLiveRetryGrant(t *testing.T) {
 	require.ErrorIs(t, err, sock.ErrRejected)
 	require.ErrorIs(t, mgr.RetryStepLive(t.Context(), req), sock.ErrRejected)
 	require.Empty(t, sent)
-	require.NoError(t, os.RemoveAll(dir))
-	require.NoError(t, os.Rename(saved, dir))
+	require.NoError(t, fileutil.RemoveAll(dir))
+	require.NoError(t, fileutil.Rename(saved, dir))
 	// Valid JSON with the same fields but no matching frontend grant.
 	_, err = mgr.VerifyLiveRetry(token+" ", req.Run)
 	require.ErrorIs(t, err, sock.ErrRejected)
@@ -1584,7 +1586,7 @@ func TestLiveRetryGrant(t *testing.T) {
 
 	// Access to the socket and data directory alone cannot stand in for
 	// permission to publish a grant under the frontend's auth directory.
-	require.NoError(t, os.Remove(filepath.Join(cfg.Paths.DataDir, "auth", "live-retry")))
+	require.NoError(t, fileutil.Remove(dir))
 	require.NoError(t, os.WriteFile(filepath.Join(cfg.Paths.DataDir, "auth", "live-retry"), nil, 0600))
 	require.ErrorIs(t, mgr.RetryStepLive(t.Context(), req), sock.ErrRejected)
 	require.Empty(t, sent)
@@ -1641,13 +1643,9 @@ func TestManagerStopPersistence(t *testing.T) {
 			}
 			called := make(chan struct{}, 1)
 			stop := startSocketServer(t, ctx, mgr.SocketAddr(ir.NewDAGRunRef(dag.Name, id)), func(w http.ResponseWriter, r *http.Request) {
-				if mode == "write" {
-					body, err := io.ReadAll(r.Body)
-					if err != nil || string(body) != attempt.ID() || r.URL.Path != "/stop-attempt" {
-						t.Errorf("expected attempt-specific fallback, got %s %q: %v", r.URL.Path, body, err)
-					}
-				} else if r.URL.Path != "/stop" {
-					t.Errorf("unexpected stop route %s", r.URL.Path)
+				body, err := io.ReadAll(r.Body)
+				if err != nil || string(body) != attempt.ID() || r.URL.Path != "/stop" {
+					t.Errorf("expected attempt-specific stop, got %s %q: %v", r.URL.Path, body, err)
 				}
 				called <- struct{}{}
 				w.WriteHeader(http.StatusOK)
@@ -1662,10 +1660,11 @@ func TestManagerStopPersistence(t *testing.T) {
 			err := mgr.Stop(ctx, dag.DAG, id)
 			if mode == "write" {
 				require.ErrorIs(t, err, os.ErrPermission)
+				require.Empty(t, called)
 			} else {
 				require.NoError(t, err)
+				require.Len(t, called, 1)
 			}
-			require.Len(t, called, 1)
 			stopped, err := attempt.IsAborting(ctx)
 			require.NoError(t, err)
 			require.Equal(t, mode == "lock", stopped)

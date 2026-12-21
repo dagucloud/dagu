@@ -1825,6 +1825,10 @@ steps:
 				return sock.NewServer(addr, func(w http.ResponseWriter, r *http.Request) {
 					switch r.URL.Path {
 					case "/stop":
+						if mode == "attempt-stop" {
+							handler(w, r)
+							return
+						}
 						stopFailed.Store(true)
 						http.Error(w, "unavailable", http.StatusServiceUnavailable)
 						return
@@ -1944,11 +1948,13 @@ steps:
 				touch("release")
 				want = ir.Failed
 			case "attempt-stop":
-				_, err = client.RequestContext(ctx, http.MethodPost, "/stop-attempt", strings.NewReader("prior-"+attempt.ID()))
+				_, err = client.RequestContext(ctx, http.MethodPost, "/stop", strings.NewReader("prior-"+attempt.ID()))
 				require.ErrorIs(t, err, sock.ErrRejected)
 				require.Equal(t, ir.Running, a.Status(ctx).Status)
-				_, err = client.RequestContext(ctx, http.MethodPost, "/stop-attempt", strings.NewReader(attempt.ID()))
+				require.NoError(t, server.DAGRunMgr.Stop(ctx, dag.DAG, ref.ID))
+				stopped, err := attempt.IsAborting(ctx)
 				require.NoError(t, err)
+				require.True(t, stopped)
 			case "recover":
 				// A status reader knows the entire request but cannot grant it.
 				// Disabling the current definition prevents the frontend from

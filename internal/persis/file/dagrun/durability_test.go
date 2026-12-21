@@ -5,6 +5,7 @@ package dagrun
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -40,6 +41,32 @@ func TestCreateAttemptDurable(t *testing.T) {
 	})
 	require.NoError(t, err)
 	requireSyncedDown(t, *synced, runDir, filepath.Dir(attemptDir(sub)))
+}
+
+func TestAbortSyncFailure(t *testing.T) {
+	ctx := t.Context()
+	store := NewStore(t.TempDir())
+	attempt, err := store.CreateAttempt(ctx, persis.DAGRunCreateAttemptRequest{
+		DAG: &ir.DAG{Name: "etl"}, Timestamp: time.Now(), DAGRunID: "run-1",
+	})
+	require.NoError(t, err)
+	fail := true
+	fileutil.OnSyncDirForTest(t, func(path string) error {
+		if fail && path == attemptDir(attempt) {
+			return os.ErrPermission
+		}
+		return nil
+	})
+	for range 2 {
+		err = attempt.Abort(ctx)
+		require.ErrorIs(t, err, os.ErrPermission)
+		require.ErrorContains(t, err, "run may already be stopping")
+		stopped, err := attempt.IsAborting(ctx)
+		require.NoError(t, err)
+		require.True(t, stopped)
+	}
+	fail = false
+	require.NoError(t, attempt.Abort(ctx))
 }
 
 // Opening a status file that does not exist yet creates it, and its entry

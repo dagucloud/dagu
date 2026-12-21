@@ -800,9 +800,18 @@ func isTransientStatusReadError(err error) bool {
 // attempt whose directory was removed stays removed: Abort then returns an
 // error satisfying fs.ErrNotExist.
 func (att *Attempt) Abort(ctx context.Context) error {
-	cancelFile := filepath.Join(filepath.Dir(att.file), CancelRequestedFlag)
-	if _, err := os.Stat(cancelFile); err == nil {
+	dir := filepath.Dir(att.file)
+	cancelFile := filepath.Join(dir, CancelRequestedFlag)
+	// The agent can observe a rename even when the directory sync fails.
+	// Never roll it back, and retry the sync on a subsequent stop.
+	syncMarker := func() error {
+		if err := fileutil.SyncDir(dir); err != nil {
+			return fmt.Errorf("cancel marker is visible and the run may already be stopping; failed to sync %s: %w", dir, err)
+		}
 		return nil
+	}
+	if _, err := os.Stat(cancelFile); err == nil {
+		return syncMarker()
 	}
 	// A stop must remain durable even on a filesystem without advisory
 	// locks. Only stop may fall back; live dispatch rechecks the marker
@@ -810,7 +819,10 @@ func (att *Attempt) Abort(ctx context.Context) error {
 	attempted := false
 	write := func() error {
 		attempted = true
-		return fileutil.WriteFileAtomic(cancelFile, nil, 0600)
+		if err := fileutil.WriteFileAtomicNoDirSync(cancelFile, nil, 0600, os.CreateTemp); err != nil {
+			return err
+		}
+		return syncMarker()
 	}
 	err := persis.WithAttemptCancelLock(ctx, att.Dir(), write)
 	if !attempted {
@@ -818,7 +830,7 @@ func (att *Attempt) Abort(ctx context.Context) error {
 		err = write()
 	}
 	if err != nil {
-		return fmt.Errorf("failed to create cancel request file: %w", err)
+		return fmt.Errorf("persist cancel request: %w", err)
 	}
 	logger.Info(ctx, "Cancel request created for attempt",
 		tag.AttemptID(att.id),
