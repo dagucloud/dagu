@@ -1162,8 +1162,10 @@ Rules:
 - A v3.0 coordinator gives a worker that does not serve namespaces only
   default-namespace tasks; it logs why, and the workers page marks the
   worker. A v3.0 worker takes no task from a coordinator that does not serve
-  namespaces; it logs why, and `dagu worker --check` reports it. Before
-  v3.0, only v2.29 and later serve namespaces, and only with the switch on.
+  namespaces; it logs why, and once it has its credential,
+  [`dagu worker --check`](108-peer-transport.md#dagu-worker---check)
+  reports it. Before v3.0, only v2.29 and later serve namespaces, and only
+  with the switch on.
 - The workers page names the namespace of each run a worker runs, and opens
   the run in that namespace. It leaves out the runs of the namespaces the
   caller cannot see.
@@ -2063,7 +2065,8 @@ delete of a namespace runs for more than 10 seconds.
   of a namespace other than the default namespace. The coordinator logs
   why, and the workers page shows it.
 - A v3.0 worker takes no task from a coordinator that does not serve
-  namespaces. It logs why, and `dagu worker --check` reports it.
+  namespaces. It logs why, and once it has its credential,
+  `dagu worker --check` reports it.
 
 ### Git Sync
 
