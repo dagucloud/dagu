@@ -159,6 +159,21 @@ Feedback is limited to 16 KiB as JSON. The push-back is stored before the run is
 dagu human-task push-back --run-id=run-1 --step=review --input feedback="Add tests" --expected-iteration=0 deploy
 ```
 
+### dagu chat
+
+Read, answer, or end a waiting chat step (`with.chat: true`) or `ask_user` step of a local run. Local context only; no server needed.
+
+```sh
+dagu chat show --run-id=<run-id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
+dagu chat send --run-id=<run-id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file> "<message>"
+dagu chat end  --run-id=<run-id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
+```
+
+- `<dag-name-or-file>` names the root DAG, also with `--sub-run-id`.
+- `show` prints the stored, masked `user:` and `assistant:` messages, then the step's state: `Step <step> waits for a message.`, `The chat of step <step> has ended.`, or `Step <step> is <status>.`
+- `send` and `end` accept and refuse what `POST …/messages` and `POST …/end-chat` do, and write the same audit entries. When the run resumes, they run it in the foreground until it waits again or finishes; `send` then prints the reply. A root run whose queue is configured, or that runs on a worker, is queued for resume instead. A resume that must run on a worker and cannot be queued, such as a sub-run's, is refused and leaves the step as it was.
+- A resumed run that fails makes the command exit non-zero after it prints the step's state.
+
 ### dagu dry
 
 Dry-run a DAG without executing commands: `dagu dry [--params/-p] [--name/-N] [--no-reuse] [--format/-f text|json] <dag> [-- params...]`
