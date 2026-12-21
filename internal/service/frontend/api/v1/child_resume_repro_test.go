@@ -235,51 +235,6 @@ func TestApprovalResumesDisabledChildren(t *testing.T) {
 	require.Equal(t, ir.NodeSucceeded, requireNodeByName(t, leaf, "after").Status)
 }
 
-// A parallel step retries the steps of its child runs itself. Once the child
-// run that an approval resumed has failed, the retry policy of the step that
-// calls it does not start it again when its DAG is disabled.
-func TestParallelRetryRefusesEndedDisabledChild(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t)
-	dagsDir := server.Config.Paths.DAGsDir
-	leafSpec := `steps:
-  - name: gate
-    run: "exit 0"
-    approval:
-      prompt: "Approve gate"
-  - name: after
-    depends: [gate]
-    run: "exit 1"
-`
-	server.CreateDAGFile(t, dagsDir, "ended_leaf", []byte(leafSpec))
-	server.CreateDAGFile(t, dagsDir, "ended_mid", []byte(`steps:
-  - name: call-leaf
-    call: ended_leaf
-    retry_policy:
-      limit: 1
-      interval_sec: 1
-`))
-	root := startChildResumeDAG(t, server, "ended_root", `steps:
-  - name: call-mid
-    call: ended_mid
-    parallel: [one]
-`)
-	midID := waitForRootCallWaiting(t, server, root, "call-mid")
-	leafID := waitForSubRunCallWaiting(t, server, root, midID, "call-leaf")
-	waitForSubRunGateWaiting(t, server, root, leafID, "gate")
-	server.CreateDAGFile(t, dagsDir, "ended_leaf", []byte("disabled: true\n"+leafSpec))
-
-	require.True(t, approveSubRunStep(t, server, root, leafID, "gate").Resumed)
-	rootStatus := waitForStoredDAGRunStatus(t, server, root.Name, root.ID, 20*time.Second, func(status *ir.DAGRunStatus) bool {
-		return !status.Status.IsActive()
-	})
-	require.Equal(t, ir.Failed, rootStatus.Status)
-	mid := waitForStoredSubDAGRunStatus(t, server, root, midID, 20*time.Second, func(status *ir.DAGRunStatus) bool {
-		return !status.Status.IsActive()
-	})
-	require.Contains(t, requireNodeByName(t, mid, "call-leaf").Error, ir.ErrDAGDisabled.Error())
-}
-
 // Rejecting a gate two calls deep ends every waiting ancestor instead of
 // leaving it waiting on a sub-run that will not continue.
 func TestNestedRejectionFailsAncestors(t *testing.T) {

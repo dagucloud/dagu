@@ -167,6 +167,10 @@ type RunParams struct {
 	// Retried reports that the step's retry policy runs it again after an
 	// attempt that failed, so the child run of that attempt has ended.
 	Retried bool
+	// ContinuesRun reports that the child run is in progress, such as one an
+	// approval resumes, so a sub DAG that sets disabled: true refuses neither
+	// it nor the step retries that the parent schedules for it.
+	ContinuesRun bool
 }
 
 // ChatMessageHandler is an interface for executors that handle chat session messages.
