@@ -169,12 +169,7 @@ func (e *executorImpl) Run(ctx context.Context) error {
 }
 
 func (e *executorImpl) Kill(_ os.Signal) error {
-	e.mu.Lock()
-	cancel := e.cancel
-	e.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
+	e.cancel()
 	return nil
 }
 
