@@ -204,21 +204,27 @@ func TestConversationConfig(t *testing.T) {
 	}
 }
 
-// expectNoConversationState fails when a file of a conversation stays where
-// a CLI of the environment env wrote it: below projects, session-env, or
-// file-history of its config directory, in the home or the temporary
-// folder. The folders themselves may stay in the config directory of the
-// user, which outlives the turn.
+// expectNoConversationState fails when an entry of a conversation stays
+// where a CLI of the environment env wrote it: below projects, session-env,
+// or file-history of its config directory, in the home or the temporary
+// folder. Only the folders session-env and file-history of the user's own
+// config directory of claude may stay, empty, since the CLI makes them for
+// every session.
 func expectNoConversationState(t *testing.T, env []string) {
 	t.Helper()
+	home := envValue(env, "HOME")
+	cliOwn := map[string]bool{
+		filepath.Join(home, ".claude", "session-env"):  true,
+		filepath.Join(home, ".claude", "file-history"): true,
+	}
 	held := func(path string) bool {
 		return slices.ContainsFunc(strings.Split(filepath.ToSlash(path), "/"), func(name string) bool {
 			return slices.Contains([]string{"projects", "session-env", "file-history"}, name)
 		})
 	}
-	for _, dir := range []string{envValue(env, "HOME"), envValue(env, "TMPDIR")} {
-		require.NoError(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-			if err == nil && !d.IsDir() && held(path) {
+	for _, dir := range []string{home, envValue(env, "TMPDIR")} {
+		require.NoError(t, filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
+			if err == nil && held(path) && !cliOwn[path] {
 				t.Errorf("the state of a conversation stays at %s", path)
 			}
 			return err
