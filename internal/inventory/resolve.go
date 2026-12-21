@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package inventory
@@ -67,7 +67,7 @@ func (e *Error) Error() string {
 
 func (e *Error) Unwrap() []error { return []error{ErrInvalid, e.Err} }
 
-// Resolve checks a project's inventories against every rule and returns their
+// Resolve checks a namespace's inventories against every rule and returns their
 // nodes with defaults applied, in name order. It reports every broken rule.
 func Resolve(inventories []Inventory) ([]ResolvedNode, error) {
 	r := resolver{nodeOwners: make(map[string]nodeOwner)}

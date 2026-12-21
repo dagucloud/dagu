@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The private IPC of the host: a Unix socket in the runtime folder on
@@ -8,13 +8,16 @@
 //!
 //! ```text
 //! -> {"command": "start" | "stop" | "restart" | "status"}
-//! -> {"command": "restart", "keep": {"DAGU_AUTH_TOKEN_SECRET": "..."}}
+//! -> {"command": "restart", "keep": {"DAGU_AUTH_TOKEN_SECRET": "..."},
+//!     "profile": "<profile ID>"}
 //! <- {"status": {"state": "running", "url": "http://127.0.0.1:8080", ...}}
 //! <- {"error": "Cannot read Dagu Desktop settings ..."}
 //! ```
 //!
 //! `keep` hands the host shell credentials to keep in the keychain before
 //! the command, so that the items belong to the host, which reads them.
+//! `profile` names the profile whose shell they come from, which the host
+//! keeps them for only while it is the desktop profile.
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -43,6 +46,9 @@ struct Request {
     /// Shell credentials to keep in the keychain, by variable name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     keep: BTreeMap<String, String>,
+    /// The ID of the profile whose shell the credentials come from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    profile: Option<String>,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -53,12 +59,15 @@ struct Response {
     error: Option<String>,
 }
 
-/// Answers each connection of listener with handle, which gets the command
-/// and the credentials to keep, on a thread of its own, until the process
-/// ends.
+/// Answers each connection of listener with handle, which gets the command,
+/// the credentials to keep and the profile they come from, on a thread of
+/// its own, until the process ends.
 pub(super) fn serve<H>(mut listener: os::Listener, handle: H)
 where
-    H: Fn(Command, BTreeMap<String, String>) -> Result<Status, String> + Clone + Send + 'static,
+    H: Fn(Command, BTreeMap<String, String>, Option<String>) -> Result<Status, String>
+        + Clone
+        + Send
+        + 'static,
 {
     thread::spawn(move || {
         loop {
@@ -82,12 +91,12 @@ where
 
 fn answer(
     mut connection: os::Connection,
-    handle: &impl Fn(Command, BTreeMap<String, String>) -> Result<Status, String>,
+    handle: &impl Fn(Command, BTreeMap<String, String>, Option<String>) -> Result<Status, String>,
 ) -> io::Result<()> {
     let mut line = String::new();
     BufReader::new(Read::by_ref(&mut connection).take(MAX_REQUEST_SIZE)).read_line(&mut line)?;
     let response = match serde_json::from_str::<Request>(&line) {
-        Ok(request) => match handle(request.command, request.keep) {
+        Ok(request) => match handle(request.command, request.keep, request.profile) {
             Ok(status) => Response {
                 status: Some(status),
                 ..Response::default()
@@ -113,16 +122,33 @@ pub(crate) fn send(command: Command) -> Result<Status, String> {
     send_request(Request {
         command,
         keep: BTreeMap::new(),
+        profile: None,
     })
 }
 
 /// Has the host of the user keep credentials, by variable name, in the
-/// keychain for the service, and restart the service so that it gets them.
-pub(crate) fn keep(credentials: BTreeMap<String, String>) -> Result<Status, String> {
+/// keychain for the service of the profile `profile`, by profile ID, and
+/// restart the service so that it gets them. The host refuses them once
+/// another profile is the desktop profile.
+pub(crate) fn keep(profile: &str, credentials: BTreeMap<String, String>) -> Result<Status, String> {
     send_request(Request {
         command: Command::Restart,
         keep: credentials,
+        profile: Some(profile.to_owned()),
     })
+}
+
+/// Returns the status of the host whose runtime folder is run, or why it
+/// did not answer.
+pub(crate) fn status_in(run: &Path) -> Result<Status, String> {
+    exchange(
+        run,
+        &Request {
+            command: Command::Status,
+            keep: BTreeMap::new(),
+            profile: None,
+        },
+    )
 }
 
 fn send_request(request: Request) -> Result<Status, String> {
@@ -176,6 +202,7 @@ pub(super) fn host_process() -> io::Result<Option<std::os::windows::io::OwnedHan
     let request = Request {
         command: Command::Status,
         keep: BTreeMap::new(),
+        profile: None,
     };
     let mut data = serde_json::to_vec(&request)?;
     data.push(b'\n');
@@ -210,6 +237,7 @@ mod tests {
         Request {
             command,
             keep: BTreeMap::new(),
+            profile: None,
         }
     }
 
@@ -220,9 +248,12 @@ mod tests {
         let asking = plain(Command::Status);
         assert_eq!(exchange(&run, &asking).unwrap_err(), NOT_RUNNING);
         let listener = os::listen(&run).unwrap();
-        serve(listener, |command, keep| match command {
+        serve(listener, |command, keep, profile| match command {
             Command::Status => Ok(Status::default()),
-            Command::Restart if keep.get("DAGU_A").is_some_and(|value| value == "a") => {
+            Command::Restart
+                if keep.get("DAGU_A").is_some_and(|value| value == "a")
+                    && profile.as_deref() == Some("p") =>
+            {
                 Ok(Status::default())
             }
             _ => Err("refused".to_owned()),
@@ -242,6 +273,7 @@ mod tests {
         let keep = Request {
             command: Command::Restart,
             keep: BTreeMap::from([("DAGU_A".to_owned(), "a".to_owned())]),
+            profile: Some("p".to_owned()),
         };
         assert!(exchange(&run, &keep).is_ok());
         let invalid = request(&run, "stop");

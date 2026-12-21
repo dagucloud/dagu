@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package agentsession owns deferred cleanup of coding-agent provider sessions.
@@ -52,17 +52,25 @@ func NewCleanupQueue(col persis.Collection) *CleanupQueue {
 // SessionDeleter removes one provider resource from its owning host.
 type SessionDeleter func(context.Context, ir.AgentSessionResource) error
 
+// RunFinder finds the latest attempt of a DAG run.
+type RunFinder interface {
+	FindAttempt(ctx context.Context, ref ir.DAGRunRef) (dagrun.Attempt, error)
+}
+
 // RunCleanupLoop processes eligible jobs until ctx is cancelled.
 func RunCleanupLoop(
 	ctx context.Context,
 	ownerWorkerID string,
 	queue *CleanupQueue,
-	repository *persis.DAGRunRepository,
+	repository RunFinder,
 	deleteSession SessionDeleter,
 ) {
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for {
+		if ctx.Err() != nil {
+			return
+		}
 		processed, err := ProcessNextCleanup(ctx, ownerWorkerID, queue, repository, deleteSession)
 		if err != nil && !errors.Is(err, context.Canceled) {
 			logger.Warn(ctx, "Agent session cleanup failed", tag.Error(err), slog.String("worker-id", ownerWorkerID))
@@ -83,7 +91,7 @@ func ProcessNextCleanup(
 	ctx context.Context,
 	ownerWorkerID string,
 	queue *CleanupQueue,
-	repository *persis.DAGRunRepository,
+	repository RunFinder,
 	deleteSession SessionDeleter,
 ) (bool, error) {
 	job, err := queue.Claim(ctx, ownerWorkerID, time.Minute)

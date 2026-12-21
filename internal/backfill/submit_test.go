@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package backfill_test
@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/backfill"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filebackfill "github.com/dagucloud/dagu/v2/internal/persis/file/backfill"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/slotindex"
@@ -120,6 +121,27 @@ func TestSubmitRefusesAStalePlan(t *testing.T) {
 	require.ErrorIs(t, err, backfill.ErrStalePlan)
 	assert.NotEmpty(t, result.Plan.Revision, "the new plan is returned")
 	assert.Nil(t, result.Record)
+}
+
+// A DAG that sets disabled: true gets no backfill, not even a preview.
+func TestSubmitRefusesADisabledDAG(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newSubmitFixture(t)
+
+	for _, dryRun := range []bool{true, false} {
+		req := f.request(at(1, 0), at(3, 23), backfill.RerunNone)
+		disabled := *req.Plan.DAG
+		disabled.Disabled = true
+		req.Plan.DAG = &disabled
+		req.DryRun = dryRun
+		_, err := f.service.Submit(ctx, req)
+		require.ErrorIs(t, err, backfill.ErrInvalidRequest)
+		require.ErrorIs(t, err, ir.ErrDAGDisabled)
+	}
+	records, err := f.store.List(ctx, "etl")
+	require.NoError(t, err)
+	assert.Empty(t, records)
 }
 
 func TestSubmitWithNothingToRunRecordsNothing(t *testing.T) {

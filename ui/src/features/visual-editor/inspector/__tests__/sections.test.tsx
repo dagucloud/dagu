@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
@@ -267,6 +267,7 @@ describe.skipIf(realSchema === null)('Step form in a split view', () => {
     expect(sectionOfPath('shell')).toBe('action');
     expect(sectionOfPath('with.headers.X')).toBe('parameters');
     expect(sectionOfPath('outputs[0].name')).toBe('flow');
+    expect(sectionOfPath('fail_on.exit_code')).toBe('flow');
     expect(sectionOfPath('call')).toBeNull();
     expect(segmentOfSection('flow')).toBe('settings');
     expect(segmentOfSection('parameters')).toBe('parameters');

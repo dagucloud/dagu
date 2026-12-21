@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package inventory
@@ -21,7 +21,7 @@ var (
 	ErrTrustedHostKeyChanged = errors.New("the trusted host key changed")
 )
 
-// HostKeyStore keeps a project's trusted host keys, at most one per node.
+// HostKeyStore keeps a namespace's trusted host keys, at most one per node.
 // Node names are compared without case.
 type HostKeyStore interface {
 	// Get returns the key trusted for node, or ErrNoTrustedHostKey.

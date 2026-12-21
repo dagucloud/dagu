@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package llm
@@ -114,7 +114,9 @@ func (p normalizedProvider) ChatStream(ctx context.Context, req *ChatRequest) (<
 	go func() {
 		defer close(out)
 		for event := range events {
-			if event.Done && event.Error == nil {
+			// A stream that fails after the provider reported usage still
+			// spent it.
+			if event.Done && (event.Error == nil || event.Usage != nil) {
 				var usage Usage
 				if event.Usage != nil {
 					usage = *event.Usage

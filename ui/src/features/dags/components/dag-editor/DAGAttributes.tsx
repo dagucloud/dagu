@@ -92,6 +92,15 @@ function DAGAttributes({ dag }: Props) {
   return (
     <div>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        {/* disabled: true, which refuses every new run */}
+        {dag.disabled && (
+          <div className="md:col-span-2">
+            <Badge variant="warning">
+              <I18nText text={'Disabled'} />
+            </Badge>
+          </div>
+        )}
+
         {/* Schedule */}
         {!!dag.schedule?.length && (
           <div className="space-y-1 md:col-span-2">

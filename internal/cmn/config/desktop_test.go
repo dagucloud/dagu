@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package config
@@ -83,6 +83,31 @@ func TestLoad_DesktopProfileImported(t *testing.T) {
 	assert.Equal(t, ambient.Paths.DataDir, cfg.Paths.DataDir)
 	assert.Equal(t, ambient.Paths.DAGsDir, cfg.Paths.DAGsDir)
 	assert.Equal(t, ambient.Paths.UsersDir, cfg.Paths.UsersDir)
+}
+
+// TestLoad_DesktopProfileLegacyNamespacesDir shows a profile that an older
+// Dagu Desktop recorded, which names the folder of namespaces
+// paths.projects_dir, setting it over the config file's old key with no
+// warning, and the variable of the old key ignored like the others.
+func TestLoad_DesktopProfileLegacyNamespacesDir(t *testing.T) {
+	home := isolateHome(t)
+	profileDir := filepath.Join(home, "profile", "projects")
+	configFile := writeConfig(t, filepath.Join(home, "config.yaml"), fmt.Sprintf(
+		"experimental_namespaces: true\npaths:\n  projects_dir: %s\n", filepath.Join(home, "file-projects")))
+	t.Setenv("DAGU_PROJECTS_DIR", filepath.Join(home, "env-projects"))
+	useDesktopProfile(t, &desktop.Profile{
+		ConfigFile: configFile,
+		Paths:      map[string]string{"paths.projects_dir": profileDir},
+	})
+
+	cfg, _, stderr := loadDesktop(t, viper.New())
+
+	assert.Equal(t, profileDir, cfg.Paths.NamespacesDir)
+	for _, warning := range cfg.Warnings {
+		assert.NotContains(t, warning, "projects_dir")
+	}
+	assert.Equal(t, ignoredLines("DAGU_PROJECTS_DIR"), stderr)
+	assert.Equal(t, profileDir, ProfilePaths(cfg.Paths, true)["paths.namespaces_dir"])
 }
 
 // TestLoad_DesktopProfileNotSelected shows the cases that resolve as a binary

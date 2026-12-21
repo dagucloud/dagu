@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package worker
@@ -28,7 +28,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/sql"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
@@ -222,34 +221,17 @@ func NewWorker(
 	return w
 }
 
-// projectsEnabled reports whether the worker has projects on. Such a worker
-// runs the tasks of every project, and takes tasks only from coordinators
-// that serve every project.
-func (w *Worker) projectsEnabled() bool {
-	return w.cfg != nil && w.cfg.ProjectsEnabled
-}
-
-// sandboxMode returns the worker's sandbox.mode, or empty when it sets none.
-// The coordinator gives a run with an untrusted step only to a worker with a
-// mode.
-func (w *Worker) sandboxMode() string {
-	if w.cfg == nil {
-		return ""
-	}
-	return string(w.cfg.Sandbox.Mode)
+// namespacesEnabled reports whether the worker has namespaces on. Such a worker
+// runs the tasks of every namespace, and takes tasks only from coordinators
+// that serve every namespace.
+func (w *Worker) namespacesEnabled() bool {
+	return w.cfg != nil && w.cfg.NamespacesEnabled
 }
 
 // Start begins the worker's operation, launching multiple polling goroutines.
 func (w *Worker) Start(ctx context.Context) (err error) {
 	if w.labelErr != nil {
 		return w.labelErr
-	}
-	// A worker reports its sandbox mode only when its untrusted steps can
-	// use it.
-	if w.cfg != nil {
-		if err := untrusted.CheckSandbox(w.cfg.Sandbox); err != nil {
-			return err
-		}
 	}
 	logger.Info(ctx, "Starting worker",
 		tag.WorkerID(w.id),
@@ -263,6 +245,11 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 	// This context is cancelled when either the parent context is done OR Stop() is called
 	internalCtx, cancel := context.WithCancel(ctx)
 	internalCtx = opencodehost.WithHost(internalCtx, w.openCodeHost)
+	if w.cfg != nil {
+		// Each run executes with the configuration of the worker, also when
+		// the caller's context carries none, as an embedded worker's.
+		internalCtx = config.WithConfig(internalCtx, w.cfg)
+	}
 	w.stopCancel = cancel
 	w.stopDone = make(chan struct{})
 	// Stop() ends polling first so that running tasks can finish before
@@ -336,8 +323,7 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 			}
 			poller := NewPoller(w.id, w.coordinatorCli, wrappedHandler, pollerIndex, w.labels)
 			poller.removal = w.removal
-			poller.projects = w.projectsEnabled()
-			poller.sandboxMode = w.sandboxMode()
+			poller.namespaces = w.namespacesEnabled()
 			poller.Run(pollCtx)
 		}(i)
 	}
@@ -449,7 +435,7 @@ func (w *Worker) cleanupAgentSessions(ctx context.Context) {
 		}
 		completeCtx, completeCancel := context.WithTimeout(ctx, 15*time.Second)
 		_, completeErr := client.CompleteAgentSessionCleanupTo(completeCtx, owner, &coordinatorv1.CompleteAgentSessionCleanupRequest{
-			WorkerId: w.id, JobId: resp.JobId, ClaimToken: resp.ClaimToken, Error: message, Project: resp.Project,
+			WorkerId: w.id, JobId: resp.JobId, ClaimToken: resp.ClaimToken, Error: message, Namespace: resp.Namespace,
 		})
 		completeCancel()
 		if completeErr != nil {
@@ -820,7 +806,7 @@ func (t *trackingHandler) Handle(ctx context.Context, task *coordinatorv1.Task) 
 		ParentDagRunName: task.ParentDagRunName,
 		ParentDagRunId:   task.ParentDagRunId,
 		AttemptKey:       attemptKey,
-		Project:          task.GetProject(),
+		Namespace:        task.GetNamespace(),
 	}
 
 	if task.AttemptKey != "" && owner.Host != "" {
@@ -1112,8 +1098,7 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 		ConnectionTokens:    true,
 		ConnectionConsumers: spec.SupportedConnectionConsumers(),
 		Environment:         coordinator.ProcessEnvironment(),
-		Projects:            w.projectsEnabled(),
-		SandboxMode:         w.sandboxMode(),
+		Namespaces:          w.namespacesEnabled(),
 	}
 
 	resp, err := w.coordinatorCli.Heartbeat(ctx, req)

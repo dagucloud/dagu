@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api_test
@@ -1488,6 +1488,29 @@ steps:
 	require.Equal(t, "test_name", body.Dags[0].Dag.Name)
 }
 
+// The DAG list marks a DAG that sets disabled: true, so the UI turns off its
+// Start and Retry, and leaves the field out for any other DAG.
+func TestListDAGsMarksADisabledDAG(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+
+	steps := "steps:\n  - run: echo ok\n"
+	require.NoError(t, os.WriteFile(filepath.Join(server.Config.Paths.DAGsDir, "list_off.yaml"), []byte("disabled: true\n"+steps), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(server.Config.Paths.DAGsDir, "list_on.yaml"), []byte(steps), 0o600))
+
+	var body api.ListDAGs200JSONResponse
+	server.Client().Get("/api/v1/dags").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
+
+	disabled := map[string]*bool{}
+	for _, item := range body.Dags {
+		disabled[item.FileName] = item.Dag.Disabled
+	}
+	on := true
+	assert.Equal(t, &on, disabled["list_off"])
+	require.Contains(t, disabled, "list_on")
+	assert.Nil(t, disabled["list_on"])
+}
+
 func TestRecursiveDAGDiscoveryUsesFileNameAPI(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
@@ -2507,6 +2530,88 @@ func TestGetDAGDetailsHidesEnvValuesBelowDeveloper(t *testing.T) {
 	assert.Contains(t, envFor(auth.RoleViewer), "BASE_TOKEN="+config.MaskedValue)
 }
 
+// Loading a spec reads the files and the environment it names: a schema path
+// such as /x/${HOME}/s.json comes back expanded in the load error. So a spec
+// that a caller sends is loaded only for a caller who may write DAGs.
+func TestSubmittedSpecLoadRequiresDAGWrite(t *testing.T) {
+	t.Parallel()
+
+	helper := test.Setup(t)
+	apiImpl := localapi.New(
+		helper.DAGRepository,
+		helper.DAGRunRepository,
+		helper.QueueStore,
+		helper.ProcRepository,
+		helper.DAGRunMgr,
+		helper.Config,
+		nil,
+		helper.ServiceRegistry,
+		nil,
+		nil,
+		localapi.WithAuthService(stubAuthService{}),
+	)
+	ctxFor := func(role auth.Role) context.Context {
+		return auth.WithUser(context.Background(), &auth.User{Role: role, WorkspaceAccess: auth.AllWorkspaceAccess()})
+	}
+	spec := "params:\n  schema: /nonexistent/${HOME}/schema.json\nsteps:\n  - run: echo hi\n"
+	validate := func(role auth.Role) error {
+		_, err := apiImpl.ValidateDAGSpec(ctxFor(role), api.ValidateDAGSpecRequestObject{
+			Body: &api.ValidateDAGSpecJSONRequestBody{Spec: spec},
+		})
+		return err
+	}
+
+	requireAPIErrorStatus(t, validate(auth.RoleViewer), http.StatusForbidden)
+	requireAPIErrorStatus(t, validate(auth.RoleOperator), http.StatusForbidden)
+	require.NoError(t, validate(auth.RoleDeveloper))
+
+	_, err := apiImpl.CreateNewDAG(ctxFor(auth.RoleOperator), api.CreateNewDAGRequestObject{
+		Body: &api.CreateNewDAGJSONRequestBody{Name: "submitted-spec", Spec: &spec},
+	})
+	requireAPIErrorStatus(t, err, http.StatusForbidden)
+}
+
+// A reader cannot validate a spec, so the saved spec comes with the values
+// that its steps can reference. Const values stay with developers and above,
+// as a DAG inherits the consts of the global base config.
+func TestGetDAGSpecIncludesReferenceScope(t *testing.T) {
+	t.Parallel()
+
+	helper := test.Setup(t)
+	require.NoError(t, os.WriteFile(helper.Config.Paths.BaseConfig, []byte("consts:\n  - TOKEN: base-value\n"), 0o600))
+	dag := helper.DAG(t, "name: spec-scope\nparams:\n  - region: us\nsteps:\n  - run: echo hi\n")
+	apiImpl := localapi.New(
+		helper.DAGRepository,
+		helper.DAGRunRepository,
+		helper.QueueStore,
+		helper.ProcRepository,
+		helper.DAGRunMgr,
+		helper.Config,
+		nil,
+		helper.ServiceRegistry,
+		nil,
+		nil,
+		localapi.WithAuthService(stubAuthService{}),
+	)
+	scopeFor := func(role auth.Role) *api.ReferenceScope {
+		ctx := auth.WithUser(context.Background(), &auth.User{Role: role, WorkspaceAccess: auth.AllWorkspaceAccess()})
+		respObj, err := apiImpl.GetDAGSpec(ctx, api.GetDAGSpecRequestObject{FileName: dag.FileName()})
+		require.NoError(t, err)
+		resp := asGetDAGSpecResp(t, respObj)
+		require.NotNil(t, resp.ReferenceScope)
+		require.Len(t, resp.ReferenceScope.Params, 1)
+		require.Equal(t, "region", resp.ReferenceScope.Params[0].Name)
+		require.Len(t, resp.ReferenceScope.Consts, 1)
+		require.Equal(t, "TOKEN", resp.ReferenceScope.Consts[0].Name)
+		return resp.ReferenceScope
+	}
+
+	developer := scopeFor(auth.RoleDeveloper)
+	require.NotNil(t, developer.Consts[0].DefaultValue)
+	assert.Equal(t, "base-value", *developer.Consts[0].DefaultValue)
+	assert.Nil(t, scopeFor(auth.RoleViewer).Consts[0].DefaultValue)
+}
+
 func TestGetDAGDetails_EditorHintsKeepDistinctDescriptions(t *testing.T) {
 	t.Parallel()
 
@@ -2882,7 +2987,7 @@ steps:
 	require.NoError(t, err)
 	require.Len(t, dag.Steps, 1)
 	require.Len(t, dag.Steps[0].LLM.Skills, 1)
-	assert.Equal(t, "Be kind.", strings.TrimSpace(dag.Steps[0].LLM.Skills[0].Body))
+	assert.Equal(t, "Rules of the voice", dag.Steps[0].LLM.Skills[0].Description)
 }
 
 // A step-output reference without depends is reported as an inferred

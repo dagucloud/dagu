@@ -1,11 +1,14 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { ReactElement } from 'react';
 import { Link, useNavigate, type LinkProps } from 'react-router-dom';
-import { useProjects, useRequestProject } from '@/contexts/ProjectContext';
+import {
+  useNamespaces,
+  useRequestNamespace,
+} from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
-import { projectLink } from '@/lib/project';
+import { namespaceLink } from '@/lib/namespace';
 import { peekPageURL, type PeekTarget } from './peekParams';
 import { useShowPeek } from './usePeekOrOpen';
 
@@ -13,33 +16,34 @@ type Props = Omit<LinkProps, 'to'> & {
   /** What the link opens; `target` stays the attribute of the anchor. */
   peek: PeekTarget;
   remoteNode?: string;
-  /** The project of the target, when it is not the page's. */
-  project?: string;
+  /** The namespace of the target, when it is not the page's. */
+  namespace?: string;
 };
 
 /**
- * A link to the full page of a peek target, in the project of the page. A
+ * A link to the full page of a peek target, in the namespace of the page. A
  * plain primary click shows it where one can show; a middle, Ctrl, Cmd,
  * Shift or Alt click keeps the native behavior of the link.
  */
 export function PeekLink({
   peek,
   remoteNode,
-  project,
+  namespace,
   onClick,
   ...props
 }: Props): ReactElement {
   const node = useRemoteNode(remoteNode);
-  const pageProject = useRequestProject();
-  const { selectProject } = useProjects();
+  const pageNamespace = useRequestNamespace();
+  const { selectNamespace } = useNamespaces();
   const navigate = useNavigate();
   const showPeek = useShowPeek();
-  // A target of another project opens in that project, which the peek of
+  // A target of another namespace opens in that namespace, which the peek of
   // this page cannot show.
-  const otherProject = !!pageProject && !!project && project !== pageProject;
-  const to = projectLink(
+  const otherNamespace =
+    !!pageNamespace && !!namespace && namespace !== pageNamespace;
+  const to = namespaceLink(
     peekPageURL(peek, node),
-    pageProject && (project || pageProject)
+    pageNamespace && (namespace || pageNamespace)
   );
   return (
     <Link
@@ -57,12 +61,12 @@ export function PeekLink({
         ) {
           return;
         }
-        if (otherProject) {
-          // The page opens in its project from its first render, as after a
-          // switch: rendered in the page's project first, it would read the
+        if (otherNamespace) {
+          // The page opens in its namespace from its first render, as after a
+          // switch: rendered in the page's namespace first, it would read the
           // target there.
           event.preventDefault();
-          selectProject(project);
+          selectNamespace(namespace);
           navigate(to);
           return;
         }

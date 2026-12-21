@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package certproxy
@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -168,5 +169,54 @@ func TestDialRoutes(t *testing.T) {
 		t.Parallel()
 		_, _, err := dialRoutes(context.Background(), nil, target, noCertificate)
 		assert.Error(t, err)
+	})
+
+	t.Run("SOCKS4RespectsContextCancellation", func(t *testing.T) {
+		t.Parallel()
+
+		// The proxy grants the request only after the dial has returned, so
+		// only cancellation can end the handshake in time.
+		received, release := make(chan struct{}), make(chan struct{})
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = listener.Close() })
+		t.Cleanup(func() { close(release) })
+		go func() {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			defer func() { _ = conn.Close() }()
+			_, _ = io.ReadFull(conn, make([]byte, 9))
+			close(received)
+			<-release
+			_, _ = conn.Write([]byte{0, socks4Granted, 0, 0, 0, 0, 0, 0})
+		}()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		errCh := make(chan error, 1)
+		go func() {
+			conn, _, dialErr := dialRoutes(ctx, []route{{kind: routeSOCKS4, addr: listener.Addr().String()}}, "127.0.0.1:443", noCertificate)
+			if conn != nil {
+				_ = conn.Close()
+			}
+			errCh <- dialErr
+		}()
+
+		select {
+		case <-received:
+		case err := <-errCh:
+			t.Fatalf("the dial ended before the proxy read its request: %v", err)
+		}
+		cancel()
+
+		select {
+		case err := <-errCh:
+			require.ErrorIs(t, err, context.Canceled)
+		case <-time.After(5 * time.Second):
+			t.Fatal("the dial did not stop when its context ended")
+		}
 	})
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package stringutil_test
@@ -111,6 +111,14 @@ func TestTruncString(t *testing.T) {
 		require.Equal(t, "1234567", stringutil.TruncString("1234567", 8))
 		// Test string with length equal to limit
 		require.Equal(t, "12345678", stringutil.TruncString("123456789", 8))
+	})
+
+	t.Run("NonPositiveMax", func(t *testing.T) {
+		require.NotPanics(t, func() {
+			require.Equal(t, "", stringutil.TruncString("hello", 0))
+			require.Equal(t, "", stringutil.TruncString("hello", -1))
+			require.Equal(t, "", stringutil.TruncString("", -5))
+		})
 	})
 }
 
@@ -963,6 +971,12 @@ func TestRandomString(t *testing.T) {
 		}
 
 		require.Greater(t, len(strings), 1, "expected different strings, but all were identical")
+	})
+
+	t.Run("NegativeLength", func(t *testing.T) {
+		require.NotPanics(t, func() {
+			require.Equal(t, "", stringutil.RandomString(-1))
+		})
 	})
 }
 

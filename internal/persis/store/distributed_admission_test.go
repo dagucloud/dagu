@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store_test
@@ -240,7 +240,7 @@ func TestDispatchAdmissionStore_BindAndClaimConcurrently(t *testing.T) {
 	require.NotNil(t, claimed)
 	assert.Equal(t, req.AttemptKey, claimed.Task.AttemptKey)
 
-	outstanding, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, req.QueueName, time.Minute)
+	outstanding, err := s.CountOutstandingByQueue(ctx, dispatch.NamespaceScope{}, req.QueueName, time.Minute)
 	require.NoError(t, err)
 	assert.Equal(t, 1, outstanding)
 
@@ -575,20 +575,20 @@ func TestDispatchAdmissionStore_CleanupKeepsReservationBoundMeanwhile(t *testing
 	assert.False(t, next.decision.Reserved, "the bound reservation lost its slot")
 }
 
-// Another project's tasks and leases do not fill a queue of the same name.
-func TestDispatchAdmissionStore_ReserveKeepsProjectsApart(t *testing.T) {
+// Another namespace's tasks and leases do not fill a queue of the same name.
+func TestDispatchAdmissionStore_ReserveKeepsNamespacesApart(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	stores := newDispatchAdmissionTestStores(t)
-	weather := dispatch.ProjectScope{ID: "weather"}
+	weather := dispatch.NamespaceScope{ID: "weather"}
 	task := dispatchAdmissionTask("queue-a", "weather-pending", "weather-pending")
-	task.Project = weather
+	task.Namespace = weather
 	require.NoError(t, stores.first.Enqueue(ctx, task))
 	now := time.Now().UTC().UnixMilli()
 	require.NoError(t, stores.leaseStore.Upsert(ctx, dispatch.DAGRunLease{
 		AttemptKey: "weather-lease", DAGRun: ir.NewDAGRunRef("dag-a", "run-weather"), AttemptID: "weather-lease",
-		QueueName: "queue-a", WorkerID: "worker-a", ClaimedAt: now, LastHeartbeatAt: now, Project: weather,
+		QueueName: "queue-a", WorkerID: "worker-a", ClaimedAt: now, LastHeartbeatAt: now, Namespace: weather,
 	}))
 
 	result := reserveAdmission(ctx, stores.first, dispatchAdmissionRequest("queue-a", "attempt-key-a", "attempt-a", 1))
@@ -596,16 +596,16 @@ func TestDispatchAdmissionStore_ReserveKeepsProjectsApart(t *testing.T) {
 	assert.True(t, result.decision.Reserved)
 }
 
-// Two projects' queues of the same name each have their own capacity: the
-// tasks, leases, and reservations of one project's queue leave the other's
-// free, and a reservation binds only a task of its own project.
-func TestDispatchAdmissionStore_KeepsProjectQueuesApart(t *testing.T) {
+// Two namespaces' queues of the same name each have their own capacity: the
+// tasks, leases, and reservations of one namespace's queue leave the other's
+// free, and a reservation binds only a task of its own namespace.
+func TestDispatchAdmissionStore_KeepsNamespaceQueuesApart(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	stores := newDispatchAdmissionTestStores(t)
 	s := stores.first
-	weather := dispatch.ProjectScope{ID: "weather"}
+	weather := dispatch.NamespaceScope{ID: "weather"}
 	require.NoError(t, s.Enqueue(ctx, dispatchAdmissionTask("queue-a", "default-pending", "default-pending")))
 	require.NoError(t, stores.leaseStore.Upsert(ctx, dispatch.DAGRunLease{
 		AttemptKey:      "default-lease",
@@ -618,16 +618,16 @@ func TestDispatchAdmissionStore_KeepsProjectQueuesApart(t *testing.T) {
 	}))
 	full := reserveAdmission(ctx, s, dispatchAdmissionRequest("queue-a", "default-new", "default-new", 2))
 	require.NoError(t, full.err)
-	require.False(t, full.decision.Reserved, "the default project's queue is full")
+	require.False(t, full.decision.Reserved, "the default namespace's queue is full")
 
 	req := dispatchAdmissionRequest("queue-a", "weather-a", "weather-a", 1)
-	req.Project = weather
+	req.Namespace = weather
 	first := reserveAdmission(ctx, s, req)
 	require.NoError(t, first.err)
 	require.True(t, first.decision.Reserved, "weather's queue of the same name is empty")
 
 	second := dispatchAdmissionRequest("queue-a", "weather-b", "weather-b", 1)
-	second.Project = weather
+	second.Namespace = weather
 	result := reserveAdmission(ctx, s, second)
 	require.NoError(t, result.err)
 	assert.False(t, result.decision.Reserved, "weather's queue holds its one slot")
@@ -635,8 +635,8 @@ func TestDispatchAdmissionStore_KeepsProjectQueuesApart(t *testing.T) {
 	task := dispatchAdmissionTask("queue-a", req.AttemptKey, req.AttemptID)
 	require.ErrorIs(t, s.BindAdmission(ctx, dispatch.DispatchAdmissionBindRequest{
 		ReservationToken: first.decision.ReservationToken, Task: task,
-	}), dispatch.ErrDispatchAdmissionConflict, "a default-project task binds weather's reservation")
-	task.Project = weather
+	}), dispatch.ErrDispatchAdmissionConflict, "a default-namespace task binds weather's reservation")
+	task.Namespace = weather
 	require.NoError(t, s.BindAdmission(ctx, dispatch.DispatchAdmissionBindRequest{
 		ReservationToken: first.decision.ReservationToken, Task: task,
 	}))
@@ -644,7 +644,7 @@ func TestDispatchAdmissionStore_KeepsProjectQueuesApart(t *testing.T) {
 	count, err := s.CountOutstandingByQueue(ctx, weather, "queue-a", time.Minute)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
-	count, err = s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Minute)
+	count, err = s.CountOutstandingByQueue(ctx, dispatch.NamespaceScope{}, "queue-a", time.Minute)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package auth
@@ -7,6 +7,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -235,11 +236,15 @@ func rateLimitKey(r *http.Request) string {
 		if xri := r.Header.Get("X-Real-IP"); xri != "" {
 			return stripPort(strings.TrimSpace(xri))
 		}
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			// Use the rightmost entry: what the trusted loopback proxy appended.
-			parts := strings.Split(xff, ",")
-			if last := strings.TrimSpace(parts[len(parts)-1]); last != "" {
-				return stripPort(last)
+		xffValues := r.Header.Values("X-Forwarded-For")
+		for _, xffValue := range slices.Backward(xffValues) {
+			// Use the rightmost non-empty entry across all X-Forwarded-For headers:
+			// what the trusted loopback proxy appended.
+			parts := strings.Split(xffValue, ",")
+			for _, part := range slices.Backward(parts) {
+				if last := strings.TrimSpace(part); last != "" {
+					return stripPort(last)
+				}
 			}
 		}
 	}

@@ -1,9 +1,10 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package data
 
 import (
+	"bytes"
 	"context"
 	"encoding/csv"
 	"encoding/json"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/datapath"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -293,10 +295,15 @@ func parseDelimited(raw string, cfg config) (any, error) {
 func writeValue(w io.Writer, cfg config, value any) error {
 	switch strings.ToLower(cfg.To) {
 	case formatJSON:
-		data, err := json.MarshalIndent(value, "", "  ")
+		data, err := jsonutil.MarshalUnescaped(value)
 		if err != nil {
 			return fmt.Errorf("data: failed to encode JSON: %w", err)
 		}
+		var indented bytes.Buffer
+		if err := json.Indent(&indented, data, "", "  "); err != nil {
+			return fmt.Errorf("data: failed to encode JSON: %w", err)
+		}
+		data = indented.Bytes()
 		_, err = fmt.Fprintln(w, string(data))
 		return err
 	case formatYAML:
@@ -470,7 +477,7 @@ func stringifyText(value any) string {
 	if str, ok := value.(string); ok {
 		return str
 	}
-	data, err := json.Marshal(value)
+	data, err := jsonutil.MarshalUnescaped(value)
 	if err == nil {
 		return string(data)
 	}
@@ -486,11 +493,23 @@ func cellString(value any) string {
 		return typed
 	case []byte:
 		return string(typed)
+	case float64:
+		return floatString(typed)
 	case map[string]any, []any:
-		data, err := json.Marshal(typed)
+		data, err := jsonutil.MarshalUnescaped(typed)
 		if err == nil {
 			return string(data)
 		}
+	}
+	return fmt.Sprint(value)
+}
+
+// floatString writes a number as JSON does, so a whole number decoded from
+// JSON, such as 12345678, is not written as 1.2345678e+07. A value JSON
+// cannot hold, such as a YAML .nan, is written as Go formats it.
+func floatString(value float64) string {
+	if data, err := json.Marshal(value); err == nil {
+		return string(data)
 	}
 	return fmt.Sprint(value)
 }
@@ -506,11 +525,14 @@ func writeRawValue(w io.Writer, value any) error {
 	case bool:
 		_, err := fmt.Fprintln(w, typed)
 		return err
-	case float64, float32, int, int64, int32, uint, uint64, uint32:
+	case float64:
+		_, err := fmt.Fprintln(w, floatString(typed))
+		return err
+	case float32, int, int64, int32, uint, uint64, uint32:
 		_, err := fmt.Fprintln(w, typed)
 		return err
 	default:
-		data, err := json.Marshal(typed)
+		data, err := jsonutil.MarshalUnescaped(typed)
 		if err != nil {
 			return fmt.Errorf("data pick: failed to encode raw value: %w", err)
 		}

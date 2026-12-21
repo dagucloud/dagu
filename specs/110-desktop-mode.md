@@ -63,7 +63,7 @@ without Dagu Desktop see no change.
   its reasons.
 - [Spec 020: MCP Server](020-mcp-server.md) defines the endpoint that the
   [MCP Bridge](#mcp-bridge) relays to.
-- [Spec 102: Projects](102-projects.md) defines the state migration that
+- [Spec 102: Namespaces](102-namespaces.md) defines the state migration that
   [Migration Wait](#migration-wait) holds back.
 - [Spec 108: Peer Transport](108-peer-transport.md) defines built-in TLS,
   the published CA certificate, and the peer token.
@@ -547,15 +547,17 @@ credential act as on the desktop service, under builtin authentication.
 
 #### Setup and Bind
 
-Two routes set the binding. The desktop service serves them on the socket
-only, under builtin authentication. Elsewhere they answer `404`.
+Two routes set the binding, and a third names the admins that bind
+accepts. The desktop service serves them on the socket only, under builtin
+authentication. Elsewhere they answer `404`.
 
 | Route | Body | Effect |
 | --- | --- | --- |
 | `POST <api>/desktop/setup` | `{"username": "...", "password": "..."}` | Creates an admin with that password when the users folder holds no user, and binds it |
 | `POST <api>/desktop/bind` | `{"username": "...", "password": "..."}` | Binds the enabled admin with that username and password |
+| `GET <api>/desktop/administrators` | None | Lists the usernames of the enabled admins who sign in with a password |
 
-Both answer `200` with:
+Setup and bind answer `200` with:
 
 ```json
 {"storeId": "c0b7e5d2f81a4e39", "userId": "7f3a91e0", "username": "alice"}
@@ -572,6 +574,8 @@ Rules:
   with `<username> is not an enabled administrator` for another user.
 - A setup that created the user but whose response was lost can be
   completed with a bind of the same username and password.
+- The listing answers `200` with `{"usernames": ["alice"]}`, sorted, and
+  `{"usernames": []}` when no admin signs in with a password.
 - In the desktop service, `POST <api>/auth/setup` answers `403` with
   `Set up Dagu in Dagu Desktop`, on TCP and on the socket.
 - Setup never runs over TCP. While the users folder holds no user and the
@@ -622,7 +626,7 @@ login shell on first start and records what it needs.
 | --- | --- |
 | `profileId` | The [profile ID](#profile-id) |
 | `configFile` | The absolute config file |
-| `paths` | Every `paths.*` setting that has a value, with the absolute value it resolves to, except `paths.executable`, the deprecated `paths.docs_dir`, and those of `paths.dag_runs_dir`, `paths.dag_run_work_dir`, `paths.queue_dir`, `paths.suspend_flags_dir`, and `paths.proc_dir` that the configuration leaves to follow `paths.data_dir`. Setting one of those changes how Dagu reads it: where projects keep their runs, or, for `paths.suspend_flags_dir`, whether legacy suspend flags are read |
+| `paths` | Every `paths.*` setting that has a value, with the absolute value it resolves to, except `paths.executable`, the deprecated `paths.docs_dir`, and those of `paths.dag_runs_dir`, `paths.dag_run_work_dir`, `paths.queue_dir`, `paths.suspend_flags_dir`, and `paths.proc_dir` that the configuration leaves to follow `paths.data_dir`. Setting one of those changes how Dagu reads it: where namespaces keep their runs, or, for `paths.suspend_flags_dir`, whether legacy suspend flags are read |
 | `basePath` | `base_path` as the server resolves it |
 | `apiPath` | `<api>` as the server resolves it, from `base_path` and `api_base_path` |
 | `kept` | Each `DAGU_*` variable of the environment that the configuration reads and that is not a credential, with its value. A path is absolute, except a `browser.slots_dir` that holds a `$`, which stays unexpanded since the variable it names may hold a credential. The configuration reads the variables of the settings that `dagu config --values` lists, `DAGU_HOME`, and the deprecated path variables. |
@@ -889,7 +893,7 @@ cannot be recovered. One key always gives one fingerprint.
 ### Migration Wait
 
 A desktop service that finds state that needs a migration before it can
-open it, such as the migration of [Spec 102](102-projects.md):
+open it, such as the migration of [Spec 102](102-namespaces.md):
 
 - keeps every admission path closed, as [Lifeline](#lifeline) states, and
   cancels no run
@@ -907,7 +911,7 @@ before this spec. On the socket, the answer adds the fields of
   "instanceId": "4b3f6f8e-2d1c-4a9e-9f0e-6c5d4b3a2f10",
   "profileId": "3c9e...a41f",
   "admission": "closed",
-  "admissionReason": "Dagu is migrating state to projects; retry later",
+  "admissionReason": "Dagu is migrating state to namespaces; retry later",
   "migration": {
     "phase": "waiting-for-runs",
     "waitingFor": ["nightly-backup:0193f1c2", "etl:0193f1c9", "report:0193f1d0"],

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package docker
@@ -161,12 +161,10 @@ func parsePorts(ports []string) (network.PortSet, network.PortMap, error) {
 				return nil, nil, fmt.Errorf("%w: invalid host IP %s in %s", ErrInvalidPortFormat, hostIP, portSpec)
 			}
 
-			portBindings[parsedPort] = []network.PortBinding{
-				{
-					HostIP:   addr,
-					HostPort: hostPort,
-				},
-			}
+			portBindings[parsedPort] = append(portBindings[parsedPort], network.PortBinding{
+				HostIP:   addr,
+				HostPort: hostPort,
+			})
 		}
 	}
 

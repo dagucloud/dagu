@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Library } from 'lucide-react';
@@ -38,7 +38,7 @@ type DAGFile = components['schemas']['DAGFile'];
 const PER_PAGE = 100;
 const SEARCH_DELAY_MS = 300;
 
-/** Lists the library DAGs, which every project can call, to every user. */
+/** Lists the library DAGs, which every namespace can call, to every user. */
 export default function LibraryPage(): React.ReactElement {
   const { t, ts } = useI18n();
   const appBar = React.useContext(AppBarContext);
@@ -119,7 +119,7 @@ export default function LibraryPage(): React.ReactElement {
           icon={<Library />}
           title={ts('The library has no DAGs')}
           description={ts(
-            'Add DAG files to the directory of the library. Every project can then call them.'
+            'Add DAG files to the directory of the library. Every namespace can then call them.'
           )}
         />
       </>
@@ -175,7 +175,7 @@ export default function LibraryPage(): React.ReactElement {
           <Title>{t('navigation.library')}</Title>
           <p className="text-sm text-muted-foreground">
             <I18nTemplate
-              text="DAGs that every project can call with {dagRun}. Each run is recorded in the project that starts it. Only admins change them."
+              text="DAGs that every namespace can call with {dagRun}. Each run is recorded in the namespace that starts it. Only admins change them."
               values={{ dagRun: <code className="text-xs">dag.run</code> }}
             />
           </p>

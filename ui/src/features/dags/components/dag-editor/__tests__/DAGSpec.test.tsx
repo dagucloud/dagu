@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -14,13 +14,16 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { ProjectContext } from '@/contexts/ProjectContext';
+import { NamespaceContext } from '@/contexts/NamespaceContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import type { SSEState } from '@/hooks/useSSE';
 import { DAGContext } from '../../../contexts/DAGContext';
 import { PanelPlacementProvider } from '../../step-details/PanelShell';
 import { NO_ID_MESSAGE } from '@/features/visual-editor/doc/issueMessages';
+import { ConnectionProviderName, ConnectionStatus } from '@/api/v1/schema';
+import { NO_CONNECTIONS, type EditorConnections } from '../connectionSchema';
 import DAGSpec from '../DAGSpec';
+import { connectionHint } from './connectionHint';
 
 const mocks = vi.hoisted(() => {
   const get = vi.fn();
@@ -45,6 +48,7 @@ const mocks = vi.hoisted(() => {
     },
     editorMounts: 0,
     canWrite: true,
+    connections: null as EditorConnections | null,
   };
 });
 
@@ -53,6 +57,11 @@ vi.mock('@/hooks/api', () => ({
   useQuery: mocks.useQuery,
 }));
 
+// useEditorConnections has its own suite; here each test sets the
+// connections that the hook returns.
+vi.mock('../useEditorConnections', () => ({
+  useEditorConnections: () => mocks.connections,
+}));
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWriteForWorkspace: () => mocks.canWrite,
 }));
@@ -263,6 +272,7 @@ type VisualProps = {
   workflowPanel?: React.ReactNode;
   canvasOverlay?: React.ReactNode;
   harnesses?: string[];
+  connections?: EditorConnections;
 };
 const visual = vi.hoisted(() => ({ props: null as VisualProps | null }));
 
@@ -433,6 +443,7 @@ beforeEach(() => {
   localStorage.clear();
   mocks.editorMounts = 0;
   mocks.canWrite = true;
+  mocks.connections = NO_CONNECTIONS;
   sse.args = [];
   sse.state = {
     data: null,
@@ -1242,6 +1253,25 @@ describe('DAGSpec visual view', () => {
     expect(state?.model?.text).toBe(savedSpec);
   });
 
+  // Validation loads the text it is sent, which takes the right to write, so
+  // a reader takes the scope that comes with the saved spec.
+  it('gives a reader the reference scope of the saved spec', async () => {
+    const referenceScope = {
+      params: [{ name: 'region', reference: '${params.region}' }],
+      consts: [],
+      env: [],
+      secrets: [],
+      steps: [],
+    };
+    mocks.canWrite = false;
+    mocks.useQuery.mockReturnValue(specData({ referenceScope }));
+    await renderSpec();
+    await settle();
+
+    expect(mocks.post).not.toHaveBeenCalled();
+    expect(visual.props?.validation).toMatchObject({ referenceScope });
+  });
+
   it('gives a read-only editor to readers', async () => {
     mocks.canWrite = false;
     await renderSpec();
@@ -1420,6 +1450,29 @@ describe('DAGSpec visual view', () => {
     await renderSpec();
 
     expect(visual.props?.harnesses).toEqual(['team-agent']);
+  });
+
+  // The step form shows a connection picker only with the editor's list.
+  it('gives the visual editor the connections of the document', async () => {
+    const connections: EditorConnections = {
+      state: 'ready',
+      workspace: 'global',
+      list: [
+        connectionHint({
+          name: 'github',
+          provider: ConnectionProviderName.oauth2,
+          status: ConnectionStatus.connected,
+          tools: { state: 'none' },
+        }),
+      ],
+      refresh: vi.fn(),
+      readTools: vi.fn(),
+    };
+    mocks.connections = connections;
+    mocks.useQuery.mockReturnValue(specData());
+    await renderSpec();
+
+    expect(visual.props?.connections).toBe(connections);
   });
 
   // An agent DAG is edited on the same canvas as every other DAG.
@@ -1696,8 +1749,8 @@ describe('DAGSpec draft recovery', () => {
     ).not.toBeInTheDocument();
   });
 
-  // Two projects may each have a workflow of the same file name.
-  it('offers only the draft of the selected project', async () => {
+  // Two namespaces may each have a workflow of the same file name.
+  it('offers only the draft of the selected namespace', async () => {
     const draftText = savedSpec + '# infra draft\n';
     localStorage.setItem(
       draftKey,
@@ -1708,19 +1761,19 @@ describe('DAGSpec draft recovery', () => {
       JSON.stringify({ text: draftText, savedAt: 1 })
     );
     render(
-      <ProjectContext.Provider
+      <NamespaceContext.Provider
         value={{
           enabled: true,
-          projects: [],
+          namespaces: [],
           loaded: true,
           error: null,
-          project: 'infra',
-          selectProject: () => undefined,
+          namespace: 'infra',
+          selectNamespace: () => undefined,
           refresh: () => undefined,
         }}
       >
         {specTree()}
-      </ProjectContext.Provider>
+      </NamespaceContext.Provider>
     );
     await settle();
 

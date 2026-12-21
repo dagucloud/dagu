@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package migration
@@ -6,6 +6,7 @@ package migration
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -20,35 +21,61 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
-// Report is what the migration to projects makes of a v2 install: the
-// projects it makes of the workspaces, the paths of the default project's
+// Report is what the migration to namespaces makes of a v2 install: the
+// namespaces it makes of the workspaces, the paths of the default namespace's
 // state that move, and each item that needs an admin's attention.
 type Report struct {
-	Projects  []ReportProject  `json:"projects"`
-	Moves     []ReportMove     `json:"moves"`
-	Attention []AttentionGroup `json:"attention"`
+	Namespaces []ReportNamespace `json:"namespaces"`
+	Moves      []ReportMove      `json:"moves"`
+	Attention  []AttentionGroup  `json:"attention"`
 }
 
-// ReportProject is a project made from a v2 workspace.
-type ReportProject struct {
+// UnmarshalJSON also reads the key projects that older versions wrote.
+// When both keys are present, namespaces wins.
+func (r *Report) UnmarshalJSON(data []byte) error {
+	type plain Report
+	var decoded struct {
+		plain
+		LegacyNamespaces []ReportNamespace `json:"projects"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*r = Report(decoded.plain)
+	if r.Namespaces == nil {
+		r.Namespaces = decoded.LegacyNamespaces
+	}
+	return nil
+}
+
+// ReportNamespace is a namespace made from a v2 workspace.
+type ReportNamespace struct {
 	Name string `json:"name"`
 	// DisplayName is the workspace's name.
 	DisplayName string `json:"displayName"`
 	// Files are the workspace's DAG files, which run in place as the
-	// project's.
+	// namespace's.
 	Files []string `json:"files"`
-	// BaseConfig lists the base config files the project reads, in order.
+	// BaseConfig lists the base config files the namespace reads, in order.
 	BaseConfig []string `json:"baseConfig"`
-	// BaseConfigV2Order reports that the project reads its base config in
+	// BaseConfigV2Order reports that the namespace reads its base config in
 	// v2's order, until its own base.yaml exists.
 	BaseConfigV2Order bool `json:"baseConfigV2Order"`
-	// StateDir holds the project's state. RunsDir, LogDir, ArtifactDir, and
+	// Secrets, ProfileDefaults, NotificationRoutes, and IncidentPolicies
+	// count the workspace's own settings that move into the namespace. The
+	// global settings the namespace gets a copy of are listed apart.
+	Secrets            int `json:"secrets"`
+	ProfileDefaults    int `json:"profileDefaults"`
+	NotificationRoutes int `json:"notificationRoutes"`
+	IncidentPolicies   int `json:"incidentPolicies"`
+	// StateDir holds the namespace's state. RunsDir, LogDir, ArtifactDir, and
 	// RunWorkDir hold its runs, their logs, their artifacts, and their
 	// working directories; a path set in config.yaml places each of these
 	// outside StateDir.
@@ -59,13 +86,16 @@ type ReportProject struct {
 	RunWorkDir  string `json:"runWorkDir"`
 }
 
-// ReportMove is a path of v2's state and where it moves in a project.
+// ReportMove is a path of v2's state and where it moves in a namespace.
 type ReportMove struct {
 	From string `json:"from"`
 	To   string `json:"to"`
 	// Stays lists the directories in From that stay where they are, such as
 	// the admin logs in the log directory.
 	Stays []string `json:"stays,omitempty"`
+	// Note tells what happens to the entries after the move, as when those
+	// of a workspace move on to its namespace.
+	Note string `json:"note,omitempty"`
 }
 
 // AttentionGroup is a kind of item that needs an admin's attention. Kind
@@ -98,15 +128,16 @@ const (
 	attentionLaterDocument    = "later-document"
 	attentionShadowed         = "shadowed-in-place"
 	attentionMissingSkill     = "missing-skill"
-	attentionCrossProjectCall = "cross-project-call"
-	attentionVariableCall     = "variable-call-target"
-	attentionLibraryCaller    = "library-base-config"
-	attentionSharedName       = "shared-dag-name"
-	attentionSharedFileName   = "shared-dag-file-name"
-	attentionSharedQueue      = "shared-queue"
+	// attentionCrossNamespaceCall is a documented, stable kind name.
+	attentionCrossNamespaceCall = "cross-project-call"
+	attentionVariableCall       = "variable-call-target"
+	attentionLibraryCaller      = "library-base-config"
+	attentionSharedName         = "shared-dag-name"
+	attentionSharedFileName     = "shared-dag-file-name"
+	attentionSharedQueue        = "shared-queue"
 )
 
-// Preview returns what the first start with projects on would do to the
+// Preview returns what the first start with namespaces on would do to the
 // install of cfg, and changes nothing on disk. liveRuns names the runs whose
 // process is live now, which the first start cancels. It fails once a
 // migration has made moves, as when one is done or was interrupted.
@@ -176,39 +207,43 @@ func (m *Migrator) recordReport(ctx context.Context, held func() error) error {
 		Items:  slices.Compact(cancelled),
 	})
 	if err != nil {
-		logger.Warn(ctx, "Failed to build the report of the migration to projects", tag.Error(err))
+		logger.Warn(ctx, "Failed to build the report of the migration to namespaces", tag.Error(err))
 		return nil
 	}
 	if err := held(); err != nil {
 		return err
 	}
 	if err := m.journal.writeJSON(reportFileName, report); err != nil {
-		logger.Warn(ctx, "Failed to record the report of the migration to projects", tag.Error(err))
+		logger.Warn(ctx, "Failed to record the report of the migration to namespaces", tag.Error(err))
 	}
 	return nil
 }
 
 // logReport logs the report the migration recorded, for an admin who reads
-// the log: each project made from a workspace, then each group of items
+// the log: each namespace made from a workspace, then each group of items
 // that need attention, with what to do.
 func (m *Migrator) logReport(ctx context.Context) {
 	var report Report
 	found, err := m.journal.readJSON(reportFileName, &report)
 	if err != nil {
-		logger.Warn(ctx, "Failed to read the report of the migration to projects", tag.Error(err))
+		logger.Warn(ctx, "Failed to read the report of the migration to namespaces", tag.Error(err))
 		return
 	}
 	if !found {
 		return
 	}
-	for _, p := range report.Projects {
-		logger.Info(ctx, "Made a workspace into a project",
+	for _, p := range report.Namespaces {
+		logger.Info(ctx, "Made a workspace into a namespace",
 			slog.String("workspace", p.DisplayName),
-			slog.String("project", p.Name),
-			slog.Int("files-in-place", len(p.Files)))
+			slog.String("namespace", p.Name),
+			slog.Int("files-in-place", len(p.Files)),
+			slog.Int("secrets", p.Secrets),
+			slog.Int("profile-defaults", p.ProfileDefaults),
+			slog.Int("notification-routes", p.NotificationRoutes),
+			slog.Int("incident-policies", p.IncidentPolicies))
 	}
 	for _, group := range report.Attention {
-		logger.Warn(ctx, "Needs attention after the migration to projects: "+group.Title,
+		logger.Warn(ctx, "Needs attention after the migration to namespaces: "+group.Title,
 			slog.String("kind", group.Kind),
 			slog.Any("items", group.Items),
 			slog.String("action", group.Action))
@@ -233,10 +268,10 @@ func refuseStarted(cfg *config.Config) error {
 	}
 	switch {
 	case found && status.done():
-		return fmt.Errorf("the state in %s is already migrated to projects", cfg.Paths.DataDir)
+		return fmt.Errorf("the state in %s is already migrated to namespaces", cfg.Paths.DataDir)
 	case planned || status.Version >= firstPlanVersion:
-		return fmt.Errorf("a migration to projects started in %s and has not finished; "+
-			"the next start with projects on finishes it", cfg.Paths.DataDir)
+		return fmt.Errorf("a migration to namespaces started in %s and has not finished; "+
+			"the next start with namespaces on finishes it", cfg.Paths.DataDir)
 	}
 	return nil
 }
@@ -249,7 +284,7 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 	if err != nil {
 		return nil, err
 	}
-	from, err := cfg.ProjectPaths(project.DefaultName)
+	from, err := cfg.NamespacePaths(namespace.DefaultName)
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +295,10 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 	if err := addConnectionMoves(cfg, plan, report); err != nil {
 		return nil, err
 	}
-	if report.Projects, err = reportProjects(cfg, plan); err != nil {
+	if report.Namespaces, err = reportNamespaces(cfg, plan); err != nil {
+		return nil, err
+	}
+	if err := countOwnSettings(ctx, cfg, report.Namespaces); err != nil {
 		return nil, err
 	}
 
@@ -274,29 +312,29 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 		cfg.PathOverlaps())
 	add(runs.Kind, runs.Title, runs.Action, runs.Items)
 	add(attentionRenamed, "Workspaces whose names change",
-		"Nothing to do. The project shows the workspace name as its display name, and workspace_mappings "+
+		"Nothing to do. The namespace shows the workspace name as its display name, and workspace_mappings "+
 			"that name the workspace keep granting the same access until v3.1.",
 		renamedWorkspaces(plan))
 	var inPlace []string
-	for _, p := range report.Projects {
+	for _, p := range report.Namespaces {
 		for _, file := range p.Files {
-			inPlace = append(inPlace, fmt.Sprintf("%s (project %s)", file, p.Name))
+			inPlace = append(inPlace, fmt.Sprintf("%s (namespace %s)", file, p.Name))
 		}
 	}
-	projectDir := filepath.Join(cfg.Paths.ProjectsDir, "<project>") + string(filepath.Separator)
+	namespaceDir := filepath.Join(cfg.Paths.NamespacesDir, "<namespace>") + string(filepath.Separator)
 	add(attentionInPlace, "Files that run in place",
-		"Each file keeps running where it is, as its project's DAG, with the base config listed with the project. "+
-			"To move one, move it to "+projectDir+" by hand or in git; a DAG that sets no working_dir then runs in "+
-			"its new directory. A project reads its base config in v2's order until "+projectDir+"base.yaml exists.",
+		"Each file keeps running where it is, as its namespace's DAG, with the base config listed with the namespace. "+
+			"To move one, move it to "+namespaceDir+" by hand or in git; a DAG that sets no working_dir then runs in "+
+			"its new directory. A namespace reads its base config in v2's order until "+namespaceDir+"base.yaml exists.",
 		inPlace)
-	copied, err := copiedSettings(ctx, cfg, report.Projects)
+	copied, err := copiedSettings(ctx, cfg, report.Namespaces)
 	if err != nil {
 		return nil, err
 	}
-	add(attentionCopiedSetting, "Global settings copied into projects",
-		"Each project made from a workspace now has its own copy of each global setting the workspace used on v2. "+
-			"A change to the default project's setting no longer reaches the other projects. "+
-			"Remove each copy that a project does not need.",
+	add(attentionCopiedSetting, "Global settings copied into namespaces",
+		"Each namespace made from a workspace now has its own copy of each global setting the workspace used on v2. "+
+			"A change to the default namespace's setting no longer reaches the other namespaces. "+
+			"Remove each copy that a namespace does not need.",
 		copied)
 	linked, library, err := v2OnlyFiles(cfg)
 	if err != nil {
@@ -304,8 +342,8 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 	}
 	add(attentionLibraryInDAGsDir, "DAGs that become library DAGs",
 		"paths.alt_dags_dir lies inside "+cfg.Paths.DAGsDir+", so v2 listed and scheduled these DAGs. They are "+
-			"library DAGs now: not listed or scheduled, and every project can call them with dag.run. To schedule "+
-			"one, move its file into a project's DAG directory.",
+			"library DAGs now: not listed or scheduled, and every namespace can call them with dag.run. To schedule "+
+			"one, move its file into a namespace's DAG directory.",
 		library)
 	add(attentionLinkOut, "DAGs reached through a link out of the DAG directory",
 		"Discovery no longer follows a symbolic link out of "+cfg.Paths.DAGsDir+", so these DAGs are not listed "+
@@ -317,9 +355,9 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 	}
 	add(attentionLibraryLabel, "Library DAGs with a workspace label",
 		"On v2 only the users of the labelled workspace saw these DAGs. Every user can read a library DAG's "+
-			"definition, so move a file that must stay private into its project's DAG directory.",
+			"definition, so move a file that must stay private into its namespace's DAG directory.",
 		labelled)
-	settle := "remove the workspace label from the file's first document, or move the file into " + projectDir
+	settle := "remove the workspace label from the file's first document, or move the file into " + namespaceDir
 	var blocked, hidden []string
 	for _, path := range slices.Sorted(maps.Keys(plan.blocked)) {
 		blocked = append(blocked, fmt.Sprintf("%s (%s)", path, plan.blocked[path]))
@@ -330,80 +368,99 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 		}
 	}
 	add(attentionUnsettled, "Files that stop loading",
-		"The workspace label of each file names no workspace that becomes a project, so the file does not load. "+
-			"Its past runs go to the default project, where users with a role there can read them. "+
+		"The workspace label of each file names no workspace that becomes a namespace, so the file does not load. "+
+			"Its past runs go to the default namespace, where users with a role there can read them. "+
 			"To load it, "+settle+".",
 		blocked)
 	add(attentionHidden, "Files hidden from users limited to workspaces",
-		"As on v2, users whose only role in the default project is the viewer role given to users limited to "+
+		"As on v2, users whose only role in the default namespace is the viewer role given to users limited to "+
 			"workspaces do not see these files. To show them, "+settle+".",
 		hidden)
 	add(attentionLaterDocument, "Later documents whose base config changes",
-		"A later document of a file runs in the project of the file's first document, with that project's "+
+		"A later document of a file runs in the namespace of the file's first document, with that namespace's "+
 			"base config, and its own workspace label is an ordinary label. To keep the base config it had, move "+
-			"it into a file of its own in the project its label names.",
+			"it into a file of its own in the namespace its label names.",
 		laterDocuments(plan))
 	shadowed, err := shadowedFiles(cfg, plan)
 	if err != nil {
 		return nil, err
 	}
-	add(attentionShadowed, "Workspace DAGs that a project's own file replaces",
-		"The project's DAG directory already has a DAG of the same file name or name, which runs in place of "+
+	add(attentionShadowed, "Workspace DAGs that a namespace's own file replaces",
+		"The namespace's DAG directory already has a DAG of the same file name or name, which runs in place of "+
 			"the workspace's file. Remove or rename one of the two to keep both.",
 		shadowed)
 	steps := readSteps(ctx, cfg, plan)
-	add(attentionMissingSkill, "Skills that a project lacks",
-		"The skills of "+filepath.Join(cfg.Paths.DAGsDir, spec.SkillsDirName)+" stay the default project's, so "+
-			"each DAG fails validation until its project has the skill. Copy the skill folder to "+
-			filepath.Join(projectDir, spec.SkillsDirName)+string(filepath.Separator)+".",
+	add(attentionMissingSkill, "Skills that a namespace lacks",
+		"The skills of "+filepath.Join(cfg.Paths.DAGsDir, spec.SkillsDirName)+" stay the default namespace's, so "+
+			"each DAG fails validation until its namespace has the skill. Copy the skill folder to "+
+			filepath.Join(namespaceDir, spec.SkillsDirName)+string(filepath.Separator)+".",
 		steps.skills)
 	libraryDir := cmp.Or(cfg.Paths.AltDAGsDir, "paths.alt_dags_dir")
-	add(attentionCrossProjectCall, "Calls of a DAG in another project",
-		"A DAG calls only DAGs of its own project and of the library, so each of these steps fails with an "+
-			"error that names both projects. To keep the call, move the called DAG's file to "+libraryDir+".",
-		steps.crossProject)
+	add(attentionCrossNamespaceCall, "Calls of a DAG in another namespace",
+		"A DAG calls only DAGs of its own namespace and of the library, so each of these steps fails with an "+
+			"error that names both namespaces. To keep the call, move the called DAG's file to "+libraryDir+".",
+		steps.crossNamespace)
 	add(attentionVariableCall, "Calls whose target contains a variable",
-		"Migration cannot tell where these calls lead. A target found in neither the caller's project nor "+
+		"Migration cannot tell where these calls lead. A target found in neither the caller's namespace nor "+
 			"the library fails the step with an error that names both. Check that each target lies in one "+
 			"of them.",
 		steps.variable)
 	add(attentionLibraryCaller, "Library DAGs whose base config changes",
 		"On v2 a library DAG read the base config of its own workspace label, or the global one without "+
-			"a label. It now reads the base config of the calling DAG's project. Check that each listed "+
-			"project's base config suits the DAG.",
+			"a label. It now reads the base config of the calling DAG's namespace. Check that each listed "+
+			"namespace's base config suits the DAG.",
 		steps.library)
 	var sharedNames, sharedFileNames []string
 	for _, item := range sharedNameItems(plan.dags, plan.names, from) {
-		line := fmt.Sprintf("%s (projects %s)", item.DAG, strings.Join(item.Projects, ", "))
+		line := fmt.Sprintf("%s (namespaces %s)", item.DAG, strings.Join(item.Namespaces, ", "))
 		if item.Kind == attentionSharedName {
 			sharedNames = append(sharedNames, line)
 		} else {
 			sharedFileNames = append(sharedFileNames, line)
 		}
 	}
-	add(attentionSharedName, "DAG names that several projects share",
-		"Each run of the name moves to the project of the workspace its labels name, or stays in the default "+
-			"project. The rest of the name's state, such as its queue and DAG state, stays in the default project. "+
-			"Rename the DAGs so that each name belongs to one project.",
+	add(attentionSharedName, "DAG names that several namespaces share",
+		"Each run of the name moves to the namespace of the workspace its labels name, or stays in the default "+
+			"namespace. The rest of the name's state, such as its queue and DAG state, stays in the default namespace. "+
+			"Rename the DAGs so that each name belongs to one namespace.",
 		sharedNames)
-	add(attentionSharedFileName, "DAG file names that several projects share",
-		"The suspend flag, DAG settings, and webhook of the file name stay in the default project when it has "+
-			"such a file, else go to the project of the file whose path sorts first. A suspended DAG stays "+
-			"suspended in each project. Rename the files so that each name belongs to one project.",
+	add(attentionSharedFileName, "DAG file names that several namespaces share",
+		"The suspend flag, DAG settings, and webhook of the file name stay in the default namespace when it has "+
+			"such a file, else go to the namespace of the file whose path sorts first. A suspended DAG stays "+
+			"suspended in each namespace. Rename the files so that each name belongs to one namespace.",
 		sharedFileNames)
-	add(attentionSharedQueue, "Queues that DAGs of several projects share",
-		"A queue not defined in config.yaml limits the runs of each project on its own. "+
-			"Define the queue in config.yaml to keep one limit for every project.",
+	add(attentionSharedQueue, "Queues that DAGs of several namespaces share",
+		"A queue not defined in config.yaml limits the runs of each namespace on its own. "+
+			"Define the queue in config.yaml to keep one limit for every namespace.",
 		sharedQueues(cfg, plan))
 	return report, nil
 }
 
-// stateMoves returns each path of v2's state of the default project that
+// workspaceEntriesNote notes on the move of a store of settings that the
+// entries of each workspace then move to its namespace, as many as the report
+// counts with the namespace; the routes and policies v2 never applied are
+// dropped.
+const workspaceEntriesNote = "Each workspace's own entries then move on to its namespace, as counted with the namespace."
+
+// stateMoves returns each path of v2's state of the default namespace that
 // exists, with where it moves and, as the moves of its entries one by one
 // leave them, the directories in it that stay.
 func stateMoves(cfg *config.Config) ([]ReportMove, error) {
 	moves := []ReportMove{}
-	dirs := persisfile.DefaultProjectV2StateDirs(cfg)
+	dirs := persisfile.DefaultNamespaceV2StateDirs(cfg)
+	to, err := cfg.NamespacePaths(namespace.DefaultName)
+	if err != nil {
+		return nil, err
+	}
+	// The stores whose workspace entries move on, each in the directory of
+	// its collection's name.
+	settings := make(map[string]bool)
+	for _, name := range []string{
+		persis.CollectionSecrets, persis.CollectionProfiles,
+		persis.CollectionNotifications, persis.CollectionIncidents,
+	} {
+		settings[filepath.Join(to.SettingsDir, name)] = true
+	}
 	for i, dir := range dirs {
 		info, err := os.Lstat(dir.V2)
 		switch {
@@ -413,6 +470,9 @@ func stateMoves(cfg *config.Config) ([]ReportMove, error) {
 			return nil, err
 		}
 		mv := ReportMove{From: dir.V2, To: dir.Dir}
+		if settings[filepath.Clean(dir.Dir)] {
+			mv.Note = workspaceEntriesNote
+		}
 		kept := keptPaths(cfg, dirs, i)
 		if !info.Mode().IsRegular() && (dir.Holds != nil || holdsAny(dir.V2, kept)) {
 			entries, err := os.ReadDir(dir.V2)
@@ -422,7 +482,7 @@ func stateMoves(cfg *config.Config) ([]ReportMove, error) {
 			for _, entry := range entries {
 				path := filepath.Join(dir.V2, entry.Name())
 				// A file that stays is a lock file or moves on its own, and a
-				// lock directory holds no state. The project's own directory
+				// lock directory holds no state. The namespace's own directory
 				// in a path set apart is where the state goes.
 				if entry.IsDir() && !isLockDir(entry.Name()) &&
 					stays(dir, kept, path, entry) && !isOrHolds(path, []string{dir.Dir}) {
@@ -441,16 +501,16 @@ func isLockDir(name string) bool {
 	return strings.HasSuffix(name, ".lock") || dirlock.IsLockDirectoryName(name)
 }
 
-// reportProjects returns the project of each workspace of plan, by name.
-func reportProjects(cfg *config.Config, plan workspacePlan) ([]ReportProject, error) {
-	projects := make([]ReportProject, 0, len(plan.workspaces))
+// reportNamespaces returns the namespace of each workspace of plan, by name.
+func reportNamespaces(cfg *config.Config, plan workspacePlan) ([]ReportNamespace, error) {
+	namespaces := make([]ReportNamespace, 0, len(plan.workspaces))
 	for _, ws := range plan.workspaces {
 		name := plan.names[ws]
-		paths, err := cfg.ProjectPaths(name)
+		paths, err := cfg.NamespacePaths(name)
 		if err != nil {
 			return nil, err
 		}
-		p := ReportProject{
+		p := ReportNamespace{
 			Name: name, DisplayName: ws, Files: []string{},
 			StateDir: paths.StateDir, RunsDir: paths.DAGRunsDir, LogDir: paths.LogDir,
 			ArtifactDir: paths.ArtifactDir, RunWorkDir: paths.DAGRunWorkDir,
@@ -460,21 +520,21 @@ func reportProjects(cfg *config.Config, plan workspacePlan) ([]ReportProject, er
 				p.Files = append(p.Files, dag.path)
 			}
 		}
-		if p.BaseConfig, p.BaseConfigV2Order, err = projectBaseConfig(cfg, name, ws); err != nil {
+		if p.BaseConfig, p.BaseConfigV2Order, err = namespaceBaseConfig(cfg, name, ws); err != nil {
 			return nil, err
 		}
-		projects = append(projects, p)
+		namespaces = append(namespaces, p)
 	}
-	slices.SortFunc(projects, func(a, b ReportProject) int { return strings.Compare(a.Name, b.Name) })
-	return projects, nil
+	slices.SortFunc(namespaces, func(a, b ReportNamespace) int { return strings.Compare(a.Name, b.Name) })
+	return namespaces, nil
 }
 
-// projectBaseConfig returns the base config files that exist and that the
-// project called name, made from workspace ws, reads in order, and whether
+// namespaceBaseConfig returns the base config files that exist and that the
+// namespace called name, made from workspace ws, reads in order, and whether
 // it reads them in v2's order: the global base config, then the
-// workspace's, until the project's own base.yaml exists.
-func projectBaseConfig(cfg *config.Config, name, ws string) ([]string, bool, error) {
-	own, err := cfg.ProjectBaseConfig(name)
+// workspace's, until the namespace's own base.yaml exists.
+func namespaceBaseConfig(cfg *config.Config, name, ws string) ([]string, bool, error) {
+	own, err := cfg.NamespaceBaseConfig(name)
 	if err != nil {
 		return nil, false, err
 	}
@@ -498,7 +558,7 @@ func projectBaseConfig(cfg *config.Config, name, ws string) ([]string, bool, err
 	return files, true, nil
 }
 
-// renamedWorkspaces describes each workspace of plan whose project gets
+// renamedWorkspaces describes each workspace of plan whose namespace gets
 // another name.
 func renamedWorkspaces(plan workspacePlan) []string {
 	var renamed []string
@@ -508,16 +568,16 @@ func renamedWorkspaces(plan workspacePlan) []string {
 			continue
 		}
 		reason := "its name is taken"
-		if project.ValidateName(ws) != nil {
-			reason = fmt.Sprintf("%q is not a valid project name", ws)
+		if namespace.ValidateName(ws) != nil {
+			reason = fmt.Sprintf("%q is not a valid namespace name", ws)
 		}
-		renamed = append(renamed, fmt.Sprintf("workspace %q becomes project %q, since %s", ws, name, reason))
+		renamed = append(renamed, fmt.Sprintf("workspace %q becomes namespace %q, since %s", ws, name, reason))
 	}
 	return renamed
 }
 
 // sharedQueues describes each queue that config.yaml does not define and
-// that DAGs of more than one project of plan wait in. A DAG without a queue
+// that DAGs of more than one namespace of plan wait in. A DAG without a queue
 // waits in the queue of its name.
 func sharedQueues(cfg *config.Config, plan workspacePlan) []string {
 	if !cfg.Queues.Enabled {
@@ -530,7 +590,7 @@ func sharedQueues(cfg *config.Config, plan workspacePlan) []string {
 		if queue == "" || slices.ContainsFunc(cfg.Queues.Config, func(q config.QueueConfig) bool { return q.Name == queue }) {
 			continue
 		}
-		owner := project.DefaultName
+		owner := namespace.DefaultName
 		if dag.workspace != "" {
 			owner = plan.names[dag.workspace]
 		}
@@ -540,9 +600,9 @@ func sharedQueues(cfg *config.Config, plan workspacePlan) []string {
 	}
 	var shared []string
 	for _, queue := range slices.Sorted(maps.Keys(owners)) {
-		if projects := owners[queue]; len(projects) > 1 {
-			slices.Sort(projects)
-			shared = append(shared, fmt.Sprintf("%s (projects %s)", queue, strings.Join(projects, ", ")))
+		if namespaces := owners[queue]; len(namespaces) > 1 {
+			slices.Sort(namespaces)
+			shared = append(shared, fmt.Sprintf("%s (namespaces %s)", queue, strings.Join(namespaces, ", ")))
 		}
 	}
 	return shared

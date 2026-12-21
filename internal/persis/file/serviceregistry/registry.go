@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package serviceregistry
@@ -42,16 +42,16 @@ type registry struct {
 	registrations     map[serviceregistry.ServiceName]*registrationInfo
 	registrationsMu   sync.Mutex
 	heartbeatInterval time.Duration
-	// releasedProjects goes into every registration's instance file.
-	releasedProjects []string
+	// releasedNamespaces goes into every registration's instance file.
+	releasedNamespaces []string
 	// refreshHooks run after each heartbeat of their service's registration.
 	refreshHooks map[serviceregistry.ServiceName]func(context.Context)
 }
 
 var (
-	_ serviceregistry.ServiceRegistry        = (*registry)(nil)
-	_ serviceregistry.ProjectReleaseRecorder = (*registry)(nil)
-	_ serviceregistry.RefreshObserver        = (*registry)(nil)
+	_ serviceregistry.ServiceRegistry          = (*registry)(nil)
+	_ serviceregistry.NamespaceReleaseRecorder = (*registry)(nil)
+	_ serviceregistry.RefreshObserver          = (*registry)(nil)
 )
 
 // New creates a new file-based service registry
@@ -91,14 +91,14 @@ func (r *registry) Register(ctx context.Context, serviceName serviceregistry.Ser
 	reg := &registrationInfo{
 		serviceName: serviceName,
 		instanceInfo: &instanceInfo{
-			ID:               hostInfo.ID,
-			Host:             hostInfo.Host,
-			Port:             hostInfo.Port,
-			PID:              os.Getpid(),
-			Status:           hostInfo.Status,
-			StartedAt:        time.Now(),
-			ReleasedProjects: r.releasedProjects,
-			TLS:              hostInfo.TLS,
+			ID:                 hostInfo.ID,
+			Host:               hostInfo.Host,
+			Port:               hostInfo.Port,
+			PID:                os.Getpid(),
+			Status:             hostInfo.Status,
+			StartedAt:          time.Now(),
+			ReleasedNamespaces: r.releasedNamespaces,
+			TLS:                hostInfo.TLS,
 		},
 	}
 
@@ -231,17 +231,17 @@ func (r *registry) UpdateStatus(_ context.Context, serviceName serviceregistry.S
 	return writeInstanceFile(reg.fileName, reg.instanceInfo)
 }
 
-// SetReleasedProjects records marks in the instance file of every
+// SetReleasedNamespaces records marks in the instance file of every
 // service this process registers, now or later. A file that fails to write
 // is written again on the next heartbeat.
-func (r *registry) SetReleasedProjects(_ context.Context, marks []string) error {
+func (r *registry) SetReleasedNamespaces(_ context.Context, marks []string) error {
 	r.registrationsMu.Lock()
 	defer r.registrationsMu.Unlock()
 
-	r.releasedProjects = slices.Clone(marks)
+	r.releasedNamespaces = slices.Clone(marks)
 	var errs []error
 	for _, reg := range r.registrations {
-		reg.instanceInfo.ReleasedProjects = r.releasedProjects
+		reg.instanceInfo.ReleasedNamespaces = r.releasedNamespaces
 		reg.unwritten = false
 		if err := writeInstanceFile(reg.fileName, reg.instanceInfo); err != nil {
 			reg.unwritten = true

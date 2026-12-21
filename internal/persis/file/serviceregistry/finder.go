@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package serviceregistry
@@ -153,13 +153,13 @@ func (f *finder) processInstanceFile(ctx context.Context, path string) *servicer
 	}
 
 	return &serviceregistry.HostInfo{
-		ID:               instance.ID,
-		Host:             instance.Host,
-		Port:             instance.Port,
-		Status:           instance.Status,
-		StartedAt:        instance.StartedAt,
-		ReleasedProjects: instance.ReleasedProjects,
-		TLS:              instance.TLS,
+		ID:                 instance.ID,
+		Host:               instance.Host,
+		Port:               instance.Port,
+		Status:             instance.Status,
+		StartedAt:          instance.StartedAt,
+		ReleasedNamespaces: instance.ReleasedNamespaces,
+		TLS:                instance.TLS,
 	}
 }
 

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { isMap, isScalar, isSeq, parseDocument } from 'yaml';
@@ -74,6 +74,7 @@ const LITERAL_STEP_FIELDS = new Set([
   'type',
   'timeout_sec',
   'continue_on',
+  'fail_on',
   'mail_on_error',
   'signal_on_stop',
 ]);

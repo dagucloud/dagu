@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -41,10 +41,10 @@ func TestRestoreSnapshotSMTP(t *testing.T) {
 	assert.Equal(t, dag.YamlData, restored.YamlData)
 }
 
-// A retry in a project made from a v2 workspace, which has no base.yaml of
+// A retry in a namespace made from a v2 workspace, which has no base.yaml of
 // its own, keeps the mail settings of v2's base configs, the workspace's
 // over paths.base_config.
-func TestRestoreMigratedProjectSMTP(t *testing.T) {
+func TestRestoreMigratedNamespaceSMTP(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
@@ -53,7 +53,7 @@ func TestRestoreMigratedProjectSMTP(t *testing.T) {
 	accounts := workspace.BaseConfigPath(filepath.Join(dir, "dags"), "accounts")
 	require.NoError(t, os.MkdirAll(filepath.Dir(accounts), 0750))
 	require.NoError(t, os.WriteFile(accounts, []byte("smtp:\n  host: accounts.example\n"), 0600))
-	ownBase := filepath.Join(dir, "projects", "billing", "base.yaml")
+	ownBase := filepath.Join(dir, "namespaces", "billing", "base.yaml")
 	a := &API{config: &config.Config{Paths: config.PathsConfig{BaseConfig: ownBase}}}
 	WithBaseConfigFallback(global, accounts)(a)
 	dag := &ir.DAG{

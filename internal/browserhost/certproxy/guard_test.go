@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package certproxy
@@ -16,6 +16,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 )
 
 // guardConfig returns a configuration with a guard, whose only entry names
@@ -183,12 +185,8 @@ func TestServeAnswersUnreachableSite(t *testing.T) {
 	ca := newTestCA(t, "corp CA")
 	cfg := guardConfig(t, ca, "")
 	ready := serveProxy(t, cfg)
-	closed, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := closed.Addr().String()
-	require.NoError(t, closed.Close())
 
-	conn, status, err := connectThrough(fmt.Sprintf("127.0.0.1:%d", ready.GuardPort), addr)
+	conn, status, err := connectThrough(fmt.Sprintf("127.0.0.1:%d", ready.GuardPort), nettest.RefusedAddr)
 	require.NoError(t, err)
 	_ = conn.Close()
 	assert.Equal(t, http.StatusBadGateway, status)

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -16,7 +16,8 @@ import (
 // SSHAuth holds the credentials of one SSH hop. Each credential is given
 // either as a literal or as a secret registry ref, never both.
 type SSHAuth struct {
-	// Key is the path to the private key.
+	// Key is the path to the private key, or to the public key of a key
+	// that ssh-agent holds.
 	Key string `json:"key,omitempty"`
 	// KeySecret is the registry ref of the private key.
 	KeySecret string `json:"keySecret,omitempty"`
@@ -30,7 +31,7 @@ type SSHAuth struct {
 	PassphraseSecret string `json:"passphraseSecret,omitempty"`
 }
 
-// HasKey reports whether a private key is set in either form.
+// HasKey reports whether a key is set in either form.
 func (a SSHAuth) HasKey() bool {
 	return a.Key != "" || a.KeySecret != ""
 }

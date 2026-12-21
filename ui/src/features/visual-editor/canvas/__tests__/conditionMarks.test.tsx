@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen } from '@testing-library/react';
@@ -25,7 +25,17 @@ describe('ConditionMarks', () => {
     );
   });
 
-  it('shows nothing for a step that has neither key', () => {
+  it('marks the fail_on of a step, with its causes as the tooltip', () => {
+    render(
+      <ConditionMarks node={{ failOn: { success: true, output: true } }} />
+    );
+    expect(screen.getByTestId('ve-node-fail-on')).toHaveAttribute(
+      'title',
+      'fails when its command succeeds · fails on matching output\nThe step then fails as if its command had failed.'
+    );
+  });
+
+  it('shows nothing for a step that has none of the keys', () => {
     const { container } = render(<ConditionMarks node={{}} />);
     expect(container).toBeEmptyDOMElement();
   });

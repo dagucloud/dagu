@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package kubernetes
@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/workpath"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
@@ -71,6 +72,7 @@ type kubernetesExecutor struct {
 	mu       sync.Mutex
 	exitCode int
 	cancel   func()
+	killed   bool
 }
 
 func (e *kubernetesExecutor) SetStdout(out io.Writer) {
@@ -100,8 +102,10 @@ func (e *kubernetesExecutor) Run(ctx context.Context) error {
 	)
 
 	ctx, cancelFunc := context.WithCancel(ctx)
-	e.setCancel(cancelFunc)
 	defer cancelFunc()
+	if !e.startExecution(cancelFunc) {
+		return context.Canceled
+	}
 	defer e.clearCancel()
 
 	// Wrap stderr with a tail writer for error messages
@@ -220,10 +224,14 @@ func (e *kubernetesExecutor) setExitCode(code int) {
 	e.mu.Unlock()
 }
 
-func (e *kubernetesExecutor) setCancel(cancel func()) {
+func (e *kubernetesExecutor) startExecution(cancel func()) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.killed {
+		return false
+	}
 	e.cancel = cancel
+	return true
 }
 
 func (e *kubernetesExecutor) clearCancel() {
@@ -247,6 +255,7 @@ func (e *kubernetesExecutor) getClient() jobClient {
 func (e *kubernetesExecutor) stopExecution() (func(), jobClient) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.killed = true
 	cancel := e.cancel
 	e.cancel = nil
 	return cancel, e.client
@@ -262,7 +271,7 @@ func (e *kubernetesExecutor) deleteJob(ctx context.Context, client jobClient) er
 	return client.DeleteJob(cleanupCtx)
 }
 
-func newKubernetes(_ context.Context, step ir.Step) (executor.Executor, error) {
+func newKubernetes(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	execCfg := step.ExecutorConfig
 
 	if len(execCfg.Config) == 0 {
@@ -273,6 +282,8 @@ func newKubernetes(_ context.Context, step ir.Step) (executor.Executor, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to load kubernetes config: %w", err)
 	}
+
+	cfg.Kubeconfig = workpath.Resolve(runtime.GetEnv(ctx).WorkingDir, cfg.Kubeconfig)
 
 	return &kubernetesExecutor{
 		cfg:    cfg,

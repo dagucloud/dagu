@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package terminal
@@ -178,6 +178,9 @@ func TestManager_ShutdownWaitsForActiveSessionsOnly(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, lease.Activate(&Connection{ID: "conn-1"}))
 
+		// The clock starts before the sleep, so a Shutdown that waits for the
+		// release always measures at least the sleep.
+		start := time.Now()
 		go func() {
 			// Intentional sleep: simulates a session that takes time before releasing.
 			// The test verifies that Shutdown blocks until the lease is freed.
@@ -188,7 +191,6 @@ func TestManager_ShutdownWaitsForActiveSessionsOnly(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
 
-		start := time.Now()
 		require.NoError(t, manager.Shutdown(ctx))
 		assert.GreaterOrEqual(t, time.Since(start), 100*time.Millisecond)
 	})

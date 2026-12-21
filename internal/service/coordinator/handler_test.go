@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -69,15 +69,22 @@ func (s hookedHeartbeatStore) Get(ctx context.Context, workerID string) (*dispat
 	return s.WorkerHeartbeatStore.Get(ctx, workerID)
 }
 
-// hookedLeaseStore runs onDelete before each lease delete.
+// hookedLeaseStore runs hooks around each lease delete.
 type hookedLeaseStore struct {
 	dispatch.DAGRunLeaseStore
-	onDelete func()
+	onDelete    func()
+	afterDelete func()
 }
 
 func (s hookedLeaseStore) Delete(ctx context.Context, attemptKey string) error {
-	s.onDelete()
-	return s.DAGRunLeaseStore.Delete(ctx, attemptKey)
+	if s.onDelete != nil {
+		s.onDelete()
+	}
+	err := s.DAGRunLeaseStore.Delete(ctx, attemptKey)
+	if err == nil && s.afterDelete != nil {
+		s.afterDelete()
+	}
+	return err
 }
 
 // runLockWaiters reports how many callers hold or wait for the run's lock.
@@ -641,7 +648,7 @@ func TestTransformArtifactPathsCreatesDirectory(t *testing.T) {
 	t.Parallel()
 
 	baseDir := t.TempDir()
-	handler := &Handler{defaults: ProjectStores{ArtifactDir: baseDir}}
+	handler := &Handler{defaults: NamespaceStores{ArtifactDir: baseDir}}
 	attempt := &mockAttempt{
 		dag: &ir.DAG{
 			Name: "test-dag",
@@ -671,7 +678,7 @@ func TestTransformArtifactPathsSanitizesDAGName(t *testing.T) {
 	t.Parallel()
 
 	baseDir := t.TempDir()
-	handler := &Handler{defaults: ProjectStores{ArtifactDir: baseDir}}
+	handler := &Handler{defaults: NamespaceStores{ArtifactDir: baseDir}}
 	attempt := &mockAttempt{
 		dag: &ir.DAG{
 			Name: "../weird/..-dag--name",
@@ -704,7 +711,7 @@ func TestTransformArtifactPathsPreservesLatestArchiveDir(t *testing.T) {
 
 	baseDir := t.TempDir()
 	existingArchiveDir := filepath.Join(baseDir, "test-dag", "dag-run_20260412_000000Z_run-123")
-	handler := &Handler{defaults: ProjectStores{ArtifactDir: baseDir}}
+	handler := &Handler{defaults: NamespaceStores{ArtifactDir: baseDir}}
 	incoming := &ir.DAGRunStatus{DAGRunID: "run-123"}
 	latestStatus := &ir.DAGRunStatus{ArchiveDir: existingArchiveDir}
 
@@ -720,7 +727,7 @@ func TestTransformArtifactPathsPreservesLatestArchiveDir(t *testing.T) {
 func TestTransformArtifactPathsRejectsEmptyExpandedBaseDir(t *testing.T) {
 	t.Setenv("EMPTY_ARTIFACT_DIR", "")
 
-	handler := &Handler{defaults: ProjectStores{ArtifactDir: t.TempDir()}}
+	handler := &Handler{defaults: NamespaceStores{ArtifactDir: t.TempDir()}}
 	attempt := &mockAttempt{
 		dag: &ir.DAG{
 			Name: "test-dag",
@@ -893,7 +900,7 @@ func TestCreateAttemptForTaskKeepsTheSkillsOfTheTask(t *testing.T) {
 	t.Parallel()
 
 	const definition = "name: ask\nsteps:\n  - id: ask\n    action: chat.completion\n    with:\n      provider: local\n      model: m\n      prompt: hi\n      skills: [tone]\n"
-	skills := []ir.SkillEntry{{Name: "tone", Description: "Voice", Body: "Be kind.\n", Hash: "h1"}}
+	skills := []ir.SkillEntry{{Name: "tone", Description: "Voice", Hash: "h1"}}
 	tasks := map[string]*dispatch.DispatchTask{
 		"Root": {DAGRunID: "run-root", Target: "ask", Definition: definition},
 		"Sub": {
@@ -1486,7 +1493,7 @@ func TestHandler_Poll(t *testing.T) {
 		require.Equal(t, codes.Internal, st.Code())
 		require.Contains(t, st.Message(), "failed to prepare attempt")
 
-		count, countErr := dispatchStore.CountOutstandingByQueue(context.Background(), dispatch.ProjectScope{}, "test-queue", time.Second)
+		count, countErr := dispatchStore.CountOutstandingByQueue(context.Background(), dispatch.NamespaceScope{}, "test-queue", time.Second)
 		require.NoError(t, countErr)
 		assert.Zero(t, count)
 	})
@@ -1737,7 +1744,7 @@ func TestHandler_DispatchRejectsStaleQueueDispatchRetry(t *testing.T) {
 	require.Equal(t, codes.FailedPrecondition, st.Code())
 	require.Contains(t, st.Message(), "stale queue dispatch")
 
-	count, countErr := dispatchStore.CountOutstandingByQueue(context.Background(), dispatch.ProjectScope{}, "test-queue", time.Second)
+	count, countErr := dispatchStore.CountOutstandingByQueue(context.Background(), dispatch.NamespaceScope{}, "test-queue", time.Second)
 	require.NoError(t, countErr)
 	assert.Zero(t, count)
 
@@ -1858,7 +1865,7 @@ func TestHandlerDispatchRejectsChangedNamedDAGBeforeAttemptCreation(t *testing.T
 	require.Equal(t, codes.FailedPrecondition, status.Code(err))
 	require.ErrorContains(t, err, "changed after remote resolution")
 	assert.Empty(t, dagRunStore.attempts)
-	count, countErr := dispatchStore.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "default", time.Minute)
+	count, countErr := dispatchStore.CountOutstandingByQueue(ctx, dispatch.NamespaceScope{}, "default", time.Minute)
 	require.NoError(t, countErr)
 	assert.Zero(t, count)
 }
@@ -1953,7 +1960,7 @@ func (s *failingDispatchTaskStore) ListBundleDigests(context.Context) ([]string,
 	return nil, nil
 }
 
-func (s *failingDispatchTaskStore) CountOutstandingByQueue(context.Context, dispatch.ProjectScope, string, time.Duration) (int, error) {
+func (s *failingDispatchTaskStore) CountOutstandingByQueue(context.Context, dispatch.NamespaceScope, string, time.Duration) (int, error) {
 	return 0, nil
 }
 
@@ -1965,9 +1972,11 @@ func (s *failingDispatchTaskStore) HasOutstandingAttemptUncached(context.Context
 	return false, s.outstandingErr
 }
 
-func (*failingDispatchTaskStore) ProjectTask(context.Context, string) (*dispatch.DispatchTask, error) {
+func (*failingDispatchTaskStore) NamespaceTask(context.Context, string) (*dispatch.DispatchTask, error) {
 	return nil, nil
 }
+
+func (*failingDispatchTaskStore) NotifyLeaseRelease() {}
 
 func (s *failingDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
@@ -2437,20 +2446,20 @@ func TestHandler_Heartbeat(t *testing.T) {
 		assert.Equal(t, ir.Running, record.Status)
 	})
 
-	// The default project holds a failed run of the same ID, as after a
-	// migration, so only a repair in the lease's project revives the run the
+	// The default namespace holds a failed run of the same ID, as after a
+	// migration, so only a repair in the lease's namespace revives the run the
 	// worker still runs.
-	t.Run("RunHeartbeatRepairsStaleLeaseFailureInProject", func(t *testing.T) {
+	t.Run("RunHeartbeatRepairsStaleLeaseFailureInNamespace", func(t *testing.T) {
 		t.Parallel()
 
 		defaults, weatherRuns := newMockDAGRunStore(), newMockDAGRunStore()
-		weather := dispatch.ProjectScope{ID: "weather-id"}
+		weather := dispatch.NamespaceScope{ID: "weather-id"}
 		leaseStore := newTestDAGRunLeaseStore(filepath.Join(t.TempDir(), "distributed"))
 		h := NewHandler(HandlerConfig{
 			DAGRunRepository:    defaults.repository,
 			DAGRunLeaseStore:    leaseStore,
 			StaleLeaseThreshold: time.Minute,
-			Projects:            stubProjects{scope: weather, stores: &ProjectStores{DAGRunRepository: weatherRuns.repository}},
+			Namespaces:          stubNamespaces{scope: weather, stores: &NamespaceStores{DAGRunRepository: weatherRuns.repository}},
 			Owner:               dispatch.CoordinatorEndpoint{ID: "coord-a", Host: "127.0.0.1", Port: 1234},
 		})
 		ctx := context.Background()
@@ -2483,7 +2492,7 @@ func TestHandler_Heartbeat(t *testing.T) {
 			Owner:           dispatch.CoordinatorEndpoint{ID: "coord-a", Host: "127.0.0.1", Port: 1234},
 			ClaimedAt:       fresh.UnixMilli(),
 			LastHeartbeatAt: fresh.UnixMilli(),
-			Project:         weather,
+			Namespace:       weather,
 		}))
 
 		resp, err := h.RunHeartbeat(ctx, &coordinatorv1.RunHeartbeatRequest{
@@ -2491,7 +2500,7 @@ func TestHandler_Heartbeat(t *testing.T) {
 			OwnerCoordinatorId: "coord-a",
 			RunningTasks: []*coordinatorv1.RunningTask{{
 				AttemptKey: "attempt-key-1", DagRunId: "run-123", DagName: "test-dag",
-				Project: convert.ProjectScopeToProto(weather),
+				Namespace: convert.NamespaceScopeToProto(weather),
 			}},
 		})
 		require.NoError(t, err)
@@ -4487,6 +4496,57 @@ func TestReportStatusRecordsRunOutputs(t *testing.T) {
 func TestHandler_ReportStatus(t *testing.T) {
 	t.Parallel()
 
+	t.Run("ReleasesAdmissionBeforeLease", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		dir := t.TempDir()
+		tasks, leases, _ := newTestDispatchAdmissionTaskStore(dir)
+		scheduler, _, _ := newTestDispatchAdmissionTaskStore(dir)
+		runs := newMockDAGRunStore()
+		ref := ir.NewDAGRunRef("test-dag", "running")
+		running := ir.DAGRunStatus{
+			Name: ref.Name, DAGRunID: ref.ID, AttemptID: "a", AttemptKey: "running-key",
+			WorkerID: "worker-1", ProcGroup: "queue", Status: ir.Running,
+		}
+		runs.addAttempt(ref, &running)
+		slot, err := tasks.ReserveAdmission(ctx, dispatch.DispatchAdmissionRequest{
+			QueueName: "queue", MaxConcurrency: 1, DAGRun: ref,
+			AttemptID: running.AttemptID, AttemptKey: running.AttemptKey,
+		})
+		require.NoError(t, err)
+		require.True(t, slot.Reserved)
+		require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
+			AttemptKey: running.AttemptKey, AttemptID: running.AttemptID, DAGRun: ref,
+			Root: ref, WorkerID: running.WorkerID, QueueName: "queue",
+		}))
+
+		// A separate scheduler can try to reserve the slot the instant the file disappears.
+		var next *dispatch.DispatchAdmissionDecision
+		h := NewHandler(HandlerConfig{
+			DAGRunRepository:  runs.repository,
+			DispatchTaskStore: tasks,
+			DAGRunLeaseStore: hookedLeaseStore{DAGRunLeaseStore: leases, afterDelete: func() {
+				var reserveErr error
+				next, reserveErr = scheduler.ReserveAdmission(ctx, dispatch.DispatchAdmissionRequest{
+					QueueName: "queue", MaxConcurrency: 1, DAGRun: ir.NewDAGRunRef(ref.Name, "waiting"),
+					AttemptID: "b", AttemptKey: "waiting-key",
+				})
+				require.NoError(t, reserveErr)
+			}},
+		})
+		finished := running
+		finished.Status = ir.Succeeded
+		report, err := convert.DAGRunStatusToProto(&finished)
+		require.NoError(t, err)
+		resp, err := h.ReportStatus(ctx, &coordinatorv1.ReportStatusRequest{
+			WorkerId: running.WorkerID, Status: report,
+		})
+		require.NoError(t, err)
+		require.True(t, resp.Accepted)
+		require.NotNil(t, next)
+		require.True(t, next.Reserved, "lease removal woke a full queue: %s", next.Reason)
+	})
+
 	t.Run("ValidStatusReport", func(t *testing.T) {
 		t.Parallel()
 
@@ -4603,6 +4663,7 @@ func TestHandler_ReportStatus(t *testing.T) {
 			TriggerSubject: subject,
 			RetryDisabled:  true,
 			A2AContextID:   "ctx-1",
+			A2AContextKey:  "context-key",
 			TargetNodes:    []string{"web01"},
 			NodeList:       &ir.NodeListRecord{Ran: true},
 		})
@@ -4625,6 +4686,7 @@ func TestHandler_ReportStatus(t *testing.T) {
 		assert.True(t, persisted.RetryDisabled)
 		assert.Equal(t, subject, persisted.TriggerSubject)
 		assert.Equal(t, "ctx-1", persisted.A2AContextID)
+		assert.Equal(t, "context-key", persisted.A2AContextKey)
 		assert.Equal(t, []string{"web01"}, persisted.TargetNodes, "a report from a worker without node lists")
 		assert.Equal(t, &ir.NodeListRecord{Ran: true}, persisted.NodeList)
 	})
@@ -7334,6 +7396,32 @@ func TestReportStatusBootstrapClosesReplacedAttempt(t *testing.T) {
 	require.True(t, resp.Accepted)
 
 	assert.True(t, stale.WasClosed(), "the replaced cached attempt must be closed")
+}
+
+// An accepted status report names the attempt of the status the coordinator
+// saved, for the report that creates the sub-DAG attempt and for a later one.
+func TestReportStatusNamesSavedAttempt(t *testing.T) {
+	t.Parallel()
+
+	store := newMockDAGRunStore()
+	h := NewHandler(HandlerConfig{DAGRunRepository: store.repository})
+	ctx := context.Background()
+	rootRef := ir.DAGRunRef{Name: "root-dag", ID: "root-run"}
+	store.addAttempt(rootRef, &ir.DAGRunStatus{
+		Name: rootRef.Name, DAGRunID: rootRef.ID, Root: rootRef, AttemptID: "root-attempt", Status: ir.Running,
+	})
+
+	for _, state := range []ir.Status{ir.Running, ir.Succeeded} {
+		status, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{
+			Name: "child-dag", DAGRunID: "child-run", Root: rootRef, Parent: rootRef,
+			AttemptID: "child-attempt", Status: state,
+		})
+		require.NoError(t, err)
+		resp, err := h.ReportStatus(ctx, &coordinatorv1.ReportStatusRequest{Status: status, WorkerId: "worker-1"})
+		require.NoError(t, err)
+		require.True(t, resp.Accepted, state.String())
+		assert.Equal(t, "child-attempt", resp.SavedAttemptId, state.String())
+	}
 }
 
 func TestDispatchDynamicQueue(t *testing.T) {

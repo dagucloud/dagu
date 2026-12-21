@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -437,6 +437,9 @@ func decodeStep(raw map[string]any, location string) (*step, error) {
 	if err := validateStepConfigAliasRaw(raw); err != nil {
 		return nil, err
 	}
+	if err := rejectNullMCPServers(raw); err != nil {
+		return nil, err
+	}
 
 	var st step
 	md, _ := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
@@ -453,6 +456,7 @@ func decodeStep(raw map[string]any, location string) (*step, error) {
 	}
 	_, st.outputsSet = raw["outputs"]
 	_, st.inputsSet = raw["inputs"]
+	_, st.outputSchemaSet = raw["output_schema"]
 	return &st, nil
 }
 
@@ -540,6 +544,7 @@ func buildStepFromSpec(
 	if raw != nil {
 		_, stCopy.outputsSet = raw["outputs"]
 		_, stCopy.inputsSet = raw["inputs"]
+		_, stCopy.outputSchemaSet = raw["output_schema"]
 	}
 	if forcedName != "" {
 		stCopy.Name = forcedName

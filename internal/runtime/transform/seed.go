@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package transform
@@ -121,6 +121,7 @@ func skippedNodeState(source *ir.Node) runtime.NodeState {
 	state.ApprovalIteration = source.ApprovalIteration
 	state.PushBackInputs = cloneStringMap(source.PushBackInputs)
 	state.PushBackHistory = dagrun.ClonePushBackHistory(source.PushBackHistory)
+	state.Chat = source.Chat.Clone()
 	return state
 }
 

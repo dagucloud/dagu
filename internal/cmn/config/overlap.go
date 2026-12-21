@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package config
@@ -14,10 +14,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
-// With projects on, DAG roots and state never share a directory:
+// With namespaces on, DAG roots and state never share a directory:
 //
-//	DAG roots    paths.dags_dir, paths.projects_dir, paths.alt_dags_dir
-//	state roots  <data_dir>/projects, each path set apart, and the
+//	DAG roots    paths.dags_dir, paths.namespaces_dir, paths.alt_dags_dir
+//	state roots  <data_dir>/namespaces, each path set apart, and the
 //	             directory of each server-wide store
 //
 // A DAG root must not be or contain paths.data_dir, must not be, contain, or
@@ -38,10 +38,10 @@ const (
 	relationInside   = "lies inside"
 )
 
-// CheckProjectPaths returns an error that names every overlap PathOverlaps
-// reports while projects are on. It returns nil while projects are off.
-func (c *Config) CheckProjectPaths() error {
-	if !c.ProjectsEnabled {
+// CheckNamespacePaths returns an error that names every overlap PathOverlaps
+// reports while namespaces are on. It returns nil while namespaces are off.
+func (c *Config) CheckNamespacePaths() error {
+	if !c.NamespacesEnabled {
 		return nil
 	}
 	overlaps := c.PathOverlaps()
@@ -55,7 +55,7 @@ func (c *Config) CheckProjectPaths() error {
 
 // PathOverlaps describes each DAG root that is or contains paths.data_dir,
 // that is, contains, or lies inside a state root, or that is another DAG
-// root. It reports them whether or not projects are on.
+// root. It reports them whether or not namespaces are on.
 func (c *Config) PathOverlaps() []string {
 	fs := newLookups()
 	roots := locatePaths(c.dagRoots(), fs)
@@ -95,7 +95,7 @@ func (c *Config) PathOverlaps() []string {
 func (c *Config) dagRoots() []namedPath {
 	return []namedPath{
 		{"paths.dags_dir", c.Paths.DAGsDir},
-		{"paths.projects_dir", c.Paths.ProjectsDir},
+		{"paths.namespaces_dir", c.Paths.NamespacesDir},
 		{"paths.alt_dags_dir", c.Paths.AltDAGsDir},
 	}
 }
@@ -106,7 +106,7 @@ func (c *Config) stateRoots() []namedPath {
 		return namedPath{"<data_dir>/" + name, filepath.Join(c.Paths.DataDir, name)}
 	}
 	if c.Paths.DataDir != "" {
-		roots = append(roots, inData(projectStatesDirName))
+		roots = append(roots, inData(namespaceStatesDirName))
 	}
 	explicit := c.Paths.Explicit
 	for _, setApart := range []struct {

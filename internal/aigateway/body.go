@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package aigateway
@@ -28,12 +28,13 @@ const keyBackground = "background"
 var modelKeys = []string{keyModel, keyModels, keyFallbacks}
 
 // checkModels applies the allowed_models rule of Spec 094, "Allowed
-// Requests", to a POST body: with a non-empty list, the body is a JSON
-// object whose top-level model is a string in the list, with no models or
-// fallbacks key. A body that can select a model the rule cannot read, by a
-// repeated key or a key that differs from one it reads only in letter case,
-// is refused too.
-func checkModels(conn string, allowed []string, body []byte) *Failure {
+// Requests", to a POST of route: with a non-empty list, the body is a JSON
+// object with no models or fallbacks key, and the model that the path
+// names, or else the body's top-level model string, is in the list. A body
+// beside a path that names the model has no model key either. A body that
+// can select a model the rule cannot read, by a repeated key or a key that
+// differs from one it reads only in letter case, is refused too.
+func checkModels(conn string, allowed []string, route allowedRoute, body []byte) *Failure {
 	if len(allowed) == 0 {
 		return nil
 	}
@@ -41,14 +42,20 @@ func checkModels(conn string, allowed []string, body []byte) *Failure {
 	if err != nil {
 		return Fail(ReasonModelNotAllowed, "connection %q has allowed_models, and %s", conn, err)
 	}
-	for _, key := range []string{keyModels, keyFallbacks} {
+	selectors := []string{keyModels, keyFallbacks}
+	if route.Model != "" {
+		selectors = modelKeys
+	}
+	for _, key := range selectors {
 		if _, ok := fields[key]; ok {
 			return Fail(ReasonModelNotAllowed, "connection %q has allowed_models, and the body has %q, which can select another model", conn, key)
 		}
 	}
-	var model string
-	if raw, ok := fields[keyModel]; !ok || json.Unmarshal(raw, &model) != nil {
-		return Fail(ReasonModelNotAllowed, "connection %q has allowed_models, and the body has no model string", conn)
+	model := route.Model
+	if model == "" {
+		if raw, ok := fields[keyModel]; !ok || json.Unmarshal(raw, &model) != nil {
+			return Fail(ReasonModelNotAllowed, "connection %q has allowed_models, and the body has no model string", conn)
+		}
 	}
 	if !slices.Contains(allowed, model) {
 		return Fail(ReasonModelNotAllowed, "model %q is not in allowed_models of connection %q", model, conn)
@@ -115,10 +122,10 @@ func topLevelFields(body []byte, read []string) (map[string]json.RawMessage, err
 	return fields, nil
 }
 
-// namesModel reports whether a request names a model: a GET of one model, or
-// a body with a top-level model string.
+// namesModel reports whether a request names a model: in its path, or with
+// a top-level model string of its body.
 func namesModel(route allowedRoute, body []byte) bool {
-	if route.OneModel {
+	if route.Model != "" {
 		return true
 	}
 	var probe struct {

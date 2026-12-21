@@ -1,5 +1,5 @@
 <!--
-  Copyright (C) 2026 Yota Hamada
+  Copyright The Dagu Authors
   SPDX-License-Identifier: GPL-3.0-or-later
 -->
 <!doctype html>
@@ -527,7 +527,7 @@
         }
 
         // A run's address: its DAG name and run ID, the child run under it
-        // when the run is a child, and its project and library. Every read
+        // when the run is a child, and its namespace and library. Every read
         // and action names the whole address, so none reaches a run of the
         // same name and ID elsewhere.
         function addressFromURI(value) {
@@ -551,7 +551,8 @@
             name: segments[0],
             dagRunId: segments[1],
             subRunId: "",
-            project: text(parsed.searchParams.get("project")),
+            // A server of a release with projects names the namespace project.
+            namespace: text(parsed.searchParams.get("namespace") ?? parsed.searchParams.get("project")),
             library: parsed.searchParams.get("library") === "true",
           };
           let rest = segments.slice(2);
@@ -570,7 +571,7 @@
 
         function addressQuery(address) {
           const query = new URLSearchParams();
-          if (address.project) query.set("project", address.project);
+          if (address.namespace) query.set("namespace", address.namespace);
           if (address.library) query.set("library", "true");
           const value = query.toString();
           return value ? `?${value}` : "";
@@ -601,7 +602,7 @@
             name: identity.name,
             dagRunId: identity.dagRunId,
             subRunId: text(identity.subRunId),
-            project: text(identity.project),
+            namespace: text(identity.namespace),
             library: identity.library === true,
           };
           if (identity.server) address.server = identity.server;
@@ -636,7 +637,7 @@
           runIdentity.name = address.name;
           runIdentity.dagRunId = address.dagRunId;
           runIdentity.subRunId = address.subRunId;
-          runIdentity.project = address.project;
+          runIdentity.namespace = address.namespace;
           runIdentity.library = address.library;
           if (address.stepName) runIdentity.stepName = address.stepName;
           runIdentity.runUri = runURIOf(address);
@@ -663,9 +664,9 @@
           const server = text(args?.server);
           if (server) runIdentity.server = server;
           else delete runIdentity.server;
-          // A call names its run whole: a call without project addresses the
-          // default project, so nothing of an earlier call's address is kept.
-          runIdentity.project = text(args?.project);
+          // A call names its run whole: a call without namespace addresses the
+          // default namespace, so nothing of an earlier call's address is kept.
+          runIdentity.namespace = text(args?.namespace ?? args?.project);
           runIdentity.library = args?.library === true;
           runIdentity.subRunId = text(args?.subRunId);
           delete runIdentity.runUri;
@@ -966,7 +967,7 @@
             name: target.name,
             dagRunId: target.dagRunId,
             subRunId: target.subRunId,
-            project: target.project,
+            namespace: target.namespace,
             library: target.library,
           };
           if (server) address.server = server;
@@ -1020,7 +1021,7 @@
               if (target.subRunId) args.subRunId = target.subRunId;
               const result = await request("tools/call", {
                 name: "dagu_read",
-                arguments: withServer(withProject(args, target), target.server),
+                arguments: withServer(withNamespace(args, target), target.server),
               });
               if (result?.isError) throw new Error(contentText(result));
               data = innerResult(result?.structuredContent)?.data;
@@ -1038,11 +1039,11 @@
           }
         }
 
-        // withProject adds the project and library of address to the
+        // withNamespace adds the namespace and library of address to the
         // arguments of a call that names a run by name and ID.
-        function withProject(args, address) {
+        function withNamespace(args, address) {
           const scoped = { ...args };
-          if (address.project) scoped.project = address.project;
+          if (address.namespace) scoped.namespace = address.namespace;
           if (address.library) scoped.library = true;
           return scoped;
         }
@@ -1053,7 +1054,7 @@
         async function execute(action) {
           const target = displayedRun;
           if (!target) return;
-          const args = withProject({ action, targetType: "run", name: target.name, dagRunId: target.dagRunId }, target);
+          const args = withNamespace({ action, targetType: "run", name: target.name, dagRunId: target.dagRunId }, target);
           setBusy(true);
           try {
             const result = await request("tools/call", {

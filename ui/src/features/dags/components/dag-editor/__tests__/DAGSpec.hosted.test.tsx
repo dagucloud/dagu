@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
@@ -43,6 +43,11 @@ vi.mock('@/hooks/api', () => ({
 }));
 vi.mock('@/lib/clipboard', () => ({ copyText: mocks.copyText }));
 const auth = vi.hoisted(() => ({ canWrite: true }));
+// These tests read no connections; useEditorConnections has its own suite.
+vi.mock('../useEditorConnections', async () => {
+  const { NO_CONNECTIONS } = await import('../connectionSchema');
+  return { useEditorConnections: () => NO_CONNECTIONS };
+});
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWriteForWorkspace: () => auth.canWrite,
 }));

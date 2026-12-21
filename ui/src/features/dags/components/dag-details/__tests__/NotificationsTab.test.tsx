@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, render, screen, waitFor, within } from '@testing-library/react';
@@ -10,7 +10,7 @@ import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
 import { defaultWorkspaceSelection } from '@/lib/workspace';
-import { projectsOn, WithProjectsOn } from '@/test/projects';
+import { namespacesOn, WithNamespacesOn } from '@/test/namespaces';
 import NotificationsTab from '../NotificationsTab';
 
 const commandAccess = vi.hoisted(() => ({ canManage: true }));
@@ -369,21 +369,23 @@ describe('NotificationsTab', () => {
     expect(screen.queryByText('Send to')).not.toBeInTheDocument();
   });
 
-  // While projects are on, the project's rules stand in for workspace and
+  // While namespaces are on, the namespace's rules stand in for workspace and
   // Global ones.
-  it('names the project whose rules it inherits while projects are on', async () => {
+  it('names the namespace whose rules it inherits while namespaces are on', async () => {
     const answer = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation((input: RequestInfo | URL) =>
-      answer(String(input).replace(`&project=${projectsOn.project}`, ''))
+      answer(String(input).replace(`&namespace=${namespacesOn.namespace}`, ''))
     );
-    renderTab('local', undefined, WithProjectsOn);
+    renderTab('local', undefined, WithNamespacesOn);
 
     expect(
-      await screen.findByText('This workflow inherits Payments project rules.')
+      await screen.findByText(
+        'This workflow inherits Payments namespace rules.'
+      )
     ).toBeVisible();
     expect(
       screen.getByText(
-        'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.'
+        'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then namespace.'
       )
     ).toBeVisible();
   });

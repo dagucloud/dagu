@@ -1,7 +1,7 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { PROJECT_PARAM, projectLink } from '@/lib/project';
+import { linkedNamespace, namespaceLink } from '@/lib/namespace';
 
 type DAGRunPageURLInput = {
   rootDAGRunName: string;
@@ -253,8 +253,8 @@ export function legacyRunPageRedirectURL(
     step: search.get('step') || undefined,
     dock: (tab && LEGACY_RUN_TAB_DOCK[tab]) || undefined,
   });
-  // A link that names a project opens the run in it.
-  return projectLink(url, search.get(PROJECT_PARAM)?.trim() || '');
+  // A link that names a namespace opens the run in it.
+  return namespaceLink(url, linkedNamespace(search)?.trim() || '');
 }
 
 type RunningTaskLike = {

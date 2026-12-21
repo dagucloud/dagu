@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package subflow adapts Dagu child workflow execution to the runtime executor's
@@ -12,12 +12,14 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
@@ -146,7 +148,7 @@ func (r *Runner) ShouldRun(_ context.Context, req executor.SubWorkflowRequest) b
 	if req.TargetWorkerID != "" {
 		return true
 	}
-	if req.DAG.ForceLocal {
+	if req.DAG.ForceLocal || req.DAG.HasChatSteps() {
 		return false
 	}
 	// A run bound to an SSH node runs on the host that runs its parent.
@@ -349,13 +351,13 @@ func (r *Runner) buildStartTask(req executor.SubWorkflowRequest) (*dispatch.Disp
 	if err != nil {
 		return nil, err
 	}
-	return executor.CreateTask(
+	return withCarriedSecrets(executor.CreateTask(
 		req.DAG.Name,
 		string(req.DAG.YamlData),
 		dispatch.DispatchOperationStart,
 		req.RunID,
 		opts...,
-	), nil
+	), req), nil
 }
 
 func (r *Runner) buildRetryTask(
@@ -379,13 +381,36 @@ func (r *Runner) buildRetryTask(
 	if err != nil {
 		return nil, err
 	}
-	return executor.CreateTask(
+	return withCarriedSecrets(executor.CreateTask(
 		req.DAG.Name,
 		string(req.DAG.YamlData),
 		dispatch.DispatchOperationRetry,
 		req.RunID,
 		opts...,
-	), nil
+	), req), nil
+}
+
+// withCarriedSecrets sets ParentSecrets of task to each value of a secret of
+// the parent run that the task carries: in its params, passed env, parallel
+// item or previous status, in any spelling that masking knows, or in the
+// param values of req before the task quoted them. The worker gets these
+// values with the task anyway, and no other secret of the parent run
+// (Spec 103).
+func withCarriedSecrets(task *dispatch.DispatchTask, req executor.SubWorkflowRequest) *dispatch.DispatchTask {
+	texts := append([]string{task.Params, task.ParallelItem, req.Params}, task.PassedEnv...)
+	if req.NodeStep != "" && req.ParentDAG != nil {
+		texts = append(texts, req.ParentDAG.Params...)
+	}
+	if task.PreviousStatus != nil {
+		texts = append(texts, task.PreviousStatus.Params)
+	}
+	for _, secret := range req.ParentSecrets {
+		masker := masking.NewValueMasker([]string{secret})
+		if slices.ContainsFunc(texts, masker.Matches) {
+			task.ParentSecrets = append(task.ParentSecrets, secret)
+		}
+	}
+	return task
 }
 
 func (r *Runner) existingStatus(
@@ -539,7 +564,7 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 				// The child's outcome is unknown, not failed, so the wait
 				// outlasts a coordinator restart. An outage past the limit
 				// has made the child's worker cancel it, or has a lasting
-				// cause, such as a project the coordinator never opens, so
+				// cause, such as a namespace the coordinator never opens, so
 				// it ends the wait. A child whose worker still reaches a
 				// coordinator may run on, which the error reports. Each
 				// poll that reaches no coordinator logs in the client, so

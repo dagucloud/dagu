@@ -28,7 +28,7 @@ services:
       - DAGU_DEBUG=true # More verbose logs during dev
       # Paths
       - DAGU_DAGS_DIR=/var/lib/dagu/dags
-      - DAGU_PROJECTS_DIR=/var/lib/dagu/projects
+      - DAGU_NAMESPACES_DIR=/var/lib/dagu/namespaces
       # Builtin authentication (RBAC) - CHANGE TOKEN_SECRET IN PRODUCTION
       - DAGU_AUTH_MODE=builtin
       # Token secret: auto-generated if not set (persisted to {dataDir}/auth/token_secret)
@@ -43,11 +43,14 @@ services:
       # - PGID=1000 # optional. default is 1000
 
     # Dev-friendly mounts (persistent data + writable DAGs). ./dags holds the
-    # default project's DAGs and ./projects every other project's.
+    # default namespace's DAGs and ./namespaces every other namespace's. An
+    # install that turned namespaces on in v2, where they were projects,
+    # keeps those DAGs in ./projects; mount that folder in place of
+    # ./namespaces.
     volumes:
       - dagu-data:/var/lib/dagu
       - ./dags:/var/lib/dagu/dags
-      - ./projects:/var/lib/dagu/projects
+      - ./namespaces:/var/lib/dagu/namespaces
       # For Docker in Docker (DinD) support, mount the host Docker socket:
       - /var/run/docker.sock:/var/run/docker.sock
 

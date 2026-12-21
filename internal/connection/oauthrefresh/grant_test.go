@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package oauthrefresh
@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -87,6 +88,8 @@ func TestGrantRefreshInvalidGrant(t *testing.T) {
 		return http.StatusBadRequest, map[string]any{
 			"error":             "invalid_grant",
 			"error_description": "AADSTS70000: The refresh token has expired.\r\nTrace ID: abc",
+			// A token field of another type does not hide the error.
+			"expires_in": "0",
 		}
 	}}
 	grant := Grant{TokenURL: endpoint.start(t), ClientID: "client", ClientSecret: "secret", RefreshToken: "revoked"}
@@ -308,4 +311,23 @@ func TestGrantRevoke(t *testing.T) {
 			assert.NotContains(t, err.Error(), "rt-1")
 		})
 	}
+}
+
+// An expires_in too large for a time.Duration gives an expiry capped at
+// maxExpiresIn, not one wrapped into the past.
+func TestGrantRefreshCapsExpiresIn(t *testing.T) {
+	t.Parallel()
+
+	endpoint := &tokenEndpoint{respond: func(url.Values) (int, map[string]any) {
+		return http.StatusOK, map[string]any{
+			"access_token": "at",
+			"token_type":   "Bearer",
+			"expires_in":   int64(math.MaxInt64),
+		}
+	}}
+	grant := Grant{TokenURL: endpoint.start(t), ClientID: "client", RefreshToken: "rt"}
+
+	token, err := grant.Refresh(context.Background(), nil)
+	require.NoError(t, err)
+	assert.WithinDuration(t, time.Now().Add(maxExpiresIn*time.Second), token.Expiry, time.Minute)
 }

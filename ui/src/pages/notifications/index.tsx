@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -59,11 +59,11 @@ import { CloudAlerts } from '@/components/CloudAlerts';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useCanChangeNotificationChannels } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useProjectLabel } from '@/contexts/ProjectContext';
+import { useNamespaceLabel } from '@/contexts/NamespaceContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
-import { useProjectSwitchGuard } from '@/components/project/useProjectSwitchGuard';
+import { useNamespaceSwitchGuard } from '@/components/namespace/useNamespaceSwitchGuard';
 import { cn } from '@/lib/utils';
 import { WorkspaceKind, workspaceNameForSelection } from '@/lib/workspace';
 import {
@@ -409,7 +409,7 @@ function NotificationHomeSectionLinks({
 export default function NotificationsPage(): ReactElement {
   const { setTitle } = useContext(AppBarContext);
   const canChangeChannels = useCanChangeNotificationChannels();
-  const projectLabel = useProjectLabel();
+  const namespaceLabel = useNamespaceLabel();
 
   useEffect(() => {
     setTitle('Notifications');
@@ -422,8 +422,8 @@ export default function NotificationsPage(): ReactElement {
         {
           to: '/notification-rules',
           label: 'Rules',
-          description: projectLabel
-            ? 'Set the rules of the selected project.'
+          description: namespaceLabel
+            ? 'Set the rules of the selected namespace.'
             : 'Set Global defaults and workspace overrides.',
         },
         ...(canChangeChannels
@@ -486,9 +486,9 @@ function NotificationHeader({
   activeTab?: 'rules' | 'channels';
 }) {
   const canChangeChannels = useCanChangeNotificationChannels();
-  // Rules belong to the selected project while projects are on; channels
-  // serve every project.
-  const projectLabel = useProjectLabel();
+  // Rules belong to the selected namespace while namespaces are on; channels
+  // serve every namespace.
+  const namespaceLabel = useNamespaceLabel();
   return (
     <header className="flex flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -497,10 +497,10 @@ function NotificationHeader({
             <I18nText text={'Notifications'} />
           </h1>
           <p className="text-sm text-muted-foreground">
-            {activeTab === 'rules' && projectLabel ? (
+            {activeTab === 'rules' && namespaceLabel ? (
               <I18nText
-                text="Choose where the {project} project sends workflow updates, and when."
-                values={{ project: projectLabel }}
+                text="Choose where the {namespace} namespace sends workflow updates, and when."
+                values={{ namespace: namespaceLabel }}
               />
             ) : (
               <I18nText
@@ -559,15 +559,15 @@ function NotificationHeader({
 function ScopeSelector({
   activeScope,
   workspaceName,
-  projectLabel,
+  namespaceLabel,
   disabled,
   onChange,
 }: {
   activeScope: RouteScopeKey;
   workspaceName: string;
-  // Names the selected project while projects are on, whose rules stand in
+  // Names the selected namespace while namespaces are on, whose rules stand in
   // for Global ones.
-  projectLabel: string;
+  namespaceLabel: string;
   disabled: boolean;
   onChange: (scope: RouteScopeKey) => void;
 }) {
@@ -589,10 +589,10 @@ function ScopeSelector({
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="global">
-              {projectLabel ? (
+              {namespaceLabel ? (
                 <>
                   <Folders className="size-4" />
-                  {ts('{project} project', { project: projectLabel })}
+                  {ts('{namespace} namespace', { namespace: namespaceLabel })}
                 </>
               ) : (
                 <>
@@ -614,7 +614,7 @@ function ScopeSelector({
             text={
               activeScope === 'workspace'
                 ? 'Workspace rules apply unless a workflow has its own rules.'
-                : projectLabel
+                : namespaceLabel
                   ? 'Used unless a workflow has its own rules.'
                   : 'Used unless a workspace or workflow has its own rules.'
             }
@@ -1104,7 +1104,7 @@ function NotificationRulesContent() {
   const appBarContext = useContext(AppBarContext);
   const workspaceSelection = appBarContext.workspaceSelection;
   const selectedWorkspaceName = workspaceNameForSelection(workspaceSelection);
-  const projectLabel = useProjectLabel();
+  const namespaceLabel = useNamespaceLabel();
   const canConfigureWorkspaceRoutes =
     workspaceSelection?.kind === WorkspaceKind.workspace &&
     !!selectedWorkspaceName;
@@ -1230,7 +1230,7 @@ function NotificationRulesContent() {
         routeSetDraftFromAPI(workspaceRoutesData)
       ));
   useHoldUnsavedEdits(draftUnsaved);
-  const switchGuard = useProjectSwitchGuard(draftUnsaved);
+  const switchGuard = useNamespaceSwitchGuard(draftUnsaved);
 
   const isWorkspaceScope =
     activeScope === 'workspace' && canConfigureWorkspaceRoutes;
@@ -1277,7 +1277,9 @@ function NotificationRulesContent() {
         setGlobalRoutes(routeSetDraftFromAPI(routeSet));
         mutateGlobalRoutes(routeSet, { revalidate: false });
       }
-      setNotice(projectLabel ? 'Project rules saved' : 'Global rules saved');
+      setNotice(
+        namespaceLabel ? 'Namespace rules saved' : 'Global rules saved'
+      );
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Failed to save Global rules'
@@ -1410,7 +1412,7 @@ function NotificationRulesContent() {
           <ScopeSelector
             activeScope={activeScope}
             workspaceName={selectedWorkspaceName}
-            projectLabel={projectLabel}
+            namespaceLabel={namespaceLabel}
             disabled={activeSaving}
             onChange={(scope) => {
               setActiveScope(scope);

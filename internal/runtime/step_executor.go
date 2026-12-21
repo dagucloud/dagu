@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime
@@ -14,7 +14,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 )
 
 var errNodeExecutionAborted = errors.New("node execution aborted before start")
@@ -87,42 +86,15 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 	defer func() { node.SetModelUsage(meter.Snapshot()) }()
 	ctx, connectionRecord := watchConnection(ctx, node.Step())
 	defer func() { node.SetConnection(connectionRecord()) }()
+	ctx, mcpRecord := watchMCP(ctx, node.Step())
+	defer func() { node.SetMCPUse(mcpRecord()) }()
 
 	if err := preRunAbortErr(ctx, node); err != nil {
 		return recordPreRunAbort(ctx, node, err, stepTimeout, attemptStarted)
 	}
 
-	leaveGate, err := enterStepGate(ctx, node)
-	if err != nil {
-		if ctx.Err() != nil {
-			// A timeout or a stop ends the wait as it ends an attempt that
-			// has not started.
-			return recordPreRunAbort(ctx, node, err, stepTimeout, attemptStarted)
-		}
-		node.SetError(err)
-		node.SetExitCode(1)
-		return err
-	}
-	defer leaveGate()
-	if guardedStepFiles(ctx) && !node.Step().IsUntrusted() {
-		ctx = untrusted.WithGitSafetyContext(ctx)
-		var removeHome func()
-		if ctx, removeHome, err = withTrustedHome(ctx, node); err != nil {
-			node.SetError(err)
-			node.SetExitCode(1)
-			return err
-		}
-		defer removeHome()
-	}
-
-	ctx, untrustedStep, err := beginUntrustedStep(ctx, node)
-	if err != nil {
-		node.SetError(err)
-		node.SetExitCode(1)
-		return err
-	}
-	// Registered before End, so that End copies the output of an untrusted
-	// step into the file before the file is removed.
+	// Registered before setupExecutor, which creates the output file, so
+	// that a panic while it builds the executor still removes the file.
 	defer func() {
 		if cleanupErr := node.cleanupStepOutputFile(); cleanupErr != nil {
 			logger.Warn(ctx, "Failed to remove step output file",
@@ -130,20 +102,6 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 				tag.Error(cleanupErr))
 		}
 	}()
-	untrustedEnded := false
-	if untrustedStep != nil {
-		// End runs once; this call covers an early return and a panic.
-		defer func() {
-			if untrustedEnded {
-				return
-			}
-			if endErr := untrustedStep.End(ctx); endErr != nil {
-				retErr = errors.Join(retErr, endErr)
-				node.SetError(retErr)
-			}
-		}()
-	}
-
 	ctx, cmd, err := node.setupExecutor(ctx, e.override)
 	if errors.Is(err, errStepNotListed) {
 		node.SetStatus(ir.NodeSkipped)
@@ -151,6 +109,11 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		GetDAGContext(ctx).NodeList.MarkSkipped()
 		logger.Info(ctx, "Step skipped: the run's node list names none of its nodes", tag.Step(node.Name()))
 		return nil
+	}
+	if errors.Is(err, errAgentRunReplaced) {
+		node.SetError(err)
+		node.SetExitCode(1)
+		return err
 	}
 	if err != nil {
 		// Setup can fail on starred text, which the masked read explains.
@@ -203,27 +166,16 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		defer flusher.Stop()
 	}
 
-	if err := checkUntrustedExecutor(ctx, node, cmd); err != nil {
-		node.SetError(err)
-		node.SetExitCode(1)
-		return err
-	}
-
 	flusher := node.startOutputFlusher()
 	defer func() {
 		node.stopOutputFlusher(flusher)
 	}()
 
 	exitCode, err := node.runCommand(ctx, cmd, stepTimeout)
-	if untrustedStep != nil {
-		// The end of an untrusted step comes before Dagu reads its outputs.
-		untrustedEnded = true
-		if endErr := untrustedStep.End(ctx); endErr != nil {
-			err = errors.Join(err, endErr)
-			if exitCode == 0 {
-				exitCode = 1
-			}
-		}
+	var failOnErr error
+	if err == nil {
+		failOnErr = node.failOnError(cmd, exitCode)
+		err = failOnErr
 	}
 	node.SetError(err)
 	node.SetExitCode(exitCode)
@@ -234,14 +186,23 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		// its action published before it failed.
 		node.clearOutputsValue()
 		node.clearStepOutputsValue()
-		if errors.Is(err, untrusted.ErrRunAborted) || executor.IsUnsettled(err) {
-			// The run still stops, or an unsettled step is not retried.
+		if executor.IsUnsettled(err) {
+			// An unsettled step is not retried.
+			return errors.Join(err, outputErr)
+		}
+		if failOnErr != nil {
+			// The retry decision still sees the fail_on failure.
 			return errors.Join(err, outputErr)
 		}
 		return outputErr
 	}
 
-	statusErr := node.determineNodeStatus(cmd)
+	// A step failed by fail_on stays failed, though its executor reports
+	// success.
+	var statusErr error
+	if failOnErr == nil {
+		statusErr = node.determineNodeStatus(cmd)
+	}
 	if execErr := node.Error(); execErr != nil {
 		return execErr
 	}
@@ -348,11 +309,17 @@ func (e *StepExecutor) setupExecutorSideChannels(cmd executor.Executor, node *No
 		}
 	}
 
+	state := node.State()
+	if aware, ok := cmd.(executor.ChatTurnAware); ok {
+		if message := state.Chat.PendingMessage(); message != nil {
+			aware.SetChatMessage(*message)
+		}
+	}
+
 	// Executors turn feedback into the request they send, in place of or on top
 	// of the step's own prompt. Only a step that ran has work for it to revise; a
 	// step first running after a push-back keeps its prompt, and can still read
 	// the feedback from its environment.
-	state := node.State()
 	if state.ApprovalIteration <= 0 || state.PushBackPreviousStdout == "" {
 		return
 	}
@@ -366,8 +333,11 @@ func (e *StepExecutor) setupExecutorSideChannels(cmd executor.Executor, node *No
 }
 
 func (e *StepExecutor) captureLiveExecutorSideChannels(cmd executor.Executor, node *Node) {
+	if toolHandler, ok := cmd.(executor.ToolProgressHandler); ok {
+		node.SetToolProgress(toolHandler.GetToolProgress())
+	}
 	if chatHandler, ok := cmd.(executor.ChatMessageHandler); ok {
-		node.SetChatMessages(chatHandler.GetMessages())
+		node.recordChatMessages(chatHandler.GetMessages())
 	}
 	if agentHandler, ok := cmd.(executor.AgentSessionHandler); ok {
 		node.SetAgentSession(agentHandler.GetAgentSession())
@@ -375,12 +345,15 @@ func (e *StepExecutor) captureLiveExecutorSideChannels(cmd executor.Executor, no
 }
 
 func (e *StepExecutor) captureExecutorSideChannels(cmd executor.Executor, node *Node) {
+	if toolHandler, ok := cmd.(executor.ToolProgressHandler); ok {
+		node.SetToolProgress(toolHandler.GetToolProgress())
+	}
 	if statusDetailsProvider, ok := cmd.(executor.StatusDetailsProvider); ok {
 		node.SetStatusDetails(statusDetailsProvider.GetStatusDetails())
 	}
 
 	if chatHandler, ok := cmd.(executor.ChatMessageHandler); ok {
-		node.SetChatMessages(chatHandler.GetMessages())
+		node.recordChatMessages(chatHandler.GetMessages())
 	}
 
 	if agentHandler, ok := cmd.(executor.AgentSessionHandler); ok {

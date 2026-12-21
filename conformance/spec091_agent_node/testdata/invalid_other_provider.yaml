@@ -1,8 +1,0 @@
-steps:
-  - id: review
-    action: agent.run
-    with:
-      provider: codex
-      model: gpt-5
-      prompt: hi
-      system: Be brief.

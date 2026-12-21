@@ -8,20 +8,18 @@ name: Desktop Window E2E
 # on macOS and Linux: it opens the window itself on a dagu that it starts,
 # and runs a scenario through the protocol, the bridge, the streams, and
 # the downloads. Only the save dialog is stood in for.
-# The workflow runs on main and on demand, not on pull requests: a pull
-# request that touches the window can start it on its branch with
+# The workflow runs on main for changes to the desktop app and on demand,
+# not on pull requests. A UI change that may differ in WebKit, or a pull
+# request that touches the window, can start it on its branch with
 # `gh workflow run desktop-window-e2e.yaml --ref <branch>`.
 on:
   push:
     branches:
       - main
     paths:
-      - "ui/**"
       - "desktop/**"
-      - "internal/service/frontend/**"
       - "internal/cmn/desktop/**"
-      - "internal/cmd/**"
-      - "api/v1/**"
+      - "internal/cmd/desktop*.go"
       - ".github/workflows/desktop-window-e2e.yaml"
   workflow_dispatch:
 
@@ -35,7 +33,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  GO_VERSION: "1.27.4"
+  GO_VERSION: "1.27.5"
   NODE_VERSION: "20"
   GO_LDFLAGS: -s -w
 

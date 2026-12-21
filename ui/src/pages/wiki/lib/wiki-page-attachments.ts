@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 const ATTACHMENT_NAME_PATTERN = /^[a-zA-Z0-9_][a-zA-Z0-9_. -]*$/;

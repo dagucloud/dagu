@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package test
@@ -34,6 +34,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	filebaseconfig "github.com/dagucloud/dagu/v2/internal/persis/file/baseconfig"
@@ -41,7 +42,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file/migration"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/proc"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
@@ -324,7 +324,7 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 	}
 	shellPath := testShellPath(t)
 
-	root := getProjectRoot(t)
+	root := getNamespaceRoot(t)
 	executablePath := filepath.Join(root, ".local", "bin", "dagu")
 	if runtime.GOOS == "windows" {
 		executablePath += ".exe"
@@ -388,11 +388,15 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 
 	configFile := filepath.Join(tmpDir, "config.yaml")
 	cfg.Paths.ConfigFileUsed = configFile
-	cfg.Core.BaseEnv = config.NewBaseEnv(buildHelperChildEnv(cfg.Core.BaseEnv.AsSlice(), tmpDir, configFile, executablePath, cfg.Core.DefaultShell))
+	childEnv := buildHelperChildEnv(cfg.Core.BaseEnv.AsSlice(), tmpDir, configFile, executablePath, cfg.Core.DefaultShell)
+	// The environment outranks the config file, so an inherited value must
+	// not turn connections on in a subprocess while they are off here.
+	childEnv = withEnvOverrides(childEnv, fmt.Sprintf("DAGU_EXPERIMENTAL_CONNECTIONS=%t", cfg.ConnectionsEnabled))
+	cfg.Core.BaseEnv = config.NewBaseEnv(childEnv)
 	writeHelperConfigFile(t, cfg, configFile)
 	// A child loads each path the file writes as set, which places the
-	// state of a project other than the default one; see
-	// config.Config.ProjectPaths.
+	// state of a namespace other than the default one; see
+	// config.Config.NamespacePaths.
 	cfg.Paths.Explicit = config.ExplicitPaths{
 		LogDir:          cfg.Paths.LogDir != "",
 		ArtifactDir:     cfg.Paths.ArtifactDir != "",
@@ -402,9 +406,9 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 		SuspendFlagsDir: cfg.Paths.SuspendFlagsDir != "",
 		ProcDir:         cfg.Paths.ProcDir != "",
 	}
-	if cfg.ProjectsEnabled {
+	if cfg.NamespacesEnabled {
 		// The config file that subprocesses read sets each of these paths,
-		// which places the default project's state under them.
+		// which places the default namespace's state under them.
 		cfg.Paths.Explicit = config.ExplicitPaths{
 			LogDir: true, ArtifactDir: true, DAGRunsDir: true, DAGRunWorkDir: true,
 			QueueDir: true, SuspendFlagsDir: true, ProcDir: true,
@@ -437,11 +441,11 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 	var queueStore queue.QueueStore = store.NewQueueStore(backend.Collection(persis.CollectionQueue))
 	var stateStore dagrun.StateStore = store.NewDAGStateStore(backend.Collection(persis.CollectionDAGState))
 	serviceMonitor := file.NewServiceRegistry(cfg)
-	if cfg.ProjectsEnabled {
-		// The default project's stores open on its own paths, as in the
+	if cfg.NamespacesEnabled {
+		// The default namespace's stores open on its own paths, as in the
 		// subprocesses.
-		stores, err := file.NewProjectStores(ctx, cfg, file.NewServerStores(cfg),
-			project.Project{Name: project.DefaultName}, file.ProjectStoreOptions{})
+		stores, err := file.NewNamespaceStores(ctx, cfg, file.NewServerStores(cfg),
+			namespace.Namespace{Name: namespace.DefaultName}, file.NamespaceStoreOptions{})
 		require.NoError(t, err)
 		dagRepository, err = stores.OpenDAGRepository(file.WithDAGSkipExamples(true))
 		require.NoError(t, err)
@@ -527,13 +531,15 @@ func writeHelperConfigFile(t *testing.T, cfg *config.Config, configPath string) 
 		// the test's own stores do not; on Windows one written as the test
 		// ends would keep its directory from being removed.
 		"skip_examples": true,
+		// A subprocess must serve connections as its parent does.
+		"experimental_connections": cfg.ConnectionsEnabled,
 	}
 	if cfg.Core.TZ != "" {
 		configData["tz"] = cfg.Core.TZ
 	}
-	if cfg.ProjectsEnabled {
-		// A subprocess must serve projects as its parent does.
-		configData["experimental_projects"] = true
+	if cfg.NamespacesEnabled {
+		// A subprocess must serve namespaces as its parent does.
+		configData["experimental_namespaces"] = true
 	}
 
 	paths := map[string]any{
@@ -554,9 +560,9 @@ func writeHelperConfigFile(t *testing.T, cfg *config.Config, configPath string) 
 		"executable":           cfg.Paths.Executable,
 	}
 	configData["paths"] = paths
-	if cfg.ProjectsEnabled {
-		configData["experimental_projects"] = true
-		paths["projects_dir"] = cfg.Paths.ProjectsDir
+	if cfg.NamespacesEnabled {
+		configData["experimental_namespaces"] = true
+		paths["namespaces_dir"] = cfg.Paths.NamespacesDir
 	}
 	if cfg.Paths.AltDAGsDir != "" {
 		// A subprocess finds the library DAGs its parent finds.
@@ -1299,7 +1305,7 @@ func genDAGRunID() string {
 func TestdataPath(t *testing.T, filename string) string {
 	t.Helper()
 
-	rootDir := getProjectRoot(t)
+	rootDir := getNamespaceRoot(t)
 
 	return filepath.Join(rootDir, "internal", "testdata", filepath.Clean(filename))
 }
@@ -1315,9 +1321,9 @@ func ReadTestdata(t *testing.T, filename string) []byte {
 	return data
 }
 
-// getProjectRoot returns the root directory of the project.
+// getNamespaceRoot returns the root directory of the namespace.
 // This allows to read testdata files from the testdata directory.
-func getProjectRoot(t *testing.T) string {
+func getNamespaceRoot(t *testing.T) string {
 	t.Helper()
 
 	_, filename, _, ok := runtime.Caller(1)

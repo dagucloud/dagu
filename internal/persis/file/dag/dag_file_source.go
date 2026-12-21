@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dag
@@ -38,7 +38,7 @@ type dagFileSnapshot struct {
 	exists bool
 	// blocked reports a file that does not load here: one that exists but
 	// does not load until its workspace label is settled, or another
-	// project's, as one that runs in place as its.
+	// namespace's, as one that runs in place as its.
 	blocked bool
 	// stamp is taken before the file is read, so a write that lands during the
 	// load is still seen as a change by the next full refresh.
@@ -97,8 +97,8 @@ func (s *dagFileSource) snapshot(ctx context.Context, fileName string) (dagFileS
 		if _, ok := errors.AsType[*unsettledError](err); ok {
 			return dagFileSnapshot{blocked: true}, nil
 		}
-		// Another project's file stays its while it is replaced.
-		if lookupErr, ok := errors.AsType[*projectLookupError](err); ok && lookupErr.owned {
+		// Another namespace's file stays its while it is replaced.
+		if lookupErr, ok := errors.AsType[*namespaceLookupError](err); ok && lookupErr.owned {
 			return dagFileSnapshot{blocked: true}, nil
 		}
 		if attempt >= dagFileSnapshotRetries {

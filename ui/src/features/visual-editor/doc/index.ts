@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type {
@@ -13,10 +13,21 @@ import { salvageText } from './salvage';
 import type { Salvage } from './salvage';
 import { opConvertStepsToExplicitForm } from './ops/convert';
 import {
+  opConvertToolsListForm,
   opReplaceStepYaml,
   opRenameStep,
+  opRenameStepField,
   opSetStepField,
+  opSetStepFieldYaml,
+  opSetStepFields,
   opSetStepId,
+} from './ops/fields';
+export {
+  stepFieldMerged,
+  stepFieldShared,
+  stepFieldsInYaml,
+  stepFieldYaml,
+  stepValueMerged,
 } from './ops/fields';
 import { opSetRestartPolicy } from './ops/setRestart';
 import { opSetSchedule, opSetScheduleParam } from './ops/schedule';
@@ -135,8 +146,16 @@ function applyStrict(
       return opRemoveDependency(text, op, options);
     case 'setStepField':
       return opSetStepField(text, op, options);
+    case 'setStepFields':
+      return opSetStepFields(text, op);
+    case 'renameStepField':
+      return opRenameStepField(text, op, options);
     case 'replaceStepYaml':
       return opReplaceStepYaml(text, op, options);
+    case 'setStepFieldYaml':
+      return opSetStepFieldYaml(text, op);
+    case 'convertToolsListForm':
+      return opConvertToolsListForm(text, op);
     case 'setRouteTargets':
       return opSetRouteTargets(text, op, options);
     case 'convertStepsToExplicitForm':

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagtest
@@ -214,7 +214,13 @@ func (c *checker) checkStep(label, target string, step ir.Step, keys ...string) 
 		mock, mocked = *c.defaultMock, true
 	}
 	replaced := replacesAction(step, mocked, mock, real)
-	for _, o := range stepOffenses(step, mock, replaced, real) {
+	offenses := stepOffenses(step, mock, replaced, real)
+	// A test settles no wait of a child run, so a child step that waits for
+	// a person is a source even when the wait needs no values.
+	if c.child != "" && (step.HumanTask != nil || step.Approval != nil) && !waitNeedingValues(step) {
+		offenses = append(offenses, offense{kind: sourceWait, does: "waits for a person"})
+	}
+	for _, o := range offenses {
 		subject := fmt.Sprintf("Step %q", target)
 		if o.body != "" {
 			subject = fmt.Sprintf("Body step %q of step %q", o.body, target)

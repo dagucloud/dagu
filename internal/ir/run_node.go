@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -129,10 +129,17 @@ type Node struct {
 	// SkippedByNodeList marks a step with nodes that the run's node list left
 	// with no node. Like SkippedByRetry, it does not block later steps.
 	SkippedByNodeList bool `json:"skippedByNodeList,omitempty"`
+	// NotRoutedBy names the routers that did not route the skipped step
+	// (Spec 040).
+	NotRoutedBy []string `json:"notRoutedBy,omitempty"`
 	// RetryNodeRunsDir is the directory of the node run records whose nodes
 	// a retry of this step with nodes keeps: those of the step's latest
 	// attempt that recorded its nodes (RFC 013 §Retry).
 	RetryNodeRunsDir string `json:"retryNodeRunsDir,omitempty"`
+	// ToolProgress is the live state of the latest tool calls of an
+	// A2A-triggered ACP step. It is cleared when the step ends and is never
+	// restored into a new attempt, whose process holds none of those calls.
+	ToolProgress []ToolProgress `json:"toolProgress,omitempty"`
 	// HumanTaskCompletedBy records who completed this human task.
 	HumanTaskCompletedBy string `json:"humanTaskCompletedBy,omitempty"`
 	// HumanTaskCompletedByID records the subject ID that completed this human task.
@@ -163,6 +170,8 @@ type Node struct {
 	// PushBackPreviousStdout stores the stdout log path from the execution that
 	// was reset by the latest push-back.
 	PushBackPreviousStdout string `json:"pushBackPreviousStdout,omitempty"`
+	// Chat is the state of a chat step between its turns.
+	Chat *NodeChat `json:"chat,omitempty"`
 	// ChatMessages stores the session messages for chat/LLM steps.
 	// This field is populated during execution and synced via status updates
 	// from workers.
@@ -184,6 +193,15 @@ type Node struct {
 	// sub-DAG runs of the step's latest attempt, when each failed run had
 	// one, as DAGRunStatus.ConnectionCause gives it.
 	ConnectionCause []string `json:"connectionCause,omitempty"`
+	// MCPConnections are the connections of the step's mcp_servers in its
+	// latest attempt, in the order of mcp_servers.
+	MCPConnections []NodeMCPConnection `json:"mcpConnections,omitempty"`
+	// MCPCalls counts the calls of the MCP gateway in the step's latest
+	// attempt, refused calls included.
+	MCPCalls int `json:"mcpCalls,omitempty"`
+	// MCPRefused counts the calls of the latest attempt that the MCP
+	// gateway did not send to a server.
+	MCPRefused int `json:"mcpRefused,omitempty"`
 	// StdoutStart and StderrStart are the sizes of Stdout and Stderr when the
 	// latest execution started, in the status of the process that ran it. A
 	// stored status does not hold them.
@@ -215,6 +233,21 @@ func (c *NodeConnection) Clone() *NodeConnection {
 	}
 	clone := *c
 	return &clone
+}
+
+// NodeMCPConnection is a connection of a step's mcp_servers (Spec 107
+// §Run Records).
+type NodeMCPConnection struct {
+	Name string `json:"name"`
+	// Account is the account the connection acts as, such as an email
+	// address. It is empty when unknown.
+	Account string `json:"account,omitempty"`
+	// LastOutcome is the outcome of the latest call to the connection in
+	// the attempt, ok or an error of Spec 095, and empty before a call.
+	LastOutcome string `json:"lastOutcome,omitempty"`
+	// Failure is set when the attempt failed at its start because the
+	// connection could hand out no credential.
+	Failure ConnectionFailure `json:"failure,omitempty"`
 }
 
 // ConnectionFailure is why a connection handed a step no token. Either

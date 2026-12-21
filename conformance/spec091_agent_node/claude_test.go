@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec091_agent_node_test
@@ -6,6 +6,7 @@ package spec091_agent_node_test
 import (
 	"encoding/json"
 	"maps"
+	"os"
 	"runtime"
 	"slices"
 	"strings"
@@ -14,18 +15,20 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/skill"
 )
 
 // The command of claude has the flags of Spec 091 in their order, with no
 // --bare, and the MCP config of an attempt with no DAG tool has no server,
 // only its owner reads it, and it ends with the attempt. A step with
 // output_schema writes the typed result to stdout as one line of JSON, and
-// publishes its properties and tool_calls. The saved step is the agent.run
-// step with its template, compiled to harness.run (Spec 091 §Flags of the
-// claude provider, §Typed result, §The action).
+// publishes its properties and tool_calls. A step with a built-in tool runs
+// the CLI in its working directory. The saved step is the agent.run step
+// with its template, compiled to harness.run (Spec 091 §Flags of the claude
+// provider, §Typed result, §Working directory, §The action).
 func TestClaudeFlags(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "claude")
 	p.start("flags.yaml").ExpectExitCode(0)
 
 	argv := p.argv(1)
@@ -51,6 +54,11 @@ func TestClaudeFlags(t *testing.T) {
 		require.Equal(t, "-r--------", p.file("mcp.1.mode"))
 	}
 	require.NoFileExists(t, mcpConfig, "the MCP config ends with the attempt")
+	project, err := os.Stat(p.dagu.ProjectPath("."))
+	require.NoError(t, err)
+	workDir, err := os.Stat(p.file("workdir.1.txt"))
+	require.NoError(t, err)
+	require.True(t, os.SameFile(project, workDir), "the CLI runs in the working directory of the step")
 
 	p.dagu.ExpectTextFileContent("review.out", `{"verdict":"accept"}`+"\n")
 	p.dagu.ExpectTextFileContent("check.out", `accept ["search"]`+"\n")
@@ -70,7 +78,7 @@ func TestClaudeFlags(t *testing.T) {
 // §Model).
 func TestClaudeFlagsMinimal(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "claude")
 	p.start("minimal.yaml").ExpectExitCode(0)
 
 	argv := p.argv(1)
@@ -95,7 +103,7 @@ func TestClaudeFlagsMinimal(t *testing.T) {
 // claude provider).
 func TestClaudeTextResult(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "claude")
 	p.start("text.yaml").ExpectExitCode(0)
 
 	argv := p.argv(1)
@@ -138,7 +146,7 @@ func TestClaudeTypedResultFailures(t *testing.T) {
 	} {
 		t.Run(tc.scenario, func(t *testing.T) {
 			t.Parallel()
-			p := newProject(t)
+			p := newProject(t, "claude")
 			result := p.start("typed_failure.yaml", "SCENARIO="+tc.scenario)
 			result.ExpectExitCode(1)
 			require.Contains(t, result.Stdout()+result.Stderr(), "agent attempt ended error ("+tc.reason+")")
@@ -172,7 +180,7 @@ func TestClaudeFailureKinds(t *testing.T) {
 	} {
 		t.Run(tc.scenario, func(t *testing.T) {
 			t.Parallel()
-			p := newProject(t)
+			p := newProject(t, "claude")
 			result := p.start("failure.yaml", "SCENARIO="+tc.scenario)
 			require.Contains(t, result.Stdout()+result.Stderr(), "agent attempt ended "+tc.kind+" ("+tc.reason+")")
 			p.dagu.ExpectTextFileContent("code.txt", tc.code+"\n")
@@ -181,21 +189,32 @@ func TestClaudeFailureKinds(t *testing.T) {
 	}
 }
 
-// timeout_sec stops the CLI, and the attempt fails with the kind error
-// (Spec 091 §Keys and flags of claude, §Failure kinds). The fake prints its
-// event system/init and then waits until it is stopped, so the run ends only
-// through the timeout; the limit leaves room for the start of the attempt
-// on a slow runner.
-func TestClaudeTimeout(t *testing.T) {
+// timeout_sec stops the CLI of each provider, and the attempt fails with
+// the kind error (Spec 091 §Keys and flags of claude, §The provider codex,
+// §Failure kinds). The fake prints its first event and then waits until it
+// is stopped, as codex does when its provider does not answer, so the run
+// ends only through the timeout; the limit leaves room for the start of the
+// attempt on a slow runner.
+func TestTimeout(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
-	result := p.start("timeout.yaml")
-	result.ExpectNonZeroExitCode()
-	require.Contains(t, result.Stdout()+result.Stderr(), "step timed out")
-	require.Equal(t, 1, p.attempts(), "the CLI started")
-	node := p.node("timeout", "review")
-	require.Contains(t, p.stream(node), `"subtype":"init"`, "the CLI ran until the timeout")
-	p.dagu.ExpectFileContains("review.err", "agent: attempt ended error\n")
+	for _, tc := range []struct {
+		fixture, dag, event string
+	}{
+		{"timeout.yaml", "timeout", `"subtype":"init"`},
+		{"codex_timeout.yaml", "codex_timeout", `"type":"thread.started"`},
+	} {
+		t.Run(tc.fixture, func(t *testing.T) {
+			t.Parallel()
+			p := newProject(t, "claude", "codex")
+			result := p.start(tc.fixture)
+			result.ExpectNonZeroExitCode()
+			require.Contains(t, result.Stdout()+result.Stderr(), "step timed out")
+			require.Equal(t, 1, p.attempts(), "the CLI started")
+			node := p.node(tc.dag, "review")
+			require.Contains(t, p.stream(node), tc.event, "the CLI ran until the timeout")
+			p.dagu.ExpectFileContains("review.err", "agent: attempt ended error\n")
+		})
+	}
 }
 
 // retry_policy never retries auth_required, also when its exit_code selects
@@ -215,7 +234,7 @@ func TestClaudeRetryPolicy(t *testing.T) {
 	} {
 		t.Run(tc.scenario, func(t *testing.T) {
 			t.Parallel()
-			p := newProject(t)
+			p := newProject(t, "claude")
 			p.start("retry.yaml", "SCENARIO="+tc.scenario).ExpectExitCode(tc.exitCode)
 			require.Equal(t, tc.attempts, p.attempts())
 			if tc.attempts < 2 {
@@ -229,25 +248,37 @@ func TestClaudeRetryPolicy(t *testing.T) {
 	}
 }
 
-// A step with no model connection fails before its CLI starts with
-// connection_required: an agent node never uses the sign-in of the CLI
-// (Spec 091 §Status, §Model).
-func TestClaudeNeedsAConnection(t *testing.T) {
+// A step of each provider with no model connection fails dagu validate with
+// connection_required, and a run of it fails with it before its first step:
+// an agent node never uses the sign-in of the CLI (Spec 091 §Status, §Model).
+func TestNeedsAConnection(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
-	result := p.start("no_connection.yaml")
-	result.ExpectNonZeroExitCode()
-	require.Contains(t, result.Stdout()+result.Stderr(), "connection_required")
-	require.Zero(t, p.attempts(), "the CLI did not start")
+	const refused = "field 'steps.review.with.connection': connection_required"
+	for _, fixture := range []string{"no_connection.yaml", "codex_no_connection.yaml"} {
+		t.Run(fixture, func(t *testing.T) {
+			t.Parallel()
+			p := newProject(t, "claude", "codex")
+			result := p.dagu.RunWithEnv(p.env, "validate", fixture)
+			result.ExpectExitCode(1)
+			require.Contains(t, result.Stdout()+result.Stderr(), refused)
+
+			result = p.start(fixture)
+			result.ExpectNonZeroExitCode()
+			require.Contains(t, result.Stdout()+result.Stderr(), refused)
+			p.dagu.ExpectNoFile("prepared.txt")
+			require.Zero(t, p.attempts(), "the CLI did not start")
+		})
+	}
 }
 
 // A step with skills mounts the whole folder of each skill, with the
-// original bytes of SKILL.md, in the agent directory that claude gets with
-// --add-dir beside the tool Skill. The directory ends with the attempt, and
-// the record of the step lists each skill with its hash (Spec 091 §Skills).
+// original bytes of SKILL.md, in the agent directory, which claude gets as
+// its config directory beside the tool Skill. The directory ends with the
+// attempt, and the record of the step lists each skill with its hash (Spec
+// 091 §Skills).
 func TestClaudeSkills(t *testing.T) {
 	t.Parallel()
-	p := newProject(t)
+	p := newProject(t, "claude")
 	p.start("skills.yaml").ExpectExitCode(0)
 
 	p.dagu.ExpectTextFileContent("mounted.txt",
@@ -257,7 +288,7 @@ func TestClaudeSkills(t *testing.T) {
 	require.Equal(t, string(original), p.file("mounted-review-guide.md"))
 
 	argv := p.argv(1)
-	agentDir := flagValue(t, argv, "--add-dir")
+	agentDir := p.file("skills_dir.txt")
 	require.Equal(t, []string{
 		"-p", "quiet",
 		"--output-format", "stream-json", "--verbose",
@@ -267,7 +298,6 @@ func TestClaudeSkills(t *testing.T) {
 		"--tools", "Skill",
 		"--allowedTools", "Skill",
 		"--strict-mcp-config", "--mcp-config", flagValue(t, argv, "--mcp-config"),
-		"--add-dir", agentDir,
 		"--setting-sources", "user",
 	}, argv)
 	require.NoDirExists(t, agentDir, "the agent directory ends with the attempt")
@@ -277,4 +307,41 @@ func TestClaudeSkills(t *testing.T) {
 	require.Equal(t, "review-guide", skills[0].Name)
 	require.Equal(t, "How to review a change. Use when asked for a review.", skills[0].Description)
 	require.NotEmpty(t, skills[0].Hash)
+}
+
+// A step mounts each skill as the skills directory holds it when the step
+// starts: a step before the agent step edits the skill, and the agent gets
+// the edited SKILL.md. The record names the version that the step mounted
+// (Spec 090 §Skill list, Spec 091 §Skills).
+func TestClaudeSkillChanged(t *testing.T) {
+	t.Parallel()
+	p := newProject(t, "claude")
+	p.start("skills_changed.yaml").ExpectExitCode(0)
+
+	edited, err := fileutil.ReadFile(p.dagu.ProjectPath("skills/review-guide/SKILL.md"))
+	require.NoError(t, err)
+	require.Contains(t, string(edited), "Edited after the run started.")
+	require.Equal(t, string(edited), p.file("mounted-review-guide.md"))
+
+	node := p.node("skills_changed", "review")
+	loaded, mounted := node.Step.AgentRun.CLI.Skills, node.SkillDefinitions
+	require.Len(t, loaded, 1)
+	require.Len(t, mounted, 1)
+	now, err := skill.Read(p.dagu.ProjectPath("skills/review-guide"))
+	require.NoError(t, err)
+	require.Equal(t, now.Hash, mounted[0].Hash, "the record names the edited version")
+	require.NotEqual(t, loaded[0].Hash, now.Hash)
+}
+
+// A skill that no longer exists when the step starts fails the attempt with
+// skills_mount before the CLI starts, and the error names the skill (Spec
+// 091 §Skills).
+func TestClaudeSkillRemoved(t *testing.T) {
+	t.Parallel()
+	p := newProject(t, "claude")
+	result := p.start("skills_removed.yaml")
+	result.ExpectNonZeroExitCode()
+	require.Contains(t, result.Stdout()+result.Stderr(),
+		`agent attempt ended error (skills_mount): skill "review-guide" no longer exists in the skills directory`)
+	require.Zero(t, p.attempts(), "the CLI did not start")
 }

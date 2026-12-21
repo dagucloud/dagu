@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -364,7 +364,7 @@ function SubRunActivity({
           )}
           {tab === 'chat' && (
             <div className="p-2">
-              <ChatHistoryTab dagRun={run} />
+              <ChatHistoryTab dagRun={run} onChanged={() => onChanged?.()} />
             </div>
           )}
           {tab === 'tasks' && (

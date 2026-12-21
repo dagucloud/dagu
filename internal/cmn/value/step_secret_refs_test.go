@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package value_test
@@ -56,31 +56,6 @@ func TestParamReferenceNames(t *testing.T) {
 		{"", nil},
 	} {
 		assert.Equal(t, tc.want, value.ParamReferenceNames(tc.raw), tc.raw)
-	}
-}
-
-// The names whose value Dagu writes into a text, for the check of Spec 104. A
-// POSIX shell that runs the text reads a plain $NAME itself, but not a braced
-// name or a path into a variable, which Dagu resolves.
-func TestInsertedEnvNames(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		raw             string
-		shellReadsNames bool
-		want            []string
-	}{
-		{`test "$V" = pass`, false, []string{"V"}},
-		{`test "$V" = pass`, true, nil},
-		{`test "${V}" = pass`, true, []string{"V"}},
-		{`echo ${V:-x} ${#V}`, true, []string{"V"}},
-		{`echo ${V.status}`, false, []string{"V"}},
-		{`echo $V.status`, true, []string{"V"}},
-		{`echo "$V". done`, true, nil},
-		{`echo ${A:-$V}`, true, []string{"A", "V"}},
-		{`echo \$V ${steps.verify.outputs.v}`, false, nil},
-	} {
-		assert.Equal(t, tc.want, value.InsertedEnvNames(tc.raw, tc.shellReadsNames), tc.raw)
 	}
 }
 

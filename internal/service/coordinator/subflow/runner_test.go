@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package subflow_test
@@ -104,6 +104,16 @@ func TestRunnerShouldRun(t *testing.T) {
 			runner: subflow.New(dispatcher, config.ExecutionModeDistributed),
 			req:    validReq,
 			want:   true,
+		},
+		{
+			name:   "child with chat steps stays local in distributed mode",
+			runner: subflow.New(dispatcher, config.ExecutionModeDistributed),
+			req: runtimeexec.SubWorkflowRequest{
+				DAG:        &ir.DAG{Name: "child", Steps: []ir.Step{{Name: "plan", Chat: true}}},
+				RootDAGRun: ir.NewDAGRunRef("parent", "root-1"),
+				RunID:      "child-1",
+			},
+			want: false,
 		},
 		{
 			name:   "bound child stays local in distributed mode",
@@ -248,6 +258,37 @@ func TestRunnerRunDispatchesWorkflowRequest(t *testing.T) {
 	assert.Equal(t, true, result.OutputValues["typed"])
 }
 
+// A child on a worker gets, of the secrets of its parent run, the values that
+// its params, passed env or parallel item carry, in any spelling, so that it
+// masks them and keeps them from its agent.run steps. It gets no other secret
+// of the parent run (Spec 103).
+func TestRunnerRunCarriesParentSecrets(t *testing.T) {
+	t.Parallel()
+
+	dispatcher := &mockDispatcher{
+		statuses: []*dispatch.DAGRunStatusResult{
+			{Found: false},
+			{Found: true, Status: &ir.DAGRunStatus{Name: "child", DAGRunID: "child-1", Status: ir.Succeeded}},
+		},
+	}
+	runner := newFastRunner(dispatcher)
+
+	_, err := runner.Run(context.Background(), runtimeexec.SubWorkflowRequest{
+		DAG:           &ir.DAG{Name: "child", YamlData: []byte("name: child")},
+		RootDAGRun:    ir.NewDAGRunRef("parent", "root-1"),
+		ParentDAGRun:  ir.NewDAGRunRef("parent", "parent-1"),
+		RunID:         "child-1",
+		Params:        "TOKEN=in-params",
+		PassedEnv:     []string{`BODY={"key":"in-\"env\""}`},
+		ParallelItem:  "in-item",
+		ParentSecrets: []string{"in-params", `in-"env"`, "in-item", "not-sent"},
+	})
+	require.NoError(t, err)
+
+	require.Len(t, dispatcher.dispatches, 1)
+	assert.Equal(t, []string{"in-params", `in-"env"`, "in-item"}, dispatcher.dispatches[0].ParentSecrets)
+}
+
 // A child bound to a worker node is dispatched to that worker with its node,
 // and a command step's child carries the step and the parent's params.
 func TestRunnerRunDispatchesBoundWorkerChild(t *testing.T) {
@@ -291,7 +332,7 @@ func TestRunnerRunDispatchesTheSkillsOfTheChild(t *testing.T) {
 	withSkills := func(name string, skills ...string) *ir.DAG {
 		dag := &ir.DAG{Name: name, YamlData: []byte("name: " + name)}
 		for _, skill := range skills {
-			dag.Steps = append(dag.Steps, ir.Step{LLM: &ir.LLMConfig{Skills: []ir.SkillEntry{{Name: skill, Body: skill + " body"}}}})
+			dag.Steps = append(dag.Steps, ir.Step{LLM: &ir.LLMConfig{Skills: []ir.SkillEntry{{Name: skill}}}})
 		}
 		return dag
 	}
@@ -491,7 +532,7 @@ func TestRunnerRunReturnsFailedChildError(t *testing.T) {
 // child's outcome unknown, so the parent waits for the child through each
 // outage shorter than the unavailable limit, and an answer between outages
 // restarts the limit. An outage past the limit has a lasting cause, such as
-// a project the coordinator never opens, and ends the wait, also when the
+// a namespace the coordinator never opens, and ends the wait, also when the
 // coordinator accepts lookups but never answers them.
 func TestRunnerRunCoordinatorOutage(t *testing.T) {
 	t.Parallel()

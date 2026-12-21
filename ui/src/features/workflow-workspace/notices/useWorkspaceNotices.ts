@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useMemo } from 'react';
@@ -52,7 +52,7 @@ export function useWorkspaceNotices(): WorkspaceNotice[] {
     !!run.details?.approvalResumePending;
   const taskResumePending =
     status === Status.Waiting && !!run.details?.humanTaskResumePending;
-  const actionCount = waiting.approvals + waiting.humanTasks;
+  const actionCount = waiting.approvals + waiting.humanTasks + waiting.chats;
   const agentWaiting = waiting.agent > 0;
   // Scheduled runs happen unattended, which is when alerts matter.
   const runsOnSchedule = !!dagData.dag?.schedule?.length && !dagData.suspended;
@@ -62,7 +62,11 @@ export function useWorkspaceNotices(): WorkspaceNotice[] {
   const { setTab } = dock;
   const { dismiss: dismissOffer } = offer;
   const waitingSubRun = useWaitingSubRun();
-  const backfillNotice = useBackfillNotice(dagData.latestBackfill, remoteNode);
+  const backfillNotice = useBackfillNotice(
+    dagData.latestBackfill,
+    remoteNode,
+    canBackfill
+  );
   const missedSlotsNotice = useMissedSlotsNotice(
     fileName,
     remoteNode,

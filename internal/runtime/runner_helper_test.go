@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime_test
@@ -128,6 +128,12 @@ func withDepends(depends ...string) stepOption {
 func withContinueOn(c ir.ContinueOn) stepOption {
 	return func(step *ir.Step) {
 		step.ContinueOn = c
+	}
+}
+
+func withFailOn(f ir.FailOn) stepOption {
+	return func(step *ir.Step) {
+		step.FailOn = f
 	}
 }
 
@@ -472,12 +478,14 @@ type planHelper struct {
 	handlerOn ir.HandlerOn
 	// contextOpts are applied to the run context.
 	contextOpts []runtime.ContextOption
+	// maxOutputSize is the max output size of the DAG the run context carries.
+	maxOutputSize int
 }
 
 func (ph planHelper) assertRun(t *testing.T, expectedStatus ir.Status) runResult {
 	t.Helper()
 
-	dag := &ir.DAG{Name: "test_dag", WorkingDir: ph.workDir, Steps: ph.steps, LocalDAGs: ph.localDAGs, HandlerOn: ph.handlerOn}
+	dag := &ir.DAG{Name: "test_dag", WorkingDir: ph.workDir, Steps: ph.steps, LocalDAGs: ph.localDAGs, HandlerOn: ph.handlerOn, MaxOutputSize: ph.maxOutputSize}
 	logFilename := fmt.Sprintf("%s_%s.log", dag.Name, ph.cfg.DAGRunID)
 	logFilePath := path.Join(ph.cfg.LogDir, logFilename)
 
@@ -581,10 +589,12 @@ func (rr runResult) nodeByName(t *testing.T, stepName string) *runtime.Node {
 
 // mockMessagesHandler is a mock implementation of ChatMessagesHandler for testing.
 type mockMessagesHandler struct {
-	messages   map[string][]ir.LLMMessage
-	readErr    error
-	writeErr   error
-	writeCalls int
+	messages map[string][]ir.LLMMessage
+	readErr  error
+	// readFailures is how many reads fail before reads succeed.
+	readFailures int
+	writeErr     error
+	writeCalls   int
 }
 
 var _ runtime.ChatMessagesHandler = (*mockMessagesHandler)(nil)
@@ -596,6 +606,10 @@ func newMockMessagesHandler() *mockMessagesHandler {
 }
 
 func (m *mockMessagesHandler) ReadStepMessages(_ context.Context, stepName string) ([]ir.LLMMessage, error) {
+	if m.readFailures > 0 {
+		m.readFailures--
+		return nil, errors.New("read")
+	}
 	if m.readErr != nil {
 		return nil, m.readErr
 	}

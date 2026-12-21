@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package writegate
@@ -189,13 +189,14 @@ type description struct {
 
 // describe returns what an event reports of a write.
 func (r *rules) describe(req request) description {
+	address := r.maskURL(req.URL)
 	u, err := url.Parse(req.URL)
 	if err != nil {
-		return description{URL: r.masker.MaskString(req.URL), Signature: req.Method + " " + req.URL}
+		return description{URL: address, Signature: req.Method + " " + address}
 	}
 	fields, discriminators := bodyFields(req.ContentType, req.Body, req.complete())
 	return description{
-		URL:       r.masker.MaskString(maskQuery(u).String()),
+		URL:       address,
 		Body:      r.masker.MaskString(strings.ToValidUTF8(string(maskBody(req.ContentType, req.Body)), "\uFFFD")),
 		Fields:    fields,
 		Signature: signature(req.Method, u, fields, discriminators),
@@ -278,32 +279,38 @@ func sensitiveField(name string) bool {
 	return flush()
 }
 
-func maskQuery(u *url.URL) *url.URL {
-	masked := *u
-	if u.RawQuery == "" {
-		return &masked
-	}
-	values, err := url.ParseQuery(u.RawQuery)
+// maskURL returns an address without its credentials, with the values of
+// its sensitive query fields and of the secrets hidden. An address that
+// does not parse has only the secrets hidden.
+func (r *rules) maskURL(raw string) string {
+	u, err := url.Parse(raw)
 	if err != nil {
-		return &masked
+		return r.masker.MaskString(raw)
 	}
-	changed := false
-	for name, list := range values {
-		if sensitiveField(name) {
-			for i := range list {
-				list[i] = hidden
-			}
-			changed = true
+	// Credentials are dropped rather than masked, as a URL would print the
+	// mask escaped.
+	u.User = nil
+	u.RawQuery = string(maskFormEncoded([]byte(u.RawQuery)))
+	return r.masker.MaskString(u.String())
+}
+
+// maskFormEncoded hides the values of the sensitive fields of form-encoded
+// text. A name that does not decode is judged as written.
+func maskFormEncoded(body []byte) []byte {
+	return formPair.ReplaceAllFunc(body, func(m []byte) []byte {
+		parts := formPair.FindSubmatch(m)
+		name, err := url.QueryUnescape(string(parts[2]))
+		if err != nil {
+			name = string(parts[2])
 		}
-	}
-	if changed {
-		masked.RawQuery = values.Encode()
-	}
-	return &masked
+		if !sensitiveField(name) {
+			return m
+		}
+		return slices.Concat(parts[1], parts[2], []byte("="+hidden))
+	})
 }
 
 var (
-	jsonPair      = regexp.MustCompile(`"((?:[^"\\]|\\.)*)"(\s*:\s*)("(?:[^"\\]|\\.)*"?|[^,}\]\s]+)`)
 	formPair      = regexp.MustCompile(`(^|&)([^=&]*)=([^&]*)`)
 	multipartPart = regexp.MustCompile(`(?s)(name="([^"]*)"[^\r\n]*\r\n(?:[^\r\n]+\r\n)*\r\n)(.*?)(\r\n--|$)`)
 )
@@ -322,26 +329,173 @@ func maskBody(contentType string, body []byte) []byte {
 			return slices.Concat(parts[1], []byte(hidden), parts[4])
 		})
 	case mediaType == "application/x-www-form-urlencoded":
-		return formPair.ReplaceAllFunc(body, func(m []byte) []byte {
-			parts := formPair.FindSubmatch(m)
-			name, _ := url.QueryUnescape(string(parts[2]))
-			if !sensitiveField(name) {
-				return m
-			}
-			return slices.Concat(parts[1], parts[2], []byte("="+hidden))
-		})
+		return maskFormEncoded(body)
 	}
 	trimmed := bytes.TrimSpace(body)
 	if strings.Contains(mediaType, "json") || len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
-		return jsonPair.ReplaceAllFunc(body, func(m []byte) []byte {
-			parts := jsonPair.FindSubmatch(m)
-			if !sensitiveField(string(parts[1])) {
-				return m
-			}
-			return slices.Concat([]byte(`"`), parts[1], []byte(`"`), parts[2], []byte(`"`+hidden+`"`))
-		})
+		return maskJSON(body)
 	}
 	return body
+}
+
+// maskJSON hides the values of a JSON text's sensitive keys. From a stray
+// quote on, the text's strings cannot be told apart, so the rest is hidden.
+func maskJSON(body []byte) []byte {
+	out := make([]byte, 0, len(body))
+	s := newJSONScanner(body)
+	shown := 0
+	for s.next() {
+		if !sensitiveField(s.key) || s.pos == len(body) {
+			continue
+		}
+		out = append(out, body[shown:s.pos]...)
+		out = append(out, `"`+hidden+`"`...)
+		s.skipValue()
+		shown = s.pos
+	}
+	out = append(out, body[shown:s.pos]...)
+	if s.pos < len(body) {
+		out = append(out, hidden...)
+	}
+	return out
+}
+
+// scanJSONKeys returns the keys of a JSON text as they appear, up to a
+// stray quote.
+func scanJSONKeys(body []byte) []string {
+	var keys []string
+	s := newJSONScanner(body)
+	for s.next() {
+		keys = append(keys, s.key)
+	}
+	return keys
+}
+
+// jsonScanner walks the keys of a JSON text, or of its start when the text
+// is cut. A string begins only where JSON lets one: at the start, or after
+// '{', '[', ',' or ':'. A quote anywhere else is stray. Reading it as the
+// start of a string would pair it with the next key's opening quote and
+// leave that key's value unread, so the walk stops there.
+type jsonScanner struct {
+	data []byte
+	// pos is the offset of the next byte to read; after next, of the key's
+	// value.
+	pos int
+	key string
+	// canOpen reports whether a string can begin at the next byte that is
+	// not space.
+	canOpen bool
+}
+
+func newJSONScanner(data []byte) *jsonScanner {
+	return &jsonScanner{data: data, canOpen: true}
+}
+
+// next moves to the value of the next key and reports whether there is
+// one. It reports false at the end of the text, or with pos at a stray
+// quote.
+func (s *jsonScanner) next() bool {
+	for s.pos < len(s.data) {
+		switch c := s.data[s.pos]; {
+		case c == '"':
+			if !s.canOpen {
+				return false
+			}
+			end := scanJSONString(s.data, s.pos)
+			colon := skipJSONSpace(s.data, end)
+			if colon < len(s.data) && s.data[colon] == ':' {
+				s.key = decodeJSONString(s.data[s.pos:end])
+				s.pos = skipJSONSpace(s.data, colon+1)
+				return true
+			}
+			s.pos, s.canOpen = end, false
+		case isJSONSpace(c):
+			s.pos++
+		default:
+			s.canOpen = c == '{' || c == '[' || c == ',' || c == ':'
+			s.pos++
+		}
+	}
+	return false
+}
+
+// skipValue moves past the value of the current key.
+func (s *jsonScanner) skipValue() {
+	s.pos, s.canOpen = skipJSONValue(s.data, s.pos), false
+}
+
+// scanJSONString returns the offset just past the string that starts at
+// start, or the end of b when the string is cut.
+func scanJSONString(b []byte, start int) int {
+	for i := start + 1; i < len(b); i++ {
+		if b[i] == '\\' {
+			i++
+			continue
+		}
+		if b[i] == '"' {
+			return i + 1
+		}
+	}
+	return len(b)
+}
+
+func isJSONSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\r' || c == '\n'
+}
+
+func skipJSONSpace(b []byte, i int) int {
+	for i < len(b) && isJSONSpace(b[i]) {
+		i++
+	}
+	return i
+}
+
+// skipJSONValue returns the offset just past the value that starts at
+// start, or the end of b when the value is cut.
+func skipJSONValue(b []byte, start int) int {
+	if start >= len(b) {
+		return start
+	}
+	switch b[start] {
+	case '"':
+		return scanJSONString(b, start)
+	case '{', '[':
+		depth := 0
+		for i := start; i < len(b); {
+			switch b[i] {
+			case '"':
+				i = scanJSONString(b, i)
+			case '{', '[':
+				depth++
+				i++
+			case '}', ']':
+				depth--
+				i++
+				if depth == 0 {
+					return i
+				}
+			default:
+				i++
+			}
+		}
+		return len(b)
+	default:
+		i := start
+		for i < len(b) && b[i] != ',' && b[i] != '}' && b[i] != ']' && !isJSONSpace(b[i]) {
+			i++
+		}
+		return i
+	}
+}
+
+// decodeJSONString returns the text of a quoted JSON string, or the bytes
+// between its quotes when it is not valid JSON.
+func decodeJSONString(quoted []byte) string {
+	var s string
+	if json.Unmarshal(quoted, &s) != nil {
+		return string(quoted[1 : len(quoted)-1])
+	}
+	return s
 }
 
 // Discriminators: fields whose value, not only their name, tells one kind
@@ -395,8 +549,8 @@ func bodyFields(contentType string, body []byte, complete bool) ([]string, []str
 			}
 			break
 		}
-		for _, m := range jsonPair.FindAllSubmatch(body, -1) {
-			names[templateKey(string(m[1]))] = true
+		for _, key := range scanJSONKeys(body) {
+			names[templateKey(key)] = true
 		}
 	}
 	return sortedKeys(names), discriminators

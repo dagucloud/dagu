@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
@@ -223,34 +223,49 @@ func TestGuardCatchupSlotUsesTheDefaultProfile(t *testing.T) {
 	assert.True(t, enqueued, "a slot no backfill holds is queued")
 }
 
-// A backfill's DAG is gone once its file is deleted or defines another DAG.
-func TestBackfillDAGExists(t *testing.T) {
+// A backfill's DAG is gone once its file is deleted or defines another DAG,
+// and disabled while its file, or the base config, disables it.
+func TestBackfillDAGState(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	cfg := &config.Config{}
 	cfg.Paths.DAGsDir = dir
+	cfg.Paths.BaseConfig = filepath.Join(dir, "base.yaml")
+	cfg.Paths.CalendarsDir = filepath.Join(dir, "calendars")
 	s := &Scheduler{config: cfg, scope: configScope(cfg)}
 	record := &backfill.Record{DAGName: "etl", DAGFile: filepath.Join(dir, "etl.yaml")}
-	write := func(name string) {
+	write := func(path, content string) {
 		t.Helper()
-		require.NoError(t, os.WriteFile(record.DAGFile, []byte("name: "+name+"\nsteps:\n  - run: echo hi\n"), 0o600))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 	}
+	expect := func(want backfill.DAGState, msg string) {
+		t.Helper()
+		state, err := s.backfillDAGState(ctx, record)
+		require.NoError(t, err)
+		assert.Equal(t, want, state, msg)
+	}
+	const steps = "steps:\n  - run: echo hi\n"
 
-	write("etl")
-	exists, err := s.backfillDAGExists(ctx, record)
-	require.NoError(t, err)
-	assert.True(t, exists)
+	write(record.DAGFile, "name: etl\n"+steps)
+	expect(backfill.DAGPresent, "the file defines the DAG")
 
-	write("renamed")
-	exists, err = s.backfillDAGExists(ctx, record)
-	require.NoError(t, err)
-	assert.False(t, exists, "the file defines another DAG")
+	write(record.DAGFile, "name: etl\ndisabled: true\n"+steps)
+	expect(backfill.DAGDisabled, "the file disables the DAG")
+
+	// The state reads no calendar, so one that does not load hides nothing.
+	write(record.DAGFile, "name: etl\ndisabled: true\ncalendar: gone\nschedule: \"0 9 * * *\"\n"+steps)
+	expect(backfill.DAGDisabled, "a calendar that does not load")
+
+	write(cfg.Paths.BaseConfig, "disabled: true\n")
+	write(record.DAGFile, "name: etl\n"+steps)
+	expect(backfill.DAGDisabled, "the base config disables the DAG")
+
+	write(record.DAGFile, "name: renamed\n"+steps)
+	expect(backfill.DAGGone, "the file defines another DAG")
 
 	require.NoError(t, os.Remove(record.DAGFile))
-	exists, err = s.backfillDAGExists(ctx, record)
-	require.NoError(t, err)
-	assert.False(t, exists, "the file is gone")
+	expect(backfill.DAGGone, "the file is gone")
 }
 
 // The end of a run of a DAG with an open backfill advances that DAG's

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, cleanup, renderHook } from '@testing-library/react';
@@ -110,6 +110,39 @@ describe('WikiPageTabProvider', () => {
     expect(result.current.activeTabId).toBe('legacy');
     expect(localStorage.getItem(storageKey)).not.toBeNull();
     expect(localStorage.getItem(legacyKey)).toBe(legacyState);
+  });
+
+  // Releases with projects kept a namespace's tabs under a key that names
+  // it project; its unsaved drafts open under the new key.
+  it('restores tabs and drafts kept under the previous key', () => {
+    const previousKey = 'dagu_wiki_tabs:{"project":"ops"}';
+    const storageKey = 'dagu_wiki_tabs:{"namespace":"ops"}';
+    localStorage.setItem(
+      previousKey,
+      JSON.stringify({
+        tabs: [
+          { id: 'ops-tab', wikiPagePath: 'runbooks/deploy', title: 'Deploy' },
+        ],
+        activeTabId: 'ops-tab',
+        drafts: [['ops-tab', 'unsaved draft']],
+        unsavedTabIds: ['ops-tab'],
+      })
+    );
+
+    const { result } = renderHook(() => useWikiPageTabContext(), {
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <WikiPageTabProvider
+          storageKey={storageKey}
+          previousStorageKey={previousKey}
+        >
+          {children}
+        </WikiPageTabProvider>
+      ),
+    });
+
+    expect(result.current.activeTabId).toBe('ops-tab');
+    expect(result.current.drafts.get('ops-tab')).toBe('unsaved draft');
+    expect(localStorage.getItem(storageKey)).not.toBeNull();
   });
 
   it('does not restore another user storage scope', () => {

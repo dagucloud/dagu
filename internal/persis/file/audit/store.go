@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package audit provides a file-based implementation of the audit Store interface.
@@ -251,7 +251,7 @@ func (s *Store) readEntriesFromFile(filePath string, filter audit.QueryFilter) (
 	for scanner.Scan() {
 		lineNum++
 		entry := new(audit.Entry) // Allocate on heap to avoid pointer escaping issues
-		if err := json.Unmarshal(scanner.Bytes(), entry); err != nil {
+		if err := decodeEntry(scanner.Bytes(), entry); err != nil {
 			slog.Warn("fileaudit: skipping malformed entry",
 				slog.String("file", filePath),
 				slog.Int("line", lineNum),

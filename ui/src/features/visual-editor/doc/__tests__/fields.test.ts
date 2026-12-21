@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
@@ -16,6 +16,7 @@ import {
 } from '../../testing/fixtures';
 import {
   opRenameStep,
+  opRenameStepField,
   opReplaceStepYaml,
   opSetStepField,
   opSetStepId,
@@ -281,6 +282,34 @@ describe('opSetStepField quote style', () => {
     expect(
       textOf(input, setField(input, 'steps[0]', ['timeout_sec'], '${T}'))
     ).toBe('steps:\n  - name: a\n    run: x\n    timeout_sec: ${T}\n');
+  });
+
+  // The server's YAML reader takes these plain forms as numbers
+  // (TestMCPServersNumericNames in internal/spec).
+  it.each(['1_000', '0b10', '0o17', '0777', '0x1f', '0X1.0p0'])(
+    'quotes %s, which the server reads as a number',
+    (text) => {
+      expect(
+        textOf(styled, setField(styled, 'steps[0]', ['env', 'PLAIN'], text))
+      ).toBe(styled.replace('three', `"${text}"`));
+    }
+  );
+
+  it.each(['0x1.8p1', 'v1.2', '1.2.3'])('keeps %s plain', (text) => {
+    expect(
+      textOf(styled, setField(styled, 'steps[0]', ['env', 'PLAIN'], text))
+    ).toBe(styled.replace('three', text));
+  });
+
+  it('quotes such a string inside a new value', () => {
+    expect(
+      textOf(styled, setField(styled, 'steps[0]', ['env', 'NEW'], ['0b10']))
+    ).toBe(
+      styled.replace(
+        'PLAIN: three\n',
+        'PLAIN: three\n      NEW:\n        - "0b10"\n'
+      )
+    );
   });
 
   it('keeps a trailing comment', () => {
@@ -886,5 +915,89 @@ describe('opSetStepId', () => {
 
   it('gives unknownStep', () => {
     expect(failure(setId(yamlArraySteps, 'steps[8]', 'x'))).toBe('unknownStep');
+  });
+});
+
+describe('opRenameStepField', () => {
+  const rename = (input: string, path: (string | number)[], name: string) =>
+    opRenameStepField(input, {
+      kind: 'renameStepField',
+      step: 'steps[0]',
+      path,
+      name,
+    });
+  const env =
+    'steps:\n  - name: a\n    env:\n      # host\n      "HOST": example.com # main\n      URL: x\n    run: y\n';
+
+  it('renames a key in its place and keeps its value and comments', () => {
+    expect(textOf(env, rename(env, ['env', 'HOST'], 'API_HOST'))).toBe(
+      env.replace('"HOST"', '"API_HOST"')
+    );
+  });
+
+  it('gives noop for an absent key and for the same name', () => {
+    expect(failure(rename(env, ['env', 'PORT'], 'P'))).toBe('noop');
+    expect(failure(rename(env, ['with', 'HOST'], 'P'))).toBe('noop');
+    expect(failure(rename(env, ['env', 'HOST'], 'HOST'))).toBe('noop');
+  });
+
+  it('gives duplicateName for a key that the map has', () => {
+    expect(failure(rename(env, ['env', 'HOST'], 'URL'))).toBe('duplicateName');
+  });
+
+  it('gives unsupportedForm for a path that ends in an index', () => {
+    expect(failure(rename(yamlArraySteps, ['depends', 0], 'x'))).toBe(
+      'unsupportedForm'
+    );
+  });
+
+  it('gives invalidYaml for a path through an alias', () => {
+    const input = 'shared: &e\n  A: "1"\nsteps:\n  - name: a\n    env: *e\n';
+    expect(failure(rename(input, ['env', 'A'], 'A2'))).toBe('invalidYaml');
+  });
+
+  // An alias of the key would read the new name.
+  it('gives anchoredKey for a key with an anchor', () => {
+    const input =
+      'steps:\n  - name: a\n    env:\n      &k A: "1"\n      B: *k\n';
+    expect(failure(rename(input, ['env', 'A'], 'A2'))).toBe('anchoredKey');
+  });
+
+  it('sets the value given with the name', () => {
+    const result = opRenameStepField(env, {
+      kind: 'renameStepField',
+      step: 'steps[0]',
+      path: ['env', 'HOST'],
+      name: 'API_HOST',
+      value: 'example.org',
+    });
+    expect(textOf(env, result)).toBe(
+      env.replace('"HOST": example.com', '"API_HOST": example.org')
+    );
+  });
+
+  it.each(['true', '1.5', 'null'])(
+    'sets the value of the key %s that it renames',
+    (key) => {
+      const input = `steps:\n  - name: a\n    env:\n      ${key}: x\n`;
+      const result = opRenameStepField(input, {
+        kind: 'renameStepField',
+        step: 'steps[0]',
+        path: ['env', key],
+        name: 'PORT',
+        value: 'y',
+      });
+      expect(textOf(input, result)).toBe(
+        'steps:\n  - name: a\n    env:\n      PORT: y\n'
+      );
+    }
+  );
+
+  // The tag of a key that held a boolean would turn the name back into one.
+  it('drops the tag of a key that was not a string', () => {
+    const input = 'steps:\n  - name: a\n    env:\n      !!bool true: x\n';
+    expect(textOf(input, rename(input, ['env', 'true'], 'PORT'))).toBe(
+      input.replace('!!bool true', 'PORT')
+    );
   });
 });

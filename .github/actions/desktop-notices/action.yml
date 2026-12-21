@@ -9,7 +9,7 @@ runs:
   using: composite
   steps:
     # Release assets can be replaced, so the checksums pin the bytes. Bump
-    # CARGO_ABOUT_VERSION and both checksums together.
+    # CARGO_ABOUT_VERSION and every checksum together.
     - name: Install cargo-about
       shell: bash
       env:
@@ -23,6 +23,10 @@ runs:
           Linux/X64)
             triple=x86_64-unknown-linux-musl
             sha256=3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
+            ;;
+          Linux/ARM64)
+            triple=aarch64-unknown-linux-musl
+            sha256=eb4d9ff6ebd2518152a8308729431a04b3836e71d2bd5ead7aea69f91a71162e
             ;;
           *)
             echo "::error::No cargo-about build for $RUNNER_OS/$RUNNER_ARCH"

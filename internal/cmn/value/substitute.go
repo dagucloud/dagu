@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package value
@@ -448,10 +448,27 @@ func substituteCommandsWithContext(ctx context.Context, input string) (string, e
 	for i := 0; i < len(runes); i++ {
 		r := runes[i]
 
-		// Escaped backtick: preserve literally.
-		if r == '\\' && i+1 < len(runes) && runes[i+1] == '`' {
-			result.WriteString("\\`")
-			i++
+		// Count consecutive backslashes so an even run (e.g. \\`) preserves
+		// the backslashes and lets the backtick open or close a command, while
+		// an odd run escapes the backtick into the active builder.
+		if r == '\\' {
+			start := i
+			for i < len(runes) && runes[i] == '\\' {
+				i++
+			}
+			count := i - start
+			dst := &result
+			if inCommand {
+				dst = &cmdBuilder
+			}
+			for range count {
+				dst.WriteRune('\\')
+			}
+			if i < len(runes) && runes[i] == '`' && count%2 == 1 {
+				dst.WriteRune('`')
+				continue
+			}
+			i--
 			continue
 		}
 

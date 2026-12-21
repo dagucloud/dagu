@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package build
@@ -110,12 +110,14 @@ func recipeEnvironment(environment map[string]string, workingDir, runWorkDir str
 
 var volatileRuntimeEnvironment = map[string]bool{
 	runenv.EnvKeyDAGRunID:                      true,
+	runenv.EnvKeyA2AContextID:                  true,
 	runenv.EnvKeyDAGRunLogFile:                 true,
 	runenv.EnvKeyDAGRunStepStdoutFile:          true,
 	runenv.EnvKeyDAGRunStepStderrFile:          true,
 	runenv.EnvKeyDAGUOutputFile:                true,
 	runenv.EnvKeyDAGRunStatus:                  true,
 	runenv.EnvKeyDAGWaitingSteps:               true,
+	runenv.EnvKeyDAGFailedSteps:                true,
 	runenv.EnvKeyDAGRunWorkDir:                 true,
 	runenv.EnvKeyDAGRunArtifactsDir:            true,
 	runenv.EnvKeyDAGPushBack:                   true,

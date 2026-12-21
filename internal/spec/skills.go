@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -23,30 +23,30 @@ const SkillsDirName = "skills"
 // document of the file shares it, so a skill that several steps list is read
 // once and its warnings join the DAG once.
 type skillLoads struct {
-	entries  map[string]ir.SkillEntry
+	skills   map[string]*skill.Skill
 	warnings []string
 }
 
 // lookup returns a skill that the build has read. A nil set holds none.
-func (l *skillLoads) lookup(name string) (ir.SkillEntry, bool) {
+func (l *skillLoads) lookup(name string) (*skill.Skill, bool) {
 	if l == nil {
-		return ir.SkillEntry{}, false
+		return nil, false
 	}
-	entry, ok := l.entries[name]
-	return entry, ok
+	sk, ok := l.skills[name]
+	return sk, ok
 }
 
 // add keeps a skill and its warnings. A nil set keeps nothing.
-func (l *skillLoads) add(entry ir.SkillEntry, warnings []skill.Issue) {
+func (l *skillLoads) add(sk *skill.Skill) {
 	if l == nil {
 		return
 	}
-	if l.entries == nil {
-		l.entries = make(map[string]ir.SkillEntry)
+	if l.skills == nil {
+		l.skills = make(map[string]*skill.Skill)
 	}
-	l.entries[entry.Name] = entry
-	for _, issue := range warnings {
-		l.warnings = append(l.warnings, fmt.Sprintf("skill %q: %s", entry.Name, issue.String()))
+	l.skills[sk.Name] = sk
+	for _, issue := range sk.Warnings() {
+		l.warnings = append(l.warnings, fmt.Sprintf("skill %q: %s", sk.Name, issue.String()))
 	}
 }
 
@@ -86,6 +86,40 @@ func parseSkillEntries(ctx buildContext, raw any, path string) ([]ir.SkillEntry,
 		names = append(names, name)
 		paths = append(paths, itemPath)
 	}
+	return loadSkillEntries(ctx, names, paths, path)
+}
+
+// parseHarnessSkillEntries loads the items of the skills list of a
+// harness.run step that are skill names (Spec 067 "Skills"). The other items,
+// skills from GitHub, are left to ir.ParseHarnessSkills, which also refuses a
+// name that the list repeats, and a list that is not one.
+func parseHarnessSkillEntries(ctx buildContext, raw any, path string) ([]ir.SkillEntry, error) {
+	items, _ := raw.([]any)
+	var names, paths []string
+	seen := make(map[string]bool, len(items))
+	for i, item := range items {
+		if _, ok := item.(string); !ok {
+			continue
+		}
+		itemPath := fmt.Sprintf("%s[%d]", path, i)
+		name, err := parseSkillName(item, itemPath)
+		if err != nil {
+			return nil, err
+		}
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
+		paths = append(paths, itemPath)
+	}
+	return loadSkillEntries(ctx, names, paths, path)
+}
+
+// loadSkillEntries loads each named skill from the skills directory of the
+// DAGs directory. paths are the fields of the names, and path the field of
+// the list. The names are counted before any folder is read.
+func loadSkillEntries(ctx buildContext, names, paths []string, path string) ([]ir.SkillEntry, error) {
 	if len(names) > skill.MaxSkillsPerStep {
 		return nil, ir.NewValidationError(path, nil,
 			fmt.Errorf("a step can use %d skills at most, but the list names %d skills", skill.MaxSkillsPerStep, len(names)))
@@ -111,14 +145,12 @@ func parseSkillEntries(ctx buildContext, raw any, path string) ([]ir.SkillEntry,
 	entries := make([]ir.SkillEntry, 0, len(names))
 	textBytes := 0
 	for i, name := range names {
-		entry, err := loadSkill(ctx, store, name)
+		sk, err := loadSkill(ctx, store, name)
 		if err != nil {
 			return nil, ir.NewValidationError(paths[i], nil, err)
 		}
-		entries = append(entries, entry)
-		// The check stops the load at the skill that passes the limit, so the
-		// load holds little more than the limit in memory.
-		if textBytes += skillTextBytes(entry); textBytes > skill.MaxStepTextBytes {
+		entries = append(entries, ir.SkillEntry{Name: sk.Name, Description: sk.Meta.Description, Hash: sk.Hash})
+		if textBytes += sk.StepTextBytes(); textBytes > skill.MaxStepTextBytes {
 			return nil, ir.NewValidationError(path, nil,
 				fmt.Errorf("the skills of the step up to %q hold %d bytes of text, above the limit of %d bytes",
 					name, textBytes, skill.MaxStepTextBytes))
@@ -167,83 +199,30 @@ func notReceivedError(name string) error {
 	return fmt.Errorf("skill %q is not among the skills that the run received", name)
 }
 
-// loadSkill reads the folder skills/<name> of the store and returns the entry
-// that the run keeps. A skill that is not in the format of Spec 096 is
-// refused: the error names the skill, each file and each rule.
-func loadSkill(ctx buildContext, store *skill.Store, name string) (ir.SkillEntry, error) {
-	if entry, ok := ctx.skillLoads.lookup(name); ok {
-		return entry, nil
+// loadSkill reads and checks the folder skills/<name> of the store. A skill
+// that is not in the format of Spec 096 is refused: the error names the
+// skill, each file and each rule.
+func loadSkill(ctx buildContext, store *skill.Store, name string) (*skill.Skill, error) {
+	if sk, ok := ctx.skillLoads.lookup(name); ok {
+		return sk, nil
 	}
 	sk, err := store.Read(name)
 	if errors.Is(err, skill.ErrNotFound) {
-		return ir.SkillEntry{}, fmt.Errorf("skill %q does not exist: the skills directory has no folder %s/%s",
+		return nil, fmt.Errorf("skill %q does not exist: the skills directory has no folder %s/%s",
 			name, SkillsDirName, name)
 	}
 	if err != nil {
-		return ir.SkillEntry{}, skillReadError(name, err)
+		return nil, skillReadError(name, err)
 	}
 	if err := sk.Err(); err != nil {
-		return ir.SkillEntry{}, err
+		return nil, err
 	}
-	data, err := sk.Text(skill.FileName)
-	if err != nil {
-		return ir.SkillEntry{}, skillReadError(name, err)
-	}
-	_, body, _ := skill.CheckSkillFile(sk.Name, data)
-	entry := ir.SkillEntry{
-		Name:        sk.Name,
-		Description: sk.Meta.Description,
-		Body:        body,
-		Hash:        sk.Hash,
-	}
-	// A skill above the limit of a step is refused before its files are read.
-	if size := len(body) + readableBytes(sk); size > skill.MaxStepTextBytes {
-		return ir.SkillEntry{}, fmt.Errorf("skill %q holds %d bytes of text, above the limit of %d bytes for the skills of a step",
+	if size := sk.StepTextBytes(); size > skill.MaxStepTextBytes {
+		return nil, fmt.Errorf("skill %q holds %d bytes of text, above the limit of %d bytes for the skills of a step",
 			name, size, skill.MaxStepTextBytes)
 	}
-	// The run keeps the files that read_skill_file serves. The tool refuses a
-	// file above its limit, so such a file keeps no text.
-	for _, f := range sk.Files {
-		if !skill.IsReadable(f.Path) {
-			continue
-		}
-		file := ir.SkillFile{Path: f.Path, Size: f.Size, SHA256: f.SHA256}
-		if f.Size <= skill.MaxReadFileBytes {
-			data, err := sk.Text(f.Path)
-			if err != nil {
-				return ir.SkillEntry{}, skillReadError(name, err)
-			}
-			text := string(data)
-			file.Text = &text
-		}
-		entry.Files = append(entry.Files, file)
-	}
-	ctx.skillLoads.add(entry, sk.Warnings())
-	return entry, nil
-}
-
-// readableBytes returns the size of the files of a skill whose text the run
-// keeps.
-func readableBytes(sk *skill.Skill) int {
-	n := 0
-	for _, f := range sk.Files {
-		if skill.IsReadable(f.Path) && f.Size <= skill.MaxReadFileBytes {
-			n += int(f.Size)
-		}
-	}
-	return n
-}
-
-// skillTextBytes returns the size of the text that the run keeps of a skill:
-// the body and the text of its files.
-func skillTextBytes(entry ir.SkillEntry) int {
-	n := len(entry.Body)
-	for _, f := range entry.Files {
-		if f.Text != nil {
-			n += len(*f.Text)
-		}
-	}
-	return n
+	ctx.skillLoads.add(sk)
+	return sk, nil
 }
 
 // skillReadError reports a failed read of a skill. The error of the file
@@ -278,7 +257,36 @@ func parseSkillName(item any, path string) (string, error) {
 func catalogTokens(entries []ir.SkillEntry) int {
 	n := 0
 	for _, e := range entries {
-		n += len("- ") + len(e.Name) + len(": ") + len(e.Description) + 1
+		n += skill.CatalogLineBytes(e.Name, e.Description)
 	}
 	return skill.EstimateTokens(n)
+}
+
+// StepNamesSkill reports whether each step of dag named stepName, among its
+// steps, foreach bodies and handlers, is a chat, agent.run, or harness.run
+// step that names the skill name, and one such step exists. A request names
+// a step by its name alone, so it cannot tell same-named steps apart. A step
+// that names more skills than a step may names none.
+func StepNamesSkill(dag *ir.DAG, stepName, name string) bool {
+	found, named := false, true
+	walkSteps(dag, func(step ir.Step, _ string) {
+		if step.Name != stepName {
+			return
+		}
+		found = true
+		var skills []ir.SkillEntry
+		if step.LLM != nil {
+			skills = step.LLM.Skills
+		}
+		if step.AgentRun != nil && step.AgentRun.CLI != nil {
+			skills = step.AgentRun.CLI.Skills
+		}
+		if step.HarnessSkills != nil {
+			skills = step.HarnessSkills
+		}
+		named = named && len(skills) <= skill.MaxSkillsPerStep && slices.ContainsFunc(skills, func(entry ir.SkillEntry) bool {
+			return entry.Name == name
+		})
+	})
+	return found && named
 }

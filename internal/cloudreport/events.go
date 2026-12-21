@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cloudreport
@@ -46,23 +46,31 @@ const (
 	maxErrorBytes = 2048
 	// maxNameBytes and maxIDBytes are the longest DAG name and run or
 	// attempt ID Dagu Console keeps; reports leave out a run with a longer
-	// one. With them and its steps, a finished run encodes to about 73 KiB
-	// at most, and about 277 KiB even if JSON escapes every byte: always
-	// inside a batch.
+	// one. With them, its steps, and its model usage, a finished run
+	// encodes to about 85 KiB at most, and about 320 KiB even if JSON
+	// escapes every byte: always inside a batch.
 	maxNameBytes = 512
 	maxIDBytes   = 256
+	// maxRunModels and maxStepModels are the most models a finished run
+	// and each of its steps report the usage of. maxProviderBytes and
+	// maxModelBytes are the longest provider and model Dagu Console keeps;
+	// reports leave out the usage of a longer one.
+	maxRunModels     = 20
+	maxStepModels    = eventstore.MaxSnapshotStepModels
+	maxProviderBytes = 64
+	maxModelBytes    = 256
 	// caughtUpSaveInterval is how often an idle reporter records that it has
 	// seen every event, so that a restart does not take idleness for a gap.
 	caughtUpSaveInterval = time.Hour
 	eventStateVersion    = 2
-	// projectsStateVersion is the version of the state while projects are
-	// on, which holds where each project's events stand.
-	projectsStateVersion = 3
+	// namespacesStateVersion is the version of the state while namespaces are
+	// on, which holds where each namespace's events stand.
+	namespacesStateVersion = 3
 )
 
 const (
 	warnRead            = "Failed to read DAG-run events; reports to Dagu Console carry health only"
-	warnReadProject     = "Failed to read a project's DAG-run events; reports to Dagu Console leave its new runs out until reading succeeds"
+	warnReadNamespace   = "Failed to read a namespace's DAG-run events; reports to Dagu Console leave its new runs out until reading succeeds"
 	warnSave            = "Failed to save which DAG-run events Dagu Console has acknowledged"
 	warnStateUnreadable = "Unreadable Dagu Console report state; reporting DAG-run events from the newest one"
 	warnLease           = "Failed to take the lease to report DAG-run events to Dagu Console"
@@ -79,7 +87,7 @@ const (
 // read from the event store, and the runs in progress.
 type Events struct {
 	// Reader is the event store. A nil Reader leaves runs out of reports.
-	// While projects are on, reports read each project's own events and
+	// While namespaces are on, reports read each namespace's own events and
 	// runs in place of Reader, Statuses, and Runs.
 	Reader eventstore.DAGRunReader
 	// RetentionDays is how many days the event store keeps events; 0 keeps
@@ -147,21 +155,37 @@ var reportedEventTypes = map[eventstore.EventType]eventTraits{
 // finishedRun is a top-level DAG-run attempt that ended, as a report carries
 // it.
 type finishedRun struct {
-	// Project is zero while projects are off.
-	Project     reportedProject `json:"project,omitzero"`
-	Workflow    string          `json:"workflow"`
-	DAGRunID    string          `json:"dag_run_id"`
-	AttemptID   string          `json:"attempt_id"`
-	Status      string          `json:"status"`
-	TriggerType string          `json:"trigger_type"`
-	QueuedAt    reportTime      `json:"queued_at"`
-	StartedAt   reportTime      `json:"started_at"`
-	FinishedAt  string          `json:"finished_at"`
-	FailedSteps []string        `json:"failed_steps"`
+	// Namespace is zero while namespaces are off.
+	Namespace   reportedNamespace `json:"namespace,omitzero"`
+	Workflow    string            `json:"workflow"`
+	DAGRunID    string            `json:"dag_run_id"`
+	AttemptID   string            `json:"attempt_id"`
+	Status      string            `json:"status"`
+	TriggerType string            `json:"trigger_type"`
+	QueuedAt    reportTime        `json:"queued_at"`
+	StartedAt   reportTime        `json:"started_at"`
+	FinishedAt  string            `json:"finished_at"`
+	FailedSteps []string          `json:"failed_steps"`
 	// Errors say why the run failed; reports carry them only at the errors
 	// level.
 	Errors []stepError `json:"errors,omitempty"`
+	// ModelUsage is what the run used on models, by model.
+	ModelUsage []reportedModelUsage `json:"model_usage,omitempty"`
 	reportedSteps
+}
+
+// reportedModelUsage is what a run's calls to one model used. InputTokens
+// counts the cached and the cache-write tokens; OutputTokens counts the
+// reasoning tokens.
+type reportedModelUsage struct {
+	Provider          string `json:"provider"`
+	Model             string `json:"model"`
+	Calls             int64  `json:"calls"`
+	InputTokens       int64  `json:"input_tokens,omitempty"`
+	CachedInputTokens int64  `json:"cached_input_tokens,omitempty"`
+	CacheWriteTokens  int64  `json:"cache_write_tokens,omitempty"`
+	OutputTokens      int64  `json:"output_tokens,omitempty"`
+	ReasoningTokens   int64  `json:"reasoning_tokens,omitempty"`
 }
 
 // stepError is why a run failed: a failed step's error, or the run's own
@@ -187,12 +211,12 @@ type reportedEvent struct {
 	service bool
 }
 
-// newReportedEvent describes event, of a run of project, for Dagu Console.
+// newReportedEvent describes event, of a run of namespace, for Dagu Console.
 // It reports false for an event that reports leave out: an unreported type,
 // a sub-DAG run, an event without a valid status snapshot, one with a name
 // or ID longer than Dagu Console keeps, or one of a service DAG's run other
 // than its end.
-func newReportedEvent(event *eventstore.Event, project reportedProject) (reportedEvent, bool) {
+func newReportedEvent(event *eventstore.Event, namespace reportedNamespace) (reportedEvent, bool) {
 	traits, ok := reportedEventTypes[event.Type]
 	if !ok {
 		return reportedEvent{}, false
@@ -207,7 +231,7 @@ func newReportedEvent(event *eventstore.Event, project reportedProject) (reporte
 	}
 
 	run := newActiveRun(status)
-	run.Project = project
+	run.Namespace = namespace
 	if eventstore.IsServiceDAGEvent(event) {
 		// A run of a DAG that became a service while it ran may be in
 		// progress, so its end still takes it out.
@@ -218,17 +242,17 @@ func newReportedEvent(event *eventstore.Event, project reportedProject) (reporte
 	}
 	reported := reportedEvent{change: runChange{run: run, ended: traits.finished}, urgent: traits.urgent}
 	if traits.finished {
-		finished := newFinishedRun(status, event.OccurredAt)
-		finished.Project = project
+		finished := newFinishedRun(status, snapshot.ModelUsage, event.OccurredAt)
+		finished.Namespace = namespace
 		reported.finished = &finished
 	}
 	return reported, true
 }
 
 // newFinishedRun is the run that status ended, as a report carries it, with
-// its errors when it failed. A status without a finish time takes
-// occurredAt.
-func newFinishedRun(status *ir.DAGRunStatus, occurredAt time.Time) finishedRun {
+// its errors when it failed and its model usage. A status without a finish
+// time takes occurredAt.
+func newFinishedRun(status *ir.DAGRunStatus, usage []ir.ModelUsage, occurredAt time.Time) finishedRun {
 	run := newActiveRun(status)
 	finishedAt := snapshotTime(status.FinishedAt)
 	if finishedAt == "" {
@@ -244,12 +268,34 @@ func newFinishedRun(status *ir.DAGRunStatus, occurredAt time.Time) finishedRun {
 		StartedAt:   run.StartedAt,
 		FinishedAt:  finishedAt,
 		FailedSteps: failedSteps(status),
+		ModelUsage:  reportedUsage(usage, maxRunModels),
 	}
-	finished.reportedSteps = runSteps(status)
+	finished.reportedSteps = runSteps(status, true)
 	if runFailed(status.Status) {
 		finished.Errors = runErrors(status)
 	}
 	return finished
+}
+
+// reportedUsage is usage as a report carries it: the limit models that used
+// the most tokens among those with a provider and a model that Dagu Console
+// keeps, most first.
+func reportedUsage(usage []ir.ModelUsage, limit int) []reportedModelUsage {
+	var reported []reportedModelUsage
+	for _, u := range slices.SortedStableFunc(slices.Values(usage), ir.MoreTokensFirst) {
+		if len(reported) == limit {
+			break
+		}
+		if len(u.Provider) > maxProviderBytes || len(u.Model) > maxModelBytes {
+			continue
+		}
+		reported = append(reported, reportedModelUsage{
+			Provider: u.Provider, Model: u.Model, Calls: u.Calls,
+			InputTokens: u.InputTokens, CachedInputTokens: u.CachedInputTokens, CacheWriteTokens: u.CacheWriteTokens,
+			OutputTokens: u.OutputTokens, ReasoningTokens: u.ReasoningTokens,
+		})
+	}
+	return reported
 }
 
 // failedSteps names the failed steps of status, handlers included.
@@ -408,7 +454,7 @@ type eventState struct {
 	Version int `json:"version"`
 	// ServerID is the server that the position is reported for.
 	ServerID string `json:"server_id"`
-	// stream is where the server's events stand while projects are off.
+	// stream is where the server's events stand while namespaces are off.
 	stream
 	// GapSince marks lost events that no accepted report has mentioned yet.
 	GapSince time.Time `json:"gap_since,omitzero"`
@@ -417,24 +463,25 @@ type eventState struct {
 	Active activeSet `json:"active,omitzero"`
 	// Services holds what the last accepted report sent of each service DAG.
 	Services map[string]serviceMark `json:"services,omitempty"`
-	// Projects holds where each project's events stand, by project ID,
-	// while projects are on.
-	Projects map[string]stream `json:"projects,omitempty"`
+	// Namespaces holds where each namespace's events stand, by namespace ID,
+	// while namespaces are on. Its key keeps the name that earlier releases
+	// stored.
+	Namespaces map[string]stream `json:"projects,omitempty"`
 }
 
-// streams returns where each event store stands: each project's by its ID
-// while projects are on, else the server's by "".
+// streams returns where each event store stands: each namespace's by its ID
+// while namespaces are on, else the server's by "".
 func (s eventState) streams() map[string]stream {
-	if s.Version == projectsStateVersion {
-		return s.Projects
+	if s.Version == namespacesStateVersion {
+		return s.Namespaces
 	}
 	return map[string]stream{"": s.stream}
 }
 
 // withStreams returns s with streams, keyed as streams keys them.
 func (s eventState) withStreams(streams map[string]stream) eventState {
-	if s.Version == projectsStateVersion {
-		s.Projects = streams
+	if s.Version == namespacesStateVersion {
+		s.Namespaces = streams
 	} else {
 		s.stream = streams[""]
 	}
@@ -443,13 +490,13 @@ func (s eventState) withStreams(streams map[string]stream) eventState {
 
 // token identifies where the event stores stand to Dagu Console: a digest
 // of their positions, so its length does not grow with the number of
-// projects.
+// namespaces.
 func (s eventState) token() string {
-	if s.Version != projectsStateVersion {
+	if s.Version != namespacesStateVersion {
 		return s.position.token()
 	}
-	positions := make(map[string]position, len(s.Projects))
-	for id, p := range s.Projects {
+	positions := make(map[string]position, len(s.Namespaces))
+	for id, p := range s.Namespaces {
 		positions[id] = p.position
 	}
 	data, _ := json.Marshal(positions)
@@ -496,11 +543,11 @@ func (b *eventBatch) add(event *eventstore.Event, reported reportedEvent, size i
 // Console has acknowledged, and follows the runs in progress. The report loop
 // owns it.
 type eventFeed struct {
-	// server is the server's event store, read while projects are off.
+	// server is the server's event store, read while namespaces are off.
 	server eventSource
-	// projects lists the projects while projects are on; nil while they
+	// namespaces lists the namespaces while namespaces are on; nil while they
 	// are off.
-	projects      func() ([]Project, bool)
+	namespaces    func() ([]Namespace, bool)
 	retentionDays int
 	store         StateStore
 	stale         StateStore
@@ -519,7 +566,7 @@ type eventFeed struct {
 	// sources are the event stores the last poll listed, keyed as
 	// eventState.streams keys them.
 	sources map[string]eventSource
-	// unread is why a project is left unread in this poll.
+	// unread is why a namespace is left unread in this poll.
 	unread error
 	batch  *eventBatch
 	// fresh reports that the event store was read for the next report.
@@ -555,15 +602,15 @@ type eventFeed struct {
 	serviceUrgent map[string]time.Time
 }
 
-// newEventFeed returns nil when events has no Reader. While projects are
-// on, projects lists them; it is nil while they are off.
-func newEventFeed(events Events, projects func() ([]Project, bool)) *eventFeed {
+// newEventFeed returns nil when events has no Reader. While namespaces are
+// on, namespaces lists them; it is nil while they are off.
+func newEventFeed(events Events, namespaces func() ([]Namespace, bool)) *eventFeed {
 	if events.Reader == nil {
 		return nil
 	}
 	f := &eventFeed{
 		server:        eventSource{reader: events.Reader, statuses: events.Statuses, runs: events.Runs, services: true},
-		projects:      projects,
+		namespaces:    namespaces,
 		retentionDays: events.RetentionDays,
 		store:         events.State,
 		stale:         events.Stale,
@@ -580,23 +627,23 @@ func newEventFeed(events Events, projects func() ([]Project, bool)) *eventFeed {
 
 // stateVersion is the version of the state the feed saves.
 func (f *eventFeed) stateVersion() int {
-	if f.projects != nil {
-		return projectsStateVersion
+	if f.namespaces != nil {
+		return namespacesStateVersion
 	}
 	return eventStateVersion
 }
 
 // listSources returns the event stores to read, keyed as
-// eventState.streams keys them, or false while the projects are unknown.
+// eventState.streams keys them, or false while the namespaces are unknown.
 func (f *eventFeed) listSources() (map[string]eventSource, bool) {
-	if f.projects == nil {
+	if f.namespaces == nil {
 		return map[string]eventSource{"": f.server}, true
 	}
-	projects, ok := f.projects()
+	namespaces, ok := f.namespaces()
 	if !ok {
 		return nil, false
 	}
-	return sourcesOf(projects), true
+	return sourcesOf(namespaces), true
 }
 
 // poll prepares the next report of serverID. It reads the event store only
@@ -662,7 +709,7 @@ func (f *eventFeed) hold(ctx context.Context) bool {
 
 // load reads the persisted state of serverID and makes it follow the
 // sources. It moves to the newest events when there is no state, when the
-// state is marked stale, and when it was saved while projects were turned
+// state is marked stale, and when it was saved while namespaces were turned
 // the other way.
 func (f *eventFeed) load(ctx context.Context, serverID string) bool {
 	if !f.loaded && f.isStale(ctx) {
@@ -690,7 +737,7 @@ func (f *eventFeed) load(ctx context.Context, serverID string) bool {
 	case !f.loaded || f.state.ServerID != serverID:
 		return f.restart(ctx, eventState{ServerID: serverID})
 	case f.state.Version != f.stateVersion():
-		// Saved while projects were turned the other way, its positions are
+		// Saved while namespaces were turned the other way, its positions are
 		// not those of the stores read now, so the runs that finished after
 		// its last report are lost.
 		var since time.Time
@@ -705,8 +752,8 @@ func (f *eventFeed) load(ctx context.Context, serverID string) bool {
 	}
 }
 
-// follow makes the state cover the sources. A project the state lacks is
-// new, and is read from its oldest event. A project no longer listed is
+// follow makes the state cover the sources. A namespace the state lacks is
+// new, and is read from its oldest event. A namespace no longer listed is
 // dropped with its runs in progress. A store that may have removed events
 // after its position, or that could not be read when reports began, moves
 // to its newest event with a gap, and the runs in progress become unknown.
@@ -723,7 +770,7 @@ func (f *eventFeed) follow(ctx context.Context) bool {
 		case source.reader != nil && (s.Unstarted || f.expired(s)):
 			cursor, ok := f.head(ctx, id)
 			if !ok {
-				if f.projects == nil {
+				if f.namespaces == nil {
 					return false
 				}
 				break
@@ -758,9 +805,9 @@ func (f *eventFeed) readState(ctx context.Context) (*eventState, error) {
 	if err := json.Unmarshal(data, &state); err != nil {
 		return nil, err
 	}
-	// load moves past a state saved while projects were turned the other
+	// load moves past a state saved while namespaces were turned the other
 	// way.
-	if state.Version != eventStateVersion && state.Version != projectsStateVersion {
+	if state.Version != eventStateVersion && state.Version != namespacesStateVersion {
 		return nil, fmt.Errorf("unsupported version %d", state.Version)
 	}
 	return &state, nil
@@ -790,7 +837,7 @@ func (f *eventFeed) gapSince(s stream) time.Time {
 }
 
 // restart saves next at the newest event in each store, with the runs in
-// progress unknown. A project whose events cannot be read is left
+// progress unknown. A namespace whose events cannot be read is left
 // unstarted until they can be.
 func (f *eventFeed) restart(ctx context.Context, next eventState) bool {
 	f.stopRebuild()
@@ -802,7 +849,7 @@ func (f *eventFeed) restart(ctx context.Context, next eventState) bool {
 			switch {
 			case ok:
 				s.position, s.Unstarted = position{Cursor: cursor}, false
-			case f.projects == nil:
+			case f.namespaces == nil:
 				return false
 			}
 		}
@@ -813,7 +860,7 @@ func (f *eventFeed) restart(ctx context.Context, next eventState) bool {
 }
 
 // head returns the position after the newest event in the store keyed id.
-// While projects are on, a project whose events cannot be read is left
+// While namespaces are on, a namespace whose events cannot be read is left
 // unread until the next poll.
 func (f *eventFeed) head(ctx context.Context, id string) (eventstore.DAGRunCursor, bool) {
 	source := f.sources[id]
@@ -821,12 +868,12 @@ func (f *eventFeed) head(ctx context.Context, id string) (eventstore.DAGRunCurso
 	if err == nil {
 		return cursor, true
 	}
-	if f.projects == nil {
+	if f.namespaces == nil {
 		f.warn(ctx, warnRead, err)
 		return eventstore.DAGRunCursor{}, false
 	}
-	f.unread = fmt.Errorf("project %s: %w", source.project.Name, err)
-	f.warn(ctx, warnReadProject, f.unread)
+	f.unread = fmt.Errorf("namespace %s: %w", source.namespace.Name, err)
+	f.warn(ctx, warnReadNamespace, f.unread)
 	source.reader = nil
 	f.sources[id] = source
 	return eventstore.DAGRunCursor{}, false
@@ -840,7 +887,7 @@ type sourcedEvent struct {
 
 // read prepares a batch of the events after the positions, oldest first
 // whatever their store, and reports whether it includes an urgent event
-// that no accepted report has carried. A project whose events cannot be
+// that no accepted report has carried. A namespace whose events cannot be
 // read keeps its position.
 func (f *eventFeed) read(ctx context.Context) bool {
 	streams := f.state.streams()
@@ -854,11 +901,11 @@ func (f *eventFeed) read(ctx context.Context) bool {
 		}
 		read, cursor, err := source.reader.ReadDAGRunEvents(ctx, streams[id].Cursor)
 		if err != nil {
-			if f.projects == nil {
+			if f.namespaces == nil {
 				f.warn(ctx, warnRead, err)
 				return false
 			}
-			failed = fmt.Errorf("project %s: %w", source.project.Name, err)
+			failed = fmt.Errorf("namespace %s: %w", source.namespace.Name, err)
 			continue
 		}
 		cursors[id] = cursor
@@ -873,9 +920,9 @@ func (f *eventFeed) read(ctx context.Context) bool {
 		}
 	}
 	if failed != nil {
-		f.warn(ctx, warnReadProject, failed)
+		f.warn(ctx, warnReadNamespace, failed)
 	} else {
-		f.recovered(warnRead, warnReadProject)
+		f.recovered(warnRead, warnReadNamespace)
 	}
 	f.fresh = true
 	readAt := f.now()
@@ -894,7 +941,7 @@ func (f *eventFeed) read(ctx context.Context) bool {
 	capped := make(map[string]bool)
 	for i, e := range events {
 		source := f.sources[e.source]
-		reported, ok := newReportedEvent(e.event, source.project)
+		reported, ok := newReportedEvent(e.event, source.namespace)
 		if !ok {
 			continue
 		}
@@ -1022,7 +1069,7 @@ func (f *eventFeed) rebuildActive(ctx context.Context) {
 	}
 	f.recovered(warnActive)
 	next := f.state
-	// A project dropped while the rebuild ran takes its runs with it.
+	// A namespace dropped while the rebuild ran takes its runs with it.
 	next.Active, _ = done.runs.with(done.pending).following(f.sources)
 	f.save(ctx, next)
 }
@@ -1047,8 +1094,8 @@ func (f *eventFeed) startRebuild(ctx context.Context) {
 				From:      persis.NewUTC(since),
 				Unbounded: true,
 			})
-			// A project lists no run of its service DAGs.
-			if err == nil && f.services != nil && f.projects == nil {
+			// A namespace lists no run of its service DAGs.
+			if err == nil && f.services != nil && f.namespaces == nil {
 				// Reports carry no run of a service DAG.
 				var names []string
 				if names, err = f.services.Names(ctx); err == nil {
@@ -1059,7 +1106,7 @@ func (f *eventFeed) startRebuild(ctx context.Context) {
 				r.err = err
 				return
 			}
-			runs.addStatuses(statuses, source.project)
+			runs.addStatuses(statuses, source.namespace)
 		}
 		r.runs = runs
 	})

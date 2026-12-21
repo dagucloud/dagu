@@ -1,14 +1,16 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -133,6 +135,42 @@ func (*retryWorkDirStore) Snapshot(context.Context, dagrun.WorkDirRef, string) e
 
 func (*retryWorkDirStore) Remove(context.Context, dagrun.WorkDirRef) error {
 	return nil
+}
+
+// A new run that follows a run reads the file that run came from, also when
+// its DAG sets another name. A run of a local DAG reads its own document, not
+// another file of its name, and a run that records no file reads none.
+func TestRunDefinition(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		return path
+	}
+	const steps = "steps:\n  - run: echo ok\n"
+	deploy := write("deploy.yaml", "name: release\ndisabled: true\n"+steps)
+	parent := write("parent.yaml", steps+"---\nname: cleanup\n"+steps)
+	write("cleanup.yaml", "disabled: true\n"+steps)
+	ctx := &Context{Context: t.Context(), Config: &config.Config{}}
+	ctx.Config.Paths.DAGsDir = dir
+
+	for _, tc := range []struct {
+		name     string
+		snapshot *ir.DAG
+		disabled bool
+	}{
+		{name: "FileNamedOtherwise", snapshot: &ir.DAG{Name: "release", SourceFile: deploy}, disabled: true},
+		{name: "LocalDAGOfDisabledName", snapshot: &ir.DAG{Name: "cleanup", SourceFile: parent}},
+		{name: "NoFile", snapshot: &ir.DAG{Name: "cleanup"}},
+		{name: "GoneFile", snapshot: &ir.DAG{Name: "gone", SourceFile: filepath.Join(dir, "gone.yaml"), Disabled: true}, disabled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.disabled, runDefinition(ctx, tc.snapshot).Disabled)
+		})
+	}
 }
 
 func TestWaitForRetrySourceRelease_WaitsForTerminalRunProcToStop(t *testing.T) {

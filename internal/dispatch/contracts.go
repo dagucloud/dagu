@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dispatch
@@ -53,7 +53,11 @@ type DispatchTask struct {
 	ParallelItem string
 	// PassedEnv carries resolved "KEY=value" pairs the parent opted to share
 	// with the child run via the step's pass_env field.
-	PassedEnv      []string
+	PassedEnv []string
+	// ParentSecrets holds the values of the secrets of the parent run that
+	// Params, PassedEnv or PreviousStatus carry. The child masks each, and
+	// its agent.run steps never get one.
+	ParentSecrets  []string
 	QueueName      string
 	WorkerID       string
 	TargetWorkerID string
@@ -104,11 +108,6 @@ type DispatchTask struct {
 	// ConnectionConsumers are the connection consumers the run's DAG uses,
 	// so only a worker that runs each of them may claim the task.
 	ConnectionConsumers []string `json:",omitempty"`
-	// NeedsSandbox is set when the run's DAG or a local DAG has an
-	// untrusted step, so only a worker with a sandbox mode may claim the
-	// task. A task of an older coordinator has it unset and is matched as
-	// before.
-	NeedsSandbox bool `json:",omitempty"`
 
 	ExternalStepRetry   bool
 	IncludeDownstream   bool
@@ -124,18 +123,19 @@ type DispatchTask struct {
 	Owner      CoordinatorEndpoint
 	ClaimToken string
 
-	// Project is the project whose run the task starts or retries.
-	Project ProjectScope `json:",omitzero"`
+	// Namespace is the namespace whose run the task starts or retries. Its
+	// key keeps its old name, which stored tasks and older releases use.
+	Namespace NamespaceScope `json:"Project,omitzero"`
 }
 
-// ProjectScope addresses the runs of one project: those of its own DAGs, or
+// NamespaceScope addresses the runs of one namespace: those of its own DAGs, or
 // those of the library DAGs that run in it. The zero value addresses the
-// runs of the default project's own DAGs.
-type ProjectScope struct {
-	// ID is the project's ID. It is empty for the default project.
+// runs of the default namespace's own DAGs.
+type NamespaceScope struct {
+	// ID is the namespace's ID. It is empty for the default namespace.
 	ID string `json:"id,omitempty"`
 	// Library addresses the runs of the library DAGs that run in the
-	// project.
+	// namespace.
 	Library bool `json:"library,omitempty"`
 }
 

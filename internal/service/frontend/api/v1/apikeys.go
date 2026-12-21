@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -6,18 +6,15 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/license"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 )
-
-// communityAPIKeyLimit caps the API keys of a server without a license that
-// unlocks paid features, which includes the free plan.
-const communityAPIKeyLimit = 2
 
 // ListAPIKeys returns the API keys the caller manages (see apiKeyManager).
 func (a *API) ListAPIKeys(ctx context.Context, _ api.ListAPIKeysRequestObject) (api.ListAPIKeysResponseObject, error) {
@@ -62,6 +59,9 @@ func (a *API) CreateAPIKey(ctx context.Context, request api.CreateAPIKeyRequestO
 			HTTPStatus: http.StatusBadRequest,
 		}
 	}
+	if err := readLegacyGrants(request.Body.ProjectGrants, &request.Body.NamespaceGrants); err != nil {
+		return nil, err
+	}
 
 	role, err := auth.ParseRole(string(request.Body.Role))
 	if err != nil {
@@ -71,13 +71,13 @@ func (a *API) CreateAPIKey(ctx context.Context, request api.CreateAPIKeyRequestO
 			HTTPStatus: http.StatusBadRequest,
 		}
 	}
-	var projectGrants []auth.ProjectGrant
-	if manager.projectsOn && request.Body.ProjectGrants != nil {
-		if projectGrants, err = manager.projectGrants(*request.Body.ProjectGrants); err != nil {
+	var namespaceGrants []auth.NamespaceGrant
+	if manager.namespacesOn && request.Body.NamespaceGrants != nil {
+		if namespaceGrants, err = manager.namespaceGrants(*request.Body.NamespaceGrants); err != nil {
 			return nil, err
 		}
 	}
-	workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, role, request.Body.WorkspaceAccess, len(projectGrants) > 0)
+	workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, role, request.Body.WorkspaceAccess, len(namespaceGrants) > 0)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +101,7 @@ func (a *API) CreateAPIKey(ctx context.Context, request api.CreateAPIKeyRequestO
 	}
 	if !manager.manages(&auth.APIKey{
 		WorkspaceAccess:  workspaceAccess,
-		ProjectGrants:    projectGrants,
+		NamespaceGrants:  namespaceGrants,
 		AttributionClass: attributionClass,
 		OwnerUserID:      valueOf(request.Body.OwnerUserId),
 	}) {
@@ -110,11 +110,7 @@ func (a *API) CreateAPIKey(ctx context.Context, request api.CreateAPIKeyRequestO
 
 	a.apiKeyWriteMu.Lock()
 	defer a.apiKeyWriteMu.Unlock()
-	if err := a.refuseGrantsOnDeleting(ctx, projectGrants); err != nil {
-		return nil, err
-	}
-
-	if err := a.requireCommunityAPIKeyLimit(ctx); err != nil {
+	if err := a.refuseGrantsOnDeleting(ctx, namespaceGrants); err != nil {
 		return nil, err
 	}
 
@@ -127,57 +123,29 @@ func (a *API) CreateAPIKey(ctx context.Context, request api.CreateAPIKeyRequestO
 		AttributionClass:   attributionClass,
 		OwnerUserID:        valueOf(request.Body.OwnerUserId),
 		ServiceAccountName: valueOf(request.Body.ServiceAccountName),
-		ProjectGrants:      projectGrants,
+		NamespaceGrants:    namespaceGrants,
+		ExpiresAt:          request.Body.ExpiresAt,
+		// A delete from another process, which marks the namespace before it
+		// removes its grants, may have removed them since the check above,
+		// so a key that would keep a grant on such a namespace is not kept.
+		Admit: func(ctx context.Context) error { return a.refuseGrantsOnDeleting(ctx, namespaceGrants) },
 	}, currentUser.ID)
 	if err != nil {
-		if errors.Is(err, auth.ErrAPIKeyAlreadyExists) {
-			return nil, &Error{
-				Code:       api.ErrorCodeAlreadyExists,
-				Message:    "API key with this name already exists",
-				HTTPStatus: http.StatusConflict,
-			}
-		}
-		if errors.Is(err, auth.ErrInvalidAPIKeyName) {
-			return nil, &Error{
-				Code:       api.ErrorCodeBadRequest,
-				Message:    "Invalid API key name",
-				HTTPStatus: http.StatusBadRequest,
-			}
-		}
-		if errors.Is(err, auth.ErrInvalidWorkspaceAccess) {
-			return nil, badWorkspaceAccessError(err.Error())
-		}
-		if errors.Is(err, auth.ErrInvalidProjectGrant) {
-			return nil, badProjectGrantError(err.Error())
-		}
-		if errors.Is(err, auth.ErrInvalidAPIKeySurface) {
-			return nil, invalidAPIKeySurfaceError()
-		}
-		if errors.Is(err, auth.ErrInvalidAPIKeyAttribution) {
-			return nil, invalidAPIKeyAttributionError()
-		}
-		return nil, err
+		return nil, apiKeyError(err)
 	}
 
-	// A delete from another process, which marks the project before it
-	// removes its grants, may have removed them since the check above, so
-	// a key that would keep a grant on such a project is not kept.
-	if err := a.refuseGrantsOnDeleting(ctx, projectGrants); err != nil {
-		if deleteErr := a.authService.DeleteAPIKey(ctx, result.APIKey.ID); deleteErr != nil {
-			return nil, errors.Join(err, deleteErr)
-		}
-		return nil, err
+	if result.APIKey.AttributionClass == auth.APIKeyAttributionServiceAccount {
+		a.logServiceAccountCreate(ctx, keyServiceAccount(result.APIKey))
 	}
-
-	createDetails := map[string]any{
-		"key_id":            result.APIKey.ID,
-		"key_name":          result.APIKey.Name,
-		"role":              string(result.APIKey.Role),
-		"allowed_surfaces":  auth.APIKeySurfaceStrings(result.APIKey.AllowedSurfaces),
-		"attribution_class": string(result.APIKey.AttributionClass),
+	createDetails := keyAuditDetails(result.APIKey)
+	createDetails["role"] = string(result.APIKey.Role)
+	createDetails["allowed_surfaces"] = auth.APIKeySurfaceStrings(result.APIKey.AllowedSurfaces)
+	createDetails["attribution_class"] = string(result.APIKey.AttributionClass)
+	if len(namespaceGrants) > 0 {
+		createDetails["namespace_grants"] = namespaceGrants
 	}
-	if len(projectGrants) > 0 {
-		createDetails["project_grants"] = projectGrants
+	if result.APIKey.ExpiresAt != nil {
+		createDetails["expires_at"] = result.APIKey.ExpiresAt
 	}
 	a.logAudit(ctx, audit.CategoryAPIKey, "api_key_create", createDetails)
 
@@ -226,14 +194,17 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 			HTTPStatus: http.StatusBadRequest,
 		}
 	}
+	if err := readLegacyGrants(request.Body.ProjectGrants, &request.Body.NamespaceGrants); err != nil {
+		return nil, err
+	}
 
-	// While projects are on, the key's current grants decide who may change
+	// While namespaces are on, the key's current grants decide who may change
 	// it and how its workspace access is checked. The lock keeps the key as
 	// read here until the update writes it.
 	a.apiKeyWriteMu.Lock()
 	defer a.apiKeyWriteMu.Unlock()
 	var currentKey *auth.APIKey
-	if manager.projectsOn {
+	if manager.namespacesOn {
 		if currentKey, err = a.managedAPIKey(ctx, manager, request.KeyId); err != nil {
 			return nil, err
 		}
@@ -257,16 +228,16 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 		}
 		input.Role = &role
 	}
-	if manager.projectsOn && request.Body.ProjectGrants != nil {
-		projectGrants, err := manager.projectGrants(*request.Body.ProjectGrants)
+	if manager.namespacesOn && request.Body.NamespaceGrants != nil {
+		namespaceGrants, err := manager.namespaceGrants(*request.Body.NamespaceGrants)
 		if err != nil {
 			return nil, err
 		}
-		if err := a.refuseGrantsOnDeleting(ctx, projectGrants); err != nil {
+		if err := a.refuseGrantsOnDeleting(ctx, namespaceGrants); err != nil {
 			return nil, err
 		}
-		keepFallback(projectGrants, currentKey.ProjectGrants)
-		input.ProjectGrants = &projectGrants
+		keepFallback(namespaceGrants, currentKey.NamespaceGrants)
+		input.NamespaceGrants = &namespaceGrants
 	}
 	if request.Body.WorkspaceAccess != nil {
 		var roleForAccess auth.Role
@@ -280,11 +251,11 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 			}
 			roleForAccess = currentKey.Role
 		}
-		hasProjectGrants := currentKey != nil && len(currentKey.ProjectGrants) > 0
-		if input.ProjectGrants != nil {
-			hasProjectGrants = len(*input.ProjectGrants) > 0
+		hasNamespaceGrants := currentKey != nil && len(currentKey.NamespaceGrants) > 0
+		if input.NamespaceGrants != nil {
+			hasNamespaceGrants = len(*input.NamespaceGrants) > 0
 		}
-		workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, roleForAccess, request.Body.WorkspaceAccess, hasProjectGrants)
+		workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, roleForAccess, request.Body.WorkspaceAccess, hasNamespaceGrants)
 		if err != nil {
 			return nil, err
 		}
@@ -307,13 +278,14 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 	if request.Body.ServiceAccountName != nil {
 		input.ServiceAccountName = request.Body.ServiceAccountName
 	}
+	setExpiryChange(&input, request.Body.ExpiresAt)
 	if !manager.admin {
 		updated := *currentKey
 		if input.WorkspaceAccess != nil {
 			updated.WorkspaceAccess = input.WorkspaceAccess
 		}
-		if input.ProjectGrants != nil {
-			updated.ProjectGrants = *input.ProjectGrants
+		if input.NamespaceGrants != nil {
+			updated.NamespaceGrants = *input.NamespaceGrants
 		}
 		if input.AttributionClass != nil {
 			updated.AttributionClass = *input.AttributionClass
@@ -325,46 +297,19 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 			return nil, errAPIKeyNeedsAdmin
 		}
 	}
+	var accountChange accountChange
+	input.Check = manager.checkAccountChange(&accountChange, apiKeyNotFoundError(), errAPIKeyNeedsAdmin)
 
 	key, err := a.authService.UpdateAPIKey(ctx, request.KeyId, input)
+	if errors.Is(err, auth.ErrServiceAccountHasOtherKeys) {
+		// The check ran before the refusal, so it saw the account.
+		return nil, sharedAccountError(&accountChange.before)
+	}
 	if err != nil {
-		if errors.Is(err, auth.ErrAPIKeyNotFound) {
-			return nil, &Error{
-				Code:       api.ErrorCodeNotFound,
-				Message:    "API key not found",
-				HTTPStatus: http.StatusNotFound,
-			}
-		}
-		if errors.Is(err, auth.ErrAPIKeyAlreadyExists) {
-			return nil, &Error{
-				Code:       api.ErrorCodeAlreadyExists,
-				Message:    "API key with this name already exists",
-				HTTPStatus: http.StatusConflict,
-			}
-		}
-		if errors.Is(err, auth.ErrInvalidAPIKeyName) {
-			return nil, &Error{
-				Code:       api.ErrorCodeBadRequest,
-				Message:    "Invalid API key name",
-				HTTPStatus: http.StatusBadRequest,
-			}
-		}
-		if errors.Is(err, auth.ErrInvalidWorkspaceAccess) {
-			return nil, badWorkspaceAccessError(err.Error())
-		}
-		if errors.Is(err, auth.ErrInvalidProjectGrant) {
-			return nil, badProjectGrantError(err.Error())
-		}
-		if errors.Is(err, auth.ErrInvalidAPIKeySurface) {
-			return nil, invalidAPIKeySurfaceError()
-		}
-		if errors.Is(err, auth.ErrInvalidAPIKeyAttribution) {
-			return nil, invalidAPIKeyAttributionError()
-		}
-		return nil, err
+		return nil, apiKeyError(err)
 	}
 
-	updateDetails := map[string]any{"key_id": request.KeyId}
+	updateDetails := keyAuditDetails(key)
 	if input.Name != nil {
 		updateDetails["name"] = *input.Name
 	}
@@ -386,13 +331,14 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 	if input.OwnerUserID != nil {
 		updateDetails["owner_user_id"] = *input.OwnerUserID
 	}
-	if input.ServiceAccountName != nil {
-		updateDetails["service_account_name"] = *input.ServiceAccountName
+	if input.NamespaceGrants != nil {
+		updateDetails["namespace_grants"] = *input.NamespaceGrants
 	}
-	if input.ProjectGrants != nil {
-		updateDetails["project_grants"] = *input.ProjectGrants
-	}
+	auditExpiryChange(updateDetails, input, key)
 	a.logAudit(ctx, audit.CategoryAPIKey, "api_key_update", updateDetails)
+	if accountChange.seen {
+		a.logServiceAccountUpdate(ctx, &accountChange.before, &accountChange.after)
+	}
 
 	return api.UpdateAPIKey200JSONResponse{
 		ApiKey: manager.toAPIKey(key),
@@ -418,21 +364,13 @@ func (a *API) DeleteAPIKey(ctx context.Context, request api.DeleteAPIKeyRequestO
 		return nil, apiKeyNotFoundError()
 	}
 
-	err = a.authService.DeleteAPIKey(ctx, request.KeyId)
-	if err != nil {
-		if errors.Is(err, auth.ErrAPIKeyNotFound) {
-			return nil, &Error{
-				Code:       api.ErrorCodeNotFound,
-				Message:    "API key not found",
-				HTTPStatus: http.StatusNotFound,
-			}
-		}
-		return nil, err
+	if err := a.authService.DeleteAPIKey(ctx, request.KeyId); err != nil {
+		return nil, apiKeyError(err)
 	}
 
 	deleteDetails := map[string]any{"key_id": request.KeyId}
 	if targetKey != nil {
-		deleteDetails["key_name"] = targetKey.Name
+		deleteDetails = keyAuditDetails(targetKey)
 	}
 	a.logAudit(ctx, audit.CategoryAPIKey, "api_key_delete", deleteDetails)
 
@@ -467,40 +405,80 @@ func (a *API) requireAPIKeyManagement() error {
 	return nil
 }
 
-func (a *API) requireCommunityAPIKeyLimit(ctx context.Context) error {
-	if !a.isCommunityLicense() {
-		return nil
+// apiKeyError maps an API key error of the auth service to its API error.
+func apiKeyError(err error) error {
+	switch {
+	case errors.Is(err, auth.ErrAPIKeyNotFound):
+		return apiKeyNotFoundError()
+	case errors.Is(err, auth.ErrServiceAccountManaged):
+		return errServiceAccountManagedByConfig
+	case errors.Is(err, auth.ErrAPIKeyAlreadyExists):
+		return &Error{
+			Code:       api.ErrorCodeAlreadyExists,
+			Message:    "API key with this name already exists",
+			HTTPStatus: http.StatusConflict,
+		}
+	case errors.Is(err, auth.ErrInvalidAPIKeyName):
+		return &Error{
+			Code:       api.ErrorCodeBadRequest,
+			Message:    "Invalid API key name",
+			HTTPStatus: http.StatusBadRequest,
+		}
+	case errors.Is(err, auth.ErrInvalidWorkspaceAccess):
+		return badWorkspaceAccessError(err.Error())
+	case errors.Is(err, auth.ErrInvalidNamespaceGrant):
+		return badNamespaceGrantError(err.Error())
+	case errors.Is(err, auth.ErrInvalidAPIKeySurface):
+		return invalidAPIKeySurfaceError()
+	case errors.Is(err, auth.ErrInvalidAPIKeyAttribution):
+		return invalidAPIKeyAttributionError()
+	case errors.Is(err, auth.ErrInvalidAPIKeyExpiry):
+		return &Error{
+			Code:       api.ErrorCodeBadRequest,
+			Message:    "Invalid API key expiry: its UTC year must be 1 through 9999, and a new key's expiry must be in the future",
+			HTTPStatus: http.StatusBadRequest,
+		}
 	}
+	return err
+}
 
-	keys, err := a.authService.ListAPIKeys(ctx)
-	if err != nil {
-		return err
-	}
-	if len(keys) < communityAPIKeyLimit {
-		return nil
-	}
-
-	message := "Community edition supports up to 2 API keys. " +
-		"Delete an existing key or configure a license to create more."
-	if a.isFreeLicense() {
-		message = "The Free plan supports up to 2 API keys. Team and Pro remove the limit."
-	}
+// sharedAccountError is the answer to a change through /api-keys that would
+// change account, which holds other keys.
+func sharedAccountError(account *auth.ServiceAccount) *Error {
 	return &Error{
-		Code:       api.ErrorCodeForbidden,
-		Message:    message,
-		HTTPStatus: http.StatusForbidden,
+		Code: api.ErrorCodeConflict,
+		Message: fmt.Sprintf("The key belongs to service account %q (%s), which holds other keys. "+
+			"Change the account's access or name through /service-accounts/%s.", account.Name, account.ID, account.ID),
+		HTTPStatus: http.StatusConflict,
 	}
 }
 
-func (a *API) isCommunityLicense() bool {
-	if a.licenseManager == nil {
-		return true
+// setExpiryChange puts a requested change of a key's expiry into input: a
+// time sets the expiry and null removes it.
+func setExpiryChange(input *authservice.UpdateAPIKeyInput, expiresAt api.NullableTime) {
+	if expiresAt.Set {
+		input.ExpiresAt = expiresAt.Time
+		input.ClearExpiresAt = expiresAt.Time == nil
 	}
-	return !license.HasActiveLicense(a.licenseManager.Checker())
 }
 
-func (a *API) isFreeLicense() bool {
-	return a.licenseManager != nil && a.licenseManager.Checker().Claims().IsFree()
+// auditExpiryChange records the key's expiry in details when input changed
+// it, as null when it was removed.
+func auditExpiryChange(details map[string]any, input authservice.UpdateAPIKeyInput, key *auth.APIKey) {
+	if input.ExpiresAt != nil || input.ClearExpiresAt {
+		details["expires_at"] = key.ExpiresAt
+	}
+}
+
+// keyAuditDetails names key in an audit entry, and its account when it is a
+// service-account key.
+func keyAuditDetails(key *auth.APIKey) map[string]any {
+	details := map[string]any{"key_id": key.ID, "key_name": key.Name}
+	if normalized := auth.NormalizeAPIKeyMetadata(key); normalized.AttributionClass == auth.APIKeyAttributionServiceAccount {
+		details["service_account_id"] = normalized.ServiceAccountID
+		details["service_account_name"] = normalized.ServiceAccountName
+	}
+	return details
 }
 
 func invalidAPIKeySurfaceError() *Error {
@@ -534,12 +512,15 @@ func toAPIKey(key *auth.APIKey) api.APIKey {
 		OwnerUsername:            ptrOf(normalized.OwnerUsername),
 		ServiceAccountId:         ptrOf(normalized.ServiceAccountID),
 		ServiceAccountName:       ptrOf(normalized.ServiceAccountName),
+		ServiceAccountManagedBy:  ptrOf(api.ServiceAccountManager(normalized.ServiceAccountManagedBy)),
 		MigratedAsServiceAccount: ptrOf(normalized.MigratedAsServiceAccount),
 		KeyPrefix:                normalized.KeyPrefix,
 		CreatedAt:                normalized.CreatedAt,
 		UpdatedAt:                normalized.UpdatedAt,
 		CreatedBy:                normalized.CreatedBy,
 		LastUsedAt:               normalized.LastUsedAt,
+		ExpiresAt:                normalized.ExpiresAt,
+		Expired:                  new(normalized.Expired(time.Now())),
 	}
 }
 

@@ -1,10 +1,11 @@
+harnesses:
+  my-cli:
+    binary: my-agent
 steps:
   - id: review
     action: agent.run
     with:
-      provider: claude
-      connection: anthropic-main
-      model: claude-sonnet-4-6
+      provider: my-cli
       prompt: hi
       mcp_servers:
         - name: docs

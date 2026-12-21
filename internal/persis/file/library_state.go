@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package file
@@ -12,7 +12,7 @@ import (
 
 // scopedStateStore keeps each state scope in the store of what namespaces
 // it: scope dag in the step's DAG's, scope root_dag in the root run's DAG's,
-// and global and custom state in the project's.
+// and global and custom state in the namespace's.
 type scopedStateStore struct {
 	dag     dagrun.StateStore
 	rootDAG dagrun.StateStore

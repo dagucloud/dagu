@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package intg_test
@@ -465,17 +465,18 @@ steps:
 		dag.AssertLatestStatus(t, ir.Succeeded)
 		// Premium branch executed
 		dag.AssertOutputs(t, map[string]any{
-			"P1": "Premium-1",
-			"P2": "Premium-2 with Premium-1",
+			"P1":    "Premium-1",
+			"P2":    "Premium-2 with Premium-1",
+			"FINAL": "Premium-3 with Premium-2 with Premium-1",
 		})
 
-		// Verify standard branch was skipped
+		// Verify the whole standard branch was skipped
 		status := agent.Status(agent.Context)
 		for _, node := range status.Nodes {
 			switch node.Step.Name {
 			case "router", "premium_step1", "premium_step2", "premium_step3":
 				require.Equal(t, ir.NodeSucceeded, node.Status, "%s should succeed", node.Step.Name)
-			case "standard_step1":
+			case "standard_step1", "standard_step2":
 				require.Equal(t, ir.NodeSkipped, node.Status, "%s should be skipped", node.Step.Name)
 			}
 		}

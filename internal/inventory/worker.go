@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package inventory
@@ -41,7 +41,7 @@ type WorkerNode struct {
 }
 
 // WorkerNodeStore keeps the worker nodes of an installation, which every
-// project shares. Names are compared without case.
+// namespace shares. Names are compared without case.
 type WorkerNodeStore interface {
 	// List returns every worker node, in name order.
 	List(ctx context.Context) ([]WorkerNode, error)
@@ -77,27 +77,27 @@ func IsNodeName(name string) bool {
 	return nodeNameError(name) == nil && !strings.EqualFold(name, daguHostWorkerID)
 }
 
-// ProjectNodes reads a project's nodes: the nodes of its inventories and the
-// worker nodes, which every project shares (RFC 012 §Selecting nodes).
-type ProjectNodes struct {
+// NamespaceNodes reads a namespace's nodes: the nodes of its inventories and the
+// worker nodes, which every namespace shares (RFC 012 §Selecting nodes).
+type NamespaceNodes struct {
 	inventories nodeLister
 	workers     WorkerNodeStore
 }
 
-// nodeLister lists the nodes of a project's inventories, as Store does.
+// nodeLister lists the nodes of a namespace's inventories, as Store does.
 type nodeLister interface {
 	Nodes(ctx context.Context) ([]ResolvedNode, error)
 }
 
-// NewProjectNodes returns the nodes of inventories, which lists them as
+// NewNamespaceNodes returns the nodes of inventories, which lists them as
 // Store.Nodes does, and of workers. A nil workers holds no worker nodes.
-func NewProjectNodes(inventories nodeLister, workers WorkerNodeStore) ProjectNodes {
-	return ProjectNodes{inventories: inventories, workers: workers}
+func NewNamespaceNodes(inventories nodeLister, workers WorkerNodeStore) NamespaceNodes {
+	return NamespaceNodes{inventories: inventories, workers: workers}
 }
 
 // Nodes returns every node in name order. A worker whose ID names an
 // inventory node is not a node (SplitWorkers).
-func (p ProjectNodes) Nodes(ctx context.Context) ([]ResolvedNode, error) {
+func (p NamespaceNodes) Nodes(ctx context.Context) ([]ResolvedNode, error) {
 	nodes, err := p.inventories.Nodes(ctx)
 	if err != nil || p.workers == nil {
 		return nodes, err
@@ -110,7 +110,7 @@ func (p ProjectNodes) Nodes(ctx context.Context) ([]ResolvedNode, error) {
 }
 
 // Select returns the nodes a selector matches, in name order.
-func (p ProjectNodes) Select(ctx context.Context, selector string) ([]ResolvedNode, error) {
+func (p NamespaceNodes) Select(ctx context.Context, selector string) ([]ResolvedNode, error) {
 	filters, err := ParseSelector(selector)
 	if err != nil {
 		return nil, err
@@ -125,7 +125,7 @@ func (p ProjectNodes) Select(ctx context.Context, selector string) ([]ResolvedNo
 // Named returns the nodes names names, compared without case, and each node
 // they connect through, in name order. A name of no node is left out. The
 // worker nodes are read only when a name is no inventory node's.
-func (p ProjectNodes) Named(ctx context.Context, names []string) ([]ResolvedNode, error) {
+func (p NamespaceNodes) Named(ctx context.Context, names []string) ([]ResolvedNode, error) {
 	nodes, err := p.inventories.Nodes(ctx)
 	if err != nil {
 		return nil, err

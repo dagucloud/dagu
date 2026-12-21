@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package trustedproxyprovision provisions users through proxy authentication.
@@ -58,9 +58,9 @@ type Service struct {
 	autoSignup      bool
 	requireMapping  bool
 	skipOrgRoleSync bool
-	// projects reports that the mapper selects project grants, which login
+	// namespaces reports that the mapper selects namespace grants, which login
 	// then stores on the user.
-	projects        bool
+	namespaces      bool
 	mapper          *authmapping.Mapper
 	workspaceExists func(context.Context, string) (bool, error)
 	logger          *slog.Logger
@@ -89,7 +89,7 @@ func New(userStore auth.UserStore, config Config) (*Service, error) {
 		autoSignup:      config.AutoSignup,
 		requireMapping:  config.RoleMapping.Strict,
 		skipOrgRoleSync: config.SkipOrgRoleSync,
-		projects:        config.RoleMapping.Projects != nil,
+		namespaces:      config.RoleMapping.Namespaces != nil,
 		mapper:          mapper,
 		workspaceExists: config.WorkspaceExists,
 		logger:          slog.Default().With(slog.String("service", "trustedproxyprovision")),
@@ -169,11 +169,11 @@ func (s *Service) processExisting(ctx context.Context, user *auth.User, groups [
 		return nil, false, err
 	}
 
-	var projectGrants *[]auth.ProjectGrant
-	if s.projects {
-		projectGrants = &mapping.ProjectGrants
+	var namespaceGrants *[]auth.NamespaceGrant
+	if s.namespaces {
+		namespaceGrants = &mapping.NamespaceGrants
 	}
-	syncResult, err := s.userStore.SyncAuthorization(ctx, user.ID, mapping.Role, mapping.WorkspaceAccess, projectGrants)
+	syncResult, err := s.userStore.SyncAuthorization(ctx, user.ID, mapping.Role, mapping.WorkspaceAccess, namespaceGrants)
 	if errors.Is(err, auth.ErrUserDisabled) {
 		return nil, false, authservice.ErrUserDisabled
 	}
@@ -191,6 +191,9 @@ func (s *Service) processExisting(ctx context.Context, user *auth.User, groups [
 			slog.Int("mapping_match_count", mapping.MatchCount))
 		return updated, false, nil
 	}
+	if syncResult.PreviousRole.IsAdmin() && !updated.Role.IsAdmin() {
+		s.warnIfNoEnabledAdmin(ctx)
+	}
 
 	attrs := []any{
 		slog.String("user_id", updated.ID),
@@ -201,10 +204,10 @@ func (s *Service) processExisting(ctx context.Context, user *auth.User, groups [
 		slog.Int("group_count", len(groups)),
 		slog.Int("mapping_match_count", mapping.MatchCount),
 	}
-	if s.projects {
+	if s.namespaces {
 		attrs = append(attrs,
-			slog.Any("old_project_grants", syncResult.PreviousProjectGrants),
-			slog.Any("new_project_grants", updated.ProjectGrants))
+			slog.Any("old_namespace_grants", syncResult.PreviousNamespaceGrants),
+			slog.Any("new_namespace_grants", updated.NamespaceGrants))
 	}
 	s.logger.Info("proxy user authorization updated", attrs...)
 	return updated, false, nil
@@ -224,7 +227,7 @@ func (s *Service) createUser(
 			PasswordHash:       "",
 			Role:               mapping.Role,
 			WorkspaceAccess:    auth.CloneWorkspaceAccess(mapping.WorkspaceAccess),
-			ProjectGrants:      mapping.ProjectGrants,
+			NamespaceGrants:    mapping.NamespaceGrants,
 			CreatedAt:          now,
 			UpdatedAt:          now,
 			AuthProvider:       auth.AuthProviderProxy,
@@ -239,8 +242,8 @@ func (s *Service) createUser(
 				slog.Int("group_count", len(groups)),
 				slog.Int("mapping_match_count", mapping.MatchCount),
 			}
-			if s.projects {
-				attrs = append(attrs, slog.Any("project_grants", user.ProjectGrants))
+			if s.namespaces {
+				attrs = append(attrs, slog.Any("namespace_grants", user.NamespaceGrants))
 			}
 			s.logger.Info("proxy user created", attrs...)
 			return user, true, nil
@@ -269,8 +272,8 @@ func (s *Service) mapAccess(ctx context.Context, groups []string) (authmapping.R
 		return authmapping.Result{}, fmt.Errorf("map proxy authorization: %w", err)
 	}
 	s.warnForDormantGrants(ctx, result.WorkspaceAccess)
-	for _, name := range result.UnknownProjects {
-		s.logger.Warn("proxy project grant references a nonexistent project", slog.String("project", name))
+	for _, name := range result.UnknownNamespaces {
+		s.logger.Warn("proxy namespace grant references a nonexistent namespace", slog.String("namespace", name))
 	}
 	return result, nil
 }
@@ -359,4 +362,21 @@ func canonicalWorkspaceAccess(access *auth.WorkspaceAccess) auth.WorkspaceAccess
 		return strings.Compare(string(left.Role), string(right.Role))
 	})
 	return normalized
+}
+
+// warnIfNoEnabledAdmin warns when a login sync has left no enabled admin.
+// The provider decides synced roles, so the sync stands; mapping someone to
+// admin in the provider, or an admin API key, restores one.
+func (s *Service) warnIfNoEnabledAdmin(ctx context.Context) {
+	users, err := s.userStore.List(ctx)
+	if err != nil {
+		s.logger.Warn("Could not check for an enabled admin after a role sync", slog.String("error", err.Error()))
+		return
+	}
+	for _, user := range users {
+		if user.Role.IsAdmin() && !user.IsDisabled {
+			return
+		}
+	}
+	s.logger.Warn("No enabled admin remains: a login sync removed the admin role from the last enabled admin")
 }

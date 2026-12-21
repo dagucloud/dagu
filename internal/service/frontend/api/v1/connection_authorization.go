@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -199,7 +199,6 @@ func (a *API) confirmAuthorization(ctx context.Context, conn *connection.Connect
 // the account they signed in, and returns conn as the API shows it. The
 // entry is written even when conn cannot be read back.
 func (a *API) auditConfirm(ctx context.Context, conn *connection.Connection) (api.Connection, error) {
-	a.attentionChanged()
 	resp, err := a.connectionResponse(ctx, conn)
 	details := connectionAuditKey(conn)
 	details["account"] = valueOf(resp.Account)
@@ -442,9 +441,9 @@ func connectError(err error) error {
 
 // workspaceFlag returns the CLI's --workspace flag for ws, or "" for the
 // connections of DAGs without a workspace label, the CLI's default, and
-// for those of the API's project, which take no workspace.
+// for those of the API's namespace, which take no workspace.
 func (a *API) workspaceFlag(ws string) string {
-	if ws == secretpkg.GlobalWorkspace || (ws != "" && ws == a.connectionProject()) {
+	if ws == secretpkg.GlobalWorkspace || (ws != "" && ws == a.connectionNamespace()) {
 		return ""
 	}
 	return " --workspace " + ws

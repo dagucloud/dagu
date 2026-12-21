@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -137,4 +137,36 @@ func TestProjectDAGOutputsCaptured(t *testing.T) {
 	encoded, err := json.Marshal(ProjectDAGOutputs(dag, status))
 	require.NoError(t, err)
 	require.JSONEq(t, `{"report":{"ok":true},"count":3}`, string(encoded))
+}
+
+func TestIsStringDAGOutput(t *testing.T) {
+	t.Parallel()
+
+	capture := StepDeclaredOutputSourceCapture
+	decls := []StepOutputDeclaration{
+		{Name: "untyped"},
+		{Name: "text", Type: StepDeclaredOutputTypeString},
+		{Name: "doc", Type: StepDeclaredOutputTypeJSON},
+		{Name: "reply", Type: StepDeclaredOutputTypeString, Source: capture},
+		{Name: "count", Type: StepDeclaredOutputTypeJSON, Source: capture},
+		{Name: "written", Source: capture},
+		{Name: "report", Path: "out/report.md"},
+	}
+	dag := &DAG{
+		Outputs: map[string]DAGOutput{"undeclared": {Step: "sub", Output: "n"}},
+		Steps:   []Step{{ID: "s", Outputs: decls}, {ID: "sub"}},
+	}
+	for _, decl := range decls {
+		dag.Outputs[decl.Name] = DAGOutput{Step: "s", Output: decl.Name}
+	}
+
+	// A captured output with no type, such as a value of outputs.write, may hold
+	// any JSON value, so only a captured output typed string counts.
+	want := map[string]bool{
+		"untyped": true, "text": true, "reply": true,
+		"doc": false, "count": false, "written": false, "report": false, "undeclared": false, "unknown": false,
+	}
+	for name, isString := range want {
+		require.Equal(t, isString, IsStringDAGOutput(dag, name), name)
+	}
 }

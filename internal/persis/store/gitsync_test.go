@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store_test
@@ -82,12 +82,26 @@ func TestGitSyncStoreOtherKey(t *testing.T) {
 	assert.Empty(t, got.Auth.Token)
 }
 
+// Without the key, settings without credentials still save, and stored
+// credentials, which cannot be read, are kept: no save replaces them.
 func TestGitSyncStoreWithoutKey(t *testing.T) {
 	t.Parallel()
-	s := store.NewGitSyncStore(file.NewCollection(t.TempDir()), nil)
+	dir := t.TempDir()
+	s := store.NewGitSyncStore(file.NewCollection(dir), nil)
 	err := s.Save(t.Context(), &gitsync.Config{Enabled: true, Auth: gitsync.AuthConfig{Type: gitsync.AuthTypeToken, Token: "t"}})
 	require.Error(t, err)
 	require.NoError(t, s.Save(t.Context(), &gitsync.Config{Enabled: true, Repository: "github.com/acme/dags"}))
+
+	keyed := store.NewGitSyncStore(file.NewCollection(dir), newTestEncryptor(t))
+	require.NoError(t, keyed.Save(t.Context(), &gitsync.Config{
+		Enabled: true, Repository: "github.com/acme/dags",
+		Auth: gitsync.AuthConfig{Type: gitsync.AuthTypeToken, Token: "secret"},
+	}))
+	require.Error(t, s.Save(t.Context(), &gitsync.Config{Repository: "github.com/acme/dags", Auth: gitsync.AuthConfig{Type: gitsync.AuthTypeToken}}))
+	got, err := keyed.Get(t.Context())
+	require.NoError(t, err)
+	assert.True(t, got.Enabled)
+	assert.Equal(t, "secret", got.Auth.Token)
 }
 
 // A repository URL that carries credentials is refused, since the URL is

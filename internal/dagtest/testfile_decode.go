@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagtest
@@ -36,7 +36,19 @@ type caseSpec struct {
 	mocks        []mockEntry
 	defaultMock  *mockSpec
 	real         []string
+	children     []childEntry
 	expect       expectSpec
+}
+
+// childEntry is the child mocks and real of the calling step key as written.
+type childEntry struct {
+	key  string
+	spec childSpec
+}
+
+type childSpec struct {
+	mocks []mockEntry
+	real  []string
 }
 
 // entry is one name and its scalar's text as written.
@@ -317,6 +329,8 @@ func (d *decoder) caseSpec(n *yaml.Node, path string) caseSpec {
 			c.defaultMock = &mock
 		case "real":
 			c.real = d.strs(fd.value, fd.path)
+		case "children":
+			c.children = d.children(fd.value, fd.path)
 		case "expect":
 			hasExpect = true
 			c.expect = d.expect(fd.value, fd.path)
@@ -328,6 +342,30 @@ func (d *decoder) caseSpec(n *yaml.Node, path string) caseSpec {
 		d.failField(join(path, "expect"), "is required")
 	}
 	return c
+}
+
+func (d *decoder) children(n *yaml.Node, path string) []childEntry {
+	var out []childEntry
+	for _, fd := range d.fields(n, path) {
+		if fd.key == "" {
+			d.failField(path, "must not have an empty key")
+			continue
+		}
+		c := childEntry{key: fd.key}
+		spec := &c.spec
+		for _, f := range d.fields(fd.value, fd.path) {
+			switch f.key {
+			case "mocks":
+				spec.mocks = d.mocks(f.value, f.path)
+			case "real":
+				spec.real = d.strs(f.value, f.path)
+			default:
+				d.unknown(f)
+			}
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 func (d *decoder) mocks(n *yaml.Node, path string) []mockEntry {

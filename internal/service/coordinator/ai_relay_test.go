@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator_test
@@ -64,12 +64,10 @@ const (
 // OAuth2 connection. Its harness.run steps use anthropic-main and
 // openai-team, which serves openai-chat and openai-responses at the same
 // provider: review with claude, and pi in its fallback; draft with opencode;
-// code with codex; and reference, whose provider is a reference, takes
-// openai-team from the DAG's llm. Its local DAG handlers has a claude step
-// onExit and an exit handler, also named onExit, whose provider is a
-// reference, both on mixed, which serves anthropic-messages and
-// openai-chat. The attempt was dispatched with the claim token claim-1 and
-// accepted with the worker certificate cert-a.
+// and code with codex. Its local DAG handlers has a claude step onExit and
+// an exit handler, also named onExit, of claude too, both on mixed, which
+// serves anthropic-messages and openai-chat. The attempt was dispatched with
+// the claim token claim-1 and accepted with the worker certificate cert-a.
 type relayRun struct {
 	handler  *coordinator.Handler
 	relays   coordinator.ModelRelayClient
@@ -86,7 +84,7 @@ type relayRun struct {
 // relayOptions change the run of a test.
 type relayOptions struct {
 	limits         aigateway.Limits
-	project        dispatch.ProjectScope
+	namespace      dispatch.NamespaceScope
 	runStatus      ir.Status
 	stepStatus     ir.NodeStatus
 	connectionsOff bool
@@ -99,6 +97,11 @@ type relayOptions struct {
 	// refuseLocalURLs keeps the refusal of a base URL on the coordinator's
 	// host, where the fake provider listens.
 	refuseLocalURLs bool
+	// inherited adds the step inherit, of codex with no connection of its
+	// own, and the step fetch, which runs fetched-child of the DAG
+	// repository, whose step review, of claude, names no connection either
+	// and whose llm.connection is anthropic-main.
+	inherited bool
 }
 
 // fakeProvider is an Anthropic provider that records the key of each request
@@ -218,8 +221,8 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 	chat := func(name, conn string) ir.Step {
 		return ir.Step{Name: name, ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeChat}, LLM: &ir.LLMConfig{Connection: conn, Model: "claude-sonnet-4-6"}}
 	}
-	harness := func(name string, untrusted bool, config map[string]any) ir.Step {
-		return ir.Step{Name: name, Untrusted: untrusted, ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: config}}
+	harness := func(name string, config map[string]any) ir.Step {
+		return ir.Step{Name: name, ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: config}}
 	}
 	ops := ir.NewLabels([]string{"workspace=ops"})
 	dag := &ir.DAG{
@@ -227,34 +230,52 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 		Labels: ops,
 		LLM:    &ir.LLMConfig{Connection: "openai-team", Model: "gpt-5"},
 		// The load declares the connection of each attempt of a CLI with an
-		// adapter, and none of a provider that is a reference.
+		// adapter.
 		Connections: []ir.ConnectionRef{
-			{Name: "anthropic-main", Consumers: []string{connection.ConsumerChatCompletion, connection.ConsumerClaude}},
-			{Name: "openai-team", Consumers: []string{connection.ConsumerPi, connection.ConsumerOpenCode, connection.ConsumerCodex}},
+			{Name: "anthropic-main", Consumers: []string{connection.ChatCompletion.Name, "claude"}},
+			{Name: "openai-team", Consumers: []string{"pi", "opencode", "codex"}},
 		},
 		Steps: []ir.Step{
 			chat("ask", "anthropic-main"), chat("plain", ""), chat("other", "elsewhere"), chat("oauth", "work"),
-			harness("review", false, map[string]any{
+			harness("review", map[string]any{
 				"provider": "claude", "connection": "anthropic-main", "model": "claude-sonnet-4-6",
 				"fallback": []any{map[string]any{"provider": "pi", "connection": "openai-team", "model": "gpt-5"}},
 			}),
-			harness("draft", false, map[string]any{"provider": "opencode", "connection": "openai-team", "model": "gpt-5"}),
-			harness("code", false, map[string]any{"provider": "codex", "connection": "openai-team", "model": "gpt-5"}),
-			harness("reference", true, map[string]any{"provider": "${CLI}"}),
+			harness("draft", map[string]any{"provider": "opencode", "connection": "openai-team", "model": "gpt-5"}),
+			harness("code", map[string]any{"provider": "codex", "connection": "openai-team", "model": "gpt-5"}),
 		},
 		LocalDAGs: map[string]*ir.DAG{
 			"child": {Name: "child", Labels: ops, Steps: []ir.Step{chat("ask", "anthropic-main")}},
 			"handlers": {
 				Name: "handlers", Labels: ops,
 				LLM:         &ir.LLMConfig{Connection: "mixed", Model: "claude-sonnet-4-6"},
-				Connections: []ir.ConnectionRef{{Name: "mixed", Consumers: []string{connection.ConsumerClaude}}},
-				Steps:       []ir.Step{harness("onExit", false, map[string]any{"provider": "claude", "connection": "mixed"})},
-				HandlerOn:   ir.HandlerOn{Exit: new(harness("onExit", true, map[string]any{"provider": "${CLI}"}))},
+				Connections: []ir.ConnectionRef{{Name: "mixed", Consumers: []string{"claude"}}},
+				Steps:       []ir.Step{harness("onExit", map[string]any{"provider": "claude", "connection": "mixed"})},
+				HandlerOn:   ir.HandlerOn{Exit: new(harness("onExit", map[string]any{"provider": "claude", "connection": "mixed"}))},
 			},
 		},
 	}
 	if opts.agent {
 		dag.Type = ir.TypeAgent
+	}
+	var dagRepository *persis.DAGRepository
+	if opts.inherited {
+		// The load declares llm.connection for each CLI that can take it,
+		// whatever the policy of the process.
+		dag.InheritedConnections = []ir.ConnectionRef{{Name: "openai-team", Consumers: []string{"codex"}}}
+		dag.Steps = append(dag.Steps,
+			harness("inherit", map[string]any{"provider": "codex"}),
+			ir.Step{Name: "fetch", SubDAG: &ir.SubDAG{Name: "fetched-child"}})
+		dagRepository = runtestutil.NewFileDAGRepository(filepath.Join(t.TempDir(), "dags"))
+		require.NoError(t, dagRepository.Create(ctx, "fetched-child", []byte(`
+name: fetched-child
+labels: [workspace=ops]
+llm: {connection: anthropic-main, model: claude-sonnet-4-6}
+steps:
+  - name: review
+    action: harness.run
+    with: {provider: claude, prompt: Review.}
+`)))
 	}
 	now := time.Now().UTC()
 	repo := runtestutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
@@ -279,7 +300,7 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 		AttemptKey: attemptKey, AttemptID: attempt.ID(), WorkerID: "worker-1",
 		DAGRun:     ir.DAGRunRef{Name: dag.Name, ID: "run-1"},
 		Root:       ir.DAGRunRef{Name: dag.Name, ID: "run-1"},
-		ClaimToken: "claim-1", CertificateID: "cert-a", Project: opts.project,
+		ClaimToken: "claim-1", CertificateID: "cert-a", Namespace: opts.namespace,
 		ClaimedAt: now.UnixMilli(), LastHeartbeatAt: now.UnixMilli(),
 	}))
 	handlerLeases := leases
@@ -304,6 +325,7 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 		ConnectionTokens:    keys,
 		ConnectionsEnabled:  !opts.connectionsOff,
 		ModelGateway:        gateway,
+		DAGRepository:       dagRepository,
 		DAGRunRepository:    repo,
 		DAGRunLeaseStore:    handlerLeases,
 		StaleLeaseThreshold: time.Minute,
@@ -563,10 +585,10 @@ func TestModelRelayIdentity(t *testing.T) {
 			reason:  aigateway.ReasonConnectionForbidden,
 			message: `the step "ask" has the final status`,
 		},
-		"non-default project": {
-			opts:    relayOptions{project: dispatch.ProjectScope{ID: "team"}},
+		"non-default namespace": {
+			opts:    relayOptions{namespace: dispatch.NamespaceScope{ID: "team"}},
 			reason:  aigateway.ReasonConnectionForbidden,
-			message: "a project other than the default one",
+			message: "a namespace other than the default one",
 		},
 		"connections off": {
 			opts:    relayOptions{connectionsOff: true},
@@ -588,10 +610,10 @@ func TestModelRelayIdentity(t *testing.T) {
 			reason:  aigateway.ReasonConnectionForbidden,
 			message: `the step "plain" does not name the connection "anthropic-main"`,
 		},
-		"connection of another project": {
+		"connection of another namespace": {
 			change:  func(c *relayCall) { c.step, c.connection = "other", "elsewhere" },
 			reason:  aigateway.ReasonConnectionUnknown,
-			message: `connection "elsewhere" does not resolve in the run's project`,
+			message: `connection "elsewhere" does not resolve in the run's namespace`,
 		},
 		"connection that is not a model connection": {
 			change:  func(c *relayCall) { c.step, c.connection = "oauth", "work" },
@@ -642,9 +664,7 @@ func TestModelRelayIdentity(t *testing.T) {
 
 // A harness.run step passes the checks 5 and 7 with the connection of each
 // of its attempts, own or of a fallback entry, in the protocol that the CLI
-// of that attempt chooses, and an attempt whose provider is a reference
-// with the connection it takes from llm in any protocol that the
-// connection serves (Spec 094 "Identity Checks", "Open Items").
+// of that attempt chooses (Spec 094 "Identity Checks").
 func TestModelRelayHarness(t *testing.T) {
 	t.Parallel()
 	anthropic, openAIChat, responses := connection.ProtocolAnthropicMessages, connection.ProtocolOpenAIChat, connection.ProtocolOpenAIResponses
@@ -671,21 +691,12 @@ func TestModelRelayHarness(t *testing.T) {
 			step: "code", connection: "openai-team", protocol: openAIChat,
 			reason: aigateway.ReasonProtocolMismatch, message: `the step "code" does not use connection "openai-team" in openai-chat`,
 		},
-		"reference": {step: "reference", connection: "openai-team", protocol: openAIChat},
-		"reference in a protocol the connection does not serve": {
-			step: "reference", connection: "openai-team", protocol: anthropic,
-			reason: aigateway.ReasonProtocolMismatch, message: `the step "reference" does not use connection "openai-team" in anthropic-messages`,
-		},
 		// The request may come from either step named onExit, so it uses
 		// only a protocol that both choose: claude's.
 		"steps of one name": {dag: "handlers", step: "onExit", connection: "mixed", protocol: anthropic},
-		"steps of one name in a protocol only one of them takes": {
+		"steps of one name in a protocol neither takes": {
 			dag: "handlers", step: "onExit", connection: "mixed", protocol: openAIChat,
 			reason: aigateway.ReasonProtocolMismatch, message: `the step "onExit" does not use connection "mixed" in openai-chat`,
-		},
-		"reference with a connection it does not take": {
-			step: "reference", connection: "anthropic-main", protocol: anthropic,
-			reason: aigateway.ReasonConnectionForbidden, message: `the step "reference" does not name the connection "anthropic-main"`,
 		},
 	}
 	for name, tt := range tests {
@@ -697,13 +708,11 @@ func TestModelRelayHarness(t *testing.T) {
 			if tt.dag != "" {
 				call.dag = tt.dag
 			}
-			switch tt.protocol {
-			case connection.ProtocolAnthropicMessages:
-			case connection.ProtocolOpenAIChat:
-				call.path = "/chat/completions"
-			case connection.ProtocolOpenAIResponses:
-				call.path = "/responses"
-			}
+			call.path = map[connection.Protocol]string{
+				connection.ProtocolAnthropicMessages: "/v1/messages",
+				connection.ProtocolOpenAIChat:        "/chat/completions",
+				connection.ProtocolOpenAIResponses:   "/responses",
+			}[tt.protocol]
 			client := run.worker(call)
 			resp := client.post(t, t.Context(), call)
 			defer func() { _ = resp.Body.Close() }()
@@ -721,15 +730,48 @@ func TestModelRelayHarness(t *testing.T) {
 	}
 }
 
+// A CLI step that names no connection passes the checks 5 and 7 with
+// llm.connection of its DAG, which it takes under ai.require_connections
+// of the worker that runs it, also in a child that the coordinator fetches
+// and loads with no configuration (Spec 093 "Keys").
+func TestModelRelayInheritedConnection(t *testing.T) {
+	t.Parallel()
+	tests := map[string]struct {
+		dag, step, connection, path string
+		protocol                    connection.Protocol
+	}{
+		"own DAG": {step: "inherit", connection: "openai-team", path: "/responses", protocol: connection.ProtocolOpenAIResponses},
+		"fetched child": {
+			dag: "fetched-child", step: "review", connection: "anthropic-main", path: "/v1/messages",
+			protocol: connection.ProtocolAnthropicMessages,
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run := newRelayRun(t, relayOptions{inherited: true})
+			call := run.call()
+			call.step, call.connection, call.protocol, call.path = tt.step, tt.connection, tt.protocol, tt.path
+			if tt.dag != "" {
+				call.dag = tt.dag
+			}
+			resp := run.worker(call).post(t, t.Context(), call)
+			defer func() { _ = resp.Body.Close() }()
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+			assert.Equal(t, []string{"POST " + call.path + " " + relayKey}, run.provider.requests())
+		})
+	}
+}
+
 // The audit line of a refusal has the run ID once the checks 1 to 3 have
 // identified the run, and none before that.
 func TestModelRelayRefusalAudit(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct {
-		change  func(*relayCall)
-		reason  aigateway.Reason
-		runID   bool
-		project bool
+		change    func(*relayCall)
+		reason    aigateway.Reason
+		runID     bool
+		namespace bool
 	}{
 		"wrong claim token": {
 			change: func(c *relayCall) { c.claimToken = "claim-2" },
@@ -739,14 +781,14 @@ func TestModelRelayRefusalAudit(t *testing.T) {
 			change: func(c *relayCall) { c.step = "missing" },
 			reason: aigateway.ReasonConnectionForbidden, runID: true,
 		},
-		// The connection has resolved, so the line names its project.
+		// The connection has resolved, so the line names its namespace.
 		"connection that is not a model connection": {
 			change: func(c *relayCall) { c.step, c.connection = "oauth", "work" },
-			reason: aigateway.ReasonConnectionUnknown, runID: true, project: true,
+			reason: aigateway.ReasonConnectionUnknown, runID: true, namespace: true,
 		},
 		"protocol mismatch": {
 			change: func(c *relayCall) { c.protocol = connection.ProtocolOpenAIChat },
-			reason: aigateway.ReasonProtocolMismatch, runID: true, project: true,
+			reason: aigateway.ReasonProtocolMismatch, runID: true, namespace: true,
 		},
 	}
 	for name, tt := range tests {
@@ -761,7 +803,7 @@ func TestModelRelayRefusalAudit(t *testing.T) {
 			line := run.log.String()
 			require.Contains(t, line, "reason="+string(tt.reason))
 			assert.Equal(t, tt.runID, strings.Contains(line, "run_id=run-1"), line)
-			assert.Equal(t, tt.project, strings.Contains(line, "project="), line)
+			assert.Equal(t, tt.namespace, strings.Contains(line, "project="), line)
 		})
 	}
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package mcp
@@ -38,8 +38,8 @@ func (svc *Service) dagNameSuggestions(ctx context.Context, name string) []strin
 		return nil
 	}
 	list := svc.apiIn(ctx).GetDAGsListDataIncludingAltDirs
-	if svc.projectsEnabled() {
-		// The names a call in the project can reach, as its DAG list.
+	if svc.namespacesEnabled() {
+		// The names a call in the namespace can reach, as its DAG list.
 		list = svc.apiIn(ctx).GetDAGsListData
 	}
 	raw, err := list(ctx, "perPage="+strconv.Itoa(dagNameSuggestionScan))

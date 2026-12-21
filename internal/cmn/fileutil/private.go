@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package fileutil
@@ -22,6 +22,13 @@ func MkdirPrivate(dir string) error {
 	if err := MkdirAll(dir, privateDirMode); err != nil {
 		return err
 	}
+	return RestrictToOwner(dir)
+}
+
+// RestrictToOwner makes the existing directory dir usable by its owner only,
+// as MkdirPrivate does, and creates nothing. It fails with an error that
+// wraps fs.ErrNotExist when dir is missing.
+func RestrictToOwner(dir string) error {
 	if err := restrictToOwner(dir); err != nil {
 		// A path error keeps the path apart from the cause, so a caller
 		// can report the cause alone.

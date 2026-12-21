@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator_test
@@ -365,7 +365,7 @@ func (s *claimReleaseStore) ListBundleDigests(context.Context) ([]string, error)
 	return nil, nil
 }
 
-func (s *claimReleaseStore) CountOutstandingByQueue(context.Context, dispatch.ProjectScope, string, time.Duration) (int, error) {
+func (s *claimReleaseStore) CountOutstandingByQueue(context.Context, dispatch.NamespaceScope, string, time.Duration) (int, error) {
 	return 0, nil
 }
 
@@ -377,9 +377,11 @@ func (s *claimReleaseStore) HasOutstandingAttemptUncached(context.Context, strin
 	return false, nil
 }
 
-func (*claimReleaseStore) ProjectTask(context.Context, string) (*dispatch.DispatchTask, error) {
+func (*claimReleaseStore) NamespaceTask(context.Context, string) (*dispatch.DispatchTask, error) {
 	return nil, nil
 }
+
+func (*claimReleaseStore) NotifyLeaseRelease() {}
 
 func (s *claimReleaseStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
@@ -435,7 +437,7 @@ func (s *pollingDispatchStore) ListBundleDigests(context.Context) ([]string, err
 	return nil, nil
 }
 
-func (s *pollingDispatchStore) CountOutstandingByQueue(context.Context, dispatch.ProjectScope, string, time.Duration) (int, error) {
+func (s *pollingDispatchStore) CountOutstandingByQueue(context.Context, dispatch.NamespaceScope, string, time.Duration) (int, error) {
 	return 0, nil
 }
 
@@ -447,9 +449,11 @@ func (s *pollingDispatchStore) HasOutstandingAttemptUncached(context.Context, st
 	return false, nil
 }
 
-func (*pollingDispatchStore) ProjectTask(context.Context, string) (*dispatch.DispatchTask, error) {
+func (*pollingDispatchStore) NamespaceTask(context.Context, string) (*dispatch.DispatchTask, error) {
 	return nil, nil
 }
+
+func (*pollingDispatchStore) NotifyLeaseRelease() {}
 
 func (s *pollingDispatchStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil

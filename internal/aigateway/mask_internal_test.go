@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package aigateway
@@ -85,6 +85,13 @@ func TestMaskForms(t *testing.T) {
 			[]string{`sk-end\`},
 			`{"text":"sk-end\\"}`,
 			`{"text":"` + stars(`sk-end\\`) + `"}`,
+		},
+		// A character matches in any letter case and percent-encoded, with
+		// hex digits in any case.
+		"percent and letter case": {
+			[]string{"/gw/tok"},
+			`at %2fGW%2Ftok and /gw/TOK`,
+			`at ` + stars(`%2fGW%2Ftok`) + ` and ` + stars(`/gw/TOK`),
 		},
 		// A control character matches its JSON short escape.
 		"short escape": {

@@ -1,11 +1,10 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dag
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -224,6 +223,9 @@ func (e *enqueueExecutor) enqueueOne(ctx context.Context, runParams executor.Run
 	if err := validateSubDAG(child.DAG, target, nil); err != nil {
 		return enqueueRunOutput{}, err
 	}
+	if err := child.DAG.DisabledError(); err != nil {
+		return enqueueRunOutput{}, err
+	}
 
 	dagCopy, err := spec.ResolveRuntimeParams(ctx, child.DAG, runParams.Params, spec.ResolveRuntimeParamsOptions{
 		BaseConfig:    config.GetConfig(ctx).Paths.BaseConfig,
@@ -308,7 +310,7 @@ func (e *enqueueExecutor) writeOutput(outputs []enqueueRunOutput, parallel bool)
 		payload = summary
 	}
 
-	data, err := json.MarshalIndent(payload, "", "  ")
+	data, err := marshalOutput(payload)
 	if err != nil {
 		return fmt.Errorf("failed to marshal enqueue output: %w", err)
 	}

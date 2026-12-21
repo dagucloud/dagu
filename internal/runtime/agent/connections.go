@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agent
@@ -8,13 +8,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"slices"
 	"sync"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/secret"
@@ -35,7 +39,7 @@ var errNoWorkspace = errors.New("the DAG's workspace labels name no single valid
 type ConnectionChecker interface {
 	// CheckConnection returns an error that names the connection when a run
 	// whose connections are those of workspace cannot use ref. The
-	// workspace is the run's project while projects are on, and otherwise
+	// workspace is the run's namespace while namespaces are on, and otherwise
 	// its DAG's workspace, empty for a DAG without a workspace label.
 	CheckConnection(ctx context.Context, workspace string, ref ir.ConnectionRef) error
 	// Connections returns where a run whose connections are those of
@@ -47,15 +51,17 @@ type ConnectionChecker interface {
 // NewStoreConnectionChecker returns a checker that admits connections
 // against the store open returns. Its runs take tokens from one broker
 // over that store and locks, which keeps the tokens it hands out, so a
-// run and its in-process sub-DAGs share them. It calls open once, on
-// first use. onStatusChange, when set, receives the status changes that
-// the broker's writes make.
+// run and its in-process sub-DAGs share them. Their MCP gateway lists
+// tool catalogs under catalogLocks; without them, runs have no MCP
+// gateway. It calls open once, on first use. onStatusChange, when set,
+// receives the status changes that the broker's writes make.
 func NewStoreConnectionChecker(
 	open func() (connection.Store, error),
 	locks connection.Locks,
+	catalogLocks connection.CatalogLocks,
 	onStatusChange func(context.Context, broker.StatusChange),
 ) ConnectionChecker {
-	return &storeConnectionChecker{open: open, locks: locks, onStatusChange: onStatusChange}
+	return &storeConnectionChecker{open: open, locks: locks, catalogLocks: catalogLocks, onStatusChange: onStatusChange}
 }
 
 // NewDisabledConnectionChecker returns a checker that refuses every
@@ -102,6 +108,7 @@ func (r refusedConnections) Account(context.Context, *connection.Connection) (st
 type storeConnectionChecker struct {
 	open           func() (connection.Store, error)
 	locks          connection.Locks
+	catalogLocks   connection.CatalogLocks
 	onStatusChange func(context.Context, broker.StatusChange)
 	once           sync.Once
 	store          connection.Store
@@ -110,6 +117,21 @@ type storeConnectionChecker struct {
 	// gatewayOnce makes gateway, which the runs of the checker share.
 	gatewayOnce sync.Once
 	gateway     *aigateway.Gateway
+	// catalogOnce makes catalog, the tool catalogs that the MCP gateway of
+	// the checker's runs reads.
+	catalogOnce sync.Once
+	catalog     *toolcatalog.Reader
+	// liveTokens reads the token state on each request, unlike tokens, so
+	// the gateway checks the live status and lists with the token of the
+	// generation it lists for.
+	liveTokens *broker.Broker
+	// staticMCP and gatewayMCP open the gateway's calls of static and of
+	// OAuth mcp connections.
+	staticMCP  *toolcatalog.StaticMCPLister
+	gatewayMCP *toolcatalog.GatewayMCPLister
+	catalogErr error
+	// dial, when set, opens each connection of the MCP gateway to a server.
+	dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 func (c *storeConnectionChecker) load() error {
@@ -131,7 +153,7 @@ func (c *storeConnectionChecker) CheckConnection(ctx context.Context, workspace 
 	if err := c.load(); err != nil {
 		return fmt.Errorf("connection %q: %w", ref.Name, err)
 	}
-	return connection.Admit(ctx, c.store, workspace, ref.Name, ref.Consumers, ref.Servers, ref.Origins)
+	return connection.Admit(ctx, c.store, workspace, ref.Name, spec.RefConsumers(ref.Consumers), ref.Servers, ref.Origins)
 }
 
 func (c *storeConnectionChecker) Connections(workspace string) runtime.Connections {
@@ -313,13 +335,10 @@ func (a *Agent) newModelGateway() runtime.ModelGateway {
 
 // runConnections returns where the run gets its connections, or nil when
 // the run checks none or is a workflow test case, which reads no
-// connection record. A run in a project gets its project's connections.
-// Otherwise a DAG whose labels name no workspace gets none of them. A DAG
-// that uses a model connection gets them even when it declares
-// none, as a harness.run step whose provider is a reference finds the
-// connection it inherits only at set-up. Every call returns the same value,
-// so the run's steps and its notifications read each connection record
-// once.
+// connection record. A run in a namespace gets its namespace's connections.
+// Otherwise a DAG whose labels name no workspace gets none of them. Every
+// call returns the same value, so the run's steps and its notifications read
+// each connection record once.
 func (a *Agent) runConnections() runtime.Connections {
 	a.runConnsOnce.Do(func() { a.runConns = a.newRunConnections() })
 	return a.runConns
@@ -329,11 +348,12 @@ func (a *Agent) newRunConnections() runtime.Connections {
 	if a.connectionChecker == nil || a.testSideEffects != nil {
 		return nil
 	}
-	if len(a.dag.Connections) == 0 && !slices.Contains(spec.ConnectionConsumers(a.dag), spec.ConnectionConsumerModel) {
+	if len(a.dag.Connections) == 0 && len(a.dag.MCPConnections) == 0 &&
+		!slices.Contains(spec.ConnectionConsumers(a.dag), spec.ConnectionConsumerModel) {
 		return nil
 	}
-	if project := a.dagRunMgr.Project(); project != "" {
-		return a.connectionChecker.Connections(project)
+	if namespace := a.dagRunMgr.Namespace(); namespace != "" {
+		return a.connectionChecker.Connections(namespace)
 	}
 	name, state := workspace.WorkspaceLabelFromLabels(a.dag.Labels)
 	if state == workspace.WorkspaceLabelInvalid {
@@ -343,21 +363,46 @@ func (a *Agent) newRunConnections() runtime.Connections {
 }
 
 // checkConnections checks every connection the DAG declares, except those
-// checked at use, and returns the failures together. A workflow test case
-// reads no connection record, as it reads no secret through a provider.
+// checked at use, and, with ai.require_connections in the configuration of ctx,
+// that each model step uses a model connection, an attempt that takes
+// llm.connection one that its CLI can use. Then it checks the effort level
+// of each attempt on a model connection against the protocol of its CLI
+// there. It returns the failures together. A workflow test case reads no
+// connection record, as it reads no secret through a provider.
 func (a *Agent) checkConnections(ctx context.Context) error {
-	if a.connectionChecker == nil || a.testSideEffects != nil {
+	if a.testSideEffects != nil {
 		return nil
 	}
-	project := a.dagRunMgr.Project()
-	name, state := workspace.WorkspaceLabelFromLabels(a.dag.Labels)
 	var errs []error
-	for _, ref := range a.dag.Connections {
+	required := config.GetConfig(ctx).AI.RequireConnections
+	if required {
+		errs = spec.MissingModelConnections(a.dag)
+	}
+	if a.connectionChecker == nil {
+		return errors.Join(errs...)
+	}
+	if conns := a.runConnections(); required && conns != nil {
+		lookup := conns.Connection
+		if src, ok := conns.(inheritedConnectionSource); ok {
+			lookup = src.InheritedConnection
+		}
+		errs = append(errs, spec.InheritedConnectionErrors(a.dag, func(name, cli string) error {
+			conn, err := lookup(ctx, name)
+			if err != nil {
+				return err
+			}
+			_, err = conn.ProtocolFor(spec.RefConsumer(cli))
+			return err
+		})...)
+	}
+	namespace := a.dagRunMgr.Namespace()
+	name, state := workspace.WorkspaceLabelFromLabels(a.dag.Labels)
+	for _, ref := range slices.Concat(a.dag.Connections, a.dag.MCPConnections) {
 		if ref.CheckAtUse {
 			continue
 		}
-		if project != "" {
-			errs = append(errs, a.checkProjectConnection(ctx, project, ref))
+		if namespace != "" {
+			errs = append(errs, a.checkNamespaceConnection(ctx, namespace, ref))
 			continue
 		}
 		// A malformed or ambiguous label names no workspace, and only a DAG
@@ -370,15 +415,42 @@ func (a *Agent) checkConnections(ctx context.Context) error {
 			errs = append(errs, err)
 		}
 	}
-	return errors.Join(errs...)
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	conns := a.runConnections()
+	if conns == nil {
+		return nil
+	}
+	// The protocol, and with it the effort levels of a CLI, comes from the
+	// record of the connection, which the load does not read.
+	return errors.Join(spec.ProtocolEffortErrors(a.dag, required, func(use agentcli.ModelConnection) (connection.Protocol, error) {
+		lookup := conns.Connection
+		if src, ok := conns.(inheritedConnectionSource); ok && use.Inherited {
+			lookup = src.InheritedConnection
+		}
+		conn, err := lookup(ctx, use.Name)
+		if err != nil {
+			return "", err
+		}
+		return conn.ProtocolFor(spec.RefConsumer(use.Provider))
+	})...)
 }
 
-// checkProjectConnection checks ref among the connections of project, the
-// run's project.
-func (a *Agent) checkProjectConnection(ctx context.Context, project string, ref ir.ConnectionRef) error {
-	err := a.connectionChecker.CheckConnection(ctx, project, ref)
+// inheritedConnectionSource answers the binding of the DAG's llm.connection
+// that harness.run attempts naming no connection can take, apart from the
+// admission of the DAG's other uses of it, as the connections of a run on a
+// worker do.
+type inheritedConnectionSource interface {
+	InheritedConnection(ctx context.Context, name string) (*connection.Connection, error)
+}
+
+// checkNamespaceConnection checks ref among the connections of namespace, the
+// run's namespace.
+func (a *Agent) checkNamespaceConnection(ctx context.Context, namespace string, ref ir.ConnectionRef) error {
+	err := a.connectionChecker.CheckConnection(ctx, namespace, ref)
 	if errors.Is(err, connection.ErrNotFound) {
-		return fmt.Errorf("%w: %q in project %q", connection.ErrNotFound, ref.Name, project)
+		return fmt.Errorf("%w: %q in namespace %q", connection.ErrNotFound, ref.Name, namespace)
 	}
 	return err
 }

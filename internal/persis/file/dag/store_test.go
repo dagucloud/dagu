@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dag
@@ -50,6 +50,26 @@ func newRepository(baseDir string, opts ...Option) *persis.DAGRepository {
 		WorkspaceBaseConfigDir: store.workspaceBaseConfigDir,
 		Calendars:              store.calendars,
 	})
+}
+
+// The lookups of one DAG lookup scope walk a recursive DAG directory once:
+// a DAG added after the first lookup stays unseen within the scope.
+func TestScopedLookupsShareOneWalk(t *testing.T) {
+	tmpDir := t.TempDir()
+	dag := func(name string) []byte { return []byte("name: " + name + "\nsteps:\n  - run: echo hi\n") }
+	require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "team"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "team", "first.yaml"), dag("first"), 0o600))
+	store := newRepository(tmpDir, WithSkipExamples(true), WithRecursiveDiscovery(true))
+
+	ctx := persis.WithDAGLookupScope(context.Background())
+	_, err := store.GetMetadata(ctx, "first")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "team", "second.yaml"), dag("second"), 0o600))
+	_, err = store.GetDetails(ctx, "second", persis.DAGLoadOptions{})
+	require.Error(t, err, "the scope reuses the first walk")
+
+	_, err = store.GetDetails(context.Background(), "second", persis.DAGLoadOptions{})
+	require.NoError(t, err, "a new lookup walks again")
 }
 
 func TestStore(t *testing.T) {
@@ -1510,6 +1530,26 @@ steps:
 
 	// Test grep with non-matching pattern
 	results, errList, err = store.Grep(ctx, "nonexistentpattern")
+	require.NoError(t, err)
+	require.Empty(t, errList)
+	require.Empty(t, results)
+
+	// The query is literal text, not a regular expression
+	err = store.Create(ctx, "search-dag-4", []byte(`name: search-dag-4
+steps:
+  - name: step1
+    run: echo "call(a.b)"`))
+	require.NoError(t, err)
+
+	for _, query := range []string{"call(", "A.B"} {
+		results, errList, err = store.Grep(ctx, query)
+		require.NoError(t, err)
+		require.Empty(t, errList, query)
+		require.Len(t, results, 1, query)
+		assert.Equal(t, "search-dag-4", results[0].Name)
+	}
+
+	results, errList, err = store.Grep(ctx, "search.pattern")
 	require.NoError(t, err)
 	require.Empty(t, errList)
 	require.Empty(t, results)
@@ -2978,6 +3018,47 @@ func TestSavedServiceDAGNames(t *testing.T) {
 	names, ok := store.SavedServiceDAGNames()
 	assert.True(t, ok)
 	assert.Equal(t, []string{"svc"}, names)
+}
+
+// A saved-records lookup finds a nested DAG through the saved index and a
+// DAG at the top of the directory by its file, and leaves the index as it
+// is: a nested DAG that the index lacks is not found until the next listing.
+// A name that the index holds twice, in any case, stays unresolved, as Get
+// leaves it.
+func TestGetSaved(t *testing.T) {
+	tmpDir := t.TempDir()
+	store := NewStore(tmpDir, WithSkipExamples(true), WithRecursiveDiscovery(true))
+	write := func(rel string) {
+		t.Helper()
+		path := filepath.Join(tmpDir, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0750))
+		require.NoError(t, os.WriteFile(path, []byte("steps:\n  - run: echo ok\n"), 0600))
+	}
+	write("team/indexed.yaml")
+	write("report.yaml")
+	write("team/report.yaml")
+	_, err := store.Catalog(t.Context())
+	require.NoError(t, err)
+	indexPath := filepath.Join(tmpDir, dagindex.IndexFileName)
+	saved, err := os.ReadFile(indexPath)
+	require.NoError(t, err)
+
+	write("top.yaml")
+	write("team/unindexed.yaml")
+	for _, name := range []string{"indexed", "top"} {
+		_, err := store.GetSaved(t.Context(), name)
+		require.NoError(t, err, name)
+	}
+	for _, name := range []string{"unindexed", "report", "REPORT"} {
+		_, err := store.GetSaved(t.Context(), name)
+		require.ErrorIs(t, err, persis.ErrDAGNotFound, name)
+	}
+	current, err := os.ReadFile(indexPath)
+	require.NoError(t, err)
+	assert.Equal(t, saved, current)
+
+	_, err = store.Get(t.Context(), "unindexed")
+	require.NoError(t, err)
 }
 
 // A command that starts one DAG opens a store of its own to read the DAG's

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package executor
@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -163,6 +164,15 @@ func (e *SubDAGExecutor) SetExternalStepRetry(enabled bool) {
 	e.externalStepRetry = enabled
 }
 
+// checkNewRun returns an error wrapping ir.ErrDAGDisabled when runParams
+// starts a new child run of a disabled sub DAG.
+func (e *SubDAGExecutor) checkNewRun(runParams RunParams) error {
+	if runParams.ContinuesRun {
+		return nil
+	}
+	return e.DAG.DisabledError()
+}
+
 // SetWorkerSelector sets a per-invocation worker selector for the sub DAG.
 func (e *SubDAGExecutor) SetWorkerSelector(selector map[string]string) {
 	e.workerSelector = cloneWorkerSelector(selector)
@@ -215,7 +225,12 @@ func (e *SubDAGExecutor) Cleanup(ctx context.Context) error {
 
 // Execute executes the sub DAG and returns the result.
 // This is useful for parallel execution where results need to be collected.
+// A sub DAG that sets disabled: true is refused, so the step that calls it
+// fails, unless runParams.ContinuesRun says that the child run is in progress.
 func (e *SubDAGExecutor) Execute(ctx context.Context, runParams RunParams, workDir string) (*ir.RunStatus, error) {
+	if err := e.checkNewRun(runParams); err != nil {
+		return nil, err
+	}
 	ctx = logger.WithValues(ctx, tag.SubDAG(e.DAG.Name), tag.SubRunID(runParams.RunID))
 
 	req := e.subWorkflowRequest(ctx, runParams, workDir)
@@ -262,7 +277,11 @@ func (e *SubDAGExecutor) Reuse(ctx context.Context, runParams RunParams, workDir
 }
 
 // Retry executes a parent-managed step retry for a previously started sub DAG.
+// A sub DAG that sets disabled: true is refused, as Execute refuses it.
 func (e *SubDAGExecutor) Retry(ctx context.Context, runParams RunParams, stepName, workDir string, path dagrun.RetryPath) (*ir.RunStatus, error) {
+	if err := e.checkNewRun(runParams); err != nil {
+		return nil, err
+	}
 	ctx = logger.WithValues(ctx, tag.SubDAG(e.DAG.Name), tag.SubRunID(runParams.RunID))
 
 	req := e.subWorkflowRequest(ctx, runParams, workDir)
@@ -340,6 +359,7 @@ func (e *SubDAGExecutor) subWorkflowRequest(ctx context.Context, runParams RunPa
 		WorkerSelector:    cloneWorkerSelector(e.effectiveWorkerSelector()),
 		ExternalStepRetry: e.externalStepRetry,
 		PassedEnv:         runParams.PassedEnv,
+		ParentSecrets:     runSecretValues(rCtx),
 		ScheduleTime:      rCtx.ScheduleTime,
 		ScheduleWindow:    rCtx.ScheduleWindow,
 		Node:              runParams.Node,
@@ -355,6 +375,22 @@ func (e *SubDAGExecutor) subWorkflowRequest(ctx context.Context, runParams RunPa
 		}
 	}
 	return req
+}
+
+// runSecretValues returns the value of each secret of the run of rCtx, the
+// values that it only masks included, sorted and once each.
+func runSecretValues(rCtx runctx.Context) []string {
+	if rCtx.EnvScope == nil {
+		return nil
+	}
+	var values []string
+	for _, value := range rCtx.EnvScope.AllSecrets() {
+		if value != "" {
+			values = append(values, value)
+		}
+	}
+	slices.Sort(values)
+	return slices.Compact(values)
 }
 
 func (e *SubDAGExecutor) trackRun(runID string, cancel context.CancelFunc) {

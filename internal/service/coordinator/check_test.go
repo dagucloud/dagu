@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator_test
@@ -29,6 +29,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	"github.com/dagucloud/dagu/v2/internal/test/peercert"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
@@ -53,16 +54,11 @@ func TestCheckH2C(t *testing.T) {
 func TestCheckUnreachable(t *testing.T) {
 	t.Parallel()
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := listener.Addr().String()
-	require.NoError(t, listener.Close())
-
-	result := coordinator.Check(t.Context(), coordinator.DefaultConfig(), checkMember(t, addr))
+	result := coordinator.Check(t.Context(), coordinator.DefaultConfig(), checkMember(t, nettest.RefusedAddr))
 
 	assert.False(t, result.Passed())
 	assert.Error(t, result.DialErr)
-	assert.Equal(t, addr, result.Address)
+	assert.Equal(t, nettest.RefusedAddr, result.Address)
 }
 
 // A coordinator that fails the health check gets no call with the
@@ -103,18 +99,18 @@ func TestCheckDialTimeout(t *testing.T) {
 	assert.EqualError(t, result.DialErr, "the coordinator did not answer within 10s")
 }
 
-// A worker with projects on takes no task from a coordinator that answers
-// without projects, as an older one does, so its check fails there with the
-// worker's own reason. A worker with projects off checks as before.
-func TestCheckCoordinatorWithoutProjects(t *testing.T) {
+// A worker with namespaces on takes no task from a coordinator that answers
+// without namespaces, as an older one does, so its check fails there with the
+// worker's own reason. A worker with namespaces off checks as before.
+func TestCheckCoordinatorWithoutNamespaces(t *testing.T) {
 	t.Parallel()
 
-	serve := func(projects bool) string {
+	serve := func(namespaces bool) string {
 		healthServer := health.NewServer()
 		healthServer.SetServingStatus("", grpc_health_v1.HealthCheckResponse_SERVING)
 		server, addr := startMockServerWithHealth(t, &mockCoordinatorService{
 			getWorkersFunc: func(context.Context, *coordinatorv1.GetWorkersRequest) (*coordinatorv1.GetWorkersResponse, error) {
-				return &coordinatorv1.GetWorkersResponse{Projects: projects}, nil
+				return &coordinatorv1.GetWorkersResponse{Namespaces: namespaces}, nil
 			},
 		}, healthServer)
 		t.Cleanup(server.Stop)
@@ -122,11 +118,11 @@ func TestCheckCoordinatorWithoutProjects(t *testing.T) {
 	}
 	older, current := serve(false), serve(true)
 	worker := coordinator.DefaultConfig()
-	worker.Projects = true
+	worker.Namespaces = true
 
 	result := coordinator.Check(t.Context(), worker, checkMember(t, older))
 	assert.False(t, result.Passed())
-	assert.EqualError(t, result.AnswerErr, "serving, but the worker takes no task from it: it answers without projects, as it runs a Dagu version older than this worker's or has projects off; upgrade it to the worker's version and turn projects on")
+	assert.EqualError(t, result.AnswerErr, "serving, but the worker takes no task from it: it answers without namespaces, as it runs a Dagu version older than this worker's or has namespaces off; upgrade it to the worker's version and turn namespaces on")
 
 	result = coordinator.Check(t.Context(), worker, checkMember(t, current))
 	assert.True(t, result.Passed(), "%+v", result)

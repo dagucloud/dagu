@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package backfill
@@ -45,6 +45,18 @@ type Target struct {
 	Schedule SlotSchedule
 }
 
+// DAGState is what has become of a backfill's DAG since it was submitted.
+type DAGState int
+
+const (
+	// DAGPresent is a DAG whose file still defines it.
+	DAGPresent DAGState = iota
+	// DAGDisabled is a DAG whose file still defines it, with disabled: true.
+	DAGDisabled
+	// DAGGone is a DAG whose file was deleted or defines another DAG.
+	DAGGone
+)
+
 // Dispatcher queues the runs of open backfills, oldest slot first.
 type Dispatcher struct {
 	Store   Store
@@ -57,10 +69,9 @@ type Dispatcher struct {
 	// Enqueue queues the run of a slot. It returns an error wrapping
 	// dagrun.ErrDAGRunAlreadyExists when the run is already queued.
 	Enqueue func(ctx context.Context, record *Record, target Target, slot RecordSlot, runID string) error
-	// DAGExists reports whether a backfill's DAG still has its definition.
-	// A backfill whose DAG was renamed or deleted is cancelled. Nil assumes
-	// it has.
-	DAGExists func(ctx context.Context, record *Record) (bool, error)
+	// ReadDAGState reports what has become of a backfill's DAG. A backfill
+	// whose DAG is gone or disabled is cancelled. Nil assumes it is present.
+	ReadDAGState func(ctx context.Context, record *Record) (DAGState, error)
 	// RetryWindow is how long after a run's creation the scheduler retries
 	// it under its DAG's retry policy. Zero retries no run.
 	RetryWindow time.Duration
@@ -284,12 +295,12 @@ func (d *Dispatcher) advance(ctx context.Context, record *Record) error {
 		return err
 	}
 
-	if d.DAGExists != nil && len(pending) > 0 {
-		exists, err := d.DAGExists(ctx, record)
+	if d.ReadDAGState != nil && len(pending) > 0 {
+		state, err := d.ReadDAGState(ctx, record)
 		if err != nil {
 			return err
 		}
-		if !exists {
+		if state != DAGPresent {
 			return d.cancelRemaining(ctx, record, pending)
 		}
 	}

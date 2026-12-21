@@ -65,11 +65,11 @@
       },
       "required": ["workspace", "role"]
     },
-    "projectGrant": {
+    "namespaceGrant": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "project": {
+        "namespace": {
           "type": "string",
           "pattern": "^[A-Za-z0-9_-]+$"
         },
@@ -78,9 +78,9 @@
           "enum": ["manager", "developer", "operator", "viewer"]
         }
       },
-      "required": ["project", "role"]
+      "required": ["namespace", "role"]
     },
-    "projectMappings": {
+    "namespaceMappings": {
       "type": "object",
       "propertyNames": {
         "pattern": ".*\\S.*"
@@ -89,7 +89,7 @@
         "type": "array",
         "minItems": 1,
         "items": {
-          "$ref": "#/definitions/projectGrant"
+          "$ref": "#/definitions/namespaceGrant"
         }
       }
     }
@@ -299,7 +299,7 @@
             "type": "string"
           }
         },
-        "projectsDir": {
+        "namespacesDir": {
           "type": "string",
           "pattern": "^/"
         }
@@ -758,10 +758,10 @@
                   "type": "string",
                   "enum": ["", "all", "none"]
                 },
-                "projectMappings": {
-                  "$ref": "#/definitions/projectMappings"
+                "namespaceMappings": {
+                  "$ref": "#/definitions/namespaceMappings"
                 },
-                "defaultProjectAccess": {
+                "defaultNamespaceAccess": {
                   "type": "string",
                   "enum": ["", "all", "none"]
                 },
@@ -900,10 +900,10 @@
                   "type": "string",
                   "enum": ["", "all", "none"]
                 },
-                "projectMappings": {
-                  "$ref": "#/definitions/projectMappings"
+                "namespaceMappings": {
+                  "$ref": "#/definitions/namespaceMappings"
                 },
-                "defaultProjectAccess": {
+                "defaultNamespaceAccess": {
                   "type": "string",
                   "enum": ["", "all", "none"]
                 },

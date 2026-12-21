@@ -1,11 +1,13 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package collections_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
+	"sync"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
@@ -180,4 +182,94 @@ func jsonEqual(a, b string) bool {
 		return false
 	}
 	return reflect.DeepEqual(j1, j2)
+}
+
+func TestSyncMap_Variables(t *testing.T) {
+	t.Parallel()
+	m := &collections.SyncMap{}
+	m.Store("a", "A=1")
+	m.Store("b", "B=2")
+	m.Store("nonstring", 42)
+
+	vars := m.Variables()
+	want := map[string]string{"A": "1", "B": "2"}
+	if !reflect.DeepEqual(vars, want) {
+		t.Fatalf("Variables() = %v, want %v", vars, want)
+	}
+
+	// Mutating the returned map must not affect later calls.
+	vars["A"] = "mutated"
+	vars["C"] = "injected"
+	if got := m.Variables(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("Variables() after caller mutation = %v, want %v", got, want)
+	}
+
+	m.Delete("b")
+	if got := m.Variables(); !reflect.DeepEqual(got, map[string]string{"A": "1"}) {
+		t.Fatalf("Variables() after Delete = %v, want map[A:1]", got)
+	}
+
+	if _, loaded := m.LoadOrStore("c", "C=3"); loaded {
+		t.Fatal("LoadOrStore(c) reported loaded=true, want false")
+	}
+	if got := m.Variables(); !reflect.DeepEqual(got, map[string]string{"A": "1", "C": "3"}) {
+		t.Fatalf("Variables() after LoadOrStore = %v, want map[A:1 C:3]", got)
+	}
+
+	if prev, loaded := m.Swap("a", "A=10"); !loaded || prev != "A=1" {
+		t.Fatalf("Swap(a) = (%v, %v), want (A=1, true)", prev, loaded)
+	}
+	if got := m.Variables(); !reflect.DeepEqual(got, map[string]string{"A": "10", "C": "3"}) {
+		t.Fatalf("Variables() after Swap = %v, want map[A:10 C:3]", got)
+	}
+
+	if !m.CompareAndSwap("c", "C=3", "C=30") {
+		t.Fatal("CompareAndSwap(c) returned false, want true")
+	}
+	if got := m.Variables(); !reflect.DeepEqual(got, map[string]string{"A": "10", "C": "30"}) {
+		t.Fatalf("Variables() after CompareAndSwap = %v, want map[A:10 C:30]", got)
+	}
+
+	if _, loaded := m.LoadAndDelete("c"); !loaded {
+		t.Fatal("LoadAndDelete(c) reported loaded=false, want true")
+	}
+	if got := m.Variables(); !reflect.DeepEqual(got, map[string]string{"A": "10"}) {
+		t.Fatalf("Variables() after LoadAndDelete = %v, want map[A:10]", got)
+	}
+
+	if !m.CompareAndDelete("a", "A=10") {
+		t.Fatal("CompareAndDelete(a) returned false, want true")
+	}
+	if got := m.Variables(); len(got) != 0 {
+		t.Fatalf("Variables() after CompareAndDelete = %v, want empty", got)
+	}
+
+	m.Store("d", "D=4")
+	_ = m.Variables()
+	m.Clear()
+	if got := m.Variables(); len(got) != 0 {
+		t.Fatalf("Variables() after Clear = %v, want empty", got)
+	}
+}
+
+func TestSyncMap_ConcurrentStoreDeleteAndVariables(t *testing.T) {
+	t.Parallel()
+	m := &collections.SyncMap{}
+	var wg sync.WaitGroup
+	for g := range 4 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := range 200 {
+				k := fmt.Sprintf("k-%d-%d", id, i%10)
+				m.Store(k, fmt.Sprintf("V_%d=%d", id, i))
+				vars := m.Variables()
+				vars["scratch"] = "x"
+				if i%3 == 0 {
+					m.Delete(k)
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
 }

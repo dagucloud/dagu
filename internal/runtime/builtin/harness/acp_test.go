@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package harness
@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,7 +20,10 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -38,9 +43,57 @@ func TestACPAgent(_ *testing.T) {
 		return
 	}
 	mode := os.Args[marker+1]
+	// A +close or +closehang suffix advertises session/close; the latter never answers it.
+	closeMode := ""
+	for _, suffix := range []string{"+closehang", "+close"} {
+		if before, ok := strings.CutSuffix(mode, suffix); ok {
+			closeMode, mode = suffix, before
+			break
+		}
+	}
+	// config-quiet is config whose set_config_option responses carry no options.
+	quiet, empty := mode == "config-quiet", mode == "config-empty"
+	if quiet || empty {
+		mode = "config"
+	}
 	send := func(value any) { _ = json.NewEncoder(os.Stdout).Encode(value) }
 	scanner := bufio.NewScanner(os.Stdin)
 	var promptID any
+	sid := "test-session"
+	model, configLog := "small", ""
+	// mcpURL and mcpAuth are the gateway that the session request named.
+	mcpURL, mcpAuth := "", ""
+	takeMCP := func(name string, params json.RawMessage) {
+		if !strings.HasPrefix(mode, "mcp") {
+			return
+		}
+		_ = os.WriteFile(name, params, 0o600)
+		var request struct {
+			McpServers []struct {
+				URL     string
+				Headers []struct{ Name, Value string }
+			}
+		}
+		_ = json.Unmarshal(params, &request)
+		if len(request.McpServers) > 0 {
+			mcpURL = request.McpServers[0].URL
+			mcpAuth = request.McpServers[0].Headers[0].Value
+		}
+	}
+	configOptions := func() []any {
+		options := []any{map[string]any{"type": "select", "id": "model", "name": "Model", "currentValue": model, "options": []any{
+			map[string]any{"value": "small", "name": "Small"}, map[string]any{"value": "big", "name": "Big"},
+		}}}
+		options = append(options, map[string]any{"type": "select", "id": "budget", "name": "Budget", "currentValue": "8192", "options": []any{
+			map[string]any{"value": "001", "name": "One"}, map[string]any{"value": "1.0", "name": "Float"}, map[string]any{"value": "8192", "name": "Big"},
+		}})
+		if model == "big" {
+			options = append(options, map[string]any{"type": "select", "id": "thought_level", "name": "Thought", "currentValue": "low", "options": []any{
+				map[string]any{"value": "low", "name": "Low"}, map[string]any{"value": "high", "name": "High"},
+			}})
+		}
+		return options
+	}
 	for scanner.Scan() {
 		var msg struct {
 			ID     any             `json:"id"`
@@ -57,7 +110,7 @@ func TestACPAgent(_ *testing.T) {
 		}
 		chunk := func(text string) {
 			send(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
-				"sessionId": "test-session", "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": text}},
+				"sessionId": sid, "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": text}},
 			}})
 		}
 		switch msg.Method {
@@ -69,14 +122,49 @@ func TestACPAgent(_ *testing.T) {
 			if mode == "noise" {
 				_, _ = os.Stdout.WriteString("adapter banner\n")
 			}
-			respond(map[string]any{"protocolVersion": version, "agentCapabilities": map[string]any{}})
+			caps := map[string]any{"loadSession": mode != "noload"}
+			if closeMode != "" {
+				caps["sessionCapabilities"] = map[string]any{"close": map[string]any{}}
+			}
+			if strings.HasPrefix(mode, "mcp") {
+				caps["mcpCapabilities"] = map[string]any{"http": mode != "mcp-nohttp"}
+			}
+			respond(map[string]any{"protocolVersion": version, "agentCapabilities": caps})
+		case "session/load":
+			var params struct {
+				SessionID string `json:"sessionId"`
+				Cwd       string
+			}
+			_ = json.Unmarshal(msg.Params, &params)
+			if params.SessionID == "missing" || !filepath.IsAbs(params.Cwd) {
+				send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32602, "message": "unknown session"}})
+				continue
+			}
+			sid = params.SessionID
+			_ = os.WriteFile("loaded", []byte(sid), 0o600)
+			takeMCP("mcp-load.json", msg.Params)
+			if mode == "slow-load" {
+				_ = os.WriteFile("loading", nil, 0o600)
+				time.Sleep(time.Minute)
+			}
+			chunk("history:old turn;")
+			loaded := map[string]any{}
+			if mode == "config" {
+				loaded["configOptions"] = configOptions()
+			}
+			respond(loaded)
 		case "session/new":
 			var params struct{ Cwd string }
 			_ = json.Unmarshal(msg.Params, &params)
 			if !filepath.IsAbs(params.Cwd) {
 				os.Exit(3)
 			}
-			respond(map[string]any{"sessionId": "test-session"})
+			takeMCP("mcp-new.json", msg.Params)
+			created := map[string]any{"sessionId": "test-session"}
+			if mode == "config" {
+				created["configOptions"] = configOptions()
+			}
+			respond(created)
 			if mode == "blocked" {
 				// Reads the start of the prompt and no more, so the rest of
 				// its write blocks with the turn in flight.
@@ -96,6 +184,38 @@ func TestACPAgent(_ *testing.T) {
 				_ = os.WriteFile("prompted", nil, 0o600)
 				continue
 			}
+			if strings.HasPrefix(mode, "mcp") && mode != "mcp-ignore" && mode != "mcp-nohttp" && (mcpURL != "" || mode == "mcp-always") {
+				if mcpURL != "" {
+					request, _ := http.NewRequest(http.MethodPost, mcpURL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`))
+					request.Header.Set("Content-Type", "application/json")
+					request.Header.Set("Accept", "application/json, text/event-stream")
+					request.Header.Set("Authorization", mcpAuth)
+					if response, err := http.DefaultClient.Do(request); err == nil {
+						_ = os.WriteFile("mcp-status", []byte(response.Status), 0o600)
+						_ = response.Body.Close()
+					}
+				}
+				// The metadata that claude-agent-acp sends: the server of the
+				// tool and the source of its definition, "dynamic" for a server
+				// of the session request and "project" for one of .mcp.json.
+				server, source := "dagu_gateway", "dynamic"
+				switch mode {
+				case "mcp-spoof":
+					server = "other"
+				case "mcp-config":
+					source = "project"
+				}
+				send(map[string]any{"jsonrpc": "2.0", "id": "permission-1", "method": "session/request_permission", "params": map[string]any{
+					"sessionId": sid,
+					"toolCall": map[string]any{"toolCallId": "tool-1", "title": "mcp__dagu_gateway__docs__search",
+						"_meta": map[string]any{"claudeCode": map[string]any{"mcpServer": map[string]any{"name": server, "source": source}}}},
+					"options": []any{
+						map[string]any{"optionId": "once", "name": "Allow", "kind": "allow_once"},
+						map[string]any{"optionId": "reject", "name": "Reject", "kind": "reject_once"},
+					},
+				}})
+				continue
+			}
 			if mode == "permission" {
 				send(map[string]any{"jsonrpc": "2.0", "id": "permission-1", "method": "session/request_permission", "params": map[string]any{
 					"sessionId": "test-session", "toolCall": map[string]any{"toolCallId": "tool-1"},
@@ -104,6 +224,20 @@ func TestACPAgent(_ *testing.T) {
 						map[string]any{"optionId": "reject", "name": "Reject", "kind": "reject_once"},
 					},
 				}})
+				continue
+			}
+			if mode == "tool" {
+				// Holds the tool call open until the test has read its progress.
+				send(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
+					"sessionId": sid, "update": map[string]any{"sessionUpdate": "tool_call", "toolCallId": "agent-call-id",
+						"title": "agent-title", "kind": "read", "status": "in_progress", "rawInput": map[string]any{"token": "agent-input"}},
+				}})
+				for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+					if _, err := os.Stat("released"); err == nil {
+						break
+					}
+				}
+				finish("end_turn")
 				continue
 			}
 			var params struct {
@@ -120,6 +254,9 @@ func TestACPAgent(_ *testing.T) {
 				finish("end_turn")
 				continue
 			}
+			if mode == "config" {
+				params.Prompt[0].Text = configLog
+			}
 			for _, part := range []string{"reply:", params.Prompt[0].Text} {
 				chunk(part)
 			}
@@ -128,6 +265,29 @@ func TestACPAgent(_ *testing.T) {
 				reason = "refusal"
 			}
 			finish(reason)
+		case "session/set_config_option":
+			var raw map[string]string
+			_ = json.Unmarshal(msg.Params, &raw)
+			configLog += raw["configId"] + "=" + raw["value"] + ";"
+			if raw["configId"] == "model" {
+				model = raw["value"]
+			}
+			if quiet {
+				respond(map[string]any{})
+				continue
+			}
+			if empty {
+				respond(map[string]any{"configOptions": []any{}})
+				continue
+			}
+			respond(map[string]any{"configOptions": configOptions()})
+		case "session/close":
+			// Tests end the run once "closed" exists, which can kill this
+			// process, so the file must appear with its contents.
+			_ = fileutil.WriteFileAtomic("closed", []byte(sid), 0o600)
+			if closeMode == "+close" {
+				respond(map[string]any{})
+			}
 		case "session/cancel":
 			if mode == "wait" {
 				// Cleanup that a forced kill would cut short.
@@ -140,6 +300,17 @@ func TestACPAgent(_ *testing.T) {
 				// Without a session/cancel, every answer must select an offered option.
 				if !strings.Contains(string(msg.Result), "selected") {
 					os.Exit(4)
+				}
+				if strings.HasPrefix(mode, "mcp") {
+					// The gateway tool gets allow_once; any other request is rejected.
+					want := "reject"
+					if mode == "mcp" {
+						want = "once"
+					}
+					if !strings.Contains(string(msg.Result), `"optionId":"`+want+`"`) {
+						os.Exit(5)
+					}
+					chunk("mcp-done")
 				}
 				finish("end_turn")
 			}
@@ -219,10 +390,461 @@ func TestACPRun(t *testing.T) {
 	}
 }
 
+// acpSessionStep returns a step that runs prompt on the agent of mode, with
+// the session option and the declared output session_id.
+func acpSessionStep(mode, session string) (ir.Step, *ir.DAG) {
+	binary, _ := os.Executable()
+	cfg := map[string]any{"provider": "agent"}
+	if session != "" {
+		cfg["session"] = session
+	}
+	step := ir.Step{
+		ExecutorConfig: ir.ExecutorConfig{Config: cfg},
+		Commands:       []ir.CommandEntry{{Command: "hello"}},
+		Outputs:        []ir.StepOutputDeclaration{{Name: "session_id"}},
+	}
+	dag := &ir.DAG{Harnesses: ir.HarnessDefinitions{"agent": {Protocol: "acp", Binary: binary, PrefixArgs: []string{"-test.run=^TestACPAgent$", "--", "--acp-test-agent", mode}}}}
+	return step, dag
+}
+
+// TestACPSession checks session continuation: a fresh session by default, a
+// loaded one without its replayed history in stdout, and clear failures.
+func TestACPSession(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, mode, session string
+		wantOut, wantErr    string
+		wantOutput          string
+	}{
+		{name: "fresh", mode: "echo", wantOut: "reply:hello", wantOutput: "session_id=test-session\n"},
+		{name: "load", mode: "echo", session: "prev", wantOut: "reply:hello", wantOutput: "session_id=prev\n"},
+		{name: "unsupported", mode: "noload", session: "prev", wantErr: "does not support loading sessions"},
+		{name: "unknown", mode: "echo", session: "missing", wantErr: "unknown session"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			step, dag := acpSessionStep(tc.mode, tc.session)
+			outputFile := filepath.Join(t.TempDir(), "output")
+			require.NoError(t, os.WriteFile(outputFile, nil, 0o600))
+			ctx := newHarnessTestContext(t, dag, step, "DAGU_OUTPUT_FILE="+outputFile)
+			exec, err := newHarness(ctx, step)
+			require.NoError(t, err)
+			var out, stderr bytes.Buffer
+			exec.SetStdout(&out)
+			exec.SetStderr(&stderr)
+			err = exec.Run(ctx)
+			published, readErr := os.ReadFile(outputFile)
+			require.NoError(t, readErr)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				require.Empty(t, out.String())
+				require.Empty(t, published, "a failed turn publishes no session ID")
+				return
+			}
+			require.NoError(t, err, stderr.String())
+			require.Equal(t, tc.wantOut, out.String())
+			require.Equal(t, tc.wantOutput, string(published))
+			if tc.session != "" {
+				loaded, err := os.ReadFile(filepath.Join(exec.(*harnessExecutor).workDir, "loaded"))
+				require.NoError(t, err)
+				require.Equal(t, tc.session, string(loaded))
+			}
+		})
+	}
+}
+
+// acpCloseRun is the outcome of one step and the session its agent saw closed ("" if none).
+type acpCloseRun struct {
+	out, stderr, closed string
+	err                 error
+}
+
+// runACPClose runs one stdio step against the agent of mode.
+func runACPClose(t *testing.T, mode, session string, ctxFor func(context.Context, string) context.Context) acpCloseRun {
+	t.Helper()
+	step, dag := acpSessionStep(mode, session)
+	ctx := newHarnessTestContext(t, dag, step)
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	exec, newErr := newHarness(ctx, step)
+	require.NoError(t, newErr)
+	var o, e bytes.Buffer
+	exec.SetStdout(&o)
+	exec.SetStderr(&e)
+	dir := exec.(*harnessExecutor).workDir
+	runCtx := ctx
+	if ctxFor != nil {
+		runCtx = ctxFor(ctx, dir)
+	}
+	run := acpCloseRun{err: exec.Run(runCtx), out: o.String(), stderr: e.String()}
+	if data, readErr := os.ReadFile(filepath.Join(dir, "closed")); readErr == nil {
+		run.closed = string(data)
+	}
+	return run
+}
+
+// TestACPClose checks session/close over stdio: sent for an opened session when
+// advertised, skipped otherwise and after cancellation, and never able to
+// change the result.
+func TestACPClose(t *testing.T) {
+	t.Parallel()
+	expireOnPrompt := func(ctx context.Context, dir string) context.Context {
+		return expireWhen(ctx, fileAppears(ctx, filepath.Join(dir, "prompted")))
+	}
+	expireOnClose := func(ctx context.Context, dir string) context.Context {
+		return expireWhen(ctx, fileAppears(ctx, filepath.Join(dir, "closed")))
+	}
+	for _, tc := range []struct {
+		name, mode, session, wantClosed, wantError string
+		wantWarning                                bool
+		ctxFor                                     func(context.Context, string) context.Context
+	}{
+		{name: "unsupported", mode: "echo"},
+		{name: "new", mode: "echo+close", wantClosed: "test-session"},
+		{name: "loaded", mode: "echo+close", session: "prev", wantClosed: "prev"},
+		{name: "failed turn", mode: "refuse+close", wantClosed: "test-session", wantError: "refusal"},
+		{name: "failed load", mode: "echo+close", session: "missing", wantError: "unknown session"},
+		{name: "cancelled", mode: "wait+close", wantError: "deadline exceeded", ctxFor: expireOnPrompt},
+		// The deadline passes while close is pending; the finished turn stands.
+		{name: "deadline during close", mode: "echo+closehang", wantClosed: "test-session", ctxFor: expireOnClose},
+		{name: "failed turn, deadline during close", mode: "refuse+closehang", wantClosed: "test-session", wantError: "refusal", ctxFor: expireOnClose},
+		{name: "no answer", mode: "echo+closehang", wantClosed: "test-session", wantWarning: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			start := time.Now()
+			run := runACPClose(t, tc.mode, tc.session, tc.ctxFor)
+			if tc.wantError != "" {
+				require.ErrorContains(t, run.err, tc.wantError, run.stderr)
+				require.Empty(t, run.out)
+			} else {
+				require.NoError(t, run.err, run.stderr)
+				require.Equal(t, "reply:hello", run.out)
+			}
+			assert.Equal(t, tc.wantClosed, run.closed)
+			assert.Equal(t, tc.wantWarning, strings.Contains(run.stderr, "session/close failed"), run.stderr)
+			if tc.wantWarning {
+				require.Less(t, time.Since(start), acpCloseTimeout+20*time.Second, "an unanswered close must stay bounded")
+			}
+		})
+	}
+}
+
+// TestACPCloseThenLoad checks that a closed session can be loaded by the next run.
+func TestACPCloseThenLoad(t *testing.T) {
+	t.Parallel()
+	first := runACPClose(t, "echo+close", "", nil)
+	require.NoError(t, first.err)
+	require.Equal(t, "test-session", first.closed)
+	second := runACPClose(t, "echo+close", first.closed, nil)
+	require.NoError(t, second.err, second.stderr)
+	require.Equal(t, "reply:hello", second.out, "replayed history must not reach stdout")
+	require.Equal(t, "test-session", second.closed)
+}
+
+// A failed session load must not fall back to another agent or a new session.
+func TestACPSessionNoFallback(t *testing.T) {
+	t.Parallel()
+	step, dag := acpSessionStep("echo", "missing")
+	step.ExecutorConfig.Config["fallback"] = []any{map[string]any{"provider": "agent"}}
+	ctx := newHarnessTestContext(t, dag, step)
+	exec, err := newHarness(ctx, step)
+	require.NoError(t, err)
+	var out, stderr bytes.Buffer
+	exec.SetStdout(&out)
+	exec.SetStderr(&stderr)
+	require.ErrorContains(t, exec.Run(ctx), "unknown session")
+	require.Empty(t, out.String())
+	require.NotContains(t, stderr.String(), "trying fallback")
+}
+
+// A completed turn whose session ID cannot be published must not be repeated
+// by a fallback provider. A missing output file makes the publish fail.
+func TestACPSessionPublishNoFallback(t *testing.T) {
+	t.Parallel()
+	step, dag := acpSessionStep("echo", "")
+	step.ExecutorConfig.Config["fallback"] = []any{map[string]any{"provider": "agent"}}
+	ctx := newHarnessTestContext(t, dag, step, "DAGU_OUTPUT_FILE="+filepath.Join(t.TempDir(), "missing"))
+	exec, err := newHarness(ctx, step)
+	require.NoError(t, err)
+	var out, stderr bytes.Buffer
+	exec.SetStdout(&out)
+	exec.SetStderr(&stderr)
+	require.ErrorContains(t, exec.Run(ctx), "publish session_id")
+	require.Empty(t, out.String())
+	require.NotContains(t, stderr.String(), "trying fallback")
+}
+
+// A numeric-looking session ID reaches the agent verbatim.
+func TestACPSessionNumericID(t *testing.T) {
+	t.Parallel()
+	step, dag := acpSessionStep("echo", "001")
+	ctx := newHarnessTestContext(t, dag, step)
+	exec, err := newHarness(ctx, step)
+	require.NoError(t, err)
+	var out, stderr bytes.Buffer
+	exec.SetStdout(&out)
+	exec.SetStderr(&stderr)
+	require.NoError(t, exec.Run(ctx), stderr.String())
+	loaded, err := os.ReadFile(filepath.Join(exec.(*harnessExecutor).workDir, "loaded"))
+	require.NoError(t, err)
+	require.Equal(t, "001", string(loaded))
+}
+
+// A DAG-level session inherited by a step whose provider resolves to a local
+// ACP agent is dropped; the explicit session of a step is loaded.
+func TestACPInheritedSessionDropped(t *testing.T) {
+	t.Parallel()
+	for _, inherited := range []bool{true, false} {
+		step, dag := acpSessionStep("echo", "prev")
+		if inherited {
+			step.ExecutorConfig.Metadata = map[string]any{ir.HarnessInheritedOptionsKey: []string{"session"}}
+		}
+		ctx := newHarnessTestContext(t, dag, step)
+		exec, err := newHarness(ctx, step)
+		require.NoError(t, err)
+		var out, stderr bytes.Buffer
+		exec.SetStdout(&out)
+		exec.SetStderr(&stderr)
+		require.NoError(t, exec.Run(ctx), stderr.String())
+		loaded, err := os.ReadFile(filepath.Join(exec.(*harnessExecutor).workDir, "loaded"))
+		if inherited {
+			require.ErrorIs(t, err, os.ErrNotExist)
+			continue
+		}
+		require.NoError(t, err)
+		require.Equal(t, "prev", string(loaded))
+	}
+}
+
+// A session ID or option value that holds a secret never reaches the agent,
+// and the error does not echo it.
+func TestACPSessionSecret(t *testing.T) {
+	t.Parallel()
+	const secret = "s3cr3t-value"
+	for _, tc := range []struct {
+		name, session string
+		config        any
+	}{
+		{name: "session", session: "id-" + secret},
+		{name: "config", config: []any{map[string]any{"model": secret}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			step, dag := acpSessionStep("config", tc.session)
+			if tc.config != nil {
+				step.ExecutorConfig.Config["session_config"] = tc.config
+			}
+			step.ExecutorConfig.Config["fallback"] = []any{map[string]any{"provider": "agent"}}
+			dag.WorkingDir = t.TempDir()
+			dag.Name = "harness-test"
+			ctx := runtime.NewContext(context.Background(), dag, "run-1", "", runtime.WithSecrets([]string{"TOKEN=" + secret}))
+			ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+			exec, err := newHarness(ctx, step)
+			require.NoError(t, err)
+			var out, stderr bytes.Buffer
+			exec.SetStdout(&out)
+			exec.SetStderr(&stderr)
+			err = exec.Run(ctx)
+			require.ErrorContains(t, err, "holds the value of a secret")
+			require.NotContains(t, err.Error(), secret)
+			require.NotContains(t, stderr.String(), "trying fallback")
+			require.NoFileExists(t, filepath.Join(exec.(*harnessExecutor).workDir, "loaded"))
+		})
+	}
+}
+
+// ACP attempts keep a numeric-looking session verbatim, CLI attempts keep the coercion of their flags.
+func TestSessionCoercionPerProtocol(t *testing.T) {
+	t.Parallel()
+	defs := ir.HarnessDefinitions{"acp": {Protocol: ir.HarnessProtocolACP, Binary: "adapter"}}
+	cfg := map[string]any{"provider": "acp", "session": "001", "fallback": []any{map[string]any{"provider": "claude", "session": "false"}, map[string]any{"provider": "acp", "session": "1.0"}}}
+	configs, err := buildProviderConfigs(cfg, defs)
+	require.NoError(t, err)
+	require.Equal(t, "001", configs[0].flags["session"])
+	require.Equal(t, false, configs[1].flags["session"])
+	require.Equal(t, "1.0", configs[2].flags["session"])
+}
+
+// An invalid session_config must not start a fallback provider.
+func TestACPSessionConfigParseNoFallback(t *testing.T) {
+	t.Parallel()
+	step, dag := acpSessionStep("config", "")
+	step.ExecutorConfig.Config["session_config"] = map[string]any{"model": "big"}
+	step.ExecutorConfig.Config["fallback"] = []any{map[string]any{"provider": "agent"}}
+	ctx := newHarnessTestContext(t, dag, step)
+	exec, err := newHarness(ctx, step)
+	require.NoError(t, err)
+	var out, stderr bytes.Buffer
+	exec.SetStdout(&out)
+	exec.SetStderr(&stderr)
+	require.ErrorContains(t, exec.Run(ctx), "session_config must be a list")
+	require.NotContains(t, stderr.String(), "trying fallback")
+}
+
+// A stop during session setup cancels the setup, so no prompt is submitted.
+func TestACPStopDuringSetup(t *testing.T) {
+	t.Parallel()
+	step, dag := acpSessionStep("slow-load", "prev")
+	ctx := newHarnessTestContext(t, dag, step)
+	exec, err := newHarness(ctx, step)
+	require.NoError(t, err)
+	e := exec.(*harnessExecutor)
+	done := make(chan error, 1)
+	go func() { done <- e.Run(ctx) }()
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(e.workDir, "loading"))
+		return err == nil
+	}, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, e.Stop(cmdutil.TerminationFromSignal(syscall.SIGTERM)))
+	select {
+	case err := <-done:
+		require.Error(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("ACP setup did not stop")
+	}
+	require.NoFileExists(t, filepath.Join(e.workDir, "prompted"))
+}
+
+// A failed session_config must not start a fallback provider.
+func TestACPSessionConfigNoFallback(t *testing.T) {
+	t.Parallel()
+	step, dag := acpSessionStep("config", "")
+	step.ExecutorConfig.Config["session_config"] = []any{map[string]any{"color": "red"}}
+	step.ExecutorConfig.Config["fallback"] = []any{map[string]any{"provider": "agent"}}
+	ctx := newHarnessTestContext(t, dag, step)
+	exec, err := newHarness(ctx, step)
+	require.NoError(t, err)
+	var out, stderr bytes.Buffer
+	exec.SetStdout(&out)
+	exec.SetStderr(&stderr)
+	require.ErrorContains(t, exec.Run(ctx), `"color" is not advertised`)
+	require.Empty(t, out.String())
+	require.NotContains(t, stderr.String(), "trying fallback")
+}
+
+// A turn on a loaded session is cancelled by session/cancel as a fresh one is.
+func TestACPSessionCancel(t *testing.T) {
+	t.Parallel()
+	step, dag := acpSessionStep("wait", "prev")
+	ctx := newHarnessTestContext(t, dag, step)
+	exec, err := newHarness(ctx, step)
+	require.NoError(t, err)
+	e := exec.(*harnessExecutor)
+	done := make(chan error, 1)
+	go func() { done <- e.Run(ctx) }()
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(e.workDir, "prompted"))
+		return err == nil
+	}, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, e.Stop(cmdutil.TerminationFromSignal(syscall.SIGTERM)))
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("ACP process did not stop")
+	}
+	require.FileExists(t, filepath.Join(e.workDir, "loaded"))
+	require.FileExists(t, filepath.Join(e.workDir, "cancelled"))
+}
+
+// The session option must be a string, and is no adapter flag.
+func TestACPSessionType(t *testing.T) {
+	t.Parallel()
+	step, dag := acpSessionStep("echo", "")
+	step.ExecutorConfig.Config["session"] = 7
+	ctx := newHarnessTestContext(t, dag, step)
+	exec, err := newHarness(ctx, step)
+	require.NoError(t, err)
+	require.ErrorContains(t, exec.Run(ctx), "session must be a string")
+}
+
+// TestACPSessionConfig checks that options are applied in order before the
+// prompt, each against the options that the agent returned last.
+func TestACPSessionConfig(t *testing.T) {
+	t.Parallel()
+	pair := func(id, value string) any { return map[string]any{id: value} }
+	for _, tc := range []struct {
+		name      string
+		mode      string
+		config    any
+		want      string
+		wantError string
+	}{
+		{name: "none", mode: "config", want: "reply:"},
+		{name: "ordered", mode: "config", config: []any{pair("model", "big"), pair("thought_level", "high")}, want: "reply:model=big;thought_level=high;"},
+		{name: "response without options keeps previous", mode: "config-quiet", config: []any{pair("model", "big"), pair("model", "small")}, want: "reply:model=big;model=small;"},
+		{name: "empty response replaces previous", mode: "config-empty", config: []any{pair("model", "big"), pair("model", "small")}, wantError: `"model" is not advertised`},
+		{name: "numeric-looking value verbatim", mode: "config", config: []any{pair("budget", "001"), pair("budget", "1.0")}, want: "reply:budget=001;budget=1.0;"},
+		{name: "later option needs earlier", mode: "config", config: []any{pair("thought_level", "high"), pair("model", "big")}, wantError: `"thought_level" is not advertised`},
+		{name: "unknown id", mode: "config", config: []any{pair("color", "red")}, wantError: `"color" is not advertised`},
+		{name: "unknown value", mode: "config", config: []any{pair("model", "huge")}, wantError: `"model" does not offer value "huge"`},
+		{name: "not advertised", mode: "echo", config: []any{pair("model", "big")}, wantError: `"model" is not advertised`},
+		{name: "not a list", mode: "config", config: map[string]any{"model": "big"}, wantError: "session_config must be a list"},
+		{name: "not a string", mode: "config", config: []any{map[string]any{"model": 1}}, wantError: "non-empty string value"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			binary, err := os.Executable()
+			require.NoError(t, err)
+			cfg := map[string]any{"provider": "test"}
+			if tc.config != nil {
+				cfg["session_config"] = tc.config
+			}
+			step := ir.Step{ExecutorConfig: ir.ExecutorConfig{Config: cfg}, Commands: []ir.CommandEntry{{Command: "hello"}}}
+			dag := &ir.DAG{Harnesses: ir.HarnessDefinitions{"test": {Protocol: "acp", Binary: binary, PrefixArgs: []string{"-test.run=^TestACPAgent$", "--", "--acp-test-agent", tc.mode}}}}
+			ctx, cancel := context.WithTimeout(newHarnessTestContext(t, dag, step), time.Minute)
+			defer cancel()
+			exec, err := newHarness(ctx, step)
+			require.NoError(t, err)
+			var out, stderr bytes.Buffer
+			exec.SetStdout(&out)
+			exec.SetStderr(&stderr)
+			err = exec.Run(ctx)
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError, stderr.String())
+				require.Empty(t, out.String())
+				return
+			}
+			require.NoError(t, err, stderr.String())
+			require.Equal(t, tc.want, out.String())
+		})
+	}
+}
+
+// A loaded session takes session_config too, after session/load returned and
+// before the prompt; the replayed history stays out of stdout.
+func TestACPSessionLoadConfig(t *testing.T) {
+	t.Parallel()
+	step, dag := acpSessionStep("config", "prev")
+	step.ExecutorConfig.Config["session_config"] = []any{map[string]any{"model": "big"}, map[string]any{"thought_level": "high"}}
+	outputFile := filepath.Join(t.TempDir(), "output")
+	require.NoError(t, os.WriteFile(outputFile, nil, 0o600))
+	ctx := newHarnessTestContext(t, dag, step, "DAGU_OUTPUT_FILE="+outputFile)
+	exec, err := newHarness(ctx, step)
+	require.NoError(t, err)
+	var out, stderr bytes.Buffer
+	exec.SetStdout(&out)
+	exec.SetStderr(&stderr)
+	require.NoError(t, exec.Run(ctx), stderr.String())
+	require.Equal(t, "reply:model=big;thought_level=high;", out.String())
+	loaded, err := os.ReadFile(filepath.Join(exec.(*harnessExecutor).workDir, "loaded"))
+	require.NoError(t, err)
+	require.Equal(t, "prev", string(loaded))
+}
+
+// acpModelOptions returns the config options of a remote fake agent that offers
+// the select option model.
+func acpModelOptions(current string) []any {
+	return []any{map[string]any{"type": "select", "id": "model", "name": "Model", "currentValue": current, "options": []any{
+		map[string]any{"value": "small", "name": "Small"}, map[string]any{"value": "big", "name": "Big"},
+	}}}
+}
+
 // TestACPContainer verifies that unsupported container execution fails explicitly.
 func TestACPContainer(t *testing.T) {
 	e := &harnessExecutor{step: ir.Step{Container: &ir.Container{}}}
-	_, err := e.runACP(t.Context(), providerConfig{})
+	_, err := e.runACP(t.Context(), providerConfig{}, "")
 	require.ErrorContains(t, err, "not supported inside containers")
 }
 
@@ -358,7 +980,7 @@ func TestACPClientAfterTurn(t *testing.T) {
 // Unknown transports must fail instead of silently starting a stdio agent.
 func TestACPTransport(t *testing.T) {
 	e := &harnessExecutor{}
-	_, err := e.runACP(t.Context(), providerConfig{definition: &ir.HarnessDefinition{Protocol: ir.HarnessProtocolACP, Transport: "unknown"}})
+	_, err := e.runACP(t.Context(), providerConfig{definition: &ir.HarnessDefinition{Protocol: ir.HarnessProtocolACP, Transport: "unknown"}}, "")
 	require.ErrorContains(t, err, "unsupported ACP transport")
 }
 
@@ -414,4 +1036,95 @@ func fileAppears(ctx context.Context, path string) <-chan struct{} {
 		}
 	}()
 	return appeared
+}
+
+// A permission requested after the turn ended, such as while the session is
+// being closed, is not granted even under acp_permission: allow.
+func TestACPPermissionAfterTurn(t *testing.T) {
+	t.Parallel()
+	client := &acpHarnessClient{allow: true, session: "s", finished: true}
+	response, err := client.RequestPermission(t.Context(), acp.RequestPermissionRequest{
+		SessionId: "s",
+		Options:   []acp.PermissionOption{{OptionId: "once", Name: "Allow", Kind: acp.PermissionOptionKindAllowOnce}},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, response.Outcome.Cancelled)
+	require.Nil(t, response.Outcome.Selected)
+	require.NoError(t, client.err)
+}
+
+// A close request whose write blocks is abandoned after acpCloseTimeout, and
+// the writer exits once the transport is torn down.
+func TestACPCloseBlockedWrite(t *testing.T) {
+	t.Parallel()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	conn := acp.NewClientSideConnection(&acpHarnessClient{}, inW, outR)
+	init := acp.InitializeResponse{AgentCapabilities: acp.AgentCapabilities{SessionCapabilities: acp.SessionCapabilities{Close: &acp.SessionCloseCapabilities{}}}}
+	start := time.Now()
+	(&harnessExecutor{}).closeACPSession(t.Context(), conn, init, "s")
+	require.Less(t, time.Since(start), acpCloseTimeout+10*time.Second)
+	require.GreaterOrEqual(t, time.Since(start), acpCloseTimeout/2, "the blocked write must have been attempted")
+	_ = inR.Close()
+	_ = outW.Close()
+	select {
+	case <-conn.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("connection did not end after teardown")
+	}
+}
+
+// A close that fails or times out as the step deadline passes logs no
+// warning, even when the wait picks the close result over the step context.
+func TestACPCloseAfterStepEnd(t *testing.T) {
+	t.Parallel()
+	init := acp.InitializeResponse{AgentCapabilities: acp.AgentCapabilities{SessionCapabilities: acp.SessionCapabilities{Close: &acp.SessionCloseCapabilities{}}}}
+	for _, tc := range []struct {
+		name      string
+		failWrite bool
+	}{
+		{name: "fails", failWrite: true},
+		{name: "times out"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			inR, inW := io.Pipe()
+			outR, outW := io.Pipe()
+			t.Cleanup(func() {
+				_ = inR.Close()
+				_ = outW.Close()
+			})
+			if tc.failWrite {
+				_ = inR.Close()
+			}
+			conn := acp.NewClientSideConnection(&acpHarnessClient{}, inW, outR)
+			var stderr bytes.Buffer
+			ctx := &endsAfterFirstCheck{Context: t.Context(), done: make(chan struct{})}
+			(&harnessExecutor{stderr: &stderr}).closeACPSession(ctx, conn, init, "s")
+			require.Empty(t, stderr.String())
+		})
+	}
+}
+
+// endsAfterFirstCheck is a step context that is live when first checked and
+// has passed its deadline from then on, so a wait on it cannot win the race
+// against a close result that arrives in the meantime.
+type endsAfterFirstCheck struct {
+	context.Context
+	checked atomic.Bool
+	done    chan struct{}
+}
+
+func (c *endsAfterFirstCheck) Done() <-chan struct{} { return c.done }
+
+func (c *endsAfterFirstCheck) Err() error {
+	if c.checked.CompareAndSwap(false, true) {
+		return nil
+	}
+	select {
+	case <-c.done:
+	default:
+		close(c.done)
+	}
+	return context.DeadlineExceeded
 }

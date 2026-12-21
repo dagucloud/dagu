@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -192,6 +192,37 @@ func TestToDAGRunDetailsIncludesConnectionCause(t *testing.T) {
 
 	assert.Equal(t, &[]string{"work-google", "work-slack"}, details.Nodes[0].ConnectionCause)
 	assert.Nil(t, details.Nodes[1].ConnectionCause)
+}
+
+// A run's detail shows the connections of a step's mcp_servers and the
+// counts of its MCP calls, and leaves them out for a step without them.
+func TestToDAGRunDetailsIncludesMCPRecord(t *testing.T) {
+	t.Parallel()
+	details := ToDAGRunDetails(ir.DAGRunStatus{
+		Name: "test-dag", DAGRunID: "run-1",
+		Nodes: []*ir.Node{
+			{
+				Step: ir.Step{Name: "triage"},
+				MCPConnections: []ir.NodeMCPConnection{
+					{Name: "docs", Account: "ops@example.com", LastOutcome: "approval_required"},
+					{Name: "tracker", Failure: ir.ConnectionNeedsAttention},
+				},
+				MCPCalls:   3,
+				MCPRefused: 1,
+			},
+			{Step: ir.Step{Name: "copy"}},
+		},
+	})
+
+	assert.Equal(t, &[]openapi.NodeMCPConnection{
+		{Name: "docs", Account: ptrOf("ops@example.com"), LastOutcome: ptrOf("approval_required")},
+		{Name: "tracker", Failure: ptrOf(openapi.NodeMCPConnectionFailureNeedsAttention)},
+	}, details.Nodes[0].McpConnections)
+	assert.Equal(t, ptrOf(3), details.Nodes[0].McpCalls)
+	assert.Equal(t, ptrOf(1), details.Nodes[0].McpRefused)
+	assert.Nil(t, details.Nodes[1].McpConnections)
+	assert.Nil(t, details.Nodes[1].McpCalls)
+	assert.Nil(t, details.Nodes[1].McpRefused)
 }
 
 // A step's usage counts what the tools it ran reported, and names a tool
@@ -631,6 +662,29 @@ func TestToDAGRunDetailsIncludesLifecycleHandlers(t *testing.T) {
 	require.NotNil(t, details.OnFailure)
 	require.NotNil(t, details.OnAbort)
 	require.NotNil(t, details.OnExit)
+}
+
+// A chat step's node tells that a message waits and who ended the chat,
+// never the text of the message.
+func TestToNodeChat(t *testing.T) {
+	t.Parallel()
+	pending := toNode(&ir.Node{
+		Step: ir.Step{Name: "plan", Chat: true},
+		Chat: &ir.NodeChat{Message: &ir.ChatMessage{Content: "use token s3cr3t", By: "alice"}},
+	})
+	require.NotNil(t, pending.Step.Chat)
+	assert.True(t, *pending.Step.Chat)
+	require.NotNil(t, pending.Chat)
+	assert.Equal(t, openapi.NodeChat{MessagePending: new(true)}, *pending.Chat)
+	data, err := json.Marshal(pending)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "s3cr3t")
+
+	ended := toNode(&ir.Node{
+		Step: ir.Step{Name: "plan", Chat: true},
+		Chat: &ir.NodeChat{EndedAt: "2026-12-20T00:00:00Z", EndedBy: "alice"},
+	})
+	assert.Equal(t, openapi.NodeChat{EndedAt: new("2026-12-20T00:00:00Z"), EndedBy: new("alice")}, *ended.Chat)
 }
 
 func TestToNodeIncludesNormalizedPushBackHistory(t *testing.T) {

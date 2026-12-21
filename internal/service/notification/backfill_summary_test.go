@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package notification
@@ -93,22 +93,22 @@ func TestService_SendBackfillSummary(t *testing.T) {
 	assert.EqualValues(t, 1, sent.Load())
 }
 
-// While projects are on, the summary's links open the backfill and its runs
-// in the backfill's project.
-func TestService_SendBackfillSummaryLinksProject(t *testing.T) {
+// While namespaces are on, the summary's links open the backfill and its runs
+// in the backfill's namespace.
+func TestService_SendBackfillSummaryLinksNamespace(t *testing.T) {
 	t.Parallel()
 
 	var bodies atomic.Value
 	var sent atomic.Int32
-	svc := newSummaryService(t, &bodies, &sent, WithProjectsEnabled(true), WithProject("ops"))
+	svc := newSummaryService(t, &bodies, &sent, WithNamespacesEnabled(true), WithNamespace("ops"))
 
 	require.NoError(t, svc.SendBackfillSummary(context.Background(), BackfillSummary{
 		ID: "bf123456", DAGName: "daily-report", Slots: 1, FailedSlots: 1,
 		Failures: []BackfillFailure{{Slots: 1, Slot: time.Date(2026, 10, 2, 2, 0, 0, 0, time.UTC), RunID: "run-1"}},
 	}))
 	body, _ := bodies.Load().(string)
-	assert.Contains(t, body, "https://dagu.example.com/dag-runs/daily-report/run-1?project=ops")
-	assert.Contains(t, body, "https://dagu.example.com/backfills/bf123456?project=ops")
+	assert.Contains(t, body, "https://dagu.example.com/dag-runs/daily-report/run-1?namespace=ops")
+	assert.Contains(t, body, "https://dagu.example.com/backfills/bf123456?namespace=ops")
 }
 
 // A webhook target receives the summary as JSON its receiver can read.

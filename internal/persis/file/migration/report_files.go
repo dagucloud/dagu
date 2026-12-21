@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package migration
@@ -13,8 +13,8 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
@@ -59,8 +59,8 @@ func v2OnlyFiles(cfg *config.Config) (linked, library []string, err error) {
 		case listed[file.RelPath]:
 		case under(cfg.Paths.AltDAGsDir):
 			library = append(library, path)
-		case under(cfg.Paths.ProjectsDir):
-			// A project's own file, which v2 had no project for.
+		case under(cfg.Paths.NamespacesDir):
+			// A namespace's own file, which v2 had no namespace for.
 		default:
 			linked = append(linked, fmt.Sprintf("%s (leads to %s)", path, file.ResolvedPath))
 		}
@@ -101,7 +101,7 @@ func labelledLibraryDAGs(cfg *config.Config) ([]string, error) {
 // laterDocuments returns each later document of a DAG file of plan with a
 // workspace label that differs from the first document's. On v2 it read
 // the base config of its own label; it now reads that of the file's
-// project. A later document without one read the first document's on v2.
+// namespace. A later document without one read the first document's on v2.
 func laterDocuments(plan workspacePlan) []string {
 	var items []string
 	for _, dag := range plan.dags {
@@ -114,7 +114,7 @@ func laterDocuments(plan workspacePlan) []string {
 			continue
 		}
 		first := rawWorkspaceLabel(docs[0])
-		owner := project.DefaultName
+		owner := namespace.DefaultName
 		if dag.workspace != "" {
 			owner = plan.names[dag.workspace]
 		}
@@ -124,7 +124,7 @@ func laterDocuments(plan workspacePlan) []string {
 				continue
 			}
 			name, _ := doc["name"].(string)
-			items = append(items, fmt.Sprintf("%s: document %s (%s) reads the base config of project %s",
+			items = append(items, fmt.Sprintf("%s: document %s (%s) reads the base config of namespace %s",
 				dag.path, cmp.Or(name, "#"+strconv.Itoa(i+2)), label, owner))
 		}
 	}
@@ -132,16 +132,16 @@ func laterDocuments(plan workspacePlan) []string {
 }
 
 // shadowedFiles returns each workspace DAG file of plan that a DAG file in
-// its project's directory under paths.projects_dir shadows, by file name
+// its namespace's directory under paths.namespaces_dir shadows, by file name
 // or by DAG name, so the file there runs in its place.
 func shadowedFiles(cfg *config.Config, plan workspacePlan) ([]string, error) {
-	if cfg.Paths.ProjectsDir == "" {
+	if cfg.Paths.NamespacesDir == "" {
 		return nil, nil
 	}
 	var items []string
 	for _, ws := range plan.workspaces {
 		name := plan.names[ws]
-		dir := filepath.Join(cfg.Paths.ProjectsDir, name)
+		dir := filepath.Join(cfg.Paths.NamespacesDir, name)
 		scan, err := filedag.Discover(dir, filedag.DiscoveryOptions{
 			Recursive:       cfg.DAGDiscovery.Recursive,
 			Symlinks:        cfg.DAGDiscovery.Symlinks,
@@ -152,7 +152,7 @@ func shadowedFiles(cfg *config.Config, plan workspacePlan) ([]string, error) {
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("find the DAGs of project %s: %w", name, err)
+			return nil, fmt.Errorf("find the DAGs of namespace %s: %w", name, err)
 		}
 		byStem, byName := make(map[string]string), make(map[string]string)
 		for _, file := range scan.Files {
@@ -166,7 +166,7 @@ func shadowedFiles(cfg *config.Config, plan workspacePlan) ([]string, error) {
 				continue
 			}
 			if other := cmp.Or(byStem[dag.fileName], byName[dag.name]); other != "" {
-				items = append(items, fmt.Sprintf("%s (project %s): %s runs in its place", dag.path, name, other))
+				items = append(items, fmt.Sprintf("%s (namespace %s): %s runs in its place", dag.path, name, other))
 			}
 		}
 	}

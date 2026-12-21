@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { readFileSync } from 'node:fs';
@@ -351,11 +351,11 @@ describe('run inspector', () => {
     ]);
   });
 
-  // A run of another project names its project in every read and action, so
-  // they never reach a default-project run of the same name and ID.
-  it('keeps the project of a run in reads, logs, and Stop', async () => {
-    const scoped = `${runURI}?project=infra`;
-    const scopedLogs = `${runURI}/logs?project=infra`;
+  // A run of another namespace names its namespace in every read and action,
+  // so they never reach a default-namespace run of the same name and ID.
+  it('keeps the namespace of a run in reads, logs, and Stop', async () => {
+    const scoped = `${runURI}?namespace=infra`;
+    const scopedLogs = `${runURI}/logs?namespace=infra`;
     const run = { ...normalizedRun('running'), uri: scoped, logsUri: scopedLogs };
     const inspector = openInspector(
       { serverTools: {}, serverResources: {} },
@@ -418,7 +418,7 @@ describe('run inspector', () => {
           name: 'etl',
           dagRunId: 'r1',
           stepName: 'load',
-          project: 'infra',
+          namespace: 'infra',
         },
       },
       { uri: scopedLogs },
@@ -429,7 +429,7 @@ describe('run inspector', () => {
           targetType: 'run',
           name: 'etl',
           dagRunId: 'r1',
-          project: 'infra',
+          namespace: 'infra',
         },
       },
       { uri: scoped },
@@ -440,8 +440,8 @@ describe('run inspector', () => {
   // its step logs name the child, and Stop acts on the root run that
   // started it, as the button says.
   it('works on a child run through its root address', async () => {
-    const child = `${runURI}/sub/c1?project=infra`;
-    const childLogs = `${runURI}/sub/c1/logs?project=infra`;
+    const child = `${runURI}/sub/c1?namespace=infra`;
+    const childLogs = `${runURI}/sub/c1/logs?namespace=infra`;
     const childRun = (statusLabel: string) => ({
       ...normalizedRun(statusLabel),
       name: 'child',
@@ -506,7 +506,7 @@ describe('run inspector', () => {
           dagRunId: 'r1',
           subRunId: 'c1',
           stepName: 'load',
-          project: 'infra',
+          namespace: 'infra',
         },
       },
       { uri: childLogs },
@@ -517,7 +517,7 @@ describe('run inspector', () => {
           targetType: 'run',
           name: 'etl',
           dagRunId: 'r1',
-          project: 'infra',
+          namespace: 'infra',
         },
       },
       { uri: child },
@@ -528,8 +528,8 @@ describe('run inspector', () => {
   // screen never retargets Refresh, Logs, or Stop before its own result
   // shows.
   it('keeps every control on the run on screen while a call is pending', async () => {
-    const scoped = `${runURI}?project=infra`;
-    const scopedLogs = `${runURI}/logs?project=infra`;
+    const scoped = `${runURI}?namespace=infra`;
+    const scopedLogs = `${runURI}/logs?namespace=infra`;
     const inspector = openInspector(
       { serverTools: {}, serverResources: {} },
       (method, params) => {
@@ -570,7 +570,7 @@ describe('run inspector', () => {
         target: 'run',
         name: 'other',
         dagRunId: 'r9',
-        project: 'payments',
+        namespace: 'payments',
         server: 'prod',
       },
     });
@@ -600,7 +600,7 @@ describe('run inspector', () => {
           targetType: 'run',
           name: 'etl',
           dagRunId: 'r1',
-          project: 'infra',
+          namespace: 'infra',
         },
       },
     ]);
@@ -608,8 +608,8 @@ describe('run inspector', () => {
 
   // Logs that arrive after another run shows are not shown beside it.
   it('drops logs read for a run no longer on screen', async () => {
-    const infra = `${runURI}?project=infra`;
-    const payments = `${runURI}?project=payments`;
+    const infra = `${runURI}?namespace=infra`;
+    const payments = `${runURI}?namespace=payments`;
     const shown = (uri: string, statusLabel: string) => ({
       structuredContent: {
         target: 'run',
@@ -650,7 +650,7 @@ describe('run inspector', () => {
   // A run list replaces the run on screen, so no late read brings back
   // Stop for that run.
   it('offers no Stop for a run that a list replaced', async () => {
-    const infra = `${runURI}?project=infra`;
+    const infra = `${runURI}?namespace=infra`;
     const later: { inspector?: ReturnType<typeof openInspector> } = {};
     const inspector = openInspector(
       { serverTools: {}, serverResources: {} },
@@ -695,8 +695,8 @@ describe('run inspector', () => {
 
   // A refresh that ends after a newer result shows does not replace it.
   it('keeps a newer result over a late refresh', async () => {
-    const infra = `${runURI}?project=infra`;
-    const payments = `${runURI}?project=payments`;
+    const infra = `${runURI}?namespace=infra`;
+    const payments = `${runURI}?namespace=payments`;
     const later: { inspector?: ReturnType<typeof openInspector> } = {};
     const inspector = openInspector(
       { serverTools: {}, serverResources: {} },
@@ -749,16 +749,16 @@ describe('run inspector', () => {
           targetType: 'run',
           name: 'etl',
           dagRunId: 'r1',
-          project: 'payments',
+          namespace: 'payments',
         },
       })
     );
   });
 
   // A foreach body step's log names its run, so Refresh and Stop stay in
-  // the run's project.
-  it('keeps the project of a run shown by a foreach step log', async () => {
-    const scoped = `${runURI}?project=infra`;
+  // the run's namespace.
+  it('keeps the namespace of a run shown by a foreach step log', async () => {
+    const scoped = `${runURI}?namespace=infra`;
     const inspector = openInspector(
       { serverTools: {}, serverResources: {} },
       (method) => {
@@ -782,7 +782,7 @@ describe('run inspector', () => {
         name: 'etl',
         dagRunId: 'r1',
         stepName: 'each',
-        uri: `${runURI}/steps/each/foreach/0/steps/body/logs?project=infra`,
+        uri: `${runURI}/steps/each/foreach/0/steps/body/logs?namespace=infra`,
         data: { stdoutContent: 'item 0' },
       },
     });
@@ -799,7 +799,7 @@ describe('run inspector', () => {
           targetType: 'run',
           name: 'etl',
           dagRunId: 'r1',
-          project: 'infra',
+          namespace: 'infra',
         },
       })
     );
@@ -848,6 +848,37 @@ describe('run inspector', () => {
       method: 'resources/read',
       params: { uri: runURI },
     });
+  });
+
+  // Clients made for releases with projects name the namespace project.
+  it('keeps the namespace that a call names project', async () => {
+    const scoped = `${runURI}?namespace=infra`;
+    const inspector = openInspector(
+      { serverTools: {}, serverResources: {} },
+      () => ({
+        contents: [
+          {
+            uri: scoped,
+            text: JSON.stringify({ dagRunDetails: normalizedRun('failed') }),
+          },
+        ],
+      })
+    );
+    await waitForInit(inspector);
+    inspector.notify('ui/notifications/tool-input', {
+      arguments: { target: 'run', name: 'etl', dagRunId: 'r1', project: 'infra' },
+    });
+    inspector.notify('ui/notifications/tool-result', {
+      structuredContent: {
+        target: 'run',
+        data: { ...normalizedRun('failed'), uri: undefined, logsUri: undefined },
+      },
+    });
+    await vi.waitFor(() => expect(inspector.status()).toBe('failed'));
+
+    inspector.click('refresh');
+    await vi.waitFor(() => expect(inspector.calls()).toHaveLength(1));
+    expect(inspector.calls()[0]?.params).toEqual({ uri: scoped });
   });
 
   it('reads the server resources of its own MCP', async () => {

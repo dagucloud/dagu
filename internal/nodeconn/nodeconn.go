@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package nodeconn tests connections to inventory nodes and trusts their host
@@ -33,7 +33,7 @@ type SecretResolver interface {
 	ResolveReference(ctx context.Context, ref secretref.Ref) (string, error)
 }
 
-// Service tests and trusts the nodes of a project's inventories.
+// Service tests and trusts the nodes of a namespace's inventories.
 type Service struct {
 	hostKeys inventory.HostKeyStore
 	secrets  SecretResolver
@@ -88,10 +88,7 @@ func (s *Service) test(ctx context.Context, nodes []inventory.ResolvedNode, node
 	if err != nil {
 		return sshconn.ConnectionTest{}, err
 	}
-	cfg, err := sshconn.NodeConfig(node, bastion, s.hostKeys)
-	if err != nil {
-		return sshconn.ConnectionTest{}, err
-	}
+	cfg := sshconn.NodeConfig(node, bastion, s.hostKeys)
 	values, err := secrets.resolve(ctx, sshconn.NodeSecretRefs(node, bastion))
 	if err != nil {
 		return sshconn.ConnectionTest{}, err
@@ -144,7 +141,7 @@ func (s *Service) Trust(ctx context.Context, nodes []inventory.ResolvedNode, req
 		result := TrustResult{Node: request.Node, Fingerprint: request.Fingerprint}
 		node, ok := findNode(nodes, request.Node)
 		if !ok {
-			result.Err = fmt.Errorf("node %q is not in the project's inventories", request.Node)
+			result.Err = fmt.Errorf("node %q is not in the namespace's inventories", request.Node)
 			return result
 		}
 		result.Node = node.Name
@@ -188,10 +185,7 @@ func (s *Service) readHostKey(ctx context.Context, nodes []inventory.ResolvedNod
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := sshconn.NodeConfig(node, bastion, s.hostKeys)
-	if err != nil {
-		return nil, err
-	}
+	cfg := sshconn.NodeConfig(node, bastion, s.hostKeys)
 	var values map[string]string
 	if bastion != nil {
 		if values, err = secrets.resolve(ctx, sshconn.NodeSecretRefs(*bastion, nil)); err != nil {
@@ -222,7 +216,7 @@ type Accepted struct {
 func (s *Service) Stage(ctx context.Context, nodes []inventory.ResolvedNode, name string, accepted []Accepted) ([]inventory.ResolvedNode, error) {
 	node, ok := findNode(nodes, name)
 	if !ok {
-		return nil, fmt.Errorf("node %q is not in the project's inventories", name)
+		return nil, fmt.Errorf("node %q is not in the namespace's inventories", name)
 	}
 	hops, err := acceptedHops(node, accepted)
 	if err != nil {
@@ -233,7 +227,7 @@ func (s *Service) Stage(ctx context.Context, nodes []inventory.ResolvedNode, nam
 	for _, key := range hops {
 		i := slices.IndexFunc(staged, func(n inventory.ResolvedNode) bool { return strings.EqualFold(n.Name, key.Node) })
 		if i < 0 {
-			return nil, fmt.Errorf("node %q is not in the project's inventories", key.Node)
+			return nil, fmt.Errorf("node %q is not in the namespace's inventories", key.Node)
 		}
 		trusted, err := s.trustedFingerprint(ctx, staged[i].Name)
 		switch {
@@ -287,7 +281,7 @@ func (s *Service) TrustAccepted(ctx context.Context, staged []inventory.Resolved
 	for _, key := range accepted {
 		node, ok := findNode(staged, key.Node)
 		if !ok {
-			return trusted, fmt.Errorf("node %q is not in the project's inventories", key.Node)
+			return trusted, fmt.Errorf("node %q is not in the namespace's inventories", key.Node)
 		}
 		current, err := s.trustedFingerprint(ctx, node.Name)
 		if err != nil {
@@ -382,7 +376,7 @@ func bastionOf(nodes []inventory.ResolvedNode, node inventory.ResolvedNode) (*in
 	}
 	bastion, ok := findNode(nodes, node.Bastion)
 	if !ok {
-		return nil, fmt.Errorf("bastion %q of node %q is not in the project's inventories", node.Bastion, node.Name)
+		return nil, fmt.Errorf("bastion %q of node %q is not in the namespace's inventories", node.Bastion, node.Name)
 	}
 	return &bastion, nil
 }

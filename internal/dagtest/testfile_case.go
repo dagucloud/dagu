@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagtest
@@ -99,6 +99,7 @@ func buildCase(dag *ir.DAG, steps *stepIndex, file fileSpec, cs caseSpec) Case {
 	for _, m := range mocks {
 		c.setScript(m.target, b.mockScript(m, slices.Contains(real, m.target)))
 	}
+	c.Children = children(cs.children)
 	c.Expect = b.expect(cs.expect)
 	findings := b.validate(&c, caseSources{
 		file:        file,
@@ -113,6 +114,21 @@ func buildCase(dag *ir.DAG, steps *stepIndex, file fileSpec, cs caseSpec) Case {
 	})
 	c.Errors = append(slices.Compact(b.errs), findings...)
 	return c
+}
+
+func children(entries []childEntry) map[string]ChildCase {
+	if len(entries) == 0 {
+		return nil
+	}
+	out := make(map[string]ChildCase, len(entries))
+	for _, e := range entries {
+		cc := ChildCase{Real: e.spec.real}
+		for _, m := range e.spec.mocks {
+			cc.Mocks = append(cc.Mocks, ChildMock{Step: m.key, mock: m.mock})
+		}
+		out[e.key] = cc
+	}
+	return out
 }
 
 func (c *Case) setScript(t *stepTarget, s Script) {

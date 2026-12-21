@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package mcp
@@ -210,6 +210,8 @@ func readAuditMetadata(input readInput) toolAuditMetadata {
 			attrs["node_name"] = input.Name
 		case readTargetConnection:
 			attrs["connection_name"] = input.Name
+		case readTargetSkill, readTargetSkillFile:
+			attrs["skill_name"] = input.Name
 		default:
 			attrs["dag_name"] = input.Name
 		}
@@ -221,12 +223,15 @@ func readAuditMetadata(input readInput) toolAuditMetadata {
 		attrs["step_name"] = input.StepName
 	}
 	if input.Path != "" {
-		if target == readTargetWorkbook {
+		switch target {
+		case readTargetWorkbook:
 			attrs["workbook_path"] = strings.TrimSpace(input.Path)
 			if resourceID == "" {
 				resourceID = strings.TrimSpace(input.Path)
 			}
-		} else {
+		case readTargetSkillFile:
+			attrs["skill_path"] = input.Path
+		default:
 			attrs["doc_path"] = input.Path
 		}
 	}
@@ -285,6 +290,15 @@ func changeAuditMetadata(input changeInput) toolAuditMetadata {
 		if input.Profile != "" {
 			attributes["profile"] = input.Profile
 		}
+	case changeTypeUpsertSkill, changeTypeDeleteSkill, changeTypeUpsertSkillFile, changeTypeDeleteSkillFile:
+		resourceType = "skill"
+		attributes["skill_name"] = input.Name
+		if input.Path != "" {
+			attributes["skill_path"] = input.Path
+		}
+		if canonicalType == changeTypeUpsertSkill || canonicalType == changeTypeUpsertSkillFile {
+			attributes["content_bytes"] = len(input.Content)
+		}
 	default:
 		resourceType = "doc"
 		resourceID = input.Path
@@ -308,8 +322,11 @@ func changeAuditMetadata(input changeInput) toolAuditMetadata {
 
 func executeAuditMetadata(input executeInput) toolAuditMetadata {
 	action := strings.TrimSpace(input.Action)
-	if action == executeActionAddWorker {
+	switch action {
+	case executeActionAddWorker:
 		return addWorkerAuditMetadata(input)
+	case executeActionUpgrade:
+		return toolAuditMetadata{Action: action, ResourceType: "system", Attributes: map[string]any{"action": action}}
 	}
 	targetType := strings.TrimSpace(input.TargetType)
 	if targetType == "" {
@@ -342,6 +359,12 @@ func executeAuditMetadata(input executeInput) toolAuditMetadata {
 	}
 	if input.StepName != "" {
 		attrs["step_name"] = input.StepName
+	}
+	if input.Action == executeActionRetry && input.SubDAGRunID != "" {
+		attrs["sub_dag_run_id"] = input.SubDAGRunID
+	}
+	if input.DryRun {
+		attrs["dry_run"] = true
 	}
 	if input.IncludeDownstream {
 		attrs["include_downstream"] = true
@@ -415,7 +438,7 @@ func sortedStrings(values []string) []string {
 }
 
 func (svc *Service) readResource(ctx context.Context, req *mcpsdk.ReadResourceRequest) (*mcpsdk.ReadResourceResult, error) {
-	ctx = withMCPResourceSourceContext(ctx, req, svc.projectsEnabled())
+	ctx = withMCPResourceSourceContext(ctx, req, svc.namespacesEnabled())
 	details := resourceAuditDetails(req.Params.URI)
 	audited := svc.resourceAuditContext(ctx, req.Params.URI)
 	logMCPAudit(audited, svc.api, "mcp.resource.read.received", withAuditResult(details, "received"))
@@ -449,15 +472,15 @@ func (svc *Service) readResource(ctx context.Context, req *mcpsdk.ReadResourceRe
 	return &mcpsdk.ReadResourceResult{Contents: []*mcpsdk.ResourceContents{content}}, nil
 }
 
-// withMCPResourceSourceContext records a resource read in ctx. While projects
-// are on, a Wiki URI names a project, which the read's audit entries record
+// withMCPResourceSourceContext records a resource read in ctx. While namespaces
+// are on, a Wiki URI names a namespace, which the read's audit entries record
 // apart, so it is no workspace.
-func withMCPResourceSourceContext(ctx context.Context, req *mcpsdk.ReadResourceRequest, projects bool) context.Context {
+func withMCPResourceSourceContext(ctx context.Context, req *mcpsdk.ReadResourceRequest, namespaces bool) context.Context {
 	source := ensureMCPSourceContext(ctx)
 	source.MCPAction = "read_resource"
 	if req != nil {
 		applyMCPRequestMetadata(source, req.Session, req.Extra)
-		if parsed, err := url.Parse(req.Params.URI); err == nil && !projects && parsed.Scheme == "dagu" && (parsed.Host == "wiki" || parsed.Host == "docs") {
+		if parsed, err := url.Parse(req.Params.URI); err == nil && !namespaces && parsed.Scheme == "dagu" && (parsed.Host == "wiki" || parsed.Host == "docs") {
 			segments, _ := uriPathSegments(parsed)
 			if len(segments) > 0 {
 				source.ResolvedWorkspace = segments[0]

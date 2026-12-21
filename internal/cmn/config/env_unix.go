@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //go:build !windows
@@ -37,6 +37,9 @@ func init() {
 		"XDG_DATA_HOME",   // User data (usually ~/.local/share)
 		"XDG_CACHE_HOME",  // User cache (usually ~/.cache)
 		"XDG_STATE_HOME",  // User state (usually ~/.local/state)
+
+		// ssh-agent socket, so ssh and git in a step use the agent's keys
+		"SSH_AUTH_SOCK",
 
 		// Docker daemon connection (used by Docker SDK's client.FromEnv)
 		"DOCKER_HOST",        // Docker daemon address

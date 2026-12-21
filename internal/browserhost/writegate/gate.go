@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package writegate
@@ -719,11 +719,7 @@ func (g *gate) socket(sessionID string, params json.RawMessage) {
 	if !ok || json.Unmarshal(params, &e) != nil {
 		return
 	}
-	address := e.URL
-	if u, err := url.Parse(e.URL); err == nil {
-		address = g.rules.masker.MaskString(maskQuery(u).String())
-	}
-	g.ledger.add(Event{Kind: KindSocket, URL: address, Target: target})
+	g.ledger.add(Event{Kind: KindSocket, URL: g.rules.maskURL(e.URL), Target: target})
 }
 
 // controls serves the control paths: the events after a sequence number,

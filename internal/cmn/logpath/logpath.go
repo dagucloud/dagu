@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package logpath
@@ -26,31 +26,47 @@ type Config struct {
 // Generate expands the configured log directories, creates the DAG-run log
 // directory if needed, and returns the full log file path.
 func Generate(ctx context.Context, baseLogDir, dagLogDir, dagName, dagRunID string) (string, error) {
-	dir, err := generateDir(ctx, baseLogDir, dagLogDir, dagName, dagRunID)
+	cfg, err := resolveConfig(ctx, baseLogDir, dagLogDir, dagName, dagRunID)
 	if err != nil {
 		return "", err
 	}
 
-	cfg := Config{
-		Name:     dagName,
-		DAGRunID: dagRunID,
+	dir, err := cfg.RunDir()
+	if err != nil {
+		return "", fmt.Errorf("failed to setup run directory: %w", err)
 	}
 
 	return filepath.Join(dir, cfg.LogFile()), nil
 }
 
-// generateDir expands the configured directories, creates the DAG-run
-// directory if needed, and returns the per-run directory path.
-func generateDir(ctx context.Context, baseDir, dagDir, dagName, dagRunID string) (string, error) {
+// Path expands the configured log directories and returns the full log file
+// path, as Generate does, without creating the DAG-run log directory.
+func Path(ctx context.Context, baseLogDir, dagLogDir, dagName, dagRunID string) (string, error) {
+	cfg, err := resolveConfig(ctx, baseLogDir, dagLogDir, dagName, dagRunID)
+	if err != nil {
+		return "", err
+	}
+
+	dir, err := cfg.runDirPath()
+	if err != nil {
+		return "", err
+	}
+
+	return filepath.Join(dir, cfg.LogFile()), nil
+}
+
+// resolveConfig expands the configured directories and returns the validated
+// configuration of a DAG run's logs.
+func resolveConfig(ctx context.Context, baseDir, dagDir, dagName, dagRunID string) (Config, error) {
 	resolver := cmnvalue.NewResolver(cmnvalue.StaticScope{}, cmnvalue.RuntimeScope{})
 	baseDir, err := resolver.String(ctx, baseDir, cmnvalue.LogPathField("log.base_dir"))
 	if err != nil {
-		return "", fmt.Errorf("failed to expand base directory: %w", err)
+		return Config{}, fmt.Errorf("failed to expand base directory: %w", err)
 	}
 
 	dagDir, err = resolver.String(ctx, dagDir, cmnvalue.LogPathField("log.dag_dir"))
 	if err != nil {
-		return "", fmt.Errorf("failed to expand DAG directory: %w", err)
+		return Config{}, fmt.Errorf("failed to expand DAG directory: %w", err)
 	}
 
 	cfg := Config{
@@ -61,15 +77,10 @@ func generateDir(ctx context.Context, baseDir, dagDir, dagName, dagRunID string)
 	}
 
 	if err := cfg.Validate(); err != nil {
-		return "", fmt.Errorf("invalid run directory settings: %w", err)
+		return Config{}, fmt.Errorf("invalid run directory settings: %w", err)
 	}
 
-	dir, err := cfg.RunDir()
-	if err != nil {
-		return "", fmt.Errorf("failed to setup run directory: %w", err)
-	}
-
-	return dir, nil
+	return cfg, nil
 }
 
 // Validate checks that essential fields are provided.
@@ -85,6 +96,19 @@ func (cfg Config) Validate() error {
 
 // RunDir creates and returns the per-run directory based on the configuration.
 func (cfg Config) RunDir() (string, error) {
+	logDir, err := cfg.runDirPath()
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(logDir, 0750); err != nil {
+		return "", fmt.Errorf("failed to initialize directory %s: %w", logDir, err)
+	}
+
+	return logDir, nil
+}
+
+// runDirPath returns the per-run directory based on the configuration.
+func (cfg Config) runDirPath() (string, error) {
 	baseDir := cfg.BaseDir
 	if cfg.DAGLogDir != "" {
 		baseDir = cfg.DAGLogDir
@@ -96,12 +120,7 @@ func (cfg Config) RunDir() (string, error) {
 	utcTimestamp := time.Now().UTC().Format("20060102_150405Z")
 
 	safeName := fileutil.SafeKey(cfg.Name)
-	logDir := filepath.Join(baseDir, safeName, "dag-run_"+utcTimestamp+"_"+cfg.DAGRunID)
-	if err := os.MkdirAll(logDir, 0750); err != nil {
-		return "", fmt.Errorf("failed to initialize directory %s: %w", logDir, err)
-	}
-
-	return logDir, nil
+	return filepath.Join(baseDir, safeName, "dag-run_"+utcTimestamp+"_"+cfg.DAGRunID), nil
 }
 
 // LogDir is kept for backward compatibility with log-specific call sites.

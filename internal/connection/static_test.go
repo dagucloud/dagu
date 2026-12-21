@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package connection_test
@@ -140,8 +140,9 @@ func TestStaticConnectionValidate(t *testing.T) {
 func TestAdmitStaticConnection(t *testing.T) {
 	t.Parallel()
 	conn := &connection.Connection{Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic, Resource: "https://docs.example.com"}
-	require.NoError(t, conn.Admit(context.Background(), nil, []string{connection.ConsumerMCPServers}, nil, nil))
-	for _, consumers := range [][]string{nil, {"mcp.call"}, {"http.request"}, {"secret"}, {connection.ConsumerMCPServers, "mail"}, {"claude"}} {
+	mcpServers := connection.Consumer{Name: connection.ConsumerMCPServers}
+	require.NoError(t, conn.Admit(context.Background(), nil, []connection.Consumer{mcpServers}, nil, nil))
+	for _, consumers := range [][]connection.Consumer{nil, {{Name: "mcp.call"}}, {{Name: "http.request"}}, {{Name: "secret"}}, {mcpServers, {Name: "mail"}}, {claudeConsumer}} {
 		err := conn.Admit(context.Background(), nil, consumers, nil, nil)
 		assert.ErrorIs(t, err, connection.ErrStaticConnection, "%v", consumers)
 	}

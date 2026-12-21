@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The service host, `dagu-desktop --service`, which the OS service manager
@@ -42,8 +42,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Instant, SystemTime};
 
+pub(crate) use credentials::OTHER_PROFILE;
 use credentials::{Credentials, Keychain, Store};
-pub(crate) use ipc::{NOT_RUNNING, keep, send};
+pub(crate) use ipc::{NOT_RUNNING, keep, send, status_in};
 pub(crate) use launch::{is_dagu_variable, url_port};
 #[cfg(all(unix, not(target_os = "macos")))]
 pub(crate) use os::config_home;
@@ -136,11 +137,13 @@ fn serve() -> io::Result<()> {
     #[cfg(not(target_os = "linux"))]
     let credentials: Box<dyn Credentials> = Box::new(Keychain);
     let (supervisor, requests) = Supervisor::new(paths, inherited, credentials);
-    ipc::serve(listener, move |command, keep| {
+    ipc::serve(listener, move |command, keep, profile| {
         // The host keeps the items it reads, so that the keychain lets it
         // read them without asking.
         if !keep.is_empty() {
-            credentials::keep(&settings, &keep, |name, value| Keychain.set(name, value))?;
+            credentials::keep(&settings, profile.as_deref(), &keep, |name, value| {
+                Keychain.set(name, value)
+            })?;
         }
         requests.send(command)
     });
@@ -194,8 +197,9 @@ pub(crate) enum Registration {
     /// registers none, as a development build does.
     #[default]
     Registered,
-    /// The service manager runs the host of the other installation, which
-    /// this names; the running app can take the service over.
+    /// The service manager runs the host of the other installation, whose
+    /// name for the user this gives by its key; the running app can take
+    /// the service over.
     Other(&'static str),
     /// No service manager: the app runs the host while it is open.
     WhileOpen,
@@ -216,6 +220,10 @@ pub(crate) fn settings_file(desktop: &Path) -> PathBuf {
 /// The log of the service in the Desktop folder desktop.
 pub(crate) fn log_file(desktop: &Path) -> PathBuf {
     desktop.join("logs").join("service.log")
+}
+
+fn host_lock_file(desktop: &Path) -> PathBuf {
+    desktop.join("service-host.lock")
 }
 
 /// The files of the host: those of the Desktop folder and the `dagu` it runs.
@@ -242,7 +250,7 @@ impl Paths {
             launch: desktop.join("service-launch.json"),
             log: log_file(desktop),
             dagu,
-            lock: desktop.join("service-host.lock"),
+            lock: host_lock_file(desktop),
         }
     }
 }
@@ -293,9 +301,38 @@ pub(crate) fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
 
 #[cfg(test)]
 pub(crate) mod testing {
+    use std::collections::BTreeMap;
     use std::fs;
     use std::path::PathBuf;
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::credentials::{Credentials, Store};
+
+    /// Stands in for the keychain.
+    #[derive(Default)]
+    pub(crate) struct Keys(pub(crate) Mutex<BTreeMap<String, String>>);
+
+    impl Credentials for Keys {
+        fn get(&self, name: &str) -> Result<Option<String>, String> {
+            Ok(self.0.lock().unwrap().get(name).cloned())
+        }
+    }
+
+    impl Store for Keys {
+        fn set(&self, name: &str, value: &str) -> Result<(), String> {
+            self.0
+                .lock()
+                .unwrap()
+                .insert(name.to_owned(), value.to_owned());
+            Ok(())
+        }
+
+        fn delete(&self, name: &str) -> Result<(), String> {
+            self.0.lock().unwrap().remove(name);
+            Ok(())
+        }
+    }
 
     /// A Desktop folder of a test, removed when the test ends.
     pub(crate) struct TestDir(pub(crate) PathBuf);

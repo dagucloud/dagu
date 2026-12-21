@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runctx
@@ -21,7 +21,7 @@ import (
 const withheldSecretPrefix = "withheld-secret:" //nolint:gosec // A mask label prefix, not a credential.
 
 // StepContext returns the context of the run for one step. Its scope keeps
-// only the secrets that the step gets (Spec 103): an untrusted step gets no
+// only the secrets that the step gets (Spec 103): an agent step gets no
 // secret, and a step of a DAG with step scope gets the secrets of its list. A
 // step with no name stands for the DAG itself and keeps the scope. AllSecrets
 // of the scope still returns every secret of the run, so that each masker
@@ -34,11 +34,11 @@ func (e Context) StepContext(step ir.Step) Context {
 }
 
 // SharedContext returns the context of the run for a DAG-level value that
-// reaches every step, such as the DAG container. In a DAG with step scope its
-// scope holds no secret (Spec 103); AllSecrets still returns every secret of
-// the run.
+// reaches every step, such as the DAG container. In a DAG with step scope or
+// with an agent.run step its scope holds no secret (Spec 103); AllSecrets
+// still returns every secret of the run.
 func (e Context) SharedContext() Context {
-	if e.EnvScope == nil || !e.DAG.HasSecretStepScope() {
+	if e.EnvScope == nil || !e.DAG.SharedValuesReadNoSecret() {
 		return e
 	}
 	return e.withSecretScope(ir.StepSecretScope{Scoped: true})

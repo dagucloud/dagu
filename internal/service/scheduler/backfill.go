@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
@@ -132,38 +132,46 @@ func (s *Scheduler) newBackfillDispatcher(store backfill.Store) *backfill.Dispat
 			}
 			return attempt.ReadStatus(ctx)
 		},
-		Target:      s.backfillTarget,
-		Enqueue:     s.enqueueBackfillRun,
-		DAGExists:   s.backfillDAGExists,
-		RetryWindow: s.config.Scheduler.RetryFailureWindow,
-		Now:         s.clock,
+		Target:       s.backfillTarget,
+		Enqueue:      s.enqueueBackfillRun,
+		ReadDAGState: s.backfillDAGState,
+		RetryWindow:  s.config.Scheduler.RetryFailureWindow,
+		Now:          s.clock,
 	}
 }
 
-// backfillDAGExists reports whether the file a backfill's DAG was submitted
-// from still defines that DAG. A delete, a rename of the file, or a rename
-// of the DAG inside it ends that.
-func (s *Scheduler) backfillDAGExists(ctx context.Context, record *backfill.Record) (bool, error) {
+// backfillDAGState reports whether the file a backfill's DAG was submitted
+// from still defines that DAG, and whether that definition disables it. A
+// delete, a rename of the file, or a rename of the DAG inside it makes the
+// DAG gone.
+func (s *Scheduler) backfillDAGState(ctx context.Context, record *backfill.Record) (backfill.DAGState, error) {
 	path := record.DAGFile
 	if path == "" {
-		return true, nil
+		return backfill.DAGPresent, nil
 	}
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(s.scope.dagsDir, path)
 	}
 	if _, err := os.Stat(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
+			return backfill.DAGGone, nil
 		}
-		return false, err
+		return backfill.DAGPresent, err
 	}
-	dag, err := spec.Load(ctx, path, spec.OnlyMetadata(), spec.WithoutEval())
-	if err != nil {
+	// The base configs count, since one may disable the DAG.
+	dag, err := spec.Load(ctx, path, append(s.scope.dagLoadOptions(), spec.OnlyMetadata())...)
+	switch {
+	case err != nil:
 		// A file that does not load may be mid-edit, which says nothing
 		// about the DAG it defines.
-		return true, nil
+		return backfill.DAGPresent, nil
+	case dag.Name != record.DAGName:
+		return backfill.DAGGone, nil
+	case dag.Disabled:
+		return backfill.DAGDisabled, nil
+	default:
+		return backfill.DAGPresent, nil
 	}
-	return dag.Name == record.DAGName, nil
 }
 
 // guardCatchupSlot runs the enqueue of a catchup slot unless a backfill
@@ -193,17 +201,7 @@ func (s *Scheduler) guardCatchupSlot(ctx context.Context, entry DAGEntry, slot t
 
 // backfillTarget loads a backfill's DAG from the definition pinned at submit.
 func (s *Scheduler) backfillTarget(ctx context.Context, record *backfill.Record) (backfill.Target, error) {
-	opts := []spec.LoadOption{
-		spec.WithoutEval(),
-		spec.WithName(record.DAGName),
-		spec.WithDAGsDir(s.scope.dagsDir),
-		spec.WithWorkspaceBaseConfigDir(s.scope.workspaceBaseConfigDir),
-		spec.WithCalendarsDir(s.config.Paths.CalendarsDir),
-	}
-	if s.scope.baseConfig != "" {
-		opts = append(opts, spec.WithBaseConfig(s.scope.baseConfig))
-	}
-	opts = append(opts, spec.WithBaseConfigFallback(s.scope.baseConfigFallback...))
+	opts := append(s.scope.dagLoadOptions(), spec.WithCalendarsDir(s.config.Paths.CalendarsDir), spec.WithName(record.DAGName))
 	dag, err := spec.LoadYAML(ctx, record.Definition, opts...)
 	if err != nil {
 		return backfill.Target{}, fmt.Errorf("load the pinned definition: %w", err)

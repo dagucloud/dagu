@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -10,7 +10,8 @@ import {
 import { Button } from '@/components/ui/button';
 import { useIsAdmin } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useProjects } from '@/contexts/ProjectContext';
+import { useNamespaces } from '@/contexts/NamespaceContext';
+import { linkedNamespace, namespaceLink } from '@/lib/namespace';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/i18n/I18nProvider';
 import { translate, type TranslationKey } from '@/i18n/messages';
@@ -38,6 +39,7 @@ const STATIC_ROUTE_LABELS: Record<string, TranslationKey> = {
   '/incident-policies': 'navigation.incidentRouting',
   '/dags': 'navigation.workflows',
   '/library': 'navigation.library',
+  '/skills': 'navigation.skills',
   '/search': 'navigation.search',
   '/base-config': 'navigation.baseConfig',
   '/calendars': 'navigation.calendars',
@@ -49,10 +51,11 @@ const STATIC_ROUTE_LABELS: Record<string, TranslationKey> = {
   '/artifacts': 'navigation.artifacts',
   '/system-status': 'navigation.systemStatus',
   '/users': 'navigation.users',
-  '/projects': 'navigation.projects',
+  '/namespaces': 'navigation.namespaces',
   '/administration': 'navigation.administration',
   '/remote-nodes': 'navigation.remoteNodes',
   '/api-keys': 'navigation.apiKeys',
+  '/service-accounts': 'navigation.serviceAccounts',
   '/webhooks': 'navigation.webhooks',
   '/terminal': 'navigation.terminal',
   '/event-logs': 'navigation.events',
@@ -109,7 +112,7 @@ export function getBreadcrumbItems(
   t: Translate = (key) => translate('en', key),
   search = '',
   connectionsEnabled = false,
-  projectsEnabled = false,
+  namespacesEnabled = false,
   isAdmin = true
 ): BreadcrumbItemData[] {
   const normalized = pathname.replace(/\/+$/, '') || '/';
@@ -166,19 +169,19 @@ export function getBreadcrumbItems(
     return items;
   }
 
-  // While projects are off, their pages do not exist.
+  // While namespaces are off, their pages do not exist.
   if (
-    (segments[0] === 'projects' || segments[0] === 'library') &&
-    !projectsEnabled
+    (segments[0] === 'namespaces' || segments[0] === 'library') &&
+    !namespacesEnabled
   ) {
     items.push({ label: t('navigation.pageNotFound'), to: normalized });
     return items;
   }
 
-  if (normalized === '/projects/migration-report') {
+  if (normalized === '/namespaces/migration-report') {
     items.push(
       { label: t('navigation.administration'), to: '/administration' },
-      { label: t('navigation.projects'), to: '/projects' },
+      { label: t('navigation.namespaces'), to: '/namespaces' },
       { label: t('navigation.migrationReport'), to: normalized }
     );
     return items;
@@ -190,6 +193,22 @@ export function getBreadcrumbItems(
       items.push({
         label: decodePathSegment(segments[1]),
         to: `/library/${segments[1]}`,
+      });
+    }
+    return items;
+  }
+
+  if (segments[0] === 'skills') {
+    // A skill's name is unique only in its namespace.
+    const namespace = linkedNamespace(new URLSearchParams(search)) ?? '';
+    items.push({
+      label: t('navigation.skills'),
+      to: namespaceLink('/skills', namespace),
+    });
+    if (segments[1]) {
+      items.push({
+        label: decodePathSegment(segments[1]),
+        to: namespaceLink(`/skills/${segments[1]}`, namespace),
       });
     }
     return items;
@@ -261,14 +280,14 @@ export function getBreadcrumbItems(
   if (
     [
       'users',
-      'projects',
+      'namespaces',
       'administration',
       'remote-nodes',
       'api-keys',
+      'service-accounts',
       'terminal',
       'license',
       'settings',
-      'git-sync',
     ].includes(segments[0] ?? '')
   ) {
     // Administration is an admin page; others reach these pages directly.
@@ -278,12 +297,14 @@ export function getBreadcrumbItems(
         to: '/administration',
       });
     }
+    // A service account's page sits under the list, which names it.
+    const root = `/${segments[0] ?? ''}`;
     items.push({
       label:
-        (STATIC_ROUTE_LABELS[normalized]
-          ? t(STATIC_ROUTE_LABELS[normalized])
+        (STATIC_ROUTE_LABELS[root]
+          ? t(STATIC_ROUTE_LABELS[root])
           : undefined) ?? humanizePathSegment(segments[0] ?? ''),
-      to: normalized,
+      to: root,
     });
     return items;
   }
@@ -402,14 +423,14 @@ export function ContentNavigation({
   const { t } = useI18n();
   const { search } = useLocation();
   const connectionsEnabled = useConfig().connectionsEnabled === true;
-  const { enabled: projectsEnabled } = useProjects();
+  const { enabled: namespacesEnabled } = useNamespaces();
   const isAdmin = useIsAdmin();
   const items = getBreadcrumbItems(
     pathname,
     t,
     search,
     connectionsEnabled,
-    projectsEnabled,
+    namespacesEnabled,
     isAdmin
   );
 

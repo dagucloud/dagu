@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package archive
@@ -10,9 +10,11 @@ import (
 	"cmp"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -22,13 +24,15 @@ import (
 )
 
 // archiveEntry is one entry of a test archive. A non-empty link makes the
-// entry a symbolic link to that target. A file entry has mode 0o644 unless
-// mode is set.
+// entry a symbolic link to that target, and a non-empty hardlink makes it a
+// hard link to that earlier entry, which only tar formats store. A file entry
+// has mode 0o644 unless mode is set.
 type archiveEntry struct {
-	name string
-	link string
-	body string
-	mode fs.FileMode
+	name     string
+	link     string
+	hardlink string
+	body     string
+	mode     fs.FileMode
 }
 
 var testArchiveFormats = []string{"tar", "tar.gz", "zip"}
@@ -48,13 +52,16 @@ func writeTestArchive(t *testing.T, path, format string, entries []archiveEntry)
 		tw := tar.NewWriter(w)
 		for _, e := range entries {
 			hdr := &tar.Header{Name: e.name, Mode: tarMode(e.mode), Typeflag: tar.TypeReg, Size: int64(len(e.body))}
-			if e.link != "" {
+			switch {
+			case e.link != "":
 				hdr = &tar.Header{Name: e.name, Mode: 0o777, Typeflag: tar.TypeSymlink, Linkname: e.link}
+			case e.hardlink != "":
+				hdr = &tar.Header{Name: e.name, Mode: tarMode(e.mode), Typeflag: tar.TypeLink, Linkname: e.hardlink}
 			}
 			if err := tw.WriteHeader(hdr); err != nil {
 				t.Fatalf("write header %s: %v", e.name, err)
 			}
-			if e.link == "" {
+			if hdr.Typeflag == tar.TypeReg {
 				if _, err := tw.Write([]byte(e.body)); err != nil {
 					t.Fatalf("write %s: %v", e.name, err)
 				}
@@ -71,6 +78,9 @@ func writeTestArchive(t *testing.T, path, format string, entries []archiveEntry)
 	case "zip":
 		zw := zip.NewWriter(&buf)
 		for _, e := range entries {
+			if e.hardlink != "" {
+				t.Fatalf("zip cannot store hard link %s", e.name)
+			}
 			hdr := &zip.FileHeader{Name: e.name, Method: zip.Deflate}
 			body := e.body
 			hdr.SetMode(cmp.Or(e.mode, 0o644))
@@ -118,19 +128,47 @@ func tarMode(mode fs.FileMode) int64 {
 // extractTestArchive extracts source into destination with default options.
 func extractTestArchive(t *testing.T, source, destination string) error {
 	t.Helper()
+	_, err := extractTestArchiveWith(t, source, destination, nil)
+	return err
+}
+
+// extractTestArchiveWith extracts source into destination with opts added to
+// the step configuration, and returns the result the step reports.
+func extractTestArchiveWith(t *testing.T, source, destination string, opts map[string]any) (extractionResult, error) {
+	t.Helper()
+	config := map[string]any{"source": source, "destination": destination}
+	maps.Copy(config, opts)
 	exec, err := newExecutor(context.Background(), ir.Step{
 		Name:     "extract",
 		Commands: []ir.CommandEntry{{Command: opExtract}},
 		ExecutorConfig: ir.ExecutorConfig{
 			Type:   executorType,
-			Config: map[string]any{"source": source, "destination": destination},
+			Config: config,
 		},
 	})
 	if err != nil {
 		t.Fatalf("newExecutor: %v", err)
 	}
-	exec.SetStdout(io.Discard)
-	return exec.Run(context.Background())
+	var out bytes.Buffer
+	exec.SetStdout(&out)
+	exec.SetStderr(io.Discard)
+	var result extractionResult
+	if err := exec.Run(context.Background()); err != nil {
+		return result, err
+	}
+	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+		t.Fatalf("decode result: %v", err)
+	}
+	return result, nil
+}
+
+// requireContent fails the test unless the file at path holds want.
+func requireContent(t *testing.T, path, want string) {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != want {
+		t.Fatalf("%s holds %q (%v), want %q", path, got, err, want)
+	}
 }
 
 func requireSymlinks(t *testing.T) {
@@ -349,6 +387,31 @@ func TestExtractLinksCannotBeRedirected(t *testing.T) {
 			if err != nil || string(got) != "inside" {
 				t.Fatalf("read through a: %q (%v), want inside", got, err)
 			}
+		})
+	}
+}
+
+// With overwrite, a file entry replaces a link of the same name instead of
+// writing through it into the file the link points to.
+func TestExtractOverwriteReplacesLink(t *testing.T) {
+	requireSymlinks(t)
+	entries := []archiveEntry{
+		{name: "a", body: "old"},
+		{name: "b", link: "a"},
+		{name: "b", body: "new"},
+	}
+	for _, format := range testArchiveFormats {
+		t.Run(format, func(t *testing.T) {
+			tempDir := t.TempDir()
+			dest := filepath.Join(tempDir, "out")
+			source := filepath.Join(tempDir, "replace."+format)
+			writeTestArchive(t, source, format, entries)
+
+			if _, err := extractTestArchiveWith(t, source, dest, map[string]any{"overwrite": true}); err != nil {
+				t.Fatalf("extract: %v", err)
+			}
+			requireContent(t, filepath.Join(dest, "a"), "old")
+			requireContent(t, filepath.Join(dest, "b"), "new")
 		})
 	}
 }

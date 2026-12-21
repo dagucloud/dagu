@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package chat
@@ -6,6 +6,9 @@ package chat
 import (
 	"bytes"
 	"context"
+	"maps"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -13,12 +16,35 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
+	"github.com/dagucloud/dagu/v2/internal/skill"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func skillEntry(name, body string) ir.SkillEntry {
-	return ir.SkillEntry{Name: name, Description: "About " + name, Body: body}
+// writeSkill writes the folder dir/<name> of a skill with description, body
+// and the files by path, and returns the entry of a run that names it.
+func writeSkill(t *testing.T, dir, name, description, body string, files map[string]string) ir.SkillEntry {
+	t.Helper()
+	folder := filepath.Join(dir, name)
+	all := map[string]string{"SKILL.md": "---\nname: " + name + "\ndescription: " + description + "\n---\n" + body + "\n"}
+	maps.Copy(all, files)
+	for rel, content := range all {
+		path := filepath.Join(folder, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	}
+	sk, err := skill.Read(folder)
+	require.NoError(t, err)
+	require.NoError(t, sk.Err())
+	return ir.SkillEntry{Name: name, Description: description, Hash: sk.Hash}
+}
+
+// skillRunContext returns the context of a step of a run whose skills
+// directory is dir.
+func skillRunContext(dir string, opts ...runctx.ContextOption) context.Context {
+	ctx := runctx.NewContext(context.Background(), &ir.DAG{Name: "test"}, "run-1", "/tmp/log",
+		append(opts, runctx.WithSkillsDir(dir))...)
+	return runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "test"}))
 }
 
 // The tool loop sends the skill sections on each request, returns the body
@@ -40,11 +66,12 @@ func TestExecutor_LoadSkillRoundTrip(t *testing.T) {
 			return &llmpkg.ChatResponse{Content: "done"}, nil
 		},
 	}
+	dir := t.TempDir()
 	cfg := &ir.LLMConfig{
 		Provider: "local", Model: "m",
-		Skills: []ir.SkillEntry{skillEntry("refund", "Refund in 30 days.")},
+		Skills: []ir.SkillEntry{writeSkill(t, dir, "refund", "About refund", "Refund in 30 days.", nil)},
 	}
-	ctx := chatRuntimeContext(t, nil)
+	ctx := skillRunContext(dir)
 	registry, err := agenttools.BuildToolRegistry(ctx, cfg)
 	require.NoError(t, err)
 	var stdout bytes.Buffer
@@ -83,13 +110,10 @@ func TestExecutor_SkillSectionMasksSecrets(t *testing.T) {
 			return &llmpkg.ChatResponse{Content: "done"}, nil
 		},
 	}
-	cfg := &ir.LLMConfig{
-		Provider: "local", Model: "m",
-		Skills: []ir.SkillEntry{{Name: "deploy", Description: "Deploy with token tok-4242", Body: "Run it."}},
-	}
-	ctx := runctx.NewContext(context.Background(), &ir.DAG{Name: "test"}, "run-1", "/tmp/log",
-		runctx.WithSecrets([]string{"DEPLOY_TOKEN=tok-4242"}))
-	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "test"}))
+	dir := t.TempDir()
+	deploy := writeSkill(t, dir, "deploy", "Deploy with token tok-4242", "Run it.", nil)
+	cfg := &ir.LLMConfig{Provider: "local", Model: "m", Skills: []ir.SkillEntry{deploy}}
+	ctx := skillRunContext(dir, runctx.WithSecrets([]string{"DEPLOY_TOKEN=tok-4242"}))
 	registry, err := agenttools.BuildToolRegistry(ctx, cfg)
 	require.NoError(t, err)
 	var stdout bytes.Buffer
@@ -103,7 +127,7 @@ func TestExecutor_SkillSectionMasksSecrets(t *testing.T) {
 	system := requests[0].Messages[0].Content
 	assert.Contains(t, system, "- deploy: Deploy with token *******")
 	assert.NotContains(t, system, "tok-4242")
-	assert.Equal(t, []ir.SkillDefinition{{Name: "deploy", Description: "Deploy with token *******"}},
+	assert.Equal(t, []ir.SkillDefinition{{Name: "deploy", Description: "Deploy with token *******", Hash: deploy.Hash}},
 		executor.GetSkillDefinitions())
 }
 
@@ -112,12 +136,12 @@ func TestExecutor_SkillSectionMasksSecrets(t *testing.T) {
 func TestStructuredOutputRecordsTheSkills(t *testing.T) {
 	t.Parallel()
 
+	dir := t.TempDir()
 	step := classifyStep()
-	tone := skillEntry("tone", "Be kind.")
-	tone.Hash = "h-tone"
+	tone := writeSkill(t, dir, "tone", "About tone", "Be kind.", nil)
 	step.LLM.Skills = []ir.SkillEntry{tone}
 	provider := &scriptedProvider{responses: []*llmpkg.ChatResponse{respondWith(`{"category":"refund"}`)}}
-	run := newStructuredRun(t, step, map[string]*scriptedProvider{"gpt-4o": provider})
+	run := newStructuredRunIn(t, skillRunContext(dir), step, map[string]*scriptedProvider{"gpt-4o": provider})
 
 	require.NoError(t, run.Run(t))
 
@@ -126,12 +150,12 @@ func TestStructuredOutputRecordsTheSkills(t *testing.T) {
 		sources[def.Name] = def.Source
 	}
 	assert.Equal(t, map[string]string{"load_skill": "skills", "respond": ""}, sources)
-	assert.Equal(t, []ir.SkillDefinition{{Name: "tone", Description: "About tone", Hash: "h-tone"}},
+	assert.Equal(t, []ir.SkillDefinition{{Name: "tone", Description: "About tone", Hash: tone.Hash}},
 		run.executor.GetSkillDefinitions())
 }
 
-// read_skill_file returns the text of the snapshot, and a secret value of the
-// run in that text is masked in the request, as in the rest of the messages.
+// read_skill_file returns the text of the file, and a secret value of the run
+// in that text is masked in the request, as in the rest of the messages.
 func TestExecutor_ReadSkillFileRoundTrip(t *testing.T) {
 	t.Parallel()
 
@@ -150,12 +174,11 @@ func TestExecutor_ReadSkillFileRoundTrip(t *testing.T) {
 			return &llmpkg.ChatResponse{Content: "done"}, nil
 		},
 	}
-	entry := skillEntry("deploy", "Deploy in two steps.")
-	entry.Files = []ir.SkillFile{{Path: "references/steps.md", Size: 26, Text: new("Log in with tok-4242 first")}}
+	dir := t.TempDir()
+	entry := writeSkill(t, dir, "deploy", "About deploy", "Deploy in two steps.",
+		map[string]string{"references/steps.md": "Log in with tok-4242 first"})
 	cfg := &ir.LLMConfig{Provider: "local", Model: "m", Skills: []ir.SkillEntry{entry}}
-	ctx := runctx.NewContext(context.Background(), &ir.DAG{Name: "test"}, "run-1", "/tmp/log",
-		runctx.WithSecrets([]string{"DEPLOY_TOKEN=tok-4242"}))
-	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "test"}))
+	ctx := skillRunContext(dir, runctx.WithSecrets([]string{"DEPLOY_TOKEN=tok-4242"}))
 	registry, err := agenttools.BuildToolRegistry(ctx, cfg)
 	require.NoError(t, err)
 	var stdout bytes.Buffer

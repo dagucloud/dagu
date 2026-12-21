@@ -1,11 +1,10 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
 
 import (
 	"context"
-	"os"
 	"slices"
 	"strings"
 
@@ -102,10 +101,6 @@ func (o runOptions) withTestOptions(agentOpts agent.Options) agent.Options {
 	return agentOpts
 }
 
-func dagDefinitionIDFromEnv() string {
-	return os.Getenv(runenv.EnvKeyDAGDefinitionID)
-}
-
 func parallelItemFromEnv(env []string) string {
 	prefix := runenv.EnvKeyParallelItem + "="
 	for _, e := range slices.Backward(env) {
@@ -137,8 +132,8 @@ func withPreparedLocalExecution(
 		ScheduleTime:     opts.scheduleTime,
 		ScheduleWindow:   opts.scheduleWindow,
 		ProfileName:      opts.profileName,
-		LogBaseDir:       ctx.projectPaths().LogDir,
-		ArtifactBaseDir:  ctx.projectPaths().ArtifactDir,
+		LogBaseDir:       ctx.namespacePaths().LogDir,
+		ArtifactBaseDir:  ctx.namespacePaths().ArtifactDir,
 		BuildAttempt:     buildAttempt,
 	})
 	if err != nil {

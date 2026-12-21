@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dag
@@ -129,4 +129,19 @@ func TestResolveChildRunParamsLocalChildWithSiblingSkills(t *testing.T) {
 	params, err := resolveChildRunParams(ctx, child.DAG, executor.RunParams{})
 	require.NoError(t, err)
 	require.Equal(t, map[string]string{"pool": "gpu"}, params.WorkerSelector)
+}
+
+// A sub-DAG with chat steps runs only on the server's host.
+func TestValidateChatHost(t *testing.T) {
+	t.Parallel()
+
+	child := &ir.DAG{Name: "child", Steps: []ir.Step{{Name: "plan", Chat: true}}}
+	onWorker := func(workerID string) context.Context {
+		return runtime.NewContext(t.Context(), &ir.DAG{Name: "parent"}, "run-1", "", runtime.WithWorkerID(workerID))
+	}
+
+	require.NoError(t, validateChatHost(onWorker("local"), child, "child", executor.RunParams{}))
+	require.NoError(t, validateChatHost(onWorker("worker-1"), &ir.DAG{Name: "plain"}, "plain", executor.RunParams{}))
+	require.ErrorIs(t, validateChatHost(onWorker("worker-1"), child, "child", executor.RunParams{}), errChatStepsWithWorker)
+	require.ErrorIs(t, validateChatHost(onWorker("local"), child, "child", executor.RunParams{TargetWorkerID: "tokyo-gw"}), errChatStepsWithWorker)
 }

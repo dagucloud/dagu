@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -169,6 +169,12 @@ func validateNodeTargets(result *ir.Step) error {
 				fmt.Errorf("must use %s on a step with nodes, so nodes do not write one local path", nodeNameReference))
 		}
 	}
+	// A command step with nodes applies fail_on.output in each node's run, so
+	// only a dag.run step would match the summary it writes.
+	if result.SubDAG != nil && len(result.FailOn.Output) > 0 {
+		return ir.NewValidationError("fail_on.output", result.FailOn.Output,
+			errors.New("a dag.run step with nodes writes only a summary of its child runs; set fail_on.output in the child DAG"))
+	}
 	if len(result.ShellPackages) > 0 {
 		return ir.NewValidationError("with.shell_packages", nil, errors.New("cannot be used on a step with nodes"))
 	}
@@ -218,8 +224,8 @@ func validateNodeRequired(dag *ir.DAG) ir.ErrorList {
 }
 
 // errWorkspaceNodes refuses node targeting in a DAG of a workspace. Until RFC
-// 003 ships, inventories belong to the installation's one project, and its
-// migration moves a workspace's DAGs into a project without them (RFC 012
+// 003 ships, inventories belong to the installation's one namespace, and its
+// migration moves a workspace's DAGs into a namespace without them (RFC 012
 // §Inventories).
 var errWorkspaceNodes = errors.New("a DAG in a workspace cannot target nodes")
 

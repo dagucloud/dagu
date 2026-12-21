@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -48,20 +48,20 @@ func (a *API) ListUsers(ctx context.Context, _ api.ListUsersRequestObject) (api.
 	}, nil
 }
 
-// userGrants returns the projects in which an admin grants users roles, or
-// nil while projects are off, when users have no project grants.
+// userGrants returns the namespaces in which an admin grants users roles, or
+// nil while namespaces are off, when users have no namespace grants.
 func (a *API) userGrants(ctx context.Context) (*apiKeyManager, error) {
-	if a.projectAccess == nil {
+	if a.namespaceAccess == nil {
 		return nil, nil
 	}
 	return a.apiKeyManager(ctx)
 }
 
-// toAPIUser converts user, naming each project of its grants. Grants are
-// left out while projects are off.
+// toAPIUser converts user, naming each namespace of its grants. Grants are
+// left out while namespaces are off.
 func (m *apiKeyManager) toAPIUser(user *auth.User) api.User {
 	apiUser := toAPIUser(user)
-	apiUser.ProjectGrants = m.namedGrants(user.ProjectGrants)
+	apiUser.NamespaceGrants = m.namedGrants(user.NamespaceGrants)
 	return apiUser
 }
 
@@ -121,15 +121,41 @@ func (a *API) oidcSyncEnabled(mapping config.OIDCRoleMapping) bool {
 		!mapping.SkipOrgRoleSync
 }
 
+// requireLicensedAccess checks that, without an RBAC license, a user request
+// either leaves access as it is or makes the user an admin of every
+// workspace. A nil field leaves that part of access as it is.
+func (a *API) requireLicensedAccess(role *api.UserRole, access *api.WorkspaceAccess, grants *api.NamespaceGrants) error {
+	if a.licenseManager != nil && a.licenseManager.Checker().IsFeatureEnabled(license.FeatureRBAC) {
+		return nil
+	}
+	if role == nil && access == nil && grants == nil {
+		return nil
+	}
+	if role == nil || *role != api.UserRoleAdmin {
+		return errRBACNotLicensed
+	}
+	if access != nil && !access.All {
+		return errRBACNotLicensed
+	}
+	if grants != nil && len(*grants) > 0 {
+		return errRBACNotLicensed
+	}
+	return nil
+}
+
+// errLastAdmin refuses a change that would leave no enabled admin.
+var errLastAdmin = &Error{
+	Code:       api.ErrorCodeForbidden,
+	Message:    "At least one enabled admin must remain",
+	HTTPStatus: http.StatusForbidden,
+}
+
 // CreateUser creates a new user. Requires admin role.
 func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObject) (api.CreateUserResponseObject, error) {
 	if err := a.requireUserManagement(); err != nil {
 		return nil, err
 	}
 	if err := a.requireAdmin(ctx); err != nil {
-		return nil, err
-	}
-	if err := a.requireLicensedRBAC(); err != nil {
 		return nil, err
 	}
 
@@ -139,6 +165,12 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 			Message:    "Invalid request body",
 			HTTPStatus: http.StatusBadRequest,
 		}
+	}
+	if err := readLegacyGrants(request.Body.ProjectGrants, &request.Body.NamespaceGrants); err != nil {
+		return nil, err
+	}
+	if err := a.requireLicensedAccess(&request.Body.Role, request.Body.WorkspaceAccess, request.Body.NamespaceGrants); err != nil {
+		return nil, err
 	}
 
 	role, err := auth.ParseRole(string(request.Body.Role))
@@ -153,22 +185,22 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 	if err != nil {
 		return nil, err
 	}
-	var projectGrants []auth.ProjectGrant
-	if grants != nil && request.Body.ProjectGrants != nil {
-		if projectGrants, err = grants.projectGrants(*request.Body.ProjectGrants); err != nil {
+	var namespaceGrants []auth.NamespaceGrant
+	if grants != nil && request.Body.NamespaceGrants != nil {
+		if namespaceGrants, err = grants.namespaceGrants(*request.Body.NamespaceGrants); err != nil {
 			return nil, err
 		}
 	}
-	workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, role, request.Body.WorkspaceAccess, len(projectGrants) > 0)
+	workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, role, request.Body.WorkspaceAccess, len(namespaceGrants) > 0)
 	if err != nil {
 		return nil, err
 	}
 
-	// A project delete removes grants under the same lock, so no grant
-	// written here outlives its project.
+	// A namespace delete removes grants under the same lock, so no grant
+	// written here outlives its namespace.
 	a.apiKeyWriteMu.Lock()
 	defer a.apiKeyWriteMu.Unlock()
-	if err := a.refuseGrantsOnDeleting(ctx, projectGrants); err != nil {
+	if err := a.refuseGrantsOnDeleting(ctx, namespaceGrants); err != nil {
 		return nil, err
 	}
 
@@ -177,7 +209,7 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 		Password:        request.Body.Password,
 		Role:            role,
 		WorkspaceAccess: workspaceAccess,
-		ProjectGrants:   projectGrants,
+		NamespaceGrants: namespaceGrants,
 	})
 	if err != nil {
 		if errors.Is(err, auth.ErrUserAlreadyExists) {
@@ -204,8 +236,8 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 		if errors.Is(err, auth.ErrInvalidWorkspaceAccess) {
 			return nil, badWorkspaceAccessError(err.Error())
 		}
-		if errors.Is(err, auth.ErrInvalidProjectGrant) {
-			return nil, badProjectGrantError(err.Error())
+		if errors.Is(err, auth.ErrInvalidNamespaceGrant) {
+			return nil, badNamespaceGrantError(err.Error())
 		}
 		return nil, err
 	}
@@ -215,8 +247,8 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 		"target_username": user.Username,
 		"role":            string(user.Role),
 	}
-	if named := grants.namedGrants(user.ProjectGrants); named != nil {
-		createDetails["project_grants"] = named
+	if named := grants.namedGrants(user.NamespaceGrants); named != nil {
+		createDetails["namespace_grants"] = named
 	}
 	a.logAudit(ctx, audit.CategoryUser, "user_create", createDetails)
 
@@ -263,9 +295,6 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 	if err := a.requireAdmin(ctx); err != nil {
 		return nil, err
 	}
-	if err := a.requireLicensedRBAC(); err != nil {
-		return nil, err
-	}
 
 	if request.Body == nil {
 		return nil, &Error{
@@ -274,13 +303,19 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 			HTTPStatus: http.StatusBadRequest,
 		}
 	}
+	if err := readLegacyGrants(request.Body.ProjectGrants, &request.Body.NamespaceGrants); err != nil {
+		return nil, err
+	}
+	if err := a.requireLicensedAccess(request.Body.Role, request.Body.WorkspaceAccess, request.Body.NamespaceGrants); err != nil {
+		return nil, err
+	}
 
 	grants, err := a.userGrants(ctx)
 	if err != nil {
 		return nil, err
 	}
 	// The lock keeps the grants as checked here until the update writes
-	// them; a project delete removes grants under the same lock.
+	// them; a namespace delete removes grants under the same lock.
 	a.apiKeyWriteMu.Lock()
 	defer a.apiKeyWriteMu.Unlock()
 
@@ -318,19 +353,19 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 		currentUser = user
 		return nil
 	}
-	if grants != nil && request.Body.ProjectGrants != nil {
+	if grants != nil && request.Body.NamespaceGrants != nil {
 		if err := loadCurrent(); err != nil {
 			return nil, err
 		}
-		projectGrants, err := grants.projectGrants(*request.Body.ProjectGrants)
+		namespaceGrants, err := grants.namespaceGrants(*request.Body.NamespaceGrants)
 		if err != nil {
 			return nil, err
 		}
-		if err := a.refuseGrantsOnDeleting(ctx, projectGrants); err != nil {
+		if err := a.refuseGrantsOnDeleting(ctx, namespaceGrants); err != nil {
 			return nil, err
 		}
-		keepFallback(projectGrants, currentUser.ProjectGrants)
-		input.ProjectGrants = &projectGrants
+		keepFallback(namespaceGrants, currentUser.NamespaceGrants)
+		input.NamespaceGrants = &namespaceGrants
 	}
 	if request.Body.WorkspaceAccess != nil {
 		var roleForAccess auth.Role
@@ -343,17 +378,17 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 			roleForAccess = currentUser.Role
 		}
 		// A request that leaves the grants out keeps the user's own.
-		var hasProjectGrants bool
+		var hasNamespaceGrants bool
 		switch {
-		case input.ProjectGrants != nil:
-			hasProjectGrants = len(*input.ProjectGrants) > 0
+		case input.NamespaceGrants != nil:
+			hasNamespaceGrants = len(*input.NamespaceGrants) > 0
 		case grants != nil:
 			if err := loadCurrent(); err != nil {
 				return nil, err
 			}
-			hasProjectGrants = len(currentUser.ProjectGrants) > 0
+			hasNamespaceGrants = len(currentUser.NamespaceGrants) > 0
 		}
-		workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, roleForAccess, request.Body.WorkspaceAccess, hasProjectGrants)
+		workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, roleForAccess, request.Body.WorkspaceAccess, hasNamespaceGrants)
 		if err != nil {
 			return nil, err
 		}
@@ -383,6 +418,9 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 				HTTPStatus: http.StatusNotFound,
 			}
 		}
+		if errors.Is(err, authservice.ErrLastAdmin) {
+			return nil, errLastAdmin
+		}
 		if errors.Is(err, auth.ErrUserAlreadyExists) {
 			return nil, &Error{
 				Code:       api.ErrorCodeAlreadyExists,
@@ -400,8 +438,8 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 		if errors.Is(err, auth.ErrInvalidWorkspaceAccess) {
 			return nil, badWorkspaceAccessError(err.Error())
 		}
-		if errors.Is(err, auth.ErrInvalidProjectGrant) {
-			return nil, badProjectGrantError(err.Error())
+		if errors.Is(err, auth.ErrInvalidNamespaceGrant) {
+			return nil, badNamespaceGrantError(err.Error())
 		}
 		return nil, err
 	}
@@ -416,8 +454,8 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 	if input.WorkspaceAccess != nil {
 		changes["workspace_access"] = toAPIWorkspaceAccess(input.WorkspaceAccess)
 	}
-	if input.ProjectGrants != nil {
-		changes["project_grants"] = grants.namedGrants(*input.ProjectGrants)
+	if input.NamespaceGrants != nil {
+		changes["namespace_grants"] = grants.namedGrants(*input.NamespaceGrants)
 	}
 	if input.IsDisabled != nil {
 		changes["is_disabled"] = *input.IsDisabled
@@ -435,9 +473,6 @@ func (a *API) DeleteUser(ctx context.Context, request api.DeleteUserRequestObjec
 		return nil, err
 	}
 	if err := a.requireAdmin(ctx); err != nil {
-		return nil, err
-	}
-	if err := a.requireLicensedRBAC(); err != nil {
 		return nil, err
 	}
 
@@ -469,6 +504,9 @@ func (a *API) DeleteUser(ctx context.Context, request api.DeleteUserRequestObjec
 				Message:    "Cannot delete your own account",
 				HTTPStatus: http.StatusForbidden,
 			}
+		}
+		if errors.Is(err, authservice.ErrLastAdmin) {
+			return nil, errLastAdmin
 		}
 		return nil, err
 	}

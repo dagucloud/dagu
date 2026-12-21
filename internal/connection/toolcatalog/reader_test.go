@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package toolcatalog_test
@@ -131,6 +131,50 @@ func TestCatalogListingFails(t *testing.T) {
 	assert.Len(t, lister.endpoints(), 2)
 }
 
+// The summary of an OAuth mcp connection's catalog counts its stored tools
+// without a listing. A held failure shows one fixed text, since the
+// server's own error could echo the connection's token.
+func TestSummarizeOAuthFailure(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := testCtx(t)
+	app, err := f.store.CreateApp(ctx, &connection.App{
+		Name: "docs", Provider: connection.ProviderMCP, Kind: connection.AppKindBYO, ClientID: "client",
+		ClientType: connection.ClientTypeWeb,
+		Endpoints:  &connection.Endpoints{Authorize: "https://auth.example.com/authorize", Token: "https://auth.example.com/token"},
+	})
+	require.NoError(t, err)
+	conn, err := f.store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, App: app.ID,
+		Grant: connection.GrantAuthorizationCode, Resource: "https://mcp.example.com/mcp",
+	})
+	require.NoError(t, err)
+	_, err = f.store.SaveCatalog(ctx, conn, &connection.Catalog{
+		Service:  "mcp",
+		ListedAt: f.clock.now().Add(-catalogMaxAge),
+		Tools:    []connection.Tool{{Name: "search", InputSchema: json.RawMessage(`{"type":"object"}`)}},
+	})
+	require.NoError(t, err)
+	lister := &fakeLister{err: errors.New("internal error: Bearer oauth-token-value")}
+	r := f.reader(t, lister)
+
+	summary, err := r.Summarize(ctx, conn, 0)
+	require.NoError(t, err)
+	assert.True(t, summary.Listed)
+	assert.Equal(t, 1, summary.Tools)
+	assert.Empty(t, summary.Error)
+	assert.Empty(t, lister.endpoints())
+
+	_, err = r.Catalog(ctx, conn, "")
+	require.Error(t, err)
+	summary, err = r.Summarize(ctx, conn, 0)
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.Tools)
+	assert.NotEmpty(t, summary.Error)
+	assert.NotContains(t, summary.Error, "oauth-token-value")
+	assert.Len(t, lister.endpoints(), 1)
+}
+
 // A probe lists with its own lister even while the stored catalog is
 // fresh, and readers then receive the probed catalog, also after a failed
 // listing whose error the process holds.
@@ -179,28 +223,6 @@ func TestCatalogServices(t *testing.T) {
 		assert.ErrorIs(t, err, toolcatalog.ErrNotMCPService, service)
 	}
 	assert.Len(t, lister.endpoints(), 2)
-}
-
-// A static mcp connection has no catalog: no read lists its server, and
-// none reads or saves a stored one.
-func TestCatalogStaticConnection(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	conn, err := f.store.Create(testCtx(t), &connection.Connection{
-		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
-		Resource: "https://docs.example.com",
-	})
-	require.NoError(t, err)
-	lister := &fakeLister{}
-	r := f.reader(t, lister)
-
-	_, err = r.Catalog(testCtx(t), conn, "")
-	require.ErrorIs(t, err, toolcatalog.ErrStaticTools)
-	_, err = r.Stored(testCtx(t), conn, "")
-	require.ErrorIs(t, err, toolcatalog.ErrStaticTools)
-	_, err = r.Probe(testCtx(t), conn, "", lister)
-	require.ErrorIs(t, err, toolcatalog.ErrStaticTools)
-	assert.Empty(t, lister.endpoints())
 }
 
 // A connection removed during a listing keeps no catalog.

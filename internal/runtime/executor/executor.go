@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package executor
@@ -164,6 +164,13 @@ type RunParams struct {
 	// ConfirmRecord asks the runner to confirm the record of the child run,
 	// as SubWorkflowRequest.ConfirmRecord states.
 	ConfirmRecord bool
+	// Retried reports that the step's retry policy runs it again after an
+	// attempt that failed, so the child run of that attempt has ended.
+	Retried bool
+	// ContinuesRun reports that the child run is in progress, such as one an
+	// approval resumes, so a sub DAG that sets disabled: true refuses neither
+	// it nor the step retries that the parent schedules for it.
+	ContinuesRun bool
 }
 
 // ChatMessageHandler is an interface for executors that handle chat session messages.
@@ -178,9 +185,22 @@ type AgentSessionHandler interface {
 	GetAgentSession() *ir.AgentSession
 }
 
+// ToolProgressHandler is implemented by executors that report the live,
+// sanitized state of their tool calls. A finished executor returns nil.
+type ToolProgressHandler interface {
+	GetToolProgress() []ir.ToolProgress
+}
+
 // ProgressCallbackAware reports executor side-channel changes during execution.
 type ProgressCallbackAware interface {
 	SetProgressCallback(func())
+}
+
+// ChatTurnAware is implemented by executors of chat steps (RFC 040). A turn
+// that answers a person's message gets the message before it runs, and
+// takes it as its prompt in place of the step's own.
+type ChatTurnAware interface {
+	SetChatMessage(message ir.ChatMessage)
 }
 
 // PushBackAware is implemented by executors that can incorporate
@@ -241,14 +261,6 @@ type ToolDefinitionProvider interface {
 // that the effective catalog offered to the LLM.
 type SkillDefinitionProvider interface {
 	GetSkillDefinitions() []ir.SkillDefinition
-}
-
-// UntrustedRunner is implemented by executors that can run an untrusted step
-// (Spec 103). Such an executor starts each process of the step through
-// untrusted.StartManagedProcess, which applies the rules of an untrusted step.
-// The runtime refuses an untrusted step whose executor does not implement it.
-type UntrustedRunner interface {
-	RunsUntrusted()
 }
 
 // OutputsProvider is implemented by executors that publish DAG/action outputs.

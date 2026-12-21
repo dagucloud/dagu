@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
@@ -102,8 +102,9 @@ type Props = {
    */
   onEditRetry?: () => void;
   /**
-   * The restart policy of the workflow and its latest run. A service workflow
-   * with an active latest run has one run at a time: Retry is not shown.
+   * The workflow and its latest run. A disabled workflow keeps Retry
+   * disabled. A service workflow with an active latest run has one run at a
+   * time: Retry is not shown.
    * Retry is not shown either while the scheduler restarts the workflow by
    * itself (`serviceDAG`). With `serviceDAG`, the Stop tooltip says when a
    * policy restarts the run.
@@ -276,9 +277,13 @@ function DAGRunActions({
     dagRun?.status !== Status.Queued &&
     !isWaiting &&
     dagRun?.dagRunId !== '';
+  // A workflow that sets disabled: true gets no new run, so no run of it is
+  // retried.
+  const dagDisabled = service?.dag.disabled === true;
   // A finished run that refuses retries keeps a disabled Retry, even where
   // unavailable actions are hidden, so the reason stays readable.
-  const showRetryDisabledReason = retryEligible && !!dagRun?.retryDisabled;
+  const showRetryDisabledReason =
+    retryEligible && (!!dagRun?.retryDisabled || dagDisabled);
   // An eligible Retry shows, enabled or with the reason it is disabled. A
   // service that has an active run or starts the next one by itself has none.
   const showsRetry =
@@ -290,7 +295,7 @@ function DAGRunActions({
   const buttonState = {
     terminate: terminateAction !== 'none',
     reject: isRootLevel && isWaiting && hasWaitingApprovals,
-    retry: retryEligible && !dagRun?.retryDisabled,
+    retry: retryEligible && !dagRun?.retryDisabled && !dagDisabled,
     dequeue: isRootLevel && dagRun?.status === Status.Queued,
   };
 
@@ -403,7 +408,11 @@ function DAGRunActions({
             </TooltipTrigger>
             <TooltipContent>
               <p>
-                {dagRun?.retryDisabled ? (
+                {dagDisabled ? (
+                  <I18nText
+                    text={'This DAG is disabled, so it gets no new run.'}
+                  />
+                ) : dagRun?.retryDisabled ? (
                   <I18nText text={RETRY_DISABLED_REASON} />
                 ) : isRootLevel ? (
                   <I18nText text={'Retry this run'} />

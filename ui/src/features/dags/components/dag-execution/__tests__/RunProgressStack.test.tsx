@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
@@ -84,12 +84,12 @@ function AddRunButton({
   dagName,
   dagRunId,
   fileName,
-  project = '',
+  namespace = '',
 }: {
   dagName: string;
   dagRunId: string;
   fileName?: string;
-  project?: string;
+  namespace?: string;
 }) {
   return (
     <button
@@ -100,7 +100,7 @@ function AddRunButton({
           fileName,
           dagRunId,
           remoteNode: 'edge',
-          project,
+          namespace,
         })
       }
     >
@@ -158,12 +158,12 @@ describe('RunProgressStack', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  // The selected project may change after the start: the link keeps the
-  // project the run started in.
-  it('opens a run in the project it started in', () => {
+  // The selected namespace may change after the start: the link keeps the
+  // namespace the run started in.
+  it('opens a run in the namespace it started in', () => {
     render(
       <MemoryRouter>
-        <AddRunButton dagName="example" dagRunId="run-1" project="ops" />
+        <AddRunButton dagName="example" dagRunId="run-1" namespace="ops" />
         <RunProgressStack />
         <Where />
       </MemoryRouter>
@@ -173,7 +173,7 @@ describe('RunProgressStack', () => {
       screen.getByRole('button', { name: 'Open run progress for run-1' })
     );
     expect(screen.getByTestId('where')).toHaveTextContent(
-      '/dags/example?remoteNode=edge&run=run-1&project=ops'
+      '/dags/example?remoteNode=edge&run=run-1&namespace=ops'
     );
   });
 
@@ -205,7 +205,7 @@ describe('RunProgressStack', () => {
           dagName: `dag-${index}`,
           dagRunId: `run-${index}`,
           remoteNode: 'edge',
-          project: '',
+          namespace: '',
         });
       }
     });

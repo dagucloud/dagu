@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -25,7 +25,7 @@ import {
 } from '../../../../api/v1/schema';
 import { useCanChangeNotificationChannels } from '../../../../contexts/AuthContext';
 import { useConfig } from '../../../../contexts/ConfigContext';
-import { useRequestProject } from '../../../../contexts/ProjectContext';
+import { useRequestNamespace } from '../../../../contexts/NamespaceContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
 import {
   DAGLocalTargetsSection,
@@ -49,7 +49,8 @@ import {
   testEventForTarget,
 } from './notifications/notificationDrafts';
 import { useNotificationSettings } from './notifications/useNotificationSettings';
-import { useProjectLabel } from '@/contexts/ProjectContext';
+import { useNamespaceLabel } from '@/contexts/NamespaceContext';
+import { NAMESPACE_PARAM } from '@/lib/namespace';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
@@ -204,12 +205,12 @@ function NotificationsTab({
   const config = useConfig();
   const remoteNode = useRemoteNode();
   const canChangeChannels = useCanChangeNotificationChannels();
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   const query = useMemo(() => {
     const params = new URLSearchParams({ remoteNode });
-    if (project) params.set('project', project);
+    if (namespace) params.set(NAMESPACE_PARAM, namespace);
     return `?${params.toString()}`;
-  }, [project, remoteNode]);
+  }, [namespace, remoteNode]);
   const {
     draft,
     setDraft,
@@ -239,15 +240,15 @@ function NotificationsTab({
   useEffect(() => {
     onDirtyChangeRef.current?.(hasUnsavedChanges);
   }, [hasUnsavedChanges]);
-  // While projects are on, the project's rules stand in for Global ones.
-  const projectLabel = useProjectLabel();
+  // While namespaces are on, the namespace's rules stand in for Global ones.
+  const namespaceLabel = useNamespaceLabel();
   const localizedRouteSourceLabel =
     effectiveRouteSourceLabel !== 'Global rules'
       ? ts('{workspace} workspace rules', {
           workspace: workspaceName ?? '',
         })
-      : projectLabel
-        ? ts('{project} project rules', { project: projectLabel })
+      : namespaceLabel
+        ? ts('{namespace} namespace rules', { namespace: namespaceLabel })
         : ts('Global rules');
   const [testingTargetId, setTestingTargetId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -599,8 +600,8 @@ function NotificationsTab({
         >
           <I18nText
             text={
-              projectLabel
-                ? 'Remove this workflow override and inherit the project notification rules?'
+              namespaceLabel
+                ? 'Remove this workflow override and inherit the namespace notification rules?'
                 : 'Remove this workflow override and inherit workspace or Global notification rules?'
             }
           />

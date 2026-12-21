@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dispatch_test
@@ -47,6 +47,13 @@ func TestShouldDispatchToCoordinator(t *testing.T) {
 			hasCoordinator: true,
 			defaultMode:    config.ExecutionModeDistributed,
 			want:           true,
+		},
+		{
+			name:           "chat steps, defaultMode distributed, local",
+			dag:            &ir.DAG{Steps: []ir.Step{{Name: "plan", Chat: true}}},
+			hasCoordinator: true,
+			defaultMode:    config.ExecutionModeDistributed,
+			want:           false,
 		},
 		{
 			name:           "defaultMode local, no workerSelector, local",

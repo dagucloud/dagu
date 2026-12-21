@@ -1,10 +1,14 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package sshconn
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 	gossh "golang.org/x/crypto/ssh"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
@@ -68,6 +74,47 @@ func TestConnectionUsesNodeShell(t *testing.T) {
 
 	_, err := TestConnection(context.Background(), cfg)
 	require.ErrorContains(t, err, "dagu-missing-shell")
+}
+
+// A node's shell reaches the server as written, so its quotes, escapes, and
+// variables mean what they mean in the server's shell. Each argument a step
+// adds with shell_args reaches the shell whole.
+func TestConnectionRunsNodeShellAsWritten(t *testing.T) {
+	// Not parallel: the server's shell reads a variable set here.
+	t.Setenv("DAGU_TEST_SHELL_VALUE", "from the server")
+
+	dir := filepath.Join(t.TempDir(), "my dir")
+	require.NoError(t, os.Mkdir(dir, 0o750))
+	argv := filepath.Join(dir, "argv")
+	rcFile := filepath.Join(dir, "my rc")
+	// The recorder writes its arguments, one per line, then hands stdin, which
+	// holds the script, to a shell.
+	recorder := filepath.Join(dir, "record args")
+	script := "printf '%s\\n' \"$@\" > " + cmdutil.ShellQuote(argv) + "\nexec sh\n"
+	require.NoError(t, os.WriteFile(recorder, []byte(script), 0o600))
+
+	target := startTestServer(t)
+	port, err := strconv.Atoi(target.Port)
+	require.NoError(t, err)
+	cfg := NodeConfig(inventory.ResolvedNode{
+		Name:          "web01",
+		Host:          "127.0.0.1",
+		Port:          port,
+		User:          testUser,
+		Auth:          ir.SSHAuth{Password: testPassword},
+		StrictHostKey: true,
+		Timeout:       10 * time.Second,
+		Shell:         "sh " + cmdutil.ShellQuote(recorder) + " --rcfile " + cmdutil.ShellQuote(rcFile) + ` two\ words "--value=$DAGU_TEST_SHELL_VALUE"`,
+	}, nil, trustedKeys{"web01": target.HostKey})
+	cfg.ShellArgs = []string{"one argument"}
+
+	_, err = TestConnection(context.Background(), cfg)
+	require.NoError(t, err)
+
+	got, err := os.ReadFile(argv)
+	require.NoError(t, err)
+	want := []string{"--rcfile", rcFile, "two words", "--value=from the server", "one argument"}
+	assert.Equal(t, strings.Join(want, "\n")+"\n", string(got))
 }
 
 // A test that meets an unknown key reports the hop and the key it presented,

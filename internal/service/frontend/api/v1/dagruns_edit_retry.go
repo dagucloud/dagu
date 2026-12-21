@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -34,6 +34,7 @@ type editRetryPlan struct {
 	sourceAttempt   dagrun.Attempt
 	sourceDAGRunID  string
 	sourceStatus    *ir.DAGRunStatus
+	sourceDAG       *ir.DAG
 	editedDAG       *ir.DAG
 	targetWorkspace string
 	newDAGRunID     string
@@ -152,7 +153,7 @@ func (a *API) EditRetryDAGRun(ctx context.Context, request api.EditRetryDAGRunRe
 	if err := a.ensureDAGRunIDUnique(ctx, plan.editedDAG, plan.newDAGRunID); err != nil {
 		return nil, err
 	}
-	if err := a.checkServiceRunOfDefinition(ctx, plan.editedDAG, plan.newDAGRunID); err != nil {
+	if err := a.checkNewRunAfter(ctx, plan.editedDAG, plan.sourceDAG, plan.newDAGRunID); err != nil {
 		return nil, err
 	}
 
@@ -358,6 +359,7 @@ func (a *API) buildEditRetryPlan(
 		sourceAttempt:   attempt,
 		sourceDAGRunID:  sourceDAGRunID,
 		sourceStatus:    status,
+		sourceDAG:       sourceDAG,
 		editedDAG:       editedDAG,
 		targetWorkspace: dagWorkspaceName(editedDAG),
 		newDAGRunID:     opts.newDAGRunID,

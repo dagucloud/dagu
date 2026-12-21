@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec_test
@@ -208,6 +208,45 @@ steps:
       outputs:
         fields:
           image: {decode: json, select: .image}
+`,
+			expected: []ir.StepOutputDeclaration{
+				{Name: "image", Source: ir.StepDeclaredOutputSourceCapture},
+			},
+		},
+		{
+			name: "stdout outputs field",
+			yaml: `
+steps:
+  - id: build
+    run: echo ok
+    stdout:
+      outputs: image
+`,
+			expected: []ir.StepOutputDeclaration{
+				{Name: "image", Type: ir.StepDeclaredOutputTypeString, Source: ir.StepDeclaredOutputSourceCapture},
+			},
+		},
+		{
+			name: "stdout outputs text field",
+			yaml: `
+steps:
+  - id: build
+    run: echo ok
+    stdout:
+      outputs: {field: image, decode: text}
+`,
+			expected: []ir.StepOutputDeclaration{
+				{Name: "image", Type: ir.StepDeclaredOutputTypeString, Source: ir.StepDeclaredOutputSourceCapture},
+			},
+		},
+		{
+			name: "stdout outputs json field",
+			yaml: `
+steps:
+  - id: build
+    run: echo ok
+    stdout:
+      outputs: {field: image, decode: json}
 `,
 			expected: []ir.StepOutputDeclaration{
 				{Name: "image", Source: ir.StepDeclaredOutputSourceCapture},

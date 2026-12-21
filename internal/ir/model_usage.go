@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -103,6 +103,12 @@ func MergeModelUsage(into []ModelUsage, usage ...ModelUsage) []ModelUsage {
 		return cmp.Or(cmp.Compare(a.Provider, b.Provider), cmp.Compare(a.Model, b.Model))
 	})
 	return into
+}
+
+// MoreTokensFirst orders a before b when a used more input and output
+// tokens, so sorting usage with it puts the most used models first.
+func MoreTokensFirst(a, b ModelUsage) int {
+	return cmp.Compare(b.InputTokens+b.OutputTokens, a.InputTokens+a.OutputTokens)
 }
 
 // ModelUsageTotal sums what every step of the run, its handlers included,

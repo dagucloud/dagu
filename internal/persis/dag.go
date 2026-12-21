@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package persis
@@ -24,7 +24,7 @@ var (
 	ErrDAGReadOnly      = errors.New("DAG definition is read-only")
 	// ErrDAGBlocked reports a DAG file that exists but does not load until
 	// its owner settles it, as one whose workspace label migration could
-	// not place in a project. An error that matches it also matches
+	// not place in a namespace. An error that matches it also matches
 	// ErrDAGNotFound.
 	ErrDAGBlocked = errors.New("DAG file is blocked from loading")
 	// ErrDAGNameReserved reports a DAG name whose file would be a workflow
@@ -46,7 +46,10 @@ type DAGDefinition struct {
 	ID string
 	// SourcePath is the optional path where the definition was authored.
 	SourcePath string
-	Source     []byte
+	// EntryPath is the optional path a lookup found, before links are
+	// followed to SourcePath.
+	EntryPath string
+	Source    []byte
 }
 
 // DAGListItem contains a stable storage identity, metadata, and suspension state.
@@ -69,6 +72,10 @@ type DAGDefinitionStore interface {
 	Create(ctx context.Context, id string, source []byte) error
 	Delete(ctx context.Context, id string) error
 	Get(ctx context.Context, id string) (DAGDefinition, error)
+	// GetSaved is Get that never scans the DAG directories or writes the
+	// listing it saved: a DAG that only a new listing would find is not
+	// found.
+	GetSaved(ctx context.Context, id string) (DAGDefinition, error)
 	Update(ctx context.Context, id string, source []byte) error
 	// UpdateIfMatch is Update for a source that is still the one with the
 	// SHA-256 expectedSHA256, in hex. Otherwise it writes nothing and returns an
@@ -116,6 +123,9 @@ type DAGDefinitionStore interface {
 type DAGLoadOptions struct {
 	// AllowBuildErrors returns a partially built DAG with its build errors attached.
 	AllowBuildErrors bool
+	// WithoutSchemaFetch leaves unread a params schema that a path or a URL
+	// names; see spec.WithoutSchemaFetch.
+	WithoutSchemaFetch bool
 }
 
 // DAGRepositoryOptions configures DAG specification loading.

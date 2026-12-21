@@ -1,10 +1,11 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -41,7 +42,7 @@ func connectionProvidersCommand() *cobra.Command {
 		Use:   "providers",
 		Short: "List the providers, their services, and the redirect modes the server offers",
 		Long: `List the providers that the server connects, with their services and
-setup pages, and the redirect modes the server offers, each with the
+setup pages or their presets, and the redirect modes the server offers, each with the
 client type it needs and the redirect URI to register in the client.`,
 		Args: cobra.NoArgs,
 	}, nil, func(ctx *Context, c *connectionCLI, _ []string) error {
@@ -78,6 +79,10 @@ func (c *connectionCLI) providers(ctx context.Context) error {
 			continue
 		}
 		_, _ = fmt.Fprintf(out, "\nProvider %s\n", p.Name)
+		if p.ModelPresets != nil {
+			printModelPresets(out, *p.ModelPresets)
+			continue
+		}
 		w := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
 		_, _ = fmt.Fprintln(w, "  SERVICE\tMCP\tAPIS")
 		for _, s := range p.Services {
@@ -100,6 +105,27 @@ func (c *connectionCLI) providers(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// printModelPresets prints each protocol of each model preset with its
+// defaults, "-" where a person sets the value, and whether a read of the
+// preset's models uses it.
+func printModelPresets(out io.Writer, presets []api.ModelPreset) {
+	w := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
+	_, _ = fmt.Fprintln(w, "  PRESET\tPROTOCOL\tBASE URL\tAUTH\tMODELS")
+	for _, p := range presets {
+		for _, row := range p.Protocols {
+			baseURL, auth, models := cmp.Or(derefString(row.BaseUrl), "-"), "-", "no"
+			if row.Auth != nil {
+				auth = string(*row.Auth)
+			}
+			if row.HasModelsUrl {
+				models = "yes"
+			}
+			_, _ = fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\n", p.Name, row.Protocol, baseURL, auth, models)
+		}
+	}
+	_ = w.Flush()
 }
 
 func connectionListCommand() *cobra.Command {
@@ -250,11 +276,11 @@ func (c *connectionCLI) show(ctx context.Context, name string) error {
 	return nil
 }
 
-// ownerRow labels the owner of conn: the project this CLI acts in, or the
+// ownerRow labels the owner of conn: the namespace this CLI acts in, or the
 // workspace that holds conn.
 func (c *connectionCLI) ownerRow(conn *api.Connection) labeledValue {
-	if c.owner.project != "" {
-		return labeledValue{"Project", c.owner.project}
+	if c.owner.namespace != "" {
+		return labeledValue{"Namespace", c.owner.namespace}
 	}
 	return labeledValue{"Workspace", conn.Workspace}
 }
@@ -392,7 +418,7 @@ func (c *connectionCLI) listApps(ctx context.Context) error {
 	w := tabwriter.NewWriter(c.term.out, 0, 2, 2, ' ', 0)
 	_, _ = fmt.Fprintln(w, "ID\tNAME\tPROVIDER\tCLIENT TYPE\tAGENT\tSTATUS\tCLIENT ID")
 	for _, app := range apps {
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%t\t%s\t%s\n", app.Id, app.Name, app.Provider, app.ClientType, app.Agent, app.Status, app.ClientId)
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%t\t%s\t%s\n", app.Id, app.Name, app.Provider, cmp.Or(string(clientTypeOf(&app)), "-"), app.Agent, app.Status, cmp.Or(derefString(app.ClientId), "-"))
 	}
 	return w.Flush()
 }
@@ -440,12 +466,12 @@ func printable(s string) string {
 	}, s)
 }
 
-// label names o in a message: its project, else its workspace, global
+// label names o in a message: its namespace, else its workspace, global
 // when --workspace names none.
 func (o connectionOwner) label() string {
 	switch {
-	case o.project != "":
-		return "project " + o.project
+	case o.namespace != "":
+		return "namespace " + o.namespace
 	case o.workspace == "":
 		return "workspace global"
 	default:

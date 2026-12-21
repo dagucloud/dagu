@@ -1,41 +1,82 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
-	"time"
-
-	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
-// claude is a fake Claude Code CLI for Spec 091. It never calls the model
-// API. Each run is one attempt n, counted by the lines of calls.txt in its
-// working directory. It writes its arguments as a JSON array to
-// argv.<n>.json, a copy of its MCP config to mcp.<n>.json with the mode of
-// the file in mcp.<n>.mode, and the skills below the directory of --add-dir
-// to mounted.txt, with a copy of the SKILL.md of each skill in
-// mounted-<name>.md. It then plays the scenario that the first word of its
-// prompt names.
-func main() {
-	n := countAttempt()
-	args := os.Args[1:]
-	data, err := json.Marshal(args)
-	check(err)
-	check(os.WriteFile(fmt.Sprintf("argv.%d.json", n), data, 0o600))
-	config := copyMCPConfig(n)
-	if dir := argValue("--add-dir"); dir != "" {
-		readSkills(dir)
+// cli is the fake of Claude Code. Beyond the records of every fake, it
+// writes a copy of its MCP config to mcp.<n>.json with the mode of the file
+// in mcp.<n>.mode, and the skills of the folder skills of its config
+// directory to mounted.txt, with that directory in skills_dir.txt and a copy
+// of the SKILL.md of each skill in mounted-<name>.md. Its prompt follows -p.
+var cli dialect = &claude{}
+
+// claude is the dialect of Claude Code: the MCP config is the file of
+// --mcp-config, the relay is ANTHROPIC_BASE_URL with the key
+// ANTHROPIC_API_KEY, and the stream is that of --output-format stream-json.
+type claude struct {
+	config mcpConfig
+}
+
+func (c *claude) start(n int) string {
+	c.config = copyMCPConfig(n)
+	readSkills(os.Getenv("CLAUDE_CONFIG_DIR"))
+	return argValue("-p")
+}
+
+func (c *claude) server(name string) (string, headers) {
+	server := c.config.MCPServers[name]
+	return server.URL, server.Headers
+}
+
+func (*claude) send() int {
+	header := http.Header{}
+	header.Set("X-Api-Key", os.Getenv("ANTHROPIC_API_KEY"))
+	header.Set("Anthropic-Version", "2023-06-01")
+	return post(os.Getenv("ANTHROPIC_BASE_URL")+"/v1/messages", header, map[string]any{
+		"model": argValue("--model"), "max_tokens": 16,
+		"messages": []map[string]string{{"role": "user", "content": "contract"}},
+	})
+}
+
+func (c *claude) answer(text string, calls []toolCall) {
+	var servers []string
+	for name := range c.config.MCPServers {
+		servers = append(servers, fmt.Sprintf(`{"name":%q,"status":"connected"}`, name))
 	}
-	scenario, _, _ := strings.Cut(argValue("-p"), " ")
-	play(scenario, n, config)
+	fmt.Printf(`{"type":"system","subtype":"init","model":"sonnet","mcp_servers":[%s]}`+"\n", strings.Join(servers, ","))
+	for _, call := range calls {
+		fmt.Printf(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__%s__%s"}]}}`+"\n", call.server, call.tool)
+	}
+	result, err := json.Marshal(text)
+	check(err)
+	emit(0, `{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":`+string(result)+`}`)
+}
+
+func (*claude) failed(status int) {
+	emit(1, initLine, fmt.Sprintf(`{"type":"result","subtype":"success","is_error":true,"api_error_status":%d,"result":"API Error"}`, status))
+}
+
+// turns ends the attempt as the CLI does at the limit of --max-turns.
+func (*claude) turns() {
+	if argValue("--max-turns") == "" {
+		check(fmt.Errorf("no --max-turns in %q", os.Args[1:]))
+	}
+	emit(1, initLine, `{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":1}`)
+}
+
+func (c *claude) play(scenario string, n int) {
+	play(scenario, n, c.config)
 }
 
 // Lines of the stream.
@@ -43,6 +84,7 @@ const (
 	initLine  = `{"type":"system","subtype":"init","model":"sonnet","mcp_servers":[]}`
 	initDagu  = `{"type":"system","subtype":"init","model":"sonnet","mcp_servers":[{"name":"dagu","status":"connected"}]}`
 	initNoDag = `{"type":"system","subtype":"init","model":"sonnet","mcp_servers":[{"name":"dagu","status":"failed"}]}`
+	initGate  = `{"type":"system","subtype":"init","model":"sonnet","mcp_servers":[{"name":"dagu_gateway","status":"connected"}]}`
 	done      = `{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"done"}`
 )
 
@@ -113,93 +155,73 @@ func play(scenario string, n int, config mcpConfig) {
 		waitForStop()
 	case "bridge":
 		bridge(config.MCPServers["dagu"])
+	case "arguments":
+		server := config.MCPServers["dagu"]
+		fmt.Println(initDagu)
+		calls := append(slices.Clone(argumentCalls), bridgeCall{Name: "lookup", Args: map[string]any{"TICKET": server.secret()}})
+		callBridge(server.URL, server.Headers, calls, func(int, string) {}, func(int, bridgeCall) {})
+		fmt.Println(done)
 	case "unreached":
 		fmt.Println(initNoDag)
 		waitForStop()
+	case "gateway":
+		// The first attempt reports the gateway as connected and never
+		// calls it.
+		if n == 1 {
+			emit(0, initGate, done)
+		}
+		gateway(config.MCPServers["dagu_gateway"])
 	default:
 		fmt.Fprintf(os.Stderr, "unknown scenario %q\n", scenario)
 		os.Exit(64)
 	}
 }
 
-// emit prints lines and exits with code.
-func emit(code int, lines ...string) {
-	for _, line := range lines {
-		fmt.Println(line)
-	}
-	os.Exit(code)
-}
-
-// waitForStop waits until Dagu stops the CLI.
-func waitForStop() {
-	time.Sleep(time.Hour)
-	fmt.Fprintln(os.Stderr, "the CLI was not stopped")
-	os.Exit(1)
-}
-
-// bridgeCall is a call that the bridge scenario makes, with its result.
-type bridgeCall struct {
-	Name    string `json:"name"`
-	IsError bool   `json:"isError"`
-	Text    string `json:"text"`
-}
-
-// bridgeCalls are the calls of the bridge scenario, in order.
-var bridgeCalls = []bridgeCall{
-	{Name: "lookup"},
-	{Name: "broken"},
-	{Name: "nothing"},
-	{Name: "lookup"},
-}
-
-// bridge lists the tools of server, the server dagu of the MCP config, makes
-// bridgeCalls, and writes the tools and the calls to bridge.json. It prints
-// the bridge secret to stderr and in the stream, which Dagu masks in both.
+// bridge calls the tools of server, the server dagu of the MCP config, with
+// bridgeCalls, and prints each as a tool_use. It prints the bridge secret to
+// stderr and in the stream, which Dagu masks in both.
 func bridge(server mcpServer) {
 	fmt.Println(initDagu)
 	fmt.Fprintf(os.Stderr, "bridge secret %s\n", server.secret())
 	fmt.Printf(`{"type":"assistant","message":{"content":[{"type":"text","text":"bridge secret %s"}]}}`+"\n", server.secret())
-
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "claude", Version: "v0"}, nil)
-	session, err := client.Connect(ctx, &mcpsdk.StreamableClientTransport{
-		Endpoint:             server.URL,
-		HTTPClient:           &http.Client{Transport: headers(server.Headers)},
-		DisableStandaloneSSE: true,
-	}, nil)
-	check(err)
-	defer func() { _ = session.Close() }()
-	tools, err := session.ListTools(ctx, nil)
-	check(err)
-	calls := make([]bridgeCall, 0, len(bridgeCalls))
-	for _, call := range bridgeCalls {
-		result, err := session.CallTool(ctx, &mcpsdk.CallToolParams{Name: call.Name})
-		check(err)
-		call.IsError = result.IsError
-		for _, content := range result.Content {
-			if part, ok := content.(*mcpsdk.TextContent); ok {
-				call.Text += part.Text
-			}
-		}
-		calls = append(calls, call)
+	callBridge(server.URL, server.Headers, bridgeCalls, func(int, string) {}, func(_ int, call bridgeCall) {
 		fmt.Printf(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__dagu__%s"}]}}`+"\n", call.Name)
-	}
-	data, err := json.Marshal(map[string]any{"tools": tools.Tools, "calls": calls})
-	check(err)
-	check(os.WriteFile("bridge.json", data, 0o600))
+	})
 	fmt.Println(done)
 }
 
-// headers adds the headers of the MCP config to each request.
-type headers map[string]string
+// argumentCalls are the calls of the arguments scenario: one that sets the
+// input that the entry leaves to the agent. The scenario adds a call that
+// sets it to the secret of the bridge.
+var argumentCalls = []bridgeCall{
+	{Name: "lookup", Args: map[string]any{"TICKET": "t-1"}},
+}
 
-func (h headers) RoundTrip(req *http.Request) (*http.Response, error) {
-	req = req.Clone(req.Context())
-	for name, value := range h {
-		req.Header.Set(name, value)
+// gatewayCalls are the calls of the gateway scenario, in order.
+var gatewayCalls = []bridgeCall{
+	{Name: "docs__search", Args: map[string]any{"q": "notes"}},
+	{Name: "docs__delete"},
+	{Name: "nothing"},
+}
+
+// gateway calls the tools of server, the server dagu_gateway of the MCP
+// config, with gatewayCalls, and prints each as a tool_use. It fails when a
+// variable of its environment holds the secret of the gateway, and prints
+// the secret to stderr and in the stream, which Dagu masks in both.
+func gateway(server mcpServer) {
+	for _, entry := range os.Environ() {
+		if strings.Contains(entry, server.secret()) {
+			fmt.Fprintln(os.Stderr, "a variable holds the secret of the gateway")
+			os.Exit(1)
+		}
 	}
-	return http.DefaultTransport.RoundTrip(req)
+	fmt.Println(initGate)
+	fmt.Fprintf(os.Stderr, "gateway secret %s\n", server.secret())
+	fmt.Printf(`{"type":"assistant","message":{"content":[{"type":"text","text":"gateway secret %s"}]}}`+"\n", server.secret())
+	callBridge(server.URL, server.Headers, gatewayCalls, func(int, string) {}, func(_ int, call bridgeCall) {
+		fmt.Printf(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__dagu_gateway__%s"}]}}`+"\n", call.Name)
+	})
+	fmt.Println(done)
 }
 
 // mcpConfig is the MCP config of an attempt.
@@ -209,24 +231,12 @@ type mcpConfig struct {
 
 // mcpServer is a server of the MCP config.
 type mcpServer struct {
-	URL     string            `json:"url"`
-	Headers map[string]string `json:"headers"`
+	URL     string  `json:"url"`
+	Headers headers `json:"headers"`
 }
 
 func (s mcpServer) secret() string {
 	return strings.TrimPrefix(s.Headers["Authorization"], "Bearer ")
-}
-
-// countAttempt adds a line to calls.txt and returns the number of lines.
-func countAttempt() int {
-	file, err := os.OpenFile("calls.txt", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	check(err)
-	_, err = fmt.Fprintln(file, "call")
-	check(err)
-	check(file.Close())
-	data, err := fileutil.ReadFile("calls.txt")
-	check(err)
-	return strings.Count(string(data), "\n")
 }
 
 // copyMCPConfig copies the MCP config of attempt n, which Dagu deletes when
@@ -244,20 +254,15 @@ func copyMCPConfig(n int) mcpConfig {
 	return config
 }
 
-// argValue returns the value of the flag name, or "".
-func argValue(name string) string {
-	for i, arg := range os.Args {
-		if arg == name && i+1 < len(os.Args) {
-			return os.Args[i+1]
-		}
-	}
-	return ""
-}
-
-// readSkills lists the files of the skills that dir, the agent directory,
-// holds, and copies the SKILL.md of each skill.
+// readSkills lists the files of the skills that dir, the config directory,
+// holds, and copies the SKILL.md of each skill. A directory with no folder
+// skills holds none.
 func readSkills(dir string) {
-	root := filepath.Join(dir, ".claude", "skills")
+	root := filepath.Join(dir, "skills")
+	if _, err := os.Stat(root); errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	check(os.WriteFile("skills_dir.txt", []byte(dir), 0o600))
 	var files []string
 	check(filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
@@ -274,12 +279,5 @@ func readSkills(dir string) {
 		data, err := fileutil.ReadFile(filepath.Join(root, entry.Name(), "SKILL.md"))
 		check(err)
 		check(os.WriteFile("mounted-"+entry.Name()+".md", data, 0o600))
-	}
-}
-
-func check(err error) {
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
 	}
 }

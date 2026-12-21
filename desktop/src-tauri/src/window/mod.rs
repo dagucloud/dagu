@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The Dagu Desktop window, which shows the web UI of the desktop service
@@ -19,6 +19,8 @@
 //! This module also runs the app: the window, the tray and Settings of
 //! [`crate::tray`], and the startup of [`crate::startup`].
 
+#[cfg(target_os = "macos")]
+pub(crate) mod activation;
 mod downloads;
 mod http;
 #[cfg_attr(unix, path = "os_unix.rs")]
@@ -26,15 +28,18 @@ mod http;
 mod os;
 mod policy;
 mod protocol;
+mod shortcuts;
 mod socket;
 mod streams;
 #[cfg(windows)]
 mod webview2;
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
+use std::time::Instant;
 
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{
     App, AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry,
@@ -42,7 +47,7 @@ use tauri::{
 
 use crate::{startup, tray};
 use policy::Destination;
-pub(crate) use policy::{ask, chose, open};
+pub(crate) use policy::{ask, chose, open, reveal};
 #[cfg(all(test, unix))]
 pub(crate) use socket::testing;
 pub(crate) use socket::{Binding, DesktopRoute, Listed, Locator, Refusal, Report};
@@ -71,15 +76,56 @@ const LABEL_PREFIX: &str = "dagu-";
 /// Numbers the windows of Dagu.
 static NEXT_WINDOW: AtomicU32 = AtomicU32::new(0);
 
+/// The first window can open before the background service starts.
+static STARTED: OnceLock<Instant> = OnceLock::new();
+
+/// The page that the next window of Dagu opens, in place of the start page.
+static FIRST_PAGE: Mutex<Option<String>> = Mutex::new(None);
+
+/// The characters that a segment of a page's path escapes.
+const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
+
+/// The namespace whose runs the app follows (crate::runs). A link names it,
+/// so that the UI opens the run there whichever namespace the user chose.
+const RUN_NAMESPACE: &str = "default";
+/// The node whose runs the app follows. A run link names it, so that the UI
+/// reads the run there whichever node the user chose.
+const RUN_NODE: &str = "local";
+/// The tab of a run page that shows its approval.
+const APPROVAL_TAB: &str = "approval";
+
+/// Goes to the page __PATH__ as a link of the UI does, without a reload that
+/// would lose unsaved edits. React Router reads the entry it finds on
+/// popstate, as after Back, so the entry has the shape of its own.
+const GO_TO_PAGE: &str = r"(() => {
+  const to = __PATH__;
+  if (location.pathname + location.search === to) return;
+  const state = history.state;
+  const idx = state && typeof state.idx === 'number' ? state.idx + 1 : 0;
+  history.pushState({ usr: null, key: Math.random().toString(36).slice(2, 10), idx }, '', to);
+  window.dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+})();";
+
 /// Runs the app until the user quits it from the tray, or closes its last
 /// window when it has no tray. With hidden, it starts in the tray without a
 /// window.
 pub(crate) fn run(hidden: bool) {
     #[cfg(windows)]
     webview2::clear_arguments_variable();
+    let chosen = crate::service::desktop_folder()
+        .and_then(|desktop| {
+            crate::service::settings::read(&crate::service::settings_file(&desktop))
+        })
+        .ok()
+        .and_then(|settings| settings.locale);
+    crate::i18n::init(chosen.as_deref());
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
-    let builder = builder.menu(tray::app_menu);
+    let builder = builder.menu(shortcuts::menu);
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut app = build(
         builder
@@ -93,22 +139,26 @@ pub(crate) fn run(hidden: bool) {
             .plugin(crate::update::plugin())
             .setup(move |app| {
                 crate::update::setup(app.handle());
+                STARTED.get_or_init(Instant::now);
                 // Without a tray, nothing but the window shows the app.
                 if !tray::setup(app.handle()) || !hidden {
                     show(app.handle());
                 }
+                crate::notify::setup(app.handle());
+                crate::runs::watch(app.handle());
                 crate::update::start(app.handle());
-                startup::begin(app.handle());
+                let handle = app.handle().clone();
+                thread::spawn(move || startup::begin(&handle));
                 #[cfg(unix)]
                 thread::spawn(crate::tools::refresh);
                 Ok(())
             }),
     );
-    // The app lives in the menu bar, as LSUIElement in Info.plist starts it.
-    // tao sets the activation policy as the app launches, Regular unless
-    // told otherwise, which would add the app to the Dock.
+    // Keep login launches in the menu bar until a window opens.
     #[cfg(target_os = "macos")]
-    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    if hidden {
+        app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    }
     app.run(tray::on_run_event);
 }
 
@@ -121,6 +171,7 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
     let (loading, closing) = (Arc::clone(&open_streams), Arc::clone(&open_streams));
     builder
         .manage(locator)
+        .manage(shortcuts::Shortcuts::load())
         .manage(open_streams)
         .register_asynchronous_uri_scheme_protocol(SCHEME, move |_, request, responder| {
             let locator = Arc::clone(&protocol_locator);
@@ -135,29 +186,56 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             streams::pull_stream,
             downloads::save_download,
             downloads::save_file,
+            shortcuts::read_shortcuts,
+            shortcuts::save_shortcuts,
             tray::settings::read_settings,
+            tray::settings::save_startup,
+            tray::settings::set_schedules_paused,
             tray::settings::save_port,
             tray::settings::save_coordinator,
+            tray::settings::save_open_links_without_asking,
             tray::settings::show_peer_token,
             tray::settings::show_browser_password,
             tray::settings::change_browser_password,
             tray::settings::remove_app,
             tray::settings::show_notices,
+            tray::settings::show_shortcuts,
+            crate::i18n::read_messages,
+            crate::i18n::set_locale,
+            crate::tray::update_app,
+            crate::notify::read_notifications,
+            crate::notify::set_up_notifications,
+            crate::notify::set_notified,
+            crate::notify::set_muted,
+            startup::switch::switch_profile,
+            startup::switch::show_profile_path,
             startup::welcome::read_welcome,
             startup::welcome::keep_credentials,
             #[cfg(unix)]
             crate::tools::cli::install_cli,
             #[cfg(unix)]
             crate::tools::mcp::set_up_mcp_client,
+            #[cfg(unix)]
+            crate::tools::mcp::read_mcp_clients,
             #[cfg(feature = "probe")]
             crate::probe::probe,
         ])
         .on_page_load(move |webview, payload| {
             if matches!(payload.event(), PageLoadEvent::Started) {
                 loading.close_page(webview.label());
+                return;
+            }
+            #[cfg(windows)]
+            webview2::loaded(&webview.window(), payload.url());
+            if webview.label().starts_with(LABEL_PREFIX) || webview.label() == "welcome" {
+                let _ = webview.eval(webview.state::<shortcuts::Shortcuts>().script());
             }
         })
         .on_window_event(move |window, event| {
+            #[cfg(target_os = "macos")]
+            if window.label() == "shortcuts" {
+                shortcuts::on_window_event(window.app_handle(), event);
+            }
             if matches!(event, WindowEvent::Destroyed) {
                 closing.close_page(window.label());
             }
@@ -166,12 +244,44 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
         .expect("Dagu Desktop failed to start")
 }
 
+/// Shows the menus again in the language of the app: the tray's, and on
+/// macOS the menu bar of the windows.
+pub(crate) fn relabel(app: &AppHandle) {
+    crate::tray::relabel(app);
+    #[cfg(target_os = "macos")]
+    if crate::tray::shown(app) {
+        // The menu bar of a focused window leaves its keys to the page.
+        let focused = app
+            .webview_windows()
+            .values()
+            .any(|window| window.is_focused().unwrap_or(false));
+        let menu = if focused {
+            crate::tray::app_menu(app, None, None)
+        } else {
+            shortcuts::menu(app)
+        };
+        if let Err(err) = menu.and_then(|menu| app.set_menu(menu)) {
+            eprintln!("Dagu Desktop: cannot update the menu bar: {err}");
+        }
+    }
+}
+
+/// Tells the pages of the Dagu windows the language of the app, which their
+/// web UI then shows.
+pub(crate) fn tell_locale(app: &AppHandle, locale: &str) {
+    let detail = serde_json::to_string(locale).expect("a string is JSON");
+    let script =
+        format!("window.dispatchEvent(new CustomEvent('dagu:locale', {{ detail: {detail} }}))");
+    for (label, window) in app.webview_windows() {
+        if label.starts_with(LABEL_PREFIX) {
+            let _ = window.eval(&script);
+        }
+    }
+}
+
 /// Shows the window of Dagu, and opens one when none is open.
 pub(crate) fn show(app: &AppHandle) {
-    let open = app
-        .webview_windows()
-        .into_iter()
-        .find_map(|(label, window)| label.starts_with(LABEL_PREFIX).then_some(window));
+    let open = dagu_window(app);
     // WebView2 shows a new window once its runtime check passes.
     #[cfg(windows)]
     if open.is_none() {
@@ -181,11 +291,74 @@ pub(crate) fn show(app: &AppHandle) {
         return;
     }
     let shown = present(open, || {
-        open_window(app, WebviewUrl::CustomProtocol(start_url()), true)
+        open_window(app, WebviewUrl::CustomProtocol(first_url()), true)
     });
     if let Err(err) = shown {
         eprintln!("Dagu Desktop: cannot open the window: {err}");
     }
+}
+
+/// Shows the page of the run dag_run_id of the DAG name in the window of
+/// Dagu, at its approval with approval.
+pub(crate) fn show_run(app: &AppHandle, name: &str, dag_run_id: &str, approval: bool) {
+    let mut page = format!(
+        "/dag-runs/{}/{}?namespace={RUN_NAMESPACE}&remoteNode={RUN_NODE}",
+        utf8_percent_encode(name, PATH_SEGMENT),
+        utf8_percent_encode(dag_run_id, PATH_SEGMENT)
+    );
+    if approval {
+        page.push_str(&format!("&tab={APPROVAL_TAB}"));
+    }
+    show_page(app, &page);
+}
+
+/// Shows the activity of Dagu, which lists the runs that need the user.
+pub(crate) fn show_activity(app: &AppHandle) {
+    // The overview at / opens the tab the user last chose, which may not
+    // list runs.
+    show_page(app, &format!("/dashboard?namespace={RUN_NAMESPACE}"));
+}
+
+/// Shows page, a path under the base path of the server, in the window of
+/// Dagu, and opens Dagu at that page when no window shows Dagu yet. While
+/// the service starts, as during a restart, it waits for the service.
+fn show_page(app: &AppHandle, page: &str) {
+    let locator = app.state::<Arc<Locator>>();
+    let base_path = match locator.base_path() {
+        Ok(base_path) => base_path,
+        Err(_) => {
+            // Opening Dagu waits for the service, or says why it is not
+            // available.
+            startup::open(app);
+            let Ok(base_path) = locator.base_path() else {
+                return;
+            };
+            base_path
+        }
+    };
+    let path = format!("{}{page}", base_path.trim_end_matches('/'));
+    match dagu_window(app) {
+        Some(window) if window.url().is_ok_and(|url| is_window_url(&url)) => {
+            let path = serde_json::to_string(&path).expect("a string is JSON");
+            if let Err(err) = window.eval(GO_TO_PAGE.replace("__PATH__", &path)) {
+                eprintln!("Dagu Desktop: cannot show {page}: {err}");
+            }
+            show(app);
+        }
+        // A window that loads no page of Dagu yet, as WebView2 before its
+        // runtime check, opens the page first.
+        _ => {
+            *FIRST_PAGE.lock().unwrap() = Some(path);
+            startup::open(app);
+        }
+    }
+}
+
+/// Returns an open window of Dagu.
+fn dagu_window(app: &AppHandle) -> Option<WebviewWindow> {
+    app.webview_windows()
+        .into_iter()
+        .find_map(|(label, window)| label.starts_with(LABEL_PREFIX).then_some(window))
 }
 
 /// Brings window to the front of every app, or the one that open opens when
@@ -198,20 +371,20 @@ pub(crate) fn present(
         Some(window) => window,
         None => open()?,
     };
-    // macOS opens a window without activating the app, which stays behind
-    // the active one until set_focus activates it.
+    // Restore the Dock, app switcher and menu before requesting focus.
+    #[cfg(target_os = "macos")]
+    window.run_on_main_thread(activation::regular)?;
     let _ = window.unminimize();
     let _ = window.show();
     let _ = window.set_focus();
     Ok(())
 }
 
-/// Loads the page of each window of Dagu again, as when the server it
-/// shows changed.
-pub(crate) fn reload(app: &AppHandle) {
+/// Wakes waiting splash pages without interrupting an already loaded UI.
+pub(crate) fn refresh_splash(app: &AppHandle) {
     for (label, window) in app.webview_windows() {
         if label.starts_with(LABEL_PREFIX) {
-            let _ = window.reload();
+            let _ = window.eval("window.dispatchEvent(new Event('dagu:startup'))");
         }
     }
 }
@@ -221,6 +394,25 @@ pub(crate) fn is_open(app: &AppHandle) -> bool {
     app.webview_windows()
         .keys()
         .any(|label| label.starts_with(LABEL_PREFIX))
+}
+
+/// Loads the page of each window of Dagu again.
+pub(crate) fn reload(app: &AppHandle) {
+    for (label, window) in app.webview_windows() {
+        if label.starts_with(LABEL_PREFIX) {
+            let _ = window.reload();
+        }
+    }
+}
+
+/// Opens the start page in each window of Dagu, as when Dagu serves another
+/// profile, whose pages differ.
+pub(crate) fn open_start_page(app: &AppHandle) {
+    for (label, window) in app.webview_windows() {
+        if label.starts_with(LABEL_PREFIX) {
+            let _ = window.navigate(start_url());
+        }
+    }
 }
 
 /// Closes each window of Dagu, as when none can sign in.
@@ -243,9 +435,20 @@ pub(crate) fn shared_settings(
         .additional_browser_args(webview2::BROWSER_ARGUMENTS)
 }
 
-/// Returns the address that the window opens first.
+/// Returns the address of the start page of the window.
 fn start_url() -> Url {
     Url::parse(&format!("{ORIGIN}/")).expect("the origin is a URL")
+}
+
+/// Returns the address that a new window opens: the page that a click on a
+/// run asked for, or the start page.
+fn first_url() -> Url {
+    FIRST_PAGE
+        .lock()
+        .unwrap()
+        .take()
+        .and_then(|path| Url::parse(&format!("{ORIGIN}{path}")).ok())
+        .unwrap_or_else(start_url)
 }
 
 /// Reports whether url is on the window's origin.
@@ -268,13 +471,27 @@ fn open_window(app: &AppHandle, url: WebviewUrl, visible: bool) -> tauri::Result
         .title(TITLE)
         .inner_size(SIZE.0, SIZE.1)
         .min_inner_size(MIN_SIZE.0, MIN_SIZE.1)
+        .prevent_overflow()
         .center()
         .visible(visible)
         .devtools(cfg!(debug_assertions))
         // Tauri's handler takes file drops from the page on every platform,
         // and the app uses none of its events: the page gets HTML5 drops.
         .disable_drag_drop_handler()
-        .initialization_script(BRIDGE.replace("__ORIGIN__", &origin))
+        .initialization_script(
+            BRIDGE
+                .replace("__ORIGIN__", &origin)
+                .replace(
+                    "__LOCALE__",
+                    &serde_json::to_string(crate::i18n::locale()).expect("a string is JSON"),
+                )
+                // The app sets up MCP clients on macOS and Linux only.
+                .replace("__MCP__", if cfg!(unix) { "true" } else { "false" })
+                .replace(
+                    "/* desktop keys */",
+                    include_str!("../../../splash/keys.js"),
+                ),
+        )
         .on_navigation(move |url| match policy::destination(url) {
             // The first page of the window on Windows is blank, until the
             // runtime check navigates it to the UI.

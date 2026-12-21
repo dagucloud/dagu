@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package publicwebhook
@@ -53,7 +53,7 @@ type Webhooks interface {
 	GetByID(ctx context.Context, id string) (*auth.Webhook, error)
 }
 
-// Runs starts the runs deliveries ask for, in the project of the webhook
+// Runs starts the runs deliveries ask for, in the namespace of the webhook
 // that took the delivery.
 type Runs interface {
 	// DAG loads the DAG wh starts.
@@ -70,9 +70,9 @@ type Runs interface {
 // ErrInvalidRun marks a run the DAG or the delivery cannot start.
 var ErrInvalidRun = errors.New("the run cannot start")
 
-// ErrUnavailable marks a delivery whose webhook's project cannot take it
+// ErrUnavailable marks a delivery whose webhook's namespace cannot take it
 // now; it waits at the relay.
-var ErrUnavailable = errors.New("the webhook's project cannot take the delivery now")
+var ErrUnavailable = errors.New("the webhook's namespace cannot take the delivery now")
 
 // errNoHooksAllowed means the ticket allows none of the public URLs, which
 // connecting again soon does not change.
@@ -414,6 +414,10 @@ func (s *Service) deliver(ctx context.Context, d cloudrelay.Delivery) cloudrelay
 	case err != nil:
 		record(OutcomeFailed, "", err.Error())
 		return cloudrelay.OutcomeFailed
+	}
+	if dag.Disabled {
+		record(OutcomeIgnored, "", "The DAG is disabled.")
+		return cloudrelay.OutcomeIgnored
 	}
 	queued, err := s.cfg.Runs.Queued(ctx, wh, dag)
 	if err != nil {

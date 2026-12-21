@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
@@ -40,6 +40,7 @@ export const DAG_KEY_ORDER: readonly string[] = [
   'group',
   'labels',
   'tags',
+  'disabled',
   'schedule',
   'skip_if_successful',
   'catchup_window',
@@ -139,6 +140,7 @@ export const STEP_KEY_ORDER: readonly string[] = [
   'retry_policy',
   'repeat_policy',
   'continue_on',
+  'fail_on',
   'timeout_sec',
   'signal_on_stop',
   'mail_on_error',

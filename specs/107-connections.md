@@ -4,15 +4,15 @@
 
 Partly implemented.
 
-Until the generic `oauth2` provider ships, this spec's behavior sits behind
-the undocumented `experimental_connections` switch, off by default (decided
-2026-11-29). With the switch
-off, no connection endpoint, SSE topic, UI page, CLI help, `dagu_read`
+This spec's behavior is on by default. `experimental_connections: false` in
+the Dagu configuration turns it off. With the switch
+off, no connection endpoint, SSE topic, UI page, `dagu_read`
 connection target, starter DAG in `dagu example`, or getting started item
 exists; stored
 records stay untouched; DAGs that declare connections still load, and a run
 of one fails before its first step, saying connections are not enabled.
-Conformance tests for this spec turn the switch on.
+`dagu connection` stays in the CLI help, and its subcommands fail, saying
+the server does not serve connections.
 
 Behavior lands in parts. Each part that implements a
 section of this spec updates this status, adds conformance tests for what
@@ -111,7 +111,7 @@ Implemented so far:
   confirm, and cancel, `POST /connections/{name}/test`, and
   `GET /connections/{name}/tools`, with their
   [Permissions](#permissions) and [Audit](#audit), the audit of
-  revocations, and [Deleting a Project](#deleting-a-project) for a
+  revocations, and [Deleting a Namespace](#deleting-a-namespace) for a
   workspace, which also cannot be renamed while it owns connections. The
   API takes apps of every provider, and creates a connection for the
   `authorization_code` grant, or for `client_credentials` on an `oauth2`
@@ -166,11 +166,12 @@ Implemented so far:
   the CLI's `add model` and `rotate`, admission, the broker, and the model
   gateway of a local run and, in the coordinator, of a run on a worker,
   as the Status of
-  [Spec 093](093-model-connections.md#status) states.
-  `GET /connection-providers` does not list it yet.
+  [Spec 093](093-model-connections.md#status) states, and in
+  `GET /connection-providers` with its presets.
 - The grant `static` of the provider `mcp` in the API, with its
-  admission, as the Status of [Spec 095](095-mcp-servers.md#status)
-  states.
+  admission, its tool catalog, a checked listing of
+  [Tool Catalog](#tool-catalog), and Try it, as the Status of
+  [Spec 095](095-mcp-servers.md#status) states.
 - [MCP Read Targets](#mcp-read-targets), and `GET /connection-templates`
   with one `mcp.call` starter DAG for any connection, shown in the connect
   dialog's last step and by `dagu example`, whose shell completion names
@@ -183,9 +184,9 @@ Implemented so far:
   [Audit](#audit) log. Notification routes offer both types, and new
   routes in the UI select them. The Reconnect URL is
   `<public URL>/connections/<name>?workspace=<workspace>`, and
-  `<public URL>/connections/<name>?project=<project>` while projects are
+  `<public URL>/connections/<name>?namespace=<namespace>` while namespaces are
   on, where the CLI command it offers without a public URL takes
-  `--project` in place of `--workspace`. A channel that
+  `--namespace` in place of `--workspace`. A channel that
   receives `connection.needs_attention` skips the failure message of a run
   that a broken connection failed. An admin's change of an `invalid` app's
   client ID or secret, which returns it to `ok`, records
@@ -204,6 +205,21 @@ Implemented so far:
   connections the workspace lacks, and an `mcp` connection in
   `http.request`, a mail account, or `smtp`, as warnings that block no
   save. It does not yet warn on an app with `agent` set.
+
+The rules of this spec for `mcp_servers` of a `chat.completion` step, and
+of an `agent.run` and a `harness.run` step of `claude`, are implemented as
+far as [Spec 095](095-mcp-servers.md#status) states, in a local run and on
+a worker: their connections are declared and admitted, the MCP gateway
+reads its own catalog of an OAuth connection
+([Tool Catalog](#tool-catalog)), the coordinator answers a connection that
+a DAG names only in `mcp_servers` to a check-only request alone
+([Workers](#workers)), and a worker reports the consumers `mcp_servers`
+and `mcp_servers.claude`. The node status of such a step records the
+connections of its `mcp_servers` with the masked account, and its inline
+entries by name, with the outcome of the last call, and the counts of calls and refused calls, which the REST
+API returns, and a start that fails on one of its connections counts for
+the failure cause of its run ([Run Records](#run-records)). Not implemented yet: the
+consumers `mcp_servers.<cli>` of other CLIs.
 
 Google documents that revoking a token ends the account's grant to every
 client of the project, so [Token Cleanup](#token-cleanup) leaves Google's
@@ -230,8 +246,8 @@ This spec covers:
 
 - the records of OAuth apps, connections, token state, and tool catalogs,
   and their fields
-- connection names, and which project owns a connection
-- the notification connection, which belongs to no project
+- connection names, and which namespace owns a connection
+- the notification connection, which belongs to no namespace
 - providers and service presets, and how a connection's scopes and bound
   hosts are derived
 - the connect flow: sessions, callbacks, confirmation, redirect modes,
@@ -253,15 +269,15 @@ This spec does not define:
 - the fields of `mcp.call`, `http.request`, mail accounts, `smtp`, and the
   `connection` secret provider. Specs 098, 045, 044, 073, and 069 define
   them. This spec defines only the connection rules those fields follow.
-- RFC 026's MCP gateway, its harness, agent DAG, and chat steps, and the
-  tool catalog RPC for workers
+- the MCP gateway of RFC 026, its steps, and its requests from a worker
+  to the coordinator. See [Spec 095](095-mcp-servers.md#mcp-gateway).
 - the wizard's pages and wording beyond the contracts in
   [User Interface](#user-interface)
-- projects themselves, and the v3.0 migration beyond connections (Spec 102)
+- namespaces themselves, and the v3.0 migration beyond connections (Spec 102)
 - users, authentication methods, and what each role may do outside
   connections
 - a Dagu-hosted OAuth app, connections that Dagu Cloud keeps, personal
-  connections, sharing a connection across projects, MCP sampling and
+  connections, sharing a connection across namespaces, MCP sampling and
   URL-mode elicitation, inbound OAuth for Dagu's own MCP server, and
   creating Google Cloud projects or OAuth clients
 
@@ -297,16 +313,16 @@ replicas, and for runs on workers that share no filesystem with the server.
 - Secrets providers: [Spec 069](069-secrets-providers.md)
 - Mailbox actions: [Spec 073](073-mailbox-actions.md)
 - MCP call: [Spec 098](098-mcp-call.md)
-- Projects: [Spec 102](102-projects.md)
+- Namespaces: [Spec 102](102-namespaces.md)
 
 ## Terms
 
 `<data_dir>` is `paths.data_dir`.
 
-A project is the boundary that owns connections. Before v3.0 a project is
+A namespace is the boundary that owns connections. Before v3.0 that is
 a workspace, and the `.global` workspace serves DAGs without a `workspace`
-label. From v3.0, and while `experimental_projects` is on before it, a
-project is a project of Spec 102, and the default project holds the
+label. From v3.0, and while `experimental_namespaces` is on before it, it
+is a namespace of Spec 102, and the default namespace holds the
 connections that `.global` held.
 
 An OAuth app, or app, is a client registration at a provider that several
@@ -316,7 +332,7 @@ A connection is one authorized account at a provider, used by name. It is
 stored as a metadata record and a token state record.
 
 The notification connection is the one connection that the notification
-SMTP settings own. It belongs to no project.
+SMTP settings own. It belongs to no namespace.
 
 A grant is the authorization a provider issues to one connect: its refresh
 token, or, for client credentials, the app's secret.
@@ -352,8 +368,8 @@ A worker has neither.
   only encrypted, with the server's key:
   `DAGU_ENCRYPTION_KEY`, or `auth/encryption_key` in `<data_dir>`.
 - No record of this spec is stored in the secret store.
-- While projects are off, every connection is in these collections, keyed
-  by its workspace and name. While projects are on, a project's
+- While namespaces are off, every connection is in these collections, keyed
+  by its workspace and name. While namespaces are on, a namespace's
   connections, their token state, and their catalogs are in
   `connections/`, `connection-tokens/`, and `connection-catalogs/` of its
   `settings/` directory, keyed by name, as [v3.0](#v30) describes. The
@@ -398,16 +414,17 @@ A worker has neither.
 | Field | Values and rules |
 | --- | --- |
 | `name` | See [Names](#names) |
-| `project` | The owning project. Empty for the notification connection |
-| `provider` | The app's provider. A connection with no app names its own: `model` or `mcp` |
-| `app` | The app's `id`. Empty for an `api_key` connection with its own key, and for the grants `static` and `none` |
+| `namespace` | The owning namespace. Empty for the notification connection |
+| `provider` | The app's provider. A connection with no app names its own: `model`, `mcp`, or `github` |
+| `app` | The app's `id`. Empty for an `api_key` connection with its own key, for the grants `static` and `none`, and for `github` |
 | `grant` | `authorization_code`, `device_code`, or `client_credentials`. [Spec 093](093-model-connections.md#credentials) adds `api_key` and `none`, and [Spec 095](095-mcp-servers.md#static-credentials) adds `static` |
 | `services` | Presets, such as `gmail`, each with `read` or `write` |
 | `scopes` | Scopes added beyond the presets' scopes. The presets' own scopes are not stored |
 | `bound_hosts` | Hosts added beyond the presets' hosts. Required for `oauth2` |
 | `resource` | `mcp` only: the server's canonical URL (RFC 8707) |
 | `allow_token_export` | Off by default. Set only by an admin |
-| `holder` | `local`. `cloud` is reserved and refused |
+| `holder` | `local`, or `cloud` for `github`, whose tokens Dagu Cloud hands out. `cloud` is refused for every other provider |
+| `cloud_account` | `github` only, and required there: the numeric ID of the GitHub account in Dagu Cloud |
 
 - A metadata change by a person never changes token state, except a
   change of a `client_credentials` connection's scopes, as
@@ -500,13 +517,46 @@ A worker has neither.
   HTTPS to a bound host, and follows a redirect only to HTTPS on the same
   host and port. A 401 and a 403 are handled as
   [Rejected Tokens](#rejected-tokens) states.
+- A static connection has one catalog, which all its readers share, the
+  MCP gateway of [Spec 095](095-mcp-servers.md#mcp-gateway) included.
+- An OAuth connection that the MCP gateway uses has a second catalog,
+  the gateway's own, beside the one that the other readers share. Only a
+  listing of the gateway writes it, and the gateway reads no other
+  catalog of an OAuth connection, such as one that a
+  [service probe](#checks-after-consent) saved before its session was
+  confirmed. The other readers never read or replace it.
+- Each catalog follows the rules above: it is taken up to 10 minutes old,
+  is listed once at a time on a host, and keeps a failed listing's error
+  for 30 seconds.
+- A checked listing is a listing of a static connection's catalog or of
+  the gateway's own catalog. It sends its requests only to `resource`
+  itself, over HTTPS with a verified certificate, follows no redirect,
+  and uses no proxy of the environment. The other listings keep the
+  redirect rule of [Binding](#binding) above.
+- A checked listing reads each answer to `initialize` and `tools/list`,
+  server-sent events included, up to 8 MiB and 30 seconds before
+  decoding it, takes at most 2 minutes in all, and assembles at most
+  8 MiB of catalog, tool names included, across its pages. A listing over
+  a size or count limit, these or those above, fails with
+  `catalog_too_large`, and a listing that runs out of time with
+  `upstream_unavailable`. Bytes that the server sends outside
+  an answer to a request never reach a log.
+- A checked listing removes the stored values from what it saves, and
+  fails with `catalog_unsafe` where it cannot, as Spec 095
+  [Credentials](095-mcp-servers.md#credentials) states.
+- A checked listing records the connection and its credential
+  `generation`. It is saved only when both are still the stored ones at
+  the write, and its reader gets only what was saved. Otherwise nothing is
+  saved, and the reader and each reader that waited for the listing fail
+  with `connection_changed`. A catalog of another connection or
+  generation reads as missing.
 
 ### Names
 
 - A connection name matches `^[a-z0-9][a-z0-9-]{0,62}$`: 1 to 63
   lowercase ASCII letters, digits, and hyphens, starting with a letter or
   digit, so a name is never read as a CLI flag.
-- A name is unique in its project. Two projects may each have a connection
+- A name is unique in its namespace. Two namespaces may each have a connection
   of the same name.
 - A name never changes.
 
@@ -523,50 +573,50 @@ A worker has neither.
 
 ### Ownership
 
-- A connection belongs to exactly one project, or is the notification
+- A connection belongs to exactly one namespace, or is the notification
   connection.
-- A name in a DAG resolves to its run's project's connection of that name,
+- A name in a DAG resolves to its run's namespace's connection of that name,
   and to nothing else.
 - A `.global` connection serves only DAGs without a `workspace` label. It
   is not a fallback for any other workspace, unlike a `.global` secret.
-- While projects are on, a run uses its project's connections, locally and
+- While namespaces are on, a run uses its namespace's connections, locally and
   on a worker, and a DAG's `workspace` label chooses none. `.global` is no
-  owner: its connections are the default project's.
-- A connection is never shared or copied between projects. A project that
-  needs an account another project connected connects it again, with its
-  own consent and refresh token. A reconnect or removal in one project
+  owner: its connections are the default namespace's.
+- A connection is never shared or copied between namespaces. A namespace that
+  needs an account another namespace connected connects it again, with its
+  own consent and refresh token. A reconnect or removal in one namespace
   leaves the other working.
 - Client credentials connections are added only by admins, in any
-  project. Their secret stays in the app, so connections in several
-  projects can share one, and rotating it is one change to the app.
+  namespace. Their secret stays in the app, so connections in several
+  namespaces can share one, and rotating it is one change to the app.
 - An `oauth2` client credentials connection acts as the client itself, and
   only an admin changes its scopes or bound hosts.
-- OAuth apps are server-wide. A connection in any project may use any app
+- OAuth apps are server-wide. A connection in any namespace may use any app
   of its provider, except a `dcr` app of another connection, and a `model`
   app, which only Share of [Spec 093](093-model-connections.md#shared-keys)
-  attaches to a project.
+  attaches to a namespace.
 
 #### The Notification Connection
 
 - The notification SMTP settings own one connection. It belongs to no
-  project.
-- No DAG can name it. A DAG's `smtp` resolves in its run's project, as a
+  namespace.
+- No DAG can name it. A DAG's `smtp` resolves in its run's namespace, as a
   step does.
 - Whoever may change the notification settings manages it: `developer` or
   above before v3.0, and `admin` from v3.0.
 
-#### Deleting a Project
+#### Deleting a Namespace
 
-- Deleting a project that owns connections is refused, and the error names
+- Deleting a namespace that owns connections is refused, and the error names
   them. Removing them first allows the delete.
 
 #### v3.0
 
 - RFC 003's migration moves each workspace's connections, with their token
-  state and catalogs, into the `settings/` directory of the project made
+  state and catalogs, into the `settings/` directory of the namespace made
   from the workspace, and the `.global` connections into the default
-  project's. It moves them also on a data directory that an earlier start
-  with projects on migrated, and whether `experimental_connections` is on
+  namespace's. It moves them also on a data directory that an earlier start
+  with namespaces on migrated, and whether `experimental_connections` is on
   or off.
 - The migration's report and its preview list each directory of
   connections that moves.
@@ -598,6 +648,7 @@ the providers it connects.
 | `oauth2` | `authorization_code`, `device_code`, `client_credentials` | Endpoints, scopes, and `bound_hosts` are required. `device_code` needs a `public` client and the device URL. PKCE is on unless the app's `pkce` turns it off. Each scope is a scope token of RFC 6749, section 3.3. No endpoint URL holds a credential, in its userinfo or its query. A changed scope of a `client_credentials` connection discards its stored access token and granted scopes, increases `generation`, and fetches one for the new scopes, under the connection's lock; every fetch of that grant reads the stored scopes under the lock, so no token of the old scopes stays stored. A refused refresh token sets `needs_reconnect`; a refused `client_credentials` grant is a failure that may pass |
 | `mcp` | `authorization_code`, `static` | Discovery and client registration as [Any MCP Server](#any-mcp-server) states. A fixed token or headers as [Spec 095](095-mcp-servers.md#static-credentials) states |
 | `model` | `api_key`, `none` | A model API, as [Spec 093](093-model-connections.md) states |
+| `github` | none | A GitHub account that Dagu Cloud's GitHub App reaches, as [RFC 037](../rfcs/037-github-connections.md) proposes. The connection has no app, grant, scopes, `bound_hosts`, or `resource`, and never allows token export. It serves git sync alone: a DAG that declares it is not admitted, and a process without Dagu Cloud, such as a run or the coordinator, hands out none of its tokens, stored or not. Its one service is the `repos` preset. Each token serves one repository, `owner/name`, and comes from Dagu Cloud for the connection's scopes, with the server's license credentials. A stored token serves only while the scopes it was asked for are the connection's: after a change of the service's access, the next token request asks Dagu Cloud for the new scopes, read from the stored connection under its lock. Dagu Cloud's refusal of the account sets `needs_reconnect`, which the account's reconnect in Dagu Console clears: the next token request still goes to Dagu Cloud, and its token sets `connected`. Another refusal fails the request and keeps the status. `GET /connection-providers` does not list it, and the UI's new connection dialog does not add one: the git sync dialog does, as [Spec 102](102-namespaces.md#git-sync) states |
 
 ### Service Presets
 
@@ -621,6 +672,12 @@ Google presets:
 | `chat` | `https://chatmcp.googleapis.com/mcp/v1` | `chat.googleapis.com` | `chat.googleapis.com`, `chatmcp.googleapis.com` |
 | `people` | `https://people.googleapis.com/mcp/v1` | `people.googleapis.com` | `people.googleapis.com` |
 | `search` | `https://workspacemcp.googleapis.com/mcp/v1` | none | `workspacemcp.googleapis.com` |
+
+The GitHub preset:
+
+| Service | REST hosts | `read` | `write` adds |
+| --- | --- | --- | --- |
+| `repos` | `github.com` | `contents:read` | `contents:write` |
 
 - A preset's hosts are its MCP URL's host and its REST hosts.
 - Scope sets follow each product's MCP setup guide, which lists every
@@ -931,7 +988,7 @@ listener moved or stopped listening on that port.
   says to reconnect before the date. When the date is within seven days,
   Dagu also says that publishing an app in Testing status to Production,
   or making it Internal, removes Google's seven-day limit.
-- **Duplicates.** A second connection in the same project for the same
+- **Duplicates.** A second connection in the same namespace for the same
   `account_id` and client is created with a warning. Apps of the same
   provider with the same `client_id` and the same normalized token URL
   count as one client: a client ID and an account's `sub` are unique only
@@ -939,7 +996,7 @@ listener moved or stopped listening on that port.
   case, without the scheme's default port or a trailing slash on its path;
   apps of a provider whose endpoints Dagu knows have none to compare. A
   connection whose server names no account matches none. A connection in
-  another project for the same account produces no warning. A connection
+  another namespace for the same account produces no warning. A connection
   whose token state cannot be read is skipped, so this check never fails a
   consent.
 
@@ -1011,7 +1068,7 @@ Each of these fails the session.
   connection's tool catalogs, then revokes the refresh token where the
   provider supports revocation.
 - Remove does not revoke while another connection on this server, in any
-  project or for notifications, holds the same `account_id` on the same
+  namespace or for notifications, holds the same `account_id` on the same
   client: an app of the same provider with the same client ID and
   normalized token URL, as [Duplicates](#checks-after-consent) compares
   them. Without an account ID, only another connection that holds a refresh
@@ -1213,20 +1270,28 @@ Token(connection, resource, minTTL) -> (access token, expiresIn)
     worker on the peer token must send the claim token, since every peer
     holds that token;
   - the run's DAG snapshot declares the connection;
-  - the name resolves in the run's project.
+  - the name resolves in the run's namespace.
 - The notification connection never resolves for a worker.
 - The answer holds the access token, its lifetime in seconds, and the
   binding. A lifetime in seconds makes the worker's clock irrelevant.
   A binding from a coordinator that does not send whether the connection
   allows token export allows none.
 - A check-only request runs the same checks and returns the binding
-  without a token. A worker uses it for admission. It also answers a
-  model connection that a `harness.run` step whose `provider` is a
-  reference takes from `llm.connection`, which the snapshot does not
-  declare: the step checks it once the reference resolves
-  ([Spec 093](093-model-connections.md#keys)). Any other name that such a
-  step takes, missing or of another provider, is denied as an undeclared
-  connection is.
+  without a token. A worker uses it for admission.
+- A connection that a DAG names only in `mcp_servers` is declared for the
+  MCP gateway alone. It is not among the declared connections that
+  authorize a token request: no token request answers it, so no token of
+  it leaves the coordinator. A connection that another consumer of the
+  DAG also names keeps the token answers of that consumer.
+- The check-only request answers a gateway-only connection with its
+  provider, its grant, and the host of its `resource`, and
+  with no token, no header value, and no part of `resource` past its
+  host.
+- A coordinator of an older release finds no declaration of a
+  gateway-only connection in the snapshot, and denies its requests as for
+  an undeclared one. A worker therefore makes the check-only request for
+  it only under a coordinator that serves the MCP gateway, as Spec 095
+  [On a Worker](095-mcp-servers.md#on-a-worker) states.
 - A worker reports a rejected token through the coordinator, which applies
   the broker's rejected-token rule.
 - A run on a worker makes one check-only request per connection that
@@ -1237,7 +1302,8 @@ Token(connection, resource, minTTL) -> (access token, expiresIn)
   it runs: `mcp.call`, `http.request`, `mail`, `secret`, a `secrets` entry
   with `provider: connection`, `model`, a step that uses a model
   connection, and `model.<cli>` for each CLI adapter it runs
-  ([Spec 094](094-ai-gateway.md#version-check)). The binding of
+  ([Spec 094](094-ai-gateway.md#version-check)), and `mcp_servers` and
+  `mcp_servers.<cli>` ([Spec 095](095-mcp-servers.md#on-a-worker)). The binding of
   a model connection names the protocols that the connection serves, and
   no base URL. The coordinator dispatches a DAG that declares
   connections only to a worker that runs every consumer the DAG and its
@@ -1255,6 +1321,11 @@ Token(connection, resource, minTTL) -> (access token, expiresIn)
   runs on the worker that runs its parent cannot use connections: its
   check fails, saying so. A child named as written, or one dispatched to a
   worker of its own, such as one with `worker_selector`, can.
+- `mcp_servers` is the exception: a child DAG uses the MCP gateway on a
+  worker only when it is dispatched to a worker of its own. In a child DAG
+  that runs on the worker that runs its parent, a step with
+  `mcp_servers` fails when it starts with `connection_forbidden`, whether
+  the child is named as written or not.
 
 #### Shared Storage
 
@@ -1312,7 +1383,7 @@ failed check is reported before a `connection` secret fails. A local run
 reads the records. A run on a worker uses a check-only request. The
 editor's server-side validation runs the same checks.
 
-- The name resolves in the run's project.
+- The name resolves in the run's namespace.
 - A step's `server` names one of the connection's services. For a provider
   with presets, that service's preset has an MCP URL. An `mcp` connection
   takes no `server`.
@@ -1332,9 +1403,9 @@ connection. Mail accounts and `smtp` are not checked here; see
   connection passes, as [Checks at Use](#checks-at-use) states.
 - A DAG that declares no connection reads no connection record.
 - A DAG whose `workspace` labels are malformed or name two workspaces fails
-  each check, since it names no project. It never resolves in `.global`.
-  While projects are on, the run's project decides, and the labels are not
-  read. A missing connection's error names the project.
+  each check, since it names no namespace. It never resolves in `.global`.
+  While namespaces are on, the run's namespace decides, and the labels are not
+  read. A missing connection's error names the namespace.
 - A workflow test case (Spec 101) runs no admission check and reads no
   connection record, as no secret resolves through its provider under test.
 
@@ -1346,12 +1417,22 @@ the coordinator must be upgraded, and the run's other steps run.
 
 - A mail account's or `smtp`'s connection is checked when a step or a
   notification uses it. A DAG that never uses the account runs as before,
-  even when its project lacks the connection.
+  even when its namespace lacks the connection.
 - A connection in `pending` or `needs_reconnect`, or whose app is
   `invalid`, passes admission. Each step that uses it fails with
   `reconnect_required` and the connection's name. The run's other steps run
   as before. A `connection` secret is the exception: secrets resolve once,
   before the first step, so such a connection fails the whole run there.
+- The MCP gateway of Spec 095 applies this rule when its step starts.
+  Once the step has started, a scope that a server refuses and a refresh
+  that fails for a reason that may pass each give a tool call an error,
+  and the step goes on. A call whose request the server rejects because
+  the connection needs a reconnect gets the tool error
+  `reconnect_required`. A call that the
+  server answered keeps its result, also when the connection turned
+  `needs_reconnect` while it was in flight, because the call already had
+  its effect. Every later call to that server gets its outcome by the
+  order of Spec 095 [Credentials](095-mcp-servers.md#credentials).
 - A step's `http.request` URL that comes from a reference is checked
   against the binding when the step sends it.
 
@@ -1374,6 +1455,36 @@ the coordinator must be upgraded, and the run's other steps run.
 - A step that fails on a `pending` connection fails with
   `reconnect_required`, but its run records no connection as its cause, so
   every channel still sends the run's failure message.
+- A step with `mcp_servers` keeps the connection above, its own or its
+  model's, with its meaning. Beside it, its node status has:
+  - `mcpConnections`: each connection of its `mcp_servers`, at most the
+    first 32 and the one that failed the start, with `name`, `account`,
+    and `lastOutcome`, the outcome of
+    the last call of the final attempt, `ok` or an error of Spec 095,
+    absent before a call. The account is that of the credential that the
+    attempt uses, with the connection's stored values masked, and at most
+    256 bytes. On a worker, it comes with the tool catalog. An inline
+    entry of [Spec 090](090-agent-tools.md#mcp-servers) is listed by its
+    `name`, with no account, and is never the failure cause of its run.
+  - `mcpCalls`: the calls of the gateway in the final attempt, refused
+    calls included. It can exceed the budget of 100, since each call past
+    it counts with `budget_exhausted`.
+  - `mcpRefused`: the calls of the final attempt that the gateway did not
+    send to the server, such as with `approval_required`,
+    `tool_not_offered`, `tool_changed`, `budget_exhausted`, or a held
+    `rate_limited`. A call of a name that the gateway does not offer
+    counts in both, and changes no connection's `lastOutcome`. A call on
+    a worker whose answer the worker never got counts in `mcpCalls` only,
+    with the outcome `upstream_unavailable`, since the server may have
+    received it.
+- The REST API returns these fields with the node, as optional fields.
+- A step that failed when it started with `reconnect_required` on a
+  connection of its `mcp_servers` in `needs_reconnect`, or on an
+  `invalid` app, counts as failed on that connection for the failure
+  cause. A tool error never does, since it fails no step.
+- A Dagu of an older release that reads such a record ignores these
+  fields: it shows no MCP connection, and finds a failure cause only
+  through the step's own connection.
 
 #### Masking
 
@@ -1409,10 +1520,15 @@ The owning specs define each field. Every use follows these rules.
 #### Rejected Tokens
 
 - A 401 whose token is the stored one causes one refresh and one retry.
-  When that token was obtained less than a minute earlier, the retry sends
-  it again without a refresh, as [Contract](#contract) states.
+  When that token was obtained less than a minute earlier, the report
+  forces no refresh: the retry sends the stored token, which the broker
+  refreshes only when its remaining life is shorter than the effective
+  `minTTL`, as [Contract](#contract) states.
 - A 401 whose token is older than the stored one takes the stored token and
-  retries once, without a refresh.
+  retries once, refreshing it only by the same rule of remaining life.
+- Each tool call of the MCP gateway gets one such retry of its own. The
+  requests that open and close the gateway's session with the server
+  never use it ([Spec 095](095-mcp-servers.md#credentials)).
 - The grants `api_key` and `static` neither refresh nor retry. Specs 093
   and 095 state what their 401 does.
 - An IMAP or SMTP server that refuses the token is handled as a 401.
@@ -1464,18 +1580,18 @@ an event, so a first connect from `pending` sends none.
 - Without a usable public URL, `connection.needs_attention` names the
   Connections page and `dagu connection reconnect <name>` in place of the
   URL.
-- A connection's event goes through its project's notification routes. An
-  app's event goes through the routes of each project with a connection on
+- A connection's event goes through its namespace's notification routes. An
+  app's event goes through the routes of each namespace with a connection on
   the app.
-- While projects are on, the event of a project's connection is recorded
-  in that project's event store and goes through that project's routes
-  alone, never the default project's. An app's event and the notification
-  connection's are recorded in the default project's store.
+- While namespaces are on, the event of a namespace's connection is recorded
+  in that namespace's event store and goes through that namespace's routes
+  alone, never the default namespace's. An app's event and the notification
+  connection's are recorded in the default namespace's store.
 - A channel gets at most one message per event, also when several routes
   reach it. A connection that stays broken while many runs fail sends one
   message per channel.
 - An app's message to a channel names only the connections of the
-  projects whose routes reach that channel.
+  namespaces whose routes reach that channel.
 - A channel gets the messages of one connection or app in the order of
   its changes. A change replaces an earlier one that the channel has not
   received yet, also when the earlier delivery failed, so the channel's
@@ -1484,7 +1600,7 @@ an event, so a first connect from `pending` sends none.
 - Both types are in the default event set for new channels. Existing
   channels keep their event lists until changed.
 - The notification connection's events go through the global routes before
-  v3.0, and through the default project's routes from v3.0. They reach
+  v3.0, and through the default namespace's routes from v3.0. They reach
   every channel of those routes except email.
 - A channel that receives `connection.needs_attention` sends no run failure
   message for a run whose recorded failure cause is a broken connection.
@@ -1519,9 +1635,9 @@ an event, so a first connect from `pending` sends none.
 
 - `GET /oauth/callback` and `GET /oauth/client-metadata.json` are public
   routes outside the generated API.
-- A `workspace` parameter qualifies `{name}`. While projects are on, a
-  `project` parameter does instead, as on a project's other paths, and the
-  caller's role in that project applies. `workspace` must then be omitted
+- A `workspace` parameter qualifies `{name}`. While namespaces are on, a
+  `namespace` parameter does instead, as on a namespace's other paths, and the
+  caller's role in that namespace applies. `workspace` must then be omitted
   or `global`, and a response names `global` as each connection's
   workspace. The notification connection has the same paths under
   `/notification-settings/connection` in place of `/connections/{name}`.
@@ -1600,10 +1716,10 @@ dagu connection apps remove APP
 - `connections` is an alias of `connection`.
 - A command acts in the context's workspace, or in the one `--workspace`
   names. `--notifications` acts on the notification connection.
-- While projects are on, a command in the local context acts in the
-  project that `--project`, `DAGU_PROJECT`, or the current directory
+- While namespaces are on, a command in the local context acts in the
+  namespace that `--namespace`, `DAGU_NAMESPACE`, or the current directory
   addresses, as other commands do, and refuses `--workspace`. A command
-  in a remote context acts in the server's default project.
+  in a remote context acts in the server's default namespace.
 - `--scopes` separates scopes with commas or spaces, and repeats; empty
   and repeated scopes are dropped.
 - `import` takes an existing `oauth2` app with `--app`, the connection's
@@ -1683,12 +1799,12 @@ dagu connection apps remove APP
 ### User Interface
 
 - A Connections page lists each connection the user can see in the current
-  project, with its name, provider, account, and status. While projects
+  namespace, with its name, provider, account, and status. While namespaces
   are on, the Connections page and the connection page read the page's
-  project, offer no workspace, and ignore a `workspace` an older link
+  namespace, offer no workspace, and ignore a `workspace` an older link
   names.
 - A connection page shows the status and its reason, the account, services
-  and granted scopes, the project, and Reconnect, Test, and Remove.
+  and granted scopes, the namespace, and Reconnect, Test, and Remove.
 - The New connection gallery shows one tile per provider that
   `GET /connection-providers` lists, in its order. A provider that is not
   `available`, or that has no wizard, shows as not available yet.
@@ -1707,8 +1823,8 @@ dagu connection apps remove APP
 - The Connections navigation item shows a badge while any connection the
   user can see needs reconnecting, or is connected with a refresh token
   that expires within two days or has expired. Its dot is a warning when
-  no connection needs reconnecting. While projects are on, it counts the
-  connections of the page's project.
+  no connection needs reconnecting. While namespaces are on, it counts the
+  connections of the page's namespace.
 - For a connected connection whose refresh token expiry the provider
   reported, of any provider, the Connections page and the connection page
   show the time left, as a warning within the same two days.
@@ -1717,7 +1833,7 @@ dagu connection apps remove APP
 - The notification settings page connects, reconnects, and removes the
   notification connection, and shows its status.
 - The DAG editor reports the [admission checks](#admission-checks) and
-  connections that the DAG's project lacks. It warns on an `http.request`,
+  connections that the DAG's namespace lacks. It warns on an `http.request`,
   mail account, or `smtp` that uses a connection whose app has `agent`
   set, or that uses an `mcp` connection, whose token is issued for its MCP
   server alone, and on each mail `oauth` block, which is deprecated and
@@ -1741,24 +1857,25 @@ dagu connection apps remove APP
   returns no tools.
 - `target=connection` also returns each MCP service's tools from its saved
   catalog, never listing a server, for `developer` or above in the
-  connection's project.
+  connection's namespace.
 
 ### Permissions
 
 | Action | Role |
 | --- | --- |
 | Create, change, or delete an OAuth app | `admin` |
-| List and read OAuth apps, without secrets | `manager` or above in any project, or whoever may change the notification settings |
+| List and read OAuth apps, without secrets | `manager` or above in any namespace, or whoever may change the notification settings |
 | Set `allow_token_export` | `admin` |
-| Create, connect, reconnect, change, or remove a connection | `manager` or above in its project |
+| Create, connect, reconnect, change, or remove a connection | `manager` or above in its namespace |
 | Add a client credentials connection | `admin` |
 | Change the scopes or bound hosts of a client credentials connection | `admin` |
+| Change the access of a `github` connection's service | `admin` |
 | Create, connect, reconnect, or remove the notification connection | Whoever may change the notification settings: `developer` or above before v3.0, `admin` from v3.0 |
-| Test a connection, list its tools | `developer` or above in its project |
-| Try a tool | `developer` or above in its project |
+| Test a connection, list its tools | `developer` or above in its namespace |
+| Try a tool | `developer` or above in its namespace |
 | Answer a Try it confirmation | The user who started the call |
-| Name a connection in a DAG | Whoever may edit the DAG. The name resolves only in the DAG's project |
-| See a connection: name, project, provider, account, status | `viewer` or above in its project |
+| Name a connection in a DAG | Whoever may edit the DAG. The name resolves only in the DAG's namespace |
+| See a connection: name, namespace, provider, account, status | `viewer` or above in its namespace |
 
 - No role sees a token, client secret, or key.
 - A client credentials notification connection needs `admin`, before and
@@ -1788,7 +1905,11 @@ Token issuance is not audited. No audit entry holds a secret.
 - A service is listed with `tools/list` at most once per connection per 10
   minutes on a host, whatever the number of tabs or runs, while its
   listings succeed. While they fail, each process lists it at most once
-  per 30 seconds.
+  per 30 seconds. The same bound holds for the gateway's own catalog of
+  an OAuth connection, apart from the catalog that the other readers
+  share. Both bounds hold while the connection keeps its credential
+  `generation`: a rotation or a reconnect makes the next reader list
+  again.
 - A Try it call waits for a confirmation answer for at most 10 minutes.
 - Listing connections reads two records per connection, and no run or DAG
   directory.
@@ -1798,7 +1919,7 @@ Token issuance is not audited. No audit entry holds a secret.
 ### Names and Records
 
 - Creating a connection with a name that breaks the [name rules](#names),
-  or that exists in its project, is refused and changes nothing.
+  or that exists in its namespace, is refused and changes nothing.
 - Before v3.0, creating a connection in a workspace that does not exist,
   or whose name has an uppercase letter, is refused. A workspace created
   later under the name would inherit the connection, and a run finds its
@@ -1809,7 +1930,7 @@ Token issuance is not audited. No audit entry holds a secret.
   without endpoints, is refused.
 - Deleting an app that a connection uses is refused, naming the
   connections.
-- Deleting a project that owns connections is refused, naming them.
+- Deleting a namespace that owns connections is refused, naming them.
 
 ### Connect Flow
 
@@ -1839,6 +1960,9 @@ Token issuance is not audited. No audit entry holds a secret.
 
 - A step that uses a connection in `needs_reconnect`, or whose app is
   `invalid`, fails with `reconnect_required` and the connection's name.
+  For the MCP gateway, this and the two rules below hold when its step
+  starts; later, a call gets a tool error, as
+  [Checks at Use](#checks-at-use) states.
 - A step whose token lacks a scope fails with `insufficient_scope` and the
   missing scope.
 - A transient refresh failure fails the call with the provider's error. The
@@ -1849,15 +1973,21 @@ Token issuance is not audited. No audit entry holds a secret.
   that uses a connection fails, saying the coordinator must be upgraded.
   Other steps run, as [Admission Checks](#admission-checks) states.
 - A token request from a worker for a connection its DAG does not declare,
-  for one of another project, or for the notification connection is
-  refused, and the step fails.
+  or declares only in `mcp_servers`, for one of another namespace, or for
+  the notification connection is refused, and the step fails.
+- A checked listing of [Tool Catalog](#tool-catalog) during which the
+  connection is rotated, reconnected, or replaced saves nothing and fails
+  with `connection_changed`. A checked listing over a size or count limit
+  fails with `catalog_too_large`, one that runs out of time with
+  `upstream_unavailable`, and one that holds a stored value it cannot
+  remove with `catalog_unsafe`. Other listings keep their errors.
 - A token request for an attempt that was not dispatched to the asking
   worker is refused, even with the attempt's IDs.
 
 ### Admission and Use
 
 - A DAG whose connection name is not a literal fails validation.
-- A run whose DAG names a connection its project lacks fails before its
+- A run whose DAG names a connection its namespace lacks fails before its
   first step, naming the connection.
 - A `server` that is not one of the connection's services, a literal
   `http.request` URL off the bound hosts or not HTTPS, or a Google MCP
@@ -1888,13 +2018,13 @@ Token issuance is not audited. No audit entry holds a secret.
 
 Each example runs on a server with workspaces `ops` and `sales`, a Google
 app `google-agent` with `agent: true`, a Google app `google-std` without
-it, and the connections that [Names in Two Projects](#names-in-two-projects)
+it, and the connections that [Names in Two Namespaces](#names-in-two-namespaces)
 lists. Every connection is `connected`. A DAG in `ops` carries the label
 `workspace=ops`.
 
-### Names in Two Projects
+### Names in Two Namespaces
 
-| Project | Connection | App | Services | Account |
+| Namespace | Connection | App | Services | Account |
 | --- | --- | --- | --- | --- |
 | `ops` | `work-google` | `google-agent` | `gmail` read | `ops@example.com` |
 | `sales` | `work-google` | `google-agent` | `gmail` read | `ops@example.com` |

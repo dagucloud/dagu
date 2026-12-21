@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
@@ -38,7 +38,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { useErrorModal } from '@/components/ui/error-modal';
 import { useSimpleToast } from '@/components/ui/simple-toast';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
-import { useRequestProject } from '@/contexts/ProjectContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useSchema } from '../../../../contexts/SchemaContext';
 import { useUnsavedChanges } from '../../../../contexts/UnsavedChangesContext';
 import { useClient, useQuery } from '../../../../hooks/api';
@@ -68,6 +68,7 @@ import {
 } from './customActionSchema';
 import type { QuickFixSource } from './quickFixProvider';
 import { childDocumentSpan, replaceSpan } from './childDocument';
+import { listedConnections } from './connectionSchema';
 import { DocumentPicker } from './DocumentPicker';
 import { buildIssueMarkers } from './issueMarkers';
 import { issueRows } from './issueRows';
@@ -361,7 +362,7 @@ function DAGSpec({
 }: Props) {
   const { ts } = useI18n();
   const remoteNode = useRemoteNode();
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   const client = useClient();
   const { schema: baseSchema } = useSchema();
   const { showError } = useErrorModal();
@@ -480,8 +481,8 @@ function DAGSpec({
 
   // Unsaved text stays in browser storage and is offered back after a reload.
   const { draft, discard: discardDraft } = useDraftRecovery({
-    // Two projects may each have a workflow of the same file name.
-    storageKey: `dagu:draft:${remoteNode}:${project ? `${project}/` : ''}${fileName}`,
+    // Two namespaces may each have a workflow of the same file name.
+    storageKey: `dagu:draft:${remoteNode}:${namespace ? `${namespace}/` : ''}${fileName}`,
     serverText: serverSpec ?? undefined,
     currentText: currentValue ?? undefined,
     isDirty: localHasUnsavedChanges,
@@ -591,7 +592,8 @@ function DAGSpec({
   // buffer, so the saved spec is validated once each time it changes. The
   // definition that the server builds from it also changes with an inherited
   // base configuration or another node; the last result shows until the new
-  // one comes.
+  // one comes. Validation is for those who may write the DAG; the others take
+  // the scope that comes with the saved spec.
   const savedContext = React.useMemo(
     () => JSON.stringify([remoteNode, data?.dag ?? null]),
     [remoteNode, data?.dag]
@@ -604,6 +606,7 @@ function DAGSpec({
 
   React.useEffect(() => {
     if (
+      !editable ||
       serverSpec == null ||
       (savedValidation?.spec === serverSpec &&
         savedValidation.context === savedContext)
@@ -638,6 +641,7 @@ function DAGSpec({
     };
   }, [
     client,
+    editable,
     fileName,
     remoteNode,
     savedContext,
@@ -658,7 +662,11 @@ function DAGSpec({
               savedResult.issues
             ),
           }
-        : { dag: data?.dag, issues: [] };
+        : {
+            dag: data?.dag,
+            issues: [],
+            referenceScope: data?.referenceScope,
+          };
     }
     // A draft that does not build comes back without steps and without
     // reference data: the saved ones stay, so the views of the step keep
@@ -691,10 +699,16 @@ function DAGSpec({
       : undefined,
     localHasUnsavedChanges
   );
+  const savedWorkspace = useCompletionWorkspace(data?.dag, undefined, false);
   const editorConnections = useEditorConnections(
     completionWorkspace,
     remoteNode,
-    currentValue
+    currentValue,
+    {
+      name: fileName,
+      spec: serverSpec ?? undefined,
+      workspace: savedWorkspace,
+    }
   );
 
   // The validation trails the text: after a `type` key is removed, the type
@@ -865,7 +879,7 @@ function DAGSpec({
       mergeCustomActionHints(inheritedCustomActions, effectiveLocalActions),
       effectiveLocalHarnesses,
       calendarNames,
-      editorConnections
+      listedConnections(editorConnections)
     );
   }, [
     baseSchema,
@@ -2416,6 +2430,7 @@ function DAGSpec({
                           }
                           customActions={visualCustomActions}
                           harnesses={effectiveLocalHarnesses}
+                          connections={editorConnections}
                           yamlEditorRef={yamlEditorRef}
                           yamlVisible={sectionOpen}
                           onYamlVisibleChange={setSectionOpen}

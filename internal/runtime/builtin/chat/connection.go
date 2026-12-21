@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package chat
@@ -49,7 +49,7 @@ func (e *Executor) connectionProvider(ctx context.Context, name string) (llmpkg.
 	if err != nil {
 		return nil, nil, err
 	}
-	protocol, err := conn.ProtocolFor(connection.ConsumerChatCompletion)
+	protocol, err := conn.ProtocolFor(connection.ChatCompletion)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -72,7 +72,7 @@ func gatewayProviderType(name string, protocol connection.Protocol) (llmpkg.Prov
 		return llmpkg.ProviderAnthropic, nil
 	case connection.ProtocolOpenAIChat:
 		return llmpkg.ProviderOpenAI, nil
-	case connection.ProtocolOpenAIResponses:
+	case connection.ProtocolOpenAIResponses, connection.ProtocolGeminiGenerateContent:
 	}
 	return "", fmt.Errorf("connection %q: %w: chat.completion does not speak %s", name, connection.ErrProtocolMismatch, protocol)
 }

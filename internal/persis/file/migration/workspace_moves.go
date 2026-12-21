@@ -1,10 +1,11 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package migration
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -19,37 +20,55 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/dag/dagindex"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
-// setApartDirName holds the state of each project beside the others in a
+// setApartDirName holds the state of each namespace beside the others in a
 // path set apart, and beside a link's target.
-const setApartDirName = ".projects"
+const setApartDirName = ".namespaces"
 
 // attentionItem is one item that needs attention.
 type attentionItem struct {
 	Kind string `json:"kind"`
 	// DAG is the DAG name the item is about.
 	DAG string `json:"dag"`
-	// Projects names the projects the item involves.
-	Projects []string `json:"projects"`
+	// Namespaces names the namespaces the item involves.
+	Namespaces []string `json:"namespaces"`
+}
+
+// UnmarshalJSON also reads the key projects that older versions wrote.
+// When both keys are present, namespaces wins.
+func (a *attentionItem) UnmarshalJSON(data []byte) error {
+	type plain attentionItem
+	var decoded struct {
+		plain
+		LegacyNamespaces []string `json:"projects"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*a = attentionItem(decoded.plain)
+	if a.Namespaces == nil {
+		a.Namespaces = decoded.LegacyNamespaces
+	}
+	return nil
 }
 
 // planWorkspaceMoves plans the moves of the state of each workspace DAG
-// from the default project into the project of its workspace, names giving
-// each workspace's project.
+// from the default namespace into the namespace of its workspace, names giving
+// each workspace's namespace.
 //
 // v2 keeps most of a DAG's state by the DAG's name, so DAGs of the same name
-// share it. A name that only one project's DAGs have moves with all of that
-// state. For a name that DAGs of several projects have, each run moves to
-// the project of the workspace that the run's labels name, as v2 showed it
-// to that workspace's users, and the rest stays in the default project.
+// share it. A name that only one namespace's DAGs have moves with all of that
+// state. For a name that DAGs of several namespaces have, each run moves to
+// the namespace of the workspace that the run's labels name, as v2 showed it
+// to that workspace's users, and the rest stays in the default namespace.
 // The runs of a name that a file of an unsure placement has, one that does
 // not build or does not load until its label is settled, move by their
 // labels the same way, and the rest goes as the name's DAGs decide.
@@ -57,29 +76,29 @@ type attentionItem struct {
 // that directory's runs the same way, and each name's other state goes as
 // that name alone decides.
 //
-// Each workspace's project gets a copy of v2's last scheduler tick, and the
-// project of a name that only its DAGs have a copy of the name's scheduler
+// Each workspace's namespace gets a copy of v2's last scheduler tick, and the
+// namespace of a name that only its DAGs have a copy of the name's scheduler
 // watermark and saved catch-up slots, which v2 keeps for every DAG
 // together; see copySchedulerState.
 //
 // v2 keeps the suspend flag, DAG settings, scheduler record, and webhook of
-// a DAG by its file's name, which follows its file's project; see
-// fileStateOwners. A suspend flag that files of several projects share is
+// a DAG by its file's name, which follows its file's namespace; see
+// fileStateOwners. A suspend flag that files of several namespaces share is
 // copied to each of them, so no suspended DAG resumes.
 //
-// Each name or file name that several projects share is recorded for the
+// Each name or file name that several namespaces share is recorded for the
 // migration report.
 func planWorkspaceMoves(
 	ctx context.Context, cfg *config.Config, names map[string]string, dags []scannedDAG,
 	sameFileSystem func(a, b string) (bool, error),
 ) ([]move, error) {
-	from, err := cfg.ProjectPaths(project.DefaultName)
+	from, err := cfg.NamespacePaths(namespace.DefaultName)
 	if err != nil {
 		return nil, err
 	}
-	paths := make(map[string]config.ProjectPaths, len(names))
+	paths := make(map[string]config.NamespacePaths, len(names))
 	for ws, name := range names {
-		to, err := cfg.ProjectPaths(name)
+		to, err := cfg.NamespacePaths(name)
 		if err != nil {
 			return nil, err
 		}
@@ -92,7 +111,7 @@ func planWorkspaceMoves(
 	for _, dag := range dags {
 		allNames = append(allNames, dag.name)
 	}
-	byRunLabels := func(labels []string) (config.ProjectPaths, bool) {
+	byRunLabels := func(labels []string) (config.NamespacePaths, bool) {
 		ws, ok := workspace.WorkspaceNameFromLabels(ir.NewLabels(labels))
 		to, found := paths[ws]
 		return to, ok && found
@@ -113,7 +132,7 @@ func planWorkspaceMoves(
 	planned := make(map[string]bool)
 	split := make(map[string]bool)
 	// watermarks holds, by workspace, the DAG names whose scheduler
-	// watermarks its project gets.
+	// watermarks its namespace gets.
 	watermarks := make(map[string][]string)
 	for _, dag := range dags {
 		dirKey := planKey(runDir(dag.name))
@@ -193,13 +212,13 @@ func planWorkspaceMoves(
 }
 
 // sharedNameItems returns the attention item of each DAG name, among dags,
-// whose runs DAGs of more than one project keep in one directory of the
+// whose runs DAGs of more than one namespace keep in one directory of the
 // stores on from, and of each DAG file name that files of more than one
-// project share. names gives the name of each workspace's project.
-func sharedNameItems(dags []scannedDAG, names map[string]string, from config.ProjectPaths) []attentionItem {
-	projectOf := func(ws string) string {
+// namespace share. names gives the name of each workspace's namespace.
+func sharedNameItems(dags []scannedDAG, names map[string]string, from config.NamespacePaths) []attentionItem {
+	namespaceOf := func(ws string) string {
 		if ws == "" {
-			return project.DefaultName
+			return namespace.DefaultName
 		}
 		return names[ws]
 	}
@@ -212,7 +231,7 @@ func sharedNameItems(dags []scannedDAG, names map[string]string, from config.Pro
 		key := planKey(runDir(dag.name))
 		if owners := dirOwners[key]; len(owners) > 1 && !seen[key] && keysOwnState(from, dag.name) {
 			seen[key] = true
-			items = append(items, sharedItem(attentionSharedName, dag.name, owners, projectOf))
+			items = append(items, sharedItem(attentionSharedName, dag.name, owners, namespaceOf))
 		}
 	}
 	seen = make(map[string]bool)
@@ -220,17 +239,17 @@ func sharedNameItems(dags []scannedDAG, names map[string]string, from config.Pro
 		key := planKey(dag.fileName)
 		if owners := fileOwners[key]; dag.fileName != "" && len(owners) > 1 && !seen[key] {
 			seen[key] = true
-			items = append(items, sharedItem(attentionSharedFileName, dag.fileName, owners, projectOf))
+			items = append(items, sharedItem(attentionSharedFileName, dag.fileName, owners, namespaceOf))
 		}
 	}
 	return items
 }
 
 // fileStateOwners returns, by planKey of a file name, the workspace whose
-// project gets the state v2 keeps by that file name, "" for the default
-// project. Files of one name in several projects, which only recursive
-// discovery finds, leave it in the default project when it has such a file,
-// else give it to the project of the one whose path sorts first, as dags
+// namespace gets the state v2 keeps by that file name, "" for the default
+// namespace. Files of one name in several namespaces, which only recursive
+// discovery finds, leave it in the default namespace when it has such a file,
+// else give it to the namespace of the one whose path sorts first, as dags
 // are sorted, so v2's webhook URL of the name keeps reaching a DAG with its
 // webhook.
 func fileStateOwners(dags []scannedDAG) map[string]string {
@@ -249,7 +268,7 @@ func fileStateOwners(dags []scannedDAG) map[string]string {
 }
 
 // groupOwners returns, by planKey of the key of each DAG of dags, the
-// workspaces of the DAGs with that key, "" for the default project, in the
+// workspaces of the DAGs with that key, "" for the default namespace, in the
 // order of dags.
 func groupOwners(dags []scannedDAG, key func(scannedDAG) string) map[string][]string {
 	owners := make(map[string][]string)
@@ -264,18 +283,18 @@ func groupOwners(dags []scannedDAG, key func(scannedDAG) string) map[string][]st
 
 // sharedItem returns the attention item of kind for the name that the
 // workspaces owners share.
-func sharedItem(kind, name string, owners []string, projectOf func(string) string) attentionItem {
-	projects := make([]string, 0, len(owners))
+func sharedItem(kind, name string, owners []string, namespaceOf func(string) string) attentionItem {
+	namespaces := make([]string, 0, len(owners))
 	for _, ws := range owners {
-		projects = append(projects, projectOf(ws))
+		namespaces = append(namespaces, namespaceOf(ws))
 	}
-	slices.Sort(projects)
-	return attentionItem{Kind: kind, DAG: name, Projects: projects}
+	slices.Sort(namespaces)
+	return attentionItem{Kind: kind, DAG: name, Namespaces: namespaces}
 }
 
-// copySuspendFlag copies the suspend flag of the default project's stores
+// copySuspendFlag copies the suspend flag of the default namespace's stores
 // on from to the stores on to, unless to holds it already.
-func copySuspendFlag(from, to config.ProjectPaths, flag string) error {
+func copySuspendFlag(from, to config.NamespacePaths, flag string) error {
 	data, err := fileutil.ReadFile(filepath.Join(from.SuspendFlagsDir, flag))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -293,14 +312,14 @@ func copySuspendFlag(from, to config.ProjectPaths, flag string) error {
 	return fileutil.WriteFileAtomic(target, data, filePerm)
 }
 
-// copySchedulerState gives the project of each workspace in to from's last
+// copySchedulerState gives the namespace of each workspace in to from's last
 // tick, and the scheduler watermarks and saved catch-up slots that the stores
 // on from keep for the DAG names names gives it, so its schedules go on from
 // where v2 left them instead of replaying their catch-up windows. v2 keeps
 // them for every DAG in shared records, so they are copied; the default
-// project drops its copies once it has no DAG of the name. What the project
+// namespace drops its copies once it has no DAG of the name. What the namespace
 // has already, as from an earlier attempt, is kept.
-func copySchedulerState(ctx context.Context, from config.ProjectPaths, to map[string]config.ProjectPaths, names map[string][]string) error {
+func copySchedulerState(ctx context.Context, from config.NamespacePaths, to map[string]config.NamespacePaths, names map[string][]string) error {
 	src := schedulerStateStore(from)
 	state, err := src.Load(ctx)
 	if err != nil {
@@ -353,8 +372,8 @@ func copySchedulerState(ctx context.Context, from config.ProjectPaths, to map[st
 }
 
 // schedulerStateStore returns the scheduler state of the stores on p.
-func schedulerStateStore(p config.ProjectPaths) *store.SchedulerStateStore {
-	return store.NewSchedulerStateStore(persisfile.NewProjectBackend(p).Collection(persis.CollectionSchedulerState))
+func schedulerStateStore(p config.NamespacePaths) *store.SchedulerStateStore {
+	return store.NewSchedulerStateStore(persisfile.NewNamespaceBackend(p).Collection(persis.CollectionSchedulerState))
 }
 
 func appendMoves(moves []move, paths []persisfile.DAGStatePath) []move {
@@ -394,7 +413,7 @@ func ownsQueue(cfg *config.Config, dags []scannedDAG, dag scannedDAG) bool {
 // keysOwnState reports whether the DAG name keys state of its own in the
 // stores on from. An empty name, or one whose run directory is the root of
 // every DAG's runs, as .yaml, keys none.
-func keysOwnState(from config.ProjectPaths, name string) bool {
+func keysOwnState(from config.NamespacePaths, name string) bool {
 	if name == "" {
 		return false
 	}
@@ -418,15 +437,15 @@ func uniqueMoves(moves []move) []move {
 
 // linkStateRoots keeps on the disk a link leads to the state that moves
 // from a store directory of from that is a symbolic link or a junction to
-// another file system, as version 2 kept the default project's: the
+// another file system, as version 2 kept the default namespace's: the
 // directory of to becomes a link to a directory beside the default
-// project's in the link's target, so the state moves by rename. Where the
+// namespace's in the link's target, so the state moves by rename. Where the
 // link cannot be made, as on Windows without the privilege to create
 // symbolic links, the directory stays plain and the state is copied. A
 // link that an attempt killed partway left is completed, or made again when
 // it leads nowhere; any other directory of to that exists is left as it is.
 func linkStateRoots(
-	ctx context.Context, from, to config.ProjectPaths, name string, sameFileSystem func(a, b string) (bool, error),
+	ctx context.Context, from, to config.NamespacePaths, name string, sameFileSystem func(a, b string) (bool, error),
 ) error {
 	for _, root := range persisfile.DAGStateRoots(from, to) {
 		info, err := os.Lstat(root.From)
@@ -448,7 +467,7 @@ func linkStateRoots(
 			return fmt.Errorf("plan the migration: %w", err)
 		}
 		target := filepath.Join(real, setApartDirName, name)
-		if filepath.Base(real) == project.DefaultName && filepath.Base(filepath.Dir(real)) == setApartDirName {
+		if filepath.Base(real) == namespace.DefaultName && filepath.Base(filepath.Dir(real)) == setApartDirName {
 			target = filepath.Join(filepath.Dir(real), name)
 		}
 		missing, err := needsLink(root.To, target)
@@ -472,7 +491,7 @@ func linkStateRoots(
 			}
 		}
 		if err := os.Symlink(target, root.To); err != nil {
-			logger.Warn(ctx, "Copying a project's state off the disk a link leads to, since the link cannot be made; "+
+			logger.Warn(ctx, "Copying a namespace's state off the disk a link leads to, since the link cannot be made; "+
 				"on Windows, creating symbolic links needs Developer Mode or an elevated process",
 				tag.Name(name), tag.Path(root.To), tag.Error(err))
 		}
@@ -480,7 +499,7 @@ func linkStateRoots(
 	return nil
 }
 
-// needsLink reports whether path, the directory of a project's store, is to
+// needsLink reports whether path, the directory of a namespace's store, is to
 // be made a link to target. A link to target that an earlier attempt made
 // gets target back when it is gone, and a link that leads nowhere is
 // removed to be made again.

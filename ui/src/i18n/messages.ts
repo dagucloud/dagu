@@ -52,21 +52,23 @@ export const messages = {
     'common.deleteWorkspace': 'Delete Workspace',
     'common.deleteWorkspaceConfirm':
       'Are you sure you want to delete this workspace? This action cannot be undone.',
-    'common.project': 'Project',
-    'common.projectsFailed': 'Projects failed to load: {message}',
-    'common.noProjects':
-      'You have no role in any project. Ask an administrator for one.',
-    'common.projectNotFound':
-      'Project "{project}" does not exist, or you have no role in it.',
+    'common.namespace': 'Namespace',
+    'common.newNamespace': 'New namespace…',
+    'common.manageNamespaces': 'Manage namespaces',
+    'common.namespacesFailed': 'Namespaces failed to load: {message}',
+    'common.noNamespaces':
+      'You have no role in any namespace. Ask an administrator for one.',
+    'common.namespaceNotFound':
+      'Namespace "{namespace}" does not exist, or you have no role in it.',
     'common.serverWideRole': 'Server-wide role',
-    'common.serverWideRoleHint': 'Applies to every project.',
-    'common.noServerWideRole': 'None, project roles only',
-    'common.projectRolesOnly': 'Project roles only',
-    'common.projectRoles': 'Project roles',
-    'common.noProjectRoles': 'No role in a single project.',
+    'common.serverWideRoleHint': 'Applies to every namespace.',
+    'common.noServerWideRole': 'None, namespace roles only',
+    'common.namespaceRolesOnly': 'Namespace roles only',
+    'common.namespaceRoles': 'Namespace roles',
+    'common.noNamespaceRoles': 'No role in a single namespace.',
     'common.needRole':
-      'Choose a server-wide role or a role in at least one project.',
-    'common.runsInOtherProjects': 'Runs in other projects: {count}',
+      'Choose a server-wide role or a role in at least one namespace.',
+    'common.runsInOtherNamespaces': 'Runs in other namespaces: {count}',
     'common.pagination': 'pagination',
     'common.goToPreviousPage': 'Go to previous page',
     'common.goToNextPage': 'Go to next page',
@@ -90,6 +92,10 @@ export const messages = {
     'navigation.dagRuns': 'All runs',
     'navigation.queues': 'Queues',
     'navigation.artifacts': 'Artifacts',
+    'navigation.resources': 'Resources',
+    'navigation.pinPage': 'Pin {page}',
+    'navigation.unpinPage': 'Unpin {page}',
+    'navigation.manageSkills': 'Manage skills',
     'navigation.monitor': 'Monitor',
     'navigation.systemStatus': 'System Status',
     'navigation.events': 'Events',
@@ -123,9 +129,11 @@ export const messages = {
     'navigation.access': 'Access',
     'navigation.users': 'Users',
     'navigation.apiKeys': 'API Keys',
-    'navigation.projects': 'Projects',
+    'navigation.serviceAccounts': 'Service Accounts',
+    'navigation.namespaces': 'Namespaces',
     'navigation.migrationReport': 'Migration report',
     'navigation.library': 'Library',
+    'navigation.skills': 'Skills',
     'navigation.infrastructure': 'Infrastructure',
     'navigation.remoteNode': 'Remote node',
     'navigation.remoteNodes': 'Remote Nodes',
@@ -163,9 +171,11 @@ export const messages = {
       'License, Dagu Cloud connection, monitoring, and remote MCP.',
     'administration.security': 'Security',
     'administration.usersDescription': 'Manage accounts and roles.',
-    'administration.projectsDescription':
-      'Create and delete projects, and change their display names.',
+    'administration.namespacesDescription':
+      'Create and delete namespaces, and change their display names.',
     'administration.apiKeysDescription': 'Issue access tokens for automation.',
+    'administration.serviceAccountsDescription':
+      'Give automation its own identity, access, and keys.',
     'administration.profilesDescription':
       'Manage environment profiles and DAG secret refs.',
     'integrations.connectionsDescription':
@@ -174,6 +184,9 @@ export const messages = {
       'Trigger workflows from external systems.',
     'integrations.apiReferenceDescription':
       'Explore authenticated REST API endpoints.',
+    'integrations.aiAgents': 'AI agents',
+    'integrations.aiAgentsDescription':
+      'Connect Claude Code, Codex, Cursor, and other agents over MCP.',
     'theme.select': 'Theme',
     'theme.light': 'Light',
     'theme.dark': 'Dark',
@@ -256,18 +269,21 @@ export const messages = {
     'common.newWorkspace': '新建工作区',
     'common.deleteWorkspace': '删除工作区',
     'common.deleteWorkspaceConfirm': '确定要删除此工作区吗？此操作无法撤销。',
-    'common.project': '项目',
-    'common.projectsFailed': '项目加载失败：{message}',
-    'common.noProjects': '您在任何项目中都没有角色。请向管理员申请。',
-    'common.projectNotFound': '项目“{project}”不存在，或您在其中没有角色。',
+    'common.namespace': '命名空间',
+    'common.newNamespace': '新建命名空间…',
+    'common.manageNamespaces': '管理命名空间',
+    'common.namespacesFailed': '命名空间加载失败：{message}',
+    'common.noNamespaces': '您在任何命名空间中都没有角色。请向管理员申请。',
+    'common.namespaceNotFound':
+      '命名空间“{namespace}”不存在，或您在其中没有角色。',
     'common.serverWideRole': '服务器级角色',
-    'common.serverWideRoleHint': '适用于所有项目。',
-    'common.noServerWideRole': '无，仅项目角色',
-    'common.projectRolesOnly': '仅项目角色',
-    'common.projectRoles': '项目角色',
-    'common.noProjectRoles': '没有单个项目中的角色。',
-    'common.needRole': '请选择服务器级角色，或至少一个项目中的角色。',
-    'common.runsInOtherProjects': '其他项目中的运行：{count}',
+    'common.serverWideRoleHint': '适用于所有命名空间。',
+    'common.noServerWideRole': '无，仅命名空间角色',
+    'common.namespaceRolesOnly': '仅命名空间角色',
+    'common.namespaceRoles': '命名空间角色',
+    'common.noNamespaceRoles': '没有单个命名空间中的角色。',
+    'common.needRole': '请选择服务器级角色，或至少一个命名空间中的角色。',
+    'common.runsInOtherNamespaces': '其他命名空间中的运行：{count}',
     'common.pagination': '分页',
     'common.goToPreviousPage': '转到上一页',
     'common.goToNextPage': '转到下一页',
@@ -291,6 +307,10 @@ export const messages = {
     'navigation.dagRuns': '所有运行',
     'navigation.queues': '队列',
     'navigation.artifacts': '产物',
+    'navigation.resources': '资源',
+    'navigation.pinPage': '固定{page}',
+    'navigation.unpinPage': '取消固定{page}',
+    'navigation.manageSkills': '管理技能',
     'navigation.monitor': '监控',
     'navigation.systemStatus': '系统状态',
     'navigation.events': '事件',
@@ -322,9 +342,11 @@ export const messages = {
     'navigation.access': '访问控制',
     'navigation.users': '用户',
     'navigation.apiKeys': 'API 密钥',
-    'navigation.projects': '项目',
+    'navigation.serviceAccounts': '服务账号',
+    'navigation.namespaces': '命名空间',
     'navigation.migrationReport': '迁移报告',
     'navigation.library': '工作流库',
+    'navigation.skills': '技能',
     'navigation.infrastructure': '基础设施',
     'navigation.remoteNode': '远程节点',
     'navigation.remoteNodes': '远程节点',
@@ -358,14 +380,20 @@ export const messages = {
     'home.licenseDescription': '许可证、Dagu Cloud 连接、监控和远程 MCP。',
     'administration.security': '安全',
     'administration.usersDescription': '管理账户和角色。',
-    'administration.projectsDescription': '创建和删除项目，并更改其显示名称。',
+    'administration.namespacesDescription':
+      '创建和删除命名空间，并更改其显示名称。',
     'administration.apiKeysDescription': '为自动化签发访问令牌。',
+    'administration.serviceAccountsDescription':
+      '为自动化提供独立的身份、权限和密钥。',
     'administration.profilesDescription': '管理环境配置和 DAG 密钥引用。',
     'integrations.connectionsDescription':
       '登录 Google 等账号，供 DAG 按名称使用。',
     'integrations.webhooksDescription': '从外部系统触发工作流。',
     'integrations.apiReferenceDescription':
       '浏览需要身份认证的 REST API 端点。',
+    'integrations.aiAgents': 'AI 智能体',
+    'integrations.aiAgentsDescription':
+      '通过 MCP 连接 Claude Code、Codex、Cursor 等智能体。',
     'theme.select': '主题',
     'theme.light': '浅色',
     'theme.dark': '深色',
@@ -449,21 +477,23 @@ export const messages = {
     'common.deleteWorkspace': 'ワークスペースを削除',
     'common.deleteWorkspaceConfirm':
       'このワークスペースを削除しますか？この操作は取り消せません。',
-    'common.project': 'プロジェクト',
-    'common.projectsFailed': 'プロジェクトを読み込めませんでした: {message}',
-    'common.noProjects':
-      'どのプロジェクトにもロールがありません。管理者に依頼してください。',
-    'common.projectNotFound':
-      'プロジェクト「{project}」は存在しないか、そこでのロールがありません。',
+    'common.namespace': '名前空間',
+    'common.newNamespace': '新しい名前空間…',
+    'common.manageNamespaces': '名前空間を管理',
+    'common.namespacesFailed': '名前空間を読み込めませんでした: {message}',
+    'common.noNamespaces':
+      'どの名前空間にもロールがありません。管理者に依頼してください。',
+    'common.namespaceNotFound':
+      '名前空間「{namespace}」は存在しないか、そこでのロールがありません。',
     'common.serverWideRole': 'サーバー全体のロール',
-    'common.serverWideRoleHint': 'すべてのプロジェクトに適用されます。',
-    'common.noServerWideRole': 'なし（プロジェクトのロールのみ）',
-    'common.projectRolesOnly': 'プロジェクトのロールのみ',
-    'common.projectRoles': 'プロジェクトのロール',
-    'common.noProjectRoles': '個別のプロジェクトでのロールはありません。',
+    'common.serverWideRoleHint': 'すべての名前空間に適用されます。',
+    'common.noServerWideRole': 'なし（名前空間のロールのみ）',
+    'common.namespaceRolesOnly': '名前空間のロールのみ',
+    'common.namespaceRoles': '名前空間のロール',
+    'common.noNamespaceRoles': '個別の名前空間でのロールはありません。',
     'common.needRole':
-      'サーバー全体のロールか、少なくとも1つのプロジェクトでのロールを選んでください。',
-    'common.runsInOtherProjects': 'ほかのプロジェクトの実行: {count}',
+      'サーバー全体のロールか、少なくとも1つの名前空間でのロールを選んでください。',
+    'common.runsInOtherNamespaces': 'ほかの名前空間の実行: {count}',
     'common.pagination': 'ページネーション',
     'common.goToPreviousPage': '前のページへ移動',
     'common.goToNextPage': '次のページへ移動',
@@ -488,6 +518,10 @@ export const messages = {
     'navigation.dagRuns': 'すべての実行',
     'navigation.queues': 'キュー',
     'navigation.artifacts': '成果物',
+    'navigation.resources': 'リソース',
+    'navigation.pinPage': '{page}をピン留め',
+    'navigation.unpinPage': '{page}のピン留めを解除',
+    'navigation.manageSkills': 'スキルを管理',
     'navigation.monitor': '監視',
     'navigation.systemStatus': 'システムステータス',
     'navigation.events': 'イベント',
@@ -511,7 +545,7 @@ export const messages = {
     'navigation.integrations': 'インテグレーション',
     'navigation.webhooks': 'Webhook',
     'navigation.apiReference': 'API リファレンス',
-    'navigation.profilesSecrets': 'プロファイルとシークレット',
+    'navigation.profilesSecrets': '環境とシークレット',
     'navigation.administration': '管理',
     'navigation.settings': 'システム設定',
     'navigation.configure': '設定',
@@ -520,9 +554,11 @@ export const messages = {
     'navigation.access': 'アクセス',
     'navigation.users': 'ユーザー',
     'navigation.apiKeys': 'API キー',
-    'navigation.projects': 'プロジェクト',
+    'navigation.serviceAccounts': 'サービスアカウント',
+    'navigation.namespaces': '名前空間',
     'navigation.migrationReport': '移行レポート',
     'navigation.library': 'ライブラリ',
+    'navigation.skills': 'スキル',
     'navigation.infrastructure': 'インフラストラクチャ',
     'navigation.remoteNode': 'リモートノード',
     'navigation.remoteNodes': 'リモートノード',
@@ -558,10 +594,12 @@ export const messages = {
       'ライセンス、Dagu Cloud との接続、監視、リモート MCP。',
     'administration.security': 'セキュリティ',
     'administration.usersDescription': 'アカウントとロールを管理します。',
-    'administration.projectsDescription':
-      'プロジェクトを作成・削除し、表示名を変更します。',
+    'administration.namespacesDescription':
+      '名前空間を作成・削除し、表示名を変更します。',
     'administration.apiKeysDescription':
       '自動化用のアクセストークンを発行します。',
+    'administration.serviceAccountsDescription':
+      '自動化に専用の ID、権限、キーを与えます。',
     'administration.profilesDescription':
       '環境プロファイルと DAG シークレット参照を管理します。',
     'integrations.connectionsDescription':
@@ -570,6 +608,9 @@ export const messages = {
       '外部システムからワークフローを起動します。',
     'integrations.apiReferenceDescription':
       '認証済み REST API エンドポイントを確認します。',
+    'integrations.aiAgents': 'AI エージェント',
+    'integrations.aiAgentsDescription':
+      'Claude Code、Codex、Cursor などのエージェントを MCP で接続します。',
     'theme.select': 'テーマ',
     'theme.light': 'ライト',
     'theme.dark': 'ダーク',
@@ -653,21 +694,24 @@ export const messages = {
     'common.deleteWorkspace': 'Arbeitsbereich löschen',
     'common.deleteWorkspaceConfirm':
       'Diesen Arbeitsbereich wirklich löschen? Das lässt sich nicht rückgängig machen.',
-    'common.project': 'Projekt',
-    'common.projectsFailed': 'Projekte konnten nicht geladen werden: {message}',
-    'common.noProjects':
-      'Sie haben in keinem Projekt eine Rolle. Bitten Sie einen Administrator darum.',
-    'common.projectNotFound':
-      'Das Projekt „{project}“ existiert nicht, oder Sie haben darin keine Rolle.',
+    'common.namespace': 'Namespace',
+    'common.newNamespace': 'Neuer Namespace…',
+    'common.manageNamespaces': 'Namespaces verwalten',
+    'common.namespacesFailed':
+      'Namespaces konnten nicht geladen werden: {message}',
+    'common.noNamespaces':
+      'Sie haben in keinem Namespace eine Rolle. Bitten Sie einen Administrator darum.',
+    'common.namespaceNotFound':
+      'Der Namespace „{namespace}“ existiert nicht, oder Sie haben darin keine Rolle.',
     'common.serverWideRole': 'Serverweite Rolle',
-    'common.serverWideRoleHint': 'Gilt für jedes Projekt.',
-    'common.noServerWideRole': 'Keine, nur Projektrollen',
-    'common.projectRolesOnly': 'Nur Projektrollen',
-    'common.projectRoles': 'Projektrollen',
-    'common.noProjectRoles': 'Keine Rolle in einem einzelnen Projekt.',
+    'common.serverWideRoleHint': 'Gilt für jeden Namespace.',
+    'common.noServerWideRole': 'Keine, nur Namespace-Rollen',
+    'common.namespaceRolesOnly': 'Nur Namespace-Rollen',
+    'common.namespaceRoles': 'Namespace-Rollen',
+    'common.noNamespaceRoles': 'Keine Rolle in einem einzelnen Namespace.',
     'common.needRole':
-      'Wählen Sie eine serverweite Rolle oder eine Rolle in mindestens einem Projekt.',
-    'common.runsInOtherProjects': 'Läufe in anderen Projekten: {count}',
+      'Wählen Sie eine serverweite Rolle oder eine Rolle in mindestens einem Namespace.',
+    'common.runsInOtherNamespaces': 'Läufe in anderen Namespaces: {count}',
     'common.pagination': 'Seitenauswahl',
     'common.goToPreviousPage': 'Zur vorherigen Seite',
     'common.goToNextPage': 'Zur nächsten Seite',
@@ -692,6 +736,10 @@ export const messages = {
     'navigation.dagRuns': 'Alle Läufe',
     'navigation.queues': 'Warteschlangen',
     'navigation.artifacts': 'Artefakte',
+    'navigation.resources': 'Ressourcen',
+    'navigation.pinPage': '{page} anheften',
+    'navigation.unpinPage': '{page} lösen',
+    'navigation.manageSkills': 'Skills verwalten',
     'navigation.monitor': 'Überwachung',
     'navigation.systemStatus': 'Systemstatus',
     'navigation.events': 'Ereignisse',
@@ -725,9 +773,11 @@ export const messages = {
     'navigation.access': 'Zugriff',
     'navigation.users': 'Benutzer',
     'navigation.apiKeys': 'API-Schlüssel',
-    'navigation.projects': 'Projekte',
+    'navigation.serviceAccounts': 'Dienstkonten',
+    'navigation.namespaces': 'Namespaces',
     'navigation.migrationReport': 'Migrationsbericht',
     'navigation.library': 'Bibliothek',
+    'navigation.skills': 'Skills',
     'navigation.infrastructure': 'Infrastruktur',
     'navigation.remoteNode': 'Entfernter Knoten',
     'navigation.remoteNodes': 'Entfernte Knoten',
@@ -766,10 +816,12 @@ export const messages = {
       'Lizenz, Verbindung zu Dagu Cloud, Überwachung und Remote-MCP.',
     'administration.security': 'Sicherheit',
     'administration.usersDescription': 'Konten und Rollen verwalten.',
-    'administration.projectsDescription':
-      'Projekte anlegen und löschen und ihre Anzeigenamen ändern.',
+    'administration.namespacesDescription':
+      'Namespaces anlegen und löschen und ihre Anzeigenamen ändern.',
     'administration.apiKeysDescription':
       'Zugriffstoken für Automatisierung ausstellen.',
+    'administration.serviceAccountsDescription':
+      'Automatisierung eine eigene Identität, Berechtigungen und Schlüssel geben.',
     'administration.profilesDescription':
       'Umgebungsprofile und Geheimnis-Verweise der DAGs verwalten.',
     'integrations.connectionsDescription':
@@ -778,6 +830,9 @@ export const messages = {
       'Abläufe von externen Systemen auslösen.',
     'integrations.apiReferenceDescription':
       'Angemeldete REST-API-Endpunkte erkunden.',
+    'integrations.aiAgents': 'KI-Agenten',
+    'integrations.aiAgentsDescription':
+      'Claude Code, Codex, Cursor und andere Agenten über MCP verbinden.',
     'theme.select': 'Darstellung',
     'theme.light': 'Hell',
     'theme.dark': 'Dunkel',
@@ -861,23 +916,26 @@ export const messages = {
     'common.deleteWorkspace': 'Supprimer l’espace de travail',
     'common.deleteWorkspaceConfirm':
       'Voulez-vous vraiment supprimer cet espace de travail\u00a0? Cette action est irréversible.',
-    'common.project': 'Projet',
-    'common.projectsFailed':
-      'Impossible de charger les projets\u00a0: {message}',
-    'common.noProjects':
-      'Vous n’avez de rôle dans aucun projet. Demandez-en un à un administrateur.',
-    'common.projectNotFound':
-      'Le projet «\u00a0{project}\u00a0» n’existe pas, ou vous n’y avez aucun rôle.',
+    'common.namespace': 'Espace de noms',
+    'common.newNamespace': 'Nouvel espace de noms…',
+    'common.manageNamespaces': 'Gérer les espaces de noms',
+    'common.namespacesFailed':
+      'Impossible de charger les espaces de noms\u00a0: {message}',
+    'common.noNamespaces':
+      'Vous n’avez de rôle dans aucun espace de noms. Demandez-en un à un administrateur.',
+    'common.namespaceNotFound':
+      'L’espace de noms «\u00a0{namespace}\u00a0» n’existe pas, ou vous n’y avez aucun rôle.',
     'common.serverWideRole': 'Rôle sur tout le serveur',
-    'common.serverWideRoleHint': 'S’applique à chaque projet.',
-    'common.noServerWideRole': 'Aucun, rôles de projet seulement',
-    'common.projectRolesOnly': 'Rôles de projet seulement',
-    'common.projectRoles': 'Rôles de projet',
-    'common.noProjectRoles': 'Aucun rôle dans un projet en particulier.',
+    'common.serverWideRoleHint': 'S’applique à chaque espace de noms.',
+    'common.noServerWideRole': 'Aucun, rôles d’espace de noms seulement',
+    'common.namespaceRolesOnly': 'Rôles d’espace de noms seulement',
+    'common.namespaceRoles': 'Rôles d’espace de noms',
+    'common.noNamespaceRoles':
+      'Aucun rôle dans un espace de noms en particulier.',
     'common.needRole':
-      'Choisissez un rôle sur tout le serveur ou un rôle dans au moins un projet.',
-    'common.runsInOtherProjects':
-      'Exécutions dans d’autres projets\u00a0: {count}',
+      'Choisissez un rôle sur tout le serveur ou un rôle dans au moins un espace de noms.',
+    'common.runsInOtherNamespaces':
+      'Exécutions dans d’autres espaces de noms\u00a0: {count}',
     'common.pagination': 'pagination',
     'common.goToPreviousPage': 'Aller à la page précédente',
     'common.goToNextPage': 'Aller à la page suivante',
@@ -902,6 +960,10 @@ export const messages = {
     'navigation.dagRuns': 'Toutes les exécutions',
     'navigation.queues': 'Files d’attente',
     'navigation.artifacts': 'Artefacts',
+    'navigation.resources': 'Ressources',
+    'navigation.pinPage': 'Épingler {page}',
+    'navigation.unpinPage': 'Détacher {page}',
+    'navigation.manageSkills': 'Gérer les compétences',
     'navigation.monitor': 'Supervision',
     'navigation.systemStatus': 'État du système',
     'navigation.events': 'Événements',
@@ -935,9 +997,11 @@ export const messages = {
     'navigation.access': 'Accès',
     'navigation.users': 'Utilisateurs',
     'navigation.apiKeys': 'Clés d’API',
-    'navigation.projects': 'Projets',
+    'navigation.serviceAccounts': 'Comptes de service',
+    'navigation.namespaces': 'Espaces de noms',
     'navigation.migrationReport': 'Rapport de migration',
     'navigation.library': 'Bibliothèque',
+    'navigation.skills': 'Compétences',
     'navigation.infrastructure': 'Infrastructure',
     'navigation.remoteNode': 'Nœud distant',
     'navigation.remoteNodes': 'Nœuds distants',
@@ -982,10 +1046,12 @@ export const messages = {
       'Licence, connexion à Dagu Cloud, supervision et MCP distant.',
     'administration.security': 'Sécurité',
     'administration.usersDescription': 'Gérer les comptes et les rôles.',
-    'administration.projectsDescription':
-      'Créer et supprimer des projets, et modifier leur nom d’affichage.',
+    'administration.namespacesDescription':
+      'Créer et supprimer des espaces de noms, et modifier leur nom d’affichage.',
     'administration.apiKeysDescription':
       'Émettre des jetons d’accès pour l’automatisation.',
+    'administration.serviceAccountsDescription':
+      'Donner à l’automatisation sa propre identité, ses accès et ses clés.',
     'administration.profilesDescription':
       'Gérer les profils d’environnement et les références de secrets des DAG.',
     'integrations.connectionsDescription':
@@ -994,6 +1060,9 @@ export const messages = {
       'Déclencher des workflows depuis des systèmes externes.',
     'integrations.apiReferenceDescription':
       'Explorer les points de terminaison authentifiés de l’API REST.',
+    'integrations.aiAgents': 'Agents IA',
+    'integrations.aiAgentsDescription':
+      'Connecter Claude Code, Codex, Cursor et d’autres agents via MCP.',
     'theme.select': 'Thème',
     'theme.light': 'Clair',
     'theme.dark': 'Sombre',

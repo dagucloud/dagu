@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -33,6 +33,11 @@ type SyncService interface {
 	GetStatus(ctx context.Context) (*gitsync.OverallStatus, error)
 	GetSyncItemStatus(ctx context.Context, itemID string) (*gitsync.SyncItemState, error)
 	GetSyncItemDiff(ctx context.Context, itemID string) (*gitsync.SyncItemDiff, error)
+	Items(ctx context.Context, selectors []gitsync.ItemSelector) ([]gitsync.ItemView, error)
+	PlanChanges(ctx context.Context, changes gitsync.ChangeSet) (*gitsync.ChangePlan, error)
+	PublishChanges(ctx context.Context, changes gitsync.ChangeSet) (*gitsync.ChangeResult, error)
+	DiscardItems(ctx context.Context, items []gitsync.ItemRevision, dryRun bool) ([]gitsync.PlannedItem, error)
+	PreviewPull(ctx context.Context) (*gitsync.PullPreview, error)
 	GetConfig(ctx context.Context) (*gitsync.Config, error)
 	// UpdateConfig applies update to the current settings and saves the
 	// result, which it returns with warnings naming what the save left
@@ -57,10 +62,10 @@ func (a *API) requireSyncService() error {
 }
 
 // requireSyncRead allows reading git sync's status and settings: to anyone
-// with a role in the project a request addresses, and otherwise to a user
+// with a role in the namespace a request addresses, and otherwise to a user
 // who can see every workspace.
 func (a *API) requireSyncRead(ctx context.Context) error {
-	if _, ok := projectScopeFrom(ctx); ok {
+	if _, ok := namespaceScopeFrom(ctx); ok {
 		return nil
 	}
 	if a.authService == nil {
@@ -77,9 +82,9 @@ func (a *API) requireSyncRead(ctx context.Context) error {
 }
 
 // requireSyncWrite allows pulls and pushes to whoever may edit the DAGs of
-// the project a request addresses, and otherwise of every workspace.
+// the namespace a request addresses, and otherwise of every workspace.
 func (a *API) requireSyncWrite(ctx context.Context) error {
-	if _, ok := projectScopeFrom(ctx); ok {
+	if _, ok := namespaceScopeFrom(ctx); ok {
 		return a.requireDAGWriteForWorkspace(ctx, "")
 	}
 	if err := a.requireDAGWrite(ctx); err != nil {
@@ -103,6 +108,13 @@ func (a *API) requireSyncPull(ctx context.Context) error {
 func internalError(err error) *Error {
 	if apiErr, ok := errors.AsType[*Error](err); ok {
 		return apiErr
+	}
+	if errors.Is(err, gitsync.ErrNotEnabled) {
+		return &Error{
+			Code:       api.ErrorCodeInternalError,
+			Message:    "git sync is off: an admin sets its repository and turns it on in the git sync settings",
+			HTTPStatus: http.StatusServiceUnavailable,
+		}
 	}
 	return &Error{
 		Code:       api.ErrorCodeInternalError,
@@ -165,17 +177,10 @@ func (a *API) SyncPull(ctx context.Context, _ api.SyncPullRequestObject) (api.Sy
 		return nil, err
 	}
 
-	result, err := a.syncService.Pull(ctx)
+	result, err := a.pullSync(ctx)
 	if err != nil {
 		return nil, internalError(err)
 	}
-
-	a.logAudit(ctx, audit.CategoryGitSync, "sync_pull", map[string]any{
-		"synced":    result.Synced,
-		"deleted":   result.Deleted,
-		"modified":  result.Modified,
-		"conflicts": result.Conflicts,
-	})
 
 	return api.SyncPull200JSONResponse(toAPISyncResult(result)), nil
 }
@@ -213,6 +218,10 @@ func (a *API) SyncPublishAll(ctx context.Context, req api.SyncPublishAllRequestO
 
 	result, err := a.syncService.PublishAll(ctx, message, itemIDs)
 	if err != nil {
+		if apiErr, ok := errors.AsType[*Error](err); ok {
+			// A namespace's git sync answers with its own error.
+			return nil, apiErr
+		}
 		if gitsync.IsNotEnabled(err) {
 			return nil, errSyncNotConfigured
 		}
@@ -294,7 +303,8 @@ func (a *API) GetSyncConfig(ctx context.Context, _ api.GetSyncConfigRequestObjec
 		return nil, err
 	}
 	if a.syncService == nil {
-		return api.GetSyncConfig200JSONResponse{Enabled: false}, nil
+		// A server built without a sync service has only config.yaml's.
+		return api.GetSyncConfig200JSONResponse{Enabled: false, Source: api.SyncConfigResponseSourceConfig}, nil
 	}
 
 	cfg, err := a.syncService.GetConfig(ctx)
@@ -352,7 +362,7 @@ func (a *API) GetSyncItemDiff(ctx context.Context, req api.GetSyncItemDiffReques
 // syncConfigUpdates makes each settings update read, change, and save the
 // settings in one step, so two updates at once never undo each other's
 // change, such as a new token. It spans every API of the server, as a
-// project's API is built again while an update may run on the old one.
+// namespace's API is built again while an update may run on the old one.
 var syncConfigUpdates sync.Mutex
 
 // maxAutoSyncIntervalSeconds is the longest auto-sync interval, one year.
@@ -398,7 +408,7 @@ func (a *API) UpdateSyncConfig(ctx context.Context, req api.UpdateSyncConfigRequ
 				HTTPStatus: http.StatusBadRequest,
 			}
 		}
-		return nil
+		return a.checkGitSyncConnection(ctx, cfg)
 	})
 	if err != nil {
 		if _, ok := errors.AsType[*gitsync.ValidationError](err); ok {
@@ -832,7 +842,7 @@ func toAPISyncStatus(s gitsync.SyncStatus) api.SyncStatus {
 
 func syncItemFilePath(itemID string, kind gitsync.SyncItemKind, fileExtension string) string {
 	switch kind {
-	case gitsync.SyncItemKindFile:
+	case gitsync.SyncItemKindFile, gitsync.SyncItemKindSkill:
 		return itemID
 	case gitsync.SyncItemKindWikiPageAsset:
 		// Asset IDs already carry their extension.
@@ -903,6 +913,8 @@ func toAPISyncItemKind(kind gitsync.SyncItemKind) api.SyncItemKind {
 		return api.SyncItemKindCalendar
 	case gitsync.SyncItemKindA2APublishing:
 		return api.SyncItemKindA2aPublishing
+	case gitsync.SyncItemKindSkill:
+		return api.SyncItemKindSkill
 	case gitsync.SyncItemKindDAG:
 	}
 	return api.SyncItemKindDag
@@ -953,20 +965,31 @@ func toAPISyncConfig(cfg *gitsync.Config) api.SyncConfigResponse {
 		sshKeyPath = ptrOf("[configured]")
 	}
 
+	source := api.SyncConfigResponseSourceSettings
+	if cfg.FromConfigFile {
+		source = api.SyncConfigResponseSourceConfig
+	}
+	// Settings without an authentication type sync without credentials.
+	var auth *api.SyncAuthConfig
+	if cfg.Auth.Type != "" {
+		auth = &api.SyncAuthConfig{
+			Type:             api.SyncAuthConfigType(cfg.Auth.Type),
+			Connection:       ptrOf(cfg.Auth.Connection),
+			SshKeyPath:       sshKeyPath,
+			TokenSet:         new(cfg.Auth.Token != ""),
+			SshKeySet:        new(cfg.Auth.SSHKey != ""),
+			SshPassphraseSet: new(cfg.Auth.SSHPassphrase != ""),
+		}
+	}
 	return api.SyncConfigResponse{
+		Source:      source,
 		Enabled:     cfg.Enabled,
 		Repository:  ptrOf(gitsync.DisplayURL(cfg.Repository)),
 		Branch:      ptrOf(cfg.Branch),
 		Path:        ptrOf(cfg.Path),
 		PushEnabled: ptrOf(cfg.PushEnabled),
 		// Credentials are never returned, only whether each is set.
-		Auth: &api.SyncAuthConfig{
-			Type:             api.SyncAuthConfigType(cfg.Auth.Type),
-			SshKeyPath:       sshKeyPath,
-			TokenSet:         new(cfg.Auth.Token != ""),
-			SshKeySet:        new(cfg.Auth.SSHKey != ""),
-			SshPassphraseSet: new(cfg.Auth.SSHPassphrase != ""),
-		},
+		Auth: auth,
 		AutoSync: &api.SyncAutoSyncConfig{
 			Enabled:   cfg.AutoSync.Enabled,
 			OnStartup: cfg.AutoSync.OnStartup,
@@ -1001,6 +1024,9 @@ func applyConfigUpdates(cfg *gitsync.Config, body *api.UpdateSyncConfigJSONReque
 	}
 	if body.Auth != nil {
 		cfg.Auth.Type = string(body.Auth.Type)
+		if body.Auth.Connection != nil {
+			cfg.Auth.Connection = *body.Auth.Connection
+		}
 		if body.Auth.Token != nil {
 			cfg.Auth.Token = *body.Auth.Token
 		}

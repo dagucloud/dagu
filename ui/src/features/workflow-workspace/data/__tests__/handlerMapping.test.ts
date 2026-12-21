@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
@@ -77,6 +77,7 @@ describe('runFacts', () => {
       [
         node('approve', NodeStatus.Waiting, { step: { approval: {} } }),
         node('form', NodeStatus.Waiting, { step: { humanTask: {} } }),
+        node('talk', NodeStatus.Waiting, { step: { chat: true } }),
         node('agent-a', NodeStatus.Running, {
           agentSession: { provider: 'x', state: 'unavailable' },
         }),
@@ -92,6 +93,7 @@ describe('runFacts', () => {
     expect(waitingCounts(details)).toEqual({
       approvals: 1,
       humanTasks: 1,
+      chats: 1,
       agent: 2,
       firstWaitingStep: 'approve',
     });

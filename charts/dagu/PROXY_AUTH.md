@@ -47,15 +47,15 @@ auth:
     autoSignup: true
     roleMapping:
       defaultRole: viewer
-      defaultProjectAccess: none
+      defaultNamespaceAccess: none
       # Optional strict mode: reject identities that match no mapping.
       requireMapping: true
       skipOrgRoleSync: false
       groupMappings:
         dagu-admins: admin
-      projectMappings:
+      namespaceMappings:
         payments-team:
-          - project: payments
+          - namespace: payments
             role: developer
 ```
 
@@ -76,36 +76,36 @@ DAGU_AUTH_PROXY_HEADERS_USER
 DAGU_AUTH_PROXY_HEADERS_GROUPS
 DAGU_AUTH_PROXY_AUTO_SIGNUP
 DAGU_AUTH_PROXY_DEFAULT_ROLE
-DAGU_AUTH_PROXY_DEFAULT_PROJECT_ACCESS
+DAGU_AUTH_PROXY_DEFAULT_NAMESPACE_ACCESS
 DAGU_AUTH_PROXY_REQUIRE_MAPPING
 DAGU_AUTH_PROXY_SKIP_ORG_ROLE_SYNC
 ```
 
 `DAGU_AUTH_PROXY_REQUIRE_MAPPING` defaults to `false`. Set it to `true` only
-when identities without a matching group or project mapping must be denied.
+when identities without a matching group or namespace mapping must be denied.
 
 `DAGU_AUTH_PROXY_GROUP_MAPPINGS` and
-`DAGU_AUTH_PROXY_PROJECT_MAPPINGS` accept JSON objects matching the
+`DAGU_AUTH_PROXY_NAMESPACE_MAPPINGS` accept JSON objects matching the
 YAML mapping values. Invalid JSON or trailing input prevents server startup.
 Helm deployments must use the `auth.proxy` values above; the chart rejects
 `DAGU_AUTH_PROXY_*` entries in `extraEnv` so its replica and rollout safeguards
 cannot be bypassed.
 
 When `skipOrgRoleSync` is false, each proxy login replaces the user's role and
-project access with the current mapping result. API edits remain possible but
+namespace access with the current mapping result. API edits remain possible but
 can be overwritten by the next login. When it is true, Dagu keeps the
-existing role and project access, including manual changes. When
+existing role and namespace access, including manual changes. When
 `requireMapping` is true, it still checks the current proxy groups on every
 login, even when synchronization is skipped. New users always receive the
 current mapping when their account is created.
 
-With the default `requireMapping: false`, `defaultProjectAccess: none`, Dagu's
+With the default `requireMapping: false`, `defaultNamespaceAccess: none`, Dagu's
 default for proxy authentication, gives an unmatched user no role in any
-project, and `all` gives `defaultRole` server-wide. On an install upgraded from
-Dagu 2.x whose values set no `projectMappings` and no `defaultProjectAccess`,
+namespace, and `all` gives `defaultRole` server-wide. On an install upgraded from
+Dagu 2.x whose values set no `namespaceMappings` and no `defaultNamespaceAccess`,
 and either `defaultWorkspaceAccess: none` or no `defaultWorkspaceAccess`, an
-unmatched user keeps `viewer` in the default project, as on 2.x. Only an
-explicit `requireMapping: true` denies a user with no matching group or project
+unmatched user keeps `viewer` in the default namespace, as on 2.x. Only an
+explicit `requireMapping: true` denies a user with no matching group or namespace
 mapping. The chart requires at least one mapping when proxy authentication and
 `requireMapping` are both enabled.
 

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package worker
@@ -132,7 +132,7 @@ func clientConfigOf(cfg *config.Config, localRegistry serviceregistry.ServiceReg
 	clientConfig := coordinator.ConfigFromPeer(cfg.Core.Peer)
 	clientConfig.WorkspaceBundleDir = workspacebundle.StoreDir(cfg.Paths.DataDir)
 	clientConfig.LocalRegistry = localRegistry
-	clientConfig.Projects = cfg.ProjectsEnabled
+	clientConfig.Namespaces = cfg.NamespacesEnabled
 	return clientConfig
 }
 

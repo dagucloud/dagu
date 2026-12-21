@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package chat
@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -19,26 +20,23 @@ const MockExecutorType = "mock-chat"
 // MockEmptyExecutorType is a test executor type that returns no messages.
 const MockEmptyExecutorType = "mock-empty-chat"
 
-// MockExecutor is a mock implementation for testing chat message flow.
+// MockExecutor is a mock implementation for testing chat message flow. Its
+// turn asks "test message", or the message of a chat step's turn, and answers
+// "test response" after the messages it continues.
 type MockExecutor struct {
-	stdout   io.Writer
-	stderr   io.Writer
-	messages []ir.LLMMessage
+	stdout  io.Writer
+	stderr  io.Writer
+	context []ir.LLMMessage
+	prompt  string
 }
 
 var _ executor.Executor = (*MockExecutor)(nil)
 var _ executor.ChatMessageHandler = (*MockExecutor)(nil)
+var _ executor.ChatTurnAware = (*MockExecutor)(nil)
 
 // NewMockExecutor creates a new mock chat executor.
 func NewMockExecutor(_ context.Context, _ ir.Step) (executor.Executor, error) {
-	return &MockExecutor{
-		stdout: os.Stdout,
-		stderr: os.Stderr,
-		messages: []ir.LLMMessage{
-			{Role: ir.LLMRoleUser, Content: "test message"},
-			{Role: ir.LLMRoleAssistant, Content: "test response"},
-		},
-	}, nil
+	return &MockExecutor{stdout: os.Stdout, stderr: os.Stderr, prompt: "test message"}, nil
 }
 
 func (m *MockExecutor) SetStdout(out io.Writer) { m.stdout = out }
@@ -48,10 +46,16 @@ func (m *MockExecutor) Run(_ context.Context) error {
 	_, _ = m.stdout.Write([]byte("mock chat response\n"))
 	return nil
 }
-func (m *MockExecutor) SetContext(msgs []ir.LLMMessage) {
-	m.messages = append(msgs, m.messages...)
+func (m *MockExecutor) SetContext(msgs []ir.LLMMessage) { m.context = msgs }
+func (m *MockExecutor) SetChatMessage(message ir.ChatMessage) {
+	m.prompt = message.Content
 }
-func (m *MockExecutor) GetMessages() []ir.LLMMessage { return m.messages }
+func (m *MockExecutor) GetMessages() []ir.LLMMessage {
+	return append(slices.Clone(m.context),
+		ir.LLMMessage{Role: ir.LLMRoleUser, Content: m.prompt},
+		ir.LLMMessage{Role: ir.LLMRoleAssistant, Content: "test response"},
+	)
+}
 
 // MockEmptyExecutor is a mock implementation that returns no messages.
 type MockEmptyExecutor struct{}

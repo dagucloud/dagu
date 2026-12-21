@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, renderHook, screen } from '@testing-library/react';
@@ -122,7 +122,13 @@ function makeRun(setup: Setup): WorkspaceRunValue {
     overlay: {},
     nodeByStep: new Map(),
     handlers: [],
-    waiting: { approvals: 0, humanTasks: 0, agent: 0, firstWaitingStep: null },
+    waiting: {
+      approvals: 0,
+      humanTasks: 0,
+      chats: 0,
+      agent: 0,
+      firstWaitingStep: null,
+    },
     failedStep: null,
     select: vi.fn(),
     applyNodeStatus: vi.fn(),
@@ -335,9 +341,15 @@ describe('useWorkspaceNotices', () => {
   });
 
   describe('actions-waiting', () => {
-    const waiting = (approvals: number, humanTasks: number) => ({
+    const waiting = (approvals: number, humanTasks: number, chats = 0) => ({
       run: {
-        waiting: { approvals, humanTasks, agent: 0, firstWaitingStep: 'a' },
+        waiting: {
+          approvals,
+          humanTasks,
+          chats,
+          agent: 0,
+          firstWaitingStep: 'a',
+        },
       },
     });
 
@@ -349,6 +361,13 @@ describe('useWorkspaceNotices', () => {
       expect(notice.action?.label).toBe('Open actions');
       notice.action?.run();
       expect(dock.setTab).toHaveBeenCalledWith('actions', { user: true });
+    });
+
+    it('counts a chat step that waits for a message', () => {
+      const { result } = renderNotices(waiting(0, 0, 1));
+      expect(find(result.current, 'actions-waiting').message).toBe(
+        'An action is waiting.'
+      );
     });
 
     it('says one action for a single human task', () => {
@@ -371,6 +390,7 @@ describe('useWorkspaceNotices', () => {
           waiting: {
             approvals: 0,
             humanTasks: 0,
+            chats: 0,
             agent: 2,
             firstWaitingStep: 'a',
           },
@@ -546,6 +566,7 @@ describe('useWorkspaceNotices', () => {
         waiting: {
           approvals: 1,
           humanTasks: 0,
+          chats: 0,
           agent: 1,
           firstWaitingStep: 'a',
         },

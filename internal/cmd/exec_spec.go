@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -100,7 +100,7 @@ func buildExecDAG(ctx *Context, opts ExecOptions) (*ir.DAG, string, error) {
 		_ = os.Remove(tempPath)
 	}()
 
-	loadOpts := append([]spec.LoadOption{spec.WithName(name)}, ctx.projectBaseConfigOptions()...)
+	loadOpts := append([]spec.LoadOption{spec.WithName(name)}, ctx.namespaceBaseConfigOptions()...)
 	if opts.BaseConfig != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfig(opts.BaseConfig))
 	}
@@ -117,6 +117,9 @@ func buildExecDAG(ctx *Context, opts ExecOptions) (*ir.DAG, string, error) {
 	}
 	dag.Location = ""
 	dag.SourceFile = ""
+	// A command run is no run of a DAG file, so a base config that disables
+	// DAGs does not disable it.
+	dag.Disabled = false
 
 	return dag, string(specYAML), nil
 }

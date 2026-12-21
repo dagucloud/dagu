@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store
@@ -198,8 +198,8 @@ func (s *DAGStateStore) List(ctx context.Context, opts dagrun.StateListOptions) 
 		if entries[i].Scope != entries[j].Scope {
 			return entries[i].Scope < entries[j].Scope
 		}
-		if entries[i].Namespace != entries[j].Namespace {
-			return entries[i].Namespace < entries[j].Namespace
+		if entries[i].Store != entries[j].Store {
+			return entries[i].Store < entries[j].Store
 		}
 		return entries[i].Key < entries[j].Key
 	})
@@ -245,7 +245,7 @@ func dagStateRecordID(ref dagrun.StateRef) (string, error) {
 	if err := ref.Validate(); err != nil {
 		return "", err
 	}
-	return dagStateRecordIDVersion + "/" + string(ref.Scope) + "/" + encodeDAGStateRecordIDPart(ref.Namespace) + "/" + encodeDAGStateRecordIDPart(ref.Key), nil
+	return dagStateRecordIDVersion + "/" + string(ref.Scope) + "/" + encodeDAGStateRecordIDPart(ref.Store) + "/" + encodeDAGStateRecordIDPart(ref.Key), nil
 }
 
 func dagStateRefFromRecordID(id string) (dagrun.StateRef, error) {
@@ -253,7 +253,7 @@ func dagStateRefFromRecordID(id string) (dagrun.StateRef, error) {
 	if len(parts) != 4 || parts[0] != dagStateRecordIDVersion {
 		return dagrun.StateRef{}, fmt.Errorf("%w: malformed record id", dagrun.ErrInvalidStateRef)
 	}
-	namespace, err := decodeDAGStateRecordIDPart(parts[2])
+	storeName, err := decodeDAGStateRecordIDPart(parts[2])
 	if err != nil {
 		return dagrun.StateRef{}, err
 	}
@@ -261,21 +261,21 @@ func dagStateRefFromRecordID(id string) (dagrun.StateRef, error) {
 	if err != nil {
 		return dagrun.StateRef{}, err
 	}
-	ref := dagrun.StateRef{Scope: dagrun.StateScope(parts[1]), Namespace: namespace, Key: key}
+	ref := dagrun.StateRef{Scope: dagrun.StateScope(parts[1]), Store: storeName, Key: key}
 	return ref, ref.Validate()
 }
 
-// DAGStateNamespaceIDPrefix returns the prefix of the IDs of the DAG state
-// records of namespace in scope, ending in "/".
-func DAGStateNamespaceIDPrefix(scope dagrun.StateScope, namespace string) string {
-	return dagStateRecordIDVersion + "/" + string(scope) + "/" + encodeDAGStateRecordIDPart(namespace) + "/"
+// DAGStateStoreIDPrefix returns the prefix of the IDs of the DAG state
+// records of the store storeName in scope, ending in "/".
+func DAGStateStoreIDPrefix(scope dagrun.StateScope, storeName string) string {
+	return dagStateRecordIDVersion + "/" + string(scope) + "/" + encodeDAGStateRecordIDPart(storeName) + "/"
 }
 
 func dagStateRecordIDPrefix(opts dagrun.StateListOptions) (string, error) {
 	if err := opts.Validate(); err != nil {
 		return "", err
 	}
-	return dagStateRecordIDVersion + "/" + string(opts.Scope) + "/" + encodeDAGStateRecordIDPart(opts.Namespace) + "/" + encodeDAGStateRecordIDPart(opts.KeyPrefix), nil
+	return dagStateRecordIDVersion + "/" + string(opts.Scope) + "/" + encodeDAGStateRecordIDPart(opts.Store) + "/" + encodeDAGStateRecordIDPart(opts.KeyPrefix), nil
 }
 
 func encodeDAGStateRecordIDPart(value string) string {

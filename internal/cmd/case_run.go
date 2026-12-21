@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -61,6 +61,9 @@ type caseOptions struct {
 	// slot is the schedule slot of the run, and dates the dates it resolves.
 	slot  runSlot
 	dates []ir.DateValue
+	// children holds the scripted child DAG of each calling step by step
+	// name, built once so a retry or resume continues its results.
+	children stepmock.Children
 }
 
 // testCase is one run of a DAG that keeps its run history, logs, artifacts,
@@ -158,7 +161,7 @@ func (c *testCase) run(dag *ir.DAG) (*ir.DAGRunStatus, error) {
 	c.dag = dag
 
 	ctx := c.ctx
-	if err := ctx.DAGRunMgr.CheckServiceRun(ctx, dag, dagRunID); err != nil {
+	if err := ctx.DAGRunMgr.CheckNewRun(ctx, dag, dagRunID); err != nil {
 		return nil, err
 	}
 	scripts := c.newScripts()
@@ -267,6 +270,9 @@ func (c *testCase) hasRealSteps() bool {
 // interrupts the attempt.
 func (c *testCase) runAgent(ag *agent.Agent, logFile *os.File) error {
 	agentCtx := c.ctx.WithContext(c.ctx.Context)
+	if c.opts.children != nil {
+		agentCtx = c.ctx.WithContext(stepmock.WithChildren(c.ctx.Context, c.opts.children))
+	}
 	agentCtx.LogToFile(logFile)
 	stop := context.AfterFunc(agentCtx, func() {
 		ag.Signal(context.WithoutCancel(agentCtx), os.Interrupt)
@@ -549,17 +555,17 @@ func (c *testCase) close() error {
 
 // inCaseDir returns a copy of c whose stores keep their records in dir. The
 // DAGs, the base config, and the other inputs of a run stay where they are
-// configured.
+// configured. Its child DAGs run in this process, never on a worker.
 func (c *Context) inCaseDir(dir string) (*Context, error) {
 	cfg := *c.Config
 	cfg.Paths = casePaths(c.Config.Paths, dir)
 	server := file.NewServerStores(&cfg)
-	stores, err := openProject(c.Context, &cfg, server, c.project, file.ProjectStoreOptions{})
+	stores, err := openNamespace(c.Context, &cfg, server, c.namespace, file.NamespaceStoreOptions{})
 	if err != nil {
 		return nil, err
 	}
 	persistence := newPersistence(server, stores)
-	managerOpts, err := projectManagerOptions(&cfg, c.project)
+	managerOpts, err := namespaceManagerOptions(&cfg, c.namespace)
 	if err != nil {
 		return nil, err
 	}
@@ -567,13 +573,14 @@ func (c *Context) inCaseDir(dir string) (*Context, error) {
 	clone := *c
 	clone.Context = config.WithConfig(c.Context, &cfg)
 	clone.Config = &cfg
+	clone.localChildren = true
 	// The case's log file is its only log output.
 	clone.Quiet = true
 	clone.Persistence = persistence
 	clone.DAGRunMgr = runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, &cfg, managerOpts...)
 	clone.serverStores = server
-	clone.projectStores = stores
-	clone.settings = stores.ProjectSettings
+	clone.namespaceStores = stores
+	clone.settings = stores.NamespaceSettings
 	clone.Caches = nil
 	clone.Proc = nil
 	if c.event == nil {
@@ -617,9 +624,11 @@ func casePaths(paths config.PathsConfig, dir string) config.PathsConfig {
 }
 
 // caseDAG returns a copy of dag whose logs and artifacts go to the case
-// directory instead of a DAG-level directory.
+// directory instead of a DAG-level directory. A test case runs a DAG that
+// sets disabled: true too, since its run is not one of the DAG's runs.
 func caseDAG(dag *ir.DAG) *ir.DAG {
 	clone := dag.Clone()
+	clone.Disabled = false
 	clone.LogDir = ""
 	if clone.Artifacts != nil {
 		clone.Artifacts.Dir = ""

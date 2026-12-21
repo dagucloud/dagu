@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
@@ -28,8 +28,31 @@ describe('getManualActionState', () => {
       waitingApprovalNodes: [],
       waitingHumanTaskNodes: [],
       waitingSubRunNodes: [],
+      waitingChatNodes: [],
       hasHumanTaskWork: false,
     });
+  });
+
+  // The approval gate of a chat step opens once its chat ends.
+  it('finds chat steps that wait for a message, not for their approval', () => {
+    const step = {
+      name: 'plan',
+      chat: true,
+      approval: { prompt: 'Proceed?' },
+    } as DAGRunNode['step'];
+    const chatting = node(NodeStatus.Waiting, step);
+    const ended = {
+      ...node(NodeStatus.Waiting, { ...step, name: 'review' }),
+      chat: { endedAt: '2026-12-20T00:00:00Z', endedBy: 'alice' },
+    } as DAGRunNode;
+    const turn = node(NodeStatus.Running, { ...step, name: 'draft' });
+    const state = getManualActionState({
+      status: Status.Waiting,
+      nodes: [chatting, ended, turn],
+    } as DAGRunDetails);
+
+    expect(state.waitingChatNodes).toEqual([chatting]);
+    expect(state.waitingApprovalNodes).toEqual([ended]);
   });
 
   // The runtime shows a call step as waiting while the run that it called

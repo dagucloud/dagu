@@ -1,11 +1,11 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { WithProjectsOn } from '@/test/projects';
+import { WithNamespacesOn } from '@/test/namespaces';
 import { SecretRefsSection } from '..';
 
 vi.mock('@/hooks/api', () => ({
@@ -23,9 +23,9 @@ vi.mock('@/contexts/AuthContext', async (importOriginal) => ({
 }));
 
 describe('SecretRefsSection', () => {
-  // While projects are on, the selected project's secrets stand in for
+  // While namespaces are on, the selected namespace's secrets stand in for
   // Global ones.
-  it('names the selected project while projects are on', () => {
+  it('names the selected namespace while namespaces are on', () => {
     render(
       <AppBarContext.Provider
         value={
@@ -36,18 +36,18 @@ describe('SecretRefsSection', () => {
           } as never
         }
       >
-        <WithProjectsOn>
+        <WithNamespacesOn>
           <SecretRefsSection />
-        </WithProjectsOn>
+        </WithNamespacesOn>
       </AppBarContext.Provider>
     );
 
     expect(screen.getByLabelText('Secret scope')).toHaveTextContent(
-      'Payments project'
+      'Payments namespace'
     );
   });
 
-  it('names the project a new secret ref belongs to', () => {
+  it('names the namespace a new secret ref belongs to', () => {
     render(
       <AppBarContext.Provider
         value={
@@ -58,16 +58,16 @@ describe('SecretRefsSection', () => {
           } as never
         }
       >
-        <WithProjectsOn>
+        <WithNamespacesOn>
           <SecretRefsSection />
-        </WithProjectsOn>
+        </WithNamespacesOn>
       </AppBarContext.Provider>
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Add secret ref' }));
 
     expect(screen.getByRole('dialog')).toHaveAccessibleDescription(
-      'The secret ref belongs to project Payments.'
+      'The secret ref belongs to namespace Payments.'
     );
   });
 });

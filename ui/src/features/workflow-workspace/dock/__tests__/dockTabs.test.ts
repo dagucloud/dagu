@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
@@ -25,6 +25,7 @@ const BASE: RunViewFacts = {
   waitingApprovals: 0,
   hasHumanTaskWork: false,
   humanTasksWaiting: 0,
+  chatsWaiting: 0,
   hasArtifacts: false,
 };
 
@@ -225,6 +226,17 @@ describe('dockTabBadges', () => {
         humanTasksWaiting: 3,
       })
     ).toEqual({ agent: 2, actions: 4 });
+  });
+
+  it('counts a chat step that waits for a message as an action', () => {
+    const facts = {
+      ...BASE,
+      status: Status.Waiting,
+      hasChatSteps: true,
+      chatsWaiting: 1,
+    };
+    expect(dockTabBadges(facts)).toEqual({ actions: 1 });
+    expect(dockTabsFor(facts)).toContain('actions');
   });
 
   // A failed resume waits for its retry in the Actions tab.

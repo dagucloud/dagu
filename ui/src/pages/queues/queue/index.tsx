@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -40,7 +40,7 @@ import {
 import { useServiceDAGs } from '@/features/service-dags/hooks/useServiceDAGs';
 import { formatQueuedCount } from '@/features/queues/components/QueueCard';
 import QueueRunsTable from '@/features/queues/components/QueueRunsTable';
-import RunProjectLabel from '@/features/queues/components/RunProjectLabel';
+import RunNamespaceLabel from '@/features/queues/components/RunNamespaceLabel';
 import { BackfillRunsFilter } from '@/features/backfills/components/BackfillRunsFilter';
 import {
   QueueBatchResult,
@@ -51,12 +51,12 @@ import {
   getQueueSelectionKey,
   useQueueSelection,
 } from '@/features/queues/hooks/useQueueSelection';
-import { otherProject } from '@/features/queues/lib/otherProject';
+import { otherNamespace } from '@/features/queues/lib/otherNamespace';
 import { useQuery } from '@/hooks/api';
 import Title from '@/components/ui/title';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
-import { useRequestProject } from '@/contexts/ProjectContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { hiddenRuns, usedSlots } from '@/features/queues/lib/hiddenRuns';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { LoadErrorState, NotFoundState } from '@/components/PageStates';
@@ -109,14 +109,14 @@ function queueRefreshToken(
     queuedCount: queue.queuedCount,
     running: (queue.running ?? []).map(
       (dagRun) =>
-        `${dagRun.project ?? ''}:${dagRun.name}:${dagRun.dagRunId}:${dagRun.status}`
+        `${dagRun.namespace ?? ''}:${dagRun.name}:${dagRun.dagRunId}:${dagRun.status}`
     ),
   });
 }
 
 function QueueDetailsPage() {
   const { t, ts } = useI18n();
-  const pageProject = useRequestProject();
+  const pageNamespace = useRequestNamespace();
   const canDequeue = useConfig().permissions.runDags;
   const { name } = useParams();
   const queueName = React.useMemo(() => decodeQueueName(name), [name]);
@@ -256,7 +256,7 @@ function QueueDetailsPage() {
   useRevealShownRow();
   usePeekSequence(
     [...(queue?.running ?? []), ...queuedItems]
-      .filter((dagRun) => !otherProject(dagRun, pageProject))
+      .filter((dagRun) => !otherNamespace(dagRun, pageNamespace))
       .map((dagRun) => ({
         dag: dagRun.name,
         run: dagRun.dagRunId,
@@ -421,7 +421,7 @@ function QueueDetailsPage() {
           )}
           {hidden > 0 && (
             <span className="text-xs">
-              {t('common.runsInOtherProjects', { count: hidden })}
+              {t('common.runsInOtherNamespaces', { count: hidden })}
             </span>
           )}
           {isValidating && queue && (
@@ -535,7 +535,7 @@ function QueueDetailsPage() {
                       toggleSelection({
                         name: dagRun.name,
                         dagRunId: dagRun.dagRunId,
-                        project: dagRun.project,
+                        namespace: dagRun.namespace,
                       })
                     }
                     showQueuedAt
@@ -670,7 +670,7 @@ function QueueDetailsPage() {
                   <div key={getQueueSelectionKey(dagRun)} className="text-sm">
                     <div className="font-medium">
                       {dagRun.name}
-                      <RunProjectLabel dagRun={dagRun} />
+                      <RunNamespaceLabel dagRun={dagRun} />
                     </div>
                     <div className="font-mono text-xs text-muted-foreground">
                       {dagRun.dagRunId}
@@ -727,7 +727,7 @@ function QueueDetailsPage() {
                   <>
                     <div className="font-medium">
                       {progress.currentItem.name}
-                      <RunProjectLabel dagRun={progress.currentItem} />
+                      <RunNamespaceLabel dagRun={progress.currentItem} />
                     </div>
                     <div className="font-mono text-xs text-muted-foreground">
                       {progress.currentItem.dagRunId}
@@ -773,7 +773,7 @@ function QueueDetailsPage() {
                           <div className="min-w-0">
                             <div className="font-medium">
                               {result.name}
-                              <RunProjectLabel dagRun={result} />
+                              <RunNamespaceLabel dagRun={result} />
                             </div>
                             <div className="font-mono text-xs text-muted-foreground">
                               {result.dagRunId}

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -482,7 +482,7 @@ func TestRestartStopWorkerRetryReplaced(t *testing.T) {
 func TestRestartStopRetryBeingAdmitted(t *testing.T) {
 	t.Parallel()
 
-	th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) { cfg.ProjectsEnabled = false }))
+	th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) { cfg.NamespacesEnabled = false }))
 	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
 	const runID = "retry-admitted"
 	// The run that admits the retry is another process, with a lock of its
@@ -546,13 +546,7 @@ func TestRestartStopRemovedWorkerRun(t *testing.T) {
 	attempt := writeAttempt(t, th, dag.DAG, runID, time.Now().Add(-time.Minute), false, ir.Running, 0, 0, ir.WithWorkerID("worker-1"))
 	stop := startStop(t, th, dag.DAG, attempt)
 
-	// The status file sits in the attempt's directory, which sits in the run's.
-	// The restart may write its cancel request into the directory while it
-	// goes, so the removal is tried until the directory is gone.
-	runDir := filepath.Dir(filepath.Dir(statusFilePath(t, th, attempt.ID())))
-	require.Eventually(t, func() bool {
-		return fileutil.RemoveAll(runDir) == nil
-	}, 10*time.Second, 10*time.Millisecond, "the run directory was not removed")
+	removeRun(t, th, attempt.ID())
 	requireStopReturns(t, stop)
 }
 
@@ -690,9 +684,8 @@ func TestRestartStopRemovedHostedRun(t *testing.T) {
 	handle := acquireRunRecord(t, th, dag.DAG, runID, attempt.ID())
 	stop := startStop(t, th, dag.DAG, attempt)
 
-	runDir := filepath.Dir(filepath.Dir(statusFilePath(t, th, attempt.ID())))
 	require.NoError(t, handle.Stop(th.Context))
-	require.NoError(t, fileutil.RemoveAll(runDir))
+	removeRun(t, th, attempt.ID())
 	requireStopReturns(t, stop)
 }
 
@@ -1000,6 +993,18 @@ func acquireRunRecord(t *testing.T, th test.Helper, dag *ir.DAG, runID, attemptI
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = handle.Stop(context.Background()) })
 	return handle
+}
+
+// removeRun takes the attempt's run out of the store in one step by moving
+// its directory away. A restart that stops the run can write its cancel
+// request into the attempt's directory at any moment, so deleting the files
+// one by one could fail on a file written after they were listed.
+func removeRun(t *testing.T, th test.Helper, attemptID string) {
+	t.Helper()
+
+	// The status file sits in the attempt's directory, which sits in the run's.
+	runDir := filepath.Dir(filepath.Dir(statusFilePath(t, th, attemptID)))
+	require.NoError(t, fileutil.Rename(runDir, filepath.Join(t.TempDir(), filepath.Base(runDir))))
 }
 
 // statusFilePath returns the path of the attempt's status file.

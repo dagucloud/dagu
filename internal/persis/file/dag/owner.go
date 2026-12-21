@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dag
@@ -11,17 +11,17 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 )
 
-// Owners tells which project or library a DAG file belongs to. Each call
-// reads the registry and the records it needs, so a project created or a
+// Owners tells which namespace or library a DAG file belongs to. Each call
+// reads the registry and the records it needs, so a namespace created or a
 // file moved since counts at once. It is safe for concurrent use.
 type Owners struct {
 	dirs     OwnerDirs
-	registry project.Registry
+	registry namespace.Registry
 	// inPlace is nil while no file runs in place.
-	inPlace project.InPlaceRecords
+	inPlace namespace.InPlaceRecords
 
 	// rootsMu guards roots, the DAG roots with their links resolved. A
 	// root not yet resolved in full is resolved again on each call.
@@ -29,50 +29,50 @@ type Owners struct {
 	roots   []ownerRoot
 }
 
-// OwnerDirs places the DAG roots: paths.dags_dir, paths.projects_dir, and
+// OwnerDirs places the DAG roots: paths.dags_dir, paths.namespaces_dir, and
 // paths.alt_dags_dir.
 type OwnerDirs struct {
-	// DAGsDir is the default project's DAG directory.
+	// DAGsDir is the default namespace's DAG directory.
 	DAGsDir string
-	// ProjectsDir holds the DAG directory of every other project.
-	ProjectsDir string
+	// NamespacesDir holds the DAG directory of every other namespace.
+	NamespacesDir string
 	// Library is the library, or "" when there is none.
 	Library string
 }
 
-// Owner is what a DAG file belongs to: one project, the library, or
+// Owner is what a DAG file belongs to: one namespace, the library, or
 // neither.
 type Owner struct {
-	// Project is the name of the project as the registry stores it. It is
+	// Namespace is the name of the namespace as the registry stores it. It is
 	// empty for a library DAG and for a file that belongs to neither.
-	Project string
+	Namespace string
 	// Library reports a library DAG.
 	Library bool
 	// UnsettledLabel is the workspace label for which migration recorded
-	// the default project's file as one that does not load, or "" when it
+	// the default namespace's file as one that does not load, or "" when it
 	// did not or the file's first document no longer has a workspace label.
 	UnsettledLabel string
 	// hiddenLabel is the workspace label for which migration recorded the
-	// default project's file as one that loads, hidden only from a caller
-	// whose role in the default project is a Fallback grant alone.
+	// default namespace's file as one that loads, hidden only from a caller
+	// whose role in the default namespace is a Fallback grant alone.
 	hiddenLabel string
-	// migratedTo is the project, made from a v2 workspace, that the
-	// workspace label of the default project's file names. Such a file
+	// migratedTo is the namespace, made from a v2 workspace, that the
+	// workspace label of the default namespace's file names. Such a file
 	// does not load.
 	migratedTo string
 }
 
 // NewOwners returns the Owners of the DAG roots in dirs. The registry names
-// the projects in dirs.ProjectsDir; inPlace, which may be nil, records the
+// the namespaces in dirs.NamespacesDir; inPlace, which may be nil, records the
 // files that run in place.
-func NewOwners(dirs OwnerDirs, registry project.Registry, inPlace project.InPlaceRecords) *Owners {
+func NewOwners(dirs OwnerDirs, registry namespace.Registry, inPlace namespace.InPlaceRecords) *Owners {
 	return &Owners{dirs: dirs, registry: registry, inPlace: inPlace}
 }
 
-// Is reports whether the file belongs to the project called name, given in
+// Is reports whether the file belongs to the namespace called name, given in
 // any case.
 func (o Owner) Is(name string) bool {
-	return o.Project != "" && strings.EqualFold(o.Project, name)
+	return o.Namespace != "" && strings.EqualFold(o.Namespace, name)
 }
 
 // ownerRoot is a DAG root whose files belong to one owner, except for the
@@ -88,15 +88,15 @@ type ownerKind int
 
 const (
 	ownedByDefault ownerKind = iota
-	ownedByProjects
+	ownedByNamespaces
 	ownedByLibrary
 )
 
 // Of returns what the DAG file at path belongs to, once symbolic links
 // resolve. A record of a file that runs in place wins. Otherwise the
 // innermost DAG root that holds the file decides, and a directory in
-// paths.projects_dir is a project's only while the registry holds that
-// project.
+// paths.namespaces_dir is a namespace's only while the registry holds that
+// namespace.
 func (o *Owners) Of(ctx context.Context, path string) (Owner, error) {
 	owner, _, err := o.of(ctx, path, nil)
 	return owner, err
@@ -117,7 +117,7 @@ func (o *Owners) of(ctx context.Context, path string, label *firstLabel) (Owner,
 			return Owner{}, false, err
 		}
 		if name != "" {
-			return Owner{Project: name}, true, nil
+			return Owner{Namespace: name}, true, nil
 		}
 	}
 
@@ -146,12 +146,12 @@ func (o *Owners) of(ctx context.Context, path string, label *firstLabel) (Owner,
 		owner, err := o.defaultOwner(ctx, real, label)
 		return owner, true, err
 	default:
-		owner, err := o.projectIn(ctx, inner.dir, rel)
+		owner, err := o.namespaceIn(ctx, inner.dir, rel)
 		return owner, true, err
 	}
 }
 
-// OfIn is Of for a lookup by the project called caller. A file that lies
+// OfIn is Of for a lookup by the namespace called caller. A file that lies
 // in no DAG root and has no record is the caller's when it lies in the
 // caller's DAG directory once that directory's links resolve, as when the
 // directory is a symbolic link to a checkout.
@@ -161,11 +161,11 @@ func (o *Owners) OfIn(ctx context.Context, caller, path string) (Owner, error) {
 		return owner, err
 	}
 	dir := o.dirs.DAGsDir
-	if !strings.EqualFold(caller, project.DefaultName) {
-		if o.dirs.ProjectsDir == "" {
+	if !strings.EqualFold(caller, namespace.DefaultName) {
+		if o.dirs.NamespacesDir == "" {
 			return Owner{}, nil
 		}
-		dir = filepath.Join(o.dirs.ProjectsDir, caller)
+		dir = filepath.Join(o.dirs.NamespacesDir, caller)
 	}
 	if dir == "" {
 		return Owner{}, nil
@@ -179,7 +179,7 @@ func (o *Owners) OfIn(ctx context.Context, caller, path string) (Owner, error) {
 		return Owner{}, err
 	}
 	if pathWithinRoot(real, realDir) {
-		return Owner{Project: caller}, nil
+		return Owner{Namespace: caller}, nil
 	}
 	return Owner{}, nil
 }
@@ -194,7 +194,7 @@ func (o *Owners) resolvedRoots() ([]ownerRoot, error) {
 	if o.roots == nil {
 		for _, root := range []ownerRoot{
 			{dir: o.dirs.DAGsDir, kind: ownedByDefault},
-			{dir: o.dirs.ProjectsDir, kind: ownedByProjects},
+			{dir: o.dirs.NamespacesDir, kind: ownedByNamespaces},
 			{dir: o.dirs.Library, kind: ownedByLibrary},
 		} {
 			if root.dir != "" {
@@ -222,36 +222,36 @@ func (o *Owners) configuredDir(kind ownerKind) string {
 	switch kind {
 	case ownedByLibrary:
 		return o.dirs.Library
-	case ownedByProjects:
-		return o.dirs.ProjectsDir
+	case ownedByNamespaces:
+		return o.dirs.NamespacesDir
 	case ownedByDefault:
 		return o.dirs.DAGsDir
 	}
 	return ""
 }
 
-// projectIn returns the registered project whose DAG directory, in
-// projectsDir, holds the file at rel below projectsDir.
-func (o *Owners) projectIn(ctx context.Context, projectsDir, rel string) (Owner, error) {
+// namespaceIn returns the registered namespace whose DAG directory, in
+// namespacesDir, holds the file at rel below namespacesDir.
+func (o *Owners) namespaceIn(ctx context.Context, namespacesDir, rel string) (Owner, error) {
 	dirName, rest, found := strings.Cut(rel, string(filepath.Separator))
-	// The default project's DAG directory is paths.dags_dir, so no project
-	// owns a directory of its name in paths.projects_dir.
-	if !found || rest == "" || o.registry == nil || strings.EqualFold(dirName, project.DefaultName) {
+	// The default namespace's DAG directory is paths.dags_dir, so no namespace
+	// owns a directory of its name in paths.namespaces_dir.
+	if !found || rest == "" || o.registry == nil || strings.EqualFold(dirName, namespace.DefaultName) {
 		return Owner{}, nil
 	}
 	p, err := o.registry.Get(ctx, dirName)
 	switch {
-	case errors.Is(err, project.ErrNotFound):
+	case errors.Is(err, namespace.ErrNotFound):
 		return Owner{}, nil
 	case err != nil:
 		return Owner{}, err
 	}
-	// A name that matches only without regard to case is the project's
+	// A name that matches only without regard to case is the namespace's
 	// directory only where the file system ignores case.
-	if p.Name != dirName && !sameFile(filepath.Join(projectsDir, dirName), filepath.Join(projectsDir, p.Name)) {
+	if p.Name != dirName && !sameFile(filepath.Join(namespacesDir, dirName), filepath.Join(namespacesDir, p.Name)) {
 		return Owner{}, nil
 	}
-	return Owner{Project: p.Name}, nil
+	return Owner{Namespace: p.Name}, nil
 }
 
 // resolveExisting returns path, absolute, with the symbolic links of its

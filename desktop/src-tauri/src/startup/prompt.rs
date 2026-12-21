@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The native dialog that asks for the username and password of a Dagu
@@ -19,10 +19,42 @@ pub(super) struct Typed {
     pub(super) password: String,
 }
 
-/// Asks for a username, with username filled in, and a password, explaining
-/// message. It returns None when the user cancels.
-pub(super) fn credentials(message: &str, username: &str) -> io::Result<Option<Typed>> {
+/// The username that the dialog asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Username {
+    /// Filled in, for the user to keep or change.
+    Suggested(String),
+    /// The only one there is: the dialog asks for its password alone.
+    Known(String),
+}
+
+/// Asks for username and a password, explaining message. It returns None
+/// when the user cancels.
+pub(super) fn credentials(message: &str, username: &Username) -> io::Result<Option<Typed>> {
     os::credentials(message, username)
+}
+
+/// Returns the username, which ask asks for with message unless it is
+/// known, and the text of the dialog that asks for its password, or None
+/// when the user cancels. These dialogs have no labels of their own.
+#[cfg(unix)]
+fn ask_username(
+    message: &str,
+    username: &Username,
+    ask: impl FnOnce(&str, &str) -> io::Result<Option<String>>,
+) -> io::Result<Option<(String, String)>> {
+    let (username, asking) = match username {
+        Username::Known(username) => (username.clone(), format!("{message}\n\n")),
+        Username::Suggested(suggested) => {
+            let asking = format!("{message}\n\n{}", crate::i18n::t("setup.username"));
+            let Some(username) = ask(&asking, suggested)? else {
+                return Ok(None);
+            };
+            (username, String::new())
+        }
+    };
+    let password_of = crate::i18n::tf("setup.passwordOf", &[("username", &username)]);
+    Ok(Some((username, asking + &password_of)))
 }
 
 #[cfg(target_os = "macos")]
@@ -30,15 +62,20 @@ mod os {
     use std::io;
     use std::process::{Command, Stdio};
 
-    use super::Typed;
+    use super::{Typed, Username, ask_username};
 
     const OSASCRIPT: &str = "/usr/bin/osascript";
 
-    pub(super) fn credentials(message: &str, username: &str) -> io::Result<Option<Typed>> {
-        let Some(username) = ask(message, username, false)? else {
+    /// Asks in one dialog for the password of a known username, else first
+    /// for the username.
+    pub(super) fn credentials(message: &str, username: &Username) -> io::Result<Option<Typed>> {
+        let Some((username, asking)) = ask_username(message, username, |text, suggested| {
+            ask(text, suggested, false)
+        })?
+        else {
             return Ok(None);
         };
-        let Some(password) = ask(&format!("The password of {username}:"), "", true)? else {
+        let Some(password) = ask(&asking, "", true)? else {
             return Ok(None);
         };
         Ok(Some(Typed { username, password }))
@@ -79,56 +116,58 @@ mod os {
     use std::io;
     use std::process::{Command, Output, Stdio};
 
-    use super::Typed;
+    use super::{Typed, Username, ask_username};
+    use crate::i18n::t;
 
     const TITLE: &str = "Dagu";
 
-    pub(super) fn credentials(message: &str, username: &str) -> io::Result<Option<Typed>> {
+    pub(super) fn credentials(message: &str, username: &Username) -> io::Result<Option<Typed>> {
         match zenity(message, username) {
             Err(err) if err.kind() == io::ErrorKind::NotFound => kdialog(message, username),
             typed => typed,
         }
         .map_err(|err| match err.kind() {
-            io::ErrorKind::NotFound => {
-                io::Error::other("Dagu Desktop needs zenity or kdialog to ask for the password.")
-            }
+            io::ErrorKind::NotFound => io::Error::other(t("setup.needsZenity")),
             _ => err,
         })
     }
 
-    /// Asks with two zenity dialogs, the first with username filled in.
-    fn zenity(message: &str, username: &str) -> io::Result<Option<Typed>> {
+    /// Asks with zenity dialogs: for the password of a known username, else
+    /// first for the username.
+    fn zenity(message: &str, username: &Username) -> io::Result<Option<Typed>> {
         let title = format!("--title={TITLE}");
-        let (text, entry) = (
-            format!("--text={message}"),
-            format!("--entry-text={username}"),
-        );
-        let Some(username) = run(Command::new("zenity").args([
-            "--entry",
-            title.as_str(),
-            text.as_str(),
-            entry.as_str(),
-        ]))?
+        let entry = |text: &str, filled: &str, hidden: bool| {
+            let (text, filled) = (format!("--text={text}"), format!("--entry-text={filled}"));
+            let mut command = Command::new("zenity");
+            command.args(["--entry", title.as_str(), text.as_str(), filled.as_str()]);
+            if hidden {
+                command.arg("--hide-text");
+            }
+            run(&mut command)
+        };
+        let Some((username, asking)) = ask_username(message, username, |text, suggested| {
+            entry(text, suggested, false)
+        })?
         else {
             return Ok(None);
         };
-        let Some(password) = run(Command::new("zenity").args(["--password", title.as_str()]))?
-        else {
+        let Some(password) = entry(&asking, "", true)? else {
             return Ok(None);
         };
         Ok(Some(Typed { username, password }))
     }
 
-    /// Asks with two kdialog dialogs.
-    fn kdialog(message: &str, username: &str) -> io::Result<Option<Typed>> {
-        let Some(username) =
-            run(Command::new("kdialog").args(["--title", TITLE, "--inputbox", message, username]))?
+    /// Asks with kdialog dialogs: for the password of a known username, else
+    /// first for the username.
+    fn kdialog(message: &str, username: &Username) -> io::Result<Option<Typed>> {
+        let Some((username, asking)) = ask_username(message, username, |text, suggested| {
+            run(Command::new("kdialog").args(["--title", TITLE, "--inputbox", text, suggested]))
+        })?
         else {
             return Ok(None);
         };
-        let prompt = format!("The password of {username}:");
         let Some(password) =
-            run(Command::new("kdialog").args(["--title", TITLE, "--password", prompt.as_str()]))?
+            run(Command::new("kdialog").args(["--title", TITLE, "--password", asking.as_str()]))?
         else {
             return Ok(None);
         };
@@ -163,17 +202,24 @@ mod os {
     use windows_sys::Win32::Foundation::{ERROR_CANCELLED, NO_ERROR};
     use windows_sys::Win32::Security::Credentials::{
         CREDUI_FLAGS_ALWAYS_SHOW_UI, CREDUI_FLAGS_DO_NOT_PERSIST,
-        CREDUI_FLAGS_EXCLUDE_CERTIFICATES, CREDUI_FLAGS_GENERIC_CREDENTIALS, CREDUI_INFOW,
-        CREDUI_MAX_USERNAME_LENGTH, CredUIPromptForCredentialsW,
+        CREDUI_FLAGS_EXCLUDE_CERTIFICATES, CREDUI_FLAGS_GENERIC_CREDENTIALS,
+        CREDUI_FLAGS_KEEP_USERNAME, CREDUI_INFOW, CREDUI_MAX_USERNAME_LENGTH,
+        CredUIPromptForCredentialsW,
     };
 
-    use super::Typed;
+    use super::{Typed, Username};
 
     const TITLE: &str = "Dagu";
     /// The longest password that the dialog takes (`CREDUI_MAX_PASSWORD_LENGTH`).
     const MAX_PASSWORD_LENGTH: usize = 256;
 
-    pub(super) fn credentials(message: &str, username: &str) -> io::Result<Option<Typed>> {
+    /// Asks in the credentials dialog, which labels its fields, and keeps a
+    /// known username from being changed.
+    pub(super) fn credentials(message: &str, username: &Username) -> io::Result<Option<Typed>> {
+        let (username, keep) = match username {
+            Username::Known(username) => (username.as_str(), CREDUI_FLAGS_KEEP_USERNAME),
+            Username::Suggested(username) => (username.as_str(), 0),
+        };
         let (message, title) = (wide(message), wide(TITLE));
         let info = CREDUI_INFOW {
             cbSize: size_of::<CREDUI_INFOW>() as u32,
@@ -208,7 +254,8 @@ mod os {
                 CREDUI_FLAGS_GENERIC_CREDENTIALS
                     | CREDUI_FLAGS_ALWAYS_SHOW_UI
                     | CREDUI_FLAGS_DO_NOT_PERSIST
-                    | CREDUI_FLAGS_EXCLUDE_CERTIFICATES,
+                    | CREDUI_FLAGS_EXCLUDE_CERTIFICATES
+                    | keep,
             )
         };
         let typed = match code {

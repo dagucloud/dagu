@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package opencodehost
@@ -169,27 +169,25 @@ func TestSessionAvailableUsesPersistedProviderState(t *testing.T) {
 	assert.True(t, available)
 }
 
-// An opencode step that takes llm.connection as an untrusted step is
-// refused at set-up, so its DAG does not start the managed server.
+// An opencode step on a model connection is refused at set-up, so its DAG
+// does not start the managed server.
 func TestDAGUsesManagedSkipsModelConnection(t *testing.T) {
-	step := ir.Step{ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": "opencode"}}}
-	dag := &ir.DAG{Steps: []ir.Step{step}, LLM: &ir.LLMConfig{Connection: "openai-team", Model: "gpt-5"}}
+	with := map[string]any{"provider": "opencode"}
+	dag := &ir.DAG{Steps: []ir.Step{{ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: with}}}}
 	assert.True(t, DAGUsesManaged(dag))
 
-	dag.Steps[0].Untrusted = true
+	with["connection"], with["model"] = "openai-team", "gpt-5"
 	assert.False(t, DAGUsesManaged(dag))
 }
 
-func TestModeTreatsSharingAsCLIOnly(t *testing.T) {
-	mode, err := Mode(map[string]any{"provider": "opencode", "share": true})
-	require.NoError(t, err)
-	assert.False(t, mode.Managed)
-	assert.False(t, mode.Required)
-	assert.Contains(t, mode.Reason, "CLI integration")
-
-	mode, err = Mode(map[string]any{"provider": "opencode", "managed": true, "share": true})
-	require.Error(t, err)
-	assert.True(t, mode.Required)
+// An entry of harnesses named opencode shadows the built-in CLI, so its step
+// never needs the managed server.
+func TestDAGUsesManagedSkipsShadowedOpenCode(t *testing.T) {
+	dag := &ir.DAG{
+		Harnesses: ir.HarnessDefinitions{"opencode": {Binary: "my-opencode"}},
+		Steps:     []ir.Step{{ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": "opencode"}}}},
+	}
+	assert.False(t, DAGUsesManaged(dag))
 }
 
 func TestRealOpenCodeCapabilities(t *testing.T) {

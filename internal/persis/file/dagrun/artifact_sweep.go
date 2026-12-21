@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagrun
@@ -380,24 +380,32 @@ func runDirTimestamp(day, timeOfDay string) time.Time {
 // liveArtifactNames collects the names that keep an artifact directory alive:
 // every run ID in the dag-runs tree of the store and of the shared stores,
 // plus the directory name suffix derived from it. Directory names alone carry
-// the ID, so no status file is read.
+// the ID, so no status file is read, and a tree that several stores open is
+// read once.
 func (store *Store) liveArtifactNames(ctx context.Context, shared []persis.DAGRunStore) (liveSets, error) {
 	stores := []*Store{store}
+	seen := map[string]struct{}{store.baseDir: {}}
 	for _, other := range shared {
 		fileStore, ok := other.(*Store)
 		if !ok {
 			return liveSets{}, fmt.Errorf("cannot list the runs of %T for an artifact sweep", other)
 		}
+		if _, dup := seen[fileStore.baseDir]; dup {
+			continue
+		}
+		seen[fileStore.baseDir] = struct{}{}
 		stores = append(stores, fileStore)
 	}
 	live := liveSets{ids: map[string]struct{}{}, suffixes: map[string]struct{}{}}
 	for _, s := range stores {
-		roots, err := s.listRoot(ctx, "")
+		// listRoot would skip a DAG root it cannot stat. Here such a root
+		// fails collectRunIDs instead, since its runs would look orphaned.
+		dirs, err := listDirsSorted(s.baseDir, false, nil)
 		if err != nil {
 			return liveSets{}, fmt.Errorf("failed to list DAG data roots: %w", err)
 		}
-		for _, root := range roots {
-			if err := collectRunIDs(ctx, root.dagRunsDir, &live); err != nil {
+		for _, dir := range dirs {
+			if err := collectRunIDs(ctx, s.dataRoot(dir).dagRunsDir, &live); err != nil {
 				return liveSets{}, err
 			}
 		}

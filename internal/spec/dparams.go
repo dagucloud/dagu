@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"strings"
+	"unicode/utf8"
 
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -28,13 +29,20 @@ type dagParamPlan struct {
 	schema           *jsonschema.Resolved
 	schemaOrder      []string
 	schemaProperties map[string]*jsonschema.Schema
-	// schemaPatterns holds the patternProperties patterns of an inline
+	// schemaPatterns holds the patternProperties patterns of a params
 	// schema, also when the load skips schema validation.
 	schemaPatterns []string
-	schemaClosed   bool
+	// schemaOpen marks a schema whose additionalProperties admits names
+	// beyond its properties.
+	schemaOpen bool
 	// inheritedNames holds the named params the base config declares and the
 	// DAG does not. Overrides of them pass through without validation.
 	inheritedNames map[string]struct{}
+	// namesUnknown marks a plan that cannot list the declared names: one
+	// that stands in for an external schema the load did not read, or a
+	// schema that declares its properties through $ref or composition. The
+	// schema's validation decides which names a run passes.
+	namesUnknown bool
 }
 
 type dagParamEntry struct {
@@ -47,6 +55,9 @@ type dagParamEntry struct {
 }
 
 func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
+	if err := validateRawParamsUTF8(ctx.opts.Parameters, ctx.opts.ParametersList); err != nil {
+		return nil, err
+	}
 	// A map-form worker selector or top-level queue resolves as the DAG loads
 	// and routes the run, so it needs the params' values: a load that would
 	// defer every eval keeps evaluating when either field reads a value, unless
@@ -77,7 +88,7 @@ func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 		if plan.schema == nil {
 			finalPairs = defaultPairs
 			if resolveRuntimeParams {
-				finalPairs, err = resolveLegacyRuntimePairs(plan.entries, plan.inheritedNames, ctx.opts.Parameters, ctx.opts.ParametersList)
+				finalPairs, err = resolveLegacyRuntimePairs(plan, ctx.opts.Parameters, ctx.opts.ParametersList)
 				if err != nil {
 					return nil, err
 				}
@@ -129,6 +140,10 @@ func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 			}
 			finalPairs = runtimePairsFromEntries(finalEntries)
 		}
+	}
+
+	if err := validateParamPairsUTF8(finalPairs); err != nil {
+		return nil, err
 	}
 
 	defaultParts := make([]string, 0, len(defaultPairs))
@@ -283,8 +298,14 @@ func inheritedParamNames(base *ir.DAG, plan *dagParamPlan) map[string]struct{} {
 		add(def.Name)
 	}
 	for _, param := range base.Params {
-		if name, _, ok := strings.Cut(param, "="); ok {
-			add(name)
+		name, value, ok := strings.Cut(param, "=")
+		if !ok {
+			continue
+		}
+		add(name)
+		// A bare word in the base's params list declares its name too.
+		if isPositionalName(name) && isParamReferenceName(value) {
+			add(value)
 		}
 	}
 	for _, entry := range plan.entries {
@@ -314,7 +335,12 @@ func paramPlanHasEval(plan *dagParamPlan) bool {
 func buildDAGParamPlan(ctx buildContext, d *dag) (*dagParamPlan, error) {
 	if decl, ok := extractParamsSchemaDeclaration(d.Params); ok {
 		if ctx.opts.Has(buildFlagSkipSchemaValidation) {
-			return buildLegacyParamPlan(extractSchemaValues(d.Params))
+			plan, err := buildLegacyParamPlan(extractSchemaValues(d.Params))
+			if err != nil {
+				return nil, err
+			}
+			plan.namesUnknown = true
+			return plan, nil
 		}
 		if _, isRef := decl.(string); isRef && ctx.opts.Has(buildFlagNoSchemaFetch) {
 			return &dagParamPlan{kind: dagParamKindExternalSchema}, nil
@@ -478,6 +504,9 @@ func buildExternalSchemaParamPlan(input any, workingDir, dagLocation string) (*d
 		schema:           resolvedSchema,
 		schemaOrder:      schemaOrder,
 		schemaProperties: schemaProperties,
+		schemaPatterns:   schemaPatternKeys(root),
+		schemaOpen:       schemaAdmitsAdditionalProperties(root),
+		namesUnknown:     schemaComposesProperties(root),
 		entries:          entries,
 	}
 
@@ -574,4 +603,37 @@ func validateSchemaBackedEntries(entries []dagParamEntry, schema *jsonschema.Res
 	}
 
 	return mergeTypedMapIntoEntries(entries, typedMap, schemaOrder), nil
+}
+
+func validateRawParamsUTF8(rawParams string, paramsList []string) error {
+	if !utf8.ValidString(rawParams) {
+		return ir.NewValidationError(
+			"params",
+			rawParams,
+			fmt.Errorf("%w: parameter must be valid UTF-8", ErrInvalidParamValue),
+		)
+	}
+	for _, p := range paramsList {
+		if !utf8.ValidString(p) {
+			return ir.NewValidationError(
+				"params",
+				p,
+				fmt.Errorf("%w: parameter must be valid UTF-8", ErrInvalidParamValue),
+			)
+		}
+	}
+	return nil
+}
+
+func validateParamPairsUTF8(pairs []paramPair) error {
+	for _, pair := range pairs {
+		if !utf8.ValidString(pair.Name) || !utf8.ValidString(pair.Value) {
+			return ir.NewValidationError(
+				"params",
+				pair.String(),
+				fmt.Errorf("%w: parameter %q must be valid UTF-8", ErrInvalidParamValue, pair.Name),
+			)
+		}
+	}
+	return nil
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package aigateway
@@ -28,7 +28,7 @@ import (
 // URLs and auth forms saved with it. *broker.Broker implements it.
 type KeySource interface {
 	ModelKey(ctx context.Context, conn *connection.Connection) (broker.ModelKey, error)
-	// ModelKeyRejected reports that the provider answered 401 to the key of
+	// ModelKeyRejected reports that the provider rejected the key of
 	// generation.
 	ModelKeyRejected(ctx context.Context, conn *connection.Connection, generation int64) error
 }
@@ -62,6 +62,9 @@ type Request struct {
 	// CancelReason, when set, gives the reason that the audit line of a
 	// canceled call records, or "" for a client that went away.
 	CancelReason func() Reason
+	// Admit, when set, takes the whole body once the gateway has accepted
+	// it, before the call to the provider. A failure refuses the request.
+	Admit func(body []byte) *Failure
 }
 
 // ResponseSink receives the response. The gateway calls Head once, then Write for
@@ -80,7 +83,7 @@ type auditRecord struct {
 	StepName      string
 	WorkerID      string
 	Connection    string
-	Project       string
+	Namespace     string
 	Method        string
 	Route         string
 	Status        int
@@ -150,11 +153,11 @@ func (g *Gateway) Limits() Limits {
 
 // AuditRefusal writes the audit line of a request that a check before Do
 // refused, such as an identity check of the relay. Only the fields of
-// subject and project that the check read are set.
-func (g *Gateway) AuditRefusal(ctx context.Context, subject Subject, conn, project, method string, failure *Failure) {
+// subject and namespace that the check read are set.
+func (g *Gateway) AuditRefusal(ctx context.Context, subject Subject, conn, namespace, method string, failure *Failure) {
 	g.writeAudit(ctx, auditRecord{
 		RunID: subject.RunID, DAGName: subject.DAGName, StepName: subject.StepName, WorkerID: subject.WorkerID,
-		Connection: conn, Project: project, Method: method,
+		Connection: conn, Namespace: namespace, Method: method,
 		Status: failure.Reason.Status(), Reason: failure.Reason,
 	})
 }
@@ -197,7 +200,7 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answe
 	start := time.Now()
 	record := auditRecord{
 		RunID: req.RunID, DAGName: req.DAGName, StepName: req.StepName, WorkerID: req.WorkerID,
-		Connection: req.Connection.Name, Project: req.Connection.Workspace, Method: req.Method, started: start,
+		Connection: req.Connection.Name, Namespace: req.Connection.Workspace, Method: req.Method, started: start,
 	}
 	defer func() {
 		record.DurationMs = time.Since(start).Milliseconds()
@@ -253,7 +256,12 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answe
 		}
 	}
 	if req.Method == http.MethodPost && req.Connection.Model != nil {
-		if failure := checkModels(req.Connection.Name, req.Connection.Model.AllowedModels, body); failure != nil {
+		if failure := checkModels(req.Connection.Name, req.Connection.Model.AllowedModels, route, body); failure != nil {
+			return "", failure
+		}
+	}
+	if req.Admit != nil {
+		if failure := req.Admit(body); failure != nil {
 			return "", failure
 		}
 	}
@@ -271,10 +279,14 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answe
 		return "", failure
 	}
 
-	masker := newMasker(secretParts(key.Credential))
-	failure = g.roundTrip(ctx, callCtx, cancel, httpReq, masker, sink, &record)
+	// Gemini rejects a key with a 400 whose body names the cause.
+	var errorAnswer *prefixWriter
+	if req.Protocol == connection.ProtocolGeminiGenerateContent {
+		errorAnswer = &prefixWriter{limit: maxGeminiErrorBytes}
+	}
+	failure = g.roundTrip(ctx, callCtx, cancel, httpReq, newMasker(maskedSecrets(key.Credential)), sink, &record, errorAnswer)
 	switch {
-	case record.Status == http.StatusUnauthorized:
+	case record.Status == http.StatusUnauthorized, errorAnswer != nil && geminiKeyInvalid(errorAnswer.buf):
 		// A late 401 to a rotated key changes nothing: the broker compares the
 		// generation that the request read.
 		if err := g.keys.ModelKeyRejected(context.WithoutCancel(ctx), req.Connection, key.Generation); err != nil {
@@ -285,32 +297,45 @@ func (g *Gateway) Do(ctx context.Context, req Request, sink ResponseSink) (answe
 		answer = ReasonModelUnknown
 	case record.Status == http.StatusTooManyRequests:
 		answer = ReasonRateLimited
+	case record.Status >= http.StatusBadRequest:
+		answer = ReasonProviderError
 	}
 	return answer, failure
 }
 
-// secretParts returns what masking hides in an answer: the key, and the path
-// of each base URL past its origin, which can hold a secret (Spec 093,
-// "Binding"). A path that a preset publishes as its default is public, so
-// it stays.
-func secretParts(cred connection.ModelCredential) []string {
-	parts := []string{cred.Key}
-	for _, endpoint := range cred.Endpoints {
-		u, err := url.Parse(endpoint.BaseURL)
-		if err != nil || strings.Trim(u.Path, "/") == "" || connection.IsPresetPath(u.Path) {
-			continue
+// maskedSecrets returns what masking hides in an answer: the key, and the
+// path of each base URL and of the models URL past its origin, which can hold
+// a secret (Spec 093, "Binding"), as stored and decoded. A path that a preset
+// publishes as its default is public, so it stays. A path is masked with its
+// leading slash, and also without it when it has more than one segment: a
+// single segment alone can be a common word of an answer.
+func maskedSecrets(cred connection.ModelCredential) []string {
+	secrets := []string{cred.Key}
+	for _, escaped := range privatePaths(cred) {
+		spellings := []string{escaped}
+		// Paths compare without their outer slashes, which can be escaped.
+		if decoded, err := url.PathUnescape(escaped); err == nil {
+			if decoded = strings.Trim(decoded, "/"); decoded != escaped {
+				spellings = append(spellings, decoded)
+			}
 		}
-		parts = append(parts, strings.TrimSuffix(u.Path, "/"), strings.TrimSuffix(u.EscapedPath(), "/"))
+		for _, path := range spellings {
+			secrets = append(secrets, "/"+path)
+			if strings.Contains(escaped, "/") {
+				secrets = append(secrets, path)
+			}
+		}
 	}
-	return parts
+	return secrets
 }
 
 // roundTrip sends the call to the upstream and streams its response to the
 // sink, with each secret of masker masked in its headers and body. It does not
 // follow a redirect, and it takes no encoded answer, since masking reads the
 // bytes as sent: either is an upstream_error. It sets the status and the
-// number of response bytes in the audit record.
-func (g *Gateway) roundTrip(ctx, callCtx context.Context, cancel context.CancelFunc, httpReq *http.Request, masker *masker, sink ResponseSink, record *auditRecord) *Failure {
+// number of response bytes in the audit record. With errorAnswer, it also
+// writes there the masked body of an answer with an error status.
+func (g *Gateway) roundTrip(ctx, callCtx context.Context, cancel context.CancelFunc, httpReq *http.Request, masker *masker, sink ResponseSink, record *auditRecord, errorAnswer *prefixWriter) *Failure {
 	origin := httpReq.URL.Scheme + "://" + httpReq.URL.Host
 	resp, err := g.client.Do(httpReq)
 	if err != nil {
@@ -326,13 +351,16 @@ func (g *Gateway) roundTrip(ctx, callCtx context.Context, cancel context.CancelF
 	if encoded(resp.Header) {
 		return Fail(ReasonUpstreamError, "the provider answered with a content encoding other than identity, which the gateway does not take")
 	}
-	header := filterResponseHeaders(resp.Header)
-	masker.maskHeader(header)
+	header := masker.maskHeader(filterResponseHeaders(resp.Header))
 	if err := sink.Head(callCtx, resp.StatusCode, header); err != nil {
 		return g.classify(ctx, callCtx, origin, err)
 	}
 
-	total, failure := g.copyResponse(ctx, callCtx, cancel, origin, maskBody(resp.Body, masker), &firstByteSink{ResponseSink: sink, record: record})
+	body := maskBody(resp.Body, masker)
+	if errorAnswer != nil && resp.StatusCode >= http.StatusBadRequest {
+		body = io.TeeReader(body, errorAnswer)
+	}
+	total, failure := g.copyResponse(ctx, callCtx, cancel, origin, body, &firstByteSink{ResponseSink: sink, record: record})
 	record.ResponseBytes = total
 	return failure
 }
@@ -556,6 +584,8 @@ func setCredential(header http.Header, auth connection.Auth, key string) {
 	switch auth {
 	case connection.AuthXAPIKey:
 		header.Set("X-Api-Key", key)
+	case connection.AuthXGoogAPIKey:
+		header.Set("X-Goog-Api-Key", key)
 	case connection.AuthBearer:
 		header.Set("Authorization", "Bearer "+key)
 	}
@@ -583,7 +613,9 @@ func (g *Gateway) writeAudit(ctx context.Context, r auditRecord) {
 		{"step", r.StepName},
 		{"worker_id", r.WorkerID},
 		{"connection", r.Connection},
-		{"project", r.Project},
+		// The key keeps the name that Spec 094 and earlier releases log, which
+		// names a workspace while namespaces are off.
+		{"project", r.Namespace},
 		{"method", r.Method},
 		{"route", r.Route},
 		{"reason", string(r.Reason)},

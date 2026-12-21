@@ -2,7 +2,7 @@ steps:
   - name: review
     action: harness.run
     with:
-      provider: gemini
+      provider: cursor
       connection: anthropic-main
-      model: gemini-2.5-pro
+      model: claude-sonnet-4-6
       prompt: Review the change.

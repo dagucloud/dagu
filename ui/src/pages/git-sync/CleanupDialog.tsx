@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import ConfirmModal from '@/components/ui/confirm-dialog';
@@ -23,8 +23,8 @@ export function CleanupDialog({
   return (
     <I18nProps>
       <ConfirmModal
-        title="Cleanup Missing Items"
-        buttonText={isCleaningUp ? 'Cleaning up...' : 'Cleanup'}
+        title="Stop tracking missing files"
+        buttonText={isCleaningUp ? 'Stopping...' : 'Stop tracking'}
         visible={open}
         dismissModal={onCancel}
         onSubmit={onConfirm}

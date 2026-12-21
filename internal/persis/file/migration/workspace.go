@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package migration
@@ -25,22 +25,22 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/yamlutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectrecord"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespacerecord"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/goccy/go-yaml"
 	"golang.org/x/text/unicode/norm"
 )
 
-// maxNameLength is the most characters a project name holds.
+// maxNameLength is the most characters a namespace name holds.
 const maxNameLength = 64
 
 // fallbackName is the name made from a workspace name that has no letter or
-// digit to start a project name with.
+// digit to start a namespace name with.
 const fallbackName = "workspace"
 
 // scannedDAG is a DAG file in paths.dags_dir, read as v2 read it.
@@ -55,7 +55,7 @@ type scannedDAG struct {
 	// queue is the queue the DAG's runs wait in, "" for the DAG's own.
 	queue string
 	// workspace is the v2 workspace whose label the file's first document
-	// carries, or "" when the file is the default project's.
+	// carries, or "" when the file is the default namespace's.
 	workspace string
 	// label is the workspace label of the file's first document as written,
 	// such as "workspace=ops", or "" when it has none.
@@ -77,17 +77,17 @@ func (dag scannedDAG) unsure() bool {
 const workspaceLabel = "workspace"
 
 // workspaceMovePlanner returns the planner that makes each v2 workspace a
-// project and moves the state of the workspace's DAGs from the default
-// project into it. It registers each project, with the workspace's DAG files
-// as files that run in place, before it plans the moves. A project
+// namespace and moves the state of the workspace's DAGs from the default
+// namespace into it. It registers each namespace, with the workspace's DAG files
+// as files that run in place, before it plans the moves. A namespace
 // registered by an earlier attempt keeps its ID and name and gets the
 // records of the current files, so a resumed plan places state in the same
-// projects.
+// namespaces.
 //
 // It also records each DAG file in paths.dags_dir with an unsettled
 // workspace label. With workspaces, such a file does not load. Without
 // workspaces, it loads and is hidden from a caller whose role in the
-// default project is the Fallback grant alone, as v2 showed such a file to
+// default namespace is the Fallback grant alone, as v2 showed such a file to
 // no user limited to workspaces. Only v2's default access keys and
 // migration give a Fallback grant, so such a record changes nothing on an
 // install that never ran v2.
@@ -119,11 +119,11 @@ type workspacePlan struct {
 	workspaces []string
 	// dags are the DAG files in paths.dags_dir, sorted by path.
 	dags []scannedDAG
-	// names gives the name of each workspace's project.
+	// names gives the name of each workspace's namespace.
 	names map[string]string
 	// blocked and hidden hold, by path, the label of each file recorded for
 	// an unsettled workspace label: one of blocked does not load, and one of
-	// hidden loads hidden from users whose only role in the default project
+	// hidden loads hidden from users whose only role in the default namespace
 	// is the Fallback grant.
 	blocked, hidden map[string]string
 }
@@ -148,11 +148,11 @@ func planWorkspaces(ctx context.Context, cfg *config.Config) (workspacePlan, err
 		maps.Copy(nested, unsettledFiles(dags))
 		return workspacePlan{dags: dags, hidden: nested}, nil
 	}
-	registered, err := projectregistry.New(cfg.Paths.DataDir).List(ctx)
+	registered, err := namespaceregistry.New(cfg.Paths.DataDir).List(ctx)
 	if err != nil {
 		return workspacePlan{}, err
 	}
-	names, err := projectNames(cfg, workspaces, registered)
+	names, err := namespaceNames(cfg, workspaces, registered)
 	if err != nil {
 		return workspacePlan{}, err
 	}
@@ -163,7 +163,7 @@ func planWorkspaces(ctx context.Context, cfg *config.Config) (workspacePlan, err
 
 // unsettledFiles returns, by path, the label of each of dags whose workspace
 // label placed it in no v2 workspace, a label that names a migrated
-// project by its new name included.
+// namespace by its new name included.
 func unsettledFiles(dags []scannedDAG) map[string]string {
 	files := make(map[string]string)
 	for _, dag := range dags {
@@ -184,12 +184,12 @@ func recordUnsettled(
 	if err := held(); err != nil {
 		return err
 	}
-	if err := projectregistry.New(cfg.Paths.DataDir).RecordUnsettled(ctx, blocked, hidden); err != nil {
+	if err := namespaceregistry.New(cfg.Paths.DataDir).RecordUnsettled(ctx, blocked, hidden); err != nil {
 		return fmt.Errorf("record the DAG files with an unsettled workspace label: %w", err)
 	}
-	settle := "remove the workspace label from the file's first document, or move the file into <paths.projects_dir>/<project>/"
+	settle := "remove the workspace label from the file's first document, or move the file into <paths.namespaces_dir>/<namespace>/"
 	for _, path := range slices.Sorted(maps.Keys(blocked)) {
-		logger.Warn(ctx, "DAG file whose workspace label names no workspace that became a project does not load; "+
+		logger.Warn(ctx, "DAG file whose workspace label names no workspace that became a namespace does not load; "+
 			"to load it, "+settle,
 			tag.File(path), slog.String("label", blocked[path]))
 	}
@@ -197,8 +197,8 @@ func recordUnsettled(
 		if _, ok := blocked[path]; ok {
 			continue
 		}
-		logger.Warn(ctx, "DAG file whose workspace label placed it in no project is hidden from users whose only role in "+
-			"the default project is the viewer role v2 gave users limited to workspaces; to show it to them, "+settle,
+		logger.Warn(ctx, "DAG file whose workspace label placed it in no namespace is hidden from users whose only role in "+
+			"the default namespace is the viewer role v2 gave users limited to workspaces; to show it to them, "+settle,
 			tag.File(path), slog.String("label", hidden[path]))
 	}
 	return nil
@@ -208,7 +208,7 @@ func recordUnsettled(
 // paths.dags_dir that discovery leaves out: a file in a subdirectory while
 // discovery is not recursive, or in a hidden directory or one of
 // dag_discovery.skip_dirs. No DAG is listed or scheduled from such a file,
-// which migration places in no project, but a lookup by path still
+// which migration places in no namespace, but a lookup by path still
 // reaches it, as a dag.run step does. A link that discovery leaves out
 // counts as the file in the directory it leads to. The workspace base
 // configs, the skills, and the other DAG roots are no such files.
@@ -265,7 +265,7 @@ func unlistedLabels(cfg *config.Config) (map[string]string, error) {
 	}
 	walkRoot := resolve(root)
 	otherRoots := make(map[string]bool)
-	for _, dir := range []string{cfg.Paths.ProjectsDir, cfg.Paths.AltDAGsDir} {
+	for _, dir := range []string{cfg.Paths.NamespacesDir, cfg.Paths.AltDAGsDir} {
 		if dir != "" {
 			otherRoots[planKey(resolve(dir))] = true
 		}
@@ -365,17 +365,24 @@ func unlistedLabels(cfg *config.Config) (map[string]string, error) {
 	return labels, err
 }
 
-// v2Workspaces returns the names of the v2 workspaces, sorted.
+// v2Workspaces returns the names of the v2 workspaces, sorted, and none
+// when their directory cannot be read.
 func v2Workspaces(ctx context.Context, cfg *config.Config) ([]string, error) {
 	if cfg.Paths.WorkspacesDir == "" {
 		return nil, nil
 	}
+	var list []*workspace.Workspace
 	store, err := persisfile.NewServerStores(cfg).WorkspaceStore()
-	if err != nil {
-		return nil, fmt.Errorf("read the workspaces: %w", err)
+	if err == nil {
+		list, err = store.List(ctx)
 	}
-	list, err := store.List(ctx)
-	if err != nil {
+	switch {
+	case errors.Is(err, fs.ErrPermission):
+		// v2 ran as this user, so it could not read them either.
+		logger.Warn(ctx, "Migrating without the v2 workspaces, whose directory cannot be read",
+			tag.Dir(cfg.Paths.WorkspacesDir), tag.Error(err))
+		return nil, nil
+	case err != nil:
 		return nil, fmt.Errorf("read the workspaces: %w", err)
 	}
 	names := make([]string, 0, len(list))
@@ -431,7 +438,7 @@ func scanDAGs(ctx context.Context, cfg *config.Config, workspaces []string) ([]s
 		if err != nil {
 			// A file that does not build still goes where its label
 			// placed it on v2, so fixing it shows it to no one v2 hid it
-			// from: a workspace's file runs in place as its project's,
+			// from: a workspace's file runs in place as its namespace's,
 			// and any other label is recorded. Its name's runs go by
 			// their own labels; see planWorkspaceMoves.
 			raw := readRawDAG(file.ResolvedPath)
@@ -590,20 +597,20 @@ func rawLabels(raw any) [][2]string {
 	return labels
 }
 
-// registerWorkspaces registers the project of plan for each workspace, with
+// registerWorkspaces registers the namespace of plan for each workspace, with
 // the records of its DAGs and files, makes its DAG directory where it can, and
 // records it in each of its state directories.
 func registerWorkspaces(ctx context.Context, cfg *config.Config, plan workspacePlan) error {
-	registry := projectregistry.New(cfg.Paths.DataDir)
+	registry := namespaceregistry.New(cfg.Paths.DataDir)
 	fileOwner := fileStateOwners(plan.dags)
 	for _, ws := range plan.workspaces {
-		in := project.CreateInput{Name: plan.names[ws], DisplayName: ws, MigratedFrom: ws}
+		in := namespace.CreateInput{Name: plan.names[ws], DisplayName: ws, MigratedFrom: ws}
 		for _, dag := range plan.dags {
 			if dag.workspace != ws {
 				continue
 			}
 			in.InPlaceFiles = append(in.InPlaceFiles, dag.path)
-			// v2's webhook URL of the file name reaches the project that
+			// v2's webhook URL of the file name reaches the namespace that
 			// gets its webhook.
 			if fileOwner[planKey(dag.fileName)] == ws && !slices.Contains(in.MigratedDAGs, dag.fileName) {
 				in.MigratedDAGs = append(in.MigratedDAGs, dag.fileName)
@@ -611,23 +618,23 @@ func registerWorkspaces(ctx context.Context, cfg *config.Config, plan workspaceP
 		}
 		p, err := registry.RegisterMigrated(ctx, in)
 		if err != nil {
-			return fmt.Errorf("register workspace %s as project %s: %w", ws, in.Name, err)
+			return fmt.Errorf("register workspace %s as namespace %s: %w", ws, in.Name, err)
 		}
-		paths, err := cfg.ProjectPaths(p.Name)
+		paths, err := cfg.NamespacePaths(p.Name)
 		if err != nil {
 			return err
 		}
-		// As a created project does, it gets its DAG directory, so DAGs can
+		// As a created namespace does, it gets its DAG directory, so DAGs can
 		// be added to it and it is not missing without a file in place. Its
 		// files run in place without it, so a directory that cannot be made
 		// does not stop the upgrade.
 		if err := fileutil.MkdirAll(paths.DAGsDir, dirPerm); err != nil {
-			logger.Warn(ctx, "Could not make the DAG directory of a project made from a workspace; "+
+			logger.Warn(ctx, "Could not make the DAG directory of a namespace made from a workspace; "+
 				"its files still run in place, and DAGs can be added to it once the directory exists",
 				tag.Name(p.Name), tag.Dir(paths.DAGsDir), tag.Error(err))
 		}
 		for _, dir := range paths.RecordDirs {
-			if err := projectrecord.Write(dir, projectrecord.Record{ID: p.ID, Name: p.Name}); err != nil {
+			if err := namespacerecord.Write(dir, namespacerecord.Record{ID: p.ID, Name: p.Name}); err != nil {
 				return err
 			}
 		}
@@ -635,14 +642,14 @@ func registerWorkspaces(ctx context.Context, cfg *config.Config, plan workspaceP
 	return nil
 }
 
-// projectNames returns the name of each workspace's project: the one an
+// namespaceNames returns the name of each workspace's namespace: the one an
 // earlier attempt registered, else the workspace name when it keeps the name
 // rules and is free, else a valid name made from it, with a number added
 // while that is taken. Workspaces whose names are valid as they are choose
 // first, so a renamed workspace never takes another one's name.
-func projectNames(cfg *config.Config, workspaces []string, registered []project.Project) (map[string]string, error) {
+func namespaceNames(cfg *config.Config, workspaces []string, registered []namespace.Namespace) (map[string]string, error) {
 	names := make(map[string]string, len(workspaces))
-	taken := map[string]bool{project.DefaultName: true}
+	taken := map[string]bool{namespace.DefaultName: true}
 	for _, p := range registered {
 		taken[strings.ToLower(p.Name)] = true
 		if p.MigratedFrom != "" {
@@ -650,16 +657,16 @@ func projectNames(cfg *config.Config, workspaces []string, registered []project.
 		}
 	}
 	free := func(name string) (bool, error) {
-		if project.ValidateName(name) != nil || taken[strings.ToLower(name)] {
+		if namespace.ValidateName(name) != nil || taken[strings.ToLower(name)] {
 			return false, nil
 		}
-		// A state directory of the name may record a deleted project.
-		paths, err := cfg.ProjectPaths(name)
+		// A state directory of the name may record a deleted namespace.
+		paths, err := cfg.NamespacePaths(name)
 		if err != nil {
 			return false, err
 		}
 		for _, dir := range paths.RecordDirs {
-			if _, err := projectrecord.Read(dir); !errors.Is(err, fs.ErrNotExist) {
+			if _, err := namespacerecord.Read(dir); !errors.Is(err, fs.ErrNotExist) {
 				return false, err
 			}
 		}
@@ -704,7 +711,7 @@ func projectNames(cfg *config.Config, workspaces []string, registered []project.
 	return names, nil
 }
 
-// nameFrom makes a project name from a workspace name: it drops the
+// nameFrom makes a namespace name from a workspace name: it drops the
 // characters a name cannot start with, turns every other character a name
 // cannot hold into '-', and keeps the first maxNameLength characters. The
 // result may still be reserved or a Windows device name.

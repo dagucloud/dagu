@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package secret
@@ -23,10 +23,10 @@ func NewReferenceResolver(store Store, workspace string) *ReferenceResolver {
 	}
 }
 
-// NewProjectReferenceResolver returns a resolver of refs among the secrets
-// of the project whose store it is given. It never reads a workspace's
+// NewNamespaceReferenceResolver returns a resolver of refs among the secrets
+// of the namespace whose store it is given. It never reads a workspace's
 // secrets.
-func NewProjectReferenceResolver(store Store) *ReferenceResolver {
+func NewNamespaceReferenceResolver(store Store) *ReferenceResolver {
 	return NewReferenceResolver(store, GlobalWorkspace)
 }
 

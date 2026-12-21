@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api_test
@@ -187,6 +187,52 @@ func TestNestedApprovalResumesAncestors(t *testing.T) {
 	})
 	require.Equal(t, ir.Succeeded, rootStatus.Status)
 	require.Equal(t, ir.NodeSucceeded, requireNodeByName(t, rootStatus, "after-report").Status)
+}
+
+// Runs that wait for an approval started before their DAGs were disabled, so
+// the approval still resumes the run it is in and every ancestor.
+func TestApprovalResumesDisabledChildren(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+	dagsDir := server.Config.Paths.DAGsDir
+	specs := map[string]string{
+		"disabled_mid": `steps:
+  - name: call-leaf
+    call: disabled_leaf
+`,
+		"disabled_leaf": `steps:
+  - name: gate
+    run: "exit 0"
+    approval:
+      prompt: "Approve gate"
+  - name: after
+    depends: [gate]
+    run: "exit 0"
+`,
+	}
+	for name, spec := range specs {
+		server.CreateDAGFile(t, dagsDir, name, []byte(spec))
+	}
+	root := startChildResumeDAG(t, server, "disabled_root", `steps:
+  - name: call-mid
+    call: disabled_mid
+`)
+	midID := waitForRootCallWaiting(t, server, root, "call-mid")
+	leafID := waitForSubRunCallWaiting(t, server, root, midID, "call-leaf")
+	waitForSubRunGateWaiting(t, server, root, leafID, "gate")
+	for name, spec := range specs {
+		server.CreateDAGFile(t, dagsDir, name, []byte("disabled: true\n"+spec))
+	}
+
+	require.True(t, approveSubRunStep(t, server, root, leafID, "gate").Resumed)
+	rootStatus := waitForStoredDAGRunStatus(t, server, root.Name, root.ID, 20*time.Second, func(status *ir.DAGRunStatus) bool {
+		return !status.Status.IsActive()
+	})
+	require.Equal(t, ir.Succeeded, rootStatus.Status)
+	leaf := waitForStoredSubDAGRunStatus(t, server, root, leafID, 20*time.Second, func(status *ir.DAGRunStatus) bool {
+		return !status.Status.IsActive()
+	})
+	require.Equal(t, ir.NodeSucceeded, requireNodeByName(t, leaf, "after").Status)
 }
 
 // Rejecting a gate two calls deep ends every waiting ancestor instead of

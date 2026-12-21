@@ -1,13 +1,15 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package mcpprobe checks whether an MCP server answers a static mcp
-// connection's credential (Spec 095 Connection Status). A probe sends at
-// most three requests of the streamable HTTP transport, each on its own
-// HTTP/1.1 connection to the stored URL:
+// connection's credential (Spec 095 Connection Status), and lists its
+// tools for the connection's catalog (Spec 107 Tool Catalog). A probe
+// sends at most three requests of the streamable HTTP transport, and a
+// listing one more tools/list per page, each on its own HTTP/1.1
+// connection to the stored URL:
 //
-//	initialize -> notifications/initialized -> tools/list
-//	     '-- any failure, a 401 included, ends the probe here
+//	initialize -> notifications/initialized -> tools/list [-> tools/list ...]
+//	     '-- any failure, a 401 included, ends the probe or listing here
 //
 // It trusts nothing that the server returns. It follows no redirect,
 // reads every response through a cap, takes from a response only the one
@@ -53,6 +55,13 @@ const (
 	requestTimeout = 10 * time.Second
 	// probeTimeout bounds a whole probe.
 	probeTimeout = 20 * time.Second
+	// listBodyBytes and listRequestTimeout bound each response of a
+	// listing, server-sent events included, before it is decoded.
+	listBodyBytes      = 8 << 20
+	listRequestTimeout = 30 * time.Second
+	// maxListPages bounds the pages of one listing, so a server that pages
+	// without end cannot hold it.
+	maxListPages = 1000
 )
 
 // Request bodies and JSON-RPC IDs. The IDs are compared as raw JSON.
@@ -72,6 +81,12 @@ const (
 
 // supportedVersions are the versions a server may answer initialize with.
 var supportedVersions = []string{protocolVersion, "2025-06-18", "2025-03-26", "2024-11-05"}
+
+// ErrAddressRefused is the error, or wraps it, that a dial of WithDial
+// returns to refuse the address of a server. A probe or a listing then ends
+// as AddressRefused, and a request of Transport fails with an error that
+// wraps it.
+var ErrAddressRefused = errors.New("the server's address is refused")
 
 var (
 	// errTooLarge ends a read past a cap.
@@ -99,26 +114,37 @@ const (
 	Rejected
 	// NotMCP: the server broke the protocol.
 	NotMCP
+	// TooLarge: an answer was over its cap, or a listing over its pages.
 	TooLarge
+	// InsufficientScope: the server answered 403 with a Bearer challenge
+	// whose error is insufficient_scope. Result.Scope holds its scope.
+	InsufficientScope
+	// AddressRefused: the dial of WithDial refused the server's address.
+	AddressRefused
 )
 
 // reasons are the texts of the outcomes but HTTPStatus.
 var reasons = map[Outcome]string{
-	Unreachable: "the server could not be reached",
-	TLSFailure:  "the TLS handshake with the server failed",
-	Timeout:     "the server did not answer in time",
-	Redirect:    "the server answered with a redirect, which is not followed",
-	Rejected:    "the server rejected the credential (401)",
-	NotMCP:      "the server did not answer as an MCP server",
-	TooLarge:    "the server's answer was too large",
+	Unreachable:       "the server could not be reached",
+	TLSFailure:        "the TLS handshake with the server failed",
+	Timeout:           "the server did not answer in time",
+	Redirect:          "the server answered with a redirect, which is not followed",
+	Rejected:          "the server rejected the credential (401)",
+	NotMCP:            "the server did not answer as an MCP server",
+	TooLarge:          "the server's answer was too large",
+	InsufficientScope: "the server answered HTTP 403 with insufficient_scope",
+	AddressRefused:    "the server's address is one that this process does not dial",
 }
 
 // Result is the result of a probe. It holds nothing the server chose but
-// a status code.
+// a status code and the scope of an insufficient_scope challenge, which a
+// caller removes its stored values from before showing it.
 type Result struct {
 	Outcome Outcome
 	// Status is the HTTP status of HTTPStatus, or 0.
 	Status int
+	// Scope is the scope of InsufficientScope, or empty.
+	Scope string
 }
 
 // Reason returns what the result says about the server, or "" for OK.
@@ -133,9 +159,12 @@ func (r Result) Reason() string {
 type Client struct {
 	roots *x509.CertPool
 	// The fields below replace the defaults in tests.
-	dial           func(ctx context.Context, network, addr string) (net.Conn, error)
-	requestTimeout time.Duration
-	probeTimeout   time.Duration
+	dial               func(ctx context.Context, network, addr string) (net.Conn, error)
+	requestTimeout     time.Duration
+	probeTimeout       time.Duration
+	listRequestTimeout time.Duration
+	// plainHTTP lets the client send to an http URL too.
+	plainHTTP bool
 }
 
 // New returns a client that verifies servers with roots, or with the
@@ -145,11 +174,34 @@ type Client struct {
 // server sends before the request (see gatedConn).
 func New(roots *x509.CertPool) *Client {
 	return &Client{
-		roots:          roots,
-		dial:           (&net.Dialer{}).DialContext,
-		requestTimeout: requestTimeout,
-		probeTimeout:   probeTimeout,
+		roots:              roots,
+		dial:               (&net.Dialer{}).DialContext,
+		requestTimeout:     requestTimeout,
+		probeTimeout:       probeTimeout,
+		listRequestTimeout: listRequestTimeout,
 	}
+}
+
+// WithDial returns a copy of c that opens each connection to a server with
+// dial, such as one that refuses some addresses.
+func (c *Client) WithDial(dial func(ctx context.Context, network, addr string) (net.Conn, error)) *Client {
+	out := *c
+	out.dial = dial
+	return &out
+}
+
+// WithPlainHTTP returns a copy of c that also sends to an http URL,
+// unencrypted, as an inline entry of mcp_servers may name one (Spec 090
+// "MCP servers"). A static connection's resource is always HTTPS.
+func (c *Client) WithPlainHTTP() *Client {
+	out := *c
+	out.plainHTTP = true
+	return &out
+}
+
+// takes reports whether c sends to target.
+func (c *Client) takes(target *url.URL) bool {
+	return target.Hostname() != "" && (target.Scheme == "https" || c.plainHTTP && target.Scheme == "http")
 }
 
 // Probe asks the server at cred.Resource, with cred's values, to list its
@@ -160,21 +212,81 @@ func New(roots *x509.CertPool) *Client {
 func (c *Client) Probe(ctx context.Context, cred connection.StaticCredential, current func(context.Context) error) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.probeTimeout)
 	defer cancel()
-	target, err := url.Parse(cred.Resource)
-	if err != nil || target.Scheme != "https" || target.Hostname() == "" {
+	s, ok := c.open(cred, maxBodyBytes, c.requestTimeout)
+	if !ok {
 		return Result{Outcome: Unreachable}, nil
 	}
-	transport := c.transport()
-	defer transport.CloseIdleConnections()
-	s := &session{
-		c: c, target: target, header: credentialHeader(cred),
+	defer s.close()
+	return s.run(ctx, current, s.initialize, s.initialized, s.listTools)
+}
+
+// List lists the tools of the server at cred.Resource with cred's values,
+// as Probe does, and then asks for each further page. It passes the tools
+// of each page, as the server wrote each one, to page. Each response is
+// read up to 8 MiB and 30 seconds before it is decoded; a larger one, or a
+// listing of more than 1,000 pages, ends as TooLarge. ctx bounds the whole
+// listing. current is called as Probe calls it, and an error of current
+// or page ends the listing and is returned. Every other ending is a
+// Result.
+func (c *Client) List(ctx context.Context, cred connection.StaticCredential, current func(context.Context) error, page func([]json.RawMessage) error) (Result, error) {
+	s, ok := c.open(cred, listBodyBytes, c.listRequestTimeout)
+	if !ok {
+		return Result{Outcome: Unreachable}, nil
+	}
+	defer s.close()
+	if r, err := s.run(ctx, current, s.initialize, s.initialized); r.Outcome != OK || err != nil {
+		return r, err
+	}
+	cursor := ""
+	for n := 1; ; n++ {
+		if n > maxListPages {
+			return Result{Outcome: TooLarge}, nil
+		}
+		var tools []json.RawMessage
+		var next string
+		r, err := s.run(ctx, current, func(ctx context.Context) Result {
+			var r Result
+			// ID 1 is initialize's.
+			tools, next, r = s.listPage(ctx, strconv.Itoa(n+1), cursor)
+			return r
+		})
+		if r.Outcome != OK || err != nil {
+			return r, err
+		}
+		if err := page(tools); err != nil {
+			return Result{}, err
+		}
+		if next == "" {
+			return Result{}, nil
+		}
+		cursor = next
+	}
+}
+
+// open returns the session of one probe or listing of cred, whose
+// responses are read up to bodyLimit bytes and timeout each. It reports
+// false for a URL that c does not send to.
+func (c *Client) open(cred connection.StaticCredential, bodyLimit int64, timeout time.Duration) (*session, bool) {
+	target, err := url.Parse(cred.Resource)
+	if err != nil || !c.takes(target) {
+		return nil, false
+	}
+	transport := c.transport(timeout)
+	return &session{
+		target: target, header: credentialHeader(cred),
+		bodyLimit: bodyLimit, requestTimeout: timeout, transport: transport,
 		client: &http.Client{
 			Transport: transport,
 			// A 3xx is answered as Redirect, never followed.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-	}
-	for _, step := range []func(context.Context) Result{s.initialize, s.initialized, s.listTools} {
+	}, true
+}
+
+// run sends steps in order until one fails. Before each it calls current,
+// whose error ends the run.
+func (s *session) run(ctx context.Context, current func(context.Context) error, steps ...func(context.Context) Result) (Result, error) {
+	for _, step := range steps {
 		if ctx.Err() != nil {
 			return Result{Outcome: Timeout}, nil
 		}
@@ -190,29 +302,56 @@ func (c *Client) Probe(ctx context.Context, cred connection.StaticCredential, cu
 	return Result{}, nil
 }
 
-// transport returns the HTTP/1.1 transport of one probe: one request per
-// connection, no proxy, no compression, and no HTTP/2, also not through
-// ALPN.
-func (c *Client) transport() *http.Transport {
-	return &http.Transport{
-		DialTLSContext:         c.dialTLS,
+func (s *session) close() { s.transport.CloseIdleConnections() }
+
+// transport returns the HTTP/1.1 transport of one probe or listing: one
+// request per connection, no proxy, no compression, and no HTTP/2, also
+// not through ALPN. timeout bounds each dial and response header.
+func (c *Client) transport(timeout time.Duration) *http.Transport {
+	t := &http.Transport{
+		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return c.dialTLS(ctx, network, addr, timeout)
+		},
 		DisableKeepAlives:      true,
 		DisableCompression:     true,
 		ForceAttemptHTTP2:      false,
 		TLSNextProto:           map[string]func(string, *tls.Conn) http.RoundTripper{},
 		MaxResponseHeaderBytes: maxHeaderBytes,
-		ResponseHeaderTimeout:  c.requestTimeout,
+		ResponseHeaderTimeout:  timeout,
 		// TLSHandshakeTimeout does not apply: dialTLS bounds its handshake.
 	}
+	if c.plainHTTP {
+		t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return c.dialPlain(ctx, network, addr, timeout)
+		}
+	}
+	return t
+}
+
+// dialPlain dials addr for an http URL. The connection it returns holds
+// back reads until the first write, as one of dialTLS does.
+func (c *Client) dialPlain(ctx context.Context, network, addr string, timeout time.Duration) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	raw, err := c.dial(ctx, network, addr)
+	switch {
+	case err == nil:
+		return newGatedConn(raw, raw), nil
+	case errors.Is(err, ErrAddressRefused):
+		return nil, ErrAddressRefused
+	case ctx.Err() != nil:
+		return nil, context.DeadlineExceeded
+	}
+	return nil, errDial
 }
 
 // dialTLS dials addr and completes a TLS handshake that verifies the
 // server as the transport's default configuration does, offering only
 // HTTP/1.1. The connection it returns holds back reads until the first
 // write.
-func (c *Client) dialTLS(ctx context.Context, network, addr string) (net.Conn, error) {
+func (c *Client) dialTLS(ctx context.Context, network, addr string, timeout time.Duration) (net.Conn, error) {
 	// The transport detaches a dial from the request's deadline.
-	ctx, cancel := context.WithTimeout(ctx, c.requestTimeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -220,6 +359,9 @@ func (c *Client) dialTLS(ctx context.Context, network, addr string) (net.Conn, e
 	}
 	raw, err := c.dial(ctx, network, addr)
 	if err != nil {
+		if errors.Is(err, ErrAddressRefused) {
+			return nil, ErrAddressRefused
+		}
 		if ctx.Err() != nil {
 			return nil, context.DeadlineExceeded
 		}
@@ -253,12 +395,15 @@ func credentialHeader(cred connection.StaticCredential) http.Header {
 	return h
 }
 
-// session is one probe's requests to one server.
+// session is one probe's or listing's requests to one server.
 type session struct {
-	c      *Client
-	client *http.Client
-	target *url.URL
-	header http.Header
+	client    *http.Client
+	transport *http.Transport
+	target    *url.URL
+	header    http.Header
+	// bodyLimit and requestTimeout bound each response.
+	bodyLimit      int64
+	requestTimeout time.Duration
 }
 
 func (s *session) initialize(ctx context.Context) Result {
@@ -300,31 +445,56 @@ func (s *session) initialized(ctx context.Context) Result {
 }
 
 func (s *session) listTools(ctx context.Context) Result {
-	result, _, r := s.send(ctx, []byte(toolsList), toolsListID)
-	if r.Outcome != OK {
-		return r
-	}
-	var res struct {
-		Tools *[]struct {
-			Name *string `json:"name"`
-		} `json:"tools"`
-	}
-	if json.Unmarshal(result, &res) != nil || res.Tools == nil {
-		return Result{Outcome: NotMCP}
-	}
-	for _, tool := range *res.Tools {
-		if tool.Name == nil || *tool.Name == "" {
-			return Result{Outcome: NotMCP}
+	_, _, r := s.listPage(ctx, toolsListID, "")
+	return r
+}
+
+// listPage asks with id for the page of tools after cursor, or for the
+// first page when cursor is empty, and returns its tools and the cursor
+// of the next page, which is empty after the last. Each tool has a name.
+func (s *session) listPage(ctx context.Context, id, cursor string) ([]json.RawMessage, string, Result) {
+	body := []byte(toolsList)
+	if id != toolsListID || cursor != "" {
+		req := map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id), "method": "tools/list"}
+		if cursor != "" {
+			req["params"] = map[string]string{"cursor": cursor}
+		}
+		var err error
+		if body, err = json.Marshal(req); err != nil {
+			return nil, "", Result{Outcome: Unreachable}
 		}
 	}
-	return Result{}
+	result, _, r := s.send(ctx, body, id)
+	if r.Outcome != OK {
+		return nil, "", r
+	}
+	var res struct {
+		Tools      *[]json.RawMessage `json:"tools"`
+		NextCursor *string            `json:"nextCursor"`
+	}
+	if json.Unmarshal(result, &res) != nil || res.Tools == nil {
+		return nil, "", Result{Outcome: NotMCP}
+	}
+	for _, raw := range *res.Tools {
+		var tool struct {
+			Name *string `json:"name"`
+		}
+		if json.Unmarshal(raw, &tool) != nil || tool.Name == nil || *tool.Name == "" {
+			return nil, "", Result{Outcome: NotMCP}
+		}
+	}
+	next := ""
+	if res.NextCursor != nil {
+		next = *res.NextCursor
+	}
+	return *res.Tools, next, Result{}
 }
 
 // send posts body. For a request, whose id is not empty, it returns the
 // result of the answer with that id and the response's headers; a
 // notification needs only a 202, as the transport requires.
 func (s *session) send(ctx context.Context, body []byte, id string) (json.RawMessage, http.Header, Result) {
-	ctx, cancel := context.WithTimeout(ctx, s.c.requestTimeout)
+	ctx, cancel := context.WithTimeout(ctx, s.requestTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.target.String(), bytes.NewReader(body))
 	if err != nil {
@@ -348,6 +518,11 @@ func (s *session) send(ctx context.Context, body []byte, id string) (json.RawMes
 	switch code := resp.StatusCode; {
 	case code == http.StatusUnauthorized:
 		return nil, nil, Result{Outcome: Rejected}
+	case code == http.StatusForbidden:
+		if scope, ok := ChallengeScope(resp.Header); ok {
+			return nil, nil, Result{Outcome: InsufficientScope, Scope: scope}
+		}
+		return nil, nil, Result{Outcome: HTTPStatus, Status: code}
 	case 300 <= code && code < 400:
 		return nil, nil, Result{Outcome: Redirect}
 	case code < 200 || code >= 300:
@@ -357,7 +532,7 @@ func (s *session) send(ctx context.Context, body []byte, id string) (json.RawMes
 	case id == "":
 		return nil, nil, Result{}
 	}
-	capped := &capReader{r: resp.Body, left: maxBodyBytes}
+	capped := &capReader{r: resp.Body, left: s.bodyLimit}
 	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	var result json.RawMessage
 	var r Result
@@ -396,7 +571,7 @@ func readJSON(body *capReader, id string) (json.RawMessage, Result) {
 // the cap included.
 func readEvents(body *capReader, id string) (json.RawMessage, Result) {
 	scanner := bufio.NewScanner(body)
-	scanner.Buffer(make([]byte, 0, 4<<10), maxBodyBytes+1)
+	scanner.Buffer(make([]byte, 0, 4<<10), int(body.left)+1)
 	scanner.Split(lineSplitter())
 	var data bytes.Buffer
 	event := ""
@@ -493,6 +668,8 @@ func failure(ctx context.Context, err error) Result {
 		// net/http gives this limit no type of its own.
 		err != nil && strings.Contains(err.Error(), "server response headers exceeded"):
 		return Result{Outcome: TooLarge}
+	case errors.Is(err, ErrAddressRefused):
+		return Result{Outcome: AddressRefused}
 	case errors.Is(err, errTLS):
 		return Result{Outcome: TLSFailure}
 	case ctx.Err() != nil, errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():
@@ -591,4 +768,91 @@ func (c *capReader) Read(p []byte) (int, error) {
 		c.err = err
 	}
 	return n, err
+}
+
+// ChallengeScope returns the scope of a Bearer challenge in h whose
+// error is insufficient_scope.
+func ChallengeScope(h http.Header) (string, bool) {
+	for _, value := range h.Values("WWW-Authenticate") {
+		for _, c := range parseChallenges(value) {
+			if strings.EqualFold(c.scheme, "Bearer") && c.params["error"] == "insufficient_scope" {
+				return c.params["scope"], true
+			}
+		}
+	}
+	return "", false
+}
+
+// challenge is one challenge of a WWW-Authenticate header: its scheme and
+// its auth-params, by lowercase name, with quoted values decoded.
+type challenge struct {
+	scheme string
+	params map[string]string
+}
+
+// parseChallenges reads the challenges of one WWW-Authenticate value (RFC
+// 7235): a scheme, then auth-params separated by commas, each a token, "=",
+// and a token or quoted string, with optional whitespace around "=". A
+// token that no "=" follows starts the next challenge.
+func parseChallenges(v string) []challenge {
+	var out []challenge
+	i := 0
+	skip := func(chars string) {
+		for i < len(v) && strings.IndexByte(chars, v[i]) >= 0 {
+			i++
+		}
+	}
+	token := func() string {
+		start := i
+		for i < len(v) && strings.IndexByte(" \t,=\"", v[i]) < 0 {
+			i++
+		}
+		return v[start:i]
+	}
+	for i < len(v) {
+		skip(" \t,")
+		name := token()
+		if name == "" {
+			if i < len(v) {
+				i++
+			}
+			continue
+		}
+		skip(" \t")
+		if i >= len(v) || v[i] != '=' {
+			out = append(out, challenge{scheme: name, params: map[string]string{}})
+			continue
+		}
+		i++
+		skip(" \t")
+		var value string
+		if i < len(v) && v[i] == '"' {
+			value = quoted(v, &i)
+		} else {
+			value = token()
+		}
+		if len(out) > 0 {
+			out[len(out)-1].params[strings.ToLower(name)] = value
+		}
+	}
+	return out
+}
+
+// quoted reads the quoted string that starts at v[*i], decoding each
+// quoted-pair, and moves *i past its closing quote.
+func quoted(v string, i *int) string {
+	var b strings.Builder
+	for *i++; *i < len(v); *i++ {
+		switch c := v[*i]; {
+		case c == '\\' && *i+1 < len(v):
+			*i++
+			b.WriteByte(v[*i])
+		case c == '"':
+			*i++
+			return b.String()
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }

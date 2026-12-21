@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store_test
@@ -562,7 +562,7 @@ func TestInventoryStore_ImportStoppedPartway(t *testing.T) {
 }
 
 // A record written by a newer Dagu may hold fields this one does not know.
-// Reading or changing the project would drop them, so both are refused.
+// Reading or changing the namespace would drop them, so both are refused.
 func TestInventoryStore_NewerSchemaRefused(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

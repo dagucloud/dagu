@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package connection_test
@@ -63,7 +63,7 @@ func TestPresetEndpoints(t *testing.T) {
 			{"UnknownProtocol", "custom", endpoints{"gemini": {BaseURL: "https://example.com", Auth: connection.AuthBearer}}, `does not serve protocol "gemini"`},
 			{"CustomWithoutProtocols", "custom", nil, "a custom connection needs protocols"},
 			{"NoDefaultBaseURL", "vllm", nil, `needs a base URL, which preset "vllm" does not give`},
-			{"CustomWithoutAuth", "custom", endpoints{connection.ProtocolOpenAIChat: {BaseURL: "https://example.com/v1"}}, "auth must be x-api-key or bearer"},
+			{"CustomWithoutAuth", "custom", endpoints{connection.ProtocolOpenAIChat: {BaseURL: "https://example.com/v1"}}, "auth must be x-api-key, x-goog-api-key, or bearer"},
 			{"HTTPOnCloudPreset", "anthropic", endpoints{connection.ProtocolAnthropicMessages: {BaseURL: "http://api.anthropic.com"}}, "the scheme http is valid only for a local model and for custom"},
 			{"UserInfo", "anthropic", endpoints{connection.ProtocolAnthropicMessages: {BaseURL: "https://user:pass@api.anthropic.com"}}, "must not have user information"},
 			{"Query", "anthropic", endpoints{connection.ProtocolAnthropicMessages: {BaseURL: "https://api.anthropic.com/v1?token=secret-value"}}, "https://api.anthropic.com must not have a query"},
@@ -117,7 +117,14 @@ func TestModelConnectionValidate(t *testing.T) {
 		}, valid: true},
 		{name: "NoneOnCloudPreset", modify: func(c *connection.Connection) { c.Grant = connection.GrantNone }},
 		{name: "OAuthGrant", modify: func(c *connection.Connection) { c.Grant = connection.GrantAuthorizationCode }},
-		{name: "App", modify: func(c *connection.Connection) { c.App = "app-1" }},
+		{name: "SharedKey", modify: func(c *connection.Connection) { c.App = "app-1" }, valid: true},
+		{name: "SharedKeyNone", modify: func(c *connection.Connection) {
+			c.App, c.Grant = "app-1", connection.GrantNone
+			c.Model.Preset = "ollama"
+			c.Model.Protocols = map[connection.Protocol]connection.ModelProtocol{
+				connection.ProtocolOpenAIChat: {Origin: "http://localhost:11434", Auth: connection.AuthBearer},
+			}
+		}},
 		{name: "Services", modify: func(c *connection.Connection) {
 			c.Services = []connection.Service{{Name: "gmail", Access: connection.AccessRead}}
 		}},
@@ -130,6 +137,20 @@ func TestModelConnectionValidate(t *testing.T) {
 		{name: "UnknownPreset", modify: func(c *connection.Connection) { c.Model.Preset = "acme" }},
 		{name: "UnknownAuth", modify: func(c *connection.Connection) {
 			c.Model.Protocols[connection.ProtocolAnthropicMessages] = connection.ModelProtocol{Origin: "https://api.anthropic.com", Auth: "basic"}
+		}},
+		{name: "GeminiAPI", modify: func(c *connection.Connection) {
+			c.Model.Preset = "google-gemini"
+			c.Model.Protocols = map[connection.Protocol]connection.ModelProtocol{
+				connection.ProtocolGeminiGenerateContent: {Origin: "https://generativelanguage.googleapis.com", Auth: connection.AuthXGoogAPIKey},
+			}
+		}, valid: true},
+		// Dagu reads no models list in the form of the Gemini API.
+		{name: "GeminiModelsURL", modify: func(c *connection.Connection) {
+			c.Model.Preset = "custom"
+			c.Model.Protocols = map[connection.Protocol]connection.ModelProtocol{
+				connection.ProtocolGeminiGenerateContent: {Origin: "https://gemini.example.com", Auth: connection.AuthXGoogAPIKey},
+			}
+			c.Model.CustomModels = &connection.CustomModels{Protocol: connection.ProtocolGeminiGenerateContent, Origin: "https://gemini.example.com"}
 		}},
 		{name: "EmptyModelID", modify: func(c *connection.Connection) { c.Model.AllowedModels = []string{""} }},
 		{name: "LongModelID", modify: func(c *connection.Connection) { c.Model.AllowedModels = []string{strings.Repeat("m", 257)} }},
@@ -172,6 +193,23 @@ func TestModelConnectionValidate(t *testing.T) {
 	}
 }
 
+// The CLI consumers of these tests, each with the protocols of its adapter
+// in the order of Spec 093 "Choosing the Protocol".
+var (
+	claudeConsumer = connection.Consumer{Name: "claude", Protocols: []connection.Protocol{
+		connection.ProtocolAnthropicMessages,
+	}}
+	codexConsumer = connection.Consumer{Name: "codex", Protocols: []connection.Protocol{
+		connection.ProtocolOpenAIResponses,
+	}}
+	openCodeConsumer = connection.Consumer{Name: "opencode", Protocols: []connection.Protocol{
+		connection.ProtocolAnthropicMessages, connection.ProtocolOpenAIChat,
+	}}
+	piConsumer = connection.Consumer{Name: "pi", Protocols: []connection.Protocol{
+		connection.ProtocolAnthropicMessages, connection.ProtocolOpenAIResponses, connection.ProtocolOpenAIChat,
+	}}
+)
+
 // Each model consumer takes the first protocol of its order in Spec 093
 // "Choosing the Protocol" that the connection serves, for every set of
 // protocols a connection can serve; an empty want is protocol_mismatch.
@@ -189,17 +227,17 @@ func TestProtocolFor(t *testing.T) {
 	}
 	// want holds the protocol chosen for each entry of served, in order.
 	tests := []struct {
-		consumer string
+		consumer connection.Consumer
 		want     []connection.Protocol
 	}{
-		{connection.ConsumerChatCompletion, []connection.Protocol{messages, chat, "", messages, messages, chat, messages}},
-		{connection.ConsumerClaude, []connection.Protocol{messages, "", "", messages, messages, "", messages}},
-		{connection.ConsumerCodex, []connection.Protocol{"", "", responses, "", responses, responses, responses}},
-		{connection.ConsumerOpenCode, []connection.Protocol{messages, chat, "", messages, messages, chat, messages}},
-		{connection.ConsumerPi, []connection.Protocol{messages, chat, responses, messages, messages, responses, messages}},
+		{connection.ChatCompletion, []connection.Protocol{messages, chat, "", messages, messages, chat, messages}},
+		{claudeConsumer, []connection.Protocol{messages, "", "", messages, messages, "", messages}},
+		{codexConsumer, []connection.Protocol{"", "", responses, "", responses, responses, responses}},
+		{openCodeConsumer, []connection.Protocol{messages, chat, "", messages, messages, chat, messages}},
+		{piConsumer, []connection.Protocol{messages, chat, responses, messages, messages, responses, messages}},
 	}
 	for _, tt := range tests {
-		t.Run(tt.consumer, func(t *testing.T) {
+		t.Run(tt.consumer.Name, func(t *testing.T) {
 			t.Parallel()
 			for i, protocols := range served {
 				conn := &connection.Connection{Name: "m", Provider: connection.ProviderModel, Model: &connection.ModelSettings{
@@ -227,14 +265,14 @@ func TestProtocolForErrors(t *testing.T) {
 	conn := &connection.Connection{Name: "openai-main", Provider: connection.ProviderModel, Model: &connection.ModelSettings{
 		Protocols: map[connection.Protocol]connection.ModelProtocol{connection.ProtocolOpenAIResponses: {}},
 	}}
-	_, err := conn.ProtocolFor(connection.ConsumerChatCompletion)
+	_, err := conn.ProtocolFor(connection.ChatCompletion)
 	assert.EqualError(t, err, `chat.completion cannot use connection "openai-main": it serves openai-responses, and chat.completion needs anthropic-messages or openai-chat`)
 
-	_, err = conn.ProtocolFor("http.request")
+	_, err = conn.ProtocolFor(connection.Consumer{Name: "http.request"})
 	assert.EqualError(t, err, `connection "openai-main": http.request is not a model consumer`)
 
 	google := &connection.Connection{Name: "work", Provider: connection.ProviderGoogle}
-	_, err = google.ProtocolFor(connection.ConsumerClaude)
+	_, err = google.ProtocolFor(claudeConsumer)
 	assert.ErrorIs(t, err, connection.ErrNotModelConnection)
 }
 

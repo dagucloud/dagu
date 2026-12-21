@@ -31,6 +31,10 @@ We welcome contributions of all kinds, including:
 - Add new features based on issue discussions
 - Review and provide feedback on PRs
 
+Examples in `examples/` show how to use a Dagu feature. A pull request that
+adds an example to promote a product, website, or service, or that only
+repeats what an existing example already shows, will be closed.
+
 ## Development
 
 Prerequisites depend on your track:
@@ -133,6 +137,13 @@ Before submitting:
 - [ ] Documentation updated if applicable
 - [ ] Commit messages following the [Go Commit Message Guidelines](https://go.dev/wiki/CommitMessage)
 
+### Credit
+
+When a maintainer builds on your pull request, patch, or idea, the commit
+names you in a `Co-authored-by` line, and the release notes credit you.
+People who shipped a feature or helped over time are listed on the
+[Credits](https://docs.dagu.sh/overview/credits) page.
+
 ### Review Process
 
 - All PRs are reviewed by [maintainers](https://github.com/dagucloud/dagu/graphs/contributors).
@@ -166,4 +177,4 @@ When requesting features, please describe:
 
 ## License
 
-By contributing to Dagu, you agree that your contributions will be licensed under the **GNU General Public License v3.0**.
+By contributing to Dagu, you agree that your contributions will be licensed under the **GNU General Public License v3.0 or later**, or under the **MIT License** for the files that [LICENSING.md](./LICENSING.md) lists as MIT-licensed.

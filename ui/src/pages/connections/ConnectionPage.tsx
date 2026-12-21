@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -17,12 +17,20 @@ import { Button } from '@/components/ui/button';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { useProjectLabel, useProjects } from '@/contexts/ProjectContext';
+import { useNamespaceLabel, useNamespaces } from '@/contexts/NamespaceContext';
 import { useClient, useQuery } from '@/hooks/api';
+import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
 import { isNotFoundQueryError } from '@/lib/queryErrors';
-import { Loader2, PlugZap, RefreshCw, Trash2 } from 'lucide-react';
+import {
+  KeyRound,
+  ListRestart,
+  Loader2,
+  PlugZap,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react';
 import React, { useContext, useEffect, useState } from 'react';
 import {
   useLocation,
@@ -33,7 +41,15 @@ import {
 import { ConnectDialog, ProbeResults, ScopeList } from './ConnectDialog';
 import { ConnectionTools } from './ConnectionTools';
 import { MCPSettings } from './MCPSettings';
+import {
+  ModelSettings,
+  RotateKeyDialog,
+  modelReadFetch,
+  useModelCatalog,
+} from './ModelSettings';
+import { hasModelsUrl } from './model';
 import { OAuth2Settings } from './OAuth2Settings';
+import { RotateCredentialsDialog, StaticSettings } from './StaticMCP';
 import {
   type Connection,
   type ConnectionPageState,
@@ -43,9 +59,11 @@ import {
   PROVIDER_LABELS,
   RemoteNodeNotice,
   SignInEnds,
+  connectRoute,
   connectionsPath,
   useConnectionAccess,
   useConnectionWorkspace,
+  useFetchToken,
 } from './shared';
 
 type ConnectionProbe = components['schemas']['ConnectionProbe'];
@@ -73,7 +91,7 @@ export default function ConnectionPage(): React.ReactElement {
 function ConnectionDetails(): React.ReactElement {
   const { name = '' } = useParams();
   const [searchParams] = useSearchParams();
-  const { enabled: projectsEnabled } = useProjects();
+  const { enabled: namespacesEnabled } = useNamespaces();
   const workspace = useConnectionWorkspace(searchParams.get('workspace'));
   const { ts } = useI18n();
   const { data, error, isLoading, mutate } = useQuery('/connections/{name}', {
@@ -90,8 +108,8 @@ function ConnectionDetails(): React.ReactElement {
         <NotFoundState
           title={ts('Connection not found')}
           description={
-            projectsEnabled
-              ? ts('No connection {name} in this project.', { name })
+            namespacesEnabled
+              ? ts('No connection {name} in this namespace.', { name })
               : ts('No connection {name} in workspace {workspace}.', {
                   name,
                   workspace,
@@ -115,6 +133,9 @@ function ConnectionDetails(): React.ReactElement {
   if (!data) return <PageLoading />;
   return (
     <ConnectionView
+      // Another connection's page starts afresh, so no dialog, field, or
+      // result of the last one carries over.
+      key={`${data.workspace}/${data.name}`}
       connection={data}
       onChanged={() => void mutate()}
       // A failed read keeps the last data, so a removed connection is
@@ -137,8 +158,8 @@ function ConnectionView({
   const navigate = useNavigate();
   const { ts } = useI18n();
   const { canTest, canManage } = useConnectionAccess(connection.workspace);
-  const { enabled: projectsEnabled } = useProjects();
-  const projectLabel = useProjectLabel();
+  const { enabled: namespacesEnabled } = useNamespaces();
+  const namespaceLabel = useNamespaceLabel();
   const location = useLocation();
   // The wizard opens a new connection's page to sign in at once.
   const [connecting, setConnecting] = useState(
@@ -166,29 +187,50 @@ function ConnectionView({
     query: { workspace: connection.workspace, remoteNode: LOCAL_NODE },
   };
   const connected = connection.status === ConnectionStatus.connected;
-  const broken = connection.status === ConnectionStatus.broken;
-  // A client credentials connection reconnects by fetching the client's
-  // token again; it has no account to sign in.
-  const clientCredentials =
-    connection.grant === ConnectionGrant.client_credentials;
+  const route = connectRoute(connection);
+  const fetchToken = useFetchToken();
+  const isModel = connection.provider === ConnectionProviderName.model;
+  const isStatic = connection.grant === ConnectionGrant.static;
+  // The presets tell whether a model connection has a models URL, which
+  // Reload and Test read.
+  const { data: providers } = useQuery(
+    '/connection-providers',
+    whenEnabled(isModel, { params: { query: { remoteNode: LOCAL_NODE } } })
+  );
+  const hasModels = isModel
+    ? hasModelsUrl(
+        connection,
+        providers?.providers.find(
+          (provider) => provider.name === ConnectionProviderName.model
+        )?.modelPresets
+      )
+    : false;
+  const models = useModelCatalog(connection, canTest && hasModels === true);
+  const [rotating, setRotating] = useState(false);
+  const [rotatingCredentials, setRotatingCredentials] = useState(false);
+  // A model connection's test reads its models, which tells why a rejected
+  // key fails, so it needs a models URL, not connected. A static
+  // connection's test lists its tools, which connects a pending one, while
+  // one whose credential was rejected needs a rotation.
+  const testable = isModel
+    ? hasModels
+    : isStatic
+      ? connected || connection.status === ConnectionStatus.pending
+      : connected;
 
-  async function fetchToken() {
+  async function reload() {
+    setActionError(null);
+    const failed = await models.reload();
+    if (failed) setActionError(failed);
+  }
+
+  async function reconnectWithToken() {
     setFetching(true);
     setActionError(null);
-    const failed = ts('Could not fetch a token.');
-    try {
-      const { error } = await client.POST('/connections/{name}/token', {
-        params,
-      });
-      if (error) throw new Error(error.message || failed);
-      onChanged();
-    } catch (err) {
-      setActionError(
-        err instanceof Error && err.message ? err.message : failed
-      );
-    } finally {
-      setFetching(false);
-    }
+    const failed = await fetchToken(connection);
+    setFetching(false);
+    if (failed) setActionError(failed);
+    else onChanged();
   }
 
   async function test() {
@@ -198,17 +240,36 @@ function ConnectionView({
     try {
       const { data, error } = await client.POST('/connections/{name}/test', {
         params,
+        // A model connection's test reads its models, which can outlast
+        // the default timeout.
+        ...(isModel ? { fetch: modelReadFetch } : {}),
       });
       if (error || !data) {
         throw new Error(error?.message || ts('The test failed.'));
       }
-      setProbes(data.services);
+      // A model connection's one result is its read of the models, which
+      // also saved the catalog; a static connection's is its listing of
+      // the tools, which may change its status.
+      const unnamed = isModel ? ts('Models') : ts('MCP server');
+      setProbes(
+        data.services.map((probe) => ({
+          ...probe,
+          service: probe.service || unnamed,
+        }))
+      );
+      if (isModel) models.refresh();
     } catch (err) {
       setActionError(
         err instanceof Error ? err.message : ts('The test failed.')
       );
     } finally {
       setTesting(false);
+      // A static connection's test may change its status, also when it
+      // fails, as after a rejected credential.
+      if (isStatic) {
+        setReconnects((count) => count + 1);
+        onChanged();
+      }
     }
   }
 
@@ -233,16 +294,22 @@ function ConnectionView({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
           <Title className="truncate">{connection.name}</Title>
-          <ConnectionStatusBadge status={connection.status} />
+          <ConnectionStatusBadge
+            status={connection.status}
+            provider={connection.provider}
+            grant={connection.grant}
+          />
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {canManage && !broken && (
+          {canManage && route && (
             <Button
               size="sm"
               variant="primary"
               disabled={fetching}
               onClick={() =>
-                clientCredentials ? void fetchToken() : setConnecting(true)
+                route === 'token'
+                  ? void reconnectWithToken()
+                  : setConnecting(true)
               }
             >
               {fetching ? (
@@ -255,7 +322,45 @@ function ConnectionView({
                 : ts('Reconnect')}
             </Button>
           )}
-          {canTest && connected && (
+          {/* A shared key's admin rotates it, not its connections. */}
+          {canManage &&
+            isModel &&
+            connection.grant === ConnectionGrant.api_key &&
+            !connection.sharedKey && (
+              <Button
+                size="sm"
+                variant={connected ? 'default' : 'primary'}
+                onClick={() => setRotating(true)}
+              >
+                <KeyRound className="h-4 w-4" />
+                {ts('Rotate key')}
+              </Button>
+            )}
+          {canManage && isStatic && (
+            <Button
+              size="sm"
+              variant={connected ? 'default' : 'primary'}
+              onClick={() => setRotatingCredentials(true)}
+            >
+              <KeyRound className="h-4 w-4" />
+              {ts('Rotate credentials')}
+            </Button>
+          )}
+          {canTest && hasModels && (
+            <Button
+              size="sm"
+              disabled={models.reloading}
+              onClick={() => void reload()}
+            >
+              {models.reloading ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <ListRestart className="h-4 w-4" />
+              )}
+              {ts('Reload')}
+            </Button>
+          )}
+          {canTest && testable && (
             <Button size="sm" disabled={testing} onClick={() => void test()}>
               {testing ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -307,8 +412,8 @@ function ConnectionView({
               <span className="text-muted-foreground">{ts('None')}</span>
             )}
           </Detail>
-          {projectsEnabled ? (
-            <Detail label={ts('Project')}>{projectLabel}</Detail>
+          {namespacesEnabled ? (
+            <Detail label={ts('Namespace')}>{namespaceLabel}</Detail>
           ) : (
             <Detail label={ts('Workspace')}>
               {connection.workspace === GLOBAL_WORKSPACE
@@ -343,8 +448,23 @@ function ConnectionView({
           connection={connection}
           onChanged={onChanged}
         />
+      ) : isStatic ? (
+        <StaticSettings connection={connection} />
       ) : connection.provider === ConnectionProviderName.mcp ? (
         <MCPSettings connection={connection} />
+      ) : isModel ? (
+        <ModelSettings
+          connection={connection}
+          models={
+            canTest
+              ? {
+                  hasModels,
+                  catalog: models.catalog,
+                  loadError: models.loadError,
+                }
+              : undefined
+          }
+        />
       ) : (
         <section className="card-obsidian p-3 text-sm">
           <h2 className="mb-2 text-sm font-semibold">{ts('Services')}</h2>
@@ -382,7 +502,7 @@ function ConnectionView({
         </section>
       )}
 
-      {canTest && connected && (
+      {canTest && connected && !isModel && (
         <section className="card-obsidian p-3">
           <h2 className="mb-2 text-sm font-semibold">{ts('Tools')}</h2>
           <ConnectionTools
@@ -393,7 +513,7 @@ function ConnectionView({
         </section>
       )}
 
-      {canManage && !broken && !clientCredentials && (
+      {canManage && route === 'sign-in' && (
         <ConnectDialog
           connection={connection}
           open={connecting}
@@ -410,6 +530,31 @@ function ConnectionView({
         />
       )}
 
+      {canManage && isModel && (
+        <RotateKeyDialog
+          owner={connection}
+          open={rotating}
+          onClose={() => setRotating(false)}
+          onRotated={() => {
+            onChanged();
+            if (hasModels) models.refresh();
+          }}
+        />
+      )}
+
+      {canManage && isStatic && rotatingCredentials && (
+        <RotateCredentialsDialog
+          connection={connection}
+          onClose={() => setRotatingCredentials(false)}
+          onSettled={() => {
+            // A rotation that wrote the values changed the status, also
+            // when its answer is an error.
+            setReconnects((count) => count + 1);
+            onChanged();
+          }}
+        />
+      )}
+
       <ConfirmModal
         title={ts('Remove connection')}
         buttonText={ts('Remove')}
@@ -419,21 +564,46 @@ function ConnectionView({
         initialFocus="cancel"
       >
         <div className="space-y-2 text-sm text-muted-foreground">
-          <p>
-            {ts(
-              'Remove {name}? Its tokens and tool lists are deleted, and DAGs that name it fail when they start.',
-              { name: connection.name }
-            )}
-          </p>
-          <p>
-            {connection.provider === ConnectionProviderName.google
-              ? ts(
-                  'Dagu also revokes its sign-in at Google, so connections on other servers that use a client of the same Google Cloud project may lose access.'
-                )
-              : ts(
-                  'Dagu also revokes its sign-in at the provider, so connections on other servers that use the same client may lose access.'
+          {connection.sharedKey ? (
+            <p>
+              {ts(
+                'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.',
+                { name: connection.name, key: connection.sharedKey }
+              )}
+            </p>
+          ) : isModel ? (
+            <p>
+              {ts(
+                'Remove {name}? Its key and model list are deleted, and DAGs that name it fail when they start.',
+                { name: connection.name }
+              )}
+            </p>
+          ) : isStatic ? (
+            <p>
+              {ts(
+                'Remove {name}? Its credential and tool list are deleted, and DAGs that name it fail when they start.',
+                { name: connection.name }
+              )}
+            </p>
+          ) : (
+            <>
+              <p>
+                {ts(
+                  'Remove {name}? Its tokens and tool lists are deleted, and DAGs that name it fail when they start.',
+                  { name: connection.name }
                 )}
-          </p>
+              </p>
+              <p>
+                {connection.provider === ConnectionProviderName.google
+                  ? ts(
+                      'Dagu also revokes its sign-in at Google, so connections on other servers that use a client of the same Google Cloud project may lose access.'
+                    )
+                  : ts(
+                      'Dagu also revokes its sign-in at the provider, so connections on other servers that use the same client may lose access.'
+                    )}
+              </p>
+            </>
+          )}
         </div>
       </ConfirmModal>
     </div>

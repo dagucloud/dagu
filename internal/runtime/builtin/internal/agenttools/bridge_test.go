@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agenttools
@@ -18,12 +18,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -53,11 +52,6 @@ type childRuns struct {
 
 type childRun struct {
 	dag, params string
-	// trusted is true when the child run has no untrusted step in its context.
-	trusted bool
-	// parentWorkDir is the work directory of the run of the untrusted step
-	// that started the child run.
-	parentWorkDir string
 	// workDir is the work directory that the parent gives the child run.
 	workDir string
 	// definition is the text of the definition that the child run loads,
@@ -74,9 +68,7 @@ func (c *childRuns) Run(ctx context.Context, req executor.SubWorkflowRequest) (*
 	for seen := c.peak.Load(); now > seen && !c.peak.CompareAndSwap(seen, now); seen = c.peak.Load() {
 	}
 	c.mu.Lock()
-	parentWorkDir, _ := untrusted.ParentWorkDir(ctx)
-	c.runs = append(c.runs, childRun{dag: req.DAG.Name, params: req.Params, trusted: untrusted.FromContext(ctx) == nil,
-		parentWorkDir: parentWorkDir, workDir: req.WorkDir, definition: string(req.DAG.YamlData),
+	c.runs = append(c.runs, childRun{dag: req.DAG.Name, params: req.Params, workDir: req.WorkDir, definition: string(req.DAG.YamlData),
 		baseConfig: string(req.DAG.BaseConfigData), location: req.DAG.Location, sourceFile: req.DAG.SourceFile})
 	c.runIDs = append(c.runIDs, req.RunID)
 	hold := c.hold
@@ -133,8 +125,6 @@ func (c *childRuns) recorded() []childRun {
 }
 
 const (
-	// testWorkDir is the work directory of the run of the tests of the bridge.
-	testWorkDir = "/tmp/run-1"
 	// relaySecret stands for the relay secret of the attempt.
 	relaySecret = "relay-secret-value"
 	// testAttempt is the attempt that records each child run of childRuns.
@@ -151,40 +141,41 @@ func definedDAG(name, description string, params ...string) *ir.DAG {
 	return dag
 }
 
+// addedInput is the input that the CLI of the tests adds to each tool.
+const addedInput = "wait_for_previous"
+
 // startTestBridge starts a bridge for the local DAGs lookup, quiet and boom,
-// as the tools of an untrusted step. The entry lookup fixes the input ID.
+// as the tools of an agent step. The entry lookup fixes the input ID and
+// leaves QUERY to the agent.
 func startTestBridge(t *testing.T, runs *childRuns) *Bridge {
 	t.Helper()
-	bridge, _ := startTestBridgeWith(t, runs, 0)
+	bridge, _ := startTestBridgeWith(t, runs, 0, "", nil)
 	return bridge
 }
 
-// startTestBridgeWith is startTestBridge with the limit maxToolCalls, which
-// also returns the local DAGs of the run.
-func startTestBridgeWith(t *testing.T, runs *childRuns, maxToolCalls int) (*Bridge, map[string]*ir.DAG) {
+// startTestBridgeWith is startTestBridge with the limit maxToolCalls and the
+// tools of skills, which also returns the local DAGs of the run.
+func startTestBridgeWith(t *testing.T, runs *childRuns, maxToolCalls int, skillsDir string, skills []ir.SkillEntry) (*Bridge, map[string]*ir.DAG) {
 	t.Helper()
 
 	locals := map[string]*ir.DAG{
-		"lookup": definedDAG("lookup", "Look up a ticket", "ID"),
+		"lookup": definedDAG("lookup", "Look up a ticket", "ID", "QUERY"),
 		"boom":   definedDAG("boom", "Always fails"),
 		"quiet":  definedDAG("quiet", "Publishes nothing"),
 	}
 	base := executor.WithSubWorkflowRunner(context.Background(), runs)
 	ctx := runctx.NewContext(base, &ir.DAG{Name: "parent", LocalDAGs: locals}, "run-1", "/tmp/log",
-		runctx.WithRootDAGRun(ir.NewDAGRunRef("parent", "run-1")), runctx.WithWorkDir(testWorkDir))
+		runctx.WithRootDAGRun(ir.NewDAGRunRef("parent", "run-1")), runctx.WithSkillsDir(skillsDir))
 	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "ask"}))
-	step, err := untrusted.Begin(ctx, untrusted.Request{StepName: "ask", Config: config.SandboxConfig{Mode: config.SandboxModeOff}, Log: io.Discard})
-	require.NoError(t, err)
-	ctx = untrusted.WithStep(ctx, step)
 
 	registry, err := BuildAgentToolRegistry(ctx, []ir.ToolEntry{
-		{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup", Params: map[string]ir.ToolParam{"ID": {Value: "c-42"}}},
+		{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup", Params: map[string]ir.ToolParam{"ID": {Value: "c-42"}, "QUERY": {FromAI: true}}},
 		dagEntry("boom"),
 		dagEntry("quiet"),
-	})
+	}, skills)
 	require.NoError(t, err)
 	bridge, err := StartBridge(ctx, BridgeOptions{Registry: registry, MaxToolCalls: maxToolCalls,
-		Secrets: []string{relaySecret}, DAGRunID: "run-1", Step: "ask"})
+		Secrets: []string{relaySecret}, DAGRunID: "run-1", Step: "ask", Calls: &CallLog{}, CLIInputs: []string{addedInput}})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = bridge.Close() })
 	return bridge, locals
@@ -235,7 +226,8 @@ func call(t *testing.T, ctx context.Context, session *mcpsdk.ClientSession, name
 const initializeRequest = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`
 
 // The bridge listens on 127.0.0.1 at the path /mcp with a new secret of 32
-// random bytes, and answers 401 to a request without the secret.
+// random bytes, and answers 401 to a request without the secret. Only a
+// request with the secret counts as reaching the bridge.
 func TestBridgeAuth(t *testing.T) {
 	t.Parallel()
 
@@ -265,18 +257,23 @@ func TestBridgeAuth(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, post(""))
 	assert.Equal(t, http.StatusUnauthorized, post(first.Secret()), "the scheme Bearer is required")
 	assert.Equal(t, http.StatusUnauthorized, post("Bearer "+second.Secret()), "the secret of another attempt")
+	assert.False(t, first.Reached(), "a refused request does not reach the bridge")
 	assert.Equal(t, http.StatusOK, post("Bearer "+first.Secret()))
+	assert.True(t, first.Reached())
+	assert.False(t, second.Reached())
 	assert.Empty(t, lastSession, "the bridge keeps no session")
 }
 
-// tools/list returns the catalog with no input, since the entries fix every
-// input. A call runs the DAG that the catalog checked as a trusted child run in
-// a work directory of its own, with the fixed inputs, and returns the outputs
-// as JSON, {} for none. An unknown tool, a call with arguments and a failed
-// child run give a result with isError true that holds no secret, and the
-// bridge keeps serving.
+// tools/list returns the catalog with the inputs that the entries leave to
+// the agent. A call runs the DAG that the catalog checked as a child run, in
+// a work directory of its own, with the fixed inputs and the arguments of the
+// agent as its params, and returns the outputs as JSON, {} for none. An unknown tool, an argument for a fixed input and a
+// failed child run give a result with isError true that holds no secret, and
+// the bridge keeps serving. A call whose arguments hold a secret of the
+// run or of the attempt is refused before it reaches a child run.
 func TestBridgeCallsTheTools(t *testing.T) {
 	t.Parallel()
+	const refusedSecret = "tool call refused: the arguments hold a secret of the run or of the attempt"
 
 	runs := &childRuns{}
 	bridge := startTestBridge(t, runs)
@@ -297,8 +294,9 @@ func TestBridgeCallsTheTools(t *testing.T) {
 	schema, err := json.Marshal(lookup.InputSchema)
 	require.NoError(t, err)
 	assert.NotContains(t, string(schema), `"ID"`, "a fixed input is not in the schema")
+	assert.Contains(t, string(schema), `"QUERY"`, "an input left to the agent is in the schema")
 
-	text, isError := call(t, ctx, session, "lookup", nil)
+	text, isError := call(t, ctx, session, "lookup", map[string]any{"QUERY": "refund"})
 	assert.False(t, isError)
 	assert.JSONEq(t, `{"answer":"42"}`, text)
 	text, isError = call(t, ctx, session, "quiet", map[string]any{})
@@ -311,7 +309,10 @@ func TestBridgeCallsTheTools(t *testing.T) {
 		want       string
 	}{
 		{"unknown tool", "hidden", nil, `tool "hidden" not found`},
-		{"arguments", "lookup", map[string]any{"ID": "other"}, "tool call refused: a tool of agent.run takes no arguments until D03 (#4189) decides how a tool DAG reads an input that the agent sets"},
+		{"fixed input", "lookup", map[string]any{"ID": "other"}, `tool "lookup" has no input "ID"`},
+		{"bridge secret", "lookup", map[string]any{"QUERY": bridge.Secret()}, refusedSecret},
+		{"relay secret in a name", "lookup", map[string]any{"x" + relaySecret: "1"}, refusedSecret},
+		{"relay secret deep in a value", "lookup", map[string]any{"QUERY": map[string]any{"q": relaySecret}}, refusedSecret},
 		{"failed child run", "boom", nil, "Tool execution failed with status: failed"},
 	} {
 		text, isError := call(t, ctx, session, tc.tool, tc.args)
@@ -324,7 +325,7 @@ func TestBridgeCallsTheTools(t *testing.T) {
 
 	recorded := runs.recorded()
 	require.Len(t, recorded, 3, "a refused call starts no child run")
-	assert.Equal(t, childRun{dag: "lookup", params: `{"ID":"c-42"}`, trusted: true, parentWorkDir: testWorkDir,
+	assert.Equal(t, childRun{dag: "lookup", params: `{"ID":"c-42","QUERY":"refund"}`,
 		definition: "name: lookup\nsteps:\n  - run: echo lookup\n", baseConfig: "{}\n", sourceFile: "/srv/dags/lookup.yaml"}, recorded[0])
 	assert.Equal(t, "boom", recorded[2].dag)
 
@@ -333,6 +334,82 @@ func TestBridgeCallsTheTools(t *testing.T) {
 	runs.mu.Unlock()
 	assert.Equal(t, []ir.SubDAGRun{{DAGRunID: ids[0], DAGName: "lookup"}, {DAGRunID: ids[1], DAGName: "quiet"}, {DAGRunID: ids[2], DAGName: "boom"}},
 		bridge.SubRuns(), "the record names the child run of each call, with no input value")
+
+	// The check reads the decoded arguments and the params of the child run,
+	// so the layout of the JSON text does not change it: a secret that only
+	// a layout spells refuses neither layout.
+	bridge.masker.Add(" : ")
+	callRaw := func(raw string) *mcpsdk.CallToolResult {
+		t.Helper()
+		result, err := bridge.handleCall(ctx, &mcpsdk.CallToolRequest{Params: &mcpsdk.CallToolParamsRaw{Name: "lookup", Arguments: json.RawMessage(raw)}})
+		require.NoError(t, err, raw)
+		return result
+	}
+	for _, raw := range []string{`{"QUERY":"t-1"}`, `{"QUERY" : "t-1"}`} {
+		assert.False(t, callRaw(raw).IsError, raw)
+	}
+	assert.True(t, callRaw(`{"QUERY":"t : 1"}`).IsError, "a decoded value that holds the secret is refused")
+}
+
+// The CLI can pass an input that it adds to each tool. The bridge drops it,
+// so the call runs with the inputs of its tool.
+func TestBridgeDropsCLIInputs(t *testing.T) {
+	t.Parallel()
+
+	runs := &childRuns{}
+	bridge := startTestBridge(t, runs)
+	ctx, session := connect(t, bridge)
+	text, isError := call(t, ctx, session, "lookup", map[string]any{"QUERY": "refund", addedInput: true})
+	assert.False(t, isError, text)
+	recorded := runs.recorded()
+	require.Len(t, recorded, 1)
+	assert.Equal(t, `{"ID":"c-42","QUERY":"refund"}`, recorded[0].params)
+}
+
+// The bridge serves the tools of skills after the DAG tools. A call reads the
+// skill and the file that its arguments name and starts no child run; a skill
+// or a file that the step does not have gives an error result. The text of a
+// file comes back as written, also one that reads like the result of a DAG
+// tool with no output or with a failed child run (Spec 091 §The provider
+// codex).
+func TestBridgeServesSkills(t *testing.T) {
+	t.Parallel()
+
+	guide, empty, failed := "Say please.", noOutputsText, failedRunText+"failed"
+	runs := &childRuns{}
+	dir := t.TempDir()
+	tone := writeSkill(t, dir, "tone", "Be kind.", map[string]string{
+		"references/guide.md": guide, "references/empty.md": empty, "references/failed.md": failed,
+	})
+	bridge, _ := startTestBridgeWith(t, runs, 0, dir, []ir.SkillEntry{tone})
+	assert.Equal(t, []string{"lookup", "boom", "quiet", LoadSkillToolName, ReadSkillFileToolName}, bridge.ToolNames())
+	ctx, session := connect(t, bridge)
+
+	text, isError := call(t, ctx, session, LoadSkillToolName, map[string]any{"name": "tone"})
+	assert.False(t, isError, text)
+	assert.Contains(t, text, "<skill_content name=\"tone\">\nBe kind.")
+	assert.Contains(t, text, "<file>references/guide.md</file>")
+	text, isError = call(t, ctx, session, ReadSkillFileToolName, map[string]any{"name": "tone", "path": "references/guide.md"})
+	assert.False(t, isError, text)
+	assert.Equal(t, guide, text)
+	for path, want := range map[string]string{"references/empty.md": empty, "references/failed.md": failed} {
+		text, isError = call(t, ctx, session, ReadSkillFileToolName, map[string]any{"name": "tone", "path": path})
+		assert.False(t, isError, path)
+		assert.Equal(t, want, text, path)
+	}
+
+	text, isError = call(t, ctx, session, LoadSkillToolName, map[string]any{"name": "other"})
+	assert.True(t, isError)
+	assert.Equal(t, `skill "other" is not available; available skills: tone`, text)
+	text, isError = call(t, ctx, session, ReadSkillFileToolName, map[string]any{"name": "tone", "path": "SKILL.md"})
+	assert.True(t, isError)
+	assert.Contains(t, text, `the skill "tone" has no file "SKILL.md"`)
+
+	load := agentcli.Call{Server: agentcli.BridgeServer, Tool: LoadSkillToolName}
+	read := agentcli.Call{Server: agentcli.BridgeServer, Tool: ReadSkillFileToolName}
+	assert.Equal(t, []agentcli.Call{load, read, read, read, load, read}, bridge.log.Calls())
+	assert.Empty(t, runs.recorded(), "a tool of skills starts no child run")
+	assert.Empty(t, bridge.SubRuns())
 }
 
 // A call runs the definition that the catalog checked, also when the DAG of
@@ -344,7 +421,7 @@ func TestBridgeRunsTheCheckedDefinition(t *testing.T) {
 	t.Parallel()
 
 	runs := &childRuns{}
-	bridge, locals := startTestBridgeWith(t, runs, 0)
+	bridge, locals := startTestBridgeWith(t, runs, 0, "", nil)
 	changed := definedDAG("lookup", "Changed")
 	changed.YamlData = []byte("name: lookup\nsteps:\n  - action: human.task\n")
 	locals["lookup"] = changed
@@ -448,12 +525,12 @@ func TestBridgeRecordsOnlyLaunchedRuns(t *testing.T) {
 
 // The limit of max_tool_calls replaces the default: a call over it gets an
 // error result that names the limit and starts no child run, and the bridge
-// goes on answering.
+// goes on answering. The bridge records the name of every call it admits.
 func TestBridgeMaxToolCalls(t *testing.T) {
 	t.Parallel()
 
 	runs := &childRuns{}
-	bridge, _ := startTestBridgeWith(t, runs, 2)
+	bridge, _ := startTestBridgeWith(t, runs, 2, "", nil)
 	ctx, session := connect(t, bridge)
 
 	for range 2 {
@@ -463,8 +540,13 @@ func TestBridgeMaxToolCalls(t *testing.T) {
 	text, isError := call(t, ctx, session, "lookup", nil)
 	assert.True(t, isError)
 	assert.Equal(t, "tool call refused: the attempt reached the limit of 2 tool calls", text)
+	_, isError = call(t, ctx, session, "nothing", nil)
+	assert.True(t, isError)
 	assert.Len(t, runs.recorded(), 2)
 	assert.Len(t, bridge.SubRuns(), 2)
+	lookup := agentcli.Call{Server: agentcli.BridgeServer, Tool: "lookup"}
+	assert.Equal(t, []agentcli.Call{lookup, lookup, lookup, {Server: agentcli.BridgeServer, Tool: "nothing"}}, bridge.log.Calls(),
+		"the record has each call, a refused one included")
 	listed, err := session.ListTools(ctx, nil)
 	require.NoError(t, err)
 	assert.Len(t, listed.Tools, 3)
@@ -542,8 +624,8 @@ func requireStoppedServing(t *testing.T, b *Bridge) {
 }
 
 func activeConns(b *Bridge) int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	b.connMu.Lock()
+	defer b.connMu.Unlock()
 	active := 0
 	for _, state := range b.conns {
 		if state == http.StateActive {

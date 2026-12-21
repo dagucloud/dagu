@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -27,6 +27,10 @@ import {
   ChatHistoryTab,
   hasChatHistory,
 } from '@/features/dags/components/chat-history/ChatHistoryTab';
+import {
+  ChatStepConversation,
+  WaitingChatSteps,
+} from '@/features/dags/components/chat-history/ChatStepConversation';
 import {
   SubRunOpenProvider,
   useOpenSubRun,
@@ -68,8 +72,8 @@ import { AgentRunSummary } from './AgentRunSummary';
 import { logTargetFromUrl } from './logTarget';
 import { scopeDetailsToStep } from './stepScope';
 import type { DockTabBodyProps, RunTabProps } from './types';
-import { useRequestProject } from '@/contexts/ProjectContext';
-import { projectLink } from '@/lib/project';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
+import { namespaceLink } from '@/lib/namespace';
 
 type AgentEvent = components['schemas']['AgentEvent'];
 
@@ -145,7 +149,7 @@ export function RunTimelineWithOpener({
 }) {
   const openOnStack = useOpenSubRun();
   const remoteNode = useRemoteNode();
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   const hidden = useDockHidden();
   const newTab = useRef(false);
   const note = (event: MouseEvent | KeyboardEvent) => {
@@ -158,19 +162,19 @@ export function RunTimelineWithOpener({
         return;
       }
       window.open(
-        projectLink(
+        namespaceLink(
           buildDAGRunPageURL({
             rootDAGRunName: details.rootDAGRunName || details.name,
             rootDAGRunId: details.rootDAGRunId || details.dagRunId,
             subDAGRunId: entry.dagRunId,
             remoteNode,
           }),
-          project
+          namespace
         ),
         '_blank'
       );
     },
-    [details, openOnStack, project, remoteNode]
+    [details, openOnStack, namespace, remoteNode]
   );
   return (
     <div className={className} onClickCapture={note} onKeyDownCapture={note}>
@@ -357,6 +361,7 @@ function ActionsBody({ run, details, step }: RunTabProps) {
     waitingApprovalNodes,
     waitingHumanTaskNodes,
     waitingSubRunNodes,
+    waitingChatNodes,
   } = getManualActionState(details);
   if (step) {
     // A host that shows one step: the cards of this step only. An agent that
@@ -367,12 +372,13 @@ function ActionsBody({ run, details, step }: RunTabProps) {
       ...waitingHumanTaskNodes,
       ...waitingSubRunNodes,
     ].some((n) => n.step.name === step);
+    const chat = waitingChatNodes.find((n) => n.step.name === step);
     const waiting = details.status === Status.Waiting;
     const resumePending =
       (waiting || details.status === Status.Queued) &&
       details.approvalResumePending;
     const taskResumePending = waiting && details.humanTaskResumePending;
-    if (!waits && !resumePending && !taskResumePending) {
+    if (!waits && !chat && !resumePending && !taskResumePending) {
       return <RunTabEmpty>{ts('This step needs no action.')}</RunTabEmpty>;
     }
     return (
@@ -386,6 +392,13 @@ function ActionsBody({ run, details, step }: RunTabProps) {
           node={run.nodeByStep.get(step)}
           inSubRun
         />
+        {chat && (
+          <ChatStepConversation
+            dagRun={details}
+            node={chat}
+            onChanged={() => void run.refresh()}
+          />
+        )}
       </div>
     );
   }
@@ -403,6 +416,13 @@ function ActionsBody({ run, details, step }: RunTabProps) {
         <ApprovalTab
           dagRun={details}
           dagName={details.name}
+          bare
+          onChanged={() => void run.refresh()}
+        />
+      )}
+      {waitingChatNodes.length > 0 && (
+        <WaitingChatSteps
+          dagRun={details}
           bare
           onChanged={() => void run.refresh()}
         />
@@ -500,7 +520,7 @@ function AgentBody({ run, details, step }: RunTabProps) {
   );
 }
 
-function ChatBody({ details, step }: RunTabProps) {
+function ChatBody({ run, details, step }: RunTabProps) {
   const own = step
     ? details.nodes?.find((n) => n.step.name === step)
     : undefined;
@@ -509,6 +529,7 @@ function ChatBody({ details, step }: RunTabProps) {
       <ChatHistoryTab
         dagRun={details}
         stepName={own && hasChatHistory(own) ? step : undefined}
+        onChanged={() => void run.refresh()}
       />
     </div>
   );

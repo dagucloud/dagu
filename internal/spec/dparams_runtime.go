@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -6,6 +6,7 @@ package spec
 import (
 	"context"
 	"fmt"
+	"maps"
 	"reflect"
 	"regexp"
 	"slices"
@@ -47,21 +48,21 @@ func QuoteRuntimeParams(params []string, paramDefs []ir.ParamDef) []string {
 	for i, p := range params {
 		if k, v, ok := strings.Cut(p, "="); ok {
 			if _, isPositional := positionalKeys[k]; isPositional {
-				quoted[i] = quoteParamValue(v)
+				quoted[i] = QuoteParamValue(v)
 				continue
 			}
-			quoted[i] = k + "=" + quoteParamValue(v)
+			quoted[i] = k + "=" + QuoteParamValue(v)
 		} else {
-			quoted[i] = quoteParamValue(p)
+			quoted[i] = QuoteParamValue(p)
 		}
 	}
 	return quoted
 }
 
-// quoteParamValue quotes a value for the param parser. The parser reads a
-// backslash before a quote as an escaped quote, so a trailing backslash is
-// spelled as a hex escape, which strconv.Unquote reads back.
-func quoteParamValue(value string) string {
+// QuoteParamValue quotes one value for the runtime param parser. The parser
+// reads a backslash before a quote as an escaped quote, so a trailing backslash
+// is spelled as a hex escape, which strconv.Unquote reads back.
+func QuoteParamValue(value string) string {
 	quoted := strconv.Quote(value)
 	if strings.HasSuffix(value, `\`) {
 		return strings.TrimSuffix(quoted, `\\"`) + `\x5c"`
@@ -95,6 +96,10 @@ func ResolveRuntimeParams(ctx context.Context, dag *ir.DAG, params any, opts Res
 		return nil, err
 	}
 	resolved.SourceFile = dag.SourceFile
+	// Runtime params do not change whether the DAG takes new runs. A local
+	// DAG reloaded from a copy of its own document would otherwise take a
+	// disabling base config as its own.
+	resolved.Disabled = dag.Disabled
 	if dag.BaseConfigWorkspace != nil {
 		resolved.BaseConfigWorkspace = dag.BaseConfigWorkspace
 	}
@@ -201,19 +206,20 @@ func positionalParamKeys(paramDefs []ir.ParamDef) map[string]struct{} {
 	return keys
 }
 
-func resolveLegacyRuntimePairs(entries []dagParamEntry, inheritedNames map[string]struct{}, rawParams string, paramsList []string) ([]paramPair, error) {
-	finalPairs := runtimePairsFromEntries(entries)
-	declaredNames := declaredRuntimeParamNames(entries)
+func resolveLegacyRuntimePairs(plan *dagParamPlan, rawParams string, paramsList []string) ([]paramPair, error) {
+	finalPairs := runtimePairsFromEntries(plan.entries)
+	declaredNames := declaredRuntimeParamNames(plan.entries)
 
 	if rawParams != "" {
 		overridePairs, err := parseRuntimeLegacyOverrideInput(rawParams)
 		if err != nil {
 			return nil, ir.NewValidationError("params", rawParams, fmt.Errorf("%w: %s", ErrInvalidParamValue, err))
 		}
-		overridePairs, passThroughPairs := splitPassThroughOverridePairs(overridePairs, declaredNames, inheritedNames)
-		if err := overrideParams(&finalPairs, overridePairs); err != nil {
+		overridePairs, passThroughPairs := splitPassThroughOverridePairs(overridePairs, declaredNames, plan.inheritedNames)
+		if err := plan.rejectUndeclaredParams(overridePairs); err != nil {
 			return nil, err
 		}
+		overrideParams(&finalPairs, overridePairs)
 		finalPairs = appendPassThroughPairs(finalPairs, passThroughPairs)
 	}
 
@@ -222,10 +228,11 @@ func resolveLegacyRuntimePairs(entries []dagParamEntry, inheritedNames map[strin
 		if err != nil {
 			return nil, ir.NewValidationError("params", paramsList, fmt.Errorf("%w: %s", ErrInvalidParamValue, err))
 		}
-		overridePairs, passThroughPairs := splitPassThroughOverridePairs(overridePairs, declaredNames, inheritedNames)
-		if err := overrideParams(&finalPairs, overridePairs); err != nil {
+		overridePairs, passThroughPairs := splitPassThroughOverridePairs(overridePairs, declaredNames, plan.inheritedNames)
+		if err := plan.rejectUndeclaredParams(overridePairs); err != nil {
 			return nil, err
 		}
+		overrideParams(&finalPairs, overridePairs)
 		finalPairs = appendPassThroughPairs(finalPairs, passThroughPairs)
 	}
 
@@ -249,6 +256,9 @@ func resolveLegacyEntries(ctx buildContext, plan *dagParamPlan, rawParams string
 		return nil, err
 	}
 	overridePairs, passThroughPairs := splitPassThroughOverridePairs(overridePairs, declaredRuntimeParamNamesForPlan(plan), plan.inheritedNames)
+	if err := plan.rejectUndeclaredParams(overridePairs); err != nil {
+		return nil, err
+	}
 
 	entries, overridden, err := applyOverridePairsTracked(plan.entries, overridePairs)
 	if err != nil {
@@ -342,10 +352,6 @@ func parseOverridePairs(rawParams string, paramsList []string) ([]paramPair, err
 }
 
 func applyOverridePairsTracked(entries []dagParamEntry, override []paramPair) ([]dagParamEntry, []bool, error) {
-	if err := rejectUnknownNamedParamsForEntries(entries, override); err != nil {
-		return nil, nil, err
-	}
-
 	result := cloneParamEntries(entries)
 	overridden := make([]bool, len(result))
 	positionalIndex := 0
@@ -387,34 +393,30 @@ func applyOverridePairsTracked(entries []dagParamEntry, override []paramPair) ([
 	return result, overridden, nil
 }
 
-// rejectUnknownNamedParamsForEntries checks that all named overrides match a
-// declared entry name. Only enforced when at least one entry has a non-empty,
-// non-numeric Name (the DAG declares named params).
-func rejectUnknownNamedParamsForEntries(entries []dagParamEntry, overrides []paramPair) error {
-	declaredNames := namedParamNames(entries)
-	if len(declaredNames) == 0 {
-		return nil
-	}
-
+// rejectUndeclaredParams rejects the named overrides that a run of the DAG
+// cannot pass. A param becomes an environment variable of every step, so a
+// caller sets only the names the DAG chose to take.
+func (p *dagParamPlan) rejectUndeclaredParams(overrides []paramPair) error {
 	var unknown []string
-	for _, p := range overrides {
-		if p.Name == "" || isPositionalName(p.Name) {
-			continue
-		}
-		if _, ok := declaredNames[p.Name]; !ok {
-			unknown = append(unknown, p.Name)
+	for _, pair := range overrides {
+		if pair.Name != "" && !isPositionalName(pair.Name) && !p.acceptsParam(pair.Name) {
+			unknown = append(unknown, pair.Name)
 		}
 	}
 	if len(unknown) == 0 {
 		return nil
 	}
 
-	accepted := make([]string, 0, len(declaredNames))
-	for name := range declaredNames {
-		accepted = append(accepted, name)
+	var accepted []string
+	if p.kind == dagParamKindLegacy {
+		accepted = slices.Collect(maps.Keys(legacyParamNames(p.entries)))
+	} else {
+		accepted = slices.Clone(p.schemaOrder)
+	}
+	if len(accepted) == 0 {
+		return fmt.Errorf("unknown parameter(s): %s; the DAG declares no named parameters", quotedNames(unknown))
 	}
 	sort.Strings(accepted)
-
 	return fmt.Errorf(
 		"unknown parameter(s): %s; accepted parameters are: %s",
 		quotedNames(unknown),
@@ -422,39 +424,37 @@ func rejectUnknownNamedParamsForEntries(entries []dagParamEntry, overrides []par
 	)
 }
 
-// namedParamNames returns the names of the entries that are not positional.
-func namedParamNames(entries []dagParamEntry) map[string]struct{} {
+// legacyParamNames returns the names a legacy params list declares: its
+// named entries and its bare words, as `params: [TARGET]` declares a param
+// named TARGET without a default.
+func legacyParamNames(entries []dagParamEntry) map[string]struct{} {
 	names := make(map[string]struct{})
 	for _, e := range entries {
-		if e.Name != "" && !isPositionalName(e.Name) {
+		switch {
+		case e.Name != "" && !isPositionalName(e.Name):
 			names[e.Name] = struct{}{}
+		case isParamReferenceName(e.Value):
+			names[e.Value] = struct{}{}
 		}
 	}
 	return names
 }
 
-// acceptsParam reports whether a run of the DAG can pass the named param. A
-// name the DAG or its base config declares and an internal runtime param
-// always pass. Any other name passes unless the DAG declares named params, or
-// an inline schema that allows no other property and no pattern the name
-// matches. An external schema decides as the run's params are validated, so
-// any name passes the plan.
+// acceptsParam reports whether a run of the DAG can pass the named param: a
+// name the DAG or its base config declares, an internal runtime param, or a
+// name a params schema admits through patternProperties or
+// additionalProperties. A plan that cannot list the declared names leaves the
+// decision to the schema's validation.
 func (p *dagParamPlan) acceptsParam(name string) bool {
-	if isInternalRuntimeParam(name) || isDeclaredRuntimeParam(p.inheritedNames, name) {
+	if p.namesUnknown || isInternalRuntimeParam(name) || isDeclaredRuntimeParam(p.inheritedNames, name) {
 		return true
 	}
-	switch p.kind {
-	case dagParamKindExternalSchema:
-		return true
-	case dagParamKindInlineSchema:
-		_, declared := p.schemaProperties[name]
-		return declared || !p.schemaClosed || p.schemaPatternAllows(name)
-	case dagParamKindLegacy:
-		declared := namedParamNames(p.entries)
-		_, ok := declared[name]
-		return ok || len(declared) == 0
+	if p.kind == dagParamKindLegacy {
+		_, declared := legacyParamNames(p.entries)[name]
+		return declared
 	}
-	return true
+	_, declared := p.schemaProperties[name]
+	return declared || p.schemaOpen || p.schemaPatternAllows(name)
 }
 
 // schemaPatternAllows reports whether a patternProperties entry of the schema

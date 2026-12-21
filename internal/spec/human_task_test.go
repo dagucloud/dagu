@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -453,6 +453,19 @@ steps:
       prompt: Review
 `,
 			message: "does not support approval",
+		},
+		{
+			name: "FailOnHasNoCommand",
+			yaml: `
+steps:
+  - id: review
+    action: human.task
+    fail_on:
+      exit_code: 0
+    with:
+      prompt: Review
+`,
+			message: "does not support fail_on",
 		},
 		{
 			name: "OneOfConstDoesNotMatchType",

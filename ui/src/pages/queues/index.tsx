@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Layers, Search } from 'lucide-react';
@@ -184,7 +184,7 @@ function Queues() {
         <div className="flex items-center gap-2">
           {hiddenTotal > 0 && (
             <span className="text-xs text-muted-foreground">
-              {t('common.runsInOtherProjects', { count: hiddenTotal })}
+              {t('common.runsInOtherNamespaces', { count: hiddenTotal })}
             </span>
           )}
           {data?.queues && (

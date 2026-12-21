@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package notification
@@ -58,12 +58,15 @@ var commandEnvFields = []commandEnvField{
 	{"SUCCEEDED_STEPS", "run.succeeded_steps"},
 }
 
-// projectCommandEnvFields name a run's project. A run has one only while
-// projects are on; otherwise the variables stay as the server's
+// namespaceCommandEnvFields name a run's namespace. A run has one only while
+// namespaces are on; otherwise the variables stay as the server's
 // environment has them.
-var projectCommandEnvFields = []commandEnvField{
-	{"PROJECT_NAME", "project.name"},
-	{"PROJECT_DISPLAY_NAME", "project.displayName"},
+var namespaceCommandEnvFields = []commandEnvField{
+	{"NAMESPACE_NAME", "namespace.name"},
+	{"NAMESPACE_DISPLAY_NAME", "namespace.displayName"},
+	// The names of releases with projects, which scripts may still read.
+	{"PROJECT_NAME", "namespace.name"},
+	{"PROJECT_DISPLAY_NAME", "namespace.displayName"},
 }
 
 func (s *Service) sendCommand(ctx context.Context, target notificationmodel.Target, events []chatbridge.NotificationEvent) error {
@@ -197,7 +200,7 @@ func commandEnvironment(base []string, values map[string]string, logPath string)
 	for _, field := range commandEnvFields {
 		extra[field.env] = sanitizeEnvValue(values[field.token])
 	}
-	for _, field := range projectCommandEnvFields {
+	for _, field := range namespaceCommandEnvFields {
 		if value, ok := values[field.token]; ok {
 			extra[field.env] = sanitizeEnvValue(value)
 		}

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -270,7 +270,13 @@ function runValue(d: Details): WorkspaceRunValue {
     overlay: {} as RunOverlay,
     nodeByStep: nodesByStep(d),
     handlers: [],
-    waiting: { approvals: 0, humanTasks: 0, agent: 0, firstWaitingStep: null },
+    waiting: {
+      approvals: 0,
+      humanTasks: 0,
+      chats: 0,
+      agent: 0,
+      firstWaitingStep: null,
+    },
     failedStep: null,
     select: vi.fn(),
     applyNodeStatus: vi.fn(),

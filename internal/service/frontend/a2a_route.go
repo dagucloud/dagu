@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package frontend
@@ -9,11 +9,8 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/a2ainbound"
-	"github.com/dagucloud/dagu/v2/internal/a2apub"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/api/pathutil"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 	"github.com/go-chi/chi/v5"
@@ -33,24 +30,30 @@ func (srv *Server) setupA2ARoute(r *chi.Mux) {
 		r.Handle(base+"/*", http.NotFoundHandler())
 		return
 	}
-	load := func(ctx context.Context, name string) (*ir.DAG, error) {
-		return srv.dagRepository.GetDetails(ctx, name, persis.DAGLoadOptions{})
-	}
 	agents := &a2ainbound.Server{
-		Registry: a2apub.New(srv.config.Paths.A2ADir, a2apub.ValidatingResolver(load)),
-		Backend:  srv.apiV1.A2ABackend(),
-		MaxWait:  srv.config.Server.A2A.MaxWait,
+		Namespaces: srv.apiV1.A2ANamespaces(),
+		MaxWait:    srv.config.Server.A2A.MaxWait,
 		// The public URL already includes the base path.
-		AgentURL: func(id string) string {
-			return strings.TrimRight(srv.publicURL(), "/") + "/a2a/agents/" + id
+		AgentURL: func(namespace, id string) string {
+			url := strings.TrimRight(srv.publicURL(), "/") + "/a2a/agents/"
+			if namespace != "" {
+				url += namespace + "/"
+			}
+			return url + id
 		},
 	}
 	r.Group(func(r chi.Router) {
 		r.Use(auth.ClientIPMiddleware())
 		r.Use(srv.a2aAuthMiddleware)
 		r.Get(catalog, agents.Catalog)
+		// A path that names no namespace reaches the default namespace's agents,
+		// as before namespaces.
 		r.Get(base+"/agents/{id}/.well-known/agent-card.json", agents.Card)
 		r.Post(base+"/agents/{id}", agents.Message)
+		if srv.config.NamespacesEnabled {
+			r.Get(base+"/agents/{namespace}/{id}/.well-known/agent-card.json", agents.Card)
+			r.Post(base+"/agents/{namespace}/{id}", agents.Message)
+		}
 	})
 	r.Handle(base, http.NotFoundHandler())
 	r.Handle(base+"/*", http.NotFoundHandler())

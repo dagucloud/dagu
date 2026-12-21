@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package wait
@@ -863,4 +863,45 @@ func TestHTTPClientSideErrorNotBlamedOnServer(t *testing.T) {
 		"headers": map[string]any{"Authorization": "Bearer abc\n"},
 	}))
 	require.Equal(t, detailsLeftOutLine, stderr)
+}
+
+// wait.http still polls when DefaultTransport is not an *http.Transport, as
+// when a program that embeds the engine wraps it. The test replaces the
+// process-wide DefaultTransport, so it does not run in parallel.
+func TestHTTPFallbackTransport(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	orig := http.DefaultTransport
+	http.DefaultTransport = struct{ http.RoundTripper }{orig}
+	defer func() { http.DefaultTransport = orig }()
+
+	exec := newHTTPWait(t, map[string]any{
+		"url":    server.URL,
+		"status": http.StatusNoContent,
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	require.NoError(t, exec.Run(ctx))
+}
+
+// Kill before Run cancels the wait even when its condition already holds, as
+// it does here for a path that exists.
+func TestKillBeforeRun(t *testing.T) {
+	t.Parallel()
+
+	exec, err := newExecutor(context.Background(), ir.Step{
+		Commands: []ir.CommandEntry{{Command: opFile}},
+		ExecutorConfig: ir.ExecutorConfig{
+			Type:   "wait",
+			Config: map[string]any{"path": t.TempDir()},
+		},
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, exec.Kill(os.Interrupt))
+	require.ErrorIs(t, exec.Run(context.Background()), context.Canceled)
 }

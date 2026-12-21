@@ -13,10 +13,11 @@ on:
         required: true
         type: string
     secrets:
-      # A classic token with the public_repo scope. wingetcreate forks
-      # microsoft/winget-pkgs to the token's account and opens the pull
-      # request from there. While it is unset, nothing is uploaded or
-      # submitted.
+      # A classic token with the repo and workflow scopes. wingetcreate
+      # forks microsoft/winget-pkgs to the token's account, syncs the fork,
+      # and opens the pull request from there. Syncing upstream changes to
+      # .github/workflows needs the workflow scope, which GitHub grants only
+      # with repo. While it is unset, nothing is uploaded or submitted.
       WINGET_GITHUB_TOKEN:
         required: false
   workflow_dispatch:
@@ -108,6 +109,7 @@ jobs:
       # Release assets can be replaced, so the bytes of wingetcreate are
       # pinned. Bump WINGETCREATE_VERSION and WINGETCREATE_SHA256 together.
       - name: Submit the manifests
+        id: submit
         shell: pwsh
         env:
           WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
@@ -133,7 +135,38 @@ jobs:
           if ((Get-FileHash -Algorithm SHA256 $exe).Hash -ne $env:WINGETCREATE_SHA256) {
             throw "wingetcreate.exe does not match WINGETCREATE_SHA256."
           }
-          & $exe submit --no-open --prtitle "Dagu.Dagu version $version" $manifests.FullName
+          # winget-pkgs titles a package's first submission apart from an
+          # update; a failed lookup still submits, as an update.
+          Invoke-RestMethod -Uri "https://api.github.com/repos/microsoft/winget-pkgs/contents/manifests/d/Dagu/Dagu" `
+            -Headers @{ Authorization = "Bearer $env:WINGET_CREATE_GITHUB_TOKEN" } `
+            -SkipHttpErrorCheck -StatusCodeVariable status | Out-Null
+          $title = if ($status -eq 404) { "New package: Dagu.Dagu version $version" } else { "Update: Dagu.Dagu to $version" }
+          & $exe submit --no-open --prtitle $title $manifests.FullName | Tee-Object -Variable submitted
           if ($LASTEXITCODE -ne 0) {
             throw "wingetcreate submit failed with exit code $LASTEXITCODE."
           }
+          $pr = [regex]::Match(($submitted -join "`n"), 'https://github\.com/microsoft/winget-pkgs/pull/\d+').Value
+          if (-not $pr) {
+            throw "wingetcreate printed no pull request URL."
+          }
+          "pr-url=$pr" >> $env:GITHUB_OUTPUT
+
+      # winget-pkgs labels every pull request Needs-CLA as it opens, even
+      # from an author who signed the CLA, and blocks the merge until the
+      # author agrees again on that pull request.
+      - name: Agree to the CLA on the pull request
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+          PR_URL: ${{ steps.submit.outputs.pr-url }}
+          CLA_COMPANY: Descarty, Inc.
+        run: |
+          for _ in $(seq 1 20); do
+            labeled="$(gh pr view "$PR_URL" --json labels --jq 'any(.labels[]; .name == "Needs-CLA")')"
+            if [ "$labeled" = true ]; then
+              gh pr comment "$PR_URL" --body "@microsoft-github-policy-service agree company=\"$CLA_COMPANY\""
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "$PR_URL was not labeled Needs-CLA."

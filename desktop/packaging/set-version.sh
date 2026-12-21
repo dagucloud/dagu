@@ -1,5 +1,5 @@
 #!/bin/sh
-# Copyright (C) 2026 Yota Hamada
+# Copyright The Dagu Authors
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # Sets the version of Dagu Desktop in Cargo.toml and Cargo.lock, which the

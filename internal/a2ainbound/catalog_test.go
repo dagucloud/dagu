@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package a2ainbound
@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/a2apub"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -119,4 +120,42 @@ func TestCatalogIgnoresEndedRequest(t *testing.T) {
 	// invalid file is warned of, once
 	assert.Equal(t, http.StatusServiceUnavailable, code)
 	assert.Equal(t, 1, strings.Count(logs.String(), "Invalid A2A publishing file"), logs.String())
+}
+
+// namespaceList serves the agents of several namespaces, as while namespaces are
+// on.
+type namespaceList []Namespace
+
+func (l namespaceList) Get(_ context.Context, name string) (Namespace, error) {
+	for _, p := range l {
+		if strings.EqualFold(p.Name, name) {
+			return p, nil
+		}
+	}
+	return Namespace{}, ErrAgentNotFound
+}
+
+func (l namespaceList) List(context.Context) ([]Namespace, error) { return l, nil }
+
+// With namespaces on, a namespace whose publishing folder cannot be read is left
+// out of the AI Catalog, and the agents of the other namespaces stay listed.
+func TestCatalogLeavesOutUnreadableNamespace(t *testing.T) {
+	g := newRig(t, time.Second)
+	unreadable := filepath.Join(t.TempDir(), "a2a")
+	// A file where the folder belongs cannot be read as one.
+	require.NoError(t, os.WriteFile(unreadable, nil, 0o600))
+	billing := g.agents.Namespaces.(oneNamespace).Namespace
+	billing.Name = "billing"
+	g.agents.Namespaces = namespaceList{billing, {Name: "broken", Registry: a2apub.New(unreadable, nil, nil), Backend: g.backend}}
+	g.agents.AgentURL = func(namespace, id string) string {
+		return "https://dagu.example.com/a2a/agents/" + namespace + "/" + id
+	}
+
+	code, _, body := g.catalog(t)
+
+	require.Equal(t, http.StatusOK, code, body)
+	var doc struct{ Entries []struct{ URL string } }
+	require.NoError(t, json.Unmarshal([]byte(body), &doc))
+	require.Len(t, doc.Entries, 1)
+	assert.Equal(t, "https://dagu.example.com/a2a/agents/billing/incident/.well-known/agent-card.json", doc.Entries[0].URL)
 }

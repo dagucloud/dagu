@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package file_test
@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -19,9 +18,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/project"
 
 	// Registers the chat executor that the test workflow uses.
 	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin"
@@ -281,32 +280,32 @@ func assertListUsesDataDirIndex(t *testing.T, repo *persis.DAGRepository, dataDi
 	assert.Len(t, indexes, 1)
 }
 
-// With projects on, the default project's repository neither lists nor
-// finds by path a DAG in paths.projects_dir or paths.alt_dags_dir nested in
-// paths.dags_dir. With projects off, it reaches them as v2 does.
+// With namespaces on, the default namespace's repository neither lists nor
+// finds by path a DAG in paths.namespaces_dir or paths.alt_dags_dir nested in
+// paths.dags_dir. With namespaces off, it reaches them as v2 does.
 func TestDAGRepositorySkipsNestedRoots(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
-		name     string
-		projects bool
-		want     []string
+		name       string
+		namespaces bool
+		want       []string
 	}{
-		{name: "Off", projects: false, want: []string{"alpha", "beta", "gamma"}},
-		{name: "On", projects: true, want: []string{"alpha"}},
+		{name: "Off", namespaces: false, want: []string{"alpha", "beta", "gamma"}},
+		{name: "On", namespaces: true, want: []string{"alpha"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			home := t.TempDir()
 			data := filepath.Join(home, "data")
 			cfg := suspendFlagsTestConfig(home, data, filepath.Join(data, "suspend"), "")
-			cfg.ProjectsEnabled = tc.projects
+			cfg.NamespacesEnabled = tc.namespaces
 			cfg.DAGDiscovery.Recursive = true
-			cfg.Paths.ProjectsDir = filepath.Join(cfg.Paths.DAGsDir, "projects")
+			cfg.Paths.NamespacesDir = filepath.Join(cfg.Paths.DAGsDir, "namespaces")
 			cfg.Paths.AltDAGsDir = filepath.Join(cfg.Paths.DAGsDir, "library")
 			for _, file := range []string{
 				filepath.Join(cfg.Paths.DAGsDir, "alpha.yaml"),
-				filepath.Join(cfg.Paths.ProjectsDir, "weather", "beta.yaml"),
+				filepath.Join(cfg.Paths.NamespacesDir, "weather", "beta.yaml"),
 				filepath.Join(cfg.Paths.AltDAGsDir, "gamma.yaml"),
 			} {
 				require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o750))
@@ -323,10 +322,10 @@ func TestDAGRepositorySkipsNestedRoots(t *testing.T) {
 			}
 			assert.ElementsMatch(t, tc.want, names)
 
-			nestedFile := filepath.Join(cfg.Paths.ProjectsDir, "weather", "beta.yaml")
-			for _, path := range []string{"projects/weather/beta", nestedFile} {
+			nestedFile := filepath.Join(cfg.Paths.NamespacesDir, "weather", "beta.yaml")
+			for _, path := range []string{"namespaces/weather/beta", nestedFile} {
 				_, err := repo.GetMetadata(context.Background(), path)
-				if tc.projects {
+				if tc.namespaces {
 					assert.ErrorIs(t, err, os.ErrNotExist, "path %s", path)
 				} else {
 					assert.NoError(t, err, "path %s", path)
@@ -341,7 +340,7 @@ func TestDAGRepositorySkipsNestedRoots(t *testing.T) {
 					t.Skipf("symlinks are unavailable: %v", err)
 				}
 				_, err := repo.GetMetadata(context.Background(), "./alias.yaml")
-				if tc.projects {
+				if tc.namespaces {
 					assert.ErrorIs(t, err, os.ErrNotExist)
 				} else {
 					assert.NoError(t, err)
@@ -538,10 +537,10 @@ func TestDAGChangeMarkerPathMatchesStore(t *testing.T) {
 }
 
 // defaultDAGChangeMarkerPath returns the change marker that readers of the
-// default project's DAGs poll.
+// default namespace's DAGs poll.
 func defaultDAGChangeMarkerPath(t *testing.T, cfg *config.Config) string {
 	t.Helper()
-	settings, err := persisfile.NewProjectSettings(cfg, persisfile.NewServerStores(cfg), project.DefaultName)
+	settings, err := persisfile.NewNamespaceSettings(cfg, persisfile.NewServerStores(cfg), namespace.DefaultName)
 	require.NoError(t, err)
 	return settings.DAGChangeMarkerPath()
 }
@@ -640,5 +639,5 @@ steps:
 	require.NoError(t, err)
 	require.Len(t, dag.Steps[0].LLM.Skills, 1)
 	assert.Equal(t, "support", dag.Steps[0].LLM.Skills[0].Name)
-	assert.Equal(t, "Be kind.", strings.TrimSpace(dag.Steps[0].LLM.Skills[0].Body))
+	assert.Equal(t, "Support rules", dag.Steps[0].LLM.Skills[0].Description)
 }

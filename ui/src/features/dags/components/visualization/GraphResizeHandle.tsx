@@ -1,6 +1,7 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { useMouseDrag } from '@/hooks/useMouseDrag';
 import { I18nProps } from '@/i18n/I18nProps';
 import { writeLocalStorage } from '@/lib/local-storage-migration';
 import { GripHorizontal } from 'lucide-react';
@@ -12,6 +13,7 @@ const KEYBOARD_STEP_PX = 40;
 
 type GraphResizeHandleProps = {
   height: number | undefined;
+  onMouseDown: React.MouseEventHandler<HTMLDivElement>;
   onPointerDown: React.PointerEventHandler<HTMLDivElement>;
   onPointerMove: React.PointerEventHandler<HTMLDivElement>;
   onPointerUp: React.PointerEventHandler<HTMLDivElement>;
@@ -21,7 +23,8 @@ type GraphResizeHandleProps = {
 };
 
 type Drag = {
-  pointerId: number;
+  /** Null for a mouse, which useMouseDrag follows. */
+  pointerId: number | null;
   startY: number;
   startHeight: number;
   moved: boolean;
@@ -98,50 +101,90 @@ export function useResizableGraphHeight() {
     storeGraphHeight(value);
   };
 
-  const endDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+  const dragTo = (clientY: number) => {
     const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) {
+    if (!drag) {
       return;
     }
+    drag.moved ||= clientY !== drag.startY;
+    if (drag.moved) {
+      setHeight(clampGraphHeight(drag.startHeight + clientY - drag.startY));
+    }
+  };
+
+  const endDrag = (clientY: number) => {
+    const drag = dragRef.current;
     dragRef.current = null;
     // A press without movement, such as half of a double-click, keeps the
     // automatic size.
-    if (drag.moved) {
-      saveHeight(
-        clampGraphHeight(drag.startHeight + event.clientY - drag.startY)
-      );
+    if (drag?.moved) {
+      saveHeight(clampGraphHeight(drag.startHeight + clientY - drag.startY));
+    }
+  };
+
+  // Each input acts only on the drag that it started; null is the mouse.
+  const owns = (pointerId: number | null) =>
+    dragRef.current?.pointerId === pointerId;
+
+  // A lost mouse keeps the height that shows, for this visit only.
+  const followMouse = useMouseDrag({
+    move: (event) => {
+      if (owns(null)) {
+        dragTo(event.clientY);
+      }
+    },
+    end: (event) => {
+      if (owns(null)) {
+        endDrag(event.clientY);
+      }
+    },
+    cancel: () => {
+      if (owns(null)) {
+        dragRef.current = null;
+      }
+    },
+  });
+
+  const endPointerDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (owns(event.pointerId)) {
+      endDrag(event.clientY);
     }
   };
 
   const handleProps: GraphResizeHandleProps = {
     height,
+    // A mouse press keeps its pointerdown uncancelled for useMouseDrag; its
+    // mousedown is cancelled instead.
+    onMouseDown: (event) => {
+      if (event.button === 0) {
+        event.preventDefault();
+      }
+    },
     onPointerDown: (event) => {
       if (event.button !== 0) {
         return;
       }
-      event.preventDefault();
-      event.currentTarget.setPointerCapture(event.pointerId);
+      const mouse = event.pointerType === 'mouse';
       dragRef.current = {
-        pointerId: event.pointerId,
+        pointerId: mouse ? null : event.pointerId,
         startY: event.clientY,
         startHeight: currentHeight(),
         moved: false,
       };
-    },
-    onPointerMove: (event) => {
-      const drag = dragRef.current;
-      if (drag?.pointerId !== event.pointerId) {
+      if (mouse) {
+        followMouse();
         return;
       }
-      drag.moved ||= event.clientY !== drag.startY;
-      if (drag.moved) {
-        setHeight(
-          clampGraphHeight(drag.startHeight + event.clientY - drag.startY)
-        );
+      event.preventDefault();
+      event.currentTarget.setPointerCapture(event.pointerId);
+    },
+    onPointerMove: (event) => {
+      if (owns(event.pointerId)) {
+        dragTo(event.clientY);
       }
     },
-    onPointerUp: endDrag,
-    onPointerCancel: endDrag,
+    onPointerUp: endPointerDrag,
+    onPointerCancel: endPointerDrag,
     onKeyDown: (event) => {
       const next = keyboardHeight(event.key, currentHeight());
       if (next !== undefined) {

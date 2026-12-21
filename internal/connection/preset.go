@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package connection
@@ -128,6 +128,15 @@ var presets = []Preset{
 		),
 		Preview: true,
 	},
+	// repos serves the repositories that Dagu Cloud's GitHub App reaches. A
+	// scope is a GitHub permission and its level.
+	{
+		Provider:    ProviderGitHub,
+		Name:        "repos",
+		RESTHosts:   []string{"github.com"},
+		ReadScopes:  []string{"contents:read"},
+		WriteScopes: []string{"contents:write"},
+	},
 }
 
 // userScopes are asked for by every connection of a provider that signs in
@@ -208,12 +217,16 @@ func (c *Connection) RequestedScopes() []string {
 // AllBoundHosts returns the hosts that may receive c's access tokens: the
 // hosts of its services' presets, its BoundHosts, and the host of its
 // Resource, as host:port when the URL names a port, each once. For a model
-// connection they are the hosts of its base URLs, which receive its key.
+// connection they are the hosts of its base URLs and its models URL, which
+// receive its key.
 func (c *Connection) AllBoundHosts() []string {
 	var hosts []string
 	if c.Model != nil {
 		for _, protocol := range slices.Sorted(maps.Keys(c.Model.Protocols)) {
 			hosts = appendUnique(hosts, urlHost(c.Model.Protocols[protocol].Origin))
+		}
+		if m := c.Model.CustomModels; m != nil {
+			hosts = appendUnique(hosts, urlHost(m.Origin))
 		}
 	}
 	for _, svc := range c.Services {

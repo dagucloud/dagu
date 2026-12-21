@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package sse
@@ -29,7 +29,7 @@ func TestLegacySuspendFlagEvent(t *testing.T) {
 	flag := filepath.Join(legacy, "alpha.suspend")
 	require.NoError(t, os.WriteFile(flag, nil, 0o600))
 	service, err := NewAppStreamService(AppStreamConfig{
-		Project: config.ProjectPaths{
+		Namespace: config.NamespacePaths{
 			SuspendFlagsDir:       filepath.Join(root, "suspend"),
 			LegacySuspendFlagsDir: legacy,
 		},
@@ -50,8 +50,8 @@ func TestLegacySuspendFlagEvent(t *testing.T) {
 	}
 }
 
-// A slot taken in a queue that every project shares refreshes the queues
-// of every project, and so does the queue's index, which puts a run in line
+// A slot taken in a queue that every namespace shares refreshes the queues
+// of every namespace, and so does the queue's index, which puts a run in line
 // after its item is written.
 func TestSharedQueueEvent(t *testing.T) {
 	t.Parallel()
@@ -102,7 +102,7 @@ func TestSharedQueueEventsMerge(t *testing.T) {
 	}
 }
 
-// The queues every project shares failing to be watched cost only their
+// The queues every namespace shares failing to be watched cost only their
 // own live updates: the other directories are still watched.
 func TestUnwatchableSharedQueuesSpareOthers(t *testing.T) {
 	t.Parallel()
@@ -425,7 +425,7 @@ func TestSharedWatcherOverflowRewatches(t *testing.T) {
 
 // A directory made just before the root's watch takes effect raises no
 // event, so it is watched only if the root is listed after it is watched. A
-// queue every project shares gets its directory this way on its first run,
+// queue every namespace shares gets its directory this way on its first run,
 // right after the directory of the shared queues appears and is attached.
 func TestWatcherWatchesDirMadeWhileAttaching(t *testing.T) {
 	t.Parallel()
@@ -555,7 +555,7 @@ func TestNewAppStreamServiceDoesNotCreateDAGRunsDir(t *testing.T) {
 
 	service, err := NewAppStreamService(AppStreamConfig{
 		Paths: config.PathsConfig{DAGRunsDir: dagRunsDir},
-		Project: config.ProjectPaths{
+		Namespace: config.NamespacePaths{
 			SuspendFlagsDir: filepath.Join(root, "suspend"),
 			DAGRunsDir:      dagRunsDir,
 			QueueDir:        filepath.Join(root, "queue"),

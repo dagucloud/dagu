@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime
@@ -597,7 +597,7 @@ func TestResolveSubDAGPassEnv(t *testing.T) {
 		got, err := resolveSubDAGPassEnv(ctx, &ir.SubDAGPassEnv{
 			Names: []string{
 				"DAG_RUN_WORK_DIR", "DAG_PARAMS_JSON", "PWD",
-				"DAGU_OUTPUT_FILE", "DAG_WAITING_STEPS",
+				"DAGU_OUTPUT_FILE", "DAG_WAITING_STEPS", "DAG_FAILED_STEPS",
 				"DAGU_DAG_DEFINITION_ID", "DAGU_PARALLEL_ITEM",
 			},
 		})

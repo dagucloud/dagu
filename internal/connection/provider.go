@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package connection
@@ -9,9 +9,7 @@ import "slices"
 const googleTokenURL = "https://oauth2.googleapis.com/token"
 
 // providerOrder lists the providers people are offered, in order.
-// ProviderModel is not offered yet, since the list does not describe its
-// presets.
-var providerOrder = []Provider{ProviderGoogle, ProviderMCP, ProviderOAuth2}
+var providerOrder = []Provider{ProviderGoogle, ProviderMCP, ProviderOAuth2, ProviderModel}
 
 // traits are what sets one provider's connections apart, so that callers
 // ask for a trait instead of naming providers. A new provider adds its
@@ -32,6 +30,9 @@ type traits struct {
 	// modelKey: a connection holds a model API key, which only model steps
 	// use, and no token.
 	modelKey bool
+	// cloudHeld: Dagu Cloud holds every connection and hands out its
+	// tokens, so a connection has no app and no grant.
+	cloudHeld bool
 }
 
 var providerTraits = map[Provider]traits{
@@ -46,6 +47,10 @@ var providerTraits = map[Provider]traits{
 	ProviderOAuth2: {},
 	ProviderModel: {
 		modelKey: true,
+	},
+	ProviderGitHub: {
+		presets:   true,
+		cloudHeld: true,
 	},
 }
 
@@ -77,6 +82,12 @@ func (p Provider) ResourceBound() bool {
 // which only model steps use, and no token.
 func (p Provider) HoldsModelKey() bool {
 	return providerTraits[p].modelKey
+}
+
+// CloudHeld reports whether Dagu Cloud holds every connection of p and
+// hands out its tokens.
+func (p Provider) CloudHeld() bool {
+	return providerTraits[p].cloudHeld
 }
 
 // needsAgentFlag reports whether calling a preset's MCP server of p for a

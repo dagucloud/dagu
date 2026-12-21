@@ -1,8 +1,8 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useConfig } from '../contexts/ConfigContext';
-import { useRequestProject } from '../contexts/ProjectContext';
+import { useRequestNamespace } from '../contexts/NamespaceContext';
 import { useRemoteNode } from '../contexts/RemoteNodeContext';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { sseManager } from './SSEManager';
@@ -62,7 +62,7 @@ export function useSSE<T>(
 ): SSEState<T> {
   const config = useConfig();
   const remoteNode = useRemoteNode(remoteNodeOverride);
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   const paused = useContext(SSEPausedContext);
   const active = enabled && !paused;
 
@@ -72,7 +72,7 @@ export function useSSE<T>(
   // This prevents stale data from the old connection being returned in the first
   // render after a change — critical because consumers use isConnected to gate
   // SWR polling, and stale isConnected=true blocks SWR fetches.
-  const connectionKey = `${endpoint}|${remoteNode}|${project}|${config.apiURL}|${active}`;
+  const connectionKey = `${endpoint}|${remoteNode}|${namespace}|${config.apiURL}|${active}`;
   const prevConnectionKeyRef = useRef(connectionKey);
   if (prevConnectionKeyRef.current !== connectionKey) {
     prevConnectionKeyRef.current = connectionKey;
@@ -107,7 +107,7 @@ export function useSSE<T>(
               ...connState,
             })),
         },
-        project
+        namespace
       );
     } catch (error) {
       setState((prev) => ({
@@ -124,7 +124,7 @@ export function useSSE<T>(
     }
 
     return () => unsubscribe?.();
-  }, [endpoint, remoteNode, project, config.apiURL, active]);
+  }, [endpoint, remoteNode, namespace, config.apiURL, active]);
 
   return state;
 }

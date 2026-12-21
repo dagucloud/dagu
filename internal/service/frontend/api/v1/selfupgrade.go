@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -13,8 +13,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 )
 
-// SelfUpgrader upgrades Dagu to the latest release from the web UI and has
-// the service that runs Dagu restart it.
+// SelfUpgrader upgrades Dagu to the latest release from the web UI or MCP
+// and has the service that runs Dagu restart it.
 type SelfUpgrader interface {
 	// Status reports whether the upgrade is offered and how far it got.
 	Status() api.SelfUpgradeStatus
@@ -25,8 +25,8 @@ type SelfUpgrader interface {
 
 var (
 	// ErrSelfUpgradeUnavailable reports an installation that cannot upgrade
-	// itself from the web UI.
-	ErrSelfUpgradeUnavailable = errors.New("this installation cannot upgrade from the web UI")
+	// itself.
+	ErrSelfUpgradeUnavailable = errors.New("this installation cannot upgrade itself")
 	// ErrSelfUpgradeRunning reports an upgrade already in progress.
 	ErrSelfUpgradeRunning = errors.New("an upgrade is already in progress")
 )
@@ -38,14 +38,14 @@ func WithSelfUpgrader(upgrader SelfUpgrader) APIOption {
 	}
 }
 
-// GetSelfUpgrade returns whether Dagu can upgrade itself from the web UI and
-// the state of an upgrade started there.
+// GetSelfUpgrade returns whether Dagu can upgrade itself from the web UI or
+// MCP, and the state of an upgrade started there.
 func (a *API) GetSelfUpgrade(ctx context.Context, _ api.GetSelfUpgradeRequestObject) (api.GetSelfUpgradeResponseObject, error) {
 	if err := a.requireAdmin(ctx); err != nil {
 		return nil, err
 	}
 	if a.selfUpgrader == nil {
-		return api.GetSelfUpgrade200JSONResponse{State: api.SelfUpgradeStateIdle}, nil
+		return api.GetSelfUpgrade200JSONResponse{CurrentVersion: config.Version, State: api.SelfUpgradeStateIdle}, nil
 	}
 	return api.GetSelfUpgrade200JSONResponse(a.selfUpgrader.Status()), nil
 }

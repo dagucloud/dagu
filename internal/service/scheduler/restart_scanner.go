@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
@@ -400,7 +400,7 @@ func (s *RestartScanner) process(ctx context.Context, entry DAGEntry, now time.T
 		read = true
 	}
 
-	suspended, err := isSuspendedDAG(ctx, s.cfg.IsSuspended, nil, dag, entry.DefinitionID)
+	suspended, err := isSuspendedDAG(ctx, s.cfg.IsSuspended, dag, entry.DefinitionID)
 	if err != nil {
 		return err
 	}

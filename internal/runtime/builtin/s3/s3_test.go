@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package s3
@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -852,6 +854,89 @@ func TestS3ConfigVariableEvaluation(t *testing.T) {
 		assert.True(t, evaluated.ForcePathStyle)
 		assert.True(t, evaluated.DisableSSL)
 	})
+}
+
+func TestS3WorkingDirPaths(t *testing.T) {
+	t.Parallel()
+
+	var uploaded []byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPut:
+			var err error
+			uploaded, err = io.ReadAll(r.Body)
+			assert.NoError(t, err)
+			w.Header().Set("ETag", `"etag-wd"`)
+			w.WriteHeader(http.StatusOK)
+		case http.MethodGet:
+			w.Header().Set("Content-Type", "text/plain")
+			w.Header().Set("ETag", `"etag-wd"`)
+			_, _ = w.Write([]byte("daily report"))
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	workDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(workDir, "in"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "in", "report.txt"), []byte("daily report"), 0o600))
+
+	baseCfg := func(extra map[string]any) map[string]any {
+		cfg := map[string]any{
+			"endpoint":          server.URL,
+			"region":            "local",
+			"bucket":            "reports",
+			"access_key_id":     "test-key",
+			"secret_access_key": "test-secret",
+			"force_path_style":  true,
+		}
+		maps.Copy(cfg, extra)
+		return cfg
+	}
+
+	dag := &ir.DAG{Name: "s3-wd", WorkingDir: workDir, WorkingDirExplicit: true}
+	uploadStep := ir.Step{
+		Name:     opUpload,
+		Commands: []ir.CommandEntry{{Command: opUpload}},
+		ExecutorConfig: ir.ExecutorConfig{
+			Type:   "s3",
+			Config: baseCfg(map[string]any{"source": "in/report.txt", "key": "daily/report.txt"}),
+		},
+	}
+	uploadCtx := runtimepkg.NewContext(context.Background(), dag, "run-1", "")
+	uploadCtx = runtimepkg.WithEnv(uploadCtx, runtimepkg.NewEnv(uploadCtx, uploadStep))
+
+	upExec, err := newExecutor(uploadCtx, uploadStep)
+	require.NoError(t, err)
+	upExec.SetStdout(&bytes.Buffer{})
+	require.NoError(t, upExec.Run(uploadCtx))
+	assert.Equal(t, []byte("daily report"), uploaded)
+
+	downloadStep := ir.Step{
+		Name:     opDownload,
+		Commands: []ir.CommandEntry{{Command: opDownload}},
+		ExecutorConfig: ir.ExecutorConfig{
+			Type:   "s3",
+			Config: baseCfg(map[string]any{"key": "daily/report.txt", "destination": "out/report.txt"}),
+		},
+	}
+	downloadCtx := runtimepkg.NewContext(context.Background(), dag, "run-1", "")
+	downloadCtx = runtimepkg.WithEnv(downloadCtx, runtimepkg.NewEnv(downloadCtx, downloadStep))
+
+	dlExec, err := newExecutor(downloadCtx, downloadStep)
+	require.NoError(t, err)
+	var dlStdout bytes.Buffer
+	dlExec.SetStdout(&dlStdout)
+	require.NoError(t, dlExec.Run(downloadCtx))
+
+	got, err := os.ReadFile(filepath.Join(workDir, "out", "report.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "daily report", string(got))
+
+	var dlResult DownloadResult
+	require.NoError(t, json.Unmarshal(dlStdout.Bytes(), &dlResult))
+	assert.Equal(t, "out/report.txt", dlResult.Destination)
 }
 
 func evalS3TestConfig(ctx context.Context, cfg ir.S3Config, vars map[string]string) (ir.S3Config, error) {

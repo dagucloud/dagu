@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dag
@@ -548,7 +548,7 @@ type skippedSymlinkError struct {
 func (e *skippedSymlinkError) Error() string {
 	hint := "enable dag_discovery.symlinks to load it"
 	if e.confined {
-		hint = "a project never follows a symbolic link out of its DAG directory"
+		hint = "a namespace never follows a symbolic link out of its DAG directory"
 	}
 	return fmt.Sprintf("%s: DAG file symlink resolves outside the configured DAG directory; %s: %s",
 		e.relPath, hint, ErrExternalSymlinkDisabled)

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store_test
@@ -109,14 +109,14 @@ func TestAPIKeyUpdate(t *testing.T) {
 
 	key.Description = "updated desc"
 	key.Role = auth.RoleViewer
-	key.ProjectGrants = []auth.ProjectGrant{{ProjectID: "project-a", Role: auth.RoleDeveloper}}
+	key.NamespaceGrants = []auth.NamespaceGrant{{NamespaceID: "namespace-a", Role: auth.RoleDeveloper}}
 	require.NoError(t, s.Update(ctx, key))
 
 	got, err := s.GetByID(ctx, key.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "updated desc", got.Description)
 	assert.Equal(t, auth.RoleViewer, got.Role)
-	assert.Equal(t, key.ProjectGrants, got.ProjectGrants)
+	assert.Equal(t, key.NamespaceGrants, got.NamespaceGrants)
 }
 
 func TestAPIKeyUpdatePreservesCredentialAndLatestUsage(t *testing.T) {
@@ -404,4 +404,44 @@ func TestAPIKeyUpdateLastUsedAfterDeleteElsewhere(t *testing.T) {
 	require.ErrorIs(t, err, auth.ErrAPIKeyNotFound)
 	_, err = other.GetByID(ctx, key.ID)
 	require.ErrorIs(t, err, auth.ErrAPIKeyNotFound)
+}
+
+// changeOnGet is a collection whose first read of a record is followed by
+// change, a write by another process.
+type changeOnGet struct {
+	persis.Collection
+	change func(ctx context.Context, id string)
+	once   sync.Once
+}
+
+func (c *changeOnGet) Get(ctx context.Context, id string) (*persis.Record, error) {
+	rec, err := c.Collection.Get(ctx, id)
+	c.once.Do(func() { c.change(ctx, id) })
+	return rec, err
+}
+
+// A digest promotion keeps an expiry that another process set after the
+// promotion read the key.
+func TestAPIKeyPromoteDigestKeepsConcurrentChange(t *testing.T) {
+	ctx := context.Background()
+	col := testutil.NewMemoryBackend().Collection("api_keys")
+	other, err := store.NewAPIKeyStore(col)
+	require.NoError(t, err)
+	key := newKey("legacy")
+	key.KeyDigest = ""
+	require.NoError(t, other.Create(ctx, key))
+	expiresAt := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	s, err := store.NewAPIKeyStore(&changeOnGet{Collection: col, change: func(ctx context.Context, id string) {
+		changed, err := other.GetByID(ctx, id)
+		require.NoError(t, err)
+		changed.ExpiresAt = &expiresAt
+		require.NoError(t, other.Update(ctx, changed))
+	}})
+	require.NoError(t, err)
+
+	require.NoError(t, s.PromoteDigest(ctx, key.ID, "promoted-digest"))
+	got, err := s.GetByDigest(ctx, "promoted-digest")
+	require.NoError(t, err)
+	require.NotNil(t, got.ExpiresAt)
+	assert.True(t, expiresAt.Equal(*got.ExpiresAt))
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package document_test
@@ -15,6 +15,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -138,6 +139,72 @@ func TestReadWord(t *testing.T) {
 	file, err := document.Read(context.Background(), write(t, "rules.docx", buf.Bytes()))
 	require.NoError(t, err)
 	assert.Equal(t, "Rules of payment\nItem\tAmount\n", file.Text)
+}
+
+func TestReadWordNestedTable(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+	book := zip.NewWriter(&buf)
+	part, err := book.Create("word/document.xml")
+	require.NoError(t, err)
+	_, err = part.Write([]byte(`<w:document xmlns:w="w"><w:body>` +
+		`<w:tbl><w:tr>` +
+		`<w:tc><w:p><w:r><w:t>OuterLeft</w:t></w:r></w:p></w:tc>` +
+		`<w:tc>` +
+		`<w:p><w:r><w:t>Before</w:t></w:r></w:p>` +
+		`<w:tbl>` +
+		`<w:tr><w:tc><w:p><w:r><w:t>InnerA</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>InnerB</w:t></w:r></w:p></w:tc></w:tr>` +
+		`<w:tr><w:tc><w:p><w:r><w:t>InnerC</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>InnerD</w:t></w:r></w:p></w:tc></w:tr>` +
+		`</w:tbl>` +
+		`<w:p><w:r><w:t>After</w:t></w:r></w:p>` +
+		`</w:tc>` +
+		`<w:tc><w:p><w:r><w:t>OuterRight</w:t></w:r></w:p></w:tc>` +
+		`</w:tr></w:tbl>` +
+		`<w:p><w:r><w:t>Tail</w:t></w:r></w:p>` +
+		`</w:body></w:document>`))
+	require.NoError(t, err)
+	require.NoError(t, book.Close())
+
+	file, err := document.Read(context.Background(), write(t, "nested.docx", buf.Bytes()))
+	require.NoError(t, err)
+	assert.Equal(t, "OuterLeft\tBefore InnerA InnerB InnerC InnerD After\tOuterRight\nTail\n", file.Text)
+}
+
+// A small file can nest tables thousands of levels deep around a large
+// text. Reading it must take work in proportion to the file, not to its
+// text times its depth. The bytes it allocates measure that work, while the
+// time it takes depends on the machine and the race detector.
+func TestReadWordDeepNestedTable(t *testing.T) {
+	// Not parallel: allocations of other tests would count as its own.
+	const depth = 2_000
+	text := strings.Repeat("x", 1<<20)
+	var doc strings.Builder
+	doc.WriteString(`<w:document xmlns:w="w"><w:body>`)
+	doc.WriteString(strings.Repeat(`<w:tbl><w:tr><w:tc><w:p><w:r><w:t>y</w:t></w:r></w:p>`, depth))
+	doc.WriteString(`<w:p><w:r><w:t>` + text + `</w:t></w:r></w:p>`)
+	doc.WriteString(strings.Repeat(`</w:tc></w:tr></w:tbl>`, depth))
+	doc.WriteString(`</w:body></w:document>`)
+	var buf bytes.Buffer
+	book := zip.NewWriter(&buf)
+	part, err := book.Create("word/document.xml")
+	require.NoError(t, err)
+	_, err = part.Write([]byte(doc.String()))
+	require.NoError(t, err)
+	require.NoError(t, book.Close())
+	path := write(t, "deep.docx", buf.Bytes())
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	file, err := document.Read(context.Background(), path)
+	runtime.ReadMemStats(&after)
+	require.NoError(t, err)
+	want := strings.Repeat("y ", depth) + text + "\n"
+	assert.True(t, file.Text == want, "read %d bytes of text, want %d", len(file.Text), len(want))
+	// A read allocates a few copies of the document. Copying the text once
+	// per level would allocate about depth copies of it.
+	allocated := after.TotalAlloc - before.TotalAlloc
+	assert.Less(t, allocated, uint64(64*doc.Len()), "reading allocated %d bytes for a %d-byte document", allocated, doc.Len())
 }
 
 func TestReadWorkbook(t *testing.T) {

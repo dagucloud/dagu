@@ -1,9 +1,10 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -24,18 +25,18 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
-// A2ABackend returns the access of A2A agents to runs, queues, and
-// permissions. It applies the checks of the REST routes it stands in for.
-func (a *API) A2ABackend() a2ainbound.Backend {
-	return a2aBackend{api: a, admitting: &a2aAdmissions{held: map[string]*a2aHold{}}}
-}
-
+// a2aBackend gives the A2A agents of one namespace access to its runs,
+// queues, and permissions. It applies the checks of the REST routes it
+// stands in for.
 type a2aBackend struct {
-	api       *API
+	api *API
+	// access is the caller's access to the API's namespace while namespaces are
+	// on, and nil otherwise.
+	access    *namespaceaccess.Access
 	admitting *a2aAdmissions
 }
 
@@ -87,23 +88,14 @@ func (m *a2aAdmissions) acquire(ctx context.Context, key string) (func(), error)
 	}
 }
 
-// scoped gives ctx the caller's access to the default project while projects
-// are on, as the REST routes do, so project grants decide the checks below
-// and audit entries name the project. A caller with no access to that project
-// gets no scope and is refused.
-func (b a2aBackend) scoped(ctx context.Context) (context.Context, bool) {
-	a := b.api
-	if a.projectRequests == nil {
-		return ctx, true
+// scoped gives ctx the caller's access to the backend's namespace while
+// namespaces are on, as the REST routes do, so the role there decides the
+// checks below and audit entries name the namespace.
+func (b a2aBackend) scoped(ctx context.Context) context.Context {
+	if b.access == nil {
+		return ctx
 	}
-	if _, ok := projectScopeFrom(ctx); ok {
-		return ctx, true
-	}
-	access, err := a.projectAccessFor(ctx, project.DefaultName)
-	if err != nil {
-		return ctx, false
-	}
-	return withAuditProject(withProjectScope(ctx, access), access.Project), true
+	return withAuditNamespace(withNamespaceScope(ctx, *b.access), b.access.Namespace)
 }
 
 // a2aAdmissionWait bounds how long a replay waits for the request that is
@@ -115,12 +107,8 @@ func triggerSubject(s a2ainbound.Subject) *ir.TriggerSubject {
 }
 
 func (b a2aBackend) MayRun(ctx context.Context, entry a2apub.Entry) bool {
-	ctx, ok := b.scoped(ctx)
-	if !ok || b.api.isAllowed(config.PermissionRunDAGs) != nil {
-		return false
-	}
-	// A library DAG cannot be queued, so its agent is not offered.
-	if b.api.checkProjectDAGRun(ctx, entry.DAG, entry.Target) != nil {
+	ctx = b.scoped(ctx)
+	if b.api.isAllowed(config.PermissionRunDAGs) != nil {
 		return false
 	}
 	return b.api.requireExecuteForWorkspace(ctx, dagWorkspaceName(entry.Target)) == nil
@@ -128,20 +116,22 @@ func (b a2aBackend) MayRun(ctx context.Context, entry a2apub.Entry) bool {
 
 func (b a2aBackend) Admit(ctx context.Context, entry a2apub.Entry, adm a2ainbound.Admission) error {
 	a := b.api
-	ctx, scoped := b.scoped(ctx)
-	if !scoped || !b.MayRun(ctx, entry) {
+	ctx = b.scoped(ctx)
+	if !b.MayRun(ctx, entry) {
 		return a2ainbound.ErrAgentNotFound
 	}
-	release, err := b.admitting.acquire(ctx, entry.Target.Name+"/"+adm.RunID)
+	// Run IDs are scoped to a DAG of one namespace.
+	key := entry.Target.Name + "/" + adm.RunID
+	if b.access != nil {
+		key = b.access.Namespace.ID + "/" + key
+	}
+	release, err := b.admitting.acquire(ctx, key)
 	if err != nil {
 		return err
 	}
 	defer release()
 	// The registry loaded the target for this request, as a REST enqueue does.
 	dag := entry.Target
-	if err := a.checkProjectDAGRun(ctx, entry.DAG, dag); err != nil {
-		return err
-	}
 	ref := ir.NewDAGRunRef(dag.Name, adm.RunID)
 	_, err = a.dagRunRepository.FindAttempt(ctx, ref)
 	switch {
@@ -156,7 +146,10 @@ func (b a2aBackend) Admit(ctx context.Context, entry a2apub.Entry, adm a2ainboun
 	if reason, closed := a.admission.Closed(); closed {
 		return fmt.Errorf("%w: %s", a2ainbound.ErrBusy, reason)
 	}
-	if err := a.checkServiceRun(ctx, dag, adm.RunID); err != nil {
+	if dag.Disabled {
+		return fmt.Errorf("%w: the DAG of the agent is disabled", a2ainbound.ErrBusy)
+	}
+	if err := a.checkNewRun(ctx, dag, adm.RunID); err != nil {
 		return fmt.Errorf("%w: the DAG of the agent is a service that already runs", a2ainbound.ErrBusy)
 	}
 	if !a.config.Queues.Enabled {
@@ -187,12 +180,21 @@ func (b a2aBackend) enqueue(ctx context.Context, entry a2apub.Entry, dag *ir.DAG
 	if err := a.checkDates(dag, profileName, slot); err != nil {
 		return invalidParams(ctx, err)
 	}
+	var namespaceID string
+	if b.access != nil {
+		namespaceID = b.access.Namespace.ID
+	}
+	contextID := cmp.Or(adm.ContextID, adm.RunID)
+	contextKey := a2ainbound.ContextKey(adm.Subject, namespaceID, entry.ID, contextID)
 	err = a.enqueuePreparedDAGRunIn(ctx, a.defaultRunQueue(), dag, adm.Params, adm.RunID,
 		ir.TriggerTypeA2A, profileName, false, nil, nil, slot,
 		func(req *intake.QueueRequest) {
 			req.TriggerSubject = triggerSubject(adm.Subject)
 			req.RetryDisabled = true
-			req.A2AContextID = adm.ContextID
+			// Stored even when the message has none, so every attempt of the
+			// run reads the contextId GetTask reports, a resume included.
+			req.A2AContextID = contextID
+			req.A2AContextKey = contextKey
 		})
 	return invalidParams(ctx, err)
 }
@@ -284,9 +286,9 @@ func (b a2aBackend) admittedStatus(ctx context.Context, ref ir.DAGRunRef) (*ir.D
 
 func (b a2aBackend) Run(ctx context.Context, entry a2apub.Entry, runID string, access a2ainbound.Access) (*a2ainbound.Run, error) {
 	a := b.api
-	ctx, scoped := b.scoped(ctx)
+	ctx = b.scoped(ctx)
 	subject, ok := a2ainbound.SubjectFrom(ctx)
-	if !scoped || !ok || ir.ValidateDAGRunID(runID) != nil {
+	if !ok || ir.ValidateDAGRunID(runID) != nil {
 		return nil, a2ainbound.ErrTaskNotFound
 	}
 	ref := ir.NewDAGRunRef(entry.Target.Name, runID)
@@ -331,10 +333,7 @@ func (b a2aBackend) Run(ctx context.Context, entry a2apub.Entry, runID string, a
 
 func (b a2aBackend) Cancel(ctx context.Context, entry a2apub.Entry, runID string) error {
 	a := b.api
-	ctx, scoped := b.scoped(ctx)
-	if !scoped {
-		return a2ainbound.ErrTaskNotFound
-	}
+	ctx = b.scoped(ctx)
 	run, err := b.Run(ctx, entry, runID, a2ainbound.AccessExecute)
 	if err != nil {
 		return err
@@ -351,14 +350,7 @@ func (b a2aBackend) Cancel(ctx context.Context, entry a2apub.Entry, runID string
 		_, err := a.TerminateDAGRun(ctx, api.TerminateDAGRunRequestObject{Name: name, DagRunId: runID})
 		return err
 	}
-	err = stop(run.Status.Status)
-	if err == nil {
-		// A run that ended on its own while the stop was on its way is not a
-		// canceled one.
-		if after, readErr := b.Run(ctx, entry, runID, a2ainbound.AccessExecute); readErr == nil &&
-			after.Status.Status.IsTerminal() && after.Status.Status != ir.Aborted {
-			return a2ainbound.ErrNotCancelable
-		}
+	if err = stop(run.Status.Status); err == nil {
 		return nil
 	}
 	// The run can have ended, started, or resumed while the cancel was on its
@@ -398,7 +390,7 @@ func cancelError(err error) error {
 }
 
 func (b a2aBackend) Audit(ctx context.Context, action string, entry a2apub.Entry, runID string) {
-	ctx, _ = b.scoped(ctx)
+	ctx = b.scoped(ctx)
 	details := map[string]any{
 		"agent":      entry.ID,
 		"dag_name":   entry.Target.Name,

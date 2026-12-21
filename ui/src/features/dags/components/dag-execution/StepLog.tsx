@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
@@ -24,7 +24,8 @@ import { ToggleButton, ToggleGroup } from '@/components/ui/toggle-group';
 import { downloadFile } from '@/lib/download';
 import { useConfig } from '../../../../contexts/ConfigContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
-import { useRequestProject } from '../../../../contexts/ProjectContext';
+import { useRequestNamespace } from '../../../../contexts/NamespaceContext';
+import { NAMESPACE_PARAM } from '@/lib/namespace';
 import { useUserPreferences } from '../../../../contexts/UserPreference';
 import { useStepLogSSE } from '../../../../hooks/useStepLogSSE';
 import {
@@ -171,7 +172,7 @@ function StepLogContent({
 }: ContentProps) {
   const { ts } = useI18n();
   const remoteNode = useRemoteNode();
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   const config = useConfig();
   const { preferences, updatePreference } = useUserPreferences();
   const [viewMode, setViewMode] = useState<LogViewMode>('tail');
@@ -503,7 +504,7 @@ function StepLogContent({
 
     const url = new URL(endpoint, window.location.origin);
     url.searchParams.set('remoteNode', remoteNode);
-    if (project) url.searchParams.set('project', project);
+    if (namespace) url.searchParams.set(NAMESPACE_PARAM, namespace);
     url.searchParams.set('stream', stream);
 
     const fileStem = foreach
@@ -522,7 +523,7 @@ function StepLogContent({
     stream,
     dagRun,
     foreach,
-    project,
+    namespace,
     remoteNode,
   ]);
 

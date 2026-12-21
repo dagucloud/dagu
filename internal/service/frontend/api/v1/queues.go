@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -241,8 +241,8 @@ type queueInfo struct {
 	// workerBlockReason is why a counted queued run cannot start for want
 	// of a worker, or empty when none it read says so.
 	workerBlockReason string
-	// shared reports a queue defined in config.yaml while projects are on.
-	// Its runs of the projects the caller cannot see are only counted:
+	// shared reports a queue defined in config.yaml while namespaces are on.
+	// Its runs of the namespaces the caller cannot see are only counted:
 	// hiddenRunning hold its slots, and hiddenQueued wait. held counts
 	// every run that holds one of its slots, listed or not.
 	shared        bool
@@ -467,8 +467,8 @@ func (a *API) collectQueues(ctx context.Context, onlyQueue string, scan queueSca
 				HTTPStatus: 500,
 			}
 		}
-		// A project's own queues leave out the shared ones, which count the
-		// runs of every project the caller can see.
+		// A namespace's own queues leave out the shared ones, which count the
+		// runs of every namespace the caller can see.
 		if view != nil {
 			queueNames = append(queueNames, view.sortedNames()...)
 			slices.Sort(queueNames)
@@ -598,7 +598,7 @@ type visibleQueued struct {
 	// workerBlockReason is the first worker reason a visible entry records
 	// for not starting.
 	workerBlockReason string
-	// hidden counts, in a shared queue, the waiting runs of the projects the
+	// hidden counts, in a shared queue, the waiting runs of the namespaces the
 	// caller cannot see.
 	hidden int
 }

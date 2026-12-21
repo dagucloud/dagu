@@ -1,0 +1,93 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package api
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/eventstore"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+var noticesStart = time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+
+func everyone(string, ir.Labels) bool { return true }
+
+// noticedRuns returns each change as "id status".
+func noticedRuns(notices openapiv1.DAGRunNotices) []string {
+	runs := make([]string, 0, len(notices.Changes))
+	for _, change := range notices.Changes {
+		runs = append(runs, fmt.Sprintf("%s %d", change.Run.DagRunId, change.Run.Status))
+	}
+	return runs
+}
+
+// The changes show the newest first, each with a later time than the one
+// before it, also within one millisecond. Only an unsuccessful end tells of
+// its failed step, and a change that is not a start, a wait or an end is
+// left out.
+func TestRunNoticesKeepChangesNewestFirst(t *testing.T) {
+	t.Parallel()
+	notices := &runNotices{now: func() time.Time { return noticesStart }}
+	failed := runEvent("etl", "etl-1", ir.Failed, noticesStart)
+	failed.Nodes = []eventstore.DAGRunNodeSnapshot{{StepName: "load", Status: ir.NodeFailed, Error: "exit status 1"}}
+
+	notices.record([]*eventstore.DAGRunStatusSnapshot{
+		runEvent("etl", "etl-1", ir.Running, noticesStart),
+		failed,
+		runEvent("report", "report-1", ir.NotStarted, noticesStart),
+		runEvent("report", "report-1", ir.Succeeded, noticesStart),
+	})
+
+	read := notices.read(everyone)
+	assert.Equal(t, []string{"report-1 4", "etl-1 2", "etl-1 1"}, noticedRuns(read))
+	require.Len(t, read.Changes, 3)
+	assert.Equal(t, "load", valueOf(read.Changes[1].Run.FailedStep))
+	assert.Nil(t, read.Changes[0].Run.FailedStep)
+	assert.Greater(t, read.Changes[0].ChangedAt, read.Changes[1].ChangedAt)
+	assert.Greater(t, read.Changes[1].ChangedAt, read.Changes[2].ChangedAt)
+}
+
+// A change names the workspace of its DAG, from its workspace label, so a
+// client can tell the runs of a workspace apart; a DAG without one names
+// none.
+func TestRunNoticesNameTheWorkspace(t *testing.T) {
+	t.Parallel()
+	notices := &runNotices{}
+	inOps := runEvent("etl", "etl-1", ir.Failed, noticesStart)
+	inOps.Labels = []string{"workspace=ops", "team=data"}
+
+	notices.record([]*eventstore.DAGRunStatusSnapshot{
+		inOps,
+		runEvent("report", "report-1", ir.Failed, noticesStart),
+	})
+
+	read := notices.read(everyone)
+	require.Len(t, read.Changes, 2)
+	assert.Nil(t, read.Changes[0].Workspace)
+	assert.Equal(t, "ops", valueOf(read.Changes[1].Workspace))
+}
+
+// The notices keep the latest changes only, and a caller sees only the runs
+// it may see.
+func TestRunNoticesKeepTheLatestVisibleChanges(t *testing.T) {
+	t.Parallel()
+	notices := &runNotices{}
+	for i := range runNoticeLimit + 1 {
+		notices.record([]*eventstore.DAGRunStatusSnapshot{
+			runEvent("etl", fmt.Sprintf("etl-%d", i), ir.Succeeded, noticesStart),
+		})
+	}
+	notices.record([]*eventstore.DAGRunStatusSnapshot{runEvent("service", "service-1", ir.Failed, noticesStart)})
+
+	read := notices.read(func(name string, _ ir.Labels) bool { return name != "service" })
+	require.Len(t, read.Changes, runNoticeLimit-1)
+	assert.Equal(t, fmt.Sprintf("etl-%d", runNoticeLimit), read.Changes[0].Run.DagRunId)
+	assert.Equal(t, "etl-2", read.Changes[len(read.Changes)-1].Run.DagRunId)
+}

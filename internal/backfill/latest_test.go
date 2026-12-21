@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package backfill_test
@@ -45,6 +45,17 @@ func TestLatest(t *testing.T) {
 // that still has a failed slot as the DAG's latest.
 func TestLatestLooksPastAResolvedFailure(t *testing.T) {
 	t.Parallel()
+	f, older, _ := twoFailedBackfills(t)
+	require.NoError(t, f.write("fixed", at(2, 2), ir.Succeeded, ir.TriggerTypeManual, ""))
+
+	report, err := backfill.Latest(f.ctx, f.store, f.dispatcher.ReadRun, f.repository, f.dag, f.sched)
+	require.NoError(t, err)
+	require.NotNil(t, report)
+	assert.Equal(t, older.ID, report.Record.ID)
+}
+
+func twoFailedBackfills(t *testing.T) (*dispatchFixture, *backfill.Record, *backfill.Record) {
+	t.Helper()
 	f := newDispatchFixture(t)
 	older := f.submit(backfill.Options{})
 	f.tick()
@@ -52,6 +63,7 @@ func TestLatestLooksPastAResolvedFailure(t *testing.T) {
 	f.tick()
 	require.Equal(t, backfill.StatusFailed, f.record(older.ID).Status)
 
+	f.clock = f.clock.Add(time.Minute)
 	options := backfill.Options{Slots: []time.Time{at(2, 2)}, Rerun: backfill.RerunNone, MaxConcurrency: 1, OnFailure: backfill.OnFailureStop}
 	result, err := f.service.Submit(f.ctx, backfill.SubmitRequest{
 		Plan:    backfill.PlanRequest{DAG: f.dag, Schedule: f.sched, Slots: options.Slots, Rerun: backfill.RerunNone},
@@ -63,10 +75,24 @@ func TestLatestLooksPastAResolvedFailure(t *testing.T) {
 	f.finish(f.queued[1], ir.Failed)
 	f.tick()
 	require.Equal(t, backfill.StatusFailed, f.record(newer.ID).Status)
-	require.NoError(t, f.write("fixed", at(2, 2), ir.Succeeded, ir.TriggerTypeManual, ""))
+	return f, older, newer
+}
 
-	report, err := backfill.Latest(f.ctx, f.store, f.dispatcher.ReadRun, f.repository, f.dag, f.sched)
+func TestLatestLooksPastDismissedFailures(t *testing.T) {
+	t.Parallel()
+	f, older, newer := twoFailedBackfills(t)
+
+	latest := func() *backfill.Report {
+		t.Helper()
+		report, err := backfill.Latest(f.ctx, f.store, f.dispatcher.ReadRun, f.repository, f.dag, f.sched)
+		require.NoError(t, err)
+		return report
+	}
+	require.Equal(t, newer.ID, latest().Record.ID)
+	_, _, err := f.service.Dismiss(f.ctx, newer.ID, "alice")
 	require.NoError(t, err)
-	require.NotNil(t, report)
-	assert.Equal(t, older.ID, report.Record.ID)
+	assert.Equal(t, older.ID, latest().Record.ID)
+	_, _, err = f.service.Dismiss(f.ctx, older.ID, "bob")
+	require.NoError(t, err)
+	assert.Nil(t, latest())
 }

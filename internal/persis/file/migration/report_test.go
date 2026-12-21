@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package migration
@@ -16,10 +16,10 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/incident"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/notification"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	// The build of a DAG reads the skills of a step only for the actions
 	// that the built-in executors register.
 	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin"
@@ -27,7 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The preview of a v2 install with workspaces names the project each
+// The preview of a v2 install with workspaces names the namespace each
 // workspace becomes, the files that run in place, the paths that move, and
 // each item that needs attention, and leaves every file of the install as it
 // was.
@@ -46,18 +46,18 @@ func TestPreviewChangesNothing(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, before, snapshot(t, in.root))
-	require.Len(t, report.Projects, 2)
-	billing, con := report.Projects[0], report.Projects[1]
+	require.Len(t, report.Namespaces, 2)
+	billing, con := report.Namespaces[0], report.Namespaces[1]
 	assert.Equal(t, "billing", billing.Name)
 	assert.Equal(t, "billing", billing.DisplayName)
 	assert.Len(t, billing.Files, 3)
 	assert.True(t, billing.BaseConfigV2Order)
-	assert.Equal(t, filepath.Join(in.cfg.Paths.DataDir, "projects", "billing"), billing.StateDir)
+	assert.Equal(t, filepath.Join(in.cfg.Paths.DataDir, "namespaces", "billing"), billing.StateDir)
 	assert.Equal(t, "con-2", con.Name)
 	assert.Equal(t, "con", con.DisplayName)
 	assert.Contains(t, report.Moves, ReportMove{
 		From: filepath.Join(in.root, "data", "dag-runs"),
-		To:   filepath.Join(in.cfg.Paths.DataDir, "projects", "default", "runs"),
+		To:   filepath.Join(in.cfg.Paths.DataDir, "namespaces", "default", "runs"),
 	})
 	// The run logs move out of the log directory; the admin logs stay.
 	logs := slices.IndexFunc(report.Moves, func(mv ReportMove) bool { return mv.From == in.cfg.Paths.LogDir })
@@ -74,16 +74,16 @@ func TestPreviewChangesNothing(t *testing.T) {
 		attentionLiveRun, attentionRenamed, attentionInPlace, attentionUnsettled, attentionSharedQueue,
 	}, kinds)
 	assert.Equal(t, []string{"cleanup:run_1"}, report.Attention[0].Items)
-	assert.Equal(t, []string{`workspace "con" becomes project "con-2", since "con" is not a valid project name`},
+	assert.Equal(t, []string{`workspace "con" becomes namespace "con-2", since "con" is not a valid namespace name`},
 		report.Attention[1].Items)
 	require.Len(t, report.Attention[3].Items, 1)
 	assert.Contains(t, report.Attention[3].Items[0], "typo.yaml (workspace=nowhere)")
 	// The queue that config.yaml defines stays one queue. The DAG of con
 	// sets no queue and takes the one of its workspace's base config.
-	assert.Equal(t, []string{"batch (projects billing, con-2, default)"}, report.Attention[4].Items)
+	assert.Equal(t, []string{"batch (namespaces billing, con-2, default)"}, report.Attention[4].Items)
 }
 
-// The preview lists each global setting that a workspace's project gets a
+// The preview lists each global setting that a workspace's namespace gets a
 // copy of: each global secret but one whose ref the workspace has a secret
 // of, each named profile, each global profile default but one of a key the
 // workspace's defaults set, and the global routes and policies of a
@@ -139,14 +139,55 @@ func TestPreviewListsCopiedSettings(t *testing.T) {
 	i := slices.IndexFunc(report.Attention, func(g AttentionGroup) bool { return g.Kind == attentionCopiedSetting })
 	require.GreaterOrEqual(t, i, 0)
 	assert.Equal(t, []string{
-		"secret api/token (projects billing, con-2)",
-		"secret db/pass (projects con-2)",
-		"profile prod (projects billing, con-2)",
-		"profile default REGION (projects billing, con-2)",
-		"profile default TIER (projects con-2)",
-		"notification routes (projects billing)",
-		"incident policies (projects billing, con-2)",
+		"secret api/token (namespaces billing, con-2)",
+		"secret db/pass (namespaces con-2)",
+		"profile prod (namespaces billing, con-2)",
+		"profile default REGION (namespaces billing, con-2)",
+		"profile default TIER (namespaces con-2)",
+		"notification routes (namespaces billing)",
+		"incident policies (namespaces billing, con-2)",
 	}, report.Attention[i].Items)
+}
+
+// The preview counts the settings of each workspace that move into its
+// namespace: its secrets, its profile defaults, and the routes and policies
+// v2 applied to it when its sets did not inherit the global ones. The move
+// of a settings store notes that the workspaces' entries move on.
+func TestPreviewCountsWorkspaceSettings(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	in := newWorkspaceInstall(t)
+	v2 := newV2Settings(t, in.cfg)
+	v2.putSecret(t, "", "db/pass", "global-pass")
+	v2.putSecret(t, "billing", "db/pass", "billing-pass")
+	v2.putSecret(t, "billing", "api/token", "billing-token")
+	billingRef, err := profile.WorkspaceInheritedRef("billing")
+	require.NoError(t, err)
+	billingDefaults, err := profile.NewInherited(billingRef, profile.InheritedCreateInput{}, time.Time{})
+	require.NoError(t, err)
+	require.NoError(t, billingDefaults.SetVariable("TIER", "billing", "", time.Time{}))
+	require.NoError(t, v2.profiles.Create(ctx, billingDefaults))
+	route := notification.Route{ID: "r", ChannelID: "slack", Enabled: true}
+	require.NoError(t, v2.notifications.SaveRouteSet(ctx, &notification.RouteSet{
+		ID: "c", Scope: notification.RouteScopeWorkspace, Workspace: "con", Enabled: true, Routes: []notification.Route{route},
+	}))
+	policy := incident.Policy{ID: "p", ProviderID: "pd", Enabled: true, Severity: incident.SeverityCritical}
+	require.NoError(t, v2.incidents.SavePolicySet(ctx, &incident.PolicySet{
+		ID: "b", Scope: incident.PolicyScopeWorkspace, Workspace: "billing", Enabled: true, Policies: []incident.Policy{policy},
+	}))
+
+	report, err := Preview(ctx, in.cfg, nil)
+	require.NoError(t, err)
+
+	// Secrets, profile defaults, notification routes, incident policies.
+	counts := make(map[string][4]int)
+	for _, p := range report.Namespaces {
+		counts[p.Name] = [4]int{p.Secrets, p.ProfileDefaults, p.NotificationRoutes, p.IncidentPolicies}
+	}
+	assert.Equal(t, map[string][4]int{"billing": {2, 1, 0, 1}, "con-2": {0, 0, 1, 0}}, counts)
+	i := slices.IndexFunc(report.Moves, func(mv ReportMove) bool { return filepath.Base(mv.From) == "secrets" })
+	require.GreaterOrEqual(t, i, 0)
+	assert.NotEmpty(t, report.Moves[i].Note)
 }
 
 // The preview lists the DAG files whose DAGs change: a file under
@@ -154,9 +195,9 @@ func TestPreviewListsCopiedSettings(t *testing.T) {
 // that every user reads although its label named a workspace;
 // a file reached through a link out of the DAG directory, which discovery
 // no longer follows; a later document whose label differs from its file's
-// first document, but not one without a label, which keeps the first's; a workspace's file that a file in its project's
+// first document, but not one without a label, which keeps the first's; a workspace's file that a file in its namespace's
 // directory replaces; and a workspace's file that names a skill of the DAG
-// directory that its project lacks.
+// directory that its namespace lacks.
 func TestPreviewListsChangedFiles(t *testing.T) {
 	t.Parallel()
 	in := newWorkspaceInstall(t)
@@ -166,7 +207,7 @@ func TestPreviewListsChangedFiles(t *testing.T) {
 	in.writeFile(t, "dags/multi.yaml", "labels:\n  - workspace: billing\nsteps:\n  - run: echo\n"+
 		"---\nname: child\nlabels:\n  - workspace: con\nsteps:\n  - run: echo\n"+
 		"---\nname: helper\nsteps:\n  - run: echo\n")
-	in.writeFile(t, "projects/billing/invoices.yaml", "steps:\n  - run: echo\n")
+	in.writeFile(t, "namespaces/billing/invoices.yaml", "steps:\n  - run: echo\n")
 	in.writeFile(t, "dags/ask.yaml", "labels:\n  - workspace: billing\nsteps:\n  - id: ask\n"+
 		"    action: chat.completion\n    with:\n      provider: local\n      model: m\n"+
 		"      base_url: http://localhost:1\n      prompt: hi\n      skills: [tone, gone]\n")
@@ -189,13 +230,13 @@ func TestPreviewListsChangedFiles(t *testing.T) {
 	dags, err := filepath.EvalSymlinks(filepath.Join(in.root, "dags"))
 	require.NoError(t, err)
 	assert.Equal(t, []string{
-		filepath.Join(dags, "multi.yaml") + ": document child (workspace=con) reads the base config of project billing",
+		filepath.Join(dags, "multi.yaml") + ": document child (workspace=con) reads the base config of namespace billing",
 	}, items[attentionLaterDocument])
-	assert.Equal(t, []string{filepath.Join(dags, "ask.yaml") + " (project billing) names skill tone"},
+	assert.Equal(t, []string{filepath.Join(dags, "ask.yaml") + " (namespace billing) names skill tone"},
 		items[attentionMissingSkill])
 	assert.Equal(t, []string{
-		filepath.Join(dags, "invoices.yaml") + " (project billing): " +
-			filepath.Join(in.cfg.Paths.ProjectsDir, "billing", "invoices.yaml") + " runs in its place",
+		filepath.Join(dags, "invoices.yaml") + " (namespace billing): " +
+			filepath.Join(in.cfg.Paths.NamespacesDir, "billing", "invoices.yaml") + " runs in its place",
 	}, items[attentionShadowed])
 	library := filepath.Join(in.cfg.Paths.AltDAGsDir, "shared.yaml")
 	assert.Equal(t, []string{library}, items[attentionLibraryInDAGsDir])
@@ -226,11 +267,11 @@ func TestPreviewListsNestedLibraryLabel(t *testing.T) {
 }
 
 // The preview lists the calls that v2 ran and that change: a call of a DAG,
-// from a step or a handler, that lands in another project, a call whose
+// from a step or a handler, that lands in another namespace, a call whose
 // target contains a variable,
-// and a library DAG that a project other than the one whose base config it
-// read on v2 calls. A call of a DAG of the same file or project, or of a
-// library DAG from its own label's project, is not listed.
+// and a library DAG that a namespace other than the one whose base config it
+// read on v2 calls. A call of a DAG of the same file or namespace, or of a
+// library DAG from its own label's namespace, is not listed.
 func TestPreviewListsCalls(t *testing.T) {
 	t.Parallel()
 	in := newWorkspaceInstall(t)
@@ -261,10 +302,10 @@ func TestPreviewListsCalls(t *testing.T) {
 	require.NoError(t, err)
 	reportFile, nightlyFile := filepath.Join(dags, "report.yaml"), filepath.Join(dags, "nightly.yaml")
 	assert.Equal(t, []string{
-		nightlyFile + " (project default) calls " + filepath.Join(dags, "invoices.yaml") + " (project billing)",
-		reportFile + " (project billing) calls " + filepath.Join(dags, "deploy.yaml") + " (project con-2)",
-		filepath.Join(dags, "sync.yaml") + " (project con-2) calls " + filepath.Join(dags, "cleanup.yaml") + " (project default)",
-	}, items[attentionCrossProjectCall])
+		nightlyFile + " (namespace default) calls " + filepath.Join(dags, "invoices.yaml") + " (namespace billing)",
+		reportFile + " (namespace billing) calls " + filepath.Join(dags, "deploy.yaml") + " (namespace con-2)",
+		filepath.Join(dags, "sync.yaml") + " (namespace con-2) calls " + filepath.Join(dags, "cleanup.yaml") + " (namespace default)",
+	}, items[attentionCrossNamespaceCall])
 	assert.Equal(t, []string{reportFile + ": step fanout calls ${TARGET}"}, items[attentionVariableCall])
 	assert.Equal(t, []string{
 		filepath.Join(lib, "private.yaml") + " (called by default/nightly)",
@@ -286,21 +327,21 @@ func TestPreviewListsNestedCalls(t *testing.T) {
 	report, err := Preview(context.Background(), in.cfg, nil)
 	require.NoError(t, err)
 
-	i := slices.IndexFunc(report.Attention, func(g AttentionGroup) bool { return g.Kind == attentionCrossProjectCall })
+	i := slices.IndexFunc(report.Attention, func(g AttentionGroup) bool { return g.Kind == attentionCrossNamespaceCall })
 	require.GreaterOrEqual(t, i, 0)
 	dags, err := filepath.EvalSymlinks(filepath.Join(in.root, "dags"))
 	require.NoError(t, err)
 	file := func(name string) string { return filepath.Join(dags, name+".yaml") }
 	assert.Equal(t, []string{
-		file("deploy") + " (project con-2) calls " + file("cleanup") + " (project default)",
-		file("fan") + " (project billing) calls " + file("deploy") + " (project con-2)",
-		file("fan") + " (project billing) calls " + file("cleanup") + " (project default)",
-		file("invoices") + " (project billing) calls " + file("cleanup") + " (project default)",
+		file("deploy") + " (namespace con-2) calls " + file("cleanup") + " (namespace default)",
+		file("fan") + " (namespace billing) calls " + file("deploy") + " (namespace con-2)",
+		file("fan") + " (namespace billing) calls " + file("cleanup") + " (namespace default)",
+		file("invoices") + " (namespace billing) calls " + file("cleanup") + " (namespace default)",
 	}, report.Attention[i].Items)
 }
 
 // With the run, log, artifact, and run work directories set in config.yaml,
-// the preview places a project's runs, logs, artifacts, and run working
+// the preview places a namespace's runs, logs, artifacts, and run working
 // directories in them, apart from its state.
 func TestPreviewDirsSetApart(t *testing.T) {
 	t.Parallel()
@@ -310,17 +351,17 @@ func TestPreviewDirsSetApart(t *testing.T) {
 	report, err := Preview(context.Background(), in.cfg, nil)
 	require.NoError(t, err)
 
-	require.NotEmpty(t, report.Projects)
-	billing := report.Projects[0]
-	apart := func(root string) string { return filepath.Join(root, ".projects", "billing") }
-	assert.Equal(t, filepath.Join(in.cfg.Paths.DataDir, "projects", "billing"), billing.StateDir)
+	require.NotEmpty(t, report.Namespaces)
+	billing := report.Namespaces[0]
+	apart := func(root string) string { return filepath.Join(root, ".namespaces", "billing") }
+	assert.Equal(t, filepath.Join(in.cfg.Paths.DataDir, "namespaces", "billing"), billing.StateDir)
 	assert.Equal(t, apart(in.cfg.Paths.DAGRunsDir), billing.RunsDir)
 	assert.Equal(t, apart(in.cfg.Paths.LogDir), billing.LogDir)
 	assert.Equal(t, apart(in.cfg.Paths.ArtifactDir), billing.ArtifactDir)
 	assert.Equal(t, apart(in.cfg.Paths.DAGRunWorkDir), billing.RunWorkDir)
 }
 
-// The first start makes the projects that the preview names, from the same
+// The first start makes the namespaces that the preview names, from the same
 // workspaces and with the same files, and refuses a preview once it moved
 // state.
 func TestPreviewMatchesFirstStart(t *testing.T) {
@@ -351,16 +392,16 @@ func TestPreviewMatchesFirstStart(t *testing.T) {
 	recorded.Attention[0] = report.Attention[0]
 	assert.Equal(t, report, recorded)
 
-	registry := projectregistry.New(in.cfg.Paths.DataDir)
+	registry := namespaceregistry.New(in.cfg.Paths.DataDir)
 	registered, err := registry.List(ctx)
 	require.NoError(t, err)
-	registered = slices.DeleteFunc(registered, func(p project.Project) bool { return p.Name == project.DefaultName })
-	require.Len(t, registered, len(report.Projects))
+	registered = slices.DeleteFunc(registered, func(p namespace.Namespace) bool { return p.Name == namespace.DefaultName })
+	require.Len(t, registered, len(report.Namespaces))
 	for i, p := range registered {
-		previewed := report.Projects[i]
+		previewed := report.Namespaces[i]
 		assert.Equal(t, previewed.Name, p.Name)
 		assert.Equal(t, previewed.DisplayName, p.DisplayName)
-		files, err := registry.InPlace(in.cfg.Paths.ProjectsDir).InPlaceFiles(ctx, p.Name)
+		files, err := registry.InPlace(in.cfg.Paths.NamespacesDir).InPlaceFiles(ctx, p.Name)
 		require.NoError(t, err)
 		assert.ElementsMatch(t, previewed.Files, files)
 	}

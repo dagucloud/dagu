@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useErrorModal } from '@/components/ui/error-modal';
@@ -46,6 +46,7 @@ import { ApprovalResumeAlert } from './approval/ApprovalResumeAlert';
 import { AgentSessionTab } from './agent-session';
 import ArtifactsTab from './artifacts/ArtifactsTab';
 import { ChatHistoryTab } from './chat-history';
+import { WaitingChatSteps } from './chat-history/ChatStepConversation';
 import { AgentTimeline, TaskChecklistTab } from './agent';
 import {
   SubRunOpenProvider,
@@ -558,6 +559,7 @@ function DAGStatus({
 
   const waitingApprovalCount = runFacts.waitingApprovals;
   const waitingHumanTaskCount = runFacts.humanTasksWaiting;
+  const waitingChatCount = runFacts.chatsWaiting;
   const hasHumanTaskWork = isTabVisible('human-tasks');
   const hasWaitingApprovals = isTabVisible('approval');
   const hasArtifacts = isTabVisible('artifacts');
@@ -602,6 +604,7 @@ function DAGStatus({
     waitingAgentCount,
     hasHumanTaskWork,
     hasWaitingApprovals,
+    waitingChatCount,
     summary,
   ]);
 
@@ -774,6 +777,11 @@ function DAGStatus({
                       <span>
                         <I18nText text={'Chat'} />
                       </span>
+                      {waitingChatCount > 0 && (
+                        <span className="rounded-full bg-warning/15 px-1.5 py-0.5 text-xs font-medium text-warning">
+                          {waitingChatCount}
+                        </span>
+                      )}
                     </Tab>
                   </I18nProps>
                 )}
@@ -823,7 +831,8 @@ function DAGStatus({
             waitingAgentCount={waitingAgentCount}
           />
         )}
-        {summary && (hasWaitingApprovals || hasHumanTaskWork) && (
+        {summary &&
+          (hasWaitingApprovals || hasHumanTaskWork || waitingChatCount > 0) && (
           <section
             aria-labelledby="action-required-title"
             className="space-y-3 rounded-lg border border-warning/40 bg-warning/5 p-4"
@@ -845,6 +854,12 @@ function DAGStatus({
               <ApprovalTab
                 dagRun={displayDAGRun}
                 dagName={displayDAGRun.name}
+                onChanged={dagContext.refresh}
+              />
+            )}
+            {waitingChatCount > 0 && (
+              <WaitingChatSteps
+                dagRun={displayDAGRun}
                 onChanged={dagContext.refresh}
               />
             )}
@@ -1075,7 +1090,10 @@ function DAGStatus({
         {/* Chat Tab Content */}
         {activeTab === 'chat' && (
           <div className={scrollPaneClassName}>
-            <ChatHistoryTab dagRun={displayDAGRun} />
+            <ChatHistoryTab
+              dagRun={displayDAGRun}
+              onChanged={dagContext.refresh}
+            />
           </div>
         )}
 

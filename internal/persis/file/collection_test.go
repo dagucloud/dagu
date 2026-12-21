@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package file_test
@@ -152,14 +152,14 @@ func TestFileBackendCollectionsAreIsolated(t *testing.T) {
 	assert.ErrorIs(t, err, persis.ErrNotFound)
 }
 
-// A server-wide collection and a project collection that share a directory
+// A server-wide collection and a namespace collection that share a directory
 // each read, write, and list only their own records, and list each once.
 func TestFileBackendSplitCollectionsKeepTheirRecords(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		server, project       string
-		serverIDs, projectIDs []string
+		server, namespace       string
+		serverIDs, namespaceIDs []string
 	}{
 		{
 			persis.CollectionSchedulerProcess, persis.CollectionSchedulerState,
@@ -182,11 +182,11 @@ func TestFileBackendSplitCollectionsKeepTheirRecords(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			backend := file.NewBackend(config.PathsConfig{DataDir: t.TempDir()})
-			server, project := backend.Collection(tt.server), backend.Collection(tt.project)
+			server, namespace := backend.Collection(tt.server), backend.Collection(tt.namespace)
 			for _, side := range []struct {
 				col, other persis.Collection
 				ids        []string
-			}{{server, project, tt.serverIDs}, {project, server, tt.projectIDs}} {
+			}{{server, namespace, tt.serverIDs}, {namespace, server, tt.namespaceIDs}} {
 				for _, id := range side.ids {
 					require.NoError(t, side.col.Put(ctx, &persis.Record{ID: id, Data: []byte(`{}`)}), id)
 					_, err := side.other.Get(ctx, id)
@@ -194,7 +194,7 @@ func TestFileBackendSplitCollectionsKeepTheirRecords(t *testing.T) {
 					assert.Error(t, side.other.Put(ctx, &persis.Record{ID: id, Data: []byte(`{}`)}), id)
 				}
 			}
-			for col, want := range map[persis.Collection][]string{server: tt.serverIDs, project: tt.projectIDs} {
+			for col, want := range map[persis.Collection][]string{server: tt.serverIDs, namespace: tt.namespaceIDs} {
 				page, err := col.List(ctx, persis.ListQuery{})
 				require.NoError(t, err)
 				var ids []string
@@ -430,4 +430,30 @@ func TestFileCollectionListingIgnoresLockMetadata(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, page.Records, 1)
 	assert.Equal(t, record.ID, page.Records[0].ID)
+}
+
+// Another process deletes the last record of a folder, and so the folder,
+// while a listing runs. The listing passes over the folder and still lists
+// the records after it.
+func TestFileCollectionListingSkipsRemovedFolder(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	col := file.NewCollection(root)
+	for _, id := range []string{"a/item", "b/item", "c/item"} {
+		require.NoError(t, col.Put(ctx, &persis.Record{ID: id, Data: []byte(`{}`)}))
+	}
+
+	// The listing has read the collection folder when it reaches a/item, so
+	// it visits the folder b after the delete has removed it.
+	other := file.NewCollection(root)
+	var ids []string
+	require.NoError(t, col.VisitRecordIDs("", func(id string) {
+		if id == "a/item" {
+			require.NoError(t, other.Delete(ctx, "b/item"))
+		}
+		ids = append(ids, id)
+	}))
+	assert.Equal(t, []string{"a/item", "c/item"}, ids)
 }

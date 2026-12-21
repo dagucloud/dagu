@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
@@ -259,7 +259,7 @@ func (w *folderWatcher) settle(ctx context.Context, entry DAGEntry, dir string, 
 // is tried again at the next reading.
 func (w *folderWatcher) start(ctx context.Context, entry DAGEntry, path string, mark schedulerstate.FileMark) bool {
 	dag := entry.DAG
-	suspended, err := isSuspendedDAG(ctx, w.cfg.IsSuspended, nil, dag, entry.DefinitionID)
+	suspended, err := isSuspendedDAG(ctx, w.cfg.IsSuspended, dag, entry.DefinitionID)
 	if err != nil {
 		logger.Error(ctx, "Failed to check DAG suspension; leaving the file for the next reading", tag.DAG(dag.Name), tag.Error(err))
 		return false

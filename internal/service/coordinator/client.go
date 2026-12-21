@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -53,7 +53,9 @@ type Client interface {
 	// Poll retrieves a task from the coordinator.
 	Poll(ctx context.Context, policy backoff.RetryPolicy, req *coordinatorv1.PollRequest) (*coordinatorv1.Task, error)
 
-	// GetWorkers retrieves the list of workers from the coordinator
+	// GetWorkers retrieves the list of workers from the coordinator. When
+	// some coordinators answer and others fail, it returns their workers
+	// with an error that wraps ErrPartialWorkers.
 	GetWorkers(ctx context.Context) ([]*coordinatorv1.WorkerInfo, error)
 
 	// Heartbeat sends a heartbeat to the coordinator and returns the response
@@ -159,7 +161,7 @@ type clientImpl struct {
 	stateCoordinatorMu sync.Mutex
 	stateCoordinators  map[string]pinnedStateCoordinator
 
-	// older holds the coordinators a worker with projects on polls no more.
+	// older holds the coordinators a worker with namespaces on polls no more.
 	older olderCoordinators
 }
 
@@ -295,7 +297,7 @@ func (cli *clientImpl) Dispatch(ctx context.Context, req dispatch.DispatchReques
 		if err != nil {
 			return err
 		}
-		if members, err = cli.projectMembers(members, task.Project); err != nil {
+		if members, err = cli.namespaceMembers(members, task.Namespace); err != nil {
 			return err
 		}
 
@@ -482,15 +484,15 @@ func (cli *clientImpl) Poll(ctx context.Context, policy backoff.RetryPolicy, req
 		if err != nil {
 			return err
 		}
-		if req.Projects {
+		if req.Namespaces {
 			if members = cli.older.serving(members, time.Now()); len(members) == 0 {
-				return errNoCoordinatorServesProjects
+				return errNoCoordinatorServesNamespaces
 			}
 		}
 
 		err = cli.attemptCall(ctx, members, func(ctx context.Context, member serviceregistry.HostInfo, client *client) error {
 			pollCtx := ctx
-			if req.Projects {
+			if req.Namespaces {
 				// A heartbeat that finds the coordinator older ends the
 				// poll waiting on it.
 				var cancel context.CancelFunc
@@ -501,11 +503,11 @@ func (cli *clientImpl) Poll(ctx context.Context, policy backoff.RetryPolicy, req
 			resp, err := client.client.Poll(pollCtx, req)
 			if err != nil {
 				if ctx.Err() == nil && pollCtx.Err() != nil {
-					return fmt.Errorf("coordinator %s does not serve projects", member.ID)
+					return fmt.Errorf("coordinator %s does not serve namespaces", member.ID)
 				}
 				return fmt.Errorf("failed to poll task from coordinator %s: %w", member.ID, err)
 			}
-			if req.Projects && !resp.Projects {
+			if req.Namespaces && !resp.Namespaces {
 				return cli.refuseOlderCoordinator(ctx, member)
 			}
 
@@ -548,7 +550,7 @@ func (cli *clientImpl) attemptCall(ctx context.Context, members []serviceregistr
 
 	// Try each coordinator in order (round-robin style)
 	var lastErr error
-	for _, member := range members {
+	for i, member := range members {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -573,10 +575,13 @@ func (cli *clientImpl) attemptCall(ctx context.Context, members []serviceregistr
 		}
 
 		// Check if the coordinator is healthy. The check changes nothing, so
-		// it ends as soon as the call's attempts stop.
-		healthCtx, cancelHealth := contextUntilAttemptStop(ctx)
+		// it ends as soon as the call's attempts stop. It gets its share of
+		// the remaining budget, so a stalled member leaves time for the rest.
+		probeCtx, cancelProbe := cli.memberCallContext(ctx, len(members)-i)
+		healthCtx, cancelHealth := contextUntilAttemptStop(probeCtx)
 		err = cli.isHealthy(healthCtx, client)
 		cancelHealth()
+		cancelProbe()
 		if err != nil {
 			lastErr = err
 			// A check the stop cut off says nothing about the coordinator.
@@ -887,8 +892,8 @@ func (cli *clientImpl) ownerMembers(ctx context.Context, owner serviceregistry.H
 			add(member)
 		}
 	}
-	// A coordinator a worker with projects on refused would answer for its
-	// project runs as for default-project ones.
+	// A coordinator a worker with namespaces on refused would answer for its
+	// namespace runs as for default-namespace ones.
 	candidates = cli.older.serving(candidates, time.Now())
 	if len(candidates) > 0 {
 		if failedKey := cli.cachedOwnerFailure(owner); failedKey != "" && len(candidates) > 1 {
@@ -1211,6 +1216,10 @@ func (cli *clientImpl) getCoordinatorMembers(ctx context.Context) ([]serviceregi
 	return sortCoordinatorMembers(members), nil
 }
 
+// ErrPartialWorkers reports a workers list that lacks the workers of the
+// coordinators that failed to answer.
+var ErrPartialWorkers = errors.New("partial failure getting workers")
+
 // GetWorkers retrieves the list of workers from all coordinators
 func (cli *clientImpl) GetWorkers(ctx context.Context) ([]*coordinatorv1.WorkerInfo, error) {
 	// Get all available coordinators from discovery
@@ -1221,7 +1230,8 @@ func (cli *clientImpl) GetWorkers(ctx context.Context) ([]*coordinatorv1.WorkerI
 
 	// Collect workers from all coordinators
 	workersByID := make(map[string]*coordinatorv1.WorkerInfo)
-	var lastErr error
+	// failure is the error that says most about what to change.
+	var failure error
 	var successfulReads bool
 
 	for _, member := range members {
@@ -1233,7 +1243,7 @@ func (cli *clientImpl) GetWorkers(ctx context.Context) ([]*coordinatorv1.WorkerI
 				tag.Host(member.Host),
 				tag.Port(member.Port),
 				tag.Error(err))
-			lastErr = err
+			failure = moreTelling(failure, err)
 			continue
 		}
 
@@ -1245,7 +1255,7 @@ func (cli *clientImpl) GetWorkers(ctx context.Context) ([]*coordinatorv1.WorkerI
 				tag.Host(member.Host),
 				tag.Port(member.Port),
 				tag.Error(err))
-			lastErr = err
+			failure = moreTelling(failure, err)
 			continue
 		}
 		successfulReads = true
@@ -1269,14 +1279,34 @@ func (cli *clientImpl) GetWorkers(ctx context.Context) ([]*coordinatorv1.WorkerI
 		return allWorkers[i].WorkerId < allWorkers[j].WorkerId
 	})
 
-	if lastErr != nil {
+	if failure != nil {
 		if successfulReads {
-			return allWorkers, fmt.Errorf("partial failure getting workers: %w", lastErr)
+			return allWorkers, fmt.Errorf("%w: %w", ErrPartialWorkers, failure)
 		}
-		return nil, fmt.Errorf("failed to get workers from any coordinator: %w", lastErr)
+		return nil, fmt.Errorf("failed to get workers from any coordinator: %w", failure)
 	}
 
 	return allWorkers, nil
+}
+
+// moreTelling returns whichever of current and next says more about what to
+// change: a coordinator's answer, such as a refusal, over a failure to reach
+// one, else next.
+func moreTelling(current, next error) error {
+	if current != nil && answered(current) && !answered(next) {
+		return current
+	}
+	return next
+}
+
+// answered reports whether err came from a coordinator that answered rather
+// than from one that could not be reached.
+func answered(err error) bool {
+	if RefusalReason(err) != "" {
+		return true
+	}
+	code := status.Code(err)
+	return code != codes.Unavailable && code != codes.DeadlineExceeded && code != codes.Unknown
 }
 
 func sortCoordinatorMembers(members []serviceregistry.HostInfo) []serviceregistry.HostInfo {
@@ -1368,8 +1398,8 @@ func fillWorkerMetadata(worker, other *coordinatorv1.WorkerInfo) {
 	if worker.Environment == coordinatorv1.HostEnvironment_HOST_ENVIRONMENT_UNSPECIFIED {
 		worker.Environment = other.Environment
 	}
-	// Only a coordinator with projects on reports it.
-	worker.DefaultProjectOnly = worker.DefaultProjectOnly || other.DefaultProjectOnly
+	// Only a coordinator with namespaces on reports it.
+	worker.DefaultNamespaceOnly = worker.DefaultNamespaceOnly || other.DefaultNamespaceOnly
 	// Certificate fields belong to a certificate heartbeat only, never to
 	// one a newer coordinator reports as on the peer token.
 	certificateRow := worker.Connection == coordinatorv1.WorkerConnection_WORKER_CONNECTION_UNSPECIFIED ||
@@ -1402,9 +1432,9 @@ func (cli *clientImpl) Heartbeat(ctx context.Context, req *coordinatorv1.Heartbe
 	if err != nil {
 		return nil, heartbeatContextError(ctx, err)
 	}
-	if req.Projects {
+	if req.Namespaces {
 		if members = cli.older.serving(members, time.Now()); len(members) == 0 {
-			return nil, errNoCoordinatorServesProjects
+			return nil, errNoCoordinatorServesNamespaces
 		}
 	}
 
@@ -1414,9 +1444,9 @@ func (cli *clientImpl) Heartbeat(ctx context.Context, req *coordinatorv1.Heartbe
 		if callErr != nil {
 			return fmt.Errorf("heartbeat failed: %w", callErr)
 		}
-		if req.Projects && !callResp.Projects {
+		if req.Namespaces && !callResp.Namespaces {
 			// An older coordinator's cancellations address the default
-			// project's runs.
+			// namespace's runs.
 			return cli.refuseOlderCoordinator(ctx, member)
 		}
 		resp = callResp
@@ -1492,7 +1522,7 @@ func (cli *clientImpl) ClaimAgentSessionCleanup(
 	}
 	// A refused coordinator could not take the claim's completion.
 	if members = cli.older.serving(members, time.Now()); len(members) == 0 {
-		return nil, errNoCoordinatorServesProjects
+		return nil, errNoCoordinatorServesNamespaces
 	}
 	var resp *coordinatorv1.ClaimAgentSessionCleanupResponse
 	err = cli.attemptCall(ctx, members, func(ctx context.Context, _ serviceregistry.HostInfo, client *client) error {
@@ -1663,24 +1693,25 @@ func shuffleCoordinatorMembers(members []serviceregistry.HostInfo) {
 
 // GetDAGRunStatus retrieves the status of a DAG run from the coordinator.
 func (cli *clientImpl) GetDAGRunStatus(ctx context.Context, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
-	return cli.getDAGRunStatus(ctx, dispatch.ProjectScope{}, dagName, dagRunID, rootRef)
+	return cli.getDAGRunStatus(ctx, dispatch.NamespaceScope{}, nil, dagName, dagRunID, rootRef)
 }
 
 // getDAGRunStatus retrieves the status of a DAG run of the runs scope
-// addresses.
-func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.ProjectScope, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
+// addresses, for the attempt caller names.
+func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.NamespaceScope, caller *coordinatorv1.CallerAttempt, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
 	members, err := cli.getCoordinatorMembers(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", dispatch.ErrCoordinatorUnavailable, err)
 	}
-	if members, err = cli.projectMembers(members, scope); err != nil {
+	if members, err = cli.namespaceMembers(members, scope); err != nil {
 		return nil, err
 	}
 
 	req := &coordinatorv1.GetDAGRunStatusRequest{
-		DagName:  dagName,
-		DagRunId: dagRunID,
-		Project:  convert.ProjectScopeToProto(scope),
+		DagName:   dagName,
+		DagRunId:  dagRunID,
+		Namespace: convert.NamespaceScopeToProto(scope),
+		Caller:    caller,
 	}
 
 	// Include root reference for sub-DAG queries
@@ -1692,7 +1723,7 @@ func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.Proje
 	var resp *coordinatorv1.GetDAGRunStatusResponse
 	// answered keeps an error a coordinator answered with, so a member tried
 	// later that cannot serve the call does not hide it. A restarted
-	// coordinator answers Unavailable for a project until its stores open,
+	// coordinator answers Unavailable for a namespace until its stores open,
 	// so that answer is not kept.
 	var answered error
 	err = cli.attemptCall(ctx, members, func(ctx context.Context, member serviceregistry.HostInfo, client *client) (err error) {
@@ -1737,24 +1768,24 @@ func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.Proje
 
 // GetDAG retrieves a DAG definition (raw YAML spec) from the coordinator's DAG store.
 func (cli *clientImpl) GetDAG(ctx context.Context, name string) (string, error) {
-	return cli.getDAG(ctx, dispatch.ProjectScope{}, nil, name)
+	return cli.getDAG(ctx, dispatch.NamespaceScope{}, nil, name)
 }
 
-// getDAG retrieves a DAG definition of the project scope addresses, for the
+// getDAG retrieves a DAG definition of the namespace scope addresses, for the
 // attempt caller names.
-func (cli *clientImpl) getDAG(ctx context.Context, scope dispatch.ProjectScope, caller *coordinatorv1.CallerAttempt, name string) (string, error) {
+func (cli *clientImpl) getDAG(ctx context.Context, scope dispatch.NamespaceScope, caller *coordinatorv1.CallerAttempt, name string) (string, error) {
 	members, err := cli.getCoordinatorMembers(ctx)
 	if err != nil {
 		return "", err
 	}
-	if members, err = cli.projectMembers(members, scope); err != nil {
+	if members, err = cli.namespaceMembers(members, scope); err != nil {
 		return "", err
 	}
 
 	req := &coordinatorv1.GetDAGRequest{
-		Name:    name,
-		Project: convert.ProjectScopeToProto(scope),
-		Caller:  caller,
+		Name:      name,
+		Namespace: convert.NamespaceScopeToProto(scope),
+		Caller:    caller,
 	}
 
 	var resp *coordinatorv1.GetDAGResponse
@@ -1780,24 +1811,24 @@ func (cli *clientImpl) getDAG(ctx context.Context, scope dispatch.ProjectScope, 
 
 // RequestCancel requests cancellation of a DAG run through the coordinator
 func (cli *clientImpl) RequestCancel(ctx context.Context, dagName, dagRunID string, rootRef *ir.DAGRunRef) error {
-	return cli.requestCancel(ctx, dispatch.ProjectScope{}, dagName, dagRunID, rootRef)
+	return cli.requestCancel(ctx, dispatch.NamespaceScope{}, dagName, dagRunID, rootRef)
 }
 
 // requestCancel requests cancellation of a DAG run of the runs scope
 // addresses.
-func (cli *clientImpl) requestCancel(ctx context.Context, scope dispatch.ProjectScope, dagName, dagRunID string, rootRef *ir.DAGRunRef) error {
+func (cli *clientImpl) requestCancel(ctx context.Context, scope dispatch.NamespaceScope, dagName, dagRunID string, rootRef *ir.DAGRunRef) error {
 	members, err := cli.getCoordinatorMembers(ctx)
 	if err != nil {
 		return err
 	}
-	if members, err = cli.projectMembers(members, scope); err != nil {
+	if members, err = cli.namespaceMembers(members, scope); err != nil {
 		return err
 	}
 
 	req := &coordinatorv1.RequestCancelRequest{
-		DagName:  dagName,
-		DagRunId: dagRunID,
-		Project:  convert.ProjectScopeToProto(scope),
+		DagName:   dagName,
+		DagRunId:  dagRunID,
+		Namespace: convert.NamespaceScopeToProto(scope),
 	}
 
 	// Include root reference for sub-DAG cancellation

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package workbook
@@ -334,6 +334,24 @@ func TestReadRangeForms(t *testing.T) {
 	var notFound *SheetNotFoundError
 	require.ErrorAs(t, err, &notFound)
 	assert.Equal(t, `ranges.xlsx: sheet "Order" not found; sheets present: Sheet1, My Sheet`, err.Error())
+}
+
+func TestReadCyclicDefinedNamesReturnError(t *testing.T) {
+	t.Parallel()
+	f := excelize.NewFile()
+	setRow(t, f, "Sheet1", "A1", "k", "v")
+	require.NoError(t, f.SetDefinedName(&excelize.DefinedName{Name: "SelfLoop", RefersTo: "Sheet1!SelfLoop"}))
+	require.NoError(t, f.SetDefinedName(&excelize.DefinedName{Name: "CycleA", RefersTo: "Sheet1!CycleB"}))
+	require.NoError(t, f.SetDefinedName(&excelize.DefinedName{Name: "CycleB", RefersTo: "Sheet1!CycleA"}))
+	path := saveBook(t, f, "cyclic.xlsx")
+
+	_, err := Read(context.Background(), path, ReadOptions{Range: "SelfLoop"})
+	require.Error(t, err)
+	require.ErrorContains(t, err, `named range "SelfLoop"`)
+
+	_, err = Read(context.Background(), path, ReadOptions{Range: "CycleA"})
+	require.Error(t, err)
+	require.ErrorContains(t, err, `named range "CycleA"`)
 }
 
 func TestReadWhereColumnsTypes(t *testing.T) {

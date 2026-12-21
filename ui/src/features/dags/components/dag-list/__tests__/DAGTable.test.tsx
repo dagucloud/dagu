@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -144,6 +144,7 @@ function renderTable(
      * carry. Undefined stands for a node that gives no activity.
      */
     activity?: React.ComponentProps<typeof DAGTable>['activity'];
+    missedSlots?: React.ComponentProps<typeof DAGTable>['missedSlots'];
   } = {}
 ) {
   const onSortChange = vi.fn();
@@ -192,6 +193,7 @@ function renderTable(
               activity={
                 'activity' in options ? options.activity : activityOf(rows)
               }
+              missedSlots={options.missedSlots}
               group=""
               refreshFn={vi.fn()}
               searchText={searchText}
@@ -1103,6 +1105,29 @@ describe('DAGTable', () => {
     expect(card('stopped')).toHaveTextContent('Stopped');
     expect(card('failing')).toHaveTextContent('Enabled');
     expect(card('failing')).not.toHaveTextContent('Stopped');
+  });
+
+  it('marks only the workflows that missed slots, in rows and cards', () => {
+    const last = '2026-11-01T11:00:00Z';
+    renderTable('', {
+      dags: [workflow({ name: 'late' }), workflow({ name: 'fine' })],
+      missedSlots: new Map([
+        [
+          'late.yaml',
+          { slots: 3, first: last, last, reasons: [], until: last },
+        ],
+      ]),
+    });
+
+    const markers = screen.getAllByRole('link', { name: '3 missed slots' });
+    // The table and the cards are both in the page; CSS shows one.
+    expect(markers).toHaveLength(2);
+    for (const marker of markers) {
+      expect(marker).toHaveAttribute(
+        'href',
+        '/dags/late.yaml?remoteNode=local'
+      );
+    }
   });
 
   it('opens the workflow page when a row is clicked', () => {

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package a2apub reads the publishing files of RFC 023: the files in
@@ -27,12 +27,14 @@ var idPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // fields is the content of a publishing file.
 type fields struct {
-	DAG         string   `yaml:"dag"`
-	Name        string   `yaml:"name"`
-	Description string   `yaml:"description"`
-	Tags        []string `yaml:"tags"`
-	TextParam   string   `yaml:"text_param"`
-	Retired     bool     `yaml:"retired"`
+	DAG            string   `yaml:"dag"`
+	Name           string   `yaml:"name"`
+	Description    string   `yaml:"description"`
+	Tags           []string `yaml:"tags"`
+	TextParam      string   `yaml:"text_param"`
+	TextOutput     string   `yaml:"text_output"`
+	Retired        bool     `yaml:"retired"`
+	StreamProgress bool     `yaml:"stream_progress"`
 }
 
 // ValidateID checks an agent ID, the base name of a publishing file.
@@ -84,7 +86,7 @@ func checkTypes(data []byte) error {
 	if err := yaml.Unmarshal(data, &raw); err != nil {
 		return err
 	}
-	for _, key := range []string{"dag", "name", "description", "text_param"} {
+	for _, key := range []string{"dag", "name", "description", "text_param", "text_output"} {
 		if v, ok := raw[key]; ok && v != nil {
 			if _, isString := v.(string); !isString {
 				return fmt.Errorf("%s must be a string", key)

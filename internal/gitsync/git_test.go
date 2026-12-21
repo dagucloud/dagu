@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package gitsync
@@ -123,7 +123,7 @@ func TestGitClient_CloneLocalRepository(t *testing.T) {
 }
 
 // A repository on this machine has one key however it is spelled, so the
-// checks that keep two projects off one path read it as one repository.
+// checks that keep two namespaces off one path read it as one repository.
 func TestRepositoryKeyLocalSpellings(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "teams.git")
 	fileURL := (&url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(dir), "/")}).String()

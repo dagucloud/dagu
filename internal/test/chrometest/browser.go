@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package chrometest
@@ -69,6 +69,8 @@ type Browser struct {
 	Ended <-chan struct{}
 
 	cmd *exec.Cmd
+	// endRest ends the processes the browser started that still run.
+	endRest func()
 }
 
 // Start starts the Chrome at path without a window on profile, with args
@@ -89,7 +91,8 @@ func Start(t testing.TB, path, profile string, args ...string) *Browser {
 	cmd := exec.Command(path, append(flags, args...)...) //nolint:gosec // the test's Chrome
 	out := &output{}
 	cmd.Stdout, cmd.Stderr = out, out
-	if err := cmd.Start(); err != nil {
+	endRest, err := startBrowser(cmd)
+	if err != nil {
 		t.Fatalf("start the browser: %v", err)
 	}
 	ended := make(chan struct{})
@@ -98,7 +101,7 @@ func Start(t testing.TB, path, profile string, args ...string) *Browser {
 		endState, _ = cmd.Process.Wait()
 		close(ended)
 	}()
-	b := &Browser{Profile: profile, Ended: ended, cmd: cmd}
+	b := &Browser{Profile: profile, Ended: ended, cmd: cmd, endRest: endRest}
 	t.Cleanup(func() {
 		b.end()
 		// The browser has exited, so what it printed is complete.
@@ -113,8 +116,11 @@ func Start(t testing.TB, path, profile string, args ...string) *Browser {
 // end asks the browser to close and waits for it, killing it only when it
 // does not exit in time or never answered on DevTools. Closing ends every
 // process the browser started, which killing it alone would leave running;
-// on macOS that includes the copy of itself it runs from.
+// on macOS that includes the copy of itself it runs from. On Windows, the
+// processes it started can outlive it and keep the profile open, so those
+// left are ended after it.
 func (b *Browser) end() {
+	defer b.endRest()
 	if b.URL != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), exitLimit)
 		defer cancel()

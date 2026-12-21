@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package anthropic_test
@@ -6,6 +6,8 @@ package anthropic_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/llm"
@@ -106,6 +108,38 @@ func TestChatIgnoresOtherProviderState(t *testing.T) {
 	assert.JSONEq(t, `[{"type":"tool_use","id":"tu-1","name":"lookup","input":{"q":"a"}}]`, string(content))
 }
 
+// A rebuilt turn sends empty or null arguments as an empty object, since the
+// API rejects a null input.
+func TestChatSendsEmptyArgumentsAsObject(t *testing.T) {
+	t.Parallel()
+
+	server := messagesServer(`{"content":[{"type":"text","text":"done"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
+	provider, err := llm.NewProvider(llm.ProviderAnthropic, llm.Config{APIKey: "test-key", BaseURL: server.Start(t)})
+	require.NoError(t, err)
+
+	_, err = provider.Chat(context.Background(), &llm.ChatRequest{
+		Model: "claude-sonnet-4-6",
+		Messages: []llm.Message{
+			{Role: llm.RoleUser, Content: "what time and date is it?"},
+			{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{
+				{ID: "tu-1", Type: "function", Function: llm.ToolCallFunction{Name: "get_time", Arguments: ""}},
+				{ID: "tu-2", Type: "function", Function: llm.ToolCallFunction{Name: "get_date", Arguments: "null"}},
+			}},
+			{Role: llm.RoleTool, ToolCallID: "tu-1", Content: "12:00"},
+			{Role: llm.RoleTool, ToolCallID: "tu-2", Content: "2026-12-19"},
+		},
+	})
+	require.NoError(t, err)
+
+	messages := server.Requests()[0]["messages"].([]any)
+	content, err := json.Marshal(messages[1].(map[string]any)["content"])
+	require.NoError(t, err)
+	assert.JSONEq(t, `[
+		{"type":"tool_use","id":"tu-1","name":"get_time","input":{}},
+		{"type":"tool_use","id":"tu-2","name":"get_date","input":{}}
+	]`, string(content))
+}
+
 // The results of one turn's tool calls go back in a single user message, as
 // the API expects for parallel tool use.
 func TestChatGroupsToolResults(t *testing.T) {
@@ -137,4 +171,89 @@ func TestChatGroupsToolResults(t *testing.T) {
 		{"type":"tool_result","tool_use_id":"tu-1","content":"A"},
 		{"type":"tool_result","tool_use_id":"tu-2","content":"B"}
 	]}`, string(results))
+}
+
+func TestChatRefusal(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		body     string
+		wantText string
+	}{
+		{
+			name:     "with explanation",
+			body:     `{"content":[],"stop_reason":"refusal","stop_details":{"type":"refusal","category":"cyber","explanation":"not allowed"},"usage":{"input_tokens":10,"output_tokens":1}}`,
+			wantText: "not allowed",
+		},
+		{
+			name:     "category fallback",
+			body:     `{"content":[],"stop_reason":"refusal","stop_details":{"type":"refusal","category":"cyber"},"usage":{"input_tokens":10,"output_tokens":1}}`,
+			wantText: "cyber",
+		},
+		{
+			name:     "without stop_details",
+			body:     `{"content":[],"stop_reason":"refusal","usage":{"input_tokens":10,"output_tokens":1}}`,
+			wantText: "no reason given",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			server := messagesServer(tt.body)
+			provider, err := llm.NewProvider(llm.ProviderAnthropic, llm.Config{APIKey: "test-key", BaseURL: server.Start(t)})
+			require.NoError(t, err)
+
+			var records usageRecords
+			resp, err := provider.Chat(llm.WithUsageSink(context.Background(), &records), &llm.ChatRequest{
+				Model:    "claude-sonnet-4-6",
+				Messages: []llm.Message{{Role: llm.RoleUser, Content: "hi"}},
+			})
+			require.ErrorContains(t, err, tt.wantText)
+			assert.Nil(t, resp)
+			assert.Equal(t, usageRecords{{
+				Provider: "anthropic",
+				Model:    "claude-sonnet-4-6",
+				Usage:    llm.Usage{PromptTokens: 10, CompletionTokens: 1, TotalTokens: 11},
+			}}, records)
+		})
+	}
+}
+
+func TestChatStreamRefusal(t *testing.T) {
+	t.Parallel()
+
+	sse := "event: message_start\n" +
+		`data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","usage":{"input_tokens":10,"output_tokens":0}}}` + "\n\n" +
+		"event: message_delta\n" +
+		`data: {"type":"message_delta","delta":{"stop_reason":"refusal","stop_details":{"type":"refusal","category":"cyber","explanation":"not allowed"}},"usage":{"output_tokens":1}}` + "\n\n" +
+		"event: message_stop\n" +
+		`data: {"type":"message_stop"}` + "\n\n"
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(sse))
+	}))
+	t.Cleanup(ts.Close)
+
+	provider, err := llm.NewProvider(llm.ProviderAnthropic, llm.Config{APIKey: "test-key", BaseURL: ts.URL})
+	require.NoError(t, err)
+
+	stream, err := provider.ChatStream(context.Background(), &llm.ChatRequest{
+		Model:    "claude-sonnet-4-6",
+		Messages: []llm.Message{{Role: llm.RoleUser, Content: "hi"}},
+	})
+	require.NoError(t, err)
+
+	var last llm.StreamEvent
+	for ev := range stream {
+		last = ev
+	}
+	assert.True(t, last.Done)
+	assert.Equal(t, "refusal", last.FinishReason)
+	require.ErrorContains(t, last.Error, "not allowed")
+	require.NotNil(t, last.Usage)
+	assert.Equal(t, llm.Usage{PromptTokens: 10, CompletionTokens: 1, TotalTokens: 11}, *last.Usage)
 }

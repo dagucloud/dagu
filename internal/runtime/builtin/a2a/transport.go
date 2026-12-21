@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package a2a
@@ -133,14 +133,27 @@ func (g *guard) RoundTrip(req *http.Request) (*http.Response, error) {
 // headers, such as a dropped connection, to the observer.
 type limitBody struct {
 	io.ReadCloser
-	left int64
-	obs  *observer
+	left     int64
+	tooLarge bool
+	obs      *observer
 }
 
 func (b *limitBody) Read(p []byte) (int, error) {
-	if b.left <= 0 {
-		b.obs.setNetErr(errBodyTooLarge)
+	if b.tooLarge {
 		return 0, errBodyTooLarge
+	}
+	if b.left <= 0 {
+		var probe [1]byte
+		n, err := b.ReadCloser.Read(probe[:])
+		if n > 0 {
+			b.tooLarge = true
+			b.obs.setNetErr(errBodyTooLarge)
+			return 0, errBodyTooLarge
+		}
+		if err != nil && !errors.Is(err, io.EOF) {
+			b.obs.setNetErr(err)
+		}
+		return 0, err
 	}
 	if int64(len(p)) > b.left {
 		p = p[:b.left]

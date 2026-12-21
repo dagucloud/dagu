@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -27,7 +27,7 @@ const nodeAccessDenied = "node access denied"
 // the inventory from a run). Only an attempt with a fresh lease whose DAG
 // targets nodes is answered. Credentials are answered as secret refs.
 func (h *Handler) ResolveNodes(ctx context.Context, req *coordinatorv1.ResolveNodesRequest) (*coordinatorv1.ResolveNodesResponse, error) {
-	ctx, err := h.inProjectOf(ctx, req.GetProject())
+	ctx, err := h.inNamespaceOf(ctx, req.GetNamespace())
 	if err != nil {
 		return nil, err
 	}
@@ -83,13 +83,13 @@ func (h *Handler) ResolveNodes(ctx context.Context, req *coordinatorv1.ResolveNo
 }
 
 // candidateNodes lists the nodes a run on a worker can target, in name
-// order: the project's inventory nodes and worker nodes.
+// order: the namespace's inventory nodes and worker nodes.
 func (h *Handler) candidateNodes(ctx context.Context) ([]inventory.ResolvedNode, error) {
 	var workers inventory.WorkerNodeStore
 	if h.workerNodes != nil {
 		workers = h.workerNodes.store
 	}
-	return inventory.NewProjectNodes(h.stores(ctx).NodeInventory, workers).Nodes(ctx)
+	return inventory.NewNamespaceNodes(h.stores(ctx).NodeInventory, workers).Nodes(ctx)
 }
 
 // authorizeNodeSecret lets a run read ref for node when the run targets
@@ -332,7 +332,7 @@ func (cli *clientImpl) ResolveNodes(ctx context.Context, owner serviceregistry.H
 		DagName:    run.DAGName,
 		Selector:   selector,
 		Names:      names,
-		Project:    convert.ProjectScopeToProto(run.Project),
+		Namespace:  convert.NamespaceScopeToProto(run.Namespace),
 	}
 	var resp *coordinatorv1.ResolveNodesResponse
 	call := func(ctx context.Context, member serviceregistry.HostInfo, client *client) error {

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package frontend
@@ -117,6 +117,19 @@ func TestDefaultFunctionsExposeInitialWorkspacesJSON(t *testing.T) {
 	assert.True(t, workspaces[0].CreatedAt.Equal(createdAt))
 	require.NotNil(t, workspaces[0].UpdatedAt)
 	assert.True(t, workspaces[0].UpdatedAt.Equal(updatedAt))
+}
+
+// A page reports whether git sync is on as it is when the page renders,
+// so a save of its settings shows without a restart.
+func TestDefaultFunctionsExposeCurrentGitSync(t *testing.T) {
+	t.Parallel()
+	on := false
+	funcs := defaultFunctions(&funcsConfig{GitSyncEnabled: func() bool { return on }})
+	enabled, ok := funcs["gitSyncEnabled"].(func() string)
+	require.True(t, ok)
+	assert.Equal(t, "false", enabled())
+	on = true
+	assert.Equal(t, "true", enabled())
 }
 
 func TestDefaultFunctionsExposeLicensedTrustedProxyLogin(t *testing.T) {
@@ -299,13 +312,13 @@ func TestDefaultFunctionsExposeConfiguredLicenseFailure(t *testing.T) {
 	assert.Contains(t, licenseError(), "License token verification failed")
 }
 
-// The page tells the UI whether projects are on, so it chooses between the
-// project and workspace selectors before its first request.
-func TestBaseTemplateRendersProjectsSwitch(t *testing.T) {
+// The page tells the UI whether namespaces are on, so it chooses between the
+// namespace and workspace selectors before its first request.
+func TestBaseTemplateRendersNamespacesSwitch(t *testing.T) {
 	t.Parallel()
 
-	assert.Contains(t, renderBaseTemplate(t, &funcsConfig{ProjectsEnabled: true}),
-		`projectsEnabled: "true" === "true"`)
+	assert.Contains(t, renderBaseTemplate(t, &funcsConfig{NamespacesEnabled: true}),
+		`namespacesEnabled: "true" === "true"`)
 	assert.Contains(t, renderBaseTemplate(t, &funcsConfig{}),
-		`projectsEnabled: "false" === "true"`)
+		`namespacesEnabled: "false" === "true"`)
 }

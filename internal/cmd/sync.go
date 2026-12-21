@@ -1,19 +1,26 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
 	"text/tabwriter"
 
+	"github.com/dagucloud/dagu/v2/internal/cloudconn"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/spf13/cobra"
 )
 
@@ -431,14 +438,7 @@ func runSyncCleanup(ctx *Context, _ []string) error {
 			return fmt.Errorf("failed to get sync status: %w", err)
 		}
 
-		var missing []string
-		for id, itemState := range status.Items {
-			if itemState.Status == gitsync.StatusMissing {
-				missing = append(missing, id)
-			}
-		}
-		slices.Sort(missing)
-
+		missing := settledMissingItems(status.Items)
 		if len(missing) == 0 {
 			fmt.Println("No missing sync items to clean up")
 			return nil
@@ -525,13 +525,7 @@ func runSyncDelete(ctx *Context, args []string) error {
 			if err != nil {
 				return fmt.Errorf("failed to get sync status: %w", err)
 			}
-			var missing []string
-			for id, itemState := range status.Items {
-				if itemState.Status == gitsync.StatusMissing {
-					missing = append(missing, id)
-				}
-			}
-			slices.Sort(missing)
+			missing := settledMissingItems(status.Items)
 			if len(missing) == 0 {
 				fmt.Println("No missing sync items to delete")
 				return nil
@@ -647,7 +641,7 @@ func runSyncMove(ctx *Context, args []string) error {
 		}
 		fmt.Printf("Would move:\n")
 		fmt.Printf("  - %s → %s (%s, currently %s)\n", oldID, newID, mode, oldState.Status)
-		if !force && oldState.Status == gitsync.StatusConflict {
+		if !force && inSyncConflict(oldState) {
 			fmt.Println("\nNote: source has conflict status; use --force to allow move")
 		}
 		return nil
@@ -668,20 +662,20 @@ func runSyncMove(ctx *Context, args []string) error {
 	return nil
 }
 
-// projectSyncExclusions returns the paths that git_sync, whose settings are
-// global, leaves out by the git sync settings each project has stored.
-func projectSyncExclusions(ctx *Context, global *gitsync.Config) ([]string, error) {
-	projects, err := projectregistry.New(ctx.Config.Paths.DataDir).List(ctx)
+// namespaceSyncExclusions returns the paths that git_sync, whose settings are
+// global, leaves out by the git sync settings each namespace has stored.
+func namespaceSyncExclusions(ctx *Context, global *gitsync.Config) ([]string, error) {
+	namespaces, err := namespaceregistry.New(ctx.Config.Paths.DataDir).List(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read the project registry: %w", err)
+		return nil, fmt.Errorf("read the namespace registry: %w", err)
 	}
 	var syncs []*gitsync.Config
-	for _, p := range projects {
-		// A project marked deleting keeps its path out until it is gone.
-		if strings.EqualFold(p.Name, project.DefaultName) {
+	for _, p := range namespaces {
+		// A namespace marked deleting keeps its path out until it is gone.
+		if strings.EqualFold(p.Name, namespace.DefaultName) {
 			continue
 		}
-		settings, err := file.NewProjectSettings(ctx.Config, ctx.serverStores, p.Name)
+		settings, err := file.NewNamespaceSettings(ctx.Config, ctx.serverStores, p.Name)
 		if err != nil {
 			return nil, err
 		}
@@ -690,36 +684,99 @@ func projectSyncExclusions(ctx *Context, global *gitsync.Config) ([]string, erro
 			return nil, err
 		}
 		// Settings whose credentials do not decrypt still name the
-		// project's repository and path.
-		projectSync, err := store.Get(ctx)
-		if err != nil && projectSync == nil {
-			return nil, fmt.Errorf("project %q: %w", p.Name, err)
+		// namespace's repository and path.
+		namespaceSync, err := store.Get(ctx)
+		if err != nil && namespaceSync == nil {
+			return nil, fmt.Errorf("namespace %q: %w", p.Name, err)
 		}
 		// A delete removes the settings before the registry entry, so a
-		// deleting project without them may still own files.
-		if p.Deleting && projectSync == nil {
-			return nil, fmt.Errorf("project %q is being deleted; run the command again once the delete has ended", p.Name)
+		// deleting namespace without them may still own files.
+		if p.Deleting && namespaceSync == nil {
+			return nil, fmt.Errorf("namespace %q is being deleted; run the command again once the delete has ended", p.Name)
 		}
-		syncs = append(syncs, projectSync)
+		syncs = append(syncs, namespaceSync)
 	}
 	return gitsync.ExcludedPaths(ctx.Config, global, syncs), nil
 }
 
+// gitSyncSettings returns git_sync's settings: those of config.yaml, or
+// those the default namespace keeps when config.yaml does not set them.
+func gitSyncSettings(ctx *Context) (*gitsync.Config, error) {
+	if ctx.Config.GitSync.IsSet() {
+		return gitsync.NewConfigFromGlobal(ctx.Config.GitSync), nil
+	}
+	settings, err := file.NewNamespaceSettings(ctx.Config, ctx.serverStores, namespace.DefaultName)
+	if err != nil {
+		return nil, err
+	}
+	store, err := settings.GitSyncStore()
+	if err != nil {
+		return nil, fmt.Errorf("read the git sync settings of the default namespace: %w", err)
+	}
+	stored, err := store.Get(ctx)
+	if stored == nil {
+		if err != nil {
+			return nil, fmt.Errorf("read the git sync settings of the default namespace: %w", err)
+		}
+		return &gitsync.Config{}, nil
+	}
+	if err != nil {
+		// The settings stand without the credentials, as on the server; a
+		// command that needs them fails at the repository.
+		logger.Warn(ctx, "Failed to decrypt the git sync credentials of the default namespace; an admin sets them again in its git sync settings",
+			tag.Error(err))
+	}
+	return stored, nil
+}
+
+// syncConnectionTokens returns the tokens of the default namespace's GitHub
+// connections, which Dagu Cloud hands out with the server's license. It
+// fails while experimental_connections is off, as the server's sync does.
+func syncConnectionTokens(ctx *Context) (gitsync.TokenSource, error) {
+	if !ctx.Config.ConnectionsEnabled {
+		return nil, connection.ErrDisabled
+	}
+	conns, err := ctx.serverStores.ConnectionStore()
+	if err != nil {
+		return nil, fmt.Errorf("read the connections of the default namespace: %w", err)
+	}
+	cloud, err := cloudconn.ForServer(ctx.serverStores.LicenseStore(ctx), ctx.Config.License.CloudURL)
+	if err != nil {
+		return nil, err
+	}
+	tokens, err := broker.New(broker.Config{
+		Store:          conns,
+		Locks:          ctx.serverStores.ConnectionLocks(),
+		OnStatusChange: ctx.connectionStatusRecorder(eventstore.SourceServiceCLI).Record,
+		Cloud:          cloud,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gitsync.ConnectionTokens(conns, tokens, gitsync.DefaultConnectionOwner(ctx.Config)), nil
+}
+
 // newSyncService creates a new GitSync service from the context configuration.
 func newSyncService(ctx *Context) (gitsync.Service, error) {
-	syncCfg := gitsync.NewConfigFromGlobal(ctx.Config.GitSync)
+	syncCfg, err := gitSyncSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if !syncCfg.Enabled {
+		if !syncCfg.FromConfigFile {
+			return nil, errors.New("git sync is off for the default namespace: set it up on its Git sync page, or in git_sync of config.yaml")
+		}
 		return nil, fmt.Errorf("git sync is not enabled, set gitSync.enabled=true in your config")
 	}
 	opts := []gitsync.ServiceOption{
 		gitsync.WithA2ADir(ctx.Config.Paths.A2ADir),
-		// The locks of DAG files are the same in every project's store.
+		// The locks of DAG files are the same in every namespace's store.
 		gitsync.WithDAGFileLocks(ctx.Persistence.DAGRepository.WithFileLocks),
 	}
 	if syncCfg.InventoryPath != "" {
-		// git_sync belongs to the default project, whatever project the
+		// git_sync belongs to the default namespace, whatever namespace the
 		// command addresses.
-		settings, err := file.NewProjectSettings(ctx.Config, ctx.serverStores, project.DefaultName)
+		settings, err := file.NewNamespaceSettings(ctx.Config, ctx.serverStores, namespace.DefaultName)
 		if err != nil {
 			return nil, err
 		}
@@ -729,12 +786,40 @@ func newSyncService(ctx *Context) (gitsync.Service, error) {
 		}
 		opts = append(opts, gitsync.WithInventories(inventories))
 	}
-	if ctx.Config.ProjectsEnabled {
-		excluded, err := projectSyncExclusions(ctx, syncCfg)
+	if syncCfg.Auth.Type == gitsync.AuthTypeConnection {
+		tokens, err := syncConnectionTokens(ctx)
+		if err != nil {
+			return nil, err
+		}
+		opts = append(opts, gitsync.WithTokenSource(tokens))
+	}
+	if ctx.Config.NamespacesEnabled {
+		excluded, err := namespaceSyncExclusions(ctx, syncCfg)
 		if err != nil {
 			return nil, err
 		}
 		opts = append(opts, gitsync.WithExcludedPaths(func(*gitsync.Config) ([]string, error) { return excluded, nil }))
 	}
 	return gitsync.NewService(syncCfg, ctx.Config.Paths.DAGsDir, ctx.Config.Paths.WikiDir, ctx.Config.Paths.CalendarsDir, ctx.Config.Paths.DataDir, opts...), nil
+}
+
+// inSyncConflict reports whether itemState is a conflict, also one whose
+// file was deleted here, which keeps the status missing.
+func inSyncConflict(itemState *gitsync.SyncItemState) bool {
+	return itemState.Status == gitsync.StatusConflict ||
+		(itemState.Status == gitsync.StatusMissing && itemState.PreviousStatus == string(gitsync.StatusConflict))
+}
+
+// settledMissingItems returns the sorted IDs of the missing items that a
+// cleanup or a delete of every missing item takes. A deletion in conflict
+// waits for a decision of its own.
+func settledMissingItems(items map[string]*gitsync.SyncItemState) []string {
+	var ids []string
+	for id, itemState := range items {
+		if itemState.Status == gitsync.StatusMissing && !inSyncConflict(itemState) {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agent_test
@@ -232,7 +232,7 @@ func TestAgent_BoundRunFailsBeforeAnyStep(t *testing.T) {
 			name:    "NotInInventory",
 			yaml:    "node: required\nsteps:\n  - id: restart\n    run: systemctl restart app\n",
 			node:    func(n *inventory.ResolvedNode) { n.Name = "web02" },
-			wantErr: `node "web01" is not in the project's inventories`,
+			wantErr: `node "web01" is not in the namespace's inventories`,
 		},
 		{
 			name:    "Disabled",
@@ -420,7 +420,7 @@ steps:
 	dagAgent.RunSuccess(t)
 }
 
-// workerNode is the worker node tokyo-gw, as the project lists it.
+// workerNode is the worker node tokyo-gw, as the namespace lists it.
 var workerNode = inventory.ResolvedNode{
 	Name:   "tokyo-gw",
 	Kind:   inventory.NodeKindWorker,

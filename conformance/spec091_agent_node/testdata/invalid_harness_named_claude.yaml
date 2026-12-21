@@ -1,0 +1,11 @@
+harnesses:
+  claude:
+    binary: my-claude
+steps:
+  - id: review
+    action: agent.run
+    with:
+      provider: claude
+      prompt: hi
+      connection: anthropic-main
+      model: claude-sonnet-4-6

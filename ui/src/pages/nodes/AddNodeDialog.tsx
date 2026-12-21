@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { components } from '@/api/v1/schema';
@@ -20,14 +20,14 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useRequestProject } from '@/contexts/ProjectContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useClient } from '@/hooks/api';
 import { I18nProps } from '@/i18n/I18nProps';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
 import React, { useState } from 'react';
-import { Field } from './inventories/FormField';
+import { CredentialsHint, Field } from './inventories/FormField';
 import {
   addNode,
   type ChangeRefusal,
@@ -83,7 +83,7 @@ export function AddNodeDialog({
 }): React.ReactElement {
   const client = useClient();
   const { apiURL } = useConfig();
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   const { ts } = useI18n();
   const [fields, setFields] = useState<Fields>(() => ({
     ...EMPTY,
@@ -132,7 +132,7 @@ export function AddNodeDialog({
           result = event;
         },
         undefined,
-        project
+        namespace
       );
       setTested({ fields: fieldsKey, accept, result });
     } catch (error) {
@@ -235,6 +235,7 @@ export function AddNodeDialog({
               onChange={(e) => set('user')(e.target.value)}
             />
           </Field>
+          <CredentialsHint />
           <Field label="Key file">
             <Input
               placeholder="~/.ssh/id_ed25519"

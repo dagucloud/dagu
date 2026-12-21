@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
@@ -30,6 +30,12 @@ import (
 
 const queueAgeWarningThreshold = 2 * time.Minute
 const queueProcessMinInterval = 3 * time.Second
+
+// leaseReleaseMinInterval is the least time between queue passes that the
+// release of a distributed run's lease wakes. Each pass reads the leases of
+// every active queue, so a burst of releases shares one pass.
+const leaseReleaseMinInterval = time.Second
+
 const queueProcessFallbackInterval = 30 * time.Second
 const queueScanItemLimit = 100
 const queueHeadItemLimit = 1
@@ -44,6 +50,10 @@ var (
 )
 
 const suspendedQueueDropReason = "dag schedule suspended before dispatch"
+
+// disabledQueueDropReason is the error of a queued run aborted because its DAG
+// set disabled: true before the run started.
+const disabledQueueDropReason = "dag disabled before dispatch"
 
 // BackoffConfig holds configuration for exponential backoff retry logic.
 type BackoffConfig struct {
@@ -108,15 +118,18 @@ type QueueProcessor struct {
 	dagRunLeaseStore       dispatch.DAGRunLeaseStore
 	dispatchTaskStore      dispatch.DispatchTaskStore
 	dispatchAdmissionStore dispatch.DispatchAdmissionStore
-	dispatchScope          dispatch.ProjectScope // Project whose queues it serves
+	dispatchScope          dispatch.NamespaceScope // Namespace whose queues it serves
 	workerHeartbeatStore   dispatch.WorkerHeartbeatStore
 	workerStaleAfter       time.Duration
 	dagExecutor            *DAGExecutor
 	isSuspended            IsSuspendedFunc
 	isPaused               IsPausedFunc
+	isDisabled             IsDisabledFunc
 	queues                 sync.Map // map[string]*queue
 	wakeUpCh               chan struct{}
 	runEndCh               chan struct{} // wakes a pass the minimum interval does not hold back
+	leaseReleaseCh         chan struct{} // wakes a pass held back by leaseReleaseMinInterval only
+	hasQueuedWork          atomic.Bool
 	dispatchHandoffs       chan struct{}
 	quit                   chan struct{}
 	wg                     sync.WaitGroup
@@ -133,7 +146,7 @@ type QueueProcessor struct {
 	// queues defined in config.yaml, so this processor leaves them alone.
 	sharedElsewhere bool
 	// server, set on the supervisor's processor, admits the runs of every
-	// project to the queues defined in config.yaml.
+	// namespace to the queues defined in config.yaml.
 	server *serverAdmission
 }
 
@@ -146,8 +159,29 @@ type queue struct {
 	scanRetryNeeded bool
 	generationSet   bool
 	parked          bool
-	inflight        atomic.Int32
-	mu              sync.Mutex
+	// waitsForWorker reports that the scan holds a run until an eligible
+	// worker registers.
+	waitsForWorker bool
+	inflight       atomic.Int32
+	// running counts the queue's runs this processor launched and waits
+	// for. Their end always wakes a pass; the end of another run may not.
+	running atomic.Int32
+	mu      sync.Mutex
+}
+
+// parkedWait is what a parked queue scan waits for that changes no queue
+// file, so that no event reports it.
+type parkedWait struct {
+	name  string
+	queue *queue
+	// generation is the one the scan parked at.
+	generation queueScanGeneration
+	// worker reports a run held until an eligible worker registers.
+	worker bool
+	// capacity reports a queue whose capacity could not be read, or a full
+	// queue with a slot held by a run whose end may wake no pass: one
+	// another process started, or one a worker runs.
+	capacity bool
 }
 
 type workerEligibilityGeneration struct {
@@ -160,8 +194,8 @@ type queueScanGeneration struct {
 	queueRevision int64
 	workers       workerEligibilityGeneration
 	capacity      queueCapacityGeneration
-	// units counts the project units started, so the supervisor scans
-	// again for the runs of a project whose unit just started.
+	// units counts the namespace units started, so the supervisor scans
+	// again for the runs of a namespace whose unit just started.
 	units uint64
 }
 
@@ -196,7 +230,45 @@ func (q *queue) scanPosition(generation queueScanGeneration, now time.Time) (str
 		q.scanRetryNeeded = false
 		q.parked = false
 	}
+	// Keep a worker wait across pages and unrelated wakes until a fresh scan.
+	if !q.parked && q.scanCursor == "" {
+		q.waitsForWorker = false
+	}
 	return q.scanCursor, q.parked
+}
+
+func (q *queue) waitForWorker() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.waitsForWorker = true
+}
+
+// parkedWait returns what the queue's parked scan waits for that no event
+// reports, and false when it waits for nothing of the kind.
+func (q *queue) parkedWait(name string) (parkedWait, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if !q.parked {
+		return parkedWait{}, false
+	}
+	capacity := q.scanGeneration.capacity
+	wait := parkedWait{
+		name:       name,
+		queue:      q,
+		generation: q.scanGeneration,
+		worker:     q.waitsForWorker && q.scanGeneration.workers.enabled,
+		capacity: capacity.availability != queueCapacityAvailable ||
+			(capacity.freeSlots() <= 0 && capacity.holders() > int(q.running.Load())),
+	}
+	return wait, wait.worker || wait.capacity
+}
+
+// retryAt returns when the queue's parked scan retries although nothing
+// changed, and false when it waits for a change alone.
+func (q *queue) retryAt() (time.Time, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.scanRetryAt, q.parked && !q.scanRetryAt.IsZero()
 }
 
 func (q *queue) advanceScan(generation queueScanGeneration, cursor string, retryNeeded bool) {
@@ -254,6 +326,8 @@ func (q *queue) finishScan(generation queueScanGeneration, retryNeeded bool, ret
 
 func (q *queue) incInflight() { q.inflight.Add(1) }
 func (q *queue) decInflight() { q.inflight.Add(-1) }
+func (q *queue) incRunning()  { q.running.Add(1) }
+func (q *queue) decRunning()  { q.running.Add(-1) }
 
 // QueueProcessorOption is a functional option for configuring QueueProcessor.
 type QueueProcessorOption func(*QueueProcessor)
@@ -321,6 +395,14 @@ func WithIsPaused(isPaused IsPausedFunc) QueueProcessorOption {
 	}
 }
 
+// WithIsDisabled sets the checker of a disabled DAG, whose queued runs are
+// aborted instead of started.
+func WithIsDisabled(isDisabled IsDisabledFunc) QueueProcessorOption {
+	return func(p *QueueProcessor) {
+		p.isDisabled = isDisabled
+	}
+}
+
 // WithIsSuspended sets the suspend-flag checker used by the queue processor.
 func WithIsSuspended(isSuspended IsSuspendedFunc) QueueProcessorOption {
 	return func(p *QueueProcessor) {
@@ -344,6 +426,7 @@ func NewQueueProcessor(
 		dagExecutor:      dagExecutor,
 		wakeUpCh:         make(chan struct{}, 1),
 		runEndCh:         make(chan struct{}, 1),
+		leaseReleaseCh:   make(chan struct{}, 1),
 		dispatchHandoffs: make(chan struct{}, maxConcurrentDispatchHandoffs),
 		quit:             make(chan struct{}),
 		// Seed prevTime in the past so Start()'s initial wake-up is not
@@ -410,8 +493,23 @@ func (p *QueueProcessor) Stop() {
 }
 
 func (p *QueueProcessor) loop(ctx context.Context) {
+	var fallback <-chan time.Time
+	var waits []parkedWait
+	var retryAt time.Time
 	for {
-		runEnded := false
+		if fallback == nil {
+			// A parked scan due for a retry sooner passes at its deadline.
+			delay := p.fallbackInterval
+			if !retryAt.IsZero() {
+				delay = min(delay, time.Until(retryAt))
+			}
+			fallback = time.After(delay)
+		}
+		var recheck <-chan time.Time
+		if len(waits) > 0 {
+			recheck = time.After(queueProcessMinInterval)
+		}
+		minInterval := queueProcessMinInterval
 		select {
 		case <-ctx.Done():
 			return
@@ -419,22 +517,25 @@ func (p *QueueProcessor) loop(ctx context.Context) {
 			return
 		case <-p.wakeUpCh:
 		case <-p.runEndCh:
-			runEnded = true
-		case <-time.After(p.fallbackInterval):
-			// wake up the queue processor on interval in case event is missed
-		}
-
-		// Prevent too frequent execution. A run's end frees a slot of its
-		// queue, so the pass it wakes is not held back.
-		if !runEnded {
-			select {
-			case <-ctx.Done():
-				return
-			case <-p.quit:
-				return
-			case <-p.runEndCh:
-			case <-time.After(time.Until(p.prevTime.Add(queueProcessMinInterval))):
+			minInterval = 0
+		case <-p.leaseReleaseCh:
+			minInterval = leaseReleaseMinInterval
+		case <-fallback:
+		case <-recheck:
+			// No queue file changes when a worker registers, or when a run
+			// this processor does not wait for frees a slot. While what the
+			// parked queues wait for holds, leave them and the fallback
+			// deadline alone.
+			if !p.parkedWaitChanged(ctx, waits) {
+				continue
 			}
+		}
+		fallback = nil
+		waits = nil
+		retryAt = time.Time{}
+
+		if !p.awaitMinInterval(ctx, minInterval) {
+			return
 		}
 		p.prevTime = time.Now()
 
@@ -444,6 +545,9 @@ func (p *QueueProcessor) loop(ctx context.Context) {
 			logger.Error(ctx, "Failed to get queue list", tag.Error(err))
 			continue
 		}
+
+		// A release during the capacity check must wake the next pass.
+		p.hasQueuedWork.Store(len(queueList) > 0)
 
 		// Initialize queues that don't exist yet
 		activeQueues := make(map[string]struct{}, len(queueList))
@@ -460,14 +564,16 @@ func (p *QueueProcessor) loop(ctx context.Context) {
 		// Remove inactive non-global queues
 		p.removeInactiveQueues(activeQueues)
 
-		p.processActiveQueues(ctx, activeQueues)
+		waits, retryAt = p.processActiveQueues(ctx, activeQueues)
 	}
 }
 
-func (p *QueueProcessor) processActiveQueues(ctx context.Context, activeQueues map[string]struct{}) {
+// processActiveQueues returns what the parked queues wait for that no event
+// reports, and the earliest retry deadline of a parked scan, zero when none.
+func (p *QueueProcessor) processActiveQueues(ctx context.Context, activeQueues map[string]struct{}) ([]parkedWait, time.Time) {
 	workerCount := min(len(activeQueues), maxConcurrentQueueScans)
 	if workerCount == 0 {
-		return
+		return nil, time.Time{}
 	}
 	workerSnapshot := p.loadWorkerHeartbeatSnapshot(ctx)
 	workerGeneration := workerSnapshot.generation(p.workerHeartbeatStore != nil, p.workerStaleAfter)
@@ -505,6 +611,65 @@ sendQueues:
 	}
 	close(queueNames)
 	wg.Wait()
+	// A closed admission leaves every queue as it is.
+	if p.admissionClosed() {
+		return nil, time.Time{}
+	}
+	var waits []parkedWait
+	var retryAt time.Time
+	for name := range activeQueues {
+		v, ok := p.queues.Load(name)
+		if !ok {
+			continue
+		}
+		q := v.(*queue)
+		if wait, ok := q.parkedWait(name); ok {
+			waits = append(waits, wait)
+		}
+		if at, ok := q.retryAt(); ok && (retryAt.IsZero() || at.Before(retryAt)) {
+			retryAt = at
+		}
+	}
+	return waits, retryAt
+}
+
+// parkedWaitChanged reports whether what a parked queue waits for has
+// changed since its scan parked, so that a pass would scan it again.
+func (p *QueueProcessor) parkedWaitChanged(ctx context.Context, waits []parkedWait) bool {
+	var workers *workerEligibilityGeneration
+	for _, wait := range waits {
+		if wait.worker {
+			if workers == nil {
+				generation := p.loadWorkerHeartbeatSnapshot(ctx).generation(true, p.workerStaleAfter)
+				workers = &generation
+			}
+			if *workers != wait.generation.workers {
+				return true
+			}
+		}
+		if wait.capacity {
+			capacity, ok := p.capacityGeneration(ctx, wait.name, wait.queue)
+			if ok && capacity != wait.generation.capacity {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// capacityGeneration reads the capacity a pass compares a queue's parked
+// scan by. It reports false when the pass could not read it either, and
+// would leave the queue as it is.
+func (p *QueueProcessor) capacityGeneration(ctx context.Context, queueName string, q *queue) (queueCapacityGeneration, bool) {
+	if p.server != nil {
+		holding, err := p.server.occupied(ctx, queueName)
+		if err != nil {
+			return queueCapacityGeneration{}, false
+		}
+		return serverQueueCapacity(q.getMaxConcurrency(), holding), true
+	}
+	capacity := p.newQueueDispatcher().queueCapacity(ctx, queueName, q.getMaxConcurrency(), q.getInflight())
+	return capacity.queueCapacityGeneration, true
 }
 
 // admissionClosed reports whether the service admits no run.
@@ -536,6 +701,7 @@ func (p *QueueProcessor) newQueueDispatcher() *queueDispatcher {
 		dagExecutor:            p.dagExecutor,
 		isSuspended:            p.isSuspended,
 		isPaused:               p.isPaused,
+		isDisabled:             p.isDisabled,
 		backoffConfig:          p.backoffConfig,
 		leaseStaleThreshold:    p.leaseStaleThreshold,
 		isClosed:               p.isClosed,
@@ -604,7 +770,6 @@ func (p *QueueProcessor) processQueueItems(
 	}
 	cursor, parked := q.scanPosition(generation, time.Now())
 	if parked {
-		p.wakeUp()
 		logger.Debug(ctx, "Queue scan parked until relevant state changes")
 		return
 	}
@@ -629,9 +794,12 @@ func (p *QueueProcessor) processQueueItems(
 	batch, err := dispatcher.selectDispatchBatch(ctx, queueName, items, capacity, workerSnapshot)
 	if err != nil {
 		if capacity.err != nil {
-			p.parkQueueScan(q, generation)
+			q.parkScan(generation)
 		}
 		return
+	}
+	if batch.waitsForWorker {
+		q.waitForWorker()
 	}
 	if len(batch.items) == 0 {
 		if page.HasMore && page.NextCursor != "" {
@@ -658,7 +826,7 @@ func (p *QueueProcessor) processQueueItems(
 					logger.Error(ctx, "Queue item processing panicked", tag.Error(panicToError(r)))
 				}
 			}()
-			if !dispatcher.dispatchQueuedItem(ctx, queuedItem, queueName, batch, q.incInflight, q.decInflight, nil) {
+			if !dispatcher.dispatchQueuedItem(ctx, queuedItem, queueName, batch, q, nil) {
 				return
 			}
 			if _, err := p.queueStore.DeleteByItemIDs(ctx, queueName, []string{queuedItem.ID()}); err != nil {
@@ -667,22 +835,17 @@ func (p *QueueProcessor) processQueueItems(
 		}(item)
 	}
 	wg.Wait()
-	retryAt := time.Now().Add(p.fallbackInterval)
 	if dispatcher.admissionLost.Load() {
-		retryAt = time.Now()
+		// A lost admission needs another pass even though the queue did not change.
+		q.deferScan(generation, time.Now())
+		p.wakeUp()
+		return
 	}
-	q.deferScan(generation, retryAt)
-	p.wakeUp()
-}
-
-func (p *QueueProcessor) parkQueueScan(q *queue, generation queueScanGeneration) {
-	q.parkScan(generation)
-	p.wakeUp()
+	q.deferScan(generation, time.Now().Add(p.fallbackInterval))
 }
 
 func (p *QueueProcessor) finishQueueScan(q *queue, generation queueScanGeneration, retryNeeded bool) {
 	q.finishScan(generation, retryNeeded, time.Now().Add(p.fallbackInterval))
-	p.wakeUp()
 }
 
 func (p *QueueProcessor) listQueueScanPage(
@@ -799,8 +962,38 @@ func (p *QueueProcessor) runEnded() {
 	}
 }
 
-// ownQueueLister lists a project's own queues, leaving out those every
-// project shares.
+// leaseReleased wakes a pass after a distributed run's lease is removed,
+// no sooner than leaseReleaseMinInterval after the last pass.
+func (p *QueueProcessor) leaseReleased() {
+	select {
+	case p.leaseReleaseCh <- struct{}{}:
+	default:
+	}
+}
+
+// awaitMinInterval prevents too frequent execution: it returns once
+// minInterval has passed since the last pass, and false when the processor
+// stops first. A run's end frees a slot of its queue, so it ends the wait
+// at once; a lease release shortens the wait to leaseReleaseMinInterval.
+func (p *QueueProcessor) awaitMinInterval(ctx context.Context, minInterval time.Duration) bool {
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-p.quit:
+			return false
+		case <-p.runEndCh:
+			return true
+		case <-p.leaseReleaseCh:
+			minInterval = min(minInterval, leaseReleaseMinInterval)
+		case <-time.After(time.Until(p.prevTime.Add(minInterval))):
+			return true
+		}
+	}
+}
+
+// ownQueueLister lists a namespace's own queues, leaving out those every
+// namespace shares.
 type ownQueueLister interface {
 	OwnQueueList(ctx context.Context) ([]string, error)
 }

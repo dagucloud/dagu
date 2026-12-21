@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package crypto
@@ -7,8 +7,10 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -75,4 +77,42 @@ func TestDisableKeyGeneration(t *testing.T) {
 	_, err = ResolveKey(dataDir)
 	require.Error(t, err)
 	assert.NoFileExists(t, KeyFile(dataDir))
+}
+
+// TestResolveKeyReadError shows ResolveKey failing on a key file it cannot
+// read, instead of replacing the file with a generated key.
+func TestResolveKeyReadError(t *testing.T) {
+	t.Setenv(keyEnvVariable, "")
+
+	t.Run("DirectoryAtKeyPath", func(t *testing.T) {
+		dataDir := t.TempDir()
+		require.NoError(t, os.MkdirAll(KeyFile(dataDir), 0o700))
+
+		_, err := ResolveKey(dataDir)
+		require.ErrorContains(t, err, "read the encryption key file")
+
+		t.Cleanup(func() { keyGenerationOff.Store(false) })
+		DisableKeyGeneration()
+		_, err = ResolveKey(dataDir)
+		require.ErrorContains(t, err, "read the encryption key file")
+	})
+
+	t.Run("UnreadableKeyNotOverwritten", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("requires non-root Unix file permissions")
+		}
+		dataDir := t.TempDir()
+		keyPath := KeyFile(dataDir)
+		require.NoError(t, os.MkdirAll(filepath.Dir(keyPath), 0o700))
+		require.NoError(t, os.WriteFile(keyPath, []byte("existing-key"), 0o600))
+		require.NoError(t, os.Chmod(keyPath, 0o000))
+
+		_, err := ResolveKey(dataDir)
+		require.ErrorIs(t, err, fs.ErrPermission)
+
+		require.NoError(t, os.Chmod(keyPath, 0o600))
+		got, err := os.ReadFile(keyPath)
+		require.NoError(t, err)
+		assert.Equal(t, "existing-key", string(got))
+	})
 }

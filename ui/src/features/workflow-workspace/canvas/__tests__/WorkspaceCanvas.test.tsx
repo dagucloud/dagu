@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -249,6 +249,16 @@ vi.mock('@/hooks/useSSECacheSync', () => ({
   sseFallbackOptions: () => ({}),
   useSSECacheSync: vi.fn(),
 }));
+// These tests read no connections; useEditorConnections has its own suite.
+vi.mock(
+  '@/features/dags/components/dag-editor/useEditorConnections',
+  async () => {
+    const { NO_CONNECTIONS } = await import(
+      '@/features/dags/components/dag-editor/connectionSchema'
+    );
+    return { useEditorConnections: () => NO_CONNECTIONS };
+  }
+);
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWriteForWorkspace: () => true,
   useCanExecute: () => true,
@@ -346,7 +356,13 @@ function makeRun(over: Partial<WorkspaceRunValue> = {}): WorkspaceRunValue {
     overlay: {},
     nodeByStep: new Map(),
     handlers: [],
-    waiting: { approvals: 0, humanTasks: 0, agent: 0, firstWaitingStep: null },
+    waiting: {
+      approvals: 0,
+      humanTasks: 0,
+      chats: 0,
+      agent: 0,
+      firstWaitingStep: null,
+    },
     failedStep: 'extract',
     select: vi.fn(),
     applyNodeStatus: vi.fn(),

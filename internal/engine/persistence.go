@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package engine
@@ -60,13 +60,16 @@ type RuntimeStores struct {
 	// ConnectionLocks are the locks that a run's broker refreshes tokens
 	// under. When nil, a run gets no connection token.
 	ConnectionLocks connection.Locks
+	// ConnectionCatalogLocks are the locks that the MCP gateway of a run
+	// lists tool catalogs under. When nil, a run has no MCP gateway.
+	ConnectionCatalogLocks connection.CatalogLocks
 
 	// connectionChecker checks a run's connections against the store that
 	// OpenConnectionStore opens, or is nil without it. It refuses every
 	// connection while connections are off.
 	connectionChecker rtagent.ConnectionChecker
-	// secretResolver and profileResolver resolve in the project alone while
-	// projects are on, and are nil while they are off.
+	// secretResolver and profileResolver resolve in the namespace alone while
+	// namespaces are on, and are nil while they are off.
 	secretResolver  providers.ReferenceResolver
 	profileResolver profile.RuntimeResolver
 }

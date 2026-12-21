@@ -1,5 +1,5 @@
 #!/bin/sh
-# Copyright (C) 2026 Yota Hamada
+# Copyright The Dagu Authors
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # Restarts the service of each user after an upgrade, so that it runs the

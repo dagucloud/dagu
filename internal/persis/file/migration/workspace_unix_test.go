@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //go:build !windows
@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -80,25 +80,25 @@ func TestRunRecordsLinkToListedFileOnce(t *testing.T) {
 	assert.False(t, hideOnly)
 }
 
-// A projects directory that migration cannot write to does not stop the
-// upgrade: each workspace's files still run in place as its project's.
-func TestRunKeepsFilesInPlaceWithReadOnlyProjectsDir(t *testing.T) {
+// A namespaces directory that migration cannot write to does not stop the
+// upgrade: each workspace's files still run in place as its namespace's.
+func TestRunKeepsFilesInPlaceWithReadOnlyNamespacesDir(t *testing.T) {
 	t.Parallel()
 	in := newWorkspaceInstall(t)
-	require.NoError(t, os.MkdirAll(in.cfg.Paths.ProjectsDir, 0o550))
-	t.Cleanup(func() { _ = os.Chmod(in.cfg.Paths.ProjectsDir, 0o750) })
-	if f, err := os.CreateTemp(in.cfg.Paths.ProjectsDir, "probe"); err == nil {
+	require.NoError(t, os.MkdirAll(in.cfg.Paths.NamespacesDir, 0o550))
+	t.Cleanup(func() { _ = os.Chmod(in.cfg.Paths.NamespacesDir, 0o750) })
+	if f, err := os.CreateTemp(in.cfg.Paths.NamespacesDir, "probe"); err == nil {
 		_ = f.Close()
 		t.Skip("the read-only directory is writable, as for root")
 	}
 
 	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
 
-	files, err := projectregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.ProjectsDir).
+	files, err := namespaceregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.NamespacesDir).
 		InPlaceFiles(context.Background(), "billing")
 	require.NoError(t, err)
 	require.Len(t, files, 1)
-	assert.NoDirExists(t, filepath.Join(in.cfg.Paths.ProjectsDir, "billing"))
+	assert.NoDirExists(t, filepath.Join(in.cfg.Paths.NamespacesDir, "billing"))
 }
 
 // recordedLabel returns the unsettled-label record of the file at path once
@@ -107,7 +107,7 @@ func recordedLabel(t *testing.T, cfg *config.Config, path string) (string, bool)
 	t.Helper()
 	real, err := filepath.EvalSymlinks(path)
 	require.NoError(t, err)
-	label, hideOnly, err := projectregistry.New(cfg.Paths.DataDir).InPlace(cfg.Paths.ProjectsDir).
+	label, hideOnly, err := namespaceregistry.New(cfg.Paths.DataDir).InPlace(cfg.Paths.NamespacesDir).
 		UnsettledLabel(context.Background(), real)
 	require.NoError(t, err)
 	return label, hideOnly

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package runenv defines environment variable keys shared across DAG run layers.
@@ -13,6 +13,10 @@ const (
 
 	// EnvKeyDAGRunID holds the unique identifier for the current DAG run.
 	EnvKeyDAGRunID = "DAG_RUN_ID"
+
+	// EnvKeyA2AContextID holds the contextId of an A2A run's task: the one the
+	// A2A client sent, else the run ID. Other runs do not have it.
+	EnvKeyA2AContextID = "DAGU_A2A_CONTEXT_ID"
 
 	// EnvKeyDAGRunLogFile holds the path to the main log file for the DAG run.
 	EnvKeyDAGRunLogFile = "DAG_RUN_LOG_FILE"
@@ -38,6 +42,10 @@ const (
 
 	// EnvKeyDAGWaitingSteps holds comma-separated step names that require manual action.
 	EnvKeyDAGWaitingSteps = "DAG_WAITING_STEPS"
+
+	// EnvKeyDAGFailedSteps holds comma-separated names of the steps that failed,
+	// for the lifecycle handlers that run after the steps.
+	EnvKeyDAGFailedSteps = "DAG_FAILED_STEPS"
 
 	// EnvKeyDAGParamsJSON exposes the resolved parameters encoded as JSON.
 	// When params were provided as JSON, the original payload is preserved.
@@ -77,7 +85,8 @@ const (
 	EnvKeyExternalStepRetry = "DAGU_EXTERNAL_STEP_RETRY"
 
 	// EnvKeyQueueDispatchRetry marks an internal retry invocation that is consuming
-	// an already-queued run from the scheduler/worker queue dispatch path.
+	// an already-queued run from the scheduler/worker queue dispatch path. The
+	// launched command removes it from its environment as it starts.
 	EnvKeyQueueDispatchRetry = "DAGU_QUEUE_DISPATCH_RETRY"
 
 	// EnvKeyRunPlaced marks a start or retry that a Dagu process launched for
@@ -85,15 +94,23 @@ const (
 	// its environment as it starts, so the run's steps do not inherit it.
 	EnvKeyRunPlaced = "DAGU_RUN_PLACED"
 
-	// EnvKeyDAGDefinitionID carries the stable persistence identity into subprocesses.
+	// EnvKeyDAGDefinitionID carries the stable persistence identity into the
+	// command a Dagu process launches for a run. The launched command removes
+	// it from its environment as it starts, so the run's steps do not inherit
+	// it.
 	EnvKeyDAGDefinitionID = "DAGU_DAG_DEFINITION_ID"
 
 	// EnvKeyParallelItem carries parallel child-run identity into subprocesses.
 	EnvKeyParallelItem = "DAGU_PARALLEL_ITEM"
 
-	// EnvKeyProject names the project a dagu command addresses when it has
-	// no --project flag. Dagu sets it for each step of a run on the server
-	// while projects are on.
+	// EnvKeyNamespace names the namespace a dagu command addresses when it has
+	// no --namespace flag. Dagu sets it for each step of a run on the server
+	// while namespaces are on.
+	EnvKeyNamespace = "DAGU_NAMESPACE"
+
+	// EnvKeyProject is the deprecated name of EnvKeyNamespace. Dagu sets it
+	// beside EnvKeyNamespace, and a dagu command reads it when
+	// EnvKeyNamespace is unset, until v3.1.
 	EnvKeyProject = "DAGU_PROJECT"
 )
 
@@ -114,6 +131,7 @@ const (
 var reservedRunEnvNames = []string{
 	EnvKeyDAGName,
 	EnvKeyDAGRunID,
+	EnvKeyA2AContextID,
 	EnvKeyDAGRunLogFile,
 	EnvKeyDAGRunStepName,
 	EnvKeyDAGRunStepStdoutFile,
@@ -164,6 +182,7 @@ var nonTransferableExtraNames = []string{
 	EnvKeyPWD,
 	EnvKeyDAGUOutputFile,
 	EnvKeyDAGWaitingSteps,
+	EnvKeyDAGFailedSteps,
 	EnvKeyDAGDefinitionID,
 	EnvKeyParallelItem,
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store
@@ -169,7 +169,7 @@ func (s *DAGRunLeaseStore) Delete(ctx context.Context, attemptKey string) error 
 }
 
 func mergeDAGRunLease(current, incoming dispatch.DAGRunLease) (dispatch.DAGRunLease, error) {
-	if current.AttemptKey != incoming.AttemptKey || current.Project != incoming.Project ||
+	if current.AttemptKey != incoming.AttemptKey || current.Namespace != incoming.Namespace ||
 		(current.DAGRun != (ir.DAGRunRef{}) && incoming.DAGRun != (ir.DAGRunRef{}) && current.DAGRun != incoming.DAGRun) ||
 		(!current.Root.Zero() && !incoming.Root.Zero() && current.Root != incoming.Root) ||
 		(current.AttemptID != "" && incoming.AttemptID != "" && current.AttemptID != incoming.AttemptID) ||

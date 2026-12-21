@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
@@ -24,84 +24,84 @@ import (
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
 )
 
-// While projects are on, the runs of every project wait together in each
+// While namespaces are on, the runs of every namespace wait together in each
 // queue defined in config.yaml. The supervisor's processor admits them
-// oldest first under the queue's limit and hands each run to its project's
+// oldest first under the queue's limit and hands each run to its namespace's
 // processor, which launches it as it launches the runs of its own queues:
 //
-//	server store   items of every project, and the runs admitted to each queue
+//	server store   items of every namespace, and the runs admitted to each queue
 //	 |
 //	 +- supervisor   counts the admitted runs, admits the next items,
 //	     |           and frees the slots of runs it finds ended
-//	     +- default project's processor   launches its runs
+//	     +- default namespace's processor   launches its runs
 //	     +- unit: weather's processor     launches its runs
 //
 // A run launched here frees its slot when its process exits. A run handed
 // to a worker, and a run a previous scheduler process admitted, frees its
-// slot once the supervisor reads it as ended from its project's run store.
+// slot once the supervisor reads it as ended from its namespace's run store.
 
-// unitPresence is whether a project's runs can be launched now.
+// unitPresence is whether a namespace's runs can be launched now.
 type unitPresence int
 
 const (
-	// unitRunning: the project's processor runs.
+	// unitRunning: the namespace's processor runs.
 	unitRunning unitPresence = iota
-	// unitPending: the project's processor is about to run: the registry
-	// is not read yet, or the project's unit is starting.
+	// unitPending: the namespace's processor is about to run: the registry
+	// is not read yet, or the namespace's unit is starting.
 	unitPending
-	// unitAbsent: the project is registered but not scheduled: it is
+	// unitAbsent: the namespace is registered but not scheduled: it is
 	// missing or marked deleting.
 	unitAbsent
-	// unitUnregistered: the registry holds no such project.
+	// unitUnregistered: the registry holds no such namespace.
 	unitUnregistered
 )
 
 // serverAdmission admits runs to the queues defined in config.yaml.
 type serverAdmission struct {
 	store *store.ServerQueueStore
-	// processorOf returns the queue processor of the project with the given
-	// ID, "" for the default project.
-	processorOf func(projectID string) (*QueueProcessor, unitPresence)
-	// contextOf, when set, returns ctx for work done in the project with
+	// processorOf returns the queue processor of the namespace with the given
+	// ID, "" for the default namespace.
+	processorOf func(namespaceID string) (*QueueProcessor, unitPresence)
+	// contextOf, when set, returns ctx for work done in the namespace with
 	// the given ID.
-	contextOf func(ctx context.Context, projectID string) context.Context
+	contextOf func(ctx context.Context, namespaceID string) context.Context
 	// handedOff, when set, reports whether a worker task or a fresh worker
-	// lease holds a run of a project whose processor does not run. A check
+	// lease holds a run of a namespace whose processor does not run. A check
 	// that fails counts as held.
 	handedOff func(ctx context.Context, queueName string, ref ir.DAGRunRef, attempt dagrun.Attempt, status *ir.DAGRunStatus) bool
-	// runsOf, when set, returns the run store of a registered project whose
+	// runsOf, when set, returns the run store of a registered namespace whose
 	// processor does not run, or nil when it cannot be opened.
-	runsOf func(projectID string) (*persis.DAGRunRepository, *persis.ProcRepository)
+	runsOf func(namespaceID string) (*persis.DAGRunRepository, *persis.ProcRepository)
 	// held holds, by admittedKey, the slot of each admitted run that this
 	// process frees or has just handed to a worker.
 	held sync.Map
 	// warned holds the admitted runs whose stuck slot has been logged, so
 	// each is logged once.
 	warned sync.Map
-	// units counts the project units started.
+	// units counts the namespace units started.
 	units atomic.Uint64
 }
 
-// inProject returns ctx for work on a run of the project with the given
-// ID, whose events go to that project's event store.
-func (a *serverAdmission) inProject(ctx context.Context, projectID string) context.Context {
+// inNamespace returns ctx for work on a run of the namespace with the given
+// ID, whose events go to that namespace's event store.
+func (a *serverAdmission) inNamespace(ctx context.Context, namespaceID string) context.Context {
 	if a.contextOf == nil {
 		return ctx
 	}
-	return a.contextOf(ctx, projectID)
+	return a.contextOf(ctx, namespaceID)
 }
 
 func admittedKey(queueName string, run queuedomain.AdmittedRun) string {
-	return queueName + "\x00" + run.ProjectID + "\x00" + run.DAGRun.Name + "\x00" + run.DAGRun.ID
+	return queueName + "\x00" + run.NamespaceID + "\x00" + run.DAGRun.Name + "\x00" + run.DAGRun.ID
 }
 
 func admittedRunAttrs(queueName string, run queuedomain.AdmittedRun) []slog.Attr {
-	return []slog.Attr{tag.Queue(queueName), slog.String("project", projectLabel(run.ProjectID)),
+	return []slog.Attr{tag.Queue(queueName), slog.String("namespace", namespaceLabel(run.NamespaceID)),
 		tag.DAG(run.DAGRun.Name), tag.RunID(run.DAGRun.ID)}
 }
 
-// projectLabel names a project ID in logs.
-func projectLabel(id string) string {
+// namespaceLabel names a namespace ID in logs.
+func namespaceLabel(id string) string {
 	if id == "" {
 		return "default"
 	}
@@ -155,29 +155,29 @@ func (a *serverAdmission) occupied(ctx context.Context, queueName string) (map[s
 // threshold after graceFrom keeps its slot. A run that cannot be read keeps
 // its slot, and why is logged once with how to free it.
 func (a *serverAdmission) ended(ctx context.Context, queueName string, run queuedomain.AdmittedRun, graceFrom time.Time, lives liveRuns) bool {
-	processor, presence := a.processorOf(run.ProjectID)
+	processor, presence := a.processorOf(run.NamespaceID)
 	switch presence {
 	case unitUnregistered:
 		return true
 	case unitRunning:
 	case unitPending, unitAbsent:
-		// The project's run store is read though its processor does not
+		// The namespace's run store is read though its processor does not
 		// run, so an ended run frees its slot.
 		if a.runsOf != nil {
-			if runs, procs := a.runsOf(run.ProjectID); runs != nil && runFinished(ctx, runs, procs, queueName, run.DAGRun, graceFrom, a.handedOff) {
+			if runs, procs := a.runsOf(run.NamespaceID); runs != nil && runFinished(ctx, runs, procs, queueName, run.DAGRun, graceFrom, a.handedOff) {
 				return true
 			}
 		}
 		if presence == unitAbsent {
 			a.warnStuck(ctx, queueName, run, nil,
-				"A run admitted to a queue holds a slot while its project is not scheduled; the slot frees once the project is scheduled again and the run is read as ended, or once the project is deleted")
+				"A run admitted to a queue holds a slot while its namespace is not scheduled; the slot frees once the namespace is scheduled again and the run is read as ended, or once the namespace is deleted")
 		}
 		return false
 	}
 	// A run with a live process holds its slot whatever its status reads:
 	// a retry reads as its earlier attempt until it writes its own status.
 	if processor.procRepository != nil {
-		if alive, err := lives.alive(ctx, processor, run.ProjectID, queueName, run.DAGRun); err != nil || alive {
+		if alive, err := lives.alive(ctx, processor, run.NamespaceID, queueName, run.DAGRun); err != nil || alive {
 			if err != nil {
 				a.warnStuck(ctx, queueName, run, err, stuckReadMessage)
 			}
@@ -253,18 +253,18 @@ func (a *serverAdmission) ended(ctx context.Context, queueName string, run queue
 	return !pending
 }
 
-// liveRuns holds, by project ID, the runs with a live process in a queue,
+// liveRuns holds, by namespace ID, the runs with a live process in a queue,
 // read once per pass.
 type liveRuns map[string]map[ir.DAGRunRef]bool
 
-// alive reports whether ref has a live process in queueName of the project
+// alive reports whether ref has a live process in queueName of the namespace
 // whose processor is given.
-func (l liveRuns) alive(ctx context.Context, processor *QueueProcessor, projectID, queueName string, ref ir.DAGRunRef) (bool, error) {
+func (l liveRuns) alive(ctx context.Context, processor *QueueProcessor, namespaceID, queueName string, ref ir.DAGRunRef) (bool, error) {
 	lister, ok := processor.procRepository.(aliveLister)
 	if !ok {
 		return processor.procRepository.IsRunAlive(ctx, queueName, ref)
 	}
-	runs, read := l[projectID]
+	runs, read := l[namespaceID]
 	if !read {
 		refs, err := lister.ListAlive(ctx, queueName)
 		if err != nil {
@@ -274,7 +274,7 @@ func (l liveRuns) alive(ctx context.Context, processor *QueueProcessor, projectI
 		for _, r := range refs {
 			runs[r] = true
 		}
-		l[projectID] = runs
+		l[namespaceID] = runs
 	}
 	return runs[ref], nil
 }
@@ -298,7 +298,7 @@ func attemptLeased(ctx context.Context, processor *QueueProcessor, ref ir.DAGRun
 
 // runFinished reports whether runs reads ref as gone or ended: neither
 // running nor queued, running here with no live process in procs, or still
-// queued with none the lease threshold after graceFrom. A project that is
+// queued with none the lease threshold after graceFrom. A namespace that is
 // not scheduled hands its queued runs to no worker, so such a run was left
 // by a scheduler that stopped before its hand-off.
 func runFinished(
@@ -343,7 +343,7 @@ func runFinished(
 		return true
 	}
 	// A task the coordinator holds, or a worker's lease, keeps the slot of
-	// a run handed off before its project stopped being scheduled.
+	// a run handed off before its namespace stopped being scheduled.
 	if procs == nil || time.Since(graceFrom) < dagrun.DefaultStaleLeaseThreshold {
 		return false
 	}
@@ -373,7 +373,7 @@ func (a *serverAdmission) warnStuck(ctx context.Context, queueName string, run q
 }
 
 // admittedSlot is the slot of an admitted run while the supervisor hands it
-// to its project. Its methods do nothing on a nil slot.
+// to its namespace. Its methods do nothing on a nil slot.
 type admittedSlot struct {
 	admission *serverAdmission
 	queueName string
@@ -455,15 +455,21 @@ func (s *admittedSlot) handedOff() (time.Time, bool) {
 }
 
 // pickedItem is an item the supervisor admits, with the processor of its
-// project.
+// namespace.
 type pickedItem struct {
-	item      queuedomain.QueuedItemData
-	projectID string
-	processor *QueueProcessor
+	item        queuedomain.QueuedItemData
+	namespaceID string
+	processor   *QueueProcessor
+}
+
+// serverQueueCapacity is the capacity of a queue defined in config.yaml,
+// whose slots the runs in holding take.
+func serverQueueCapacity(maxConcurrency int, holding map[string]struct{}) queueCapacityGeneration {
+	return queueCapacityGeneration{maxConcurrency: maxConcurrency, localAliveCount: len(holding)}
 }
 
 // processServerQueue admits the next runs of a queue defined in config.yaml
-// and hands each to its project's processor.
+// and hands each to its namespace's processor.
 func (p *QueueProcessor) processServerQueue(
 	ctx context.Context,
 	queueName string,
@@ -490,12 +496,11 @@ func (p *QueueProcessor) processServerQueue(
 	generation := queueScanGeneration{
 		queueRevision: revision,
 		workers:       workerGeneration,
-		capacity:      queueCapacityGeneration{maxConcurrency: maxConcurrency, localAliveCount: occupied},
+		capacity:      serverQueueCapacity(maxConcurrency, holding),
 		units:         p.server.units.Load(),
 	}
 	cursor, parked := q.scanPosition(generation, time.Now())
 	if parked {
-		p.wakeUp()
 		return
 	}
 	page, err := p.listQueueScanPage(ctx, queueName, cursor)
@@ -515,13 +520,16 @@ func (p *QueueProcessor) processServerQueue(
 		p.finishQueueScan(q, generation, false)
 		return
 	}
-	picked, retryScan := p.pickServerQueueItems(ctx, queueName, page.Items, free, holding, workerSnapshot)
+	picked, outcome := p.pickServerQueueItems(ctx, queueName, page.Items, free, holding, workerSnapshot)
+	if outcome.waitsForWorker {
+		q.waitForWorker()
+	}
 	if len(picked) == 0 {
 		if page.HasMore && page.NextCursor != "" {
-			q.advanceScan(generation, page.NextCursor, retryScan)
+			q.advanceScan(generation, page.NextCursor, outcome.retryScan)
 			p.wakeUp()
 		} else {
-			p.finishQueueScan(q, generation, retryScan)
+			p.finishQueueScan(q, generation, outcome.retryScan)
 		}
 		return
 	}
@@ -540,13 +548,13 @@ func (p *QueueProcessor) processServerQueue(
 	}
 	wg.Wait()
 	q.deferScan(generation, time.Now().Add(p.fallbackInterval))
-	p.wakeUp()
 }
 
 // pickServerQueueItems picks, in line, up to free items that can run now.
-// The items of a project whose processor does not run wait, and so does an
+// The items of a namespace whose processor does not run wait, and so does an
 // item whose run holds a slot already, which an earlier hand-off left
-// behind; it leaves the queue once that run ends.
+// behind; it leaves the queue once that run ends. It also returns what the
+// scan found besides.
 func (p *QueueProcessor) pickServerQueueItems(
 	ctx context.Context,
 	queueName string,
@@ -554,42 +562,43 @@ func (p *QueueProcessor) pickServerQueueItems(
 	free int,
 	holding map[string]struct{},
 	workerSnapshot *workerHeartbeatSnapshot,
-) ([]pickedItem, bool) {
+) ([]pickedItem, queueScanOutcome) {
 	var picked []pickedItem
-	retryScan := false
+	var outcome queueScanOutcome
 	for _, item := range items {
 		if len(picked) >= free {
 			break
 		}
-		projectID := itemProject(item)
+		namespaceID := itemNamespace(item)
 		if ref, err := item.Data(); err == nil {
-			key := admittedKey(queueName, queuedomain.AdmittedRun{ProjectID: projectID, DAGRun: *ref})
+			key := admittedKey(queueName, queuedomain.AdmittedRun{NamespaceID: namespaceID, DAGRun: *ref})
 			if _, ok := holding[key]; ok {
 				continue
 			}
 		}
-		processor, presence := p.server.processorOf(projectID)
+		processor, presence := p.server.processorOf(namespaceID)
 		if presence != unitRunning {
-			retryScan = true
+			outcome.retryScan = true
 			continue
 		}
-		runnable, retry, err := processor.newQueueDispatcher().selectRunnableQueueItemsInQueue(
-			p.server.inProject(ctx, projectID), queueName, []queuedomain.QueuedItemData{item}, 1, workerSnapshot)
-		retryScan = retryScan || retry
+		runnable, found, err := processor.newQueueDispatcher().selectRunnableQueueItemsInQueue(
+			p.server.inNamespace(ctx, namespaceID), queueName, []queuedomain.QueuedItemData{item}, 1, workerSnapshot)
+		outcome.retryScan = outcome.retryScan || found.retryScan
+		outcome.waitsForWorker = outcome.waitsForWorker || found.waitsForWorker
 		if err != nil {
 			logger.Error(ctx, "Failed to check whether a queued run can start", tag.Error(err),
-				slog.String("project", projectLabel(projectID)))
-			retryScan = true
+				slog.String("namespace", namespaceLabel(namespaceID)))
+			outcome.retryScan = true
 			continue
 		}
 		if len(runnable) == 1 {
-			picked = append(picked, pickedItem{item: item, projectID: projectID, processor: processor})
+			picked = append(picked, pickedItem{item: item, namespaceID: namespaceID, processor: processor})
 		}
 	}
-	return picked, retryScan
+	return picked, outcome
 }
 
-// admitServerQueueItem admits the item's run and hands it to its project's
+// admitServerQueueItem admits the item's run and hands it to its namespace's
 // processor. The item leaves the queue once the run is handled.
 func (p *QueueProcessor) admitServerQueueItem(ctx context.Context, queueName string, q *queue, pick pickedItem) {
 	ref, err := pick.item.Data()
@@ -597,9 +606,9 @@ func (p *QueueProcessor) admitServerQueueItem(ctx context.Context, queueName str
 		logger.Error(ctx, "Failed to get item data", tag.Error(err))
 		return
 	}
-	run := queuedomain.AdmittedRun{ProjectID: pick.projectID, DAGRun: *ref, ItemID: pick.item.ID(), AdmittedAt: time.Now()}
-	ctx = logger.WithValues(ctx, slog.String("project", projectLabel(pick.projectID)))
-	ctx = p.server.inProject(ctx, pick.projectID)
+	run := queuedomain.AdmittedRun{NamespaceID: pick.namespaceID, DAGRun: *ref, ItemID: pick.item.ID(), AdmittedAt: time.Now()}
+	ctx = logger.WithValues(ctx, slog.String("namespace", namespaceLabel(pick.namespaceID)))
+	ctx = p.server.inNamespace(ctx, pick.namespaceID)
 	admitted, err := p.server.store.Admit(ctx, queueName, run)
 	if err != nil {
 		logger.Error(ctx, "Failed to admit a queued run", tag.Error(err), tag.RunID(ref.ID))
@@ -613,7 +622,7 @@ func (p *QueueProcessor) admitServerQueueItem(ctx context.Context, queueName str
 	}
 	slot := p.server.hold(queueName, run, p.runEnded)
 	defer slot.settle()
-	// The run's project processor stops after the supervisor, so stopping
+	// The run's namespace processor stops after the supervisor, so stopping
 	// the supervisor ends the hand-off's waits itself.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -625,31 +634,31 @@ func (p *QueueProcessor) admitServerQueueItem(ctx context.Context, queueName str
 		}
 	}()
 	dispatcher := pick.processor.newQueueDispatcher()
-	// The supervisor holds the queue's one limit. The project's own
+	// The supervisor holds the queue's one limit. The namespace's own
 	// reservation for a worker guards the hand-off alone, so it counts
 	// against no limit of its own.
 	batch := queueDispatchBatch{maxConcurrency: math.MaxInt32}
-	if !dispatcher.dispatchQueuedItem(ctx, pick.item, queueName, batch, q.incInflight, q.decInflight, slot) {
+	if !dispatcher.dispatchQueuedItem(ctx, pick.item, queueName, batch, q, slot) {
 		return
 	}
-	// Through the project's own view, which deletes only its item, so an
-	// item of another project that took the ID meanwhile stays.
+	// Through the namespace's own view, which deletes only its item, so an
+	// item of another namespace that took the ID meanwhile stays.
 	if _, err := pick.processor.queueStore.DeleteByItemIDs(ctx, queueName, []string{pick.item.ID()}); err != nil {
 		logger.Error(ctx, "Failed to delete processed queue item", tag.Error(err))
 	}
 }
 
 // recordServerQueueFull records on the queued runs that the queue is full,
-// through each run's project.
+// through each run's namespace.
 func (p *QueueProcessor) recordServerQueueFull(ctx context.Context, queueName string, items []queuedomain.QueuedItemData) {
-	byProject := make(map[string][]queuedomain.QueuedItemData)
+	byNamespace := make(map[string][]queuedomain.QueuedItemData)
 	for _, item := range queuedConditionItemsForRefresh(items) {
-		id := itemProject(item)
-		byProject[id] = append(byProject[id], item)
+		id := itemNamespace(item)
+		byNamespace[id] = append(byNamespace[id], item)
 	}
-	for id, items := range byProject {
+	for id, items := range byNamespace {
 		if processor, presence := p.server.processorOf(id); presence == unitRunning {
-			processor.newQueueDispatcher().recordCapacityUnavailableConditions(p.server.inProject(ctx, id), queueName, items, false)
+			processor.newQueueDispatcher().recordCapacityUnavailableConditions(p.server.inNamespace(ctx, id), queueName, items, false)
 		}
 	}
 }
@@ -671,10 +680,10 @@ type serverQueues struct {
 }
 
 // newServerQueues builds the supervisor's processor of s, the scheduler of
-// the default project, whose units the processor hands runs to.
+// the default namespace, whose units the processor hands runs to.
 func (s *Scheduler) newServerQueues(queues *store.ServerQueueStore, deps Dependencies) *serverQueues {
 	// With queues off, no queue is shared: the supervisor returns any item
-	// a process with an older config.yaml shared to its project's queue.
+	// a process with an older config.yaml shared to its namespace's queue.
 	shared := s.config.Queues
 	if !shared.Enabled {
 		shared.Config = nil
@@ -685,25 +694,25 @@ func (s *Scheduler) newServerQueues(queues *store.ServerQueueStore, deps Depende
 		processor.workerStaleAfter = deps.WorkerStaleAfter
 	}
 	processor.server = &serverAdmission{
-		store: queues, processorOf: s.queueProcessorOf, contextOf: s.projectContext, runsOf: s.projectRuns,
+		store: queues, processorOf: s.queueProcessorOf, contextOf: s.namespaceContext, runsOf: s.namespaceRuns,
 		handedOff: s.handedOffRun,
 	}
 	return &serverQueues{processor: processor, store: queues, quit: make(chan struct{})}
 }
 
-// queueProcessorOf returns the queue processor of the project with the
-// given ID, "" for the default project.
-func (s *Scheduler) queueProcessorOf(projectID string) (*QueueProcessor, unitPresence) {
-	if projectID == "" {
+// queueProcessorOf returns the queue processor of the namespace with the
+// given ID, "" for the default namespace.
+func (s *Scheduler) queueProcessorOf(namespaceID string) (*QueueProcessor, unitPresence) {
+	if namespaceID == "" {
 		return s.queueProcessor, unitRunning
 	}
-	if r, ok := s.units.current()[projectID]; ok {
+	if r, ok := s.units.current()[namespaceID]; ok {
 		return r.scheduler.queueProcessor, unitRunning
 	}
 	if s.units.registered.Load() == nil {
 		return nil, unitPending
 	}
-	r, ok := s.units.registration(projectID)
+	r, ok := s.units.registration(namespaceID)
 	switch {
 	case !ok:
 		return nil, unitUnregistered
@@ -714,7 +723,7 @@ func (s *Scheduler) queueProcessorOf(projectID string) (*QueueProcessor, unitPre
 	}
 }
 
-// unitStarted wakes the processor to admit the runs of a project whose
+// unitStarted wakes the processor to admit the runs of a namespace whose
 // unit just started. It does nothing on a nil q.
 func (q *serverQueues) unitStarted() {
 	if q == nil {
@@ -726,7 +735,7 @@ func (q *serverQueues) unitStarted() {
 
 // handedOffRun reports whether the server-wide dispatch store holds a task
 // of the run, or a worker holds a fresh lease of it, reading by the run's
-// attempt key, which names its project. A check that fails counts as held.
+// attempt key, which names its namespace. A check that fails counts as held.
 func (s *Scheduler) handedOffRun(ctx context.Context, _ string, ref ir.DAGRunRef, attempt dagrun.Attempt, status *ir.DAGRunStatus) bool {
 	p := s.queueProcessor
 	key := queueAttemptKey(ref, attempt, status)
@@ -751,26 +760,26 @@ func (s *Scheduler) handedOffRun(ctx context.Context, _ string, ref ir.DAGRunRef
 	return false
 }
 
-// projectRuns returns the run store of the registered project with the
+// namespaceRuns returns the run store of the registered namespace with the
 // given ID, or nil.
-func (s *Scheduler) projectRuns(projectID string) (*persis.DAGRunRepository, *persis.ProcRepository) {
+func (s *Scheduler) namespaceRuns(namespaceID string) (*persis.DAGRunRepository, *persis.ProcRepository) {
 	if s.units == nil {
 		return nil, nil
 	}
-	if stores, ok := s.units.stores.Get(projectID); ok {
+	if stores, ok := s.units.stores.Get(namespaceID); ok {
 		return stores.DAGRunRepository, stores.ProcRepository
 	}
 	return nil, nil
 }
 
-// projectContext returns ctx for work done in the project with the given
-// ID: a unit's run events go to its project's event store, as the unit's
+// namespaceContext returns ctx for work done in the namespace with the given
+// ID: a unit's run events go to its namespace's event store, as the unit's
 // own loops record them.
-func (s *Scheduler) projectContext(ctx context.Context, projectID string) context.Context {
-	if projectID == "" {
+func (s *Scheduler) namespaceContext(ctx context.Context, namespaceID string) context.Context {
+	if namespaceID == "" {
 		return ctx
 	}
-	r, ok := s.units.current()[projectID]
+	r, ok := s.units.current()[namespaceID]
 	if !ok {
 		return ctx
 	}
@@ -780,7 +789,7 @@ func (s *Scheduler) projectContext(ctx context.Context, projectID string) contex
 	return ctx
 }
 
-// start starts the processor once ready closes, until stop. Each project's
+// start starts the processor once ready closes, until stop. Each namespace's
 // unit counts the runs it finds in progress before ready closes, so none
 // is admitted past them. It does nothing on a nil q.
 func (q *serverQueues) start(ctx context.Context, ready <-chan struct{}) {
@@ -842,13 +851,13 @@ func (q *serverQueues) stop(ctx context.Context) {
 	}
 }
 
-// queueSettler moves a project's queued items to the store their queue now
+// queueSettler moves a namespace's queued items to the store their queue now
 // lives in.
 type queueSettler interface {
 	SettleQueues(ctx context.Context) (int, error)
 }
 
-// settleQueues moves the items of the scheduler's project whose queue was
+// settleQueues moves the items of the scheduler's namespace whose queue was
 // added to or removed from config.yaml since they were queued, so none is
 // left where no processor reads it.
 func (s *Scheduler) settleQueues(ctx context.Context) {
@@ -872,7 +881,7 @@ type aliveLister interface {
 	ListAlive(ctx context.Context, groupName string) ([]ir.DAGRunRef, error)
 }
 
-// adoptRunning records each run of the scheduler's project running in a
+// adoptRunning records each run of the scheduler's namespace running in a
 // queue defined in config.yaml as admitted, so a run started before the
 // scheduler, or before its queue was added to config.yaml, holds a slot
 // until it ends.
@@ -905,7 +914,7 @@ func (s *Scheduler) adoptRunning(ctx context.Context) {
 		}
 		wait *= 2
 	}
-	logger.Error(ctx, "Failed to count the runs in progress in the queues defined in config.yaml; until they end, their queues may run more than max_active_runs at once. Check that the scheduler can read the project's process directory",
+	logger.Error(ctx, "Failed to count the runs in progress in the queues defined in config.yaml; until they end, their queues may run more than max_active_runs at once. Check that the scheduler can read the namespace's process directory",
 		tag.Error(err))
 }
 
@@ -940,7 +949,7 @@ func (s *Scheduler) adoptQueue(ctx context.Context, procs aliveLister, name stri
 	// Admitted long ago, the run is read as ended as soon as it is.
 	adoptedAt := time.Unix(0, 0)
 	for _, ref := range append(refs, onWorkers...) {
-		run := queuedomain.AdmittedRun{ProjectID: s.scope.projectID, DAGRun: ref, AdmittedAt: adoptedAt}
+		run := queuedomain.AdmittedRun{NamespaceID: s.scope.namespaceID, DAGRun: ref, AdmittedAt: adoptedAt}
 		if _, err := s.sharedQueues.Admit(ctx, name, run); err != nil {
 			return fmt.Errorf("count run %s of %s against queue %s: %w", ref.ID, ref.Name, name, err)
 		}
@@ -948,7 +957,7 @@ func (s *Scheduler) adoptQueue(ctx context.Context, procs aliveLister, name stri
 	return nil
 }
 
-// runsOnWorkers returns the runs of the scheduler's project that workers
+// runsOnWorkers returns the runs of the scheduler's namespace that workers
 // run in the queue, by their fresh leases.
 func (s *Scheduler) runsOnWorkers(ctx context.Context, queueName string) ([]ir.DAGRunRef, error) {
 	p := s.queueProcessor
@@ -963,7 +972,7 @@ func (s *Scheduler) runsOnWorkers(ctx context.Context, queueName string) ([]ir.D
 	var refs []ir.DAGRunRef
 	for _, lease := range leases {
 		root := lease.Root.Name == "" || lease.Root == lease.DAGRun
-		if root && !lease.Project.Library && lease.IsFresh(now, p.leaseStaleThresholdOrDefault()) {
+		if root && !lease.Namespace.Library && lease.IsFresh(now, p.leaseStaleThresholdOrDefault()) {
 			refs = append(refs, lease.DAGRun)
 		}
 	}
@@ -971,7 +980,7 @@ func (s *Scheduler) runsOnWorkers(ctx context.Context, queueName string) ([]ir.D
 }
 
 // returnUnshared moves the items of a queue config.yaml no longer defines,
-// which a process with an older config.yaml wrote, to their projects' own
+// which a process with an older config.yaml wrote, to their namespaces' own
 // queues, whose processors take them; the supervisor runs none of them.
 func (p *QueueProcessor) returnUnshared(ctx context.Context, queueName string) {
 	items, err := p.queueStore.List(ctx, queueName)
@@ -981,7 +990,7 @@ func (p *QueueProcessor) returnUnshared(ctx context.Context, queueName string) {
 	}
 	settled := make(map[string]bool)
 	for _, item := range items {
-		id := itemProject(item)
+		id := itemNamespace(item)
 		if settled[id] {
 			continue
 		}
@@ -992,17 +1001,17 @@ func (p *QueueProcessor) returnUnshared(ctx context.Context, queueName string) {
 		}
 		if settler, ok := processor.queueStore.(queueSettler); ok {
 			if _, err := settler.SettleQueues(ctx); err != nil {
-				logger.Error(ctx, "Failed to move runs of a queue that config.yaml no longer defines to their project's own queue",
-					slog.String("project", projectLabel(id)), tag.Error(err))
+				logger.Error(ctx, "Failed to move runs of a queue that config.yaml no longer defines to their namespace's own queue",
+					slog.String("namespace", namespaceLabel(id)), tag.Error(err))
 			}
 		}
 	}
 }
 
-// itemProject returns the ID of the project of an item of the server store.
-func itemProject(item queuedomain.QueuedItemData) string {
-	if p, ok := item.(queuedomain.ProjectItem); ok {
-		return p.ProjectID()
+// itemNamespace returns the ID of the namespace of an item of the server store.
+func itemNamespace(item queuedomain.QueuedItemData) string {
+	if p, ok := item.(queuedomain.NamespaceItem); ok {
+		return p.NamespaceID()
 	}
 	return ""
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package worker
@@ -85,9 +85,13 @@ func materializeTaskWorkspace(
 	}, nil
 }
 
-func remoteWorkspaceWorkDir(task *coordinatorv1.Task) string {
-	return filepath.Join(
-		os.TempDir(),
-		fmt.Sprintf("dagu_%s_%s", fileutil.SafeKey(task.Target), task.DagRunId),
-	)
+// remoteWorkspaceRunDir makes the folder that holds the workspace of a
+// task's run. Its random name keeps another user from making it first in the
+// shared temp folder.
+func remoteWorkspaceRunDir(task *coordinatorv1.Task) (string, error) {
+	return os.MkdirTemp("", remoteWorkspacePrefix(task))
+}
+
+func remoteWorkspacePrefix(task *coordinatorv1.Task) string {
+	return fmt.Sprintf("dagu_%s_%s-", fileutil.SafeKey(task.Target), task.DagRunId)
 }

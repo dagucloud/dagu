@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store
@@ -25,28 +25,28 @@ type queueReadIndex struct {
 	Revision int64    `json:"revision"`
 	High     []string `json:"high,omitempty"`
 	Low      []string `json:"low,omitempty"`
-	// In a store that keeps every project's items, HighProjects and
-	// LowProjects give the project of each entry of High and Low, in
-	// order, so a reader tells one project's items from another's without
-	// reading them: 0 for the default project, n for Projects[n-1], and
-	// unknownProject for an item no reader has learned the project of:
+	// In a store that keeps every namespace's items, HighNamespaces and
+	// LowNamespaces give the namespace of each entry of High and Low, in
+	// order, so a reader tells one namespace's items from another's without
+	// reading them: 0 for the default namespace, n for Namespaces[n-1], and
+	// unknownNamespace for an item no reader has learned the namespace of:
 	// one added by a build, which reads no item, or one that cannot be
-	// read or decoded. Projects may name a project that has no item left.
-	Projects     []string `json:"projects,omitempty"`
-	HighProjects []int    `json:"highProjects,omitempty"`
-	LowProjects  []int    `json:"lowProjects,omitempty"`
+	// read or decoded. Namespaces may name a namespace that has no item left.
+	Namespaces     []string `json:"namespaces,omitempty"`
+	HighNamespaces []int    `json:"highNamespaces,omitempty"`
+	LowNamespaces  []int    `json:"lowNamespaces,omitempty"`
 	// In such a store, Runs gives by item ID the run of each entry of a
-	// known project whose ID does not end with its run's ID, as that of an
+	// known namespace whose ID does not end with its run's ID, as that of an
 	// item that resumes a run does.
 	Runs map[string]ir.DAGRunRef `json:"runs,omitempty"`
-	// ProjectsRecorded reports that the index gives the project of every
-	// entry. A store that keeps one project's items leaves it unset.
-	ProjectsRecorded bool `json:"projectsRecorded,omitempty"`
+	// NamespacesRecorded reports that the index gives the namespace of every
+	// entry. A store that keeps one namespace's items leaves it unset.
+	NamespacesRecorded bool `json:"namespacesRecorded,omitempty"`
 }
 
-// unknownProject marks an entry whose project the index does not know: a
+// unknownNamespace marks an entry whose namespace the index does not know: a
 // reader reads it from the item.
-const unknownProject = -1
+const unknownNamespace = -1
 
 type queueReadIndexCache struct {
 	index         *queueReadIndex
@@ -94,22 +94,22 @@ func (idx *queueReadIndex) touch() {
 	idx.Revision = now
 }
 
-// append adds the item that queues the run of the project with the given
-// ID, "" for the default project. An entry of the item that a build added
-// without its project gets it.
-func (idx *queueReadIndex) append(priority queue.QueuePriority, itemID, project string, dagRun ir.DAGRunRef) bool {
-	if idx.add(priority, itemID, project, dagRun, true) {
+// append adds the item that queues the run of the namespace with the given
+// ID, "" for the default namespace. An entry of the item that a build added
+// without its namespace gets it.
+func (idx *queueReadIndex) append(priority queue.QueuePriority, itemID, namespace string, dagRun ir.DAGRunRef) bool {
+	if idx.add(priority, itemID, namespace, dagRun, true) {
 		return true
 	}
-	return idx.ProjectsRecorded && idx.attribute(itemID, project, dagRun)
+	return idx.NamespacesRecorded && idx.attribute(itemID, namespace, dagRun)
 }
 
-// appendUnattributed adds an item whose project is not known.
+// appendUnattributed adds an item whose namespace is not known.
 func (idx *queueReadIndex) appendUnattributed(priority queue.QueuePriority, itemID string) bool {
 	return idx.add(priority, itemID, "", ir.DAGRunRef{}, false)
 }
 
-func (idx *queueReadIndex) add(priority queue.QueuePriority, itemID, project string, dagRun ir.DAGRunRef, known bool) bool {
+func (idx *queueReadIndex) add(priority queue.QueuePriority, itemID, namespace string, dagRun ir.DAGRunRef, known bool) bool {
 	itemID = normalizeQueueItemID(itemID)
 	if itemID == "" {
 		return false
@@ -122,13 +122,13 @@ func (idx *queueReadIndex) add(priority queue.QueuePriority, itemID, project str
 	}
 	switch priority {
 	case queue.QueuePriorityHigh:
-		idx.High, idx.HighProjects = idx.insert(idx.High, idx.HighProjects, entry, project, known)
+		idx.High, idx.HighNamespaces = idx.insert(idx.High, idx.HighNamespaces, entry, namespace, known)
 	case queue.QueuePriorityLow:
-		idx.Low, idx.LowProjects = idx.insert(idx.Low, idx.LowProjects, entry, project, known)
+		idx.Low, idx.LowNamespaces = idx.insert(idx.Low, idx.LowNamespaces, entry, namespace, known)
 	default:
 		return false
 	}
-	if idx.ProjectsRecorded && known {
+	if idx.NamespacesRecorded && known {
 		idx.recordRun(itemID, dagRun)
 	}
 	idx.touch()
@@ -154,70 +154,70 @@ func hasEntry(entries []string, entry string) bool {
 }
 
 // insert adds entry to the sorted entries and, while the index records
-// projects, the entry's project at the same place in projects.
-func (idx *queueReadIndex) insert(entries []string, projects []int, entry, project string, known bool) ([]string, []int) {
+// namespaces, the entry's namespace at the same place in namespaces.
+func (idx *queueReadIndex) insert(entries []string, namespaces []int, entry, namespace string, known bool) ([]string, []int) {
 	pos := sort.SearchStrings(entries, entry)
 	entries = slices.Insert(entries, pos, entry)
-	if idx.ProjectsRecorded {
-		ref := unknownProject
+	if idx.NamespacesRecorded {
+		ref := unknownNamespace
 		if known {
-			ref = idx.projectRef(project)
+			ref = idx.namespaceRef(namespace)
 		}
-		projects = slices.Insert(projects, pos, ref)
+		namespaces = slices.Insert(namespaces, pos, ref)
 	}
-	return entries, projects
+	return entries, namespaces
 }
 
-// projectRef returns how the index refers to the project with the given
-// ID, adding it to Projects when it is new.
-func (idx *queueReadIndex) projectRef(project string) int {
-	if project == "" {
+// namespaceRef returns how the index refers to the namespace with the given
+// ID, adding it to Namespaces when it is new.
+func (idx *queueReadIndex) namespaceRef(namespace string) int {
+	if namespace == "" {
 		return 0
 	}
-	if i := slices.Index(idx.Projects, project); i >= 0 {
+	if i := slices.Index(idx.Namespaces, namespace); i >= 0 {
 		return i + 1
 	}
-	idx.Projects = append(idx.Projects, project)
-	return len(idx.Projects)
+	idx.Namespaces = append(idx.Namespaces, namespace)
+	return len(idx.Namespaces)
 }
 
-// projectAt returns the ID of the project of the entry at offset, "" for
-// the default project, and false when the index does not know it.
-func (idx *queueReadIndex) projectAt(offset int) (string, bool) {
-	refs := idx.HighProjects
+// namespaceAt returns the ID of the namespace of the entry at offset, "" for
+// the default namespace, and false when the index does not know it.
+func (idx *queueReadIndex) namespaceAt(offset int) (string, bool) {
+	refs := idx.HighNamespaces
 	if offset >= len(idx.High) {
 		offset -= len(idx.High)
-		refs = idx.LowProjects
+		refs = idx.LowNamespaces
 	}
 	if offset < 0 || offset >= len(refs) {
 		return "", true
 	}
 	switch ref := refs[offset]; {
-	case ref == unknownProject:
+	case ref == unknownNamespace:
 		return "", false
-	case ref <= 0 || ref > len(idx.Projects):
+	case ref <= 0 || ref > len(idx.Namespaces):
 		return "", true
 	default:
-		return idx.Projects[ref-1], true
+		return idx.Namespaces[ref-1], true
 	}
 }
 
-// attribute records the project of the item, "" for the default project,
+// attribute records the namespace of the item, "" for the default namespace,
 // and the run it queues, when the index holds the item and does not know
-// its project.
-func (idx *queueReadIndex) attribute(itemID, project string, dagRun ir.DAGRunRef) bool {
+// its namespace.
+func (idx *queueReadIndex) attribute(itemID, namespace string, dagRun ir.DAGRunRef) bool {
 	itemID = normalizeQueueItemID(itemID)
 	entry := queueIndexEntryName(itemID)
 	for _, side := range []struct {
 		entries []string
 		refs    []int
-	}{{idx.High, idx.HighProjects}, {idx.Low, idx.LowProjects}} {
+	}{{idx.High, idx.HighNamespaces}, {idx.Low, idx.LowNamespaces}} {
 		pos := sort.SearchStrings(side.entries, entry)
 		if pos < len(side.entries) && side.entries[pos] == entry {
-			if pos >= len(side.refs) || side.refs[pos] != unknownProject {
+			if pos >= len(side.refs) || side.refs[pos] != unknownNamespace {
 				return false
 			}
-			side.refs[pos] = idx.projectRef(project)
+			side.refs[pos] = idx.namespaceRef(namespace)
 			idx.recordRun(itemID, dagRun)
 			return true
 		}
@@ -225,21 +225,21 @@ func (idx *queueReadIndex) attribute(itemID, project string, dagRun ir.DAGRunRef
 	return false
 }
 
-// projectsAligned reports whether HighProjects and LowProjects give the
-// project of every entry of sorted, distinct High and Low.
-func (idx *queueReadIndex) projectsAligned() bool {
-	if len(idx.HighProjects) != len(idx.High) || len(idx.LowProjects) != len(idx.Low) {
+// namespacesAligned reports whether HighNamespaces and LowNamespaces give the
+// namespace of every entry of sorted, distinct High and Low.
+func (idx *queueReadIndex) namespacesAligned() bool {
+	if len(idx.HighNamespaces) != len(idx.High) || len(idx.LowNamespaces) != len(idx.Low) {
 		return false
 	}
-	for _, refs := range [][]int{idx.HighProjects, idx.LowProjects} {
+	for _, refs := range [][]int{idx.HighNamespaces, idx.LowNamespaces} {
 		for _, ref := range refs {
-			if ref < unknownProject || ref > len(idx.Projects) {
+			if ref < unknownNamespace || ref > len(idx.Namespaces) {
 				return false
 			}
 		}
 	}
 	// Normalizing reorders or drops entries, which would leave their
-	// projects at other places.
+	// namespaces at other places.
 	return slices.Equal(idx.High, normalizeQueueIndexEntries(idx.High)) &&
 		slices.Equal(idx.Low, normalizeQueueIndexEntries(idx.Low))
 }
@@ -249,8 +249,8 @@ func (idx *queueReadIndex) removeItemID(itemID string) bool {
 	if itemID == "" {
 		return false
 	}
-	removed := removeQueueItemID(&idx.High, &idx.HighProjects, itemID)
-	if removeQueueItemID(&idx.Low, &idx.LowProjects, itemID) {
+	removed := removeQueueItemID(&idx.High, &idx.HighNamespaces, itemID)
+	if removeQueueItemID(&idx.Low, &idx.LowNamespaces, itemID) {
 		removed = true
 	}
 	if removed {
@@ -329,16 +329,16 @@ func (idx *queueReadIndex) findItemOffset(itemID string) int {
 	return -1
 }
 
-// removeQueueItemID removes the item from target, and its project from
-// projects when they are aligned.
-func removeQueueItemID(target *[]string, projects *[]int, itemID string) bool {
+// removeQueueItemID removes the item from target, and its namespace from
+// namespaces when they are aligned.
+func removeQueueItemID(target *[]string, namespaces *[]int, itemID string) bool {
 	itemID = normalizeQueueItemID(itemID)
 	for i, current := range *target {
 		if queueIndexItemID(current) != itemID {
 			continue
 		}
-		if len(*projects) == len(*target) {
-			*projects = slices.Delete(*projects, i, i+1)
+		if len(*namespaces) == len(*target) {
+			*namespaces = slices.Delete(*namespaces, i, i+1)
 		}
 		copy((*target)[i:], (*target)[i+1:])
 		*target = (*target)[:len(*target)-1]
@@ -465,7 +465,7 @@ func (s *QueueStore) buildQueueIndexLocked(ctx context.Context, name string) (*q
 	}
 
 	idx := newQueueReadIndex()
-	idx.ProjectsRecorded = s.projects
+	idx.NamespacesRecorded = s.namespaces
 	for _, id := range ids {
 		_, itemID, ok := splitQueueRecordID(id)
 		if !ok || itemID == "" {
@@ -473,9 +473,9 @@ func (s *QueueStore) buildQueueIndexLocked(ctx context.Context, name string) (*q
 		}
 		priority := queuePriorityFromItemID(itemID)
 		// A build runs under the store's lock, so it reads no item: the
-		// reader of a shared queue's line learns each item's project, and
+		// reader of a shared queue's line learns each item's namespace, and
 		// records it in the index.
-		if s.projects {
+		if s.namespaces {
 			idx.appendUnattributed(priority, itemID)
 		} else {
 			idx.append(priority, itemID, "", ir.DAGRunRef{})
@@ -485,23 +485,23 @@ func (s *QueueStore) buildQueueIndexLocked(ctx context.Context, name string) (*q
 	return idx, nil
 }
 
-// itemOwner returns the run that the record queues and its project,
+// itemOwner returns the run that the record queues and its namespace,
 // whether that is known, and whether the record is gone. A record that
 // cannot be read or decoded leaves its run unknown: it may be any
-// project's.
-func (s *QueueStore) itemOwner(ctx context.Context, recordID string) (owner projectRun, known, gone bool) {
+// namespace's.
+func (s *QueueStore) itemOwner(ctx context.Context, recordID string) (owner namespaceRun, known, gone bool) {
 	rec, err := s.col.Get(ctx, recordID)
 	if errors.Is(err, persis.ErrNotFound) {
-		return projectRun{}, false, true
+		return namespaceRun{}, false, true
 	}
 	if err != nil {
-		return projectRun{}, false, false
+		return namespaceRun{}, false, false
 	}
 	item, err := queueItemFromRecord(rec)
 	if err != nil || item.dataErr != nil {
-		return projectRun{}, false, false
+		return namespaceRun{}, false, false
 	}
-	return projectRun{project: item.project, dagRun: item.dagRun}, true, false
+	return namespaceRun{namespace: item.namespace, dagRun: item.dagRun}, true, false
 }
 
 func (s *QueueStore) saveQueueIndexLocked(
@@ -628,23 +628,23 @@ func (s *QueueStore) queueIndexRecordVersion(ctx context.Context, name string) (
 	return collectionRecordVersion(ctx, s.col, queueIndexRecordID(name))
 }
 
-func (s *QueueStore) addQueueIndexItemLocked(ctx context.Context, name string, priority queue.QueuePriority, itemID, project string, dagRun ir.DAGRunRef) {
+func (s *QueueStore) addQueueIndexItemLocked(ctx context.Context, name string, priority queue.QueuePriority, itemID, namespace string, dagRun ir.DAGRunRef) {
 	if err := s.mutateQueueIndexLocked(ctx, name, func(idx *queueReadIndex) bool {
-		return idx.append(priority, itemID, project, dagRun)
+		return idx.append(priority, itemID, namespace, dagRun)
 	}); err != nil {
 		s.invalidateQueueIndexLocked(ctx, name)
 	}
 }
 
 // attributeQueueIndexItemsLocked records in the named queue's index the
-// runs and projects of items, by item ID, whose projects it did not know.
+// runs and namespaces of items, by item ID, whose namespaces it did not know.
 // It tries once: a failure, or a write of another that came first, leaves
 // them for a later read to learn again.
-func (s *QueueStore) attributeQueueIndexItemsLocked(ctx context.Context, name string, owners map[string]projectRun) {
+func (s *QueueStore) attributeQueueIndexItemsLocked(ctx context.Context, name string, owners map[string]namespaceRun) {
 	_ = s.mutateQueueIndexOnceLocked(ctx, name, func(idx *queueReadIndex) bool {
 		changed := false
 		for itemID, owner := range owners {
-			if idx.attribute(itemID, owner.project, owner.dagRun) {
+			if idx.attribute(itemID, owner.namespace, owner.dagRun) {
 				changed = true
 			}
 		}
@@ -716,7 +716,7 @@ func (s *QueueStore) mutateQueueIndexOnceLocked(
 
 // queueIndexFromRecord decodes the index in rec, and reports false when it
 // is not usable: unreadable, of another version, or, in a store that keeps
-// every project's items, without their projects, as an older process
+// every namespace's items, without their namespaces, as an older process
 // writes it.
 func (s *QueueStore) queueIndexFromRecord(rec *persis.Record) (*queueReadIndex, bool) {
 	if rec == nil {
@@ -726,7 +726,7 @@ func (s *QueueStore) queueIndexFromRecord(rec *persis.Record) (*queueReadIndex, 
 	if err := persis.Decode(rec, &idx); err != nil || idx.Version != queueIndexVersion {
 		return nil, false
 	}
-	if s.projects && (!idx.ProjectsRecorded || !idx.projectsAligned()) {
+	if s.namespaces && (!idx.NamespacesRecorded || !idx.namespacesAligned()) {
 		return nil, false
 	}
 	idx.ensureDefaults()

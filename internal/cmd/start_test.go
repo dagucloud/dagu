@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd_test
@@ -22,6 +22,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmd"
 	"github.com/dagucloud/dagu/v2/internal/cmn/buildenv"
+	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -241,21 +242,21 @@ steps:
 
 	t.Run("AllowsNamedOnlyWithPositionalDefaults", func(t *testing.T) {
 		err := th.RunCommandWithError(t, cmd.Start(), test.CmdTest{
-			Args: []string{"start", "--params", "KEY1=value1 KEY2=value2", dagFile},
+			Args: []string{"start", "--params", "p1=value1 p2=value2", dagFile},
 		})
 		require.NoError(t, err)
 	})
 
 	t.Run("AllowsJSONParamsWithoutPositionalValidation", func(t *testing.T) {
 		err := th.RunCommandWithError(t, cmd.Start(), test.CmdTest{
-			Args: []string{"start", "--params", `{"KEY":"value"}`, dagFile},
+			Args: []string{"start", "--params", `{"p1":"value"}`, dagFile},
 		})
 		require.NoError(t, err)
 	})
 
 	t.Run("AllowsJSONAfterDashWithoutPositionalValidation", func(t *testing.T) {
 		err := th.RunCommandWithError(t, cmd.Start(), test.CmdTest{
-			Args: []string{"start", dagFile, "--", `{"KEY":"value"}`},
+			Args: []string{"start", dagFile, "--", `{"p1":"value"}`},
 		})
 		require.NoError(t, err)
 
@@ -265,14 +266,7 @@ steps:
 		status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag)
 		require.NoError(t, err)
 		require.Equal(t, ir.Succeeded, status.Status)
-		require.Contains(t, status.Params, "KEY=value")
-	})
-
-	t.Run("AllowsNamedPairsWhenNoParamsDeclared", func(t *testing.T) {
-		err := th.RunCommandWithError(t, cmd.Start(), test.CmdTest{
-			Args: []string{"start", dagNoParamsFile, "--", "key1=value1", "key2=value2"},
-		})
-		require.NoError(t, err)
+		require.Contains(t, status.Params, "p1=value")
 	})
 
 	t.Run("AllowsPositionalWhenNoParamsDeclared", func(t *testing.T) {
@@ -1258,6 +1252,36 @@ func TestStartCommand_ServiceDAGFollowsCurrentDefinition(t *testing.T) {
 	require.ErrorContains(t, err, "restart_policy")
 }
 
+// The current definition decides whether a DAG is disabled. A run's own is
+// found by the file the run came from, also for a DAG named otherwise.
+func TestStartCommand_DisabledDAGFollowsCurrentDefinition(t *testing.T) {
+	t.Parallel()
+
+	const steps = `name: renamed_dag
+steps:
+  - name: "1"
+    run: "echo ok"
+`
+	th := test.SetupCommand(t)
+	dag := th.DAG(t, steps)
+	th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", "--run-id=ended", dag.Location}})
+
+	require.NoError(t, os.WriteFile(dag.Location, []byte("disabled: true\n"+steps), 0600))
+	for _, tt := range []struct {
+		name    string
+		command *cobra.Command
+		args    []string
+	}{
+		{"Start", cmd.Start(), []string{"start", dag.Location}},
+		{"Enqueue", cmd.Enqueue(), []string{"enqueue", dag.Location}},
+		{"StartFromRun", cmd.Start(), []string{"start", "--from-run-id=ended", dag.Name}},
+		{"Retry", cmd.Retry(), []string{"retry", "--run-id=ended", dag.Name}},
+	} {
+		err := th.RunCommandWithError(t, tt.command, test.CmdTest{Args: tt.args})
+		require.ErrorIs(t, err, ir.ErrDAGDisabled, tt.name)
+	}
+}
+
 // A run removes the build env file its launcher wrote for it, so the file
 // does not outlive a launcher that ends first.
 func TestStartRemovesItsBuildEnvFile(t *testing.T) {
@@ -1276,4 +1300,28 @@ func TestStartRemovesItsBuildEnvFile(t *testing.T) {
 
 	_, err = os.Stat(strings.TrimPrefix(env[0], buildenv.PresolvedEnvFileKey+"="))
 	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+// A Dagu process that launches a run passes the command the run's definition
+// ID, and the run is filed under it. The run's steps must not inherit it: a
+// step that enqueues another DAG would file that run under this DAG's name.
+func TestStartStepsDoNotInheritDefinitionID(t *testing.T) {
+	th := test.SetupCommand(t)
+	probe := test.ForOS(
+		`printf '%s' "${DAGU_DAG_DEFINITION_ID:-none}"`,
+		`if ($env:DAGU_DAG_DEFINITION_ID) { Write-Output $env:DAGU_DAG_DEFINITION_ID } else { Write-Output 'none' }`,
+	)
+	dag := th.DAG(t, fmt.Sprintf(`steps:
+  - name: probe
+    run: %q
+    output: INHERITED
+`, probe))
+	t.Setenv(runenv.EnvKeyDAGDefinitionID, "launched")
+
+	th.RunCommand(t, cmd.Start(), test.CmdTest{
+		Args: []string{"start", "--run-id=probe", dag.Location},
+	})
+
+	status := readRunStatus(t, th, "launched", "probe")
+	require.Equal(t, "INHERITED=none", outputVariable(t, status.Nodes[0], "INHERITED"))
 }

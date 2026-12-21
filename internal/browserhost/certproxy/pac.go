@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package certproxy
@@ -63,7 +63,9 @@ FindProxyForURL = function (url, host) {
     for (var i = 0; h !== "" && i < patterns.length; i++) {
       var p = patterns[i];
       if (p === "*" || h === p) return proxy;
-      if (p.substring(0, 2) === "*." && h.substring(h.length - p.length + 1) === p.substring(1)) return proxy;
+      if (p.substring(0, 2) === "*." && h.length > p.length - 1 &&
+          h.substring(h.length - p.length + 1) === p.substring(1) &&
+          h.charAt(h.length - p.length) !== ".") return proxy;
     }
     if (guard !== "" && h !== "") return guard + "; " + __daguSystem(url, host);
   }

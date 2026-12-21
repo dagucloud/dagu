@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -177,6 +177,13 @@ func WithTriggerSubject(subject *TriggerSubject) StatusOption {
 func WithA2AContextID(id string) StatusOption {
 	return func(status *DAGRunStatus) {
 		status.A2AContextID = id
+	}
+}
+
+// WithA2AContextKey sets the authenticated A2A context key of the run.
+func WithA2AContextKey(key string) StatusOption {
+	return func(status *DAGRunStatus) {
+		status.A2AContextKey = key
 	}
 }
 

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package connection_test
@@ -25,7 +25,7 @@ func TestValidateName(t *testing.T) {
 
 func TestKeyValidate(t *testing.T) {
 	t.Parallel()
-	// A project may take a name that no workspace may, such as all.
+	// A namespace may take a name that no workspace may, such as all.
 	for _, ws := range []string{"", secret.GlobalWorkspace, "payments", "default", "all"} {
 		assert.NoError(t, connection.Key{Workspace: ws, Name: "mail"}.Validate(), ws)
 	}
@@ -79,8 +79,7 @@ func TestAppValidate(t *testing.T) {
 	}{
 		{name: "Valid", modify: func(*connection.App) {}},
 		{name: "HostedKind", modify: func(a *connection.App) { a.Kind = connection.AppKindHosted }, want: connection.ErrReserved},
-		// A model connection holds its own key; an app of the provider would
-		// be a shared key.
+		// A shared key has none of the fields of a client.
 		{name: "ModelProvider", modify: func(a *connection.App) { a.Provider = connection.ProviderModel }, want: connection.ErrInvalid},
 		{name: "PublicWithSecret", modify: func(a *connection.App) { a.ClientType = connection.ClientTypePublic }, want: connection.ErrInvalid},
 		{name: "UnknownStatus", modify: func(a *connection.App) { a.Status = "" }, want: connection.ErrInvalid},

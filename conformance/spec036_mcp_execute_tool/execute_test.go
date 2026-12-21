@@ -1,14 +1,20 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec036_mcp_execute_tool_test
 
 import (
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/conformance/mcptest"
+	"github.com/dagucloud/dagu/v2/internal/test"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -499,6 +505,185 @@ func TestExecuteDecidesSubDAGRunStep(t *testing.T) {
 	server.WaitForDAGRunStatus(t, parentName, dagRunID, api.StatusSuccess)
 }
 
+func TestExecuteNestedRetry(t *testing.T) {
+	t.Parallel()
+	server := mcptest.NewServer(t)
+	countsDir := t.TempDir()
+	record := func(step string) string {
+		prefix := test.ShellPath(countsDir) + "/"
+		return test.ForOS(
+			fmt.Sprintf(`echo ran >> %s"$DAG_RUN_ID.%s"`, test.PosixQuote(prefix), step),
+			fmt.Sprintf("Add-Content -LiteralPath (%s + $env:DAG_RUN_ID + '.%s') -Value ran", test.PowerShellQuote(prefix), step),
+		)
+	}
+	leafSpec := fmt.Sprintf(`type: graph
+params:
+  - SHARD: first
+steps:
+  - name: build
+    run: %q
+  - name: publish
+    run: %q
+    depends: [build]
+  - name: independent
+    run: %q
+`, record("build"), record("publish"), record("independent"))
+	server.CreateDAG(t, "retry_leaf", leafSpec)
+	server.CreateDAG(t, "retry_middle", `params:
+  - GROUP: first
+steps:
+  - name: inner
+    action: dag.run
+    with:
+      dag: retry_leaf
+    parallel:
+      items:
+        - SHARD: first
+        - SHARD: second
+`)
+	const name = "retry_root"
+	server.CreateDAG(t, name, `steps:
+  - name: outer
+    action: dag.run
+    with:
+      dag: retry_middle
+    parallel:
+      items:
+        - GROUP: first
+        - GROUP: second
+`)
+	runID := server.StartDAG(t, name)
+	server.WaitForDAGRunStatus(t, name, runID, api.StatusSuccess)
+	session := server.Connect(t, "")
+	children := func(run map[string]any, step string) []string {
+		t.Helper()
+		runs, ok := readStep(t, run, step)["subRuns"].([]any)
+		require.True(t, ok)
+		require.Len(t, runs, 2)
+		return []string{runs[0].(map[string]any)["dagRunId"].(string), runs[1].(map[string]any)["dagRunId"].(string)}
+	}
+
+	middleIDs := children(readRun(t, session, name, runID, ""), "outer")
+	leafIDs := children(readRun(t, session, name, runID, middleIDs[0]), "inner")
+	before := make(map[string]string)
+	for _, id := range []string{"", middleIDs[0], middleIDs[1], leafIDs[0], leafIDs[1]} {
+		before[id] = requireAttemptID(t, readRun(t, session, name, runID, id))
+	}
+	args := map[string]any{
+		"action": "retry", "name": name, "dagRunId": runID,
+		"subDAGRunId": leafIDs[0], "stepName": "build", "includeDownstream": true, "dryRun": true,
+	}
+	result := callExecute(t, session, args)
+	require.False(t, result.IsError, "%+v", result.StructuredContent)
+	plan, ok := mcptest.StructuredMap(t, result)["retryPlan"].([]any)
+	require.True(t, ok)
+	require.Len(t, plan, 3)
+	require.Equal(t, []any{middleIDs[1]}, plan[0].(map[string]any)["reusedSubDAGRunIds"])
+	require.Equal(t, []any{leafIDs[1]}, plan[1].(map[string]any)["reusedSubDAGRunIds"])
+	require.Equal(t, []any{"build", "publish"}, plan[2].(map[string]any)["rerunSteps"])
+	require.Equal(t, []any{"independent"}, plan[2].(map[string]any)["preservedSteps"])
+	for id, attempt := range before {
+		require.Equal(t, attempt, requireAttemptID(t, readRun(t, session, name, runID, id)))
+	}
+
+	assertCounts := func(runID string, counts ...int) {
+		t.Helper()
+		for i, step := range []string{"build", "publish", "independent"} {
+			data, err := os.ReadFile(filepath.Join(countsDir, runID+"."+step))
+			require.NoError(t, err)
+			require.Len(t, strings.Fields(string(data)), counts[i], "%s/%s", runID, step)
+		}
+	}
+	assertCounts(leafIDs[0], 1, 1, 1)
+	assertCounts(leafIDs[1], 1, 1, 1)
+
+	retry := maps.Clone(args)
+	delete(retry, "dryRun")
+	retry["wait"] = true
+	result = callExecute(t, session, retry)
+	require.False(t, result.IsError, "%+v", result.StructuredContent)
+	retried := mcptest.StructuredMap(t, result)
+	require.Equal(t, true, retried["completed"])
+	require.Equal(t, "succeeded", retried["statusLabel"])
+	require.NotEqual(t, before[""], requireAttemptID(t, retried["run"].(map[string]any)))
+	assertCounts(leafIDs[0], 2, 2, 1)
+	assertCounts(leafIDs[1], 1, 1, 1)
+
+	for _, id := range []string{middleIDs[0], leafIDs[0]} {
+		require.NotEqual(t, before[id], requireAttemptID(t, readRun(t, session, name, runID, id)))
+	}
+	for _, id := range []string{middleIDs[1], leafIDs[1]} {
+		require.Equal(t, before[id], requireAttemptID(t, readRun(t, session, name, runID, id)))
+	}
+	// A definition edit before the preview can turn a previously preserved
+	// step into a descendant. The preview must decline that stale plan.
+	changed, err := session.CallTool(mcptest.Context(t), &mcpsdk.CallToolParams{
+		Name: "dagu_change", Arguments: map[string]any{
+			"mode": "apply", "type": "upsert_dag", "name": "retry_leaf",
+			"spec": leafSpec + "    depends: [build]\n",
+		},
+	})
+	require.NoError(t, err)
+	require.False(t, changed.IsError, "%+v", changed.StructuredContent)
+	leafAttempt := requireAttemptID(t, readRun(t, session, name, runID, leafIDs[0]))
+	result = callExecute(t, session, args)
+	requireExecuteError(t, result, "conflict", "")
+	require.Contains(t, mcptest.StructuredMap(t, result)["message"], "definition differs")
+	require.Equal(t, leafAttempt, requireAttemptID(t, readRun(t, session, name, runID, leafIDs[0])))
+	assertCounts(leafIDs[0], 2, 2, 1)
+
+	result = callExecute(t, session, retry)
+	require.False(t, result.IsError, "%+v", result.StructuredContent)
+	retried = mcptest.StructuredMap(t, result)
+	require.Equal(t, true, retried["completed"])
+	require.Equal(t, "succeeded", retried["statusLabel"])
+	assertCounts(leafIDs[0], 3, 3, 2)
+	assertCounts(leafIDs[1], 1, 1, 1)
+}
+
+func TestExecuteBuildRetryPreview(t *testing.T) {
+	t.Parallel()
+	server := mcptest.NewServer(t)
+	const buildName = "mcp_retry_build"
+	server.CreateDAG(t, buildName, `type: build
+steps:
+  - name: build
+    run: echo build
+  - name: publish
+    depends: [build]
+    run: echo publish
+`)
+	const parentName = "mcp_retry_build_parent"
+	server.CreateDAG(t, parentName, `steps:
+  - name: invoke
+    action: dag.run
+    with:
+      dag: `+buildName+`
+`)
+	session := server.Connect(t, "")
+	for _, name := range []string{buildName, parentName} {
+		t.Run(name, func(t *testing.T) {
+			runID := server.StartDAG(t, name)
+			server.WaitForDAGRunStatus(t, name, runID, api.StatusSuccess)
+			args := map[string]any{"action": "retry", "name": name, "dagRunId": runID, "stepName": "build", "dryRun": true}
+			if name == parentName {
+				runs, ok := readStep(t, readRun(t, session, name, runID, ""), "invoke")["subRuns"].([]any)
+				require.True(t, ok)
+				require.Len(t, runs, 1)
+				args["subDAGRunId"] = runs[0].(map[string]any)["dagRunId"]
+			}
+			result := callExecute(t, session, args)
+			require.False(t, result.IsError, "%+v", result.StructuredContent)
+			plan := mcptest.StructuredMap(t, result)["retryPlan"].([]any)
+			require.Equal(t, []any{"build"}, plan[len(plan)-1].(map[string]any)["rerunSteps"])
+			args["includeDownstream"] = true
+			result = callExecute(t, session, args)
+			requireExecuteError(t, result, "invalid_tool_input", "")
+			require.Contains(t, mcptest.StructuredMap(t, result)["message"], "build DAG")
+		})
+	}
+}
+
 // Refused decisions leave the waiting run untouched, so the cases share one run.
 func TestExecuteDecisionErrors(t *testing.T) {
 	t.Parallel()
@@ -670,4 +855,29 @@ func TestExecuteBackfillInputErrors(t *testing.T) {
 		"from":     "2025-10-01",
 		"dagRunId": "run-1",
 	}), "invalid_tool_input", "dagRunId")
+}
+
+// An install that cannot upgrade itself, as one that no service restarts,
+// says why through dagu_read, and dagu_execute refuses with that reason.
+func TestExecuteUpgradeUnavailable(t *testing.T) {
+	t.Parallel()
+	server := mcptest.NewServer(t)
+	session := server.Connect(t, "")
+
+	read, err := session.CallTool(mcptest.Context(t), &mcpsdk.CallToolParams{
+		Name:      "dagu_read",
+		Arguments: map[string]any{"target": "upgrade"},
+	})
+	require.NoError(t, err)
+	require.False(t, read.IsError)
+	data, ok := mcptest.StructuredMap(t, read)["data"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, false, data["available"])
+	require.NotEmpty(t, data["currentVersion"])
+	reason, _ := data["unavailableReason"].(string)
+	require.NotEmpty(t, reason)
+
+	result := callExecute(t, session, map[string]any{"action": "upgrade"})
+	requireExecuteError(t, result, "conflict", "")
+	require.Contains(t, mcptest.StructuredMap(t, result)["message"], reason)
 }

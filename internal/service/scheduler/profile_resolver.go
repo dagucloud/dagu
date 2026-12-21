@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
@@ -19,18 +19,18 @@ var errInvalidWorkspaceLabel = errors.New("invalid workspace label")
 type dagProfileResolver struct {
 	settingsStore dagsettings.Store
 	profileStore  profile.Store
-	// projectsEnabled keeps a workspace from choosing a DAG's default
+	// namespacesEnabled keeps a workspace from choosing a DAG's default
 	// profile.
-	projectsEnabled bool
+	namespacesEnabled bool
 }
 
 // NewDAGProfileResolver returns a resolver of the profile a DAG's runs use
-// by default. While projects are on, the workspace a DAG names chooses none.
-func NewDAGProfileResolver(settingsStore dagsettings.Store, profileStore profile.Store, projectsEnabled bool) DAGProfileResolver {
+// by default. While namespaces are on, the workspace a DAG names chooses none.
+func NewDAGProfileResolver(settingsStore dagsettings.Store, profileStore profile.Store, namespacesEnabled bool) DAGProfileResolver {
 	return &dagProfileResolver{
-		settingsStore:   settingsStore,
-		profileStore:    profileStore,
-		projectsEnabled: projectsEnabled,
+		settingsStore:     settingsStore,
+		profileStore:      profileStore,
+		namespacesEnabled: namespacesEnabled,
 	}
 }
 
@@ -38,7 +38,7 @@ func (r *dagProfileResolver) ResolveProfile(ctx context.Context, dagName string,
 	if r == nil {
 		return "", nil
 	}
-	if r.projectsEnabled {
+	if r.namespacesEnabled {
 		workspaceName = ""
 	}
 	return dagsettings.ResolveProfile(ctx, r.settingsStore, r.profileStore, dagName, workspaceName)

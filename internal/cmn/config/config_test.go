@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package config
@@ -31,6 +31,9 @@ func validBaseConfig() *Config {
 		Webhooks: WebhooksConfig{
 			MaxPayloadSize: DefaultWebhookMaxPayloadSize,
 		},
+		Conversations: ConversationsConfig{
+			MaxSize: DefaultConversationMaxSize,
+		},
 		UI: UI{MaxDashboardPageLimit: 100},
 	}
 }
@@ -51,6 +54,15 @@ func TestConfig_Validate(t *testing.T) {
 		err := cfg.Validate()
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "webhooks.max_payload_size must be > 0")
+	})
+
+	t.Run("InvalidConversationMaxSize", func(t *testing.T) {
+		t.Parallel()
+		cfg := validBaseConfig()
+		cfg.Conversations.MaxSize = 0
+		err := cfg.Validate()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "conversations.max_size must be > 0")
 	})
 
 	t.Run("InvalidPort_Negative", func(t *testing.T) {

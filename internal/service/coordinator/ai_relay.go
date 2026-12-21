@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -79,11 +79,11 @@ type relayAuth struct {
 
 // relayRefusal is a refusal of the checks 4 to 7, which the stream sends as
 // a RelayError. It names the run that the checks 1 to 3 identified, and the
-// project of the connection once the check 6 has resolved it.
+// namespace of the connection once the check 6 has resolved it.
 type relayRefusal struct {
-	runID   string
-	project string
-	failure *aigateway.Failure
+	runID     string
+	namespace string
+	failure   *aigateway.Failure
 }
 
 func (e *relayRefusal) Error() string { return e.failure.Error() }
@@ -96,19 +96,19 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 	if id.stepName == "" || connName == "" {
 		return nil, status.Error(codes.InvalidArgument, "step_name and connection are required")
 	}
-	lease, err := h.relayLease(ctx, id)
+	lease, err := h.relayLease(ctx, id, relayDenied, "model connections")
 	if err != nil {
 		return nil, err
 	}
-	var project string
+	var namespace string
 	refuse := func(reason aigateway.Reason, format string, args ...any) error {
-		return &relayRefusal{runID: lease.DAGRun.ID, project: project, failure: aigateway.Fail(reason, format, args...)}
+		return &relayRefusal{runID: lease.DAGRun.ID, namespace: namespace, failure: aigateway.Fail(reason, format, args...)}
 	}
 	attempt, err := h.authorizedAttempt(ctx, lease, relayDenied)
 	if err != nil {
 		return nil, err
 	}
-	runStatus, err := relayAttemptStatus(ctx, attempt)
+	runStatus, err := relayAttemptStatus(ctx, attempt, relayDenied)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +125,7 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 	}
 	// 3, for the step: it has no final status. The check reads the DAG, which
 	// tells an action that an agent may run again.
-	if err := relayStepLive(dag, runStatus, id.stepName); err != nil {
+	if err := relayStepLive(dag, runStatus, id.stepName, relayDenied); err != nil {
 		return nil, err
 	}
 	// 5. The step names the connection. Its name comes from the DAG that the
@@ -138,7 +138,7 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 		return nil, refuse(aigateway.ReasonConnectionForbidden, "the step %q does not name the connection %q", id.stepName, connName)
 	}
 
-	// 6. The connection resolves in the run's project and is a model
+	// 6. The connection resolves in the run's namespace and is a model
 	// connection.
 	owner, ok := h.connectionOwner(ctx, dag)
 	if !ok {
@@ -147,14 +147,14 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 	conn, err := h.connectionStore.Get(ctx, connection.Key{Workspace: owner, Name: connName})
 	switch {
 	case errors.Is(err, connection.ErrNotFound):
-		return nil, refuse(aigateway.ReasonConnectionUnknown, "connection %q does not resolve in the run's project", connName)
+		return nil, refuse(aigateway.ReasonConnectionUnknown, "connection %q does not resolve in the run's namespace", connName)
 	case err != nil:
 		return nil, refuse(aigateway.ReasonConnectionUnavailable, "connection %q cannot be read", connName)
 	case !conn.Provider.HoldsModelKey():
-		project = conn.Workspace
+		namespace = conn.Workspace
 		return nil, refuse(aigateway.ReasonConnectionUnknown, "connection %q is not a model connection", connName)
 	}
-	project = conn.Workspace
+	namespace = conn.Workspace
 
 	// The coordinator dials the provider, so a base URL that is local to its
 	// host is refused here too, whatever the worker checked before.
@@ -169,7 +169,10 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 	// cannot tell which one sent it.
 	chosen := connection.Protocol(protocol)
 	stepChose := func(consumers []string) bool {
-		return slices.ContainsFunc(consumers, func(consumer string) bool { return choosesProtocol(conn, consumer, chosen) })
+		return slices.ContainsFunc(consumers, func(consumer string) bool {
+			protocol, err := conn.ProtocolFor(spec.RefConsumer(consumer))
+			return err == nil && protocol == chosen
+		})
 	}
 	if slices.ContainsFunc(steps, func(consumers []string) bool { return !stepChose(consumers) }) {
 		return nil, refuse(aigateway.ReasonProtocolMismatch, "the step %q does not use connection %q in %s", id.stepName, connName, protocol)
@@ -186,71 +189,67 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 	}, nil
 }
 
-// choosesProtocol reports whether consumer chooses protocol on the model
-// connection conn. An attempt whose provider is a reference, the consumer
-// "", takes any protocol that conn serves: its worker checks the protocol
-// of its CLI once the reference resolves (Spec 094 "Open Items").
-func choosesProtocol(conn *connection.Connection, consumer string, protocol connection.Protocol) bool {
-	if consumer == "" {
-		if conn.Model == nil {
-			return false
-		}
-		_, served := conn.Model.Protocols[protocol]
-		return served
+// relayLease runs the identity checks 1 and 2 of dispatchLease for a run of
+// the default namespace. A refusal names feature as what a run of another
+// namespace cannot use yet.
+func (h *Handler) relayLease(ctx context.Context, id relayIdentity, denied, feature string) (*dispatch.DAGRunLease, error) {
+	lease, err := h.dispatchLease(ctx, id, denied)
+	if err != nil {
+		return nil, err
 	}
-	chosen, err := conn.ProtocolFor(consumer)
-	return err == nil && chosen == protocol
+	// The call names no namespace, so the run of a lease that names one is out
+	// of its reach (Spec 094, "Open Items").
+	if lease.Namespace != (dispatch.NamespaceScope{}) {
+		return nil, status.Errorf(codes.PermissionDenied,
+			"%s: %s are not supported yet on workers for runs of a namespace other than the default one or of library DAGs", denied, feature)
+	}
+	return lease, nil
 }
 
-// relayLease runs the identity checks 1 and 2, as the connection token call
-// does: the caller proves the dispatch of the attempt and holds its fresh
-// lease. A failure is a gRPC error; a storage error is Internal.
-func (h *Handler) relayLease(ctx context.Context, id relayIdentity) (*dispatch.DAGRunLease, error) {
+// dispatchLease runs the identity checks 1 and 2, as the connection token
+// call does: the caller proves the dispatch of the attempt and holds its
+// fresh lease. A failure is a gRPC error, whose refusals carry denied; a
+// storage error is Internal.
+func (h *Handler) dispatchLease(ctx context.Context, id relayIdentity, denied string) (*dispatch.DAGRunLease, error) {
 	// Such a call is refused whatever the lease holds, so it is refused
 	// before the lease is read and tells nothing about the attempt.
 	if id.claimToken == "" && h.callerCertificate(ctx) == nil {
 		return nil, status.Errorf(codes.PermissionDenied,
-			"%s: a worker on the peer token must send the attempt's claim token", relayDenied)
+			"%s: a worker on the peer token must send the attempt's claim token", denied)
 	}
-	lease, err := h.heldLease(ctx, id.workerID, id.attemptKey, id.attemptID, relayDenied)
+	lease, err := h.heldLease(ctx, id.workerID, id.attemptKey, id.attemptID, denied)
 	if err != nil {
 		return nil, err
 	}
 	if !h.dispatchedToCaller(ctx, lease, id.claimToken) {
-		return nil, status.Error(codes.PermissionDenied, relayDenied)
-	}
-	// The call names no project, so the run of a lease that names one is out
-	// of its reach (Spec 094, "Open Items").
-	if lease.Project != (dispatch.ProjectScope{}) {
-		return nil, status.Errorf(codes.PermissionDenied,
-			"%s: model connections are not supported yet on workers for runs of a project other than the default one or of library DAGs", relayDenied)
+		return nil, status.Error(codes.PermissionDenied, denied)
 	}
 	return lease, nil
 }
 
 // relayAttemptStatus runs the identity check 3 for the attempt: it returns
 // its status when that is not final.
-func relayAttemptStatus(ctx context.Context, attempt dagrun.Attempt) (*ir.DAGRunStatus, error) {
+func relayAttemptStatus(ctx context.Context, attempt dagrun.Attempt, denied string) (*ir.DAGRunStatus, error) {
 	runStatus, err := attempt.ReadStatusUncached(ctx)
 	if err != nil {
 		// A read can fail while a writer replaces the file: the error is
 		// transient.
-		return nil, status.Errorf(codes.Unavailable, "%s: the status of the attempt cannot be read", relayDenied)
+		return nil, status.Errorf(codes.Unavailable, "%s: the status of the attempt cannot be read", denied)
 	}
 	if runStatus == nil {
-		return nil, status.Errorf(codes.PermissionDenied, "%s: the status of the attempt is not available", relayDenied)
+		return nil, status.Errorf(codes.PermissionDenied, "%s: the status of the attempt is not available", denied)
 	}
 	if !attemptMayFetchSecret(runStatus.Status) {
-		return nil, status.Errorf(codes.PermissionDenied, "%s: the attempt has the final status %s", relayDenied, runStatus.Status)
+		return nil, status.Errorf(codes.PermissionDenied, "%s: the attempt has the final status %s", denied, runStatus.Status)
 	}
 	return runStatus, nil
 }
 
 // relayStepLive runs the identity check 3 for the step, by the rule of a
 // step secret.
-func relayStepLive(dag *ir.DAG, runStatus *ir.DAGRunStatus, stepName string) error {
+func relayStepLive(dag *ir.DAG, runStatus *ir.DAGRunStatus, stepName, denied string) error {
 	if final, ended := stepFinalStatus(dag, runStatus, stepName); ended {
-		return status.Errorf(codes.PermissionDenied, "%s: the step %q has the final status %s", relayDenied, stepName, final)
+		return status.Errorf(codes.PermissionDenied, "%s: the step %q has the final status %s", denied, stepName, final)
 	}
 	return nil
 }
@@ -260,14 +259,14 @@ func relayStepLive(dag *ir.DAG, runStatus *ir.DAGRunStatus, stepName string) err
 // and looks up no run. A failure is of the attempt, or of the stream's step
 // alone when stepOnly is true.
 func (h *Handler) recheckRelay(ctx context.Context, id relayIdentity, auth *relayAuth) (stepOnly bool, err error) {
-	if _, err := h.relayLease(ctx, id); err != nil {
+	if _, err := h.relayLease(ctx, id, relayDenied, "model connections"); err != nil {
 		return false, err
 	}
-	runStatus, err := relayAttemptStatus(ctx, auth.attempt)
+	runStatus, err := relayAttemptStatus(ctx, auth.attempt, relayDenied)
 	if err != nil {
 		return false, err
 	}
-	return true, relayStepLive(auth.dag, runStatus, id.stepName)
+	return true, relayStepLive(auth.dag, runStatus, id.stepName, relayDenied)
 }
 
 // RelayModelRequest carries one model request of a step on a worker to the
@@ -305,21 +304,21 @@ func (h *Handler) RelayModelRequest(stream coordinatorv1.CoordinatorService_Rela
 	defer h.relayStreams.add(id.attemptKey, end)()
 
 	// Each refusal has an audit line. A refusal of the checks 1 to 3 has no
-	// run ID: they did not give one. It names the project of a connection
+	// run ID: they did not give one. It names the namespace of a connection
 	// that the checks resolved before.
 	var auth *relayAuth
 	refused := func(err error) error {
 		subject := aigateway.Subject{DAGName: id.dagName, StepName: id.stepName, WorkerID: id.workerID}
 		if refusal, ok := errors.AsType[*relayRefusal](err); ok {
 			subject.RunID = refusal.runID
-			h.modelGateway.AuditRefusal(ctx, subject, open.GetConnection(), refusal.project, open.GetMethod(), refusal.failure)
+			h.modelGateway.AuditRefusal(ctx, subject, open.GetConnection(), refusal.namespace, open.GetMethod(), refusal.failure)
 			return h.refuseRelay(stream, refusal.failure)
 		}
-		var project string
+		var namespace string
 		if auth != nil {
-			project = auth.conn.Workspace
+			namespace = auth.conn.Workspace
 		}
-		h.modelGateway.AuditRefusal(ctx, subject, open.GetConnection(), project, open.GetMethod(), relayStatusFailure(err))
+		h.modelGateway.AuditRefusal(ctx, subject, open.GetConnection(), namespace, open.GetMethod(), relayStatusFailure(err))
 		return err
 	}
 	// A lease that another stream found ended meanwhile refuses the check 1.

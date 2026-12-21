@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package fileutil
@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -20,20 +22,6 @@ var (
 	ErrUnexpectedEOF         = errors.New("unexpected end of input after escape character")
 	ErrUnknownEscapeSequence = errors.New("unknown escape sequence")
 )
-
-// MustGetUserHomeDir returns user home directory.
-// Returns empty string if os.UserHomeDir() fails.
-func MustGetUserHomeDir() string {
-	hd, _ := os.UserHomeDir()
-	return hd
-}
-
-// MustGetwd returns current working directory.
-// Returns empty string if os.Getwd() fails.
-func MustGetwd() string {
-	wd, _ := os.Getwd()
-	return wd
-}
 
 // IsDir returns true if path is a directory.
 func IsDir(path string) bool {
@@ -44,11 +32,12 @@ func IsDir(path string) bool {
 	return stat.IsDir()
 }
 
-// FileExists reports whether the named file exists.
-// It returns false if os.Stat reports the file does not exist and true otherwise (including when os.Stat returns a different error).
-func FileExists(file string) bool {
-	_, err := os.Stat(file)
-	return !os.IsNotExist(err)
+// FileExists reports whether a file or directory exists at path. It reports
+// false only when the path is missing; any other error, such as a denied
+// permission, counts as existing.
+func FileExists(path string) bool {
+	_, err := os.Stat(path)
+	return !errors.Is(err, fs.ErrNotExist)
 }
 
 // IsFile reports whether the named path exists and is a regular file.
@@ -323,7 +312,18 @@ func CreateTempDAGFile(subDir, dagName string, yamlData []byte, extraDocs ...[]b
 // the destination contains the complete new contents after a process or host
 // crash, provided the underlying filesystem honors fsync.
 func WriteFileAtomic(filePath string, data []byte, perm os.FileMode) error {
-	return writeFileAtomic(filePath, data, perm, os.CreateTemp, true)
+	return writeFileAtomic(filePath, data, perm, os.CreateTemp, true, nil)
+}
+
+// WriteFileAtomicChecked writes filePath as WriteFileAtomic does, or as
+// WriteFileAtomicExclusive does when exclusive is true, and calls check
+// once the new contents are written and synced, right before they become
+// visible. An error of check removes them and leaves filePath as it was.
+func WriteFileAtomicChecked(filePath string, data []byte, perm os.FileMode, exclusive bool, check func() error) error {
+	if exclusive {
+		return writeFileAtomicExclusive(filePath, data, perm, check)
+	}
+	return writeFileAtomic(filePath, data, perm, os.CreateTemp, true, check)
 }
 
 // CreateTempFunc creates a temporary file the way os.CreateTemp does.
@@ -337,10 +337,10 @@ type CreateTempFunc func(dir, pattern string) (*os.File, error)
 // the temporary file in the destination directory; pass os.CreateTemp unless a
 // caller needs to wrap it.
 func WriteFileAtomicNoDirSync(filePath string, data []byte, perm os.FileMode, createTemp CreateTempFunc) error {
-	return writeFileAtomic(filePath, data, perm, createTemp, false)
+	return writeFileAtomic(filePath, data, perm, createTemp, false, nil)
 }
 
-func writeFileAtomic(filePath string, data []byte, perm os.FileMode, createTemp CreateTempFunc, syncParentDir bool) error {
+func writeFileAtomic(filePath string, data []byte, perm os.FileMode, createTemp CreateTempFunc, syncParentDir bool, check func() error) error {
 	dir := filepath.Dir(filePath)
 	base := filepath.Base(filePath)
 
@@ -349,8 +349,14 @@ func writeFileAtomic(filePath string, data []byte, perm os.FileMode, createTemp 
 		return err
 	}
 
-	if err := ReplaceFile(tempPath, filePath); err != nil {
+	// A retried rename checks again, so a check that fails while a sharing
+	// violation delays it stops the write.
+	attempt, rejected := checkedAttempt(check, func() error { return replaceFileOp(tempPath, filePath) })
+	if err := retryWindowsFileOp(attempt); err != nil {
 		_ = Remove(tempPath)
+		if *rejected != nil {
+			return *rejected
+		}
 		return fmt.Errorf("failed to rename %s to %s: %w", tempPath, filePath, err)
 	}
 	if !syncParentDir {
@@ -375,7 +381,97 @@ func SyncDir(path string) error {
 	if skipSync {
 		return nil
 	}
-	return syncDir(path)
+	return syncDirOp(path)
+}
+
+// syncDirOp is the platform directory-sync implementation; tests replace it
+// via OnSyncDirForTest to observe synced directories.
+var syncDirOp = syncDir
+
+// OnSyncDirForTest makes SyncDir call fn instead of syncing for the rest of
+// the test, even though test binaries normally skip fsync. It changes how the
+// whole process syncs, so a test that calls it must not run in parallel.
+func OnSyncDirForTest(t *testing.T, fn func(path string) error) {
+	t.Helper()
+	prevSkip := skipSync
+	prevOp := syncDirOp
+	skipSync = false
+	syncDirOp = fn
+	t.Cleanup(func() {
+		skipSync = prevSkip
+		syncDirOp = prevOp
+	})
+}
+
+// MkdirAllDurable creates path and any missing parents like MkdirAll, and
+// makes the directories it creates survive a power loss. Once it returns nil,
+// their entries are on stable storage, and so is the entry of the existing
+// directory it created them in, even when another call made that directory
+// and has not synced it. A path that already exists is left as it is.
+func MkdirAllDurable(path string, perm os.FileMode) error {
+	missing, err := missingDirs(filepath.Clean(path))
+	if err != nil || len(missing) == 0 {
+		return err
+	}
+	// The deepest existing directory may be one that another call has just
+	// created and not synced yet, or never will, having failed or died.
+	if err := syncEntry(filepath.Dir(missing[0])); err != nil {
+		return err
+	}
+	// Each directory is created only once the entry of the one it goes in is
+	// synced. A directory that holds another therefore always has its entry on
+	// stable storage, and only the deepest existing one can lack it, which the
+	// sync above covers.
+	for _, dir := range missing {
+		err := retryWindowsFileOp(func() error { return os.Mkdir(dir, perm) })
+		// When a concurrent call created it first, its entry is synced here all
+		// the same, so as not to depend on that call.
+		if err != nil && (!errors.Is(err, os.ErrExist) || !IsDir(dir)) {
+			return err
+		}
+		if err := SyncDir(filepath.Dir(dir)); err != nil {
+			return fmt.Errorf("failed to sync directory %s: %w", filepath.Dir(dir), err)
+		}
+	}
+	return nil
+}
+
+// missingDirs returns the directories missing on the way to path, outermost
+// first.
+func missingDirs(path string) ([]string, error) {
+	var missing []string
+	for dir := path; ; {
+		info, err := Stat(dir)
+		if err == nil {
+			if !info.IsDir() {
+				return nil, &os.PathError{Op: "mkdir", Path: dir, Err: syscall.ENOTDIR}
+			}
+			slices.Reverse(missing)
+			return missing, nil
+		}
+		parent := filepath.Dir(dir)
+		if !errors.Is(err, os.ErrNotExist) || parent == dir {
+			return nil, err
+		}
+		missing = append(missing, dir)
+		dir = parent
+	}
+}
+
+// syncEntry puts the entry of dir in its parent on stable storage.
+func syncEntry(dir string) error {
+	parent := filepath.Dir(dir)
+	if parent == dir {
+		return nil
+	}
+	err := SyncDir(parent)
+	// A parent that cannot be opened is someone else's, such as a home
+	// directory of mode 0711 holding a data directory an administrator made,
+	// and so is the entry it holds.
+	if err != nil && !errors.Is(err, os.ErrPermission) {
+		return fmt.Errorf("failed to sync directory %s: %w", parent, err)
+	}
+	return nil
 }
 
 // Sync commits the contents of f to stable storage. A pipe, terminal or
@@ -400,6 +496,10 @@ var skipSync = testing.Testing()
 // existing file. It returns an error satisfying fs.ErrExist when the
 // destination already exists.
 func WriteFileAtomicExclusive(filePath string, data []byte, perm os.FileMode) error {
+	return writeFileAtomicExclusive(filePath, data, perm, nil)
+}
+
+func writeFileAtomicExclusive(filePath string, data []byte, perm os.FileMode, check func() error) error {
 	dir := filepath.Dir(filePath)
 	base := filepath.Base(filePath)
 
@@ -407,14 +507,42 @@ func WriteFileAtomicExclusive(filePath string, data []byte, perm os.FileMode) er
 	if err != nil {
 		return err
 	}
-	if err := installFileNoReplace(tempPath, filePath); err != nil {
-		_ = os.Remove(tempPath)
+	attempt, rejected := checkedAttempt(check, func() error { return installFileNoReplace(tempPath, filePath) })
+	if err := attempt(); err != nil {
+		_ = Remove(tempPath)
+		if *rejected != nil {
+			return *rejected
+		}
 		return fmt.Errorf("failed to install %s as %s: %w", tempPath, filePath, err)
 	}
 	if err := SyncDir(dir); err != nil {
 		return fmt.Errorf("failed to sync directory %s: %w", dir, err)
 	}
 	return nil
+}
+
+// replaceFileOp is the rename of a staged file over its destination; tests
+// replace it to make an attempt fail.
+var replaceFileOp = replaceFile
+
+// errRejected ends the retries of an attempt whose check failed; its text
+// is no transient file error.
+var errRejected = errors.New("the write was rejected by its check")
+
+// checkedAttempt returns op preceded by check, when set, so each attempt of
+// a retried op runs with a fresh check. rejected holds check's error once
+// it fails, and the attempt then does not run op.
+func checkedAttempt(check, op func() error) (attempt func() error, rejected *error) {
+	rejected = new(error)
+	return func() error {
+		if check != nil {
+			if err := check(); err != nil {
+				*rejected = err
+				return errRejected
+			}
+		}
+		return op()
+	}, rejected
 }
 
 // RemoveFileDurable removes path and persists the directory entry change.

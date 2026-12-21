@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec089_node_targeting_test
@@ -94,7 +94,7 @@ func TestNarrowedRuns(t *testing.T) {
 	})
 }
 
-// A list that names no node of the project, or that the DAG cannot take, is
+// A list that names no node of the namespace, or that the DAG cannot take, is
 // refused before any run starts.
 func TestNarrowedRunsRefused(t *testing.T) {
 	t.Parallel()
@@ -105,7 +105,7 @@ func TestNarrowedRunsRefused(t *testing.T) {
 		nodes     []string
 		wantError string
 	}{
-		{"unknown node", "narrow.yaml", []string{"web1"}, `node "web1" is not a node of the project`},
+		{"unknown node", "narrow.yaml", []string{"web1"}, `node "web1" is not a node of the namespace`},
 		{"nothing to narrow", "plain.yaml", []string{"web01"}, "a node list narrows nothing"},
 		{"node: required with two nodes", "node_required_direct.yaml", []string{"web01", "web03"}, "starts with exactly one node, not 2"},
 		{"node: required with no node", "node_required_direct.yaml", nil, "or started with one node (--node)"},

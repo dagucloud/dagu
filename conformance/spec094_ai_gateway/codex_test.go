@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec094_ai_gateway_test
@@ -35,9 +35,10 @@ func codexEnv(t *testing.T, dagu *harness.Runner, env []string) []string {
 }
 
 // expectCodexCLI checks what the fake codex saw: the relay as the base URL
-// of the provider dagu, the relay secret as its only key, an empty
-// CODEX_HOME of the attempt that is gone once it ends, and no route or key
-// of the environment. It returns the relay secret.
+// of the provider dagu, which retries no request, the relay secret as its
+// only key, a CODEX_HOME of the attempt that holds only its config and is
+// gone once it ends, and no route or key of the environment. It returns the
+// relay secret.
 func expectCodexCLI(t *testing.T, dagu *harness.Runner) string {
 	t.Helper()
 	cli := cliValues(t, dagu)
@@ -48,52 +49,40 @@ func expectCodexCLI(t *testing.T, dagu *harness.Runner) string {
 		require.Empty(t, cli[name], name)
 	}
 	require.NotEqual(t, dagu.ProjectPath("user-codex-home"), cli["CODEX_HOME"])
-	require.Equal(t, "0", cli["config_entries"], "CODEX_HOME holds no login and no config")
+	require.Contains(t, []string{"config.toml", "config.toml,dagu.config.toml"}, cli["config_entries"],
+		"CODEX_HOME holds no login and only the config of the attempt")
 	require.NoDirExists(t, cli["CODEX_HOME"], "CODEX_HOME ends with the attempt")
-	require.Contains(t, cli["args"], `--config model_reasoning_effort="high" --config model_provider="dagu" --config model_providers.dagu=`)
+	require.True(t, strings.HasPrefix(cli["config"], `model_reasoning_effort="high" model_provider="dagu" model_providers.dagu=`), cli["config"])
+	require.True(t, strings.HasSuffix(cli["config"], `,request_max_retries=0,stream_max_retries=0}`), cli["config"])
+	require.NotContains(t, cli["args"], "--config")
 	require.Contains(t, cli["args"], `--model gpt-5`)
 	require.NotContains(t, cli["args"], secret)
 	return secret
 }
 
-// A harness.run step of codex on a model connection, its own or the DAG's
-// llm.connection on an untrusted step, runs in a local run: the CLI sends
-// its Responses request to the relay of its attempt with the relay secret,
-// the provider gets the key, the answer reaches the step with the key
-// masked, and neither the key nor the relay secret is in the logs or the
-// files of the run (Spec 094 §The Relay, Spec 093 §Adapters).
+// A harness.run step of codex on its model connection runs in a local run:
+// the CLI sends its Responses request to the relay of its attempt with the
+// relay secret, the provider gets the key, the answer reaches the step with
+// the key masked, and neither the key nor the relay secret is in the logs or
+// the files of the run (Spec 094 §The Relay, Spec 093 §Adapters).
 func TestLocalCodex(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ file, config string }{
-		{file: "codex.yaml"},
-		{file: "codex_untrusted.yaml", config: "sandbox_off_config.yaml"},
-	} {
-		t.Run(tc.file, func(t *testing.T) {
-			t.Parallel()
-			fake := &provider{}
-			env := codexHome(t, fake.start(t))
-			dagu := harness.NewRunner(t)
-			args := []string{"start", tc.file}
-			if tc.config != "" {
-				// sandbox.mode: off lets an untrusted step run without a
-				// restricted user (Spec 103).
-				args = []string{"start", "--config", tc.config, tc.file}
-			}
-			result := dagu.RunWithEnv(codexEnv(t, dagu, env), args...)
-			result.ExpectExitCode(0)
+	fake := &provider{}
+	env := codexHome(t, fake.start(t))
+	dagu := harness.NewRunner(t)
+	result := dagu.RunWithEnv(codexEnv(t, dagu, env), "start", "codex.yaml")
+	result.ExpectExitCode(0)
 
-			require.Equal(t, []string{"POST /responses " + modelKey}, fake.requests())
-			dagu.ExpectFileContains("answer.txt", `"text":"done `+strings.Repeat("*", len(modelKey))+`"`)
-			secret := expectCodexCLI(t, dagu)
+	require.Equal(t, []string{"POST /responses " + modelKey}, fake.requests())
+	dagu.ExpectFileContains("answer.txt", `"text":"done `+strings.Repeat("*", len(modelKey))+`"`)
+	secret := expectCodexCLI(t, dagu)
 
-			home := strings.TrimPrefix(env[0], "DAGU_HOME=")
-			require.NotContains(t, result.Stdout()+result.Stderr(), secret)
-			eachFile(t, home, func(path, text string) {
-				require.NotContains(t, text, secret, path)
-			})
-			expectNoKey(t, dagu.ProjectPath("."), home)
-		})
-	}
+	home := strings.TrimPrefix(env[0], "DAGU_HOME=")
+	require.NotContains(t, result.Stdout()+result.Stderr(), secret)
+	eachFile(t, home, func(path, text string) {
+		require.NotContains(t, text, secret, path)
+	})
+	expectNoKey(t, dagu.ProjectPath("."), home)
 }
 
 // A Responses request of codex whose model is not in allowed_models fails

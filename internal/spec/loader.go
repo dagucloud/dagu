@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -330,6 +330,22 @@ func LoadWithResult(ctx context.Context, nameOrPath string, opts ...LoadOption) 
 	return &LoadResult{DAG: dag, ValueReferenceNotices: collector.Notices()}, nil
 }
 
+// LoadRunMetadata loads the current metadata of the DAG of a run whose saved
+// DAG is snapshot: the DAG of the file the run came from, or that file's
+// document of the local DAG the run ran. opts give the base configs and the
+// DAG directory. It fails with ErrNameOrPathRequired when the run records no
+// file.
+func LoadRunMetadata(ctx context.Context, snapshot *ir.DAG, opts ...LoadOption) (*ir.DAG, error) {
+	current, err := Load(ctx, snapshot.SourceFile, slices.Concat(opts, []LoadOption{OnlyMetadata(), WithoutEval(), SkipSchemaValidation()})...)
+	if err != nil {
+		return nil, err
+	}
+	if local, ok := current.LocalDAGs[snapshot.Name]; ok {
+		return local, nil
+	}
+	return current, nil
+}
+
 func loadBuildContext(ctx context.Context, opts ...LoadOption) buildContext {
 	return buildContext{
 		ctx:  ctx,
@@ -574,7 +590,10 @@ func assembleLoadedDAGs(dags []*ir.DAG, emptyErr error) (*ir.DAG, error) {
 	return mainDAG, nil
 }
 
-// attachLocalDAGs registers secondary documents as named local DAGs.
+// attachLocalDAGs registers secondary documents as named local DAGs. A local
+// DAG runs only within a run of the main DAG, which disabled: true already
+// refuses, so a local DAG is never disabled by itself, whatever the base
+// config gave it.
 func attachLocalDAGs(mainDAG *ir.DAG, localDAGs []*ir.DAG) error {
 	if len(localDAGs) == 0 {
 		return nil
@@ -586,6 +605,7 @@ func attachLocalDAGs(mainDAG *ir.DAG, localDAGs []*ir.DAG) error {
 		if dag.Name == "" {
 			return fmt.Errorf("child ir.DAG at index %d must have a name", index)
 		}
+		dag.Disabled = false
 		mainDAG.LocalDAGs[dag.Name] = dag
 	}
 	return nil
@@ -1497,6 +1517,10 @@ func typedUnionDecodeHook() mapstructure.DecodeHookFunc {
 		// Handle types.ContinueOnValue
 		if to == reflect.TypeFor[types.ContinueOnValue]() {
 			return decodeViaYAML[types.ContinueOnValue](data)
+		}
+		// Handle types.FailOnValue
+		if to == reflect.TypeFor[types.FailOnValue]() {
+			return decodeViaYAML[types.FailOnValue](data)
 		}
 		// Handle types.PortValue
 		if to == reflect.TypeFor[types.PortValue]() {

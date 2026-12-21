@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package migration
@@ -31,7 +31,7 @@ func TestMoveCopyKeepsModesAndTimes(t *testing.T) {
 	require.NoError(t, os.Chtimes(file, old, old))
 	require.NoError(t, os.Chtimes(nested, old, old))
 
-	to := filepath.Join(root, "projects", "default", "state", "proc")
+	to := filepath.Join(root, "namespaces", "default", "state", "proc")
 	mr := newMover()
 	mr.sameFileSystem = otherFileSystem
 	require.NoError(t, mr.move(context.Background(), move{From: from, To: to}, fresh, holding))
@@ -56,7 +56,7 @@ func TestMoveFinishesRecordedCopy(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	from := v2Dir(t, root, "queue", "etl", "item.json")
-	to := v2Dir(t, filepath.Join(root, "projects"), "queue", "etl", "item.json")
+	to := v2Dir(t, filepath.Join(root, "namespaces"), "queue", "etl", "item.json")
 	install := installRecord{recorded: true, record: holding}
 
 	require.NoError(t, newMover().move(context.Background(), move{From: from, To: to}, install, holding))
@@ -71,7 +71,7 @@ func TestMoveRefusesForeignDestination(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	from := v2Dir(t, root, "queue", "etl", "item.json")
-	to := v2Dir(t, filepath.Join(root, "projects"), "queue", "etl", "item.json")
+	to := v2Dir(t, filepath.Join(root, "namespaces"), "queue", "etl", "item.json")
 
 	err := newMover().move(context.Background(), move{From: from, To: to}, fresh, holding)
 
@@ -86,7 +86,7 @@ func TestMoveRecordsCopyBeforeInstall(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	from := v2Dir(t, root, "queue", "etl", "item.json")
-	to := filepath.Join(root, "projects", "default", "state", "queue", "etl")
+	to := filepath.Join(root, "namespaces", "default", "state", "queue", "etl")
 	mr := newMover()
 	mr.sameFileSystem = otherFileSystem
 	recorded := false
@@ -121,7 +121,7 @@ func TestMoveStopsWithoutLock(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			from := v2Dir(t, root, "queue", "etl", "item.json")
-			to := filepath.Join(root, "projects", "default", "state", "queue", "etl")
+			to := filepath.Join(root, "namespaces", "default", "state", "queue", "etl")
 			mr := newMover()
 			mr.sameFileSystem = tc.sameFileSystem
 

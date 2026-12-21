@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package schema
@@ -13,7 +13,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
 	// Registers the built-in actions the parser checks steps against.
 	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -155,11 +154,11 @@ steps:
 			name: "RejectCamelCaseInlineField",
 			spec: `
 params:
-  - name: project_name
+  - name: namespace_name
     type: string
     minLength: 3
 steps:
-  - run: echo "${project_name}"
+  - run: echo "${namespace_name}"
 `,
 			wantErr: "params",
 		},
@@ -167,7 +166,7 @@ steps:
 			name: "RejectLegacyNestedMapInlineEntry",
 			spec: `
 params:
-  - project_name:
+  - namespace_name:
       type: string
       default: demo
 steps:
@@ -343,101 +342,6 @@ steps:
 			}
 			require.Error(t, err)
 			require.Contains(t, err.Error(), tt.wantErr)
-		})
-	}
-}
-
-// The schema and the loader agree on where the step key untrusted is valid,
-// where the schema can tell (Spec 103, "The key").
-func TestDAGSchemaUntrusted(t *testing.T) {
-	t.Parallel()
-
-	resolved := mustResolveDAGSchema(t)
-
-	tests := []struct {
-		name  string
-		spec  string
-		valid bool
-	}{
-		{
-			name: "RunStep",
-			spec: `
-steps:
-  - id: verify
-    untrusted: true
-    run: ./test.sh
-`,
-			valid: true,
-		},
-		{
-			name: "HandlerStep",
-			spec: `
-steps:
-  - run: ./build.sh
-handler_on:
-  exit:
-    untrusted: true
-    run: ./cleanup.sh
-`,
-			valid: true,
-		},
-		{
-			name: "RejectNotBoolean",
-			spec: `
-steps:
-  - id: verify
-    untrusted: "yes"
-    run: ./test.sh
-`,
-		},
-		{
-			name: "RejectInDefaults",
-			spec: `
-defaults:
-  untrusted: true
-steps:
-  - run: ./test.sh
-`,
-		},
-		{
-			name: "RejectOnForeachBodyStep",
-			spec: `
-steps:
-  - id: each
-    foreach:
-      items: [a, b]
-      steps:
-        - id: body
-          untrusted: true
-          run: ./test.sh
-`,
-		},
-		{
-			name: "RejectOnHumanTask",
-			spec: `
-steps:
-  - id: review
-    untrusted: false
-    action: human.task
-    with:
-      prompt: Review the change
-`,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			schemaErr := resolved.Validate(mustParseYAMLDocument(t, tt.spec))
-			_, loadErr := spec.LoadYAML(t.Context(), []byte(tt.spec))
-			if tt.valid {
-				require.NoError(t, schemaErr)
-				require.NoError(t, loadErr)
-				return
-			}
-			require.Error(t, schemaErr)
-			require.Error(t, loadErr)
 		})
 	}
 }
@@ -1101,12 +1005,46 @@ steps:
 			wantErr: "did not validate",
 		},
 		{
-			name: "RejectStateCustomScopeMissingNamespace",
+			name: "RejectStateCustomScopeMissingStore",
 			spec: `
 steps:
   - action: state.get
     with:
       scope: custom
+      key: cursor
+`,
+			wantErr: "did not validate",
+		},
+		{
+			name: "StateCustomScopeStore",
+			spec: `
+steps:
+  - action: state.get
+    with:
+      scope: custom
+      store: orders
+      key: cursor
+`,
+		},
+		{
+			name: "StateCustomScopeDeprecatedNamespace",
+			spec: `
+steps:
+  - action: state.get
+    with:
+      scope: custom
+      namespace: orders
+      key: cursor
+`,
+		},
+		{
+			name: "RejectStateStoreAndNamespace",
+			spec: `
+steps:
+  - action: state.get
+    with:
+      store: orders
+      namespace: orders
       key: cursor
 `,
 			wantErr: "did not validate",
@@ -2176,6 +2114,142 @@ steps:
 	require.Contains(t, err.Error(), "steps")
 }
 
+func TestDAGSchemaStepFailOn(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveDAGSchema(t)
+
+	tests := []struct {
+		name  string
+		spec  string
+		valid bool
+	}{
+		{
+			name: "Command",
+			spec: `
+steps:
+  - run: echo hi
+    fail_on:
+      exit_code: 0
+      output: ["re:^ERROR"]
+`,
+			valid: true,
+		},
+		{
+			name: "NonZeroExitCode",
+			spec: `
+steps:
+  - run: echo hi
+    fail_on:
+      exit_code: 1
+`,
+		},
+		{
+			name: "ParallelExitCode",
+			spec: `
+steps:
+  - action: dag.run
+    with:
+      dag: child
+    parallel:
+      items: [a]
+    fail_on:
+      exit_code: 0
+`,
+			valid: true,
+		},
+		{
+			name: "ParallelOutput",
+			spec: `
+steps:
+  - action: dag.run
+    with:
+      dag: child
+    parallel:
+      items: [a]
+    fail_on:
+      output: failed
+`,
+		},
+		{
+			name: "NodesDAGRunExitCode",
+			spec: `
+steps:
+  - action: dag.run
+    with:
+      dag: child
+    nodes: web
+    fail_on:
+      exit_code: 0
+`,
+			valid: true,
+		},
+		{
+			name: "NodesDAGRunOutput",
+			spec: `
+steps:
+  - action: dag.run
+    with:
+      dag: child
+    nodes: web
+    fail_on:
+      output: failed
+`,
+		},
+		{
+			name: "NodesCommandOutput",
+			spec: `
+steps:
+  - run: echo hi
+    nodes: web
+    fail_on:
+      output: failed
+`,
+			valid: true,
+		},
+		{
+			name: "ForeachOutput",
+			spec: `
+type: graph
+steps:
+  - id: each
+    foreach:
+      items: [a]
+      steps:
+        - id: show
+          run: echo ok
+    fail_on:
+      output: failed
+`,
+		},
+		{
+			name: "HumanTask",
+			spec: `
+steps:
+  - id: review
+    action: human.task
+    fail_on:
+      exit_code: 0
+    with:
+      prompt: Review
+`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := resolved.Validate(mustParseYAMLDocument(t, tt.spec))
+			if tt.valid {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+		})
+	}
+}
+
 func TestDAGSchemaStepWithFieldAndConfigAlias(t *testing.T) {
 	t.Parallel()
 
@@ -2947,7 +3021,20 @@ steps:
       skills:
         - source: obra/superpowers@22f0b463e7a5e579904dd6211a520321035526f7
           name: test-driven-development
+        - refund-policy
 `,
+		},
+		{
+			name: "RejectSkillNameWithUpperCase",
+			spec: `
+steps:
+  - action: harness.run
+    with:
+      prompt: Draft the reply
+      provider: claude
+      skills: [Refund-Policy]
+`,
+			wantErr: "steps",
 		},
 		{
 			name: "RejectSkillsInHarnessDefaults",
@@ -2965,6 +3052,169 @@ steps:
 `,
 			wantErr: "harness",
 		},
+		{
+			name: "AcceptMCPServersOnStep",
+			spec: `
+steps:
+  - action: harness.run
+    with:
+      prompt: Implement the plan
+      provider: claude
+      mcp_servers: [github, {connection: tracker, tools: [search], unattended: [search]}]
+`,
+		},
+		{
+			name: "RejectMCPServersInStepFallback",
+			spec: `
+steps:
+  - action: harness.run
+    with:
+      prompt: Implement the plan
+      provider: claude
+      fallback:
+        - provider: codex
+          mcp_servers: [github]
+`,
+			wantErr: "steps",
+		},
+		{
+			name: "RejectMCPServersInTemplateFallback",
+			spec: `
+actions:
+  review:
+    input_schema: {type: object}
+    template:
+      action: harness.run
+      with:
+        provider: claude
+        prompt: Review
+        fallback:
+          - provider: claude
+            mcp_servers: [github]
+steps:
+  - action: review
+`,
+			wantErr: "actions",
+		},
+		{
+			name: "Args",
+			spec: `
+harness:
+  provider: claude
+  args: ["--verbose"]
+steps:
+  - action: harness.run
+    with:
+      prompt: Review
+      stdin: diff
+      model: sonnet
+      args: ["--max-turns", "5"]
+      fallback:
+        - provider: codex
+          args: []
+`,
+		},
+		{
+			name: "ArgsBesideFlagKey",
+			spec: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review
+      verbose: true
+      args: ["--max-turns", "5"]
+`,
+			wantErr: "steps",
+		},
+		{
+			name: "ArgsBesideFlagKeyInFallback",
+			spec: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review
+      fallback:
+        - provider: codex
+          full_auto: true
+          args: []
+`,
+			wantErr: "steps",
+		},
+		{
+			// prompt and stdin are inputs only in the with of a harness.run
+			// step; elsewhere they pass to the CLI as flags.
+			name: "ArgsBesideInputInFallback",
+			spec: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review
+      fallback:
+        - provider: codex
+          stdin: diff
+          args: []
+`,
+			wantErr: "steps",
+		},
+		{
+			name: "ArgsBesideInputInDefaults",
+			spec: `
+harness:
+  provider: claude
+  prompt: Review
+  args: []
+steps:
+  - action: harness.run
+    with:
+      prompt: Review
+`,
+			wantErr: "harness",
+		},
+		{
+			name: "ArgsBesideInputOfTypeHarness",
+			spec: `
+steps:
+  - type: harness
+    command: Review
+    with:
+      provider: claude
+      prompt: Review
+      args: []
+`,
+			wantErr: "steps",
+		},
+		{
+			name: "ArgsNotStrings",
+			spec: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review
+      args: ["--max-turns", 5]
+`,
+			wantErr: "steps",
+		},
+		{
+			// Defaults reach only the harness steps that run them, which
+			// dagu validate checks; mcp-servers is a raw CLI flag.
+			name: "AcceptMCPServersInDefaultsAndRawFlag",
+			spec: `
+harness:
+  provider: claude
+  mcp_servers: [github]
+
+steps:
+  - run: echo hello
+  - action: harness.run
+    with:
+      prompt: Implement the plan
+      mcp-servers: [github]
+`,
+		},
 	}
 
 	for _, tt := range tests {
@@ -2981,25 +3231,6 @@ steps:
 			require.Contains(t, err.Error(), tt.wantErr)
 		})
 	}
-}
-
-// The editors suggest the built-in providers from the schema, so its list
-// must name the providers that the runtime knows.
-func TestDAGSchemaHarnessProvidersMatchRuntime(t *testing.T) {
-	t.Parallel()
-
-	var doc struct {
-		Definitions struct {
-			HarnessProvider struct {
-				AnyOf []struct {
-					Enum []string `json:"enum"`
-				} `json:"anyOf"`
-			} `json:"harnessProvider"`
-		} `json:"definitions"`
-	}
-	require.NoError(t, json.Unmarshal(DAGSchemaJSON, &doc))
-	require.NotEmpty(t, doc.Definitions.HarnessProvider.AnyOf)
-	require.Equal(t, ir.BuiltinCLIHarnessProviderNames(), doc.Definitions.HarnessProvider.AnyOf[0].Enum)
 }
 
 func TestDAGSchemaRepoCopyMatchesEmbeddedSchema(t *testing.T) {
@@ -3729,6 +3960,44 @@ steps:
 steps:
   - action: chat.completion
     with: {provider: openai, model: gpt-5, prompt: hi, files: logs/*.log, max_file_chars: 0}
+`, false},
+		{"chat mcp_servers", `
+steps:
+  - action: chat.completion
+    with:
+      provider: openai
+      model: gpt-5
+      prompt: hi
+      mcp_servers: [docs, {connection: tracker, tools: [search], unattended: [search]}]
+`, true},
+		{"chat mcp_servers name not a connection name", `
+steps:
+  - action: chat.completion
+    with: {provider: openai, model: gpt-5, prompt: hi, mcp_servers: [Docs]}
+`, false},
+		{"chat mcp_servers blank tool", `
+steps:
+  - action: chat.completion
+    with: {provider: openai, model: gpt-5, prompt: hi, mcp_servers: [{connection: docs, tools: [" "]}]}
+`, false},
+		{"chat mcp_servers inline entry", `
+steps:
+  - action: chat.completion
+    with:
+      provider: openai
+      model: gpt-5
+      prompt: hi
+      mcp_servers: [{name: docs, url: "https://docs.example.com/mcp", headers: {x-api-key: "${DOCS_KEY}"}, unattended: [search]}]
+`, true},
+		{"chat mcp_servers inline entry named dagu", `
+steps:
+  - action: chat.completion
+    with: {provider: openai, model: gpt-5, prompt: hi, mcp_servers: [{name: dagu, url: "https://docs.example.com/mcp"}]}
+`, false},
+		{"chat mcp_servers entry without connection", `
+steps:
+  - action: chat.completion
+    with: {provider: openai, model: gpt-5, prompt: hi, mcp_servers: [{tools: [search]}]}
 `, false},
 		{"chat unknown provider", `
 steps:

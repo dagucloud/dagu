@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Finds the server of the desktop profile on the local socket, and checks
@@ -6,15 +6,20 @@
 //! Peer Checks).
 
 use std::fs;
-use std::io::{self, BufReader};
+use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 
 use super::http;
 use super::os::{self, Socket};
+use super::streams::{EventParser, StreamEvent};
+use crate::i18n::{t, tf};
+use crate::service::State;
 
 /// How long connecting and checking a connection may take.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -22,6 +27,9 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_HEALTH_SIZE: u64 = 64 << 10;
 /// The longest error reply that the app reads for its own requests.
 pub(super) const MAX_ERROR_SIZE: u64 = 64 << 10;
+/// The most bytes that the run activity takes, which lists a few hundred
+/// runs at most.
+const MAX_ACTIVITY_SIZE: u64 = 1 << 20;
 /// A profile ID is the hexadecimal SHA-256 of the profile.
 const PROFILE_ID_LENGTH: usize = 64;
 /// The profile key, which names the socket, is the start of the profile ID.
@@ -44,6 +52,21 @@ const API_KEYS: &str = "api-keys";
 const SCHEDULER_PAUSE: &str = "services/scheduler/pause";
 /// Why the app paused the scheduler, which the web UI shows.
 const PAUSE_REASON: &str = "Paused from Dagu Desktop";
+/// The route of the run activity of the last 24 hours without the runs of
+/// service DAGs, as the web UI reads it.
+const RUN_ACTIVITY: &str = "dag-run-activity?excludeServiceDAGRuns=true&hours=24";
+/// The route of the server's event stream, which carries the topics that
+/// a request names.
+const EVENT_STREAM: &str = "events/stream";
+/// The first event of the stream, which says which topics it subscribed.
+const STREAM_CONTROL: &str = "control";
+/// The event of the stream that carries a payload of a topic.
+const TOPIC_MESSAGE: &str = "message";
+/// The event of the stream that ends a topic that the server closed.
+const TOPIC_ERROR: &str = "topic_error";
+/// How long the event stream may stay silent. The server sends a heartbeat
+/// every 10 seconds.
+const STREAM_TIMEOUT: Duration = Duration::from_secs(35);
 
 /// Why the window cannot reach Dagu, in words for the user.
 #[derive(Debug)]
@@ -87,6 +110,12 @@ pub(crate) enum DesktopRoute {
     Setup,
     /// Binds an enabled administrator by its password.
     Bind,
+}
+
+/// The administrators that a bind accepts.
+#[derive(Deserialize)]
+struct Administrators {
+    usernames: Vec<String>,
 }
 
 /// The desktop user that a setup or bind bound.
@@ -213,10 +242,28 @@ struct User {
     username: String,
 }
 
-/// The error reply of the REST API.
+/// The error reply of the REST API, and the data of a topic error of the
+/// event stream.
 #[derive(Deserialize)]
 struct ApiError {
     message: String,
+}
+
+/// The control event of the event stream: the topics it subscribed, as
+/// the server names them, and why it refused the others.
+#[derive(Deserialize)]
+struct StreamControl {
+    #[serde(default)]
+    subscribed: Vec<String>,
+    #[serde(default)]
+    errors: Vec<ApiError>,
+}
+
+/// A message of the event stream: a payload of one of its topics.
+#[derive(Deserialize)]
+struct TopicMessage<T> {
+    topic: String,
+    payload: T,
 }
 
 /// The API keys that the server lists.
@@ -251,7 +298,7 @@ impl Locator {
             Err(err) => Self {
                 desktop: PathBuf::new(),
                 run: PathBuf::new(),
-                profile: Mutex::new(Err(format!("Cannot find the Dagu Desktop folder: {err}"))),
+                profile: Mutex::new(Err(tf("error.desktopFolder", &[("err", &err)]))),
                 server: Mutex::default(),
             },
         }
@@ -272,6 +319,12 @@ impl Locator {
     pub(crate) fn set_profile(&self, id: &str) {
         *self.profile.lock().unwrap() = Ok(id.to_owned());
         *self.server.lock().unwrap() = None;
+    }
+
+    /// Returns the ID of the profile whose server the locator finds, or
+    /// None without one.
+    pub(crate) fn profile_id(&self) -> Option<String> {
+        self.profile.lock().unwrap().clone().ok()
     }
 
     /// Connects to the server and checks it. It fails while the server
@@ -313,6 +366,17 @@ impl Locator {
         self.profile.lock().unwrap().clone().map_err(Unavailable)
     }
 
+    /// Reports whether Dagu Desktop's service is starting Dagu, or stopping
+    /// it to start it again, and no attempt failed: a server that does not
+    /// answer meanwhile is no failure.
+    pub(crate) fn starting(&self) -> bool {
+        crate::service::status_in(&self.run).is_ok_and(|status| match status.state {
+            State::Starting => status.message.is_none(),
+            State::Stopping => true,
+            State::Stopped | State::Running | State::Failed => false,
+        })
+    }
+
     /// Checks the server and returns its report, with whether the socket
     /// accepts the desktop user, which the window needs to load the UI (RFC
     /// 033 §Port, discovery and readiness).
@@ -325,6 +389,12 @@ impl Locator {
             coordinator: server.coordinator,
             refused: call(&socket, "GET", &target, &[]).err(),
         })
+    }
+
+    /// Returns the path under which the server that a check accepts serves
+    /// the UI, empty for the root.
+    pub(super) fn base_path(&self) -> Result<String, Unavailable> {
+        self.reach().map(|(_, server, _)| server.base_path)
     }
 
     /// Returns the address a browser opens, of the server that a check
@@ -342,12 +412,12 @@ impl Locator {
             connection.api_path.trim_end_matches('/')
         );
         let (status, reply) = exchange(&connection.socket, "GET", &target, &[], true)
-            .map_err(|err| format!("Dagu did not answer: {err}"))?;
+            .map_err(|err| tf("socket.noAnswer", &[("err", &err)]))?;
         if status != 200 {
             return Err(api_message(&reply, status));
         }
-        let current: CurrentUser =
-            serde_json::from_slice(&reply).map_err(|err| format!("Dagu answered badly: {err}"))?;
+        let current: CurrentUser = serde_json::from_slice(&reply)
+            .map_err(|err| tf("socket.badAnswer", &[("err", &err)]))?;
         Ok(current.user.username)
     }
 
@@ -376,13 +446,36 @@ impl Locator {
             connection.api_path.trim_end_matches('/')
         );
         let (status, reply) = exchange(&connection.socket, "GET", &target, &[], true)
-            .map_err(|err| format!("Dagu did not answer: {err}"))?;
+            .map_err(|err| tf("socket.noAnswer", &[("err", &err)]))?;
         if status != 200 {
             return Err(api_message(&reply, status));
         }
-        let pause: SchedulerPause =
-            serde_json::from_slice(&reply).map_err(|err| format!("Dagu answered badly: {err}"))?;
+        let pause: SchedulerPause = serde_json::from_slice(&reply)
+            .map_err(|err| tf("socket.badAnswer", &[("err", &err)]))?;
         Ok(pause.paused)
+    }
+
+    /// Reads the run activity of the last 24 hours as the desktop user,
+    /// without the runs of service DAGs.
+    pub(crate) fn run_activity<T: DeserializeOwned>(&self) -> Result<T, String> {
+        let connection = self.connect().map_err(|err| err.0)?;
+        let target = format!(
+            "{}/{RUN_ACTIVITY}",
+            connection.api_path.trim_end_matches('/')
+        );
+        let (status, reply) = exchange_up_to(
+            &connection.socket,
+            "GET",
+            &target,
+            &[],
+            true,
+            MAX_ACTIVITY_SIZE,
+        )
+        .map_err(|err| tf("socket.noAnswer", &[("err", &err)]))?;
+        if status != 200 {
+            return Err(api_message(&reply, status));
+        }
+        serde_json::from_slice(&reply).map_err(|err| tf("socket.badAnswer", &[("err", &err)]))
     }
 
     /// Pauses or resumes the scheduler as the desktop user, which needs
@@ -402,25 +495,117 @@ impl Locator {
         call(&connection.socket, "POST", &target, &body)
     }
 
+    /// Follows topic on the event stream of the server of the profile
+    /// `profile` as the desktop user, and gives receive each payload of the
+    /// topic until receive returns false. It returns when the stream ends,
+    /// as when Dagu stops or restarts, or once the locator finds another
+    /// profile, and fails when the server refuses the stream or the topic,
+    /// or closes the topic.
+    pub(crate) fn follow<T: DeserializeOwned>(
+        &self,
+        topic: &str,
+        profile: &str,
+        mut receive: impl FnMut(T) -> bool,
+    ) -> Result<(), String> {
+        let followed = || self.profile_id().as_deref() == Some(profile);
+        if !followed() {
+            return Ok(());
+        }
+        let connection = self.connect().map_err(|err| err.0)?;
+        let socket = &connection.socket;
+        let target = format!(
+            "{}/{EVENT_STREAM}?topic={}&remoteNode=local",
+            connection.api_path.trim_end_matches('/'),
+            utf8_percent_encode(topic, NON_ALPHANUMERIC)
+        );
+        let unanswered = |err: io::Error| tf("socket.noAnswer", &[("err", &err)]);
+        let badly = |err: serde_json::Error| tf("socket.badAnswer", &[("err", &err)]);
+        socket
+            .set_read_timeout(Some(STREAM_TIMEOUT))
+            .map_err(unanswered)?;
+        socket
+            .set_write_timeout(Some(CHECK_TIMEOUT))
+            .map_err(unanswered)?;
+        let accept: &[(&str, &[u8])] = &[("Accept", b"text/event-stream")];
+        http::write_request(&mut &*socket, "GET", &target, accept, &[], true)
+            .map_err(unanswered)?;
+        let mut reader = BufReader::new(socket);
+        let head = http::read_head(&mut reader).map_err(unanswered)?;
+        let body = http::body(reader, &head, "GET").map_err(unanswered)?;
+        if head.status != 200 {
+            let reply = http::read_limited(body, MAX_ERROR_SIZE).map_err(unanswered)?;
+            return Err(api_message(&reply, head.status));
+        }
+        let mut parser = EventParser::default();
+        // The topic as the server names it, once the stream subscribed it.
+        let mut subscribed = None;
+        for line in BufReader::new(body).lines() {
+            let line = line.map_err(unanswered)?;
+            // The heartbeats of an idle server end the stream too.
+            if !followed() {
+                return Ok(());
+            }
+            let Some(StreamEvent::Event { name, data, .. }) = parser.line(&line) else {
+                continue;
+            };
+            match name.as_str() {
+                STREAM_CONTROL => {
+                    let control: StreamControl = serde_json::from_str(&data).map_err(badly)?;
+                    if let Some(error) = control.errors.into_iter().next() {
+                        return Err(error.message);
+                    }
+                    // The stream asked for the topic alone.
+                    subscribed = control.subscribed.into_iter().next();
+                    if subscribed.is_none() {
+                        return Err(format!("Dagu did not subscribe to {topic}"));
+                    }
+                }
+                TOPIC_MESSAGE => {
+                    let message: TopicMessage<T> = serde_json::from_str(&data).map_err(badly)?;
+                    if subscribed.as_ref() == Some(&message.topic) && !receive(message.payload) {
+                        return Ok(());
+                    }
+                }
+                TOPIC_ERROR => {
+                    let error: ApiError = serde_json::from_str(&data).map_err(badly)?;
+                    return Err(error.message);
+                }
+                // The heartbeats.
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Creates an API key named name for the MCP surface with role, as the
     /// desktop user, and returns its secret. It first deletes the keys of
-    /// that name, which earlier setups of the client made. Only the app
-    /// sends these requests; the window refuses them to pages.
+    /// that name, which earlier setups of the client made, and of the names
+    /// retired. Only the app sends these requests; the window refuses them
+    /// to pages.
     #[cfg(unix)]
-    pub(crate) fn create_mcp_key(&self, name: &str, role: &str) -> Result<String, String> {
+    pub(crate) fn create_mcp_key(
+        &self,
+        name: &str,
+        role: &str,
+        retired: &[&str],
+    ) -> Result<String, String> {
         let send = |method: &str, route: &str, body: &[u8]| -> Result<(u16, Vec<u8>), String> {
             let connection = self.connect().map_err(|err| err.0)?;
             let target = format!("{}/{route}", connection.api_path.trim_end_matches('/'));
             exchange(&connection.socket, method, &target, body, true)
-                .map_err(|err| format!("Dagu did not answer: {err}"))
+                .map_err(|err| tf("socket.noAnswer", &[("err", &err)]))
         };
-        let badly = |err: serde_json::Error| format!("Dagu answered badly: {err}");
+        let badly = |err: serde_json::Error| tf("socket.badAnswer", &[("err", &err)]);
         let (status, reply) = send("GET", API_KEYS, &[])?;
         if status != 200 {
             return Err(api_message(&reply, status));
         }
         let keys: ApiKeys = serde_json::from_slice(&reply).map_err(badly)?;
-        for key in keys.api_keys.iter().filter(|key| key.name == name) {
+        for key in keys
+            .api_keys
+            .iter()
+            .filter(|key| key.name == name || retired.contains(&key.name.as_str()))
+        {
             if !is_route_id(&key.id) {
                 return Err("Dagu listed an API key with an invalid ID.".to_owned());
             }
@@ -468,7 +653,7 @@ impl Locator {
         }))
         .map_err(|err| unanswered(err.to_string()))?;
         let (status, reply) = exchange(&connection.socket, "POST", &target, &body, true)
-            .map_err(|err| unanswered(format!("Dagu did not answer: {err}")))?;
+            .map_err(|err| unanswered(tf("socket.noAnswer", &[("err", &err)])))?;
         if status != 200 {
             return Err(Refusal {
                 status,
@@ -476,7 +661,26 @@ impl Locator {
             });
         }
         serde_json::from_slice(&reply)
-            .map_err(|err| unanswered(format!("Dagu answered badly: {err}")))
+            .map_err(|err| unanswered(tf("socket.badAnswer", &[("err", &err)])))
+    }
+
+    /// Returns the usernames of the administrators that a bind accepts, or
+    /// why the server does not name them, as a server of an earlier version
+    /// does not.
+    pub(crate) fn desktop_administrators(&self) -> Result<Vec<String>, String> {
+        let connection = self.connect().map_err(|err| err.0)?;
+        let target = format!(
+            "{}/desktop/administrators",
+            connection.api_path.trim_end_matches('/')
+        );
+        let (status, reply) = exchange(&connection.socket, "GET", &target, &[], true)
+            .map_err(|err| tf("socket.noAnswer", &[("err", &err)]))?;
+        if status != 200 {
+            return Err(api_message(&reply, status));
+        }
+        serde_json::from_slice::<Administrators>(&reply)
+            .map(|administrators| administrators.usernames)
+            .map_err(|err| tf("socket.badAnswer", &[("err", &err)]))
     }
 
     /// Returns a checked connection to the server, with the server and its
@@ -648,7 +852,7 @@ fn check(
 /// and returns Ok when the server answers 200, else the server's message.
 fn call(socket: &Socket, method: &str, target: &str, body: &[u8]) -> Result<(), String> {
     let (status, reply) = exchange(socket, method, target, body, false)
-        .map_err(|err| format!("Dagu did not answer: {err}"))?;
+        .map_err(|err| tf("socket.noAnswer", &[("err", &err)]))?;
     if status == 200 {
         return Ok(());
     }
@@ -668,7 +872,7 @@ fn is_route_id(id: &str) -> bool {
 pub(super) fn api_message(reply: &[u8], status: u16) -> String {
     serde_json::from_slice::<ApiError>(reply)
         .map(|err| err.message)
-        .unwrap_or_else(|_| format!("Dagu answered {status}"))
+        .unwrap_or_else(|_| tf("socket.answered", &[("status", &status)]))
 }
 
 /// Sends a request on socket, and returns the status of the reply, with
@@ -680,6 +884,18 @@ fn exchange(
     body: &[u8],
     ok_body: bool,
 ) -> io::Result<(u16, Vec<u8>)> {
+    exchange_up_to(socket, method, target, body, ok_body, MAX_ERROR_SIZE)
+}
+
+/// Is exchange for a reply of at most limit bytes.
+fn exchange_up_to(
+    socket: &Socket,
+    method: &str,
+    target: &str,
+    body: &[u8],
+    ok_body: bool,
+    limit: u64,
+) -> io::Result<(u16, Vec<u8>)> {
     socket.set_read_timeout(Some(CHECK_TIMEOUT))?;
     socket.set_write_timeout(Some(CHECK_TIMEOUT))?;
     let json: &[(&str, &[u8])] = &[("Content-Type", b"application/json")];
@@ -690,7 +906,7 @@ fn exchange(
     if head.status == 200 && !ok_body {
         return Ok((head.status, Vec::new()));
     }
-    let reply = http::read_limited(http::body(reader, &head, method)?, MAX_ERROR_SIZE)?;
+    let reply = http::read_limited(http::body(reader, &head, method)?, limit)?;
     Ok((head.status, reply))
 }
 
@@ -703,7 +919,7 @@ fn read_profile(path: &Path) -> Result<String, String> {
             path.display()
         )
     };
-    let no_profile = || "Dagu Desktop has no Dagu profile yet.".to_owned();
+    let no_profile = || t("socket.noProfile").to_owned();
     let data = match fs::read(path) {
         Ok(data) => data,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Err(no_profile()),
@@ -957,6 +1173,97 @@ mod tests {
 
         assert!(locator.verify().unwrap().migrating());
         assert_eq!(locator.connect().err().unwrap().0, UPDATING);
+    }
+
+    fn topic_stream(_: &testing::Received) -> Vec<u8> {
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n\
+        event: control\ndata: {\"sessionID\": \"s\", \"subscribed\": [\"t:1\"]}\n\n\
+        : heartbeat\n\n\
+        id: 1\nevent: message\ndata: {\"topic\": \"other:1\", \"payload\": 0}\n\n\
+        id: 2\nevent: message\ndata: {\"topic\": \"t:1\", \"payload\": 1}\n\n\
+        id: 3\nevent: message\ndata: {\"topic\": \"t:1\", \"payload\": 2}\n\n\
+        event: topic_error\ndata: {\"topic\": \"t:1\", \"code\": \"forbidden\", \"message\": \"No access\"}\n\n"
+            .to_vec()
+    }
+
+    fn refused_topic(_: &testing::Received) -> Vec<u8> {
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n\
+        event: control\ndata: {\"sessionID\": \"s\", \"subscribed\": [], \"errors\": [{\"topic\": \"t:1\", \"code\": \"invalid_namespace\", \"message\": \"Namespaces are unavailable\"}]}\n\n\
+        : heartbeat\n\n"
+            .to_vec()
+    }
+
+    #[test]
+    fn follow_reads_the_payloads_of_a_topic() {
+        let desktop = Desktop::new(PROFILE, topic_stream);
+        let locator = desktop.locator();
+        let mut payloads = Vec::new();
+
+        let err = locator
+            .follow("t:1", PROFILE, |payload: u32| {
+                payloads.push(payload);
+                true
+            })
+            .unwrap_err();
+
+        assert_eq!(payloads, [1, 2]);
+        assert_eq!(err, "No access");
+        let request = desktop.received.recv().unwrap();
+        assert!(
+            request
+                .head
+                .starts_with("GET /api/v1/events/stream?topic=t%3A1&remoteNode=local "),
+            "{}",
+            request.head
+        );
+        payloads.clear();
+        let stopped = locator.follow("t:1", PROFILE, |payload: u32| {
+            payloads.push(payload);
+            false
+        });
+        assert_eq!(stopped, Ok(()));
+        assert_eq!(payloads, [1]);
+
+        // The stream of a profile ends once the locator finds another one.
+        payloads.clear();
+        let other = "0".repeat(PROFILE_ID_LENGTH);
+        let switched = locator.follow("t:1", PROFILE, |payload: u32| {
+            payloads.push(payload);
+            locator.set_profile(&other);
+            true
+        });
+        assert_eq!(switched, Ok(()));
+        assert_eq!(payloads, [1]);
+        assert_eq!(locator.follow("t:1", PROFILE, |_: u32| true), Ok(()));
+
+        // A stream that refuses the topic fails at once, rather than
+        // waiting on its heartbeats.
+        let refused = Desktop::new(PROFILE, refused_topic);
+        let err = refused
+            .locator()
+            .follow("t:1", PROFILE, |_: u32| true)
+            .unwrap_err();
+        assert_eq!(err, "Namespaces are unavailable");
+    }
+
+    #[test]
+    fn pause_and_resume_scheduled_runs() {
+        let desktop = Desktop::new(PROFILE, ok);
+        let locator = desktop.locator();
+        for paused in [true, false] {
+            locator.set_scheduler_paused(paused).unwrap();
+            let request = desktop.received.recv().unwrap();
+            assert!(
+                request
+                    .head
+                    .starts_with("POST /api/v1/services/scheduler/pause ")
+            );
+            let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+            assert_eq!(body["paused"], paused);
+            if paused {
+                assert_eq!(body["reason"], "Paused from Dagu Desktop");
+            }
+        }
     }
 
     #[test]

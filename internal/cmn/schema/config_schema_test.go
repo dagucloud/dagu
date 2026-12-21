@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package schema
@@ -63,6 +63,12 @@ check_updates: true
 			name: "CheckUpdatesFalse",
 			spec: `
 check_updates: false
+`,
+		},
+		{
+			name: "ConnectionsOff",
+			spec: `
+experimental_connections: false
 `,
 		},
 	}
@@ -178,37 +184,6 @@ func TestConfigSchemaWorkerLabels(t *testing.T) {
 	require.Error(t, resolved.Validate(mustParseYAMLDocument(t, "worker:\n  labels:\n    zone: [a, b]\n")))
 }
 
-// The schema accepts the block sandbox that the loader accepts, and refuses
-// what stops the loader (Spec 103, "The restricted user").
-func TestConfigSchemaSandbox(t *testing.T) {
-	t.Parallel()
-
-	resolved := mustResolveConfigSchema(t)
-	for _, doc := range []string{
-		"sandbox:\n  mode: user\n  uid: 10001\n  gid: 10001\n",
-		"sandbox:\n  mode: off\n",
-		"sandbox: {}\n",
-	} {
-		require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, doc)), doc)
-	}
-	for _, doc := range []string{
-		"sandbox:\n  mode: user\n",
-		"sandbox:\n  mode: user\n  uid: 10001\n",
-		"sandbox:\n  mode: user\n  gid: 10001\n",
-		"sandbox:\n  uid: 10001\n  gid: 10001\n",
-		"sandbox:\n  mode: user\n  uid: 0\n  gid: 10001\n",
-		"sandbox:\n  mode: user\n  uid: 4294967295\n  gid: 10001\n",
-		"sandbox:\n  mode: user\n  uid: \"10001\"\n  gid: 10001\n",
-		"sandbox:\n  mode: maybe\n",
-		"sandbox:\n  mode: off\n  uid: 10001\n",
-		"sandbox:\n  mode: off\n  gid: 10001\n",
-		"sandbox:\n  mode: off\n  uid: 10001\n  gid: 10001\n",
-		"sandbox:\n  mode: user\n  uid: 10001\n  gid: 10001\n  groups: [1]\n",
-	} {
-		require.Error(t, resolved.Validate(mustParseYAMLDocument(t, doc)), doc)
-	}
-}
-
 func TestConfigSchemaSecretFiles(t *testing.T) {
 	t.Parallel()
 
@@ -225,6 +200,12 @@ auth:
     initial_admin:
       username: admin
       password_file: /run/secrets/admin-password
+    service_accounts:
+      - name: orqlet-a2a
+        description: Orqlet A2A client
+        role: operator
+        allowed_surfaces: [a2a]
+        api_key_file: /run/secrets/orqlet-a2a-key
 remote_nodes:
   - name: other
     api_base_url: https://other.example.com/api/v1
@@ -607,6 +588,125 @@ auth:
   proxy:
     enabled: false
     unexpected: true
+`,
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			doc := mustParseYAMLDocument(t, tt.spec)
+			err := resolved.Validate(doc)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestConfigSchemaNamespaces(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveConfigSchema(t)
+	tests := []struct {
+		name    string
+		spec    string
+		wantErr bool
+	}{
+		{
+			name: "Valid",
+			spec: `
+experimental_namespaces: true
+paths:
+  namespaces_dir: /srv/dagu/namespaces
+auth:
+  mode: builtin
+  oidc:
+    role_mapping:
+      namespace_mappings:
+        sre-team:
+          - namespace: payments
+            role: operator
+          - namespace: default
+            role: viewer
+      default_namespace_access: none
+  proxy:
+    enabled: true
+    headers:
+      user: X-Auth-Request-User
+      groups: X-Auth-Request-Groups
+    role_mapping:
+      require_mapping: true
+      namespace_mappings:
+        developers:
+          - namespace: payments
+            role: developer
+      default_namespace_access: all
+`,
+		},
+		{
+			name: "AdminGrant",
+			spec: `
+auth:
+  oidc:
+    role_mapping:
+      namespace_mappings:
+        sre-team:
+          - namespace: payments
+            role: admin
+      default_namespace_access: none
+`,
+			wantErr: true,
+		},
+		{
+			// OIDC needs the access of a user whom no namespace mapping
+			// matches once it has namespace mappings.
+			name: "OIDCMappingsWithoutDefaultAccess",
+			spec: `
+auth:
+  oidc:
+    role_mapping:
+      namespace_mappings:
+        sre-team:
+          - namespace: payments
+            role: operator
+`,
+			wantErr: true,
+		},
+		{
+			// default_workspace_access gives that access while namespaces
+			// are on too.
+			name: "OIDCMappingsWithWorkspaceDefaultAccess",
+			spec: `
+auth:
+  oidc:
+    role_mapping:
+      namespace_mappings:
+        sre-team:
+          - namespace: payments
+            role: operator
+      default_workspace_access: none
+`,
+		},
+		{
+			// The proxy reads the groups of a namespace mapping from its
+			// groups header, as it does for the other mappings.
+			name: "ProxyMappingsWithoutGroupsHeader",
+			spec: `
+auth:
+  mode: builtin
+  proxy:
+    enabled: true
+    headers:
+      user: X-Auth-Request-User
+    role_mapping:
+      namespace_mappings:
+        developers:
+          - namespace: payments
+            role: developer
 `,
 			wantErr: true,
 		},

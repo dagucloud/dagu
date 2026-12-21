@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Updates of the app (RFC 033 §Updates). The DMG, Windows and AppImage
@@ -8,6 +8,7 @@
 //! at start, daily, and on Check for Updates
 //!   feed: latest.json + latest.json.sig --verify--> release for this app
 //!   payload --download, check signature and SHA-256--> Desktop folder/update
+//!   ready --> notification, or on Check for Updates a dialog
 //! Restart to Update --> install the payload, restart
 //! ```
 //!
@@ -27,6 +28,8 @@ use semver::Version;
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
+use crate::i18n::{t, tf};
+use crate::notify::{self, Action, Notice, Target};
 use crate::{service, tray, window};
 
 /// The updater key, which release builds pin. Without it the app does not
@@ -46,6 +49,9 @@ const FEED_TIMEOUT: Duration = Duration::from_secs(30);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// The folder in the Desktop folder that holds the downloaded payload.
 const PAYLOADS: &str = "updates";
+/// The kind of the notice that an update is ready, which is also the key
+/// of its switch in Settings.
+pub(crate) const NOTICE_KIND: &str = "update";
 /// The file in the app's folder that names the package manager that
 /// installed it.
 #[cfg(target_os = "linux")]
@@ -131,6 +137,12 @@ pub(crate) fn offer(app: &AppHandle) -> Offer {
     }
 }
 
+/// Reports whether the app tells of its updates, which only an app that
+/// checks for them does.
+pub(crate) fn notifies() -> bool {
+    own_offer() == Offer::Check
+}
+
 /// Returns why the last check failed, which the tray shows.
 pub(crate) fn failure(app: &AppHandle) -> Option<String> {
     app.state::<Updates>()
@@ -143,6 +155,39 @@ pub(crate) fn failure(app: &AppHandle) -> Option<String> {
 /// Checks for an update at once, and tells the user what it found.
 pub(crate) fn check_now(app: &AppHandle) {
     let _ = app.state::<Updates>().checks.send(true);
+}
+
+/// Asks whether to restart with the downloaded update, as a click on its
+/// notice does. With none downloaded, as after the app restarted since the
+/// notice, it checks for one, which asks once it finds one. An app that
+/// does not check does what the update item of the menu does.
+pub(crate) fn ask_to_restart(app: &AppHandle) {
+    match offer(app) {
+        Offer::Restart(version) => confirm_restart(app, &version),
+        Offer::Check => check_now(app),
+        Offer::Releases | Offer::PackageManager(_) => update_now(app),
+    }
+}
+
+/// Does what the update item of the menu does, on a thread of its own as
+/// from the menu, since an install reads and checks the payload first.
+pub(crate) fn update_now(app: &AppHandle) {
+    let app = app.clone();
+    thread::spawn(move || tray::update_app(app));
+}
+
+/// Asks the user to confirm a restart with the downloaded update of
+/// version.
+fn confirm_restart(app: &AppHandle, version: &str) {
+    let restart = t("notify.restartToUpdate");
+    let buttons = MessageButtons::OkCancelCustom(restart.to_owned(), t("dialog.later").to_owned());
+    let message = tf("update.restartQuestion", &[("version", &version)]);
+    let restarting = app.clone();
+    window::ask(app, message, buttons, move |answer| {
+        if window::chose(&answer, restart) {
+            update_now(&restarting);
+        }
+    });
 }
 
 /// Installs the downloaded update and restarts the app with it. An update
@@ -165,14 +210,12 @@ pub(crate) fn restart(app: &AppHandle) -> Result<(), String> {
         return Ok(());
     };
     tray::poll_now(app);
-    let payload = std::fs::read(&ready.payload)
-        .map_err(|err| format!("Cannot read the downloaded update: {err}"))?;
+    let payload =
+        std::fs::read(&ready.payload).map_err(|err| tf("update.cannotRead", &[("err", &err)]))?;
     // The file may have changed since the download: install only the
     // payload that the signed manifest names.
     if !ready.release.holds(&payload) {
-        return Err(
-            "The downloaded update changed. Check for Updates downloads it again.".to_owned(),
-        );
+        return Err(t("update.changed").to_owned());
     }
     #[cfg(target_os = "linux")]
     if let Some(copy) = service::systemd::install_update(&payload, &ready.update.version)? {
@@ -182,7 +225,7 @@ pub(crate) fn restart(app: &AppHandle) -> Result<(), String> {
     ready
         .update
         .install(payload)
-        .map_err(|err| format!("Cannot install the update: {err}"))?;
+        .map_err(|err| tf("update.cannotInstall", &[("err", &err)]))?;
     app.restart()
 }
 
@@ -199,7 +242,7 @@ fn restart_from(app: &AppHandle, image: PathBuf) -> Result<(), String> {
         restarting.cleanup_before_exit();
         tauri::process::restart(&env)
     })
-    .map_err(|err| format!("Cannot restart Dagu Desktop: {err}"))?;
+    .map_err(|err| tf("update.cannotRestart", &[("err", &err)]))?;
     // As with AppHandle::restart, the caller's guard holds until the exit.
     loop {
         thread::park();
@@ -229,22 +272,29 @@ fn package_manager() -> Option<String> {
 }
 
 /// Checks at once, then every CHECK_EVERY and when asked, until the app
-/// exits.
+/// exits. A check the user asked for, also while it ran, tells what it
+/// found in a dialog; another tells of a new download in a notice.
 fn run_checker(app: &AppHandle, public_key: &str, requests: &Receiver<bool>) {
     let mut asked = false;
     loop {
         let checked = check(app, public_key);
+        // A request made during the check takes its result.
+        for request in requests.try_iter() {
+            asked |= request;
+        }
         if asked {
-            let told = match (&checked, offer(app)) {
-                (Err(err), _) => err.clone(),
-                (Ok(()), Offer::Restart(version)) => {
-                    format!(
-                        "Dagu Desktop {version} is ready. Choose Restart to Update in the menu."
-                    )
+            match (&checked, offer(app)) {
+                (Err(err), _) => window::ask(app, err.clone(), MessageButtons::Ok, |_| {}),
+                (Ok(_), Offer::Restart(version)) => confirm_restart(app, &version),
+                (Ok(_), _) => {
+                    let told = t("update.upToDate").to_owned();
+                    window::ask(app, told, MessageButtons::Ok, |_| {});
                 }
-                (Ok(()), _) => "Dagu Desktop is up to date.".to_owned(),
-            };
-            window::ask(app, told, MessageButtons::Ok, |_| {});
+            }
+        } else if let Ok(Some(version)) = &checked
+            && notify::notified(NOTICE_KIND)
+        {
+            notify::post(&ready_notice(version));
         }
         let updates = app.state::<Updates>();
         *updates
@@ -261,14 +311,13 @@ fn run_checker(app: &AppHandle, public_key: &str, requests: &Receiver<bool>) {
 }
 
 /// Downloads the update that the feed offers when it is newer than the app
-/// and than the update that is ready.
-fn check(app: &AppHandle, public_key: &str) -> Result<(), String> {
+/// and than the update that is ready, and returns its version.
+fn check(app: &AppHandle, public_key: &str) -> Result<Option<String>, String> {
     let updates = app.state::<Updates>();
-    let target =
-        tauri_plugin_updater::target().ok_or("Updates are not offered for this system.")?;
+    let target = tauri_plugin_updater::target().ok_or(t("update.notOffered"))?;
     let channel = CHANNEL.unwrap_or(DEFAULT_CHANNEL);
     let mut current = Version::parse(&app.package_info().version.to_string())
-        .map_err(|err| format!("The app's version is invalid: {err}"))?;
+        .map_err(|err| tf("update.invalidVersion", &[("err", &err)]))?;
     let ready_version = updates
         .ready
         .lock()
@@ -282,35 +331,29 @@ fn check(app: &AppHandle, public_key: &str) -> Result<(), String> {
         let signature = fetch(&format!("{feed}.sig")).await?;
         Ok::<_, String>((data, signature))
     })?;
-    let signature = String::from_utf8(signature)
-        .map_err(|_| "The update's signature is invalid.".to_owned())?;
+    let signature =
+        String::from_utf8(signature).map_err(|_| t("update.invalidSignature").to_owned())?;
     let Some(release) =
         manifest::verify(&data, &signature, public_key, channel, &target, &current)?
     else {
-        return Ok(());
+        return Ok(None);
     };
-    let mut update = app
-        .updater_builder()
-        .pubkey(public_key)
-        .target(&target)
-        .build()
-        .and_then(|updater| updater.restore_update(release.manifest.clone()))
-        .map_err(|err| format!("Cannot prepare the update: {err}"))?
-        .ok_or("The update is not newer than this app.")?;
+    let mut update = prepare(app, public_key, &target, &feed, &release)?;
     update.timeout = Some(DOWNLOAD_TIMEOUT);
     let payload = tauri::async_runtime::block_on(update.download(|_, _| {}, || {}))
-        .map_err(|err| format!("Cannot download the update: {err}"))?;
+        .map_err(|err| tf("update.cannotDownload", &[("err", &err)]))?;
     // The download checked the payload's signature; the hash ties it to the
     // manifest, which names the release's channels.
     if !release.holds(&payload) {
-        return Err("The downloaded update does not match its manifest.".to_owned());
+        return Err(t("update.mismatch").to_owned());
     }
     let path = service::desktop_folder()
-        .map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?
+        .map_err(|err| tf("error.desktopFolder", &[("err", &err)]))?
         .join(PAYLOADS)
         .join(&update.version);
     service::write_private(&path, &payload)
-        .map_err(|err| format!("Cannot keep the downloaded update: {err}"))?;
+        .map_err(|err| tf("update.cannotKeep", &[("err", &err)]))?;
+    let version = update.version.clone();
     let replaced = updates
         .ready
         .lock()
@@ -323,7 +366,42 @@ fn check(app: &AppHandle, public_key: &str) -> Result<(), String> {
     if let Some(replaced) = replaced {
         let _ = std::fs::remove_file(replaced.payload);
     }
-    Ok(())
+    Ok(Some(version))
+}
+
+/// Returns the notice that the update of version is ready: its button
+/// restarts with it, and a click asks first.
+fn ready_notice(version: &str) -> Notice {
+    Notice {
+        kind: NOTICE_KIND,
+        title: tf("notice.updateReady", &[("version", &version)]),
+        body: t("notice.updateReadyBody").to_owned(),
+        target: Target::Update,
+        actions: vec![Action::RestartToUpdate],
+    }
+}
+
+/// Returns the update to release, which the app verified from the manifest
+/// at feed.
+fn prepare<R: Runtime>(
+    app: &AppHandle<R>,
+    public_key: &str,
+    target: &str,
+    feed: &str,
+    release: &manifest::Release,
+) -> Result<Update, String> {
+    let failed = |err: &dyn std::fmt::Display| tf("update.cannotPrepare", &[("err", err)]);
+    // The updater refuses to build without an endpoint, though it reads only
+    // the manifest it is handed: name the feed that manifest came from.
+    let feed = feed.parse().map_err(|err| failed(&err))?;
+    app.updater_builder()
+        .pubkey(public_key)
+        .target(target)
+        .endpoints(vec![feed])
+        .and_then(|builder| builder.build())
+        .and_then(|updater| updater.restore_update(release.manifest.clone()))
+        .map_err(|err| failed(&err))?
+        .ok_or_else(|| t("update.notNewer").to_owned())
 }
 
 /// Returns the body of url.
@@ -334,7 +412,7 @@ async fn fetch(url: &str) -> Result<Vec<u8>, String> {
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
-    let failed = |err: reqwest::Error| format!("Cannot check for updates: {err}");
+    let failed = |err: reqwest::Error| tf("update.cannotCheck", &[("err", &err)]);
     let client = reqwest::Client::builder()
         .timeout(FEED_TIMEOUT)
         .build()
@@ -347,4 +425,63 @@ async fn fetch(url: &str) -> Result<Vec<u8>, String> {
 /// Makes the app's update plugin available to builder.
 pub(crate) fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R, tauri_plugin_updater::Config> {
     tauri_plugin_updater::Builder::new().build()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::manifest::testing::{Signer, sha256};
+    use super::*;
+
+    const TARGET: &str = "darwin-aarch64";
+    const FEED_URL: &str = "https://example.com/desktop-stable/latest.json";
+    const PAYLOAD_URL: &str = "https://example.com/app.tar.gz";
+
+    // The app fetches and verifies the manifest itself, so the updater
+    // must accept the verified release without fetching anything.
+    #[test]
+    fn prepare_offers_the_verified_release() {
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context
+            .config_mut()
+            .plugins
+            .0
+            .insert("updater".into(), serde_json::json!({"pubkey": ""}));
+        let app = tauri::test::mock_builder()
+            .plugin(plugin())
+            .build(context)
+            .unwrap();
+        let signer = Signer::new();
+        let data = serde_json::to_vec(&serde_json::json!({
+            "version": "2.26.0",
+            "channels": ["stable"],
+            "platforms": {TARGET: {
+                "url": PAYLOAD_URL,
+                "signature": "payload-signature",
+                "sha256": sha256(b"app"),
+            }},
+        }))
+        .unwrap();
+        let release = manifest::verify(
+            &data,
+            &signer.sign(&data),
+            &signer.public_key(),
+            "stable",
+            TARGET,
+            &Version::new(2, 25, 0),
+        )
+        .unwrap()
+        .unwrap();
+
+        let update = prepare(
+            app.handle(),
+            &signer.public_key(),
+            TARGET,
+            FEED_URL,
+            &release,
+        )
+        .unwrap();
+
+        assert_eq!(update.version, "2.26.0");
+        assert_eq!(update.download_url.as_str(), PAYLOAD_URL);
+    }
 }

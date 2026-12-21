@@ -1,12 +1,9 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
 
 import (
-	"os"
-
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
@@ -33,7 +30,7 @@ func (p runPlacement) dispatched() bool {
 // run that a Dagu process launched after placing it runs on this host. A
 // run the rules dispatch fails when it cannot be dispatched.
 func placeRun(ctx *Context, dag *ir.DAG, targetNodes []string, admitted string) (runPlacement, error) {
-	if ctx.runPlaced {
+	if ctx.launch.runPlaced {
 		return runPlacement{}, nil
 	}
 	worker, client, err := boundWorker(ctx, dag, targetNodes, admitted)
@@ -52,13 +49,4 @@ func placeRun(ctx *Context, dag *ir.DAG, targetNodes []string, admitted string) 
 		return runPlacement{}, dispatch.ErrBuildRequiresLocal
 	}
 	return runPlacement{client: client, worker: worker}, nil
-}
-
-// claimRunPlaced reports whether a Dagu process launched this command for a
-// run it placed on this host, and removes the marker from the environment so
-// the run's steps, and the commands they start, place their own runs.
-func claimRunPlaced() bool {
-	placed := os.Getenv(runenv.EnvKeyRunPlaced) != ""
-	_ = os.Unsetenv(runenv.EnvKeyRunPlaced)
-	return placed
 }

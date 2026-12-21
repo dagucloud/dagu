@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package subflow_test
@@ -236,15 +236,15 @@ func TestLocalRejectsTargetWorker(t *testing.T) {
 	assert.False(t, runner.ShouldRun(context.Background(), req))
 }
 
-// A child of a run of a project other than the default one goes to a
-// worker as any other child does, and waits in its parent's project's
+// A child of a run of a namespace other than the default one goes to a
+// worker as any other child does, and waits in its parent's namespace's
 // queues.
-func TestRouterRoutesOfOtherProjects(t *testing.T) {
+func TestRouterRoutesOfOtherNamespaces(t *testing.T) {
 	t.Parallel()
 
-	inProject := func(name string) context.Context {
+	inNamespace := func(name string) context.Context {
 		return runtime.NewContext(context.Background(), &ir.DAG{Name: "parent"}, "parent-run", "",
-			runtime.WithProject(name))
+			runtime.WithNamespace(name))
 	}
 	dispatcher := &mockDispatcher{statuses: []*dispatch.DAGRunStatusResult{
 		{Found: false},
@@ -253,18 +253,18 @@ func TestRouterRoutesOfOtherProjects(t *testing.T) {
 	distributed := newFastRunner(dispatcher)
 	local := &stubEnqueuer{stubRunner: &stubRunner{shouldRun: true, result: &ir.RunStatus{Status: ir.Succeeded}}}
 
-	got, err := subflow.NewRouter(distributed, local).Run(inProject("weather"), validSubWorkflowRequest())
+	got, err := subflow.NewRouter(distributed, local).Run(inNamespace("weather"), validSubWorkflowRequest())
 	require.NoError(t, err)
 	assert.Equal(t, ir.Succeeded, got.Status)
 	assert.Len(t, dispatcher.dispatches, 1)
 
 	enqueue := executor.EnqueueRequest{DAG: &ir.DAG{Name: "child"}, RootDAGRun: ir.NewDAGRunRef("root", "root-run"), RunID: "child-run"}
-	projects := []string{"weather", "default", ""}
-	for _, name := range projects {
-		_, err = subflow.NewRouter(local).Enqueue(inProject(name), enqueue)
+	namespaces := []string{"weather", "default", ""}
+	for _, name := range namespaces {
+		_, err = subflow.NewRouter(local).Enqueue(inNamespace(name), enqueue)
 		require.NoError(t, err, name)
 	}
-	assert.Equal(t, projects, local.projects, "each child is queued in its parent's project")
+	assert.Equal(t, namespaces, local.namespaces, "each child is queued in its parent's namespace")
 }
 
 func validSubWorkflowRequest() executor.SubWorkflowRequest {
@@ -290,14 +290,14 @@ type stubRunner struct {
 type stubEnqueuer struct {
 	*stubRunner
 	enqueueCount int
-	// projects holds the project of the run each enqueue came from.
-	projects []string
+	// namespaces holds the namespace of the run each enqueue came from.
+	namespaces []string
 }
 
 func (r *stubEnqueuer) Enqueue(ctx context.Context, _ executor.EnqueueRequest) (executor.EnqueueResult, error) {
 	r.enqueueCount++
 	rCtx, _ := runctx.LookupContext(ctx)
-	r.projects = append(r.projects, rCtx.Project)
+	r.namespaces = append(r.namespaces, rCtx.Namespace)
 	return executor.EnqueueResult{Status: ir.Queued}, nil
 }
 

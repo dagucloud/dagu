@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package stepmock runs scripted results in place of step actions, so that a
@@ -370,4 +370,35 @@ func (e *mockExecutor) Run(context.Context) error {
 	}
 	e.outputs = result.Outputs
 	return nil
+}
+
+// Child is the script of a real child DAG that one calling step runs: the
+// scripted steps and handlers of the child, kept for the whole case.
+type Child struct {
+	Set *Set
+	// KeepWaits names the child's steps that run for real. HasRealSteps
+	// reports a real child step or handler.
+	KeepWaits    []string
+	HasRealSteps bool
+}
+
+// Children holds the Child of each calling step by step name.
+type Children map[string]Child
+
+type childrenKey struct{}
+
+// WithChildren returns ctx carrying children.
+func WithChildren(ctx context.Context, children Children) context.Context {
+	return context.WithValue(ctx, childrenKey{}, children)
+}
+
+// ChildFor returns the Child of the calling step, when ctx carries children
+// that hold one.
+func ChildFor(ctx context.Context, step string) (Child, bool) {
+	children, ok := ctx.Value(childrenKey{}).(Children)
+	if !ok {
+		return Child{}, false
+	}
+	child, ok := children[step]
+	return child, ok
 }

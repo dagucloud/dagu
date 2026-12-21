@@ -18,7 +18,7 @@ import {
 } from '@/components/ui/table';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useAuth, useIsAdmin } from '@/contexts/AuthContext';
-import { RoleBadge } from '@/components/project/RoleBadge';
+import { RoleBadge } from '@/components/namespace/RoleBadge';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useHasFeature } from '@/hooks/useLicense';
@@ -241,17 +241,15 @@ export default function UsersPage() {
             <I18nText text={'Manage user accounts and their roles'} />
           </p>
         </div>
-        {hasRbac && (
-          <Button
-            onClick={() => setShowCreateModal(true)}
-            size="sm"
-            variant="primary"
-            className="h-8"
-          >
-            <UserPlus className="h-4 w-4 mr-1.5" />
-            <I18nText text={'Add user'} />
-          </Button>
-        )}
+        <Button
+          onClick={() => setShowCreateModal(true)}
+          size="sm"
+          variant="primary"
+          className="h-8"
+        >
+          <UserPlus className="h-4 w-4 mr-1.5" />
+          <I18nText text={'Add user'} />
+        </Button>
       </div>
 
       {error && (
@@ -264,7 +262,7 @@ export default function UsersPage() {
         <div className="space-y-2">
           <LicenseFeaturePrompt feature="rbac" inline />
           <p className="text-xs text-muted-foreground">
-            <I18nText text="Password reset remains available to administrators." />
+            <I18nText text="Without a license, every user you add is an admin." />
           </p>
         </div>
       )}
@@ -377,14 +375,10 @@ export default function UsersPage() {
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        {hasRbac && (
-                          <DropdownMenuItem
-                            onClick={() => setEditingUser(user)}
-                          >
-                            <Pencil className="h-4 w-4 mr-2" />
-                            <I18nText text={'Edit'} />
-                          </DropdownMenuItem>
-                        )}
+                        <DropdownMenuItem onClick={() => setEditingUser(user)}>
+                          <Pencil className="h-4 w-4 mr-2" />
+                          <I18nText text={'Edit'} />
+                        </DropdownMenuItem>
                         {isAdmin && canUsePassword(user) && (
                           <DropdownMenuItem
                             onClick={() => setResetPasswordUser(user)}
@@ -393,7 +387,7 @@ export default function UsersPage() {
                             <I18nText text={'Reset password'} />
                           </DropdownMenuItem>
                         )}
-                        {hasRbac && isAdmin && user.id !== currentUser?.id && (
+                        {isAdmin && user.id !== currentUser?.id && (
                           <DropdownMenuItem
                             onClick={() => handleToggleDisabled(user)}
                           >
@@ -410,16 +404,14 @@ export default function UsersPage() {
                             )}
                           </DropdownMenuItem>
                         )}
-                        {hasRbac && (
-                          <DropdownMenuItem
-                            onClick={() => setDeletingUser(user)}
-                            className="text-destructive"
-                            disabled={user.id === currentUser?.id}
-                          >
-                            <Trash2 className="h-4 w-4 mr-2" />
-                            <I18nText text={'Delete'} />
-                          </DropdownMenuItem>
-                        )}
+                        <DropdownMenuItem
+                          onClick={() => setDeletingUser(user)}
+                          className="text-destructive"
+                          disabled={user.id === currentUser?.id}
+                        >
+                          <Trash2 className="h-4 w-4 mr-2" />
+                          <I18nText text={'Delete'} />
+                        </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </TableCell>

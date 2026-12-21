@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, waitFor } from '@testing-library/react';
@@ -787,6 +787,7 @@ describe('useWorkspaceRun, waiting', () => {
     expect(view.result.current.value.waiting).toEqual({
       approvals: 1,
       humanTasks: 1,
+      chats: 0,
       agent: 1,
       firstWaitingStep: 'agent',
     });

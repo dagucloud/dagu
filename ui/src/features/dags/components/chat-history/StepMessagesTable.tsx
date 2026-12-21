@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { ChatMessageRole } from '@/api/v1/schema';
@@ -8,7 +8,7 @@ import { useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { cn } from '@/lib/utils';
 import { Check, ChevronRight, Copy, Loader2, Wrench } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ToolDefinitionCard } from './ToolDefinitionCard';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
@@ -18,6 +18,8 @@ interface StepMessagesTableProps {
   dagRunId: string;
   stepName: string;
   isActive: boolean;
+  /** Reads the messages again each time it changes. */
+  refreshKey?: string;
   // For sub-DAG runs
   subDAGRunId?: string;
   rootDagName?: string;
@@ -70,6 +72,7 @@ export function StepMessagesTable({
   dagRunId,
   stepName,
   isActive,
+  refreshKey,
   subDAGRunId,
   rootDagName,
   rootDagRunId,
@@ -118,7 +121,14 @@ export function StepMessagesTable({
   );
 
   // Use the appropriate query result
-  const { data, isLoading } = isSubDAGRun ? subDagQuery : regularQuery;
+  const { data, isLoading, mutate } = isSubDAGRun ? subDagQuery : regularQuery;
+
+  const readKey = useRef(refreshKey);
+  useEffect(() => {
+    if (readKey.current === refreshKey) return;
+    readKey.current = refreshKey;
+    void mutate();
+  }, [refreshKey, mutate]);
 
   const messages = data?.messages || [];
   const toolDefinitions = data?.toolDefinitions || [];

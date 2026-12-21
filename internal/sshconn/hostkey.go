@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package sshconn
@@ -34,14 +34,14 @@ type NodeHostKey struct {
 	Trusted TrustedHostKeys
 }
 
-// TrustedHostKeys finds the host key trusted for a node. A project's
+// TrustedHostKeys finds the host key trusted for a node. A namespace's
 // [inventory.HostKeyStore] implements it.
 type TrustedHostKeys interface {
 	// Get returns the key trusted for node, or inventory.ErrNoTrustedHostKey.
 	Get(ctx context.Context, node string) (inventory.TrustedHostKey, error)
 }
 
-// A project's host key store finds trusted keys for node connections.
+// A namespace's host key store finds trusted keys for node connections.
 var _ TrustedHostKeys = inventory.HostKeyStore(nil)
 
 // Hops of a connection, as host key errors name them.

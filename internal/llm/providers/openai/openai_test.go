@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package openai
@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/llm"
+	"github.com/dagucloud/dagu/v2/internal/llm/llmtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -143,6 +144,60 @@ func TestBuildRequestBody_MaxTokensParameter(t *testing.T) {
 	}
 }
 
+func TestBuildRequestBody_SamplingParameters(t *testing.T) {
+	t.Parallel()
+
+	provider := &Provider{config: llm.Config{APIKey: "test-key"}}
+	tests := []struct {
+		name     string
+		model    string
+		thinking *llm.ThinkingRequest
+		included bool
+	}{
+		{name: "gpt-5", model: "gpt-5", included: false},
+		{name: "gpt-5 dated", model: "gpt-5-2025-08-07", included: false},
+		{name: "gpt-5-mini", model: "gpt-5-mini", included: false},
+		{name: "gpt-5-nano dated", model: "gpt-5-nano-2025-08-07", included: false},
+		{name: "gpt-5-chat-latest", model: "gpt-5-chat-latest", included: true},
+		{name: "gpt-5.1", model: "gpt-5.1", included: true},
+		{name: "gpt-5.2", model: "gpt-5.2", included: true},
+		{name: "gpt-5.4-mini", model: "gpt-5.4-mini", included: true},
+		{name: "gpt-5.4-mini thinking", model: "gpt-5.4-mini", thinking: &llm.ThinkingRequest{Enabled: true}, included: false},
+		{name: "o1", model: "o1", included: false},
+		{name: "o3-mini", model: "o3-mini", included: false},
+		{name: "gpt-4o", model: "gpt-4o", included: true},
+		{name: "gpt-4o thinking", model: "gpt-4o", thinking: &llm.ThinkingRequest{Enabled: true}, included: false},
+		{name: "gpt-oss-20b", model: "gpt-oss-20b", included: true},
+		{name: "my-deployment", model: "my-deployment", included: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			temp := 0.7
+			topP := 0.9
+			req := &llm.ChatRequest{
+				Model:       tt.model,
+				Messages:    []llm.Message{{Role: llm.RoleUser, Content: "Hello"}},
+				Temperature: &temp,
+				TopP:        &topP,
+				Thinking:    tt.thinking,
+			}
+			body, err := provider.buildRequestBody(req, false)
+			require.NoError(t, err)
+
+			var parsed map[string]any
+			require.NoError(t, json.Unmarshal(body, &parsed))
+			if tt.included {
+				assert.Equal(t, temp, parsed["temperature"])
+				assert.Equal(t, topP, parsed["top_p"])
+			} else {
+				assert.NotContains(t, parsed, "temperature")
+				assert.NotContains(t, parsed, "top_p")
+			}
+		})
+	}
+}
+
 func TestStreamResponse_PreservesFinishReason(t *testing.T) {
 	t.Parallel()
 
@@ -164,4 +219,133 @@ func TestStreamResponse_PreservesFinishReason(t *testing.T) {
 	}
 	require.NotNil(t, doneEvent)
 	assert.Equal(t, "length", doneEvent.FinishReason)
+}
+
+func TestStreamResponse_PrematureEOF(t *testing.T) {
+	t.Parallel()
+
+	stream := `data: {"choices":[{"delta":{"content":"partial"}}],"usage":{"prompt_tokens":10,"completion_tokens":1,"total_tokens":11}}` + "\n\n"
+
+	provider := &Provider{}
+	events := make(chan llm.StreamEvent)
+	go provider.streamResponse(context.Background(), io.NopCloser(strings.NewReader(stream)), events)
+
+	var got []llm.StreamEvent
+	for event := range events {
+		got = append(got, event)
+	}
+
+	require.Len(t, got, 2)
+	assert.Equal(t, "partial", got[0].Delta)
+	assert.True(t, got[1].Done)
+	require.ErrorIs(t, got[1].Error, llm.ErrStreamClosed)
+	assert.True(t, llm.IsRetryable(got[1].Error))
+	require.NotNil(t, got[1].Usage)
+	assert.Equal(t, 10, got[1].Usage.PromptTokens)
+}
+
+type usageRecords []llm.UsageRecord
+
+func (r *usageRecords) RecordLLMUsage(record llm.UsageRecord) { *r = append(*r, record) }
+
+// A refusal is a final, non-retryable error so a step can fall back to its
+// next model, and its billed usage is still recorded; answer text takes
+// precedence over a refusal.
+func TestChat_Refusal(t *testing.T) {
+	t.Parallel()
+
+	server := &llmtest.Server{
+		Path: defaultChatEndpoint,
+		Responses: []string{
+			`{"choices":[{"index":0,"message":{"role":"assistant","content":null,"refusal":"I cannot assist with that."},"finish_reason":"stop"}],"usage":{"prompt_tokens":500,"completion_tokens":20,"total_tokens":520}}`,
+			`{"choices":[{"index":0,"message":{"role":"assistant","content":"Allowed response","refusal":"ignored"},"finish_reason":"stop"}]}`,
+		},
+	}
+	provider, err := llm.NewProvider(llm.ProviderOpenAI, llm.Config{APIKey: "test-key", BaseURL: server.Start(t)})
+	require.NoError(t, err)
+
+	req := &llm.ChatRequest{
+		Model:    "gpt-4o",
+		Messages: []llm.Message{{Role: llm.RoleUser, Content: "test"}},
+	}
+
+	var records usageRecords
+	_, err = provider.Chat(llm.WithUsageSink(context.Background(), &records), req)
+	require.ErrorContains(t, err, "declined the request: I cannot assist with that.")
+	assert.False(t, llm.ShouldRetryRequest(context.Background(), err))
+	assert.Equal(t, usageRecords{{
+		Provider: "openai",
+		Model:    "gpt-4o",
+		Usage:    llm.Usage{PromptTokens: 500, CompletionTokens: 20, TotalTokens: 520},
+	}}, records)
+
+	resp, err := provider.Chat(context.Background(), req)
+	require.NoError(t, err)
+	assert.Equal(t, "Allowed response", resp.Content)
+}
+
+func TestStreamResponse_Refusal(t *testing.T) {
+	t.Parallel()
+
+	stream := "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"refusal\":\"I cannot \"}}]}\n\n" +
+		"data: {\"choices\":[{\"index\":0,\"delta\":{\"refusal\":\"assist with that.\"}}]}\n\n" +
+		"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+		"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":500,\"completion_tokens\":20,\"total_tokens\":520}}\n\n" +
+		"data: [DONE]\n\n"
+
+	provider := &Provider{}
+	events := make(chan llm.StreamEvent)
+	go provider.streamResponse(context.Background(), io.NopCloser(strings.NewReader(stream)), events)
+
+	var deltas strings.Builder
+	var last llm.StreamEvent
+	for event := range events {
+		deltas.WriteString(event.Delta)
+		last = event
+	}
+	assert.Empty(t, deltas.String())
+	assert.True(t, last.Done)
+	assert.Equal(t, "stop", last.FinishReason)
+	require.ErrorContains(t, last.Error, "declined the request: I cannot assist with that.")
+	assert.False(t, llm.ShouldRetryRequest(context.Background(), last.Error))
+	require.NotNil(t, last.Usage)
+	assert.Equal(t, llm.Usage{PromptTokens: 500, CompletionTokens: 20, TotalTokens: 520}, *last.Usage)
+}
+
+// A refused stream still reports its billed usage once to the context's sink.
+func TestChatStream_Refusal(t *testing.T) {
+	t.Parallel()
+
+	stream := "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"refusal\":\"I cannot \"}}]}\n\n" +
+		"data: {\"choices\":[{\"index\":0,\"delta\":{\"refusal\":\"assist with that.\"}}]}\n\n" +
+		"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
+		"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":500,\"completion_tokens\":20,\"total_tokens\":520}}\n\n" +
+		"data: [DONE]\n\n"
+
+	server := &llmtest.Server{
+		Path:      defaultChatEndpoint,
+		Responses: []string{stream},
+	}
+	provider, err := llm.NewProvider(llm.ProviderOpenAI, llm.Config{APIKey: "test-key", BaseURL: server.Start(t)})
+	require.NoError(t, err)
+
+	var records usageRecords
+	events, err := provider.ChatStream(llm.WithUsageSink(context.Background(), &records), &llm.ChatRequest{
+		Model:    "gpt-4o",
+		Messages: []llm.Message{{Role: llm.RoleUser, Content: "test"}},
+	})
+	require.NoError(t, err)
+
+	var last llm.StreamEvent
+	for event := range events {
+		last = event
+	}
+	assert.True(t, last.Done)
+	assert.Equal(t, "stop", last.FinishReason)
+	require.ErrorContains(t, last.Error, "declined the request: I cannot assist with that.")
+	assert.Equal(t, usageRecords{{
+		Provider: "openai",
+		Model:    "gpt-4o",
+		Usage:    llm.Usage{PromptTokens: 500, CompletionTokens: 20, TotalTokens: 520},
+	}}, records)
 }

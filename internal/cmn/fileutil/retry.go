@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package fileutil
@@ -101,6 +101,13 @@ func Stat(path string) (os.FileInfo, error) {
 // violations.
 func RemoveInRoot(root *os.Root, name string) error {
 	return retryWindowsFileOp(func() error { return root.Remove(name) })
+}
+
+// RemoveAllInRoot removes name and everything below it inside root. It
+// refuses a name that leaves root, also through a symbolic link, and
+// retries transient Windows sharing violations.
+func RemoveAllInRoot(root *os.Root, name string) error {
+	return retryWindowsFileOp(func() error { return root.RemoveAll(name) })
 }
 
 // Remove retries transient Windows sharing violations while deleting a file.

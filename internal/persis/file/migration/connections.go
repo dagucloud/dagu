@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package migration
@@ -8,26 +8,26 @@ import (
 	"maps"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 )
 
 // connectionsPlanner returns the planner of the moves of the connections of
 // each v2 workspace, with their token state and tool catalogs, into the
-// settings of the project made from the workspace, and of those of DAGs
-// without a workspace label into the default project's. The OAuth apps and
+// settings of the namespace made from the workspace, and of those of DAGs
+// without a workspace label into the default namespace's. The OAuth apps and
 // the notification connection stay server-wide. The connections move
 // whether connections are on or off.
 func connectionsPlanner(cfg *config.Config) func(context.Context) ([]move, error) {
 	return func(ctx context.Context) ([]move, error) {
-		projects, err := projectregistry.New(cfg.Paths.DataDir).List(ctx)
+		namespaces, err := namespaceregistry.New(cfg.Paths.DataDir).List(ctx)
 		if err != nil {
 			return nil, err
 		}
-		owners := map[string]string{secret.GlobalWorkspace: project.DefaultName}
-		for _, p := range projects {
+		owners := map[string]string{secret.GlobalWorkspace: namespace.DefaultName}
+		for _, p := range namespaces {
 			if p.MigratedFrom != "" {
 				owners[p.MigratedFrom] = p.Name
 			}
@@ -49,10 +49,10 @@ func connectionsPlanner(cfg *config.Config) func(context.Context) ([]move, error
 }
 
 // addConnectionMoves adds to report the moves of the v2 directories of
-// connections into the projects that plan makes of the workspaces, and into
-// the default project.
+// connections into the namespaces that plan makes of the workspaces, and into
+// the default namespace.
 func addConnectionMoves(cfg *config.Config, plan workspacePlan, report *Report) error {
-	owners := map[string]string{secret.GlobalWorkspace: project.DefaultName}
+	owners := map[string]string{secret.GlobalWorkspace: namespace.DefaultName}
 	maps.Copy(owners, plan.names)
 	dirs, err := connectionDirs(cfg, owners)
 	if err != nil {
@@ -65,7 +65,7 @@ func addConnectionMoves(cfg *config.Config, plan workspacePlan, report *Report) 
 }
 
 // connectionDirs returns the v2 directories of the connections of each
-// workspace of owners, paired with those of the project owners names for
+// workspace of owners, paired with those of the namespace owners names for
 // it.
 func connectionDirs(cfg *config.Config, owners map[string]string) ([]persisfile.V2StateDir, error) {
 	return persisfile.V2ConnectionDirs(cfg, func(workspace string) (string, bool) {

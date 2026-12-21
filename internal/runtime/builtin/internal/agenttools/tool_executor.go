@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agenttools
@@ -31,13 +31,19 @@ type ToolCallResult struct {
 	Result ir.ToolResult
 	SubRun ir.SubDAGRun
 	// Failed is set when the call did not succeed: the result has an error, or
-	// the child run ended with a status other than success.
+	// the child run of a DAG tool ended with a status other than success.
 	Failed bool
 	// Started is set when the runner reads back a recorded status of the
 	// child run, also of a failed one. A call whose child run wrote no
 	// status, such as one that fails before its launch, leaves it unset.
 	Started bool
+	// Logged is set when the call wrote its own process-log record, as a
+	// call of the MCP gateway does, so the caller adds none.
+	Logged bool
 }
+
+// errorPrefix starts the text of a failed result that the model gets.
+const errorPrefix = "Error: "
 
 // failedRunText starts the content of a result when the child run of a tool
 // did not succeed.
@@ -100,12 +106,19 @@ func (e *ToolExecutor) ExecuteToolCalls(ctx context.Context, toolCalls []llmpkg.
 	results := make([]ToolCallResult, 0, len(toolCalls))
 
 	for _, tc := range toolCalls {
+		if info := e.registry.tools[tc.Function.Name]; info != nil && info.MCP != nil {
+			result := e.executeMCPCall(ctx, tc, info.MCP)
+			results = append(results, ToolCallResult{Result: result, Failed: result.Error != "", Logged: true})
+			continue
+		}
 		result, subRun, started := e.executeToolCall(ctx, tc)
+		// The text of a skill is never the status of a child run.
+		runFailed := !e.registry.isSkillTool(tc.Function.Name) && strings.HasPrefix(result.Content, failedRunText)
 		results = append(results, ToolCallResult{
 			Result:  result,
 			SubRun:  subRun,
 			Started: started,
-			Failed:  result.Error != "" || strings.HasPrefix(result.Content, failedRunText),
+			Failed:  result.Error != "" || runFailed,
 		})
 	}
 
@@ -115,11 +128,28 @@ func (e *ToolExecutor) ExecuteToolCalls(ctx context.Context, toolCalls []llmpkg.
 // MessageContent returns the text that the model receives for a tool result:
 // its content, or its error after "Error: ". The text fits the result limit.
 func (e *ToolExecutor) MessageContent(result ir.ToolResult) string {
-	text := result.Content
-	if result.Error != "" {
-		text = "Error: " + result.Error
+	return toolMessage(result.Content, result.Error, e.resultMaxBytes)
+}
+
+// toolMessage returns the text that the model receives for a result with
+// content, or with the error errText after errorPrefix, cut to maxBytes.
+func toolMessage(content, errText string, maxBytes int) string {
+	if errText != "" {
+		content = errorPrefix + errText
 	}
-	return truncateToolText(text, e.resultMaxBytes)
+	return truncateToolText(content, maxBytes)
+}
+
+// executeMCPCall makes a call of a tool of the MCP gateway, which writes
+// its own log lines.
+func (e *ToolExecutor) executeMCPCall(ctx context.Context, tc llmpkg.ToolCall, binding *mcpBinding) ir.ToolResult {
+	result := ir.ToolResult{ToolCallID: tc.ID, Name: tc.Function.Name}
+	content, err := binding.call(ctx, tc.Function.Arguments, e.resultMaxBytes)
+	if err != nil {
+		result.Error = mcpErrorText(err)
+	}
+	result.Content = content
+	return result
 }
 
 // executeToolCall executes a single tool call and returns the result with
@@ -153,7 +183,8 @@ func (e *ToolExecutor) executeToolCall(ctx context.Context, tc llmpkg.ToolCall) 
 	// Parse the arguments from JSON string
 	var args map[string]any
 	if tc.Function.Arguments != "" {
-		if err := json.Unmarshal([]byte(tc.Function.Arguments), &args); err != nil {
+		decoded, err := cmnvalue.DecodeJSONObject([]byte(tc.Function.Arguments))
+		if err != nil {
 			logger.Error(ctx, "Failed to parse tool arguments", tag.Error(err))
 			return ir.ToolResult{
 				ToolCallID: tc.ID,
@@ -161,6 +192,7 @@ func (e *ToolExecutor) executeToolCall(ctx context.Context, tc llmpkg.ToolCall) 
 				Error:      fmt.Sprintf("failed to parse arguments: %v", err),
 			}, ir.SubDAGRun{}, false
 		}
+		args = decoded
 	}
 
 	logger.Debug(ctx, "Parsed tool arguments", slog.Any("args", args))
@@ -379,8 +411,9 @@ func formatArgValue(value any) string {
 	switch v := value.(type) {
 	case string:
 		return v
-	case float64:
-		// JSON numbers decode as float64 and insert in decimal form.
+	case float64, json.Number:
+		// Numbers insert in decimal form; an integer beyond float64 precision
+		// stays a json.Number and keeps every digit.
 		return cmnvalue.FormatScalar(v)
 	case bool:
 		return fmt.Sprintf("%t", v)

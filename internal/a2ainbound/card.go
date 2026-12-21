@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package a2ainbound
@@ -28,6 +28,10 @@ func BuildCard(entry a2apub.Entry, url string, maxWait time.Duration) *a2a.Agent
 	if entry.TextParam != "" {
 		inputModes = append(inputModes, "text/plain")
 	}
+	outputModes := []string{"application/json"}
+	if entry.TextOutput != "" {
+		outputModes = append(outputModes, "text/plain")
+	}
 	schema := inputSchema(entry.Target)
 	outputs := outputTypes(entry.Target)
 	contract := map[string]any{
@@ -43,10 +47,11 @@ func BuildCard(entry a2apub.Entry, url string, maxWait time.Duration) *a2a.Agent
 			a2a.NewAgentInterface(url, a2a.TransportProtocolJSONRPC),
 		},
 		Capabilities: a2a.AgentCapabilities{
+			Streaming:  true,
 			Extensions: []a2a.AgentExtension{{URI: ExtensionURI, Params: contract}},
 		},
 		DefaultInputModes:  inputModes,
-		DefaultOutputModes: []string{"application/json"},
+		DefaultOutputModes: outputModes,
 		Skills: []a2a.AgentSkill{{
 			ID:          entry.ID,
 			Name:        entry.Name,
@@ -141,8 +146,13 @@ func digest(entry a2apub.Entry, schema any, outputs map[string]string) string {
 	if entry.Target != nil {
 		yaml = entry.Target.YamlData
 	}
-	data, _ := json.Marshal([]any{entry.ID, entry.DAG, entry.Name, entry.Description, tags,
-		entry.TextParam, entry.Retired, schema, outputs, strings.TrimSpace(string(yaml))})
+	input := []any{entry.ID, entry.DAG, entry.Name, entry.Description, tags,
+		entry.TextParam, entry.Retired, entry.StreamProgress, schema, outputs, strings.TrimSpace(string(yaml))}
+	// Added only when set, so existing publications keep their card version.
+	if entry.TextOutput != "" {
+		input = append(input, entry.TextOutput)
+	}
+	data, _ := json.Marshal(input)
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:4])
 }

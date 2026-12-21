@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package redis
@@ -159,7 +159,7 @@ func (e *redisExecutor) Run(ctx context.Context) error {
 	if len(e.cfg.Pipeline) > 0 {
 		return e.executePipeline(ctx)
 	}
-	if e.cfg.Script != "" || e.cfg.ScriptFile != "" {
+	if e.cfg.Script != "" || e.cfg.ScriptFile != "" || e.cfg.ScriptSHA != "" {
 		return e.executeScript(ctx)
 	}
 	return e.executeCommand(ctx)

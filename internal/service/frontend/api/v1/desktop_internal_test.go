@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -103,8 +103,33 @@ func TestDesktopBind(t *testing.T) {
 	assert.Equal(t, generatedapi.DesktopBind200JSONResponse{StoreId: "store", UserId: user.ID, Username: "alice"}, resp)
 }
 
-// TestDesktopRoutesHidden shows setup and bind answering 404 before their
-// body is read, except on the local socket of the desktop service.
+// TestDesktopAdministrators shows the listing naming, sorted, the users that
+// bind accepts: enabled administrators who sign in with a password.
+func TestDesktopAdministrators(t *testing.T) {
+	t.Parallel()
+	a, svc, _ := newDesktopAPI(t)
+	ctx := t.Context()
+	for _, user := range []struct {
+		name string
+		role auth.Role
+	}{{"dave", auth.RoleAdmin}, {"bob", auth.RoleViewer}, {"carol", auth.RoleAdmin}, {"alice", auth.RoleAdmin}} {
+		_, err := svc.CreateUser(ctx, authservice.CreateUserInput{Username: user.name, Password: desktopPassword, Role: user.role})
+		require.NoError(t, err)
+	}
+	carol, err := svc.Authenticate(ctx, "carol", desktopPassword)
+	require.NoError(t, err)
+	_, err = svc.UpdateUser(ctx, carol.ID, authservice.UpdateUserInput{IsDisabled: new(true)})
+	require.NoError(t, err)
+
+	resp, err := a.DesktopAdministrators(ctx, generatedapi.DesktopAdministratorsRequestObject{})
+
+	require.NoError(t, err)
+	assert.Equal(t, generatedapi.DesktopAdministrators200JSONResponse{Usernames: []string{"alice", "dave"}}, resp)
+}
+
+// TestDesktopRoutesHidden shows the desktop user's routes answering 404
+// before their body is read, except on the local socket of the desktop
+// service.
 func TestDesktopRoutesHidden(t *testing.T) {
 	t.Parallel()
 	served, _, _ := newDesktopAPI(t)
@@ -122,7 +147,7 @@ func TestDesktopRoutesHidden(t *testing.T) {
 		return w.Code
 	}
 
-	for _, path := range []string{"/api/v1/desktop/setup", "/api/v1/desktop/bind"} {
+	for _, path := range []string{"/api/v1/desktop/setup", "/api/v1/desktop/bind", "/api/v1/desktop/administrators"} {
 		assert.Equal(t, http.StatusTeapot, serve(served, path, true), path)
 		assert.Equal(t, http.StatusNotFound, serve(served, path, false), path)
 		assert.Equal(t, http.StatusNotFound, serve(other, path, true), path)

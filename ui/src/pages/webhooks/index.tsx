@@ -29,7 +29,8 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { useRequestProject } from '@/contexts/ProjectContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
+import { NAMESPACE_PARAM } from '@/lib/namespace';
 import { useCanManageWebhooks } from '@/contexts/AuthContext';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '@/contexts/ConfigContext';
@@ -117,15 +118,15 @@ export default function WebhooksPage() {
     };
   }, []);
 
-  // The webhooks of the project shown.
-  const project = useRequestProject();
+  // The webhooks of the namespace shown.
+  const namespace = useRequestNamespace();
   const getRequestQuery = useCallback(() => {
     const query = new URLSearchParams({
       remoteNode: appBarContext.selectedRemoteNode || 'local',
     });
-    if (project) query.set('project', project);
+    if (namespace) query.set(NAMESPACE_PARAM, namespace);
     return query.toString();
-  }, [appBarContext.selectedRemoteNode, project]);
+  }, [appBarContext.selectedRemoteNode, namespace]);
 
   const fetchWebhooks = useCallback(async () => {
     try {

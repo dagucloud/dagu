@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -53,10 +53,10 @@ type migrationServer struct {
 	report   *reportPipe
 }
 
-// migrateState moves v2 state into the state directories of projects before
+// migrateState moves v2 state into the state directories of namespaces before
 // the command opens a store, or waits for the process that does. It does
 // nothing for a worker, which keeps no state of its own, and for a command
-// that reads no state. While projects are off, it only warns when the state
+// that reads no state. While namespaces are off, it only warns when the state
 // was migrated, since the process then does not see it. In desktop mode only
 // the desktop service migrates, and it cancels no run (Spec 110). Meanwhile
 // a server, scheduler, or coordinator answers its health endpoint with the
@@ -67,7 +67,7 @@ func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *
 	if scope == commandScopeStatic || cmdName == "worker" {
 		return nil
 	}
-	if !cfg.ProjectsEnabled {
+	if !cfg.NamespacesEnabled {
 		warnMigrated(ctx, cfg)
 		return nil
 	}
@@ -161,7 +161,7 @@ func desktopCanRun(cfg *config.Config) (bool, error) {
 // keepV2ProxyDefault gives proxy authentication on a data directory migrated
 // from v2, whose configuration sets no default access and no mappings, the
 // meaning v2's built-in default had: a user no mapping matches is a viewer
-// in the default project. A fresh install keeps the project default.
+// in the default namespace. A fresh install keeps the namespace default.
 func keepV2ProxyDefault(cfg *config.Config) error {
 	proxy := &cfg.Server.Auth.Proxy.RoleMapping
 	if !cfg.Server.Auth.Proxy.Enabled || !proxy.DefaultAccessBuiltIn || proxy.DefaultAccessFromWorkspaceKey {
@@ -208,13 +208,13 @@ func gateListening(ctx context.Context, cfg *config.Config, server migrationServ
 }
 
 // warnMigrated warns when the state in paths.data_dir was migrated to
-// projects, which a process with projects off neither reads nor writes.
+// namespaces, which a process with namespaces off neither reads nor writes.
 func warnMigrated(ctx context.Context, cfg *config.Config) {
 	if cfg.Paths.DataDir == "" {
 		return
 	}
 	if done, err := migration.New(cfg, nil, migration.Runs{}).Done(); err == nil && done {
-		logger.Warn(ctx, "The state in paths.data_dir was migrated to projects; with projects off, "+
+		logger.Warn(ctx, "The state in paths.data_dir was migrated to namespaces; with namespaces off, "+
 			"this process does not see it and writes to the directories that migration emptied",
 			tag.Dir(cfg.Paths.DataDir))
 	}
@@ -330,14 +330,14 @@ func (s *v2RunStopper) stop(ctx context.Context) (live, cancelled []string, err 
 		s.failures[key]++
 		runCtx := logger.WithValues(ctx, tag.DAG(ref.Name), tag.RunID(ref.ID))
 		if s.failures[key] < maxStopAttempts {
-			logger.Warn(runCtx, "Failed to cancel a live run before migrating state to projects; retrying", tag.Error(err))
+			logger.Warn(runCtx, "Failed to cancel a live run before migrating state to namespaces; retrying", tag.Error(err))
 			continue
 		}
 		// Migration still waits for the run; only the requests end.
 		s.requested[key] = struct{}{}
-		// With projects on, dagu stop waits for this migration.
-		logger.Error(runCtx, "Gave up cancelling a live run before migrating state to projects; "+
-			"kill the run's process, or run dagu stop with projects off. Migration goes on once the "+
+		// With namespaces on, dagu stop waits for this migration.
+		logger.Error(runCtx, "Gave up cancelling a live run before migrating state to namespaces; "+
+			"kill the run's process, or run dagu stop with namespaces off. Migration goes on once the "+
 			"process exits or its heartbeat goes stale",
 			tag.Error(err))
 	}
@@ -423,7 +423,7 @@ func (s *v2RunStopper) stopRun(ctx context.Context, ref ir.DAGRunRef) error {
 		return err
 	}
 	logger.Info(logger.WithValues(ctx, tag.DAG(ref.Name), tag.RunID(ref.ID)),
-		"Cancelled a live run before migrating state to projects")
+		"Cancelled a live run before migrating state to namespaces")
 	return nil
 }
 

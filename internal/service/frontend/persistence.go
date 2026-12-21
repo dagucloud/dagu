@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package frontend
@@ -9,19 +9,22 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cloudconn"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/dagpin"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/incident"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
 	"github.com/dagucloud/dagu/v2/internal/remotenode"
 	"github.com/dagucloud/dagu/v2/internal/secret"
@@ -63,11 +66,14 @@ type Stores struct {
 	HostKeys             inventory.HostKeyStore
 	WorkerNodes          inventory.WorkerNodeStore
 	PublicWebhooks       publicwebhook.Store
-	// Projects is the project registry. It is nil while projects are off.
-	Projects project.Registry
+	// Namespaces is the namespace registry. It is nil while namespaces are off.
+	Namespaces namespace.Registry
+	// DefaultGitSync opens the default namespace's git sync settings, which
+	// the UI and API set when git_sync in config.yaml does not.
+	DefaultGitSync func() (*store.GitSyncStore, error)
 	// Connections keeps OAuth apps and connections. It is nil without
 	// encrypted storage or while connections are off, as Connect,
-	// ToolCatalog, and ConnectEvents are.
+	// ToolCatalog, StaticMCP, ModelCatalog, and ConnectEvents are.
 	Connections connection.Store
 	// StoredConnections opens the connections that an earlier run stored,
 	// or returns nil when there are none. It is set while connections are
@@ -78,36 +84,62 @@ type Stores struct {
 	// ToolCatalog reads the tool catalogs of connections. It is the
 	// process's one reader, which Connect's probes also save through.
 	ToolCatalog *toolcatalog.Reader
-	// ConnectEvents receives what Connect reports.
+	// StaticMCP lists the tools of static mcp connections for ToolCatalog,
+	// and opens their Try it calls.
+	StaticMCP *toolcatalog.StaticMCPLister
+	// ModelCatalog reads the model catalogs of model connections. It is
+	// the process's one reader, so its reads of a catalog join.
+	ModelCatalog *modelcatalog.Reader
+	// ConnectEvents receives what Connect and Connections report.
 	ConnectEvents *ConnectEvents
 	// NotificationConnections hands out the notification connection and
 	// its tokens to the process's notification service. Its broker caches
 	// tokens, so a burst of notifications reads the token state once.
 	NotificationConnections broker.Connections
+	// ConnectionTokens hands out the tokens of the server's own uses of
+	// connections, such as git sync's. It is nil while Connections is.
+	ConnectionTokens broker.Source
+	// Cloud reads the accounts that Dagu Cloud holds for the server's
+	// workspace. It is nil while Connections is.
+	Cloud *cloudconn.Client
 	// RecordConnectionStatus records a status change that this process
 	// made to a connection or an OAuth app.
 	RecordConnectionStatus func(context.Context, broker.StatusChange)
-	// ProjectLifecycle creates and deletes the registry's projects. It is
-	// nil while projects are off.
-	ProjectLifecycle apiv1.ProjectLifecycle
-	// ProjectWiki returns the wiki of a registered project other than the
-	// default one. It is nil while projects are off.
-	ProjectWiki func(project.Project) wiki.PageStore
-	// ProjectWikiDir returns the wiki directory of a registered project
+	// NamespaceLifecycle creates and deletes the registry's namespaces. It is
+	// nil while namespaces are off.
+	NamespaceLifecycle apiv1.NamespaceLifecycle
+	// NamespaceWiki returns the wiki of a registered namespace other than the
+	// default one. It is nil while namespaces are off.
+	NamespaceWiki func(namespace.Namespace) wiki.PageStore
+	// NamespaceWikiDir returns the wiki directory of a registered namespace
 	// other than the default one, whether or not it exists yet. The pages of
-	// a project migrated from a v2 workspace stay in the default wiki
-	// directory until it does. It is nil while projects are off.
-	ProjectWikiDir func(context.Context, project.Project) (string, error)
+	// a namespace migrated from a v2 workspace stay in the default wiki
+	// directory until it does. It is nil while namespaces are off.
+	NamespaceWikiDir func(context.Context, namespace.Namespace) (string, error)
 	// BoundUser is the desktop user of the desktop service under builtin
 	// authentication. It is nil otherwise.
 	BoundUser *authservice.BoundUser
 }
 
-// ConnectEvents passes the reports of a connect engine, which the stores
-// build before the API exists, to the handler that the server sets. A
-// report that comes before the handler is set is dropped.
+// ConnectEvents passes the reports of a connect engine and a connection
+// store, which the stores build before the API exists, to the handlers
+// that the server sets. A report that comes before its handler is set is
+// dropped.
 type ConnectEvents struct {
 	revoked atomic.Pointer[func(context.Context, connect.Revocation)]
+	changed atomic.Pointer[func()]
+}
+
+// Changed calls the handler that HandleChanged set.
+func (e *ConnectEvents) Changed() {
+	if fn := e.changed.Load(); fn != nil {
+		(*fn)()
+	}
+}
+
+// HandleChanged sets the handler of Changed.
+func (e *ConnectEvents) HandleChanged(fn func()) {
+	e.changed.Store(&fn)
 }
 
 // Revoked passes r to the handler that HandleRevoked set.

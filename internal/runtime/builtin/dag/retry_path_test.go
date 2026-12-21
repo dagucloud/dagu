@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dag_test
@@ -347,6 +347,117 @@ func TestSubDAGRetryPathRejectsUnknownTarget(t *testing.T) {
 	require.Empty(t, retryRequests)
 }
 
+// A child run in progress goes on after its DAG is disabled: one that an
+// approval resumes, and one that waits above the run an approval or a rejection
+// resolved. A new child run, and a retry of one that ended, is refused.
+func TestDisabledChildRun(t *testing.T) {
+	t.Parallel()
+
+	child := &ir.DAG{
+		Name:     "child",
+		Disabled: true,
+		YamlData: []byte("name: child\ndisabled: true\nsteps:\n  - name: gate\n    run: echo child\n"),
+		Steps:    []ir.Step{{Name: "gate"}},
+	}
+	called := dagrun.RetryHop{Step: "run-child", RunID: "child-run"}
+	below := dagrun.RetryHop{Step: "run-grandchild", RunID: "grandchild-run"}
+	for _, tc := range []struct {
+		name        string
+		path        dagrun.RetryPath
+		retried     bool
+		runs        int
+		retries     int
+		wantRefused bool
+	}{
+		{name: "New", wantRefused: true},
+		{name: "StepRetry", path: dagrun.RetryPath{Hops: []dagrun.RetryHop{called}, Step: "gate"}, wantRefused: true},
+		{name: "Resume", path: dagrun.RetryPath{Hops: []dagrun.RetryHop{called}, Leaf: dagrun.RetryLeafResume}, runs: 1},
+		{name: "ResumeBelow", path: dagrun.RetryPath{Hops: []dagrun.RetryHop{called, below}, Leaf: dagrun.RetryLeafResume}, retries: 1},
+		{name: "RejectBelow", path: dagrun.RetryPath{Hops: []dagrun.RetryHop{called, below}, Leaf: dagrun.RetryLeafReuse}, retries: 1},
+		{name: "RetryAfterResume", path: dagrun.RetryPath{Hops: []dagrun.RetryHop{called}, Leaf: dagrun.RetryLeafResume}, retried: true, wantRefused: true},
+	} {
+		for _, executorType := range []string{ir.ExecutorTypeDAG, ir.ExecutorTypeParallel} {
+			t.Run(tc.name+"/"+executorType, func(t *testing.T) {
+				t.Parallel()
+
+				runner := &retryRecorder{}
+				root := ir.NewDAGRunRef("root", "root-run")
+				ctx := runtime.NewContext(
+					executor.WithSubWorkflowRunner(context.Background(), runner),
+					&ir.DAG{Name: root.Name},
+					root.ID,
+					"",
+					runtime.WithRootDAGRun(root),
+					runtime.WithDAGLoader(dagsByName{child.Name: child}),
+					runtime.WithRetryPath(tc.path),
+				)
+				impl, err := executor.NewExecutor(ctx, ir.Step{
+					Name:           called.Step,
+					ExecutorConfig: ir.ExecutorConfig{Type: executorType},
+					SubDAG:         &ir.SubDAG{Name: child.Name},
+				})
+				require.NoError(t, err)
+				params := executor.RunParams{RunID: called.RunID, DAGName: child.Name, Retried: tc.retried}
+				if parallel, ok := impl.(executor.ParallelExecutor); ok {
+					parallel.SetParamsList([]executor.RunParams{params})
+				} else {
+					impl.(executor.DAGExecutor).SetParams(params)
+				}
+
+				err = impl.Run(ctx)
+				if tc.wantRefused {
+					require.ErrorContains(t, err, ir.ErrDAGDisabled.Error())
+				} else {
+					require.NoError(t, err)
+				}
+				runs, retries := runner.requests()
+				require.Len(t, runs, tc.runs)
+				require.Len(t, retries, tc.retries)
+			})
+		}
+	}
+}
+
+// A parallel step retries a failed step of its child run itself. The retry
+// belongs to the run an approval resumed, so it starts although the DAG was
+// disabled while the run waited.
+func TestParallelStepRetryOfResumedDisabledChild(t *testing.T) {
+	t.Parallel()
+
+	child := &ir.DAG{
+		Name:     "child",
+		Disabled: true,
+		YamlData: []byte("name: child\ndisabled: true\nsteps:\n  - name: flaky\n    run: echo child\n"),
+		Steps:    []ir.Step{{Name: "flaky"}},
+	}
+	runner := &retryRecorder{pendingStep: "flaky"}
+	root := ir.NewDAGRunRef("root", "root-run")
+	ctx := runtime.NewContext(
+		executor.WithSubWorkflowRunner(context.Background(), runner),
+		&ir.DAG{Name: root.Name},
+		root.ID,
+		"",
+		runtime.WithRootDAGRun(root),
+		runtime.WithDAGLoader(dagsByName{child.Name: child}),
+		runtime.WithRetryPath(dagrun.RetryPath{
+			Hops: []dagrun.RetryHop{{Step: "run-child", RunID: "child-run"}},
+			Leaf: dagrun.RetryLeafResume,
+		}),
+	)
+	impl, err := executor.NewExecutor(ctx, ir.Step{
+		Name:           "run-child",
+		ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeParallel},
+		SubDAG:         &ir.SubDAG{Name: child.Name},
+	})
+	require.NoError(t, err)
+	impl.(executor.ParallelExecutor).SetParamsList([]executor.RunParams{{RunID: "child-run", DAGName: child.Name}})
+
+	require.NoError(t, impl.Run(ctx))
+	_, retries := runner.requests()
+	require.Len(t, retries, 1)
+	require.Equal(t, "flaky", retries[0].StepName)
+}
+
 type retryRecorder struct {
 	mu      sync.Mutex
 	runs    []executor.SubWorkflowRequest
@@ -355,6 +466,8 @@ type retryRecorder struct {
 	failed map[string]bool
 	// unsettled names the failed runs whose failure is unsettled.
 	unsettled map[string]bool
+	// pendingStep names the step each run request leaves to its parent to retry.
+	pendingStep string
 }
 
 func (r *retryRecorder) ShouldRun(context.Context, executor.SubWorkflowRequest) bool {
@@ -369,10 +482,15 @@ func (r *retryRecorder) Run(_ context.Context, req executor.SubWorkflowRequest) 
 	if r.failed[req.RunID] {
 		status = ir.Failed
 	}
-	return &ir.RunStatus{
+	result := &ir.RunStatus{
 		Name: req.DAG.Name, DAGRunID: req.RunID, Params: req.Params, Status: status,
 		Unsettled: r.unsettled[req.RunID],
-	}, nil
+	}
+	if r.pendingStep != "" {
+		result.Status = ir.Queued
+		result.PendingStepRetries = []ir.PendingStepRetry{{StepName: r.pendingStep}}
+	}
+	return result, nil
 }
 
 func (r *retryRecorder) Retry(_ context.Context, req executor.SubWorkflowRetryRequest) (*ir.RunStatus, error) {

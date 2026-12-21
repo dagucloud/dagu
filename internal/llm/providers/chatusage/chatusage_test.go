@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package chatusage_test
@@ -62,6 +62,6 @@ func TestResponses(t *testing.T) {
 	t.Parallel()
 
 	var usage chatusage.Responses
-	require.NoError(t, json.Unmarshal([]byte(`{"input_tokens":20,"output_tokens":10,"total_tokens":30,"input_tokens_details":{"cached_tokens":5},"output_tokens_details":{"reasoning_tokens":4}}`), &usage))
-	assert.Equal(t, llm.Usage{PromptTokens: 20, CompletionTokens: 10, TotalTokens: 30, CachedPromptTokens: 5, ReasoningTokens: 4}, usage.LLM())
+	require.NoError(t, json.Unmarshal([]byte(`{"input_tokens":20,"output_tokens":10,"total_tokens":30,"input_tokens_details":{"cached_tokens":5,"cache_write_tokens":7},"output_tokens_details":{"reasoning_tokens":4}}`), &usage))
+	assert.Equal(t, llm.Usage{PromptTokens: 20, CompletionTokens: 10, TotalTokens: 30, CachedPromptTokens: 5, CacheWritePromptTokens: 7, ReasoningTokens: 4}, usage.LLM())
 }

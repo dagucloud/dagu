@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package egress holds the egress proxy that the command dagu egress-proxy
@@ -68,7 +68,7 @@ func ParseRule(text string) (Rule, error) {
 	// IDNA maps dots such as U+3002 to ".", so the one optional root dot is
 	// removed after the mapping.
 	host = strings.TrimSuffix(host, ".")
-	if host == "" || strings.HasPrefix(host, ".") || strings.HasSuffix(host, ".") || strings.Contains(host, "..") {
+	if hasEmptyLabel(host) {
 		return Rule{}, invalid
 	}
 	if rule.Wildcard && net.ParseIP(host) != nil {
@@ -108,6 +108,17 @@ func notHostRune(r rune) bool {
 	return unicode.IsSpace(r) || unicode.IsControl(r)
 }
 
+// hasEmptyLabel reports whether name is empty or has an empty label, left by a
+// leading, trailing, or doubled dot.
+func hasEmptyLabel(name string) bool {
+	for label := range strings.SplitSeq(name, ".") {
+		if label == "" {
+			return true
+		}
+	}
+	return false
+}
+
 // asciiHost gives a host name with letters outside ASCII in its IDNA ASCII form,
 // which the HTTP transport dials and clients send. An ASCII name stays as it
 // is.
@@ -145,7 +156,8 @@ func (r Rule) matches(host string, port int) bool {
 		return false
 	}
 	if r.Wildcard {
-		return len(host) > len(r.Host)+1 && strings.HasSuffix(host, "."+r.Host)
+		sub, ok := strings.CutSuffix(host, "."+r.Host)
+		return ok && !hasEmptyLabel(sub)
 	}
 	return host == r.Host
 }

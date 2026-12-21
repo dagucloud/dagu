@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -20,7 +20,7 @@ const (
 	cancelReasonIncompleteTask = "running task is incomplete"
 	cancelReasonLeaseMissing   = "lease missing"
 	cancelReasonLeaseMismatch  = "lease belongs to another attempt"
-	cancelReasonOtherProject   = "lease belongs to another project"
+	cancelReasonOtherNamespace = "lease belongs to another namespace"
 	cancelReasonRunMissing     = "run data missing"
 	cancelReasonOtherAttempt   = "latest status names another attempt"
 	cancelReasonFailed         = "run already finished without success"

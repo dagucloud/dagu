@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -103,7 +103,9 @@ files.
 as GitHub Actions and GitLab show as per-case results.
 --keep keeps each case directory and reports its path. -v also prints the
 steps the default mock replaced, the waits approved automatically, and the
-notifications each case would have sent.
+notifications each case would have sent. Without --run and --update, a COVER
+line counts the steps and handlers that no case reached, and those that the
+cases reaching them leave unasserted; -v names them.
 
 --init writes the test file of the DAG file given as the one argument, with
 default_mock: {}, a mock for each step that the default mock cannot handle,
@@ -172,7 +174,7 @@ func runTest(ctx *Context, args []string) error {
 	if opts.init {
 		return runTestInit(ctx, args[0], opts)
 	}
-	selection, err := selectTestFiles(ctx, ctx.projectPaths().DAGsDir, args)
+	selection, err := selectTestFiles(ctx, ctx.namespacePaths().DAGsDir, args)
 	if err == nil && len(args) == 0 {
 		if selection.files, err = ctx.ownFiles(selection.files); err == nil {
 			selection.dags, err = ctx.ownFiles(selection.dags)
@@ -183,7 +185,7 @@ func runTest(ctx *Context, args []string) error {
 	}
 
 	out := ctx.Command.OutOrStdout()
-	report := &testReport{out: out, color: paletteFor(out), verbose: opts.verbose}
+	report := &testReport{out: out, color: paletteFor(out), verbose: opts.verbose, coverage: opts.run == nil && !opts.update}
 	switch {
 	case opts.json:
 		report.json = newJSONTestReport()
@@ -193,12 +195,12 @@ func runTest(ctx *Context, args []string) error {
 	// A test file that --update cannot write does not stop the others.
 	var updateErrs []error
 	for _, file := range selection.files {
-		// A test file runs in the project of the DAG it tests.
-		projectFile, err := ctx.projectFile(file.path)
+		// A test file runs in the namespace of the DAG it tests.
+		namespaceFile, err := ctx.namespaceFile(file.path)
 		if err != nil {
 			return &exitStatusError{code: testExitInvalid, err: err}
 		}
-		fileCtx, err := ctx.inProjectOf(projectFile)
+		fileCtx, err := ctx.inNamespaceOf(namespaceFile)
 		if err != nil {
 			return &exitStatusError{code: testExitInvalid, err: err}
 		}
@@ -299,7 +301,7 @@ type testSelection struct {
 // directory argument, or under root when there is no argument. Its DAG
 // files are the DAG files that DAG discovery finds in those directories.
 // With no argument, it also selects each file that runs in place as the
-// addressed project's, and the test files beside it. An argument that is no
+// addressed namespace's, and the test files beside it. An argument that is no
 // existing path is a DAG name, resolved under root as dagu start resolves
 // it. A directory argument under which nothing is selected is an error.
 func selectTestFiles(ctx *Context, root string, args []string) (testSelection, error) {
@@ -533,6 +535,7 @@ func runTestFile(ctx *Context, file testFileRef, opts testOptions, report *testR
 			return context.Cause(ctx)
 		}
 		result.file = file.report
+		result.dag = testReportPath(loaded.DAGPath)
 		if outcome != nil && result.result() == resultInvalid {
 			outcome.reason = keptInvalid
 		}
@@ -548,7 +551,7 @@ func runTestFile(ctx *Context, file testFileRef, opts testOptions, report *testR
 // testLoadOptions returns the options a tested DAG loads with, as dagu start
 // loads it.
 func testLoadOptions(ctx *Context) []spec.LoadOption {
-	return ctx.projectLoadOptions()
+	return ctx.namespaceLoadOptions()
 }
 
 // caseExpect returns the assertions that a case's run is checked against,
@@ -610,6 +613,9 @@ func runTestCase(ctx *Context, file *dagtest.File, c dagtest.Case, opts testOpti
 	default:
 		result.expect = expect(c.Expect, tc, status)
 		result.failures = tc.check(result.expect, status)
+		if unfinishedRun(status) == nil {
+			result.coverage = tc.coverage(result.expect)
+		}
 	}
 	return result
 }
@@ -665,7 +671,53 @@ func prepareCase(ctx *Context, file *dagtest.File, c dagtest.Case) (*ir.DAG, cas
 	for kind, script := range c.Handlers {
 		opts.handlers[kind] = scriptedStep(script)
 	}
+	if opts.children, err = childScripts(ctx, file.DAG, c); err != nil {
+		return invalid("children", err)
+	}
 	return dag, opts, nil
+}
+
+// childScripts returns the scripted child DAG of each calling step that the
+// case has a children entry for, by step name.
+func childScripts(ctx *Context, parent *ir.DAG, c dagtest.Case) (stepmock.Children, error) {
+	if len(c.Children) == 0 {
+		return nil, nil
+	}
+	resolve := childResolver(ctx, parent)
+	children := make(stepmock.Children, len(c.Children))
+	for key, cc := range c.Children {
+		i := slices.IndexFunc(parent.Steps, func(s ir.Step) bool { return s.Name == key || s.ID == key })
+		if i < 0 {
+			return nil, fmt.Errorf("children.%s names no step", key)
+		}
+		step := parent.Steps[i]
+		child, err := resolve(step.SubDAG.Name)
+		if err != nil {
+			return nil, err
+		}
+		scripts, errs := dagtest.BuildChildScripts(child, cc)
+		if len(errs) > 0 {
+			return nil, errors.New(errs[0].Message)
+		}
+		entry := stepmock.Child{}
+		steps := make(map[string]stepmock.Step, len(scripts.Steps))
+		for name, script := range scripts.Steps {
+			steps[name] = scriptedStep(script)
+			if script.Real {
+				entry.KeepWaits = append(entry.KeepWaits, name)
+			}
+		}
+		slices.Sort(entry.KeepWaits)
+		handlers := make(map[ir.HandlerType]stepmock.Step, len(scripts.Handlers))
+		for kind, script := range scripts.Handlers {
+			handlers[kind] = scriptedStep(script)
+			entry.HasRealSteps = entry.HasRealSteps || script.Real
+		}
+		entry.HasRealSteps = entry.HasRealSteps || len(entry.KeepWaits) > 0
+		entry.Set = stepmock.New(steps, handlers)
+		children[step.Name] = entry
+	}
+	return children, nil
 }
 
 // applyCaseEnv sets each KEY=VALUE entry of a case as a DAG-level env entry,

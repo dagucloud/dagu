@@ -22,14 +22,15 @@ Workflow authors can send a notification using the DAG's SMTP configuration.
 
 `mail.send` uses the DAG-level `smtp` configuration. The action accepts sender,
 recipient, subject, and message fields under `with`. Successful execution delivers
-a message with the configured subject and recipient.
+a message with the configured subject and recipient. A relative path in
+`with.attachments` names a file under the step working directory.
 
 With `with.mailbox`, `mail.send` sends through that mail account instead, as
 [Spec 073](073-mailbox-actions.md) defines. Such an account may sign in through a
 connection (`mail_accounts.<address>.connection`, [Spec 107](107-connections.md)),
 whose token goes only to an SMTP server on the connection's bound hosts.
 
-`smtp.connection` (experimental, behind `experimental_connections`) names a
+`smtp.connection` names a
 connection in the run's workspace ([Spec 107](107-connections.md)) in place of
 `password` or `oauth`. It needs `host` and `username`, and `port` defaults to
 587. The connection's token signs in with SASL `XOAUTH2`, over TLS on port 465

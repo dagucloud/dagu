@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -27,6 +27,7 @@ import { IconButton } from '@/components/ui/icon-button';
 import { withLocalHarnesses } from '@/features/dags/components/dag-editor/customActionSchema';
 import { NoticeLine } from '@/features/dags/components/dag-editor/NoticeLine';
 import { useSchema } from '@/contexts/SchemaContext';
+import { useCliProviders } from '@/hooks/useCliProviders';
 import { useI18n } from '@/i18n/I18nProvider';
 import { copyText } from '@/lib/clipboard';
 import { cn } from '@/lib/utils';
@@ -43,7 +44,11 @@ import {
   useCanvasOverlayInset,
 } from './canvas/overlayInset';
 import { useCanvasDirection } from './canvas/useCanvasDirection';
-import { canvasShortcut, isTextEntryTarget } from './canvas/useCanvasKeymap';
+import {
+  canvasShortcut,
+  isTextEntryTarget,
+  OPEN_DIALOG_SELECTOR,
+} from './canvas/useCanvasKeymap';
 import type {
   ActionCatalogEntry,
   ApiDAGDetails,
@@ -53,6 +58,7 @@ import type {
   DagDocModel,
   DagEditOp,
   DagType,
+  EditorConnections,
   EditorCustomActionHint,
   EditorHostProps,
   EditResult,
@@ -100,6 +106,12 @@ import {
   StepSideDrawer,
 } from '@/features/dags/components/step-details/StepSideDrawer';
 import { buildActionCatalog, StepInspector } from './inspector';
+import {
+  DEFAULT_INSPECTOR_VIEW,
+  InspectorViewContext,
+  useInspectorView,
+  type InspectorView,
+} from './inspector/InspectorViewContext';
 import {
   buildReferenceCandidates,
   declaresRepeat,
@@ -180,6 +192,11 @@ export interface VisualEditorProps extends EditorHostProps {
   customActions: EditorCustomActionHint[];
   /** Custom harnesses of the document, which the provider fields suggest. */
   harnesses?: string[];
+  /**
+   * The connections of the DAG's workspace, read once by the host, which
+   * the connection fields of the forms offer. Absent: they take text.
+   */
+  connections?: EditorConnections;
   /** The YAML editor beside the canvas; edits go through it while it shows. */
   yamlEditorRef?: RefObject<CodeEditorLike | null>;
   yamlVisible?: boolean;
@@ -344,19 +361,42 @@ function useViewportBand(enabled: boolean): ViewportBand {
 }
 
 /**
- * Undo or redo for a key event, or null. Text fields and Monaco keep their
- * own undo, so the keys stay theirs there.
+ * Whether the target of a key event is in an open dialog over the element
+ * that handles it. React passes the keys of a dialog up to the component
+ * that renders it, though the dialog is portaled over the page; a dialog
+ * that holds the element does not count.
+ */
+function inDialogOver({
+  target,
+  currentTarget,
+}: Pick<KeyboardEvent, 'target' | 'currentTarget'>): boolean {
+  const dialog =
+    target instanceof Element ? target.closest(OPEN_DIALOG_SELECTOR) : null;
+  return dialog !== null && !dialog.contains(currentTarget);
+}
+
+/**
+ * Undo or redo for a key event that the editor's root handles, or null.
+ * Text fields and Monaco keep their own undo, so the keys stay theirs
+ * there. A dialog that the editor opens keeps them too: an undo under it
+ * could remove the step that the dialog works on.
  */
 export function historyKeyAction(
   event: Pick<
     KeyboardEvent,
-    'key' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey' | 'target'
+    | 'key'
+    | 'ctrlKey'
+    | 'metaKey'
+    | 'shiftKey'
+    | 'altKey'
+    | 'target'
+    | 'currentTarget'
   >
 ): 'undo' | 'redo' | null {
   if (!(event.ctrlKey || event.metaKey) || event.altKey) {
     return null;
   }
-  if (isTextEntryTarget(event.target)) {
+  if (isTextEntryTarget(event.target) || inDialogOver(event)) {
     return null;
   }
   const key = event.key.toLowerCase();
@@ -407,6 +447,7 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
     canvasOverlay,
     customActions,
     harnesses = NO_HARNESSES,
+    connections,
     yamlEditorRef,
     yamlVisible = false,
     onYamlVisibleChange,
@@ -450,6 +491,20 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
     handleRef,
   } = props;
   const { ts } = useI18n();
+  // A field to focus in the form. A host with a split view keeps it; the
+  // form of a plain view keeps its own.
+  const hostView = useInspectorView();
+  const [ownFocus, setOwnFocus] = useState<string | null>(null);
+  const ownView = useMemo<InspectorView>(
+    () => ({
+      ...DEFAULT_INSPECTOR_VIEW,
+      focusPath: ownFocus,
+      setFocusPath: setOwnFocus,
+      clearFocus: () => setOwnFocus(null),
+    }),
+    [ownFocus]
+  );
+  const inspectorView = hostView.split ? hostView : ownView;
   const { schema } = useSchema();
   const details = validation?.dag;
   const inheritedType = validation?.inheritedType ?? details?.type;
@@ -512,12 +567,13 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
   // and the banner names the line of the first YAML error.
   const serverDag = model.ok ? undefined : details;
   const unparsedLine = serverDag ? model.parseErrors[0]?.line : undefined;
+  const clis = useCliProviders();
   const graph = useMemo(
     () =>
       serverDag
         ? buildDetailsGraph(serverDag)
-        : buildCanvasGraph({ model, names, details, issues, overlay }),
-    [serverDag, model, names, details, issues, overlay]
+        : buildCanvasGraph({ model, names, details, issues, overlay, clis }),
+    [serverDag, model, names, details, issues, overlay, clis]
   );
 
   const [selected, setSelected] = useState<StepKey | null>(null);
@@ -1143,6 +1199,13 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
       // Opening a step shows its YAML first; the form is one click away. A
       // step that calls a workflow opens it, when the host can.
       case 'openInspector': {
+        // A sub-node of the canvas opens the form on its section.
+        if (command.focus !== undefined) {
+          showFormFor(command.step);
+          const focus = command.focus;
+          startTransition(() => inspectorView.setFocusPath(focus));
+          return;
+        }
         const name = serverNameOf(command.step);
         if (name !== null && onOpenCall?.(name)) return;
         // Without a YAML view of the host, the form is the view of a step.
@@ -1332,40 +1395,43 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
         data-testid="ve-inspector"
       >
         <div className="min-h-0 flex-1">
-          <StepInspector
-            model={model}
-            step={selected}
-            serverStep={serverStep}
-            schema={formSchema}
-            catalog={catalog}
-            customActions={customActions}
-            candidates={candidates}
-            candidatesAtPath={candidatesAtPath}
-            issues={issues.byStep[selected] ?? []}
-            readOnly={readOnly || frozen}
-            onEdit={onEdit}
-            embedded={inDrawer}
-            onClose={() => {
-              setFormOpen(false);
-              select(null);
-            }}
-            onShowYaml={
-              onYamlVisibleChange && !inDrawer
-                ? () => showYamlFor(selected)
-                : undefined
-            }
-            runPanel={
-              !serverName || outputColumnRoot
-                ? undefined
-                : (stepRunFacts ?? (
-                    <StepRunPanel
-                      dagName={dagName}
-                      runId={resolvedRunId}
-                      stepName={serverName}
-                    />
-                  ))
-            }
-          />
+          <InspectorViewContext.Provider value={inspectorView}>
+            <StepInspector
+              model={model}
+              step={selected}
+              serverStep={serverStep}
+              schema={formSchema}
+              catalog={catalog}
+              customActions={customActions}
+              connections={connections}
+              candidates={candidates}
+              candidatesAtPath={candidatesAtPath}
+              issues={issues.byStep[selected] ?? []}
+              readOnly={readOnly || frozen}
+              onEdit={onEdit}
+              embedded={inDrawer}
+              onClose={() => {
+                setFormOpen(false);
+                select(null);
+              }}
+              onShowYaml={
+                onYamlVisibleChange && !inDrawer
+                  ? () => showYamlFor(selected)
+                  : undefined
+              }
+              runPanel={
+                !serverName || outputColumnRoot
+                  ? undefined
+                  : (stepRunFacts ?? (
+                      <StepRunPanel
+                        dagName={dagName}
+                        runId={resolvedRunId}
+                        stepName={serverName}
+                      />
+                    ))
+              }
+            />
+          </InspectorViewContext.Provider>
         </div>
         {!inputColumnRoot && (
           <div className="max-h-[35%] flex-shrink-0 overflow-y-auto border-t px-2 py-1">

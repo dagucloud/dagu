@@ -1,9 +1,10 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package toolschema_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -53,6 +54,38 @@ func TestParseParams(t *testing.T) {
 			input: `name="default value"`,
 			expected: []toolschema.Param{
 				{Name: "name", Type: "string", Default: "default value", Required: false},
+			},
+		},
+		{
+			name:  "QuotedDefaultWithEscapedQuote",
+			input: `msg="he said \"hi\""`,
+			expected: []toolschema.Param{
+				{Name: "msg", Type: "string", Default: `he said "hi"`, Required: false},
+			},
+		},
+		{
+			// An escaped quote must not end the value, and an escaped
+			// backslash must not escape the closing quote.
+			name:  "QuotedDefaultWithEscapedQuoteAndSpace",
+			input: `msg="say \"hello world\"" dir="C:\\" count=5`,
+			expected: []toolschema.Param{
+				{Name: "msg", Type: "string", Default: `say "hello world"`, Required: false},
+				{Name: "dir", Type: "string", Default: `C:\`, Required: false},
+				{Name: "count", Type: "integer", Default: int64(5), Required: false},
+			},
+		},
+		{
+			name:  "QuotedDefaultWithNewlineEscape",
+			input: `body="line1\nline2"`,
+			expected: []toolschema.Param{
+				{Name: "body", Type: "string", Default: "line1\nline2", Required: false},
+			},
+		},
+		{
+			name:  "QuotedDefaultWithPlainBackslash",
+			input: `path="C:\path"`,
+			expected: []toolschema.Param{
+				{Name: "path", Type: "string", Default: `C:\path`, Required: false},
 			},
 		},
 		{
@@ -187,6 +220,18 @@ func TestInferTypeFromDefault(t *testing.T) {
 			name:         "SingleQuotedString",
 			value:        `'test'`,
 			expectedVal:  "test",
+			expectedType: "string",
+		},
+		{
+			name:         "DoubleQuotedWithEscapes",
+			value:        `"he said \"hi\"\nnext line"`,
+			expectedVal:  "he said \"hi\"\nnext line",
+			expectedType: "string",
+		},
+		{
+			name:         "DoubleQuotedWithUnrecognizedEscape",
+			value:        `"C:\path"`,
+			expectedVal:  `C:\path`,
 			expectedType: "string",
 		},
 		{
@@ -390,4 +435,75 @@ func TestInferTypeFromDefault_MalformedQuotes(t *testing.T) {
 			assert.Equal(t, value, decoded, "a value that is not a quoted literal is kept as is")
 		})
 	}
+}
+
+func TestInferTypeFromDefault_NonFiniteFloatsRemainStrings(t *testing.T) {
+	t.Parallel()
+
+	for _, value := range []string{"NaN", "nan", "Inf", "+Inf", "-Inf", "inf", "Infinity", "-Infinity"} {
+		t.Run(value, func(t *testing.T) {
+			t.Parallel()
+			decoded, kind := toolschema.InferTypeFromDefault(value)
+			assert.Equal(t, "string", kind)
+			assert.Equal(t, value, decoded)
+		})
+	}
+
+	schema, err := toolschema.ForDAG(&ir.DAG{DefaultParams: "mode=inf region=nan limit=-Infinity"})
+	require.NoError(t, err)
+	_, err = json.Marshal(schema)
+	require.NoError(t, err)
+}
+
+func TestSplitParams_WhitespaceAndEscapedQuotes(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, []string{"a=1", "b=2", "c=3"}, toolschema.SplitParams("a=1\tb=2\nc=3\r\n"))
+	assert.Equal(t,
+		[]string{`msg="say \"wide world\""`, "count=2"},
+		toolschema.SplitParams(`msg="say \"wide world\"" count=2`),
+	)
+	assert.Equal(t,
+		[]string{`msg="foo\\"`, "count=2"},
+		toolschema.SplitParams(`msg="foo\\" count=2`),
+	)
+}
+
+func TestParseParams_WhitespaceMultilineAndAnchoredNames(t *testing.T) {
+	t.Parallel()
+
+	params, err := toolschema.ParseParams("a=1\tb=2\nc=true")
+	require.NoError(t, err)
+	assert.Equal(t, []toolschema.Param{
+		{Name: "a", Type: "integer", Default: int64(1), Required: false},
+		{Name: "b", Type: "integer", Default: int64(2), Required: false},
+		{Name: "c", Type: "boolean", Default: true, Required: false},
+	}, params)
+
+	multiline, err := toolschema.ParseParams("msg=\"line1\nline2\" count=2")
+	require.NoError(t, err)
+	assert.Equal(t, []toolschema.Param{
+		{Name: "msg", Type: "string", Default: "line1\nline2", Required: false},
+		{Name: "count", Type: "integer", Default: int64(2), Required: false},
+	}, multiline)
+
+	// Invalid parameter tokens must not match substrings as parameter names.
+	filtered, err := toolschema.ParseParams("--flag=1 123abc=val /path/to/file foo-bar=baz valid=ok")
+	require.NoError(t, err)
+	assert.Equal(t, []toolschema.Param{
+		{Name: "valid", Type: "string", Default: "ok", Required: false},
+	}, filtered)
+}
+
+// A bare name in params, such as "params: CITY", reaches the default-params
+// string as the positional default 1="CITY".
+func TestParseParams_PositionalName(t *testing.T) {
+	t.Parallel()
+
+	params, err := toolschema.ParseParams(`1="CITY" 2="hello world" COUNTRY="jp"`)
+	require.NoError(t, err)
+	assert.Equal(t, []toolschema.Param{
+		{Name: "CITY", Type: "string", Required: true},
+		{Name: "COUNTRY", Type: "string", Default: "jp", Required: false},
+	}, params)
 }

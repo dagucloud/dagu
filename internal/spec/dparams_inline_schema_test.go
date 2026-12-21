@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -546,6 +546,47 @@ params:
 	assert.Contains(t, err.Error(), "unknown_param")
 }
 
+// A schema that leaves additionalProperties out takes only its properties;
+// one that sets it admits other names.
+func TestBuildInlineSchemaParamPlan_UndeclaredNameNeedsAdditionalProperties(t *testing.T) {
+	t.Parallel()
+
+	schema := `
+name: inline-schema-open
+params:
+  type: object
+  properties:
+    batch_size:
+      type: integer
+`
+	_, err := LoadYAML(context.Background(), []byte(schema), WithoutEval(), WithParams("other=foo"))
+	require.ErrorContains(t, err, `unknown parameter(s): "other"; accepted parameters are: batch_size`)
+
+	dag, err := LoadYAML(context.Background(), []byte(schema+"  additionalProperties: true\n"), WithoutEval(), WithParams("other=foo"))
+	require.NoError(t, err)
+	assert.Contains(t, dag.Params, "other=foo")
+}
+
+// A schema that declares its properties through composition leaves the
+// names to its own validation.
+func TestSchemaParams_ComposedSchemaAcceptsItsProperties(t *testing.T) {
+	t.Parallel()
+
+	yaml := []byte(`
+name: composed-schema
+params:
+  schema:
+    type: object
+    allOf:
+      - properties:
+          region:
+            type: string
+`)
+	dag, err := LoadYAML(context.Background(), yaml, WithoutEval(), WithParams("region=us"))
+	require.NoError(t, err)
+	assert.Contains(t, dag.Params, "region=us")
+}
+
 // U20: ParamsJSON is produced correctly
 func TestBuildInlineSchemaParamPlan_ParamsJSONCorrect(t *testing.T) {
 	t.Parallel()
@@ -669,7 +710,7 @@ params:
 	assert.Equal(t, `properties="map[foo:bar]" region="us-west-2"`, dag.DefaultParams)
 }
 
-func TestSchemaDisallowsAdditionalProperties(t *testing.T) {
+func TestSchemaAdmitsAdditionalProperties(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -692,35 +733,35 @@ func TestSchemaDisallowsAdditionalProperties(t *testing.T) {
 			root: &jsonschema.Schema{
 				AdditionalProperties: &jsonschema.Schema{Not: &jsonschema.Schema{}},
 			},
-			want: true,
+			want: false,
 		},
 		{
 			name: "AdditionalPropertiesTrueLikeEmptySchema",
 			root: &jsonschema.Schema{
 				AdditionalProperties: &jsonschema.Schema{},
 			},
-			want: false,
+			want: true,
 		},
 		{
 			name: "AdditionalPropertiesWithConstraint",
 			root: &jsonschema.Schema{
 				AdditionalProperties: &jsonschema.Schema{Type: "string"},
 			},
-			want: false,
+			want: true,
 		},
 		{
 			name: "NotWithNonEmptySchema",
 			root: &jsonschema.Schema{
 				AdditionalProperties: &jsonschema.Schema{Not: &jsonschema.Schema{Type: "string"}},
 			},
-			want: false,
+			want: true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, schemaDisallowsAdditionalProperties(tt.root))
+			assert.Equal(t, tt.want, schemaAdmitsAdditionalProperties(tt.root))
 		})
 	}
 }

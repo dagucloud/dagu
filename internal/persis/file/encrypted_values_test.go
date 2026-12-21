@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package file_test
@@ -11,48 +11,48 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 )
 
 // TestHoldsEncryptedValues shows that a record of a store that encrypts
-// values with the store key counts, whether v2, a registered project, or
-// every project keeps it, and that the records of other stores do not.
+// values with the store key counts, whether v2, a registered namespace, or
+// every namespace keeps it, and that the records of other stores do not.
 func TestHoldsEncryptedValues(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
-		name       string
-		projectsOn bool
-		project    string
+		name         string
+		namespacesOn bool
+		namespace    string
 	}{
-		{name: "V2", project: project.DefaultName},
-		{name: "Project", projectsOn: true, project: "weather"},
+		{name: "V2", namespace: namespace.DefaultName},
+		{name: "Namespace", namespacesOn: true, namespace: "weather"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := projectStoresConfig(t, tc.projectsOn)
-			if tc.projectsOn {
-				_, err := projectregistry.New(cfg.Paths.DataDir).Create(ctx, project.CreateInput{Name: tc.project})
+			cfg := namespaceStoresConfig(t, tc.namespacesOn)
+			if tc.namespacesOn {
+				_, err := namespaceregistry.New(cfg.Paths.DataDir).Create(ctx, namespace.CreateInput{Name: tc.namespace})
 				require.NoError(t, err)
 			}
-			stores, err := persisfile.NewProjectStores(ctx, cfg, persisfile.NewServerStores(cfg), project.Project{Name: tc.project}, persisfile.ProjectStoreOptions{})
+			stores, err := persisfile.NewNamespaceStores(ctx, cfg, persisfile.NewServerStores(cfg), namespace.Namespace{Name: tc.namespace}, persisfile.NamespaceStoreOptions{})
 			require.NoError(t, err)
 			writeRunState(t, stores, "plain")
 			assertEncryptedValues(t, cfg, false)
 
 			writeSecret(t, stores, "hunter2")
 			assertEncryptedValues(t, cfg, true)
-			if tc.projectsOn {
-				// The project's records stay after projects are turned off.
-				cfg.ProjectsEnabled = false
+			if tc.namespacesOn {
+				// The namespace's records stay after namespaces are turned off.
+				cfg.NamespacesEnabled = false
 				assertEncryptedValues(t, cfg, true)
 			}
 		})
 	}
 
 	t.Run("Server", func(t *testing.T) {
-		cfg := projectStoresConfig(t, true)
+		cfg := namespaceStoresConfig(t, true)
 		assertEncryptedValues(t, cfg, false)
 
 		apps := persisfile.NewBackend(cfg.Paths).Collection(persis.CollectionOAuthApps)

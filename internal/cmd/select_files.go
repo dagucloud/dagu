@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -14,9 +14,9 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
@@ -126,20 +126,20 @@ var reservedDirs = []string{spec.SkillsDirName, workspace.BaseConfigDirName}
 
 // dagFilesIn returns the DAG files that DAG discovery finds in dir, read as
 // a DAG directory, with the options the server discovers with, in lexical
-// order of their paths. The base config of the project that holds a file,
+// order of their paths. The base config of the namespace that holds a file,
 // and a file symbolic link that the symlink settings leave out, are left
 // out. A directory or file that discovery cannot read is an error, so the
 // DAGs in it are not left unchecked.
 func (c *Context) dagFilesIn(dir string) ([]foundFile, error) {
 	opts := dagDiscoveryOptions(c.Config)
 	// Ownership is of files, so ask about a file the directory would hold.
-	owner, err := c.inProjectOf(filepath.Join(dir, ".dagu-owner-probe.yaml"))
+	owner, err := c.inNamespaceOf(filepath.Join(dir, ".dagu-owner-probe.yaml"))
 	if err != nil {
 		return nil, err
 	}
-	// A project's Git sync writes publishing files to <dir>/a2a.
-	if owner.projectStores != nil && !strings.EqualFold(owner.project.Name, project.DefaultName) {
-		opts.SkipRoots = c.Config.DiscoverySkipRootsFor(owner.projectStores.Paths.DAGsDir)
+	// A namespace's Git sync writes publishing files to <dir>/a2a.
+	if owner.namespaceStores != nil && !strings.EqualFold(owner.namespace.Name, namespace.DefaultName) {
+		opts.SkipRoots = c.Config.DiscoverySkipRootsFor(owner.namespaceStores.Paths.DAGsDir)
 	}
 	scan, err := filedag.Discover(dir, opts)
 	if err != nil {
@@ -208,13 +208,13 @@ func (c *Context) calledDAGFiles(parent foundFile, dag *ir.DAG) ([]foundFile, []
 }
 
 // childrenElsewhere returns the error of each child DAG that dag calls by
-// the path of another project's file, as childElsewhere does. It returns
-// nil while projects are off.
+// the path of another namespace's file, as childElsewhere does. It returns
+// nil while namespaces are off.
 func (c *Context) childrenElsewhere(dag *ir.DAG) []error {
 	calls := slices.DeleteFunc(childDAGCalls(dag), func(call childDAGCall) bool {
 		return !strings.ContainsAny(call.dag, `/\`)
 	})
-	if !c.Config.ProjectsEnabled || len(calls) == 0 {
+	if !c.Config.NamespacesEnabled || len(calls) == 0 {
 		return nil
 	}
 	dir := filepath.Dir(dag.Location)
@@ -234,25 +234,25 @@ func (c *Context) childrenElsewhere(dag *ir.DAG) []error {
 
 // childElsewhere returns the error a run fails with when its step calls,
 // from the caller's directory callerDir, a child DAG by the path of
-// another project's file, which the project's lookup refused with
+// another namespace's file, which the namespace's lookup refused with
 // lookupErr. It returns nil for any other child, as a name, which the
-// project may yet have, or a file that exists nowhere yet.
+// namespace may yet have, or a file that exists nowhere yet.
 func (c *Context) childElsewhere(call childDAGCall, callerDir string, lookupErr error) error {
-	if !c.Config.ProjectsEnabled || !errors.Is(lookupErr, persis.ErrDAGNotFound) ||
+	if !c.Config.NamespacesEnabled || !errors.Is(lookupErr, persis.ErrDAGNotFound) ||
 		!strings.ContainsAny(call.dag, `/\`) {
 		return nil
 	}
 	// A relative path is looked up from the caller's directory, then from
-	// its project's DAG directory, as the run looks it up.
+	// its namespace's DAG directory, as the run looks it up.
 	file := dagFileIn(call.dag, callerDir)
 	if file == "" {
-		file = dagFileIn(call.dag, c.projectPaths().DAGsDir)
+		file = dagFileIn(call.dag, c.namespacePaths().DAGsDir)
 	}
 	if file == "" {
 		return nil
 	}
-	owner, err := c.projectOf(file)
-	if err != nil || owner == "" || strings.EqualFold(owner, c.project.Name) {
+	owner, err := c.namespaceOf(file)
+	if err != nil || owner == "" || strings.EqualFold(owner, c.namespace.Name) {
 		return nil
 	}
 	return fmt.Errorf("step %s: child DAG %s: %w", call.step, call.dag, lookupErr)

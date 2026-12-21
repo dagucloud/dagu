@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -65,31 +65,24 @@ type SubWorkflowRunnerConfig struct {
 	// directories that record a run of it that dag.enqueue admits, in place
 	// of DAGRunRepository, QueueStore, and the DAG-run directories.
 	EnqueueStoresFor func(ctx context.Context, path string) (EnqueueStores, error)
-	// Project is the project whose runs the children that go to workers
+	// Namespace is the namespace whose runs the children that go to workers
 	// are, when the factory opens its own dispatcher.
-	Project dispatch.ProjectScope
+	Namespace dispatch.NamespaceScope
+	// LocalOnly runs every child workflow in this process, never on a
+	// worker.
+	LocalOnly bool
 }
 
 // NewSubWorkflowRunnerFactory creates recursive child workflow runners.
 func NewSubWorkflowRunnerFactory(cfg SubWorkflowRunnerConfig) func(context.Context) (runtimeexec.SubWorkflowRunner, error) {
 	var factory func(context.Context) (runtimeexec.SubWorkflowRunner, error)
 	factory = func(context.Context) (runtimeexec.SubWorkflowRunner, error) {
-		dispatcher := cfg.Dispatcher
-		var runnerOpts []subflow.Option
-		if dispatcher == nil {
-			var err error
-			dispatcher, err = NewRuntimeDispatcher(cfg.ServiceRegistry, cfg.PeerConfig, cfg.WorkspaceBundleDir)
-			if err != nil {
-				return nil, err
-			}
-			if client, ok := dispatcher.(Client); ok {
-				dispatcher = InProject(client, cfg.Project)
-			}
-		} else {
-			runnerOpts = append(runnerOpts, subflow.WithoutDispatcherCleanup())
+		distributed, err := newDistributedRunner(cfg)
+		if err != nil {
+			return nil, err
 		}
 		return subflow.NewRouter(
-			subflow.New(dispatcher, cfg.DefaultExecMode, runnerOpts...),
+			distributed,
 			subflow.NewLocal(
 				cfg.DAGRunMgr,
 				cfg.DAGRepository,
@@ -113,8 +106,32 @@ func NewSubWorkflowRunnerFactory(cfg SubWorkflowRunnerConfig) func(context.Conte
 				subflow.WithLocalRemoteDAGLoader(cfg.RemoteDAGLoader),
 				subflow.WithLocalWorkerID(cfg.WorkerID),
 				subflow.WithLocalDAGRunDirs(cfg.DAGRunLogDir, cfg.DAGRunArtifactDir),
+				subflow.WithLocalAll(cfg.LocalOnly),
 			),
 		), nil
 	}
 	return factory
+}
+
+// newDistributedRunner returns the runner that hands child workflows to
+// workers, or nil when cfg runs every child in this process.
+func newDistributedRunner(cfg SubWorkflowRunnerConfig) (runtimeexec.SubWorkflowRunner, error) {
+	if cfg.LocalOnly {
+		return nil, nil
+	}
+	dispatcher := cfg.Dispatcher
+	var runnerOpts []subflow.Option
+	if dispatcher == nil {
+		var err error
+		dispatcher, err = NewRuntimeDispatcher(cfg.ServiceRegistry, cfg.PeerConfig, cfg.WorkspaceBundleDir)
+		if err != nil {
+			return nil, err
+		}
+		if client, ok := dispatcher.(Client); ok {
+			dispatcher = InNamespace(client, cfg.Namespace)
+		}
+	} else {
+		runnerOpts = append(runnerOpts, subflow.WithoutDispatcherCleanup())
+	}
+	return subflow.New(dispatcher, cfg.DefaultExecMode, runnerOpts...), nil
 }

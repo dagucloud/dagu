@@ -87,8 +87,8 @@
 {{- if and .Values.auth.proxy.enabled .Values.ingress.enabled }}
 {{- fail "auth.proxy.enabled cannot use the chart-managed ingress; keep ingress.enabled=false and configure an authenticated ingress as documented in PROXY_AUTH.md" }}
 {{- end }}
-{{- if and .Values.auth.proxy.enabled .Values.auth.proxy.roleMapping.requireMapping (empty .Values.auth.proxy.roleMapping.groupMappings) (empty .Values.auth.proxy.roleMapping.projectMappings) (empty .Values.auth.proxy.roleMapping.workspaceMappings) }}
-{{- fail "auth.proxy.roleMapping.requireMapping=true requires at least one groupMappings, projectMappings, or workspaceMappings entry" }}
+{{- if and .Values.auth.proxy.enabled .Values.auth.proxy.roleMapping.requireMapping (empty .Values.auth.proxy.roleMapping.groupMappings) (empty .Values.auth.proxy.roleMapping.namespaceMappings) (empty .Values.auth.proxy.roleMapping.workspaceMappings) }}
+{{- fail "auth.proxy.roleMapping.requireMapping=true requires at least one groupMappings, namespaceMappings, or workspaceMappings entry" }}
 {{- end }}
 {{- if .Values.auth.proxy.enabled }}
 {{- $userHeader := .Values.auth.proxy.headers.user }}
@@ -108,8 +108,8 @@
 {{- if and $groupsHeader (eq (lower $userHeader) (lower $groupsHeader)) }}
 {{- fail "auth.proxy.headers.user and auth.proxy.headers.groups must be different" }}
 {{- end }}
-{{- if and (not $groupsHeader) (or .Values.auth.proxy.roleMapping.groupMappings .Values.auth.proxy.roleMapping.projectMappings .Values.auth.proxy.roleMapping.workspaceMappings) }}
-{{- fail "auth.proxy.headers.groups is required when group, project, or workspace mappings are configured" }}
+{{- if and (not $groupsHeader) (or .Values.auth.proxy.roleMapping.groupMappings .Values.auth.proxy.roleMapping.namespaceMappings .Values.auth.proxy.roleMapping.workspaceMappings) }}
+{{- fail "auth.proxy.headers.groups is required when group, namespace, or workspace mappings are configured" }}
 {{- end }}
 {{- end }}
 apiVersion: v1
@@ -176,7 +176,7 @@ data:
       data_dir: /data
       tools_dir: /data/tools
       dags_dir: /data/dags
-      projects_dir: {{ include "dagu.projectsDir" . | quote }}
+      namespaces_dir: {{ include "dagu.namespacesDir" . | quote }}
       log_dir: /data/logs
       base_config: /data/base.yaml
       admin_logs_dir: /data/admin/logs
@@ -215,7 +215,7 @@ data:
 {{- else }}
           group_mappings: {}
 {{- end }}
-{{- include "dagu.projectAccess" (dict "path" "auth.oidc.roleMapping" "roleMapping" .Values.auth.oidc.roleMapping "v2Default" "all" "requireDefault" true) | nindent 10 }}
+{{- include "dagu.namespaceAccess" (dict "path" "auth.oidc.roleMapping" "roleMapping" .Values.auth.oidc.roleMapping "v2Default" "all" "requireDefault" true) | nindent 10 }}
 {{- end }}
 {{- if .Values.auth.proxy.enabled }}
       proxy:
@@ -238,7 +238,7 @@ data:
 {{- else }}
           group_mappings: {}
 {{- end }}
-{{- include "dagu.projectAccess" (dict "path" "auth.proxy.roleMapping" "roleMapping" .Values.auth.proxy.roleMapping "v2Default" "none") | nindent 10 }}
+{{- include "dagu.namespaceAccess" (dict "path" "auth.proxy.roleMapping" "roleMapping" .Values.auth.proxy.roleMapping "v2Default" "none") | nindent 10 }}
 {{- end }}
 
 {{- if include "dagu.peerCASecret" . }}

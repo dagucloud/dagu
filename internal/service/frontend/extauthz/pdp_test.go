@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package extauthz
@@ -18,6 +18,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 )
 
 // fakePDP is an AuthZEN PDP for tests. It allows the questions in allow,
@@ -98,11 +100,11 @@ func (p *fakePDP) callCount() int {
 
 var (
 	alice       = Subject{Type: SubjectTypeUser, ID: "alice"}
-	dailyReport = WorkflowResource(Workflow{Project: "default", Name: "daily-report"})
+	dailyReport = WorkflowResource(Workflow{Namespace: "default", Name: "daily-report"})
 )
 
 func workflow(name string) Resource {
-	return WorkflowResource(Workflow{Project: "default", Name: name})
+	return WorkflowResource(Workflow{Namespace: "default", Name: name})
 }
 
 func TestEvaluateAllowAndDeny(t *testing.T) {
@@ -114,7 +116,7 @@ func TestEvaluateAllowAndDeny(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, allowed)
 
-	allowed, err = client.Evaluate(context.Background(), alice, ActionRunsStop, WorkflowResource(Workflow{Project: "default", Name: "daily-report", RunID: "r1"}))
+	allowed, err = client.Evaluate(context.Background(), alice, ActionRunsStop, WorkflowResource(Workflow{Namespace: "default", Name: "daily-report", RunID: "r1"}))
 	require.NoError(t, err)
 	require.False(t, allowed)
 
@@ -136,7 +138,7 @@ func TestEvaluateRequestBody(t *testing.T) {
 	t.Cleanup(srv.Close)
 	client := NewPDPClient(PDPConfig{BaseURL: srv.URL, Timeout: time.Second})
 
-	run := WorkflowResource(Workflow{Project: "analytics", Name: "etl", Library: true, RunID: "r1"})
+	run := WorkflowResource(Workflow{Namespace: "analytics", Name: "etl", Library: true, RunID: "r1"})
 	_, err := client.Evaluate(context.Background(), alice, ActionRunsStop, run)
 	require.NoError(t, err)
 	require.JSONEq(t, `{
@@ -145,7 +147,7 @@ func TestEvaluateRequestBody(t *testing.T) {
 		"resource": {
 			"type": "workflow",
 			"id": "analytics/etl",
-			"properties": {"project": "analytics", "name": "etl", "library": true, "run_id": "r1"}
+			"properties": {"namespace": "analytics", "name": "etl", "library": true, "run_id": "r1"}
 		}
 	}`, string(body))
 }
@@ -180,9 +182,7 @@ func TestEvaluateFailsOnBadAnswers(t *testing.T) {
 
 	t.Run("Unreachable", func(t *testing.T) {
 		t.Parallel()
-		_, srv := newFakePDP(t)
-		srv.Close()
-		client := NewPDPClient(PDPConfig{BaseURL: srv.URL, Timeout: time.Second})
+		client := NewPDPClient(PDPConfig{BaseURL: "http://" + nettest.RefusedAddr, Timeout: time.Second})
 		_, err := client.Evaluate(context.Background(), alice, ActionRunsStart, dailyReport)
 		require.Error(t, err)
 	})

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package backfill
@@ -49,8 +49,12 @@ type SubmitResult struct {
 var ErrStalePlan = errors.New("the plan changed since it was shown")
 
 // Submit plans a backfill and records it. Planning and recording happen
-// under the DAG's lock, so two submits never select the same slot.
+// under the DAG's lock, so two submits never select the same slot. A DAG
+// that sets disabled: true is refused with ErrInvalidRequest.
 func (s *Service) Submit(ctx context.Context, req SubmitRequest) (SubmitResult, error) {
+	if err := refuseDisabled(req.Plan.DAG); err != nil {
+		return SubmitResult{}, err
+	}
 	if req.Plan.Now.IsZero() {
 		req.Plan.Now = s.now()
 	}

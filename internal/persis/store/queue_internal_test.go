@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store
@@ -187,7 +187,7 @@ func TestServerQueueRestoreIndexesWrittenItem(t *testing.T) {
 	require.NoError(t, err)
 
 	from := items[0].(*queueItem)
-	data, err := persis.Encode(queueItemPayload{FileName: from.id + ".json", DAGRun: from.dagRun, QueuedAt: from.queuedAt, Project: "p1"})
+	data, err := persis.Encode(queueItemPayload{FileName: from.id + ".json", DAGRun: from.dagRun, QueuedAt: from.queuedAt, Namespace: "p1"})
 	require.NoError(t, err)
 	require.NoError(t, server.col.Create(ctx, &persis.Record{ID: queueRecordID("shared", from.id), Data: data, CreatedAt: from.queuedAt, UpdatedAt: from.queuedAt}))
 
@@ -199,7 +199,7 @@ func TestServerQueueRestoreIndexesWrittenItem(t *testing.T) {
 	assert.Len(t, page.Items, 1)
 }
 
-// Two projects' stores can hold items of one ID: the same run ID queued
+// Two namespaces' stores can hold items of one ID: the same run ID queued
 // at the same instant. Each keeps its own item in the shared store, and
 // restoring either again writes nothing new.
 func TestServerQueueRestoreKeepsCollidingItems(t *testing.T) {
@@ -210,14 +210,14 @@ func TestServerQueueRestoreKeepsCollidingItems(t *testing.T) {
 	ref := ir.NewDAGRunRef("etl", "slot-1")
 	item := &queueItem{id: newQueueItemID(queue.QueuePriorityHigh, ref.ID, at), priority: queue.QueuePriorityHigh, queuedAt: at, dagRun: ref}
 
-	for _, project := range []string{"", "p1", "", "p1"} {
-		_, err := server.Restore(ctx, "shared", item, project, project)
+	for _, namespace := range []string{"", "p1", "", "p1"} {
+		_, err := server.Restore(ctx, "shared", item, namespace, namespace)
 		require.NoError(t, err)
 	}
 	items, err := server.List(ctx, "shared")
 	require.NoError(t, err)
 	require.Len(t, items, 2)
-	assert.ElementsMatch(t, []string{"", "p1"}, []string{items[0].(*queueItem).project, items[1].(*queueItem).project})
+	assert.ElementsMatch(t, []string{"", "p1"}, []string{items[0].(*queueItem).namespace, items[1].(*queueItem).namespace})
 }
 
 // An index refuses an item it already holds, in either priority's line.

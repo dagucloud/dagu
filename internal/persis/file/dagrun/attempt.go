@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagrun
@@ -48,6 +48,14 @@ var (
 // statusFileMaxSize is the size above which the status file of a run that is
 // still open is replaced with a file that holds only the last record.
 const statusFileMaxSize = 1 << 20
+
+// compactTempPattern names the temporary file that a compaction writes and
+// then renames over the status file.
+const compactTempPattern = "compact_*.tmp"
+
+// statusMissingRetries bounds how often a status read on Windows looks again
+// for a status file that a compaction is replacing.
+const statusMissingRetries = 4
 
 // DAGDefinition is the name of the file where the DAG definition is stored.
 const DAGDefinition = "dag.json"
@@ -145,28 +153,33 @@ func (att *Attempt) Exists() bool {
 
 // statusFileExists reports whether the status file at path holds a status.
 func statusFileExists(path string) bool {
-	info, err := fileutil.Stat(path)
-	if err != nil {
-		return !os.IsNotExist(err)
-	}
-	if info.Size() == 0 {
-		return false
-	}
-	complete, err := hasCompleteLine(path, info.Size())
-	return err != nil || complete
-}
-
-// hasCompleteLine reports whether the file holds a line that ends with a newline.
-// The last byte answers it, except for a file that a crash cut short.
-func hasCompleteLine(path string, size int64) (bool, error) {
+	// The size comes from the open file, as a compaction can replace the file
+	// at path between a stat and an open.
 	f, err := openStatusFileWithRetry(path)
 	if err != nil {
-		return false, err
+		if os.IsNotExist(err) {
+			return false
+		}
+		// A file that cannot be read is taken to hold a status unless it is
+		// empty.
+		info, statErr := statStatusFile(path)
+		if statErr != nil {
+			return !os.IsNotExist(statErr)
+		}
+		return info.Size() > 0
 	}
 	defer func() {
 		_ = f.Close()
 	}()
-	return holdsCompleteLine(f, size)
+	info, err := f.Stat()
+	if err != nil {
+		return true
+	}
+	if info.Size() == 0 {
+		return false
+	}
+	complete, err := holdsCompleteLine(f, info.Size())
+	return err != nil || complete
 }
 
 // holdsCompleteLine reports whether the first size bytes of the open file
@@ -489,7 +502,7 @@ func (att *Attempt) compactStatusLocked(ctx context.Context, last *ir.DAGRunStat
 
 	// Create a temporary file in the same directory
 	dir := filepath.Dir(att.file)
-	tempFile, err := os.CreateTemp(dir, "compact_*.tmp")
+	tempFile, err := os.CreateTemp(dir, compactTempPattern)
 	if err != nil {
 		return fmt.Errorf("failed to create temp file: %w", err)
 	}
@@ -670,7 +683,7 @@ func readLatestStatusSnapshot(ctx context.Context, file string) (latest statusfi
 
 func openStatusFileWithRetry(path string) (*os.File, error) {
 	var file *os.File
-	err := retryTransientStatusRead(func() error {
+	err := retryReplacedStatusRead(path, func() error {
 		opened, err := os.Open(path) //nolint:gosec
 		if err != nil {
 			return err
@@ -682,6 +695,66 @@ func openStatusFileWithRetry(path string) (*os.File, error) {
 		return nil, err
 	}
 	return file, nil
+}
+
+// statStatusFile returns the file info of the status file at path, with the
+// retries of a status read.
+func statStatusFile(path string) (os.FileInfo, error) {
+	var info os.FileInfo
+	err := retryReplacedStatusRead(path, func() error {
+		var err error
+		info, err = os.Stat(path)
+		return err
+	})
+	return info, err
+}
+
+// retryReplacedStatusRead runs op, a read of the status file at path, with
+// retryTransientStatusRead. On Windows, it runs op again when the file is
+// missing while a compaction may be replacing it.
+func retryReplacedStatusRead(path string, op func() error) error {
+	err := retryTransientStatusRead(op)
+	if runtime.GOOS != "windows" {
+		return err
+	}
+	// Replacing a file is not atomic for readers on Windows: while a
+	// compaction renames its temporary file over the status file, the status
+	// file can be missing for a moment. The read looks again while the
+	// temporary file is there, and once after it is gone, as the rename that
+	// took it put the new status file in place.
+	wait := 10 * time.Millisecond
+	for range statusMissingRetries {
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		underway := compactionUnderway(filepath.Dir(path))
+		if underway {
+			time.Sleep(wait)
+			wait *= 2
+		}
+		err = retryTransientStatusRead(op)
+		if !underway {
+			return err
+		}
+	}
+	return err
+}
+
+// compactionUnderway reports whether dir holds the temporary file of a
+// compaction, which the compaction renames over the status file.
+func compactionUnderway(dir string) bool {
+	// A listing that fails, as of a directory that is being removed, is not
+	// retried: the read then looks once more without waiting.
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if matched, _ := filepath.Match(compactTempPattern, entry.Name()); matched {
+			return true
+		}
+	}
+	return false
 }
 
 func retryTransientStatusRead(op func() error) error {

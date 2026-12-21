@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package distr_test
@@ -119,10 +119,10 @@ func withConfigMutator(mutator func(*config.Config)) fixtureOption {
 	}
 }
 
-// withConnections turns experimental_connections on for the coordinator
+// withConnectionsOff turns experimental_connections off for the coordinator
 // and its workers.
-func withConnections() fixtureOption {
-	return withConfigMutator(func(c *config.Config) { c.ConnectionsEnabled = true })
+func withConnectionsOff() fixtureOption {
+	return withConfigMutator(func(c *config.Config) { c.ConnectionsEnabled = false })
 }
 
 func withDAGsDir(dir string) fixtureOption {
@@ -349,31 +349,6 @@ func (f *testFixture) setupWorkerMode(
 		cfgCopy.Paths = pathsCopy
 		workerConfig = &cfgCopy
 	}
-	return f.runWorker(f.coord.Context, workerID, labels, workerConfig, isolated, afterAckHook)
-}
-
-// setupSandboxWorker starts a worker whose configuration sets sandbox.mode.
-// Its runs read that configuration from their context, as in a worker
-// process.
-func (f *testFixture) setupSandboxWorker(workerID string, labels map[string]string, mode config.SandboxMode) *worker.Worker {
-	f.t.Helper()
-
-	cfgCopy := *f.coord.Config
-	cfgCopy.Sandbox = config.SandboxConfig{Mode: mode}
-	return f.runWorker(config.WithConfig(f.coord.Context, &cfgCopy), workerID, labels, &cfgCopy, false, nil)
-}
-
-// runWorker starts a worker with workerConfig on ctx. An isolated worker
-// shares no store with the coordinator.
-func (f *testFixture) runWorker(
-	ctx context.Context,
-	workerID string,
-	labels map[string]string,
-	workerConfig *config.Config,
-	isolated bool,
-	afterAckHook func(context.Context, *coordinatorv1.Task) bool,
-) *worker.Worker {
-	f.t.Helper()
 
 	handlerCfg := worker.RemoteTaskHandlerConfig{
 		WorkerID:          workerID,
@@ -393,14 +368,14 @@ func (f *testFixture) runWorker(
 		w.SetAfterTaskAckHook(afterAckHook)
 	}
 
-	return f.startWorker(ctx, w, workerID)
+	return f.startWorker(w, workerID)
 }
 
-func (f *testFixture) startWorker(ctx context.Context, w *worker.Worker, workerID string) *worker.Worker {
+func (f *testFixture) startWorker(w *worker.Worker, workerID string) *worker.Worker {
 	f.t.Helper()
 
 	go func() {
-		if err := w.Start(ctx); err != nil {
+		if err := w.Start(f.coord.Context); err != nil {
 			f.t.Logf("Worker stopped: %v", err)
 		}
 	}()
@@ -478,7 +453,7 @@ func (f *testFixture) startSchedulerWithOptions(
 		WorkerHeartbeatStore: f.coord.WorkerHeartbeatStore,
 		WorkerStaleAfter:     f.coord.StaleHeartbeatThreshold,
 		LeaseStaleAfter:      f.coord.StaleLeaseThreshold,
-		Nodes:                f.projectNodes(),
+		Nodes:                f.namespaceNodes(),
 	})
 	require.NoError(f.t, err)
 	if clock != nil {
@@ -551,16 +526,16 @@ func (f *testFixture) startSchedulerWithOptions(
 	require.NoError(f.t, startErr)
 }
 
-// projectNodes returns the nodes of the installation: those of its
+// namespaceNodes returns the nodes of the installation: those of its
 // inventories and its worker nodes.
-func (f *testFixture) projectNodes() inventory.ProjectNodes {
+func (f *testFixture) namespaceNodes() inventory.NamespaceNodes {
 	f.t.Helper()
 	inventories, err := persiststore.NewInventoryStore(f.coord.Backend.Collection(persis.CollectionInventories),
 		f.coord.Backend.Lock(persis.CollectionInventories), nil)
 	require.NoError(f.t, err)
 	workers, err := persiststore.NewWorkerNodeStore(f.coord.Backend.Collection(persis.CollectionWorkerNodes), f.coord.WorkerHeartbeatStore)
 	require.NoError(f.t, err)
-	return inventory.NewProjectNodes(inventories, workers)
+	return inventory.NewNamespaceNodes(inventories, workers)
 }
 
 func (f *testFixture) enqueue() error {

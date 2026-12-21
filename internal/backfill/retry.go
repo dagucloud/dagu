@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package backfill
@@ -58,6 +58,7 @@ func FollowRetry(ctx context.Context, store Store, status *ir.DAGRunStatus, now 
 			return nil
 		}
 		record.Status, record.EndedAt = "", time.Time{}
+		record.Dismissal = Dismissal{}
 		return store.Update(ctx, record)
 	}
 	return nil

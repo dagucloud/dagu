@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store_test
@@ -33,9 +33,9 @@ func newMemoryIncidentStore(t *testing.T) (*store.IncidentStore, persis.Collecti
 	return s, providers
 }
 
-// Two projects' stores share the server's providers and keep their own
+// Two namespaces' stores share the server's providers and keep their own
 // policies and incident states.
-func TestIncidentStoreSharesProvidersAcrossProjects(t *testing.T) {
+func TestIncidentStoreSharesProvidersAcrossNamespaces(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	providers, err := store.NewIncidentProviderStore(
@@ -43,12 +43,12 @@ func TestIncidentStoreSharesProvidersAcrossProjects(t *testing.T) {
 		newTestEncryptor(t),
 	)
 	require.NoError(t, err)
-	newProjectStore := func() *store.IncidentStore {
+	newNamespaceStore := func() *store.IncidentStore {
 		s, err := store.NewIncidentStore(testutil.NewMemoryBackend().Collection(persis.CollectionIncidents), providers)
 		require.NoError(t, err)
 		return s
 	}
-	weather, billing := newProjectStore(), newProjectStore()
+	weather, billing := newNamespaceStore(), newNamespaceStore()
 
 	provider, err := incident.NormalizeProvider(&incident.Provider{
 		Name: "PagerDuty", Type: incident.ProviderPagerDuty, Enabled: true,

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package browser
@@ -408,6 +408,19 @@ func TestSessionEndsWhenIdle(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, summaries, 1)
 	assert.Equal(t, SessionEnded, summaries[0].State)
+}
+
+// A session's idle time starts when its open returns, so a start page slow
+// to load, as one whose bot check is waited out, takes none of it.
+func TestSessionIdleTimeStartsWhenOpenReturns(t *testing.T) {
+	t.Parallel()
+
+	ts := newTestSessions(t, pageModel(nil))
+	ts.engine.onGoto = func() { ts.clock = ts.clock.Add(10 * time.Second) }
+	opened := ts.open(SessionOptions{URL: "https://portal.example.com/login", IdleTimeout: 15 * time.Second})
+
+	assert.WithinDuration(t, ts.clock.Add(15*time.Second), opened.IdleDeadline, time.Millisecond)
+	assert.WithinDuration(t, ts.clock.Add(15*time.Second), ts.record(opened.ID).Deadline, time.Millisecond)
 }
 
 // A command fails at once while another command holds the session, and a

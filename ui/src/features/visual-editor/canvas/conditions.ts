@@ -1,8 +1,15 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import type { CanvasEdge, ContinueOnView, EdgeCondition } from '../contracts';
+import type {
+  CanvasEdge,
+  ContinueOnView,
+  EdgeCondition,
+  FailOnView,
+  StepView,
+} from '../contracts';
 import { isRecord, type Rec } from '../record';
+import { loadedStepValue } from './slotEntries';
 
 function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== ''
@@ -61,6 +68,52 @@ export function continueLabel(
     );
   }
   if (view.output) causes.push(ts('continues on matching output'));
+  return causes.join(' · ');
+}
+
+/**
+ * Reads `fail_on` of a step as the server does. It never throws. A value
+ * that fails the step on nothing gives undefined.
+ */
+export function readFailOn(value: unknown): FailOnView | undefined {
+  if (!isRecord(value)) return undefined;
+  const view: FailOnView = {};
+  const codes = Array.isArray(value.exit_code)
+    ? value.exit_code
+    : [value.exit_code];
+  // The server accepts no other exit code: any other already fails the step.
+  if (codes.map(exitCodeOf).includes(0)) view.success = true;
+  // The server drops only an empty string given alone: " " matches a line
+  // with a space, and "" in a list matches every line.
+  const output = value.output;
+  if (
+    (typeof output === 'string' && output !== '') ||
+    (Array.isArray(output) && output.some((item) => typeof item === 'string'))
+  ) {
+    view.output = true;
+  }
+  return Object.keys(view).length === 0 ? undefined : view;
+}
+
+/**
+ * Reads `fail_on` of a step as the loader does, from the step with its
+ * merge keys applied. `text` is the YAML of the DAG.
+ */
+export function readStepFailOn(
+  step: StepView,
+  text: string | undefined
+): FailOnView | undefined {
+  return readFailOn(loadedStepValue(step, text)?.fail_on);
+}
+
+/** The label of the fail mark: "fails when its command succeeds", one phrase for each cause. */
+export function failLabel(
+  ts: (text: string, values?: Record<string, string | number>) => string,
+  view: FailOnView
+): string {
+  const causes: string[] = [];
+  if (view.success) causes.push(ts('fails when its command succeeds'));
+  if (view.output) causes.push(ts('fails on matching output'));
   return causes.join(' · ');
 }
 

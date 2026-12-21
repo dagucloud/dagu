@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -16,6 +16,7 @@ const humanTaskAction = "human.task"
 var humanTaskIncompatibleStepFields = []string{
 	"approval",
 	"container",
+	"fail_on",
 	"foreach",
 	"log_output",
 	"mail_on_error",
@@ -28,7 +29,6 @@ var humanTaskIncompatibleStepFields = []string{
 	"stderr",
 	"stdout",
 	"timeout_sec",
-	"untrusted",
 	"worker_selector",
 }
 

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -36,19 +36,19 @@ func testedDAGFile(path string) string {
 	return base + ".yaml"
 }
 
-// projectFile returns the file whose project the selected file at path runs
+// namespaceFile returns the file whose namespace the selected file at path runs
 // in: the DAG file a test file tests, or the DAG file itself. A test file
-// whose DAG file does not exist, or belongs to no project, stays in the
-// project of its own directory, which runs it or reports it as invalid.
-func (c *Context) projectFile(path string) (string, error) {
-	if !c.Config.ProjectsEnabled || c.projectStores == nil || !spec.IsTestFile(path) {
+// whose DAG file does not exist, or belongs to no namespace, stays in the
+// namespace of its own directory, which runs it or reports it as invalid.
+func (c *Context) namespaceFile(path string) (string, error) {
+	if !c.Config.NamespacesEnabled || c.namespaceStores == nil || !spec.IsTestFile(path) {
 		return path, nil
 	}
 	dag := testedDAGFile(path)
 	if !fileutil.IsFile(dag) {
 		return path, nil
 	}
-	owner, err := c.projectOf(dag)
+	owner, err := c.namespaceOf(dag)
 	if err != nil || owner == "" {
 		return path, err
 	}
@@ -70,7 +70,7 @@ func checkDAGsWithoutTests(ctx *Context, s testSelection, report *testReport) er
 	queue := slices.Clone(s.dags)
 	for i := 0; i < len(queue); i++ {
 		dag := queue[i]
-		fileCtx, err := ctx.inProjectOf(dag.path)
+		fileCtx, err := ctx.inNamespaceOf(dag.path)
 		if err != nil {
 			return &exitStatusError{code: testExitInvalid, err: err}
 		}

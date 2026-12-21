@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -99,7 +99,7 @@ func (c *connectionCLI) connect(ctx context.Context, conn *api.Connection, app *
 		body.ExpectedAccount = &opts.expectedAccount
 	}
 	var listener *loopbackListener
-	switch app.ClientType {
+	switch clientTypeOf(app) {
 	case api.OAuthClientTypePublic:
 		// A public client signs in only with a code entered on another
 		// device, which the server polls for.
@@ -407,10 +407,10 @@ func (c *connectionCLI) settle(ctx context.Context, conn *api.Connection, sessio
 		if err != nil {
 			return nil, err
 		}
-		// The API reports a project's connection under the workspace global.
+		// The API reports a namespace's connection under the workspace global.
 		owner := conn.Workspace
-		if c.owner.project != "" {
-			owner = c.owner.project
+		if c.owner.namespace != "" {
+			owner = c.owner.namespace
 		}
 		for _, dup := range derefStringSlice(status.Duplicates) {
 			c.term.printf("Warning: %s in %s already holds %s on this client.\n", dup, owner, account)
@@ -507,6 +507,15 @@ func (c *connectionCLI) cancelSession(name, session string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), cancelTimeout)
 	defer cancel()
 	return c.client.cancelAuthorization(ctx, c.owner, name, session)
+}
+
+// clientTypeOf returns app's client type, or "" for a shared key, which has
+// none.
+func clientTypeOf(app *api.OAuthApp) api.OAuthClientType {
+	if app.ClientType == nil {
+		return ""
+	}
+	return *app.ClientType
 }
 
 func derefProbes(v *[]api.ConnectionProbe) []api.ConnectionProbe {

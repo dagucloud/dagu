@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store
@@ -89,29 +89,47 @@ func (s *PeriodStore) Dismiss(ctx context.Context, dag string, dismissal schedul
 // in that order of reasons where bounds are equal, and the DAG's latest
 // dismissal. It reads each record once.
 func (s *PeriodStore) Ended(ctx context.Context, dag string) ([]schedulerstate.Period, schedulerstate.Dismissal, error) {
-	var none schedulerstate.Dismissal
+	ended, err := s.EndedForDAGs(ctx)
+	if err != nil {
+		return nil, schedulerstate.Dismissal{}, err
+	}
+	return ended(ctx, dag)
+}
+
+// EndedForDAGs reads the scheduler's outages and the operator's pauses, and
+// returns Ended over them, which reads the DAG's own record only.
+func (s *PeriodStore) EndedForDAGs(ctx context.Context) (schedulerstate.EndedPeriods, error) {
 	var down downRecord
 	if _, err := loadRecord(ctx, s.process, downRecordID, &down); err != nil {
-		return nil, none, err
-	}
-	var own dagRecord
-	if _, err := loadRecord(ctx, s.col, persis.SchedulerDAGRecordID(dag), &own); err != nil {
-		return nil, none, err
+		return nil, err
 	}
 	var pauses []schedulerstate.Period
 	if s.pauses != nil {
 		var err error
 		if pauses, err = s.pauses.endedPauses(ctx); err != nil {
-			return nil, none, err
+			return nil, err
 		}
 	}
+	return func(ctx context.Context, dag string) ([]schedulerstate.Period, schedulerstate.Dismissal, error) {
+		var own dagRecord
+		if _, err := loadRecord(ctx, s.col, persis.SchedulerDAGRecordID(dag), &own); err != nil {
+			return nil, schedulerstate.Dismissal{}, err
+		}
+		ended, dismissal := mergeEnded(down.Down, pauses, own)
+		return ended, dismissal, nil
+	}, nil
+}
+
+// mergeEnded returns the periods of the outages, the pauses, and the DAG's
+// own suspensions as Ended does, and the DAG's latest dismissal.
+func mergeEnded(down, pauses []schedulerstate.Period, own dagRecord) ([]schedulerstate.Period, schedulerstate.Dismissal) {
 	var ended []schedulerstate.Period
 	cutoff := time.Now().Add(-periodRetention)
 	for _, list := range []struct {
 		reason  schedulerstate.PeriodReason
 		periods []schedulerstate.Period
 	}{
-		{schedulerstate.PeriodDown, down.Down},
+		{schedulerstate.PeriodDown, down},
 		{schedulerstate.PeriodPaused, pauses},
 		{schedulerstate.PeriodSuspended, own.Suspended},
 	} {
@@ -128,9 +146,9 @@ func (s *PeriodStore) Ended(ctx context.Context, dag string) ([]schedulerstate.P
 		return a.To.Compare(b.To)
 	})
 	if own.Dismissed != nil {
-		return ended, *own.Dismissed, nil
+		return ended, *own.Dismissed
 	}
-	return ended, none, nil
+	return ended, schedulerstate.Dismissal{}
 }
 
 // appendPeriod appends period to periods, or extends the one that began at

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package migration
@@ -17,49 +17,49 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/incident"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 )
 
 // profileDefaultsRefPrefix starts the refs of the secrets of every
 // inherited profile layer. v2 keeps a workspace's layer under
 // profileDefaultsRefPrefix + "workspaces/<hex name>/", and the global one,
-// which a project's own layer is, under profileDefaultsRefPrefix + "global/".
+// which a namespace's own layer is, under profileDefaultsRefPrefix + "global/".
 const profileDefaultsRefPrefix = "runtime-profile-defaults/"
 
-// workspaceSettingsPlanner returns the planner that gives each project made
+// workspaceSettingsPlanner returns the planner that gives each namespace made
 // from a v2 workspace the workspace's settings and the global ones it
 // inherited, gives users and API keys limited to workspaces grants on those
-// projects, and returns the moves that put the logs and artifacts of sub-DAG
+// namespaces, and returns the moves that put the logs and artifacts of sub-DAG
 // runs beside their records. The settings and grants are written while
 // planning, each step after held confirms this process still holds the
 // migration lock. Each write skips what an earlier attempt wrote, and the v2
-// entries it reads are removed only after the project has its own, so a
+// entries it reads are removed only after the namespace has its own, so a
 // killed attempt resumes with the same result.
 func workspaceSettingsPlanner(cfg *config.Config, held func() error) func(context.Context) ([]move, error) {
 	return func(ctx context.Context) ([]move, error) {
-		registry := projectregistry.New(cfg.Paths.DataDir)
-		projects, err := registry.List(ctx)
+		registry := namespaceregistry.New(cfg.Paths.DataDir)
+		namespaces, err := registry.List(ctx)
 		if err != nil {
 			return nil, err
 		}
-		migrated := slices.DeleteFunc(projects, func(p project.Project) bool { return p.MigratedFrom == "" })
+		migrated := slices.DeleteFunc(namespaces, func(p namespace.Namespace) bool { return p.MigratedFrom == "" })
 		server := persisfile.NewServerStores(cfg)
 		// A v2 account limited to workspaces gets viewer on the default
-		// project also when none of its workspaces is left.
+		// namespace also when none of its workspaces is left.
 		if err := grantWorkspaceRoles(ctx, cfg, server, registry, migrated, held); err != nil {
 			return nil, err
 		}
 		if len(migrated) == 0 {
 			return nil, nil
 		}
-		from, err := openSettings(cfg, server, project.DefaultName)
+		from, err := openSettings(cfg, server, namespace.DefaultName)
 		if err != nil {
 			return nil, err
 		}
@@ -69,15 +69,15 @@ func workspaceSettingsPlanner(cfg *config.Config, held func() error) func(contex
 				return nil, err
 			}
 			if err := moveWorkspaceSettings(ctx, from, to, p, held); err != nil {
-				return nil, fmt.Errorf("give project %s the settings of workspace %s: %w", p.Name, p.MigratedFrom, err)
+				return nil, fmt.Errorf("give namespace %s the settings of workspace %s: %w", p.Name, p.MigratedFrom, err)
 			}
 		}
 		return subRunMovePlanner(cfg)(ctx)
 	}
 }
 
-// projectSettings holds the stores of one project's settings.
-type projectSettings struct {
+// namespaceSettings holds the stores of one namespace's settings.
+type namespaceSettings struct {
 	// secrets is the raw collection, so a secret moves with every
 	// encrypted version and its ID.
 	secrets persis.Collection
@@ -87,30 +87,30 @@ type projectSettings struct {
 	profileStore  profile.Store
 	notifications notification.Store
 	incidents     incident.Store
-	// runsDir is the directory of the project's run records.
+	// runsDir is the directory of the namespace's run records.
 	runsDir string
 }
 
-func openSettings(cfg *config.Config, server *persisfile.ServerStores, name string) (*projectSettings, error) {
-	settings, err := persisfile.NewProjectSettings(cfg, server, name)
+func openSettings(cfg *config.Config, server *persisfile.ServerStores, name string) (*namespaceSettings, error) {
+	settings, err := persisfile.NewNamespaceSettings(cfg, server, name)
 	if err != nil {
 		return nil, err
 	}
-	backend := persisfile.NewProjectBackend(settings.Paths)
+	backend := persisfile.NewNamespaceBackend(settings.Paths)
 	profiles := backend.Collection(persis.CollectionProfiles)
 	notifications, err := settings.NotificationStore()
 	if err != nil {
-		return nil, fmt.Errorf("open the notification routes of project %s: %w", name, err)
+		return nil, fmt.Errorf("open the notification routes of namespace %s: %w", name, err)
 	}
 	incidents, err := settings.IncidentStore()
 	if err != nil {
-		return nil, fmt.Errorf("open the incident policies of project %s: %w", name, err)
+		return nil, fmt.Errorf("open the incident policies of namespace %s: %w", name, err)
 	}
 	profileStore := settings.ProfileStore(context.Background())
 	if profileStore == nil {
-		return nil, fmt.Errorf("open the profiles of project %s", name)
+		return nil, fmt.Errorf("open the profiles of namespace %s", name)
 	}
-	return &projectSettings{
+	return &namespaceSettings{
 		secrets:       backend.Collection(persis.CollectionSecrets),
 		profiles:      profiles,
 		profileStore:  profileStore,
@@ -120,11 +120,11 @@ func openSettings(cfg *config.Config, server *persisfile.ServerStores, name stri
 	}, nil
 }
 
-// moveWorkspaceSettings gives project p the settings of its workspace and
+// moveWorkspaceSettings gives namespace p the settings of its workspace and
 // a copy of each global setting the workspace inherited, without replacing
 // an entry p has, and removes the workspace's settings from the default
-// project's stores.
-func moveWorkspaceSettings(ctx context.Context, from, to *projectSettings, p project.Project, held func() error) error {
+// namespace's stores.
+func moveWorkspaceSettings(ctx context.Context, from, to *namespaceSettings, p namespace.Namespace, held func() error) error {
 	ws := p.MigratedFrom
 	layers, err := profileSecrets(ctx, from.profiles)
 	if err != nil {
@@ -232,7 +232,7 @@ func moveSecrets(
 			// A DAG reads an ordinary secret by its ref, so the ref stays
 			// with the secret that holds it. A profile secret meets
 			// another profile's on a ref only for one key, where the
-			// project's entry wins, so it stands for that one.
+			// namespace's entry wins, so it stands for that one.
 			if !isProfile || profileHeld[taken] {
 				ids[s.Secret.ID] = taken
 				return nil
@@ -298,7 +298,7 @@ func moveSecrets(
 	return ids, nil
 }
 
-// ownSecret returns s as a project's own secret when it is a secret of
+// ownSecret returns s as a namespace's own secret when it is a secret of
 // workspace ws, or one that ws's profile defaults point at by layers.
 func ownSecret(s storedSecret, ws string, layers map[string]string) (storedSecret, bool) {
 	own := *s.Secret
@@ -315,7 +315,7 @@ func ownSecret(s storedSecret, ws string, layers map[string]string) (storedSecre
 	return storedSecret{Secret: &own, Versions: s.Versions}, true
 }
 
-// globalSecret reports whether s is a global secret that each project made
+// globalSecret reports whether s is a global secret that each namespace made
 // from a workspace gets a copy of: one that no workspace's profile defaults
 // point at by layers.
 func globalSecret(s storedSecret, layers map[string]string) bool {
@@ -394,7 +394,7 @@ func copyProfiles(ctx context.Context, from, to profile.Store, ws string, secret
 	if present == nil {
 		return createProfile(ctx, to, defaults)
 	}
-	// A key the project set after an earlier release stays as it is.
+	// A key the namespace set after an earlier release stays as it is.
 	added := false
 	for _, entry := range defaults.Entries {
 		if !slices.ContainsFunc(present.Entries, func(e profile.Entry) bool { return e.Key == entry.Key }) {
@@ -465,7 +465,7 @@ func moveRoutes(ctx context.Context, from, to notification.Store, ws string, dag
 		if err != nil {
 			return err
 		}
-		if set := projectRouteSet(global, own); set != nil {
+		if set := namespaceRouteSet(global, own); set != nil {
 			if err := held(); err != nil {
 				return err
 			}
@@ -487,7 +487,7 @@ func moveRoutes(ctx context.Context, from, to notification.Store, ws string, dag
 		if err := held(); err != nil {
 			return err
 		}
-		// Routes the project has for the DAG already are newer than v2's.
+		// Routes the namespace has for the DAG already are newer than v2's.
 		switch _, err := to.GetByDAGName(ctx, dag); {
 		case errors.Is(err, notification.ErrSettingsNotFound):
 			if err := to.Save(ctx, settings); err != nil {
@@ -511,11 +511,11 @@ func routeSet(ctx context.Context, store notification.Store, scope notification.
 	return set, err
 }
 
-// projectRouteSet returns the route set of a project made from a workspace
+// namespaceRouteSet returns the route set of a namespace made from a workspace
 // whose route set was own: the set v2 sent the workspace's events by, or nil
 // when it sent them by none. A set that inherited the global one gives the
 // global routes; its own, which v2 never sent by, are dropped.
-func projectRouteSet(global, own *notification.RouteSet) *notification.RouteSet {
+func namespaceRouteSet(global, own *notification.RouteSet) *notification.RouteSet {
 	var set notification.RouteSet
 	switch {
 	case !inheritsRoutes(own):
@@ -551,7 +551,7 @@ func movePolicies(
 		if err != nil {
 			return err
 		}
-		if set := projectPolicySet(global, own); set != nil {
+		if set := namespacePolicySet(global, own); set != nil {
 			if err := held(); err != nil {
 				return err
 			}
@@ -573,7 +573,7 @@ func movePolicies(
 		if err := held(); err != nil {
 			return err
 		}
-		// Policies the project has for the DAG already are newer than v2's.
+		// Policies the namespace has for the DAG already are newer than v2's.
 		present, err := policySet(ctx, to, incident.PolicyScopeDAG, "", dag)
 		if err != nil {
 			return err
@@ -593,7 +593,7 @@ func movePolicies(
 	}
 	for _, state := range states {
 		// After version 3 a workspace label is an ordinary label, so an
-		// incident moves only when its DAG's runs are the project's alone.
+		// incident moves only when its DAG's runs are the namespace's alone.
 		if state.Workspace != ws || !runsOnlyIn(toRuns, fromRuns, state.DAGName) {
 			continue
 		}
@@ -602,7 +602,7 @@ func movePolicies(
 		}
 		switch _, err := to.GetState(ctx, state.ProviderID, state.DedupKey); {
 		case err == nil:
-			// The project's incident of the key is newer than v2's.
+			// The namespace's incident of the key is newer than v2's.
 		case errors.Is(err, fs.ErrNotExist):
 			if err := to.SaveState(ctx, state); err != nil {
 				return fmt.Errorf("write an open incident of DAG %s: %w", state.DAGName, err)
@@ -635,12 +635,12 @@ func policySet(ctx context.Context, store incident.Store, scope incident.PolicyS
 	return set, err
 }
 
-// projectPolicySet returns the policy set of a project made from a
+// namespacePolicySet returns the policy set of a namespace made from a
 // workspace whose policy set was own: the set v2 applied to the workspace's
 // events, or nil when v2 applied the global set's default. A set that
 // inherited gives the global policies; its own, which v2 never applied, are
 // dropped.
-func projectPolicySet(global, own *incident.PolicySet) *incident.PolicySet {
+func namespacePolicySet(global, own *incident.PolicySet) *incident.PolicySet {
 	var set incident.PolicySet
 	switch {
 	case !inheritsPolicies(own):
@@ -661,10 +661,10 @@ func inheritsPolicies(own *incident.PolicySet) bool {
 }
 
 // removeWorkspaceSettings removes workspace ws's secrets that moved maps to
-// a project secret, its profile defaults, route set, and policy set from
-// the default project's stores.
+// a namespace secret, its profile defaults, route set, and policy set from
+// the default namespace's stores.
 func removeWorkspaceSettings(
-	ctx context.Context, from *projectSettings, ws string, layers, moved map[string]string, held func() error,
+	ctx context.Context, from *namespaceSettings, ws string, layers, moved map[string]string, held func() error,
 ) error {
 	if err := held(); err != nil {
 		return err
@@ -678,7 +678,7 @@ func removeWorkspaceSettings(
 		if err != nil {
 			continue
 		}
-		// Only a secret the project now has is removed.
+		// Only a secret the namespace now has is removed.
 		if _, own := ownSecret(s, ws, layers); own && moved[rec.ID] != "" {
 			if err := from.secrets.Delete(ctx, rec.ID); err != nil {
 				return err

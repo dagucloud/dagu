@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cloudreport
@@ -56,14 +56,20 @@ type stepRun struct {
 	// Took is how many whole seconds the step ran; nil until it finished.
 	Took    *int64 `json:"took,omitempty"`
 	Retries int    `json:"retries,omitempty"`
+	// Models is what the step used on models, its sub-runs included, and
+	// NotReported the tool whose usage Dagu could not read. Only a
+	// finished run carries them.
+	Models      []reportedModelUsage `json:"models,omitempty"`
+	NotReported string               `json:"not_reported,omitempty"`
 }
 
 // runSteps returns the steps of status as a report carries them: the first
 // maxRunSteps named regular steps in run order that fit in maxStepsBytes
 // encoded with the run's handlers, how many named regular steps there are
 // in all, and the handlers. Each step names the steps it waits for by their
-// positions among those returned.
-func runSteps(status *ir.DAGRunStatus) reportedSteps {
+// positions among those returned, and, when usage is set, what it used on
+// models; handlers carry no usage when theirs alone would not fit.
+func runSteps(status *ir.DAGRunStatus, usage bool) reportedSteps {
 	var nodes []*ir.Node
 	positions := map[string]int{}
 	total := 0
@@ -83,17 +89,25 @@ func runSteps(status *ir.DAGRunStatus) reportedSteps {
 		if reported.Handlers == nil {
 			reported.Handlers = map[string]stepRun{}
 		}
-		reported.Handlers[kind.String()] = newStepRun(node, runStart, timed)
+		reported.Handlers[kind.String()] = newStepRun(node, runStart, timed, usage)
 	}
 	for _, node := range nodes {
 		reported.Steps = append(reported.Steps, reportedStep{
 			Name:    truncateBytes(node.Step.Name, maxStepNameBytes),
-			stepRun: newStepRun(node, runStart, timed),
+			stepRun: newStepRun(node, runStart, timed, usage),
 			Depends: dependPositions(&node.Step, positions),
 		})
 	}
-	if len(nodes) == 0 || encodedLen(reported) <= maxStepsBytes {
+	if encodedLen(reported) <= maxStepsBytes {
 		return reported
+	}
+	// Handlers are never dropped, so they lose their usage only when it does
+	// not fit even without steps; otherwise steps are dropped below.
+	if encodedLen(reported.prefix(0)) > maxStepsBytes {
+		for kind, handler := range reported.Handlers {
+			handler.Models, handler.NotReported = nil, ""
+			reported.Handlers[kind] = handler
+		}
 	}
 
 	// A larger prefix only adds steps and edges, so its encoded size cannot shrink.
@@ -131,9 +145,16 @@ func runHandlers(status *ir.DAGRunStatus) map[ir.HandlerType]*ir.Node {
 	return handlers
 }
 
-// newStepRun is how node ran, its times counted from runStart when timed.
-func newStepRun(node *ir.Node, runStart time.Time, timed bool) stepRun {
+// newStepRun is how node ran, its times counted from runStart when timed,
+// and what it used on models when usage is set.
+func newStepRun(node *ir.Node, runStart time.Time, timed, usage bool) stepRun {
 	run := stepRun{Status: node.Status.String(), Retries: node.RetryCount}
+	if usage && node.ModelUsage != nil {
+		run.Models = reportedUsage(node.ModelUsage.Total(), maxStepModels)
+		if len(node.ModelUsage.NotReported) <= maxProviderBytes {
+			run.NotReported = node.ModelUsage.NotReported
+		}
+	}
 	started, ok := snapshotSecond(node.StartedAt)
 	if !timed || !ok {
 		return run
@@ -183,9 +204,9 @@ type readSteps struct {
 // stepReader reads the steps of the runs in progress, reusing a read for
 // activeStepsEvery.
 type stepReader struct {
-	// runs returns what reads the runs of the project with the given ID, ""
-	// while projects are off, or nil when none does.
-	runs func(projectID string) RunFinder
+	// runs returns what reads the runs of the namespace with the given ID, ""
+	// while namespaces are off, or nil when none does.
+	runs func(namespaceID string) RunFinder
 	// read holds the last read of each run listed, by the run as listed, so
 	// a run whose status changed is read again.
 	read map[activeRun]readSteps
@@ -201,7 +222,7 @@ func (s *stepReader) entries(ctx context.Context, runs []activeRun, now time.Tim
 	budget := maxActiveStepsBytes
 	for i, run := range runs {
 		entries[i] = activeEntry{activeRun: run}
-		finder := s.runs(run.Project.ID)
+		finder := s.runs(run.Namespace.ID)
 		if finder == nil {
 			continue
 		}
@@ -237,7 +258,7 @@ func (s *stepReader) readRun(ctx context.Context, finder RunFinder, run activeRu
 	if status.AttemptID != run.AttemptID {
 		return read
 	}
-	read.steps = runSteps(status)
+	read.steps = runSteps(status, false)
 	read.size = encodedLen(read.steps)
 	return read
 }

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagtest_test
@@ -50,6 +50,16 @@ func TestLoadFileInvalid(t *testing.T) {
 				"Field cases[1].scheduled_at is not a valid !!timestamp.",
 				"Field cases[1].expect.attempts must be an integer.",
 				"Field cases[1].expect.steps.check must be a status token or a map.",
+			},
+		},
+		{
+			file: "children.test.yaml",
+			want: []string{
+				"Unknown field cases[0].children.call.default_mock.",
+				"Unknown field cases[0].children.call.mocks.build.retries.",
+				"Field cases[0].children.call.real must be a list.",
+				"Field cases[0].children must not have an empty key.",
+				"Field cases[1].children must be a map.",
 			},
 		},
 		{file: "no_cases.test.yaml", want: []string{"Field cases is required."}},
@@ -117,6 +127,23 @@ func TestLoadFileInvalid(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+// A case's children field decodes into the mocks and real steps of each
+// calling step, and a case without it has none.
+func TestLoadFileChildren(t *testing.T) {
+	t.Parallel()
+
+	c := loadCase(t, "child_mocks.test.yaml", "child mocks")
+	require.Len(t, c.Children, 2)
+	call := c.Children["call"]
+	require.Len(t, call.Mocks, 2)
+	assert.Equal(t, "build", call.Mocks[0].Step)
+	assert.Equal(t, "deploy", call.Mocks[1].Step)
+	assert.Equal(t, []string{"lint"}, call.Real)
+	assert.Equal(t, dagtest.ChildCase{}, c.Children["queue"])
+
+	assert.Nil(t, loadTestFile(t, "release.test.yaml").Cases[0].Children)
 }
 
 // LoadDAG words a load failure as a test file of the DAG reports it, and

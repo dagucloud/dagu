@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package frontend
@@ -66,6 +66,8 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 	require.NoError(t, os.WriteFile(keysFile, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0o600))
 
 	var mu sync.Mutex
+	// Namespaces are off, so the PDP gets the resource type project, as
+	// releases before namespaces sent it.
 	allowed := map[string]bool{
 		"alice server.read server:dagu":     true,
 		"carol stream.read project:default": true,

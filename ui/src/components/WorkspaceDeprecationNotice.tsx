@@ -1,8 +1,8 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /**
- * Admin notice listing the workspace settings that v3.0 moves into projects.
+ * Admin notice listing the workspace settings that v3.0 moves into namespaces.
  * It stays a small icon until opened, and a dismissal hides it until another
  * setting comes into use.
  *
@@ -94,7 +94,7 @@ export function WorkspaceDeprecationNotice() {
     setDismissed((prev) => ({ ...prev, [storageKey]: keys }));
   };
 
-  const title = ts('Workspaces become projects in v3.0');
+  const title = ts('Workspaces become namespaces in v3.0');
   return (
     <Dialog>
       <DialogTrigger
@@ -109,7 +109,7 @@ export function WorkspaceDeprecationNotice() {
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
             {ts(
-              'v3.0 moves these settings into projects with a migration command. No action is needed now.'
+              'v3.0 moves these settings into namespaces with a migration command. No action is needed now.'
             )}
           </DialogDescription>
         </DialogHeader>

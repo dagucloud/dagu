@@ -1,10 +1,10 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useProjects } from '@/contexts/ProjectContext';
+import { useNamespaces } from '@/contexts/NamespaceContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import React from 'react';
 import { Link } from 'react-router-dom';
@@ -54,7 +54,7 @@ export default function AdministrationPage(): React.ReactElement {
   const { setTitle } = React.useContext(AppBarContext);
   const { t } = useI18n();
   const config = useConfig();
-  const { enabled: projectsOn } = useProjects();
+  const { enabled: namespacesOn } = useNamespaces();
 
   React.useEffect(() => {
     setTitle(t('navigation.administration'));
@@ -64,12 +64,12 @@ export default function AdministrationPage(): React.ReactElement {
     {
       title: t('navigation.access'),
       links: [
-        ...(projectsOn
+        ...(namespacesOn
           ? [
               {
-                to: '/projects',
-                label: t('navigation.projects'),
-                description: t('administration.projectsDescription'),
+                to: '/namespaces',
+                label: t('navigation.namespaces'),
+                description: t('administration.namespacesDescription'),
               },
             ]
           : []),
@@ -84,6 +84,11 @@ export default function AdministrationPage(): React.ReactElement {
                 to: '/api-keys',
                 label: t('navigation.apiKeys'),
                 description: t('administration.apiKeysDescription'),
+              },
+              {
+                to: '/service-accounts',
+                label: t('navigation.serviceAccounts'),
+                description: t('administration.serviceAccountsDescription'),
               },
             ]
           : []),

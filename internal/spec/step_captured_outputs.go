@@ -1,10 +1,10 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
 
 import (
-	"slices"
+	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
@@ -14,7 +14,7 @@ import (
 // whether a run may also publish names that only the run reveals, such as
 // those of a sub-DAG or of an action resolved from a manifest.
 func StepOutputs(step ir.Step) ([]ir.StepOutputDeclaration, bool) {
-	return slices.Concat(step.Outputs, fixedActionOutputs(step)), publishesRuntimeOnlyOutputs(step)
+	return step.Outputs, publishesRuntimeOnlyOutputs(step)
 }
 
 // deriveCapturedStepOutputs records the names a step publishes outside
@@ -66,8 +66,10 @@ type capturedOutputContract struct {
 // run time, mirroring the precedence in Node.captureOutput.
 func capturedOutputs(step *ir.Step) capturedOutputContract {
 	contract := capturedOutputsOf(step)
-	if step.AgentRun != nil {
-		// An agent.run step also publishes the normalized calls of the agent.
+	contract.declarations = append(contract.declarations, fixedActionOutputs(step)...)
+	if step.AgentRun != nil && step.AgentRun.Agent == ir.AgentDriven {
+		// An agent.run step of a driven CLI also publishes the normalized
+		// calls of the agent.
 		contract.declarations = append(contract.declarations, ir.StepOutputDeclaration{
 			Name:   ir.AgentToolCallsOutput,
 			Type:   ir.StepDeclaredOutputTypeJSON,
@@ -80,11 +82,17 @@ func capturedOutputs(step *ir.Step) capturedOutputContract {
 func capturedOutputsOf(step *ir.Step) capturedOutputContract {
 	switch {
 	case step.HasStdoutOutputs():
-		names, ok := stdoutOutputNames(step.StdoutOutputs)
+		cfg := step.StdoutOutputs
+		names, ok := stdoutOutputNames(cfg)
 		if !ok {
 			return capturedOutputContract{dynamic: true}
 		}
-		return capturedOutputContract{declarations: capturedNames(names)}
+		decls := capturedNames(names)
+		// A single field with decode omitted or text publishes stdout as a string.
+		if cfg.Field != "" && len(decls) == 1 && (cfg.Decode == "" || cfg.Decode == ir.StepOutputDecodeText) {
+			decls[0].Type = ir.StepDeclaredOutputTypeString
+		}
+		return capturedOutputContract{declarations: decls}
 	case step.HasStructuredOutput():
 		return capturedOutputContract{declarations: capturedNames(sortedKeys(step.StructuredOutput))}
 	case step.HasOutputSchema():
@@ -113,6 +121,64 @@ func capturedOutputsOf(step *ir.Step) capturedOutputContract {
 		return xlsxExtractOutputs(step.ExecutorConfig.Config["schema"])
 	}
 	return capturedOutputContract{}
+}
+
+// fixedActionOutputs lists the names a built-in action publishes from its
+// executor whatever its config: the git worktree operations and the mail
+// search and organize operations.
+func fixedActionOutputs(step *ir.Step) []ir.StepOutputDeclaration {
+	if len(step.Commands) == 0 {
+		return nil
+	}
+	operation := strings.ToLower(strings.TrimSpace(step.Commands[0].Command))
+	switch step.ExecutorConfig.Type {
+	case "git":
+		return gitActionOutputs(operation)
+	case "mail":
+		return mailActionOutputs(operation)
+	default:
+		return nil
+	}
+}
+
+func mailActionOutputs(operation string) []ir.StepOutputDeclaration {
+	switch operation {
+	case "search":
+		return []ir.StepOutputDeclaration{
+			{Name: "messages", Type: ir.StepDeclaredOutputTypeJSON, Source: ir.StepDeclaredOutputSourceCapture},
+			{Name: "count", Type: ir.StepDeclaredOutputTypeJSON, Source: ir.StepDeclaredOutputSourceCapture},
+			{Name: "truncated", Type: ir.StepDeclaredOutputTypeJSON, Source: ir.StepDeclaredOutputSourceCapture},
+		}
+	case "organize":
+		return []ir.StepOutputDeclaration{
+			{Name: "changed", Type: ir.StepDeclaredOutputTypeJSON, Source: ir.StepDeclaredOutputSourceCapture},
+			{Name: "missing", Type: ir.StepDeclaredOutputTypeJSON, Source: ir.StepDeclaredOutputSourceCapture},
+		}
+	default:
+		return nil
+	}
+}
+
+func gitActionOutputs(operation string) []ir.StepOutputDeclaration {
+	switch operation {
+	case "worktree.add":
+		return []ir.StepOutputDeclaration{
+			{Name: "path", Type: ir.StepDeclaredOutputTypeString, Source: ir.StepDeclaredOutputSourceCapture},
+			{Name: "branch", Type: ir.StepDeclaredOutputTypeString, Source: ir.StepDeclaredOutputSourceCapture},
+			{Name: "commit", Type: ir.StepDeclaredOutputTypeString, Source: ir.StepDeclaredOutputSourceCapture},
+			{Name: "worktree_created", Type: ir.StepDeclaredOutputTypeJSON, Source: ir.StepDeclaredOutputSourceCapture},
+			{Name: "branch_created", Type: ir.StepDeclaredOutputTypeJSON, Source: ir.StepDeclaredOutputSourceCapture},
+		}
+	case "worktree.remove":
+		return []ir.StepOutputDeclaration{
+			{Name: "path", Type: ir.StepDeclaredOutputTypeString, Source: ir.StepDeclaredOutputSourceCapture},
+			{Name: "branch", Type: ir.StepDeclaredOutputTypeString, Source: ir.StepDeclaredOutputSourceCapture},
+			{Name: "worktree_removed", Type: ir.StepDeclaredOutputTypeJSON, Source: ir.StepDeclaredOutputSourceCapture},
+			{Name: "branch_deleted", Type: ir.StepDeclaredOutputTypeJSON, Source: ir.StepDeclaredOutputSourceCapture},
+		}
+	default:
+		return nil
+	}
 }
 
 // xlsxExtractOutputs lists what an xlsx.extract step publishes: the

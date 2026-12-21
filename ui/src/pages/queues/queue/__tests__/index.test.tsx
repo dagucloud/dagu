@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
@@ -263,12 +263,12 @@ describe('QueueDetailsPage', () => {
     );
   });
 
-  // Runs of two projects may share a DAG name and run ID, so a slot that
+  // Runs of two namespaces may share a DAG name and run ID, so a slot that
   // passes from one to the other changes the queue's waiting rows.
-  it('reloads items when a slot passes to a run of another project', async () => {
-    const holder = (project: string): components['schemas']['Queue'] => ({
+  it('reloads items when a slot passes to a run of another namespace', async () => {
+    const holder = (namespace: string): components['schemas']['Queue'] => ({
       ...activeQueue,
-      running: activeQueue.running.map((dagRun) => ({ ...dagRun, project })),
+      running: activeQueue.running.map((dagRun) => ({ ...dagRun, namespace })),
     });
     const rerender = renderPage(holder('a'));
     await waitFor(() => {

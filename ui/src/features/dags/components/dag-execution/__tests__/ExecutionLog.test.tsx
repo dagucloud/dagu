@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
@@ -10,6 +10,7 @@ import ExecutionLog from '../ExecutionLog';
 import LogPageSizeSelect from '../LogPageSizeSelect';
 import { downloadFile } from '@/lib/download';
 import { NodeStatus, Status, Stream } from '@/api/v1/schema';
+import type { DAGRunLogsSSEResponse } from '@/hooks/useDAGRunLogsSSE';
 import type { StepLogSSEResponse } from '@/hooks/useStepLogSSE';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 
@@ -29,6 +30,8 @@ const logs = vi.hoisted(() => ({
   head: undefined as { content: string } | undefined,
   sse: null as StepLogSSEResponse | null,
   connected: false,
+  runSSE: null as DAGRunLogsSSEResponse | null,
+  runRenders: 0,
   queries: [] as Array<{
     tail?: number;
     head?: number;
@@ -48,11 +51,17 @@ vi.mock('@/contexts/RemoteNodeContext', () => ({
   useRemoteNode: () => 'edge',
 }));
 vi.mock('@/hooks/useDAGRunLogsSSE', () => ({
-  useDAGRunLogsSSE: () => ({
-    data: null,
-    isConnected: false,
-    shouldUseFallback: true,
-  }),
+  useDAGRunLogsSSE: () => {
+    logs.runRenders += 1;
+    // Fail the test if it loops, instead of hanging.
+    if (logs.runRenders > 100)
+      throw new Error('ExecutionLog renders in a loop');
+    return {
+      data: logs.runSSE,
+      isConnected: logs.runSSE !== null,
+      shouldUseFallback: logs.runSSE === null,
+    };
+  },
 }));
 vi.mock('@/hooks/api', () => ({
   useQuery: (
@@ -102,6 +111,8 @@ beforeEach(() => {
   logs.head = undefined;
   logs.sse = null;
   logs.connected = false;
+  logs.runSSE = null;
+  logs.runRenders = 0;
   logs.queries = [];
   logs.paths = [];
 });
@@ -720,6 +731,39 @@ describe('ExecutionLog follow', () => {
 
     expect(screen.getByText('line 1')).toBeInTheDocument();
     expect(screen.queryByText('line 10')).not.toBeInTheDocument();
+  });
+});
+
+describe('ExecutionLog live stream', () => {
+  // This used to re-render forever, which stopped the step log from opening
+  // when you clicked a step during a run.
+  it('does not re-render forever', () => {
+    logs.runSSE = {
+      schedulerLog: {
+        content: 'streamed line',
+        lineCount: 1,
+        totalLines: 1,
+        hasMore: false,
+      },
+      stepLogs: [],
+    };
+    render(
+      <ExecutionLog
+        name="example"
+        dagRunId="run"
+        dagRun={
+          {
+            name: 'example',
+            dagRunId: 'run',
+            status: Status.Running,
+          } as never
+        }
+      />,
+      { wrapper: UserPreferencesProvider }
+    );
+
+    expect(screen.getByText('streamed line')).toBeInTheDocument();
+    expect(logs.runRenders).toBeLessThan(10);
   });
 });
 

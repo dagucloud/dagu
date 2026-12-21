@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec
@@ -114,6 +114,64 @@ steps:
 		"Step \"legacy\": messages is deprecated. Use action: chat.completion.",
 		"Step \"legacy\": type is deprecated. Use action.",
 		"Step \"legacy\": the list form of tools is deprecated. Use dags.",
+	}, warnings)
+}
+
+// The key namespace of a state step is the deprecated name of store, in an
+// action step, a padded action, and a legacy step. A custom action can have
+// a key namespace of its own.
+func TestDeprecatedSyntaxWarningsStateNamespace(t *testing.T) {
+	t.Parallel()
+
+	warnings := DeprecatedSyntaxWarnings([]byte(`
+steps:
+  - id: load
+    action: state.get
+    with:
+      scope: custom
+      namespace: orders
+      key: cursor
+  - id: padded
+    action: " state.get "
+    with:
+      namespace: orders
+      key: cursor
+  - id: legacy
+    type: state
+    command: get
+    config:
+      namespace: orders
+      key: cursor
+  - id: legacy_with
+    type: state
+    command: get
+    with:
+      namespace: orders
+      key: cursor
+  - id: save
+    action: state.set
+    with:
+      scope: custom
+      store: orders
+      key: cursor
+      value: next
+  - id: custom
+    action: notify
+    with:
+      namespace: orders
+`))
+
+	require.Equal(t, []string{
+		"Step \"load\": with.namespace is deprecated. Use with.store.",
+		"Step \"padded\": with.namespace is deprecated. Use with.store.",
+		"Step \"legacy\": command is deprecated. Use run.",
+		"Step \"legacy\": config is deprecated. Use with.",
+		"Step \"legacy\": type is deprecated. Use action.",
+		"Step \"legacy\": config.namespace is deprecated. Use config.store.",
+		"Step \"legacy_with\": command is deprecated. Use run.",
+		"Step \"legacy_with\": type is deprecated. Use action.",
+		"Step \"legacy_with\": with is deprecated in legacy execution syntax. Use action with with.",
+		"Step \"legacy_with\": with.namespace is deprecated. Use with.store.",
 	}, warnings)
 }
 

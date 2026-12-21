@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package intake
@@ -26,11 +26,11 @@ var (
 )
 
 // CheckTargetNodes checks the node list a run is started or enqueued with
-// (RFC 013 §Narrowing a run) against the project's nodes, and returns it as
+// (RFC 013 §Narrowing a run) against the namespace's nodes, and returns it as
 // the inventory spells the names, in name order, each once, or nil for an
 // empty list. Every error it returns is a mistake in the request.
 //
-// Every name must be a node of the project, so a mistyped name never starts
+// Every name must be a node of the namespace, so a mistyped name never starts
 // a run. A node: required DAG takes exactly one node, which binds the run, so
 // it refuses an empty list too; that node is an SSH node, since a run bound
 // to a worker node starts only as the child of a step with nodes. Any other
@@ -48,7 +48,7 @@ func CheckTargetNodes(dag *ir.DAG, names []string, known []inventory.ResolvedNod
 			return strings.EqualFold(node.Name, strings.TrimSpace(name))
 		})
 		if i < 0 {
-			return nil, fmt.Errorf("node %q is not a node of the project", name)
+			return nil, fmt.Errorf("node %q is not a node of the namespace", name)
 		}
 		if !slices.Contains(listed, known[i].Name) {
 			listed = append(listed, known[i].Name)

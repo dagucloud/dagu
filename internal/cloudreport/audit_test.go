@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cloudreport
@@ -211,6 +211,7 @@ func TestAuditShipperSendsWhatTheLevelSends(t *testing.T) {
 		{"read tool succeeded", entry(audit.CategoryMCP, "mcp.tool_call.succeeded", "succeeded", "dagu_read"), false, true},
 		{"read tool failed", entry(audit.CategoryMCP, "mcp.tool_call.failed", "failed", "dagu_read"), true, true},
 		{"read tool denied", entry(audit.CategoryMCP, "mcp.tool_call.denied", "denied", "dagu_read"), true, true},
+		{"watch tool succeeded", entry(audit.CategoryMCP, "mcp.tool_call.succeeded", "succeeded", "dagu_watch"), false, true},
 		{"resource read succeeded", entry(audit.CategoryMCP, "mcp.resource.read.succeeded", "succeeded", ""), false, true},
 		{"resource read received", entry(audit.CategoryMCP, "mcp.resource.read.received", "received", ""), false, false},
 		{"change tool started", entry(audit.CategoryMCP, "mcp.tool_call.started", "started", "dagu_change"), false, false},

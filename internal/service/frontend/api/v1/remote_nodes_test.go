@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/remotenode"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -142,12 +143,8 @@ func TestTestNodeConnection(t *testing.T) {
 	t.Run("UnreachableRemoteFails", func(t *testing.T) {
 		t.Parallel()
 
-		srv := guardedRemote(t, "good-token")
-		url := srv.URL
-		srv.Close()
-
 		result := testNodeConnection(context.Background(), &remotenode.RemoteNode{
-			APIBaseURL: url + "/api/v1",
+			APIBaseURL: "http://" + nettest.RefusedAddr + "/api/v1",
 			AuthType:   remotenode.AuthTypeToken,
 			AuthToken:  "good-token",
 		})

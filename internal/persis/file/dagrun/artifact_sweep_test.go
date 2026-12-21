@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dagrun
@@ -411,5 +411,28 @@ func TestArtifactSweep(t *testing.T) {
 		assert.DirExists(t, live)
 		assert.Contains(t, result.Dirs, stale)
 		assert.NotContains(t, result.Dirs, live)
+	})
+
+	// A shared history whose DAG roots cannot be read could hold the run of
+	// any candidate, so the sweep removes nothing.
+	t.Run("FailsOnUnreadableSharedHistory", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("needs a directory whose entries cannot be stat'd")
+		}
+		th := setupTestRepository(t)
+		root := filepath.Join(resolvedDir(t, th.TmpDir), "artifacts")
+		dir := artifactSweepRunDir(t, root, "other-dag", "other-run", artifactSweepOld)
+
+		sharedDir := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(sharedDir, "other-dag"), 0o750))
+		require.NoError(t, os.Chmod(sharedDir, 0o600))
+		t.Cleanup(func() { _ = os.Chmod(sharedDir, 0o750) })
+
+		req := oldEnough
+		req.SharedStores = []persis.DAGRunStore{NewStore(sharedDir)}
+		_, err := th.Backend.PruneArtifacts(th.Context, req)
+
+		require.ErrorIs(t, err, os.ErrPermission)
+		assert.DirExists(t, dir)
 	})
 }

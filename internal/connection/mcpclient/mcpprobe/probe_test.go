@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package mcpprobe
@@ -28,6 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 )
 
 const (
@@ -468,14 +469,16 @@ func TestProbeConnectFailures(t *testing.T) {
 	assert.Equal(t, Result{Outcome: TLSFailure}, f.probe(t))
 	assert.Empty(t, f.requests())
 
-	closed := newFixture(t, serveMCP)
-	closed.srv.Close()
-	assert.Equal(t, Result{Outcome: Unreachable}, closed.probe(t))
+	refused := f.credential()
+	refused.Resource = "https://" + nettest.RefusedAddr + testPath
+	r, err := f.client.Probe(context.Background(), refused, nil)
+	require.NoError(t, err)
+	assert.Equal(t, Result{Outcome: Unreachable}, r)
 }
 
 // A server that sends bytes right after the handshake, before any
-// request, gets them read only as a malformed response, never into the
-// process log, where net/http writes bytes it finds on an idle
+// request, gets them read by a probe or a listing only as a malformed
+// response, never into the process log, where net/http writes bytes it finds on an idle
 // connection. It does not run in parallel, since it captures the log.
 func TestProbeUnsolicitedBytes(t *testing.T) {
 	var logs bytes.Buffer
@@ -506,8 +509,12 @@ func TestProbeUnsolicitedBytes(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AddCert(certs.Certificate())
 	client := New(roots)
+	cred := connection.StaticCredential{Resource: "https://" + ln.Addr().String() + "/mcp", Token: testToken}
 	for range 20 {
-		r, err := client.Probe(context.Background(), connection.StaticCredential{Resource: "https://" + ln.Addr().String() + "/mcp", Token: testToken}, nil)
+		r, err := client.Probe(context.Background(), cred, nil)
+		require.NoError(t, err)
+		assert.NotEqual(t, OK, r.Outcome)
+		r, err = client.List(context.Background(), cred, nil, func([]json.RawMessage) error { return nil })
 		require.NoError(t, err)
 		assert.NotEqual(t, OK, r.Outcome)
 	}
@@ -619,4 +626,31 @@ func TestProbeLeavesNothingRunning(t *testing.T) {
 		return f.closed() && slow.closed() &&
 			!strings.Contains(stacks, "net/http.(*persistConn)") && !strings.Contains(stacks, "mcpprobe.(*Client)")
 	}, 5*time.Second, 10*time.Millisecond)
+}
+
+// A dial of WithDial that refuses the server's address ends a probe and a
+// listing as AddressRefused, and fails a request of Transport with an error
+// that wraps ErrAddressRefused.
+func TestAddressRefused(t *testing.T) {
+	t.Parallel()
+	c := New(nil).WithDial(func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.Join(errors.New("the address is local"), ErrAddressRefused)
+	})
+	cred := connection.StaticCredential{Resource: "https://mcp.example.com/mcp"}
+	ctx := context.Background()
+
+	r, err := c.Probe(ctx, cred, nil)
+	require.NoError(t, err)
+	assert.Equal(t, AddressRefused, r.Outcome)
+	r, err = c.List(ctx, cred, nil, func([]json.RawMessage) error { return nil })
+	require.NoError(t, err)
+	assert.Equal(t, AddressRefused, r.Outcome)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cred.Resource, strings.NewReader("{}"))
+	require.NoError(t, err)
+	resp, err := c.Transport(cred).RoundTrip(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	assert.ErrorIs(t, err, ErrAddressRefused)
 }

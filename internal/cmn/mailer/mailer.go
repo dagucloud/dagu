@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package mailer
@@ -221,13 +221,17 @@ func (m *Client) send(ctx context.Context, msg Message, useAuth bool) error {
 		if err := m.prepareSession(ctx, c); err != nil {
 			return err
 		}
+	} else if m.security == SecurityStartTLS {
+		if err := m.negotiateStartTLS(c); err != nil {
+			return err
+		}
 	}
 
 	if err := c.Mail(envelopeAddress(safeFrom)); err != nil {
 		return fmt.Errorf("MAIL FROM failed: %w", err)
 	}
 	for _, recipient := range recipients {
-		if err := c.Rcpt(recipient); err != nil {
+		if err := c.Rcpt(envelopeAddress(recipient)); err != nil {
 			return fmt.Errorf("RCPT TO failed: %w", err)
 		}
 	}
@@ -280,6 +284,18 @@ func sanitizeHeaderField(value string) string {
 
 // prepareSession negotiates STARTTLS and authenticates authenticated sessions.
 func (m *Client) prepareSession(ctx context.Context, c *smtp.Client) error {
+	if err := m.negotiateStartTLS(c); err != nil {
+		return err
+	}
+	if err := m.authenticate(ctx, c); err != nil {
+		return fmt.Errorf("authentication failed: %w", err)
+	}
+	return nil
+}
+
+// negotiateStartTLS greets the server and upgrades the connection with
+// STARTTLS as the security mode requires.
+func (m *Client) negotiateStartTLS(c *smtp.Client) error {
 	if err := c.Hello("localhost"); err != nil {
 		return fmt.Errorf("HELO failed: %w", err)
 	}
@@ -298,10 +314,6 @@ func (m *Client) prepareSession(ctx context.Context, c *smtp.Client) error {
 		} else if m.token != nil {
 			return errors.New("SMTP OAuth requires STARTTLS")
 		}
-	}
-
-	if err := m.authenticate(ctx, c); err != nil {
-		return fmt.Errorf("authentication failed: %w", err)
 	}
 	return nil
 }
@@ -423,9 +435,9 @@ func (*Client) composeHeader(
 	cc = sanitizeAddresses(cc)
 	from = sanitizeHeaderField(from)
 	subject = sanitizeHeaderField(subject)
-	header := "To: " + strings.Join(to, ",") + "\r\n"
+	header := "To: " + addressListHeader(to) + "\r\n"
 	if len(cc) > 0 {
-		header += "Cc: " + strings.Join(cc, ",") + "\r\n"
+		header += "Cc: " + addressListHeader(cc) + "\r\n"
 	}
 	return header +
 		"From: " + encodeAddressHeader(from) + "\r\n" +
@@ -437,15 +449,27 @@ func (*Client) composeHeader(
 		"Content-Type: " + contentType + "\r\n"
 }
 
-// envelopeAddress returns the mailbox of from for MAIL FROM, without the
-// display name and angle brackets. A local part that needs quotes keeps them.
-func envelopeAddress(from string) string {
-	parsed, err := mail.ParseAddress(from)
+// envelopeAddress returns the mailbox of addr for SMTP MAIL FROM and RCPT TO,
+// without the display name and angle brackets. A local part that needs quotes
+// keeps them.
+func envelopeAddress(addr string) string {
+	parsed, err := mail.ParseAddress(addr)
 	if err != nil {
-		return from
+		return addr
 	}
 	mailbox := (&mail.Address{Address: parsed.Address}).String()
 	return strings.TrimSuffix(strings.TrimPrefix(mailbox, "<"), ">")
+}
+
+// addressListHeader returns addresses as a To or Cc field body. Each address
+// is on its own folded line, so encoded display names keep every line within
+// the RFC 5322 length limit.
+func addressListHeader(addresses []string) string {
+	encoded := make([]string, len(addresses))
+	for i, addr := range addresses {
+		encoded[i] = encodeAddressHeader(addr)
+	}
+	return strings.Join(encoded, ",\r\n ")
 }
 
 func encodeAddressHeader(value string) string {

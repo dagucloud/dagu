@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Registration of the service with launchd on macOS (RFC 033).
@@ -31,12 +31,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use objc2_foundation::NSString;
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 use serde_json::Value;
 
-use super::{Registration, os, settings, settings_file};
+use super::{Registration, host_lock_file, lock_host, os, settings, settings_file};
 
 /// Registers the agent of the running bundle.
 const REGISTER: &str = "--register-service";
@@ -65,6 +66,9 @@ const ACTIVE_VERSION: &str = "activeVersion";
 /// The version of this app, which names its copy.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const DITTO: &str = "/usr/bin/ditto";
+// launchd normally gives the old host five seconds to exit.
+const HANDOFF_TIMEOUT: Duration = Duration::from_secs(10);
+const HANDOFF_POLL: Duration = Duration::from_millis(100);
 
 /// Orders registering and removing in this process. It turns true once the
 /// service is removed, after which the process registers nothing.
@@ -166,7 +170,7 @@ pub(crate) fn register() -> Result<Registration, String> {
     };
     let not_registered = |err: io::Error| format!("Cannot register the background service: {err}");
     let desktop = os::desktop_folder().map_err(not_registered)?;
-    match install(&contents, &desktop, VERSION).map_err(not_registered)? {
+    match install(&contents, &desktop, VERSION, wait_for_host).map_err(not_registered)? {
         AgentStatus::Enabled => Ok(Registration::Registered),
         AgentStatus::RequiresApproval => Ok(Registration::NeedsApproval),
         status => Err(format!(
@@ -221,9 +225,43 @@ fn app_contents() -> Option<PathBuf> {
         .then(|| contents.to_owned())
 }
 
-/// Registers the service for the app whose bundle holds contents, as
-/// register does, with version as the app's version.
-fn install(contents: &Path, desktop: &Path, version: &str) -> io::Result<AgentStatus> {
+fn wait_for_exit(desktop: &Path) -> io::Result<()> {
+    let lock = host_lock_file(desktop);
+    let deadline = Instant::now() + HANDOFF_TIMEOUT;
+    while lock_host(&lock)?.is_none() {
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "The previous Dagu Desktop service is still running.",
+            ));
+        }
+        std::thread::sleep(HANDOFF_POLL);
+    }
+    Ok(())
+}
+
+/// Even a job that launchd cannot spawn can report enabled. The host
+/// answers status requests independently of the scheduler and web UI.
+fn wait_for_host() -> io::Result<()> {
+    let deadline = Instant::now() + HANDOFF_TIMEOUT;
+    loop {
+        match super::send(super::Command::Status) {
+            Ok(_) => return Ok(()),
+            Err(err) if err == super::NOT_RUNNING && Instant::now() < deadline => {
+                std::thread::sleep(HANDOFF_POLL);
+            }
+            Err(err) => return Err(io::Error::other(err)),
+        }
+    }
+}
+
+/// Hands the service over only once the replacement host answers.
+fn install(
+    contents: &Path,
+    desktop: &Path,
+    version: &str,
+    confirm_host: impl FnOnce() -> io::Result<()>,
+) -> io::Result<AgentStatus> {
     let settings = settings_file(desktop);
     let versions = desktop.join(VERSIONS);
     let active = active_version(&settings)?;
@@ -232,12 +270,16 @@ fn install(contents: &Path, desktop: &Path, version: &str) -> io::Result<AgentSt
         .map(|other| versions.join(other))
         .filter(|kept| kept.join(SERVICE_BUNDLE).join(HOST).is_file());
     let copy = make_copy(contents, &versions, version)?;
-    // Registering another copy changes nothing while one is registered, so
-    // the old copy's agent goes first, which ends its host. launchd keeps
-    // the agent of a copy that is gone, and a copy signed like the gone one,
-    // as every release is, can unregister it.
+    // Unregister can return while the old host still holds its lock.
+    // A replacement that encounters that lock exits without starting Dagu.
     if other.is_some() {
         run(kept.as_deref().unwrap_or(&copy), UNREGISTER)?;
+        if let Err(err) = wait_for_exit(desktop) {
+            if let Some(kept) = kept.as_deref() {
+                run(kept, REGISTER)?;
+            }
+            return Err(err);
+        }
     }
     // The version becomes active before the host that registering starts
     // can write the settings file, and stops being active when its copy
@@ -249,12 +291,21 @@ fn install(contents: &Path, desktop: &Path, version: &str) -> io::Result<AgentSt
         }
         return Err(err);
     }
-    let status = run(&copy, REGISTER);
-    let registered = matches!(
-        status,
-        Ok(AgentStatus::Enabled | AgentStatus::RequiresApproval)
-    );
-    if registered {
+    let status = run(&copy, REGISTER).and_then(|status| {
+        if other.is_some()
+            && status == AgentStatus::Enabled
+            && let Err(err) = confirm_host()
+        {
+            run(&copy, UNREGISTER)?;
+            return Err(err);
+        }
+        Ok(status)
+    });
+    if matches!(status, Ok(AgentStatus::RequiresApproval)) {
+        // Keep the previous copy until the user allows the new one.
+        return status;
+    }
+    if matches!(status, Ok(AgentStatus::Enabled)) {
         if let Some(other) = other {
             super::handed_over(other);
         }
@@ -424,6 +475,10 @@ mod tests {
         contents
     }
 
+    fn install(contents: &Path, desktop: &Path, version: &str) -> io::Result<AgentStatus> {
+        super::install(contents, desktop, version, || Ok(()))
+    }
+
     fn calls(dir: &Path) -> String {
         fs::read_to_string(dir.join("calls")).unwrap_or_default()
     }
@@ -473,6 +528,30 @@ mod tests {
         assert!(!desktop.join(VERSIONS).join("1.0.0").exists());
     }
 
+    #[test]
+    fn handoff_keeps_the_old_copy_until_the_host_stops() {
+        let dir = TestDir::new();
+        let old = fake_app(&dir.0.join("1.0.0"), AgentStatus::Enabled);
+        let new = fake_app(&dir.0.join("1.1.0"), AgentStatus::Enabled);
+        let desktop = dir.0.join("desktop");
+        install(&old, &desktop, "1.0.0").unwrap();
+        let host = lock_host(&host_lock_file(&desktop)).unwrap().unwrap();
+
+        std::thread::scope(|scope| {
+            let update = scope.spawn(|| install(&new, &desktop, "1.1.0"));
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !calls(&dir.0.join("1.0.0")).contains(UNREGISTER) {
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            std::thread::sleep(HANDOFF_POLL);
+            let old_available = desktop.join(VERSIONS).join("1.0.0").join(DAGU).is_file();
+            drop(host);
+            update.join().unwrap().unwrap();
+            assert!(old_available, "the running host lost its dagu");
+        });
+    }
+
     /// A new copy that fails to register leaves the service on the old one.
     #[test]
     fn install_keeps_the_old_version_when_the_new_one_fails() {
@@ -488,6 +567,29 @@ mod tests {
         assert_eq!(calls(&dir.0.join("1.0.0")), old_calls);
         assert_eq!(settings_of(&desktop)[ACTIVE_VERSION], "1.0.0");
         assert!(desktop.join(VERSIONS).join("1.0.0").exists());
+    }
+
+    #[test]
+    fn handoff_restores_the_old_copy_when_launch_fails() {
+        let dir = TestDir::new();
+        let old = fake_app(&dir.0.join("1.0.0"), AgentStatus::Enabled);
+        let new = fake_app(&dir.0.join("1.1.0"), AgentStatus::Enabled);
+        let desktop = dir.0.join("desktop");
+        install(&old, &desktop, "1.0.0").unwrap();
+
+        let status = super::install(&new, &desktop, "1.1.0", || Err(io::Error::other("no host")));
+
+        assert!(status.is_err());
+        assert_eq!(settings_of(&desktop)[ACTIVE_VERSION], "1.0.0");
+        assert!(desktop.join(VERSIONS).join("1.0.0").join(DAGU).is_file());
+        assert_eq!(
+            calls(&dir.0.join("1.1.0")),
+            format!("{REGISTER}\n{UNREGISTER}\n")
+        );
+        assert_eq!(
+            calls(&dir.0.join("1.0.0")),
+            format!("{REGISTER}\n{UNREGISTER}\n{REGISTER}\n")
+        );
     }
 
     /// A copy that fails to register stays inactive, so the app of a

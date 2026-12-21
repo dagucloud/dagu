@@ -1,9 +1,10 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package archive
 
 import (
+	"archive/tar"
 	"context"
 	"errors"
 	"fmt"
@@ -127,7 +128,10 @@ func (e *executorImpl) runExtract(ctx context.Context) error {
 		default:
 		}
 
-		rel := sanitizeArchivePath(file.NameInArchive, e.cfg.StripComponents, preservePaths)
+		rel, sanitizeErr := sanitizeArchivePath(file.NameInArchive, e.cfg.StripComponents, preservePaths)
+		if sanitizeErr != nil {
+			return sanitizeErr
+		}
 		if rel == "" {
 			if file.IsDir() {
 				return nil
@@ -198,7 +202,22 @@ func (e *executorImpl) runExtract(ctx context.Context) error {
 			return nil
 		}
 
-		destFile, err := root.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, fileModeFor(file))
+		if header, ok := file.Header.(*tar.Header); ok && header.Typeflag == tar.TypeLink {
+			if err := e.extractHardlink(root, rel, file.LinkTarget); err != nil {
+				return err
+			}
+			res.FilesExtracted++
+			return nil
+		}
+
+		// Replace an existing entry instead of writing into it: its data may
+		// belong to another name through a hard link or a symbolic link.
+		if e.cfg.Overwrite {
+			if err := removeInRoot(root, rel); err != nil {
+				return err
+			}
+		}
+		destFile, err := root.OpenFile(rel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, fileModeFor(file))
 		if err != nil {
 			if errors.Is(err, fs.ErrPermission) {
 				return fmt.Errorf("%w: %v", ErrPermission, err)
@@ -229,7 +248,7 @@ func (e *executorImpl) runExtract(ctx context.Context) error {
 
 	err = extractor.Extract(ctx, srcFile, func(hctx context.Context, info archives.FileInfo) error {
 		if err := handle(hctx, info); err != nil {
-			if e.cfg.ContinueOnError {
+			if e.cfg.ContinueOnError && hctx.Err() == nil {
 				res.Errors = append(res.Errors, err.Error())
 				e.warn("continuing after error: %v", err)
 				return nil
@@ -244,6 +263,43 @@ func (e *executorImpl) runExtract(ctx context.Context) error {
 
 	res.Duration = time.Since(start).String()
 	return e.resultWriter(res)
+}
+
+// TAR hard-link targets are archive-root-relative, not relative to the link's
+// directory. Apply the same path options to the target as to entry names.
+func (e *executorImpl) extractHardlink(root *os.Root, name, linkname string) error {
+	target, err := sanitizeArchivePath(linkname, e.cfg.StripComponents, e.cfg.PreservePaths)
+	if err != nil {
+		return fmt.Errorf("%w: invalid hard link target %q", ErrCorrupted, linkname)
+	}
+	if target == "" {
+		return fmt.Errorf("%w: invalid hard link target %q after path options", ErrCorrupted, linkname)
+	}
+	info, err := root.Lstat(target)
+	if err != nil {
+		return fmt.Errorf("%w: hard link target %q: %w", ErrExtract, target, err)
+	}
+	// Do not turn a hard link to a symlink or a directory into a file entry.
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%w: hard link target %q is not a regular file", ErrCorrupted, target)
+	}
+	if e.cfg.Overwrite {
+		// The name may already hold the target, as when path options or a
+		// linked parent directory lead both to one file. Removing the name
+		// would then remove the target.
+		if existing, err := root.Lstat(name); err == nil && os.SameFile(info, existing) {
+			return nil
+		}
+		if err := removeInRoot(root, name); err != nil {
+			return err
+		}
+	}
+	// Both operands remain beneath the opened extraction root, including when
+	// a parent directory is a symbolic link.
+	if err := root.Link(target, name); err != nil {
+		return wrapError(ErrDestination, err)
+	}
+	return nil
 }
 
 func (e *executorImpl) runCreate(ctx context.Context) error {
@@ -294,8 +350,14 @@ func (e *executorImpl) runCreate(ctx context.Context) error {
 		return wrapError(ErrCreate, err)
 	}
 
+	// An archive from an earlier run may sit inside the source; it is not
+	// packed into the archive that replaces it.
+	destInfo, _ := os.Stat(e.destPath)
 	filtered := make([]archives.FileInfo, 0, len(files))
 	for _, f := range files {
+		if destInfo != nil && os.SameFile(f.FileInfo, destInfo) {
+			continue
+		}
 		pathInArchive := filepath.ToSlash(f.NameInArchive)
 		if pathInArchive == "" {
 			pathInArchive = filepath.Base(f.Name())
@@ -685,6 +747,19 @@ func mkdirInRoot(root *os.Root, dir string) error {
 		return fmt.Errorf("%w: %w", ErrDestination, err)
 	}
 	return nil
+}
+
+// removeInRoot removes the file, link, or empty directory at name, relative
+// to root. A missing name is not an error.
+func removeInRoot(root *os.Root, name string) error {
+	err := root.Remove(name)
+	if err == nil || errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if errors.Is(err, fs.ErrPermission) {
+		return fmt.Errorf("%w: %w", ErrPermission, err)
+	}
+	return fmt.Errorf("%w: %w", ErrDestination, err)
 }
 
 // linkTargetWithin returns linkTarget in clean form relative to linkDir, the

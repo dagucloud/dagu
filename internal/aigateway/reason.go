@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package aigateway is the model gateway of Spec 094. It has the rules of the
@@ -43,6 +43,9 @@ const (
 	ReasonRelayUnavailable      Reason = "relay_unavailable"
 	ReasonUpstreamError         Reason = "upstream_error"
 	ReasonUpstreamTimeout       Reason = "upstream_timeout"
+	// ReasonTurnLimit refuses a model turn of an attempt that has taken
+	// its limit of model turns, max_tool_iterations of Spec 091.
+	ReasonTurnLimit Reason = "max_tool_iterations"
 	// ReasonCanceled is not a failure reason. It marks a request that the
 	// client or the end of the attempt ended.
 	ReasonCanceled Reason = "canceled"
@@ -54,6 +57,9 @@ const (
 	ReasonKeyRejected  Reason = "key_rejected"
 	ReasonModelUnknown Reason = "model_unknown"
 	ReasonRateLimited  Reason = "rate_limited"
+	// ReasonProviderError is the reason of any other answer with a status of
+	// 400 or more.
+	ReasonProviderError Reason = "provider_error"
 )
 
 // Kind is the kind of an attempt that fails with a reason (Spec 091).
@@ -86,6 +92,7 @@ var statusOf = map[Reason]int{
 	ReasonRelayUnavailable:      http.StatusServiceUnavailable,
 	ReasonUpstreamError:         http.StatusBadGateway,
 	ReasonUpstreamTimeout:       http.StatusGatewayTimeout,
+	ReasonTurnLimit:             http.StatusBadRequest,
 	// 499 is the status that proxies use for a client that went away.
 	ReasonCanceled: 499,
 }
@@ -105,6 +112,13 @@ var retryable = map[Reason]bool{
 	ReasonConnectionUnavailable: true,
 	ReasonUpstreamError:         true,
 	ReasonUpstreamTimeout:       true,
+}
+
+// isRetryable reports whether err is a refusal that a later request can
+// pass.
+func isRetryable(err error) bool {
+	failure, ok := errors.AsType[*Failure](err)
+	return ok && retryable[failure.Reason]
 }
 
 // Status returns the HTTP status that the client gets for the reason. An unknown
@@ -202,6 +216,11 @@ func errorBody(protocol connection.Protocol, f *Failure) (string, []byte) {
 	case connection.ProtocolAnthropicMessages:
 		body = map[string]any{"type": "error", "error": map[string]any{
 			"type": "dagu_relay_error", "message": message,
+		}}
+	case connection.ProtocolGeminiGenerateContent:
+		status := f.Reason.Status()
+		body = map[string]any{"error": map[string]any{
+			"code": status, "message": message, "status": googleCode(status),
 		}}
 	default:
 		body = map[string]any{"type": "error", "error": map[string]any{

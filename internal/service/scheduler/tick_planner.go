@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
@@ -133,7 +133,7 @@ type TickPlannerConfig struct {
 	BeforeFlush func(ctx context.Context) bool
 
 	// scheduledSince is when the planner's DAGs came to be scheduled, such
-	// as when their project was created. A planner that finds no saved
+	// as when their namespace was created. A planner that finds no saved
 	// last tick replays no slot before it. Zero replays the whole catch-up
 	// window.
 	scheduledSince time.Time
@@ -590,7 +590,7 @@ func (tp *TickPlanner) recordMissedSlot(ctx context.Context, entry DAGEntry, act
 	if !ok {
 		return
 	}
-	suspended, err := isSuspendedDAG(ctx, tp.cfg.IsSuspended, nil, entry.DAG, entry.DefinitionID)
+	suspended, err := isSuspendedDAG(ctx, tp.cfg.IsSuspended, entry.DAG, entry.DefinitionID)
 	if err != nil || suspended {
 		return
 	}
@@ -849,16 +849,22 @@ func (tp *TickPlanner) Plan(ctx context.Context, now time.Time) []PlannedRun {
 		if !ok || entry.DAG != snapshot.DAG {
 			continue
 		}
-		// Suspension is keyed by the persisted definition identity.
-		suspended, err := isSuspendedDAG(ctx, tp.cfg.IsSuspended, nil, entry.DAG, entry.DefinitionID)
+		// Suspension is keyed by the persisted definition identity. A
+		// suspension or a pause holds every schedule of the DAG.
+		suspended, err := isFlagSuspended(ctx, tp.cfg.IsSuspended, suspendFlagName(nil, entry.DAG, entry.DefinitionID))
 		if err != nil {
 			logger.Error(ctx, "Failed to check DAG suspension; skipping this cycle",
 				tag.DAG(dagName), tag.Error(err))
 			continue
 		}
-		if suspended {
+		if suspended || entry.DAG.Disabled {
 			tp.reconcileNextRun(dagName, nil, now, true)
 			tp.dropSuspendedCatchupState(dagName, entry.DAG, now)
+			// A disabled DAG starts no run, but its stop schedule still
+			// ends a run in progress.
+			if active, ok := activeByDAG[dagName]; ok && !suspended {
+				candidates = append(candidates, tp.dueStops(ctx, entry.DAGEntry, active.stop, now.In(tp.cfg.Location))...)
+			}
 			continue
 		}
 		active, ok := activeByDAG[dagName]
@@ -1022,31 +1028,7 @@ func (tp *TickPlanner) Plan(ctx context.Context, now time.Time) []PlannedRun {
 			tp.recordSkippedSlot(ctx, dagName, slot.at, slot.schedule, slot.outcome)
 		}
 
-		// Evaluate stop schedules.
-		for _, schedule := range active.stop {
-			next, due := scheduleDueAt(schedule, evalTime)
-			if !due {
-				continue
-			}
-
-			// Guard: DAG must be running before issuing a stop
-			latestStatus, err := tp.cfg.GetLatestStatus(ctx, entry.DAG)
-			if err != nil {
-				logger.Error(ctx, "Failed to fetch DAG status for stop schedule",
-					tag.DAG(dagName), tag.Error(err))
-				continue
-			}
-			if latestStatus.Status != ir.Running {
-				continue
-			}
-
-			candidates = append(candidates, PlannedRun{
-				DAGEntry:      entry.DAGEntry,
-				ScheduledTime: next,
-				ScheduleType:  ScheduleTypeStop,
-				Schedule:      schedule,
-			})
-		}
+		candidates = append(candidates, tp.dueStops(ctx, entry.DAGEntry, active.stop, evalTime)...)
 
 		// Evaluate restart schedules (no guard -- fires unconditionally).
 		for _, schedule := range active.restart {
@@ -1065,6 +1047,37 @@ func (tp *TickPlanner) Plan(ctx context.Context, now time.Time) []PlannedRun {
 
 	tp.lastPlanResult = candidates
 	return candidates
+}
+
+// dueStops returns a stop run for each schedule in stops that is due at
+// evalTime while the DAG of entry runs.
+func (tp *TickPlanner) dueStops(ctx context.Context, entry DAGEntry, stops []ir.Schedule, evalTime time.Time) []PlannedRun {
+	var runs []PlannedRun
+	for _, schedule := range stops {
+		next, due := scheduleDueAt(schedule, evalTime)
+		if !due {
+			continue
+		}
+
+		// Guard: DAG must be running before issuing a stop
+		latestStatus, err := tp.cfg.GetLatestStatus(ctx, entry.DAG)
+		if err != nil {
+			logger.Error(ctx, "Failed to fetch DAG status for stop schedule",
+				tag.DAG(entry.DAG.Name), tag.Error(err))
+			continue
+		}
+		if latestStatus.Status != ir.Running {
+			continue
+		}
+
+		runs = append(runs, PlannedRun{
+			DAGEntry:      entry,
+			ScheduledTime: next,
+			ScheduleType:  ScheduleTypeStop,
+			Schedule:      schedule,
+		})
+	}
+	return runs
 }
 
 func (tp *TickPlanner) dropInactiveCatchupItems(ctx context.Context, dagName string, buf *ScheduleBuffer, profile string) {
@@ -2161,7 +2174,7 @@ func (tp *TickPlanner) DispatchRun(ctx context.Context, run PlannedRun) {
 
 	if run.ScheduleType == ScheduleTypeStart &&
 		isSchedulerManagedTriggerType(run.TriggerType) {
-		suspended, err := isSuspendedDAG(ctx, tp.cfg.IsSuspended, nil, run.DAG, run.DefinitionID)
+		suspended, err := isSuspendedDAG(ctx, tp.cfg.IsSuspended, run.DAG, run.DefinitionID)
 		if err != nil {
 			logger.Error(ctx, "Failed to check DAG suspension; skipping dispatch",
 				tag.DAG(run.DAG.Name), tag.Error(err))

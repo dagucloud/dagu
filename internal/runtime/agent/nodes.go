@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agent
@@ -101,7 +101,7 @@ type nodeBinding struct {
 	connects bool
 }
 
-// lookupBoundNode reads the node a bound run runs on from the project's
+// lookupBoundNode reads the node a bound run runs on from the namespace's
 // nodes. A run bound to a worker node runs only on that worker, and its
 // steps run there, so it reaches no node over SSH. It returns nil for a run
 // that is not bound.
@@ -126,7 +126,7 @@ func (a *Agent) lookupBoundNode(ctx context.Context) (*nodeBinding, error) {
 	node := find(a.boundNode)
 	switch {
 	case node == nil:
-		return nil, fmt.Errorf("node %q is not in the project's inventories", a.boundNode)
+		return nil, fmt.Errorf("node %q is not in the namespace's inventories", a.boundNode)
 	case node.Kind == inventory.NodeKindWorker && !a.runsOnWorker(node.Name):
 		return nil, fmt.Errorf("the run is bound to worker node %q, so it runs only on that worker", node.Name)
 	case node.Kind == inventory.NodeKindWorker:
@@ -143,7 +143,7 @@ func (a *Agent) lookupBoundNode(ctx context.Context) (*nodeBinding, error) {
 	}
 	if node.Bastion != "" {
 		if binding.bastion = find(node.Bastion); binding.bastion == nil {
-			return nil, fmt.Errorf("bastion %q of node %q is not in the project's inventories", node.Bastion, node.Name)
+			return nil, fmt.Errorf("bastion %q of node %q is not in the namespace's inventories", node.Bastion, node.Name)
 		}
 	}
 	if err := checkNodeReferences(a.dag, binding.valueNode()); err != nil {
@@ -219,7 +219,7 @@ func (b *nodeBinding) credentialRefs() []secretref.Ref {
 }
 
 // sshConfig returns the connection to the node, through its bastion.
-func (b *nodeBinding) sshConfig(trusted sshconn.TrustedHostKeys) (sshconn.Config, error) {
+func (b *nodeBinding) sshConfig(trusted sshconn.TrustedHostKeys) sshconn.Config {
 	return sshconn.NodeConfig(b.node, b.bastion, trusted)
 }
 

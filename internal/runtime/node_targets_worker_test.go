@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime_test
@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// mixedNodes is a project whose every selector matches an SSH node and a
+// mixedNodes is a namespace whose every selector matches an SSH node and a
 // worker node.
 type mixedNodes struct{}
 

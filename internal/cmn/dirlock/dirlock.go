@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package dirlock provides a directory-based locking mechanism for coordinating
@@ -618,7 +618,9 @@ func containsEntry(entries []os.DirEntry, name string) bool {
 // into it. Creating the directory is exclusive, as in older releases, so a new
 // lock never replaces another one. start is when the acquisition began.
 func (l *dirLock) createLock(start time.Time) error {
-	if err := fileutil.MkdirAll(l.targetDir, 0750); err != nil {
+	// Callers keep their data in the target directory, so creating it must
+	// survive a power loss.
+	if err := fileutil.MkdirAllDurable(l.targetDir, 0750); err != nil {
 		return fmt.Errorf("failed to create target directory: %w", err)
 	}
 	if err := os.Mkdir(l.lockPath, 0700); err != nil {

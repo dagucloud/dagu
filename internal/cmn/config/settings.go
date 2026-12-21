@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package config
@@ -57,9 +57,9 @@ type Setting struct {
 // order, with the value read from its source before Dagu applies its own
 // defaults. A key that Load filled from a deprecated key or variable reports
 // the deprecated value and its source instead. auth.mode reports the mode
-// cfg runs in, and an unset peer.insecure the value Load resolved. Keys for projects are left out while projects are off.
-// The keys of the file-only block agent_tools follow, with the values that
-// apply. Secret values are masked. cfg is the Config that Load returned.
+// cfg runs in, and an unset peer.insecure the value Load resolved. Keys for namespaces are left out while namespaces are off.
+// The keys of the file-only blocks agent_tools and ai follow, with the values
+// that apply. Secret values are masked. cfg is the Config that Load returned.
 func (l *ConfigLoader) Settings(cfg *Config) []Setting {
 	type keyInfo struct {
 		secret bool
@@ -70,7 +70,8 @@ func (l *ConfigLoader) Settings(cfg *Config) []Setting {
 		if b.requires != SectionNone && !l.requires(b.requires) {
 			continue
 		}
-		if b.projects && !cfg.ProjectsEnabled {
+		// A renamed key reports what its old key gives.
+		if b.namespaces && !cfg.NamespacesEnabled || isLegacyNamespaceKey(b.key) {
 			continue
 		}
 		info, ok := infos[b.key]
@@ -109,7 +110,8 @@ func (l *ConfigLoader) Settings(cfg *Config) []Setting {
 			Source: source,
 		})
 	}
-	return append(settings, cfg.AgentTools.settings()...)
+	settings = append(settings, cfg.AgentTools.settings()...)
+	return append(settings, l.aiSettings(cfg.AI)...)
 }
 
 // envNames returns the environment variables that set key, in the order

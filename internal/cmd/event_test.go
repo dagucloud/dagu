@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A run's project store and the default project's store, which records the
+// A run's namespace store and the default namespace's store, which records the
 // connection status changes, open apart: either failing leaves the other,
 // and never sends its events there.
 func TestRunEventServicesOpenApart(t *testing.T) {
@@ -30,7 +30,7 @@ func TestRunEventServicesOpenApart(t *testing.T) {
 
 	events, connections = newRunEventServices(t.Context(), cfg, t.TempDir(), failing)
 	assert.NotNil(t, events)
-	assert.Nil(t, connections, "connection changes went to the project's store")
+	assert.Nil(t, connections, "connection changes went to the namespace's store")
 
 	dir := t.TempDir()
 	events, connections = newRunEventServices(t.Context(), cfg, dir, dir)

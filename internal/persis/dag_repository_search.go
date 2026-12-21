@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package persis
@@ -37,7 +37,7 @@ func (r *DAGRepository) Grep(ctx context.Context, pattern string) ([]*DAGGrepRes
 			issues = append(issues, fmt.Sprintf("read %s failed: %s", id, err))
 			continue
 		}
-		matches, err := textsearch.Grep(definition.Source, fmt.Sprintf("(?i)%s", pattern), textsearch.DefaultGrepOptions)
+		matches, err := textsearch.Grep(definition.Source, dagSearchPattern(pattern), textsearch.DefaultGrepOptions)
 		if errors.Is(err, textsearch.ErrNoMatch) {
 			continue
 		}

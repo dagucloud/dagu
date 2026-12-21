@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen, waitFor } from '@testing-library/react';
@@ -84,7 +84,7 @@ describe('LibraryPage', () => {
     expect(screen.getByText('steps: invalid')).toBeVisible();
   });
 
-  // No project schedules a library DAG, as dagu validate warns.
+  // No namespace schedules a library DAG, as dagu validate warns.
   it('warns that the schedule of a library DAG never starts a run', () => {
     answer({
       data: {

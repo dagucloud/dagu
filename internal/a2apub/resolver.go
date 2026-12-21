@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package a2apub
@@ -32,4 +32,12 @@ func ValidatingResolver(load Resolver) Resolver {
 		}
 		return dag, nil
 	}
+}
+
+// LibraryDAGError returns the error of a publishing file whose DAG, the file
+// at location, is a library DAG. A library DAG publishes nothing, since its
+// runs cannot be queued.
+func LibraryDAGError(location string) error {
+	return fmt.Errorf("%s is a library DAG, which cannot be published since its runs cannot be queued: publish a DAG of the namespace instead",
+		location)
 }

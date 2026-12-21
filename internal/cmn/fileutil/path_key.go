@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package fileutil
@@ -28,11 +28,15 @@ func ResolveExistingAncestor(path string) (string, error) {
 		if !errors.Is(err, os.ErrNotExist) {
 			return "", err
 		}
-		parent := filepath.Dir(current)
-		if parent == current {
+		trimmed := current
+		for len(trimmed) > len(filepath.VolumeName(trimmed))+1 && os.IsPathSeparator(trimmed[len(trimmed)-1]) {
+			trimmed = trimmed[:len(trimmed)-1]
+		}
+		parent := filepath.Dir(trimmed)
+		if parent == trimmed {
 			return "", err
 		}
-		suffix = append(suffix, filepath.Base(current))
+		suffix = append(suffix, filepath.Base(trimmed))
 		current = parent
 	}
 }

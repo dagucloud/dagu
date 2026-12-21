@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Keeps the desktop service in the state the app asks for.
@@ -649,7 +649,7 @@ exit 1
         if let Some(predecessor) = &mut supervisor.predecessor {
             predecessor.wait_again(predecessor_wait);
         }
-        ipc::serve(listener, move |command, _| requests.send(command));
+        ipc::serve(listener, move |command, _, _| requests.send(command));
         thread::spawn(move || supervisor.run());
         run
     }

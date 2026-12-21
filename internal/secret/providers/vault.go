@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package providers
@@ -87,8 +87,13 @@ func (r *vaultResolver) Resolve(ctx context.Context, ref secretref.Ref) (string,
 
 	// Handle KV v2 engine response unwrapping
 	if val, ok := data["data"]; ok {
-		if nestedData, ok := val.(map[string]any); ok {
+		switch nestedData := val.(type) {
+		case map[string]any:
 			data = nestedData
+		case nil:
+			if _, hasMetadata := data["metadata"].(map[string]any); hasMetadata {
+				return "", fmt.Errorf("secret not found at path %q (deleted or destroyed version)", vaultPath)
+			}
 		}
 	}
 
@@ -241,8 +246,8 @@ type realVaultClient struct {
 	client *api.Client
 }
 
-func (c *realVaultClient) Read(_ context.Context, path string) (map[string]any, error) {
-	secret, err := c.client.Logical().Read(path)
+func (c *realVaultClient) Read(ctx context.Context, path string) (map[string]any, error) {
+	secret, err := c.client.Logical().ReadWithContext(ctx, path)
 	if err != nil {
 		return nil, err
 	}
@@ -252,8 +257,8 @@ func (c *realVaultClient) Read(_ context.Context, path string) (map[string]any, 
 	return secret.Data, nil
 }
 
-func (c *realVaultClient) LookupSelf(_ context.Context) (map[string]any, error) {
-	secret, err := c.client.Auth().Token().LookupSelf()
+func (c *realVaultClient) LookupSelf(ctx context.Context) (map[string]any, error) {
+	secret, err := c.client.Auth().Token().LookupSelfWithContext(ctx)
 	if err != nil {
 		return nil, err
 	}

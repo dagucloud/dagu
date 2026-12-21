@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dispatch_test
@@ -126,18 +126,4 @@ func TestWorkerHeartbeatMatches(t *testing.T) {
 			assert.Equal(t, tt.want, dispatch.WorkerHeartbeatMatches(record, tt.selector, tt.targetWorkerID))
 		})
 	}
-}
-
-// A record runs a task that needs a sandbox when its worker reported user
-// or off. One that reports no mode does not; one that does not say, as an
-// older coordinator writes it, counts as one that may.
-func TestWorkerHeartbeatRecordRunsSandboxNeed(t *testing.T) {
-	t.Parallel()
-
-	for mode, want := range map[string]bool{"user": true, "off": true, "": false} {
-		record := dispatch.WorkerHeartbeatRecord{SandboxMode: new(mode)}
-		assert.Equal(t, want, record.RunsSandboxNeed(true), mode)
-		assert.True(t, record.RunsSandboxNeed(false), mode)
-	}
-	assert.True(t, dispatch.WorkerHeartbeatRecord{}.RunsSandboxNeed(true))
 }

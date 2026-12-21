@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime
@@ -795,37 +795,38 @@ func TestOutputCoordinator_CapturedOutput(t *testing.T) {
 		assert.True(t, oc.outputCaptured)
 	})
 
-	t.Run("AccumulatesOutputOnRetry", func(t *testing.T) {
+	t.Run("DiscardsUnreadOutputOnRetry", func(t *testing.T) {
 		t.Parallel()
 
-		// Create a pipe for output
-		reader, writer, err := os.Pipe()
+		var stdoutLog, stderrLog bytes.Buffer
+		oc := &OutputCoordinator{stdoutWriter: &stdoutLog, stderrWriter: &stderrLog}
+		t.Cleanup(func() { require.NoError(t, oc.closeResources()) })
+		ctx := NewContext(t.Context(), &ir.DAG{MaxOutputSize: 16}, "retry", "test.log")
+		data := NodeData{Step: ir.Step{StructuredOutput: map[string]ir.StepOutputEntry{
+			"result":  {From: ir.StepOutputSourceStdout},
+			"warning": {From: ir.StepOutputSourceStderr},
+		}}}
+		cmd := &outputTestExecutor{}
+
+		require.NoError(t, oc.setupExecutorIO(ctx, cmd, data))
+		_, err := io.WriteString(cmd.stdout, "failed attempt exceeded limit\n")
+		require.NoError(t, err)
+		_, err = io.WriteString(cmd.stderr, "failed attempt exceeded limit\n")
 		require.NoError(t, err)
 
-		oc := &OutputCoordinator{
-			outputCapture: newOutputCapture(1024 * 1024),
-			outputReader:  reader,
-			outputWriter:  writer,
-			outputData:    "previous output", // Simulating previous attempt
-		}
-
-		ctx := context.Background()
-
-		// Start capturing
-		oc.outputCapture.start(ctx, reader)
-
-		// Write test data
-		testData := "new output"
-		_, err = writer.WriteString(testData)
+		require.NoError(t, oc.setupExecutorIO(ctx, cmd, data))
+		_, err = io.WriteString(cmd.stdout, "success\n")
 		require.NoError(t, err)
-
-		// Get captured output
+		_, err = io.WriteString(cmd.stderr, "warning\n")
+		require.NoError(t, err)
 		output, err := oc.capturedOutput(ctx)
-		assert.NoError(t, err)
-
-		// Should contain both previous and new output
-		assert.Contains(t, output, "previous output")
-		assert.Contains(t, output, "new output")
+		require.NoError(t, err)
+		assert.Equal(t, "success", output)
+		warning, err := oc.capturedStderr(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, "warning", warning)
+		assert.Equal(t, "failed attempt exceeded limit\nsuccess\n", stdoutLog.String())
+		assert.Equal(t, "failed attempt exceeded limit\nwarning\n", stderrLog.String())
 	})
 }
 
@@ -881,7 +882,7 @@ func TestOutputCoordinator_CapturedStderr(t *testing.T) {
 		assert.True(t, oc.stderrOutputCaptured)
 	})
 
-	t.Run("PreservesPreviousAttemptsWhenRetryPipesAreRecreated", func(t *testing.T) {
+	t.Run("ReplacesPreviousAttemptOnRetry", func(t *testing.T) {
 		t.Parallel()
 
 		oc := &OutputCoordinator{
@@ -913,6 +914,6 @@ func TestOutputCoordinator_CapturedStderr(t *testing.T) {
 
 		output, err := oc.capturedStderr(ctx)
 		require.NoError(t, err)
-		assert.Equal(t, "first attempt\nsecond attempt", output)
+		assert.Equal(t, "second attempt", output)
 	})
 }

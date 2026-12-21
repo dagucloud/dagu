@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec088_node_inventory_test
@@ -15,6 +15,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 )
 
 // fleetHome returns a Dagu home with one empty inventory, "fleet".
@@ -106,15 +107,11 @@ func TestAddNodeAcceptedKeyFailsAuthentication(t *testing.T) {
 func TestAddNodeThatCannotConnect(t *testing.T) {
 	t.Parallel()
 
-	// A port that refuses connections.
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	host, port, err := net.SplitHostPort(nettest.RefusedAddr)
 	require.NoError(t, err)
-	_, port, err := net.SplitHostPort(listener.Addr().String())
-	require.NoError(t, err)
-	require.NoError(t, listener.Close())
 	dagu := harness.NewRunner(t)
 	env := fleetHome(t, dagu)
-	db01 := []string{"db01", "--host", "127.0.0.1", "--port", port, "--key-secret", "ssh/db"}
+	db01 := []string{"db01", "--host", host, "--port", port, "--key-secret", "ssh/db"}
 
 	failed := add(dagu, env, "", db01...)
 	failed.ExpectNonZeroExitCode()

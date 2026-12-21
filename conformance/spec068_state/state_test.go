@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package spec068_state tests persistent state through the Dagu binary.
@@ -130,9 +130,9 @@ func TestStateHappyPath(t *testing.T) {
 }
 
 // TestStateScopeIsolation proves the difference between scope: dag (which
-// namespaces state under the current DAG's own name -- isolated per
-// sub-dag) and scope: root_dag (which namespaces state under the root
-// dag-run's name, shared by every DAG in that run's own nested-call tree).
+// keeps state under the current DAG's own name -- isolated per sub-dag)
+// and scope: root_dag (which keeps state under the root dag-run's name,
+// shared by every DAG in that run's own nested-call tree).
 func TestStateScopeIsolation(t *testing.T) {
 	t.Parallel()
 
@@ -146,7 +146,7 @@ func TestStateScopeIsolation(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(stepStdout(t, result.Stdout(), 1)), &dagScope))
 	require.False(t, dagScope.Found,
-		"scope: dag namespaces by the current DAG's own name, so the parent cannot see a key the child wrote under its own dag scope")
+		"scope: dag keeps state under the current DAG's own name, so the parent cannot see a key the child wrote under its own dag scope")
 	require.Equal(t, "MISSING", dagScope.Value)
 
 	var rootScope struct {
@@ -155,7 +155,7 @@ func TestStateScopeIsolation(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(stepStdout(t, result.Stdout(), 2)), &rootScope))
 	require.True(t, rootScope.Found,
-		"scope: root_dag namespaces by the root dag-run's name, so the parent sees what the child wrote under root_dag scope")
+		"scope: root_dag keeps state under the root dag-run's name, so the parent sees what the child wrote under root_dag scope")
 	require.Equal(t, "from-child-root-scope", rootScope.Value)
 
 	for i, want := range []string{"first", "second"} {
@@ -184,8 +184,41 @@ func TestStateErrorScenarios(t *testing.T) {
 	require.Equal(t, 2, strings.Count(result.Stdout(), "dag state: conflict"))
 	require.Contains(t, result.Stdout(), "dag state: not found",
 		"state.get required: true against a missing key fails instead of reporting found: false")
-	require.Contains(t, result.Stdout(), "namespace is required for custom")
+	require.Contains(t, result.Stdout(), "store is required for custom")
 	require.Contains(t, result.Stdout(), `invalid key "../escape"`)
+}
+
+// TestStateStoreAlias proves that with.namespace, the deprecated name of
+// with.store, addresses the same store, that each result names the store
+// under both keys, and that dagu validate warns about the old key.
+func TestStateStoreAlias(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	result := dagu.Run("start", "store_alias.yaml")
+	result.ExpectExitCode(0)
+
+	type stateResult struct {
+		Found     bool   `json:"found"`
+		Value     string `json:"value"`
+		Store     string `json:"store"`
+		Namespace string `json:"namespace"`
+	}
+	var set stateResult
+	require.NoError(t, json.Unmarshal([]byte(stepStdout(t, result.Stdout(), 0)), &set))
+	require.Equal(t, "orders", set.Store)
+	require.Equal(t, "orders", set.Namespace)
+
+	var get stateResult
+	require.NoError(t, json.Unmarshal([]byte(stepStdout(t, result.Stdout(), 1)), &get))
+	require.True(t, get.Found, "with.store reads what with.namespace wrote")
+	require.Equal(t, "from-namespace", get.Value)
+	require.Equal(t, "orders", get.Store)
+	require.Equal(t, "orders", get.Namespace)
+
+	validate := dagu.Run("validate", "store_alias.yaml")
+	validate.ExpectExitCode(0)
+	validate.ExpectStderrContains(`Step "set_with_namespace": with.namespace is deprecated. Use with.store.`)
 }
 
 func TestStateDownstreamReference(t *testing.T) {
@@ -237,10 +270,11 @@ func TestStatePersistence(t *testing.T) {
 // the harness executor (spec 067) and unlike the remote actions in specs
 // 060-066, state is a built-in executor: dagu validate resolves and checks
 // some of its configuration without running anything. It checks that
-// with.key is present (for get/set/delete/diff) and with.value is present
-// (for set/diff), but not scope-specific rules like a custom scope needing
-// with.namespace, or with.key's character restrictions -- those surface
-// only at run time (see TestStateErrorScenarios).
+// with.key is present (for get/set/delete/diff), with.value is present
+// (for set/diff), and with.store and with.namespace are not both set, but
+// not scope-specific rules like a custom scope needing with.store, or
+// with.key's character restrictions -- those surface only at run time (see
+// TestStateErrorScenarios).
 func TestStateValidation(t *testing.T) {
 	t.Parallel()
 
@@ -251,6 +285,7 @@ func TestStateValidation(t *testing.T) {
 		{"invalid_missing_key.yaml", "key is required"},
 		{"invalid_missing_value.yaml", "value is required for set"},
 		{"invalid_diff_value.yaml", "value is required for diff"},
+		{"invalid_store_and_namespace.yaml", "store and namespace are both set"},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			t.Parallel()

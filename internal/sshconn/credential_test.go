@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package sshconn
@@ -87,11 +87,6 @@ func TestKeySigner(t *testing.T) {
 		{
 			name: "EncryptedPathKeyWithLiteralPassphrase",
 			auth: ir.SSHAuth{Key: encryptedPath, Passphrase: testPassphrase},
-		},
-		{
-			name:    "EncryptedWithoutPassphrase",
-			auth:    ir.SSHAuth{KeySecret: "ssh/encrypted-key"},
-			wantErr: `key: secret "ssh/encrypted-key": the key is encrypted and no passphrase is set`,
 		},
 		{
 			name:    "WrongPassphrase",

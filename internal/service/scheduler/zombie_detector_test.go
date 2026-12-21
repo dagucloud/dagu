@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler
@@ -117,7 +117,7 @@ func TestZombieDetectorDetectAndCleanZombies_StaleEntryRepairsMatchingAttempt(t 
 }
 
 // A detector also cleans up the dead runs of the stores it also checks,
-// such as a project's library stores.
+// such as a namespace's library stores.
 func TestZombieDetectorAlsoCheck(t *testing.T) {
 	t.Parallel()
 

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package a2a
@@ -6,6 +6,7 @@ package a2a
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -491,4 +492,58 @@ func TestCardURLKeepsEscapedPath(t *testing.T) {
 	})
 	_, _ = run(context.Background(), t, f, opSend, sendWith(obj{"agent_url": f.srv.URL + "/agents/team%2Fdiag"}))
 	assert.Equal(t, "/agents/team%2Fdiag/.well-known/agent-card.json", uri)
+}
+
+func TestLimitBodyExactAndOverLimit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("exact limit succeeds", func(t *testing.T) {
+		t.Parallel()
+		const payload = `{"ok":true}`
+		var obs observer
+		body := &limitBody{
+			ReadCloser: io.NopCloser(strings.NewReader(payload)),
+			left:       int64(len(payload)),
+			obs:        &obs,
+		}
+
+		got, err := io.ReadAll(body)
+		require.NoError(t, err)
+		assert.Equal(t, payload, string(got))
+		assert.Equal(t, payload, string(obs.lastBody()))
+		_, netErr := obs.snapshot()
+		assert.NoError(t, netErr)
+	})
+
+	t.Run("one byte over limit fails", func(t *testing.T) {
+		t.Parallel()
+		const payload = `{"ok":true}!`
+		var obs observer
+		body := &limitBody{
+			ReadCloser: io.NopCloser(strings.NewReader(payload)),
+			left:       int64(len(payload) - 1),
+			obs:        &obs,
+		}
+
+		_, err := io.ReadAll(body)
+		require.ErrorIs(t, err, errBodyTooLarge)
+		_, netErr := obs.snapshot()
+		assert.ErrorIs(t, netErr, errBodyTooLarge)
+	})
+
+	t.Run("empty body at zero limit succeeds", func(t *testing.T) {
+		t.Parallel()
+		var obs observer
+		body := &limitBody{
+			ReadCloser: io.NopCloser(strings.NewReader("")),
+			left:       0,
+			obs:        &obs,
+		}
+
+		got, err := io.ReadAll(body)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+		_, netErr := obs.snapshot()
+		assert.NoError(t, netErr)
+	})
 }

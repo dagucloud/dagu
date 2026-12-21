@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cloudreport
@@ -64,7 +64,7 @@ var auditGapNamespace = uuid.MustParse("6f1d3c2e-8a4b-4c5d-9e7f-0a1b2c3d4e5f")
 
 // auditReadTools are the MCP tools that only read, as their ReadOnlyHint
 // annotation says.
-var auditReadTools = []string{"dagu_read"}
+var auditReadTools = []string{"dagu_read", "dagu_watch"}
 
 // AuditFeed reads the entries an audit store holds after a position.
 type AuditFeed interface {

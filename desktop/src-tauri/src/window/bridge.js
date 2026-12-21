@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // The bridge of a desktop session (Spec 110, Web UI in a Desktop Session),
@@ -15,6 +15,45 @@
   const originOf = (url) => `${url.protocol}//${url.host}`;
   if (originOf(window.location) !== ORIGIN) {
     return;
+  }
+
+  /* desktop keys */
+  let bindings = {};
+  let paletteShortcut;
+  // The WebView has no browser toolbar. Leave editing and terminal chords
+  // to their owners, and use history so the UI's leave guards still run.
+  if (window === window.top) {
+    window.addEventListener('dagu:shortcuts', event => {
+      bindings = event.detail;
+      const keys = bindings.palette;
+      paletteShortcut = keys && Object.freeze({
+        keys,
+        label: desktopKeys.display(keys),
+        matches: event => desktopKeys.chord(event) === keys,
+      });
+    });
+    const keyOwners = 'input, textarea, select, [role="textbox"], [role="dialog"], ' +
+      '[role="alertdialog"], .monaco-editor, .cm-editor, .xterm';
+    window.addEventListener('keydown', (event) => {
+      if (event.defaultPrevented) return;
+      const key = desktopKeys.chord(event);
+      if (!key) return;
+      const target = event.target;
+      if (target instanceof Element && (target.isContentEditable || target.closest(keyOwners))) {
+        return;
+      }
+      const action = desktopKeys.actionFor(key, bindings);
+      if (!['back', 'forward', 'reload'].includes(action)) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      if (action === 'reload') {
+        if (window.dispatchEvent(new Event('dagu:reload', { cancelable: true }))) {
+          location.reload();
+        }
+      } else {
+        history.go(action === 'back' ? -1 : 1);
+      }
+    });
   }
 
   const internals = () => window.__TAURI_INTERNALS__;
@@ -279,6 +318,33 @@
     return invoke('save_file', bytes, { headers }).catch(failWithError);
   }
 
+  // The language of the app's own text, which the web UI starts with
+  // until the user chooses one there.
+  let locale = __LOCALE__;
+
+  // MCP setup, which the app does natively, so the key never reaches the
+  // page (RFC 033 §Port, discovery and readiness). The app has it on macOS
+  // and Linux only.
+  const mcp = __MCP__
+    ? {
+        mcpClients: () => invoke('read_mcp_clients').catch(failWithError),
+        setUpMCPClient: (client, role) =>
+          invoke('set_up_mcp_client', { client, role }).catch(failWithError),
+      }
+    : {};
+
+  // The app tells the page when the user picks a language in its panels.
+  window.addEventListener('dagu:locale', (event) => {
+    if (typeof event.detail === 'string') locale = event.detail;
+  });
+
+  // Tells the app the language that the user chose in the web UI, so that
+  // its menus and notices follow.
+  function setLocale(next) {
+    locale = next;
+    return invoke('set_locale', { locale: next }).catch(failWithError);
+  }
+
   const states = [
     [DesktopEventSource, ['CONNECTING', 'OPEN', 'CLOSED']],
     [DesktopWebSocket, ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED']],
@@ -291,6 +357,16 @@
 
   Object.defineProperty(window, 'daguDesktop', {
     value: Object.freeze({
+      get paletteShortcut() {
+        return paletteShortcut;
+      },
+      get locale() {
+        return locale;
+      },
+      setLocale,
+      // Updates the app as its menu does, which tells the user in a dialog.
+      updateApp: () => invoke('update_app').catch(failWithError),
+      ...mcp,
       openEventSource: (url, headers) => new DesktopEventSource(url, headers),
       openWebSocket: (url, headers) => new DesktopWebSocket(url, headers),
       postStream,

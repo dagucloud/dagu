@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package sshconn
@@ -145,7 +145,7 @@ func dialBastion(ctx context.Context, cfg *Config, timeout time.Duration) (*ssh.
 	if err != nil {
 		return nil, fmt.Errorf("failed to setup bastion client: %w", err)
 	}
-	client, err := hostKey.handshake(ctx, bastionCfg.cfg, func(c *ssh.ClientConfig) (*ssh.Client, error) {
+	client, err := bastionCfg.handshake(ctx, func(c *ssh.ClientConfig) (*ssh.Client, error) {
 		return dialContext(ctx, bastionCfg.hostPort, c)
 	})
 	if err != nil {

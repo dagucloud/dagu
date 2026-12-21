@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package egress
@@ -104,7 +104,7 @@ func NewUpstream(rawURL string, auth UpstreamAuth, key string) (*Upstream, error
 	}
 	return &Upstream{
 		target:    target,
-		host:      strings.ToLower(strings.TrimSuffix(target.Hostname(), ".")),
+		host:      normalizeHost(target.Hostname()),
 		port:      port,
 		auth:      auth,
 		key:       key,
@@ -130,7 +130,8 @@ func describeURL(raw string) string {
 	return strconv.Quote(raw)
 }
 
-// Host returns the host name or address of the upstream, in lower case.
+// Host returns the host name or address of the upstream in the form of
+// Rule.Host.
 func (u *Upstream) Host() string { return u.host }
 
 // Port returns the port of the upstream.

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package sse
@@ -109,6 +109,7 @@ var runTopicTypes = []TopicType{
 	TopicTypeDAGRuns,
 	TopicTypeDAGRunActivity,
 	TopicTypeDAGRunChanges,
+	TopicTypeDAGRunNotices,
 }
 
 // wakeAll wakes every topic of the scope that run events wake.
@@ -146,7 +147,7 @@ type DAGRunsChanged func(changes []*eventstore.DAGRunStatusSnapshot)
 
 // StartDAGRunEventInvalidation wakes the topics of scope that show the runs
 // of new DAG-run events in service. The empty scope holds the default
-// project's topics. serviceDAGs tells which events concern a service DAG;
+// namespace's topics. serviceDAGs tells which events concern a service DAG;
 // when it is nil or does not know them, every event counts as one that may.
 // changed, when set, is told no changes once the cursor starts, and the DAGs
 // whose runs changed after each read.
@@ -272,6 +273,7 @@ func handleDAGRunEvents(w runWakes, events []*eventstore.Event, serviceDAGs Serv
 	}
 	if len(changes) > 0 {
 		w.mux.WakeTopicType(w.scope, TopicTypeDAGRunChanges)
+		w.mux.WakeTopicType(w.scope, TopicTypeDAGRunNotices)
 	}
 	if len(events) == 0 {
 		return

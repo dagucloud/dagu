@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package ir
@@ -113,41 +113,43 @@ func NoConnectionWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 	}
 }
 
-// NoProjectWorkerConditions are the conditions a run of a project other
+// NoNamespaceWorkerConditions are the conditions a run of a namespace other
 // than the default one waits under when every matching worker runs a Dagu
-// version without projects, or has projects off. The scheduler's queue and
+// version without namespaces, or has namespaces off. The scheduler's queue and
 // the coordinator write the same pair.
-func NoProjectWorkerConditions(checkedAt time.Time) []DAGRunCondition {
+func NoNamespaceWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 	return []DAGRunCondition{
 		NewDAGRunCondition(DAGRunConditionRunnable, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
-			NoProjectWorkerRunnableMessage, checkedAt),
+			NoNamespaceWorkerRunnableMessage, checkedAt),
 		NewDAGRunCondition(DAGRunConditionWorkerReady, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
-			NoProjectWorkerReadyMessage, checkedAt),
+			NoNamespaceWorkerReadyMessage, checkedAt),
 	}
 }
 
-// NoSandboxWorkerConditions are the conditions a run of a DAG with an
-// untrusted step waits under when no healthy matching worker has a sandbox
-// mode. The scheduler's queue and the coordinator write the same pair.
-func NoSandboxWorkerConditions(checkedAt time.Time) []DAGRunCondition {
+// NoAgentRunWorkerConditions are the conditions a run of a DAG with an
+// agent.run step on a model connection waits under when its matching workers
+// run every other consumer of its connections but not agent.run, as a worker
+// of an older release does. The scheduler's queue and the coordinator write
+// the same pair.
+func NoAgentRunWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 	return []DAGRunCondition{
 		NewDAGRunCondition(DAGRunConditionRunnable, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
-			NoSandboxWorkerRunnableMessage, checkedAt),
+			NoAgentRunWorkerRunnableMessage, checkedAt),
 		NewDAGRunCondition(DAGRunConditionWorkerReady, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
-			NoSandboxWorkerReadyMessage, checkedAt),
+			NoAgentRunWorkerReadyMessage, checkedAt),
 	}
 }
 
-// Messages of NoSandboxWorkerConditions.
+// Messages of NoAgentRunWorkerConditions.
 const (
-	NoSandboxWorkerRunnableMessage = "The DAG-run cannot start because it has an untrusted step, and no healthy matching worker reports sandbox.mode user or off. Set sandbox.mode in the configuration of a worker that runs in a container."
-	NoSandboxWorkerReadyMessage    = "No healthy matching worker reports sandbox.mode user or off. Set sandbox.mode in the configuration of a worker that runs in a container."
+	NoAgentRunWorkerRunnableMessage = "The DAG-run cannot start because it has an agent.run step, and no healthy matching worker runs agent.run. Upgrade the matching workers."
+	NoAgentRunWorkerReadyMessage    = "No healthy matching worker runs agent.run. Upgrade the matching workers."
 )
 
-// Messages of NoProjectWorkerConditions.
+// Messages of NoNamespaceWorkerConditions.
 const (
-	NoProjectWorkerRunnableMessage = "The DAG-run cannot start because it belongs to another project than the default one, and every healthy matching worker runs a Dagu version without projects, or has projects off. Upgrade the matching workers and turn projects on."
-	NoProjectWorkerReadyMessage    = "No healthy matching worker runs other projects' runs. Upgrade the matching workers and turn projects on."
+	NoNamespaceWorkerRunnableMessage = "The DAG-run cannot start because it belongs to another namespace than the default one, and every healthy matching worker runs a Dagu version without namespaces, or has namespaces off. Upgrade the matching workers and turn namespaces on."
+	NoNamespaceWorkerReadyMessage    = "No healthy matching worker runs other namespaces' runs. Upgrade the matching workers and turn namespaces on."
 )
 
 // Messages of NoConnectionWorkerConditions.
@@ -299,9 +301,11 @@ type DAGRunStatus struct {
 	// TriggerSubject names the external subject that owns the run, such as an
 	// A2A task. Later attempts keep it.
 	TriggerSubject *TriggerSubject `json:"triggerSubject,omitempty"`
-	// A2AContextID is the A2A contextId the client supplied. Later attempts
-	// keep it.
+	// A2AContextID is the contextId of the run's A2A task: the one the client
+	// sent, else the run ID. Later attempts keep it.
 	A2AContextID string `json:"a2aContextId,omitempty"`
+	// A2AContextKey identifies the authenticated A2A context. Later attempts keep it.
+	A2AContextKey string `json:"a2aContextKey,omitempty"`
 	// RetryDisabled refuses any retry of the run once it is terminal.
 	// Later attempts keep it.
 	RetryDisabled  bool   `json:"retryDisabled,omitempty"`
@@ -581,9 +585,14 @@ func (st *DAGRunStatus) ConnectionCause() []string {
 		if node == nil || node.Status != NodeFailed {
 			continue
 		}
-		cause := node.ConnectionCause
+		cause := slices.Clone(node.ConnectionCause)
 		if node.Connection != nil && node.Connection.Failure == ConnectionNeedsAttention {
-			cause = append(slices.Clone(cause), node.Connection.Name)
+			cause = append(cause, node.Connection.Name)
+		}
+		for _, conn := range node.MCPConnections {
+			if conn.Failure == ConnectionNeedsAttention {
+				cause = append(cause, conn.Name)
+			}
 		}
 		if len(cause) == 0 {
 			return nil

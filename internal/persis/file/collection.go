@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package file provides filesystem persistence implementations.
@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
@@ -108,7 +109,7 @@ func (c *Collection) Put(ctx context.Context, rec *persis.Record) error {
 		if err != nil {
 			return err
 		}
-		if err := c.writeFile(path, rec, false); err != nil {
+		if err := c.writeFile(path, rec, false, nil); err != nil {
 			return err
 		}
 		_, err = c.removeFiles(c.rawPath(rec.ID, path))
@@ -137,7 +138,7 @@ func (c *Collection) Create(ctx context.Context, rec *persis.Record) error {
 				return err
 			}
 		}
-		return c.writeFile(path, rec, true)
+		return c.writeFile(path, rec, true, writeGuard(ctx))
 	})
 }
 
@@ -305,7 +306,7 @@ func (c *Collection) CompareAndSwap(ctx context.Context, id string, expected, ne
 		}
 		rec.Data = next
 		rec.UpdatedAt = time.Now().UTC()
-		if err := c.writeFile(path, rec, false); err != nil {
+		if err := c.writeFile(path, rec, false, writeGuard(ctx)); err != nil {
 			return err
 		}
 		_, err = c.removeFiles(c.rawPath(id, path))
@@ -508,7 +509,15 @@ func (c *Collection) readFile(path, id string) (*persis.Record, error) {
 	}, nil
 }
 
-func (c *Collection) writeFile(path string, rec *persis.Record, exclusive bool) error {
+// writeGuard returns the check of the write guard that ctx carries.
+func writeGuard(ctx context.Context) func() error {
+	return func() error { return persis.CheckWriteGuard(ctx) }
+}
+
+// writeFile writes rec at path. check, when set, runs once the contents are
+// staged and synced, right before they become visible; its error writes
+// nothing.
+func (c *Collection) writeFile(path string, rec *persis.Record, exclusive bool, check func() error) error {
 	if rec == nil {
 		return fmt.Errorf("file backend: nil record")
 	}
@@ -524,14 +533,10 @@ func (c *Collection) writeFile(path string, rec *persis.Record, exclusive bool) 
 		}
 		body = buf.Bytes()
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+	if err := fileutil.MkdirAllDurable(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
-	write := fileutil.WriteFileAtomic
-	if exclusive {
-		write = fileutil.WriteFileAtomicExclusive
-	}
-	if err := write(path, body, 0o600); err != nil {
+	if err := fileutil.WriteFileAtomicChecked(path, body, 0o600, exclusive, check); err != nil {
 		if exclusive && errors.Is(err, fs.ErrExist) {
 			return persis.ErrConflict
 		}
@@ -589,16 +594,7 @@ func (c *Collection) collect(prefix string, since, until *time.Time) ([]*persis.
 // file, as a rewrite that stops between writing one and removing the other
 // leaves, and a file at neither path of its record.
 func (c *Collection) walkRecords(prefix string, fn func(path, rel, id string) error) error {
-	return c.walk(prefix, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if d.Name() == recordLockDirectoryName || dirlock.IsLockDirectoryName(d.Name()) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
+	return c.walk(prefix, func(path string) error {
 		if !strings.HasSuffix(path, ".json") {
 			return nil
 		}
@@ -622,13 +618,46 @@ func (c *Collection) walkRecords(prefix string, fn func(path, rel, id string) er
 	})
 }
 
-func (c *Collection) walk(prefix string, fn fs.WalkDirFunc) error {
+// walk calls fn with the path of each file in the folders that can hold
+// records matching prefix.
+func (c *Collection) walk(prefix string, fn func(path string) error) error {
 	roots, err := c.walkRoots(prefix)
 	if err != nil {
 		return err
 	}
 	for _, root := range roots {
-		if err := filepath.WalkDir(root, fn); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := walkFiles(root, fn); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// walkFiles calls fn with the path of each file under dir, passing over lock
+// folders and a folder that is missing or removed during the walk.
+func walkFiles(dir string, fn func(path string) error) error {
+	if name := filepath.Base(dir); name == recordLockDirectoryName || dirlock.IsLockDirectoryName(name) {
+		return nil
+	}
+	// On Windows, opening a folder that another process is removing answers
+	// "Access is denied"; fileutil waits until it is gone and then reports it
+	// missing. A root that is a file, such as a.json for the prefix
+	// "a.json/", holds no records either.
+	entries, err := fileutil.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		if entry.IsDir() {
+			err = walkFiles(path, fn)
+		} else {
+			err = fn(path)
+		}
+		if err != nil {
 			return err
 		}
 	}

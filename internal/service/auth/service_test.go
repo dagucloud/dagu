@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package auth
@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	persiststore "github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/stretchr/testify/assert"
@@ -438,6 +439,9 @@ func TestService_DeleteUser(t *testing.T) {
 
 	ctx := context.Background()
 
+	_, err := svc.CreateUser(ctx, CreateUserInput{Username: "admin", Password: "password123", Role: auth.RoleAdmin})
+	require.NoError(t, err)
+
 	// Create user
 	user, err := svc.CreateUser(ctx, CreateUserInput{
 		Username: "testuser",
@@ -484,6 +488,113 @@ func TestService_DeleteUser_CannotDeleteSelf(t *testing.T) {
 	if err != ErrCannotDeleteSelf {
 		t.Errorf("DeleteUser() self error = %v, want %v", err, ErrCannotDeleteSelf)
 	}
+}
+
+// The last enabled admin cannot be deleted, disabled, or demoted, even by a
+// caller that is not that admin, such as an admin API key. A disabled admin
+// does not count.
+func TestService_KeepsLastAdmin(t *testing.T) {
+	t.Parallel()
+	svc, cleanup := setupTestService(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	admin, err := svc.CreateUser(ctx, CreateUserInput{Username: "admin", Password: "password123", Role: auth.RoleAdmin})
+	require.NoError(t, err)
+	former, err := svc.CreateUser(ctx, CreateUserInput{Username: "former", Password: "password123", Role: auth.RoleAdmin})
+	require.NoError(t, err)
+	_, err = svc.UpdateUser(ctx, former.ID, UpdateUserInput{IsDisabled: new(true)})
+	require.NoError(t, err)
+
+	viewer := auth.RoleViewer
+	removals := map[string]func() error{
+		"delete": func() error { return svc.DeleteUser(ctx, admin.ID, "api-key") },
+		"disable": func() error {
+			_, err := svc.UpdateUser(ctx, admin.ID, UpdateUserInput{IsDisabled: new(true)})
+			return err
+		},
+		"demote": func() error {
+			_, err := svc.UpdateUser(ctx, admin.ID, UpdateUserInput{Role: &viewer})
+			return err
+		},
+	}
+	for name, remove := range removals {
+		require.ErrorIs(t, remove(), ErrLastAdmin, name)
+	}
+	kept, err := svc.GetUser(ctx, admin.ID)
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleAdmin, kept.Role)
+	assert.False(t, kept.IsDisabled)
+
+	// With another enabled admin, the same removal succeeds.
+	_, err = svc.UpdateUser(ctx, former.ID, UpdateUserInput{IsDisabled: new(false)})
+	require.NoError(t, err)
+	require.NoError(t, svc.DeleteUser(ctx, admin.ID, "api-key"))
+}
+
+// While no enabled admin exists, as after a login sync demotes the last one,
+// even a viewer cannot be deleted: deletes never empty the store and reopen
+// first-run setup.
+func TestService_DeleteNeedsEnabledAdmin(t *testing.T) {
+	t.Parallel()
+	svc, cleanup := setupTestService(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	viewer, err := svc.CreateUser(ctx, CreateUserInput{Username: "viewer", Password: "password123", Role: auth.RoleViewer})
+	require.NoError(t, err)
+	require.ErrorIs(t, svc.DeleteUser(ctx, viewer.ID, "api-key"), ErrLastAdmin)
+}
+
+// pauseBeforeDeleteUserStore holds the first Delete until resume closes.
+type pauseBeforeDeleteUserStore struct {
+	auth.UserStore
+	reached chan struct{}
+	resume  chan struct{}
+	once    sync.Once
+}
+
+func (s *pauseBeforeDeleteUserStore) Delete(ctx context.Context, id string) error {
+	s.once.Do(func() {
+		close(s.reached)
+		<-s.resume
+	})
+	return s.UserStore.Delete(ctx, id)
+}
+
+// Two admins removing each other at once leave one of them: the second
+// removal waits until the first is written, then finds no other admin.
+func TestService_SerializesAdminRemoval(t *testing.T) {
+	t.Parallel()
+	base, err := persiststore.NewUserStore(testutil.NewMemoryBackend().Collection("users"))
+	require.NoError(t, err)
+	store := &pauseBeforeDeleteUserStore{UserStore: base, reached: make(chan struct{}), resume: make(chan struct{})}
+	svc := New(store, Config{TokenSecret: mustTokenSecret("test-secret-key-for-jwt-signing"), TokenTTL: time.Hour, BcryptCost: 4})
+	ctx := context.Background()
+
+	alice, err := svc.CreateUser(ctx, CreateUserInput{Username: "alice", Password: "password123", Role: auth.RoleAdmin})
+	require.NoError(t, err)
+	bob, err := svc.CreateUser(ctx, CreateUserInput{Username: "bob", Password: "password123", Role: auth.RoleAdmin})
+	require.NoError(t, err)
+
+	deleted := make(chan error, 1)
+	go func() { deleted <- svc.DeleteUser(ctx, bob.ID, alice.ID) }()
+	<-store.reached
+
+	disabled := make(chan error, 1)
+	go func() {
+		_, err := svc.UpdateUser(ctx, alice.ID, UpdateUserInput{IsDisabled: new(true)})
+		disabled <- err
+	}()
+	select {
+	case err := <-disabled:
+		t.Fatalf("disable finished while the delete was being written: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(store.resume)
+	require.NoError(t, <-deleted)
+	require.ErrorIs(t, <-disabled, ErrLastAdmin)
 }
 
 func TestService_UpdateUser(t *testing.T) {
@@ -866,6 +977,8 @@ func TestService_GetUserFromToken_UserDeleted(t *testing.T) {
 	defer cleanup()
 
 	ctx := context.Background()
+	_, err := svc.CreateUser(ctx, CreateUserInput{Username: "admin", Password: "password123", Role: auth.RoleAdmin})
+	require.NoError(t, err)
 
 	// Create user
 	user, err := svc.CreateUser(ctx, CreateUserInput{
@@ -1117,7 +1230,15 @@ func newTestServiceWithAPIKeyStore(tb testing.TB, apiKeyStore auth.APIKeyStore) 
 		TokenTTL:    time.Hour,
 		BcryptCost:  4, // Low cost for faster tests
 	}
-	return New(userStore, config, WithAPIKeyStore(apiKeyStore))
+	return New(userStore, config, WithAPIKeyStore(apiKeyStore, newTestServiceAccountStore()))
+}
+
+func newTestServiceAccountStore() *persiststore.ServiceAccountStore {
+	backend := testutil.NewMemoryBackend()
+	return persiststore.NewServiceAccountStore(
+		backend.Collection(persis.CollectionServiceAccounts),
+		backend.Lock(persis.CollectionServiceAccounts),
+	)
 }
 
 type observedAPIKeyStore struct {
@@ -1158,13 +1279,16 @@ func (s *observedAPIKeyStore) counts() (promote, updateLastUsed int) {
 	return s.promoteCalls, s.updateLastUsedCalls
 }
 
-func createLegacyAPIKey(tb testing.TB, store auth.APIKeyStore, name string) (*auth.APIKey, *apiKeyParts) {
+// createLegacyAPIKey stores a key without a digest, as releases before
+// digests did, and gives it an account, as a start of svc does.
+func createLegacyAPIKey(tb testing.TB, svc *Service, name string) (*auth.APIKey, *apiKeyParts) {
 	tb.Helper()
 	parts, err := generateAPIKey(4)
 	require.NoError(tb, err)
 	key, err := auth.NewAPIKey(name, "", auth.RoleViewer, parts.keyHash, parts.keyPrefix, "creator-id")
 	require.NoError(tb, err)
-	require.NoError(tb, store.Create(context.Background(), key))
+	require.NoError(tb, svc.apiKeyStore.Create(context.Background(), key))
+	require.NoError(tb, svc.SyncServiceAccounts(context.Background()))
 	return key, parts
 }
 
@@ -1195,40 +1319,40 @@ func TestService_CreateAPIKey(t *testing.T) {
 	assert.Equal(t, apiKeyDigest(result.FullKey), result.APIKey.KeyDigest)
 }
 
-// A key with project grants may have no server-wide role: viewer limited to
+// A key with namespace grants may have no server-wide role: viewer limited to
 // no workspace. Without grants, that access stays invalid.
-func TestService_CreateAPIKey_ProjectGrants(t *testing.T) {
+func TestService_CreateAPIKey_NamespaceGrants(t *testing.T) {
 	t.Parallel()
 
 	svc, cleanup := setupTestServiceWithAPIKeys(t)
 	defer cleanup()
 	ctx := context.Background()
 	noWorkspace := &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}
-	grants := []auth.ProjectGrant{{ProjectID: "project-a", Role: auth.RoleOperator}}
+	grants := []auth.NamespaceGrant{{NamespaceID: "namespace-a", Role: auth.RoleOperator}}
 
 	result, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{
-		Name: "project-key", Role: auth.RoleViewer, WorkspaceAccess: noWorkspace, ProjectGrants: grants,
+		Name: "namespace-key", Role: auth.RoleViewer, WorkspaceAccess: noWorkspace, NamespaceGrants: grants,
 	}, "creator-id")
 	require.NoError(t, err)
-	assert.Equal(t, grants, result.APIKey.ProjectGrants)
+	assert.Equal(t, grants, result.APIKey.NamespaceGrants)
 	stored, err := svc.GetAPIKey(ctx, result.APIKey.ID)
 	require.NoError(t, err)
-	assert.Equal(t, grants, stored.ProjectGrants)
+	assert.Equal(t, grants, stored.NamespaceGrants)
 
-	updated, err := svc.UpdateAPIKey(ctx, result.APIKey.ID, UpdateAPIKeyInput{ProjectGrants: &[]auth.ProjectGrant{}})
+	updated, err := svc.UpdateAPIKey(ctx, result.APIKey.ID, UpdateAPIKeyInput{NamespaceGrants: &[]auth.NamespaceGrant{}})
 	assert.ErrorIs(t, err, auth.ErrInvalidWorkspaceAccess, "no grants and no workspace leave the key nothing")
 	assert.Nil(t, updated)
 
 	_, err = svc.CreateAPIKey(ctx, CreateAPIKeyInput{
-		Name: "operator-key", Role: auth.RoleOperator, WorkspaceAccess: noWorkspace, ProjectGrants: grants,
+		Name: "operator-key", Role: auth.RoleOperator, WorkspaceAccess: noWorkspace, NamespaceGrants: grants,
 	}, "creator-id")
 	assert.ErrorIs(t, err, auth.ErrInvalidWorkspaceAccess)
 
 	_, err = svc.CreateAPIKey(ctx, CreateAPIKeyInput{
 		Name: "admin-grant", Role: auth.RoleViewer, WorkspaceAccess: noWorkspace,
-		ProjectGrants: []auth.ProjectGrant{{ProjectID: "project-a", Role: auth.RoleAdmin}},
+		NamespaceGrants: []auth.NamespaceGrant{{NamespaceID: "namespace-a", Role: auth.RoleAdmin}},
 	}, "creator-id")
-	assert.ErrorIs(t, err, auth.ErrInvalidProjectGrant)
+	assert.ErrorIs(t, err, auth.ErrInvalidNamespaceGrant)
 }
 
 func TestService_CreateAPIKey_EmptyName(t *testing.T) {
@@ -1566,7 +1690,7 @@ func TestService_ValidateAPIKey_LazilyPersistsLegacyDigest(t *testing.T) {
 	require.NoError(t, err)
 	observed := &observedAPIKeyStore{APIKeyStore: store}
 	svc := newTestServiceWithAPIKeyStore(t, observed)
-	legacy, parts := createLegacyAPIKey(t, store, "legacy-key")
+	legacy, parts := createLegacyAPIKey(t, svc, "legacy-key")
 
 	validated, err := svc.ValidateAPIKey(context.Background(), parts.fullKey)
 	require.NoError(t, err)
@@ -1582,6 +1706,7 @@ func TestService_ValidateAPIKey_LazilyPersistsLegacyDigest(t *testing.T) {
 	restartedStore, err := persiststore.NewAPIKeyStore(backend.Collection("apikeys"))
 	require.NoError(t, err)
 	restartedSvc := newTestServiceWithAPIKeyStore(t, restartedStore)
+	restartedSvc.serviceAccountStore = svc.serviceAccountStore
 	restartedKey, err := restartedSvc.ValidateAPIKey(context.Background(), parts.fullKey)
 	require.NoError(t, err)
 	assert.Equal(t, legacy.ID, restartedKey.ID)
@@ -1600,7 +1725,7 @@ func TestService_ValidateAPIKey_SerializesLegacyMigration(t *testing.T) {
 	require.NoError(t, err)
 	observed := &observedAPIKeyStore{APIKeyStore: store}
 	svc := newTestServiceWithAPIKeyStore(t, observed)
-	legacy, parts := createLegacyAPIKey(t, store, "concurrent-legacy-key")
+	legacy, parts := createLegacyAPIKey(t, svc, "concurrent-legacy-key")
 
 	const workers = 24
 	start := make(chan struct{})
@@ -1638,7 +1763,7 @@ func TestService_ValidateAPIKey_PromotionFailureDoesNotRejectLegacyKey(t *testin
 		promoteErr:  errors.New("promotion failed"),
 	}
 	svc := newTestServiceWithAPIKeyStore(t, observed)
-	legacy, parts := createLegacyAPIKey(t, store, "promotion-failure-key")
+	legacy, parts := createLegacyAPIKey(t, svc, "promotion-failure-key")
 
 	validated, err := svc.ValidateAPIKey(context.Background(), parts.fullKey)
 	require.NoError(t, err)
@@ -1657,7 +1782,7 @@ func TestService_ValidateAPIKey_DoesNotPromoteLegacyKeyForWrongSecret(t *testing
 	require.NoError(t, err)
 	observed := &observedAPIKeyStore{APIKeyStore: store}
 	svc := newTestServiceWithAPIKeyStore(t, observed)
-	legacy, parts := createLegacyAPIKey(t, store, "wrong-secret-legacy-key")
+	legacy, parts := createLegacyAPIKey(t, svc, "wrong-secret-legacy-key")
 	wrongSecret := parts.keyPrefix + "different-secret"
 
 	_, err = svc.ValidateAPIKey(context.Background(), wrongSecret)
@@ -1681,7 +1806,7 @@ func TestService_ValidateAPIKey_PromotesLegacyKeyBeforeRejectingDisabledOwner(t 
 	owner.IsDisabled = true
 	require.NoError(t, svc.store.Create(context.Background(), owner))
 
-	legacy, parts := createLegacyAPIKey(t, store, "disabled-owner-legacy-key")
+	legacy, parts := createLegacyAPIKey(t, svc, "disabled-owner-legacy-key")
 	legacy.AttributionClass = auth.APIKeyAttributionUserOwned
 	legacy.OwnerUserID = owner.ID
 	require.NoError(t, store.Update(context.Background(), legacy))
@@ -1890,6 +2015,90 @@ func TestGenerateAPIKey_UniqueKeys(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, keys[keyParts.fullKey], "Generated key should be unique")
 		keys[keyParts.fullKey] = true
+	}
+}
+
+// A key fails as an unknown key from its expiry on, a user's key as a
+// service-account key does, and stays listed with its expiry.
+func TestValidateAPIKeyExpiry(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	svc, _ := setupTestServiceWithAPIKeys(t)
+	now := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	svc.now = func() time.Time { return now }
+	expiresAt := now.Add(time.Hour)
+	owner := createOwner(t, svc)
+
+	accountKey, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{
+		Name: "ci", Role: auth.RoleViewer, ExpiresAt: &expiresAt,
+	}, "admin-id")
+	require.NoError(t, err)
+	userKey, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{
+		Name: "alice-laptop", Role: auth.RoleViewer, ExpiresAt: &expiresAt,
+		AttributionClass: auth.APIKeyAttributionUserOwned, OwnerUserID: owner.ID,
+	}, "admin-id")
+	require.NoError(t, err)
+
+	for _, secret := range []string{accountKey.FullKey, userKey.FullKey} {
+		now = expiresAt.Add(-time.Nanosecond)
+		_, err := svc.ValidateAPIKey(ctx, secret)
+		require.NoError(t, err)
+		now = expiresAt
+		_, err = svc.ValidateAPIKey(ctx, secret)
+		require.ErrorIs(t, err, ErrInvalidAPIKey)
+	}
+
+	keys, err := svc.ListAPIKeys(ctx)
+	require.NoError(t, err)
+	require.Len(t, keys, 2)
+	for _, key := range keys {
+		require.NotNil(t, key.ExpiresAt, key.Name)
+		assert.True(t, expiresAt.Equal(*key.ExpiresAt), key.Name)
+	}
+}
+
+// A key is created only with an expiry in the future, through /api-keys and
+// on an account. A change may set any time, and a past one expires the key
+// at once; clearing the expiry restores it.
+func TestAPIKeyExpiryChanges(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	svc, _ := setupTestServiceWithAPIKeys(t)
+	now := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	svc.now = func() time.Time { return now }
+
+	_, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "ci", Role: auth.RoleViewer, ExpiresAt: &now}, "admin-id")
+	require.ErrorIs(t, err, auth.ErrInvalidAPIKeyExpiry)
+	created, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "ci", Role: auth.RoleViewer}, "admin-id")
+	require.NoError(t, err)
+	_, err = svc.CreateServiceAccountKey(ctx, created.APIKey.ServiceAccountID, CreateServiceAccountKeyInput{
+		Name: "ci-2", AllowedSurfaces: auth.DefaultAPIKeySurfaces(), ExpiresAt: &now,
+	}, "admin-id")
+	require.ErrorIs(t, err, auth.ErrInvalidAPIKeyExpiry)
+
+	past := now.Add(-time.Hour)
+	updated, err := svc.UpdateAPIKey(ctx, created.APIKey.ID, UpdateAPIKeyInput{ExpiresAt: &past})
+	require.NoError(t, err)
+	require.NotNil(t, updated.ExpiresAt)
+	assert.True(t, past.Equal(*updated.ExpiresAt))
+	_, err = svc.ValidateAPIKey(ctx, created.FullKey)
+	require.ErrorIs(t, err, ErrInvalidAPIKey)
+
+	updated, err = svc.UpdateAPIKey(ctx, created.APIKey.ID, UpdateAPIKeyInput{ClearExpiresAt: true})
+	require.NoError(t, err)
+	assert.Nil(t, updated.ExpiresAt)
+	_, err = svc.ValidateAPIKey(ctx, created.FullKey)
+	require.NoError(t, err)
+
+	// A time whose UTC year is outside 1 through 9999 cannot be stored,
+	// on create or on change.
+	tooLate := time.Date(9999, 12, 31, 23, 0, 0, 0, time.FixedZone("", -5*60*60))
+	tooEarly := time.Date(1, 1, 1, 0, 0, 0, 0, time.FixedZone("", 60*60))
+	_, err = svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "late", Role: auth.RoleViewer, ExpiresAt: &tooLate}, "admin-id")
+	require.ErrorIs(t, err, auth.ErrInvalidAPIKeyExpiry)
+	for _, expiresAt := range []time.Time{tooLate, tooEarly} {
+		_, err = svc.UpdateAPIKey(ctx, created.APIKey.ID, UpdateAPIKeyInput{ExpiresAt: &expiresAt})
+		require.ErrorIs(t, err, auth.ErrInvalidAPIKeyExpiry, expiresAt)
 	}
 }
 

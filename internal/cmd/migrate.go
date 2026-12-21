@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -19,23 +19,23 @@ import (
 )
 
 // migrateCommandName names the command group. It stays hidden while
-// projects are experimental.
+// namespaces are experimental.
 const migrateCommandName = "migrate"
 
 // previewWidth is the width the preview wraps its text at.
 const previewWidth = 80
 
 // Migrate returns the command group that previews the migration of a v2
-// install to projects.
+// install to namespaces.
 func Migrate() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:          migrateCommandName,
-		Short:        "Preview the migration of a v2 install to projects",
+		Short:        "Preview the migration of a v2 install to namespaces",
 		Hidden:       true,
 		Args:         cobra.ArbitraryArgs,
 		SilenceUsage: true,
 		RunE: func(c *cobra.Command, _ []string) error {
-			if _, err := projectsConfig(c); err != nil {
+			if _, err := namespacesConfig(c); err != nil {
 				return err
 			}
 			return c.Help()
@@ -43,16 +43,16 @@ func Migrate() *cobra.Command {
 	}
 	registerFlag(cmd, configFlag)
 	registerFlag(cmd, daguHomeFlag)
-	// As for dagu project, the help answers as for a command that does not
-	// exist while projects are off.
+	// As for dagu namespace, the help answers as for a command that does not
+	// exist while namespaces are off.
 	help := cmd.HelpFunc()
 	cmd.SetHelpFunc(func(c *cobra.Command, args []string) {
-		if cfg, _, err := loadCommandConfig(c, nil); err == nil && cfg.ProjectsEnabled {
+		if cfg, _, err := loadCommandConfig(c, nil); err == nil && cfg.NamespacesEnabled {
 			help(c, args)
 			return
 		}
 		_ = unknownCommand(c, migrateCommandName)
-		exitProjectHelp(1)
+		exitNamespaceHelp(1)
 	})
 	cmd.AddCommand(migrateWorkspacesCommand())
 	return cmd
@@ -61,8 +61,8 @@ func Migrate() *cobra.Command {
 func migrateWorkspacesCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "workspaces",
-		Short: "Show what the first start with projects on does to this install",
-		Long: `Show what the first start with projects on does to this install: the project
+		Short: "Show what the first start with namespaces on does to this install",
+		Long: `Show what the first start with namespaces on does to this install: the namespace
 each workspace becomes, the DAG files that run in place, the paths of state that
 move, and each item that needs attention, with what to do about it.
 
@@ -79,16 +79,16 @@ attention, and non-zero only when it cannot read the install.`,
 	return cmd
 }
 
-// projectsConfig loads the configuration of cmd as every other command does,
-// and refuses as for a command that does not exist while projects are off.
+// namespacesConfig loads the configuration of cmd as every other command does,
+// and refuses as for a command that does not exist while namespaces are off.
 // It opens no store, so it creates nothing and refuses no overlap of paths,
 // which the preview lists instead.
-func projectsConfig(cmd *cobra.Command) (*config.Config, error) {
+func namespacesConfig(cmd *cobra.Command) (*config.Config, error) {
 	cfg, _, err := loadCommandConfig(cmd, nil)
 	if err != nil {
 		return nil, err
 	}
-	if !cfg.ProjectsEnabled {
+	if !cfg.NamespacesEnabled {
 		return nil, unknownCommand(cmd, migrateCommandName)
 	}
 	if err := requireLocalContext(cmd, cfg); err != nil {
@@ -120,7 +120,7 @@ func requireLocalContext(cmd *cobra.Command, cfg *config.Config) error {
 }
 
 func runMigrateWorkspaces(cmd *cobra.Command, _ []string) error {
-	cfg, err := projectsConfig(cmd)
+	cfg, err := namespacesConfig(cmd)
 	if err != nil {
 		return err
 	}
@@ -139,7 +139,7 @@ func runMigrateWorkspaces(cmd *cobra.Command, _ []string) error {
 	}
 	report, err := migration.Preview(ctx, cfg, runNames(live))
 	if err != nil {
-		return fmt.Errorf("preview the migration to projects: %w", err)
+		return fmt.Errorf("preview the migration to namespaces: %w", err)
 	}
 	w := bufio.NewWriter(out)
 	writeMigrationReport(w, cfg, report, false)
@@ -154,7 +154,7 @@ func writeMigrationDone(out io.Writer, cfg *config.Config) error {
 		return err
 	}
 	if !found {
-		_, err := fmt.Fprintf(out, "The state in %s is already migrated to projects. The first start has nothing left to do.\n",
+		_, err := fmt.Fprintf(out, "The state in %s is already migrated to namespaces. The first start has nothing left to do.\n",
 			cfg.Paths.DataDir)
 		return err
 	}
@@ -184,19 +184,19 @@ type bareCollection struct {
 // does, or did once done, then each item that needs attention and what to
 // do.
 func writeMigrationReport(w io.Writer, cfg *config.Config, report *migration.Report, done bool) {
-	moves := "State that moves into projects"
+	moves := "State that moves into namespaces"
 	if done {
-		_, _ = fmt.Fprintf(w, "The state in %s is already migrated to projects. Report of the migration:\n",
+		_, _ = fmt.Fprintf(w, "The state in %s is already migrated to namespaces. Report of the migration:\n",
 			cfg.Paths.DataDir)
-		moves = "State that moved into projects"
+		moves = "State that moved into namespaces"
 	} else {
-		_, _ = fmt.Fprintln(w, "Preview of the migration to projects. Nothing was changed.")
+		_, _ = fmt.Fprintln(w, "Preview of the migration to namespaces. Nothing was changed.")
 	}
 
-	_, _ = fmt.Fprintf(w, "\nProjects (%d)\n", len(report.Projects)+1)
+	_, _ = fmt.Fprintf(w, "\nNamespaces (%d)\n", len(report.Namespaces)+1)
 	_, _ = fmt.Fprintf(w, "  default\n")
 	writeWrapped(w, "    ", "the DAG files in "+cfg.Paths.DAGsDir+" that belong to no workspace")
-	for _, p := range report.Projects {
+	for _, p := range report.Namespaces {
 		_, _ = fmt.Fprintf(w, "  %s\n", p.Name)
 		writeWrapped(w, "    ", fmt.Sprintf("made from workspace %q, which stays its display name", p.DisplayName))
 		files := fmt.Sprintf("%d DAG files run in place", len(p.Files))
@@ -212,6 +212,9 @@ func writeMigrationReport(w io.Writer, cfg *config.Config, report *migration.Rep
 			base += " (v2's order)"
 		}
 		writeWrapped(w, "    ", base)
+		if settings := ownSettings(p); settings != "" {
+			writeWrapped(w, "    ", "from the workspace: "+settings)
+		}
 		apart := func(dir string) bool {
 			return dir != "" && !strings.HasPrefix(dir, p.StateDir+string(filepath.Separator))
 		}
@@ -241,6 +244,9 @@ func writeMigrationReport(w io.Writer, cfg *config.Config, report *migration.Rep
 		for _, path := range mv.Stays {
 			_, _ = fmt.Fprintf(w, "    stays where it is: %s\n", path)
 		}
+		if mv.Note != "" {
+			writeWrapped(w, "    ", mv.Note)
+		}
 	}
 
 	if len(report.Attention) == 0 {
@@ -255,6 +261,26 @@ func writeMigrationReport(w io.Writer, cfg *config.Config, report *migration.Rep
 		}
 		writeWrapped(w, "    ", "What to do: "+group.Action)
 	}
+}
+
+// ownSettings describes the settings of p's workspace that move into p, as
+// "2 secrets, 1 incident policy", or returns "" when none do.
+func ownSettings(p migration.ReportNamespace) string {
+	var parts []string
+	for _, setting := range []struct {
+		count     int
+		one, many string
+	}{
+		{p.Secrets, "secret", "secrets"},
+		{p.ProfileDefaults, "profile default", "profile defaults"},
+		{p.NotificationRoutes, "notification route", "notification routes"},
+		{p.IncidentPolicies, "incident policy", "incident policies"},
+	} {
+		if setting.count > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", setting.count, plural(setting.count, setting.one, setting.many)))
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 // writeWrapped writes text indented by indent, wrapped at previewWidth

@@ -1,9 +1,10 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package stringutil_test
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -106,6 +107,10 @@ func TestFormatDuration(t *testing.T) {
 			// Very small durations
 			{"1ns", 1 * time.Nanosecond, "0ms"},
 			{"1us", 1 * time.Microsecond, "0ms"},
+
+			// Extreme int64 duration bounds
+			{"MaxInt64", time.Duration(math.MaxInt64), "2562047h 47m"},
+			{"MinInt64", time.Duration(math.MinInt64), "-2562047h 47m"},
 		}
 
 		for _, tt := range tests {

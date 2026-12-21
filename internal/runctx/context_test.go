@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runctx_test
@@ -6,11 +6,9 @@ package runctx_test
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"testing"
 	"time"
 
@@ -18,9 +16,9 @@ import (
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
-	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -311,20 +309,13 @@ func TestNewContext_DAGRunWorkDir(t *testing.T) {
 }
 
 // The payload file of a webhook run reaches the steps as WEBHOOK_PAYLOAD_FILE.
-// The variable alone, which a workflow can set, names no payload file.
 func TestNewContext_WebhookPayloadFile(t *testing.T) {
 	t.Parallel()
 
 	const payloadFile = "/tmp/dagu-webhook-1/payload"
 	ctx := runctx.NewContext(context.Background(), &ir.DAG{Name: "test-dag"}, "run-1", "test.log",
 		runctx.WithWebhookPayloadFile(payloadFile))
-	rCtx := runctx.GetContext(ctx)
-	assert.Equal(t, payloadFile, rCtx.WebhookPayloadFile)
-	assert.Equal(t, payloadFile, rCtx.UserEnvsMap()[runenv.EnvKeyWebhookPayloadFile])
-
-	dag := &ir.DAG{Name: "test-dag", Env: []string{runenv.EnvKeyWebhookPayloadFile + "=/etc/passwd"}}
-	ctx = runctx.NewContext(context.Background(), dag, "run-1", "test.log")
-	assert.Empty(t, runctx.GetContext(ctx).WebhookPayloadFile)
+	assert.Equal(t, payloadFile, runctx.GetContext(ctx).UserEnvsMap()[runenv.EnvKeyWebhookPayloadFile])
 }
 
 func TestNewContext_DAGRunArtifactsDir(t *testing.T) {
@@ -457,6 +448,73 @@ func TestNewContext_DAGEnvCanReferenceBuiltInRunContext(t *testing.T) {
 	assert.Equal(t, artifactDir, envs["ARTIFACT_REF"])
 	assert.Equal(t, "prod", envs["PROFILE_REF"])
 	assert.Equal(t, profileResolvedAt, envs["PROFILE_AT_REF"])
+}
+
+// The contextId of an A2A run's task reaches the run as an env value and
+// as ${context.a2a.context_id}. Other runs have neither, so the reference
+// keeps its text.
+func TestNewContext_A2AContextID(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		opts    []runctx.ContextOption
+		wantEnv string
+		wantRef string
+	}{
+		{
+			name:    "Sent",
+			opts:    []runctx.ContextOption{runctx.WithTriggerType(ir.TriggerTypeA2A), runctx.WithA2AContextID("conv-abc")},
+			wantEnv: "conv-abc",
+			wantRef: "conv-abc",
+		},
+		{
+			name:    "NotSent",
+			opts:    []runctx.ContextOption{runctx.WithTriggerType(ir.TriggerTypeA2A)},
+			wantEnv: "run-1",
+			wantRef: "run-1",
+		},
+		{
+			name:    "NotA2A",
+			opts:    []runctx.ContextOption{runctx.WithTriggerType(ir.TriggerTypeManual)},
+			wantRef: "${context.a2a.context_id}",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dag := &ir.DAG{Name: "agent", Env: []string{"CONTEXT_REF=${context.a2a.context_id}"}}
+			ctx := runctx.NewContext(context.Background(), dag, "run-1", "dag.log", tt.opts...)
+			rCtx := runctx.GetContext(ctx)
+
+			got, found := rCtx.EnvScope.Get(runenv.EnvKeyA2AContextID)
+			assert.Equal(t, tt.wantEnv != "", found)
+			assert.Equal(t, tt.wantEnv, got)
+			assert.Equal(t, tt.wantRef, rCtx.UserEnvsMap()["CONTEXT_REF"])
+		})
+	}
+}
+
+func TestNewContext_A2AContextKey(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name string
+		opts []runctx.ContextOption
+		want string
+	}{
+		{"A2A", []runctx.ContextOption{runctx.WithTriggerType(ir.TriggerTypeA2A), runctx.WithA2AContextID("ctx"), runctx.WithA2AContextKey("context-key")}, "context-key"},
+		{"Resume", []runctx.ContextOption{runctx.WithTriggerType(ir.TriggerTypeRetry), runctx.WithA2AContextID("ctx"), runctx.WithA2AContextKey("context-key")}, "context-key"},
+		{"Missing", []runctx.ContextOption{runctx.WithTriggerType(ir.TriggerTypeManual)}, "${context.a2a.context_key}"},
+		{"Legacy", []runctx.ContextOption{runctx.WithTriggerType(ir.TriggerTypeA2A), runctx.WithA2AContextID("ctx")}, "${context.a2a.context_key}"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dag := &ir.DAG{Name: "agent", Env: []string{"CONTEXT_KEY=${context.a2a.context_key}"}}
+			ctx := runctx.NewContext(context.Background(), dag, "run-1", "dag.log", tt.opts...)
+			assert.Equal(t, tt.want, runctx.GetContext(ctx).UserEnvsMap()["CONTEXT_KEY"])
+		})
+	}
 }
 
 func TestNewContext_DAGEnvDoesNotExposeRootFieldsForRootRun(t *testing.T) {
@@ -648,6 +706,7 @@ func TestNewContext_InheritedEnvs(t *testing.T) {
 			{Key: "CHILD_SECRET", Value: "parent-secret", Source: cmnvalue.EnvSourceSecret},
 			{Key: "INHERITED_SECRET", Value: "inherited-secret", Source: cmnvalue.EnvSourceSecret},
 			{Key: "ONLY_PARENT", Value: "inherited", Source: cmnvalue.EnvSourceDAGEnv},
+			{Key: runenv.EnvKeyDAGRunArtifactsDir, Value: "/parent/artifacts", Source: cmnvalue.EnvSourceDAGEnv},
 		}),
 	)
 
@@ -661,6 +720,10 @@ func TestNewContext_InheritedEnvs(t *testing.T) {
 	assert.Equal(t, "child-secret", envs["CHILD_SECRET"])
 	// A name the child does not define still inherits the parent value.
 	assert.Equal(t, "inherited", envs["ONLY_PARENT"])
+	// Run values describe the parent run, so a child without artifact storage
+	// has no artifact directory.
+	_, found := rCtx.EnvScope.Get(runenv.EnvKeyDAGRunArtifactsDir)
+	assert.False(t, found)
 
 	// Provenance survives the run boundary so secret-aware handling still
 	// applies: pass_env and output masking must keep seeing the secret.
@@ -681,6 +744,8 @@ func TestNewContext_AllEnvsUsesFilteredBaseEnv(t *testing.T) {
 		"KUBERNETES_SERVICE_PORT=443",
 		"DAGU_HOME=/srv/dagu",
 		"DAGU_AUTH_BASIC_PASSWORD=server-password",
+		// A step that starts dagu passes on the values of its own run.
+		"DAG_RUN_ARTIFACTS_DIR=/outer/artifacts",
 	})
 
 	ctx := config.WithConfig(context.Background(), cfg)
@@ -700,6 +765,7 @@ func TestNewContext_AllEnvsUsesFilteredBaseEnv(t *testing.T) {
 	assert.Contains(t, envs, "DAG_VAR=dag")
 	assert.Contains(t, envs, "DAGU_HOME=/srv/dagu")
 	assert.NotContains(t, envs, "EXEC_CONTEXT_HOST_ONLY=host-value")
+	assert.NotContains(t, envs, "DAG_RUN_ARTIFACTS_DIR=/outer/artifacts")
 	// Dagu's own credentials reach neither the step nor a DAG env entry that
 	// names one.
 	for _, env := range envs {
@@ -719,6 +785,17 @@ func TestPendingStepRetryJSON(t *testing.T) {
 		})
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"stepName":"step1","interval":"2s"}`, string(data))
+	})
+
+	t.Run("MarshalKeepsHTMLCharacters", func(t *testing.T) {
+		t.Parallel()
+
+		data, err := jsonutil.MarshalUnescaped(ir.PendingStepRetry{
+			StepName: "a&b <x>",
+			Interval: 2 * time.Second,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, `{"stepName":"a&b <x>","interval":"2s"}`, string(data))
 	})
 
 	t.Run("UnmarshalSupportsLegacyNumericInterval", func(t *testing.T) {
@@ -749,27 +826,4 @@ func TestInferredSkillToolsStayOutOfSharedDAGEnvironment(t *testing.T) {
 	require.Equal(t, "/worker/bin", rCtx.HarnessSkillToolEnvs["PATH"])
 	require.Equal(t, "/worker/manifest.json", rCtx.HarnessSkillToolEnvs["DAGU_TOOLS_MANIFEST"])
 	require.NotContains(t, rCtx.PassableEnvs(), "PATH=/worker/bin")
-}
-
-// A child run that an untrusted step started has the git setting of a run with
-// an untrusted step, also when it has no untrusted step of its own (Spec 103).
-func TestNewContextChildOfUntrustedGetsGitSafety(t *testing.T) {
-	t.Parallel()
-
-	parent := runctx.NewContext(context.Background(), &ir.DAG{Name: "agent"}, "run-1", "")
-	step, err := untrusted.Begin(parent, untrusted.Request{StepName: "ask", Config: config.SandboxConfig{Mode: config.SandboxModeOff}, Log: io.Discard})
-	require.NoError(t, err)
-	gitSafety := func(ctx context.Context) bool {
-		scope := runctx.GetContext(runctx.NewContext(ctx, &ir.DAG{Name: "tool"}, "child-1", "")).EnvScope
-		count, _ := scope.Get("GIT_CONFIG_COUNT")
-		n, err := strconv.Atoi(count)
-		if err != nil || n < 1 {
-			return false
-		}
-		key, _ := scope.Get("GIT_CONFIG_KEY_" + strconv.Itoa(n-1))
-		return key == "safe.bareRepository"
-	}
-
-	assert.True(t, gitSafety(untrusted.ForChildRun(untrusted.WithStep(parent, step), t.TempDir())))
-	assert.False(t, gitSafety(context.Background()), "a run with no untrusted step keeps git as it is")
 }

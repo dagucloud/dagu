@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dag
@@ -74,7 +74,7 @@ type entryReaderImpl struct {
 	// watcher dropped events.
 	rewatch bool
 	// inPlace makes the reader read the files that run in place as its
-	// project's too. inPlaceDirs holds, sorted, the directories of those
+	// namespace's too. inPlaceDirs holds, sorted, the directories of those
 	// it has listed, which it watches until it stops, so a file that
 	// returns to its recorded path is seen at once.
 	inPlace     bool
@@ -113,7 +113,7 @@ func CheckBaseConfigFallback(files ...string) EntryReaderOption {
 }
 
 // IncludeFilesInPlace makes the reader also read the files that run in
-// place as its project's, which its DAG repository lists outside the DAG
+// place as its namespace's, which its DAG repository lists outside the DAG
 // directory, and watch the directories that hold them. The reader then
 // reads every change through that listing, and reads those files alone
 // while its DAG directory does not exist; it does not watch for the
@@ -814,7 +814,7 @@ func (er *entryReaderImpl) discover() (DiscoveryResult, error) {
 }
 
 // isInPlaceEvent reports whether event names a DAG file in a directory that
-// holds a file that runs in place as the reader's project's. Any such file
+// holds a file that runs in place as the reader's namespace's. Any such file
 // may be one that returns to its recorded path.
 func (er *entryReaderImpl) isInPlaceEvent(event fsnotify.Event) bool {
 	if len(er.inPlaceDirs) == 0 || !isDAGFile(event.Name) || pathWithin(event.Name, er.targetDir) {

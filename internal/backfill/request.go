@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package backfill
@@ -38,6 +38,14 @@ var ErrInvalidRequest = errors.New("invalid backfill request")
 
 func invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalidRequest, fmt.Sprintf(format, args...))
+}
+
+// refuseDisabled refuses a backfill of a DAG that gets no new run.
+func refuseDisabled(dag *ir.DAG) error {
+	if err := dag.DisabledError(); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+	}
+	return nil
 }
 
 // Resolve checks a request and resolves its times against the DAG's

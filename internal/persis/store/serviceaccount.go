@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store
@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
@@ -17,17 +18,15 @@ import (
 
 var _ auth.ServiceAccountStore = (*ServiceAccountStore)(nil)
 
-const maxServiceAccountNameLength = 64
-
 // ServiceAccountStore implements [auth.ServiceAccountStore]. Names stay
 // unique across every process that opens the same collection and lock.
 type ServiceAccountStore struct {
 	col persis.Collection
-	// lock is held by every write of an account: Create, Update, Delete, and
-	// RemoveProjectGrants. Under it, a write that sets a name checks it
-	// against every stored account, and RemoveProjectGrants holds it from
-	// reading an account to deleting it, so that no write changes the
-	// account between the decision and the delete.
+	// lock is held by every write of an account: Create, CreateMissing,
+	// Update, Modify, AddKey, Delete, and RemoveNamespaceGrants. Under it, a
+	// write that sets a name checks it against every stored account, and
+	// RemoveNamespaceGrants holds it from reading an account to deleting it, so
+	// that no write changes the account between the decision and the delete.
 	lock persis.Lock
 }
 
@@ -77,6 +76,94 @@ func (s *ServiceAccountStore) Create(ctx context.Context, account *auth.ServiceA
 		}
 		return err
 	})
+}
+
+// CreateMissing stores, in order, each of accounts whose ID no stored account
+// has, and skips the others. An account whose name a stored or earlier
+// account has, ignoring case, takes the first free name that
+// [auth.NumberedServiceAccountName] gives. It reads the stored accounts once,
+// under one hold of the lock, so its cost grows linearly with the accounts.
+func (s *ServiceAccountStore) CreateMissing(ctx context.Context, accounts []*auth.ServiceAccount) error {
+	for _, account := range accounts {
+		if account.ID == "" {
+			return errors.New("service account store: ID is required")
+		}
+		if err := validateServiceAccount(account); err != nil {
+			return err
+		}
+	}
+	return s.lock.Do(ctx, func(held func() error) error {
+		recs, err := listAllStrict(ctx, s.col, persis.ListQuery{})
+		if err != nil {
+			return err
+		}
+		ids := make(map[string]struct{}, len(recs)+len(accounts))
+		names := make(map[string]struct{}, len(recs)+len(accounts))
+		for _, rec := range recs {
+			stored, err := serviceAccountFromRecord(rec)
+			if err != nil {
+				return err
+			}
+			ids[rec.ID] = struct{}{}
+			names[foldName(stored.Name)] = struct{}{}
+		}
+		// next holds, per name, the first number not yet tried, so keys
+		// sharing a name do not try the same numbers again.
+		next := make(map[string]int)
+		for _, account := range accounts {
+			if _, taken := ids[account.ID]; taken {
+				continue
+			}
+			base := account.Name
+			for n := max(next[base], 1); ; n++ {
+				account.Name = auth.NumberedServiceAccountName(base, n)
+				if _, taken := names[foldName(account.Name)]; !taken {
+					next[base] = n + 1
+					break
+				}
+			}
+			if err := s.createHeld(ctx, account, held); err != nil {
+				return err
+			}
+			ids[account.ID] = struct{}{}
+			names[foldName(account.Name)] = struct{}{}
+		}
+		return nil
+	})
+}
+
+// createHeld writes account as a new record while the caller holds lock. An
+// ID another record has already is left as stored.
+func (s *ServiceAccountStore) createHeld(ctx context.Context, account *auth.ServiceAccount, held func() error) error {
+	data, err := persis.Encode(account)
+	if err != nil {
+		return err
+	}
+	if err := held(); err != nil {
+		return err
+	}
+	err = s.col.Create(ctx, &persis.Record{
+		ID:        account.ID,
+		Data:      data,
+		CreatedAt: account.CreatedAt,
+		UpdatedAt: account.UpdatedAt,
+	})
+	if errors.Is(err, persis.ErrConflict) {
+		return nil
+	}
+	return err
+}
+
+// foldName returns a key that two names share exactly when strings.EqualFold
+// reports them equal: each rune becomes the least rune of its case folding.
+func foldName(name string) string {
+	return strings.Map(func(r rune) rune {
+		least := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			least = min(least, f)
+		}
+		return least
+	}, name)
 }
 
 // GetByID retrieves a service account by its ID.
@@ -149,12 +236,117 @@ func (s *ServiceAccountStore) updateOnce(ctx context.Context, id, name string, d
 	})
 }
 
-// Delete removes a service account by its ID.
+// Modify applies mutate to the stored account with the given ID and stores
+// the result if no write changed the account since it was read; otherwise
+// it reads the account again and repeats. An error from mutate stores
+// nothing and is returned unchanged.
+// Returns [auth.ErrServiceAccountNotFound] if the account does not exist, and
+// [auth.ErrServiceAccountNameTaken] if another account has the new name,
+// ignoring case.
+func (s *ServiceAccountStore) Modify(
+	ctx context.Context, id string, mutate func(*auth.ServiceAccount) error,
+) (*auth.ServiceAccount, error) {
+	var out *auth.ServiceAccount
+	err := retryConflict(ctx, func(ctx context.Context) error {
+		rec, err := s.get(ctx, id)
+		if err != nil {
+			return err
+		}
+		account, err := serviceAccountFromRecord(rec)
+		if err != nil {
+			return err
+		}
+		name := account.Name
+		if err := mutate(account); err != nil {
+			return err
+		}
+		account.ID = id
+		if err := validateServiceAccount(account); err != nil {
+			return err
+		}
+		data, err := persis.Encode(account)
+		if err != nil {
+			return err
+		}
+		if err := s.lock.Do(ctx, func(held func() error) error {
+			if account.Name != name {
+				if err := s.checkNameFree(ctx, id, account.Name); err != nil {
+					return err
+				}
+			}
+			if err := held(); err != nil {
+				return err
+			}
+			return s.swap(ctx, rec, data)
+		}); err != nil {
+			return err
+		}
+		out = account
+		return nil
+	})
+	return out, err
+}
+
+// AddKey runs add with the stored account of the given ID while holding
+// lock, so no other write of the account, its delete included, runs until
+// add returns. add calls held right before it writes the key. Once add
+// succeeds, the account is written with an UpdatedAt later than the stored
+// one, so a Modify that read it before the key existed conflicts and reads
+// it again.
+// Returns [auth.ErrServiceAccountNotFound] if the account does not exist,
+// and the error of add otherwise.
+func (s *ServiceAccountStore) AddKey(
+	ctx context.Context, id string,
+	add func(ctx context.Context, account *auth.ServiceAccount, held func() error) error,
+) error {
+	return s.lock.Do(ctx, func(held func() error) error {
+		rec, err := s.get(ctx, id)
+		if err != nil {
+			return err
+		}
+		account, err := serviceAccountFromRecord(rec)
+		if err != nil {
+			return err
+		}
+		if err := add(ctx, account, held); err != nil {
+			return err
+		}
+		// The write must change the record for a waiting Modify to conflict,
+		// and a clock with coarse ticks can return the stored time again.
+		now := time.Now().UTC()
+		if !now.After(account.UpdatedAt) {
+			now = account.UpdatedAt.Add(time.Nanosecond)
+		}
+		account.UpdatedAt = now
+		data, err := persis.Encode(account)
+		if err != nil {
+			return err
+		}
+		if err := held(); err != nil {
+			return err
+		}
+		return s.swap(ctx, rec, data)
+	})
+}
+
+// Delete removes a service account by its ID once deleteKeys, when set, has
+// deleted its keys. It holds lock from the read to the delete, so no key
+// that AddKey adds outlives the account.
 // Returns [auth.ErrServiceAccountNotFound] if the account does not exist.
-func (s *ServiceAccountStore) Delete(ctx context.Context, id string) error {
+func (s *ServiceAccountStore) Delete(
+	ctx context.Context, id string, deleteKeys func(ctx context.Context, accountID string) error,
+) error {
 	return s.lock.Do(ctx, func(held func() error) error {
 		if _, err := s.get(ctx, id); err != nil {
 			return err
+		}
+		if deleteKeys != nil {
+			if err := held(); err != nil {
+				return err
+			}
+			if err := deleteKeys(ctx, id); err != nil {
+				return err
+			}
 		}
 		if err := held(); err != nil {
 			return err
@@ -163,95 +355,111 @@ func (s *ServiceAccountStore) Delete(ctx context.Context, id string) error {
 	})
 }
 
-// RemoveProjectGrants removes every account's grant on the project with the
-// given ID, and deletes each account left with no project grant and no
+// RemoveNamespaceGrants removes every account's grant on the namespace with the
+// given ID, and deletes each account left with no namespace grant and no
 // server-wide role once deleteKeys has deleted its keys. An account is
 // written or deleted only if no write changed it since it was read, and is
-// read again otherwise.
-func (s *ServiceAccountStore) RemoveProjectGrants(
-	ctx context.Context, projectID string, deleteKeys func(ctx context.Context, accountID string) error,
-) error {
+// read again otherwise. It returns the accounts it deleted, also when it
+// fails.
+func (s *ServiceAccountStore) RemoveNamespaceGrants(
+	ctx context.Context, namespaceID string, deleteKeys func(ctx context.Context, accountID string) error,
+) ([]auth.ServiceAccount, error) {
 	recs, err := listAll(ctx, s.col, persis.ListQuery{})
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var deleted []auth.ServiceAccount
 	for _, rec := range recs {
 		var stored auth.ServiceAccount
-		if persis.Decode(rec, &stored) != nil || !hasProjectGrant(stored.ProjectGrants, projectID) {
+		if persis.Decode(rec, &stored) != nil || !hasNamespaceGrant(stored.NamespaceGrants, namespaceID) {
 			continue
 		}
+		var gone *auth.ServiceAccount
 		if err := retryConflict(ctx, func(ctx context.Context) error {
-			return s.removeProjectGrant(ctx, rec.ID, projectID, deleteKeys)
+			var err error
+			gone, err = s.removeNamespaceGrant(ctx, rec.ID, namespaceID, deleteKeys)
+			return err
 		}); err != nil {
-			return fmt.Errorf("service account store: remove the project grant of %s: %w", stored.Name, err)
+			return deleted, fmt.Errorf("service account store: remove the namespace grant of %s: %w", stored.Name, err)
+		}
+		if gone != nil {
+			deleted = append(deleted, *gone)
 		}
 	}
-	return nil
+	return deleted, nil
 }
 
-// removeProjectGrant removes account id's grant on projectID, or its keys
+// removeNamespaceGrant removes account id's grant on namespaceID, or its keys
 // and then the account when that leaves it no role, and returns
-// [persis.ErrConflict] when the account changed before the write.
-func (s *ServiceAccountStore) removeProjectGrant(
-	ctx context.Context, id, projectID string, deleteKeys func(ctx context.Context, accountID string) error,
-) error {
-	return s.lock.Do(ctx, func(held func() error) error {
-		return s.removeProjectGrantHeld(ctx, id, projectID, deleteKeys, held)
+// [persis.ErrConflict] when the account changed before the write. It
+// returns the account when it deleted it.
+func (s *ServiceAccountStore) removeNamespaceGrant(
+	ctx context.Context, id, namespaceID string, deleteKeys func(ctx context.Context, accountID string) error,
+) (*auth.ServiceAccount, error) {
+	var deleted *auth.ServiceAccount
+	err := s.lock.Do(ctx, func(held func() error) error {
+		var err error
+		deleted, err = s.removeNamespaceGrantHeld(ctx, id, namespaceID, deleteKeys, held)
+		return err
 	})
+	return deleted, err
 }
 
-// removeProjectGrantHeld is removeProjectGrant while the caller holds lock.
-func (s *ServiceAccountStore) removeProjectGrantHeld(
-	ctx context.Context, id, projectID string,
+// removeNamespaceGrantHeld is removeNamespaceGrant while the caller holds lock.
+func (s *ServiceAccountStore) removeNamespaceGrantHeld(
+	ctx context.Context, id, namespaceID string,
 	deleteKeys func(ctx context.Context, accountID string) error, held func() error,
-) error {
+) (*auth.ServiceAccount, error) {
 	rec, err := s.col.Get(ctx, id)
 	if errors.Is(err, persis.ErrNotFound) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var stored auth.ServiceAccount
 	if err := persis.Decode(rec, &stored); err != nil {
-		return err
+		return nil, err
 	}
-	if !hasProjectGrant(stored.ProjectGrants, projectID) {
-		return nil
+	if !hasNamespaceGrant(stored.NamespaceGrants, namespaceID) {
+		return nil, nil
 	}
-	stored.ProjectGrants = withoutProjectGrant(stored.ProjectGrants, projectID)
-	if hasNoRole(stored.Role, stored.WorkspaceAccess, stored.ProjectGrants) {
+	stored.NamespaceGrants = withoutNamespaceGrant(stored.NamespaceGrants, namespaceID)
+	if hasNoRole(stored.Role, stored.WorkspaceAccess, stored.NamespaceGrants) {
 		// The account keeps its grant until its keys are gone, so a removal
 		// stopped in between finds it again, and no key names a deleted
 		// account.
 		if err := held(); err != nil {
-			return err
+			return nil, err
 		}
 		if err := deleteKeys(ctx, id); err != nil {
-			return err
+			return nil, err
 		}
 		if err := held(); err != nil {
-			return err
+			return nil, err
 		}
 		err := s.col.CompareAndDelete(ctx, rec)
 		if errors.Is(err, persis.ErrNotFound) {
-			return nil
+			return nil, nil
 		}
-		return err
+		if err != nil {
+			return nil, err
+		}
+		return &stored, nil
 	}
 	stored.UpdatedAt = time.Now().UTC()
 	data, err := persis.Encode(&stored)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := held(); err != nil {
-		return err
+		return nil, err
 	}
 	err = s.col.CompareAndSwap(ctx, id, rec.Data, data)
 	if errors.Is(err, persis.ErrNotFound) {
-		return nil
+		return nil, nil
 	}
-	return err
+	return nil, err
 }
 
 // checkNameFree returns [auth.ErrServiceAccountNameTaken] when an account
@@ -294,14 +502,17 @@ func (s *ServiceAccountStore) swap(ctx context.Context, rec *persis.Record, data
 	return err
 }
 
-// validateServiceAccount trims the account's name, then checks the name and
-// the account's access as an API key's access is checked.
+// validateServiceAccount trims the account's name, then checks the name, the
+// description, and the account's access as an API key's access is checked.
 func validateServiceAccount(account *auth.ServiceAccount) error {
 	account.Name = strings.TrimSpace(account.Name)
-	if account.Name == "" || utf8.RuneCountInString(account.Name) > maxServiceAccountNameLength {
+	if account.Name == "" || utf8.RuneCountInString(account.Name) > auth.MaxServiceAccountNameLength {
 		return auth.ErrInvalidServiceAccountName
 	}
-	return auth.ValidateAccess(account.Role, account.WorkspaceAccess, account.ProjectGrants)
+	if utf8.RuneCountInString(account.Description) > auth.MaxServiceAccountDescriptionLength {
+		return auth.ErrInvalidServiceAccountDescription
+	}
+	return auth.ValidateAccess(account.Role, account.WorkspaceAccess, account.NamespaceGrants)
 }
 
 func serviceAccountFromRecord(rec *persis.Record) (*auth.ServiceAccount, error) {

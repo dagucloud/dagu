@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { defineMessages } from '@/features/workflow-workspace/messages/define';
@@ -11,9 +11,9 @@ export const connectionMessages = defineMessages({
     Account: 'Account',
     'Loading connections…': 'Loading connections…',
     'No connections in this workspace.': 'No connections in this workspace.',
-    'No connections in this project.': 'No connections in this project.',
-    'Accounts that DAGs in this project use by name. Dagu keeps and refreshes their tokens.':
-      'Accounts that DAGs in this project use by name. Dagu keeps and refreshes their tokens.',
+    'No connections in this namespace.': 'No connections in this namespace.',
+    'Accounts that DAGs in this namespace use by name. Dagu keeps and refreshes their tokens.':
+      'Accounts that DAGs in this namespace use by name. Dagu keeps and refreshes their tokens.',
     'Loading tools…': 'Loading tools…',
     'This connection has no MCP services.':
       'This connection has no MCP services.',
@@ -23,8 +23,8 @@ export const connectionMessages = defineMessages({
     'Connection not found': 'Connection not found',
     'No connection {name} in workspace {workspace}.':
       'No connection {name} in workspace {workspace}.',
-    'No connection {name} in this project.':
-      'No connection {name} in this project.',
+    'No connection {name} in this namespace.':
+      'No connection {name} in this namespace.',
     'Back to connections': 'Back to connections',
     "Couldn't load the connection.": "Couldn't load the connection.",
     'The test failed.': 'The test failed.',
@@ -110,8 +110,8 @@ export const connectionMessages = defineMessages({
     'Connect Google Workspace': 'Connect Google Workspace',
     'The connection belongs to workspace {workspace}.':
       'The connection belongs to workspace {workspace}.',
-    'The connection belongs to project {project}.':
-      'The connection belongs to project {project}.',
+    'The connection belongs to namespace {namespace}.':
+      'The connection belongs to namespace {namespace}.',
     'Create and sign in': 'Create and sign in',
     'Gmail, Calendar, Drive, Docs, and more.':
       'Gmail, Calendar, Drive, Docs, and more.',
@@ -272,8 +272,8 @@ export const connectionMessages = defineMessages({
     'A comma does not separate scopes: {scopes}. Separate scopes with spaces.':
       'A comma does not separate scopes: {scopes}. Separate scopes with spaces.',
     'Any MCP server': 'Any MCP server',
-    'Any remote MCP server that follows the MCP authorization spec, by its URL.':
-      'Any remote MCP server that follows the MCP authorization spec, by its URL.',
+    'Any remote MCP server, by its URL, with a sign-in, a token, or headers.':
+      'Any remote MCP server, by its URL, with a sign-in, a token, or headers.',
     'Connect an MCP server': 'Connect an MCP server',
     'Try again with DCR': 'Try again with DCR',
     'Enter a full URL, such as https://mcp.example.com/mcp.':
@@ -346,6 +346,140 @@ export const connectionMessages = defineMessages({
     'The sign-in was denied.': 'The sign-in was denied.',
     'The code expired before anyone entered it. Try again for a new code.':
       'The code expired before anyone entered it. Try again for a new code.',
+    Preset: 'Preset',
+    'Pick a provider': 'Pick a provider',
+    'The preset fills the protocols, base URLs, and auth forms. custom serves any provider.':
+      'The preset fills the protocols, base URLs, and auth forms. custom serves any provider.',
+    Protocols: 'Protocols',
+    Protocol: 'Protocol',
+    'Base URL of {protocol}': 'Base URL of {protocol}',
+    'Auth of {protocol}': 'Auth of {protocol}',
+    'Models URL': 'Models URL',
+    'Optional. Dagu reads the model list here with the key and auth of the protocol you pick. Without one, the connection has no model list.':
+      'Optional. Dagu reads the model list here with the key and auth of the protocol you pick. Without one, the connection has no model list.',
+    'Protocol of the models URL': 'Protocol of the models URL',
+    'Own key': 'Own key',
+    'Dagu keeps the key encrypted and never shows it again.':
+      'Dagu keeps the key encrypted and never shows it again.',
+    'No key': 'No key',
+    'For a local model that takes no key.':
+      'For a local model that takes no key.',
+    'A URL uses http, so the key crosses the network unencrypted. Use http only on a network you trust.':
+      'A URL uses http, so the key crosses the network unencrypted. Use http only on a network you trust.',
+    'No key set': 'No key set',
+    'Key set {time}': 'Key set {time}',
+    'Key set': 'Key set',
+    'Could not read the models.': 'Could not read the models.',
+    'Model API': 'Model API',
+    'Allowed models': 'Allowed models',
+    'Every model': 'Every model',
+    'Works with': 'Works with',
+    Models: 'Models',
+    'No models URL, so Dagu reads no model list.':
+      'No models URL, so Dagu reads no model list.',
+    'Could not read the model list.': 'Could not read the model list.',
+    '{count} model, read {time}': '{count} model, read {time}',
+    '{count} models, read {time}': '{count} models, read {time}',
+    'Not read yet.': 'Not read yet.',
+    'The provider lists more than Dagu keeps.':
+      'The provider lists more than Dagu keeps.',
+    'The last read failed {time}. {error}':
+      'The last read failed {time}. {error}',
+    'Could not rotate the key.': 'Could not rotate the key.',
+    'Rotate the key of {name}': 'Rotate the key of {name}',
+    'The new key replaces the stored one, and the next request of each step sends it.':
+      'The new key replaces the stored one, and the next request of each step sends it.',
+    'Rotate key': 'Rotate key',
+    'Connect a model API': 'Connect a model API',
+    'Anthropic, OpenAI, a local model, and more, by API key.':
+      'Anthropic, OpenAI, a local model, and more, by API key.',
+    'Remove {name}? Its key and model list are deleted, and DAGs that name it fail when they start.':
+      'Remove {name}? Its key and model list are deleted, and DAGs that name it fail when they start.',
+    'Key rejected': 'Key rejected',
+    'Works with {consumers}': 'Works with {consumers}',
+    'Pick the protocol that reads the models URL.':
+      'Pick the protocol that reads the models URL.',
+    'Shared key': 'Shared key',
+    'One key that several namespaces or workspaces use: each one you share it with gets a connection of this name.':
+      'One key that several namespaces or workspaces use: each one you share it with gets a connection of this name.',
+    'Shared key {name}': 'Shared key {name}',
+    'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.':
+      'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.',
+    'Could not share the key.': 'Could not share the key.',
+    'Share with': 'Share with',
+    'All namespaces, and each namespace created later':
+      'All namespaces, and each namespace created later',
+    'Each namespace gets a connection of the key’s name. A namespace that has a connection of that name refuses the share.':
+      'Each namespace gets a connection of the key’s name. A namespace that has a connection of that name refuses the share.',
+    'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.':
+      'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.',
+    'Shared keys': 'Shared keys',
+    'Model API keys of this server that an admin shares. Only admins see them.':
+      'Model API keys of this server that an admin shares. Only admins see them.',
+    'Could not delete the shared key.': 'Could not delete the shared key.',
+    'Every connection of this name that Share created uses this key.':
+      'Every connection of this name that Share created uses this key.',
+    'Shared with': 'Shared with',
+    'Could not read where the key is shared.':
+      'Could not read where the key is shared.',
+    'Not shared yet.': 'Not shared yet.',
+    Share: 'Share',
+    'Delete shared key': 'Delete shared key',
+    'Delete {name}? Dagu refuses while a namespace has a connection on it; remove those connections first.':
+      'Delete {name}? Dagu refuses while a namespace has a connection on it; remove those connections first.',
+    'Delete {name}? Dagu refuses while a workspace has a connection on it; remove those connections first.':
+      'Delete {name}? Dagu refuses while a workspace has a connection on it; remove those connections first.',
+    'Could not create the shared key.': 'Could not create the shared key.',
+    'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.':
+      'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.',
+    'Create and share': 'Create and share',
+    'A namespace already has a connection on this key, so Share picks namespaces one by one.':
+      'A namespace already has a connection on this key, so Share picks namespaces one by one.',
+    'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.':
+      'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.',
+    'Each namespace created later': 'Each namespace created later',
+    'Sign in': 'Sign in',
+    'Sign in with OAuth, for a server that follows the MCP specification for sign-in.':
+      'Sign in with OAuth, for a server that follows the MCP specification for sign-in.',
+    'A token that Dagu sends as authorization: Bearer.':
+      'A token that Dagu sends as authorization: Bearer.',
+    Headers: 'Headers',
+    'Fixed headers, such as an API key header.':
+      'Fixed headers, such as an API key header.',
+    'No credential, for a server that needs none.':
+      'No credential, for a server that needs none.',
+    Credential: 'Credential',
+    'Name of header {number}': 'Name of header {number}',
+    'Value of header {number}': 'Value of header {number}',
+    'Remove header {number}': 'Remove header {number}',
+    'A header name starts with a letter, and has up to 64 letters, digits, and hyphens.':
+      'A header name starts with a letter, and has up to 64 letters, digits, and hyphens.',
+    'Add header': 'Add header',
+    'At most {limit} headers. Dagu never shows a value again.':
+      'At most {limit} headers. Dagu never shows a value again.',
+    'Dagu lists the server’s tools when the connection is created, and sends the credential only to this URL. Pages show only its host.':
+      'Dagu lists the server’s tools when the connection is created, and sends the credential only to this URL. Pages show only its host.',
+    'Token set': 'Token set',
+    'Headers {names}': 'Headers {names}',
+    'No credential': 'No credential',
+    'Could not list the tools.': 'Could not list the tools.',
+    '1 tool': '1 tool',
+    '{count} tools': '{count} tools',
+    'Rotate the credential of {name}': 'Rotate the credential of {name}',
+    'The new values replace every stored one, and Dagu lists the server’s tools with them.':
+      'The new values replace every stored one, and Dagu lists the server’s tools with them.',
+    'Could not rotate the credential.': 'Could not rotate the credential.',
+    'Rotate credentials': 'Rotate credentials',
+    'Credential rejected': 'Credential rejected',
+    'Remove {name}? Its credential and tool list are deleted, and DAGs that name it fail when they start.':
+      'Remove {name}? Its credential and tool list are deleted, and DAGs that name it fail when they start.',
+    'Two headers have the name {name}. Header names ignore case.':
+      'Two headers have the name {name}. Header names ignore case.',
+    'New MCP server URL': 'New MCP server URL',
+    'The connection holds no URL that Dagu can read. Enter the server’s URL again.':
+      'The connection holds no URL that Dagu can read. Enter the server’s URL again.',
+    'Optional. Leave it empty to keep the URL of {host}.':
+      'Optional. Leave it empty to keep the URL of {host}.',
   },
   'zh-CN': {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -353,9 +487,9 @@ export const connectionMessages = defineMessages({
     Account: '账号',
     'Loading connections…': '正在加载连接…',
     'No connections in this workspace.': '此工作区没有连接。',
-    'No connections in this project.': '此项目没有连接。',
-    'Accounts that DAGs in this project use by name. Dagu keeps and refreshes their tokens.':
-      '此项目的 DAG 按名称使用的账号。Dagu 保存并刷新其令牌。',
+    'No connections in this namespace.': '此命名空间没有连接。',
+    'Accounts that DAGs in this namespace use by name. Dagu keeps and refreshes their tokens.':
+      '此命名空间的 DAG 按名称使用的账号。Dagu 保存并刷新其令牌。',
     'Loading tools…': '正在加载工具…',
     'This connection has no MCP services.': '此连接没有 MCP 服务。',
     'Listed {time}': '列出于 {time}',
@@ -364,7 +498,7 @@ export const connectionMessages = defineMessages({
     'Connection not found': '未找到连接',
     'No connection {name} in workspace {workspace}.':
       '工作区 {workspace} 中没有连接 {name}。',
-    'No connection {name} in this project.': '此项目中没有连接 {name}。',
+    'No connection {name} in this namespace.': '此命名空间中没有连接 {name}。',
     'Back to connections': '返回连接',
     "Couldn't load the connection.": '无法加载连接。',
     'The test failed.': '测试失败。',
@@ -448,8 +582,8 @@ export const connectionMessages = defineMessages({
     'Connect Google Workspace': '连接 Google Workspace',
     'The connection belongs to workspace {workspace}.':
       '该连接属于工作区 {workspace}。',
-    'The connection belongs to project {project}.':
-      '该连接属于项目 {project}。',
+    'The connection belongs to namespace {namespace}.':
+      '该连接属于命名空间 {namespace}。',
     'Create and sign in': '创建并登录',
     'Gmail, Calendar, Drive, Docs, and more.':
       'Gmail、Calendar、Drive、Docs 等。',
@@ -604,8 +738,8 @@ export const connectionMessages = defineMessages({
     'A comma does not separate scopes: {scopes}. Separate scopes with spaces.':
       '逗号不能分隔权限范围：{scopes}。请用空格分隔权限范围。',
     'Any MCP server': '任意 MCP 服务器',
-    'Any remote MCP server that follows the MCP authorization spec, by its URL.':
-      '任意遵循 MCP 授权规范的远程 MCP 服务器，按其 URL 配置。',
+    'Any remote MCP server, by its URL, with a sign-in, a token, or headers.':
+      '任意远程 MCP 服务器，按其 URL 配置，可使用登录、令牌或请求头。',
     'Connect an MCP server': '连接 MCP 服务器',
     'Try again with DCR': '改用 DCR 重试',
     'Enter a full URL, such as https://mcp.example.com/mcp.':
@@ -676,6 +810,137 @@ export const connectionMessages = defineMessages({
     'The sign-in was denied.': '登录被拒绝。',
     'The code expired before anyone entered it. Try again for a new code.':
       '代码在输入前已过期。请重试以获取新代码。',
+    Preset: '预设',
+    'Pick a provider': '选择提供商',
+    'The preset fills the protocols, base URLs, and auth forms. custom serves any provider.':
+      '预设会填入协议、基础 URL 和认证方式。custom 适用于任何提供商。',
+    Protocols: '协议',
+    Protocol: '协议',
+    'Base URL of {protocol}': '{protocol} 的基础 URL',
+    'Auth of {protocol}': '{protocol} 的认证方式',
+    'Models URL': '模型列表 URL',
+    'Optional. Dagu reads the model list here with the key and auth of the protocol you pick. Without one, the connection has no model list.':
+      '可选。Dagu 使用所选协议的密钥和认证方式从此处读取模型列表。不填写时，该连接没有模型列表。',
+    'Protocol of the models URL': '模型列表 URL 的协议',
+    'Own key': '自有密钥',
+    'Dagu keeps the key encrypted and never shows it again.':
+      'Dagu 加密保存密钥，之后不再显示。',
+    'No key': '无密钥',
+    'For a local model that takes no key.': '用于不需要密钥的本地模型。',
+    'A URL uses http, so the key crosses the network unencrypted. Use http only on a network you trust.':
+      '有 URL 使用 http，密钥会以未加密形式经过网络。仅在可信网络中使用 http。',
+    'No key set': '未设置密钥',
+    'Key set {time}': '密钥设置于 {time}',
+    'Key set': '已设置密钥',
+    'Could not read the models.': '无法读取模型。',
+    'Model API': '模型 API',
+    'Allowed models': '允许的模型',
+    'Every model': '所有模型',
+    'Works with': '可用于',
+    Models: '模型',
+    'No models URL, so Dagu reads no model list.':
+      '没有模型列表 URL，因此 Dagu 不读取模型列表。',
+    'Could not read the model list.': '无法读取模型列表。',
+    '{count} model, read {time}': '{count} 个模型，读取于 {time}',
+    '{count} models, read {time}': '{count} 个模型，读取于 {time}',
+    'Not read yet.': '尚未读取。',
+    'The provider lists more than Dagu keeps.':
+      '提供商列出的模型多于 Dagu 保存的数量。',
+    'The last read failed {time}. {error}': '上次读取于 {time} 失败。{error}',
+    'Could not rotate the key.': '无法轮换密钥。',
+    'Rotate the key of {name}': '轮换 {name} 的密钥',
+    'The new key replaces the stored one, and the next request of each step sends it.':
+      '新密钥会替换已保存的密钥，每个步骤的下一个请求将发送它。',
+    'Rotate key': '轮换密钥',
+    'Connect a model API': '连接模型 API',
+    'Anthropic, OpenAI, a local model, and more, by API key.':
+      'Anthropic、OpenAI、本地模型等，通过 API 密钥连接。',
+    'Remove {name}? Its key and model list are deleted, and DAGs that name it fail when they start.':
+      '移除 {name}？其密钥和模型列表将被删除，引用它的 DAG 将在启动时失败。',
+    'Key rejected': '密钥被拒绝',
+    'Works with {consumers}': '可用于 {consumers}',
+    'Pick the protocol that reads the models URL.':
+      '请选择读取模型列表 URL 的协议。',
+    'Shared key': '共享密钥',
+    'One key that several namespaces or workspaces use: each one you share it with gets a connection of this name.':
+      '供多个命名空间或工作区使用的一个密钥：共享到的每一处都会获得一个同名连接。',
+    'Shared key {name}': '共享密钥 {name}',
+    'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.':
+      '移除 {name}？引用它的 DAG 将在启动时失败。共享密钥 {key} 及其其他连接保持不变。',
+    'Could not share the key.': '无法共享该密钥。',
+    'Share with': '共享给',
+    'All namespaces, and each namespace created later':
+      '所有命名空间，以及之后创建的每个命名空间',
+    'Each namespace gets a connection of the key’s name. A namespace that has a connection of that name refuses the share.':
+      '每个命名空间都会获得一个与密钥同名的连接。已有同名连接的命名空间会拒绝共享。',
+    'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.':
+      '每个工作区都会获得一个与密钥同名的连接。已有同名连接的工作区会拒绝共享。',
+    'Shared keys': '共享密钥',
+    'Model API keys of this server that an admin shares. Only admins see them.':
+      '管理员共享的本服务器模型 API 密钥。仅管理员可见。',
+    'Could not delete the shared key.': '无法删除共享密钥。',
+    'Every connection of this name that Share created uses this key.':
+      'Share 创建的每个同名连接都使用此密钥。',
+    'Shared with': '已共享给',
+    'Could not read where the key is shared.': '无法读取该密钥的共享范围。',
+    'Not shared yet.': '尚未共享。',
+    Share: '共享',
+    'Delete shared key': '删除共享密钥',
+    'Delete {name}? Dagu refuses while a namespace has a connection on it; remove those connections first.':
+      '删除 {name}？只要有命名空间中的连接使用它，Dagu 就会拒绝；请先移除这些连接。',
+    'Delete {name}? Dagu refuses while a workspace has a connection on it; remove those connections first.':
+      '删除 {name}？只要有工作区中的连接使用它，Dagu 就会拒绝；请先移除这些连接。',
+    'Could not create the shared key.': '无法创建共享密钥。',
+    'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.':
+      'Dagu 已创建共享密钥 {name}。请选择共享范围，或关闭后从“共享密钥”中再共享。',
+    'Create and share': '创建并共享',
+    'A namespace already has a connection on this key, so Share picks namespaces one by one.':
+      '已有命名空间在此密钥上有连接，因此只能逐个选择命名空间共享。',
+    'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.':
+      '含大写字母的工作区不能拥有连接，因为 DAG 的工作区标签会转为小写。',
+    'Each namespace created later': '之后创建的每个命名空间',
+    'Sign in': '登录',
+    'Sign in with OAuth, for a server that follows the MCP specification for sign-in.':
+      '通过 OAuth 登录，适用于遵循 MCP 授权规范的服务器。',
+    'A token that Dagu sends as authorization: Bearer.':
+      'Dagu 以 authorization: Bearer 发送的令牌。',
+    Headers: '请求头',
+    'Fixed headers, such as an API key header.':
+      '固定的请求头，例如 API 密钥头。',
+    'No credential, for a server that needs none.':
+      '无凭据，适用于不需要凭据的服务器。',
+    Credential: '凭据',
+    'Name of header {number}': '请求头 {number} 的名称',
+    'Value of header {number}': '请求头 {number} 的值',
+    'Remove header {number}': '移除请求头 {number}',
+    'A header name starts with a letter, and has up to 64 letters, digits, and hyphens.':
+      '请求头名称以字母开头，最多 64 个字母、数字和连字符。',
+    'Add header': '添加请求头',
+    'At most {limit} headers. Dagu never shows a value again.':
+      '最多 {limit} 个请求头。Dagu 不会再次显示任何值。',
+    'Dagu lists the server’s tools when the connection is created, and sends the credential only to this URL. Pages show only its host.':
+      '创建连接时 Dagu 会列出服务器的工具，并且只把凭据发送到此 URL。页面只显示其主机。',
+    'Token set': '已设置令牌',
+    'Headers {names}': '请求头 {names}',
+    'No credential': '无凭据',
+    'Could not list the tools.': '无法列出工具。',
+    '1 tool': '1 个工具',
+    '{count} tools': '{count} 个工具',
+    'Rotate the credential of {name}': '轮换 {name} 的凭据',
+    'The new values replace every stored one, and Dagu lists the server’s tools with them.':
+      '新值将替换所有已存储的值，Dagu 会用它们列出服务器的工具。',
+    'Could not rotate the credential.': '无法轮换凭据。',
+    'Rotate credentials': '轮换凭据',
+    'Credential rejected': '凭据被拒绝',
+    'Remove {name}? Its credential and tool list are deleted, and DAGs that name it fail when they start.':
+      '移除 {name}？其凭据和工具列表将被删除，引用它的 DAG 将在启动时失败。',
+    'Two headers have the name {name}. Header names ignore case.':
+      '有两个请求头名为 {name}。请求头名称不区分大小写。',
+    'New MCP server URL': '新的 MCP 服务器 URL',
+    'The connection holds no URL that Dagu can read. Enter the server’s URL again.':
+      '此连接没有 Dagu 可读取的 URL。请重新输入服务器的 URL。',
+    'Optional. Leave it empty to keep the URL of {host}.':
+      '可选。留空则保留 {host} 的 URL。',
   },
   ja: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -684,9 +949,9 @@ export const connectionMessages = defineMessages({
     'Loading connections…': '接続を読み込んでいます…',
     'No connections in this workspace.':
       'このワークスペースに接続はありません。',
-    'No connections in this project.': 'このプロジェクトに接続はありません。',
-    'Accounts that DAGs in this project use by name. Dagu keeps and refreshes their tokens.':
-      'このプロジェクトの DAG が名前で使うアカウントです。トークンは Dagu が保管し、更新します。',
+    'No connections in this namespace.': 'この名前空間に接続はありません。',
+    'Accounts that DAGs in this namespace use by name. Dagu keeps and refreshes their tokens.':
+      'この名前空間の DAG が名前で使うアカウントです。トークンは Dagu が保管し、更新します。',
     'Loading tools…': 'ツールを読み込んでいます…',
     'This connection has no MCP services.':
       'この接続には MCP サービスがありません。',
@@ -696,8 +961,8 @@ export const connectionMessages = defineMessages({
     'Connection not found': '接続が見つかりません',
     'No connection {name} in workspace {workspace}.':
       'ワークスペース {workspace} に接続 {name} はありません。',
-    'No connection {name} in this project.':
-      'このプロジェクトに接続 {name} はありません。',
+    'No connection {name} in this namespace.':
+      'この名前空間に接続 {name} はありません。',
     'Back to connections': '接続一覧に戻る',
     "Couldn't load the connection.": '接続を読み込めませんでした。',
     'The test failed.': 'テストに失敗しました。',
@@ -782,8 +1047,8 @@ export const connectionMessages = defineMessages({
     'Connect Google Workspace': 'Google Workspace を接続',
     'The connection belongs to workspace {workspace}.':
       'この接続はワークスペース {workspace} に属します。',
-    'The connection belongs to project {project}.':
-      'この接続はプロジェクト {project} に属します。',
+    'The connection belongs to namespace {namespace}.':
+      'この接続は名前空間 {namespace} に属します。',
     'Create and sign in': '作成してサインイン',
     'Gmail, Calendar, Drive, Docs, and more.':
       'Gmail、Calendar、Drive、Docs など。',
@@ -947,8 +1212,8 @@ export const connectionMessages = defineMessages({
     'A comma does not separate scopes: {scopes}. Separate scopes with spaces.':
       'カンマではスコープを区切れません: {scopes}。スコープはスペースで区切ってください。',
     'Any MCP server': '任意の MCP サーバー',
-    'Any remote MCP server that follows the MCP authorization spec, by its URL.':
-      'MCP 認可仕様に従う任意のリモート MCP サーバー。URL で指定します。',
+    'Any remote MCP server, by its URL, with a sign-in, a token, or headers.':
+      '任意のリモート MCP サーバー。URL で指定し、サインイン、トークン、ヘッダーのいずれかを使います。',
     'Connect an MCP server': 'MCP サーバーに接続',
     'Try again with DCR': 'DCR で再試行',
     'Enter a full URL, such as https://mcp.example.com/mcp.':
@@ -1022,6 +1287,141 @@ export const connectionMessages = defineMessages({
     'The sign-in was denied.': 'サインインが拒否されました。',
     'The code expired before anyone entered it. Try again for a new code.':
       'コードは入力される前に期限切れになりました。再試行して新しいコードを取得してください。',
+    Preset: 'プリセット',
+    'Pick a provider': 'プロバイダーを選択',
+    'The preset fills the protocols, base URLs, and auth forms. custom serves any provider.':
+      'プリセットがプロトコル、ベース URL、認証方式を入力します。custom は任意のプロバイダーに使えます。',
+    Protocols: 'プロトコル',
+    Protocol: 'プロトコル',
+    'Base URL of {protocol}': '{protocol} のベース URL',
+    'Auth of {protocol}': '{protocol} の認証方式',
+    'Models URL': 'モデル一覧 URL',
+    'Optional. Dagu reads the model list here with the key and auth of the protocol you pick. Without one, the connection has no model list.':
+      '任意。Dagu は選んだプロトコルのキーと認証方式でここからモデル一覧を読み取ります。指定しない場合、接続にモデル一覧はありません。',
+    'Protocol of the models URL': 'モデル一覧 URL のプロトコル',
+    'Own key': '自分のキー',
+    'Dagu keeps the key encrypted and never shows it again.':
+      'Dagu はキーを暗号化して保存し、二度と表示しません。',
+    'No key': 'キーなし',
+    'For a local model that takes no key.':
+      'キーを使わないローカルモデル向けです。',
+    'A URL uses http, so the key crosses the network unencrypted. Use http only on a network you trust.':
+      'http の URL があるため、キーは暗号化されずにネットワークを通ります。http は信頼できるネットワークでのみ使ってください。',
+    'No key set': 'キー未設定',
+    'Key set {time}': 'キー設定日時 {time}',
+    'Key set': 'キー設定済み',
+    'Could not read the models.': 'モデルを読み取れませんでした。',
+    'Model API': 'モデル API',
+    'Allowed models': '許可するモデル',
+    'Every model': 'すべてのモデル',
+    'Works with': '対応',
+    Models: 'モデル',
+    'No models URL, so Dagu reads no model list.':
+      'モデル一覧 URL がないため、Dagu はモデル一覧を読み取りません。',
+    'Could not read the model list.': 'モデル一覧を読み取れませんでした。',
+    '{count} model, read {time}': '{count} 個のモデル、{time} に読み取り',
+    '{count} models, read {time}': '{count} 個のモデル、{time} に読み取り',
+    'Not read yet.': 'まだ読み取っていません。',
+    'The provider lists more than Dagu keeps.':
+      'プロバイダーの一覧は Dagu が保持する数を超えています。',
+    'The last read failed {time}. {error}':
+      '{time} の前回の読み取りに失敗しました。{error}',
+    'Could not rotate the key.': 'キーをローテーションできませんでした。',
+    'Rotate the key of {name}': '{name} のキーをローテーション',
+    'The new key replaces the stored one, and the next request of each step sends it.':
+      '新しいキーは保存済みのキーを置き換え、各ステップの次のリクエストから送信されます。',
+    'Rotate key': 'キーをローテーション',
+    'Connect a model API': 'モデル API に接続',
+    'Anthropic, OpenAI, a local model, and more, by API key.':
+      'Anthropic、OpenAI、ローカルモデルなどを API キーで接続します。',
+    'Remove {name}? Its key and model list are deleted, and DAGs that name it fail when they start.':
+      '{name} を削除しますか？キーとモデル一覧が削除され、この接続を指定する DAG は開始時に失敗します。',
+    'Key rejected': 'キーが拒否されました',
+    'Works with {consumers}': '{consumers} で使用可能',
+    'Pick the protocol that reads the models URL.':
+      'モデル一覧 URL を読み取るプロトコルを選んでください。',
+    'Shared key': '共有キー',
+    'One key that several namespaces or workspaces use: each one you share it with gets a connection of this name.':
+      '複数の名前空間やワークスペースで使う 1 つのキーです。共有先ごとに同じ名前の接続ができます。',
+    'Shared key {name}': '共有キー {name}',
+    'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.':
+      '{name} を削除しますか？この接続を指定する DAG は開始時に失敗します。共有キー {key} とその他の接続は残ります。',
+    'Could not share the key.': 'キーを共有できませんでした。',
+    'Share with': '共有先',
+    'All namespaces, and each namespace created later':
+      'すべての名前空間（今後作成されるものを含む）',
+    'Each namespace gets a connection of the key’s name. A namespace that has a connection of that name refuses the share.':
+      '各名前空間にキーと同じ名前の接続ができます。その名前の接続を持つ名前空間は共有を拒否します。',
+    'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.':
+      '各ワークスペースにキーと同じ名前の接続ができます。その名前の接続を持つワークスペースは共有を拒否します。',
+    'Shared keys': '共有キー',
+    'Model API keys of this server that an admin shares. Only admins see them.':
+      '管理者が共有する、このサーバーのモデル API キーです。管理者にのみ表示されます。',
+    'Could not delete the shared key.': '共有キーを削除できませんでした。',
+    'Every connection of this name that Share created uses this key.':
+      'Share が作成したこの名前の接続はすべてこのキーを使います。',
+    'Shared with': '共有先',
+    'Could not read where the key is shared.':
+      'キーの共有先を読み取れませんでした。',
+    'Not shared yet.': 'まだ共有されていません。',
+    Share: '共有',
+    'Delete shared key': '共有キーを削除',
+    'Delete {name}? Dagu refuses while a namespace has a connection on it; remove those connections first.':
+      '{name} を削除しますか？名前空間にこのキーの接続がある間は拒否されます。先にそれらの接続を削除してください。',
+    'Delete {name}? Dagu refuses while a workspace has a connection on it; remove those connections first.':
+      '{name} を削除しますか？ワークスペースにこのキーの接続がある間は拒否されます。先にそれらの接続を削除してください。',
+    'Could not create the shared key.': '共有キーを作成できませんでした。',
+    'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.':
+      '共有キー {name} を作成しました。共有先を選ぶか、閉じて後で「共有キー」から共有してください。',
+    'Create and share': '作成して共有',
+    'A namespace already has a connection on this key, so Share picks namespaces one by one.':
+      'このキーの接続を持つ名前空間があるため、共有先は名前空間を個別に選びます。',
+    'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.':
+      '大文字を含むワークスペースは接続を持てません。DAG のワークスペースラベルは小文字になるためです。',
+    'Each namespace created later': '今後作成される各名前空間',
+    'Sign in': 'サインイン',
+    'Sign in with OAuth, for a server that follows the MCP specification for sign-in.':
+      'OAuth でサインインします。MCP 認可仕様に従うサーバー向けです。',
+    'A token that Dagu sends as authorization: Bearer.':
+      'Dagu が authorization: Bearer として送るトークン。',
+    Headers: 'ヘッダー',
+    'Fixed headers, such as an API key header.':
+      'API キーのヘッダーなどの固定ヘッダー。',
+    'No credential, for a server that needs none.':
+      '認証情報なし。認証情報が不要なサーバー向けです。',
+    Credential: '認証情報',
+    'Name of header {number}': 'ヘッダー {number} の名前',
+    'Value of header {number}': 'ヘッダー {number} の値',
+    'Remove header {number}': 'ヘッダー {number} を削除',
+    'A header name starts with a letter, and has up to 64 letters, digits, and hyphens.':
+      'ヘッダー名は英字で始まり、英数字とハイフンで最大 64 文字です。',
+    'Add header': 'ヘッダーを追加',
+    'At most {limit} headers. Dagu never shows a value again.':
+      'ヘッダーは最大 {limit} 個です。Dagu が値を再び表示することはありません。',
+    'Dagu lists the server’s tools when the connection is created, and sends the credential only to this URL. Pages show only its host.':
+      '接続の作成時に Dagu はサーバーのツールを一覧し、認証情報はこの URL にだけ送ります。ページにはホストだけが表示されます。',
+    'Token set': 'トークン設定済み',
+    'Headers {names}': 'ヘッダー {names}',
+    'No credential': '認証情報なし',
+    'Could not list the tools.': 'ツールを一覧できませんでした。',
+    '1 tool': 'ツール 1 個',
+    '{count} tools': 'ツール {count} 個',
+    'Rotate the credential of {name}': '{name} の認証情報をローテーション',
+    'The new values replace every stored one, and Dagu lists the server’s tools with them.':
+      '新しい値が保存済みの値をすべて置き換え、Dagu はそれを使ってサーバーのツールを一覧します。',
+    'Could not rotate the credential.':
+      '認証情報をローテーションできませんでした。',
+    'Rotate credentials': '認証情報をローテーション',
+    'Credential rejected': '認証情報が拒否されました',
+    'Remove {name}? Its credential and tool list are deleted, and DAGs that name it fail when they start.':
+      '{name} を削除しますか？認証情報とツール一覧が削除され、これを指定する DAG は開始時に失敗します。',
+    'Two headers have the name {name}. Header names ignore case.':
+      '2 つのヘッダーが {name} という名前です。ヘッダー名は大文字と小文字を区別しません。',
+    'New MCP server URL': '新しい MCP サーバー URL',
+    'The connection holds no URL that Dagu can read. Enter the server’s URL again.':
+      'この接続には Dagu が読み取れる URL がありません。サーバーの URL を再入力してください。',
+    'Optional. Leave it empty to keep the URL of {host}.':
+      '任意。空欄のままにすると {host} の URL を維持します。',
   },
   de: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1030,9 +1430,10 @@ export const connectionMessages = defineMessages({
     'Loading connections…': 'Verbindungen werden geladen…',
     'No connections in this workspace.':
       'Keine Verbindungen in diesem Arbeitsbereich.',
-    'No connections in this project.': 'Keine Verbindungen in diesem Projekt.',
-    'Accounts that DAGs in this project use by name. Dagu keeps and refreshes their tokens.':
-      'Konten, die DAGs in diesem Projekt per Namen nutzen. Dagu speichert und erneuert ihre Tokens.',
+    'No connections in this namespace.':
+      'Keine Verbindungen in diesem Namespace.',
+    'Accounts that DAGs in this namespace use by name. Dagu keeps and refreshes their tokens.':
+      'Konten, die DAGs in diesem Namespace per Namen nutzen. Dagu speichert und erneuert ihre Tokens.',
     'Loading tools…': 'Tools werden geladen…',
     'This connection has no MCP services.':
       'Diese Verbindung hat keine MCP-Dienste.',
@@ -1042,8 +1443,8 @@ export const connectionMessages = defineMessages({
     'Connection not found': 'Verbindung nicht gefunden',
     'No connection {name} in workspace {workspace}.':
       'Keine Verbindung {name} im Arbeitsbereich {workspace}.',
-    'No connection {name} in this project.':
-      'Keine Verbindung {name} in diesem Projekt.',
+    'No connection {name} in this namespace.':
+      'Keine Verbindung {name} in diesem Namespace.',
     'Back to connections': 'Zurück zu den Verbindungen',
     "Couldn't load the connection.":
       'Die Verbindung konnte nicht geladen werden.',
@@ -1132,8 +1533,8 @@ export const connectionMessages = defineMessages({
     'Connect Google Workspace': 'Google Workspace verbinden',
     'The connection belongs to workspace {workspace}.':
       'Die Verbindung gehört zum Arbeitsbereich {workspace}.',
-    'The connection belongs to project {project}.':
-      'Die Verbindung gehört zum Projekt {project}.',
+    'The connection belongs to namespace {namespace}.':
+      'Die Verbindung gehört zum Namespace {namespace}.',
     'Create and sign in': 'Erstellen und anmelden',
     'Gmail, Calendar, Drive, Docs, and more.':
       'Gmail, Calendar, Drive, Docs und mehr.',
@@ -1297,8 +1698,8 @@ export const connectionMessages = defineMessages({
     'A comma does not separate scopes: {scopes}. Separate scopes with spaces.':
       'Ein Komma trennt keine Scopes: {scopes}. Trennen Sie Scopes durch Leerzeichen.',
     'Any MCP server': 'Beliebiger MCP-Server',
-    'Any remote MCP server that follows the MCP authorization spec, by its URL.':
-      'Jeder entfernte MCP-Server, der der MCP-Autorisierungsspezifikation folgt, über seine URL.',
+    'Any remote MCP server, by its URL, with a sign-in, a token, or headers.':
+      'Jeder entfernte MCP-Server, über seine URL, mit Anmeldung, Token oder Headern.',
     'Connect an MCP server': 'MCP-Server verbinden',
     'Try again with DCR': 'Mit DCR erneut versuchen',
     'Enter a full URL, such as https://mcp.example.com/mcp.':
@@ -1374,6 +1775,144 @@ export const connectionMessages = defineMessages({
     'The sign-in was denied.': 'Die Anmeldung wurde abgelehnt.',
     'The code expired before anyone entered it. Try again for a new code.':
       'Der Code ist abgelaufen, bevor ihn jemand eingegeben hat. Versuchen Sie es erneut, um einen neuen Code zu erhalten.',
+    Preset: 'Vorlage',
+    'Pick a provider': 'Anbieter wählen',
+    'The preset fills the protocols, base URLs, and auth forms. custom serves any provider.':
+      'Die Vorlage füllt Protokolle, Basis-URLs und Authentifizierungsarten aus. custom passt zu jedem Anbieter.',
+    Protocols: 'Protokolle',
+    Protocol: 'Protokoll',
+    'Base URL of {protocol}': 'Basis-URL von {protocol}',
+    'Auth of {protocol}': 'Authentifizierung von {protocol}',
+    'Models URL': 'Modell-URL',
+    'Optional. Dagu reads the model list here with the key and auth of the protocol you pick. Without one, the connection has no model list.':
+      'Optional. Dagu liest hier die Modellliste mit dem Schlüssel und der Authentifizierung des gewählten Protokolls. Ohne URL hat die Verbindung keine Modellliste.',
+    'Protocol of the models URL': 'Protokoll der Modell-URL',
+    'Own key': 'Eigener Schlüssel',
+    'Dagu keeps the key encrypted and never shows it again.':
+      'Dagu speichert den Schlüssel verschlüsselt und zeigt ihn nie wieder an.',
+    'No key': 'Kein Schlüssel',
+    'For a local model that takes no key.':
+      'Für ein lokales Modell, das keinen Schlüssel braucht.',
+    'A URL uses http, so the key crosses the network unencrypted. Use http only on a network you trust.':
+      'Eine URL verwendet http, daher läuft der Schlüssel unverschlüsselt durch das Netzwerk. Verwenden Sie http nur in einem vertrauenswürdigen Netzwerk.',
+    'No key set': 'Kein Schlüssel gesetzt',
+    'Key set {time}': 'Schlüssel gesetzt am {time}',
+    'Key set': 'Schlüssel gesetzt',
+    'Could not read the models.': 'Die Modelle konnten nicht gelesen werden.',
+    'Model API': 'Modell-API',
+    'Allowed models': 'Erlaubte Modelle',
+    'Every model': 'Alle Modelle',
+    'Works with': 'Funktioniert mit',
+    Models: 'Modelle',
+    'No models URL, so Dagu reads no model list.':
+      'Keine Modell-URL, daher liest Dagu keine Modellliste.',
+    'Could not read the model list.':
+      'Die Modellliste konnte nicht gelesen werden.',
+    '{count} model, read {time}': '{count} Modell, gelesen am {time}',
+    '{count} models, read {time}': '{count} Modelle, gelesen am {time}',
+    'Not read yet.': 'Noch nicht gelesen.',
+    'The provider lists more than Dagu keeps.':
+      'Der Anbieter listet mehr, als Dagu speichert.',
+    'The last read failed {time}. {error}':
+      'Das letzte Lesen am {time} ist fehlgeschlagen. {error}',
+    'Could not rotate the key.': 'Der Schlüssel konnte nicht rotiert werden.',
+    'Rotate the key of {name}': 'Schlüssel von {name} rotieren',
+    'The new key replaces the stored one, and the next request of each step sends it.':
+      'Der neue Schlüssel ersetzt den gespeicherten, und die nächste Anfrage jedes Schritts sendet ihn.',
+    'Rotate key': 'Schlüssel rotieren',
+    'Connect a model API': 'Modell-API verbinden',
+    'Anthropic, OpenAI, a local model, and more, by API key.':
+      'Anthropic, OpenAI, ein lokales Modell und mehr, per API-Schlüssel.',
+    'Remove {name}? Its key and model list are deleted, and DAGs that name it fail when they start.':
+      '{name} entfernen? Schlüssel und Modellliste werden gelöscht, und DAGs, die die Verbindung nennen, schlagen beim Start fehl.',
+    'Key rejected': 'Schlüssel abgelehnt',
+    'Works with {consumers}': 'Funktioniert mit {consumers}',
+    'Pick the protocol that reads the models URL.':
+      'Wählen Sie das Protokoll, das die Modell-URL liest.',
+    'Shared key': 'Geteilter Schlüssel',
+    'One key that several namespaces or workspaces use: each one you share it with gets a connection of this name.':
+      'Ein Schlüssel für mehrere Namespaces oder Arbeitsbereiche: Jeder, mit dem Sie ihn teilen, erhält eine Verbindung dieses Namens.',
+    'Shared key {name}': 'Geteilter Schlüssel {name}',
+    'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.':
+      '{name} entfernen? DAGs, die die Verbindung nennen, schlagen beim Start fehl. Der geteilte Schlüssel {key} und seine anderen Verbindungen bleiben.',
+    'Could not share the key.': 'Der Schlüssel konnte nicht geteilt werden.',
+    'Share with': 'Teilen mit',
+    'All namespaces, and each namespace created later':
+      'Alle Namespaces, auch später erstellte',
+    'Each namespace gets a connection of the key’s name. A namespace that has a connection of that name refuses the share.':
+      'Jeder Namespace erhält eine Verbindung mit dem Namen des Schlüssels. Ein Namespace, der bereits eine Verbindung dieses Namens hat, lehnt das Teilen ab.',
+    'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.':
+      'Jeder Arbeitsbereich erhält eine Verbindung mit dem Namen des Schlüssels. Ein Arbeitsbereich, der bereits eine Verbindung dieses Namens hat, lehnt das Teilen ab.',
+    'Shared keys': 'Geteilte Schlüssel',
+    'Model API keys of this server that an admin shares. Only admins see them.':
+      'Modell-API-Schlüssel dieses Servers, die ein Admin teilt. Nur Admins sehen sie.',
+    'Could not delete the shared key.':
+      'Der geteilte Schlüssel konnte nicht gelöscht werden.',
+    'Every connection of this name that Share created uses this key.':
+      'Jede Verbindung dieses Namens, die Teilen erstellt hat, nutzt diesen Schlüssel.',
+    'Shared with': 'Geteilt mit',
+    'Could not read where the key is shared.':
+      'Es konnte nicht gelesen werden, mit wem der Schlüssel geteilt ist.',
+    'Not shared yet.': 'Noch nicht geteilt.',
+    Share: 'Teilen',
+    'Delete shared key': 'Geteilten Schlüssel löschen',
+    'Delete {name}? Dagu refuses while a namespace has a connection on it; remove those connections first.':
+      '{name} löschen? Dagu lehnt ab, solange ein Namespace eine Verbindung darauf hat; entfernen Sie diese Verbindungen zuerst.',
+    'Delete {name}? Dagu refuses while a workspace has a connection on it; remove those connections first.':
+      '{name} löschen? Dagu lehnt ab, solange ein Arbeitsbereich eine Verbindung darauf hat; entfernen Sie diese Verbindungen zuerst.',
+    'Could not create the shared key.':
+      'Der geteilte Schlüssel konnte nicht erstellt werden.',
+    'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.':
+      'Dagu hat den geteilten Schlüssel {name} erstellt. Wählen Sie, mit wem Sie ihn teilen, oder schließen Sie und teilen Sie ihn später unter Geteilte Schlüssel.',
+    'Create and share': 'Erstellen und teilen',
+    'A namespace already has a connection on this key, so Share picks namespaces one by one.':
+      'Ein Namespace hat bereits eine Verbindung auf diesem Schlüssel, daher wählt Teilen Namespaces einzeln.',
+    'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.':
+      'Ein Arbeitsbereich mit Großbuchstaben kann keine Verbindungen haben, da DAG-Arbeitsbereichslabels kleingeschrieben werden.',
+    'Each namespace created later': 'Jeder später erstellte Namespace',
+    'Sign in': 'Anmelden',
+    'Sign in with OAuth, for a server that follows the MCP specification for sign-in.':
+      'Mit OAuth anmelden, für einen Server, der der MCP-Autorisierungsspezifikation folgt.',
+    'A token that Dagu sends as authorization: Bearer.':
+      'Ein Token, das Dagu als authorization: Bearer sendet.',
+    Headers: 'Header',
+    'Fixed headers, such as an API key header.':
+      'Feste Header, etwa ein API-Schlüssel-Header.',
+    'No credential, for a server that needs none.':
+      'Keine Anmeldedaten, für einen Server, der keine braucht.',
+    Credential: 'Anmeldedaten',
+    'Name of header {number}': 'Name von Header {number}',
+    'Value of header {number}': 'Wert von Header {number}',
+    'Remove header {number}': 'Header {number} entfernen',
+    'A header name starts with a letter, and has up to 64 letters, digits, and hyphens.':
+      'Ein Headername beginnt mit einem Buchstaben und hat bis zu 64 Buchstaben, Ziffern und Bindestriche.',
+    'Add header': 'Header hinzufügen',
+    'At most {limit} headers. Dagu never shows a value again.':
+      'Höchstens {limit} Header. Dagu zeigt keinen Wert erneut an.',
+    'Dagu lists the server’s tools when the connection is created, and sends the credential only to this URL. Pages show only its host.':
+      'Dagu listet die Tools des Servers, wenn die Verbindung erstellt wird, und sendet die Anmeldedaten nur an diese URL. Seiten zeigen nur ihren Host.',
+    'Token set': 'Token gesetzt',
+    'Headers {names}': 'Header {names}',
+    'No credential': 'Keine Anmeldedaten',
+    'Could not list the tools.': 'Die Tools konnten nicht gelistet werden.',
+    '1 tool': '1 Tool',
+    '{count} tools': '{count} Tools',
+    'Rotate the credential of {name}': 'Anmeldedaten von {name} rotieren',
+    'The new values replace every stored one, and Dagu lists the server’s tools with them.':
+      'Die neuen Werte ersetzen alle gespeicherten, und Dagu listet damit die Tools des Servers.',
+    'Could not rotate the credential.':
+      'Die Anmeldedaten konnten nicht rotiert werden.',
+    'Rotate credentials': 'Anmeldedaten rotieren',
+    'Credential rejected': 'Anmeldedaten abgelehnt',
+    'Remove {name}? Its credential and tool list are deleted, and DAGs that name it fail when they start.':
+      '{name} entfernen? Die Anmeldedaten und die Tool-Liste werden gelöscht, und DAGs, die die Verbindung nennen, schlagen beim Start fehl.',
+    'Two headers have the name {name}. Header names ignore case.':
+      'Zwei Header heißen {name}. Headernamen unterscheiden keine Groß- und Kleinschreibung.',
+    'New MCP server URL': 'Neue MCP-Server-URL',
+    'The connection holds no URL that Dagu can read. Enter the server’s URL again.':
+      'Die Verbindung enthält keine URL, die Dagu lesen kann. Geben Sie die URL des Servers erneut ein.',
+    'Optional. Leave it empty to keep the URL of {host}.':
+      'Optional. Leer lassen, um die URL von {host} zu behalten.',
   },
   fr: {
     'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
@@ -1382,9 +1921,10 @@ export const connectionMessages = defineMessages({
     'Loading connections…': 'Chargement des connexions…',
     'No connections in this workspace.':
       'Aucune connexion dans cet espace de travail.',
-    'No connections in this project.': 'Aucune connexion dans ce projet.',
-    'Accounts that DAGs in this project use by name. Dagu keeps and refreshes their tokens.':
-      'Comptes que les DAG de ce projet utilisent par leur nom. Dagu conserve et renouvelle leurs jetons.',
+    'No connections in this namespace.':
+      'Aucune connexion dans cet espace de noms.',
+    'Accounts that DAGs in this namespace use by name. Dagu keeps and refreshes their tokens.':
+      'Comptes que les DAG de cet espace de noms utilisent par leur nom. Dagu conserve et renouvelle leurs jetons.',
     'Loading tools…': 'Chargement des outils…',
     'This connection has no MCP services.':
       'Cette connexion n’a aucun service MCP.',
@@ -1394,8 +1934,8 @@ export const connectionMessages = defineMessages({
     'Connection not found': 'Connexion introuvable',
     'No connection {name} in workspace {workspace}.':
       'Aucune connexion {name} dans l’espace de travail {workspace}.',
-    'No connection {name} in this project.':
-      'Aucune connexion {name} dans ce projet.',
+    'No connection {name} in this namespace.':
+      'Aucune connexion {name} dans cet espace de noms.',
     'Back to connections': 'Retour aux connexions',
     "Couldn't load the connection.": 'Impossible de charger la connexion.',
     'The test failed.': 'Le test a échoué.',
@@ -1483,8 +2023,8 @@ export const connectionMessages = defineMessages({
     'Connect Google Workspace': 'Connecter Google Workspace',
     'The connection belongs to workspace {workspace}.':
       'La connexion appartient à l’espace de travail {workspace}.',
-    'The connection belongs to project {project}.':
-      'La connexion appartient au projet {project}.',
+    'The connection belongs to namespace {namespace}.':
+      'La connexion appartient à l’espace de noms {namespace}.',
     'Create and sign in': 'Créer et se connecter',
     'Gmail, Calendar, Drive, Docs, and more.':
       'Gmail, Calendar, Drive, Docs et plus encore.',
@@ -1648,8 +2188,8 @@ export const connectionMessages = defineMessages({
     'A comma does not separate scopes: {scopes}. Separate scopes with spaces.':
       'Une virgule ne sépare pas les portées\u00a0: {scopes}. Séparez les portées par des espaces.',
     'Any MCP server': 'Tout serveur MCP',
-    'Any remote MCP server that follows the MCP authorization spec, by its URL.':
-      'Tout serveur MCP distant qui suit la spécification d’autorisation MCP, par son URL.',
+    'Any remote MCP server, by its URL, with a sign-in, a token, or headers.':
+      'Tout serveur MCP distant, par son URL, avec une connexion, un jeton ou des en-têtes.',
     'Connect an MCP server': 'Connecter un serveur MCP',
     'Try again with DCR': 'Réessayer avec DCR',
     'Enter a full URL, such as https://mcp.example.com/mcp.':
@@ -1728,5 +2268,142 @@ export const connectionMessages = defineMessages({
     'The sign-in was denied.': 'La connexion a été refusée.',
     'The code expired before anyone entered it. Try again for a new code.':
       'Le code a expiré avant d’être saisi. Réessayez pour obtenir un nouveau code.',
+    Preset: 'Préréglage',
+    'Pick a provider': 'Choisir un fournisseur',
+    'The preset fills the protocols, base URLs, and auth forms. custom serves any provider.':
+      'Le préréglage remplit les protocoles, les URL de base et les modes d’authentification. custom convient à tout fournisseur.',
+    Protocols: 'Protocoles',
+    Protocol: 'Protocole',
+    'Base URL of {protocol}': 'URL de base de {protocol}',
+    'Auth of {protocol}': 'Authentification de {protocol}',
+    'Models URL': 'URL des modèles',
+    'Optional. Dagu reads the model list here with the key and auth of the protocol you pick. Without one, the connection has no model list.':
+      'Facultatif. Dagu lit ici la liste des modèles avec la clé et l’authentification du protocole choisi. Sans URL, la connexion n’a pas de liste de modèles.',
+    'Protocol of the models URL': 'Protocole de l’URL des modèles',
+    'Own key': 'Clé propre',
+    'Dagu keeps the key encrypted and never shows it again.':
+      'Dagu conserve la clé chiffrée et ne l’affiche plus jamais.',
+    'No key': 'Aucune clé',
+    'For a local model that takes no key.':
+      'Pour un modèle local qui ne demande pas de clé.',
+    'A URL uses http, so the key crosses the network unencrypted. Use http only on a network you trust.':
+      'Une URL utilise http, donc la clé traverse le réseau sans chiffrement. N’utilisez http que sur un réseau de confiance.',
+    'No key set': 'Aucune clé définie',
+    'Key set {time}': 'Clé définie le {time}',
+    'Key set': 'Clé définie',
+    'Could not read the models.': 'Impossible de lire les modèles.',
+    'Model API': 'API de modèle',
+    'Allowed models': 'Modèles autorisés',
+    'Every model': 'Tous les modèles',
+    'Works with': 'Fonctionne avec',
+    Models: 'Modèles',
+    'No models URL, so Dagu reads no model list.':
+      'Aucune URL des modèles, donc Dagu ne lit pas de liste de modèles.',
+    'Could not read the model list.':
+      'Impossible de lire la liste des modèles.',
+    '{count} model, read {time}': '{count} modèle, lu le {time}',
+    '{count} models, read {time}': '{count} modèles, lus le {time}',
+    'Not read yet.': 'Pas encore lu.',
+    'The provider lists more than Dagu keeps.':
+      'Le fournisseur en liste plus que Dagu n’en garde.',
+    'The last read failed {time}. {error}':
+      'La dernière lecture a échoué le {time}. {error}',
+    'Could not rotate the key.': 'Impossible de renouveler la clé.',
+    'Rotate the key of {name}': 'Renouveler la clé de {name}',
+    'The new key replaces the stored one, and the next request of each step sends it.':
+      'La nouvelle clé remplace celle enregistrée, et la prochaine requête de chaque étape l’envoie.',
+    'Rotate key': 'Renouveler la clé',
+    'Connect a model API': 'Connecter une API de modèle',
+    'Anthropic, OpenAI, a local model, and more, by API key.':
+      'Anthropic, OpenAI, un modèle local et plus encore, par clé d’API.',
+    'Remove {name}? Its key and model list are deleted, and DAGs that name it fail when they start.':
+      'Supprimer {name}\u00a0? Sa clé et sa liste de modèles sont supprimées, et les DAG qui la nomment échouent au démarrage.',
+    'Key rejected': 'Clé refusée',
+    'Works with {consumers}': 'Fonctionne avec {consumers}',
+    'Pick the protocol that reads the models URL.':
+      'Choisissez le protocole qui lit l’URL des modèles.',
+    'Shared key': 'Clé partagée',
+    'One key that several namespaces or workspaces use: each one you share it with gets a connection of this name.':
+      'Une clé pour plusieurs espaces de noms ou espaces de travail\u00a0: chacun avec qui vous la partagez reçoit une connexion de ce nom.',
+    'Shared key {name}': 'Clé partagée {name}',
+    'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.':
+      'Supprimer {name}\u00a0? Les DAG qui la nomment échouent au démarrage. La clé partagée {key} et ses autres connexions restent.',
+    'Could not share the key.': 'Impossible de partager la clé.',
+    'Share with': 'Partager avec',
+    'All namespaces, and each namespace created later':
+      'Tous les espaces de noms, y compris ceux créés plus tard',
+    'Each namespace gets a connection of the key’s name. A namespace that has a connection of that name refuses the share.':
+      'Chaque espace de noms reçoit une connexion du nom de la clé. Un espace de noms qui a déjà une connexion de ce nom refuse le partage.',
+    'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.':
+      'Chaque espace de travail reçoit une connexion du nom de la clé. Un espace de travail qui a déjà une connexion de ce nom refuse le partage.',
+    'Shared keys': 'Clés partagées',
+    'Model API keys of this server that an admin shares. Only admins see them.':
+      'Clés d’API de modèle de ce serveur qu’un administrateur partage. Seuls les administrateurs les voient.',
+    'Could not delete the shared key.':
+      'Impossible de supprimer la clé partagée.',
+    'Every connection of this name that Share created uses this key.':
+      'Chaque connexion de ce nom créée par le partage utilise cette clé.',
+    'Shared with': 'Partagée avec',
+    'Could not read where the key is shared.':
+      'Impossible de lire avec qui la clé est partagée.',
+    'Not shared yet.': 'Pas encore partagée.',
+    Share: 'Partager',
+    'Delete shared key': 'Supprimer la clé partagée',
+    'Delete {name}? Dagu refuses while a namespace has a connection on it; remove those connections first.':
+      'Supprimer {name}\u00a0? Dagu refuse tant qu’un espace de noms a une connexion dessus\u00a0; supprimez d’abord ces connexions.',
+    'Delete {name}? Dagu refuses while a workspace has a connection on it; remove those connections first.':
+      'Supprimer {name}\u00a0? Dagu refuse tant qu’un espace de travail a une connexion dessus\u00a0; supprimez d’abord ces connexions.',
+    'Could not create the shared key.': 'Impossible de créer la clé partagée.',
+    'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.':
+      'Dagu a créé la clé partagée {name}. Choisissez avec qui la partager, ou fermez et partagez-la plus tard depuis Clés partagées.',
+    'Create and share': 'Créer et partager',
+    'A namespace already has a connection on this key, so Share picks namespaces one by one.':
+      'Un espace de noms a déjà une connexion sur cette clé, le partage choisit donc les espaces de noms un par un.',
+    'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.':
+      'Un espace de travail avec des majuscules ne peut pas avoir de connexions, car les libellés d’espace de travail des DAG sont en minuscules.',
+    'Each namespace created later': 'Chaque espace de noms créé plus tard',
+    'Sign in': 'Se connecter',
+    'Sign in with OAuth, for a server that follows the MCP specification for sign-in.':
+      'Se connecter avec OAuth, pour un serveur qui suit la spécification d’autorisation MCP.',
+    'A token that Dagu sends as authorization: Bearer.':
+      'Un jeton que Dagu envoie dans l’en-tête authorization, avec le schéma Bearer.',
+    Headers: 'En-têtes',
+    'Fixed headers, such as an API key header.':
+      'Des en-têtes fixes, comme un en-tête de clé d’API.',
+    'No credential, for a server that needs none.':
+      'Aucun identifiant, pour un serveur qui n’en demande pas.',
+    Credential: 'Identifiants',
+    'Name of header {number}': 'Nom de l’en-tête {number}',
+    'Value of header {number}': 'Valeur de l’en-tête {number}',
+    'Remove header {number}': 'Retirer l’en-tête {number}',
+    'A header name starts with a letter, and has up to 64 letters, digits, and hyphens.':
+      'Un nom d’en-tête commence par une lettre et compte jusqu’à 64 lettres, chiffres et tirets.',
+    'Add header': 'Ajouter un en-tête',
+    'At most {limit} headers. Dagu never shows a value again.':
+      'Au plus {limit} en-têtes. Dagu n’affiche plus jamais une valeur.',
+    'Dagu lists the server’s tools when the connection is created, and sends the credential only to this URL. Pages show only its host.':
+      'Dagu liste les outils du serveur à la création de la connexion et n’envoie les identifiants qu’à cette URL. Les pages n’en montrent que l’hôte.',
+    'Token set': 'Jeton défini',
+    'Headers {names}': 'En-têtes {names}',
+    'No credential': 'Aucun identifiant',
+    'Could not list the tools.': 'Impossible de lister les outils.',
+    '1 tool': '1 outil',
+    '{count} tools': '{count} outils',
+    'Rotate the credential of {name}': 'Renouveler les identifiants de {name}',
+    'The new values replace every stored one, and Dagu lists the server’s tools with them.':
+      'Les nouvelles valeurs remplacent toutes celles enregistrées, et Dagu liste avec elles les outils du serveur.',
+    'Could not rotate the credential.':
+      'Impossible de renouveler les identifiants.',
+    'Rotate credentials': 'Renouveler les identifiants',
+    'Credential rejected': 'Identifiants refusés',
+    'Remove {name}? Its credential and tool list are deleted, and DAGs that name it fail when they start.':
+      'Supprimer {name}\u00a0? Ses identifiants et sa liste d’outils sont supprimés, et les DAG qui la nomment échouent au démarrage.',
+    'Two headers have the name {name}. Header names ignore case.':
+      'Deux en-têtes portent le nom {name}. Les noms d’en-tête ignorent la casse.',
+    'New MCP server URL': 'Nouvelle URL du serveur MCP',
+    'The connection holds no URL that Dagu can read. Enter the server’s URL again.':
+      'La connexion ne contient aucune URL lisible par Dagu. Saisissez de nouveau l’URL du serveur.',
+    'Optional. Leave it empty to keep the URL of {host}.':
+      'Facultatif. Laissez vide pour conserver l’URL de {host}.',
   },
 });

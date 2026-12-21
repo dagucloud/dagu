@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package eventstore
@@ -6,6 +6,7 @@ package eventstore
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -190,6 +191,38 @@ func TestNewDAGRunEventEmbedsDAGRunSnapshot(t *testing.T) {
 	}
 }
 
+// A final snapshot keeps model usage only where a report reads it: on
+// handlers and the first MaxSnapshotDependencySteps named steps, for the
+// MaxSnapshotStepModels models with the most tokens, so a run with many
+// steps or models still fits one event line.
+func TestFinalSnapshotBoundsStepModelUsage(t *testing.T) {
+	t.Parallel()
+
+	var models []ir.ModelUsage
+	for i := range MaxSnapshotStepModels + 1 {
+		models = append(models, ir.ModelUsage{Provider: "openai", Model: fmt.Sprint("m", i), Calls: 1, InputTokens: int64(i)})
+	}
+	status := &ir.DAGRunStatus{Name: "agents", DAGRunID: "run-1", AttemptID: "attempt-1", Status: ir.Succeeded,
+		OnExit: &ir.Node{Step: ir.Step{Name: "onExit"}, ModelUsage: &ir.StepModelUsage{NotReported: "gemini"}}}
+	for i := range MaxSnapshotDependencySteps + 1 {
+		status.Nodes = append(status.Nodes, &ir.Node{Step: ir.Step{Name: fmt.Sprint("step-", i)}, Status: ir.NodeSucceeded,
+			ModelUsage: &ir.StepModelUsage{Models: models}})
+	}
+
+	snapshot, err := DAGRunSnapshotFromEvent(NewDAGRunEvent(Source{Service: SourceServiceServer, Instance: "test"},
+		TypeDAGRunSucceeded, status, nil))
+
+	require.NoError(t, err)
+	first := snapshot.Nodes[0].ModelUsage
+	require.NotNil(t, first)
+	require.Len(t, first.Models, MaxSnapshotStepModels)
+	assert.Equal(t, fmt.Sprint("m", MaxSnapshotStepModels), first.Models[0].Model, "the most tokens first")
+	assert.NotContains(t, first.Models, models[0], "the fewest tokens left out")
+	assert.NotNil(t, snapshot.Nodes[MaxSnapshotDependencySteps-1].ModelUsage)
+	assert.Nil(t, snapshot.Nodes[MaxSnapshotDependencySteps].ModelUsage, "a step past the cap keeps none")
+	assert.Equal(t, "gemini", snapshot.OnExit.ModelUsage.NotReported)
+}
+
 func TestDAGRunSnapshotFromEventBackfillsLegacyDAGFile(t *testing.T) {
 	t.Parallel()
 
@@ -330,9 +363,9 @@ func TestNewDAGRunEventDeepClonesData(t *testing.T) {
 }
 
 // A run event keeps what a reader needs to tell a run that a broken
-// connection failed: the failed connections of steps and the cause of
-// sub-DAG steps. A connection that handed out its token, and the account,
-// stay out of the event.
+// connection failed: the failed connections of steps, those of their
+// mcp_servers included, and the cause of sub-DAG steps. A connection that
+// handed out its token, and the account, stay out of the event.
 func TestDAGRunEventKeepsConnectionCause(t *testing.T) {
 	t.Parallel()
 
@@ -353,6 +386,15 @@ func TestDAGRunEventKeepsConnectionCause(t *testing.T) {
 				Connection: &ir.NodeConnection{Name: "calendar", Account: "ops@example.com"},
 			},
 			{Step: ir.Step{Name: "files"}, Status: ir.NodeFailed, ConnectionCause: []string{"drive"}},
+			{
+				Step:   ir.Step{Name: "triage"},
+				Status: ir.NodeFailed,
+				MCPConnections: []ir.NodeMCPConnection{
+					{Name: "docs", Account: "ops@example.com", LastOutcome: "ok"},
+					{Name: "tracker", Account: "ops@example.com", Failure: ir.ConnectionNeedsAttention},
+				},
+				MCPCalls: 1,
+			},
 		},
 	}
 	event := NewDAGRunEvent(Source{Service: SourceServiceServer}, TypeDAGRunFailed, status, nil)
@@ -360,9 +402,10 @@ func TestDAGRunEventKeepsConnectionCause(t *testing.T) {
 
 	decoded, err := DAGRunStatusFromEvent(event)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"work-google", "drive"}, decoded.ConnectionCause())
+	assert.Equal(t, []string{"work-google", "drive", "tracker"}, decoded.ConnectionCause())
 	assert.Equal(t, &ir.NodeConnection{Name: "work-google", Failure: ir.ConnectionNeedsAttention}, decoded.Nodes[0].Connection)
 	assert.Nil(t, decoded.Nodes[1].Connection)
+	assert.Equal(t, []ir.NodeMCPConnection{{Name: "tracker", Failure: ir.ConnectionNeedsAttention}}, decoded.Nodes[3].MCPConnections)
 }
 
 func TestDAGRunStatusFromEventRejectsInvalidSnapshot(t *testing.T) {

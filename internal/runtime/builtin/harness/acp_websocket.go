@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package harness
@@ -17,6 +17,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/coder/websocket"
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"golang.org/x/net/http/httpguts"
@@ -30,9 +31,9 @@ var acpRemoteDefaultHTTPClient = &http.Client{
 
 // runACPRemote shares session, permission, output, and cancellation handling across remote transports.
 // The working directory is passed to the agent unchanged, never created locally.
-func (e *harnessExecutor) runACPRemote(ctx context.Context, cfg providerConfig, client *acpHarnessClient) error {
+func (e *harnessExecutor) runACPRemote(ctx context.Context, cfg providerConfig, client *acpHarnessClient, prompt string) error {
 	for key := range cfg.flags {
-		if !reservedKeys[key] {
+		if !agentcli.IsReservedKey(key) && key != acpSessionKey && key != acpSessionConfigKey {
 			return fmt.Errorf("harness: remote ACP does not accept CLI option %q", key)
 		}
 	}
@@ -88,9 +89,9 @@ func (e *harnessExecutor) runACPRemote(ctx context.Context, cfg providerConfig, 
 		<-conn.Done()
 	}()
 	defer watchACPCancellation(ctx, conn, client, func() { _ = stream.Close() })()
-	err = e.acpTurn(ctx, conn, client, def.Cwd)
-	if ctx.Err() != nil {
-		return ctx.Err()
+	err = e.acpTurn(ctx, conn, client, def.Cwd, prompt)
+	if ctxErr := client.turnContextErr(ctx); ctxErr != nil {
+		return ctxErr
 	}
 	if err != nil {
 		return fmt.Errorf("harness: remote ACP: %w", err)

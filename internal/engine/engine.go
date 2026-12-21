@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package engine
@@ -49,10 +49,10 @@ func New(ctx context.Context, opts Options) (*Engine, error) {
 		return nil, err
 	}
 	applyOptions(cfg, opts)
-	if cfg.ProjectsEnabled {
+	if cfg.NamespacesEnabled {
 		// The engine keeps runs where v2 does and migrates nothing, while
-		// a server with projects on reads them from each project's state.
-		return nil, errors.New("the embedded engine does not support projects: turn experimental_projects off")
+		// a server with namespaces on reads them from each namespace's state.
+		return nil, errors.New("the embedded engine does not support namespaces: turn experimental_namespaces, or experimental_projects where the config still uses it, off")
 	}
 
 	log := logger.NewLogger(logger.WithQuiet())

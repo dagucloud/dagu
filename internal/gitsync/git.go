@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package gitsync
@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-git/go-git/v5"
@@ -26,14 +27,22 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/transport/http"
 	"github.com/go-git/go-git/v5/plumbing/transport/ssh"
 	cryptossh "golang.org/x/crypto/ssh"
+
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/sshconn"
 )
 
 // GitClient provides Git operations using go-git.
 type GitClient struct {
 	cfg      *Config
 	repoPath string
-	repo     *git.Repository
-	mu       sync.Mutex
+	// tokens hands out the tokens of AuthTypeConnection, or is nil.
+	tokens TokenSource
+	// sentToken is the token of AuthTypeConnection last sent, which errors
+	// leave out, as they leave out the configured token.
+	sentToken atomic.Pointer[string]
+	repo      *git.Repository
+	mu        sync.Mutex
 }
 
 // TrackedFile describes a regular file at HEAD.
@@ -59,12 +68,17 @@ func NewGitClient(cfg *Config, repoPath string) *GitClient {
 // anything.
 const tokenAuthUser = "git"
 
+// connectionAuthUser is the user name GitHub takes with an app's
+// installation token.
+const connectionAuthUser = "x-access-token"
+
 // defaultSSHUser is the user an SSH key authenticates as when the
 // repository names none.
 const defaultSSHUser = "git"
 
-// getAuth returns the appropriate authentication method based on config.
-func (c *GitClient) getAuth() (transport.AuthMethod, error) {
+// getAuth returns the appropriate authentication method based on config. A
+// request it makes to ssh-agent ends when ctx does.
+func (c *GitClient) getAuth(ctx context.Context) (transport.AuthMethod, error) {
 	switch c.cfg.Auth.Type {
 	case AuthTypeToken:
 		if c.cfg.Auth.Token == "" {
@@ -74,6 +88,21 @@ func (c *GitClient) getAuth() (transport.AuthMethod, error) {
 			Username: tokenAuthUser,
 			Password: c.cfg.Auth.Token,
 		}, nil
+
+	case AuthTypeConnection:
+		if c.tokens == nil {
+			return nil, errors.New("git sync cannot use connections in this process")
+		}
+		repository, err := connection.GitHubRepositoryOfURL(c.cfg.Repository)
+		if err != nil {
+			return nil, err
+		}
+		token, err := c.tokens(ctx, c.cfg.Auth.Connection, repository)
+		if err != nil {
+			return nil, fmt.Errorf("connection %q: %w", c.cfg.Auth.Connection, err)
+		}
+		c.sentToken.Store(&token)
+		return &http.BasicAuth{Username: connectionAuthUser, Password: token}, nil
 
 	case AuthTypeSSH:
 		if c.cfg.Auth.SSHKey != "" {
@@ -86,11 +115,12 @@ func (c *GitClient) getAuth() (transport.AuthMethod, error) {
 		if c.cfg.Auth.SSHKeyPath == "" {
 			return nil, &ValidationError{Field: "auth.sshKeyPath", Message: "SSH key path is required for SSH auth"}
 		}
-		auth, err := newPublicKeysFromFile(c.sshUser(), c.cfg.Auth.SSHKeyPath, c.cfg.Auth.SSHPassphrase)
+		signer, err := sshconn.KeyFileSigner(ctx, c.cfg.Auth.SSHKeyPath, c.cfg.Auth.SSHPassphrase)
 		if err != nil {
 			return nil, fmt.Errorf("failed to load SSH key: %w", err)
 		}
-		return auth, nil
+		// No host key callback: go-git's transport checks known_hosts.
+		return &ssh.PublicKeys{User: c.sshUser(), Signer: signer}, nil
 
 	default:
 		// No auth
@@ -98,18 +128,9 @@ func (c *GitClient) getAuth() (transport.AuthMethod, error) {
 	}
 }
 
-// TODO: Delete this local key loader after go-git resolves the known_hosts regression.
-// See https://github.com/go-git/go-git/issues/1551.
-func newPublicKeysFromFile(user, keyPath, passphrase string) (*ssh.PublicKeys, error) {
-	// Leave host-key verification unset; go-git's transport owns known_hosts handling.
-	key, err := os.ReadFile(keyPath) // #nosec G304 -- SSH key path is explicit Git Sync configuration.
-	if err != nil {
-		return nil, err
-	}
-	return newPublicKeys(user, key, passphrase)
-}
-
-// newPublicKeys parses key, a PEM private key, as the SSH key of user.
+// newPublicKeys parses key, a PEM private key, as the SSH key of user. Key
+// content never names a key in ssh-agent, as a key file may: any namespace can
+// set it, and the agent's keys are the server's.
 func newPublicKeys(user string, key []byte, passphrase string) (*ssh.PublicKeys, error) {
 	var (
 		signer cryptossh.Signer
@@ -191,7 +212,7 @@ func (c *GitClient) Clone(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	auth, err := c.getAuth()
+	auth, err := c.getAuth(ctx)
 	if err != nil {
 		return err
 	}
@@ -235,13 +256,13 @@ func (c *GitClient) Open() error {
 // clone. It refuses when the clone's origin is not the configured
 // repository, so no credential goes to a repository the configuration no
 // longer names.
-func (c *GitClient) remoteAuth() (transport.AuthMethod, error) {
+func (c *GitClient) remoteAuth(ctx context.Context) (transport.AuthMethod, error) {
 	if c.repo != nil {
 		if err := c.checkOrigin(); err != nil {
 			return nil, err
 		}
 	}
-	return c.getAuth()
+	return c.getAuth(ctx)
 }
 
 // checkOrigin returns an error when the clone has an origin that is not the
@@ -278,7 +299,7 @@ func (c *GitClient) Fetch(ctx context.Context) error {
 		return err
 	}
 
-	auth, err := c.remoteAuth()
+	auth, err := c.remoteAuth(ctx)
 	if err != nil {
 		return err
 	}
@@ -307,7 +328,7 @@ func (c *GitClient) Pull(ctx context.Context) (*PullResult, error) {
 		return nil, fmt.Errorf("failed to get worktree: %w", err)
 	}
 
-	auth, err := c.remoteAuth()
+	auth, err := c.remoteAuth(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -397,6 +418,127 @@ func (c *GitClient) repairShallowHistory(ctx context.Context, auth transport.Aut
 		return err
 	}
 	return nil
+}
+
+// RemoteHead returns the commit that the remote branch points at now, as
+// the remote reports it, without fetching any object.
+func (c *GitClient) RemoteHead(ctx context.Context) (string, error) {
+	if err := c.requireRepo(); err != nil {
+		return "", err
+	}
+	auth, err := c.remoteAuth(ctx)
+	if err != nil {
+		return "", err
+	}
+	remote, err := c.repo.Remote("origin")
+	if err != nil {
+		return "", fmt.Errorf("failed to read the clone's origin: %w", err)
+	}
+	refs, err := remote.ListContext(ctx, &git.ListOptions{Auth: auth})
+	if err != nil {
+		return "", c.wrapAuthError(err, "list")
+	}
+	branch := plumbing.NewBranchReferenceName(c.cfg.Branch)
+	for _, ref := range refs {
+		if ref.Name() == branch {
+			return ref.Hash().String(), nil
+		}
+	}
+	return "", fmt.Errorf("the remote has no branch %q", c.cfg.Branch)
+}
+
+// FetchChanges fetches the branch without changing the worktree. It
+// returns the commit the remote branch points at and the repository paths
+// whose files differ between HEAD and that commit.
+func (c *GitClient) FetchChanges(ctx context.Context) (string, []string, error) {
+	if err := c.requireRepo(); err != nil {
+		return "", nil, err
+	}
+	auth, err := c.remoteAuth(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	// No depth, so the fetched commits keep their path to HEAD, which a
+	// later pull needs to fast-forward.
+	fetch := func() error {
+		err := c.repo.FetchContext(ctx, &git.FetchOptions{Auth: auth, RemoteName: "origin", Force: true})
+		if err == git.NoErrAlreadyUpToDate {
+			return nil
+		}
+		return err
+	}
+	if err := fetch(); err != nil {
+		if !errors.Is(err, plumbing.ErrObjectNotFound) || !c.isShallow() {
+			return "", nil, c.wrapAuthError(err, "fetch")
+		}
+		if err := c.repairShallowHistory(ctx, auth); err != nil {
+			return "", nil, c.wrapAuthError(err, "fetch")
+		}
+	}
+
+	remote, paths, err := c.changedPaths(ctx)
+	if errors.Is(err, plumbing.ErrObjectNotFound) && c.isShallow() {
+		// The fetch can leave out a tree the remote thinks the shallow
+		// clone has, such as one that a revert brings back.
+		if err := c.repairShallowHistory(ctx, auth); err != nil {
+			return "", nil, c.wrapAuthError(err, "fetch")
+		}
+		remote, paths, err = c.changedPaths(ctx)
+	}
+	return remote, paths, err
+}
+
+// changedPaths returns the commit of the fetched remote branch and the
+// repository paths whose files differ between HEAD and it.
+func (c *GitClient) changedPaths(ctx context.Context) (string, []string, error) {
+	remote, err := c.GetRemoteCommit()
+	if err != nil {
+		return "", nil, err
+	}
+	head, err := c.GetHeadCommit()
+	if err != nil {
+		return "", nil, err
+	}
+	if remote == head {
+		return remote, nil, nil
+	}
+	headTree, err := c.commitTree(head)
+	if err != nil {
+		return "", nil, err
+	}
+	remoteTree, err := c.commitTree(remote)
+	if err != nil {
+		return "", nil, err
+	}
+	changes, err := object.DiffTreeContext(ctx, headTree, remoteTree)
+	if err != nil {
+		return "", nil, fmt.Errorf("failed to compare HEAD with the remote branch: %w", err)
+	}
+	seen := make(map[string]struct{}, len(changes))
+	var paths []string
+	for _, change := range changes {
+		for _, name := range []string{change.From.Name, change.To.Name} {
+			if _, ok := seen[name]; name == "" || ok {
+				continue
+			}
+			seen[name] = struct{}{}
+			paths = append(paths, name)
+		}
+	}
+	return remote, paths, nil
+}
+
+// commitTree returns the tree of the commit hash.
+func (c *GitClient) commitTree(hash string) (*object.Tree, error) {
+	commit, err := c.repo.CommitObject(plumbing.NewHash(hash))
+	if err != nil {
+		return nil, fmt.Errorf("failed to get commit %s: %w", hash, err)
+	}
+	tree, err := commit.Tree()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get tree of %s: %w", hash, err)
+	}
+	return tree, nil
 }
 
 // PullResult represents the result of a pull operation.
@@ -711,7 +853,7 @@ func (c *GitClient) Push(ctx context.Context) error {
 		return ErrPushDisabled
 	}
 
-	auth, err := c.remoteAuth()
+	auth, err := c.remoteAuth(ctx)
 	if err != nil {
 		return err
 	}
@@ -933,8 +1075,8 @@ func (c *GitClient) GetFileSizeAtCommit(filePath, commitHash string) (int64, err
 }
 
 // TestConnection tests the connection to the remote repository.
-func (c *GitClient) TestConnection(_ context.Context) error {
-	auth, err := c.getAuth()
+func (c *GitClient) TestConnection(ctx context.Context) error {
+	auth, err := c.getAuth(ctx)
 	if err != nil {
 		return err
 	}
@@ -1066,5 +1208,11 @@ func (c *GitClient) wrapAuthError(err error, operation string) error {
 	if err == transport.ErrAuthenticationRequired {
 		return ErrAuthFailed
 	}
-	return &NetworkError{Operation: operation, Cause: redactCredentials(err, c.cfg)}
+	cause := redactCredentials(err, c.cfg)
+	if token := c.sentToken.Load(); token != nil {
+		if msg := redactToken(cause.Error(), connectionAuthUser, *token); msg != cause.Error() {
+			cause = &redactedError{msg: msg, err: err}
+		}
+	}
+	return &NetworkError{Operation: operation, Cause: cause}
 }

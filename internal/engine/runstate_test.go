@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package engine_test
@@ -192,6 +192,25 @@ steps:
 	secondRun, err := eng.RunYAML(ctx, dagYAML, engine.RunOptions{RunID: "duplicate-run"})
 	require.ErrorIs(t, err, dagrun.ErrDAGRunAlreadyExists)
 	require.Nil(t, secondRun)
+}
+
+// A DAG that sets disabled: true gets no run.
+func TestRunYAMLRefusesADisabledDAG(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	eng, err := engine.New(ctx, engine.Options{
+		HomeDir:            t.TempDir(),
+		PersistenceFactory: memoryPersistenceFactory(memstore.New()),
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, eng.Close(context.Background()))
+	})
+
+	run, err := eng.RunYAML(ctx, []byte("name: embedded-disabled\ndisabled: true\nsteps:\n  - run: echo done\n"), engine.RunOptions{})
+	require.ErrorIs(t, err, ir.ErrDAGDisabled)
+	require.Nil(t, run)
 }
 
 func TestRunYAMLUsesRuntimeMaterializationStore(t *testing.T) {

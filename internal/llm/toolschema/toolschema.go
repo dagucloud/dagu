@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package toolschema derives LLM function-calling parameter schemas from DAG
@@ -8,9 +8,11 @@ package toolschema
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
@@ -31,7 +33,11 @@ type Param struct {
 }
 
 // paramRegex matches "name" or "name=value" patterns in param strings.
-var paramRegex = regexp.MustCompile(`([a-zA-Z_][a-zA-Z0-9_]*)(?:=(.*))?`)
+var paramRegex = regexp.MustCompile(`(?s)^([a-zA-Z_][a-zA-Z0-9_]*)(?:=(.*))?$`)
+
+// positionalNameRegex matches a positional default such as 1="CITY" whose
+// value is a bare name.
+var positionalNameRegex = regexp.MustCompile(`^[0-9]+="([a-zA-Z_][a-zA-Z0-9_]*)"$`)
 
 // ForDAG returns the JSON Schema describing the parameters a DAG accepts when
 // invoked as a tool. Rich parameter definitions take precedence over the
@@ -96,7 +102,8 @@ func ParamsFromDefs(defs []ir.ParamDef) []Param {
 
 // ParseParams parses a default-params string such as
 // "param1 param2=default2 param3=10" into tool parameters. Parameters without a
-// default are required.
+// default are required. A positional default whose value is a bare name, such
+// as 1="param1", also names a required parameter.
 func ParseParams(defaultParams string) ([]Param, error) {
 	if defaultParams == "" {
 		return nil, nil
@@ -109,6 +116,9 @@ func ParseParams(defaultParams string) ([]Param, error) {
 		part = strings.TrimSpace(part)
 		if part == "" {
 			continue
+		}
+		if positional := positionalNameRegex.FindStringSubmatch(part); positional != nil {
+			part = positional[1]
 		}
 
 		match := paramRegex.FindStringSubmatch(part)
@@ -139,15 +149,23 @@ func ParseParams(defaultParams string) ([]Param, error) {
 	return params, nil
 }
 
-// SplitParams splits a param string on whitespace, respecting quotes.
+// SplitParams splits a param string on whitespace, respecting quotes. Inside
+// double quotes, a backslash escapes the next character, as in Go's %q output.
 func SplitParams(s string) []string {
 	var parts []string
 	var current strings.Builder
 	inQuote := false
 	quoteChar := rune(0)
+	escaped := false
 
 	for _, ch := range s {
 		switch {
+		case escaped:
+			escaped = false
+			current.WriteRune(ch)
+		case ch == '\\' && quoteChar == '"':
+			escaped = true
+			current.WriteRune(ch)
 		case (ch == '"' || ch == '\'') && !inQuote:
 			inQuote = true
 			quoteChar = ch
@@ -156,7 +174,7 @@ func SplitParams(s string) []string {
 			inQuote = false
 			quoteChar = 0
 			current.WriteRune(ch)
-		case ch == ' ' && !inQuote:
+		case unicode.IsSpace(ch) && !inQuote:
 			if current.Len() > 0 {
 				parts = append(parts, current.String())
 				current.Reset()
@@ -178,9 +196,16 @@ func SplitParams(s string) []string {
 func InferTypeFromDefault(value string) (any, string) {
 	// Strip surrounding quotes. The length guard matters: a lone quote satisfies
 	// both prefix and suffix, and slicing it would panic.
-	if len(value) >= 2 &&
-		((strings.HasPrefix(value, `"`) && strings.HasSuffix(value, `"`)) ||
-			(strings.HasPrefix(value, `'`) && strings.HasSuffix(value, `'`))) {
+	if len(value) >= 2 && strings.HasPrefix(value, `"`) && strings.HasSuffix(value, `"`) {
+		// Default params built from parameter definitions are quoted with %q, so
+		// decode Go escapes before the value reaches the model. A hand-written
+		// value that is not a valid quoted literal keeps the outer-quote strip.
+		if unquoted, err := strconv.Unquote(value); err == nil {
+			return unquoted, "string"
+		}
+		return value[1 : len(value)-1], "string"
+	}
+	if len(value) >= 2 && strings.HasPrefix(value, `'`) && strings.HasSuffix(value, `'`) {
 		return value[1 : len(value)-1], "string"
 	}
 
@@ -188,7 +213,7 @@ func InferTypeFromDefault(value string) (any, string) {
 		return i, "integer"
 	}
 
-	if f, err := strconv.ParseFloat(value, 64); err == nil {
+	if f, err := strconv.ParseFloat(value, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
 		return f, "number"
 	}
 

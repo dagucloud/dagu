@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package connection
@@ -73,6 +73,10 @@ type AccessToken struct {
 	// IssuedAt is when the token was obtained. It is zero when that, and
 	// so the token's lifetime, is unknown.
 	IssuedAt time.Time
+	// Scopes are those the token was asked for. A connection that Dagu
+	// Cloud holds keeps them, and its token serves only while the
+	// connection asks for the same.
+	Scopes []string
 }
 
 // Lifetime returns how long the token was issued for, or zero when that is

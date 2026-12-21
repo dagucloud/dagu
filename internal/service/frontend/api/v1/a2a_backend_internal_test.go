@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api
@@ -12,6 +12,8 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/a2ainbound"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -28,6 +30,8 @@ func TestCancelErrorMapping(t *testing.T) {
 		{"conflict", &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict}, a2ainbound.ErrNotCancelable},
 		{"not running", &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeNotRunning}, a2ainbound.ErrNotCancelable},
 		{"not queued", &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeBadRequest, Message: "DAGRun status is not queued: running"}, a2ainbound.ErrNotCancelable},
+		// REST dequeue refuses a run that is still starting.
+		{"starting run", mapAbortQueuedDAGRunAPIError("d", "r", &queue.DAGRunNotQueuedError{Status: ir.NotStarted, HasStatus: true}), a2ainbound.ErrNotCancelable},
 		{"other bad request", &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeBadRequest, Message: "x"}, nil},
 		{"unavailable", &Error{HTTPStatus: http.StatusServiceUnavailable}, nil},
 		{"plain error", boom, boom},

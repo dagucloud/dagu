@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator_test
@@ -333,15 +333,15 @@ steps:
 	require.Error(t, err)
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
 
-	// While projects are on, the workspace the DAG names adds no layer: a
-	// worker gets the project's own secret of the ref, or none.
-	projectHandler := coordinator.NewHandler(coordinator.HandlerConfig{
+	// While namespaces are on, the workspace the DAG names adds no layer: a
+	// worker gets the namespace's own secret of the ref, or none.
+	namespaceHandler := coordinator.NewHandler(coordinator.HandlerConfig{
 		SecretStore:         secretStore,
 		DAGRepository:       dagRepository,
 		DAGRunRepository:    dagRunRepository,
 		DAGRunLeaseStore:    leaseStore,
 		StaleLeaseThreshold: time.Minute,
-		ProjectsEnabled:     true,
+		NamespacesEnabled:   true,
 	})
 	request := &coordinatorv1.ResolveSecretReferenceRequest{
 		Name:       "MY_SECRET",
@@ -351,22 +351,22 @@ steps:
 		AttemptKey: attemptKey,
 		AttemptId:  attempt.ID(),
 	}
-	_, err = projectHandler.ResolveSecretReference(ctx, request)
+	_, err = namespaceHandler.ResolveSecretReference(ctx, request)
 	assert.Equal(t, codes.NotFound, status.Code(err))
-	projectSec, err := secretpkg.New(secretpkg.CreateInput{
+	namespaceSec, err := secretpkg.New(secretpkg.CreateInput{
 		Ref:          "prod/my-secret",
 		ProviderType: secretpkg.ProviderDaguManaged,
 		CreatedBy:    "test",
 	}, now)
 	require.NoError(t, err)
-	require.NoError(t, secretStore.Create(ctx, projectSec, &secretpkg.WriteValueInput{
-		Value:     "project-value",
+	require.NoError(t, secretStore.Create(ctx, namespaceSec, &secretpkg.WriteValueInput{
+		Value:     "namespace-value",
 		CreatedBy: "test",
 		CreatedAt: now,
 	}))
-	resp, err = projectHandler.ResolveSecretReference(ctx, request)
+	resp, err = namespaceHandler.ResolveSecretReference(ctx, request)
 	require.NoError(t, err)
-	assert.Equal(t, "project-value", resp.GetValue())
+	assert.Equal(t, "namespace-value", resp.GetValue())
 	resp, err = handler.ResolveSecretReference(ctx, request)
 	require.NoError(t, err)
 	assert.Equal(t, "secret-value", resp.GetValue())

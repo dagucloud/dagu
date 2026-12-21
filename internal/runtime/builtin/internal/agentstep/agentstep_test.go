@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agentstep_test
@@ -25,6 +25,13 @@ func TestStructuredAnswer(t *testing.T) {
 	answer, err = agentstep.StructuredAnswer(&llmpkg.ChatResponse{Content: "```json\n{\"ok\":true}\n```"})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"ok":true}`, string(answer))
+
+	answer, err = agentstep.StructuredAnswer(&llmpkg.ChatResponse{Content: "```JSON\n{\"ok\":true}\n```"})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"ok":true}`, string(answer))
+
+	_, err = agentstep.StructuredAnswer(&llmpkg.ChatResponse{Content: "```JSON5\n```"})
+	assert.Error(t, err)
 
 	_, err = agentstep.StructuredAnswer(&llmpkg.ChatResponse{Content: "I cannot help"})
 	assert.Error(t, err)

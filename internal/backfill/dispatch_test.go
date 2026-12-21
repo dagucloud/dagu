@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package backfill_test
@@ -307,23 +307,41 @@ func TestDispatchChecksAnUnresolvedFailureLessOften(t *testing.T) {
 	assert.Equal(t, []int{1, 2, 4, 8, 16}, checks)
 }
 
-// A failed backfill whose DAG is gone needs no mention.
+// A failed backfill whose DAG is gone needs no mention. One whose DAG is
+// disabled keeps it, since a resume can run it once the DAG is enabled again.
 func TestDispatchClearsSummaryOfAGoneDAG(t *testing.T) {
 	t.Parallel()
-	f := newDispatchFixture(t)
-	record := f.submit(backfill.Options{})
-	f.tick()
-	f.finish(f.queued[0], ir.Failed)
-	f.tick()
-	require.Equal(t, backfill.StatusFailed, f.record(record.ID).Status)
-	_, ok := f.summary(record.ID)
-	require.True(t, ok)
+	for _, tc := range []struct {
+		name  string
+		state backfill.DAGState
+		kept  bool
+	}{
+		{name: "Gone", state: backfill.DAGGone},
+		{name: "Disabled", state: backfill.DAGDisabled, kept: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newDispatchFixture(t)
+			record := f.submit(backfill.Options{})
+			f.tick()
+			f.finish(f.queued[0], ir.Failed)
+			f.tick()
+			require.Equal(t, backfill.StatusFailed, f.record(record.ID).Status)
+			_, ok := f.summary(record.ID)
+			require.True(t, ok)
 
-	f.dispatcher.DAGExists = func(context.Context, *backfill.Record) (bool, error) { return false, nil }
-	f.clock = f.clock.Add(time.Minute)
-	f.tick()
-	_, ok = f.summary(record.ID)
-	assert.False(t, ok)
+			f.dispatcher.ReadDAGState = dagState(tc.state)
+			f.clock = f.clock.Add(time.Minute)
+			f.tick()
+			_, ok = f.summary(record.ID)
+			assert.Equal(t, tc.kept, ok)
+		})
+	}
+}
+
+// dagState is a ReadDAGState hook that reports state for every backfill.
+func dagState(state backfill.DAGState) func(context.Context, *backfill.Record) (backfill.DAGState, error) {
+	return func(context.Context, *backfill.Record) (backfill.DAGState, error) { return state, nil }
 }
 
 // With a concurrency of one, each slot is queued only after the one before
@@ -453,22 +471,27 @@ func TestDispatchSkipsSlotThatGainedARun(t *testing.T) {
 	assert.Equal(t, backfill.RunID(record, at(3, 2)), f.queued[1], "the slot that gained a run is skipped")
 }
 
-// A backfill whose DAG was renamed or deleted ends cancelled, with the slots
-// it did not reach cancelled.
+// A backfill whose DAG was renamed, deleted, or disabled ends cancelled, with
+// the slots it did not reach cancelled.
 func TestDispatchCancelsWhenTheDAGIsGone(t *testing.T) {
 	t.Parallel()
-	f := newDispatchFixture(t)
-	record := f.submit(backfill.Options{})
-	f.tick()
-	f.dispatcher.DAGExists = func(context.Context, *backfill.Record) (bool, error) { return false, nil }
-	f.finish(f.queued[0], ir.Succeeded)
-	f.tick()
+	for name, state := range map[string]backfill.DAGState{"Gone": backfill.DAGGone, "Disabled": backfill.DAGDisabled} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newDispatchFixture(t)
+			record := f.submit(backfill.Options{})
+			f.tick()
+			f.dispatcher.ReadDAGState = dagState(state)
+			f.finish(f.queued[0], ir.Succeeded)
+			f.tick()
 
-	assert.Len(t, f.queued, 1)
-	assert.Equal(t, backfill.StatusCancelled, f.record(record.ID).Status)
-	report, err := backfill.Describe(f.ctx, f.store, f.dispatcher.ReadRun, f.record(record.ID))
-	require.NoError(t, err)
-	assert.Equal(t, 2, report.Counts[backfill.SlotStateCancelled])
+			assert.Len(t, f.queued, 1)
+			assert.Equal(t, backfill.StatusCancelled, f.record(record.ID).Status)
+			report, err := backfill.Describe(f.ctx, f.store, f.dispatcher.ReadRun, f.record(record.ID))
+			require.NoError(t, err)
+			assert.Equal(t, 2, report.Counts[backfill.SlotStateCancelled])
+		})
+	}
 }
 
 // A run queued just before a crash is found again instead of queued twice.
@@ -795,7 +818,7 @@ func TestDispatchFinishesACancelWhoseEndFailed(t *testing.T) {
 	record := f.submit(backfill.Options{})
 	var failed bool
 	f.dispatcher.Store = failingEnd{Store: f.store, failed: &failed}
-	f.dispatcher.DAGExists = func(context.Context, *backfill.Record) (bool, error) { return false, nil }
+	f.dispatcher.ReadDAGState = dagState(backfill.DAGGone)
 
 	require.Error(t, f.dispatcher.Tick(f.ctx))
 	require.True(t, f.record(record.ID).Open(), "the failed end left the backfill open")
@@ -820,7 +843,7 @@ func TestDispatchFinishesACancelAfterAFailure(t *testing.T) {
 			f.finish(f.queued[1], ir.Running)
 			var failed bool
 			f.dispatcher.Store = failingEnd{Store: f.store, failed: &failed}
-			f.dispatcher.DAGExists = func(context.Context, *backfill.Record) (bool, error) { return false, nil }
+			f.dispatcher.ReadDAGState = dagState(backfill.DAGGone)
 
 			require.Error(t, f.dispatcher.Tick(f.ctx))
 			f.finish(f.queued[1], ir.Succeeded)
@@ -951,4 +974,25 @@ func TestDispatchReportsTheEnd(t *testing.T) {
 
 	f.tick()
 	assert.Len(t, ended, 1, "an ended backfill is not reported again")
+}
+
+func TestDispatchClearsSummaryOfDismissedFailure(t *testing.T) {
+	t.Parallel()
+	f := newDispatchFixture(t)
+	record := f.submit(backfill.Options{})
+	f.tick()
+	f.finish(f.queued[0], ir.Failed)
+	f.tick()
+	require.Equal(t, backfill.StatusFailed, f.record(record.ID).Status)
+	_, ok := f.summary(record.ID)
+	require.True(t, ok)
+
+	// Simulate a crash after updating the record but before removing its summary.
+	record = f.record(record.ID)
+	record.Dismissal = backfill.Dismissal{At: f.clock}
+	require.NoError(t, f.store.Update(f.ctx, record))
+	f.clock = f.clock.Add(time.Minute)
+	f.tick()
+	_, ok = f.summary(record.ID)
+	assert.False(t, ok)
 }

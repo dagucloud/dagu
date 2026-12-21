@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package backoff
@@ -72,12 +72,18 @@ func (p *ExponentialBackoffPolicy) ComputeNextInterval(retryCount int, _ time.Du
 		return 0, ErrRetriesExhausted
 	}
 
+	// Zero times a growth factor that has overflowed to +Inf is NaN.
+	if p.InitialInterval <= 0 {
+		return 0, nil
+	}
+
 	// Calculate the interval using exponential backoff
 	interval := float64(p.InitialInterval) * math.Pow(p.BackoffFactor, float64(retryCount))
 
-	// Cap the interval at MaxInterval
-	if interval > float64(p.MaxInterval) {
-		interval = float64(p.MaxInterval)
+	// Cap before converting back: float64(MaxInterval) can round up to 2^63,
+	// which does not fit in a Duration.
+	if interval >= float64(p.MaxInterval) {
+		return p.MaxInterval, nil
 	}
 
 	return time.Duration(interval), nil
@@ -136,6 +142,11 @@ func (p *LinearBackoffPolicy) ComputeNextInterval(retryCount int, _ time.Duratio
 	// Check if max retries is reached
 	if p.MaxRetries > 0 && retryCount >= p.MaxRetries {
 		return 0, ErrRetriesExhausted
+	}
+
+	// Compare against the headroom so retryCount*Increment cannot overflow.
+	if p.Increment > 0 && time.Duration(retryCount) > (p.MaxInterval-p.InitialInterval)/p.Increment {
+		return p.MaxInterval, nil
 	}
 
 	// Calculate the interval using linear backoff

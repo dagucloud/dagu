@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package api_test
@@ -19,6 +19,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
@@ -915,11 +916,14 @@ func TestWebhooks_EnableHMAC_NotSupportedReturnsNotImplemented(t *testing.T) {
 	t.Parallel()
 
 	tmpDir := t.TempDir()
-	brokenDataDir := filepath.Join(tmpDir, "broken-data-dir")
-	require.NoError(t, os.WriteFile(brokenDataDir, []byte("not-a-directory"), 0600))
+	// A file where the encryption key's directory goes leaves the server
+	// no key to read or make.
+	dataDir := filepath.Join(tmpDir, "data")
+	require.NoError(t, os.MkdirAll(dataDir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Dir(crypto.KeyFile(dataDir)), []byte("not-a-directory"), 0600))
 
 	server := setupWebhookTestServer(t, func(cfg *config.Config) {
-		cfg.Paths.DataDir = brokenDataDir
+		cfg.Paths.DataDir = dataDir
 		cfg.Paths.WebhooksDir = filepath.Join(tmpDir, "webhooks")
 	})
 	token := getWebhookAdminToken(t, server)
@@ -1219,6 +1223,25 @@ func mapsKeys[M ~map[string]V, V any](m M) []string {
 		keys = append(keys, key)
 	}
 	return keys
+}
+
+// A webhook starts no run of a DAG that sets disabled: true.
+func TestWebhooks_DisabledDAG(t *testing.T) {
+	t.Parallel()
+	server := setupWebhookTestServer(t)
+	token := getWebhookAdminToken(t, server)
+
+	const dagName = "webhook-disabled"
+	createTestDAGWithSpec(t, server, token, dagName, `disabled: true
+steps:
+  - run: echo ok
+`)
+	var created api.WebhookCreateResponse
+	server.Client().Post("/api/v1/dags/"+dagName+"/webhook", nil).
+		WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &created)
+
+	server.Client().Post("/api/v1/webhooks/"+dagName, api.WebhookRequest{}).
+		WithBearerToken(created.Token).ExpectStatus(http.StatusConflict).Send(t)
 }
 
 // A webhook starts no run next to the active run of a DAG with a restart_policy.

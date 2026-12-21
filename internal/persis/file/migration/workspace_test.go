@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package migration
@@ -15,20 +15,20 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	fileartifact "github.com/dagucloud/dagu/v2/internal/persis/file/artifact"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectrecord"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespacerecord"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// dagState lists, relative to a project's state directory, where the stores
+// dagState lists, relative to a namespace's state directory, where the stores
 // keep each kind of state of the DAG invoices once migration is done.
 var dagState = []string{
 	"runs/invoices/dag-runs/2026/01/02/dag-run_1/status.jsonl",
@@ -53,7 +53,7 @@ var invoicesArtifactDir = "120000_invoices_" + artifactpath.RunSuffix("run_1")
 // workspaceInstall is a v2 install with the workspaces billing and con, a
 // Windows device name. The DAG invoices is billing's, deploy is con's, and
 // cleanup and typo, whose label names no workspace, are the default
-// project's. Every kind of state of invoices, and the runs of cleanup and
+// namespace's. Every kind of state of invoices, and the runs of cleanup and
 // deploy, are in v2's directories.
 type workspaceInstall struct {
 	root string
@@ -121,18 +121,18 @@ func (in *workspaceInstall) writeDAG(t *testing.T, name, ws string) {
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 }
 
-// requireMigrated requires the projects that the workspaces become, the
-// files that run in place, and the state of each DAG in its project.
-func (in *workspaceInstall) requireMigrated(t *testing.T) []project.Project {
+// requireMigrated requires the namespaces that the workspaces become, the
+// files that run in place, and the state of each DAG in its namespace.
+func (in *workspaceInstall) requireMigrated(t *testing.T) []namespace.Namespace {
 	t.Helper()
 	ctx := context.Background()
-	registry := projectregistry.New(in.cfg.Paths.DataDir)
-	projects, err := registry.List(ctx)
+	registry := namespaceregistry.New(in.cfg.Paths.DataDir)
+	namespaces, err := registry.List(ctx)
 	require.NoError(t, err)
-	// The default project, which grants name, is registered as well.
-	projects = slices.DeleteFunc(projects, func(p project.Project) bool { return p.Name == project.DefaultName })
-	require.Len(t, projects, 2)
-	billing, con := projects[0], projects[1]
+	// The default namespace, which grants name, is registered as well.
+	namespaces = slices.DeleteFunc(namespaces, func(p namespace.Namespace) bool { return p.Name == namespace.DefaultName })
+	require.Len(t, namespaces, 2)
+	billing, con := namespaces[0], namespaces[1]
 	assert.Equal(t, "billing", billing.Name)
 	assert.Equal(t, "billing", billing.DisplayName)
 	assert.Equal(t, "billing", billing.MigratedFrom)
@@ -142,7 +142,7 @@ func (in *workspaceInstall) requireMigrated(t *testing.T) []project.Project {
 	assert.Equal(t, "con", con.DisplayName)
 	assert.Equal(t, "con", con.MigratedFrom)
 
-	records := registry.InPlace(in.cfg.Paths.ProjectsDir)
+	records := registry.InPlace(in.cfg.Paths.NamespacesDir)
 	files, err := records.InPlaceFiles(ctx, "billing")
 	require.NoError(t, err)
 	require.Len(t, files, 1)
@@ -151,30 +151,30 @@ func (in *workspaceInstall) requireMigrated(t *testing.T) []project.Project {
 	require.NoError(t, err)
 	require.Len(t, files, 1)
 
-	for _, p := range projects {
-		record, err := projectrecord.Read(filepath.Join(in.cfg.Paths.DataDir, "projects", p.Name))
+	for _, p := range namespaces {
+		record, err := namespacerecord.Read(filepath.Join(in.cfg.Paths.DataDir, "namespaces", p.Name))
 		require.NoError(t, err)
-		assert.Equal(t, projectrecord.Record{ID: p.ID, Name: p.Name}, record)
-		// Each project gets its DAG directory, empty, since its files run
+		assert.Equal(t, namespacerecord.Record{ID: p.ID, Name: p.Name}, record)
+		// Each namespace gets its DAG directory, empty, since its files run
 		// in place.
-		entries, err := os.ReadDir(filepath.Join(in.cfg.Paths.ProjectsDir, p.Name))
+		entries, err := os.ReadDir(filepath.Join(in.cfg.Paths.NamespacesDir, p.Name))
 		require.NoError(t, err)
 		assert.Empty(t, entries)
 	}
-	state := filepath.Join(in.cfg.Paths.DataDir, "projects")
+	state := filepath.Join(in.cfg.Paths.DataDir, "namespaces")
 	for _, rel := range dagState {
 		assert.FileExists(t, filepath.Join(state, "billing", filepath.FromSlash(rel)))
-		assert.NoFileExists(t, filepath.Join(state, project.DefaultName, filepath.FromSlash(rel)))
+		assert.NoFileExists(t, filepath.Join(state, namespace.DefaultName, filepath.FromSlash(rel)))
 	}
 	assert.FileExists(t, filepath.Join(state, "con-2/runs/deploy/dag-runs/2026/01/02/dag-run_4/status.jsonl"))
 	assert.FileExists(t, filepath.Join(state, "default/runs/cleanup/dag-runs/2026/01/02/dag-run_3/status.jsonl"))
 	assert.NoDirExists(t, filepath.Join(state, "nowhere"))
-	return projects
+	return namespaces
 }
 
-// Each workspace becomes a project, and each of its DAGs runs in place as
-// the project's, with its state moved on from the default project.
-func TestRunMakesWorkspacesProjects(t *testing.T) {
+// Each workspace becomes a namespace, and each of its DAGs runs in place as
+// the namespace's, with its state moved on from the default namespace.
+func TestRunMakesWorkspacesNamespaces(t *testing.T) {
 	t.Parallel()
 	in := newWorkspaceInstall(t)
 
@@ -185,8 +185,8 @@ func TestRunMakesWorkspacesProjects(t *testing.T) {
 }
 
 // A data directory that an earlier release migrated, moving every DAG's
-// state into the default project, migrates again: the state of workspace
-// DAGs moves on, and a migration killed partway resumes with the projects it
+// state into the default namespace, migrates again: the state of workspace
+// DAGs moves on, and a migration killed partway resumes with the namespaces it
 // registered.
 func TestRunMovesWorkspaceStateAfterEarlierRelease(t *testing.T) {
 	t.Parallel()
@@ -202,7 +202,7 @@ func TestRunMovesWorkspaceStateAfterEarlierRelease(t *testing.T) {
 	}
 	require.ErrorIs(t, earlier.Run(context.Background()), errStop)
 	require.NoError(t, earlier.journal.writeStatus(statusFile{Progress: Progress{Phase: phaseDone}, Version: firstPlanVersion}))
-	assert.FileExists(t, filepath.Join(in.cfg.Paths.DataDir, "projects/default/runs/invoices/dag-runs/2026/01/02/dag-run_1/status.jsonl"))
+	assert.FileExists(t, filepath.Join(in.cfg.Paths.DataDir, "namespaces/default/runs/invoices/dag-runs/2026/01/02/dag-run_1/status.jsonl"))
 
 	killed := newStateMigrator(t, in.cfg)
 	killed.afterMove = func(index int) error {
@@ -212,9 +212,9 @@ func TestRunMovesWorkspaceStateAfterEarlierRelease(t *testing.T) {
 		return nil
 	}
 	require.ErrorIs(t, killed.Run(context.Background()), errKilled)
-	before, err := projectregistry.New(in.cfg.Paths.DataDir).List(context.Background())
+	before, err := namespaceregistry.New(in.cfg.Paths.DataDir).List(context.Background())
 	require.NoError(t, err)
-	before = slices.DeleteFunc(before, func(p project.Project) bool { return p.Name == project.DefaultName })
+	before = slices.DeleteFunc(before, func(p namespace.Namespace) bool { return p.Name == namespace.DefaultName })
 
 	resumed := newStateMigrator(t, in.cfg)
 	resumed.planMoves = refusePlanOf(t, 3, resumed.planMoves)
@@ -224,7 +224,7 @@ func TestRunMovesWorkspaceStateAfterEarlierRelease(t *testing.T) {
 }
 
 // v2 keeps the scheduler watermarks, saved catch-up slots, and last tick of
-// every DAG in shared records. A workspace's project gets those of its DAGs
+// every DAG in shared records. A workspace's namespace gets those of its DAGs
 // and the last tick, so its schedules go on from where v2 left them instead
 // of replaying the whole catch-up window.
 func TestRunMovesSchedulerWatermarks(t *testing.T) {
@@ -251,12 +251,12 @@ func TestRunMovesSchedulerWatermarks(t *testing.T) {
 
 	require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
 
-	projectStates := func(name string) *store.SchedulerStateStore {
-		paths, err := in.cfg.ProjectPaths(name)
+	namespaceStates := func(name string) *store.SchedulerStateStore {
+		paths, err := in.cfg.NamespacePaths(name)
 		require.NoError(t, err)
-		return schedulerStates(persisfile.NewProjectBackend(paths))
+		return schedulerStates(persisfile.NewNamespaceBackend(paths))
 	}
-	billing := projectStates("billing")
+	billing := namespaceStates("billing")
 	state, err := billing.Load(ctx)
 	require.NoError(t, err)
 	assert.True(t, lastTick.Equal(state.LastTick))
@@ -265,13 +265,13 @@ func TestRunMovesSchedulerWatermarks(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string][]time.Time{"invoices": slots["invoices"]}, saved)
 
-	// con-2's DAG has no watermark, so the project gets the last tick alone.
-	state, err = projectStates("con-2").Load(ctx)
+	// con-2's DAG has no watermark, so the namespace gets the last tick alone.
+	state, err = namespaceStates("con-2").Load(ctx)
 	require.NoError(t, err)
 	assert.True(t, lastTick.Equal(state.LastTick))
 	assert.Empty(t, state.DAGs)
 
-	state, err = projectStates(project.DefaultName).Load(ctx)
+	state, err = namespaceStates(namespace.DefaultName).Load(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, cleanup, state.DAGs["cleanup"])
 }
@@ -300,7 +300,7 @@ func TestRunIgnoresInvalidRawName(t *testing.T) {
 
 			require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
 
-			def, err := in.cfg.ProjectPaths(project.DefaultName)
+			def, err := in.cfg.NamespacePaths(namespace.DefaultName)
 			require.NoError(t, err)
 			assert.FileExists(t, filepath.Join(def.DAGRunsDir, "cleanup/dag-runs/2026/01/02/dag-run_3/status.jsonl"))
 			assert.FileExists(t, filepath.Join(def.LogDir, "cleanup/dag-run_3/run.log"))
@@ -318,7 +318,7 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		t.Helper()
 		path, err := filepath.EvalSymlinks(filepath.Join(cfg.Paths.DAGsDir, name+".yaml"))
 		require.NoError(t, err)
-		label, hideOnly, err := projectregistry.New(cfg.Paths.DataDir).InPlace(cfg.Paths.ProjectsDir).UnsettledLabel(ctx, path)
+		label, hideOnly, err := namespaceregistry.New(cfg.Paths.DataDir).InPlace(cfg.Paths.NamespacesDir).UnsettledLabel(ctx, path)
 		require.NoError(t, err)
 		return label, hideOnly
 	}
@@ -330,7 +330,7 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		// workspace on v2.
 		in.writeDAG(t, "renamed", "con-2")
 		// A workspace's file that does not build still runs in place as
-		// the project's once it is fixed.
+		// the namespace's once it is fixed.
 		brokenPath := filepath.Join(in.cfg.Paths.DAGsDir, "broken.yaml")
 		require.NoError(t, os.WriteFile(brokenPath, []byte(
 			"labels:\n  - workspace: billing\ntimeout_sec: abc\nsteps:\n  - run: echo\n"), 0o600))
@@ -346,12 +346,12 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
 		realTagged, err := filepath.EvalSymlinks(tagged)
 		require.NoError(t, err)
-		taggedOwner, err := projectregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.ProjectsDir).InPlaceOwner(ctx, realTagged)
+		taggedOwner, err := namespaceregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.NamespacesDir).InPlaceOwner(ctx, realTagged)
 		require.NoError(t, err)
 		assert.Empty(t, taggedOwner)
 		real, err := filepath.EvalSymlinks(brokenPath)
 		require.NoError(t, err)
-		owner, err := projectregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.ProjectsDir).InPlaceOwner(ctx, real)
+		owner, err := namespaceregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.NamespacesDir).InPlaceOwner(ctx, real)
 		require.NoError(t, err)
 		assert.Equal(t, "billing", owner)
 		label, _ := unsettled(in.cfg, "broken")
@@ -446,13 +446,13 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		assert.Empty(t, label)
 		real, err := filepath.EvalSymlinks(filepath.Join(in.cfg.Paths.DAGsDir, "repeated.yaml"))
 		require.NoError(t, err)
-		owner, err := projectregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.ProjectsDir).InPlaceOwner(ctx, real)
+		owner, err := namespaceregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.NamespacesDir).InPlaceOwner(ctx, real)
 		require.NoError(t, err)
 		assert.Equal(t, "billing", owner)
 	})
 
 	// A label that names no valid workspace, as the reserved name default,
-	// places a file that does not build in no project, as the loader reads
+	// places a file that does not build in no namespace, as the loader reads
 	// it, even beside a workspace record of that name that an older v2
 	// stored.
 	t.Run("ReservedName", func(t *testing.T) {
@@ -471,7 +471,7 @@ func TestRunRecordsUnsettledLabels(t *testing.T) {
 		assert.False(t, hideOnly)
 		real, err := filepath.EvalSymlinks(path)
 		require.NoError(t, err)
-		owner, err := projectregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.ProjectsDir).InPlaceOwner(ctx, real)
+		owner, err := namespaceregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.NamespacesDir).InPlaceOwner(ctx, real)
 		require.NoError(t, err)
 		assert.Empty(t, owner)
 	})

@@ -1,29 +1,38 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec_test
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// agentRunNotYet is the end of an error that refuses a part of an agent.run
-// step that this version checks and does not run yet.
-const agentRunNotYet = "of agent.run is not supported by this version of Dagu yet"
+// agentRunLLM gives the agent.run steps of a DAG the model connection that
+// each one needs (Spec 093 "Policy").
+const agentRunLLM = "llm: { connection: anthropic-main, model: claude-sonnet-4-6 }\n"
+
+// topLevelLLM matches the key llm of a DAG.
+var topLevelLLM = regexp.MustCompile(`(?m)^llm:`)
 
 // loadAgentRun loads the DAG with its build errors attached, so that a test
-// can read the compiled form of a refused step. It returns the build errors,
-// or nil when there is none.
+// can read the compiled form of a step with an error. A DAG with an agent.run step
+// and no key llm gets agentRunLLM. It returns the build errors, or nil when
+// there is none.
 func loadAgentRun(t *testing.T, dir, yamlText string) (*ir.DAG, error) {
 	t.Helper()
+	if strings.Contains(yamlText, "agent.run") && !topLevelLLM.MatchString(yamlText) {
+		yamlText = agentRunLLM + yamlText
+	}
 	dag, err := spec.LoadYAML(t.Context(), []byte(yamlText), spec.WithDAGsDir(dir), spec.WithAllowBuildErrors())
 	if err != nil {
 		return nil, err
@@ -32,19 +41,6 @@ func loadAgentRun(t *testing.T, dir, yamlText string) (*ir.DAG, error) {
 		return dag, nil
 	}
 	return dag, errors.Join(dag.BuildErrors...)
-}
-
-// requireRefusedOnly checks that each agent.run step passed its checks: the
-// only errors, when there are any, refuse a part of a step that this version
-// does not run yet.
-func requireRefusedOnly(t *testing.T, err error, msgAndArgs ...any) {
-	t.Helper()
-	if err == nil {
-		return
-	}
-	for line := range strings.SplitSeq(err.Error(), "\n") {
-		require.Regexp(t, `^field '(steps|handler_on)\.[^']+': .*`+regexp.QuoteMeta(agentRunNotYet), line, msgAndArgs...)
-	}
 }
 
 // loadAgentRunStep loads a DAG with one agent.run step whose with is the text.
@@ -70,7 +66,7 @@ steps:
       max_tool_iterations: 20
       max_tool_calls: 7
 `)
-	requireRefusedOnly(t, err)
+	require.NoError(t, err)
 	require.Len(t, dag.Steps, 1)
 	step := dag.Steps[0]
 
@@ -98,62 +94,50 @@ func TestAgentRunDefaults(t *testing.T) {
 	assert.Nil(t, run.MaxToolIterations)
 }
 
-// The provider is a CLI provider: a built-in provider that is not a chat provider,
-// or a harnesses entry that is not ACP. A chat provider, an ACP provider, an
-// unknown provider, no provider and a value reference are validation errors. The
-// error of a chat provider tells the author to use chat.completion.
-func TestAgentRunProviderMustBeACLIProvider(t *testing.T) {
+// The provider is a built-in CLI or an entry of harnesses, which takes the
+// name before a CLI does, as harness.run selects it (Spec 091, "Provider").
+// The step keeps the agent that the provider selects. Any other name, no
+// provider and a value reference are validation errors of with.provider.
+// The error of an unknown name does not print the name.
+func TestAgentRunProvider(t *testing.T) {
 	t.Parallel()
 
+	const unknown = "field 'steps': field 'with.provider': the provider is neither a built-in CLI"
+	const harnesses = "harnesses:\n  acp-agent:\n    protocol: acp\n    binary: codex-acp\n  my-cli:\n    binary: my-agent\n"
 	for _, tc := range []struct {
-		name   string
-		with   string
-		errors []string
+		name, head, with string
+		agent            ir.AgentType
+		want             string
 	}{
-		{"CLI provider", "provider: claude", nil},
-		{"another CLI provider", "provider: codex", nil},
-		{"harnesses entry", "provider: my-cli", nil},
-		{"local is a chat provider", "provider: local\n      model: m", []string{"with.provider", `"local" is a chat provider`, "use chat.completion"}},
-		{"anthropic is a chat provider", "provider: anthropic\n      model: m", []string{"with.provider", `"anthropic" is a chat provider`, "use chat.completion"}},
-		{"gemini is a chat provider and a CLI provider", "provider: gemini", []string{"with.provider", `"gemini" is a chat provider`, "use chat.completion"}},
-		{"opencode is a chat provider and a CLI provider", "provider: opencode", []string{"with.provider", `"opencode" is a chat provider`, "use chat.completion"}},
-		{"no provider", "model: m", []string{"with.provider", "agent.run needs a provider; it names the CLI provider"}},
-		{"unknown provider", "provider: nowhere", []string{"with.provider", "is not a CLI provider"}},
-		{"acp provider", "provider: acp-agent", []string{"with.provider", "ACP"}},
-		{"value reference", "provider: ${PROVIDER}", []string{"with.provider", "must be a literal name, not a reference"}},
+		{"claude", "", "provider: claude", ir.AgentDriven, ""},
+		{"codex", "", "provider: codex", ir.AgentDriven, ""},
+		{"CLI with no driver", "", "provider: cursor", ir.AgentText, ""},
+		{"harnesses entry", harnesses, "provider: my-cli", ir.AgentCustom, ""},
+		{"ACP entry", harnesses, "provider: acp-agent", ir.AgentACP, ""},
+		{"harnesses entry named claude", "harnesses:\n  claude:\n    binary: my-claude\n", "provider: claude", ir.AgentCustom, ""},
+		{"chat provider", "", "provider: anthropic\n      model: m", "", unknown},
+		{"unknown provider", "", "provider: nowhere-x9", "", unknown},
+		{"no provider", "", "model: m", "", "field 'steps': field 'with.provider': agent.run needs a provider; it names the CLI provider"},
+		{"value reference", "", "provider: ${PROVIDER}", "", "field 'steps': field 'with.provider': provider must be a literal name, not a reference: Dagu routes the run when it loads the DAG"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			dag, err := loadAgentRun(t, t.TempDir(), `
-harnesses:
-  acp-agent:
-    protocol: acp
-    binary: codex-acp
-  my-cli:
-    binary: my-agent
-steps:
-  - id: s
-    action: agent.run
-    with:
-      prompt: hello
-      `+tc.with+`
-`)
-			if len(tc.errors) > 0 {
-				require.Error(t, err)
-				for _, part := range tc.errors {
-					assert.Contains(t, err.Error(), part)
-				}
+			dag, err := loadAgentRun(t, t.TempDir(), tc.head+"steps:\n  - action: agent.run\n    with:\n      prompt: hello\n      "+tc.with+"\n")
+			if tc.want != "" {
+				require.ErrorContains(t, err, tc.want)
+				assert.NotContains(t, err.Error(), "nowhere-x9")
 				return
 			}
-			requireRefusedOnly(t, err)
+			require.NoError(t, err)
 			require.NotNil(t, dag.Steps[0].AgentRun)
+			assert.Equal(t, tc.agent, dag.Steps[0].AgentRun.Agent)
 		})
 	}
 }
 
-// An unknown key and a key that the provider cannot run fail with a message that
-// names the key. An unknown key gets the same error as any other key that is not
+// An unknown key and a value out of range fail with a message that names the
+// key. An unknown key gets the same error as any other key that is not
 // in the closed with, also a key of another action.
 func TestAgentRunRejectsWhatTheEngineCannotRun(t *testing.T) {
 	t.Parallel()
@@ -171,8 +155,6 @@ func TestAgentRunRejectsWhatTheEngineCannotRun(t *testing.T) {
 		{"max_tool_calls below 1", "provider: claude\n      max_tool_calls: 0", []string{"with.max_tool_calls", "max_tool_calls must be an integer of at least 1"}},
 		{"max_tool_iterations below 1", "provider: claude\n      max_tool_iterations: 0", []string{"with.max_tool_iterations", "at least 1"}},
 		{"max_turns is not a key", "provider: claude\n      max_turns: 3", []string{`unknown field "max_turns"`}},
-		{"other CLI provider with system", "provider: codex\n      system: be brief", []string{`key "system" is not supported by the provider "codex"`, "only prompt, connection, model, effort and timeout_sec"}},
-		{"other CLI provider with max_tool_calls", "provider: codex\n      max_tool_calls: 5", []string{`key "max_tool_calls" is not supported by the provider "codex"`}},
 		{"missing prompt", "provider: claude\n      prompt: \"\"", []string{"prompt"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -227,8 +209,7 @@ steps:
 }
 
 // A reference to a DAG secret in the prompt or the system text is an error, in
-// each form that Dagu expands: an agent.run step is untrusted, so the step
-// scope of Spec 103 gives it no secret. The process variable that an env
+// each form that Dagu expands: an agent.run step gets no secret (Spec 103). The process variable that an env
 // secret reads counts as the secret. A dollar escaped with a backslash is not
 // a reference.
 func TestAgentRunRejectsASecretInThePrompt(t *testing.T) {
@@ -263,7 +244,7 @@ steps:
 `)
 		require.Error(t, err, tc.reference)
 		assert.Contains(t, err.Error(), "steps[0].with."+tc.field, tc.reference)
-		assert.Contains(t, err.Error(), `step "s" refers to `+tc.what+`, which it does not get; an untrusted step gets no secret`, tc.reference)
+		assert.Contains(t, err.Error(), `step "s" refers to `+tc.what+`, which it does not get; an agent.run step gets no secret`, tc.reference)
 	}
 
 	_, err := loadAgentRun(t, t.TempDir(), secrets+`
@@ -274,19 +255,17 @@ steps:
       provider: claude
       prompt: 'the text \$API_TOKEN is not a reference; nor is $API_TOKEN_ID'
 `)
-	requireRefusedOnly(t, err)
+	require.NoError(t, err)
 }
 
 // A reference in the prompt or the system text to an output of another step
-// makes that step a dependency. The step fetch is trusted: by default it would
-// be untrusted, and its output agent data.
+// makes that step a dependency.
 func TestAgentRunPromptReferencesInferDependencies(t *testing.T) {
 	t.Parallel()
 
 	dag, err := loadAgentRun(t, t.TempDir(), `
 steps:
   - id: fetch
-    untrusted: false
     run: printf 'TITLE=hello\n' >> "$DAGU_OUTPUT_FILE"
     outputs:
       - name: TITLE
@@ -297,7 +276,7 @@ steps:
       provider: claude
       system: "Context ${steps.fetch.outputs.TITLE}"
 `)
-	requireRefusedOnly(t, err)
+	require.NoError(t, err)
 	review := dag.Steps[1]
 	require.NotEmpty(t, review.InferredDepends)
 	assert.Equal(t, "fetch", review.InferredDepends[0].Step)
@@ -408,7 +387,7 @@ steps:
         a: { type: string, description: "`+strings.Repeat("x", 90000)+`" }
     with: { provider: claude, prompt: hi }
 `)
-	requireRefusedOnly(t, err, "a schema below the limit passes the checks")
+	require.NoError(t, err, "a schema below the limit passes the checks")
 }
 
 // No key of the with becomes a free flag of the CLI.
@@ -416,7 +395,7 @@ func TestAgentRunConfigHoldsNoFreeFlags(t *testing.T) {
 	t.Parallel()
 
 	dag, err := loadAgentRunStep(t, t.TempDir(), "{ provider: codex, model: gpt-x, prompt: hello }")
-	requireRefusedOnly(t, err)
+	require.NoError(t, err)
 	config := dag.Steps[0].ExecutorConfig.Config
 	assert.Equal(t, "codex", config["provider"])
 	assert.Equal(t, "gpt-x", config["model"])
@@ -425,14 +404,13 @@ func TestAgentRunConfigHoldsNoFreeFlags(t *testing.T) {
 	}
 }
 
-// The keys connection, model and effort of Spec 093 apply to every CLI
-// provider. A connection is a literal name and needs a model, a built-in CLI
-// with no adapter cannot use one, and the CLI must accept the effort level.
+// The keys connection, model and effort of Spec 093 apply to every agent
+// provider. A connection is a literal name and needs a model.
 func TestAgentRunModelKeys(t *testing.T) {
 	t.Parallel()
 
 	dag, err := loadAgentRunStep(t, t.TempDir(), "{ provider: claude, connection: cle1, model: sonnet, effort: high, prompt: hello }")
-	requireRefusedOnly(t, err)
+	require.NoError(t, err)
 	run := dag.Steps[0].AgentRun
 	assert.Equal(t, "cle1", run.Connection)
 	assert.Equal(t, "sonnet", run.Model)
@@ -445,12 +423,11 @@ func TestAgentRunModelKeys(t *testing.T) {
 
 	for _, with := range []string{
 		"{ provider: codex, connection: openai-team, model: gpt-x, effort: max, prompt: hello }",
-		"{ provider: pi, effort: xhigh, prompt: hello }",
+		"{ provider: goose, connection: openai-team, model: gpt-x, prompt: hello }",
 		"{ provider: claude, model: '${MODEL}', prompt: hello }",
-		"{ provider: my-cli, connection: cle1, model: m, prompt: hello }",
 	} {
-		_, err := loadAgentRun(t, t.TempDir(), "harnesses:\n  my-cli:\n    binary: my-agent\nsteps:\n  - action: agent.run\n    with: "+with+"\n")
-		requireRefusedOnly(t, err, with)
+		_, err := loadAgentRun(t, t.TempDir(), "steps:\n  - action: agent.run\n    with: "+with+"\n")
+		require.NoError(t, err, with)
 	}
 
 	for _, tc := range []struct {
@@ -460,10 +437,10 @@ func TestAgentRunModelKeys(t *testing.T) {
 		{"{ provider: claude, connection: '${CONN}', model: m, prompt: hello }", []string{"with.connection", "literal name"}},
 		{"{ provider: claude, connection: Bad_Name, model: m, prompt: hello }", []string{"with.connection", "lowercase letters"}},
 		{"{ provider: claude, connection: cle1, prompt: hello }", []string{"with.model", "needs a model"}},
-		{"{ provider: copilot, connection: cle1, model: m, prompt: hello }", []string{"with.connection", "adapter_missing", `"copilot"`}},
 		{"{ provider: claude, effort: extreme, prompt: hello }", []string{"with.effort", "effort must be one of low, medium, high, xhigh, max"}},
 		{"{ provider: claude, effort: High, prompt: hello }", []string{"with.effort", "effort must be one of"}},
-		{"{ provider: pi, effort: max, prompt: hello }", []string{"with.effort", "effort_unsupported", `"pi"`}},
+		// qwen accepts no effort level on any protocol.
+		{"{ provider: qwen, connection: qwen-team, model: m, effort: high, prompt: hello }", []string{"with.effort", `effort_unsupported: the provider "qwen" accepts no effort level`}},
 	} {
 		_, err := loadAgentRunStep(t, t.TempDir(), tc.with)
 		require.Error(t, err, tc.with)
@@ -473,10 +450,9 @@ func TestAgentRunModelKeys(t *testing.T) {
 	}
 }
 
-// An agent node is untrusted, so a provider with an adapter that names no
-// connection takes llm.connection of the DAG, and a step on that connection
-// with no model takes llm.model (Spec 093 "Keys"). A CLI with no adapter
-// takes no connection.
+// An agent node never uses the CLI's own sign-in, so a provider with an
+// adapter that names no connection takes llm.connection of the DAG, and a step on that connection
+// with no model takes llm.model (Spec 093 "Keys").
 func TestAgentRunInheritedConnection(t *testing.T) {
 	t.Parallel()
 
@@ -489,10 +465,9 @@ func TestAgentRunInheritedConnection(t *testing.T) {
 		{"{ provider: codex, prompt: hello }", "openai-team", "gpt-5"},
 		{"{ provider: codex, model: gpt-5-mini, prompt: hello }", "openai-team", "gpt-5-mini"},
 		{"{ provider: claude, connection: openai-team, prompt: hello }", "openai-team", "gpt-5"},
-		{"{ provider: copilot, prompt: hello }", "", ""},
 	} {
 		dag, err := loadAgentRun(t, t.TempDir(), llm+"steps:\n  - action: agent.run\n    with: "+tc.with+"\n")
-		requireRefusedOnly(t, err, tc.with)
+		require.NoError(t, err, tc.with)
 		run := dag.Steps[0].AgentRun
 		assert.Equal(t, tc.connection, run.Connection, tc.with)
 		assert.Equal(t, tc.model, run.Model, tc.with)
@@ -512,6 +487,30 @@ func TestAgentRunInheritedConnection(t *testing.T) {
 	}
 }
 
+// A step that names no connection and gets none from llm fails to load with
+// connection_required, as a handler does, so no step of the run starts
+// (Spec 093 "Policy").
+func TestAgentRunNeedsAConnection(t *testing.T) {
+	t.Parallel()
+
+	_, err := spec.LoadYAML(t.Context(), []byte(`
+steps:
+  - id: prepare
+    run: echo ready
+  - id: review
+    action: agent.run
+    with: { provider: claude, prompt: hello }
+handler_on:
+  exit:
+    action: agent.run
+    with: { provider: codex, model: gpt-5, prompt: report }
+`), spec.WithDAGsDir(t.TempDir()))
+	require.ErrorIs(t, err, connection.ErrConnectionRequired)
+	require.ErrorContains(t, err, "field 'steps.review.with.connection': connection_required: "+
+		"an agent.run step runs its CLI on a model connection; set connection, or llm.connection of the DAG")
+	require.ErrorContains(t, err, "field 'handler_on.exit.with.connection': connection_required")
+}
+
 // No error of the with block prints a value: a mistyped key, a value of the
 // wrong type or an unknown provider can hold a secret.
 func TestAgentRunErrorsPrintNoValue(t *testing.T) {
@@ -527,7 +526,7 @@ func TestAgentRunErrorsPrintNoValue(t *testing.T) {
 		"{ provider: claude, prompt: hello, effort: " + secret + " }",
 		"{ provider: claude, prompt: hello, model: { name: " + secret + " } }",
 		"{ provider: claude, prompt: hello, max_tool_calls: " + secret + " }",
-		"{ provider: codex, prompt: hello, system: " + secret + " }",
+		"{ provider: codex, prompt: hello, system: " + secret + ", tools: { builtin: { read: true } } }",
 		"{ provider: claude, prompt: hello, tools: " + secret + " }",
 		"{ provider: claude, prompt: hello, tools: [" + secret + "] }",
 		"{ provider: claude, prompt: hello, tools: { bogus: " + secret + " } }",
@@ -567,51 +566,10 @@ func TestAgentRunErrorsPrintNoValue(t *testing.T) {
 	}
 }
 
-// The prompt and the system text of an agent.run step take no data of an
-// untrusted step (Spec 104): no output of another agent.run step or of a step
-// with untrusted: true, and no variable set from one. The exit code is not
-// agent data.
-func TestAgentRunRejectsAgentDataInThePrompt(t *testing.T) {
-	t.Parallel()
-
-	const head = `
-steps:
-  - id: code
-    untrusted: true
-    output: CODE_OUT
-    run: echo hi
-  - id: review
-    action: agent.run
-    with: { provider: claude, prompt: review }
-  - id: judge
-    depends: [code, review]
-    env:
-      - VERDICT: ${steps.review.outputs.verdict}
-    action: agent.run
-    with:
-      provider: claude
-`
-	for _, tc := range []struct{ with, field, what, source string }{
-		{"prompt: \"Judge ${steps.review.outputs.verdict}.\"", "with.prompt", "${steps.review.outputs.verdict}", "review"},
-		{"prompt: hello\n      system: \"Context ${steps.code.outputs.diff}\"", "with.system", "${steps.code.outputs.diff}", "code"},
-		{"prompt: \"Judge ${CODE_OUT}.\"", "with.prompt", `the variable "CODE_OUT"`, "code"},
-		{"prompt: \"Judge $VERDICT.\"", "with.prompt", `the variable "VERDICT"`, "review"},
-	} {
-		_, err := loadAgentRun(t, t.TempDir(), head+"      "+tc.with+"\n")
-		require.Error(t, err, tc.with)
-		assert.Contains(t, err.Error(), "steps[2]."+tc.field, tc.with)
-		assert.Contains(t, err.Error(),
-			`step "judge" refers to `+tc.what+`, data of the untrusted step "`+tc.source+`": the prompt and the system text of agent.run take no data of an untrusted step`, tc.with)
-	}
-
-	_, err := loadAgentRun(t, t.TempDir(), head+"      prompt: \"The review ended with ${review.exit_code}.\"\n")
-	requireRefusedOnly(t, err)
-}
-
 // A claude step reads its skills from the skills directory at load, as a chat
 // step does, and the errors of the key are those of chat.completion. The step
-// loads with its skills, or with an empty list. A step of another provider
-// reads no skill.
+// loads with its skills, or with an empty list. The key is valid with every
+// agent provider.
 func TestAgentRunSkills(t *testing.T) {
 	t.Parallel()
 
@@ -622,7 +580,7 @@ func TestAgentRunSkills(t *testing.T) {
 	skills := dag.Steps[0].AgentRun.CLI.Skills
 	require.Len(t, skills, 1)
 	assert.Equal(t, "tone", skills[0].Name)
-	assert.Equal(t, "Be kind.\n", skills[0].Body)
+	assert.Equal(t, "Voice", skills[0].Description)
 	assert.NotEmpty(t, skills[0].Hash, "the run names the version of the skill")
 
 	dag, err = loadAgentRunStep(t, dir, "prompt: hello\n      provider: claude\n      skills: []")
@@ -640,45 +598,7 @@ func TestAgentRunSkills(t *testing.T) {
 	}
 
 	_, err = loadAgentRunStep(t, dir, "prompt: hello\n      provider: codex\n      skills: [missing]")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `key "skills" is not supported by the provider "codex"`)
-	assert.NotContains(t, err.Error(), "with.skills[0]")
-}
-
-// A fixed input of a DAG tool of an agent.run step takes no data of an
-// untrusted step either (Spec 104), whole or deep in an object. An input that
-// the model sets is not checked at load.
-func TestAgentRunRejectsAgentDataInAToolInput(t *testing.T) {
-	t.Parallel()
-
-	const head = `
-steps:
-  - id: review
-    action: agent.run
-    with: { provider: claude, prompt: review }
-  - id: judge
-    depends: [review]
-    action: agent.run
-    with:
-      provider: claude
-      prompt: judge
-      dags:
-        - name: lookup
-          params:
-`
-	for _, tc := range []struct{ params, field string }{
-		{"ID: \"${steps.review.outputs.verdict}\"", "with.dags[0].params.ID"},
-		{"FILTER: { by: \"${steps.review.outputs.verdict}\" }", "with.dags[0].params.FILTER.by"},
-	} {
-		_, err := loadAgentRun(t, t.TempDir(), head+"            "+tc.params+"\n")
-		require.Error(t, err, tc.params)
-		assert.Contains(t, err.Error(), "steps[1]."+tc.field, tc.params)
-		assert.Contains(t, err.Error(),
-			`step "judge" refers to ${steps.review.outputs.verdict}, data of the untrusted step "review": a fixed input of a DAG tool of agent.run takes no data of an untrusted step`, tc.params)
-	}
-
-	_, err := loadAgentRun(t, t.TempDir(), head+"            ID: { from_ai: true }\n")
-	requireRefusedOnly(t, err)
+	require.ErrorContains(t, err, "field 'with.skills[0]'")
 }
 
 // Every error of the with block shows, not only the first, so that dagu
@@ -713,26 +633,82 @@ steps:
 	}
 }
 
-// A key of Spec 091 that this version does not read yet fails with an error
-// that names it, not with the unknown-field error. A key that the provider
-// can never run gets the error of the provider instead.
-func TestAgentRunKeysOfLaterVersions(t *testing.T) {
+// A key that needs a capability of the provider fails the step when the
+// provider lacks it, whatever its value, null included, with an error that
+// names the provider, the capability and the key, not with the
+// unknown-field error (Spec 091, "Capabilities"). An error of the value
+// does not hide it.
+func TestAgentRunNeeds(t *testing.T) {
 	t.Parallel()
 
-	for _, tc := range []struct{ with, field, key string }{
-		{"provider: claude\n      mcp_servers: [{ connection: tracker }]", "with.mcp_servers", "mcp_servers"},
-		{"provider: codex\n      mcp_servers: [{ connection: tracker }]", "with.mcp_servers", "mcp_servers"},
+	for _, tc := range []struct{ provider, with, key, capability string }{
+		{"aider", "mcp_servers: [{ connection: tracker }]", "mcp_servers", "an MCP gateway"},
+		{"aider", "system: be brief", "system", "a system channel"},
+		{"aider", `system: ""`, "system", "a system channel"},
+		{"aider", "dags: [{ name: lookup }]", "dags", "a tool bridge"},
+		{"aider", "dags: []", "dags", "a tool bridge"},
+		{"aider", "tools: {}", "tools", "control of its built-in tools"},
+		{"aider", "max_tool_iterations: 3", "max_tool_iterations", "a turn limit"},
+		{"aider", "max_tool_iterations: null", "max_tool_iterations", "a turn limit"},
+		{"cursor", "connection: openai-team", "connection", "a model adapter"},
+		{"aider", "session_config: [{ model: big }]", "session_config", "an ACP session"},
 	} {
-		_, err := loadAgentRunStep(t, t.TempDir(), "prompt: hello\n      "+tc.with)
-		require.Error(t, err, tc.with)
-		assert.Contains(t, err.Error(), tc.field+`': key "`+tc.key+`" of agent.run is not supported by this version of Dagu yet`, tc.with)
+		_, err := loadAgentRunStep(t, t.TempDir(), "prompt: hello\n      provider: "+tc.provider+"\n      "+tc.with)
+		require.ErrorContains(t, err, fmt.Sprintf("with.%s': the provider %q lacks %s, which %s needs", tc.key, tc.provider, tc.capability, tc.key), tc.with)
 		assert.NotContains(t, err.Error(), "unknown field", tc.with)
 	}
 
-	_, err := loadAgentRunStep(t, t.TempDir(), "prompt: hello\n      provider: codex\n      dags: [{ name: lookup }]")
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `key "dags" is not supported by the provider "codex"`)
-	assert.NotContains(t, err.Error(), `key "dags" of agent.run is not supported by this version`)
+	// An ACP agent takes session_config, and the compiled step carries it.
+	const acpAgent = "harnesses:\n  agent: { protocol: acp, binary: adapter }\n"
+	dag, err := loadAgentRun(t, t.TempDir(), acpAgent+"steps:\n  - id: s\n    action: agent.run\n    with: { provider: agent, prompt: hello, session_config: [{ model: big }, { effort: high }] }\n")
+	require.NoError(t, err)
+	assert.Equal(t, []any{map[string]any{"model": "big"}, map[string]any{"effort": "high"}}, dag.Steps[0].ExecutorConfig.Config["session_config"])
+
+	// A local ACP agent takes mcp_servers, as the gateway of its sessions; a
+	// remote one cannot reach the gateway.
+	dag, err = loadAgentRun(t, t.TempDir(), acpAgent+"steps:\n  - id: s\n    action: agent.run\n    with: { provider: agent, prompt: hello, mcp_servers: [docs] }\n")
+	require.NoError(t, err)
+	assert.Equal(t, []ir.MCPServer{{Connection: "docs"}}, dag.Steps[0].AgentRun.MCPServers)
+	_, err = loadAgentRun(t, t.TempDir(), "harnesses:\n  remote: { protocol: acp, transport: websocket, url: wss://agent.example/acp, cwd: /work }\n"+
+		"steps:\n  - id: s\n    action: agent.run\n    with: { provider: remote, prompt: hello, mcp_servers: [docs] }\n")
+	require.ErrorContains(t, err, `with.mcp_servers': the provider "remote" lacks an MCP gateway, which mcp_servers needs`)
+
+	// null is rejected, an empty list is valid.
+	_, err = loadAgentRun(t, t.TempDir(), acpAgent+"steps:\n  - id: s\n    action: agent.run\n    with: { provider: agent, prompt: hello, session_config: null }\n")
+	require.ErrorContains(t, err, "session_config must be a list")
+	_, err = loadAgentRun(t, t.TempDir(), acpAgent+"steps:\n  - id: s\n    action: agent.run\n    with: { provider: agent, prompt: hello, session_config: [] }\n")
+	require.NoError(t, err)
+
+	// output_schema is a key of the step itself.
+	for _, schema := range []string{"{ type: object, additionalProperties: false, properties: {} }", "null"} {
+		_, err := loadAgentRun(t, t.TempDir(), "steps:\n  - id: s\n    action: agent.run\n    output_schema: "+schema+"\n    with: { provider: aider, prompt: hello }\n")
+		require.ErrorContains(t, err, `output_schema': the provider "aider" lacks a schema input, which output_schema needs`, schema)
+	}
+
+	// A remote ACP agent runs on no host where Dagu can put a skill.
+	const remote = "harnesses:\n  remote: { protocol: acp, transport: websocket, url: wss://agent.example/acp, cwd: /work }\n"
+	for _, skills := range []string{"[]", "[missing]"} {
+		_, err := loadAgentRun(t, t.TempDir(), remote+"steps:\n  - id: s\n    action: agent.run\n    with: { provider: remote, prompt: hello, skills: "+skills+" }\n")
+		require.ErrorContains(t, err, `with.skills': the provider "remote" lacks a skill delivery, which skills needs`, skills)
+	}
+}
+
+// The session key continues an ACP session, so only an ACP provider takes it.
+func TestAgentRunSession(t *testing.T) {
+	t.Parallel()
+
+	const head = "harnesses:\n  acp-agent: { protocol: acp, binary: codex-acp }\n"
+	dag, err := loadAgentRun(t, t.TempDir(), head+"steps:\n  - action: agent.run\n    with: { provider: acp-agent, prompt: hi, session: s1 }\n")
+	require.NoError(t, err)
+	assert.Equal(t, "s1", dag.Steps[0].AgentRun.Session)
+	assert.Equal(t, "s1", dag.Steps[0].ExecutorConfig.Config["session"])
+
+	dag, err = loadAgentRun(t, t.TempDir(), head+"steps:\n  - action: agent.run\n    with: { provider: acp-agent, prompt: hi }\n")
+	require.NoError(t, err)
+	assert.NotContains(t, dag.Steps[0].ExecutorConfig.Config, "session")
+
+	_, err = loadAgentRun(t, t.TempDir(), "steps:\n  - action: agent.run\n    with: { provider: claude, prompt: hi, session: s1 }\n")
+	require.ErrorContains(t, err, `the provider "claude" lacks an ACP session, which session needs`)
 }
 
 // The tool map of a claude step keeps the builtin category apart from the DAG
@@ -753,7 +729,7 @@ steps:
           read: true
           shell: { allow: ['git diff *'], deny: ['git push *'] }
 `)
-	requireRefusedOnly(t, err)
+	require.NoError(t, err)
 	run := dag.Steps[0].AgentRun
 	assert.Equal(t, 5, run.MaxToolCalls)
 	cli := run.CLI
@@ -790,6 +766,81 @@ func TestAgentRunToolMapErrors(t *testing.T) {
 	}
 }
 
+// Each driven provider has its own built-in tools: claude has all five, and
+// codex has write and edit, only together, and shell, but not with them. A
+// name that the provider lacks, turns on only with another, or cannot turn
+// on with another fails with an error that names it, and a provider that
+// cannot turn its tools off takes no tools (Spec 091, "Capabilities").
+func TestAgentRunBuiltinToolsOfTheProvider(t *testing.T) {
+	t.Parallel()
+
+	const all = "tools: { builtin: { read: true, write: true, edit: true, search: true, shell: { allow: [ls] } } }"
+	_, err := loadAgentRunStep(t, t.TempDir(), "{ provider: claude, prompt: hello, "+all+" }")
+	require.NoError(t, err)
+
+	for _, builtin := range []string{"{ write: true, edit: true }", "{ shell: { allow: [ls] } }"} {
+		_, err = loadAgentRunStep(t, t.TempDir(), "{ provider: codex, prompt: hello, tools: { builtin: "+builtin+" } }")
+		require.NoError(t, err, builtin)
+	}
+	for builtin, want := range map[string][]string{
+		"{ read: true, search: true }": {
+			`with.tools.builtin.read': the provider "codex" has no built-in tool "read"`,
+			`with.tools.builtin.search': the provider "codex" has no built-in tool "search"`,
+		},
+		"{ write: true }": {`with.tools.builtin.write': the provider "codex" turns on the built-in tool "write" only with edit`},
+		"{ write: true, edit: true, shell: { allow: [ls] } }": {
+			`with.tools.builtin.write': the provider "codex" cannot turn on the built-in tool "write" with "shell"`,
+			`with.tools.builtin.edit': the provider "codex" cannot turn on the built-in tool "edit" with "shell"`,
+		},
+	} {
+		_, err = loadAgentRunStep(t, t.TempDir(), "{ provider: codex, prompt: hello, tools: { builtin: "+builtin+" } }")
+		require.Error(t, err, builtin)
+		for _, part := range want {
+			assert.Contains(t, err.Error(), part, builtin)
+		}
+	}
+
+	_, err = loadAgentRunStep(t, t.TempDir(), "{ provider: aider, prompt: hello, tools: { builtin: { read: true } } }")
+	require.ErrorContains(t, err, `with.tools': the provider "aider" lacks control of its built-in tools, which tools needs`)
+}
+
+// A step of codex cannot name a tool like a tool of the CLI that its stream
+// reports under the server of the tool bridge, also in another spelling of
+// the same tool name. A step of claude can.
+func TestAgentRunReservedToolNames(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource", "read.mcp.resource"} {
+		_, err := loadAgentRunStep(t, t.TempDir(), "{ provider: codex, prompt: hello, dags: [{ name: lookup }, { name: '"+name+"' }] }")
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), "field 'with.dags[1]': the tool name \""+strings.ReplaceAll(name, ".", "_")+"\" is reserved for a tool of the provider \"codex\"", name)
+	}
+	_, err := loadAgentRunStep(t, t.TempDir(), "{ provider: claude, prompt: hello, dags: [{ name: read_mcp_resource }] }")
+	require.NoError(t, err)
+}
+
+// A step of codex with a skill cannot name a tool like a tool of its skills,
+// which the tool bridge serves. A step of codex with no skill can, and so can
+// a step of claude, whose CLI reads the skills itself.
+func TestAgentRunSkillToolNames(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeSkill(t, dir, "tone", skillFile("tone", "Voice", "Be kind.\n"))
+	for _, name := range []string{"load_skill", "read_skill_file", "load.skill"} {
+		_, err := loadAgentRunStep(t, dir, "{ provider: codex, prompt: hello, skills: [tone], dags: [{ name: lookup }, { name: '"+name+"' }] }")
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), "field 'with.dags[1]': the tool name \""+strings.ReplaceAll(name, ".", "_")+"\" is reserved for a tool of the skills of the step", name)
+	}
+	for _, with := range []string{
+		"{ provider: codex, prompt: hello, skills: [], dags: [{ name: load_skill }] }",
+		"{ provider: claude, prompt: hello, skills: [tone], dags: [{ name: load_skill }] }",
+	} {
+		_, err := loadAgentRunStep(t, dir, with)
+		require.NoError(t, err, with)
+	}
+}
+
 // The entries of dags keep their order and their params.
 func TestAgentRunKeepsTheDaguTools(t *testing.T) {
 	t.Parallel()
@@ -810,7 +861,7 @@ steps:
             CUSTOMER_ID: c-42
             AMOUNT: { from_ai: true }
 `)
-	requireRefusedOnly(t, err)
+	require.NoError(t, err)
 	cli := dag.Steps[0].AgentRun.CLI
 	require.NotNil(t, cli)
 
@@ -825,10 +876,11 @@ steps:
 	assert.True(t, cli.Tools[1].Params["AMOUNT"].FromAI)
 }
 
-// A step of the built-in claude loads, in the steps and in a handler, also
-// with builtin tools, DAG tools and max_tool_calls. A step with another
-// provider is refused with an error that names the provider, in the steps
-// and in a handler. A step with other errors gets its refusals after them.
+// A step of claude loads, in the steps and in a handler, also with builtin
+// tools, DAG tools and max_tool_calls. A step of codex loads with the keys
+// prompt, system, connection, model, effort, dags, tools with no built-in
+// tool, max_tool_calls, max_tool_iterations and output_schema, and
+// timeout_sec. A step with other errors gets its refusals after them.
 func TestAgentRunIsRefused(t *testing.T) {
 	t.Parallel()
 
@@ -856,27 +908,83 @@ steps:
 	require.NoError(t, err)
 	assert.Equal(t, "agent.run", spec.ActionName(&dag.Steps[0]))
 
-	for _, tc := range []struct{ head, with, want string }{
-		{"", "provider: codex", `field 'steps.s.with.provider': the provider "codex" of agent.run is not supported by this version of Dagu yet; it runs only the built-in provider "claude"`},
-		{"harnesses:\n  claude:\n    binary: my-claude\n", "provider: claude", `field 'steps.s.with.provider': the provider "claude" ` + agentRunNotYet + `; it runs only the built-in provider "claude"`},
-	} {
-		dag, err := loadAgentRun(t, t.TempDir(), tc.head+"steps:\n  - id: s\n    action: agent.run\n    with:\n      prompt: hello\n      "+tc.with+"\n")
-		require.EqualError(t, err, tc.want, tc.with)
-		require.NotNil(t, dag.Steps[0].AgentRun, "the compiled form stays for dagu validate")
-	}
+	dag, err = loadAgentRun(t, t.TempDir(), `
+handler_on:
+  exit:
+    action: agent.run
+    with: { provider: codex, connection: openai-team, model: gpt-5, prompt: report }
+steps:
+  - id: review
+    action: agent.run
+    timeout_sec: 60
+    with: { provider: codex, connection: openai-team, model: gpt-5, effort: high, prompt: review, system: be brief }
+  - id: tools
+    action: agent.run
+    with:
+      provider: codex
+      prompt: review
+      max_tool_calls: 10
+      tools: {}
+      dags: [{ name: lookup, params: { TICKET: t-42 } }]
+  - id: typed
+    action: agent.run
+    output_schema: { type: object, additionalProperties: false, properties: { verdict: { type: string } } }
+    with: { provider: codex, prompt: review, max_tool_iterations: 3 }
+`)
+	require.NoError(t, err)
+	assert.Equal(t, "high", dag.Steps[0].ExecutorConfig.Config["effort"], "the CLI gets the effort of the step")
+	tools := dag.Steps[1].AgentRun
+	assert.Equal(t, 10, tools.MaxToolCalls)
+	require.Len(t, tools.CLI.Tools, 1)
+	assert.Equal(t, "lookup", tools.CLI.Tools[0].DAG)
+	assert.Equal(t, "t-42", tools.CLI.Tools[0].Params["TICKET"].Value)
+	typed := dag.Steps[2]
+	assert.True(t, typed.HasOutputSchema())
+	require.NotNil(t, typed.AgentRun.MaxToolIterations)
+	assert.Equal(t, 3, *typed.AgentRun.MaxToolIterations)
 
-	_, err = loadAgentRun(t, t.TempDir(), "handler_on:\n  exit:\n    action: agent.run\n    with: { provider: codex, prompt: report }\n")
-	require.ErrorContains(t, err, `field 'handler_on.exit.with.provider': the provider "codex" `+agentRunNotYet)
-
-	// The refusals also follow an error of the with block and an error
-	// outside it.
-	for _, tc := range []struct{ step, failure string }{
-		{"with: { provider: codex }", "agent.run needs a prompt"},
-		{"timeout_sec: -1\n    with: { provider: codex, prompt: hello }", "timeout_sec must be >= 0"},
+	// The error of a need follows an error of the with block, an error
+	// outside it and an error of the outputs of the step, and does not hide
+	// an error of a later check of the step.
+	const mcp = `the provider "aider" lacks an MCP gateway, which mcp_servers needs`
+	for _, tc := range []struct {
+		step string
+		want []string
+	}{
+		{"with: { provider: aider, mcp_servers: [] }", []string{"agent.run needs a prompt", mcp}},
+		{"output_schema: { type: string }\n    with: { provider: aider, prompt: hello, mcp_servers: [] }", []string{"output_schema must declare type: object", mcp}},
+		{"timeout_sec: -1\n    with: { provider: aider, prompt: hello, mcp_servers: [] }", []string{"timeout_sec must be >= 0", mcp}},
+		{"outputs:\n      - name: tool_calls\n    with: { provider: aider, prompt: hello, mcp_servers: [] }", []string{`the output "tool_calls" of an agent.run step`, mcp}},
 	} {
-		_, err = loadAgentRun(t, t.TempDir(), "steps:\n  - action: agent.run\n    "+tc.step+"\n")
+		_, err = loadAgentRun(t, t.TempDir(), "steps:\n  - id: s\n    action: agent.run\n    "+tc.step+"\n")
 		require.Error(t, err, tc.step)
-		assert.Less(t, strings.Index(err.Error(), tc.failure), strings.Index(err.Error(), `the provider "codex" `+agentRunNotYet), tc.step)
+		last := -1
+		for _, part := range tc.want {
+			at := strings.Index(err.Error(), part)
+			require.Greater(t, at, last, "%q in order in %s: %s", part, tc.step, err)
+			last = at
+		}
+	}
+}
+
+// A step or a handler of the base config is checked against the harnesses
+// entries of the DAG that inherits it: an entry that takes the name of its
+// provider selects another agent than the one that the step was checked for,
+// also when neither is driven.
+func TestAgentRunChecksAnInheritedProvider(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ provider, entry string }{
+		{"claude", "{ binary: my-claude }"},
+		{"amp", "{ protocol: acp, binary: amp-acp }"},
+	} {
+		base := "handler_on:\n  exit:\n    action: agent.run\n    with: { provider: " + tc.provider + ", prompt: report }\n"
+		dag, err := spec.LoadYAML(t.Context(),
+			[]byte("harnesses:\n  "+tc.provider+": "+tc.entry+"\nsteps:\n  - run: echo hi\n"),
+			spec.WithDAGsDir(t.TempDir()), spec.WithBaseConfigContent([]byte(base)), spec.WithAllowBuildErrors())
+		require.NoError(t, err)
+		require.EqualError(t, errors.Join(dag.BuildErrors...),
+			`field 'handler_on.exit.with.provider': the provider "`+tc.provider+`" selects another agent in this DAG than in its base config`)
 	}
 }
 

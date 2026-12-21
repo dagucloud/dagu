@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen } from '@testing-library/react';
@@ -26,7 +26,7 @@ vi.mock('@/contexts/RemoteNodeContext', () => ({
 
 const useIsAdminMock = vi.mocked(useIsAdmin);
 
-const iconName = 'Workspaces become projects in v3.0';
+const iconName = 'Workspaces become namespaces in v3.0';
 const billing = {
   kind: WorkspaceDeprecationItemKind.baseConfig,
   name: 'billing',

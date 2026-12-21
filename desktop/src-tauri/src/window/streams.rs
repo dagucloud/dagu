@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The stream adapter: server-sent events, WebSockets, and streamed
@@ -51,8 +51,9 @@ const NODE_EVENT_ROUTES: &[&str] = &[
     "/node-host-keys",
     "/inventories/*/node-tests",
 ];
-/// The only query parameter of a node event route.
-const PROJECT_PARAMETER: &str = "project";
+/// The only query parameter of a node event route, under its name and the
+/// name that pages of releases with projects send.
+const NAMESPACE_PARAMETERS: &[&str] = &["namespace", "project"];
 /// The most bytes of a response body that one pull of a page reads.
 const CHUNK_SIZE: usize = 16 << 10;
 const CLOSED: &str = "The stream is closed";
@@ -540,14 +541,14 @@ fn relay_response(
 }
 
 /// Reports whether target, a path with its query, is a node event route of
-/// the API at api_path, with no query parameter but the project.
+/// the API at api_path, with no query parameter but the namespace.
 fn is_node_event_target(target: &str, api_path: &str) -> bool {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let mut parameters = query.split('&').filter(|parameter| !parameter.is_empty());
-    let project = parameters
-        .next()
-        .is_none_or(|parameter| parameter.split('=').next() == Some(PROJECT_PARAMETER));
-    project
+    let namespace = parameters.next().is_none_or(|parameter| {
+        NAMESPACE_PARAMETERS.contains(&parameter.split('=').next().unwrap_or_default())
+    });
+    namespace
         && parameters.next().is_none()
         && policy::is_api_route(path, api_path, NODE_EVENT_ROUTES)
 }
@@ -640,7 +641,7 @@ fn write_messages(mut writer: WebSocket<Socket>, outgoing: Receiver<Outgoing>) {
 
 /// Reads the event stream format, a line at a time.
 #[derive(Default)]
-struct EventParser {
+pub(super) struct EventParser {
     name: String,
     data: String,
     /// The last event ID buffer, which lasts across events.
@@ -650,7 +651,7 @@ struct EventParser {
 impl EventParser {
     /// Takes line, without its end, and returns the event that it
     /// dispatches.
-    fn line(&mut self, line: &str) -> Option<StreamEvent> {
+    pub(super) fn line(&mut self, line: &str) -> Option<StreamEvent> {
         if line.is_empty() {
             return self.dispatch();
         }
@@ -732,8 +733,9 @@ mod tests {
     fn node_event_targets_are_the_node_test_routes() {
         for target in [
             "/api/v1/node-connection-tests",
+            "/api/v1/node-host-keys?namespace=ops",
             "/api/v1/node-host-keys?project=ops",
-            "/api/v1/inventories/inv1/node-tests?project=",
+            "/api/v1/inventories/inv1/node-tests?namespace=",
         ] {
             assert!(is_node_event_target(target, "/api/v1"), "{target}");
         }
@@ -742,7 +744,8 @@ mod tests {
             "/dagu/api/v1/"
         ));
         for target in [
-            "/api/v1/node-connection-tests?project=a&project=b",
+            "/api/v1/node-connection-tests?namespace=a&namespace=b",
+            "/api/v1/node-connection-tests?namespace=a&project=a",
             "/api/v1/node-connection-tests?remoteNode=web01",
             "/api/v1/node-connection-tests?project=a&x=1",
             "/api/v1/inventories//node-tests",

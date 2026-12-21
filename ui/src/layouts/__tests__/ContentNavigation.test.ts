@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
@@ -81,20 +81,20 @@ describe('getBreadcrumbItems', () => {
     ]);
   });
 
-  it('places the projects page under administration', () => {
-    expect(getBreadcrumbItems('/projects', undefined, '', false, true)).toEqual(
-      [
-        { label: 'Home', to: '/home' },
-        { label: 'Administration', to: '/administration' },
-        { label: 'Projects', to: '/projects' },
-      ]
-    );
+  it('places the namespaces page under administration', () => {
+    expect(
+      getBreadcrumbItems('/namespaces', undefined, '', false, true)
+    ).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Administration', to: '/administration' },
+      { label: 'Namespaces', to: '/namespaces' },
+    ]);
   });
 
-  it('places the migration report under the projects page', () => {
+  it('places the migration report under the namespaces page', () => {
     expect(
       getBreadcrumbItems(
-        '/projects/migration-report',
+        '/namespaces/migration-report',
         undefined,
         '',
         false,
@@ -103,12 +103,12 @@ describe('getBreadcrumbItems', () => {
     ).toEqual([
       { label: 'Home', to: '/home' },
       { label: 'Administration', to: '/administration' },
-      { label: 'Projects', to: '/projects' },
-      { label: 'Migration report', to: '/projects/migration-report' },
+      { label: 'Namespaces', to: '/namespaces' },
+      { label: 'Migration report', to: '/namespaces/migration-report' },
     ]);
   });
 
-  // Administration is an admin page, so a project manager on API Keys gets
+  // Administration is an admin page, so a namespace manager on API Keys gets
   // no link to it.
   it('leaves administration out for a user who is not an admin', () => {
     expect(
@@ -119,11 +119,29 @@ describe('getBreadcrumbItems', () => {
     ]);
   });
 
-  it('shows the projects page as not found while projects are off', () => {
-    expect(getBreadcrumbItems('/projects')).toEqual([
+  it('places a service account under the service accounts list', () => {
+    expect(getBreadcrumbItems('/service-accounts/sa-1')).toEqual([
       { label: 'Home', to: '/home' },
-      { label: 'Page not found', to: '/projects' },
+      { label: 'Administration', to: '/administration' },
+      { label: 'Service Accounts', to: '/service-accounts' },
     ]);
+  });
+
+  it('shows the namespaces page as not found while namespaces are off', () => {
+    expect(getBreadcrumbItems('/namespaces')).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Page not found', to: '/namespaces' },
+    ]);
+  });
+
+  // Git sync lies under Resources, which has no page of its own.
+  it('shows Git sync outside administration', () => {
+    expect(getBreadcrumbItems('/git-sync', undefined, '', false, true)).toEqual(
+      [
+        { label: 'Home', to: '/home' },
+        { label: 'Git Sync', to: '/git-sync' },
+      ]
+    );
   });
 
   it('places a library DAG under the library', () => {
@@ -136,10 +154,21 @@ describe('getBreadcrumbItems', () => {
     ]);
   });
 
-  it('shows the library as not found while projects are off', () => {
+  it('shows the library as not found while namespaces are off', () => {
     expect(getBreadcrumbItems('/library/etl')).toEqual([
       { label: 'Home', to: '/home' },
       { label: 'Page not found', to: '/library/etl' },
+    ]);
+  });
+
+  // A skill of the same name in another namespace is another skill.
+  it('keeps the namespace of a skill in its crumbs', () => {
+    expect(
+      getBreadcrumbItems('/skills/pdf', undefined, '?namespace=team')
+    ).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Skills', to: '/skills?namespace=team' },
+      { label: 'pdf', to: '/skills/pdf?namespace=team' },
     ]);
   });
 

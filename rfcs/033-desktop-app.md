@@ -99,13 +99,14 @@ Dagu is easy to install on a server and hard to install on a workstation:
 2. Dagu Desktop reads the Dagu profile of the login shell, registers the
    background service and starts it. If that profile already holds
    workflows, it first asks whether to run them in the background or to
-   start with a separate, empty profile.
+   start with a separate, empty profile. Settings → Profile switches
+   between the two later.
 3. A splash page shows while Dagu starts. Within about three seconds the
    window shows the workflows page, signed in.
-4. A welcome panel says that Dagu keeps running after the window closes,
-   shows the data folder and the web address, offers "Install the command
-   line tool", and lists any shell credentials it can keep in the OS
-   keychain for the service.
+4. A welcome panel offers to turn on notifications, says that Dagu keeps
+   running after the window closes, shows the data folder and the web
+   address, offers "Install the command line tool", and lists any shell
+   credentials it can keep in the OS keychain for the service.
 
 Cancel in a question at startup quits Dagu Desktop and records nothing, so
 the next start asks again. A start that fails quits too, once the user
@@ -115,36 +116,99 @@ dismisses the error.
 
 - The tray menu opens with a status line whose dot is green while Dagu
   runs, yellow while it starts or stops or its schedules are paused, gray
-  while it is stopped and red when it failed. A second line shows a
-  scheduler that is not active while Dagu runs, such as one on standby.
-  The menu has Open Dagu, Open in Browser, Pause or Resume Schedules, Stop
-  or Start Dagu, Open Data Folder, Show Logs, Check for Updates, Settings
-  and Quit Dagu Desktop. On macOS, the main actions have icons in the
-  colors of the menu.
-- Pause Schedules pauses the scheduler as the desktop user, with the
-  reason "Paused from Dagu Desktop" that the web UI shows: schedules start
-  no runs, while runs started by hand or by webhook still start. Resume
-  Schedules resumes it.
-- Stop Dagu stops admitting runs after a confirmation; runs in progress
-  keep running. Dagu stays stopped across logins and restarts until Start
-  Dagu.
-- Quit Dagu Desktop stops Dagu as Stop Dagu does and quits. Dagu stays
-  stopped, also across restarts of the service, until Dagu Desktop opens
-  again, by the user or at login, which starts it. A Dagu that Stop Dagu
-  stopped before stays stopped until Start Dagu. A logout, restart or
-  shutdown quits the app without stopping Dagu. Closing the window leaves
-  the app in the tray.
-- On macOS, the app lives in the menu bar, with no Dock tile and no entry
-  in the app switcher. Cmd+Q and a quit Apple Event, as from a script,
-  close every window and leave the app running.
-- While the background service is registered, the app starts at login,
-  hidden in the tray, so that the icon shows whenever Dagu runs in the
-  login session.
+  while it is stopped and red when it failed. While Dagu runs, a second
+  line says "Schedules are running" or "Schedules are paused", with a play
+  or pause icon, or names a scheduler that is not active, such as one on
+  standby. While the schedules are paused, the menu bar icon carries a
+  pause badge.
+  In the order of Docker Desktop's menu, it then has Open Dagu; Settings
+  and Troubleshoot (Show Logs, Open Data Folder); the runs below; Check
+  for Updates, Pause or Resume Schedules and Quit Dagu Desktop. Retry
+  shows only while the service keeps failing. On macOS, the main actions
+  have icons in the colors of the menu.
+- While Dagu runs, the tray menu lists the runs that need the user, each
+  list with its count in the tooltip: Waiting for Approval, and Failed Runs
+  with the latest run of each DAG whose latest run in the last 24 hours
+  failed. Clicking a run opens its page in the window.
+- A notification tells of each run that fails, waits for an approval, is
+  rejected, is aborted, partially succeeds or succeeds, and clicking it
+  opens the run. Settings → Notifications has a switch for each of these
+  statuses, all on at first. More than three new runs of one status share
+  one notification, which opens Dagu. The first notification, or Turn On
+  in the welcome panel or Settings → Notifications, asks the OS for
+  permission. Once the user answered, the same button opens the OS
+  settings of the app's notifications.
+- The notification of a run has the buttons Mute Workflow and, when the
+  run's DAG is in a workspace, Mute Workspace. A muted workflow or
+  workspace tells of no run, nor counts in a shared notification; the tray
+  lists its runs still. A mute says so in a notification: its Unmute
+  button undoes the mute at once, and a click on it opens Settings →
+  Notifications. There, the muted workflows and workspaces each have an
+  Unmute button. Each profile has its own mutes, and a button mutes in
+  the profile of its notification, also after a switch. The switches of
+  the statuses hold for every profile.
+- Pause Schedules and Resume Schedules in Settings and the tray share
+  one scheduler state. A pause keeps the service running and allows
+  manual and webhook runs. The web UI shows "Paused from Dagu Desktop".
+- Dagu runs whenever Dagu Desktop runs; the menu has no separate Stop.
+  Quit Dagu Desktop stops Dagu, which stops admitting runs while runs in
+  progress keep running, and quits. Dagu stays stopped, also across
+  restarts of the service, until Dagu Desktop opens again, by the user or
+  at login. Opening the app also starts a Dagu that the Stop of an
+  earlier version left stopped. A logout, restart or shutdown quits the
+  app without stopping Dagu. Closing the window leaves the app in the
+  tray.
+- On macOS, the menu bar icon stays available. While any window is open,
+  the app also appears in the Dock and the app switcher. Cmd+Q and a quit
+  Apple Event close every window and leave the app running in the menu bar.
+- Settings → Keyboard → Customize opens a bundled panel of the keyboard
+  shortcuts even while Dagu is starting. On macOS the Help menu and Cmd+/ also open it. Rebinding the
+  palette, navigation or reload updates open windows. On macOS Settings
+  and Keyboard Shortcuts can also be rebound. The app stores overrides
+  in `shortcuts.json` in the Desktop folder, separate from service settings.
+- Settings → Startup has two switches, both on by default. Launch at
+  login opens the app at sign-in. Start minimized keeps the window closed
+  on that launch when the desktop has a tray. The choice is remembered
+  when Launch at login is off. These preferences leave the background
+  service in effect.
+- Settings → Profile names the profile that Dagu runs, the profile of the
+  login shell or the separate one, with its config file, workflow folder
+  and data folder, each of which it copies or shows in the file manager.
+  "Use Shell Profile…" and "Use Separate Profile…" switch to the other one,
+  and while the separate profile runs, the menu offers "Use Shell
+  Profile…" too. The app checks the profile as on the first launch, and
+  its confirmation names the shell credentials it keeps in the keychain,
+  says when an administrator of the profile signs in once, and names the
+  MCP clients that may need setting up again. On confirmation it keeps
+  those credentials and restarts Dagu with the profile while runs in
+  progress keep running. When Dagu does not start with it, the app goes
+  back to the profile before and says why. Each profile keeps its desktop
+  user, browser password and kept credential names while the other one
+  runs.
 - The window acts as one Dagu user, the desktop user, and has no Sign out.
-  Open in Browser reaches the same server through its normal sign-in page.
+  Settings shows the web address for the normal browser sign-in page.
 - Without a tray, as on GNOME without an indicator extension, the app stays
   a normal window whose menu holds the same controls. With no icon to keep,
   its Quit only ends the app.
+
+### Language
+
+- The app's own text, which is the tray and its tooltip, the dialogs,
+  the panels, the startup page and the notifications, comes in the
+  languages of the web UI: English, Japanese, Simplified Chinese, German
+  and French.
+- The user picks the language at install: on every OS the welcome panel,
+  the first window of a new install, has a Display language row, as
+  Settings does. Until a pick, the app starts in the language of the OS,
+  else in English, and the Windows installer shows in the language of
+  Windows.
+- The web UI of the window starts in the app's language until the user
+  picks one there. A pick in the panels or in the web UI of the window
+  tells the other, and the app keeps it in its settings file and shows its
+  menus, open panels and later notifications in it at once. A browser
+  keeps its own choice.
+- Messages that Dagu or the OS writes, such as the cause of an error,
+  stay in their own language.
 
 ### Existing Dagu install
 
@@ -153,8 +217,8 @@ LaunchAgent, a Homebrew service, the Windows service or a `dagu start-all`
 in a terminal, Dagu Desktop does not start its own server and never
 starts, stops or updates the other one. When it cannot tell whether
 another Dagu owns the profile, it asks before using it, and offers a
-separate profile. The tray names it ("Run by
-launchd") and offers Open in Browser. A server opens in the window only
+separate profile. The tray shows the address of a verified server.
+A server opens in the window only
 when it opted in to the local transport. A later phase adds "Let Dagu
 Desktop run Dagu".
 
@@ -175,6 +239,11 @@ that the app sets up run the same copy.
   daily, downloads in the background, and offers "Restart to Update". Apt
   and yum installs update with the system; the app only says "Update with
   apt" or "Update with dnf".
+- An update downloaded in the background posts a notification. Its
+  Restart to Update button restarts with the update at once; a click on
+  it asks first, as Check for Updates does when it finds one. Settings →
+  Notifications has an Updates switch for it, on at first, where the app
+  updates itself.
 - The new app hands the service over to the new Dagu: scheduling pauses for
   a few seconds and admitted runs keep running. Until the handoff, the
   service keeps running the previous Dagu, also across restarts, since it
@@ -183,7 +252,10 @@ that the app sets up run the same copy.
   offers the previous release's installer if that release can still read
   the data.
 - The web UI's update banner and `dagu upgrade` point to the install's
-  owner ("Update from Dagu Desktop", "Update with apt").
+  owner ("Update from Dagu Desktop", "Update with apt"). In the Dagu
+  Desktop window, the banner has "Update now", which does what the menu's
+  update item does: it restarts with a downloaded update, or checks for
+  one and says what it found.
 
 ### Uninstall
 
@@ -198,9 +270,10 @@ All methods keep the data folder.
   AppImage has "Remove Dagu Desktop" in Settings, which also turns off
   lingering that Dagu Desktop turned on. Package removal runs as root and
   leaves lingering on; `loginctl disable-linger` turns it off.
-- macOS: Settings has "Remove Background Service". An app deleted without
-  it leaves the service running from its own bundle, listed in System
-  Settings under Login Items.
+- On macOS, choose Remove Dagu Desktop in Settings → Maintenance to
+  remove the login item and background service, then move the app to the
+  Trash. Reopening the app restores the service. Deleting
+  the app alone leaves its service running from its own bundle.
 
 ### Failures
 
@@ -209,9 +282,9 @@ All methods keep the data folder.
 | Dagu exits repeatedly | Restarts with backoff; after three failures in a minute, "Dagu keeps stopping" with Show Logs. |
 | Saved port taken | Window and scheduling keep working over the local socket; the tray names the port's holder and offers Retry and "Use another port". |
 | Scheduler on standby | The UI works; the tray names the active scheduler when known. |
-| Another server serves the profile | Opens it when it opted in, else offers Open in Browser. |
+| Another server serves the profile | Opens it when it opted in, else shows its address. |
 | Profile not eligible | Says why (for example "This profile is served at a fixed address") and keeps it on its existing service. |
-| Local transport unavailable | The window offers Open in Browser and says why, and shows Dagu once it answers again. |
+| Local transport unavailable | The tray explains the problem. The window shows Dagu once it answers again. |
 | Window cannot sign in | Dagu shows as running and the tray says why. With a tray, the window closes. Open Dagu asks an administrator to sign in once, or opens the browser when the profile uses basic authentication. |
 | Background items not allowed (macOS) | "Allow Dagu Desktop in Login Items", which opens System Settings. |
 | Run isolation unavailable (Windows) | Dagu does not start; the tray explains why. |
@@ -242,9 +315,10 @@ The app never runs Dagu as its own child, so closing the window or a crash
 of the app leaves scheduling alone. The host answers `start`, `stop` and
 `status` from the app over private IPC.
 
-A per-user `settings.json` holds the desired state, whether Quit set it,
-the desktop profile, the desktop user binding, the port, the coordinator
-choice and the active version, and no credential. It lives in the
+A per-user `settings.json` holds startup choices, the desired state and
+whether Quit set it, the desktop profile and user binding, the binding and
+kept credential names of each profile that ran before, the port,
+coordinator choice and active version. It holds no credential and lives in the
 per-user Desktop folder: `~/Library/Application Support/Dagu Desktop`,
 `~/.local/share/dagu-desktop` or `%LOCALAPPDATA%\Dagu Desktop`.
 
@@ -522,12 +596,14 @@ token to a server it has not identified through the OS.
   distinct `401`; the window then reloads the page, or, while the page
   holds unsaved edits, shows "Dagu restarted. Reload to continue." and
   keeps it.
-- **Policy:** pages may call only the commands of the adapter and of
-  downloads; the Content
+- **Policy:** pages may call only the commands of the adapter, of
+  downloads, of the language, of the update and, on macOS and Linux, of
+  MCP setup; the Content
   Security Policy limits every fetch to the window's own origin on that
   platform; external links
   open in the default browser after a native confirmation that names the
-  destination; DevTools are off in release builds. WebRTC and speculative
+  destination, which the user can turn off with Always Open or in
+  Settings; DevTools are off in release builds. WebRTC and speculative
   networking are turned off where the runtime has a supported setting, as
   defense in depth.
 - **Browser-only mode:** where the window cannot be used, such as an old
@@ -545,12 +621,13 @@ token to a server it has not identified through the OS.
   another store; it warns when they disagree with the desktop profile, so
   the CLI and the app always use the same store unless a flag says
   otherwise. Other binaries resolve as today.
-- **Import:** on the first start, the app runs the bundled `dagu` through
-  the login shell, as Spec 109 reads `PATH`, and records the resolved
-  absolute paths and the settings that decide eligibility. On Windows the
-  source is the user and system environment from the registry. Only
-  supported non-secret `DAGU_*` settings are kept, never values that carry
-  credentials; the welcome panel lists what was not carried over.
+- **Import:** on the first start, and when Settings switches to the
+  shell's profile, the app runs the bundled `dagu` through the login
+  shell, as Spec 109 reads `PATH`, and records the resolved absolute paths
+  and the settings that decide eligibility. On Windows the source is the
+  user and system environment from the registry. Only supported non-secret
+  `DAGU_*` settings are kept, never values that carry credentials; the
+  welcome panel lists what was not carried over.
 - **Environment:** the host removes inherited `DAGU_*` variables and passes
   only the desktop profile's settings and the credentials kept in the
   keychain. Other variables pass through to steps. On macOS and Linux it
@@ -573,7 +650,9 @@ token to a server it has not identified through the OS.
   creates the client's API key and writes the configuration for a stdio
   bridge, new in the desktop CLI, that relays MCP over the socket with
   that key, so the key never enters the WebView or goes to whatever holds
-  the port.
+  the port. Settings and the window's Connect an AI agent dialog start it;
+  the window learns only which clients the app knows, which of them ran
+  in the user's account, the name of each one's key, and the outcome.
 - **OAuth callbacks:** web-client OAuth apps on a server without
   `public_url` register a localhost callback. The server records the full
   callback URI and serves it on the main listener when it owns that
@@ -587,7 +666,7 @@ token to a server it has not identified through the OS.
   the OS attributes to that process.
 - **Startup decision** under the start-serialization lock: open a server
   of this profile that has the local transport; leave a verified server
-  without it alone and offer Open in Browser. When the profile shows
+  without it alone and show its address. When the profile shows
   another Dagu that cannot be verified, such as an older server without a
   discovery record, a held scheduler lock, a fresh entry in the service
   registry, or a known service definition (`installer.sh`, Homebrew, the
@@ -636,12 +715,12 @@ instruction.
 - `settings.json` records the active version, and the host runs the
   active version's copy, host and `dagu` together. Only the handoff changes
   it, so a restart before the handoff starts the previous Dagu.
-- **macOS:** the app copies the new service bundle and hands over
-  (unregister the old agent, register the new one), then removes the old
-  copy; when the new one fails to register, the old one is registered
-  again. The app bundle itself
-  is replaced by an atomic exchange; where that is unavailable or the
-  folder is not writable, the tray offers the DMG instead.
+- **macOS:** the app unregisters the old agent and waits for its host to
+  release the lock before registering the new copy. The old copy stays
+  available while approval is pending. If registration fails or the new
+  host does not answer, the app registers the old copy again. The app
+  bundle itself is replaced by an atomic exchange. Where that is
+  unavailable or the folder is not writable, the tray offers the DMG.
 - **Windows:** host and `dagu.exe` run from
   `%LOCALAPPDATA%\Dagu Desktop\versions\<version>`, so the installer
   replaces files nothing holds open. The new app, when it starts, copies
@@ -725,8 +804,8 @@ instruction.
 - **Windows:** per-user NSIS installers for x64 and arm64 with the WebView2
   bootstrapper, signed with Artifact Signing. The Inno Setup installer
   stays for the machine-wide service.
-- **Linux:** an x86_64 AppImage built on Ubuntu 22.04, and `.deb` and
-  `.rpm` built with nfpm. arm64 follows.
+- **Linux:** x86_64 and arm64 AppImages built on Ubuntu 22.04, and a
+  `.deb` and `.rpm` of each built with nfpm.
 - **macOS privacy grants:** `dagu computer` grants belong to the service
   bundle (macOS service check). The signed alpha confirms with grants given
   in System Settings that the prompts name the service and that the grants
@@ -740,7 +819,8 @@ instruction.
 - Release assets: `dagu-desktop_<version>_darwin_universal.dmg` and
   `.app.tar.gz` (the macOS updater payload),
   `dagu-desktop_<version>_windows_<amd64|arm64>-setup.exe`, and
-  `dagu-desktop_<version>_linux_amd64` `.AppImage`, `.deb` and `.rpm`.
+  `dagu-desktop_<version>_linux_<amd64|arm64>` `.AppImage`, `.deb` and
+  `.rpm`.
 - Source lives in `desktop/` (`src-tauri/`, `packaging/`, `splash/`). The
   binary is named `dagu-desktop` to avoid a clash with `dagu` on
   case-insensitive file systems.
@@ -771,6 +851,17 @@ instruction.
   endpoint every 10 seconds while open, and while Dagu runs also reads the
   scheduler pause state, one more local GET. It reads no run or DAG
   folders.
+- For the notifications, the app follows one event stream topic of the
+  latest changes of runs, which the server keeps in memory from the run
+  events it already reads each second. The topic reads no runs, and only a
+  change of a run's state sends it, at most once a second. The tray reads
+  the run activity once the stream opens, and again only after a change of
+  a run that it lists or that newly waits or failed, at most every 5
+  seconds. While no run changes, neither costs anything. A stream that
+  ends is opened again after 10 seconds. A change names the workspace of
+  its run, which the server reads from the labels it already holds; the
+  app reads its mutes from the settings file only for changes it tells
+  of.
 - On Linux, lingering keeps the user's systemd manager running with no
   session, a few megabytes of memory and no CPU while idle. The host and
   `start-all` keep running after logout as they do while the user is
@@ -816,8 +907,8 @@ instruction.
    check.
 2. Phase 1: macOS internal alpha, then a public preview on macOS, Windows
    and Linux, with the updater on from the first public build.
-3. Phase 2: "Let Dagu Desktop run Dagu", Linux arm64, native notifications
-   for failed runs, and the `dagu` CLI in the Linux repositories.
+3. Phase 2: "Let Dagu Desktop run Dagu", native notifications for failed
+   and waiting runs, and the `dagu` CLI in the Linux repositories.
 4. General availability: the docs recommend Dagu Desktop for workstations
    and the existing installers for servers.
 

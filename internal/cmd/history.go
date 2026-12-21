@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -102,6 +102,9 @@ func runHistory(ctx *Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	// JSON output includes status.ErrorText(), which requires full run statuses
+	// (including node errors) rather than daily index summaries.
+	opts.FullStatus = format == "json"
 
 	// Query DAG run history
 	statuses, err := ctx.Persistence.DAGRunRepository.ListStatuses(ctx, opts)

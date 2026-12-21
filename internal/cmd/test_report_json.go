@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -17,6 +17,8 @@ type jsonTestReport struct {
 	// UntestedDAGs names the DAG files that load and that no selected test
 	// file tests.
 	UntestedDAGs []string `json:"untested_dags,omitempty"`
+	// Coverage lists the DAG files with coverage gaps.
+	Coverage []jsonCoverage `json:"coverage,omitempty"`
 }
 
 type jsonTestCase struct {

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package auth
@@ -208,7 +208,7 @@ func Middleware(opts Options) func(next http.Handler) http.Handler {
 						Username:        "apikey:" + apiKey.Name,
 						Role:            apiKey.Role,
 						WorkspaceAccess: auth.CloneWorkspaceAccess(apiKey.WorkspaceAccess),
-						ProjectGrants:   slices.Clone(apiKey.ProjectGrants),
+						NamespaceGrants: slices.Clone(apiKey.NamespaceGrants),
 					}
 					ctx := auth.WithAPIKey(auth.WithUser(r.Context(), syntheticUser), apiKey)
 					next.ServeHTTP(w, r.WithContext(ctx))

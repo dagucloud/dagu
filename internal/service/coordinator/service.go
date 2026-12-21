@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -232,8 +232,8 @@ func (srv *Service) Stop(ctx context.Context) error {
 	srv.server.GracefulStop()
 	t.Stop()
 
-	// Listed until it accepts no call, so a project delete waits for a
-	// coordinator that may still take work for the project.
+	// Listed until it accepts no call, so a namespace delete waits for a
+	// coordinator that may still take work for the namespace.
 	if srv.registry != nil {
 		srv.registry.Unregister(ctx)
 		logger.Info(ctx, "Unregistered from service registry", tag.ServiceID(srv.instanceID))

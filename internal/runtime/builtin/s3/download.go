@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package s3
@@ -33,8 +33,9 @@ type DownloadResult struct {
 
 func (e *executorImpl) runDownload(ctx context.Context) error {
 	start := time.Now()
+	destPath := e.destPath
 
-	if err := os.MkdirAll(filepath.Dir(e.cfg.Destination), 0o755); err != nil { //nolint:gosec // a directory for the step's output keeps the usual mode
+	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil { //nolint:gosec // a directory for the step's output keeps the usual mode
 		return fmt.Errorf("%w: failed to create destination directory: %v", ErrDownloadFailed, err)
 	}
 
@@ -47,7 +48,7 @@ func (e *executorImpl) runDownload(ctx context.Context) error {
 	}
 	defer func() { _ = output.Body.Close() }()
 
-	tmpFile, err := os.CreateTemp(filepath.Dir(e.cfg.Destination), "."+filepath.Base(e.cfg.Destination)+".*")
+	tmpFile, err := os.CreateTemp(filepath.Dir(destPath), "."+filepath.Base(destPath)+".*")
 	if err != nil {
 		return fmt.Errorf("%w: failed to create temporary file: %v", ErrDownloadFailed, err)
 	}
@@ -63,7 +64,7 @@ func (e *executorImpl) runDownload(ctx context.Context) error {
 		return fmt.Errorf("%w: failed to close destination file: %v", ErrDownloadFailed, closeErr)
 	}
 
-	if err := fileutil.ReplaceFile(tmpPath, e.cfg.Destination); err != nil {
+	if err := fileutil.ReplaceFile(tmpPath, destPath); err != nil {
 		return fmt.Errorf("%w: failed to move file to destination: %v", ErrDownloadFailed, err)
 	}
 

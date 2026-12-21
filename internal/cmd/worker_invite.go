@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -54,9 +54,9 @@ const (
 )
 
 var (
-	errInvitePeerSettings  = errors.New("this host's peer settings cannot be used: run dagu worker --check here to see why")
-	errInvalidCoordinators = errors.New("worker.coordinators holds no valid host:port: fix it, or unset it to use the coordinators in the service registry")
-	errNoInviteCoordinator = errors.New("no coordinator found: set worker.coordinators to the coordinators' addresses, or run this on a host that shares their data directory")
+	errInvitePeerSettings   = errors.New("this host's peer settings cannot be used: run dagu worker --check here to see why")
+	errInvalidCoordinators  = errors.New("worker.coordinators holds no valid host:port: fix it, or unset it to use the coordinators in the service registry")
+	errNoDesktopCoordinator = errors.New("no coordinator found: Dagu Desktop is not running, or its coordinator is off; set coordinator.enabled to true and start it")
 )
 
 // connectionCodes are the codes of a call that did not reach a coordinator
@@ -202,7 +202,7 @@ func runWorkerInvite(ctx *Context, _ []string) error {
 
 	reports, err := coordinators.GetJoinReadiness(ctx)
 	if err != nil {
-		return errNoInviteCoordinator
+		return noInviteCoordinator(ctx)
 	}
 	notReady := 0
 	for _, report := range reports {
@@ -282,9 +282,21 @@ func newInviteClient(ctx *Context) (coordinator.Client, error) {
 	// same coordinators.
 	members, err := registry.GetServiceMembers(ctx, serviceregistry.ServiceNameCoordinator)
 	if err != nil || len(members) == 0 {
-		return nil, errNoInviteCoordinator
+		return nil, noInviteCoordinator(ctx)
 	}
 	return coordinator.New(&snapshotRegistry{ServiceRegistry: registry, members: members}, clientConfig), nil
+}
+
+// noInviteCoordinator says where no coordinator was found. For the service
+// registry it names the folder, since a shell without the service's
+// DAGU_HOME reads a different one than the coordinator writes. The desktop
+// CLI reads Dagu Desktop's discovery records instead.
+func noInviteCoordinator(ctx *Context) error {
+	if ctx.desktopCoordinator != nil {
+		return errNoDesktopCoordinator
+	}
+	return fmt.Errorf("no coordinator found in %s: run this as the coordinator's user with its DAGU_HOME, "+
+		"or set worker.coordinators and the coordinators' peer.token", ctx.Config.Paths.ServiceRegistryDir)
 }
 
 // snapshotRegistry lists the coordinators read once, so the create reaches

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package filenotify
@@ -25,7 +25,7 @@ func TestSharedRoutesEventsByPath(t *testing.T) {
 	shared := NewShared(backends.open)
 	weather, sim := shared.Watcher(), shared.Watcher()
 	t.Cleanup(func() { _ = weather.Close(); _ = sim.Close() })
-	weatherDir, simDir := filepath.Join("projects", "weather"), filepath.Join("projects", "sim")
+	weatherDir, simDir := filepath.Join("namespaces", "weather"), filepath.Join("namespaces", "sim")
 	require.NoError(t, weather.Add(weatherDir))
 	require.NoError(t, sim.Add(simDir))
 	require.Len(t, backends.opened, 1, "both share one underlying watcher")
@@ -356,7 +356,7 @@ func TestSharedRemovesFailedWatch(t *testing.T) {
 	assert.Equal(t, []string{"dags"}, backends.opened[0].removed())
 }
 
-// A watcher closes, as when its project is deleted, while another
+// A watcher closes, as when its namespace is deleted, while another
 // watcher's Add waits on a slow file system.
 func TestSharedClosesWhileAnAddWaits(t *testing.T) {
 	t.Parallel()
@@ -382,7 +382,7 @@ func TestSharedClosesWhileAnAddWaits(t *testing.T) {
 }
 
 // An Add that waits too long for another watcher's call to the underlying
-// watcher gives up, so its caller is not held by another project's stalled
+// watcher gives up, so its caller is not held by another namespace's stalled
 // file system.
 func TestSharedAddGivesUpWhileAnotherWaits(t *testing.T) {
 	t.Parallel()

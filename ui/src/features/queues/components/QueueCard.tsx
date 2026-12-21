@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { ChevronRight } from 'lucide-react';
@@ -113,7 +113,7 @@ function QueueCard({ queue, dag }: QueueCardProps) {
       )}
       {hidden > 0 && (
         <p className="text-xs text-muted-foreground">
-          {t('common.runsInOtherProjects', { count: hidden })}
+          {t('common.runsInOtherNamespaces', { count: hidden })}
         </p>
       )}
 

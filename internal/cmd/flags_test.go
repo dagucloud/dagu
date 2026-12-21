@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd_test
@@ -55,14 +55,14 @@ func TestHiddenHierarchyFlagsStillParse(t *testing.T) {
 	assert.Equal(t, "root-dag:root-run", rootRetry)
 }
 
-// Commands that take --dags also take --projects-dir, kept out of usage
-// while projects are off by default.
-func TestProjectsDirFlagHiddenFromUsage(t *testing.T) {
+// Commands that take --dags also take --namespaces-dir, kept out of usage
+// while namespaces are off by default.
+func TestNamespacesDirFlagHiddenFromUsage(t *testing.T) {
 	t.Parallel()
 
 	for _, command := range []*cobra.Command{cmd.Server(), cmd.Scheduler(), cmd.StartAll()} {
-		require.NotNil(t, command.Flags().Lookup("projects-dir"), command.Name())
-		assert.NotContains(t, command.UsageString(), "--projects-dir", command.Name())
+		require.NotNil(t, command.Flags().Lookup("namespaces-dir"), command.Name())
+		assert.NotContains(t, command.UsageString(), "--namespaces-dir", command.Name())
 	}
 }
 

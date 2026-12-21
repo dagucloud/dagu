@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store_test
@@ -286,34 +286,34 @@ func TestDispatchTaskStore_ExpiredRefusedOnEarlierClock(t *testing.T) {
 	require.Len(t, listed, 1, "an expired task is listed before its HoldUntil")
 }
 
-// ProjectTask finds a project's pending, held, and claimed tasks, its
+// NamespaceTask finds a namespace's pending, held, and claimed tasks, its
 // library runs' included, also those another coordinator queued, and names
 // the run each starts.
-func TestDispatchTaskStore_ProjectTask(t *testing.T) {
+func TestDispatchTaskStore_NamespaceTask(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	col := testutil.NewMemoryBackend().Collection("dispatch_tasks")
 	s := store.NewDispatchTaskStore(col, store.WithDispatchReservationTTL(time.Hour))
 	other := store.NewDispatchTaskStore(col, store.WithDispatchReservationTTL(time.Hour))
-	has := func(projectID string) bool {
+	has := func(namespaceID string) bool {
 		t.Helper()
-		found, err := s.ProjectTask(ctx, projectID)
+		found, err := s.NamespaceTask(ctx, namespaceID)
 		require.NoError(t, err)
 		return found != nil
 	}
 	require.False(t, has("ops"))
 
 	held := heldTask("held", time.Now().Add(time.Hour))
-	held.Project = dispatch.ProjectScope{ID: "ops", Library: true}
+	held.Namespace = dispatch.NamespaceScope{ID: "ops", Library: true}
 	require.NoError(t, other.Enqueue(ctx, held))
-	assert.True(t, has("ops"), "a held task of the project's library")
+	assert.True(t, has("ops"), "a held task of the namespace's library")
 	assert.False(t, has("billing"))
-	found, err := s.ProjectTask(ctx, "ops")
+	found, err := s.NamespaceTask(ctx, "ops")
 	require.NoError(t, err)
 	assert.Equal(t, held.DAGRunID, found.DAGRunID)
 	assert.Equal(t, held.Target, found.Target)
 
-	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "w", PollerID: "p", Labels: map[string]string{"type": "cpu"}, Projects: true})
+	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "w", PollerID: "p", Labels: map[string]string{"type": "cpu"}, Namespaces: true})
 	require.NoError(t, err)
 	require.NotNil(t, claimed)
 	assert.True(t, has("ops"), "a claimed task")

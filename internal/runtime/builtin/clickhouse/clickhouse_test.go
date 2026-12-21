@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package clickhouse
@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -302,9 +303,7 @@ func TestStatusErrorMasksBeforeTruncating(t *testing.T) {
 func TestTransportErrorIsMasked(t *testing.T) {
 	t.Parallel()
 
-	fs := newFakeServer(t, echoHandler)
-	url := fs.URL
-	fs.Close()
+	url := "http://" + nettest.RefusedAddr
 	_, stderr, err := runStep(context.Background(), t, map[string]any{
 		"url": url, "user": "u", "password": "hunter2-pw",
 		"params": map[string]any{"token": "param-secret-value"},
@@ -780,4 +779,50 @@ func TestCloseIsIdempotent(t *testing.T) {
 	c := exec.(*clickhouseExecutor)
 	require.NoError(t, c.Close())
 	require.NoError(t, c.Close())
+}
+
+// Kill before Run stops the step without sending any request.
+func TestKillBeforeRun(t *testing.T) {
+	t.Parallel()
+
+	fs := newFakeServer(t, echoHandler)
+	exec, err := newTestExecutor(context.Background(), map[string]any{"url": fs.URL}, "SELECT 1")
+	require.NoError(t, err)
+
+	require.NoError(t, exec.Kill(os.Interrupt))
+	assert.ErrorIs(t, exec.Run(context.Background()), context.Canceled)
+	assert.Empty(t, fs.all())
+}
+
+// A deadline of the parent context is reported as is, not as the expiry of
+// the timeout option, which is unset or longer.
+func TestParentDeadline(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		timeout int
+	}{
+		{name: "NoTimeout", timeout: 0},
+		{name: "LongerTimeout", timeout: 60},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			fs := newFakeServer(t, func(w http.ResponseWriter, r *http.Request, req request) {
+				if req.isKill() {
+					_, _ = w.Write([]byte("waiting\n"))
+					return
+				}
+				<-r.Context().Done()
+			})
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer cancel()
+
+			_, _, err := runStep(ctx, t, map[string]any{"url": fs.URL, "timeout": tc.timeout}, "SELECT sleep(3)")
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.NotContains(t, err.Error(), "timed out after")
+			assert.Len(t, fs.kills(), 1)
+		})
+	}
 }

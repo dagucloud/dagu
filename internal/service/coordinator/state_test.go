@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package coordinator
@@ -25,7 +25,7 @@ func TestHandlerStateRPCPutGetListDelete(t *testing.T) {
 		StateStore: store.NewDAGStateStore(testutil.NewMemoryBackend().Collection("dag_state")),
 	})
 	ctx := context.Background()
-	ref := &coordinatorv1.StateRef{Scope: string(dagrun.StateScopeDAG), Namespace: "daily-agent", Key: "cursor"}
+	ref := &coordinatorv1.StateRef{Scope: string(dagrun.StateScopeDAG), Store: "daily-agent", Key: "cursor"}
 
 	putResp, err := h.PutState(ctx, &coordinatorv1.PutStateRequest{
 		Ref:   ref,
@@ -49,7 +49,7 @@ func TestHandlerStateRPCPutGetListDelete(t *testing.T) {
 
 	listResp, err := h.ListState(ctx, &coordinatorv1.ListStateRequest{
 		Scope:     string(dagrun.StateScopeDAG),
-		Namespace: "daily-agent",
+		Store:     "daily-agent",
 		KeyPrefix: "cur",
 	})
 	require.NoError(t, err)
@@ -69,7 +69,7 @@ func TestHandlerStateRPCConflictAndMissingStore(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	ref := &coordinatorv1.StateRef{Scope: string(dagrun.StateScopeDAG), Namespace: "daily-agent", Key: "cursor"}
+	ref := &coordinatorv1.StateRef{Scope: string(dagrun.StateScopeDAG), Store: "daily-agent", Key: "cursor"}
 	h := NewHandler(HandlerConfig{
 		StateStore: store.NewDAGStateStore(testutil.NewMemoryBackend().Collection("dag_state")),
 	})

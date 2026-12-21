@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package value
@@ -220,6 +220,31 @@ func TestSubstituteCommands_Extended(t *testing.T) {
 			name:  "CommandWithTrailingNewlineRemoved",
 			input: "`echo -n hello`",
 			want:  "hello",
+		},
+		{
+			name:  "EscapedBacktickInsideCmd",
+			input: "`echo \\`hi\\``",
+			want:  "`hi`",
+		},
+		{
+			name:  "BackslashBeforeClose",
+			input: "`printf '%s' \\\\`",
+			want:  "\\",
+		},
+		{
+			name:  "EvenBackslashBeforeOpen",
+			input: "\\\\`echo hi`",
+			want:  "\\\\hi",
+		},
+		{
+			name:  "TripleBackslashBeforeOpen",
+			input: "\\\\\\`echo hi\\`",
+			want:  "\\\\\\`echo hi\\`",
+		},
+		{
+			name:  "UnclosedEscaped",
+			input: "`echo hi\\`",
+			want:  "`echo hi\\`",
 		},
 	}
 

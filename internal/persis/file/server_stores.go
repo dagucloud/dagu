@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package file
@@ -17,14 +17,14 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
 	filecalendar "github.com/dagucloud/dagu/v2/internal/persis/file/calendar"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	fileserviceregistry "github.com/dagucloud/dagu/v2/internal/persis/file/serviceregistry"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -32,27 +32,28 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/upgrade"
 )
 
-// ServerStores holds the stores that every project shares, kept in
-// paths.data_dir whether or not projects are on. A store that writes when
+// ServerStores holds the stores that every namespace shares, kept in
+// paths.data_dir whether or not namespaces are on. A store that writes when
 // it opens, such as one that needs the encryption key, opens on each call.
 type ServerStores struct {
 	ServiceRegistry serviceregistry.ServiceRegistry
-	// ProjectReleases records in this process's service registry entries
-	// the projects whose stores it has released.
-	ProjectReleases           serviceregistry.ProjectReleaseRecorder
+	// NamespaceReleases records in this process's service registry entries
+	// the namespaces whose stores it has released.
+	NamespaceReleases         serviceregistry.NamespaceReleaseRecorder
 	DispatchTaskStore         dispatch.DispatchTaskStore
 	WorkerHeartbeatStore      dispatch.WorkerHeartbeatStore
 	DAGRunLeaseStore          dispatch.DAGRunLeaseStore
+	LeaseReleases             dispatch.LeaseReleaseWatcher
 	ActiveDistributedRunStore dispatch.ActiveDistributedRunStore
 	SchedulerPauseStore       schedulerstate.PauseStore
-	// RestartBackoffStore holds the default project's restart backoff and
-	// gives every other project's.
+	// RestartBackoffStore holds the default namespace's restart backoff and
+	// gives every other namespace's.
 	RestartBackoffStore *store.RestartBackoffStore
 	// Calendars is the one source of business calendars for every
-	// project's DAGs.
+	// namespace's DAGs.
 	Calendars *spec.CalendarSource
 	// QueueStore holds the queues defined in config.yaml, which every
-	// project shares. It is nil while projects are off.
+	// namespace shares. It is nil while namespaces are off.
 	QueueStore *store.ServerQueueStore
 
 	cfg     *config.Config
@@ -60,13 +61,13 @@ type ServerStores struct {
 	pauses  *store.SchedulerPauseStore
 	owners  *filedag.Owners
 	// inPlace reads the registry's records of the files that run in place.
-	inPlace project.InPlaceRecords
+	inPlace namespace.InPlaceRecords
 
 	encryptorMu sync.Mutex
 	encryptor   *crypto.Encryptor
 }
 
-// NewServerStores opens the stores every project shares. It does not
+// NewServerStores opens the stores every namespace shares. It does not
 // access the filesystem.
 func NewServerStores(cfg *config.Config) *ServerStores {
 	backend := newServerBackend(cfg.Paths)
@@ -78,16 +79,16 @@ func NewServerStores(cfg *config.Config) *ServerStores {
 		workspacebundle.DefaultLimits(),
 	)
 	pauses := store.NewSchedulerPauseStore(backend.Collection(persis.CollectionSchedulerProcess))
-	projects := projectregistry.New(cfg.Paths.DataDir)
-	inPlace := projects.InPlace(cfg.Paths.ProjectsDir)
+	namespaces := namespaceregistry.New(cfg.Paths.DataDir)
+	inPlace := namespaces.InPlace(cfg.Paths.NamespacesDir)
 	var queues *store.ServerQueueStore
-	if cfg.ProjectsEnabled {
+	if cfg.NamespacesEnabled {
 		queues = store.NewServerQueueStore(backend.Collection(persis.CollectionQueue))
 	}
 	return &ServerStores{
-		QueueStore:      queues,
-		ServiceRegistry: registry,
-		ProjectReleases: registry,
+		QueueStore:        queues,
+		ServiceRegistry:   registry,
+		NamespaceReleases: registry,
 		DispatchTaskStore: store.NewDispatchTaskStore(
 			backend.Collection(persis.CollectionDispatchTasks),
 			store.WithDispatchAdmissionLiveness(leases, activeRuns),
@@ -95,6 +96,7 @@ func NewServerStores(cfg *config.Config) *ServerStores {
 		),
 		WorkerHeartbeatStore:      store.NewWorkerHeartbeatStore(backend.Collection(persis.CollectionWorkerHeartbeats)),
 		DAGRunLeaseStore:          leases,
+		LeaseReleases:             leaseReleaseWatcher{dir: backend.specs[persis.CollectionDAGRunLeases].dir},
 		ActiveDistributedRunStore: activeRuns,
 		SchedulerPauseStore:       pauses,
 		RestartBackoffStore:       store.NewRestartBackoffStore(backend.Collection(persis.CollectionSchedulerProcess)),
@@ -104,20 +106,20 @@ func NewServerStores(cfg *config.Config) *ServerStores {
 		pauses:                    pauses,
 		inPlace:                   inPlace,
 		owners: filedag.NewOwners(filedag.OwnerDirs{
-			DAGsDir:     cfg.Paths.DAGsDir,
-			ProjectsDir: cfg.Paths.ProjectsDir,
-			Library:     cfg.Paths.AltDAGsDir,
-		}, projects, inPlace),
+			DAGsDir:       cfg.Paths.DAGsDir,
+			NamespacesDir: cfg.Paths.NamespacesDir,
+			Library:       cfg.Paths.AltDAGsDir,
+		}, namespaces, inPlace),
 	}
 }
 
-// DAGOwners tells which project or library a DAG file belongs to, by the
-// paths and the project registry in effect.
+// DAGOwners tells which namespace or library a DAG file belongs to, by the
+// paths and the namespace registry in effect.
 func (s *ServerStores) DAGOwners() *filedag.Owners {
 	return s.owners
 }
 
-// Encryptor returns the encryptor of the server's key, which every project
+// Encryptor returns the encryptor of the server's key, which every namespace
 // encrypts its secrets with. It creates the key in paths.data_dir when
 // neither DAGU_ENCRYPTION_KEY nor that file holds one.
 func (s *ServerStores) Encryptor() (*crypto.Encryptor, error) {
@@ -149,9 +151,24 @@ func (s *ServerStores) UserStore() (*store.UserStore, error) {
 	return store.NewUserStore(s.backend.Collection(persis.CollectionUsers))
 }
 
+// UserLock returns the lock that serializes changes across the users of
+// builtin authentication, honored by every server sharing the data
+// directory.
+func (s *ServerStores) UserLock() persis.Lock {
+	return s.backend.Lock(persis.CollectionUsers)
+}
+
 // Users reads the users of builtin authentication once, creating nothing.
 func (s *ServerStores) Users(ctx context.Context) ([]*auth.User, error) {
 	return store.ListUsers(ctx, s.backend.Collection(persis.CollectionUsers))
+}
+
+// ConfiguredServiceAccountLock returns the lock under which a server applies
+// the service accounts of its configuration, honored by every server sharing
+// the data directory. Writes of single API keys never take it, so it can be
+// held across them.
+func (s *ServerStores) ConfiguredServiceAccountLock() persis.Lock {
+	return s.backend.Lock(persis.CollectionAPIKeys)
 }
 
 // APIKeyStore opens the API keys.
@@ -231,31 +248,56 @@ func (s *ServerStores) StoredConnectionStore() (connection.Store, error) {
 // ConnectionStore opens the store of OAuth apps, connections, their token
 // state, and their tool catalogs, encrypted with the server's key. It
 // creates the directories of the apps and the notification connection.
-// While projects are on, each project's connections are in its settings
-// directory, and a connection's owner is its project.
+// While namespaces are on, each namespace's connections are in its settings
+// directory, and a connection's owner is its namespace.
 func (s *ServerStores) ConnectionStore() (connection.Store, error) {
+	var st connection.Store
+	var err error
+	if s.cfg.NamespacesEnabled {
+		st, err = s.namespaceConnectionStore(namespaceregistry.New(s.cfg.Paths.DataDir))
+	} else {
+		st, err = s.serverConnectionStore()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return st, nil
+}
+
+// serverConnectionStore opens the store of the connections in
+// paths.data_dir.
+func (s *ServerStores) serverConnectionStore() (*store.ConnectionStore, error) {
 	enc, err := s.Encryptor()
 	if err != nil {
 		return nil, err
 	}
-	apps := s.backend.Collection(persis.CollectionOAuthApps)
-	server, err := NewConnectionStore(
-		apps,
+	return NewConnectionStore(
+		s.backend.Collection(persis.CollectionOAuthApps),
 		s.backend.Collection(persis.CollectionConnections),
 		s.backend.Collection(persis.CollectionConnectionTokens),
 		s.backend.Collection(persis.CollectionConnectionCatalogs),
 		s.backend.Lock(persis.CollectionConnections),
 		enc,
 	)
-	if err != nil || !s.cfg.ProjectsEnabled {
-		return server, err
+}
+
+// namespaceConnectionStore opens the store of the connections while namespaces
+// are on, with the namespaces that registry holds.
+func (s *ServerStores) namespaceConnectionStore(registry namespace.Registry) (*namespaceConnections, error) {
+	server, err := s.serverConnectionStore()
+	if err != nil {
+		return nil, err
 	}
-	return &projectConnections{
-		server:   server,
-		apps:     apps,
-		cfg:      s.cfg,
-		registry: projectregistry.New(s.cfg.Paths.DataDir),
-		enc:      enc,
-		projects: make(map[string]connection.Store),
+	enc, err := s.Encryptor()
+	if err != nil {
+		return nil, err
+	}
+	return &namespaceConnections{
+		server:     server,
+		apps:       s.backend.Collection(persis.CollectionOAuthApps),
+		cfg:        s.cfg,
+		registry:   registry,
+		enc:        enc,
+		namespaces: make(map[string]*store.ConnectionStore),
 	}, nil
 }

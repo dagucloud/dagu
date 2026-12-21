@@ -1,7 +1,7 @@
 working_dir: .
 labels: [workspace=ops]
 env:
-  - CLI: pi
+  - CLI: claude
 llm:
   connection: anthropic-main
   model: claude-sonnet-4-6
@@ -10,7 +10,6 @@ steps:
     run: echo executed > executed.txt
   - name: review
     action: harness.run
-    untrusted: true
     with:
       provider: ${CLI}
       prompt: Review the change.

@@ -27,7 +27,9 @@ CONFIG_DIR=$(SCRIPT_DIR)/config
 
 # Local build settings
 BIN_DIR=$(SCRIPT_DIR)/.local/bin
-BUILD_VERSION=$(shell git describe --tags)
+# The nearest release tag, without its v, as releases stamp it; the chart's
+# tags are left out.
+BUILD_VERSION=$(shell git describe --tags --match 'v[0-9]*' | sed 's/^v//')
 LDFLAGS=-X 'main.version=$(BUILD_VERSION)'
 # GO_BUILD_TAGS are the build tags of the binary. The conformance suite needs
 # the test hooks of CONFORMANCE_BUILD_TAGS, which releases leave out.
@@ -202,11 +204,18 @@ api: api-validate
 	@GOBIN=${LOCAL_BIN_DIR} go install ${PKG_oapi_codegen}
 	@${LOCAL_BIN_DIR}/oapi-codegen --config=${OAPI_CONFIG_FILE_V1} ${OAPI_SPEC_FILE_V1}
 
-# llms generates the AI-agent reference file.
+# llms generates the AI-agent index and full reference files.
 .PHONY: llms
 llms:
-	@printf '%b\n' "${COLOR_GREEN}Generating llms.txt...${COLOR_RESET}"
-	@go run ./internal/tools/llmsgen/cmd -source skills/dagu -source-prefix skills/dagu -output llms.txt
+	@printf '%b\n' "${COLOR_GREEN}Generating llms.txt and llms-full.txt...${COLOR_RESET}"
+	@go run ./internal/tools/llmsgen/cmd -source skills/dagu -source-prefix skills/dagu -output llms.txt -full-output llms-full.txt
+
+# schema generates the parts of the DAG schema and of the skill reference
+# that derive from the built-in agent CLIs.
+.PHONY: schema
+schema:
+	@printf '%b\n' "${COLOR_GREEN}Generating the CLI parts of dag.schema.json and steptypes.md...${COLOR_RESET}"
+	@go run ./internal/tools/schemagen/cmd -schema internal/cmn/schema/dag.schema.json -reference skills/dagu/references/steptypes.md
 
 # api-validate validates the OpenAPI specification.
 .PHONY: api-validate
@@ -301,7 +310,7 @@ addlicense:
 		-ignore "bin/*" \
 		-ignore "local/*" \
 		-ignore "docs/**" \
-		-ignore "**/examples/*" \
+		-ignore "**/examples/**" \
 		-ignore ".github/*" \
 		-ignore ".github/**/*" \
 		-ignore ".*" \
@@ -309,7 +318,7 @@ addlicense:
 		-ignore "**/*.yaml" \
 		-ignore "**/filenotify/*" \
 		-ignore "**/testdata/**" \
-		-c "Yota Hamada" \
+		-c "The Dagu Authors" \
 		-f scripts/header.txt \
 		.
 

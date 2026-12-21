@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -111,7 +111,7 @@ describe('postNodeEvents', () => {
       expect(results).toEqual([{ node: 'web01', ok: true }])
     );
     expect(postStream).toHaveBeenCalledWith(
-      '/api/v1/node-connection-tests?project=ops',
+      '/api/v1/node-connection-tests?namespace=ops',
       expect.objectContaining({ Accept: 'text/event-stream' }),
       '{"nodes":["web01","db01"]}',
       signal

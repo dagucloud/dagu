@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package cloudreport reports the health and DAG runs of a server with an
@@ -69,10 +69,10 @@ type Reporter struct {
 	monitoring  *Monitoring
 	// events is nil when reports carry no runs.
 	events *eventFeed
-	// projects is set while projects are on; reports then speak protocol 3.
-	projects  func() ([]Project, bool)
-	scheduler Scheduler
-	queues    Queues
+	// namespaces is set while namespaces are on; reports then speak protocol 4.
+	namespaces func() ([]Namespace, bool)
+	scheduler  Scheduler
+	queues     Queues
 	// workers is nil when reports leave distributed workers out.
 	workers Workers
 	// remote is nil when reports leave remote access out.
@@ -121,8 +121,8 @@ type Reporter struct {
 	// queueRead is the last read of the queues, which reports reuse for
 	// queuesEvery.
 	queueRead queueRead
-	// scheduleRead is the last read of every project's schedules, which
-	// reports reuse for projectSchedulesEvery.
+	// scheduleRead is the last read of every namespace's schedules, which
+	// reports reuse for namespaceSchedulesEvery.
 	scheduleRead scheduleRead
 	// cpuFrom is when the newest CPU sample the last accepted report
 	// averaged was taken, so the next one averages the samples after it;
@@ -151,9 +151,9 @@ type Reporter struct {
 // after a restart. When Dagu Console answers that the server's license
 // changed, refresh checks in for it, at most every five minutes.
 //
-// While projects are on, projects lists them, and false until they are
-// known: reports then speak protocol 3, read each project's run events, and
-// name each run's project. projects is nil while projects are off. A report
+// While namespaces are on, namespaces lists them, and false until they are
+// known: reports then speak protocol 4, read each namespace's run events, and
+// name each run's namespace. namespaces is nil while namespaces are off. A report
 // that Dagu Console refuses is logged once, and monitoring shows why until a
 // report is accepted.
 //
@@ -168,7 +168,7 @@ func Start(
 	credentials func() (license.CloudCredentials, bool),
 	registry serviceregistry.ServiceRegistry,
 	events Events,
-	projects func() ([]Project, bool),
+	namespaces func() ([]Namespace, bool),
 	scheduler Scheduler,
 	queues Queues,
 	workers Workers,
@@ -179,8 +179,8 @@ func Start(
 	refresh func(context.Context) error,
 ) *Reporter {
 	r := newReporter(credentials, registry, monitoring)
-	r.events = newEventFeed(events, projects)
-	r.projects = projects
+	r.events = newEventFeed(events, namespaces)
+	r.namespaces = namespaces
 	r.scheduler = scheduler
 	r.queues = queues
 	r.workers = workers
@@ -776,8 +776,8 @@ func (r *response) message() string {
 
 // protocol is the report protocol the server speaks.
 func (r *Reporter) protocol() int {
-	if r.projects != nil {
-		return projectsProtocolVersion
+	if r.namespaces != nil {
+		return namespacesProtocolVersion
 	}
 	return protocolVersion
 }
@@ -887,23 +887,23 @@ func gzipped(data []byte) (*bytes.Buffer, error) {
 }
 
 // readSchedules lists the scheduled DAGs for a report: those of state, as
-// read, while projects are off, and else those of every project, read at
-// most every projectSchedulesEvery. It returns nil while they cannot be
+// read, while namespaces are off, and else those of every namespace, read at
+// most every namespaceSchedulesEvery. It returns nil while they cannot be
 // read.
 func (r *Reporter) readSchedules(ctx context.Context, state *schedulerstate.State, read bool, now time.Time) ([]schedule, *int) {
-	if r.projects == nil {
+	if r.namespaces == nil {
 		if !read {
 			return nil, nil
 		}
 		schedules, total := schedulesOf(state, now)
 		return schedules, &total
 	}
-	if r.scheduleRead.at.IsZero() || now.Sub(r.scheduleRead.at) >= projectSchedulesEvery {
-		projects, ok := r.projects()
+	if r.scheduleRead.at.IsZero() || now.Sub(r.scheduleRead.at) >= namespaceSchedulesEvery {
+		namespaces, ok := r.namespaces()
 		if !ok {
 			return nil, nil
 		}
-		listed, ok := readProjectSchedules(ctx, projects, now)
+		listed, ok := readNamespaceSchedules(ctx, namespaces, now)
 		if !ok {
 			return nil, nil
 		}
@@ -923,7 +923,7 @@ func (r *Reporter) readQueues(ctx context.Context, now time.Time) ([]queueHealth
 	}
 	if r.queueRead.at.IsZero() || now.Sub(r.queueRead.at) >= queuesEvery {
 		queues := r.queues
-		queues.projects = r.projects
+		queues.namespaces = r.namespaces
 		read, ok := queues.read(ctx, now, r.queueRead.checks)
 		if !ok {
 			return nil, nil

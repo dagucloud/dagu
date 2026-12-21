@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package sse
@@ -41,8 +41,8 @@ const (
 	AppEventTypeScheduler  AppEventType = "scheduler.state.changed"
 	AppEventTypeWiki       AppEventType = "wiki.page.changed"
 
-	// AppEventTypeSharedQueue is a change of a queue that every project
-	// shares, which reaches the queue pages of every project.
+	// AppEventTypeSharedQueue is a change of a queue that every namespace
+	// shares, which reaches the queue pages of every namespace.
 	AppEventTypeSharedQueue AppEventType = "queue.shared.changed"
 )
 
@@ -825,22 +825,22 @@ type AppStreamService struct {
 	// when none could be opened; each directory watcher then opens its own,
 	// polling when that fails too.
 	mux *watchMux
-	// parent is the stream whose file watcher a project's stream shares;
+	// parent is the stream whose file watcher a namespace's stream shares;
 	// it is nil for the stream that owns mux.
 	parent *AppStreamService
-	// projects holds the project streams that share mux, which a reset of
+	// namespaces holds the namespace streams that share mux, which a reset of
 	// mux leaves behind too.
-	projectsMu sync.Mutex
-	projects   map[*AppStreamService]struct{}
+	namespacesMu sync.Mutex
+	namespaces   map[*AppStreamService]struct{}
 }
 
 type AppStreamConfig struct {
 	Paths config.PathsConfig
-	// Project holds the directories of the project whose scheduler state,
+	// Namespace holds the directories of the namespace whose scheduler state,
 	// queue, and suspend flags the stream watches.
-	Project config.ProjectPaths
-	// SharedQueueDir, when set, holds the queues that every project shares,
-	// which the stream watches as it watches the project's queue.
+	Namespace config.NamespacePaths
+	// SharedQueueDir, when set, holds the queues that every namespace shares,
+	// which the stream watches as it watches the namespace's queue.
 	SharedQueueDir string
 }
 
@@ -852,18 +852,18 @@ func NewAppStreamService(cfg AppStreamConfig) (*AppStreamService, error) {
 	return service.start(cfg)
 }
 
-// ForProject returns a stream of the directories of another project that
-// cfg names. It shares the file watcher of s, so watching a project costs
-// no file watcher of its own. It never makes the project's DAG or wiki
+// ForNamespace returns a stream of the directories of another namespace that
+// cfg names. It shares the file watcher of s, so watching a namespace costs
+// no file watcher of its own. It never makes the namespace's DAG or wiki
 // directory, and watches a missing one once it appears. Shutdown of the
 // returned stream leaves s running; Shutdown of s ends it.
-func (s *AppStreamService) ForProject(cfg AppStreamConfig) (*AppStreamService, error) {
+func (s *AppStreamService) ForNamespace(cfg AppStreamConfig) (*AppStreamService, error) {
 	service := newAppStream(s.ctx)
 	service.mux = s.mux
 	service.parent = s
-	s.projectsMu.Lock()
-	s.projects[service] = struct{}{}
-	s.projectsMu.Unlock()
+	s.namespacesMu.Lock()
+	s.namespaces[service] = struct{}{}
+	s.namespacesMu.Unlock()
 	return service.start(cfg)
 }
 
@@ -871,31 +871,31 @@ func newAppStream(parent context.Context) *AppStreamService {
 	ctx, cancel := context.WithCancel(parent)
 	hub := NewAppHub()
 	service := &AppStreamService{
-		hub:      hub,
-		ctx:      ctx,
-		cancel:   cancel,
-		projects: make(map[*AppStreamService]struct{}),
+		hub:        hub,
+		ctx:        ctx,
+		cancel:     cancel,
+		namespaces: make(map[*AppStreamService]struct{}),
 	}
 	service.coalescer = newAppEventCoalescer(appStreamDebounceInterval, hub.Publish)
 	return service
 }
 
-// resetAll tells the stream and the project streams that share its file
+// resetAll tells the stream and the namespace streams that share its file
 // watcher to read everything again.
 func (s *AppStreamService) resetAll(reason string) {
 	s.publishReset(reason)
-	s.projectsMu.Lock()
-	defer s.projectsMu.Unlock()
-	for project := range s.projects {
-		project.publishReset(reason)
+	s.namespacesMu.Lock()
+	defer s.namespacesMu.Unlock()
+	for namespace := range s.namespaces {
+		namespace.publishReset(reason)
 	}
 }
 
 // start watches the directories of cfg.
 func (s *AppStreamService) start(cfg AppStreamConfig) (*AppStreamService, error) {
 	service, ctx := s, s.ctx
-	// A project's stream never makes the project's DAG or wiki directory,
-	// which would bring back a missing project; it watches each once it
+	// A namespace's stream never makes the namespace's DAG or wiki directory,
+	// which would bring back a missing namespace; it watches each once it
 	// appears.
 	ownsDirs := s.parent == nil
 	primaryDAGRoot := ""
@@ -941,7 +941,7 @@ func (s *AppStreamService) start(cfg AppStreamConfig) (*AppStreamService, error)
 	if cfg.Paths.DataDir != "" {
 		// The scheduler state and the pause flag share one watcher while they
 		// share a directory.
-		for _, dir := range uniqueNonEmptyPaths(persisfile.ProjectSchedulerStateDir(cfg.Project), persisfile.SchedulerProcessDir(cfg.Paths)) {
+		for _, dir := range uniqueNonEmptyPaths(persisfile.NamespaceSchedulerStateDir(cfg.Namespace), persisfile.SchedulerProcessDir(cfg.Paths)) {
 			service.watchers = append(service.watchers, newDirectoryWatcher(
 				service.mux,
 				dir,
@@ -953,13 +953,13 @@ func (s *AppStreamService) start(cfg AppStreamConfig) (*AppStreamService, error)
 	}
 	service.watchers = append(service.watchers,
 		newWikiDirectoryWatcher(service.mux, cfg.Paths.WikiDir, ownsDirs, service.handleWikiPageEvent, service.publishReset),
-		newOneLevelDirectoryWatcher(service.mux, cfg.Project.QueueDir, true, service.handleQueueEvent, service.publishReset),
+		newOneLevelDirectoryWatcher(service.mux, cfg.Namespace.QueueDir, true, service.handleQueueEvent, service.publishReset),
 	)
-	for _, flagsDir := range uniqueNonEmptyPaths(cfg.Project.SuspendFlagsDir, cfg.Project.LegacySuspendFlagsDir) {
+	for _, flagsDir := range uniqueNonEmptyPaths(cfg.Namespace.SuspendFlagsDir, cfg.Namespace.LegacySuspendFlagsDir) {
 		service.watchers = append(service.watchers, newDirectoryWatcher(
 			service.mux,
 			flagsDir,
-			flagsDir == filepath.Clean(cfg.Project.SuspendFlagsDir),
+			flagsDir == filepath.Clean(cfg.Namespace.SuspendFlagsDir),
 			service.handleSuspendFlagEvent,
 			service.publishReset,
 		))
@@ -979,19 +979,19 @@ func (s *AppStreamService) start(cfg AppStreamConfig) (*AppStreamService, error)
 	return service, nil
 }
 
-// watchSharedQueues watches dir, which holds the queues that every project
+// watchSharedQueues watches dir, which holds the queues that every namespace
 // shares. A failure costs only the live updates of those queues.
 func (s *AppStreamService) watchSharedQueues(ctx context.Context, dir string) {
 	if dir == "" {
 		return
 	}
-	// A reset of this watch reads every queue again, in every project.
+	// A reset of this watch reads every queue again, in every namespace.
 	reset := func(reason string) {
 		s.coalescer.Enqueue(AppEvent{Type: AppEventTypeSharedQueue, Reason: reason})
 	}
 	watcher := newOneLevelDirectoryWatcher(s.mux, dir, false, s.handleSharedQueueEvent, reset)
 	if err := watcher.Start(ctx); err != nil {
-		logger.Warn(ctx, "Failed to watch the queues every project shares; open queue pages miss their changes until other changes refresh them",
+		logger.Warn(ctx, "Failed to watch the queues every namespace shares; open queue pages miss their changes until other changes refresh them",
 			tag.Dir(dir), tag.Error(err))
 		return
 	}
@@ -1019,12 +1019,12 @@ func (s *AppStreamService) Shutdown() {
 	s.stopOnce.Do(func() {
 		s.cancel()
 		if s.parent != nil {
-			s.parent.projectsMu.Lock()
-			delete(s.parent.projects, s)
-			s.parent.projectsMu.Unlock()
+			s.parent.namespacesMu.Lock()
+			delete(s.parent.namespaces, s)
+			s.parent.namespacesMu.Unlock()
 		}
 		// Closing the shared watcher first spares the directory watchers
-		// removing their watches one by one. A project's stream only
+		// removing their watches one by one. A namespace's stream only
 		// detaches from it.
 		if s.mux != nil && s.parent == nil {
 			s.mux.Close()
@@ -1128,7 +1128,7 @@ func (s *AppStreamService) handleSharedQueueEvent(_, relPath string, op fsnotify
 // queueOfFile returns the name of the queue whose line the file at relPath,
 // in a queue directory, changes. An item waits in its queue, and the
 // queue's index, written after each item that joins or leaves, puts it in
-// line. An admitted record holds a slot of a queue that every project
+// line. An admitted record holds a slot of a queue that every namespace
 // shares.
 func queueOfFile(relPath string) (string, bool) {
 	base := filepath.Base(relPath)

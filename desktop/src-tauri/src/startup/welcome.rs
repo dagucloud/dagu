@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The welcome panel of the first start (RFC 033 §First launch), a page of
@@ -14,16 +14,18 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
 
+use crate::i18n::{t, tf};
 use crate::service::{self, settings};
 use crate::window::Locator;
 
 const LABEL: &str = "welcome";
 const PAGE: &str = "welcome.html";
-const TITLE: &str = "Welcome to Dagu Desktop";
-const SIZE: (f64, f64) = (560.0, 640.0);
+const WIDTH: f64 = 560.0;
 
 /// What the first start found for the welcome panel.
 pub(crate) struct Welcome {
+    /// The ID of the profile whose shell the credentials come from.
+    pub(super) profile: String,
     /// The desktop user, as whom browsers sign in, when the app bound one.
     pub(super) username: Option<String>,
     /// Whether browsers sign in with the browser password that the keychain
@@ -55,6 +57,11 @@ pub(crate) struct View {
 
 /// Opens the welcome panel with what the first start found.
 pub(super) fn open(app: &AppHandle, welcome: Welcome) {
+    let height = if welcome.credentials.is_empty() && welcome.unsupported.is_empty() {
+        520.0
+    } else {
+        740.0
+    };
     match app.try_state::<Mutex<Welcome>>() {
         Some(state) => *state.lock().unwrap() = welcome,
         None => {
@@ -63,8 +70,9 @@ pub(super) fn open(app: &AppHandle, welcome: Welcome) {
     }
     let shown = crate::window::present(app.get_webview_window(LABEL), || {
         let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(PAGE.into()))
-            .title(TITLE)
-            .inner_size(SIZE.0, SIZE.1)
+            .title(t("welcome.title"))
+            .inner_size(WIDTH, height)
+            .prevent_overflow()
             .resizable(false)
             .center()
             .devtools(cfg!(debug_assertions))
@@ -76,6 +84,19 @@ pub(super) fn open(app: &AppHandle, welcome: Welcome) {
     });
     if let Err(err) = shown {
         eprintln!("Dagu Desktop: cannot open the welcome panel: {err}");
+    }
+}
+
+/// Closes the welcome panel, whose credentials are of a profile that no
+/// longer runs, and forgets them.
+pub(super) fn close(app: &AppHandle) {
+    if let Some(state) = app.try_state::<Mutex<Welcome>>() {
+        state.lock().unwrap().credentials.clear();
+    }
+    if let Some(window) = app.get_webview_window(LABEL)
+        && let Err(err) = window.close()
+    {
+        eprintln!("Dagu Desktop: cannot close the welcome panel: {err}");
     }
 }
 
@@ -93,8 +114,8 @@ pub(crate) async fn read_welcome(
     welcome: State<'_, Mutex<Welcome>>,
     locator: State<'_, Arc<Locator>>,
 ) -> Result<View, String> {
-    let desktop = service::desktop_folder()
-        .map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?;
+    let desktop =
+        service::desktop_folder().map_err(|err| tf("error.desktopFolder", &[("err", &err)]))?;
     let settings =
         settings::read(&service::settings_file(&desktop)).map_err(|err| err.to_string())?;
     let url = locator.report().ok().and_then(|report| report.url);
@@ -109,17 +130,25 @@ pub(crate) async fn keep_credentials(
     welcome: State<'_, Mutex<Welcome>>,
     names: Vec<String>,
 ) -> Result<(), String> {
-    let credentials: BTreeMap<String, String> = {
+    let (profile, credentials) = {
         let welcome = welcome.lock().unwrap();
-        names
+        let credentials: BTreeMap<String, String> = names
             .iter()
             .filter_map(|name| Some((name.clone(), welcome.credentials.get(name)?.clone())))
-            .collect()
+            .collect();
+        (welcome.profile.clone(), credentials)
     };
     if credentials.is_empty() {
-        return Err("Choose a credential to keep.".to_owned());
+        return Err(t("welcome.chooseCredential").to_owned());
     }
-    service::keep(credentials)?;
+    // The host keeps them only while their profile is the desktop profile.
+    service::keep(&profile, credentials).map_err(|err| {
+        if err == service::OTHER_PROFILE {
+            t("switch.otherProfile").to_owned()
+        } else {
+            err
+        }
+    })?;
     welcome
         .lock()
         .unwrap()
@@ -155,6 +184,7 @@ mod tests {
     #[test]
     fn view_holds_no_credential() {
         let welcome = Welcome {
+            profile: "profile-1".to_owned(),
             username: Some("alice".to_owned()),
             browser_password: true,
             credentials: BTreeMap::from([("DAGU_AUTH_TOKEN_SECRET".to_owned(), SECRET.to_owned())]),

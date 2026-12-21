@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package scheduler_test
@@ -17,7 +17,7 @@ import (
 )
 
 // The default profile that workspace ops names applies to a DAG labelled
-// with ops only while projects are off.
+// with ops only while namespaces are off.
 func TestDAGProfileResolverWorkspaceDefault(t *testing.T) {
 	t.Parallel()
 
@@ -37,9 +37,9 @@ func TestDAGProfileResolverWorkspaceDefault(t *testing.T) {
 	defaults.DefaultProfile = "prod"
 	require.NoError(t, profileStore.Create(ctx, defaults))
 
-	for projectsOn, want := range map[bool]string{false: "prod", true: ""} {
-		resolved, err := scheduler.NewDAGProfileResolver(settingsStore, profileStore, projectsOn).ResolveProfile(ctx, "example", "ops")
+	for namespacesOn, want := range map[bool]string{false: "prod", true: ""} {
+		resolved, err := scheduler.NewDAGProfileResolver(settingsStore, profileStore, namespacesOn).ResolveProfile(ctx, "example", "ops")
 		require.NoError(t, err)
-		assert.Equal(t, want, resolved, "projects on: %t", projectsOn)
+		assert.Equal(t, want, resolved, "namespaces on: %t", namespacesOn)
 	}
 }

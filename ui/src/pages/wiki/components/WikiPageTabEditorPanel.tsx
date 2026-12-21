@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useWikiPageTabContext } from '@/contexts/WikiPageTabContext';
@@ -135,7 +135,6 @@ function WikiPageTabEditorPanel({
         <WikiPageTabBar
           className="flex-1 min-w-0 border-b-0"
           onCloseTabWithUnsaved={handleCloseTabWithUnsaved}
-          onDeleteWikiPage={onDeleteWikiPage}
           onCloseAllTabs={handleCloseAllTabs}
           onCloseOtherTabs={handleCloseOtherTabs}
         />

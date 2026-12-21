@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package config
@@ -10,17 +10,17 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 )
 
-// CheckProjectDAGsDir returns an error wrapping project.ErrProtectedPath
-// that names each protected path that dir, the DAG directory of a project
+// CheckNamespaceDAGsDir returns an error wrapping namespace.ErrProtectedPath
+// that names each protected path that dir, the DAG directory of a namespace
 // other than the default one, would be or contain. The protected paths are
-// the paths that a paths setting other than paths.projects_dir names,
-// whether set or defaulted, the default project's wiki directory,
+// the paths that a paths setting other than paths.namespaces_dir names,
+// whether set or defaulted, the default namespace's wiki directory,
 // paths.base_config, and config.yaml, so removing the directory never
-// removes the files of the server, the library, or another project.
-func (c *Config) CheckProjectDAGsDir(dir string) error {
+// removes the files of the server, the library, or another namespace.
+func (c *Config) CheckNamespaceDAGsDir(dir string) error {
 	fs := newLookups()
 	located := locateDir(dir, fs)
 	var hits []string
@@ -43,7 +43,7 @@ func (c *Config) CheckProjectDAGsDir(dir string) error {
 	if len(hits) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%w %q: %s", project.ErrProtectedPath, dir, strings.Join(hits, ", "))
+	return fmt.Errorf("%w %q: %s", namespace.ErrProtectedPath, dir, strings.Join(hits, ", "))
 }
 
 func (c *Config) protectedPaths() []namedPath {
@@ -74,7 +74,7 @@ func (c *Config) protectedPaths() []namedPath {
 		{"paths.admin_logs_dir", p.AdminLogsDir},
 		{"paths.tools_dir", p.ToolsDir},
 		{"paths.executable", p.Executable},
-		{"the default project's wiki", p.WikiDir},
+		{"the default namespace's wiki", p.WikiDir},
 		{"paths.base_config", p.BaseConfig},
 	}
 	for _, file := range p.ConfigFilesUsed {

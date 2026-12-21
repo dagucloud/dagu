@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -228,6 +228,7 @@ func runStart(ctx *Context, args []string) error {
 		params          string
 		historicNoReuse bool
 		historicSlot    runSlot
+		historicDAG     *ir.DAG
 		nodeNames       []string
 	)
 
@@ -268,6 +269,7 @@ func runStart(ctx *Context, args []string) error {
 			return fmt.Errorf("failed to read DAG snapshot for dag-run %s: %w", fromRunID, err)
 		}
 
+		historicDAG = snapshot
 		params = status.Params
 		dag, err = ctx.restoreRunDAG(snapshot, status)
 		if err != nil {
@@ -373,7 +375,7 @@ func runStart(ctx *Context, args []string) error {
 		dates:           dates,
 		defaultSlot:     slot.isDefault,
 		profileName:     profileName,
-		definitionID:    dagDefinitionIDFromEnv(),
+		definitionID:    ctx.launch.definitionID,
 		noReuse:         noReuse,
 		recursiveOutput: recursiveOutput,
 		targetNodes:     targetNodes,
@@ -393,9 +395,9 @@ func runStart(ctx *Context, args []string) error {
 	if workerID == "local" {
 		definition := dag
 		if fromRunID != "" {
-			definition = serviceDefinition(ctx, dag)
+			definition = runDefinition(ctx, historicDAG)
 		}
-		if err := ctx.DAGRunMgr.CheckServiceRun(ctx, definition, dagRunID); err != nil {
+		if err := ctx.DAGRunMgr.CheckNewRun(ctx, definition, dagRunID); err != nil {
 			return err
 		}
 	}
@@ -500,7 +502,7 @@ func getDAGRunInfo(ctx *Context) (dagRunID, rootDAGRun, parentDAGRun string, isS
 // when --params-stdin is enabled. extraOpts join the load's options.
 func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool, extraOpts ...spec.LoadOption) (*ir.DAG, string, error) {
 	loadOpts := append([]spec.LoadOption(nil), extraOpts...)
-	if definitionID := dagDefinitionIDFromEnv(); definitionID != "" {
+	if definitionID := ctx.launch.definitionID; definitionID != "" {
 		loadOpts = append(loadOpts, spec.WithDefaultName(
 			fileutil.TrimYAMLFileExtension(filepath.Base(definitionID)),
 		))
@@ -572,12 +574,12 @@ func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool, extraOpts 
 	}
 
 	// The file is checked before a full load, which may evaluate its
-	// parameters. With projects off the check passes every file.
+	// parameters. With namespaces off the check passes every file.
 	checked := false
-	if !isSubDAGRun && ctx.Config.ProjectsEnabled {
+	if !isSubDAGRun && ctx.Config.NamespacesEnabled {
 		meta, err := ctx.loadDAGArg(args[0], spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
 		if err == nil {
-			if err := ctx.projectStores.CheckStart(ctx, meta.Location); err != nil {
+			if err := ctx.namespaceStores.CheckStart(ctx, meta.Location); err != nil {
 				return nil, "", err
 			}
 			checked = true
@@ -589,7 +591,7 @@ func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool, extraOpts 
 	}
 	// A child that dag.run started was resolved by its caller.
 	if !isSubDAGRun && !checked {
-		if err := ctx.projectStores.CheckStart(ctx, dag.Location); err != nil {
+		if err := ctx.namespaceStores.CheckStart(ctx, dag.Location); err != nil {
 			return nil, "", err
 		}
 	}
@@ -794,6 +796,7 @@ func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, 
 			QueuedRun:                queuedRun,
 			RunStateStore:            runState,
 			StateStore:               ctx.Persistence.StateStore,
+			Conversations:            ctx.Persistence.DAGRunRepository.Conversations(),
 			MaterializationStore:     as.MaterializationStore,
 			NoReuse:                  opts.noReuse,
 			SecretStore:              as.SecretStore,
@@ -819,9 +822,9 @@ func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, 
 			Dates:                    opts.dates,
 			DefaultSlot:              opts.defaultSlot,
 			ArtifactDir:              artifactDir,
-			SkillsDir:                ctx.projectSkillsDir(),
-			DAGRunLogDir:             ctx.projectPaths().LogDir,
-			DAGRunArtifactDir:        ctx.projectPaths().ArtifactDir,
+			SkillsDir:                ctx.namespaceSkillsDir(),
+			DAGRunLogDir:             ctx.namespacePaths().LogDir,
+			DAGRunArtifactDir:        ctx.namespacePaths().ArtifactDir,
 			ExpandSubRuns:            opts.recursiveOutput,
 		}),
 	)
@@ -911,7 +914,7 @@ func dispatchToCoordinatorAndWait(ctx *Context, d *ir.DAG, dagRunID string, opts
 	)
 
 	taskOpts := []executor.TaskOption{
-		executor.WithBaseConfig(executor.ResolveBaseConfig(d.BaseConfigData, ctx.projectBaseConfigFile()), d.BaseConfigWorkspace),
+		executor.WithBaseConfig(executor.ResolveBaseConfig(d.BaseConfigData, ctx.namespaceBaseConfigFile()), d.BaseConfigWorkspace),
 	}
 	if len(d.WorkerSelector) > 0 {
 		taskOpts = append(taskOpts, executor.WithWorkerSelector(d.WorkerSelector))

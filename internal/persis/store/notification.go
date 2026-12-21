@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package store
@@ -23,7 +23,7 @@ var (
 
 const notificationGlobalRouteSetID = "routes/global"
 
-// NotificationStore persists a project's DAG routes and route sets in a
+// NotificationStore persists a namespace's DAG routes and route sets in a
 // collection, and reaches the server-wide channels and notification settings
 // through a notification.ChannelStore.
 type NotificationStore struct {
@@ -53,7 +53,7 @@ func NewNotificationStore(
 }
 
 // NotificationChannelStore persists the notification channels and
-// notification settings that every project shares in a collection.
+// notification settings that every namespace shares in a collection.
 type NotificationChannelStore struct {
 	recordHelper
 	notificationCodec

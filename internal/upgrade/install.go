@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package upgrade
@@ -101,18 +101,26 @@ func extractArchive(ctx context.Context, archivePath, destDir string) error {
 		return fmt.Errorf("archive format does not support extraction")
 	}
 
+	// Writing through root rejects entry names that are absolute or escape
+	// destDir.
+	root, err := os.OpenRoot(destDir)
+	if err != nil {
+		return fmt.Errorf("failed to open destination directory: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+
 	err = extractor.Extract(ctx, srcFile, func(_ context.Context, f archives.FileInfo) error {
 		if f.IsDir() {
 			return nil
 		}
 
-		name := filepath.Clean(f.NameInArchive)
-		if strings.HasPrefix(name, "..") {
-			return fmt.Errorf("invalid path in archive: %s", f.NameInArchive)
+		// A release archive holds only directories and regular files. Any
+		// other entry would otherwise be written as an empty regular file.
+		if !f.Mode().IsRegular() || f.LinkTarget != "" {
+			return fmt.Errorf("unsupported non-regular entry in archive: %s", f.NameInArchive)
 		}
 
-		targetPath := filepath.Join(destDir, name)
-		if err := os.MkdirAll(filepath.Dir(targetPath), 0750); err != nil {
+		if err := root.MkdirAll(filepath.Dir(f.NameInArchive), 0o750); err != nil {
 			return err
 		}
 
@@ -121,7 +129,7 @@ func extractArchive(ctx context.Context, archivePath, destDir string) error {
 			return err
 		}
 
-		dst, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, f.Mode()) //nolint:gosec // targetPath is constructed from destDir which is a temp directory
+		dst, err := root.OpenFile(f.NameInArchive, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, f.Mode().Perm())
 		if err != nil {
 			_ = src.Close()
 			return err
@@ -129,8 +137,11 @@ func extractArchive(ctx context.Context, archivePath, destDir string) error {
 
 		_, copyErr := io.Copy(dst, src)
 		_ = src.Close()
-		_ = dst.Close()
-		return copyErr
+		closeErr := dst.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		return closeErr
 	})
 
 	return err
@@ -272,10 +283,13 @@ func copyFile(src, dst string) error {
 	if err != nil {
 		return fmt.Errorf("failed to create destination file: %w", err)
 	}
-	defer func() { _ = dstFile.Close() }()
 
 	if _, err := io.Copy(dstFile, srcFile); err != nil {
+		_ = dstFile.Close()
 		return fmt.Errorf("failed to copy file: %w", err)
+	}
+	if err := dstFile.Close(); err != nil {
+		return fmt.Errorf("failed to close destination file: %w", err)
 	}
 
 	return nil

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package dispatch
@@ -10,7 +10,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
@@ -48,13 +47,10 @@ type DispatchTaskClaim struct {
 	// ConnectionConsumers are the connection consumers the worker runs. It
 	// claims only a task whose consumers it all runs.
 	ConnectionConsumers []string
-	// Projects is set for a worker that runs the tasks of every project.
-	// Without it, the worker claims only tasks of the default project's own
+	// Namespaces is set for a worker that runs the tasks of every namespace.
+	// Without it, the worker claims only tasks of the default namespace's own
 	// DAGs.
-	Projects bool
-	// SandboxMode is the worker's sandbox.mode, or empty when it sets none.
-	// Only a worker with a mode claims a task that needs a sandbox.
-	SandboxMode string
+	Namespaces bool
 }
 
 // ClaimedDispatchTask is a shared pending task that has been claimed by a
@@ -77,9 +73,9 @@ type DispatchAdmissionRequest struct {
 	AttemptID             string
 	DAGRun                ir.DAGRunRef
 	StaleThreshold        time.Duration
-	// Project is the project whose queue QueueName names. Queues of the
-	// same name in two projects are counted apart.
-	Project ProjectScope
+	// Namespace is the namespace whose queue QueueName names. Queues of the
+	// same name in two namespaces are counted apart.
+	Namespace NamespaceScope
 }
 
 // DispatchAdmissionRejectReason identifies why a reservation was not granted.
@@ -128,17 +124,17 @@ type DispatchTaskStore interface {
 	// CountOutstandingByQueue counts the pending and claimed tasks of
 	// scope's runs in the queue queueName, or in every queue when it is
 	// empty.
-	CountOutstandingByQueue(ctx context.Context, scope ProjectScope, queueName string, claimTimeout time.Duration) (int, error)
+	CountOutstandingByQueue(ctx context.Context, scope NamespaceScope, queueName string, claimTimeout time.Duration) (int, error)
 	HasOutstandingAttempt(ctx context.Context, attemptKey string, claimTimeout time.Duration) (bool, error)
 	// HasOutstandingAttemptUncached is HasOutstandingAttempt read from the
 	// shared records, so it sees tasks other coordinators queued since the
 	// store last reconciled its cache.
 	HasOutstandingAttemptUncached(ctx context.Context, attemptKey string) (bool, error)
-	// ProjectTask returns a pending, held, or claimed task that starts or
-	// retries a run of the project with the given ID, or of its library
+	// NamespaceTask returns a pending, held, or claimed task that starts or
+	// retries a run of the namespace with the given ID, or of its library
 	// DAGs, including tasks other coordinators queued since the store last
 	// reconciled its cache. It returns nil when there is none.
-	ProjectTask(ctx context.Context, projectID string) (*DispatchTask, error)
+	NamespaceTask(ctx context.Context, namespaceID string) (*DispatchTask, error)
 	// ListExpiredHeld returns the pending tasks whose HoldUntil has passed at
 	// now. They are no longer claimable; the coordinator fails their runs and
 	// removes them with DeletePending.
@@ -160,6 +156,10 @@ type DispatchTaskStore interface {
 	// DeletePending removes the pending task of an attempt, if any. A task
 	// already claimed is left alone.
 	DeletePending(ctx context.Context, attemptKey string) error
+	// NotifyLeaseRelease tells the store that a run's lease was removed, so
+	// its next read sees the tasks other coordinators claimed or finished
+	// since the store last reconciled its cache.
+	NotifyLeaseRelease()
 }
 
 // WorkerHeartbeatRecord is the shared presence record for a worker.
@@ -180,12 +180,10 @@ type WorkerHeartbeatRecord struct {
 	ConnectionTokens bool `json:"connectionTokens,omitempty"`
 	// ConnectionConsumers are the connection consumers the worker runs.
 	ConnectionConsumers []string `json:"connectionConsumers,omitempty"`
-	// Projects is set for a worker that runs the tasks of every project.
-	Projects bool `json:"projects,omitempty"`
-	// SandboxMode is the worker's sandbox.mode, empty when it sets none or
-	// reports none; nil when a coordinator predating the mode wrote the
-	// record.
-	SandboxMode *string `json:"sandboxMode,omitempty"`
+	// Namespaces is set for a worker that runs the tasks of every namespace.
+	// The keys of namespaces in these records keep their old name, project,
+	// so releases on either side of the rename read each other's records.
+	Namespaces bool `json:"projects,omitempty"`
 	// Connection is how the heartbeat reached the coordinator; empty when
 	// a coordinator that predates it wrote the record.
 	Connection WorkerConnection `json:"connection,omitempty"`
@@ -269,8 +267,8 @@ type RunningTask struct {
 	ParentDAGRunName string `json:"parentDagRunName,omitempty"`
 	ParentDAGRunID   string `json:"parentDagRunId,omitempty"`
 	AttemptKey       string `json:"attemptKey,omitempty"`
-	// Project is the project whose run the task runs.
-	Project ProjectScope `json:"project,omitzero"`
+	// Namespace is the namespace whose run the task runs.
+	Namespace NamespaceScope `json:"project,omitzero"`
 }
 
 // LastHeartbeatTime returns the last heartbeat as a time.
@@ -309,26 +307,6 @@ func RunsConnectionConsumers(have, need []string) bool {
 	return true
 }
 
-// MeetsSandboxNeed reports whether a worker with the sandbox mode mode runs
-// a task that needs, or does not need, a sandbox. Both modes count: off is
-// the administrator's choice for that worker. A worker without a mode runs
-// no task that needs one.
-func MeetsSandboxNeed(mode string, needsSandbox bool) bool {
-	switch config.SandboxMode(mode) {
-	case config.SandboxModeUser, config.SandboxModeOff:
-		return true
-	default:
-		return !needsSandbox
-	}
-}
-
-// RunsSandboxNeed reports whether the worker of the record may run a task
-// that needs, or does not need, a sandbox. A record that a coordinator
-// predating the sandbox mode wrote does not say, and counts as one that may.
-func (r WorkerHeartbeatRecord) RunsSandboxNeed(needsSandbox bool) bool {
-	return r.SandboxMode == nil || MeetsSandboxNeed(*r.SandboxMode, needsSandbox)
-}
-
 // WorkerHeartbeatStore persists shared worker presence across coordinators.
 type WorkerHeartbeatStore interface {
 	Upsert(ctx context.Context, record WorkerHeartbeatRecord) error
@@ -358,8 +336,8 @@ type DAGRunLease struct {
 	StopRequested   bool  `json:"stopRequested,omitempty"`
 	ClaimedAt       int64 `json:"claimedAt"`
 	LastHeartbeatAt int64 `json:"lastHeartbeatAt"`
-	// Project is the project whose run the claim runs.
-	Project ProjectScope `json:"project,omitzero"`
+	// Namespace is the namespace whose run the claim runs.
+	Namespace NamespaceScope `json:"project,omitzero"`
 }
 
 // MatchesClaim reports whether the lease identifies the worker claim.
@@ -399,6 +377,16 @@ type DAGRunLeaseStore interface {
 	RequestStop(ctx context.Context, attemptKey, certificateID string) (bool, error)
 }
 
+// LeaseReleaseWatcher reports the removal of run leases, including those
+// another process removes.
+type LeaseReleaseWatcher interface {
+	// WatchReleases calls onRelease after a lease is removed, until ctx ends
+	// or the returned stop function is called. Several removals may share
+	// one call, and a removal may go unreported, so a caller must not rely
+	// on the calls alone.
+	WatchReleases(ctx context.Context, onRelease func()) (stop func(), err error)
+}
+
 // ActiveDistributedRun is the durable active-set record for a remote attempt.
 type ActiveDistributedRun struct {
 	AttemptKey string       `json:"attemptKey"`
@@ -408,8 +396,8 @@ type ActiveDistributedRun struct {
 	WorkerID   string       `json:"workerId"`
 	Status     ir.Status    `json:"status"`
 	UpdatedAt  int64        `json:"updatedAt"`
-	// Project is the project whose run the attempt runs.
-	Project ProjectScope `json:"project,omitzero"`
+	// Namespace is the namespace whose run the attempt runs.
+	Namespace NamespaceScope `json:"project,omitzero"`
 }
 
 // ActiveDistributedRunStore persists the coordinator-owned active distributed

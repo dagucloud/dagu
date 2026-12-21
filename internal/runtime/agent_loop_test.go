@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime_test
@@ -260,6 +260,20 @@ func (m *fakeModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// serveFakeModel starts model and returns its base URL. Only chat requests
+// under a path unique to model reach it: a port freed by a closed server can
+// be bound again at once, and a request that a client of another test sends
+// to it must not consume a turn of this script.
+func serveFakeModel(t *testing.T, model *fakeModel) string {
+	t.Helper()
+	prefix := "/" + uuid.NewString()
+	mux := http.NewServeMux()
+	mux.Handle("POST "+prefix+"/chat/completions", model)
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	return server.URL + prefix
+}
+
 // agentHelper runs an agent DAG end to end against a scripted model.
 type agentHelper struct {
 	test.Helper
@@ -301,9 +315,8 @@ func setupAgentModels(
 	models := append([]*fakeModel{primary}, fallbacks...)
 	formattedYAML := yamlTemplate
 	for _, model := range models {
-		server := httptest.NewServer(model)
-		t.Cleanup(server.Close)
-		formattedYAML = strings.Replace(formattedYAML, agentModelURLPlaceholder, server.URL, 1)
+		formattedYAML = strings.Replace(
+			formattedYAML, agentModelURLPlaceholder, serveFakeModel(t, model), 1)
 	}
 
 	th := test.Setup(t)
@@ -1266,11 +1279,8 @@ func resumeAgentWith(
 	t.Helper()
 
 	model := &fakeModel{turns: turns}
-	server := httptest.NewServer(model)
-	t.Cleanup(server.Close)
-
 	dag, err := spec.LoadYAML(prev.Context, []byte(strings.Replace(
-		yamlTemplate, agentModelURLPlaceholder, server.URL, 1)))
+		yamlTemplate, agentModelURLPlaceholder, serveFakeModel(t, model), 1)))
 	require.NoError(t, err)
 	dag.WorkingDir = t.TempDir()
 
@@ -1680,6 +1690,81 @@ func TestAgentLoop_MasksRunSecretBeforeLimit(t *testing.T) {
 	require.Len(t, observations, 1)
 	assert.Contains(t, observations[0], "*******")
 	assert.NotContains(t, observations[0], agentRunSecretValue[:10])
+}
+
+// A question that holds a secret of the run is shown to a person and kept
+// in the run status, so it is masked there, in the agent state, and in the
+// tool-call arguments of the saved transcript. Masked questions can read the
+// same, so its answer is not kept and asking it again asks a person again.
+func TestAgentLoop_MasksSecretInQuestionAndAnswer(t *testing.T) {
+	t.Parallel()
+
+	ch := setupAgent(t, fmt.Sprintf(agentRunSecretDAG, 0),
+		turn{tool: agentloop.AskUserTool, args: map[string]any{
+			"question": "Is " + agentRunSecretValue + " right?"}},
+	)
+	ch.secrets = []string{"API_TOKEN=" + agentRunSecretValue}
+	require.Equal(t, ir.Waiting, ch.run(t))
+
+	ask := ch.node(t, ir.AskUserStepName).NodeData()
+	assert.Equal(t, "Is ******* right?", ask.Step.HumanTask.Prompt)
+	agent := ch.node(t, ir.AgentStepName)
+	saved, err := json.Marshal(agent.GetChatMessages())
+	require.NoError(t, err)
+	assert.NotContains(t, string(saved), agentRunSecretValue)
+	assert.NotContains(t, string(agent.State().AgentState), agentRunSecretValue)
+
+	restored := roundTripNodes(t, ch, func(node *ir.Node) {
+		if node.Step.Name == ir.AskUserStepName {
+			node.Status = ir.NodeSucceeded
+			node.HumanTaskInput = json.RawMessage(`{"answer":"yes, ` + agentRunSecretValue + `"}`)
+		}
+	})
+	resumed := resumeAgentWith(t, ch, fmt.Sprintf(agentRunSecretDAG, 0), restored,
+		turn{tool: agentloop.AskUserTool, args: map[string]any{
+			"question": "Is " + agentRunSecretValue + " right?"}},
+	)
+	require.Equal(t, ir.Waiting, resumed.status)
+	observations := resumed.model.observations()
+	require.Len(t, observations, 1)
+	assert.Contains(t, observations[0], "answer: yes, *******")
+	assert.NotContains(t, string(resumed.agentState), agentRunSecretValue)
+	assert.NotContains(t, string(resumed.agentState), "yes, *******",
+		"the answer to a masked question is not kept for reuse")
+}
+
+// The output limit of a child run summary falls inside a secret. A cut
+// before masking would leave a part of the value that the masker no longer
+// matches.
+func TestChildRunSummaryMasksBeforeLimit(t *testing.T) {
+	t.Parallel()
+
+	store := memstore.New()
+	root := ir.NewDAGRunRef("root", "root-run")
+	attempt, err := store.BeginAttempt(context.Background(), runstate.BeginAttemptRequest{
+		DAG:        &ir.DAG{Name: "child"},
+		RunID:      "child-run",
+		RootDAGRun: root,
+	})
+	require.NoError(t, err)
+
+	vars := &collections.SyncMap{}
+	vars.Store("out", "out="+strings.Repeat("a", 1990)+agentRunSecretValue)
+	require.NoError(t, attempt.RecordStatus(context.Background(), ir.DAGRunStatus{
+		Name: "child", DAGRunID: "child-run", Status: ir.Succeeded,
+		Nodes: []*ir.Node{{
+			Step:            ir.Step{Name: "s1"},
+			Status:          ir.NodeSucceeded,
+			OutputVariables: vars,
+		}},
+	}))
+
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "root"}, "root-run", "root.log",
+		runctx.WithRootDAGRun(root), runctx.WithRunStateStore(store),
+		runtime.WithSecrets([]string{"API_TOKEN=" + agentRunSecretValue}))
+	summary := runtime.ChildRunSummary(ctx, "child-run", false)
+	assert.Contains(t, summary, "*******")
+	assert.NotContains(t, summary, agentRunSecretValue[:10])
 }
 
 // fixedStepSecret gives its value to each step that fetches a secret.

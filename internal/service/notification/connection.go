@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package notification
@@ -214,7 +214,10 @@ func plainTextTarget(target notificationmodel.Target) notificationmodel.Target {
 func connectionTitle(event chatbridge.NotificationEvent) string {
 	change := event.Connection
 	subject := "Connection " + connectionNames(change.Connections)
-	if change.AppID != "" {
+	switch {
+	case change.SharedKey:
+		subject = "Shared key " + change.AppName
+	case change.AppID != "":
 		subject = "OAuth app " + change.AppName
 	}
 	if event.Type == eventstore.TypeConnectionRestored {
@@ -229,6 +232,10 @@ func connectionText(event chatbridge.NotificationEvent, links runLinks) string {
 	restored := event.Type == eventstore.TypeConnectionRestored
 	var b strings.Builder
 	switch {
+	case change.SharedKey && restored:
+		fmt.Fprintf(&b, "Shared key %q has a new key. Its connections send it from their next request: %s.", change.AppName, connectionNames(change.Connections))
+	case change.SharedKey:
+		fmt.Fprintf(&b, "Shared key %q: Key rejected. The model steps of its connections fail until an admin rotates the key: %s.", change.AppName, connectionNames(change.Connections))
 	case change.AppID != "" && restored:
 		fmt.Fprintf(&b, "OAuth app %q has a new client ID or secret. Its connections try it on their next token request: %s.", change.AppName, connectionNames(change.Connections))
 	case change.AppID != "":
@@ -255,10 +262,16 @@ func connectionText(event chatbridge.NotificationEvent, links runLinks) string {
 
 // connectionAction says where to fix a connection or app that needs
 // attention: its page under a usable public URL, or else the Connections
-// page and the CLI command. A rejected model key is rotated, not
-// reconnected.
+// page and the CLI command. A rejected model key, own or shared, is rotated,
+// not reconnected.
 func connectionAction(change *eventstore.ConnectionChange, links runLinks) string {
 	base := normalizeNotificationPublicURL(links.publicURL)
+	if change.SharedKey {
+		if base == "" {
+			return "Rotate the key on the Connections page."
+		}
+		return "Rotate the key: " + base + connectionsPagePath
+	}
 	if change.AppID != "" || len(change.Connections) != 1 {
 		if base == "" {
 			return "Fix it on the Connections page."
@@ -270,13 +283,13 @@ func connectionAction(change *eventstore.ConnectionChange, links runLinks) strin
 		if base == "" {
 			return "Rotate the key on the Connections page."
 		}
-		return "Rotate the key: " + connectionURL(base, conn, links.projects)
+		return "Rotate the key: " + connectionURL(base, conn, links.namespaces)
 	}
 	if change.CredentialRejected {
 		if base == "" {
 			return "Rotate the credentials on the Connections page."
 		}
-		return "Rotate the credentials: " + connectionURL(base, conn, links.projects)
+		return "Rotate the credentials: " + connectionURL(base, conn, links.namespaces)
 	}
 	if conn.Notification && base == "" {
 		return "Reconnect it on the notification settings page."
@@ -284,32 +297,36 @@ func connectionAction(change *eventstore.ConnectionChange, links runLinks) strin
 	if base == "" {
 		command := "dagu connection reconnect " + conn.Name
 		if conn.Workspace != "" {
-			command += " --" + ownerParam(links.projects) + " " + conn.Workspace
+			command += " --" + ownerParam(links.namespaces) + " " + conn.Workspace
 		}
 		return "Reconnect it on the Connections page, or run: " + command
 	}
-	return "Reconnect: " + connectionURL(base, conn, links.projects)
+	return "Reconnect: " + connectionURL(base, conn, links.namespaces)
 }
 
 // connectionURL returns the page of conn under base: the notification
-// settings for the notification connection. While projects are on, the
-// owner that a connection event names is a project.
-func connectionURL(base string, conn eventstore.ConnectionName, projects bool) string {
+// settings for the notification connection. While namespaces are on, the
+// owner that a connection event names is a namespace.
+func connectionURL(base string, conn eventstore.ConnectionName, namespaces bool) string {
 	if conn.Notification {
 		return base + notificationsPagePath
 	}
 	link := base + connectionsPagePath + "/" + url.PathEscape(conn.Name)
 	if conn.Workspace != "" {
-		link += "?" + url.Values{ownerParam(projects): {conn.Workspace}}.Encode()
+		param := "workspace"
+		if namespaces {
+			param = namespacePageParam
+		}
+		link += "?" + url.Values{param: {conn.Workspace}}.Encode()
 	}
 	return link
 }
 
-// ownerParam is the parameter, of a page or of the CLI, that names the
-// owner of a connection: its project while projects are on.
-func ownerParam(projects bool) string {
-	if projects {
-		return "project"
+// ownerParam is the CLI flag that names the owner of a connection: its
+// namespace while namespaces are on.
+func ownerParam(namespaces bool) string {
+	if namespaces {
+		return "namespace"
 	}
 	return "workspace"
 }
@@ -358,7 +375,7 @@ func connectionWebhookItem(event chatbridge.NotificationEvent, links runLinks) m
 		item["reason"] = change.Reason
 	}
 	if base := normalizeNotificationPublicURL(links.publicURL); base != "" && change.AppID == "" && len(change.Connections) == 1 {
-		item["connectionUrl"] = connectionURL(base, change.Connections[0], links.projects)
+		item["connectionUrl"] = connectionURL(base, change.Connections[0], links.namespaces)
 	}
 	return item
 }

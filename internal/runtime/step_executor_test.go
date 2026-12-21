@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package runtime_test
@@ -280,6 +280,65 @@ func TestStepExecutorCapturesExecutorSideChannels(t *testing.T) {
 	require.JSONEq(t, `{"answer":42}`, *state.OutputsValue)
 }
 
+// The transcript of a chat step is kept in the run status and shown, so a
+// secret of the step is masked in each message and in tool-call arguments
+// (Spec 095, Records). JSON arguments stay a JSON object with the other
+// fields kept, since a later request sends them back to a model.
+func TestStepExecutorMasksSavedTranscript(t *testing.T) {
+	const secret = "transcript-token-qrstuvwxyz"
+	call := func(args string) ir.ToolCall {
+		return ir.ToolCall{ID: "call", Type: "function",
+			Function: ir.ToolCallFunction{Name: "lookup", Arguments: args}}
+	}
+	executorType := "test-step-executor-masked-transcript"
+	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return &sideChannelExecutor{messages: []ir.LLMMessage{
+			{Role: ir.LLMRoleSystem, Content: "Authenticate with " + secret},
+			{Role: ir.LLMRoleAssistant, ToolCalls: []ir.ToolCall{
+				call(`{"token":"` + secret + `","n":1}`),
+				// An escaped slash decodes to the secret demo/key.
+				call(`{"path":"demo\/key"}`),
+				// The secret spans two values, so no field can hold its mask.
+				call(`{"a":"left","b":"right"}`),
+				// The masked key collides with another key, whose value stays.
+				call(`{"profile-secret-a":"read","profile-*******":"write"}`),
+				call(`{"pin":123456,"operation":"read"}`),
+				call("token " + secret),
+			}},
+		}}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+
+	node := runtime.NewNode(ir.Step{
+		Name:           "chat",
+		ExecutorConfig: ir.ExecutorConfig{Type: executorType},
+	}, runtime.NodeState{})
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{}, "run-1", "dag.log",
+		runtime.WithSecrets([]string{
+			"API_TOKEN=" + secret, "KEY_PATH=demo/key", `SPAN=left","b":"right`,
+			"PROFILE=secret-a", "PIN=123456",
+		}))
+	require.NoError(t, node.Prepare(ctx, t.TempDir(), "run-1"))
+	t.Cleanup(func() { _ = node.Teardown() })
+	require.NoError(t, runtime.NewStepExecutor().Execute(ctx, node))
+
+	saved := node.GetChatMessages()
+	require.Len(t, saved, 2)
+	assert.Equal(t, "Authenticate with *******", saved[0].Content)
+	var args []string
+	for _, tc := range saved[1].ToolCalls {
+		args = append(args, tc.Function.Arguments)
+	}
+	assert.Equal(t, []string{
+		`{"n":1,"token":"*******"}`,
+		`{"path":"*******"}`,
+		`{}`,
+		`{"profile-*******":"write","profile-*******#2":"read"}`,
+		`{"operation":"read","pin":"*******"}`,
+		"token *******",
+	}, args)
+}
+
 // A failed attempt publishes no outputs, including those its executor reports
 // when it fails: a dag.run step whose child run fails adds none of the
 // child's outputs to the outputs the run collects, and a later reference
@@ -451,4 +510,43 @@ func TestParallelStepReportsModelUsageWhileRunning(t *testing.T) {
 	}
 	close(release)
 	require.NoError(t, <-done)
+}
+
+// toolProgressExecutor reports one tool call while it runs and none once it
+// has returned, as an ACP step of an A2A run does.
+type toolProgressExecutor struct {
+	progress func()
+	tools    []ir.ToolProgress
+}
+
+func (e *toolProgressExecutor) SetStdout(io.Writer)                 {}
+func (e *toolProgressExecutor) SetStderr(io.Writer)                 {}
+func (e *toolProgressExecutor) Kill(os.Signal) error                { return nil }
+func (e *toolProgressExecutor) SetProgressCallback(progress func()) { e.progress = progress }
+func (e *toolProgressExecutor) GetToolProgress() []ir.ToolProgress  { return e.tools }
+func (e *toolProgressExecutor) Run(context.Context) error {
+	e.tools = []ir.ToolProgress{{ID: "tool-1", Kind: "read", Status: "in_progress"}}
+	e.progress()
+	e.tools = nil
+	return nil
+}
+
+// A step reports the tool calls of its executor with each progress update,
+// and none once the step has ended.
+func TestStepExecutorReportsLiveToolProgress(t *testing.T) {
+	executorType := "test-step-executor-tool-progress"
+	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return &toolProgressExecutor{}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+	node := runtime.NewNode(ir.Step{Name: "ask", ExecutorConfig: ir.ExecutorConfig{Type: executorType}}, runtime.NodeState{})
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{}, "run-1", "dag.log")
+	var live []ir.ToolProgress
+
+	require.NoError(t, runtime.NewStepExecutor().ExecuteWithProgress(ctx, node, nil, func() {
+		live = node.State().ToolProgress
+	}))
+
+	assert.Equal(t, []ir.ToolProgress{{ID: "tool-1", Kind: "read", Status: "in_progress"}}, live)
+	assert.Empty(t, node.State().ToolProgress)
 }

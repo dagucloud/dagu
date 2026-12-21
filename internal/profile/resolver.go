@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package profile
@@ -166,20 +166,20 @@ func (r *Resolver) ResolveRuntime(ctx context.Context, req RuntimeRequest) (*Run
 	return &RuntimeResolved{Defaults: defaults, Selected: selected}, nil
 }
 
-// projectResolver resolves the runtime layers of a run in one project's
+// namespaceResolver resolves the runtime layers of a run in one namespace's
 // settings.
-type projectResolver struct {
+type namespaceResolver struct {
 	resolver *Resolver
 }
 
-// NewProjectResolver returns a resolver of the runtime layers of a run in
-// the project whose stores it is given: the project's profile defaults, then
+// NewNamespaceResolver returns a resolver of the runtime layers of a run in
+// the namespace whose stores it is given: the namespace's profile defaults, then
 // the selected profile. The workspace a request names adds no layer.
-func NewProjectResolver(profileStore Store, secretStore secret.Store) RuntimeResolver {
-	return projectResolver{resolver: NewResolver(profileStore, secretStore)}
+func NewNamespaceResolver(profileStore Store, secretStore secret.Store) RuntimeResolver {
+	return namespaceResolver{resolver: NewResolver(profileStore, secretStore)}
 }
 
-func (r projectResolver) ResolveRuntime(ctx context.Context, req RuntimeRequest) (*RuntimeResolved, error) {
+func (r namespaceResolver) ResolveRuntime(ctx context.Context, req RuntimeRequest) (*RuntimeResolved, error) {
 	req.Workspace = ""
 	return r.resolver.ResolveRuntime(ctx, req)
 }

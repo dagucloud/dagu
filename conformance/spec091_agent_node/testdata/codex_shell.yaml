@@ -1,0 +1,14 @@
+working_dir: .
+labels: [workspace=ops]
+steps:
+  - id: review
+    action: agent.run
+    stdout: review.out
+    with:
+      provider: codex
+      connection: openai-main
+      model: gpt-5
+      prompt: quiet
+      tools:
+        builtin:
+          shell: { allow: [git status, git diff *], deny: [git diff --cached *] }

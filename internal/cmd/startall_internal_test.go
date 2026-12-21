@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package cmd
@@ -55,7 +55,7 @@ func TestAwaitStop(t *testing.T) {
 }
 
 // A service that runs with the server leaves the service registry only
-// with the server, so a project delete still waits for the process.
+// with the server, so a namespace delete still waits for the process.
 func TestSharedRegistrationKeepsServerListed(t *testing.T) {
 	ctx := context.Background()
 	registry := fileserviceregistry.New(t.TempDir())

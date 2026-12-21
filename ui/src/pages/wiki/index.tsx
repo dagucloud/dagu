@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { ChevronLeft } from 'lucide-react';
@@ -18,7 +18,7 @@ import SplitLayout from '@/components/SplitLayout';
 import { useSimpleToast } from '@/components/ui/simple-toast';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useAuth, useCanWrite } from '@/contexts/AuthContext';
-import { useRequestProject } from '@/contexts/ProjectContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import {
   WikiPageTabProvider,
   useWikiPageTabContext,
@@ -695,20 +695,29 @@ function WikiPage() {
   const appBarContext = useContext(AppBarContext);
   const { user } = useAuth();
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
-  // Each project keeps the tabs of its own wiki.
-  const project = useRequestProject();
-  const wikiTabStorageKey = `dagu_wiki_tabs:${JSON.stringify({
+  // Each namespace keeps the tabs of its own wiki.
+  const namespace = useRequestNamespace();
+  const tabScope = {
     userId: user?.id ?? 'anonymous',
     remoteNode,
     workspace: workspaceSelectionKey(appBarContext.workspaceSelection),
-    project: project || undefined,
+  };
+  const wikiTabStorageKey = `dagu_wiki_tabs:${JSON.stringify({
+    ...tabScope,
+    namespace: namespace || undefined,
   })}`;
+  // Releases with projects kept a namespace's tabs, unsaved drafts included,
+  // under a key that names it project.
+  const previousWikiTabStorageKey = namespace
+    ? `dagu_wiki_tabs:${JSON.stringify({ ...tabScope, project: namespace })}`
+    : undefined;
 
   return (
     <UnsavedChangesProvider>
       <WikiPageTabProvider
         key={wikiTabStorageKey}
         storageKey={wikiTabStorageKey}
+        previousStorageKey={previousWikiTabStorageKey}
       >
         <h1 className="sr-only">
           <I18nText text={'Wiki'} />

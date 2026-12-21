@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package a2ainbound
@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/a2aproject/a2a-go/v2/a2a"
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
 	"github.com/dagucloud/dagu/v2/internal/a2apub"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -27,47 +28,60 @@ const MaxBodyBytes = 1 << 20
 const writeSlack = 15 * time.Second
 
 // Server serves the endpoints of the published agents. The caller
-// authenticates each request first and puts the subject in its context.
+// authenticates each request first and puts the subject in its context. A
+// route names the agent with the URL parameter id, and its namespace with
+// namespace, or no namespace for the default one.
 type Server struct {
-	Registry *a2apub.Registry
-	Backend  Backend
-	// AgentURL returns the absolute JSON-RPC URL of an agent.
-	AgentURL func(id string) string
+	Namespaces Namespaces
+	// AgentURL returns the absolute JSON-RPC URL of an agent of a namespace,
+	// namespace being "" while namespaces are off.
+	AgentURL func(namespace, id string) string
 	MaxWait  time.Duration
 
-	mu       sync.Mutex
-	reported map[string]struct{}
+	mu sync.Mutex
+	// reported holds the problems already logged, by publishing folder.
+	reported map[string]map[string]struct{}
 }
 
-// entry finds the agent of the request, or answers 404.
-func (s *Server) entry(w http.ResponseWriter, r *http.Request) (a2apub.Entry, bool) {
-	entry, err := s.Registry.Get(r.Context(), chi.URLParam(r, "id"))
+// entry finds the agent of the request and its namespace, or answers 404.
+func (s *Server) entry(w http.ResponseWriter, r *http.Request) (Namespace, a2apub.Entry, bool) {
+	namespace, err := s.Namespaces.Get(r.Context(), chi.URLParam(r, "namespace"))
+	switch {
+	case errors.Is(err, ErrAgentNotFound):
+		http.NotFound(w, r)
+		return Namespace{}, a2apub.Entry{}, false
+	case err != nil:
+		logger.Warn(r.Context(), "Failed to open the A2A agents of a namespace", tag.Error(err))
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return Namespace{}, a2apub.Entry{}, false
+	}
+	entry, err := namespace.Registry.Get(r.Context(), chi.URLParam(r, "id"))
 	switch {
 	case err == nil:
-		return entry, true
+		return namespace, entry, true
 	case errors.Is(err, a2apub.ErrNotFound), errors.Is(err, a2apub.ErrInvalid):
 		http.NotFound(w, r)
 	default:
 		logger.Error(r.Context(), "Failed to read A2A publishing files", tag.Error(err))
 		http.Error(w, "internal error", http.StatusInternalServerError)
 	}
-	return a2apub.Entry{}, false
+	return Namespace{}, a2apub.Entry{}, false
 }
 
 // Card serves the Agent Card. A retired agent, or one the caller may not run,
 // has none.
 func (s *Server) Card(w http.ResponseWriter, r *http.Request) {
-	entry, ok := s.entry(w, r)
+	namespace, entry, ok := s.entry(w, r)
 	if !ok {
 		return
 	}
-	if entry.Retired || !s.Backend.MayRun(r.Context(), entry) {
+	if entry.Retired || !namespace.Backend.MayRun(r.Context(), entry) {
 		http.NotFound(w, r)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "private, no-store")
-	if err := json.NewEncoder(w).Encode(BuildCard(entry, s.AgentURL(entry.ID), s.MaxWait)); err != nil {
+	if err := json.NewEncoder(w).Encode(BuildCard(entry, s.AgentURL(namespace.Name, entry.ID), s.MaxWait)); err != nil {
 		logger.Warn(r.Context(), "Failed to write A2A Agent Card", tag.Error(err))
 	}
 }
@@ -75,7 +89,7 @@ func (s *Server) Card(w http.ResponseWriter, r *http.Request) {
 // Message serves the JSON-RPC endpoint. A message to an agent the caller may
 // not run answers 404, as if the agent did not exist.
 func (s *Server) Message(w http.ResponseWriter, r *http.Request) {
-	entry, ok := s.entry(w, r)
+	namespace, entry, ok := s.entry(w, r)
 	if !ok {
 		return
 	}
@@ -84,7 +98,7 @@ func (s *Server) Message(w http.ResponseWriter, r *http.Request) {
 		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
 			// A caller who may not run the agent learns nothing of it, not even
 			// from the size limit.
-			if !s.Backend.MayRun(r.Context(), entry) {
+			if !namespace.Backend.MayRun(r.Context(), entry) {
 				http.NotFound(w, r)
 				return
 			}
@@ -94,19 +108,97 @@ func (s *Server) Message(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cannot read request body", http.StatusBadRequest)
 		return
 	}
-	// Only a single GetTask or CancelTask is answered to a caller who may not
-	// run the agent; any other body, a batch or a malformed one included, is
-	// answered as if the agent did not exist.
-	var call struct {
-		Method string `json:"method"`
-	}
-	known := json.Unmarshal(body, &call) == nil && (call.Method == "GetTask" || call.Method == "CancelTask")
-	if !known && !s.Backend.MayRun(r.Context(), entry) {
+	// Only a single valid request about a task is answered to a caller who may
+	// not run the agent; any other body, a batch or a malformed one included,
+	// is answered as if the agent did not exist.
+	var call rpcRequest
+	valid := json.Unmarshal(body, &call) == nil && call.valid()
+	known := valid && taskMethods[call.Method]
+	if !known && !namespace.Backend.MayRun(r.Context(), entry) {
 		http.NotFound(w, r)
 		return
+	}
+	// The SDK decodes params before the handler sees them, and answers params
+	// it cannot decode, such as a part with no content or absent params, with
+	// a parse error. These requests are answered here instead.
+	if valid {
+		omitted := len(call.Params) == 0
+		switch {
+		case call.Method == "SendMessage" || call.Method == "SendStreamingMessage":
+			var req a2a.SendMessageRequest
+			if err := json.Unmarshal(call.Params, &req); err != nil {
+				writeRPCError(r, w, call.ID, invalidParamsCode, invalid("%v", err))
+				return
+			}
+		case omitted && taskMethods[call.Method]:
+			writeRPCError(r, w, call.ID, invalidParamsCode, invalid("id is required"))
+			return
+		case call.Method == "GetExtendedAgentCard" || omitted && unsupportedMethods[call.Method]:
+			writeRPCError(r, w, call.ID, unsupportedCode, unsupported(call.Method))
+			return
+		}
 	}
 	// The wait limit, not the server's write timeout, bounds a blocking call.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(s.MaxWait + writeSlack))
 	r.Body = io.NopCloser(bytes.NewReader(body))
-	a2asrv.NewJSONRPCHandler(NewHandler(entry, s.Backend, s.MaxWait)).ServeHTTP(w, r)
+	a2asrv.NewJSONRPCHandler(NewHandler(entry, namespace.Backend, s.MaxWait)).ServeHTTP(w, r)
+}
+
+// taskMethods are the A2A methods about an existing task. The access rules of
+// the task, not permission to run the agent, decide their answer.
+var taskMethods = map[string]bool{"GetTask": true, "SubscribeToTask": true, "CancelTask": true}
+
+// unsupportedMethods are the A2A methods every agent answers with
+// UnsupportedOperationError.
+var unsupportedMethods = map[string]bool{
+	"ListTasks": true, "GetExtendedAgentCard": true,
+	"CreateTaskPushNotificationConfig": true, "GetTaskPushNotificationConfig": true,
+	"ListTaskPushNotificationConfigs": true, "DeleteTaskPushNotificationConfig": true,
+}
+
+// JSON-RPC codes of the errors answered before the SDK.
+const (
+	invalidParamsCode = -32602
+	unsupportedCode   = -32004
+)
+
+// rpcRequest is the JSON-RPC 2.0 envelope of a request.
+type rpcRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params"`
+}
+
+// valid reports whether the envelope is a JSON-RPC 2.0 request: version
+// 2.0, an id that is a string, a number, or null, and params that are absent
+// or an object. A body without an id is a notification, which is not taken.
+func (c rpcRequest) valid() bool {
+	var id any
+	if c.JSONRPC != "2.0" || len(c.ID) == 0 || json.Unmarshal(c.ID, &id) != nil {
+		return false
+	}
+	switch id.(type) {
+	case nil, string, float64:
+	default:
+		return false
+	}
+	return len(c.Params) == 0 || c.Params[0] == '{'
+}
+
+// writeRPCError answers the request id with a JSON-RPC error.
+func writeRPCError(r *http.Request, w http.ResponseWriter, id json.RawMessage, code int, cause error) {
+	type rpcError struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	}
+	answer := struct {
+		JSONRPC string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Error   rpcError        `json:"error"`
+	}{"2.0", id, rpcError{code, cause.Error()}}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(answer); err != nil {
+		logger.Warn(r.Context(), "Failed to write A2A error", tag.Error(err))
+	}
 }

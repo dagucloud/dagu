@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package frontend
@@ -162,9 +162,9 @@ type funcsConfig struct {
 	ProxyEnabled          bool
 	ProxyButtonLabel      string
 	TerminalEnabled       bool
-	GitSyncEnabled        bool
+	GitSyncEnabled        func() bool
 	ConnectionsEnabled    bool
-	ProjectsEnabled       bool
+	NamespacesEnabled     bool
 	WorkspaceStore        workspacepkg.Store
 
 	SetupRequiredChecker SetupRequiredChecker
@@ -256,11 +256,13 @@ func defaultFunctions(cfg *funcsConfig) template.FuncMap {
 			return "true"
 		},
 		"terminalEnabled": func() string { return boolStr(cfg.TerminalEnabled) },
-		"gitSyncEnabled":  func() string { return boolStr(cfg.GitSyncEnabled) },
+		"gitSyncEnabled": func() string {
+			return boolStr(cfg.GitSyncEnabled != nil && cfg.GitSyncEnabled())
+		},
 		"connectionsEnabled": func() string {
 			return boolStr(cfg.ConnectionsEnabled)
 		},
-		"projectsEnabled": func() string { return boolStr(cfg.ProjectsEnabled) },
+		"namespacesEnabled": func() string { return boolStr(cfg.NamespacesEnabled) },
 
 		"setupRequired": func() string {
 			if cfg.SetupRequiredChecker == nil {

@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package agent_test
@@ -219,7 +219,7 @@ func TestAgent_NodeTargetingDryRunReportsRefusal(t *testing.T) {
 
 	require.Contains(t, dagAgent.DryRunChecks(), runtime.DryRunCheck{
 		Field:   "node",
-		Message: `node "web01" is not in the project's inventories`,
+		Message: `node "web01" is not in the namespace's inventories`,
 	})
 }
 

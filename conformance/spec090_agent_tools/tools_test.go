@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Yota Hamada
+// Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 package spec090_agent_tools_test
@@ -66,12 +66,14 @@ func (r chatRequest) lastMessage(t *testing.T) (role, content string) {
 }
 
 // llm is a local OpenAI-compatible server. Request i gets the tool call
-// calls[i] while there is one, and a final answer after that. It records
-// every request.
+// calls[i] while there is one, and a final answer after that or when
+// calls[i] is empty. It records every request, and calls onRequest, when
+// set, with the number of each request before it answers.
 type llm struct {
-	srv      *httptest.Server
-	mu       sync.Mutex
-	requests []chatRequest
+	srv       *httptest.Server
+	mu        sync.Mutex
+	requests  []chatRequest
+	onRequest func(count int)
 }
 
 func newLLM(t *testing.T, calls ...string) *llm {
@@ -88,10 +90,14 @@ func newLLM(t *testing.T, calls ...string) *llm {
 		l.mu.Lock()
 		l.requests = append(l.requests, req)
 		count := len(l.requests)
+		onRequest := l.onRequest
 		l.mu.Unlock()
+		if onRequest != nil {
+			onRequest(count)
+		}
 
 		w.Header().Set("Content-Type", "application/json")
-		if count <= len(calls) {
+		if count <= len(calls) && calls[count-1] != "" {
 			_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[` + calls[count-1] + `]},"finish_reason":"tool_calls"}]}`))
 			return
 		}
@@ -250,6 +256,41 @@ func TestValidateRejectsBadToolNames(t *testing.T) {
 		{"invalid_duplicate_tool_name_sanitized.yaml", []string{
 			`llm.dags[1]`, `tool name "ops_notify" is also the tool name of llm.dags[0]`}},
 		{"invalid_tool_name_too_long.yaml", []string{`llm.dags[0]`, `65 characters`, `limit of 64`}},
+	} {
+		t.Run(tc.fixture, func(t *testing.T) {
+			t.Parallel()
+
+			dagu := harness.NewRunner(t)
+			result := dagu.Run("validate", tc.fixture)
+			result.ExpectNonZeroExitCode()
+			output := result.Stdout() + result.Stderr()
+			for _, message := range tc.messages {
+				require.Contains(t, output, message)
+			}
+		})
+	}
+}
+
+// Spec 090, Status: dagu validate rejects a reference to a secret in a fixed
+// input, by the name of the secret or of the variable that an env secret
+// reads, whole or by a JSON path, on chat.completion and on agent.run. The
+// child run keeps its params unmasked.
+func TestValidateRejectsASecretInAFixedInput(t *testing.T) {
+	t.Parallel()
+
+	const refused = "a fixed input of a DAG tool cannot refer to"
+	for _, tc := range []struct {
+		fixture  string
+		messages []string
+	}{
+		{"invalid_secret_in_fixed_input.yaml", []string{
+			`field 'steps[0].llm.dags[0].params.AUTH': step "ask": ` + refused + ` the secret "TOKEN"`,
+			`field 'steps[0].llm.dags[0].params.SOURCE': step "ask": ` + refused + ` the variable "SRC_TOKEN", the source of the secret "TOKEN"`,
+			`field 'steps[0].llm.dags[0].params.KEY': step "ask": ` + refused + ` the secret "TOKEN"`,
+		}},
+		{"invalid_secret_in_agent_fixed_input.yaml", []string{
+			`field 'steps[0].with.dags[0].params.AUTH': step "review": ` + refused + ` the secret "TOKEN"`,
+		}},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
