@@ -84,7 +84,7 @@ type relayRun struct {
 // relayOptions change the run of a test.
 type relayOptions struct {
 	limits         aigateway.Limits
-	project        dispatch.ProjectScope
+	namespace      dispatch.NamespaceScope
 	runStatus      ir.Status
 	stepStatus     ir.NodeStatus
 	connectionsOff bool
@@ -300,7 +300,7 @@ steps:
 		AttemptKey: attemptKey, AttemptID: attempt.ID(), WorkerID: "worker-1",
 		DAGRun:     ir.DAGRunRef{Name: dag.Name, ID: "run-1"},
 		Root:       ir.DAGRunRef{Name: dag.Name, ID: "run-1"},
-		ClaimToken: "claim-1", CertificateID: "cert-a", Project: opts.project,
+		ClaimToken: "claim-1", CertificateID: "cert-a", Namespace: opts.namespace,
 		ClaimedAt: now.UnixMilli(), LastHeartbeatAt: now.UnixMilli(),
 	}))
 	handlerLeases := leases
@@ -585,10 +585,10 @@ func TestModelRelayIdentity(t *testing.T) {
 			reason:  aigateway.ReasonConnectionForbidden,
 			message: `the step "ask" has the final status`,
 		},
-		"non-default project": {
-			opts:    relayOptions{project: dispatch.ProjectScope{ID: "team"}},
+		"non-default namespace": {
+			opts:    relayOptions{namespace: dispatch.NamespaceScope{ID: "team"}},
 			reason:  aigateway.ReasonConnectionForbidden,
-			message: "a project other than the default one",
+			message: "a namespace other than the default one",
 		},
 		"connections off": {
 			opts:    relayOptions{connectionsOff: true},
@@ -610,10 +610,10 @@ func TestModelRelayIdentity(t *testing.T) {
 			reason:  aigateway.ReasonConnectionForbidden,
 			message: `the step "plain" does not name the connection "anthropic-main"`,
 		},
-		"connection of another project": {
+		"connection of another namespace": {
 			change:  func(c *relayCall) { c.step, c.connection = "other", "elsewhere" },
 			reason:  aigateway.ReasonConnectionUnknown,
-			message: `connection "elsewhere" does not resolve in the run's project`,
+			message: `connection "elsewhere" does not resolve in the run's namespace`,
 		},
 		"connection that is not a model connection": {
 			change:  func(c *relayCall) { c.step, c.connection = "oauth", "work" },
@@ -768,10 +768,10 @@ func TestModelRelayInheritedConnection(t *testing.T) {
 func TestModelRelayRefusalAudit(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct {
-		change  func(*relayCall)
-		reason  aigateway.Reason
-		runID   bool
-		project bool
+		change    func(*relayCall)
+		reason    aigateway.Reason
+		runID     bool
+		namespace bool
 	}{
 		"wrong claim token": {
 			change: func(c *relayCall) { c.claimToken = "claim-2" },
@@ -781,14 +781,14 @@ func TestModelRelayRefusalAudit(t *testing.T) {
 			change: func(c *relayCall) { c.step = "missing" },
 			reason: aigateway.ReasonConnectionForbidden, runID: true,
 		},
-		// The connection has resolved, so the line names its project.
+		// The connection has resolved, so the line names its namespace.
 		"connection that is not a model connection": {
 			change: func(c *relayCall) { c.step, c.connection = "oauth", "work" },
-			reason: aigateway.ReasonConnectionUnknown, runID: true, project: true,
+			reason: aigateway.ReasonConnectionUnknown, runID: true, namespace: true,
 		},
 		"protocol mismatch": {
 			change: func(c *relayCall) { c.protocol = connection.ProtocolOpenAIChat },
-			reason: aigateway.ReasonProtocolMismatch, runID: true, project: true,
+			reason: aigateway.ReasonProtocolMismatch, runID: true, namespace: true,
 		},
 	}
 	for name, tt := range tests {
@@ -803,7 +803,7 @@ func TestModelRelayRefusalAudit(t *testing.T) {
 			line := run.log.String()
 			require.Contains(t, line, "reason="+string(tt.reason))
 			assert.Equal(t, tt.runID, strings.Contains(line, "run_id=run-1"), line)
-			assert.Equal(t, tt.project, strings.Contains(line, "project="), line)
+			assert.Equal(t, tt.namespace, strings.Contains(line, "project="), line)
 		})
 	}
 }

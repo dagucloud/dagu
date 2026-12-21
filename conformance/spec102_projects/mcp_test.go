@@ -20,10 +20,12 @@ import (
 // call addresses the project its project field names, else the default
 // project; a run it starts runs in that project; the URIs it returns name
 // the project; a DAG the project lacks is not found and the error names the
-// projects that have it; and a Wiki page is dagu://wiki/{project}/{path}.
+// projects that have it; and a Wiki page is dagu://wiki/{namespace}/{path}.
+// A call that names it project, as clients of releases with projects do,
+// addresses the same namespace.
 func TestMCPChoosesProject(t *testing.T) {
 	t.Parallel()
-	in := newProjectsInstall(t)
+	in := newNamespacesInstall(t)
 	port := harness.FreePort(t)
 	server := in.dagu.StartWithEnv(in.env, "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
 	defer server.Stop()
@@ -32,7 +34,7 @@ func TestMCPChoosesProject(t *testing.T) {
 		return strings.Contains(body, `"status":"healthy"`)
 	})
 	require.Eventually(t, func() bool {
-		code, _ := get(t, base+"/api/v1/dags?project=intraday")
+		code, _ := get(t, base+"/api/v1/dags?namespace=intraday")
 		return code == http.StatusOK
 	}, harness.WaitTimeout(t), 50*time.Millisecond)
 
@@ -56,24 +58,24 @@ func TestMCPChoosesProject(t *testing.T) {
 
 	output, failed := call("dagu_read", map[string]any{"target": "dag_spec", "name": "forecast", "project": "Intraday"})
 	require.False(t, failed, output)
-	require.Equal(t, "dagu://dags/forecast/spec?project=Intraday", output["uri"])
+	require.Equal(t, "dagu://dags/forecast/spec?namespace=Intraday", output["uri"])
 
 	output, failed = call("dagu_read", map[string]any{"target": "dag_spec", "name": "forecast"})
 	require.True(t, failed)
-	require.Contains(t, output["message"], "projects with a DAG of that name: intraday")
+	require.Contains(t, output["message"], "namespaces with a DAG of that name: intraday")
 
 	output, failed = call("dagu_execute", map[string]any{
-		"action": "start", "name": "forecast", "project": "intraday", "wait": true, "waitTimeoutSeconds": 120,
+		"action": "start", "name": "forecast", "namespace": "intraday", "wait": true, "waitTimeoutSeconds": 120,
 	})
 	require.False(t, failed, output)
 	require.Equal(t, true, output["completed"], output)
-	require.True(t, strings.HasSuffix(fmt.Sprint(output["runUri"]), "?project=intraday"), output["runUri"])
-	require.Equal(t, "intraday", in.projectOf(t, "forecast"))
+	require.True(t, strings.HasSuffix(fmt.Sprint(output["runUri"]), "?namespace=intraday"), output["runUri"])
+	require.Equal(t, "intraday", in.namespaceOf(t, "forecast"))
 	_, failed = call("dagu_read", map[string]any{"uri": output["runUri"]})
 	require.False(t, failed)
 
 	output, failed = call("dagu_change", map[string]any{
-		"mode": "apply", "type": "upsert_wiki_page", "project": "intraday", "path": "runbook", "content": "# Runbook\n",
+		"mode": "apply", "type": "upsert_wiki_page", "namespace": "intraday", "path": "runbook", "content": "# Runbook\n",
 	})
 	require.False(t, failed, output)
 	require.Equal(t, "dagu://wiki/intraday/runbook", output["wikiPageUri"])

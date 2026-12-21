@@ -35,10 +35,10 @@ import {
 } from '@/components/ui/select';
 import { useIsAdmin } from '@/contexts/AuthContext';
 import {
-  useProjectLabel,
-  useProjects,
-  useRequestProject,
-} from '@/contexts/ProjectContext';
+  useNamespaceLabel,
+  useNamespaces,
+  useRequestNamespace,
+} from '@/contexts/NamespaceContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -248,7 +248,7 @@ export function NewConnectionDialog({
   onShared?: (shared: { name: string; here: boolean }) => void;
 }): React.ReactElement {
   const { ts } = useI18n();
-  const projectLabel = useProjectLabel();
+  const namespaceLabel = useNamespaceLabel();
   const client = useClient();
   const [step, setStep] = useState<Step>('gallery');
   const [name, setName] = useState('');
@@ -265,15 +265,15 @@ export function NewConnectionDialog({
   // The model key stays in its field, out of any state, until it is sent.
   const keyRef = useRef<HTMLInputElement>(null);
   const [keyEntered, setKeyEntered] = useState(false);
-  const { enabled: projectsEnabled } = useProjects();
-  const requestProject = useRequestProject();
+  const { enabled: namespacesEnabled } = useNamespaces();
+  const requestNamespace = useRequestNamespace();
   // The owner of the connections that the dialog adds, as Share names it.
-  const here = projectsEnabled ? requestProject : workspace;
+  const here = namespacesEnabled ? requestNamespace : workspace;
   // Until the person picks, a shared key goes to this owner alone.
   const [pickedTarget, setShareTarget] = useState<ShareTarget | null>(null);
   const shareTarget = pickedTarget ?? {
     all: false,
-    projects: shareable(here, projectsEnabled) ? [here] : [],
+    namespaces: shareable(here, namespacesEnabled) ? [here] : [],
   };
   // A shared key that the dialog created and has not yet shared, which a
   // retry shares rather than creating it again.
@@ -569,9 +569,9 @@ export function NewConnectionDialog({
                     : ts('Connect Google Workspace')}
           </DialogTitle>
           <DialogDescription>
-            {projectLabel
-              ? ts('The connection belongs to project {project}.', {
-                  project: projectLabel,
+            {namespaceLabel
+              ? ts('The connection belongs to namespace {namespace}.', {
+                  namespace: namespaceLabel,
                 })
               : ts('The connection belongs to workspace {workspace}.', {
                   workspace:

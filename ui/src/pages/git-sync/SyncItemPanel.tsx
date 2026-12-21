@@ -33,7 +33,7 @@ import { cn } from '@/lib/utils';
 import { SyncDiff, type DiffView } from './SyncDiff';
 import type { SyncRow } from './SyncItemList';
 import { syncKindIcons, syncKindLabels } from './sync-kind';
-import { STATUS_POLL_MS, statusMeta } from './sync-status';
+import { isDeletionConflict, STATUS_POLL_MS, statusMeta } from './sync-status';
 
 const DIFF_VIEW_KEY = 'dagu.gitSync.diffView';
 const SHORT_COMMIT = 7;
@@ -95,14 +95,15 @@ export function SyncItemPanel({
   onClose?: () => void;
 }): React.ReactElement {
   const { ts } = useI18n();
-  const { itemId, item, kind } = row;
+  const { itemId, item, kind, status } = row;
   const [chosenView, setView] = useDiffView();
   // A phone has no room for two columns.
   const roomy = useMediaQuery(WIDE_QUERY, true);
   const view = roomy ? chosenView : 'unified';
   const { buttons, menu } = useItemActions({
     itemId,
-    status: item.status,
+    status,
+    deleted: isDeletionConflict(item),
     ...actions,
   });
   // The status tracks no hash of an untracked or conflicting file, so the
@@ -138,7 +139,7 @@ export function SyncItemPanel({
     diff.status !== SyncStatus.missing &&
     diff.status !== SyncStatus.synced;
   const Icon = syncKindIcons[kind];
-  const meta = statusMeta[item.status];
+  const meta = statusMeta[status];
   // Beside the name, the actions wrap under it when the two do not fit. A
   // dialog, which may be as narrow as a phone, gives them a row of their own.
   const actionRow = buttons && (
@@ -247,7 +248,7 @@ function StatusLine({ row }: { row: SyncRow }): React.ReactElement {
   const remoteSubject = item.remoteMessage?.trim().split('\n')[0];
 
   let line: React.ReactNode;
-  switch (item.status) {
+  switch (row.status) {
     case SyncStatus.modified:
       line = item.baseCommit ? (
         <I18nTemplate
@@ -271,7 +272,11 @@ function StatusLine({ row }: { row: SyncRow }): React.ReactElement {
       line = (
         <>
           <I18nTemplate
-            text="Changed here and in the repository by {author} at {commit}"
+            text={
+              isDeletionConflict(item)
+                ? 'Deleted here and changed in the repository by {author} at {commit}'
+                : 'Changed here and in the repository by {author} at {commit}'
+            }
             values={{
               author: (
                 <span className="text-foreground">
@@ -325,11 +330,14 @@ export function CommitHash({ hash }: { hash: string }): React.ReactElement {
 
 /**
  * The actions of an item's status: the usual ones as buttons, the rest for
- * a menu. Those that write to the repository need publishing on.
+ * a menu. Those that write to the repository need publishing on. A
+ * conflict whose file was deleted here has no file to publish: its deletion
+ * goes to the repository as a delete.
  */
 function useItemActions({
   itemId,
   status,
+  deleted,
   canWrite,
   pushEnabled,
   onPublish,
@@ -340,6 +348,7 @@ function useItemActions({
 }: SyncItemActions & {
   itemId: string;
   status: SyncStatus;
+  deleted: boolean;
 }): { buttons: React.ReactNode; menu: MenuAction[] } {
   const { ts } = useI18n();
   if (!canWrite) return { buttons: null, menu: [] };
@@ -353,7 +362,7 @@ function useItemActions({
   const discard = (
     <Button variant="outline" size="xs" onClick={() => onDiscard(itemId)}>
       <Undo2 />
-      {status === SyncStatus.conflict
+      {status === SyncStatus.conflict || status === SyncStatus.missing
         ? ts('Use the repository version')
         : ts('Discard changes')}
     </Button>
@@ -376,6 +385,17 @@ function useItemActions({
   };
   const menu = (...items: (MenuAction | false)[]) =>
     items.filter((item): item is MenuAction => !!item);
+  const removeButton = remove && (
+    <Button
+      variant="outline"
+      size="xs"
+      className="text-destructive hover:text-destructive"
+      onClick={remove.run}
+    >
+      <Trash2 />
+      {remove.label}
+    </Button>
+  );
 
   switch (status) {
     case SyncStatus.modified:
@@ -391,6 +411,17 @@ function useItemActions({
     case SyncStatus.untracked:
       return { buttons: publish || null, menu: [forget] };
     case SyncStatus.conflict:
+      if (deleted) {
+        return {
+          buttons: (
+            <>
+              {discard}
+              {removeButton}
+            </>
+          ),
+          menu: [forget],
+        };
+      }
       return {
         buttons: (
           <>
@@ -401,27 +432,15 @@ function useItemActions({
         menu: menu(move, remove, forget),
       };
     case SyncStatus.missing:
+      // A pull keeps the deletion, so the file comes back by a discard.
       return {
         buttons: (
           <>
-            <Button variant="outline" size="xs" onClick={forget.run}>
-              <EyeOff />
-              {forget.label}
-            </Button>
-            {remove && (
-              <Button
-                variant="outline"
-                size="xs"
-                className="text-destructive hover:text-destructive"
-                onClick={remove.run}
-              >
-                <Trash2 />
-                {remove.label}
-              </Button>
-            )}
+            {discard}
+            {removeButton}
           </>
         ),
-        menu: menu(move),
+        menu: menu(move, forget),
       };
     default:
       return { buttons: null, menu: menu(move, remove) };

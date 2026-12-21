@@ -22,6 +22,8 @@ use crate::service::{self, settings};
 /// The `paths.*` settings that the app reads.
 pub(super) const DATA_DIR: &str = "paths.data_dir";
 pub(super) const DAGS_DIR: &str = "paths.dags_dir";
+const NAMESPACES_DIR: &str = "paths.namespaces_dir";
+/// The setting of the folder of namespaces while they are off.
 const PROJECTS_DIR: &str = "paths.projects_dir";
 const SUSPEND_FLAGS_DIR: &str = "paths.suspend_flags_dir";
 /// The folder of suspend flags in the data folder, unless the profile sets
@@ -195,10 +197,10 @@ fn holds_workflows(folder: &Path) -> bool {
 
 impl Report {
     /// Returns the folder of the profile's workflows that holds one: the
-    /// DAGs folder of the default project, or the folder of the other
-    /// projects (Spec 102).
+    /// DAGs folder of the default namespace, or the folder of the other
+    /// namespaces (Spec 102).
     pub(super) fn workflow_folder(&self) -> Option<&str> {
-        [DAGS_DIR, PROJECTS_DIR]
+        [DAGS_DIR, NAMESPACES_DIR, PROJECTS_DIR]
             .into_iter()
             .filter_map(|setting| self.paths.get(setting))
             .map(String::as_str)
@@ -383,7 +385,7 @@ EOF
         let before = r#"{"profile": {"id": "other"}, "desktopUser": {"storeId": "s", "userId": "u"}, "port": 8080}"#;
         fs::write(dir.0.join("settings.json"), before).unwrap();
 
-        let report = report(&dagu, &env, Some(&home)).unwrap();
+        let mut report = report(&dagu, &env, Some(&home)).unwrap();
         record(&dir.0, &report).unwrap();
 
         let args = fs::read_to_string(dir.0.join("args")).unwrap();
@@ -434,6 +436,10 @@ EOF
         fs::create_dir_all(&weather).unwrap();
         fs::write(weather.join("forecast.yaml"), "").unwrap();
         let projects = format!("{folder}/projects");
+        assert_eq!(report.workflow_folder(), Some(projects.as_str()));
+        // While namespaces are on, the report names their folder anew.
+        let namespaces = report.paths.remove(PROJECTS_DIR).unwrap();
+        report.paths.insert(NAMESPACES_DIR.to_owned(), namespaces);
         assert_eq!(report.workflow_folder(), Some(projects.as_str()));
         let team = dir.0.join("dags").join("team").join("jobs");
         fs::create_dir_all(&team).unwrap();

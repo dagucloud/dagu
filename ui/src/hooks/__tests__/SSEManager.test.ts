@@ -155,10 +155,10 @@ describe('SSEManager', () => {
     unsubscribe();
   });
 
-  // A stream reads the topics of one project: every subscriber of a project
-  // shares its stream, another project opens its own, and a stream closes
+  // A stream reads the topics of one namespace: every subscriber of a namespace
+  // shares its stream, another namespace opens its own, and a stream closes
   // once unused.
-  it('opens one stream per project', () => {
+  it('opens one stream per namespace', () => {
     const manager = new SSEManager();
     const callbacks = {
       onData: () => undefined,
@@ -188,7 +188,7 @@ describe('SSEManager', () => {
 
     expect(
       MockEventSource.instances.map((source) =>
-        new URL(source.url).searchParams.get('project')
+        new URL(source.url).searchParams.get('namespace')
       )
     ).toEqual(['ops', 'infra']);
 
@@ -331,47 +331,95 @@ describe('SSEManager', () => {
   });
 
   // A server that rejects a topic change as invalid rejects it again: the
-  // topic falls back to polling and is not asked for again.
-  it('stops asking for a topic change that the server rejects', async () => {
-    const manager = new SSEManager();
-    const secondaryStates: SSEConnectionState[] = [];
-    const unsubscribePrimary = manager.subscribeTopic(
-      'dag:test.yaml',
-      'local',
-      '/api/v1',
-      { onData: () => undefined, onStateChange: () => undefined }
-    );
-    MockEventSource.instances[0]!.emit('control', {
-      sessionID: 'session-1',
-      subscribed: ['dag:test.yaml'],
-    });
-    vi.mocked(fetch).mockResolvedValue({
-      ok: false,
-      status: 400,
-      json: async () => ({ code: 'invalid_topic', message: 'bad topic' }),
-    } as Response);
+  // topic falls back to polling and is not asked for again. A 403 without a
+  // mutation body, or an error body that is not JSON as a proxy can send, is
+  // such a rejection too.
+  it.each([
+    {
+      name: 'JSON error body',
+      response: {
+        ok: false,
+        status: 400,
+        json: async () => ({ code: 'invalid_topic', message: 'bad topic' }),
+      },
+      expectedError: 'bad topic',
+    },
+    {
+      name: 'non-JSON error body',
+      response: {
+        ok: false,
+        status: 400,
+        json: async () => {
+          throw new SyntaxError('Unexpected token < in JSON');
+        },
+      },
+      expectedError: 'Failed to update SSE topics',
+    },
+    {
+      name: 'JSON 403 error body',
+      response: {
+        ok: false,
+        status: 403,
+        json: async () => ({
+          code: 'auth.forbidden',
+          message: 'Insufficient permissions',
+        }),
+      },
+      expectedError: 'Insufficient permissions',
+    },
+    {
+      name: 'non-JSON 403 body',
+      response: {
+        ok: false,
+        status: 403,
+        json: async () => {
+          throw new SyntaxError('Unexpected token < in JSON');
+        },
+      },
+      expectedError: 'Failed to update SSE topics',
+    },
+  ])(
+    'stops asking for a topic change that the server rejects ($name)',
+    async ({ response, expectedError }) => {
+      const manager = new SSEManager();
+      const secondaryStates: SSEConnectionState[] = [];
+      const unsubscribePrimary = manager.subscribeTopic(
+        'dag:test.yaml',
+        'local',
+        '/api/v1',
+        { onData: () => undefined, onStateChange: () => undefined }
+      );
+      MockEventSource.instances[0]!.emit('control', {
+        sessionID: 'session-1',
+        subscribed: ['dag:test.yaml'],
+      });
+      vi.mocked(fetch).mockResolvedValue(response as Response);
 
-    const unsubscribeSecondary = manager.subscribeTopic(
-      'queueitems:default',
-      'local',
-      '/api/v1',
-      {
-        onData: () => undefined,
-        onStateChange: (state) => secondaryStates.push(snapshotState(state)),
+      const unsubscribeSecondary = manager.subscribeTopic(
+        'queueitems:default',
+        'local',
+        '/api/v1',
+        {
+          onData: () => undefined,
+          onStateChange: (state) => secondaryStates.push(snapshotState(state)),
+        }
+      );
+      try {
+        await vi.advanceTimersByTimeAsync(200);
+        await vi.advanceTimersByTimeAsync(5000);
+
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(lastState(secondaryStates)).toMatchObject({
+          isConnected: false,
+          isConnecting: false,
+        });
+        expect(lastState(secondaryStates)?.error?.message).toBe(expectedError);
+      } finally {
+        unsubscribeSecondary();
+        unsubscribePrimary();
       }
-    );
-    await vi.advanceTimersByTimeAsync(200);
-    await vi.advanceTimersByTimeAsync(5000);
-
-    expect(fetch).toHaveBeenCalledTimes(1);
-    expect(lastState(secondaryStates)).toMatchObject({
-      isConnected: false,
-      isConnecting: false,
-    });
-
-    unsubscribeSecondary();
-    unsubscribePrimary();
-  });
+    }
+  );
 
   // A rejected change that also removes topics asks for the removals again on
   // their own, so that the server stops sending topics nothing reads.
@@ -1331,14 +1379,16 @@ describe('SSEManager', () => {
       source.emit('topic_error', {
         topic: 'dag:a.yaml',
         code: 'forbidden',
-        message: 'project access revoked',
+        message: 'namespace access revoked',
       });
 
       expect(lastState(statesA)).toMatchObject({
         isConnected: false,
         isConnecting: false,
       });
-      expect(lastState(statesA)?.error?.message).toBe('project access revoked');
+      expect(lastState(statesA)?.error?.message).toBe(
+        'namespace access revoked'
+      );
       expect(lastState(statesB)).toMatchObject({
         isConnected: true,
         isConnecting: false,
@@ -1742,7 +1792,7 @@ describe('SSEManager', () => {
       // the caller unsubscribes and resubscribes before the POST returns.
       source.emit('topic_error', {
         topic: 'dag:b.yaml',
-        code: 'invalid_project',
+        code: 'invalid_namespace',
         message: 'scope reset',
       });
       unsubB1();

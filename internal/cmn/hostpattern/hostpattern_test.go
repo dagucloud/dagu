@@ -51,6 +51,8 @@ func TestMatch(t *testing.T) {
 		{"evil.com", "*...", false},
 		{".example.com", "*.example.com", false},
 		{"..example.com", "*.example.com", false},
+		{".a.example.com", "*.example.com", false},
+		{"a..b.example.com", "*.example.com", false},
 		{"a.example.com", "*.example.com.", true},
 	}
 	for _, tt := range tests {

@@ -45,7 +45,7 @@ func TestRunMovesUnreadableV2Directory(t *testing.T) {
 	writeFile(t, filepath.Join(locked, "run.log"))
 	require.NoError(t, os.Chmod(locked, 0))
 	t.Cleanup(func() {
-		_ = os.Chmod(filepath.Join(cfg.Paths.DataDir, "projects", "default", "logs", "etl", "locked"), 0o750)
+		_ = os.Chmod(filepath.Join(cfg.Paths.DataDir, "namespaces", "default", "logs", "etl", "locked"), 0o750)
 	})
 
 	require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
@@ -100,7 +100,7 @@ func TestUpgradedFromV2BesideUnreadableDirectory(t *testing.T) {
 	require.NoError(t, os.MkdirAll(locked, 0o750))
 	require.NoError(t, os.Chmod(locked, 0))
 	t.Cleanup(func() {
-		_ = os.Chmod(filepath.Join(cfg.Paths.DataDir, "projects", "default", "runs", "aaa-locked"), 0o750)
+		_ = os.Chmod(filepath.Join(cfg.Paths.DataDir, "namespaces", "default", "runs", "aaa-locked"), 0o750)
 		_ = os.Chmod(locked, 0o750)
 	})
 

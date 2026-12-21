@@ -20,39 +20,39 @@ import (
 )
 
 // TestPruneArtifactsSharedRoot proves that a sweep keeps the artifacts of the
-// runs of every project and of their library DAGs, ephemeral runs included,
-// whichever project the command addresses, on an explicit root and on the
-// addressed project's own.
+// runs of every namespace and of their library DAGs, ephemeral runs included,
+// whichever namespace the command addresses, on an explicit root and on the
+// addressed namespace's own.
 // It sets the environment, so it does not run in parallel.
 func TestPruneArtifactsSharedRoot(t *testing.T) {
-	t.Setenv(runenv.EnvKeyProject, "")
+	t.Setenv(runenv.EnvKeyNamespace, "")
 
 	for _, tc := range []struct {
 		name     string
 		explicit bool
 	}{
 		{name: "ExplicitRoot", explicit: true},
-		{name: "ProjectRoot"},
+		{name: "NamespaceRoot"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newProjectsHome(t, true)
-			args := []string{"prune-artifacts", "--project", "default", "--yes"}
+			h := newNamespacesHome(t, true)
+			args := []string{"prune-artifacts", "--namespace", "default", "--yes"}
 			root := t.TempDir()
 			if tc.explicit {
 				args = append(args, "--root", root)
 			} else {
 				c, err := NewContext(h.command(t, "prune-artifacts", "default"), nil)
 				require.NoError(t, err)
-				root = c.projectPaths().ArtifactDir
+				root = c.namespacePaths().ArtifactDir
 			}
 
-			record := func(projectName string, library bool, dagName, dagRunID string, opts persis.DAGRunCreateAttemptOptions) string {
+			record := func(namespaceName string, library bool, dagName, dagRunID string, opts persis.DAGRunCreateAttemptOptions) string {
 				t.Helper()
-				c, err := NewContext(h.command(t, "prune-artifacts", projectName), nil)
+				c, err := NewContext(h.command(t, "prune-artifacts", namespaceName), nil)
 				require.NoError(t, err)
-				repo := c.projectStores.DAGRunRepository
+				repo := c.namespaceStores.DAGRunRepository
 				if library {
-					repo, _ = c.projectStores.LibraryRuns()
+					repo, _ = c.namespaceStores.LibraryRuns()
 				}
 				dag := &ir.DAG{Name: dagName}
 				attempt, err := repo.CreateAttempt(context.Background(), dag, time.Now(), dagRunID, opts)

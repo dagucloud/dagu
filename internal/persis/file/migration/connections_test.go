@@ -14,14 +14,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 )
 
-// Each workspace's connections move into the project made from it, and
-// those of DAGs without a workspace label into the default project, with
+// Each workspace's connections move into the namespace made from it, and
+// those of DAGs without a workspace label into the default namespace, with
 // their token state and tool catalogs. Each exists once after the move and
 // keeps its refresh token; the notification connection stays server-wide.
 // The report lists the moves before they are made.
@@ -30,7 +30,7 @@ func TestConnectionsPlannerMovesConnections(t *testing.T) {
 	ctx := context.Background()
 	cfg := v2Install(t.TempDir())
 	v2 := *cfg
-	v2.ProjectsEnabled = false
+	v2.NamespacesEnabled = false
 	v2Conns, err := persisfile.NewServerStores(&v2).ConnectionStore()
 	require.NoError(t, err)
 	add := func(workspace, name string) *connection.Connection {
@@ -62,12 +62,12 @@ func TestConnectionsPlannerMovesConnections(t *testing.T) {
 	data := cfg.Paths.DataDir
 	assert.Contains(t, report.Moves, ReportMove{
 		From: filepath.Join(data, "connections", "ops"),
-		To:   filepath.Join(data, "projects", "ops", "settings", "connections"),
+		To:   filepath.Join(data, "namespaces", "ops", "settings", "connections"),
 	})
 	assert.Len(t, report.Moves, 5, "the connections and token state of both owners, and the catalogs of ops")
 
-	// The registry need not list the default project yet.
-	_, err = projectregistry.New(data).Create(ctx, project.CreateInput{Name: "ops", MigratedFrom: "ops"})
+	// The registry need not list the default namespace yet.
+	_, err = namespaceregistry.New(data).Create(ctx, namespace.CreateInput{Name: "ops", MigratedFrom: "ops"})
 	require.NoError(t, err)
 	moves, err := connectionsPlanner(cfg)(ctx)
 	require.NoError(t, err)
@@ -77,7 +77,7 @@ func TestConnectionsPlannerMovesConnections(t *testing.T) {
 
 	conns, err := persisfile.NewServerStores(cfg).ConnectionStore()
 	require.NoError(t, err)
-	for owner, v2Conn := range map[string]*connection.Connection{project.DefaultName: shared, "ops": work} {
+	for owner, v2Conn := range map[string]*connection.Connection{namespace.DefaultName: shared, "ops": work} {
 		got, err := conns.Get(ctx, connection.Key{Workspace: owner, Name: v2Conn.Name})
 		require.NoError(t, err, owner)
 		assert.Equal(t, v2Conn.ID, got.ID, "the connection of %s moved with its ID", owner)
@@ -90,7 +90,7 @@ func TestConnectionsPlannerMovesConnections(t *testing.T) {
 	_, err = conns.Catalog(ctx, moved, "gmail")
 	require.NoError(t, err)
 	_, err = conns.Get(ctx, connection.Key{Workspace: secret.GlobalWorkspace, Name: shared.Name})
-	require.ErrorIs(t, err, connection.ErrNotFound, ".global owns no connection while projects are on")
+	require.ErrorIs(t, err, connection.ErrNotFound, ".global owns no connection while namespaces are on")
 	_, err = conns.Get(ctx, connection.NotificationKey())
 	require.NoError(t, err)
 	all, err := conns.ListAll(ctx)
@@ -114,7 +114,7 @@ func TestConnectionsPlannerReadsLinkedDir(t *testing.T) {
 	require.NoError(t, os.MkdirAll(data, 0o750))
 	require.NoError(t, os.Symlink(elsewhere, filepath.Join(data, "connections")))
 	v2 := *cfg
-	v2.ProjectsEnabled = false
+	v2.NamespacesEnabled = false
 	v2Conns, err := persisfile.NewServerStores(&v2).ConnectionStore()
 	require.NoError(t, err)
 	_, err = v2Conns.Create(ctx, &connection.Connection{
@@ -127,6 +127,6 @@ func TestConnectionsPlannerReadsLinkedDir(t *testing.T) {
 	require.NoError(t, addConnectionMoves(cfg, workspacePlan{names: map[string]string{"ops": "ops"}}, report))
 	assert.Contains(t, report.Moves, ReportMove{
 		From: filepath.Join(data, "connections", "ops"),
-		To:   filepath.Join(data, "projects", "ops", "settings", "connections"),
+		To:   filepath.Join(data, "namespaces", "ops", "settings", "connections"),
 	})
 }

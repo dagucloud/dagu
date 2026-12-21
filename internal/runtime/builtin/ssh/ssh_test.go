@@ -1376,3 +1376,77 @@ func TestFromMapConfigReadsSecretCredentials(t *testing.T) {
 	})
 	require.ErrorContains(t, err, "field 'with.bastion.key.secret'")
 }
+
+func TestFromMapConfigResolvesRelativePaths(t *testing.T) {
+	t.Parallel()
+
+	workDir := t.TempDir()
+	ctx := runtime.WithEnv(context.Background(), runtime.Env{WorkingDir: workDir})
+
+	tests := []struct {
+		name           string
+		cfg            map[string]any
+		wantContains   string
+		wantNotContain string
+	}{
+		{
+			name: "Key",
+			cfg: map[string]any{
+				"host":            "app.example.com",
+				"user":            "deploy",
+				"strict_host_key": false,
+				"key":             filepath.Join("keys", "id_ed25519"),
+			},
+			wantContains: filepath.Join(workDir, "keys", "id_ed25519"),
+		},
+		{
+			name: "BastionKey",
+			cfg: map[string]any{
+				"host":            "app.example.com",
+				"user":            "deploy",
+				"password":        "pass",
+				"strict_host_key": false,
+				"bastion": map[string]any{
+					"host": "jump.example.com",
+					"user": "ops",
+					"key":  filepath.Join("keys", "bastion_key"),
+				},
+			},
+			wantContains: filepath.Join(workDir, "keys", "bastion_key"),
+		},
+		{
+			name: "KnownHostFile",
+			cfg: map[string]any{
+				"host":            "app.example.com",
+				"user":            "deploy",
+				"password":        "pass",
+				"strict_host_key": true,
+				"known_host_file": filepath.Join("ssh", "known_hosts"),
+			},
+			wantContains: filepath.Join(workDir, "ssh", "known_hosts"),
+		},
+		{
+			name: "TildeKeyPreserved",
+			cfg: map[string]any{
+				"host":            "app.example.com",
+				"user":            "deploy",
+				"strict_host_key": false,
+				"key":             "~/.ssh/dagu-missing-test-key",
+			},
+			wantContains:   "dagu-missing-test-key",
+			wantNotContain: workDir,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := FromMapConfig(ctx, tt.cfg)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.wantContains)
+			if tt.wantNotContain != "" {
+				assert.NotContains(t, err.Error(), tt.wantNotContain)
+			}
+		})
+	}
+}

@@ -39,7 +39,7 @@ var errNoWorkspace = errors.New("the DAG's workspace labels name no single valid
 type ConnectionChecker interface {
 	// CheckConnection returns an error that names the connection when a run
 	// whose connections are those of workspace cannot use ref. The
-	// workspace is the run's project while projects are on, and otherwise
+	// workspace is the run's namespace while namespaces are on, and otherwise
 	// its DAG's workspace, empty for a DAG without a workspace label.
 	CheckConnection(ctx context.Context, workspace string, ref ir.ConnectionRef) error
 	// Connections returns where a run whose connections are those of
@@ -335,7 +335,7 @@ func (a *Agent) newModelGateway() runtime.ModelGateway {
 
 // runConnections returns where the run gets its connections, or nil when
 // the run checks none or is a workflow test case, which reads no
-// connection record. A run in a project gets its project's connections.
+// connection record. A run in a namespace gets its namespace's connections.
 // Otherwise a DAG whose labels name no workspace gets none of them. Every
 // call returns the same value, so the run's steps and its notifications read
 // each connection record once.
@@ -352,8 +352,8 @@ func (a *Agent) newRunConnections() runtime.Connections {
 		!slices.Contains(spec.ConnectionConsumers(a.dag), spec.ConnectionConsumerModel) {
 		return nil
 	}
-	if project := a.dagRunMgr.Project(); project != "" {
-		return a.connectionChecker.Connections(project)
+	if namespace := a.dagRunMgr.Namespace(); namespace != "" {
+		return a.connectionChecker.Connections(namespace)
 	}
 	name, state := workspace.WorkspaceLabelFromLabels(a.dag.Labels)
 	if state == workspace.WorkspaceLabelInvalid {
@@ -395,14 +395,14 @@ func (a *Agent) checkConnections(ctx context.Context) error {
 			return err
 		})...)
 	}
-	project := a.dagRunMgr.Project()
+	namespace := a.dagRunMgr.Namespace()
 	name, state := workspace.WorkspaceLabelFromLabels(a.dag.Labels)
 	for _, ref := range slices.Concat(a.dag.Connections, a.dag.MCPConnections) {
 		if ref.CheckAtUse {
 			continue
 		}
-		if project != "" {
-			errs = append(errs, a.checkProjectConnection(ctx, project, ref))
+		if namespace != "" {
+			errs = append(errs, a.checkNamespaceConnection(ctx, namespace, ref))
 			continue
 		}
 		// A malformed or ambiguous label names no workspace, and only a DAG
@@ -445,12 +445,12 @@ type inheritedConnectionSource interface {
 	InheritedConnection(ctx context.Context, name string) (*connection.Connection, error)
 }
 
-// checkProjectConnection checks ref among the connections of project, the
-// run's project.
-func (a *Agent) checkProjectConnection(ctx context.Context, project string, ref ir.ConnectionRef) error {
-	err := a.connectionChecker.CheckConnection(ctx, project, ref)
+// checkNamespaceConnection checks ref among the connections of namespace, the
+// run's namespace.
+func (a *Agent) checkNamespaceConnection(ctx context.Context, namespace string, ref ir.ConnectionRef) error {
+	err := a.connectionChecker.CheckConnection(ctx, namespace, ref)
 	if errors.Is(err, connection.ErrNotFound) {
-		return fmt.Errorf("%w: %q in project %q", connection.ErrNotFound, ref.Name, project)
+		return fmt.Errorf("%w: %q in namespace %q", connection.ErrNotFound, ref.Name, namespace)
 	}
 	return err
 }

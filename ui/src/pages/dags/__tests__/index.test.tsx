@@ -1081,8 +1081,8 @@ describe('DagsPage', () => {
     ]);
   });
 
-  // Saved views follow the workspace role, and workflows the project role,
-  // so a project developer limited to viewing workspaces deletes workflows.
+  // Saved views follow the workspace role, and workflows the namespace role,
+  // so a namespace developer limited to viewing workspaces deletes workflows.
   it('allows deletion and view changes by their own roles', () => {
     permissions.write = true;
     permissions.views = false;
@@ -1351,6 +1351,22 @@ describe('DagsPage', () => {
             page: 2,
             perPage: 200,
           }),
+        },
+      })
+    );
+  });
+
+  it('reads the missed slots of the listed workflows on the selected node', async () => {
+    renderPage();
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(clientGetMock).toHaveBeenCalledWith(
+      '/dag-list-missed-slots',
+      expect.objectContaining({
+        params: {
+          query: { fileName: ['demo.yaml'], remoteNode: 'remote-a' },
         },
       })
     );

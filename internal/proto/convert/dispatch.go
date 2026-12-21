@@ -78,7 +78,7 @@ func DispatchTaskToProto(task *dispatch.DispatchTask) (*coordinatorv1.Task, erro
 		OwnerCoordinatorHost:       task.Owner.Host,
 		OwnerCoordinatorPort:       int32(task.Owner.Port), //nolint:gosec // Port is range-checked above before narrowing to proto int32.
 		ClaimToken:                 task.ClaimToken,
-		Project:                    ProjectScopeToProto(task.Project),
+		Namespace:                  NamespaceScopeToProto(task.Namespace),
 	}
 	if task.PreviousStatus != nil {
 		protoStatus, err := DAGRunStatusToProto(task.PreviousStatus)
@@ -151,7 +151,7 @@ func ProtoToDispatchTask(task *coordinatorv1.Task) (*dispatch.DispatchTask, erro
 			Port: int(task.OwnerCoordinatorPort),
 		},
 		ClaimToken: task.ClaimToken,
-		Project:    ProtoToProjectScope(task.GetProject()),
+		Namespace:  ProtoToNamespaceScope(task.GetNamespace()),
 	}
 	if task.PreviousStatus != nil {
 		status, err := ProtoToDAGRunStatus(task.PreviousStatus)
@@ -163,19 +163,19 @@ func ProtoToDispatchTask(task *coordinatorv1.Task) (*dispatch.DispatchTask, erro
 	return dispatchTask, nil
 }
 
-// ProjectScopeToProto converts a project scope to the coordinator wire
-// shape, which leaves the default project's own DAGs unset.
-func ProjectScopeToProto(scope dispatch.ProjectScope) *coordinatorv1.ProjectScope {
-	if scope == (dispatch.ProjectScope{}) {
+// NamespaceScopeToProto converts a namespace scope to the coordinator wire
+// shape, which leaves the default namespace's own DAGs unset.
+func NamespaceScopeToProto(scope dispatch.NamespaceScope) *coordinatorv1.NamespaceScope {
+	if scope == (dispatch.NamespaceScope{}) {
 		return nil
 	}
-	return &coordinatorv1.ProjectScope{ProjectId: scope.ID, Library: scope.Library}
+	return &coordinatorv1.NamespaceScope{NamespaceId: scope.ID, Library: scope.Library}
 }
 
-// ProtoToProjectScope converts a coordinator wire project scope, unset for
-// the default project's own DAGs, to the domain shape.
-func ProtoToProjectScope(scope *coordinatorv1.ProjectScope) dispatch.ProjectScope {
-	return dispatch.ProjectScope{ID: scope.GetProjectId(), Library: scope.GetLibrary()}
+// ProtoToNamespaceScope converts a coordinator wire namespace scope, unset for
+// the default namespace's own DAGs, to the domain shape.
+func ProtoToNamespaceScope(scope *coordinatorv1.NamespaceScope) dispatch.NamespaceScope {
+	return dispatch.NamespaceScope{ID: scope.GetNamespaceId(), Library: scope.GetLibrary()}
 }
 
 // WorkerStatsToProto converts worker stats to the coordinator wire shape.
@@ -322,7 +322,7 @@ func RunningTaskToProto(task *dispatch.RunningTask) *coordinatorv1.RunningTask {
 		ParentDagRunName: task.ParentDAGRunName,
 		ParentDagRunId:   task.ParentDAGRunID,
 		AttemptKey:       task.AttemptKey,
-		Project:          ProjectScopeToProto(task.Project),
+		Namespace:        NamespaceScopeToProto(task.Namespace),
 	}
 }
 
@@ -340,7 +340,7 @@ func ProtoToRunningTask(task *coordinatorv1.RunningTask) *dispatch.RunningTask {
 		ParentDAGRunName: task.ParentDagRunName,
 		ParentDAGRunID:   task.ParentDagRunId,
 		AttemptKey:       task.AttemptKey,
-		Project:          ProtoToProjectScope(task.GetProject()),
+		Namespace:        ProtoToNamespaceScope(task.GetNamespace()),
 	}
 }
 

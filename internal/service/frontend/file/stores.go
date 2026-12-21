@@ -35,6 +35,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
 	filebaseconfig "github.com/dagucloud/dagu/v2/internal/persis/file/baseconfig"
@@ -42,10 +43,9 @@ import (
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
 	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	filewiki "github.com/dagucloud/dagu/v2/internal/persis/file/wiki"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
@@ -53,35 +53,35 @@ import (
 )
 
 // NewStores creates the file-backed stores used by the frontend service from
-// the stores every project shares and the stores of the project it serves.
+// the stores every namespace shares and the stores of the namespace it serves.
 func NewStores(
 	ctx context.Context,
 	cfg *config.Config,
 	server *persisfile.ServerStores,
-	project *persisfile.ProjectSettings,
+	namespace *persisfile.NamespaceSettings,
 ) (frontend.Stores, error) {
 	stores := frontend.Stores{}
 
 	if cfg.EventStore.Enabled {
-		store, err := fileeventstore.New(project.Paths.EventStoreDir)
+		store, err := fileeventstore.New(namespace.Paths.EventStoreDir)
 		if err != nil {
 			return frontend.Stores{}, fmt.Errorf("failed to initialize event store: %w", err)
 		}
 		stores.Event = eventstore.New(store)
 	}
 
-	dagSettingsStore, err := project.DAGSettingsStore()
+	dagSettingsStore, err := namespace.DAGSettingsStore()
 	if err != nil {
 		logger.Warn(ctx, "Failed to create DAG settings store", tag.Error(err))
 	} else {
 		stores.DAGSettings = dagSettingsStore
 	}
-	stores.Profile = project.ProfileStore(ctx)
+	stores.Profile = namespace.ProfileStore(ctx)
 
-	if err := initStores(ctx, cfg, server, project, &stores); err != nil {
+	if err := initStores(ctx, cfg, server, namespace, &stores); err != nil {
 		return frontend.Stores{}, err
 	}
-	initEncryptedStores(ctx, cfg, server, project, &stores)
+	initEncryptedStores(ctx, cfg, server, namespace, &stores)
 	return stores, nil
 }
 
@@ -89,15 +89,15 @@ func initStores(
 	ctx context.Context,
 	cfg *config.Config,
 	server *persisfile.ServerStores,
-	project *persisfile.ProjectSettings,
+	namespace *persisfile.NamespaceSettings,
 	stores *frontend.Stores,
 ) error {
 	// Base config edits change every DAG definition, so they signal the
 	// scheduler on other hosts the same way DAG edits do.
-	changeMarker := filedag.NewChangeMarker(project.DAGChangeMarkerPath())
+	changeMarker := filedag.NewChangeMarker(namespace.DAGChangeMarkerPath())
 	stores.WorkspaceBaseConfig = func(workspaceName string) (dagsettings.BaseConfigStore, error) {
 		return filebaseconfig.New(
-			workspace.BaseConfigPath(project.Paths.DAGsDir, workspaceName),
+			workspace.BaseConfigPath(namespace.Paths.DAGsDir, workspaceName),
 			filebaseconfig.WithSkipDefault(true),
 			filebaseconfig.WithOnChange(changeMarker.Bump),
 		)
@@ -119,14 +119,14 @@ func initStores(
 		}
 	}
 
-	stores.DefaultGitSync = project.GitSyncStore
-	if cfg.ProjectsEnabled {
-		stores.Projects = projectregistry.New(cfg.Paths.DataDir)
+	stores.DefaultGitSync = namespace.GitSyncStore
+	if cfg.NamespacesEnabled {
+		stores.Namespaces = namespaceregistry.New(cfg.Paths.DataDir)
 	}
 
 	var apiKeyStore authmodel.APIKeyStore
 	if cfg.Server.Auth.Mode == config.AuthModeBuiltin {
-		builtinAuth, err := newBuiltinAuth(ctx, cfg, server, project)
+		builtinAuth, err := newBuiltinAuth(ctx, cfg, server, namespace)
 		if err != nil {
 			return fmt.Errorf("failed to initialize builtin auth service: %w", err)
 		}
@@ -138,25 +138,25 @@ func initStores(
 		stores.PublicWebhooks = server.PublicWebhookStore()
 	}
 
-	stores.Secret = project.SecretStore(ctx)
+	stores.Secret = namespace.SecretStore(ctx)
 
 	wikiStore, err := newWikiStore(cfg)
 	if err != nil {
 		return fmt.Errorf("failed to create Wiki store: %w", err)
 	}
 	stores.Wiki = wikiStore
-	var wikis *projectWikis
-	if cfg.ProjectsEnabled && wikiStore != nil {
-		// The API addresses the default project's wiki.
-		wikis = newProjectWikis(cfg, stores.Projects, wikiStore)
+	var wikis *namespaceWikis
+	if cfg.NamespacesEnabled && wikiStore != nil {
+		// The API addresses the default namespace's wiki.
+		wikis = newNamespaceWikis(cfg, stores.Namespaces, wikiStore)
 		stores.Wiki = wikis.defaults
-		stores.ProjectWiki = wikis.projectStore
-		stores.ProjectWikiDir = wikis.dirOf
+		stores.NamespaceWiki = wikis.namespaceStore
+		stores.NamespaceWikiDir = wikis.dirOf
 	}
-	if cfg.ProjectsEnabled {
+	if cfg.NamespacesEnabled {
 		// A delete edits the grants through the stores the API serves, so
 		// their indexes stay current.
-		stores.ProjectLifecycle = newProjectLifecycle(cfg, server, stores.Projects, wikis, stores.UserStore, apiKeyStore)
+		stores.NamespaceLifecycle = newNamespaceLifecycle(cfg, server, stores.Namespaces, wikis, stores.UserStore, apiKeyStore)
 	}
 
 	workspaceStore, err := newWorkspaceStore(cfg, server)
@@ -176,14 +176,14 @@ func initStores(
 		stores.Audit = auditStore
 	}
 
-	stores.View = project.ViewStore()
+	stores.View = namespace.ViewStore()
 
-	hostKeyStore, err := project.HostKeyStore()
+	hostKeyStore, err := namespace.HostKeyStore()
 	if err != nil {
 		return fmt.Errorf("failed to create host key store: %w", err)
 	}
 	stores.HostKeys = hostKeyStore
-	inventoryStore, err := project.CachedInventoryStore()
+	inventoryStore, err := namespace.CachedInventoryStore()
 	if err != nil {
 		return fmt.Errorf("failed to create inventory store: %w", err)
 	}
@@ -194,7 +194,7 @@ func initStores(
 	}
 	stores.WorkerNodes = workerNodeStore
 
-	dagPinStore, err := project.DAGPinStore()
+	dagPinStore, err := namespace.DAGPinStore()
 	if err != nil {
 		return fmt.Errorf("failed to create DAG pin store: %w", err)
 	}
@@ -291,7 +291,7 @@ func initEncryptedStores(
 	ctx context.Context,
 	cfg *config.Config,
 	server *persisfile.ServerStores,
-	project *persisfile.ProjectSettings,
+	namespace *persisfile.NamespaceSettings,
 	stores *frontend.Stores,
 ) {
 	encryptor, err := server.Encryptor()
@@ -323,45 +323,45 @@ func initEncryptedStores(
 		stores.RemoteNode = remoteNodeStore
 	}
 
-	notificationStore, err := project.NotificationStore()
+	notificationStore, err := namespace.NotificationStore()
 	if err != nil {
 		logger.Warn(ctx, "Failed to create notification settings store", tag.Error(err))
 	} else {
 		stores.Notification = notificationStore
-		stateFile := project.NotificationStateFile()
+		stateFile := namespace.NotificationStateFile()
 		stores.NotificationState = filemonitor.NewStateStore(stateFile)
 		stores.NewNotificationLease = newMonitorLease(stateFile)
 	}
 
-	incidentStore, err := project.IncidentStore()
+	incidentStore, err := namespace.IncidentStore()
 	if err != nil {
 		logger.Warn(ctx, "Failed to create incident settings store", tag.Error(err))
 	} else {
 		stores.Incident = incidentStore
-		stateFile := project.IncidentStateFile()
+		stateFile := namespace.IncidentStateFile()
 		stores.IncidentState = filemonitor.NewStateStore(stateFile)
 		stores.NewIncidentLease = newMonitorLease(stateFile)
 	}
 }
 
 // connectionEventsOf returns the service that receives the status changes
-// of the connections that owner holds. While projects are on, those of a
-// project other than the default one go to that project's store, where
+// of the connections that owner holds. While namespaces are on, those of a
+// namespace other than the default one go to that namespace's store, where
 // its notification monitor sends them through its routes. The rest, and
 // the changes of apps and of the notification connection, go to server,
-// the default project's.
+// the default namespace's.
 func connectionEventsOf(cfg *config.Config, server *eventstore.Service, owner string) *eventstore.Service {
-	if server == nil || !cfg.ProjectsEnabled || owner == "" || strings.EqualFold(owner, project.DefaultName) {
+	if server == nil || !cfg.NamespacesEnabled || owner == "" || strings.EqualFold(owner, namespace.DefaultName) {
 		return server
 	}
-	paths, err := persisfile.ProjectStorePaths(cfg, owner)
+	paths, err := persisfile.NamespaceStorePaths(cfg, owner)
 	if err != nil {
-		slog.Default().Warn("Failed to find the event store of a connection's project", slog.String("project", owner), tag.Error(err))
+		slog.Default().Warn("Failed to find the event store of a connection's namespace", slog.String("namespace", owner), tag.Error(err))
 		return nil
 	}
 	store, err := fileeventstore.New(paths.EventStoreDir)
 	if err != nil {
-		slog.Default().Warn("Failed to open the event store of a connection's project", slog.String("project", owner), tag.Error(err))
+		slog.Default().Warn("Failed to open the event store of a connection's namespace", slog.String("namespace", owner), tag.Error(err))
 		return nil
 	}
 	return eventstore.New(store)
@@ -526,7 +526,7 @@ func newBuiltinAuth(
 	ctx context.Context,
 	cfg *config.Config,
 	server *persisfile.ServerStores,
-	project *persisfile.ProjectSettings,
+	namespace *persisfile.NamespaceSettings,
 ) (builtinAuth, error) {
 	tokenSecret, err := resolveTokenSecret(ctx, cfg)
 	if err != nil {
@@ -547,7 +547,7 @@ func newBuiltinAuth(
 	if encErr != nil {
 		logger.Warn(ctx, "Failed to prepare encryption for webhook store", tag.Error(encErr))
 	}
-	webhookStore, err := project.WebhookStore(webhookEncryptor)
+	webhookStore, err := namespace.WebhookStore(webhookEncryptor)
 	if err != nil {
 		return builtinAuth{}, fmt.Errorf("failed to create webhook store: %w", err)
 	}

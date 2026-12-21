@@ -22,12 +22,12 @@ import (
 // TestPreviewChangesNothing proves Spec 102 "Preview". On v2, workspace
 // billing has the DAG invoices, which has run, and the DAG typo has a label
 // that names no workspace. While the v2 server still serves the install,
-// dagu migrate workspaces with projects on names project billing, its file
-// that runs in place, the run directory that moves, and typo, which stops
-// loading, and exits 0. It changes no file of the install. The first start
-// then makes the project it named, and the command and the API then serve
-// the report the first start recorded. With projects off, the command does
-// not exist.
+// dagu migrate workspaces with namespaces on names namespace billing, its
+// file that runs in place, the run directory that moves, and typo, which
+// stops loading, and exits 0. It changes no file of the install. The first
+// start then makes the namespace it named, and the command and the API then
+// serve the report the first start recorded. With namespaces off, the
+// command does not exist.
 func TestPreviewChangesNothing(t *testing.T) {
 	t.Parallel()
 
@@ -37,7 +37,7 @@ func TestPreviewChangesNothing(t *testing.T) {
 	require.NoError(t, err)
 	home := filepath.Join(tmp, "dagu")
 	v2 := []string{"DAGU_HOME=" + home}
-	v3 := append([]string{"DAGU_EXPERIMENTAL_PROJECTS=true"}, v2...)
+	v3 := append([]string{"DAGU_EXPERIMENTAL_NAMESPACES=true"}, v2...)
 	invoices := writeDAGFile(t, filepath.Join(home, "dags", "invoices.yaml"),
 		"labels:\n  - workspace: billing\nsteps:\n  - run: echo invoices\n")
 	typo := writeDAGFile(t, filepath.Join(home, "dags", "typo.yaml"),
@@ -77,7 +77,7 @@ func TestPreviewChangesNothing(t *testing.T) {
 	require.NotEqual(t, 0, off.ExitCode())
 	requireOutput(t, off, `unknown command "migrate"`)
 
-	list := dagu.RunWithEnv(v3, "project", "list")
+	list := dagu.RunWithEnv(v3, "namespace", "list")
 	list.ExpectExitCode(0)
 	require.Contains(t, list.Stdout(), "billing")
 	done := dagu.RunWithEnv(v3, "migrate", "workspaces")
@@ -94,21 +94,21 @@ func TestPreviewChangesNothing(t *testing.T) {
 	waitForHealth(t, server, base, func(body string) bool {
 		return strings.Contains(body, `"status":"healthy"`)
 	})
-	code, body := get(t, base+"/projects/migration-report")
+	code, body := get(t, base+"/namespaces/migration-report")
 	require.Equal(t, http.StatusOK, code, body)
 	var report migrationReport
 	require.NoError(t, json.Unmarshal([]byte(body), &report))
-	require.Len(t, report.Projects, 1)
-	assert.Equal(t, "billing", report.Projects[0].Name)
+	require.Len(t, report.Namespaces, 1)
+	assert.Equal(t, "billing", report.Namespaces[0].Name)
 	assert.True(t, report.lists("unsettled-label", typo), body)
 }
 
 // migrationReport is the part of the migration report the API returns that
 // the tests read.
 type migrationReport struct {
-	Projects []struct {
+	Namespaces []struct {
 		Name string `json:"name"`
-	} `json:"projects"`
+	} `json:"namespaces"`
 	Attention []struct {
 		Kind  string   `json:"kind"`
 		Items []string `json:"items"`

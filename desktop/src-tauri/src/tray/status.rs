@@ -447,7 +447,7 @@ mod tests {
         let migrating = server(json!({
             "status": "migrating",
             "admission": "closed",
-            "admissionReason": "Dagu is migrating state to projects; retry later",
+            "admissionReason": "Dagu is migrating state to namespaces; retry later",
             "migration": {"waitingFor": ["a:1", "b:2", "c:3"]}
         }));
         let isolation = server(json!({

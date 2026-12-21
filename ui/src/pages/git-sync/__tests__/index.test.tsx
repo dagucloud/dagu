@@ -9,9 +9,9 @@ import {
 } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import {
-  ProjectContext,
-  type ProjectContextValue,
-} from '@/contexts/ProjectContext';
+  NamespaceContext,
+  type NamespaceContextValue,
+} from '@/contexts/NamespaceContext';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@/test/userEvent';
 import { MemoryRouter } from 'react-router-dom';
@@ -56,41 +56,41 @@ import { SyncSettingsDialog } from '../SyncSettingsDialog';
 
 const itemID = 'scripts/a,b.sh';
 
-const PROJECTS_OFF: ProjectContextValue = {
+const NAMESPACES_OFF: NamespaceContextValue = {
   enabled: false,
-  projects: [],
+  namespaces: [],
   loaded: true,
   error: null,
-  project: '',
-  selectProject: vi.fn(),
+  namespace: '',
+  selectNamespace: vi.fn(),
   refresh: vi.fn(),
 };
 
-const WEATHER: ProjectContextValue = {
-  ...PROJECTS_OFF,
+const WEATHER: NamespaceContextValue = {
+  ...NAMESPACES_OFF,
   enabled: true,
-  projects: [
+  namespaces: [
     { name: 'default', displayName: 'Default' },
     { name: 'weather', displayName: 'Weather' },
-  ] as ProjectContextValue['projects'],
-  project: 'weather',
+  ] as NamespaceContextValue['namespaces'],
+  namespace: 'weather',
 };
 
-function renderPage(search = '?type=file', projects = PROJECTS_OFF) {
+function renderPage(search = '?type=file', namespaces = NAMESPACES_OFF) {
   render(
     <MemoryRouter initialEntries={[`/${search}`]}>
-      <ProjectContext.Provider value={projects}>
+      <NamespaceContext.Provider value={namespaces}>
         <AppBarContext.Provider
           value={{ selectedRemoteNode: 'local', setTitle: vi.fn() } as never}
         >
           <GitSyncPage />
         </AppBarContext.Provider>
-      </ProjectContext.Provider>
+      </NamespaceContext.Provider>
     </MemoryRouter>
   );
 }
 
-// The settings of a project that never saved any, as the server returns
+// The settings of a namespace that never saved any, as the server returns
 // them: the auth type is empty. With source config, git_sync in
 // config.yaml sets them and turns the sync off.
 // withoutSync serves git sync turned off, with settings from source, or
@@ -230,6 +230,50 @@ describe('GitSyncPage', () => {
     );
   });
 
+  // A file deleted here that the repository changed since stays missing on
+  // the server, which refuses its delete without force.
+  it('forces the delete of a deletion in conflict', async () => {
+    const user = userEvent.setup();
+    Object.assign(mocks.useQuery('/sync/status').data.items[0], {
+      status: SyncStatus.missing,
+      previousStatus: SyncStatus.conflict,
+    });
+    renderPage(`?item=${encodeURIComponent(itemID)}`);
+
+    expect(
+      screen.queryByRole('button', { name: 'Publish mine' })
+    ).not.toBeInTheDocument();
+    await user.click(
+      screen.getByRole('button', { name: 'Delete from the repository' })
+    );
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() =>
+      expect(mocks.post).toHaveBeenCalledWith('/sync/items/{itemId}/delete', {
+        params: { path: { itemId: itemID }, query: { remoteNode: 'local' } },
+        body: { message: `Delete ${itemID}`, force: true },
+      })
+    );
+  });
+
+  // A pull keeps a file deleted here deleted, so a discard brings it back.
+  it('restores a missing file from the repository', async () => {
+    const user = userEvent.setup();
+    mocks.useQuery('/sync/status').data.items[0].status = SyncStatus.missing;
+    renderPage(`?item=${encodeURIComponent(itemID)}`);
+
+    await user.click(
+      screen.getByRole('button', { name: 'Use the repository version' })
+    );
+    await user.click(screen.getByRole('button', { name: 'Discard' }));
+
+    await waitFor(() =>
+      expect(mocks.post).toHaveBeenCalledWith('/sync/items/{itemId}/discard', {
+        params: { path: { itemId: itemID }, query: { remoteNode: 'local' } },
+      })
+    );
+  });
+
   it('batch publishes comma-containing item IDs unchanged', async () => {
     const user = userEvent.setup();
     renderPage();
@@ -251,7 +295,7 @@ describe('GitSyncPage', () => {
     );
   });
 
-  it('lets admins set up the git sync of a project without one', async () => {
+  it('lets admins set up the git sync of a namespace without one', async () => {
     mocks.isAdmin = true;
     withoutSync();
     const user = userEvent.setup();
@@ -307,10 +351,10 @@ describe('GitSyncPage', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('lets admins set up the git sync of the default project', () => {
+  it('lets admins set up the git sync of the default namespace', () => {
     mocks.isAdmin = true;
     withoutSync();
-    renderPage('', { ...WEATHER, project: 'default' });
+    renderPage('', { ...WEATHER, namespace: 'default' });
 
     expect(
       screen.getByRole('heading', { name: 'Git sync is off for Default' })
@@ -320,7 +364,7 @@ describe('GitSyncPage', () => {
     ).toBeVisible();
   });
 
-  it('lets admins set up git sync while projects are off', async () => {
+  it('lets admins set up git sync while namespaces are off', async () => {
     mocks.isAdmin = true;
     withoutSync();
     const user = userEvent.setup();
@@ -338,10 +382,10 @@ describe('GitSyncPage', () => {
     ).toBeVisible();
   });
 
-  it('names config.yaml when it turns the default project’s sync off', () => {
+  it('names config.yaml when it turns the default namespace’s sync off', () => {
     mocks.isAdmin = true;
     withoutSync(SyncConfigResponseSource.config);
-    renderPage('', { ...WEATHER, project: 'default' });
+    renderPage('', { ...WEATHER, namespace: 'default' });
 
     expect(screen.getByText(/turn Git sync off/)).toHaveTextContent(
       'git_sync in the server’s config.yaml or the DAGU_GITSYNC_* environment variables turn Git sync off. Turn it on there, or remove them to set it up here.'
@@ -352,16 +396,16 @@ describe('GitSyncPage', () => {
   });
 
   // A remote node older than source keeps a change of the default
-  // project's settings only until it restarts; another project's it keeps.
+  // namespace's settings only until it restarts; another namespace's it keeps.
   it.each([
     ['default', false],
     ['weather', true],
   ])(
     'offers setup of %s on a remote node without source: %s',
-    (project, offered) => {
+    (namespace, offered) => {
       mocks.isAdmin = true;
       withoutSync(null);
-      renderPage('', { ...WEATHER, project });
+      renderPage('', { ...WEATHER, namespace });
 
       expect(
         screen.queryByRole('button', { name: 'Set up Git sync' }) !== null
@@ -382,7 +426,7 @@ describe('GitSyncPage', () => {
         configError={null}
         onRetry={vi.fn()}
         remoteNode="local"
-        projectName="Default"
+        namespaceName="Default"
         onClose={vi.fn()}
         onSaved={vi.fn()}
       />

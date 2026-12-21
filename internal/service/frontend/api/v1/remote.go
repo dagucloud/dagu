@@ -30,9 +30,9 @@ import (
 
 const (
 	remoteProxyTimeout = 30 * time.Second
-	// remoteProjectDeleteTimeout outlasts a project delete's wait for every
-	// process to release the project, and the removal after it.
-	remoteProjectDeleteTimeout = time.Minute
+	// remoteNamespaceDeleteTimeout outlasts a namespace delete's wait for every
+	// process to release the namespace, and the removal after it.
+	remoteNamespaceDeleteTimeout = time.Minute
 )
 
 // withRemoteNode is a middleware that checks if the request has a "remoteNode" query parameter.
@@ -321,8 +321,8 @@ func (h *remoteNodeProxy) proxy(r *http.Request) (*http.Response, error) {
 		r.Header.Del("Transfer-Encoding")
 		return h.doRequest(nil, r)
 	}
-	legacyPath, hasLegacyWikiPath := legacyWikiProxyPath(r.URL.Path, h.apiBasePath)
-	if !hasLegacyWikiPath {
+	legacyPath, hasLegacyPath := legacyProxyPath(r.URL.Path, h.apiBasePath)
+	if !hasLegacyPath {
 		return h.doRequest(r.Body, r)
 	}
 
@@ -354,7 +354,10 @@ func (h *remoteNodeProxy) proxy(r *http.Request) (*http.Response, error) {
 	return h.doRequest(io.NewSectionReader(body, 0, bodySize), legacyRequest)
 }
 
-func legacyWikiProxyPath(requestPath, apiBasePath string) (string, bool) {
+// legacyProxyPath returns the path that a remote node of an older release
+// serves in place of requestPath, which it answers with 404: the wiki under
+// its old name, docs, and the namespaces under theirs, projects.
+func legacyProxyPath(requestPath, apiBasePath string) (string, bool) {
 	suffix, ok := strings.CutPrefix(requestPath, strings.TrimRight(apiBasePath, "/"))
 	if !ok {
 		return "", false
@@ -362,6 +365,8 @@ func legacyWikiProxyPath(requestPath, apiBasePath string) (string, bool) {
 
 	legacySuffix := ""
 	switch {
+	case suffix == "/namespaces" || strings.HasPrefix(suffix, "/namespaces/"):
+		legacySuffix = "/projects" + strings.TrimPrefix(suffix, "/namespaces")
 	case suffix == "/wiki":
 		legacySuffix = "/docs"
 	case strings.HasPrefix(suffix, "/wiki/page"):
@@ -384,6 +389,11 @@ func legacyWikiProxyPath(requestPath, apiBasePath string) (string, bool) {
 func (h *remoteNodeProxy) doRequest(body io.Reader, r *http.Request) (*http.Response, error) {
 	q := r.URL.Query()
 	q.Del("remoteNode")
+	if names, ok := q[namespaceParam]; ok {
+		// A remote node of a release with projects reads the namespace as
+		// project.
+		q[legacyNamespaceParam] = slices.Clone(names)
+	}
 
 	remoteURL, err := buildRemoteNodeProxyURL(h.remoteNode.APIBaseURL, r.URL.EscapedPath(), h.apiBasePath, q)
 	if err != nil {
@@ -435,8 +445,8 @@ func (h *remoteNodeProxy) doRequest(body io.Reader, r *http.Request) (*http.Resp
 		Transport: transport,
 		Timeout:   remoteProxyTimeout,
 	}
-	if isProjectDelete(r, h.apiBasePath) {
-		client.Timeout = remoteProjectDeleteTimeout
+	if isNamespaceDelete(r, h.apiBasePath) {
+		client.Timeout = remoteNamespaceDeleteTimeout
 	}
 
 	if isDownload(r, h.apiBasePath) {

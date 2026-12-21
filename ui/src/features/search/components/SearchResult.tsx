@@ -223,14 +223,14 @@ function SearchResultItem({
 }
 
 // resultLinkSearch returns the query string of a result's link, naming the
-// workspace and the project the result belongs to.
-function resultLinkSearch(workspace?: string, project?: string): string {
+// workspace and the namespace the result belongs to.
+function resultLinkSearch(workspace?: string, namespace?: string): string {
   const params = new URLSearchParams();
   if (workspace) {
     params.set('workspace', workspace);
   }
-  if (project) {
-    params.set('project', project);
+  if (namespace) {
+    params.set('namespace', namespace);
   }
   const search = params.toString();
   return search ? `?${search}` : '';
@@ -246,10 +246,12 @@ function SearchResult(props: Props) {
   const items =
     type === 'dag'
       ? results.map((result) => {
-          const linkSearch = resultLinkSearch(result.workspace, result.project);
-          const projectQuery = result.project ? { project: result.project } : {};
+          const linkSearch = resultLinkSearch(result.workspace, result.namespace);
+          const namespaceQuery = result.namespace
+            ? { namespace: result.namespace }
+            : {};
           return {
-            key: `dag-${result.project ?? ''}-${result.fileName}-${result.workspace ?? ''}-${query}`,
+            key: `dag-${result.namespace ?? ''}-${result.fileName}-${result.workspace ?? ''}-${query}`,
             kind: 'Workflow' as const,
             title: result.name,
             link: `/dags/${encodeURI(result.fileName)}/spec${linkSearch}`,
@@ -266,7 +268,7 @@ function SearchResult(props: Props) {
                       q: query,
                       cursor,
                       ...dagWorkspaceQuery,
-                      ...projectQuery,
+                      ...namespaceQuery,
                     },
                   },
                 })
@@ -281,10 +283,12 @@ function SearchResult(props: Props) {
           const wikiWorkspaceQuery = workspaceWikiQueryForWorkspace(
             result.workspace
           );
-          const linkSearch = resultLinkSearch(result.workspace, result.project);
-          const projectQuery = result.project ? { project: result.project } : {};
+          const linkSearch = resultLinkSearch(result.workspace, result.namespace);
+          const namespaceQuery = result.namespace
+            ? { namespace: result.namespace }
+            : {};
           return {
-            key: `wiki-${result.project ?? ''}-${result.id}-${result.workspace ?? ''}-${query}`,
+            key: `wiki-${result.namespace ?? ''}-${result.id}-${result.workspace ?? ''}-${query}`,
             kind: 'Wiki' as const,
             title: result.title,
             link: `/wiki/${encodeWikiPagePathForURL(wikiPagePath)}${linkSearch}`,
@@ -301,7 +305,7 @@ function SearchResult(props: Props) {
                       q: query,
                       cursor,
                       ...wikiWorkspaceQuery,
-                      ...projectQuery,
+                      ...namespaceQuery,
                     },
                   },
                 })

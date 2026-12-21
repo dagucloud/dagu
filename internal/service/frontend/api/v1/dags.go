@@ -1282,7 +1282,7 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 	if dag, err = a.libraryDAGByLink(ctx, request.FileName, dag); err != nil {
 		return nil, err
 	}
-	if err := a.checkProjectDAGRun(ctx, request.FileName, dag); err != nil {
+	if err := a.checkNamespaceDAGRun(ctx, request.FileName, dag); err != nil {
 		return nil, err
 	}
 	if err := a.requireExecuteForWorkspace(ctx, dagWorkspaceName(dag)); err != nil {
@@ -1458,7 +1458,7 @@ func (a *API) ExecuteDAGSync(ctx context.Context, request api.ExecuteDAGSyncRequ
 			Message:    fmt.Sprintf("DAG %s not found", request.FileName),
 		}
 	}
-	if err := a.checkProjectDAGRun(ctx, request.FileName, dag); err != nil {
+	if err := a.checkNamespaceDAGRun(ctx, request.FileName, dag); err != nil {
 		return nil, err
 	}
 
@@ -2179,7 +2179,7 @@ func (a *API) EnqueueDAGDAGRun(ctx context.Context, request api.EnqueueDAGDAGRun
 			Message:    fmt.Sprintf("DAG %s not found", request.FileName),
 		}
 	}
-	if err := a.checkProjectDAGRun(ctx, request.FileName, dag); err != nil {
+	if err := a.checkNamespaceDAGRun(ctx, request.FileName, dag); err != nil {
 		return nil, err
 	}
 	if err := a.requireExecuteForWorkspace(ctx, dagWorkspaceName(dag)); err != nil {

@@ -406,34 +406,34 @@ func (s *APIKeyStore) UpdateLastUsed(ctx context.Context, id string) error {
 	return err
 }
 
-// RemoveProjectGrants removes every key's grant on the project with the
-// given ID, and deletes each key left with no project grant and no
+// RemoveNamespaceGrants removes every key's grant on the namespace with the
+// given ID, and deletes each key left with no namespace grant and no
 // server-wide role, unless it is a service-account key for whose account
 // hasAccount reports true. A key is written or deleted only if no write
 // changed it since it was read, and is read again otherwise.
-func (s *APIKeyStore) RemoveProjectGrants(ctx context.Context, projectID string, hasAccount func(accountID string) bool) error {
+func (s *APIKeyStore) RemoveNamespaceGrants(ctx context.Context, namespaceID string, hasAccount func(accountID string) bool) error {
 	recs, err := listAll(ctx, s.col, persis.ListQuery{})
 	if err != nil {
 		return err
 	}
 	for _, rec := range recs {
 		var stored auth.APIKeyForStorage
-		if persis.Decode(rec, &stored) != nil || !hasProjectGrant(stored.ProjectGrants, projectID) {
+		if persis.Decode(rec, &stored) != nil || !hasNamespaceGrant(stored.NamespaceGrants, namespaceID) {
 			continue
 		}
 		if err := retryConflict(ctx, func(ctx context.Context) error {
-			return s.removeProjectGrant(ctx, rec.ID, projectID, hasAccount)
+			return s.removeNamespaceGrant(ctx, rec.ID, namespaceID, hasAccount)
 		}); err != nil {
-			return fmt.Errorf("apikey store: remove the project grant of %s: %w", stored.Name, err)
+			return fmt.Errorf("apikey store: remove the namespace grant of %s: %w", stored.Name, err)
 		}
 	}
 	return nil
 }
 
-// removeProjectGrant removes key id's grant on projectID, or the key when
+// removeNamespaceGrant removes key id's grant on namespaceID, or the key when
 // that leaves it no role and no account that hasAccount reports, and
 // returns [persis.ErrConflict] when the key changed before the write.
-func (s *APIKeyStore) removeProjectGrant(ctx context.Context, id, projectID string, hasAccount func(string) bool) error {
+func (s *APIKeyStore) removeNamespaceGrant(ctx context.Context, id, namespaceID string, hasAccount func(string) bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -448,13 +448,13 @@ func (s *APIKeyStore) removeProjectGrant(ctx context.Context, id, projectID stri
 	if err := persis.Decode(rec, &stored); err != nil {
 		return err
 	}
-	if !hasProjectGrant(stored.ProjectGrants, projectID) {
+	if !hasNamespaceGrant(stored.NamespaceGrants, namespaceID) {
 		return nil
 	}
-	stored.ProjectGrants = withoutProjectGrant(stored.ProjectGrants, projectID)
+	stored.NamespaceGrants = withoutNamespaceGrant(stored.NamespaceGrants, namespaceID)
 	key := auth.NormalizeAPIKeyMetadata(stored.ToAPIKey())
 	hasOwnAccount := key.AttributionClass == auth.APIKeyAttributionServiceAccount && hasAccount(key.ServiceAccountID)
-	if !hasOwnAccount && hasNoRole(stored.Role, stored.WorkspaceAccess, stored.ProjectGrants) {
+	if !hasOwnAccount && hasNoRole(stored.Role, stored.WorkspaceAccess, stored.NamespaceGrants) {
 		err := s.col.CompareAndDelete(ctx, rec)
 		switch {
 		case errors.Is(err, persis.ErrNotFound):
@@ -480,7 +480,7 @@ func (s *APIKeyStore) removeProjectGrant(ctx context.Context, id, projectID stri
 	return err
 }
 
-// CopyServiceAccount sets the role, workspace access, project grants, and
+// CopyServiceAccount sets the role, workspace access, namespace grants, and
 // service account name of key id to those of account, keeping its other
 // fields as stored. The key is written only if no write changed it since it
 // was read, and is read again otherwise.
@@ -510,7 +510,7 @@ func (s *APIKeyStore) copyServiceAccount(ctx context.Context, id string, account
 	}
 	stored.Role = account.Role
 	stored.WorkspaceAccess = auth.CloneWorkspaceAccess(account.WorkspaceAccess)
-	stored.ProjectGrants = slices.Clone(account.ProjectGrants)
+	stored.NamespaceGrants = slices.Clone(account.NamespaceGrants)
 	stored.ServiceAccountName = account.Name
 	data, err := persis.Encode(&stored)
 	if err != nil {
@@ -523,9 +523,9 @@ func (s *APIKeyStore) copyServiceAccount(ctx context.Context, id string, account
 	return err
 }
 
-// hasNoRole reports whether access of role, workspace access, and project
-// grants gives no role anywhere: no project grant and no server-wide role.
-func hasNoRole(role auth.Role, access *auth.WorkspaceAccess, grants []auth.ProjectGrant) bool {
+// hasNoRole reports whether access of role, workspace access, and namespace
+// grants gives no role anywhere: no namespace grant and no server-wide role.
+func hasNoRole(role auth.Role, access *auth.WorkspaceAccess, grants []auth.NamespaceGrant) bool {
 	return len(grants) == 0 && !auth.ServerRole(role, access).IsSet()
 }
 

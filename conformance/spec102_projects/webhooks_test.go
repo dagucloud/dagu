@@ -19,10 +19,10 @@ import (
 )
 
 // TestWebhookURLs proves Spec 102 "Webhooks". A v2 server gives a DAG of
-// the default project and a library DAG webhooks. With projects on, the
+// the default project and a library DAG webhooks. With namespaces on, the
 // default project's DAG answers both its v2 URL and its per-project URL,
 // neither URL reaches the library DAG, and a URL that names no registered
-// project is not found. With projects off, no per-project URL exists.
+// project is not found. With namespaces off, no per-project URL exists.
 func TestWebhookURLs(t *testing.T) {
 	t.Parallel()
 
@@ -56,13 +56,13 @@ func TestWebhookURLs(t *testing.T) {
 	})
 }
 
-// serve runs a server of the install with projects on or off while use
+// serve runs a server of the install with namespaces on or off while use
 // calls its API at base.
-func (in *libraryInstall) serve(t *testing.T, projectsOn bool, extraEnv []string, use func(base string)) {
+func (in *libraryInstall) serve(t *testing.T, namespacesOn bool, extraEnv []string, use func(base string)) {
 	t.Helper()
 	env := append(slices.Clone(in.env), extraEnv...)
-	if projectsOn {
-		env = append(env, "DAGU_EXPERIMENTAL_PROJECTS=true")
+	if namespacesOn {
+		env = append(env, "DAGU_EXPERIMENTAL_NAMESPACES=true")
 	}
 	port := harness.FreePort(t)
 	server := in.dagu.StartWithEnv(env, "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port),

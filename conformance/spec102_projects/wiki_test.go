@@ -21,9 +21,9 @@ import (
 
 // TestDefaultWikiLeavesOutMigratedProject proves Spec 102 "Wiki of Migrated
 // Projects". Migration made project ops from workspace ops, whose pages are
-// in ops/ of the default project's wiki directory. With projects on, the
+// in ops/ of the default project's wiki directory. With namespaces on, the
 // default project's wiki lists, reads, and writes none of them. With
-// projects off, the wiki holds them as on v2.
+// namespaces off, the wiki holds them as on v2.
 func TestDefaultWikiLeavesOutMigratedProject(t *testing.T) {
 	t.Parallel()
 
@@ -33,7 +33,7 @@ func TestDefaultWikiLeavesOutMigratedProject(t *testing.T) {
 		"dags/wiki/home.md":        "home\n",
 		"dags/wiki/ops/runbook.md": "runbook\n",
 		// The registry is written as migration would write it.
-		"data/projects.json": `{"schema_version":1,"projects":[` +
+		"data/namespaces.json": `{"schema_version":1,"namespaces":[` +
 			`{"id":"7f3e9a1c-2b4d-4e6f-8a0b-1c2d3e4f5a6b","name":"ops","display_name":"ops",` +
 			`"created_at":"2026-01-01T00:00:00Z","migrated_from":"ops","slot_seed":"data"}]}`,
 	} {
@@ -43,8 +43,8 @@ func TestDefaultWikiLeavesOutMigratedProject(t *testing.T) {
 	}
 	env := []string{"DAGU_HOME=" + home}
 
-	t.Run("projects on", func(t *testing.T) {
-		base := startWikiServer(t, dagu, append(slices.Clone(env), "DAGU_EXPERIMENTAL_PROJECTS=true"))
+	t.Run("namespaces on", func(t *testing.T) {
+		base := startWikiServer(t, dagu, append(slices.Clone(env), "DAGU_EXPERIMENTAL_NAMESPACES=true"))
 
 		code, body := get(t, base+"/wiki?flat=true")
 		require.Equal(t, http.StatusOK, code, "%s", body)
@@ -68,7 +68,7 @@ func TestDefaultWikiLeavesOutMigratedProject(t *testing.T) {
 		require.FileExists(t, filepath.Join(home, "dags", "wiki", "ops", "runbook.md"))
 	})
 
-	t.Run("projects off", func(t *testing.T) {
+	t.Run("namespaces off", func(t *testing.T) {
 		base := startWikiServer(t, dagu, env)
 
 		code, body := get(t, base+"/wiki?flat=true")
@@ -89,7 +89,7 @@ func TestStepWritesProjectWiki(t *testing.T) {
 
 	dagu := harness.NewRunner(t)
 	home := filepath.Join(t.TempDir(), "dagu")
-	env := []string{"DAGU_HOME=" + home, "DAGU_EXPERIMENTAL_PROJECTS=true"}
+	env := []string{"DAGU_HOME=" + home, "DAGU_EXPERIMENTAL_NAMESPACES=true"}
 	note := "steps:\n  - run: mkdir -p \"$DAG_WIKI_DIR\" && echo note > \"$DAG_WIKI_DIR/note.md\"\n"
 	write := func(rel, content string) {
 		path := filepath.Join(home, filepath.FromSlash(rel))
@@ -97,17 +97,17 @@ func TestStepWritesProjectWiki(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 	}
 	// The registry is written as migration would write it.
-	write("data/projects.json", `{"schema_version":1,"projects":[`+
+	write("data/namespaces.json", `{"schema_version":1,"namespaces":[`+
 		`{"id":"7f3e9a1c-2b4d-4e6f-8a0b-1c2d3e4f5a6b","name":"ops","display_name":"ops",`+
 		`"created_at":"2026-01-01T00:00:00Z","migrated_from":"ops","slot_seed":"data"}]}`)
-	write("projects/ops/report.yaml", note)
-	dagu.RunWithEnv(env, "project", "create", "weather").ExpectExitCode(0)
-	write("projects/weather/forecast.yaml", note)
-	dagu.RunWithEnv(env, "start", "--project", "weather", "forecast").ExpectExitCode(0)
-	dagu.RunWithEnv(env, "start", "--project", "ops", "report").ExpectExitCode(0)
+	write("namespaces/ops/report.yaml", note)
+	dagu.RunWithEnv(env, "namespace", "create", "weather").ExpectExitCode(0)
+	write("namespaces/weather/forecast.yaml", note)
+	dagu.RunWithEnv(env, "start", "--namespace", "weather", "forecast").ExpectExitCode(0)
+	dagu.RunWithEnv(env, "start", "--namespace", "ops", "report").ExpectExitCode(0)
 
 	base := startWikiServer(t, dagu, env)
-	for _, page := range []string{"path=forecast/note&project=weather", "path=report/note&project=ops"} {
+	for _, page := range []string{"path=forecast/note&namespace=weather", "path=report/note&namespace=ops"} {
 		code, body := get(t, base+"/wiki/page?"+page)
 		require.Equal(t, http.StatusOK, code, "%s: %s", page, body)
 	}
@@ -120,24 +120,24 @@ func TestStepWritesProjectWiki(t *testing.T) {
 // makes no directory.
 func TestMissingProjectWiki(t *testing.T) {
 	t.Parallel()
-	in := newProjectsInstall(t)
-	notes := filepath.Join(in.home, "projects", "intraday", "wiki", "notes.md")
+	in := newNamespacesInstall(t)
+	notes := filepath.Join(in.home, "namespaces", "intraday", "wiki", "notes.md")
 	require.NoError(t, os.MkdirAll(filepath.Dir(notes), 0o750))
 	require.NoError(t, os.WriteFile(notes, []byte("needle\n"), 0o600))
-	dayAhead := filepath.Join(in.home, "projects", "day-ahead")
+	dayAhead := filepath.Join(in.home, "namespaces", "day-ahead")
 	require.NoError(t, os.Rename(dayAhead, dayAhead+"-renamed"))
-	server, base := startProjectsServer(t, in)
+	server, base := startNamespacesServer(t, in)
 	defer server.Stop()
 
-	code, body := get(t, base+"/wiki?flat=true&project=day-ahead")
+	code, body := get(t, base+"/wiki?flat=true&namespace=day-ahead")
 	require.Equal(t, http.StatusOK, code, "%s", body)
 	require.NotContains(t, body, `"id":`)
 
 	code, body = get(t, base+"/search/wiki?q=needle")
 	require.Equal(t, http.StatusOK, code, "%s", body)
-	require.Contains(t, body, `"project":"intraday"`)
+	require.Contains(t, body, `"namespace":"intraday"`)
 
-	code, body = request(t, http.MethodPost, base+"/wiki?project=day-ahead", "application/json", `{"id":"notes","content":"x"}`)
+	code, body = request(t, http.MethodPost, base+"/wiki?namespace=day-ahead", "application/json", `{"id":"notes","content":"x"}`)
 	require.GreaterOrEqual(t, code, http.StatusBadRequest, "%s", body)
 	require.NoDirExists(t, dayAhead)
 }

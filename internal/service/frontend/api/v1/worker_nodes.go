@@ -12,18 +12,18 @@ import (
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 )
 
 // ForgetWorkerNode forgets an offline worker node until its worker connects
-// again. Workers are shared by every project, so it needs the server-wide
-// admin role, whatever project the request addresses.
+// again. Workers are shared by every namespace, so it needs the server-wide
+// admin role, whatever namespace the request addresses.
 func (a *API) ForgetWorkerNode(ctx context.Context, request api.ForgetWorkerNodeRequestObject) (api.ForgetWorkerNodeResponseObject, error) {
 	if err := a.requireAdmin(ctx); err != nil {
 		return nil, err
 	}
-	// A worker node belongs to no project, so its audit entry names none.
-	ctx = withAuditProject(ctx, project.Project{})
+	// A worker node belongs to no namespace, so its audit entry names none.
+	ctx = withAuditNamespace(ctx, namespace.Namespace{})
 	name := request.NodeName
 	err := inventory.ErrWorkerNodeNotFound
 	if a.workerNodeStore != nil {

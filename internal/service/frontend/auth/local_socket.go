@@ -131,5 +131,5 @@ func serveSocketUser(w http.ResponseWriter, r *http.Request, socketUser SocketUs
 func sameAccess(a, b *auth.User) bool {
 	return a.ID == b.ID && a.Role == b.Role &&
 		auth.WorkspaceAccessEqual(a.WorkspaceAccess, b.WorkspaceAccess) &&
-		slices.Equal(a.ProjectGrants, b.ProjectGrants)
+		slices.Equal(a.NamespaceGrants, b.NamespaceGrants)
 }

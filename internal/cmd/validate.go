@@ -79,9 +79,9 @@ directory publishes the same DAG. A directory argument checks every .yaml
 file in the directory, and reports a .yml file as invalid. A file there
 that is not a .yaml publishing file, such as notes.txt, is an argument
 error: exit 2, and nothing is validated or reported. A publishing file
-never runs a workflow. With projects on, a project's publishing folder,
+never runs a workflow. With namespaces on, a namespace's publishing folder,
 the a2a folder of its DAG directory, and the files directly in it are
-checked the same way against that project's DAGs, whatever project the
+checked the same way against that namespace's DAGs, whatever namespace the
 command addresses. A file whose DAG is a library DAG is invalid, since a
 library DAG's runs cannot be queued.
 
@@ -104,7 +104,7 @@ Example:
   dagu validate workflows/release.yaml workflows/etl.yaml
   dagu validate <dags_dir>/a2a                    # the publishing directory (default)
   dagu validate <dags_dir>/a2a/incident-diagnostics.yaml  # one file
-  dagu validate <projects_dir>/billing/a2a        # the publishing folder of project billing`,
+  dagu validate <namespaces_dir>/billing/a2a        # the publishing folder of namespace billing`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if err := cobra.MinimumNArgs(1)(cmd, args); err != nil {
 				return &exitStatusError{code: validateExitInvalidArgs, err: err}
@@ -258,7 +258,7 @@ func selectValidateFiles(ctx *Context, args []string) ([]validateFile, selectedF
 }
 
 // validateDAGFile validates the DAG that file names, a path or a DAG name,
-// in the project whose DAG directory holds it, and writes its warnings and
+// in the namespace whose DAG directory holds it, and writes its warnings and
 // notices to report. For a scanned target it returns the child DAG files
 // that the DAG calls, and a child that does not load is one of its errors.
 func validateDAGFile(ctx *Context, report *validateReport, target validateFile, showUnresolved bool) ([]foundFile, error) {
@@ -268,9 +268,9 @@ func validateDAGFile(ctx *Context, report *validateReport, target validateFile, 
 		return nil, newValidationFailure(file, err)
 	}
 
-	// A file in another project's DAG directory loads with that project's
+	// A file in another namespace's DAG directory loads with that namespace's
 	// base config, as it runs.
-	fileCtx, err := ctx.inProjectOf(file)
+	fileCtx, err := ctx.inNamespaceOf(file)
 	if err != nil {
 		return nil, newValidationFailure(file, err)
 	}
@@ -278,7 +278,7 @@ func validateDAGFile(ctx *Context, report *validateReport, target validateFile, 
 		return nil, newValidationFailure(file, err)
 	}
 	// Try loading the DAG without evaluation, resolving relative names against DAGsDir
-	loadOpts := append(fileCtx.projectLoadOptions(),
+	loadOpts := append(fileCtx.namespaceLoadOptions(),
 		spec.WithoutEval(),
 		spec.WithCalendarsDir(ctx.Config.Paths.CalendarsDir),
 	)
@@ -297,7 +297,7 @@ func validateDAGFile(ctx *Context, report *validateReport, target validateFile, 
 		children, problems = fileCtx.calledDAGFiles(target.foundFile, dag)
 	} else {
 		// A file given alone is checked only for the children its run
-		// would refuse as another project's.
+		// would refuse as another namespace's.
 		problems = fileCtx.childrenElsewhere(dag)
 	}
 
@@ -337,9 +337,9 @@ func validateDAGFile(ctx *Context, report *validateReport, target validateFile, 
 }
 
 // libraryScheduleWarning returns the warning for a library DAG that sets a
-// schedule, which no project runs, or "" for any other DAG.
+// schedule, which no namespace runs, or "" for any other DAG.
 func libraryScheduleWarning(ctx *Context, dag *ir.DAG) (string, error) {
-	if !ctx.Config.ProjectsEnabled || len(dag.Schedule) == 0 || dag.Location == "" {
+	if !ctx.Config.NamespacesEnabled || len(dag.Schedule) == 0 || dag.Location == "" {
 		return "", nil
 	}
 	owner, err := ctx.serverStores.DAGOwners().Of(ctx, dag.Location)

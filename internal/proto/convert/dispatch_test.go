@@ -284,14 +284,14 @@ func TestMachineSampleRoundTrips(t *testing.T) {
 	assert.Nil(t, convert.ProtoToMachineSample(nil))
 }
 
-// The worker heartbeat record keeps the project of each running task, and a
+// The worker heartbeat record keeps the namespace of each running task, and a
 // record that names none, as one an older coordinator wrote, reads as the
-// default project's.
-func TestWorkerStatsKeepRunningTaskProject(t *testing.T) {
+// default namespace's.
+func TestWorkerStatsKeepRunningTaskNamespace(t *testing.T) {
 	t.Parallel()
 
 	stats := &coordinatorv1.WorkerStats{RunningTasks: []*coordinatorv1.RunningTask{
-		{DagRunId: "run-weather", Project: &coordinatorv1.ProjectScope{ProjectId: "weather-id", Library: true}},
+		{DagRunId: "run-weather", Namespace: &coordinatorv1.NamespaceScope{NamespaceId: "weather-id", Library: true}},
 		{DagRunId: "run-default"},
 	}}
 	record := convert.ProtoToWorkerStats(stats)
@@ -299,15 +299,15 @@ func TestWorkerStatsKeepRunningTaskProject(t *testing.T) {
 	require.NoError(t, err)
 	var stored dispatch.WorkerStats
 	require.NoError(t, json.Unmarshal(data, &stored))
-	assert.Equal(t, dispatch.ProjectScope{ID: "weather-id", Library: true}, stored.RunningTasks[0].Project)
-	assert.Equal(t, dispatch.ProjectScope{}, stored.RunningTasks[1].Project)
+	assert.Equal(t, dispatch.NamespaceScope{ID: "weather-id", Library: true}, stored.RunningTasks[0].Namespace)
+	assert.Equal(t, dispatch.NamespaceScope{}, stored.RunningTasks[1].Namespace)
 	assert.NotContains(t, string(data), `"project":{}`)
 
 	back := convert.WorkerStatsToProto(&stored)
-	assert.True(t, proto.Equal(stats.RunningTasks[0].Project, back.RunningTasks[0].Project))
-	assert.Nil(t, back.RunningTasks[1].Project)
+	assert.True(t, proto.Equal(stats.RunningTasks[0].Namespace, back.RunningTasks[0].Namespace))
+	assert.Nil(t, back.RunningTasks[1].Namespace)
 
 	var older dispatch.WorkerStats
 	require.NoError(t, json.Unmarshal([]byte(`{"runningTasks":[{"dagRunId":"run-old"}]}`), &older))
-	assert.Equal(t, dispatch.ProjectScope{}, older.RunningTasks[0].Project)
+	assert.Equal(t, dispatch.NamespaceScope{}, older.RunningTasks[0].Namespace)
 }
