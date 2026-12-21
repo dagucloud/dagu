@@ -88,6 +88,8 @@ func TestGrantRefreshInvalidGrant(t *testing.T) {
 		return http.StatusBadRequest, map[string]any{
 			"error":             "invalid_grant",
 			"error_description": "AADSTS70000: The refresh token has expired.\r\nTrace ID: abc",
+			// A token field of another type does not hide the error.
+			"expires_in": "0",
 		}
 	}}
 	grant := Grant{TokenURL: endpoint.start(t), ClientID: "client", ClientSecret: "secret", RefreshToken: "revoked"}
@@ -311,47 +313,21 @@ func TestGrantRevoke(t *testing.T) {
 	}
 }
 
-func TestGrantRequestOAuthErrorBeforeTokenDecode(t *testing.T) {
+// An expires_in too large for a time.Duration gives an expiry capped at
+// maxExpiresIn, not one wrapped into the past.
+func TestGrantRefreshCapsExpiresIn(t *testing.T) {
 	t.Parallel()
 
-	// An OAuth error payload whose unrelated fields have non-token JSON types
-	// must still surface as *TokenError instead of falling back to *StatusError.
 	endpoint := &tokenEndpoint{respond: func(url.Values) (int, map[string]any) {
-		return http.StatusBadRequest, map[string]any{
-			"error":             "invalid_grant",
-			"error_description": "refresh token expired",
-			"expires_in":        "0",
-			"scope":             []string{"read"},
+		return http.StatusOK, map[string]any{
+			"access_token": "at",
+			"token_type":   "Bearer",
+			"expires_in":   int64(math.MaxInt64),
 		}
 	}}
 	grant := Grant{TokenURL: endpoint.start(t), ClientID: "client", RefreshToken: "rt"}
 
-	_, err := grant.Refresh(context.Background(), nil)
-	var tokenErr *TokenError
-	require.ErrorAs(t, err, &tokenErr)
-	assert.Equal(t, "invalid_grant", tokenErr.Code)
-	assert.Equal(t, "refresh token expired", tokenErr.Description)
-}
-
-func TestGrantRequestLargeExpiresInDoesNotOverflow(t *testing.T) {
-	t.Parallel()
-
-	// Values above math.MaxInt64/int64(time.Second) must not overflow
-	// time.Duration multiplication into a past expiry.
-	for _, expiresIn := range []int64{math.MaxInt64/int64(time.Second) + 1, math.MaxInt64} {
-		endpoint := &tokenEndpoint{respond: func(url.Values) (int, map[string]any) {
-			return http.StatusOK, map[string]any{
-				"access_token": "at",
-				"token_type":   "Bearer",
-				"expires_in":   expiresIn,
-			}
-		}}
-		grant := Grant{TokenURL: endpoint.start(t), ClientID: "client", RefreshToken: "rt"}
-
-		before := time.Now()
-		token, err := grant.Refresh(context.Background(), nil)
-		require.NoError(t, err)
-		assert.True(t, token.Expiry.After(before), "expires_in=%d wrapped expiry into the past: %v", expiresIn, token.Expiry)
-		assert.True(t, token.Valid(), "expires_in=%d produced an invalid token", expiresIn)
-	}
+	token, err := grant.Refresh(context.Background(), nil)
+	require.NoError(t, err)
+	assert.WithinDuration(t, time.Now().Add(maxExpiresIn*time.Second), token.Expiry, time.Minute)
 }

@@ -26,6 +26,10 @@ const (
 	tokenRequestTimeout = 15 * time.Second
 	maxTokenResponse    = 1 << 20
 	deviceCodeGrantType = "urn:ietf:params:oauth:grant-type:device_code"
+	// maxExpiresIn caps a token's expires_in, in seconds, as
+	// golang.org/x/oauth2 does, so arithmetic on its lifetime here and in
+	// the token's consumers never overflows a time.Duration.
+	maxExpiresIn = math.MaxInt32
 )
 
 // tokenHTTPClient follows no redirect, so a client secret or refresh token
@@ -264,9 +268,7 @@ func (g Grant) request(ctx context.Context, form url.Values) (*oauth2.Token, err
 		RefreshToken: body.RefreshToken,
 	}
 	if body.ExpiresIn > 0 {
-		const maxExpiresInSeconds = math.MaxInt64 / int64(time.Second)
-		ttl := time.Duration(min(body.ExpiresIn, maxExpiresInSeconds)) * time.Second
-		token.Expiry = time.Now().Add(ttl)
+		token.Expiry = time.Now().Add(time.Duration(min(body.ExpiresIn, maxExpiresIn)) * time.Second)
 	}
 	extra := map[string]any{}
 	if body.Scope != "" {
