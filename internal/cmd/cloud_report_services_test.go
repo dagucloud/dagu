@@ -61,7 +61,8 @@ func TestCloudReportServicesReadDirectoryOncePerInterval(t *testing.T) {
 
 // With namespaces on, reports read each namespace's service DAGs from its
 // own stores, so one DAG name in two namespaces is two services with two run
-// histories.
+// histories. A DAG named after its namespace shows which DAG store each
+// namespace reads.
 func TestCloudReportNamespacesListTheirServiceDAGs(t *testing.T) {
 	t.Parallel()
 
@@ -97,7 +98,9 @@ func TestCloudReportNamespacesListTheirServiceDAGs(t *testing.T) {
 		stores, ok := cache.Get(ns.ID)
 		require.True(t, ok, ns.Name)
 		require.NoError(t, os.MkdirAll(stores.Paths.DAGsDir, 0o750))
-		require.NoError(t, stores.DAGRepository.Create(ctx, "web", []byte("restart_policy: always\nsteps:\n  - run: echo ok\n")))
+		for _, name := range []string{"web", ns.Name + "-web"} {
+			require.NoError(t, stores.DAGRepository.Create(ctx, name, []byte("restart_policy: always\nsteps:\n  - run: echo ok\n")))
+		}
 		require.NotNil(t, ns.Services, ns.Name)
 		dags, err := ns.Services.List(ctx)
 		require.NoError(t, err)
@@ -110,6 +113,6 @@ func TestCloudReportNamespacesListTheirServiceDAGs(t *testing.T) {
 		dirs[ns.Name] = dir
 	}
 
-	assert.Equal(t, map[string][]string{namespace.DefaultName: {"web"}, "ops": {"web"}}, listed)
+	assert.Equal(t, map[string][]string{namespace.DefaultName: {"default-web", "web"}, "ops": {"ops-web", "web"}}, listed)
 	assert.NotEqual(t, dirs[namespace.DefaultName], dirs["ops"])
 }
