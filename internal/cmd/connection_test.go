@@ -253,7 +253,7 @@ func TestConnectionAddPasteInNamespace(t *testing.T) {
 	})
 
 	require.NoError(t, err, out.String())
-	assert.Contains(t, fake.sent(), "POST /connections?project=ops")
+	assert.Contains(t, fake.sent(), "POST /connections?namespace=ops&project=ops")
 	assert.Contains(t, out.String(), "Warning: work-google in ops already holds ops@example.com on this client.")
 }
 
@@ -704,7 +704,7 @@ func TestConnectionCLIInNamespace(t *testing.T) {
 	out := &syncBuffer{}
 	c.term = &connectionTerm{out: out}
 	require.NoError(t, c.list(ctx))
-	assert.Equal(t, []string{"GET /api/v1/connections?project=ops"}, fake.sent())
+	assert.Equal(t, []string{"GET /api/v1/connections?namespace=ops&project=ops"}, fake.sent())
 	assert.Equal(t, "No connections in namespace ops. Add one with 'dagu connection add google --namespace ops'.\n", out.String())
 
 	out = &syncBuffer{}

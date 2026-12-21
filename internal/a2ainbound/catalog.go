@@ -76,7 +76,7 @@ func (s *Server) Catalog(w http.ResponseWriter, r *http.Request) {
 			// While namespaces are off, the folder is the whole catalog.
 			err = failed[i]
 		default:
-			logger.Error(ctx, "Left a project out of the A2A AI Catalog: its publishing folder cannot be read",
+			logger.Error(ctx, "Left a namespace out of the A2A AI Catalog: its publishing folder cannot be read",
 				tag.Name(namespace.Name), tag.Error(failed[i]))
 		}
 	}

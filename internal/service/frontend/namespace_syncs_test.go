@@ -39,12 +39,12 @@ func TestNamespaceSyncs(t *testing.T) {
 	root := t.TempDir()
 
 	remote := filepath.Join(root, "remote")
-	initSyncRemote(t, remote, "main.yaml", "ops/etl.yaml", "projects/ops/stray.yaml")
+	initSyncRemote(t, remote, "main.yaml", "ops/etl.yaml", "namespaces/ops/stray.yaml")
 
 	cfg := &config.Config{NamespacesEnabled: true}
 	cfg.Paths.DataDir = filepath.Join(root, "data")
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
-	cfg.Paths.NamespacesDir = filepath.Join(root, "dags", "projects")
+	cfg.Paths.NamespacesDir = filepath.Join(root, "dags", "namespaces")
 	server := persisfile.NewServerStores(cfg)
 	registry := namespaceregistry.New(cfg.Paths.DataDir)
 	_, err := registry.EnsureDefault(ctx)
@@ -105,11 +105,11 @@ func TestNamespaceSyncs(t *testing.T) {
 		return fileExists(filepath.Join(opsPaths.DAGsDir, "etl.yaml")) &&
 			fileExists(filepath.Join(cfg.Paths.DAGsDir, "main.yaml"))
 	}, 10*time.Second, 20*time.Millisecond)
-	assert.NoFileExists(t, filepath.Join(opsPaths.DAGsDir, "main.yaml"), "the project syncs only its path")
+	assert.NoFileExists(t, filepath.Join(opsPaths.DAGsDir, "main.yaml"), "the namespace syncs only its path")
 	assert.NoDirExists(t, filepath.Join(opsPaths.DAGsDir, ".git"))
 	assert.DirExists(t, filepath.Join(opsPaths.StateDir, "gitsync", "repo", ".git"))
-	assert.NoFileExists(t, filepath.Join(cfg.Paths.DAGsDir, "ops", "etl.yaml"), "git_sync leaves out what the project syncs")
-	assert.NoFileExists(t, filepath.Join(opsPaths.DAGsDir, "stray.yaml"), "git_sync leaves out paths.projects_dir")
+	assert.NoFileExists(t, filepath.Join(cfg.Paths.DAGsDir, "ops", "etl.yaml"), "git_sync leaves out what the namespace syncs")
+	assert.NoFileExists(t, filepath.Join(opsPaths.DAGsDir, "stray.yaml"), "git_sync leaves out paths.namespaces_dir")
 
 	_, err = registry.SetDeleting(ctx, ops.ID, true)
 	require.NoError(t, err)
@@ -121,13 +121,13 @@ func TestNamespaceSyncs(t *testing.T) {
 	}, 10*time.Second, 20*time.Millisecond)
 	excluded, err := syncs.excluded(globalCfg)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"projects", "ops"}, excluded, "a project marked deleting keeps its path out")
+	assert.Equal(t, []string{"namespaces", "ops"}, excluded, "a namespace marked deleting keeps its path out")
 
 	require.NoError(t, registry.Delete(ctx, ops.ID))
 	require.Eventually(t, func() bool {
 		excluded, err := syncs.excluded(globalCfg)
-		return err == nil && len(excluded) == 1 && excluded[0] == "projects"
-	}, 10*time.Second, 20*time.Millisecond, "once the project is gone, only paths.projects_dir stays left out")
+		return err == nil && len(excluded) == 1 && excluded[0] == "namespaces"
+	}, 10*time.Second, 20*time.Millisecond, "once the namespace is gone, only paths.namespaces_dir stays left out")
 }
 
 // git_sync refuses to work while the registry could not be read, or while
@@ -405,7 +405,7 @@ func TestNamespaceSyncsHandoff(t *testing.T) {
 	require.NoError(t, os.WriteFile(copyOf("ops/report.yaml"), []byte("steps: [edited]\n"), 0o600))
 	err = replaceConfig(t.Context(), svc, on)
 	requireAPIError(t, err, http.StatusConflict,
-		`the default project has unpublished edits to files under "ops" that git_sync syncs: ops/report.yaml; publish or discard them, then save`)
+		`the default namespace has unpublished edits to files under "ops" that git_sync syncs: ops/report.yaml; publish or discard them, then save`)
 	assert.FileExists(t, copyOf("ops/etl.yaml"))
 	stored, err := syncs.read(running.stores)
 	require.NoError(t, err)
@@ -420,7 +420,7 @@ func TestNamespaceSyncsHandoff(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"the settings are saved, but these files that git_sync synced to the default project could not be removed: " +
+	assert.Equal(t, []string{"the settings are saved, but these files that git_sync synced to the default namespace could not be removed: " +
 		"ops/held/audit.yaml (permission denied); delete them, or retry: the next git_sync pull removes those not edited"}, warnings)
 	assert.Equal(t, []string{"ops/etl", "ops/mine", "ops/report"}, released)
 	for _, file := range []string{"ops/etl.yaml", "ops/report.yaml", "ops/mine.yaml"} {
@@ -498,7 +498,7 @@ func TestNamespaceSyncsSave(t *testing.T) {
 	svc := namespaceSyncService{syncs: syncs, namespace: ops}
 	_, err := svc.Pull(t.Context())
 	requireAPIError(t, err, http.StatusServiceUnavailable,
-		"git sync is off for project ops: an admin sets its repository and turns it on in the project's git sync settings")
+		"git sync is off for namespace ops: an admin sets its repository and turns it on in the namespace's git sync settings")
 	// MCP leaves the git items of a change out, as for a server without git sync.
 	require.ErrorIs(t, err, gitsync.ErrNotEnabled)
 
@@ -585,7 +585,7 @@ func TestNamespaceSyncsSaveFailure(t *testing.T) {
 	settings.Path = "ops/dags"
 	err = replaceConfig(t.Context(), svc, settings)
 	requireAPIError(t, err, http.StatusServiceUnavailable,
-		"the git sync settings of project ops have not been read yet; retry in a few seconds, and see the server log if this persists")
+		"the git sync settings of namespace ops have not been read yet; retry in a few seconds, and see the server log if this persists")
 	stored, err = syncs.read(running.stores)
 	require.NoError(t, err)
 	assert.Equal(t, "ops", stored.Path)
@@ -644,7 +644,7 @@ func TestNamespaceSyncsGitSyncFromConfig(t *testing.T) {
 
 	err := replaceConfig(t.Context(), checked, gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "release"})
 	requireAPIError(t, err, http.StatusConflict,
-		"git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set the default project's git sync; change them there, or remove them to set it in the UI")
+		"git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set the default namespace's git sync; change them there, or remove them to set it in the UI")
 	current, err := global.GetConfig(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "main", current.Branch)
@@ -674,7 +674,7 @@ func TestGitSyncAPIKeepsSettings(t *testing.T) {
 	fromConfig := newAPI(gitsync.NewConfigFromGlobal(config.GitSyncConfig{Enabled: true, Repository: testSyncRepo, Branch: "release"}))
 	err = replaceConfig(t.Context(), fromConfig, gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main"})
 	requireAPIError(t, err, http.StatusConflict,
-		"git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set the default project's git sync; change them there, or remove them to set it in the UI")
+		"git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set the default namespace's git sync; change them there, or remove them to set it in the UI")
 	assert.Equal(t, "main", readStoredGitSync(t, defaults.GitSyncStore).Branch)
 }
 
@@ -697,7 +697,7 @@ func TestGitSyncAPIConfigOff(t *testing.T) {
 	api := &gitSyncAPI{Service: svc, ctx: t.Context(), dataDir: cfg.Paths.DataDir, open: defaults.GitSyncStore}
 	err = replaceConfig(t.Context(), api, gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main"})
 	requireAPIError(t, err, http.StatusConflict,
-		"git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set the default project's git sync; change them there, or remove them to set it in the UI")
+		"git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set the default namespace's git sync; change them there, or remove them to set it in the UI")
 }
 
 // A save that the store refuses leaves the clone of the previous repository
@@ -727,7 +727,7 @@ func TestGitSyncAPIRefusedSave(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o750))
 	require.NoError(t, os.WriteFile(file, []byte("{"), 0o600))
 	_, err = storedGitSync(t.Context(), defaults.GitSyncStore)
-	require.ErrorContains(t, err, "read the git sync settings of the default project")
+	require.ErrorContains(t, err, "read the git sync settings of the default namespace")
 }
 
 // Settings that the UI saves pull when the server starts without a
@@ -813,7 +813,7 @@ func startNamespaceSyncs(t *testing.T, cfg *config.Config, settings map[string]*
 	cfg.NamespacesEnabled = true
 	cfg.Paths.DataDir = filepath.Join(root, "data")
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
-	cfg.Paths.NamespacesDir = filepath.Join(root, "dags", "projects")
+	cfg.Paths.NamespacesDir = filepath.Join(root, "dags", "namespaces")
 	server := persisfile.NewServerStores(cfg)
 	registry := namespaceregistry.New(cfg.Paths.DataDir)
 	_, err := registry.EnsureDefault(ctx)

@@ -246,7 +246,7 @@ function TaskRow({ task }: { task: RunningTask }) {
       peek={{ dag: root.name, run: root.dagRunId, subRun: root.subDAGRunId }}
       remoteNode={remoteNode}
       // Workers run the tasks of every project.
-      project={task.project}
+      project={task.namespace}
       className="flex items-center gap-3 p-1.5 rounded bg-background/50 cursor-pointer hover:bg-background/80 transition-colors"
     >
       <Clock className="h-3 w-3 text-muted-foreground flex-shrink-0" />

@@ -51,8 +51,8 @@ func (srv *Server) setupA2ARoute(r *chi.Mux) {
 		r.Get(base+"/agents/{id}/.well-known/agent-card.json", agents.Card)
 		r.Post(base+"/agents/{id}", agents.Message)
 		if srv.config.NamespacesEnabled {
-			r.Get(base+"/agents/{project}/{id}/.well-known/agent-card.json", agents.Card)
-			r.Post(base+"/agents/{project}/{id}", agents.Message)
+			r.Get(base+"/agents/{namespace}/{id}/.well-known/agent-card.json", agents.Card)
+			r.Post(base+"/agents/{namespace}/{id}", agents.Message)
 		}
 	})
 	r.Handle(base, http.NotFoundHandler())

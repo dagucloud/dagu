@@ -153,7 +153,7 @@ export function CreateProjectDialog({
     setSubmitting(true);
     setError(null);
     try {
-      const { data, error: apiError } = await client.POST('/projects', {
+      const { data, error: apiError } = await client.POST('/namespaces', {
         params: { query: { remoteNode } },
         body: { name, displayName: displayName.trim() },
       });
@@ -315,10 +315,10 @@ export function DisplayNameDialog({
     setError(null);
     try {
       const { data, error: apiError } = await client.PATCH(
-        '/projects/{projectName}',
+        '/namespaces/{namespaceName}',
         {
           params: {
-            path: { projectName: project.name },
+            path: { namespaceName: project.name },
             query: { remoteNode },
           },
           body: { displayName: displayName.trim() },
@@ -449,10 +449,10 @@ export function DeleteProjectDialog({
     setError(null);
     try {
       const { response, error: apiError } = await client.DELETE(
-        '/projects/{projectName}',
+        '/namespaces/{namespaceName}',
         {
           params: {
-            path: { projectName: project.name },
+            path: { namespaceName: project.name },
             query: { remoteNode },
           },
           fetch: (request: Request) =>
@@ -576,10 +576,10 @@ export function RestoreProjectDialog({
     setError(null);
     try {
       const { response, error: apiError } = await client.POST(
-        '/projects/unattached/{unattachedProjectName}/restore',
+        '/namespaces/unattached/{unattachedNamespaceName}/restore',
         {
           params: {
-            path: { unattachedProjectName: unattached.name },
+            path: { unattachedNamespaceName: unattached.name },
             query: { remoteNode },
           },
         }
@@ -683,10 +683,10 @@ export function DeleteStateDialog({
     setError(null);
     try {
       const { response, error: apiError } = await client.DELETE(
-        '/projects/unattached/{unattachedProjectName}',
+        '/namespaces/unattached/{unattachedNamespaceName}',
         {
           params: {
-            path: { unattachedProjectName: unattached.name },
+            path: { unattachedNamespaceName: unattached.name },
             query: { remoteNode },
           },
         }

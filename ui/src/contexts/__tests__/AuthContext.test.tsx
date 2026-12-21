@@ -5,7 +5,7 @@ import { waitFor } from '@testing-library/react';
 import { renderHook } from '@/test/renderHook';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ProjectState, UserRole } from '@/api/v1/schema';
+import { NamespaceState, UserRole } from '@/api/v1/schema';
 import {
   AuthProvider,
   TOKEN_KEY,
@@ -182,7 +182,7 @@ describe('project-scoped permission hooks', () => {
           name: projectName,
           displayName: projectName,
           createdAt: '2026-01-01T00:00:00Z',
-          state: ProjectState.active,
+          state: NamespaceState.active,
           role: projectRole,
         },
       ],

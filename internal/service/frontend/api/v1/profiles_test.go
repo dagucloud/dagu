@@ -620,7 +620,7 @@ func TestRuntimeProfilesAPI_WorkspaceDefaultProfileNeedsNamespacesOff(t *testing
 	t.Parallel()
 
 	for namespacesOn, want := range map[bool]string{false: "prod", true: ""} {
-		t.Run(fmt.Sprintf("ProjectsOn=%t", namespacesOn), func(t *testing.T) {
+		t.Run(fmt.Sprintf("NamespacesOn=%t", namespacesOn), func(t *testing.T) {
 			t.Parallel()
 
 			server := testhelper.SetupServer(t, testhelper.WithConfigMutator(func(cfg *config.Config) {

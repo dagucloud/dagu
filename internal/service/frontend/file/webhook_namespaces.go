@@ -101,7 +101,7 @@ func (w *webhookNamespaces) target(ctx context.Context, p namespace.Namespace) (
 	defer w.mu.Unlock()
 	w.forgetClosed()
 	if !ok {
-		return nil, fmt.Errorf("the stores of project %s are not open", p.Name)
+		return nil, fmt.Errorf("the stores of namespace %s are not open", p.Name)
 	}
 	if open, ok := w.open[p.ID]; ok && open.stores == stores {
 		return open.target, nil
@@ -109,15 +109,15 @@ func (w *webhookNamespaces) target(ctx context.Context, p namespace.Namespace) (
 
 	enc, encErr := w.server.Encryptor()
 	if encErr != nil {
-		logger.Warn(ctx, "Failed to prepare encryption for a project's webhooks", tag.Name(p.Name), tag.Error(encErr))
+		logger.Warn(ctx, "Failed to prepare encryption for a namespace's webhooks", tag.Name(p.Name), tag.Error(encErr))
 	}
 	webhooks, err := stores.WebhookStore(enc)
 	if err != nil {
-		return nil, fmt.Errorf("open the webhooks of project %s: %w", p.Name, err)
+		return nil, fmt.Errorf("open the webhooks of namespace %s: %w", p.Name, err)
 	}
 	settings, err := stores.DAGSettingsStore()
 	if err != nil {
-		return nil, fmt.Errorf("open the DAG settings of project %s: %w", p.Name, err)
+		return nil, fmt.Errorf("open the DAG settings of namespace %s: %w", p.Name, err)
 	}
 	baseConfig, _ := stores.BaseConfig()
 	target := &apiv1.WebhookNamespace{

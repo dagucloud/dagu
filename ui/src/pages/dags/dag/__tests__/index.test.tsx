@@ -11,7 +11,7 @@ import {
 import React from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { NodeStatus, ProjectState, Status, UserRole } from '@/api/v1/schema';
+import { NodeStatus, NamespaceState, Status, UserRole } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { LayoutChromeProvider } from '@/contexts/LayoutChromeContext';
 import { ProjectContext } from '@/contexts/ProjectContext';
@@ -137,7 +137,7 @@ function project(name: string, displayName: string): Project {
     name,
     displayName,
     createdAt: '2026-01-01T00:00:00Z',
-    state: ProjectState.active,
+    state: NamespaceState.active,
     role: UserRole.viewer,
   };
 }
@@ -177,7 +177,7 @@ function renderProjectPage(initialEntry: string) {
 const notInProject = {
   code: 'not_found',
   message: 'DAG forecast not found in project default',
-  details: { projects: ['weather'] },
+  details: { namespaces: ['weather'] },
 };
 
 // parity:test-dag-page-index

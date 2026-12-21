@@ -208,7 +208,7 @@ func forEachSyncOwner(t *testing.T, check func(t *testing.T, namespaces bool, ow
 		if namespaces {
 			owner = namespace.DefaultName
 		}
-		t.Run(fmt.Sprintf("projects=%t", namespaces), func(t *testing.T) {
+		t.Run(fmt.Sprintf("namespaces=%t", namespaces), func(t *testing.T) {
 			t.Parallel()
 			check(t, namespaces, owner)
 		})

@@ -60,7 +60,7 @@ steps:
     run: |
 %s
 `, indentCommandBlock(command, 6))
-	server.Client().Post("/api/v1/dags?project=infra", api.CreateNewDAGJSONRequestBody{
+	server.Client().Post("/api/v1/dags?namespace=infra", api.CreateNewDAGJSONRequestBody{
 		Name: "diagnosis-root",
 		Spec: &spec,
 	}).WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
@@ -69,7 +69,7 @@ steps:
 	paths, err := server.Config.NamespacePaths("infra")
 	require.NoError(t, err)
 	cmd := exec.CommandContext(t.Context(), server.Config.Paths.Executable, "start",
-		"--config", server.Config.Paths.ConfigFileUsed, "--project", "infra", "--run-id", runID,
+		"--config", server.Config.Paths.ConfigFileUsed, "--namespace", "infra", "--run-id", runID,
 		filepath.Join(paths.DAGsDir, "diagnosis-root.yaml"))
 	// The local subprocess initializes a dispatcher for child workflows.
 	cmd.Env = append(server.ChildEnv, "DAGU_PEER_INSECURE=true")
@@ -78,9 +78,9 @@ steps:
 	require.ErrorAs(t, err, &exitErr, string(output))
 	require.Equal(t, 1, exitErr.ExitCode(), string(output))
 
-	args := map[string]any{"target": "diagnose", "project": "infra", "name": "diagnosis-root", "dagRunId": runID}
+	args := map[string]any{"target": "diagnose", "namespace": "infra", "name": "diagnosis-root", "dagRunId": runID}
 	viewer := createAPIKey(t, server, token, newNamespaceAPIKeyRequest("diagnosis-viewer",
-		api.ProjectGrant{Project: "infra", Role: api.UserRoleViewer}))
+		api.NamespaceGrant{Namespace: "infra", Role: api.UserRoleViewer}))
 	data := readMCP(t, connectMCP(t, server, viewer.Key), args)["data"].(map[string]any)
 	require.Equal(t, "failed", data["root"].(map[string]any)["statusLabel"], data)
 	require.Empty(t, data["aborts"], data)
@@ -92,10 +92,10 @@ steps:
 	require.Contains(t, failure["error"], "exit status 42")
 	logURI := failure["logUri"].(string)
 	require.True(t, strings.HasPrefix(logURI, "dagu://runs/diagnosis-root/"+runID+"/sub/"), logURI)
-	require.True(t, strings.HasSuffix(logURI, "/steps/work/logs?project=infra"), logURI)
+	require.True(t, strings.HasSuffix(logURI, "/steps/work/logs?namespace=infra"), logURI)
 
 	outsider := createAPIKey(t, server, token, newNamespaceAPIKeyRequest("diagnosis-outsider",
-		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer}))
 	denied, failed := callMCP(t, connectMCP(t, server, outsider.Key), "dagu_read", args)
 	require.True(t, failed, denied)
 	require.Equal(t, "resource_not_found", denied["code"])
@@ -108,12 +108,12 @@ func TestMCPDiagnoseLibraryRun(t *testing.T) {
 	writeLibraryRun(t, server, "infra", "library-run")
 	session := connectMCP(t, server, token)
 	args := map[string]any{
-		"target": "diagnose", "project": "infra", "library": true, "name": "etl", "dagRunId": "latest",
+		"target": "diagnose", "namespace": "infra", "library": true, "name": "etl", "dagRunId": "latest",
 	}
 	out := readMCP(t, session, args)
 	root := out["data"].(map[string]any)["root"].(map[string]any)
 	require.Equal(t, "library-run", root["dagRunId"])
-	require.Equal(t, "dagu://runs/etl/library-run?project=infra&library=true", root["uri"])
+	require.Equal(t, "dagu://runs/etl/library-run?namespace=infra&library=true", root["uri"])
 
 	args["library"] = false
 	args["dagRunId"] = "library-run"
@@ -152,14 +152,14 @@ func TestMCPDiagnoseActionRun(t *testing.T) {
 			outer := writeDiagnosisAction(t, "outer", steps, tc.outerOutputs)
 			name := "diagnosis-action-" + tc.name
 			spec := "steps:\n  - name: call-action\n    action: " + outer + "\n"
-			server.Client().Post("/api/v1/dags?project=infra", api.CreateNewDAGJSONRequestBody{
+			server.Client().Post("/api/v1/dags?namespace=infra", api.CreateNewDAGJSONRequestBody{
 				Name: name,
 				Spec: &spec,
 			}).WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
 
 			const runID = "diagnosis-action"
 			cmd := exec.CommandContext(t.Context(), server.Config.Paths.Executable, "start",
-				"--config", server.Config.Paths.ConfigFileUsed, "--project", "infra", "--run-id", runID,
+				"--config", server.Config.Paths.ConfigFileUsed, "--namespace", "infra", "--run-id", runID,
 				filepath.Join(paths.DAGsDir, name+".yaml"))
 			cmd.Env = append(server.ChildEnv, "DAGU_PEER_INSECURE=true")
 			output, err := cmd.CombinedOutput()
@@ -171,7 +171,7 @@ func TestMCPDiagnoseActionRun(t *testing.T) {
 			}
 
 			data := readMCP(t, session, map[string]any{
-				"target": "diagnose", "project": "infra", "name": name, "dagRunId": runID,
+				"target": "diagnose", "namespace": "infra", "name": name, "dagRunId": runID,
 			})["data"].(map[string]any)
 			require.Empty(t, data["gaps"], data)
 			failures := data["failures"].([]any)

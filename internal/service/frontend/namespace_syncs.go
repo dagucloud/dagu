@@ -176,7 +176,7 @@ func (p *namespaceSyncs) follow(global gitsync.Service) {
 
 // errSettingsUnknown reports that the git sync settings of a namespace have
 // not been read.
-var errSettingsUnknown = errors.New("the git sync settings of a project have not been read yet")
+var errSettingsUnknown = errors.New("the git sync settings of a namespace have not been read yet")
 
 // excluded returns the paths that git_sync, with settings global, leaves
 // out.
@@ -288,8 +288,8 @@ func (p *namespaceSyncs) heard(namespaces []namespace.Namespace) {
 		p.saves.Lock()
 		settings, err := p.read(stores)
 		if err != nil {
-			logger.Warn(p.ctx, "Failed to read the git sync settings of a project",
-				slog.String("project", ns.Name), tag.Error(err))
+			logger.Warn(p.ctx, "Failed to read the git sync settings of a namespace",
+				slog.String("namespace", ns.Name), tag.Error(err))
 		}
 		p.mu.Lock()
 		if p.stopped {
@@ -349,7 +349,7 @@ func (p *namespaceSyncs) retryLater() {
 			p.retrying = false
 			p.mu.Unlock()
 			if err := p.stores.Refresh(p.ctx); err != nil {
-				logger.Warn(p.ctx, "Failed to read the project registry", tag.Error(err))
+				logger.Warn(p.ctx, "Failed to read the namespace registry", tag.Error(err))
 				p.retryLater()
 			}
 		}
@@ -368,7 +368,7 @@ func (p *namespaceSyncs) read(stores *persisfile.NamespaceStores) (*gitsync.Conf
 
 // errUndecryptable says why settings whose credentials did not decrypt do
 // not run.
-var errUndecryptable = errors.New("its credentials cannot be decrypted with this server's key; an admin sets them again in the project's git sync settings")
+var errUndecryptable = errors.New("its credentials cannot be decrypted with this server's key; an admin sets them again in the namespace's git sync settings")
 
 // applyLocked starts the sync of ns with settings, which read failed to
 // decrypt when readErr is set, unless they are off or cannot run, and with
@@ -393,8 +393,8 @@ func (p *namespaceSyncs) applyLocked(ns namespace.Namespace, running *namespaceS
 		// namespace's settings were saved.
 		p.blocked[ns.ID] = true
 		running.err = conflict
-		logger.Error(p.ctx, "Not starting the git sync of a project whose settings conflict with git_sync's or another project's",
-			slog.String("project", ns.Name), tag.Error(conflict))
+		logger.Error(p.ctx, "Not starting the git sync of a namespace whose settings conflict with git_sync's or another namespace's",
+			slog.String("namespace", ns.Name), tag.Error(conflict))
 		return
 	}
 	if readErr != nil {
@@ -411,8 +411,8 @@ func (p *namespaceSyncs) startLocked(ns namespace.Namespace, running *namespaceS
 	// A missing DAG directory, such as one on a volume not mounted, is
 	// not made again by a pull.
 	if _, err := os.Stat(running.stores.Paths.DAGsDir); err != nil {
-		logger.Warn(p.ctx, "Not starting the git sync of a project whose DAG directory is missing",
-			slog.String("project", ns.Name), tag.Error(err))
+		logger.Warn(p.ctx, "Not starting the git sync of a namespace whose DAG directory is missing",
+			slog.String("namespace", ns.Name), tag.Error(err))
 		running.err = errDAGDirMissing
 		return
 	}
@@ -420,8 +420,8 @@ func (p *namespaceSyncs) startLocked(ns namespace.Namespace, running *namespaceS
 	if inventories, err := running.stores.InventoryStore(); err == nil {
 		opts = append(opts, gitsync.WithInventories(inventories))
 	} else {
-		logger.Warn(p.ctx, "Failed to open the node inventories of a project for git sync",
-			slog.String("project", ns.Name), tag.Error(err))
+		logger.Warn(p.ctx, "Failed to open the node inventories of a namespace for git sync",
+			slog.String("namespace", ns.Name), tag.Error(err))
 	}
 	// The clone and sync state live in the namespace's state directory, and
 	// the files go to its DAG directory, whose wiki is its wiki/ folder.
@@ -438,8 +438,8 @@ func (p *namespaceSyncs) startLocked(ns namespace.Namespace, running *namespaceS
 			_, _ = svc.Pull(ctx)
 		}
 		if err := svc.Start(ctx); err != nil {
-			logger.Error(ctx, "Failed to start the git sync of a project",
-				slog.String("project", ns.Name), tag.Error(err))
+			logger.Error(ctx, "Failed to start the git sync of a namespace",
+				slog.String("namespace", ns.Name), tag.Error(err))
 		}
 	})
 }
@@ -519,7 +519,7 @@ const stopWait = 10 * time.Second
 
 // errDAGDirMissing says why a sync whose DAG directory is missing does not
 // run.
-var errDAGDirMissing = errors.New("its DAG directory is missing; once the directory is back, an admin saves the project's git sync settings again, or the server restarts")
+var errDAGDirMissing = errors.New("its DAG directory is missing; once the directory is back, an admin saves the namespace's git sync settings again, or the server restarts")
 
 // stop stops the sync for good, once the API calls in flight have ended,
 // and waits for its start and auto-sync loop to end.
@@ -546,7 +546,7 @@ func (s *namespaceSync) halt() {
 var errSettingsNotKnown = &apiv1.Error{
 	HTTPStatus: http.StatusServiceUnavailable,
 	Code:       api.ErrorCodeInternalError,
-	Message:    "the git sync settings of every project have not been read yet; retry in a few seconds, and see the server log if this persists",
+	Message:    "the git sync settings of every namespace have not been read yet; retry in a few seconds, and see the server log if this persists",
 }
 
 // errSyncUnready is the error for a call to the git sync of ns before its
@@ -555,7 +555,7 @@ func errSyncUnready(ns namespace.Namespace) *apiv1.Error {
 	return &apiv1.Error{
 		HTTPStatus: http.StatusServiceUnavailable,
 		Code:       api.ErrorCodeInternalError,
-		Message: fmt.Sprintf("the git sync settings of project %s have not been read yet; retry in a few seconds, and see the server log if this persists",
+		Message: fmt.Sprintf("the git sync settings of namespace %s have not been read yet; retry in a few seconds, and see the server log if this persists",
 			ns.Name),
 	}
 }
@@ -625,7 +625,7 @@ func (p *namespaceSyncs) save(ctx context.Context, ns namespace.Namespace, updat
 	}
 	store, err := running.stores.GitSyncStore()
 	if err != nil {
-		return nil, nil, fmt.Errorf("open the git sync settings of project %s: %w", ns.Name, err)
+		return nil, nil, fmt.Errorf("open the git sync settings of namespace %s: %w", ns.Name, err)
 	}
 
 	// The release of the namespace's stores, before a delete removes its
@@ -640,14 +640,14 @@ func (p *namespaceSyncs) save(ctx context.Context, ns namespace.Namespace, updat
 	// starts from the earlier one's result.
 	lock, err := lockSettings(ctx, p.cfg.Paths.DataDir)
 	if err != nil {
-		return nil, nil, fmt.Errorf("the settings did not change: lock the git sync settings of projects: %w", err)
+		return nil, nil, fmt.Errorf("the settings did not change: lock the git sync settings of namespaces: %w", err)
 	}
 	unlock := sync.OnceFunc(func() { _ = lock.Unlock() })
 	defer unlock()
 	settings, err := store.Get(ctx)
 	if settings == nil {
 		if err != nil {
-			return nil, nil, fmt.Errorf("the settings did not change: read the git sync settings of project %s: %w", ns.Name, err)
+			return nil, nil, fmt.Errorf("the settings did not change: read the git sync settings of namespace %s: %w", ns.Name, err)
 		}
 		settings = &gitsync.Config{}
 	}
@@ -691,7 +691,7 @@ func (p *namespaceSyncs) save(ctx context.Context, ns namespace.Namespace, updat
 		}
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			p.restart(ns, running, previous, undecryptable, false)
-			return nil, nil, fmt.Errorf("the settings did not change: set aside the clone of project %s made from its previous repository or branch: %w",
+			return nil, nil, fmt.Errorf("the settings did not change: set aside the clone of namespace %s made from its previous repository or branch: %w",
 				ns.Name, err)
 		}
 	}
@@ -725,9 +725,9 @@ func (p *namespaceSyncs) save(ctx context.Context, ns namespace.Namespace, updat
 			p.onRelease(ctx, ns, removed)
 		}
 		if err != nil && committed {
-			logger.Warn(ctx, "Failed to remove files of the default project whose path a project's git sync took over",
-				slog.String("project", ns.Name), tag.Error(err))
-			warnings = append(warnings, fmt.Sprintf("the settings are saved, but these files that git_sync synced to the default project could not be removed: %v; delete them, or retry: the next git_sync pull removes those not edited", err))
+			logger.Warn(ctx, "Failed to remove files of the default namespace whose path a namespace's git sync took over",
+				slog.String("namespace", ns.Name), tag.Error(err))
+			warnings = append(warnings, fmt.Sprintf("the settings are saved, but these files that git_sync synced to the default namespace could not be removed: %v; delete them, or retry: the next git_sync pull removes those not edited", err))
 			err = nil
 		}
 		quoted := make([]string, len(handoff))
@@ -738,14 +738,14 @@ func (p *namespaceSyncs) save(ctx context.Context, ns namespace.Namespace, updat
 			err = &apiv1.Error{
 				HTTPStatus: http.StatusConflict,
 				Code:       api.ErrorCodeConflict,
-				Message: fmt.Sprintf("the default project has unpublished edits to files under %s that git_sync syncs: %s; publish or discard them, then save",
+				Message: fmt.Sprintf("the default namespace has unpublished edits to files under %s that git_sync syncs: %s; publish or discard them, then save",
 					strings.Join(quoted, " and "), strings.Join(unpublished.Items, ", ")),
 			}
 		} else if errors.Is(err, gitsync.ErrPathPullPending) {
 			err = &apiv1.Error{
 				HTTPStatus: http.StatusConflict,
 				Code:       api.ErrorCodeConflict,
-				Message: fmt.Sprintf("the default project's git sync cannot hand %s over to project %s yet: %v",
+				Message: fmt.Sprintf("the default namespace's git sync cannot hand %s over to namespace %s yet: %v",
 					strings.Join(quoted, " and "), ns.Name, err),
 			}
 		}
@@ -757,8 +757,8 @@ func (p *namespaceSyncs) save(ctx context.Context, ns namespace.Namespace, updat
 		if setAside {
 			if renameErr := fileutil.Rename(aside, clone); renameErr != nil {
 				// The next pull clones the repository again.
-				logger.Warn(ctx, "Failed to restore the clone of a project's git sync",
-					slog.String("project", ns.Name), tag.Error(renameErr))
+				logger.Warn(ctx, "Failed to restore the clone of a namespace's git sync",
+					slog.String("namespace", ns.Name), tag.Error(renameErr))
 			}
 		}
 		p.restart(ns, running, previous, undecryptable, false)
@@ -767,8 +767,8 @@ func (p *namespaceSyncs) save(ctx context.Context, ns namespace.Namespace, updat
 	if setAside {
 		if err := fileutil.RemoveAll(aside); err != nil {
 			// The next change of repository or branch removes it.
-			logger.Warn(ctx, "Failed to remove the previous clone of a project's git sync",
-				slog.String("project", ns.Name), tag.Error(err))
+			logger.Warn(ctx, "Failed to remove the previous clone of a namespace's git sync",
+				slog.String("namespace", ns.Name), tag.Error(err))
 		}
 	}
 	if !released && p.gitSyncService != nil {
@@ -852,7 +852,7 @@ func (p *namespaceSyncs) restart(ns namespace.Namespace, running *namespaceSync,
 var errGitSyncFromConfig = &apiv1.Error{
 	HTTPStatus: http.StatusConflict,
 	Code:       api.ErrorCodeConflict,
-	Message:    "git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set the default project's git sync; change them there, or remove them to set it in the UI",
+	Message:    "git_sync in the server's config.yaml or the DAGU_GITSYNC_* environment variables set the default namespace's git sync; change them there, or remove them to set it in the UI",
 }
 
 // saveGitSync applies update to git_sync's settings that the default
@@ -932,7 +932,7 @@ func saveDefaultGitSync(ctx context.Context, svc gitsync.Service, dataDir string
 	open func() (*store.GitSyncStore, error), update, check func(*gitsync.Config) error) (*gitsync.Config, error) {
 	store, err := open()
 	if err != nil {
-		return nil, fmt.Errorf("the settings did not change: open the git sync settings of the default project: %w", err)
+		return nil, fmt.Errorf("the settings did not change: open the git sync settings of the default namespace: %w", err)
 	}
 	lock, err := lockSettings(ctx, dataDir)
 	if err != nil {
@@ -942,7 +942,7 @@ func saveDefaultGitSync(ctx context.Context, svc gitsync.Service, dataDir string
 	settings, err := store.Get(ctx)
 	if settings == nil {
 		if err != nil {
-			return nil, fmt.Errorf("the settings did not change: read the git sync settings of the default project: %w", err)
+			return nil, fmt.Errorf("the settings did not change: read the git sync settings of the default namespace: %w", err)
 		}
 		settings = &gitsync.Config{}
 	}
@@ -963,13 +963,13 @@ func saveDefaultGitSync(ctx context.Context, svc gitsync.Service, dataDir string
 	// save that fails leaves the clone and the DAG files alone.
 	_ = svc.Stop()
 	if err := store.Save(ctx, settings); err != nil {
-		return nil, fmt.Errorf("the settings did not change: save the git sync settings of the default project: %w", err)
+		return nil, fmt.Errorf("the settings did not change: save the git sync settings of the default namespace: %w", err)
 	}
 	if err := svc.UpdateConfig(ctx, settings); err != nil {
 		// svc still runs the settings it ran, which stay. A credential
 		// that did not decrypt is lost, as this server could not use it.
 		if err := store.Save(ctx, &stored); err != nil {
-			logger.Warn(ctx, "Failed to restore the git sync settings of the default project", tag.Error(err))
+			logger.Warn(ctx, "Failed to restore the git sync settings of the default namespace", tag.Error(err))
 		}
 		return nil, fmt.Errorf("the settings did not change: %w", err)
 	}
@@ -984,17 +984,17 @@ func saveDefaultGitSync(ctx context.Context, svc gitsync.Service, dataDir string
 func storedGitSync(ctx context.Context, open func() (*store.GitSyncStore, error)) (*gitsync.Config, error) {
 	gitSyncStore, err := open()
 	if err != nil {
-		return nil, fmt.Errorf("open the git sync settings of the default project: %w", err)
+		return nil, fmt.Errorf("open the git sync settings of the default namespace: %w", err)
 	}
 	settings, err := gitSyncStore.Get(ctx)
 	if settings == nil {
 		if err != nil {
-			return nil, fmt.Errorf("read the git sync settings of the default project: %w", err)
+			return nil, fmt.Errorf("read the git sync settings of the default namespace: %w", err)
 		}
 		return &gitsync.Config{}, nil
 	}
 	if err != nil {
-		logger.Error(ctx, "Failed to decrypt the git sync credentials of the default project; an admin sets them again in its git sync settings",
+		logger.Error(ctx, "Failed to decrypt the git sync credentials of the default namespace; an admin sets them again in its git sync settings",
 			tag.Error(err))
 	}
 	return settings, nil

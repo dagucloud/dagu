@@ -477,14 +477,14 @@ func (a *API) calendarDAGs(ctx context.Context, every bool) ([]calendarDAG, erro
 			return nil, &Error{
 				HTTPStatus: http.StatusServiceUnavailable,
 				Code:       api.ErrorCodeInternalError,
-				Message:    fmt.Sprintf("project %s: its DAGs cannot be read yet; retry in a few seconds", p.Name),
+				Message:    fmt.Sprintf("namespace %s: its DAGs cannot be read yet; retry in a few seconds", p.Name),
 			}
 		}
 		isDefault := strings.EqualFold(p.Name, namespace.DefaultName)
 		items, err := listCalendarDAGs(ctx, repo, isDefault)
 		// A missing namespace, whose DAG directory is gone, has no DAGs.
 		if err != nil && (isDefault || !errors.Is(err, fs.ErrNotExist)) {
-			return nil, fmt.Errorf("project %s: %w", p.Name, err)
+			return nil, fmt.Errorf("namespace %s: %w", p.Name, err)
 		}
 		seen := slices.ContainsFunc(visible, func(v namespaceaccess.Access) bool { return v.Namespace.ID == p.ID })
 		for _, item := range items {
@@ -560,7 +560,7 @@ func toAPICalendarUsers(users []calendarUser) []api.CalendarUser {
 	for _, user := range users {
 		item := api.CalendarUser{FileName: user.ID, Name: user.Name}
 		if user.namespace != "" {
-			item.Project = ptrOf(user.namespace)
+			item.Namespace = ptrOf(user.namespace)
 		} else if ws := dagWorkspaceName(user.DAG); ws != "" {
 			item.Workspace = ptrOf(ws)
 		}
@@ -589,7 +589,7 @@ func (u calendarUsage) inUse(name string) string {
 				continue
 			}
 			if user.namespace != "" {
-				names = append(names, fmt.Sprintf("%s (project %s)", user.ID, user.namespace))
+				names = append(names, fmt.Sprintf("%s (namespace %s)", user.ID, user.namespace))
 			} else {
 				names = append(names, user.ID)
 			}

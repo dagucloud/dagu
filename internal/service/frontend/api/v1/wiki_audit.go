@@ -33,7 +33,7 @@ func (a *API) wikiAuditContext(ctx context.Context) context.Context {
 	// handler has already checked the user's access.
 	access, err := a.namespaceAccess.Get(ctx, &auth.User{Role: auth.RoleAdmin}, namespace.DefaultName)
 	if err != nil {
-		logger.Warn(ctx, "Failed to read the default project for an audit entry", tag.Error(err))
+		logger.Warn(ctx, "Failed to read the default namespace for an audit entry", tag.Error(err))
 		return ctx
 	}
 	return withAuditNamespace(ctx, access.Namespace)

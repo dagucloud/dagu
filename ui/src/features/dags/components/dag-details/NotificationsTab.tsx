@@ -50,6 +50,7 @@ import {
 } from './notifications/notificationDrafts';
 import { useNotificationSettings } from './notifications/useNotificationSettings';
 import { useProjectLabel } from '@/contexts/ProjectContext';
+import { NAMESPACE_PARAM } from '@/lib/project';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
@@ -207,7 +208,7 @@ function NotificationsTab({
   const project = useRequestProject();
   const query = useMemo(() => {
     const params = new URLSearchParams({ remoteNode });
-    if (project) params.set('project', project);
+    if (project) params.set(NAMESPACE_PARAM, project);
     return `?${params.toString()}`;
   }, [project, remoteNode]);
   const {

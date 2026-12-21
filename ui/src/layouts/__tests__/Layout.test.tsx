@@ -13,7 +13,7 @@ import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ProjectState, UserRole } from '@/api/v1/schema';
+import { NamespaceState, UserRole } from '@/api/v1/schema';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import {
   useFullBleed,
@@ -85,7 +85,7 @@ function project(name: string, displayName: string): Project {
     name,
     displayName,
     createdAt: '2026-01-01T00:00:00Z',
-    state: ProjectState.active,
+    state: NamespaceState.active,
     role: UserRole.developer,
   };
 }

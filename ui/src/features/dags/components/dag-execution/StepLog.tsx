@@ -25,6 +25,7 @@ import { downloadFile } from '@/lib/download';
 import { useConfig } from '../../../../contexts/ConfigContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
 import { useRequestProject } from '../../../../contexts/ProjectContext';
+import { NAMESPACE_PARAM } from '@/lib/project';
 import { useUserPreferences } from '../../../../contexts/UserPreference';
 import { useStepLogSSE } from '../../../../hooks/useStepLogSSE';
 import {
@@ -503,7 +504,7 @@ function StepLogContent({
 
     const url = new URL(endpoint, window.location.origin);
     url.searchParams.set('remoteNode', remoteNode);
-    if (project) url.searchParams.set('project', project);
+    if (project) url.searchParams.set(NAMESPACE_PARAM, project);
     url.searchParams.set('stream', stream);
 
     const fileStem = foreach

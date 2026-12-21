@@ -9,7 +9,7 @@ import { otherProject } from '../lib/otherProject';
 function RunProjectLabel({
   dagRun,
 }: {
-  dagRun: Pick<components['schemas']['DAGRunSummary'], 'project'>;
+  dagRun: Pick<components['schemas']['DAGRunSummary'], 'namespace'>;
 }) {
   const project = otherProject(dagRun, useRequestProject());
   if (!project) {

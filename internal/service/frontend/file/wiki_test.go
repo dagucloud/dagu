@@ -41,7 +41,7 @@ func newWikiFixture(t *testing.T) *wikiFixture {
 	cfg := &config.Config{NamespacesEnabled: true}
 	cfg.Paths = config.PathsConfig{
 		DAGsDir:       filepath.Join(root, "dags"),
-		NamespacesDir: filepath.Join(root, "projects"),
+		NamespacesDir: filepath.Join(root, "namespaces"),
 		DataDir:       filepath.Join(root, "data"),
 		WikiDir:       filepath.Join(root, "dags", "wiki"),
 	}
@@ -307,7 +307,7 @@ func TestWikiPagesLeftBehindAreLogged(t *testing.T) {
 // counts them as pages ops left behind.
 func TestMovedWikiLeavesOtherCase(t *testing.T) {
 	for name, otherWiki := range map[string]func(t *testing.T, f *wikiFixture) wiki.PageStore{
-		"project": func(t *testing.T, f *wikiFixture) wiki.PageStore {
+		"namespace": func(t *testing.T, f *wikiFixture) wiki.PageStore {
 			other, err := f.registry.Create(t.Context(), namespace.CreateInput{Name: "Ops2", MigratedFrom: "Ops"})
 			require.NoError(t, err)
 			require.NoError(t, os.MkdirAll(filepath.Join(f.cfg.Paths.WikiDir, "Ops"), 0o750))

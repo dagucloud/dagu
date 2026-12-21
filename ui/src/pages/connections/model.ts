@@ -236,5 +236,5 @@ export type ShareTarget = { all: boolean; projects: string[] };
 /** The share request of target, or null while it names nowhere. */
 export function shareRequest(target: ShareTarget): ShareOAuthAppRequest | null {
   if (target.all) return { all: true };
-  return target.projects.length > 0 ? { projects: target.projects } : null;
+  return target.projects.length > 0 ? { namespaces: target.projects } : null;
 }

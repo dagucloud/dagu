@@ -6,7 +6,7 @@ import userEvent from '@/test/userEvent';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ProjectState, UserRole } from '@/api/v1/schema';
+import { NamespaceState, UserRole } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import {
   ProjectProvider,
@@ -26,7 +26,7 @@ const useQueryMock = useQuery as unknown as ReturnType<typeof vi.fn>;
 function project(
   name: string,
   displayName: string,
-  state: ProjectState = ProjectState.active
+  state: NamespaceState = NamespaceState.active
 ): Project {
   return {
     name,
@@ -41,7 +41,7 @@ type Answer = { data?: unknown; error?: unknown };
 
 function answer(list: Answer, report: Answer) {
   useQueryMock.mockImplementation((path: string) => ({
-    ...(path === '/projects' ? list : report),
+    ...(path === '/namespaces' ? list : report),
     mutate: vi.fn(),
   }));
 }
@@ -80,9 +80,9 @@ describe('ProjectsPage', () => {
     answer(
       {
         data: {
-          projects: [
+          namespaces: [
             project('default', 'Default'),
-            project('ops', 'Operations', ProjectState.missing),
+            project('ops', 'Operations', NamespaceState.missing),
           ],
         },
       },
@@ -104,8 +104,8 @@ describe('ProjectsPage', () => {
   // which the page leaves out.
   it('shows no notice of a report with no workspaces and nothing to do', () => {
     answer(
-      { data: { projects: [project('default', 'Default')] } },
-      { data: { projects: [], moves: [], attention: [] } }
+      { data: { namespaces: [project('default', 'Default')] } },
+      { data: { namespaces: [], moves: [], attention: [] } }
     );
     renderPage();
 
@@ -113,14 +113,33 @@ describe('ProjectsPage', () => {
     expect(screen.queryByText('Migration report')).toBeNull();
   });
 
+  // A remote node of a release with projects names the list and the report's
+  // namespaces projects.
+  it('reads the list and report of a remote node that names them projects', () => {
+    answer(
+      { data: { projects: [project('ops', 'Operations')] } },
+      {
+        data: {
+          projects: [],
+          moves: [{ from: '/old', to: '/new' }],
+          attention: [],
+        },
+      }
+    );
+    renderPage();
+
+    expect(screen.getByText('Operations')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Open report' })).toBeVisible();
+  });
+
   // An upgrade without workspaces still moved the default project's state,
   // which the report lists.
   it('points to a report that lists moves', () => {
     answer(
-      { data: { projects: [project('default', 'Default')] } },
+      { data: { namespaces: [project('default', 'Default')] } },
       {
         data: {
-          projects: [],
+          namespaces: [],
           moves: [{ from: '/old', to: '/new' }],
           attention: [],
         },
@@ -133,10 +152,10 @@ describe('ProjectsPage', () => {
 
   it('points to the migration report with what needs attention', () => {
     answer(
-      { data: { projects: [project('default', 'Default')] } },
+      { data: { namespaces: [project('default', 'Default')] } },
       {
         data: {
-          projects: [],
+          namespaces: [],
           moves: [],
           attention: [
             {
@@ -167,7 +186,7 @@ describe('ProjectsPage', () => {
     answer(
       {
         data: {
-          projects: [
+          namespaces: [
             {
               ...project('legacy', 'Legacy'),
               inPlaceFiles: ['/srv/dags/etl.yaml'],
@@ -204,7 +223,7 @@ describe('ProjectsPage', () => {
 
   it('offers no delete of the default project', async () => {
     answer(
-      { data: { projects: [project('default', 'Default')] } },
+      { data: { namespaces: [project('default', 'Default')] } },
       { error: NOT_FOUND }
     );
     renderPage();

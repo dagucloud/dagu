@@ -5,7 +5,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@/test/userEvent';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ProjectState, UserRole } from '@/api/v1/schema';
+import { NamespaceState, UserRole } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import type { Project } from '@/lib/project';
 import {
@@ -31,7 +31,7 @@ function project(name: string, displayName = name): Project {
     name,
     displayName,
     createdAt: '2026-01-01T00:00:00Z',
-    state: ProjectState.active,
+    state: NamespaceState.active,
     role: UserRole.admin,
   };
 }
@@ -111,7 +111,7 @@ describe('CreateProjectDialog', () => {
     await user.type(nameField(), 'weather');
     client.POST.mockResolvedValue({ data: project('weather', '天気予報') });
     await user.click(screen.getByRole('button', { name: 'Create project' }));
-    expect(client.POST).toHaveBeenCalledWith('/projects', {
+    expect(client.POST).toHaveBeenCalledWith('/namespaces', {
       params: { query: { remoteNode: 'local' } },
       body: { name: 'weather', displayName: '天気予報' },
     });
@@ -181,8 +181,11 @@ describe('DisplayNameDialog', () => {
     await user.type(field, 'Ops Team');
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
-    expect(client.PATCH).toHaveBeenCalledWith('/projects/{projectName}', {
-      params: { path: { projectName: 'ops' }, query: { remoteNode: 'local' } },
+    expect(client.PATCH).toHaveBeenCalledWith('/namespaces/{namespaceName}', {
+      params: {
+        path: { namespaceName: 'ops' },
+        query: { remoteNode: 'local' },
+      },
       body: { displayName: 'Ops Team' },
     });
     expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -272,10 +275,10 @@ describe('RestoreProjectDialog', () => {
     await user.click(screen.getByRole('button', { name: 'Restore project' }));
 
     expect(client.POST).toHaveBeenCalledWith(
-      '/projects/unattached/{unattachedProjectName}/restore',
+      '/namespaces/unattached/{unattachedNamespaceName}/restore',
       {
         params: {
-          path: { unattachedProjectName: 'intraday' },
+          path: { unattachedNamespaceName: 'intraday' },
           query: { remoteNode: 'local' },
         },
       }
@@ -338,10 +341,10 @@ describe('DeleteStateDialog', () => {
     await user.click(button);
 
     expect(client.DELETE).toHaveBeenCalledWith(
-      '/projects/unattached/{unattachedProjectName}',
+      '/namespaces/unattached/{unattachedNamespaceName}',
       {
         params: {
-          path: { unattachedProjectName: 'intraday' },
+          path: { unattachedNamespaceName: 'intraday' },
           query: { remoteNode: 'local' },
         },
       }

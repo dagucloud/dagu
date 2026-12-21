@@ -13,7 +13,7 @@ import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  ProjectState,
+  NamespaceState,
   UserRole,
   ViewSpecType,
   ViewWorkspaceScope,
@@ -298,7 +298,7 @@ describe('sidebar menu', () => {
           name,
           displayName: name,
           createdAt: '2026-01-01T00:00:00Z',
-          state: ProjectState.active,
+          state: NamespaceState.active,
           role: UserRole.admin,
         })),
         loaded: true,

@@ -52,7 +52,7 @@ func setupNamespaceDAGsServerWith(t *testing.T, mutate func(*config.Config), opt
 	// The server opens the stores of a namespace created after it started
 	// when its registry watch next looks.
 	require.Eventually(t, func() bool {
-		return namespaceGet(t, server, token, "/api/v1/dags?project=infra").Response.StatusCode() == http.StatusOK
+		return namespaceGet(t, server, token, "/api/v1/dags?namespace=infra").Response.StatusCode() == http.StatusOK
 	}, 15*time.Second, 100*time.Millisecond)
 	return server, token
 }
@@ -98,7 +98,7 @@ func errorNamespaces(t *testing.T, resp *test.Response) []any {
 	if body.Details == nil {
 		return nil
 	}
-	namespaces, _ := (*body.Details)["projects"].([]any)
+	namespaces, _ := (*body.Details)["namespaces"].([]any)
 	return namespaces
 }
 
@@ -110,14 +110,14 @@ func TestNamespaceParam_SelectsNamespaceDAGs(t *testing.T) {
 	server, token := setupNamespaceDAGsServer(t)
 
 	assert.ElementsMatch(t, []string{"cleanup"}, listedDAGNames(t, server, token, "/api/v1/dags"))
-	assert.ElementsMatch(t, []string{"etl", "report"}, listedDAGNames(t, server, token, "/api/v1/dags?project=infra"))
-	assert.ElementsMatch(t, []string{"etl"}, listedDAGNames(t, server, token, "/api/v1/dags?project=Payments"))
-	server.Client().Get("/api/v1/dags/report?project=INFRA").WithBearerToken(token).
+	assert.ElementsMatch(t, []string{"etl", "report"}, listedDAGNames(t, server, token, "/api/v1/dags?namespace=infra"))
+	assert.ElementsMatch(t, []string{"etl"}, listedDAGNames(t, server, token, "/api/v1/dags?namespace=Payments"))
+	server.Client().Get("/api/v1/dags/report?namespace=INFRA").WithBearerToken(token).
 		ExpectStatus(http.StatusOK).Send(t)
 
-	resp := namespaceGet(t, server, token, "/api/v1/dags?project=missing")
+	resp := namespaceGet(t, server, token, "/api/v1/dags?namespace=missing")
 	require.Equal(t, http.StatusNotFound, resp.Response.StatusCode())
-	assert.Contains(t, errorMessage(t, resp), `project "missing" not found`)
+	assert.Contains(t, errorMessage(t, resp), `namespace "missing" not found`)
 }
 
 // A request for a DAG the namespace lacks gets 404, and the error names the
@@ -134,8 +134,8 @@ func TestNamespaceParam_MissingDAGNamesNamespaces(t *testing.T) {
 
 	// A namespace the caller cannot see is not named.
 	paymentsViewer := createAPIKey(t, server, adminToken, newNamespaceAPIKeyRequest("payments-viewer",
-		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
-	resp = namespaceGet(t, server, paymentsViewer.Key, "/api/v1/dags/report?project=payments")
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer}))
+	resp = namespaceGet(t, server, paymentsViewer.Key, "/api/v1/dags/report?namespace=payments")
 	require.Equal(t, http.StatusNotFound, resp.Response.StatusCode())
 	assert.Equal(t, "DAG report not found in namespace payments", errorMessage(t, resp))
 	assert.Nil(t, errorNamespaces(t, resp))
@@ -148,19 +148,19 @@ func TestNamespaceParam_HidesNamespacesWithoutRole(t *testing.T) {
 	t.Parallel()
 	server, adminToken := setupNamespaceDAGsServer(t)
 	viewer := createAPIKey(t, server, adminToken, newNamespaceAPIKeyRequest("payments-viewer",
-		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer}))
 
-	assert.ElementsMatch(t, []string{"etl"}, listedDAGNames(t, server, viewer.Key, "/api/v1/dags?project=payments"))
+	assert.ElementsMatch(t, []string{"etl"}, listedDAGNames(t, server, viewer.Key, "/api/v1/dags?namespace=payments"))
 	for _, path := range []string{
-		"/api/v1/dags?project=infra",
-		"/api/v1/dags/etl?project=infra",
+		"/api/v1/dags?namespace=infra",
+		"/api/v1/dags/etl?namespace=infra",
 		"/api/v1/dags",
-		"/api/v1/dag-runs?project=infra",
+		"/api/v1/dag-runs?namespace=infra",
 	} {
 		resp := namespaceGet(t, server, viewer.Key, path)
 		assert.Equal(t, http.StatusNotFound, resp.Response.StatusCode(), path)
 	}
-	server.Client().Post("/api/v1/dags/etl/start?project=payments", api.ExecuteDAGJSONRequestBody{}).
+	server.Client().Post("/api/v1/dags/etl/start?namespace=payments", api.ExecuteDAGJSONRequestBody{}).
 		WithBearerToken(viewer.Key).ExpectStatus(http.StatusForbidden).Send(t)
 }
 
@@ -170,14 +170,14 @@ func TestNamespaceParam_RunsInNamespace(t *testing.T) {
 	t.Parallel()
 	server, token := setupNamespaceDAGsServer(t)
 
-	resp := server.Client().Post("/api/v1/dags/etl/start?project=payments", api.ExecuteDAGJSONRequestBody{}).
+	resp := server.Client().Post("/api/v1/dags/etl/start?namespace=payments", api.ExecuteDAGJSONRequestBody{}).
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	var started api.ExecuteDAG200JSONResponse
 	resp.Unmarshal(t, &started)
 	runPath := "/api/v1/dag-runs/etl/" + started.DagRunId
 
 	require.Eventually(t, func() bool {
-		resp := namespaceGet(t, server, token, runPath+"?project=payments")
+		resp := namespaceGet(t, server, token, runPath+"?namespace=payments")
 		if resp.Response.StatusCode() != http.StatusOK {
 			return false
 		}
@@ -185,7 +185,7 @@ func TestNamespaceParam_RunsInNamespace(t *testing.T) {
 		resp.Unmarshal(t, &details)
 		return details.DagRunDetails.Status == api.Status(ir.Succeeded)
 	}, dagRunEventuallyTimeout(15*time.Second), 200*time.Millisecond)
-	for _, other := range []string{runPath, runPath + "?project=infra"} {
+	for _, other := range []string{runPath, runPath + "?namespace=infra"} {
 		assert.Equal(t, http.StatusNotFound, namespaceGet(t, server, token, other).Response.StatusCode(), other)
 	}
 
@@ -194,7 +194,7 @@ func TestNamespaceParam_RunsInNamespace(t *testing.T) {
 	paths, err := server.Config.NamespacePaths("payments")
 	require.NoError(t, err)
 	steps := []string{"hello"}
-	resp = server.Client().Post("/api/v1/dags/etl/start?project=payments", api.ExecuteDAGJSONRequestBody{Steps: &steps}).
+	resp = server.Client().Post("/api/v1/dags/etl/start?namespace=payments", api.ExecuteDAGJSONRequestBody{Steps: &steps}).
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	resp.Unmarshal(t, &started)
 	seeded := waitNamespaceRun(t, server, token, "payments", "etl", started.DagRunId, func(details api.DAGRunDetails) bool {
@@ -203,7 +203,7 @@ func TestNamespaceParam_RunsInNamespace(t *testing.T) {
 	assert.True(t, strings.HasPrefix(seeded.Log, paths.LogDir+string(filepath.Separator)),
 		"log %s is outside %s", seeded.Log, paths.LogDir)
 
-	resp = server.Client().Post("/api/v1/dags/etl/enqueue?project=payments", api.EnqueueDAGDAGRunJSONRequestBody{}).
+	resp = server.Client().Post("/api/v1/dags/etl/enqueue?namespace=payments", api.EnqueueDAGDAGRunJSONRequestBody{}).
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	var queued api.EnqueueDAGDAGRun200JSONResponse
 	resp.Unmarshal(t, &queued)
@@ -225,7 +225,7 @@ func writeNamespaceSpec(t *testing.T, server test.Server, namespaceName, dagName
 // satisfies done.
 func startNamespaceRun(t *testing.T, server test.Server, token, namespaceName, dagName string, done func(api.DAGRunDetails) bool) api.DAGRunDetails {
 	t.Helper()
-	resp := server.Client().Post("/api/v1/dags/"+dagName+"/start?project="+namespaceName, api.ExecuteDAGJSONRequestBody{}).
+	resp := server.Client().Post("/api/v1/dags/"+dagName+"/start?namespace="+namespaceName, api.ExecuteDAGJSONRequestBody{}).
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	var started api.ExecuteDAG200JSONResponse
 	resp.Unmarshal(t, &started)
@@ -236,7 +236,7 @@ func waitNamespaceRun(t *testing.T, server test.Server, token, namespaceName, da
 	t.Helper()
 	var details api.GetDAGRunDetails200JSONResponse
 	require.Eventually(t, func() bool {
-		resp := namespaceGet(t, server, token, "/api/v1/dag-runs/"+dagName+"/"+runID+"?project="+namespaceName)
+		resp := namespaceGet(t, server, token, "/api/v1/dag-runs/"+dagName+"/"+runID+"?namespace="+namespaceName)
 		if resp.Response.StatusCode() != http.StatusOK {
 			return false
 		}
@@ -272,19 +272,19 @@ func TestNamespaceParam_DAGChangesStayInNamespace(t *testing.T) {
 		CreateWebhook(server.Context, "etl", "admin")
 	require.NoError(t, err)
 
-	assert.Empty(t, pinnedDAGNames(t, server, token, "/api/v1/dags?project=payments"))
+	assert.Empty(t, pinnedDAGNames(t, server, token, "/api/v1/dags?namespace=payments"))
 
-	server.Client().Post("/api/v1/dags/etl/rename?project=payments", api.RenameDAGJSONRequestBody{NewFileName: "cleanup"}).
+	server.Client().Post("/api/v1/dags/etl/rename?namespace=payments", api.RenameDAGJSONRequestBody{NewFileName: "cleanup"}).
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	_, err = namespaceWebhooks(t, server, "payments").GetByDAGName(server.Context, "etl")
 	require.ErrorIs(t, err, auth.ErrWebhookNotFound)
 	_, err = namespaceWebhooks(t, server, "payments").GetByDAGName(server.Context, "cleanup")
-	require.NoError(t, err, "the project's webhook moves with its DAG")
+	require.NoError(t, err, "the namespace's webhook moves with its DAG")
 
-	server.Client().Delete("/api/v1/dags/cleanup?project=payments").WithBearerToken(token).
+	server.Client().Delete("/api/v1/dags/cleanup?namespace=payments").WithBearerToken(token).
 		ExpectStatus(http.StatusNoContent).Send(t)
 	_, err = namespaceWebhooks(t, server, "payments").GetByDAGName(server.Context, "cleanup")
-	require.ErrorIs(t, err, auth.ErrWebhookNotFound, "the project's webhook goes with its DAG")
+	require.ErrorIs(t, err, auth.ErrWebhookNotFound, "the namespace's webhook goes with its DAG")
 
 	for _, name := range []string{"etl", "cleanup"} {
 		server.Client().Get("/api/v1/dags/" + name + "/webhook").WithBearerToken(token).
@@ -328,7 +328,7 @@ func TestNamespaceParam_AuditNamesNamespace(t *testing.T) {
 	server, token := setupNamespaceDAGsServerWith(t, func(cfg *config.Config) {
 		cfg.Server.Audit.Enabled = true
 	})
-	server.Client().Delete("/api/v1/dags/report?project=infra").WithBearerToken(token).
+	server.Client().Delete("/api/v1/dags/report?namespace=infra").WithBearerToken(token).
 		ExpectStatus(http.StatusNoContent).Send(t)
 
 	audits, err := file.NewServerStores(server.Config).AuditStore(0)
@@ -351,8 +351,8 @@ func TestNamespaceParam_AuditNamesNamespace(t *testing.T) {
 	server.Client().Get("/api/v1/audit?action=dag_delete").WithBearerToken(token).
 		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &listed)
 	require.Len(t, listed.Entries, 1)
-	assert.Equal(t, &infra.ID, listed.Entries[0].ProjectId)
-	assert.Equal(t, new("infra"), listed.Entries[0].Project)
+	assert.Equal(t, &infra.ID, listed.Entries[0].NamespaceId)
+	assert.Equal(t, new("infra"), listed.Entries[0].Namespace)
 }
 
 // A run in a namespace takes its runtime profile from the namespace: a profile
@@ -366,10 +366,10 @@ func TestNamespaceParam_ProfilesFromNamespace(t *testing.T) {
 	createProfile(t, server, "default", profile.CreateInput{Name: "prod"})
 	createProfile(t, server, "payments", profile.CreateInput{Name: "prod", Protected: true})
 	operator := createAPIKey(t, server, adminToken, newNamespaceAPIKeyRequest("payments-operator",
-		api.ProjectGrant{Project: "payments", Role: api.UserRoleOperator}))
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleOperator}))
 
 	start := func(token, profileName string) *test.Response {
-		return server.Client().Post("/api/v1/dags/etl/start?project=payments", api.ExecuteDAGJSONRequestBody{
+		return server.Client().Post("/api/v1/dags/etl/start?namespace=payments", api.ExecuteDAGJSONRequestBody{
 			Profile: &profileName,
 		}).WithBearerToken(token).Send(t)
 	}
@@ -419,13 +419,13 @@ func TestNamespaceParam_QueuedResume(t *testing.T) {
 `)
 
 	review := startNamespaceRun(t, server, token, "payments", "review", waitingRun)
-	server.Client().Post("/api/v1/dag-runs/review/"+review.DagRunId+"/human-tasks/review/complete?project=payments",
+	server.Client().Post("/api/v1/dag-runs/review/"+review.DagRunId+"/human-tasks/review/complete?namespace=payments",
 		map[string]any{"count": 3}).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	task := waitNamespaceRun(t, server, token, "payments", "review", review.DagRunId, queuedRun).Nodes[0]
 	assert.NotNil(t, task.HumanTaskCompletedBy, "the completion is not saved")
 
 	gated := startNamespaceRun(t, server, token, "payments", "gated", waitingRun)
-	server.Client().Post("/api/v1/dag-runs/gated/"+gated.DagRunId+"/steps/gate/approve?project=payments",
+	server.Client().Post("/api/v1/dag-runs/gated/"+gated.DagRunId+"/steps/gate/approve?namespace=payments",
 		api.ApproveStepRequest{}).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	after := waitNamespaceRun(t, server, token, "payments", "gated", gated.DagRunId, queuedRun)
 	assert.NotNil(t, after.Nodes[0].ApprovedAt, "the approval is not saved")
@@ -456,24 +456,24 @@ func TestNamespaceParam_RunChangesNeedNamespaceAccess(t *testing.T) {
 	}, 15*time.Second, 100*time.Millisecond)
 
 	viewer := createAPIKey(t, server, token, newNamespaceAPIKeyRequest("payments-viewer",
-		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer}))
 	resp := namespaceGet(t, server, viewer.Key, "/api/v1/dag-run-changes")
 	require.Equal(t, http.StatusNotFound, resp.Response.StatusCode())
-	assert.Contains(t, errorMessage(t, resp), `project "default" not found`)
+	assert.Contains(t, errorMessage(t, resp), `namespace "default" not found`)
 
 	// A namespace's run events are read while a stream watches it, from the
 	// time the reader starts, when the feed's since moves before its readAt.
 	openStream(t, server, token, streamQuery("payments", "dagrunchanges:all"))
 	require.Eventually(t, func() bool {
-		changes := feed(viewer.Key, "/api/v1/dag-run-changes?project=Payments")
+		changes := feed(viewer.Key, "/api/v1/dag-run-changes?namespace=Payments")
 		return changes.Since.Before(changes.ReadAt)
 	}, 15*time.Second, 100*time.Millisecond)
-	server.Client().Post("/api/v1/dags/etl/start?project=payments", api.ExecuteDAGJSONRequestBody{}).
+	server.Client().Post("/api/v1/dags/etl/start?namespace=payments", api.ExecuteDAGJSONRequestBody{}).
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	require.Eventually(t, func() bool {
-		return slices.Contains(changed(viewer.Key, "/api/v1/dag-run-changes?project=Payments"), "etl")
+		return slices.Contains(changed(viewer.Key, "/api/v1/dag-run-changes?namespace=Payments"), "etl")
 	}, 15*time.Second, 100*time.Millisecond)
-	assert.NotContains(t, changed(viewer.Key, "/api/v1/dag-run-changes?project=Payments"), "cleanup")
+	assert.NotContains(t, changed(viewer.Key, "/api/v1/dag-run-changes?namespace=Payments"), "cleanup")
 }
 
 // A path that takes no namespace refuses one, rather than answer for
@@ -482,15 +482,15 @@ func TestNamespaceParam_RefusedWhereNotTaken(t *testing.T) {
 	t.Parallel()
 	server, token := setupNamespaceDAGsServer(t)
 
-	resp := namespaceGet(t, server, token, "/api/v1/users?project=payments")
+	resp := namespaceGet(t, server, token, "/api/v1/users?namespace=payments")
 	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
-	assert.Contains(t, errorMessage(t, resp), "does not take the project parameter")
+	assert.Contains(t, errorMessage(t, resp), "does not take the namespace parameter")
 
 	// The refusal comes before the namespace is looked up, so a public path
 	// refuses it without credentials.
-	resp = server.Client().Get("/api/v1/health?project=payments").Send(t)
+	resp = server.Client().Get("/api/v1/health?namespace=payments").Send(t)
 	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
-	assert.Contains(t, errorMessage(t, resp), "does not take the project parameter")
+	assert.Contains(t, errorMessage(t, resp), "does not take the namespace parameter")
 }
 
 // While namespaces are off, namespace and library select nothing, as on v2.
@@ -502,7 +502,7 @@ func TestNamespaceParam_IgnoredWhileNamespacesOff(t *testing.T) {
 	})
 	token := getAdminToken(t, server)
 
-	assert.ElementsMatch(t, []string{"cleanup"}, listedDAGNames(t, server, token, "/api/v1/dags?project=missing"))
+	assert.ElementsMatch(t, []string{"cleanup"}, listedDAGNames(t, server, token, "/api/v1/dags?namespace=missing"))
 	assert.ElementsMatch(t, []string{"cleanup"}, listedDAGNames(t, server, token, "/api/v1/dags?library=maybe"))
 }
 
@@ -536,7 +536,7 @@ func TestNamespaceParam_ServiceDAGsReadNamespaceBackoff(t *testing.T) {
 	}))
 	t.Cleanup(func() { schedulers.Unregister(server.Context) })
 
-	resp := server.Client().Get("/api/v1/service-dags?project=payments").WithBearerToken(token).
+	resp := server.Client().Get("/api/v1/service-dags?namespace=payments").WithBearerToken(token).
 		ExpectStatus(http.StatusOK).Send(t)
 	var list api.ListServiceDAGs200JSONResponse
 	resp.Unmarshal(t, &list)
@@ -560,7 +560,7 @@ func TestNamespaceParam_UnopenedNamespaceUnavailable(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Eventually(t, func() bool {
-		resp := namespaceGet(t, server, token, "/api/v1/dags?project=broken")
+		resp := namespaceGet(t, server, token, "/api/v1/dags?namespace=broken")
 		return resp.Response.StatusCode() == http.StatusServiceUnavailable
 	}, 15*time.Second, 100*time.Millisecond)
 }

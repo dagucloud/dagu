@@ -30,8 +30,10 @@ type connectionOwner struct {
 	namespace string
 }
 
+// query names the namespace under project too, which a server of a release
+// with projects reads.
 func (o connectionOwner) query() map[string]string {
-	return map[string]string{"workspace": o.workspace, "project": o.namespace}
+	return map[string]string{"workspace": o.workspace, "namespace": o.namespace, "project": o.namespace}
 }
 
 func (c *remoteClient) connectionProviders(ctx context.Context) (*api.ConnectionProviderListResponse, error) {

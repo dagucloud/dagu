@@ -38,7 +38,7 @@ type NamespaceLifecycle interface {
 	// namespace.ErrLifecycleBusy, or namespace.ErrDeleteRefused.
 	Delete(ctx context.Context, name string, grantsLock sync.Locker) (namespace.Namespace, []auth.ServiceAccount, error)
 	// State returns the state of p, a registered namespace.
-	State(ctx context.Context, p namespace.Namespace) (api.ProjectState, error)
+	State(ctx context.Context, p namespace.Namespace) (api.NamespaceState, error)
 	// Unattached returns the state directories that record a namespace the
 	// registry lacks.
 	Unattached(ctx context.Context) ([]api.UnattachedStateDir, error)
@@ -71,38 +71,38 @@ func WithNamespaceLifecycle(l NamespaceLifecycle) APIOption {
 }
 
 // ListNamespaces lists the namespaces the caller has a role in.
-func (a *API) ListProjects(ctx context.Context, _ api.ListProjectsRequestObject) (api.ListProjectsResponseObject, error) {
+func (a *API) ListNamespaces(ctx context.Context, _ api.ListNamespacesRequestObject) (api.ListNamespacesResponseObject, error) {
 	caller, err := a.namespacesCaller(ctx)
 	if err != nil {
 		return nil, err
 	}
 	visible, err := a.namespaceAccess.List(ctx, caller)
 	if err != nil {
-		return nil, fmt.Errorf("list projects: %w", err)
+		return nil, fmt.Errorf("list namespaces: %w", err)
 	}
 	slices.SortStableFunc(visible, func(x, y namespaceaccess.Access) int {
 		return namespace.CompareNames(x.Namespace.Name, y.Namespace.Name)
 	})
-	resp := api.ListProjects200JSONResponse{Projects: make([]api.Project, 0, len(visible))}
+	resp := api.ListNamespaces200JSONResponse{Namespaces: make([]api.Namespace, 0, len(visible))}
 	for _, access := range visible {
 		p, err := a.toAPINamespace(ctx, access)
 		if err != nil {
 			return nil, err
 		}
-		resp.Projects = append(resp.Projects, p)
+		resp.Namespaces = append(resp.Namespaces, p)
 	}
 	if caller.Role.IsAdmin() {
-		names := make([]string, 0, len(resp.Projects))
-		for _, p := range resp.Projects {
+		names := make([]string, 0, len(resp.Namespaces))
+		for _, p := range resp.Namespaces {
 			names = append(names, p.Name)
 		}
 		inPlace, err := a.namespaceLifecycle.InPlaceFilesOf(ctx, names)
 		if err != nil {
 			return nil, fmt.Errorf("list the files that run in place: %w", err)
 		}
-		for i := range resp.Projects {
-			if files, ok := inPlace[resp.Projects[i].Name]; ok {
-				resp.Projects[i].InPlaceFiles = &files
+		for i := range resp.Namespaces {
+			if files, ok := inPlace[resp.Namespaces[i].Name]; ok {
+				resp.Namespaces[i].InPlaceFiles = &files
 			}
 		}
 		unattached, err := a.namespaceLifecycle.Unattached(ctx)
@@ -117,7 +117,7 @@ func (a *API) ListProjects(ctx context.Context, _ api.ListProjectsRequestObject)
 }
 
 // CreateNamespace registers a namespace.
-func (a *API) CreateProject(ctx context.Context, request api.CreateProjectRequestObject) (api.CreateProjectResponseObject, error) {
+func (a *API) CreateNamespace(ctx context.Context, request api.CreateNamespaceRequestObject) (api.CreateNamespaceResponseObject, error) {
 	caller, err := a.namespacesAdmin(ctx)
 	if err != nil {
 		return nil, err
@@ -127,19 +127,19 @@ func (a *API) CreateProject(ctx context.Context, request api.CreateProjectReques
 	if err != nil {
 		return nil, namespaceError(err)
 	}
-	a.logAudit(ctx, audit.CategorySystem, "project_create", map[string]string{
-		"project_id": created.ID,
-		"project":    created.Name,
+	a.logAudit(ctx, audit.CategorySystem, "namespace_create", map[string]string{
+		"namespace_id": created.ID,
+		"namespace":    created.Name,
 	})
 	p, err := a.toAPINamespace(ctx, namespaceaccess.Access{Namespace: created, Role: caller.Role})
 	if err != nil {
 		return nil, err
 	}
-	return api.CreateProject201JSONResponse(p), nil
+	return api.CreateNamespace201JSONResponse(p), nil
 }
 
 // UpdateNamespace changes a namespace's display name.
-func (a *API) UpdateProject(ctx context.Context, request api.UpdateProjectRequestObject) (api.UpdateProjectResponseObject, error) {
+func (a *API) UpdateNamespace(ctx context.Context, request api.UpdateNamespaceRequestObject) (api.UpdateNamespaceResponseObject, error) {
 	caller, err := a.namespacesAdmin(ctx)
 	if err != nil {
 		return nil, err
@@ -147,7 +147,7 @@ func (a *API) UpdateProject(ctx context.Context, request api.UpdateProjectReques
 	if request.Body.DisplayName == nil {
 		return nil, &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeBadRequest, Message: "displayName is required"}
 	}
-	access, err := a.namespaceAccess.Get(ctx, caller, request.ProjectName)
+	access, err := a.namespaceAccess.Get(ctx, caller, request.NamespaceName)
 	if err != nil {
 		return nil, namespaceError(err)
 	}
@@ -155,20 +155,20 @@ func (a *API) UpdateProject(ctx context.Context, request api.UpdateProjectReques
 	if err != nil {
 		return nil, namespaceError(err)
 	}
-	a.logAudit(ctx, audit.CategorySystem, "project_update", map[string]string{
-		"project_id":   updated.ID,
-		"project":      updated.Name,
+	a.logAudit(ctx, audit.CategorySystem, "namespace_update", map[string]string{
+		"namespace_id": updated.ID,
+		"namespace":    updated.Name,
 		"display_name": updated.DisplayName,
 	})
 	p, err := a.toAPINamespace(ctx, namespaceaccess.Access{Namespace: updated, Role: access.Role})
 	if err != nil {
 		return nil, err
 	}
-	return api.UpdateProject200JSONResponse(p), nil
+	return api.UpdateNamespace200JSONResponse(p), nil
 }
 
 // DeleteNamespace deletes a namespace once every live process has released it.
-func (a *API) DeleteProject(ctx context.Context, request api.DeleteProjectRequestObject) (api.DeleteProjectResponseObject, error) {
+func (a *API) DeleteNamespace(ctx context.Context, request api.DeleteNamespaceRequestObject) (api.DeleteNamespaceResponseObject, error) {
 	if _, err := a.namespacesAdmin(ctx); err != nil {
 		return nil, err
 	}
@@ -178,7 +178,7 @@ func (a *API) DeleteProject(ctx context.Context, request api.DeleteProjectReques
 	}
 	// The delete removes grants from API keys, which other key writes must
 	// not overwrite.
-	deleted, accounts, err := a.namespaceLifecycle.Delete(ctx, request.ProjectName, &a.apiKeyWriteMu)
+	deleted, accounts, err := a.namespaceLifecycle.Delete(ctx, request.NamespaceName, &a.apiKeyWriteMu)
 	// An account stays deleted when a later step of the delete fails.
 	for i := range accounts {
 		a.logAudit(ctx, audit.CategoryAPIKey, "service_account_delete", serviceAccountAuditDetails(&accounts[i]))
@@ -186,33 +186,33 @@ func (a *API) DeleteProject(ctx context.Context, request api.DeleteProjectReques
 	if err != nil {
 		return nil, namespaceError(err)
 	}
-	a.logAudit(ctx, audit.CategorySystem, "project_delete", map[string]string{
-		"project_id": deleted.ID,
-		"project":    deleted.Name,
+	a.logAudit(ctx, audit.CategorySystem, "namespace_delete", map[string]string{
+		"namespace_id": deleted.ID,
+		"namespace":    deleted.Name,
 	})
-	return api.DeleteProject204Response{}, nil
+	return api.DeleteNamespace204Response{}, nil
 }
 
 // RestoreUnattachedNamespace registers again the namespace that unattached
 // state directories record.
-func (a *API) RestoreUnattachedProject(ctx context.Context, request api.RestoreUnattachedProjectRequestObject) (api.RestoreUnattachedProjectResponseObject, error) {
+func (a *API) RestoreUnattachedNamespace(ctx context.Context, request api.RestoreUnattachedNamespaceRequestObject) (api.RestoreUnattachedNamespaceResponseObject, error) {
 	caller, err := a.namespacesAdmin(ctx)
 	if err != nil {
 		return nil, err
 	}
-	restored, err := a.namespaceLifecycle.RestoreUnattached(ctx, request.UnattachedProjectName)
+	restored, err := a.namespaceLifecycle.RestoreUnattached(ctx, request.UnattachedNamespaceName)
 	if err != nil {
 		return nil, namespaceError(err)
 	}
-	a.logAudit(ctx, audit.CategorySystem, "project_restore", map[string]string{
-		"project_id": restored.ID,
-		"project":    restored.Name,
+	a.logAudit(ctx, audit.CategorySystem, "namespace_restore", map[string]string{
+		"namespace_id": restored.ID,
+		"namespace":    restored.Name,
 	})
 	p, err := a.toAPINamespace(ctx, namespaceaccess.Access{Namespace: restored, Role: caller.Role})
 	if err != nil {
 		return nil, err
 	}
-	return api.RestoreUnattachedProject200JSONResponse(p), nil
+	return api.RestoreUnattachedNamespace200JSONResponse(p), nil
 }
 
 // DeleteUnattachedStateDirs removes the unattached state directories that
@@ -221,11 +221,11 @@ func (a *API) DeleteUnattachedStateDirs(ctx context.Context, request api.DeleteU
 	if _, err := a.namespacesAdmin(ctx); err != nil {
 		return nil, err
 	}
-	if err := a.namespaceLifecycle.DeleteUnattached(ctx, request.UnattachedProjectName); err != nil {
+	if err := a.namespaceLifecycle.DeleteUnattached(ctx, request.UnattachedNamespaceName); err != nil {
 		return nil, namespaceError(err)
 	}
-	a.logAudit(ctx, audit.CategorySystem, "project_state_delete", map[string]string{
-		"project": request.UnattachedProjectName,
+	a.logAudit(ctx, audit.CategorySystem, "namespace_state_delete", map[string]string{
+		"namespace": request.UnattachedNamespaceName,
 	})
 	return api.DeleteUnattachedStateDirs204Response{}, nil
 }
@@ -259,12 +259,12 @@ func (a *API) namespacesAdmin(ctx context.Context) (*auth.User, error) {
 	return caller, nil
 }
 
-func (a *API) toAPINamespace(ctx context.Context, access namespaceaccess.Access) (api.Project, error) {
+func (a *API) toAPINamespace(ctx context.Context, access namespaceaccess.Access) (api.Namespace, error) {
 	state, err := a.namespaceLifecycle.State(ctx, access.Namespace)
 	if err != nil {
-		return api.Project{}, fmt.Errorf("read the state of project %s: %w", access.Namespace.Name, err)
+		return api.Namespace{}, fmt.Errorf("read the state of namespace %s: %w", access.Namespace.Name, err)
 	}
-	return api.Project{
+	return api.Namespace{
 		Name:        access.Namespace.Name,
 		DisplayName: access.Namespace.DisplayName,
 		CreatedAt:   access.Namespace.CreatedAt,
@@ -273,14 +273,18 @@ func (a *API) toAPINamespace(ctx context.Context, access namespaceaccess.Access)
 	}, nil
 }
 
-// namespacesOffMiddleware answers every /namespaces request while namespaces are
-// off as the router answers a path that does not exist, before the body is
-// read.
+// namespacesOffMiddleware answers every /namespaces request, and every
+// /projects request of releases with projects, while namespaces are off as
+// the router answers a path that does not exist, before the body is read or
+// the request reaches a remote node.
 func (a *API) namespacesOffMiddleware(mountedAPIPath string) func(http.Handler) http.Handler {
-	base := strings.TrimRight(mountedAPIPath, "/") + "/projects"
+	root := strings.TrimRight(mountedAPIPath, "/")
+	bases := []string{root + "/namespaces", root + "/projects"}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !a.config.NamespacesEnabled && (r.URL.Path == base || strings.HasPrefix(r.URL.Path, base+"/")) {
+			if !a.config.NamespacesEnabled && slices.ContainsFunc(bases, func(base string) bool {
+				return r.URL.Path == base || strings.HasPrefix(r.URL.Path, base+"/")
+			}) {
 				http.NotFound(w, r)
 				return
 			}
@@ -289,10 +293,19 @@ func (a *API) namespacesOffMiddleware(mountedAPIPath string) func(http.Handler) 
 	}
 }
 
-// isNamespaceDelete reports whether r deletes a namespace.
+// isNamespaceDelete reports whether r deletes a namespace, by its path or by
+// the path of releases with projects that a remote node may still serve.
 func isNamespaceDelete(r *http.Request, apiBasePath string) bool {
-	name, ok := strings.CutPrefix(r.URL.Path, strings.TrimRight(apiBasePath, "/")+"/projects/")
-	return r.Method == http.MethodDelete && ok && name != "" && !strings.Contains(name, "/")
+	if r.Method != http.MethodDelete {
+		return false
+	}
+	root := strings.TrimRight(apiBasePath, "/")
+	for _, prefix := range []string{root + "/namespaces/", root + "/projects/"} {
+		if name, ok := strings.CutPrefix(r.URL.Path, prefix); ok {
+			return name != "" && !strings.Contains(name, "/")
+		}
+	}
+	return false
 }
 
 // namespaceError answers a refused namespace request with its status, and

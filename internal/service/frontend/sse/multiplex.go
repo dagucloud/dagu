@@ -128,7 +128,7 @@ type queuedMessage struct {
 // topicErrorCodeInvalidNamespace is the code of a topic that its namespace
 // cannot serve: the caller cannot see the namespace, it does not exist, or
 // its stores are not open.
-const topicErrorCodeInvalidNamespace = "invalid_project"
+const topicErrorCodeInvalidNamespace = "invalid_namespace"
 
 // eventTypeTopicError is the event that ends a subscription the server
 // closed, with a TopicMutationError as its data.

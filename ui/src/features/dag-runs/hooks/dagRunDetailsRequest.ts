@@ -3,6 +3,7 @@
 
 import { components } from '@/api/v1/schema';
 import fetchJson from '@/lib/fetchJson';
+import { NAMESPACE_PARAM } from '@/lib/project';
 
 export type DAGRunDetails = components['schemas']['DAGRunDetails'];
 
@@ -39,7 +40,7 @@ export function matchesRequestedDAGRunDetails(
 
 function buildQueryString(remoteNode: string, project?: string): string {
   const query = new URLSearchParams({ remoteNode });
-  if (project) query.set('project', project);
+  if (project) query.set(NAMESPACE_PARAM, project);
   return query.toString();
 }
 

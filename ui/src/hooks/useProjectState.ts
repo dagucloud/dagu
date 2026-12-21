@@ -8,6 +8,7 @@ import {
   PROJECT_PARAM,
   findProject,
   getStoredProject,
+  namespacesOf,
   persistProject,
   selectableProjects,
   type Project,
@@ -66,7 +67,7 @@ export function useProjectState({
     let cancelled = false;
     const load = async () => {
       try {
-        const response = await client.GET('/projects', {
+        const response = await client.GET('/namespaces', {
           params: { query: { remoteNode } },
         });
         if (cancelled) return;
@@ -85,7 +86,7 @@ export function useProjectState({
         setListing({
           remoteNode,
           enabled: true,
-          projects: selectableProjects(response.data.projects),
+          projects: selectableProjects(namespacesOf(response.data)),
           error: null,
         });
       } catch (error) {

@@ -73,25 +73,25 @@ describe('project of API requests', () => {
       await queryInit(projects(true), '/dags', {
         params: { query: { remoteNode: 'local' } },
       })
-    ).toEqual({ params: { query: { remoteNode: 'local', project: 'ops' } } });
+    ).toEqual({ params: { query: { remoteNode: 'local', namespace: 'ops' } } });
     expect(
       await queryInit(projects(true), '/dags/{fileName}', undefined)
-    ).toEqual({ params: { query: { project: 'ops' } } });
+    ).toEqual({ params: { query: { namespace: 'ops' } } });
   });
 
   it('leaves out a query that takes no project, or names its own', async () => {
     const list = { params: { query: { remoteNode: 'local' } } };
-    expect(await queryInit(projects(true), '/projects', list)).toBe(list);
-    const named = { params: { query: { project: 'infra' } } };
+    expect(await queryInit(projects(true), '/namespaces', list)).toBe(list);
+    const named = { params: { query: { namespace: 'infra' } } };
     expect(await queryInit(projects(true), '/dags', named)).toBe(named);
     // A page asks for no project with null; undefined names none.
-    const none = { params: { query: { project: null } } };
+    const none = { params: { query: { namespace: null } } };
     expect(await queryInit(projects(true), '/dags', none)).toBe(none);
     expect(
       await queryInit(projects(true), '/dags', {
-        params: { query: { project: undefined } },
+        params: { query: { namespace: undefined } },
       })
-    ).toEqual({ params: { query: { project: 'ops' } } });
+    ).toEqual({ params: { query: { namespace: 'ops' } } });
     expect(await queryInit(projects(true), '/dags', null)).toBeNull();
   });
 
@@ -103,7 +103,7 @@ describe('project of API requests', () => {
   it('names the project of a part of the page that shows another', async () => {
     expect(
       await queryInit(projects(true), '/dags', undefined, 'infra')
-    ).toEqual({ params: { query: { project: 'infra' } } });
+    ).toEqual({ params: { query: { namespace: 'infra' } } });
   });
 
   it('names the project in a call of the client', async () => {
@@ -114,15 +114,15 @@ describe('project of API requests', () => {
     void result.current.GET('/dag-runs', {
       params: { query: { remoteNode: 'local' } },
     });
-    void result.current.GET('/projects', {
+    void result.current.GET('/namespaces', {
       params: { query: { remoteNode: 'local' } },
     });
     expect(clientGET.mock.calls).toEqual([
       [
         '/dag-runs',
-        { params: { query: { remoteNode: 'local', project: 'ops' } } },
+        { params: { query: { remoteNode: 'local', namespace: 'ops' } } },
       ],
-      ['/projects', { params: { query: { remoteNode: 'local' } } }],
+      ['/namespaces', { params: { query: { remoteNode: 'local' } } }],
     ]);
   });
 });

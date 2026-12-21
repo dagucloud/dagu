@@ -147,7 +147,7 @@ func TestEvaluateRequestBody(t *testing.T) {
 		"resource": {
 			"type": "workflow",
 			"id": "analytics/etl",
-			"properties": {"project": "analytics", "name": "etl", "library": true, "run_id": "r1"}
+			"properties": {"namespace": "analytics", "name": "etl", "library": true, "run_id": "r1"}
 		}
 	}`, string(body))
 }

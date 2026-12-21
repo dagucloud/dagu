@@ -28,8 +28,8 @@ func dagSearchHits(t *testing.T, server test.Server, token, path string) ([]stri
 		var body api.DAGSearchFeedResponse
 		server.Client().Get(next).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
 		for _, item := range body.Results {
-			require.NotNil(t, item.Project, item.FileName)
-			hits = append(hits, *item.Project+"/"+item.FileName)
+			require.NotNil(t, item.Namespace, item.FileName)
+			hits = append(hits, *item.Namespace+"/"+item.FileName)
 		}
 		if !body.HasMore {
 			return hits, pages
@@ -58,34 +58,34 @@ func TestNamespaceParam_SearchAcrossNamespaces(t *testing.T) {
 	resp := namespaceGet(t, server, adminToken, "/api/v1/search/wiki?q=hello&cursor="+url.QueryEscape(*first.NextCursor))
 	assert.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
 	var infraFirst api.DAGSearchFeedResponse
-	server.Client().Get("/api/v1/search/dags?q=hello&limit=1&project=infra").WithBearerToken(adminToken).
+	server.Client().Get("/api/v1/search/dags?q=hello&limit=1&namespace=infra").WithBearerToken(adminToken).
 		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &infraFirst)
 	require.NotNil(t, infraFirst.NextCursor)
-	resp = namespaceGet(t, server, adminToken, "/api/v1/search/dags?q=hello&limit=1&project=payments&cursor="+url.QueryEscape(*infraFirst.NextCursor))
+	resp = namespaceGet(t, server, adminToken, "/api/v1/search/dags?q=hello&limit=1&namespace=payments&cursor="+url.QueryEscape(*infraFirst.NextCursor))
 	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
-	assert.Contains(t, errorMessage(t, resp), "continues a search of project infra")
+	assert.Contains(t, errorMessage(t, resp), "continues a search of namespace infra")
 	// The snippets of a result resume only in its namespace.
 	require.NotEmpty(t, infraFirst.Results)
 	matches := infraFirst.Results[0].NextMatchesCursor
 	require.NotNil(t, matches)
 	path := "/api/v1/search/dags/" + infraFirst.Results[0].FileName + "/matches?q=hello&cursor=" + url.QueryEscape(*matches)
-	server.Client().Get(path + "&project=infra").WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
-	resp = namespaceGet(t, server, adminToken, path+"&project=payments")
+	server.Client().Get(path + "&namespace=infra").WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
+	resp = namespaceGet(t, server, adminToken, path+"&namespace=payments")
 	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
-	assert.Contains(t, errorMessage(t, resp), "a result of project infra")
+	assert.Contains(t, errorMessage(t, resp), "a result of namespace infra")
 
 	resp = namespaceGet(t, server, adminToken, "/api/v1/search/dags?q=hello&limit=1&cursor="+url.QueryEscape(*infraFirst.NextCursor))
 	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
-	assert.Contains(t, errorMessage(t, resp), "search of project infra alone")
-	resp = namespaceGet(t, server, adminToken, "/api/v1/search/dags?q=hello&limit=1&project=default&cursor="+url.QueryEscape(*first.NextCursor))
+	assert.Contains(t, errorMessage(t, resp), "search of namespace infra alone")
+	resp = namespaceGet(t, server, adminToken, "/api/v1/search/dags?q=hello&limit=1&namespace=default&cursor="+url.QueryEscape(*first.NextCursor))
 	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
-	assert.Contains(t, errorMessage(t, resp), "every project you can see")
+	assert.Contains(t, errorMessage(t, resp), "every namespace you can see")
 
-	hits, _ = dagSearchHits(t, server, adminToken, "/api/v1/search/dags?q=hello&project=infra")
+	hits, _ = dagSearchHits(t, server, adminToken, "/api/v1/search/dags?q=hello&namespace=infra")
 	assert.Equal(t, []string{"infra/etl", "infra/report"}, hits)
 
 	viewer := createAPIKey(t, server, adminToken, newNamespaceAPIKeyRequest("payments-viewer",
-		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer}))
 	hits, _ = dagSearchHits(t, server, viewer.Key, "/api/v1/search/dags?q=hello")
 	assert.Equal(t, []string{"payments/etl"}, hits)
 }
@@ -95,7 +95,7 @@ func TestNamespaceParam_SearchAcrossNamespaces(t *testing.T) {
 func TestNamespaceParam_WikiSearchAcrossNamespaces(t *testing.T) {
 	t.Parallel()
 	server, adminToken := setupNamespaceDAGsServer(t)
-	for _, path := range []string{"/api/v1/wiki", "/api/v1/wiki?project=infra"} {
+	for _, path := range []string{"/api/v1/wiki", "/api/v1/wiki?namespace=infra"} {
 		server.Client().Post(path, api.CreateWikiPageJSONRequestBody{Id: "runbook", Content: "# Runbook\nrestart steps\n"}).
 			WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 	}
@@ -105,8 +105,8 @@ func TestNamespaceParam_WikiSearchAcrossNamespaces(t *testing.T) {
 		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
 	var hits []string
 	for _, item := range body.Results {
-		require.NotNil(t, item.Project)
-		hits = append(hits, *item.Project+"/"+item.Id)
+		require.NotNil(t, item.Namespace)
+		hits = append(hits, *item.Namespace+"/"+item.Id)
 	}
 	assert.Equal(t, []string{"default/runbook", "infra/runbook"}, hits)
 }

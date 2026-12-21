@@ -433,7 +433,7 @@ func TestSyncPublishAll_Validation(t *testing.T) {
 	t.Run("keeps a namespace's answer for its git sync being off", func(t *testing.T) {
 		t.Parallel()
 
-		off := &Error{Code: apigen.ErrorCodeInternalError, Message: "git sync is off for project ops", HTTPStatus: http.StatusServiceUnavailable}
+		off := &Error{Code: apigen.ErrorCodeInternalError, Message: "git sync is off for namespace ops", HTTPStatus: http.StatusServiceUnavailable}
 		a := newSyncAPIForTest(&mockSyncService{
 			publishAllFn: func(_ context.Context, _ string, _ []string) (*gitsync.SyncResult, error) {
 				return nil, errors.Join(off, gitsync.ErrNotEnabled)
@@ -1160,7 +1160,7 @@ func TestSyncConfigUpdateWarnings(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, resp.(apigen.UpdateSyncConfig200JSONResponse).Warnings)
 
-	const warning = "the settings are saved, but these files that git_sync synced to the default project could not be removed: ops/etl.yaml (permission denied); delete them, or retry: the next git_sync pull removes them"
+	const warning = "the settings are saved, but these files that git_sync synced to the default namespace could not be removed: ops/etl.yaml (permission denied); delete them, or retry: the next git_sync pull removes them"
 	svc.warnings = []string{warning}
 	resp, err = a.UpdateSyncConfig(t.Context(), update)
 	require.NoError(t, err)

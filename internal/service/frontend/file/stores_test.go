@@ -327,7 +327,7 @@ func TestNewStoresRecordConnectionEventsInNamespace(t *testing.T) {
 	cfg := &config.Config{
 		Paths: config.PathsConfig{
 			DAGsDir:       filepath.Join(root, "dags"),
-			NamespacesDir: filepath.Join(root, "projects"),
+			NamespacesDir: filepath.Join(root, "namespaces"),
 			DataDir:       filepath.Join(root, "data"),
 		},
 		Server:             config.Server{Auth: config.Auth{Mode: config.AuthModeNone}},

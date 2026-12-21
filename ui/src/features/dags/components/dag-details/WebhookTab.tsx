@@ -47,6 +47,7 @@ import { useIsAdmin } from '../../../../contexts/AuthContext';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '../../../../contexts/ConfigContext';
 import { useRequestProject } from '../../../../contexts/ProjectContext';
+import { NAMESPACE_PARAM } from '@/lib/project';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
 import { useClient } from '../../../../hooks/api';
 import dayjs from '../../../../lib/dayjs';
@@ -205,7 +206,7 @@ function WebhookTab({
 
   const getRequestQuery = useCallback(() => {
     const query = new URLSearchParams({ remoteNode: getRemoteNodeParam() });
-    if (project) query.set('project', project);
+    if (project) query.set(NAMESPACE_PARAM, project);
     return query.toString();
   }, [getRemoteNodeParam, project]);
 

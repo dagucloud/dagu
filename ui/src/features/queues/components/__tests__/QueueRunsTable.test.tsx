@@ -257,7 +257,7 @@ describe('QueueRunsTable', () => {
       artifactsAvailable: false,
       autoRetryCount: 0,
       queuedAt: '2026-05-19T01:00:00Z',
-      project,
+      namespace: project,
     });
     const onDAGRunClick = vi.fn();
 
@@ -298,7 +298,7 @@ describe('QueueRunsTable', () => {
         artifactsAvailable: false,
         autoRetryCount: 0,
         queuedAt: '2026-05-19T01:00:00Z',
-        project,
+        namespace: project,
       }) satisfies components['schemas']['DAGRunSummary'];
     const onDAGRunClick = vi.fn();
     const projects = {

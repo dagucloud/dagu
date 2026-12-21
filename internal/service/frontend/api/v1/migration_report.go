@@ -14,9 +14,9 @@ import (
 
 // GetNamespacesMigrationReport returns the report that the migration to
 // namespaces recorded. Admin only.
-func (a *API) GetProjectsMigrationReport(
-	ctx context.Context, _ api.GetProjectsMigrationReportRequestObject,
-) (api.GetProjectsMigrationReportResponseObject, error) {
+func (a *API) GetNamespacesMigrationReport(
+	ctx context.Context, _ api.GetNamespacesMigrationReportRequestObject,
+) (api.GetNamespacesMigrationReportResponseObject, error) {
 	if _, err := a.namespacesAdmin(ctx); err != nil {
 		return nil, err
 	}
@@ -27,17 +27,17 @@ func (a *API) GetProjectsMigrationReport(
 	if !found {
 		return nil, &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: "this install has no migration report"}
 	}
-	return api.GetProjectsMigrationReport200JSONResponse(toAPIMigrationReport(report)), nil
+	return api.GetNamespacesMigrationReport200JSONResponse(toAPIMigrationReport(report)), nil
 }
 
 func toAPIMigrationReport(report *migration.Report) api.MigrationReport {
 	resp := api.MigrationReport{
-		Projects:  make([]api.MigrationReportProject, 0, len(report.Namespaces)),
-		Moves:     make([]api.MigrationReportMove, 0, len(report.Moves)),
-		Attention: make([]api.MigrationAttentionGroup, 0, len(report.Attention)),
+		Namespaces: make([]api.MigrationReportNamespace, 0, len(report.Namespaces)),
+		Moves:      make([]api.MigrationReportMove, 0, len(report.Moves)),
+		Attention:  make([]api.MigrationAttentionGroup, 0, len(report.Attention)),
 	}
 	for _, p := range report.Namespaces {
-		resp.Projects = append(resp.Projects, api.MigrationReportProject{
+		resp.Namespaces = append(resp.Namespaces, api.MigrationReportNamespace{
 			Name:               p.Name,
 			DisplayName:        p.DisplayName,
 			Files:              nonNil(p.Files),

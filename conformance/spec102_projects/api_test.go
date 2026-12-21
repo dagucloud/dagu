@@ -36,24 +36,24 @@ func TestAPIChoosesProject(t *testing.T) {
 	// The server opens each project's stores once it has read the registry.
 	require.Eventually(t, func() bool {
 		for _, name := range []string{"day-ahead", "intraday"} {
-			if code, _ := get(t, base+"/dags?project="+name); code != http.StatusOK {
+			if code, _ := get(t, base+"/dags?namespace="+name); code != http.StatusOK {
 				return false
 			}
 		}
 		return true
 	}, harness.WaitTimeout(t), 50*time.Millisecond)
 
-	require.Equal(t, []string{"forecast"}, listedDAGs(t, base+"/dags?project=Intraday"))
+	require.Equal(t, []string{"forecast"}, listedDAGs(t, base+"/dags?namespace=Intraday"))
 	require.Contains(t, listedDAGs(t, base+"/dags"), "cleanup")
 	require.NotContains(t, listedDAGs(t, base+"/dags"), "forecast")
 
-	code, body := get(t, base+"/dags?project=nowhere")
+	code, body := get(t, base+"/dags?namespace=nowhere")
 	require.Equal(t, http.StatusNotFound, code, body)
 	code, body = get(t, base+"/dags/forecast")
 	require.Equal(t, http.StatusNotFound, code, body)
 	require.Contains(t, body, "namespaces with a DAG of that name: intraday")
 
-	code, body = post(t, base+"/dags/forecast/start?project=intraday", "", "{}")
+	code, body = post(t, base+"/dags/forecast/start?namespace=intraday", "", "{}")
 	require.Equal(t, http.StatusOK, code, body)
 	var started struct {
 		DagRunID string `json:"dagRunId"`
@@ -61,7 +61,7 @@ func TestAPIChoosesProject(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(body), &started))
 	run := base + "/dag-runs/forecast/" + started.DagRunID
 	require.Eventually(t, func() bool {
-		code, body := get(t, run+"?project=intraday")
+		code, body := get(t, run+"?namespace=intraday")
 		return code == http.StatusOK && strings.Contains(body, `"statusLabel":"succeeded"`)
 	}, harness.WaitTimeout(t), 100*time.Millisecond)
 	require.Equal(t, "intraday", in.namespaceOf(t, "forecast"))
@@ -107,11 +107,11 @@ func TestAPIProjectSettings(t *testing.T) {
 		return strings.Contains(body, `"status":"healthy"`)
 	})
 	require.Eventually(t, func() bool {
-		code, _ := get(t, base+"/settings/base-config?project=intraday")
+		code, _ := get(t, base+"/settings/base-config?namespace=intraday")
 		return code == http.StatusOK
 	}, harness.WaitTimeout(t), 50*time.Millisecond)
 
-	code, body := authorized(t, http.MethodPut, base+"/settings/base-config?project=intraday", "",
+	code, body := authorized(t, http.MethodPut, base+"/settings/base-config?namespace=intraday", "",
 		`{"spec":"env:\n  - REGION: eu\n"}`)
 	require.Equal(t, http.StatusOK, code, body)
 	written, err := os.ReadFile(filepath.Join(in.home, "namespaces", "intraday", "base.yaml"))
@@ -121,17 +121,17 @@ func TestAPIProjectSettings(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, body)
 	require.NotContains(t, body, "REGION")
 
-	code, body = post(t, base+"/dags/region/start?project=intraday", "", "{}")
+	code, body = post(t, base+"/dags/region/start?namespace=intraday", "", "{}")
 	require.Equal(t, http.StatusOK, code, body)
 	require.Eventually(t, func() bool {
 		data, err := os.ReadFile(filepath.Join(in.out, "region"))
 		return err == nil && string(data) == "eu"
 	}, harness.WaitTimeout(t), 100*time.Millisecond)
 
-	code, body = post(t, base+"/wiki?project=intraday", "", `{"id":"runbook","content":"# Runbook\n"}`)
+	code, body = post(t, base+"/wiki?namespace=intraday", "", `{"id":"runbook","content":"# Runbook\n"}`)
 	require.Equal(t, http.StatusCreated, code, body)
 	require.FileExists(t, filepath.Join(in.home, "namespaces", "intraday", "wiki", "runbook.md"))
-	code, body = get(t, base+"/wiki/page?project=intraday&path=runbook")
+	code, body = get(t, base+"/wiki/page?namespace=intraday&path=runbook")
 	require.Equal(t, http.StatusOK, code, body)
 	code, body = get(t, base+"/wiki/page?path=runbook")
 	require.Equal(t, http.StatusNotFound, code, body)
@@ -155,7 +155,7 @@ func TestAPICalendarInUseAcrossProjects(t *testing.T) {
 
 	code, body := authorized(t, http.MethodDelete, base+"/calendars/trading-days", "", "")
 	require.Equal(t, http.StatusConflict, code, body)
-	require.Contains(t, body, "used by DAG settle (project intraday)")
+	require.Contains(t, body, "used by DAG settle (namespace intraday)")
 	require.FileExists(t, filepath.Join(calendars, "trading-days.yaml"))
 }
 
@@ -171,7 +171,7 @@ func startNamespacesServer(t *testing.T, in namespacesInstall) (*harness.Process
 	})
 	require.Eventually(t, func() bool {
 		for _, name := range []string{"day-ahead", "intraday"} {
-			if code, _ := get(t, base+"/dags?project="+name); code != http.StatusOK {
+			if code, _ := get(t, base+"/dags?namespace="+name); code != http.StatusOK {
 				return false
 			}
 		}
@@ -195,18 +195,18 @@ func TestAPILibraryRuns(t *testing.T) {
 	server, base := startNamespacesServer(t, in)
 	defer server.Stop()
 
-	code, body := get(t, base+"/dag-runs/report/lib-1?project=intraday&library=true")
+	code, body := get(t, base+"/dag-runs/report/lib-1?namespace=intraday&library=true")
 	require.Equal(t, http.StatusOK, code, body)
 	require.Contains(t, body, `"statusLabel":"succeeded"`)
-	code, body = get(t, base+"/dag-runs/report/lib-1?project=intraday")
+	code, body = get(t, base+"/dag-runs/report/lib-1?namespace=intraday")
 	require.Equal(t, http.StatusNotFound, code, body)
-	code, body = get(t, base+"/dag-runs/report/lib-1?project=day-ahead&library=true")
+	code, body = get(t, base+"/dag-runs/report/lib-1?namespace=day-ahead&library=true")
 	require.Equal(t, http.StatusNotFound, code, body)
 
-	code, body = get(t, base+"/dags/report/spec?project=intraday&library=true")
+	code, body = get(t, base+"/dags/report/spec?namespace=intraday&library=true")
 	require.Equal(t, http.StatusOK, code, body)
 	require.Contains(t, body, "record")
-	code, body = get(t, base+"/dags/report/spec?project=intraday")
+	code, body = get(t, base+"/dags/report/spec?namespace=intraday")
 	require.Equal(t, http.StatusOK, code, body)
 	require.NotContains(t, body, "record")
 }
@@ -223,24 +223,24 @@ func TestAPISearchAcrossProjects(t *testing.T) {
 	require.Equal(t, []string{"day-ahead/auction", "default/cleanup", "intraday/forecast"},
 		searchHits(t, base+"/search/dags?q=DAGU_NAMESPACE"))
 	require.Equal(t, []string{"intraday/forecast"},
-		searchHits(t, base+"/search/dags?q=DAGU_NAMESPACE&project=intraday"))
+		searchHits(t, base+"/search/dags?q=DAGU_NAMESPACE&namespace=intraday"))
 }
 
-// searchHits returns the results of a DAG search as project/fileName.
+// searchHits returns the results of a DAG search as namespace/fileName.
 func searchHits(t *testing.T, url string) []string {
 	t.Helper()
 	code, body := get(t, url)
 	require.Equal(t, http.StatusOK, code, body)
 	var page struct {
 		Results []struct {
-			FileName string `json:"fileName"`
-			Project  string `json:"project"`
+			FileName  string `json:"fileName"`
+			Namespace string `json:"namespace"`
 		} `json:"results"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(body), &page))
 	hits := make([]string, 0, len(page.Results))
 	for _, item := range page.Results {
-		hits = append(hits, item.Project+"/"+item.FileName)
+		hits = append(hits, item.Namespace+"/"+item.FileName)
 	}
 	return hits
 }

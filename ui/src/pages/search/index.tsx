@@ -27,6 +27,10 @@ type DagResult = components['schemas']['DAGSearchPageItem'];
 type WikiPageResult = components['schemas']['WikiPageSearchPageItem'];
 type SearchPageResult = DagResult | WikiPageResult;
 
+// The refusal of a remote node that does not take the namespace parameter;
+// a release with projects names it project.
+const REFUSED_NAMESPACE = /does not take the (namespace|project) parameter/;
+
 type SearchFilters = {
   searchVal: string;
   scope: SearchScope;
@@ -280,7 +284,7 @@ function CursorSearchFeed<T extends SearchPageResult>({
             // Servers with projects off ignore the parameter; an older
             // remote node refuses it and is asked again without it, which
             // null asks for (see withProject).
-            project: projectRefused ? (null as never) : project || 'default',
+            namespace: projectRefused ? (null as never) : project || 'default',
           },
         },
       };
@@ -297,9 +301,7 @@ function CursorSearchFeed<T extends SearchPageResult>({
     if (
       !projectRefused &&
       error &&
-      getErrorMessage(error, '').includes(
-        'does not take the project parameter'
-      )
+      REFUSED_NAMESPACE.test(getErrorMessage(error, ''))
     ) {
       setRefusingNode(remoteNode);
     }

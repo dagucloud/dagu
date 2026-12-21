@@ -246,10 +246,12 @@ function SearchResult(props: Props) {
   const items =
     type === 'dag'
       ? results.map((result) => {
-          const linkSearch = resultLinkSearch(result.workspace, result.project);
-          const projectQuery = result.project ? { project: result.project } : {};
+          const linkSearch = resultLinkSearch(result.workspace, result.namespace);
+          const projectQuery = result.namespace
+            ? { namespace: result.namespace }
+            : {};
           return {
-            key: `dag-${result.project ?? ''}-${result.fileName}-${result.workspace ?? ''}-${query}`,
+            key: `dag-${result.namespace ?? ''}-${result.fileName}-${result.workspace ?? ''}-${query}`,
             kind: 'Workflow' as const,
             title: result.name,
             link: `/dags/${encodeURI(result.fileName)}/spec${linkSearch}`,
@@ -281,10 +283,12 @@ function SearchResult(props: Props) {
           const wikiWorkspaceQuery = workspaceWikiQueryForWorkspace(
             result.workspace
           );
-          const linkSearch = resultLinkSearch(result.workspace, result.project);
-          const projectQuery = result.project ? { project: result.project } : {};
+          const linkSearch = resultLinkSearch(result.workspace, result.namespace);
+          const projectQuery = result.namespace
+            ? { namespace: result.namespace }
+            : {};
           return {
-            key: `wiki-${result.project ?? ''}-${result.id}-${result.workspace ?? ''}-${query}`,
+            key: `wiki-${result.namespace ?? ''}-${result.id}-${result.workspace ?? ''}-${query}`,
             kind: 'Wiki' as const,
             title: result.title,
             link: `/wiki/${encodeWikiPagePathForURL(wikiPagePath)}${linkSearch}`,

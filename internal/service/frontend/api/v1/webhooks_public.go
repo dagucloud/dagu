@@ -286,7 +286,7 @@ func (a *API) countPublicWebhooks(ctx context.Context) (int, error) {
 			webhooks, err = target.Webhooks.List(ctx)
 		}
 		if err != nil {
-			logger.Warn(ctx, "Left a project's public webhook URLs out of the plan's count", tag.Name(p.Name), tag.Error(err))
+			logger.Warn(ctx, "Left a namespace's public webhook URLs out of the plan's count", tag.Name(p.Name), tag.Error(err))
 			continue
 		}
 		public += countPublic(webhooks)

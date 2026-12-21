@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ProjectState, UserRole } from '@/api/v1/schema';
+import { NamespaceState, UserRole } from '@/api/v1/schema';
 import { useIsAdmin } from '@/contexts/AuthContext';
 import {
   useLeaveGuardHost,
@@ -37,7 +37,7 @@ function project(name: string, displayName: string): Project {
     name,
     displayName,
     createdAt: '2026-01-01T00:00:00Z',
-    state: ProjectState.active,
+    state: NamespaceState.active,
     role: UserRole.developer,
   };
 }
@@ -207,7 +207,7 @@ describe('ProjectSelector', () => {
     await user.keyboard('Payments Team');
     await user.click(screen.getByRole('button', { name: 'Create project' }));
 
-    expect(clientPOST).toHaveBeenCalledWith('/projects', {
+    expect(clientPOST).toHaveBeenCalledWith('/namespaces', {
       params: { query: { remoteNode: 'local' } },
       body: { name: 'payments-team', displayName: 'Payments Team' },
     });
@@ -276,7 +276,7 @@ describe('ProjectSelector', () => {
     expect(clientGET).toHaveBeenCalledWith('/dags/{fileName}', {
       params: {
         path: { fileName: 'etl' },
-        query: { remoteNode: 'local', project: 'infra' },
+        query: { remoteNode: 'local', namespace: 'infra' },
       },
     });
     expect(location()).toBe('/dags/etl/spec?project=infra');
@@ -293,7 +293,7 @@ describe('ProjectSelector', () => {
     expect(clientGET).toHaveBeenCalledWith('/dags/{fileName}', {
       params: {
         path: { fileName: 'etl' },
-        query: { remoteNode: 'edge', project: 'infra' },
+        query: { remoteNode: 'edge', namespace: 'infra' },
       },
     });
   });
@@ -360,7 +360,7 @@ describe('ProjectSelector', () => {
     await waitFor(() => expect(selectProject).toHaveBeenCalledWith('infra'));
     expect(clientGET).toHaveBeenCalledWith('/wiki/page', {
       params: {
-        query: { remoteNode: 'local', project: 'infra', path: 'ops/deploy' },
+        query: { remoteNode: 'local', namespace: 'infra', path: 'ops/deploy' },
       },
     });
     expect(location()).toBe('/wiki/ops/deploy.md?project=infra');
@@ -375,7 +375,7 @@ describe('ProjectSelector', () => {
     expect(clientGET).toHaveBeenCalledWith('/queues/{name}', {
       params: {
         path: { name: 'auction' },
-        query: { remoteNode: 'local', project: 'infra' },
+        query: { remoteNode: 'local', namespace: 'infra' },
       },
     });
     await waitFor(() => expect(location()).toBe('/queues'));
@@ -399,7 +399,7 @@ describe('ProjectSelector', () => {
     expect(clientGET).toHaveBeenCalledWith('/connections/{name}', {
       params: {
         path: { name: 'tracker' },
-        query: { remoteNode: 'local', project: 'infra' },
+        query: { remoteNode: 'local', namespace: 'infra' },
       },
     });
   });

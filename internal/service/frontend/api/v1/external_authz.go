@@ -6,6 +6,7 @@ package api
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -144,7 +145,7 @@ func (a *API) externalAuthorizationMiddleware(takesNamespace map[string]bool, de
 				if !applies {
 					continue
 				}
-				if err := a.externalAuthz.Check(ctx, subject, check.action, resource); err != nil {
+				if err := a.checkExternal(ctx, subject, check.action, resource); err != nil {
 					return nil, externalCheckError(err)
 				}
 			}
@@ -223,7 +224,7 @@ func (a *API) requireExternalLibraryWrite(ctx context.Context, name string) erro
 		return nil
 	}
 	resource := extauthz.LibraryWorkflowResource(fileutil.TrimYAMLFileExtension(name))
-	if err := a.externalAuthz.Check(ctx, subject, extauthz.ActionWorkflowsWrite, resource); err != nil {
+	if err := a.checkExternal(ctx, subject, extauthz.ActionWorkflowsWrite, resource); err != nil {
 		return externalCheckError(err)
 	}
 	return nil
@@ -245,7 +246,7 @@ func (a *API) requireExternalRetryName(ctx context.Context, name, runName string
 	}
 	resource := externalWorkflow(ctx, runName, "")
 	for _, action := range []extauthz.Action{extauthz.ActionRunsRetry, extauthz.ActionWorkflowsWrite} {
-		if err := a.externalAuthz.Check(ctx, subject, action, resource); err != nil {
+		if err := a.checkExternal(ctx, subject, action, resource); err != nil {
 			return externalCheckError(err)
 		}
 	}
@@ -332,7 +333,7 @@ func (a *API) externalIdentityMiddleware(isPublic func(path string) bool) func(h
 
 			if isRemoteNodeRequest(r) {
 				node := r.URL.Query().Get("remoteNode")
-				if err := a.externalAuthz.Check(ctx, subject, extauthz.ActionRemoteNodesUse, extauthz.RemoteNodeResource(node)); err != nil {
+				if err := a.checkExternal(ctx, subject, extauthz.ActionRemoteNodesUse, extauthz.RemoteNodeResource(node)); err != nil {
 					WriteErrorResponse(w, externalCheckError(err))
 					return
 				}
@@ -398,7 +399,7 @@ func (a *API) externalSurfaceAuthorization(next http.Handler, ask func(*http.Req
 		}
 		ctx := extauthz.WithSubject(r.Context(), subject)
 		question := ask(r)
-		if err := a.externalAuthz.Check(ctx, subject, question.action, question.resource); err != nil {
+		if err := a.checkExternal(ctx, subject, question.action, question.resource); err != nil {
 			WriteErrorResponse(w, externalCheckError(err))
 			return
 		}
@@ -416,7 +417,7 @@ func (a *API) RecheckExternalStream(ctx context.Context) error {
 	if !ok || a.externalAuthz == nil {
 		return nil
 	}
-	err := a.externalAuthz.Check(ctx, grant.subject, grant.question.action, grant.question.resource)
+	err := a.checkExternal(ctx, grant.subject, grant.question.action, grant.question.resource)
 	switch {
 	case err == nil:
 		return nil
@@ -441,4 +442,38 @@ func (a *API) externalStreamNamespace(ctx context.Context, name string) string {
 		return access.Namespace.Name
 	}
 	return name
+}
+
+// Names that the PDP gets while namespaces are off, as in releases before
+// namespaces, which PDP policies match.
+const (
+	legacyResourceTypeNamespace = "project"
+	legacyNamespaceProperty     = "project"
+)
+
+// legacyNamespaceActions maps each namespace action to its name while
+// namespaces are off.
+var legacyNamespaceActions = map[extauthz.Action]extauthz.Action{
+	extauthz.ActionNamespacesRead:  "projects.read",
+	extauthz.ActionNamespacesWrite: "projects.write",
+}
+
+// checkExternal asks the PDP whether subject may take action on resource.
+// While namespaces are off, it names namespaces as releases before them did.
+func (a *API) checkExternal(ctx context.Context, subject extauthz.Subject, action extauthz.Action, resource extauthz.Resource) error {
+	if !a.config.NamespacesEnabled {
+		if legacy, ok := legacyNamespaceActions[action]; ok {
+			action = legacy
+		}
+		if resource.Type == extauthz.ResourceTypeNamespace {
+			resource.Type = legacyResourceTypeNamespace
+		}
+		if name, ok := resource.Properties["namespace"]; ok {
+			props := maps.Clone(resource.Properties)
+			delete(props, "namespace")
+			props[legacyNamespaceProperty] = name
+			resource.Properties = props
+		}
+	}
+	return a.externalAuthz.Check(ctx, subject, action, resource)
 }

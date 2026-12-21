@@ -224,9 +224,9 @@ func apiErrorText(err error) error {
 // name for the caller of ctx, as the API resolves the namespace of a request:
 // without namespace, the default namespace.
 func (srv *Server) resolveStreamNamespace(ctx context.Context, query url.Values) (string, context.Context, error) {
-	names := query["project"]
+	names := query["namespace"]
 	if len(names) > 1 {
-		return "", ctx, fmt.Errorf("the project parameter is given %d times: give it once", len(names))
+		return "", ctx, fmt.Errorf("the namespace parameter is given %d times: give it once", len(names))
 	}
 	if _, ok := query["library"]; ok {
 		return "", ctx, errors.New("the event stream does not take the library parameter: live updates of library DAGs are not served; remove library")
@@ -241,7 +241,7 @@ func (srv *Server) resolveStreamNamespace(ctx context.Context, query url.Values)
 	}
 	scope, ok := srv.topicScope(target)
 	if !ok {
-		return "", ctx, fmt.Errorf("project %q is unavailable: %w", name, errNamespaceStoresNotOpen)
+		return "", ctx, fmt.Errorf("namespace %q is unavailable: %w", name, errNamespaceStoresNotOpen)
 	}
 	return scope, context.WithValue(ctx, streamNamespaceKey{}, name), nil
 }
@@ -273,7 +273,7 @@ func (srv *Server) watchMCPTopic(target *apiv1.API, topic string) (*sse.TopicWat
 	}
 	scope, ok := srv.topicScope(target)
 	if !ok {
-		return nil, fmt.Errorf("the project is unavailable: %w", errNamespaceStoresNotOpen)
+		return nil, fmt.Errorf("the namespace is unavailable: %w", errNamespaceStoresNotOpen)
 	}
 	return srv.sseMultiplexer.WatchTopic(scope, topic)
 }
@@ -301,7 +301,7 @@ func (srv *Server) recheckStream(ctx context.Context) error {
 		if name == "" {
 			name = namespace.DefaultName
 		}
-		return fmt.Errorf("access to project %q ended: it was revoked, or the project was deleted; ask an administrator for a grant, or sign in with an account that has one", name)
+		return fmt.Errorf("access to namespace %q ended: it was revoked, or the namespace was deleted; ask an administrator for a grant, or sign in with an account that has one", name)
 	}
 	return nil
 }
@@ -389,7 +389,7 @@ func (p *namespaceStreams) watch(id string, end func(error)) func() {
 		forget()
 		// A topic that file changes or run events wake would never read
 		// again, so each topic ends with the reason rather than go stale.
-		go end(fmt.Errorf("live updates of project %q stopped: %v; see the server log, then reopen the stream", ns.Name, err))
+		go end(fmt.Errorf("live updates of namespace %q stopped: %v; see the server log, then reopen the stream", ns.Name, err))
 		return nil
 	}
 	var wg sync.WaitGroup
@@ -494,13 +494,13 @@ func (p *namespaceStreams) openAppStream(ctx context.Context, ns namespace.Names
 	if p.wikiDir != nil {
 		dir, err := p.wikiDir(ctx, ns)
 		if err != nil {
-			logger.Warn(ctx, "Failed to find a project's wiki directory for live updates", tag.Name(ns.Name), tag.Error(err))
+			logger.Warn(ctx, "Failed to find a namespace's wiki directory for live updates", tag.Name(ns.Name), tag.Error(err))
 		}
 		paths.WikiDir = dir
 	}
 	stream, err := p.srv.appStream.ForNamespace(sse.AppStreamConfig{Paths: paths, Namespace: stores.Paths})
 	if err != nil {
-		logger.Warn(ctx, "Failed to watch a project's files for live updates", tag.Name(ns.Name), tag.Error(err))
+		logger.Warn(ctx, "Failed to watch a namespace's files for live updates", tag.Name(ns.Name), tag.Error(err))
 		return nil, err
 	}
 	return stream, nil
@@ -519,7 +519,7 @@ func (p *namespaceStreams) openSources(ctx context.Context, ns namespace.Namespa
 	}
 	events, err := fileeventstore.New(stores.Paths.EventStoreDir)
 	if err != nil {
-		logger.Warn(ctx, "Failed to read a project's run events for live updates", tag.Name(ns.Name), tag.Error(err))
+		logger.Warn(ctx, "Failed to read a namespace's run events for live updates", tag.Name(ns.Name), tag.Error(err))
 		if stream != nil {
 			stream.Shutdown()
 		}
@@ -609,9 +609,9 @@ func (p *namespaceStreams) closedError(id string, ns namespace.Namespace, regist
 		name = id
 	}
 	if !registered || ns.Deleting {
-		return fmt.Errorf("project %q not found", name)
+		return fmt.Errorf("namespace %q not found", name)
 	}
-	return fmt.Errorf("project %q is unavailable: its stores are not open yet; retry in a few seconds, and see the server log if this persists", name)
+	return fmt.Errorf("namespace %q is unavailable: its stores are not open yet; retry in a few seconds, and see the server log if this persists", name)
 }
 
 // namespace returns the registered namespace with the ID id.

@@ -74,7 +74,7 @@ func WithWebhookNamespaces(namespaces WebhookNamespaces) APIOption {
 
 // TriggerNamespaceWebhook triggers a run of the named namespace's DAG via its
 // webhook. It is not found while namespaces are off.
-func (a *API) TriggerProjectWebhook(ctx context.Context, request api.TriggerProjectWebhookRequestObject) (api.TriggerProjectWebhookResponseObject, error) {
+func (a *API) TriggerNamespaceWebhook(ctx context.Context, request api.TriggerNamespaceWebhookRequestObject) (api.TriggerNamespaceWebhookResponseObject, error) {
 	if !a.config.NamespacesEnabled {
 		return nil, &Error{
 			HTTPStatus: http.StatusNotFound,
@@ -85,7 +85,7 @@ func (a *API) TriggerProjectWebhook(ctx context.Context, request api.TriggerProj
 	if err := a.requireWebhookTriggering(); err != nil {
 		return nil, err
 	}
-	target, err := a.namedWebhookNamespace(ctx, request.Project)
+	target, err := a.namedWebhookNamespace(ctx, request.Namespace)
 	if err != nil {
 		return nil, err
 	}
@@ -96,9 +96,9 @@ func (a *API) TriggerProjectWebhook(ctx context.Context, request api.TriggerProj
 	})
 	switch resp := resp.(type) {
 	case api.TriggerWebhook200JSONResponse:
-		return api.TriggerProjectWebhook200JSONResponse(resp), err
+		return api.TriggerNamespaceWebhook200JSONResponse(resp), err
 	case api.TriggerWebhook409JSONResponse:
-		return api.TriggerProjectWebhook409JSONResponse(resp), err
+		return api.TriggerNamespaceWebhook409JSONResponse(resp), err
 	case nil:
 		return nil, err
 	default:
@@ -123,16 +123,16 @@ func (a *API) namedWebhookNamespace(ctx context.Context, name string) (*WebhookN
 		return nil, &Error{
 			HTTPStatus: http.StatusNotFound,
 			Code:       api.ErrorCodeNotFound,
-			Message:    fmt.Sprintf("project %s not found", name),
+			Message:    fmt.Sprintf("namespace %s not found", name),
 		}
 	case err != nil:
 		// A sender retries a request the server cannot serve yet, but not
 		// one for a URL that is not found.
-		logger.Warn(ctx, "Webhook: project is not open", tag.Name(name), tag.Error(err))
+		logger.Warn(ctx, "Webhook: namespace is not open", tag.Name(name), tag.Error(err))
 		return nil, &Error{
 			HTTPStatus: http.StatusServiceUnavailable,
 			Code:       api.ErrorCodeInternalError,
-			Message:    fmt.Sprintf("project %s is not available yet", name),
+			Message:    fmt.Sprintf("namespace %s is not available yet", name),
 		}
 	}
 	return target, nil
@@ -149,11 +149,11 @@ func (a *API) legacyWebhookNamespace(ctx context.Context, dagName string) (*Webh
 	if err != nil {
 		// As for a named namespace, a sender retries a request the server
 		// cannot serve yet.
-		logger.Warn(ctx, "Webhook: the project of a migrated DAG is not open", tag.Name(dagName), tag.Error(err))
+		logger.Warn(ctx, "Webhook: the namespace of a migrated DAG is not open", tag.Name(dagName), tag.Error(err))
 		return nil, &Error{
 			HTTPStatus: http.StatusServiceUnavailable,
 			Code:       api.ErrorCodeInternalError,
-			Message:    fmt.Sprintf("the project of DAG %s is not available yet", dagName),
+			Message:    fmt.Sprintf("the namespace of DAG %s is not available yet", dagName),
 		}
 	}
 	if target == nil {

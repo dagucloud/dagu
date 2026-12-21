@@ -15,7 +15,7 @@ import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
 import type { Project } from '@/lib/project';
 
-type ProjectGrant = components['schemas']['ProjectGrant'];
+type ProjectGrant = components['schemas']['NamespaceGrant'];
 type WorkspaceAccess = components['schemas']['WorkspaceAccess'];
 
 /** The roles of a user or API key while projects are on. */
@@ -41,7 +41,7 @@ const GRANT_ROLES = SERVER_ROLES.filter(
 const NO_ROLE = 'none';
 
 function sortGrants(grants: ProjectGrant[]): ProjectGrant[] {
-  return [...grants].sort((a, b) => a.project.localeCompare(b.project));
+  return [...grants].sort((a, b) => a.namespace.localeCompare(b.namespace));
 }
 
 /**
@@ -63,7 +63,7 @@ export function projectAccessOf(
 type AccessFields = {
   role?: UserRole;
   workspaceAccess?: WorkspaceAccess;
-  projectGrants?: ProjectGrant[];
+  namespaceGrants?: ProjectGrant[];
 };
 
 function sameGrants(a: ProjectGrant[], b: ProjectGrant[]): boolean {
@@ -81,19 +81,19 @@ export function projectAccessPayload(
   saved?: {
     role: UserRole;
     workspaceAccess?: WorkspaceAccess;
-    projectGrants?: ProjectGrant[];
+    namespaceGrants?: ProjectGrant[];
   }
 ): AccessFields {
   const before =
     saved &&
-    projectAccessOf(saved.role, saved.workspaceAccess, saved.projectGrants);
+    projectAccessOf(saved.role, saved.workspaceAccess, saved.namespaceGrants);
   const payload: AccessFields = {};
   if (!before || access.role !== before.role) {
     payload.role = access.role ?? UserRole.viewer;
     payload.workspaceAccess = { all: access.role !== null, grants: [] };
   }
   if (!before || !sameGrants(access.grants, before.grants)) {
-    payload.projectGrants = access.grants;
+    payload.namespaceGrants = access.grants;
   }
   return payload;
 }
@@ -124,7 +124,9 @@ export function ProjectAccessEditor({
   grantsDisabled?: boolean;
 }) {
   const { t } = useI18n();
-  const granted = new Map(value.grants.map((grant) => [grant.project, grant]));
+  const granted = new Map(
+    value.grants.map((grant) => [grant.namespace, grant])
+  );
   const listed = new Set(projects.map((project) => project.name));
   const rows = [
     ...projects.map((project) => ({
@@ -132,15 +134,17 @@ export function ProjectAccessEditor({
       label: project.displayName || project.name,
     })),
     ...value.grants
-      .filter((grant) => !listed.has(grant.project))
-      .map((grant) => ({ name: grant.project, label: grant.project })),
+      .filter((grant) => !listed.has(grant.namespace))
+      .map((grant) => ({ name: grant.namespace, label: grant.namespace })),
   ];
 
   const setGrant = (project: string, role: UserRole | null) => {
-    const others = value.grants.filter((grant) => grant.project !== project);
+    const others = value.grants.filter((grant) => grant.namespace !== project);
     onChange({
       ...value,
-      grants: role ? sortGrants([...others, { project, role }]) : others,
+      grants: role
+        ? sortGrants([...others, { namespace: project, role }])
+        : others,
     });
   };
 

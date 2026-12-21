@@ -34,7 +34,7 @@ func TestAppStreamFollowsDefaultNamespaceStores(t *testing.T) {
 			cfg.Core.SkipExamples = true
 			cfg.Paths = config.PathsConfig{
 				DAGsDir:         filepath.Join(root, "dags"),
-				NamespacesDir:   filepath.Join(root, "projects"),
+				NamespacesDir:   filepath.Join(root, "namespaces"),
 				DataDir:         filepath.Join(root, "data"),
 				QueueDir:        filepath.Join(root, "queue"),
 				SuspendFlagsDir: filepath.Join(root, "suspend"),

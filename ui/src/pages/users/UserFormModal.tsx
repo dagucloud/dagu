@@ -143,7 +143,7 @@ export function UserFormModal({
       setRole(user.role);
       setWorkspaceAccess(normalizeWorkspaceAccess(user.workspaceAccess));
       setProjectAccess(
-        projectAccessOf(user.role, user.workspaceAccess, user.projectGrants)
+        projectAccessOf(user.role, user.workspaceAccess, user.namespaceGrants)
       );
       setPassword('');
     } else {
@@ -199,17 +199,21 @@ export function UserFormModal({
         ? {
             role: user ? undefined : UserRole.admin,
             workspaceAccess: undefined,
-            projectGrants: undefined,
+            namespaceGrants: undefined,
           }
         : projects.enabled
           ? projectAccessPayload(projectAccess, user)
-          : { role: effectiveRole, workspaceAccess, projectGrants: undefined };
+          : {
+              role: effectiveRole,
+              workspaceAccess,
+              namespaceGrants: undefined,
+            };
       const payload = {
         username,
         ...(!roleManaged && { role: access.role }),
         ...(!workspaceAccessManaged && {
           workspaceAccess: access.workspaceAccess,
-          projectGrants: access.projectGrants,
+          namespaceGrants: access.namespaceGrants,
         }),
       };
       const endpoint = user

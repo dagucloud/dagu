@@ -374,7 +374,7 @@ describe('NotificationsTab', () => {
   it('names the project whose rules it inherits while projects are on', async () => {
     const answer = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation((input: RequestInfo | URL) =>
-      answer(String(input).replace(`&project=${projectsOn.project}`, ''))
+      answer(String(input).replace(`&namespace=${projectsOn.project}`, ''))
     );
     renderTab('local', undefined, WithProjectsOn);
 

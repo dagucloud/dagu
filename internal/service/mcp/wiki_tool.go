@@ -153,7 +153,7 @@ func (svc *Service) searchWikiPages(
 
 	items := make([]map[string]any, 0, len(data.Results))
 	for _, item := range data.Results {
-		itemSpace, path := space.address(item.Workspace, item.Project, item.Id)
+		itemSpace, path := space.address(item.Workspace, item.Namespace, item.Id)
 		entry := map[string]any{
 			"id":             item.Id,
 			"title":          item.Title,
