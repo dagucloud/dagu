@@ -485,6 +485,19 @@
           "then": {
             "required": ["default_workspace_access"]
           }
+        },
+        {
+          "if": {
+            "required": ["namespace_mappings"],
+            "properties": {
+              "namespace_mappings": {
+                "minProperties": 1
+              }
+            }
+          },
+          "then": {
+            "required": ["default_namespace_access"]
+          }
         }
       ],
       "properties": {

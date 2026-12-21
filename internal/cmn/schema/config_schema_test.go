@@ -662,6 +662,21 @@ auth:
 			wantErr: true,
 		},
 		{
+			// OIDC needs the access of a user whom no namespace mapping
+			// matches once it has namespace mappings.
+			name: "OIDCMappingsWithoutDefaultAccess",
+			spec: `
+auth:
+  oidc:
+    role_mapping:
+      namespace_mappings:
+        sre-team:
+          - namespace: payments
+            role: operator
+`,
+			wantErr: true,
+		},
+		{
 			// The proxy reads the groups of a namespace mapping from its
 			// groups header, as it does for the other mappings.
 			name: "ProxyMappingsWithoutGroupsHeader",
