@@ -88,11 +88,11 @@ func TestAPIProjectRunOnWorker(t *testing.T) {
 	in.serve(t, true, nil, func(base string) {
 		// The server opens the project's stores once it has read the registry.
 		require.Eventually(t, func() bool {
-			code, _ := get(t, base+"/dags?project=weather")
+			code, _ := get(t, base+"/dags?namespace=weather")
 			return code == http.StatusOK
 		}, harness.WaitTimeout(t), 50*time.Millisecond)
 
-		code, body := post(t, base+"/dags/gpu/start?project=weather", "", "{}")
+		code, body := post(t, base+"/dags/gpu/start?namespace=weather", "", "{}")
 		require.Equal(t, http.StatusOK, code, body)
 		var started struct {
 			DagRunID string `json:"dagRunId"`
@@ -100,7 +100,7 @@ func TestAPIProjectRunOnWorker(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(body), &started))
 		run := base + "/dag-runs/gpu/" + started.DagRunID
 		require.Eventually(t, func() bool {
-			code, body := get(t, run+"?project=weather")
+			code, body := get(t, run+"?namespace=weather")
 			return code == http.StatusOK && strings.Contains(body, `"statusLabel":"succeeded"`)
 		}, harness.WaitTimeout(t), 100*time.Millisecond)
 		ranOn(t, marker, "@namespace-"+weatherID)
@@ -125,18 +125,18 @@ func TestProjectStepOnWorkerNode(t *testing.T) {
 
 	in.serve(t, true, nil, func(base string) {
 		require.Eventually(t, func() bool {
-			code, body := get(t, base+"/nodes?project=weather")
+			code, body := get(t, base+"/nodes?namespace=weather")
 			return code == http.StatusOK && strings.Contains(body, `"name":"gpu-1"`) && strings.Contains(body, `"online":true`)
 		}, harness.WaitTimeout(t), 100*time.Millisecond)
 
-		code, body := post(t, base+"/dags/fanout/start?project=weather", "", "{}")
+		code, body := post(t, base+"/dags/fanout/start?namespace=weather", "", "{}")
 		require.Equal(t, http.StatusOK, code, body)
 		var started struct {
 			DagRunID string `json:"dagRunId"`
 		}
 		require.NoError(t, json.Unmarshal([]byte(body), &started))
 		require.Eventually(t, func() bool {
-			code, body := get(t, base+"/dag-runs/fanout/"+started.DagRunID+"?project=weather")
+			code, body := get(t, base+"/dag-runs/fanout/"+started.DagRunID+"?namespace=weather")
 			return code == http.StatusOK && strings.Contains(body, `"statusLabel":"succeeded"`)
 		}, harness.WaitTimeout(t), 100*time.Millisecond)
 		ranOn(t, marker, "@namespace-"+weatherID)

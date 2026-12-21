@@ -76,7 +76,7 @@ func TestUserKeyFollowsOwner(t *testing.T) {
 	in := serve(t, dagu, environment, "server")
 	// The server opens the project's stores once it has read the registry.
 	require.Eventually(t, func() bool {
-		code, _ := in.do(t, http.MethodGet, "/api/v1/dags?project=intraday", in.admin, "")
+		code, _ := in.do(t, http.MethodGet, "/api/v1/dags?namespace=intraday", in.admin, "")
 		return code == http.StatusOK
 	}, harness.WaitTimeout(t), 50*time.Millisecond)
 	intraday := namespaceID(t, home, "intraday")
@@ -84,7 +84,7 @@ func TestUserKeyFollowsOwner(t *testing.T) {
 
 	code, body := in.do(t, http.MethodPost, "/api/v1/api-keys", in.admin, `{"name":"alice-laptop","role":"viewer",`+
 		`"allowedSurfaces":["rest_api"],"attributionClass":"user_owned","ownerUserId":"`+aliceID+`",`+
-		`"workspaceAccess":{"all":false,"grants":[]},"projectGrants":[{"project":"intraday","role":"developer"}]}`)
+		`"workspaceAccess":{"all":false,"grants":[]},"namespaceGrants":[{"namespace":"intraday","role":"developer"}]}`)
 	require.Equal(t, http.StatusCreated, code, body)
 	var created struct {
 		Key    string `json:"key"`
@@ -94,30 +94,30 @@ func TestUserKeyFollowsOwner(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(body), &created))
 
-	code, body = in.do(t, http.MethodGet, "/api/v1/dags/forecast?project=intraday", created.Key, "")
+	code, body = in.do(t, http.MethodGet, "/api/v1/dags/forecast?namespace=intraday", created.Key, "")
 	require.Equal(t, http.StatusOK, code, body)
-	code, body = in.do(t, http.MethodPost, "/api/v1/dags/forecast/start?project=intraday", created.Key, "{}")
+	code, body = in.do(t, http.MethodPost, "/api/v1/dags/forecast/start?namespace=intraday", created.Key, "{}")
 	require.Equal(t, http.StatusForbidden, code, body)
 
 	type grant struct {
-		Project string `json:"project"`
-		Role    string `json:"role"`
+		Namespace string `json:"namespace"`
+		Role      string `json:"role"`
 	}
 	code, body = in.do(t, http.MethodGet, "/api/v1/api-keys/"+created.APIKey.ID, in.admin, "")
 	require.Equal(t, http.StatusOK, code, body)
 	var got struct {
 		APIKey struct {
-			ProjectGrants   []grant `json:"projectGrants"`
+			NamespaceGrants []grant `json:"namespaceGrants"`
 			EffectiveAccess struct {
-				ProjectGrants []grant `json:"projectGrants"`
+				NamespaceGrants []grant `json:"namespaceGrants"`
 			} `json:"effectiveAccess"`
 		} `json:"apiKey"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(body), &got))
-	assert.Equal(t, []grant{{"intraday", "developer"}}, got.APIKey.ProjectGrants, "the key's own access stays")
-	assert.Equal(t, []grant{{"intraday", "viewer"}}, got.APIKey.EffectiveAccess.ProjectGrants)
+	assert.Equal(t, []grant{{"intraday", "developer"}}, got.APIKey.NamespaceGrants, "the key's own access stays")
+	assert.Equal(t, []grant{{"intraday", "viewer"}}, got.APIKey.EffectiveAccess.NamespaceGrants)
 
 	writeAlice(t, home, intraday, "developer")
-	code, body = in.do(t, http.MethodPost, "/api/v1/dags/forecast/start?project=intraday", created.Key, "{}")
+	code, body = in.do(t, http.MethodPost, "/api/v1/dags/forecast/start?namespace=intraday", created.Key, "{}")
 	require.Equal(t, http.StatusOK, code, body)
 }
