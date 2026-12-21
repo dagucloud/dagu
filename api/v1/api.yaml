@@ -3839,7 +3839,7 @@ paths:
           description: "The fileName of a DAG in `GET /dags`. Repeat the parameter for each DAG, at most 100 times, so that the request line stays under 8 KiB."
       responses:
         "200":
-          description: "The DAGs that missed slots"
+          description: "The named DAGs, each with its missed slots"
           content:
             application/json:
               schema:

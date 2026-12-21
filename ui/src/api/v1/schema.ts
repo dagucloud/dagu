@@ -17847,7 +17847,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The DAGs that missed slots */
+            /** @description The named DAGs, each with its missed slots */
             200: {
                 headers: {
                     [name: string]: unknown;
