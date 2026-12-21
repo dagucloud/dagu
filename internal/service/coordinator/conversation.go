@@ -297,15 +297,18 @@ func (h *Handler) checkActiveTurnOwner(call *conversationCall, turnID string) er
 // of stream after first hold. While the upload runs, it checks the caller's
 // lease again at each interval and ends the upload, keeping nothing, once
 // the lease is no longer fresh. The lease is checked once more when the
-// upload ends, before the store moves the head.
+// upload ends, before the store moves the head. It returns once the store
+// is done with the turn.
 func (h *Handler) keepTurn(call *conversationCall, stream coordinatorv1.CoordinatorService_KeepConversationTurnServer,
 	first *coordinatorv1.KeepConversationTurnChunk, turn dagrun.ConversationTurn) (dagrun.ConversationHead, error) {
+	ctx, cancel := context.WithCancel(call.ctx)
+	defer cancel()
 	recheck := func() error {
 		_, err := h.dispatchLease(call.ctx, call.id, conversationDenied)
 		return err
 	}
 	uploaded := make(chan struct{})
-	files := &keptFiles{stream: stream, count: len(first.GetFiles()), atEnd: func() error {
+	files := &keptFiles{ctx: ctx, count: len(first.GetFiles()), atEnd: func() error {
 		if err := recheck(); err != nil {
 			return err
 		}
@@ -317,6 +320,8 @@ func (h *Handler) keepTurn(call *conversationCall, stream coordinatorv1.Coordina
 		if err := files.atEnd(); err != nil {
 			return dagrun.ConversationHead{}, err
 		}
+	} else {
+		files.chunks = receiveChunks(ctx, stream)
 	}
 	updates := make([]dagrun.ConversationFileUpdate, len(first.GetFiles()))
 	for i, file := range first.GetFiles() {
@@ -328,7 +333,7 @@ func (h *Handler) keepTurn(call *conversationCall, stream coordinatorv1.Coordina
 	}
 	done := make(chan kept, 1)
 	go func() {
-		head, err := call.conv.KeepTurn(call.ctx, dagrun.KeepTurnRequest{TurnID: first.GetTurnId(), Files: updates, Turn: turn})
+		head, err := call.conv.KeepTurn(ctx, dagrun.KeepTurnRequest{TurnID: first.GetTurnId(), Files: updates, Turn: turn})
 		done <- kept{head, err}
 	}()
 	interval := h.relayRecheckInterval
@@ -346,9 +351,14 @@ func (h *Handler) keepTurn(call *conversationCall, stream coordinatorv1.Coordina
 			// The lease held when the upload ended; the store commits now.
 			ticks, uploaded = nil, nil
 		case <-ticks:
-			// The return ends the stream and so the read that the store
-			// waits on: the store keeps nothing.
 			if err := recheck(); err != nil {
+				// The cancel ends the read that the store waits on, so it
+				// keeps nothing. A store that read every file under the
+				// fresh lease may have kept the turn; its answer tells.
+				cancel()
+				if result := <-done; result.err == nil {
+					return result.head, nil
+				}
 				return dagrun.ConversationHead{}, err
 			}
 		}
@@ -357,9 +367,10 @@ func (h *Handler) keepTurn(call *conversationCall, stream coordinatorv1.Coordina
 
 // keptFiles reads the bytes of the files of a kept turn from the chunks of
 // its stream: each chunk belongs to the file at its index, and the files
-// come in order.
+// come in order. A read ends with ctx.
 type keptFiles struct {
-	stream coordinatorv1.CoordinatorService_KeepConversationTurnServer
+	ctx    context.Context
+	chunks <-chan receivedChunk
 	count  int
 	// atEnd runs when the stream ends, before the last file ends.
 	atEnd func() error
@@ -381,7 +392,13 @@ func (k *keptFiles) read(i int, p []byte) (int, error) {
 		if k.current > i || k.ended {
 			return 0, io.EOF
 		}
-		chunk, err := k.stream.Recv()
+		var received receivedChunk
+		select {
+		case received = <-k.chunks:
+		case <-k.ctx.Done():
+			return 0, k.ctx.Err()
+		}
+		chunk, err := received.chunk, received.err
 		if errors.Is(err, io.EOF) {
 			k.ended = true
 			if err := k.atEnd(); err != nil {
@@ -404,6 +421,34 @@ func (k *keptFiles) read(i int, p []byte) (int, error) {
 	n := copy(p, k.pending)
 	k.pending = k.pending[n:]
 	return n, nil
+}
+
+// receivedChunk is a chunk of the stream of a kept turn, or the error that
+// ended the stream.
+type receivedChunk struct {
+	chunk *coordinatorv1.KeepConversationTurnChunk
+	err   error
+}
+
+// receiveChunks receives the chunks of stream until the stream ends or ctx
+// is done. A read waits on the channel rather than on the stream, so that
+// ctx ends it.
+func receiveChunks(ctx context.Context, stream coordinatorv1.CoordinatorService_KeepConversationTurnServer) <-chan receivedChunk {
+	chunks := make(chan receivedChunk)
+	go func() {
+		for {
+			chunk, err := stream.Recv()
+			select {
+			case chunks <- receivedChunk{chunk, err}:
+			case <-ctx.Done():
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return chunks
 }
 
 type readerFunc func([]byte) (int, error)
