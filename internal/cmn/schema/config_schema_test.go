@@ -677,6 +677,21 @@ auth:
 			wantErr: true,
 		},
 		{
+			// default_workspace_access gives that access while namespaces
+			// are on too.
+			name: "OIDCMappingsWithWorkspaceDefaultAccess",
+			spec: `
+auth:
+  oidc:
+    role_mapping:
+      namespace_mappings:
+        sre-team:
+          - namespace: payments
+            role: operator
+      default_workspace_access: none
+`,
+		},
+		{
 			// The proxy reads the groups of a namespace mapping from its
 			// groups header, as it does for the other mappings.
 			name: "ProxyMappingsWithoutGroupsHeader",

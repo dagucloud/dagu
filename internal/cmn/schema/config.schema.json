@@ -496,7 +496,10 @@
             }
           },
           "then": {
-            "required": ["default_namespace_access"]
+            "anyOf": [
+              {"required": ["default_namespace_access"]},
+              {"required": ["default_workspace_access"]}
+            ]
           }
         }
       ],
