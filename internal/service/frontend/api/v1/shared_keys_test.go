@@ -92,7 +92,7 @@ func TestShareSharedKey(t *testing.T) {
 
 	listed, err := f.api.ListOAuthAppShares(admin, apigen.ListOAuthAppSharesRequestObject{AppId: app.Id})
 	require.NoError(t, err)
-	assert.Equal(t, apigen.ListOAuthAppShares200JSONResponse{All: false, Namespaces: []string{"global", "ops"}}, listed)
+	assert.Equal(t, apigen.ListOAuthAppShares200JSONResponse{All: false, Namespaces: []string{"global", "ops"}, Projects: []string{"global", "ops"}}, listed)
 
 	_, err = f.share(admin, app.Id, "ops")
 	requireStatus(t, http.StatusConflict, err)
@@ -117,6 +117,25 @@ func TestShareSharedKey(t *testing.T) {
 	for _, payload := range []string{mustJSON(t, []any{app, conn}), mustJSON(t, f.audit.entries)} {
 		assert.NotContains(t, payload, testModelKey)
 	}
+}
+
+// Clients of releases with projects, which also share with workspaces
+// while namespaces are off, name the list projects.
+func TestShareSharedKeyUnderProjects(t *testing.T) {
+	t.Parallel()
+	f := newConnectionsFixture(t)
+	admin := f.admin()
+	app, err := f.createSharedKey(admin, &apigen.CreateOAuthAppRequest{Name: "openai-team", Preset: new("openai"), Key: new(testModelKey)})
+	require.NoError(t, err)
+
+	_, err = f.api.ShareOAuthApp(admin, apigen.ShareOAuthAppRequestObject{AppId: app.Id, Body: &apigen.ShareOAuthAppRequest{
+		Namespaces: &[]string{"ops"}, Projects: &[]string{"global"},
+	}})
+	requireStatus(t, http.StatusBadRequest, err)
+
+	resp, err := f.api.ShareOAuthApp(admin, apigen.ShareOAuthAppRequestObject{AppId: app.Id, Body: &apigen.ShareOAuthAppRequest{Projects: &[]string{"ops"}}})
+	require.NoError(t, err)
+	assert.Equal(t, apigen.ShareOAuthApp200JSONResponse{Namespaces: []string{"ops"}, Projects: []string{"ops"}}, resp)
 }
 
 // A connection request never names a shared key. A connection on one takes
@@ -367,7 +386,7 @@ func TestSharedKeyInNamespaces(t *testing.T) {
 	var shares apigen.OAuthAppShares
 	server.Client().Get("/api/v1/oauth-apps/"+everyone.Id+"/shares").WithBearerToken(token).
 		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &shares)
-	assert.Equal(t, apigen.OAuthAppShares{All: true, Namespaces: []string{"default", "infra", "ops", "payments"}}, shares)
+	assert.Equal(t, apigen.OAuthAppShares{All: true, Namespaces: []string{"default", "infra", "ops", "payments"}, Projects: []string{"default", "infra", "ops", "payments"}}, shares)
 
 	server.Client().Delete("/api/v1/oauth-apps/" + app.Id).WithBearerToken(token).ExpectStatus(http.StatusConflict).Send(t)
 	// The provider refuses the key of everyone.

@@ -28583,12 +28583,20 @@ components:
         all:
           type: boolean
           description: "Shares the key with every namespace, and with each namespace created later. Only while namespaces are on."
+        projects:
+          type: array
+          deprecated: true
+          description: "The name of namespaces in releases with projects. A request that gives both names must give the same list."
+          minItems: 1
+          items:
+            type: string
 
     OAuthAppShares:
       type: object
       required:
         - all
         - namespaces
+        - projects
       properties:
         all:
           type: boolean
@@ -28598,15 +28606,28 @@ components:
           description: "The namespaces that have a connection on the key, sorted."
           items:
             type: string
+        projects:
+          type: array
+          deprecated: true
+          description: "The same list as namespaces, under its name in releases with projects."
+          items:
+            type: string
 
     ShareOAuthAppResponse:
       type: object
       required:
         - namespaces
+        - projects
       properties:
         namespaces:
           type: array
           description: "The namespaces given whose connection on the shared key the request created."
+          items:
+            type: string
+        projects:
+          type: array
+          deprecated: true
+          description: "The same list as namespaces, under its name in releases with projects."
           items:
             type: string
 

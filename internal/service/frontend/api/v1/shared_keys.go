@@ -131,6 +131,13 @@ func (a *API) ShareOAuthApp(ctx context.Context, request api.ShareOAuthAppReques
 	var all bool
 	if body := request.Body; body != nil {
 		names, all = valueOf(body.Namespaces), valueOf(body.All)
+		// Clients of releases with projects name the list projects.
+		if legacy := valueOf(body.Projects); body.Projects != nil {
+			if body.Namespaces != nil && !slices.Equal(names, legacy) {
+				return nil, badConnectionRequest("Share takes namespaces or its old name projects, not two different lists")
+			}
+			names = legacy
+		}
 	}
 	if all == (len(names) > 0) {
 		return nil, badConnectionRequest("Share takes either namespaces or all")
@@ -181,6 +188,7 @@ func (a *API) ShareOAuthApp(ctx context.Context, request api.ShareOAuthAppReques
 	for i, conn := range created {
 		resp.Namespaces[i] = a.ownerToAPI(conn.Workspace)
 	}
+	resp.Projects = resp.Namespaces
 	details := sharedKeyAuditDetails(app)
 	details["namespaces"] = resp.Namespaces
 	details["all"] = all
@@ -213,7 +221,7 @@ func (a *API) ListOAuthAppShares(ctx context.Context, request api.ListOAuthAppSh
 		namespaces = append(namespaces, a.ownerToAPI(owner))
 	}
 	slices.Sort(namespaces)
-	return api.ListOAuthAppShares200JSONResponse{All: all, Namespaces: namespaces}, nil
+	return api.ListOAuthAppShares200JSONResponse{All: all, Namespaces: namespaces, Projects: namespaces}, nil
 }
 
 // sharedKey returns the shared key with id.

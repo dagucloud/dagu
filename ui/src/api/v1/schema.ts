@@ -12060,16 +12060,31 @@ export interface components {
             namespaces?: string[];
             /** @description Shares the key with every namespace, and with each namespace created later. Only while namespaces are on. */
             all?: boolean;
+            /**
+             * @deprecated
+             * @description The name of namespaces in releases with projects. A request that gives both names must give the same list.
+             */
+            projects?: string[];
         };
         OAuthAppShares: {
             /** @description The key is shared with every namespace, and with each namespace created later. */
             all: boolean;
             /** @description The namespaces that have a connection on the key, sorted. */
             namespaces: string[];
+            /**
+             * @deprecated
+             * @description The same list as namespaces, under its name in releases with projects.
+             */
+            projects: string[];
         };
         ShareOAuthAppResponse: {
             /** @description The namespaces given whose connection on the shared key the request created. */
             namespaces: string[];
+            /**
+             * @deprecated
+             * @description The same list as namespaces, under its name in releases with projects.
+             */
+            projects: string[];
         };
         /** @enum {string} */
         ConnectionAccess: ConnectionAccess;
