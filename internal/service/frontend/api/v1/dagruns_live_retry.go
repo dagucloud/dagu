@@ -69,15 +69,10 @@ func (a *API) retryLiveChild(ctx context.Context, root *ir.DAGRunStatus, path da
 		req.IncludeDownstream = includeDownstream
 		req.BypassPreconditions = bypassPreconditions
 
-		answer, err := waitForLiveRetry(ctx, inbox, req)
+		answer, err := a.waitForLiveRetry(ctx, inbox, req)
 		if err != nil {
 			return err
 		}
-		a.logAudit(context.WithoutCancel(ctx), audit.CategoryDAG, "dag_retry", map[string]any{
-			"dag_name": root.Name, "dag_run_id": root.DAGRunID, "step_name": path.Step,
-			"sub_dag_run_id": target.DAGRunID, "live": true, "owner": req.Owner,
-			"outcome": answer.State, "reason": answer.Reason,
-		})
 		if answer.State == dagrun.LiveRetryAccepted {
 			return nil
 		}
@@ -251,15 +246,39 @@ func checkFinishedLiveRetryRun(status *ir.DAGRunStatus, invocation string) error
 	return plan.CheckLiveRetryDependents(invocation)
 }
 
-func waitForLiveRetry(ctx context.Context, inbox *persis.LiveRetryInbox, req dagrun.LiveRetry) (answer dagrun.LiveRetry, resultErr error) {
+func (a *API) auditLiveRetry(ctx context.Context, req, answer dagrun.LiveRetry) {
+	outcome, reason := string(answer.State), answer.Reason
+	if answer.State != dagrun.LiveRetryAccepted && answer.State != dagrun.LiveRetryRejected {
+		outcome = "unconfirmed"
+		reason = "scheduling could not be confirmed"
+	}
+	a.logAudit(context.WithoutCancel(ctx), audit.CategoryDAG, "dag_retry", map[string]any{
+		"dag_name": req.Root.Name, "dag_run_id": req.Root.ID, "step_name": req.Path.Step,
+		"sub_dag_run_id": req.TargetRunID(), "live": true, "owner": req.Owner,
+		"live_retry_id": req.ID, "target_attempt_id": req.TargetAttempt,
+		"include_downstream": req.IncludeDownstream, "bypass_preconditions": req.BypassPreconditions,
+		"outcome": outcome, "reason": reason,
+	})
+}
+
+func (a *API) waitForLiveRetry(ctx context.Context, inbox *persis.LiveRetryInbox, req dagrun.LiveRetry) (answer dagrun.LiveRetry, resultErr error) {
 	release, err := inbox.Submit(ctx, req)
 	if err != nil {
 		if errors.Is(err, persis.ErrLiveRetryPending) || errors.Is(err, persis.ErrLiveRetryLimit) {
 			return dagrun.LiveRetry{}, liveRetryConflict(err.Error())
 		}
+		// A sync error can follow publication. Audit only visible requests.
+		if a.isAuditLicensed() {
+			if stored, readErr := inbox.Get(context.WithoutCancel(ctx), req.Root, req.ID); readErr == nil {
+				a.auditLiveRetry(ctx, req, stored)
+			}
+		}
 		return dagrun.LiveRetry{}, err
 	}
 	defer func() {
+		if a.isAuditLicensed() {
+			a.auditLiveRetry(ctx, req, answer)
+		}
 		if resultErr != nil {
 			return
 		}

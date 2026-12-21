@@ -20,6 +20,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
@@ -27,13 +28,16 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/chat"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/stepmock"
+	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/google/uuid"
@@ -3621,6 +3625,94 @@ func TestRunner_SignalHandling(t *testing.T) {
 		result := plan.assertRun(t, ir.Aborted)
 		result.assertNodeStatus(t, "1", ir.NodeAborted)
 	})
+}
+
+func TestLiveRetryQueuedStop(t *testing.T) {
+	for _, mode := range []string{"stop", "deadline"} {
+		t.Run(mode, func(t *testing.T) {
+			r := setupRunner(t, withMaxActiveRuns(1))
+			root := ir.NewDAGRunRef("root", r.cfg.DAGRunID)
+			fanout := ir.Step{Name: "fanout", SubDAG: &ir.SubDAG{Name: "child"}}
+			children := []runtime.SubDAGRun{{DAGRunID: "target"}, {DAGRunID: "sibling"}}
+			status := ir.DAGRunStatus{Name: root.Name, DAGRunID: root.ID}
+			var blocked bool
+			synctest.Test(t, func(t *testing.T) {
+				executorType, execCh := registerStoppedStatusExecutor(t)
+				hold := newStep("hold", withExecutorType(executorType))
+				plan := r.newPlan(t, fanout, hold)
+				node := plan.GetNodeByName(fanout.Name)
+				node.SetStatus(ir.NodeFailed)
+				node.SetSubRuns(children)
+				dag := &ir.DAG{Name: root.Name, WorkingDir: plan.workDir, Steps: []ir.Step{fanout, hold}}
+				ctx, cancel := context.WithTimeout(runtime.NewContext(context.WithoutCancel(r.Context), dag, root.ID, ""), time.Minute)
+				defer cancel()
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					_ = r.runner.Run(ctx, plan.Plan, nil)
+				}()
+				exec := <-execCh
+				<-exec.ready
+
+				var owners dagrun.LiveRetryRegistry
+				defer owners.Register(ctx, root, root, "owner", r.runner.ReceiveLiveRetry)()
+				confirm := make(chan struct{})
+				confirming := make(chan struct{})
+				delivered := make(chan error, 1)
+				go func() {
+					delivered <- owners.Deliver(ctx, dagrun.LiveRetryDelivery{
+						Request: dagrun.LiveRetry{Root: root, Owner: root, OwnerAttempt: "owner",
+							Path: dagrun.RetryPath{Hops: []dagrun.RetryHop{{Step: fanout.Name, RunID: "target"}}, Step: "work"}},
+						Accept: func(context.Context) error { return nil },
+						Confirm: func(context.Context) error {
+							close(confirming)
+							<-confirm
+							return nil
+						},
+					})
+				}()
+				<-confirming
+				if mode == "stop" {
+					r.runner.Signal(ctx, plan.Plan, syscall.SIGTERM, nil, false)
+				} else {
+					<-ctx.Done()
+				}
+				synctest.Wait()
+				select {
+				case <-done:
+				default:
+					blocked = true
+				}
+				close(confirm)
+				require.NoError(t, <-delivered)
+				<-done
+				require.True(t, node.State().StartedAt.IsZero())
+				status.Status = r.runner.Status(ctx, plan.Plan)
+				transform.WithNodes(plan.NodeData())(&status)
+			})
+			assert.False(t, blocked, "confirmation blocked graph shutdown")
+			require.Equal(t, ir.Aborted, status.Status)
+			parent, err := r.DAGRunRepository.CreateAttempt(r.Context, &ir.DAG{Name: root.Name, Steps: []ir.Step{fanout}}, time.Now(), root.ID, persis.DAGRunCreateAttemptOptions{})
+			require.NoError(t, err)
+			status.AttemptID = parent.ID()
+			require.NoError(t, parent.Open(r.Context))
+			require.NoError(t, parent.Write(r.Context, status))
+			require.NoError(t, parent.Close(r.Context))
+			for _, child := range children {
+				attempt, err := r.DAGRunRepository.CreateAttempt(r.Context, &ir.DAG{Name: "child"}, time.Now(), child.DAGRunID, persis.DAGRunCreateAttemptOptions{RootDAGRun: root})
+				require.NoError(t, err)
+				require.NoError(t, attempt.Open(r.Context))
+				require.NoError(t, attempt.Write(r.Context, ir.DAGRunStatus{
+					Name: "child", DAGRunID: child.DAGRunID, Root: root, Parent: root, AttemptID: attempt.ID(), Status: ir.Failed,
+					Nodes: []*ir.Node{{Step: ir.Step{Name: "work"}, Status: ir.NodeFailed}},
+				}))
+				require.NoError(t, attempt.Close(r.Context))
+				path, _, err := r.DAGRunRepository.ResolveRetryPath(r.Context, root, child.DAGRunID, "work")
+				require.NoError(t, err)
+				require.Equal(t, []dagrun.RetryHop{{Step: fanout.Name, RunID: child.DAGRunID}}, path.Hops)
+			}
+		})
+	}
 }
 
 func TestRunner_CancelSuppressesPostStopExecutorStatusError(t *testing.T) {

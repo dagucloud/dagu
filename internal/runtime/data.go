@@ -921,15 +921,18 @@ func (d *Data) SetWorkingDir(workingDir string) {
 	d.inner.State.WorkingDir = workingDir
 }
 
-// ClearState resets the step for another execution. It keeps what the
-// step's earlier attempts spent on models, which the run still spent.
-func (d *Data) ClearState(s ir.Step) {
+// clearState keeps the run's model spend across executions. A queued live
+// retry also keeps the child references until its executor replaces them:
+// a stop before startup must leave the previous children addressable.
+func (d *Data) clearState(s ir.Step, liveRetry bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	d.inner.State = NodeState{ModelUsage: d.inner.State.ModelUsage}
-
-	// Reset the state of the step
+	state := NodeState{ModelUsage: d.inner.State.ModelUsage}
+	if liveRetry {
+		state.SubRuns = d.inner.State.SubRuns
+	}
+	d.inner.State = state
 	d.inner.Step = s
 }
 

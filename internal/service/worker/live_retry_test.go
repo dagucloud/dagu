@@ -5,10 +5,12 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
@@ -23,7 +25,61 @@ import (
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
+
+type delayedConfirmation struct {
+	request []byte
+	calls   int
+	recover bool
+}
+
+func (c *delayedConfirmation) TransitionLiveRetryTo(ctx context.Context, _ serviceregistry.HostInfo, req *coordinatorv1.TransitionLiveRetryRequest) (*coordinatorv1.TransitionLiveRetryResponse, error) {
+	if req.Decision == coordinatorv1.LiveRetryDecision_LIVE_RETRY_DECISION_CONFIRM {
+		c.calls++
+		if !c.recover || c.calls == 1 {
+			<-ctx.Done()
+			return nil, status.Error(codes.DeadlineExceeded, "lost confirmation reply")
+		}
+	}
+	return &coordinatorv1.TransitionLiveRetryResponse{RequestJson: c.request}, nil
+}
+
+func TestLiveRetryConfirmationDeadline(t *testing.T) {
+	t.Parallel()
+	for _, recoverReply := range []bool{false, true} {
+		t.Run(fmt.Sprintf("recover=%t", recoverReply), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := dagrun.WithLiveRetryCarrier(t.Context(), "lease")
+				w := &Worker{id: "worker"}
+				root := ir.NewDAGRunRef("root", "run")
+				req := dagrun.LiveRetry{ID: "retry", Root: root, Owner: root, OwnerAttempt: "owner",
+					CarrierAttemptKey: "lease", DecisionDeadline: time.Now()}
+				data, err := json.Marshal(req)
+				require.NoError(t, err)
+				client := &delayedConfirmation{request: data, recover: recoverReply}
+				scheduled := 0
+				defer w.liveRetryRegistry.Register(ctx, root, root, "owner", func(ctx context.Context, delivery dagrun.LiveRetryDelivery) error {
+					if err := delivery.Accept(ctx); err != nil {
+						return err
+					}
+					scheduled++
+					return nil
+				})()
+				w.deliverLiveRetry(ctx, client, serviceregistry.HostInfo{}, &coordinatorv1.LiveRetryOffer{Id: req.ID, AttemptKey: "lease"}, "proof")
+				require.Equal(t, 1, scheduled)
+				require.Greater(t, client.calls, 1)
+				elapsed := time.Since(req.DecisionDeadline)
+				if recoverReply {
+					require.Less(t, elapsed, dagrun.LiveRetryConfirmWindow)
+				} else {
+					require.Equal(t, dagrun.LiveRetryConfirmWindow, elapsed)
+				}
+			})
+		})
+	}
+}
 
 type localRetryClient struct{ handler *coordinator.Handler }
 

@@ -130,7 +130,15 @@ func (r *LiveRetryRegistry) Deliver(ctx context.Context, delivery LiveRetryDeliv
 	if registration.receive == nil || registration.carrier != req.CarrierAttemptKey {
 		return errors.New(LiveRetryOwnerGone)
 	}
-	return registration.receive(ctx, delivery)
+	if err := registration.receive(ctx, delivery); err != nil {
+		return err
+	}
+	// The receiver has queued the attempt. Keep confirmation and any RPC
+	// retries on the delivery goroutine, outside both scheduling loops.
+	if delivery.Confirm != nil {
+		return delivery.Confirm(ctx)
+	}
+	return nil
 }
 
 func LiveRetryableRun(status ir.Status) bool {

@@ -28,8 +28,9 @@ func TestParallelLiveRetryBetweenResults(t *testing.T) {
 		runner := &delayedChildResults{results: make(chan ir.Status)}
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		ctx = runtime.NewContext(executor.WithSubWorkflowRunner(ctx, runner), parent, "root-run", "",
-			runtime.WithRootDAGRun(ir.NewDAGRunRef(parent.Name, "root-run")))
+		parentRef := ir.NewDAGRunRef(parent.Name, "root-run")
+		ctx = runtime.NewContext(executor.WithSubWorkflowRunner(ctx, runner), parent, parentRef.ID, "",
+			runtime.WithRootDAGRun(parentRef))
 		impl, err := executor.NewExecutor(ctx, ir.Step{
 			Name:           "fanout",
 			ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeParallel},
@@ -43,7 +44,10 @@ func TestParallelLiveRetryBetweenResults(t *testing.T) {
 		done := make(chan error, 1)
 		go func() { done <- impl.Run(ctx) }()
 
+		var owners dagrun.LiveRetryRegistry
+		defer owners.Register(ctx, parentRef, parentRef, "owner", live.RetryLiveChild)()
 		accepted := 0
+		confirm := make(chan struct{})
 		submit := func(req dagrun.LiveRetry) chan error {
 			delivery := dagrun.LiveRetryDelivery{
 				Request: req,
@@ -51,24 +55,32 @@ func TestParallelLiveRetryBetweenResults(t *testing.T) {
 					accepted++
 					return nil
 				},
+				Confirm: func(context.Context) error {
+					<-confirm
+					return nil
+				},
 			}
 			reply := make(chan error, 1)
-			go func() { reply <- live.RetryLiveChild(ctx, delivery) }()
+			go func() { reply <- owners.Deliver(ctx, delivery) }()
 			synctest.Wait()
 			return reply
 		}
 
 		req := dagrun.LiveRetry{
+			Root: parentRef, Owner: parentRef, OwnerAttempt: "owner",
 			ChildAttempt: "original", TargetAttempt: "original",
 			Path: dagrun.RetryPath{Hops: []dagrun.RetryHop{{Step: "fanout", RunID: "child-run"}}, Step: "work"},
 		}
 		first := submit(req)
 		require.Empty(t, first)
 		runner.results <- ir.Failed
-		require.NoError(t, <-first)
-
+		synctest.Wait()
+		require.Empty(t, first)
 		stale := submit(req)
-		require.NotEmpty(t, stale)
+		blocked := len(stale) == 0
+		close(confirm)
+		require.False(t, blocked, "confirmation blocked the parallel executor")
+		require.NoError(t, <-first)
 		require.ErrorContains(t, <-stale, "child DAG-run child-run is running")
 
 		// A different leaf does not mean the immediate child finished.

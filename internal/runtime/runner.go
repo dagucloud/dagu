@@ -555,6 +555,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 
 	// Event loop
 	ctxDoneCh := ctx.Done()
+graph:
 	for !plan.CheckFinished() {
 		// If canceled and no running nodes, we are done
 		if r.isCanceled() && running == 0 {
@@ -593,6 +594,10 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			call.reply <- r.applyLiveRetry(ctx, plan, call, active, enqueue, retries)
 
 		case node := <-activeReadyCh:
+			// A slot can open after the deadline, before the stop is observed.
+			if ctx.Err() == context.DeadlineExceeded {
+				break graph
+			}
 			delete(queued, node)
 			logger.Debug(ctx, "Processing ready node", tag.Step(node.Name()))
 			// Double check status - must be NotStarted to proceed

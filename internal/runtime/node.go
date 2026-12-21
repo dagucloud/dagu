@@ -1508,7 +1508,11 @@ func (n *Node) Prepare(ctx context.Context, logDir string, dagRunID string) erro
 // rather than those captured on the first attempt. A failed repeat check of the
 // previous run is dropped too.
 func (n *Node) ResetForRerun(step ir.Step) {
-	n.ClearState(step)
+	n.resetForRerun(step, false)
+}
+
+func (n *Node) resetForRerun(step ir.Step, liveRetry bool) {
+	n.clearState(step, liveRetry)
 	n.cmdEvaluated.Store(false)
 	n.setRepeatCheck(nil)
 }

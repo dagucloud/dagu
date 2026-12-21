@@ -5,12 +5,15 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -18,6 +21,105 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
+
+type retryAuditCollection struct {
+	persis.Collection
+	onSubmit func(*persis.Record, dagrun.LiveRetry)
+}
+
+func (c retryAuditCollection) Create(ctx context.Context, rec *persis.Record) error {
+	if err := c.Collection.Create(ctx, rec); err != nil {
+		return err
+	}
+	var req dagrun.LiveRetry
+	if json.Unmarshal(rec.Data, &req) == nil && req.State == dagrun.LiveRetryPending {
+		c.onSubmit(rec, req)
+	}
+	return nil
+}
+
+func TestLiveRetryAudit(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"disconnect", "timeout", "accepted", "rejected"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(auth.WithUser(t.Context(), &auth.User{ID: "user", Username: "operator"}))
+			defer cancel()
+			ctx = audit.WithSourceContext(ctx, &audit.SourceContext{RequestID: "http-id", CorrelationID: "trace-id"})
+			root := &ir.DAGRunStatus{Name: "root", DAGRunID: "run", AttemptID: "owner", Status: ir.Running,
+				Nodes: []*ir.Node{{Step: ir.Step{Name: "invoke", SubDAG: &ir.SubDAG{Name: "child"}}}}}
+			target := &ir.DAGRunStatus{Name: "child", DAGRunID: "child-id", Root: root.DAGRun(), Parent: root.DAGRun(),
+				Status: ir.Failed, FinishedAt: time.Now().UTC().Format(time.RFC3339),
+				Nodes: []*ir.Node{{Step: ir.Step{Name: "work"}, Status: ir.NodeFailed}}}
+			records := file.NewCollection(t.TempDir())
+			var id string
+			repo := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{
+				LiveRetries: retryAuditCollection{records, func(record *persis.Record, req dagrun.LiveRetry) {
+					id = req.ID
+					if mode == "disconnect" {
+						cancel()
+						return
+					}
+					req.State = dagrun.LiveRetryAccepted
+					if mode == "rejected" {
+						req.State = dagrun.LiveRetryRejected
+						req.Reason = "child busy"
+					}
+					if mode == "timeout" {
+						req.State = dagrun.LiveRetryAuthorized
+						req.DecisionDeadline = time.Now().Add(-time.Minute)
+					}
+					data, err := json.Marshal(req)
+					require.NoError(t, err)
+					require.NoError(t, records.CompareAndSwap(ctx, record.ID, record.Data, data))
+				}},
+			})
+			_, err := repo.CreateAttempt(ctx, &ir.DAG{Name: root.Name}, time.Now(), root.DAGRunID, persis.DAGRunCreateAttemptOptions{})
+			require.NoError(t, err)
+			child, err := repo.CreateAttempt(ctx, &ir.DAG{Name: target.Name}, time.Now(), target.DAGRunID, persis.DAGRunCreateAttemptOptions{RootDAGRun: root.DAGRun()})
+			require.NoError(t, err)
+			target.AttemptID = child.ID()
+			require.NoError(t, child.Open(ctx))
+			require.NoError(t, child.Write(ctx, *target))
+			require.NoError(t, child.Close(ctx))
+			store := &restAuditStore{}
+			a := &API{dagRunRepository: repo, auditService: audit.New(store)}
+			path := dagrun.RetryPath{Hops: []dagrun.RetryHop{{Step: "invoke", RunID: target.DAGRunID}}, Step: "work"}
+			err = a.retryLiveChild(ctx, root, path, target, true, true)
+			want := "unconfirmed"
+			switch mode {
+			case "disconnect":
+				require.ErrorIs(t, err, context.Canceled)
+				_, err = repo.LiveRetryInbox().Claim(t.Context(), root.DAGRun(), id, "", "")
+				require.NoError(t, err)
+			case "timeout":
+				var timeout *Error
+				require.ErrorAs(t, err, &timeout)
+				require.Equal(t, http.StatusGatewayTimeout, timeout.HTTPStatus)
+			case "accepted":
+				require.NoError(t, err)
+				want = "accepted"
+			case "rejected":
+				require.ErrorContains(t, err, "child busy")
+				want = "rejected"
+			}
+			require.Len(t, store.entries, 1)
+			entry := store.entries[0]
+			require.Equal(t, "operator", entry.Username)
+			require.Equal(t, "dag_retry", entry.Action)
+			require.Equal(t, "trace-id", entry.CorrelationID)
+			var details map[string]any
+			require.NoError(t, json.Unmarshal([]byte(entry.Details), &details))
+			require.Equal(t, want, details["outcome"])
+			require.Equal(t, "http-id", details["request_id"])
+			require.Equal(t, id, details["live_retry_id"])
+			require.Equal(t, target.AttemptID, details["target_attempt_id"])
+			require.Equal(t, "child-id", details["sub_dag_run_id"])
+			require.Equal(t, "work", details["step_name"])
+			require.Equal(t, true, details["include_downstream"])
+			require.Equal(t, true, details["bypass_preconditions"])
+		})
+	}
+}
 
 func TestLiveRetryFallbackAttempt(t *testing.T) {
 	t.Parallel()
@@ -57,7 +159,7 @@ func TestLiveRetryDuplicate(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := waitForLiveRetry(ctx, first, req)
+		_, err := new(API).waitForLiveRetry(ctx, first, req)
 		done <- err
 	}()
 	require.Eventually(t, func() bool {
@@ -70,7 +172,7 @@ func TestLiveRetryDuplicate(t *testing.T) {
 	checkDuplicate := func() {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		_, err := waitForLiveRetry(ctx, second, duplicate)
+		_, err := new(API).waitForLiveRetry(ctx, second, duplicate)
 		var conflict *Error
 		require.ErrorAs(t, err, &conflict)
 		require.Equal(t, http.StatusConflict, conflict.HTTPStatus)
@@ -86,7 +188,7 @@ func TestLiveRetryDuplicate(t *testing.T) {
 	require.NoError(t, err)
 	// A different owner can take the next request immediately.
 	duplicate.State = dagrun.LiveRetryAccepted
-	answer, err := waitForLiveRetry(t.Context(), second, duplicate)
+	answer, err := new(API).waitForLiveRetry(t.Context(), second, duplicate)
 	require.NoError(t, err)
 	require.Equal(t, dagrun.LiveRetryAccepted, answer.State)
 }
@@ -105,7 +207,7 @@ func TestWaitForLiveRetryDeadlines(t *testing.T) {
 				CreatedAt: time.Now().Add(-time.Minute),
 			}
 			inbox := repo.LiveRetryInbox()
-			answer, err := waitForLiveRetry(t.Context(), inbox, req)
+			answer, err := new(API).waitForLiveRetry(t.Context(), inbox, req)
 			switch state {
 			case dagrun.LiveRetryPending:
 				require.NoError(t, err)
@@ -149,7 +251,7 @@ func TestWaitForLiveRetryRejectionFailure(t *testing.T) {
 		ID: "request", State: dagrun.LiveRetryPending, Root: ir.NewDAGRunRef("root", "run"),
 		CreatedAt: time.Now().Add(-time.Minute),
 	}
-	answer, err := waitForLiveRetry(t.Context(), inbox, req)
+	answer, err := new(API).waitForLiveRetry(t.Context(), inbox, req)
 	require.ErrorContains(t, err, "retry storage unavailable")
 	require.Empty(t, answer.State)
 	persisted, err := inbox.Get(t.Context(), req.Root, req.ID)
@@ -167,7 +269,7 @@ func TestWaitForLiveRetryTerminalRetention(t *testing.T) {
 			ID: "request", State: dagrun.LiveRetryAccepted, Root: ir.NewDAGRunRef("root", "run"),
 			OwnerWorker: worker,
 		}
-		answer, err := waitForLiveRetry(t.Context(), inbox, req)
+		answer, err := new(API).waitForLiveRetry(t.Context(), inbox, req)
 		require.NoError(t, err)
 		require.Equal(t, dagrun.LiveRetryAccepted, answer.State)
 		retained, err := inbox.Get(t.Context(), req.Root, req.ID)

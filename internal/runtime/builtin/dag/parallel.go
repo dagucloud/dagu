@@ -198,9 +198,6 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 		if err == nil {
 			pending = append(pending, attempt)
 			pendingSet[pendingAttemptKey(attempt)] = struct{}{}
-			if call.delivery.Confirm != nil {
-				err = call.delivery.Confirm(runCtx)
-			}
 		}
 		call.reply <- err
 	}

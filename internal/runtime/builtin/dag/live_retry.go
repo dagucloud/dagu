@@ -29,7 +29,13 @@ func (e *parallelExecutor) RetryLiveChild(ctx context.Context, delivery dagrun.L
 	case err := <-call.reply:
 		return err
 	case <-e.runDone:
-		return fmt.Errorf("step %q finished while the retry was being picked up", e.step.Name)
+		// A fast child can finish before the caller reads the queue decision.
+		select {
+		case err := <-call.reply:
+			return err
+		default:
+			return fmt.Errorf("step %q finished while the retry was being picked up", e.step.Name)
+		}
 	case <-ctx.Done():
 		return ctx.Err()
 	}

@@ -123,9 +123,6 @@ func (r *Runner) applyLiveRetry(ctx context.Context, plan *Plan, call liveRetryC
 	r.mu.Unlock()
 	retries[node] = req
 	enqueue(node)
-	if call.delivery.Confirm != nil {
-		return call.delivery.Confirm(ctx)
-	}
 	return nil
 }
 
@@ -157,7 +154,7 @@ func abortedByUpstream(state NodeState) bool {
 }
 
 func (n *Node) resetForLiveRetry(step ir.Step) {
-	n.ResetForRerun(step)
+	n.resetForRerun(step, true)
 	n.done.Store(false)
 }
 
