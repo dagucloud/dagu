@@ -5,6 +5,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync/atomic"
 	"testing"
@@ -229,4 +230,18 @@ func TestWatchToolRefusesInput(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Clients made for releases with projects name the namespace project.
+func TestWatchToolInputNamesNamespaceProject(t *testing.T) {
+	t.Parallel()
+
+	input, err := parseWatchToolInput(json.RawMessage(`{"target":"dag","name":"pipeline","project":"infra"}`), true)
+	require.Nil(t, err)
+	assert.Equal(t, "infra", input.read.Namespace)
+
+	_, err = parseWatchToolInput(json.RawMessage(`{"target":"dag","name":"pipeline","project":"infra","namespace":"ops"}`), true)
+	require.NotNil(t, err)
+	assert.Equal(t, readErrorInvalidToolInput, err.Code)
+	assert.Equal(t, fieldNamespace, err.Field)
 }

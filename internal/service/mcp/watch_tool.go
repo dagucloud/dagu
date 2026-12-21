@@ -137,6 +137,11 @@ func parseWatchToolInput(raw json.RawMessage, namespaces bool) (watchInput, *rea
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return watchInput{}, invalidToolInput("Tool input must be a JSON object.", "")
 	}
+	if namespaces {
+		if msg := aliasLegacyNamespace(fields); msg != "" {
+			return watchInput{}, invalidToolInput(msg, fieldNamespace)
+		}
+	}
 
 	input := watchInput{timeout: watchDefaultTimeoutSeconds * time.Second}
 	readFields := make(map[string]json.RawMessage, len(fields))
