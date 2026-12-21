@@ -172,20 +172,14 @@ func (e *clickhouseExecutor) Close() error {
 // Run executes the statements one after another and stops at the first error.
 func (e *clickhouseExecutor) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	e.mu.Lock()
 	e.cancelFunc = cancel
-	killed := e.killed
-	e.mu.Unlock()
-	defer func() {
+	if e.killed {
 		cancel()
-		e.mu.Lock()
-		e.cancelFunc = nil
-		e.mu.Unlock()
-	}()
-	if killed {
-		cancel()
-		return context.Canceled
 	}
+	e.mu.Unlock()
+	// A stop that came before Run sends no request.
 	if err := ctx.Err(); err != nil {
 		return err
 	}

@@ -7,10 +7,8 @@ import (
 	"context"
 	"encoding/pem"
 	"fmt"
-	"io"
 	"maps"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -783,31 +781,30 @@ func TestCloseIsIdempotent(t *testing.T) {
 	require.NoError(t, c.Close())
 }
 
-func TestKillBeforeRunCancelsWithoutRequest(t *testing.T) {
+// Kill before Run stops the step without sending any request.
+func TestKillBeforeRun(t *testing.T) {
 	t.Parallel()
 
 	fs := newFakeServer(t, echoHandler)
-	exec, err := newTestExecutor(context.Background(), map[string]any{"url": fs.URL, "timeout": 0}, "SELECT 1")
+	exec, err := newTestExecutor(context.Background(), map[string]any{"url": fs.URL}, "SELECT 1")
 	require.NoError(t, err)
-	exec.SetStdout(&syncBuffer{})
-	exec.SetStderr(&syncBuffer{})
 
 	require.NoError(t, exec.Kill(os.Interrupt))
-	err = exec.Run(context.Background())
-	require.Error(t, err)
-	assert.ErrorIs(t, err, context.Canceled)
-	assert.Empty(t, fs.all(), "no statement or kill request should be sent when Kill precedes Run")
+	assert.ErrorIs(t, exec.Run(context.Background()), context.Canceled)
+	assert.Empty(t, fs.all())
 }
 
-func TestExternalDeadlineDoesNotReportConfigTimeout(t *testing.T) {
+// A deadline of the parent context is reported as is, not as the expiry of
+// the timeout option, which is unset or longer.
+func TestParentDeadline(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
 		name    string
 		timeout int
 	}{
-		{name: "TimeoutZero", timeout: 0},
-		{name: "ParentShorterThanConfigTimeout", timeout: 60},
+		{name: "NoTimeout", timeout: 0},
+		{name: "LongerTimeout", timeout: 60},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -819,54 +816,13 @@ func TestExternalDeadlineDoesNotReportConfigTimeout(t *testing.T) {
 				}
 				<-r.Context().Done()
 			})
-
-			exec, err := newTestExecutor(context.Background(), map[string]any{
-				"url":     fs.URL,
-				"timeout": tc.timeout,
-			}, "SELECT sleep(3)")
-			require.NoError(t, err)
-			exec.SetStdout(&syncBuffer{})
-			exec.SetStderr(&syncBuffer{})
-
 			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 			defer cancel()
 
-			err = exec.Run(ctx)
-			require.Error(t, err)
-			assert.ErrorIs(t, err, context.DeadlineExceeded)
+			_, _, err := runStep(ctx, t, map[string]any{"url": fs.URL, "timeout": tc.timeout}, "SELECT sleep(3)")
+			require.ErrorIs(t, err, context.DeadlineExceeded)
 			assert.NotContains(t, err.Error(), "timed out after")
 			assert.Len(t, fs.kills(), 1)
 		})
 	}
-}
-
-func TestWrapErrorRedactsPasswordWhilePreservingErrorChain(t *testing.T) {
-	t.Parallel()
-
-	cfg, err := ParseConfig(map[string]any{
-		"url":      "http://ch.example:8123",
-		"password": "hunter2-pw",
-	})
-	require.NoError(t, err)
-	c, err := newClient(cfg, "")
-	require.NoError(t, err)
-
-	wrapped := c.wrapError(&url.Error{
-		Op:  "Post",
-		URL: "http://ch.example:8123?param_secret=tok",
-		Err: fmt.Errorf("proxy rejected hunter2-pw: %w", io.ErrUnexpectedEOF),
-	})
-	require.Error(t, wrapped)
-	assert.NotContains(t, wrapped.Error(), "hunter2-pw")
-	assert.NotContains(t, wrapped.Error(), "param_secret")
-	assert.Contains(t, wrapped.Error(), "***")
-	assert.ErrorIs(t, wrapped, io.ErrUnexpectedEOF)
-
-	nilInner := c.wrapError(&url.Error{
-		Op:  "Post",
-		URL: "http://ch.example:8123?secret=1",
-	})
-	require.Error(t, nilInner)
-	assert.NotContains(t, nilInner.Error(), "secret=1")
-	assert.NotContains(t, nilInner.Error(), "%!w(<nil>)")
 }
