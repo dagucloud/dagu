@@ -73,7 +73,7 @@ type AuthConfig struct {
 	// SSHPassphrase is the passphrase for the SSH key (optional).
 	SSHPassphrase string
 
-	// Connection names the project's GitHub connection whose tokens
+	// Connection names the namespace's GitHub connection whose tokens
 	// authenticate, for AuthTypeConnection.
 	Connection string
 }
@@ -137,21 +137,21 @@ func (c *Config) GetAuthorEmail() string {
 }
 
 // ExcludedPaths returns the paths, relative to the repository's root, that
-// global, the git sync of paths.dags_dir, leaves out while projects are on:
-// paths.projects_dir when it lies inside paths.dags_dir, and the path that
-// each enabled sync of projects syncs of global's repository, with its
+// global, the git sync of paths.dags_dir, leaves out while namespaces are on:
+// paths.namespaces_dir when it lies inside paths.dags_dir, and the path that
+// each enabled sync of namespaces syncs of global's repository, with its
 // inventory file. Repository URLs are compared after normalization;
 // branches are not compared.
-func ExcludedPaths(cfg *config.Config, global *Config, projects []*Config) []string {
+func ExcludedPaths(cfg *config.Config, global *Config, namespaces []*Config) []string {
 	if !cfg.NamespacesEnabled {
 		return nil
 	}
 	var excluded []string
-	// paths.projects_dir, and each project directory linked from it, is
+	// paths.namespaces_dir, and each namespace directory linked from it, is
 	// left out under each local folder git_sync writes that holds it: the
 	// DAG directory, and the wiki folder, which takes the repository's
 	// wiki/ or legacy docs/.
-	projectDirs := projectDirs(cfg.Paths.NamespacesDir)
+	namespaceDirs := namespaceDirs(cfg.Paths.NamespacesDir)
 	wikiDir := cfg.Paths.WikiDir
 	if wikiDir == "" {
 		wikiDir = filepath.Join(cfg.Paths.DAGsDir, "wiki")
@@ -163,8 +163,8 @@ func ExcludedPaths(cfg *config.Config, global *Config, projects []*Config) []str
 		{cfg.Paths.DAGsDir, []string{"."}},
 		{wikiDir, []string{"wiki", "docs"}},
 	} {
-		for _, projectDir := range projectDirs {
-			rel, ok := projectsDirWithin(projectDir, root.local)
+		for _, namespaceDir := range namespaceDirs {
+			rel, ok := namespacesDirWithin(namespaceDir, root.local)
 			if !ok {
 				continue
 			}
@@ -173,29 +173,29 @@ func ExcludedPaths(cfg *config.Config, global *Config, projects []*Config) []str
 			}
 		}
 	}
-	for _, project := range projects {
-		if project == nil || !project.Enabled || global.Repository == "" {
+	for _, namespace := range namespaces {
+		if namespace == nil || !namespace.Enabled || global.Repository == "" {
 			continue
 		}
-		if repositoryKey(global.Repository) == repositoryKey(project.Repository) {
-			excluded = append(excluded, cleanRepoPath(project.Path))
-			// The project's inventory file may lie outside its path.
-			if project.InventoryPath != "" {
-				excluded = append(excluded, cleanRepoPath(project.InventoryPath))
+		if repositoryKey(global.Repository) == repositoryKey(namespace.Repository) {
+			excluded = append(excluded, cleanRepoPath(namespace.Path))
+			// The namespace's inventory file may lie outside its path.
+			if namespace.InventoryPath != "" {
+				excluded = append(excluded, cleanRepoPath(namespace.InventoryPath))
 			}
 		}
 	}
 	return excluded
 }
 
-// projectDirs returns projectsDir and each directory a symbolic link in it
-// leads to, as a project directory may lie elsewhere through a link.
-func projectDirs(projectsDir string) []string {
-	if projectsDir == "" {
+// namespaceDirs returns namespacesDir and each directory a symbolic link in it
+// leads to, as a namespace directory may lie elsewhere through a link.
+func namespaceDirs(namespacesDir string) []string {
+	if namespacesDir == "" {
 		return nil
 	}
-	dirs := []string{projectsDir}
-	entries, err := os.ReadDir(projectsDir)
+	dirs := []string{namespacesDir}
+	entries, err := os.ReadDir(namespacesDir)
 	if err != nil {
 		return dirs
 	}
@@ -203,23 +203,23 @@ func projectDirs(projectsDir string) []string {
 		if entry.Type()&os.ModeSymlink == 0 {
 			continue
 		}
-		if target, err := filepath.EvalSymlinks(filepath.Join(projectsDir, entry.Name())); err == nil {
+		if target, err := filepath.EvalSymlinks(filepath.Join(namespacesDir, entry.Name())); err == nil {
 			dirs = append(dirs, target)
 		}
 	}
 	return dirs
 }
 
-// projectsDirWithin returns the slash path of projectsDir relative to
+// namespacesDirWithin returns the slash path of namespacesDir relative to
 // root, "." when they are one, and reports whether it lies inside root.
 // Paths are compared after resolving links and without regard to case, as
 // a case-insensitive volume may spell one directory two ways; exclusions
 // match so anyway.
-func projectsDirWithin(projectsDir, root string) (string, bool) {
-	if projectsDir == "" || root == "" {
+func namespacesDirWithin(namespacesDir, root string) (string, bool) {
+	if namespacesDir == "" || root == "" {
 		return "", false
 	}
-	rel, err := filepath.Rel(strings.ToLower(resolvedPath(root)), strings.ToLower(resolvedPath(projectsDir)))
+	rel, err := filepath.Rel(strings.ToLower(resolvedPath(root)), strings.ToLower(resolvedPath(namespacesDir)))
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return "", false
 	}

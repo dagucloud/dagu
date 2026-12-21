@@ -152,7 +152,7 @@ func TestServerQueueAdmitsAcrossNamespaces(t *testing.T) {
 	f := newServerQueueFixture(t, 1)
 	running := f.writeRun("weather", "run-1", ir.Running)
 	process := f.liveProcess("weather", running)
-	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{ProjectID: "weather", DAGRun: running})
+	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{NamespaceID: "weather", DAGRun: running})
 	require.NoError(t, err)
 	require.True(t, ok)
 	waiting := f.writeRun("", "run-2", ir.Queued)
@@ -209,7 +209,7 @@ func TestServerQueueKeepsSlotOfLaunchingRun(t *testing.T) {
 	launching := f.writeRun("weather", "run-1", ir.Queued)
 	// An earlier scheduler admitted it, longer ago than a hand-off is held.
 	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{
-		ProjectID: "weather", DAGRun: launching, AdmittedAt: time.Now().Add(-time.Hour),
+		NamespaceID: "weather", DAGRun: launching, AdmittedAt: time.Now().Add(-time.Hour),
 	})
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -234,7 +234,7 @@ func TestServerQueueSkipsAdmittedItem(t *testing.T) {
 	f := newServerQueueFixture(t, 2)
 	running := f.writeRun("weather", "run-1", ir.Running)
 	require.NoError(t, f.namespaces["weather"].processor.queueStore.Enqueue(f.ctx, sharedQueue, queuedomain.QueuePriorityHigh, running))
-	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{ProjectID: "weather", DAGRun: running})
+	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{NamespaceID: "weather", DAGRun: running})
 	require.NoError(t, err)
 	require.True(t, ok)
 	waiting := f.writeRun("", "run-2", ir.Queued)
@@ -251,7 +251,7 @@ func TestServerQueueKeepsSlotOfHandedOffRun(t *testing.T) {
 	t.Parallel()
 	f := newServerQueueFixture(t, 1)
 	handedOff := f.writeRun("weather", "run-1", ir.Queued)
-	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{ProjectID: "weather", DAGRun: handedOff})
+	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{NamespaceID: "weather", DAGRun: handedOff})
 	require.NoError(t, err)
 	require.True(t, ok)
 	waiting := f.writeRun("", "run-2", ir.Queued)
@@ -298,7 +298,7 @@ func freesSlotOfMissingNamespace(t *testing.T, status ir.Status) {
 	f := newServerQueueFixture(t, 1)
 	ended := f.writeRun("weather", "run-1", status)
 	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{
-		ProjectID: "weather", DAGRun: ended, AdmittedAt: time.Now().Add(-time.Hour),
+		NamespaceID: "weather", DAGRun: ended, AdmittedAt: time.Now().Add(-time.Hour),
 	})
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -340,7 +340,7 @@ func TestSchedulerAdoptsRunningRuns(t *testing.T) {
 	s.adoptRunning(f.ctx)
 	admitted := f.admitted()
 	require.Len(t, admitted, 1)
-	assert.Equal(t, "weather", admitted[0].ProjectID)
+	assert.Equal(t, "weather", admitted[0].NamespaceID)
 	assert.Equal(t, ref, admitted[0].DAGRun)
 }
 
@@ -390,7 +390,7 @@ func TestServerQueueHoldsHandedOffSlot(t *testing.T) {
 	f := newServerQueueFixture(t, 1)
 	ref := f.writeRun("weather", "run-1", ir.Queued)
 	// Admitted long ago, so only the hand-off's end can hold the slot.
-	run := queuedomain.AdmittedRun{ProjectID: "weather", DAGRun: ref, AdmittedAt: time.Now().Add(-time.Hour)}
+	run := queuedomain.AdmittedRun{NamespaceID: "weather", DAGRun: ref, AdmittedAt: time.Now().Add(-time.Hour)}
 	ok, err := f.server.Admit(f.ctx, sharedQueue, run)
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -414,7 +414,7 @@ func TestServerQueueFreesSlotOfDeadRun(t *testing.T) {
 	t.Parallel()
 	f := newServerQueueFixture(t, 1)
 	dead := f.writeRun("weather", "run-1", ir.Running)
-	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{ProjectID: "weather", DAGRun: dead})
+	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{NamespaceID: "weather", DAGRun: dead})
 	require.NoError(t, err)
 	require.True(t, ok)
 	waiting := f.writeRun("", "run-2", ir.Queued)
@@ -455,7 +455,7 @@ func TestServerQueueKeepsSlotOfLiveRetry(t *testing.T) {
 	retry := f.writeRun("weather", "run-1", ir.Failed)
 	f.liveProcess("weather", retry)
 	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{
-		ProjectID: "weather", DAGRun: retry, AdmittedAt: time.Now().Add(-time.Hour),
+		NamespaceID: "weather", DAGRun: retry, AdmittedAt: time.Now().Add(-time.Hour),
 	})
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -532,7 +532,7 @@ func TestServerQueueFreesSlotOfMissingNamespaceDeadWorker(t *testing.T) {
 	require.NoError(t, attempt.Write(f.ctx, *st))
 	require.NoError(t, attempt.Close(f.ctx))
 	ok, err := f.server.Admit(f.ctx, sharedQueue, queuedomain.AdmittedRun{
-		ProjectID: "weather", DAGRun: ref, AdmittedAt: time.Now().Add(-time.Hour),
+		NamespaceID: "weather", DAGRun: ref, AdmittedAt: time.Now().Add(-time.Hour),
 	})
 	require.NoError(t, err)
 	require.True(t, ok)

@@ -121,7 +121,7 @@ func TestInventoryAPI_TargetNodesInProject(t *testing.T) {
 			apigen.ExecuteDAGJSONRequestBody{TargetNodes: &apigen.TargetNodes{node}}).WithBearerToken(token)
 	}
 	resp := start("default-only").ExpectStatus(http.StatusBadRequest).Send(t)
-	assert.Contains(t, errorMessage(t, resp), `node "default-only" is not a node of the project`)
+	assert.Contains(t, errorMessage(t, resp), `node "default-only" is not a node of the namespace`)
 
 	resp = start("web01").ExpectStatus(http.StatusOK).Send(t)
 	var started apigen.ExecuteDAG200JSONResponse

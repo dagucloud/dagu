@@ -98,7 +98,7 @@ func TestConnectionEventsInNamespace(t *testing.T) {
 		}, "tester")
 		require.NoError(t, err)
 		require.NoError(t, store.SaveChannel(ctx, channel))
-		svc := notificationservice.New(store, nil, notificationservice.WithProjectsEnabled(true), notificationservice.WithProject(name))
+		svc := notificationservice.New(store, nil, notificationservice.WithNamespacesEnabled(true), notificationservice.WithNamespace(name))
 		_, err = svc.SaveRouteSet(ctx, &notificationmodel.RouteSet{Scope: notificationmodel.RouteScopeGlobal, Enabled: true,
 			Routes: []notificationmodel.Route{{ID: name + "-route", ChannelID: name + "-hook", Enabled: true,
 				Events: []eventstore.EventType{eventstore.TypeConnectionNeedsAttention}}}}, "tester")

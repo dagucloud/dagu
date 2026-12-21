@@ -52,7 +52,7 @@ func (c *Context) runtimeStores() executionStores {
 		HostKeys:             c.runtimeHostKeyStore(),
 	}
 	if inventories != nil {
-		stores.Nodes = inventory.NewProjectNodes(inventories, c.runtimeWorkerNodeStore())
+		stores.Nodes = inventory.NewNamespaceNodes(inventories, c.runtimeWorkerNodeStore())
 	}
 	switch {
 	case !c.Config.ConnectionsEnabled:
@@ -64,10 +64,10 @@ func (c *Context) runtimeStores() executionStores {
 	}
 	if c.Config.NamespacesEnabled {
 		if stores.SecretStore != nil {
-			stores.SecretResolver = secret.NewProjectReferenceResolver(stores.SecretStore)
+			stores.SecretResolver = secret.NewNamespaceReferenceResolver(stores.SecretStore)
 		}
 		if stores.ProfileStore != nil {
-			stores.ProfileResolver = profile.NewProjectResolver(stores.ProfileStore, stores.SecretStore)
+			stores.ProfileResolver = profile.NewNamespaceResolver(stores.ProfileStore, stores.SecretStore)
 		}
 	}
 	return stores

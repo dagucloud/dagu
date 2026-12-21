@@ -165,7 +165,7 @@ func (h *Handler) ResolveRuntimeProfile(
 // namespaces are on, the workspace a request names adds no layer.
 func (h *Handler) runtimeProfileResolver(ctx context.Context) profilepkg.RuntimeResolver {
 	if h.namespacesEnabled {
-		return profilepkg.NewProjectResolver(h.stores(ctx).ProfileStore, h.stores(ctx).SecretStore)
+		return profilepkg.NewNamespaceResolver(h.stores(ctx).ProfileStore, h.stores(ctx).SecretStore)
 	}
 	return profilepkg.NewResolver(h.stores(ctx).ProfileStore, h.stores(ctx).SecretStore)
 }

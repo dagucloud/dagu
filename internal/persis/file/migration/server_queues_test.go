@@ -84,7 +84,7 @@ func TestServerQueuesPlannerMovesItems(t *testing.T) {
 	for _, item := range moved {
 		ref, err := item.Data()
 		require.NoError(t, err)
-		got = append(got, item.(queue.ProjectItem).NamespaceID()+"/"+ref.Name+"/"+ref.ID)
+		got = append(got, item.(queue.NamespaceItem).NamespaceID()+"/"+ref.Name+"/"+ref.ID)
 	}
 	assert.Equal(t, []string{
 		"/etl/slot-1",
@@ -178,8 +178,8 @@ func resumeSharedRun(t *testing.T, removed bool) {
 	page, err := server.QueueStore.ListCursor(ctx, "shared", "", 10)
 	require.NoError(t, err)
 	require.Len(t, page.Items, 2, "a scan finds every moved item")
-	assert.Equal(t, "", moved[0].(queue.ProjectItem).NamespaceID())
-	assert.Equal(t, billing.ID, moved[1].(queue.ProjectItem).NamespaceID())
+	assert.Equal(t, "", moved[0].(queue.NamespaceItem).NamespaceID())
+	assert.Equal(t, billing.ID, moved[1].(queue.NamespaceItem).NamespaceID())
 	assert.Empty(t, mustItems(t, local))
 }
 
@@ -223,7 +223,7 @@ func TestServerQueuesPlannerMatchesQueue(t *testing.T) {
 	moved, err := server.QueueStore.List(ctx, "shared")
 	require.NoError(t, err)
 	require.Len(t, moved, 1)
-	assert.Equal(t, billing.ID, moved[0].(queue.ProjectItem).NamespaceID())
+	assert.Equal(t, billing.ID, moved[0].(queue.NamespaceItem).NamespaceID())
 }
 
 // Two migrated namespaces share a queued run ID: one has its own item and
@@ -288,7 +288,7 @@ func sharedRunAcrossMigrated(t *testing.T, enabled bool) {
 	require.NoError(t, err)
 	var namespaces []string
 	for _, item := range moved {
-		namespaces = append(namespaces, item.(queue.ProjectItem).NamespaceID())
+		namespaces = append(namespaces, item.(queue.NamespaceItem).NamespaceID())
 	}
 	assert.ElementsMatch(t, []string{created[0].ID, created[1].ID}, namespaces)
 }
@@ -394,7 +394,7 @@ func TestServerQueuesPlannerResumesCollidingItems(t *testing.T) {
 	require.NoError(t, err)
 	var namespaces []string
 	for _, item := range moved {
-		namespaces = append(namespaces, item.(queue.ProjectItem).NamespaceID())
+		namespaces = append(namespaces, item.(queue.NamespaceItem).NamespaceID())
 	}
 	assert.ElementsMatch(t, []string{created[0].ID, created[1].ID}, namespaces)
 	assert.Empty(t, mustItems(t, defQueues))

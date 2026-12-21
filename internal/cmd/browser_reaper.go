@@ -69,7 +69,7 @@ func browserStepResumable(runs func(name string, library bool) *persis.DAGRunRep
 		return nil
 	}
 	return func(ctx context.Context, record browserhost.Record) bool {
-		repository := runs(record.Project, record.Library)
+		repository := runs(record.Namespace, record.Library)
 		if repository == nil {
 			return true
 		}

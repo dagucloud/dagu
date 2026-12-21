@@ -14,7 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	projectpkg "github.com/dagucloud/dagu/v2/internal/namespace"
+	namespacepkg "github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
@@ -124,7 +124,7 @@ func (p *coordinatorNamespaces) Namespaces() []dispatch.NamespaceScope {
 // default namespace's for the empty ID, or "" when the registry has none.
 func (p *coordinatorNamespaces) namespaceName(ctx context.Context, id string) string {
 	if id == "" {
-		return projectpkg.DefaultName
+		return namespacepkg.DefaultName
 	}
 	listed, _ := p.cache.Namespaces()
 	for _, registered := range listed {

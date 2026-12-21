@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -26,13 +27,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// With projects on, reports speak protocol 3: every project's runs, oldest
-// first whatever their project, each naming its project, so that one DAG
-// name in two projects is two workflows.
-func TestReportProjectRuns(t *testing.T) {
+// With namespaces on, reports speak protocol 4: every namespace's runs, oldest
+// first whatever their namespace, each naming its namespace, so that one DAG
+// name in two namespaces is two workflows.
+func TestReportNamespaceRuns(t *testing.T) {
 	t.Parallel()
 
-	p := newProjectStores(t)
+	p := newNamespaceStores(t)
 	p.add("weather")
 	console := newFakeConsole(t)
 	_, clock := p.start(t.Context(), console.credentials, p.feed(), testClockStart)
@@ -44,19 +45,47 @@ func TestReportProjectRuns(t *testing.T) {
 
 	report := nextReport(t, clock, console)
 
-	assert.Equal(t, projectsProtocolVersion, decodeReport(t, report).Protocol)
-	assert.Equal(t, []string{"default/run-1", "weather/run-3", "default/run-5"}, finishedProjectRuns(t, report))
-	assert.Equal(t, []string{"weather/run-2", "default/run-4"}, activeProjectRuns(t, report))
-	assert.Contains(t, report.body, `"project":{"id":"id-weather","name":"weather","display_name":"Weather"}`)
+	assert.Equal(t, namespacesProtocolVersion, decodeReport(t, report).Protocol)
+	assert.Equal(t, []string{"default/run-1", "weather/run-3", "default/run-5"}, finishedNamespaceRuns(t, report))
+	assert.Equal(t, []string{"weather/run-2", "default/run-4"}, activeNamespaceRuns(t, report))
+	assert.Contains(t, report.body, `"namespace":{"id":"id-weather","name":"weather","display_name":"Weather"}`)
 }
 
-// A project whose events cannot be read is left out of reports, and logged
-// once, while the other projects' runs are reported.
-func TestReportProjectUnreadable(t *testing.T) {
+// A release with projects saved each run in progress under project, and
+// reads only that key. Runs saved under either key are reported with their
+// namespace after a restart.
+func TestReportNamespaceRunsSavedAsProject(t *testing.T) {
 	t.Parallel()
 
-	p := newProjectStores(t)
-	p.list = append(p.list, Project{ID: "id-broken", Name: "broken", Events: failingReader{}})
+	p := newNamespaceStores(t)
+	p.add("weather")
+	console := newFakeConsole(t)
+	reporter, clock := p.start(t.Context(), console.credentials, p.feed(), testClockStart)
+	p.emit("weather", eventstore.TypeDAGRunRunning, run("etl", "run-1", ir.Running))
+	nextReport(t, clock, console)
+	reporter.Stop()
+
+	saved, err := os.ReadFile(p.server.stateFile)
+	require.NoError(t, err)
+	require.Contains(t, string(saved), `"namespace":{`)
+	require.Contains(t, string(saved), `"project":{"id":"id-weather"`)
+	saved = bytes.ReplaceAll(saved, []byte(`"namespace":{`), []byte(`"unknown":{`))
+	require.NoError(t, os.WriteFile(p.server.stateFile, saved, 0o600))
+
+	_, clock = p.start(t.Context(), console.credentials, p.feed(), clock.now())
+	p.emit(namespace.DefaultName, eventstore.TypeDAGRunSucceeded, run("etl", "run-2", ir.Succeeded))
+	report := nextReport(t, clock, console)
+
+	assert.Equal(t, []string{"weather/run-1"}, activeNamespaceRuns(t, report))
+}
+
+// A namespace whose events cannot be read is left out of reports, and logged
+// once, while the other namespaces' runs are reported.
+func TestReportNamespaceUnreadable(t *testing.T) {
+	t.Parallel()
+
+	p := newNamespaceStores(t)
+	p.list = append(p.list, Namespace{ID: "id-broken", Name: "broken", Events: failingReader{}})
 	console := newFakeConsole(t)
 	var logs bytes.Buffer
 	ctx := logger.WithLogger(t.Context(), logger.NewLogger(
@@ -69,27 +98,27 @@ func TestReportProjectUnreadable(t *testing.T) {
 	var finished [][]string
 	for i := range 3 {
 		p.emit(namespace.DefaultName, eventstore.TypeDAGRunSucceeded, run("etl", fmt.Sprintf("run-%d", i), ir.Succeeded))
-		finished = append(finished, finishedProjectRuns(t, nextReport(t, clock, console)))
+		finished = append(finished, finishedNamespaceRuns(t, nextReport(t, clock, console)))
 	}
 
 	assert.Equal(t, [][]string{{"default/run-0"}, {"default/run-1"}, {"default/run-2"}}, finished)
-	assert.Equal(t, 1, strings.Count(logs.String(), warnReadProject))
-	assert.Contains(t, logs.String(), "project broken")
+	assert.Equal(t, 1, strings.Count(logs.String(), warnReadNamespace))
+	assert.Contains(t, logs.String(), "namespace broken")
 }
 
-// A project that lost events while the others kept up is reported as a gap
-// from where it stood, and the other projects' runs are still reported.
-func TestReportProjectGap(t *testing.T) {
+// A namespace that lost events while the others kept up is reported as a gap
+// from where it stood, and the other namespaces' runs are still reported.
+func TestReportNamespaceGap(t *testing.T) {
 	t.Parallel()
 
-	p := newProjectStores(t)
+	p := newNamespaceStores(t)
 	p.add("weather")
 	console := newFakeConsole(t)
 	_, clock := p.start(t.Context(), console.credentials, p.feed(), testClockStart)
 	p.emit("weather", eventstore.TypeDAGRunSucceeded, run("etl", "run-0", ir.Succeeded))
-	require.Equal(t, []string{"weather/run-0"}, finishedProjectRuns(t, nextReport(t, clock, console)))
+	require.Equal(t, []string{"weather/run-0"}, finishedNamespaceRuns(t, nextReport(t, clock, console)))
 
-	// The weather project's stores close for longer than events are kept.
+	// The weather namespace's stores close for longer than events are kept.
 	p.closeStores("weather")
 	p.emit("weather", eventstore.TypeDAGRunSucceeded, run("etl", "run-1", ir.Succeeded))
 	for range 3 {
@@ -103,19 +132,19 @@ func TestReportProjectGap(t *testing.T) {
 	after := nextReport(t, clock, console)
 
 	assert.Equal(t, &reportGap{Since: "2026-10-10T09:05:00Z"}, decodeFinished(t, gap).Gap)
-	assert.Equal(t, []string{"default/run-2"}, finishedProjectRuns(t, gap))
-	assert.Equal(t, []string{"weather/run-3"}, finishedProjectRuns(t, after))
+	assert.Equal(t, []string{"default/run-2"}, finishedNamespaceRuns(t, gap))
+	assert.Equal(t, []string{"weather/run-3"}, finishedNamespaceRuns(t, after))
 	assert.Nil(t, decodeFinished(t, after).Gap, "a gap is reported once")
 }
 
-// A project whose stores are closed when reports begin starts at its newest
+// A namespace whose stores are closed when reports begin starts at its newest
 // event once they open, so the runs that ended before reports began are
 // never sent. The events in between are reported as a gap, and its runs in
 // progress are listed anew.
-func TestReportProjectClosedAtStart(t *testing.T) {
+func TestReportNamespaceClosedAtStart(t *testing.T) {
 	t.Parallel()
 
-	p := newProjectStores(t)
+	p := newNamespaceStores(t)
 	p.add("weather")
 	p.emit("weather", eventstore.TypeDAGRunSucceeded, run("etl", "run-0", ir.Succeeded))
 	p.closeStores("weather")
@@ -127,18 +156,18 @@ func TestReportProjectClosedAtStart(t *testing.T) {
 	p.openStores("weather")
 	opened := nextReport(t, clock, console)
 
-	assert.Nil(t, finishedProjectRuns(t, closed))
-	assert.Nil(t, finishedProjectRuns(t, opened))
+	assert.Nil(t, finishedNamespaceRuns(t, closed))
+	assert.Nil(t, finishedNamespaceRuns(t, opened))
 	assert.Equal(t, &reportGap{Since: formatTime(testClockStart)}, decodeFinished(t, opened).Gap)
-	assert.Equal(t, []string{"weather/run-1"}, activeProjectRuns(t, opened))
+	assert.Equal(t, []string{"weather/run-1"}, activeNamespaceRuns(t, opened))
 }
 
-// Projects that all lost events while the reporter was away are reported as
+// Namespaces that all lost events while the reporter was away are reported as
 // one gap from the earliest of their last acknowledged events.
-func TestReportProjectsGapEarliest(t *testing.T) {
+func TestReportNamespacesGapEarliest(t *testing.T) {
 	t.Parallel()
 
-	p := newProjectStores(t)
+	p := newNamespaceStores(t)
 	for _, name := range []string{"billing", "sales", "weather"} {
 		p.add(name)
 	}
@@ -158,12 +187,12 @@ func TestReportProjectsGapEarliest(t *testing.T) {
 	assert.Equal(t, &reportGap{Since: "2026-10-10T09:01:00Z"}, decodeFinished(t, gap).Gap)
 }
 
-// Turning projects on starts every project at its newest event, and reports
-// the runs that finished since the last report without projects as a gap.
-func TestReportProjectsTurnedOn(t *testing.T) {
+// Turning namespaces on starts every namespace at its newest event, and reports
+// the runs that finished since the last report without namespaces as a gap.
+func TestReportNamespacesTurnedOn(t *testing.T) {
 	t.Parallel()
 
-	p := newProjectStores(t)
+	p := newNamespaceStores(t)
 	p.add("weather")
 	console := newFakeConsole(t)
 	reporter, clock := newEventReporter(t, console.credentials, p.server, testClockStart)
@@ -179,19 +208,19 @@ func TestReportProjectsTurnedOn(t *testing.T) {
 	after := nextReport(t, clock, console)
 
 	assert.Equal(t, protocolVersion, decodeReport(t, before).Protocol)
-	assert.NotContains(t, before.body, `"project"`)
+	assert.NotContains(t, before.body, `"namespace"`)
 	assert.Equal(t, &reportGap{Since: "2026-10-10T09:05:00Z"}, decodeFinished(t, gap).Gap)
-	assert.Nil(t, finishedProjectRuns(t, gap))
-	assert.Equal(t, []string{"weather/run-4"}, finishedProjectRuns(t, after))
+	assert.Nil(t, finishedNamespaceRuns(t, gap))
+	assert.Equal(t, []string{"weather/run-4"}, finishedNamespaceRuns(t, after))
 }
 
-// Reports follow the projects listed: a new project is read from its oldest
-// event, a project no longer listed takes its runs in progress with it, and
-// a renamed project is named anew.
-func TestReportProjectsFollowList(t *testing.T) {
+// Reports follow the namespaces listed: a new namespace is read from its oldest
+// event, a namespace no longer listed takes its runs in progress with it, and
+// a renamed namespace is named anew.
+func TestReportNamespacesFollowList(t *testing.T) {
 	t.Parallel()
 
-	p := newProjectStores(t)
+	p := newNamespaceStores(t)
 	p.add("weather")
 	console := newFakeConsole(t)
 	_, clock := p.start(t.Context(), console.credentials, p.feed(), testClockStart)
@@ -205,19 +234,19 @@ func TestReportProjectsFollowList(t *testing.T) {
 	p.rename(namespace.DefaultName, "Main")
 	after := nextReport(t, clock, console)
 
-	assert.Equal(t, []string{"default/run-1", "weather/run-2"}, activeProjectRuns(t, before))
-	assert.Equal(t, []string{"sales/run-3"}, finishedProjectRuns(t, after))
+	assert.Equal(t, []string{"default/run-1", "weather/run-2"}, activeNamespaceRuns(t, before))
+	assert.Equal(t, []string{"sales/run-3"}, finishedNamespaceRuns(t, after))
 	runs := decodeActive(t, after).runs(t)
 	require.Len(t, runs, 1)
-	assert.Equal(t, reportedProject{ID: "id-default", Name: namespace.DefaultName, DisplayName: "Main"}, runs[0].Project)
+	assert.Equal(t, reportedNamespace{ID: "id-default", Name: namespace.DefaultName, DisplayName: "Main"}, runs[0].Namespace)
 }
 
-// A backlog across projects drains oldest first and sends each run once,
-// whether or not more of its project's events wait after a report.
-func TestReportProjectsBacklog(t *testing.T) {
+// A backlog across namespaces drains oldest first and sends each run once,
+// whether or not more of its namespace's events wait after a report.
+func TestReportNamespacesBacklog(t *testing.T) {
 	t.Parallel()
 
-	p := newProjectStores(t)
+	p := newNamespaceStores(t)
 	p.add("weather")
 	console := newFakeConsole(t)
 	feed := p.feed()
@@ -229,7 +258,7 @@ func TestReportProjectsBacklog(t *testing.T) {
 
 	var batches [][]string
 	for range 3 {
-		batches = append(batches, finishedProjectRuns(t, nextReport(t, clock, console)))
+		batches = append(batches, finishedNamespaceRuns(t, nextReport(t, clock, console)))
 	}
 
 	assert.Equal(t, [][]string{
@@ -239,14 +268,14 @@ func TestReportProjectsBacklog(t *testing.T) {
 	}, batches)
 }
 
-// The cursor of any number of projects fits what Dagu Console keeps, and
-// changes with any project's position.
-func TestProjectsCursorSize(t *testing.T) {
+// The cursor of any number of namespaces fits what Dagu Console keeps, and
+// changes with any namespace's position.
+func TestNamespacesCursorSize(t *testing.T) {
 	t.Parallel()
 
-	state := eventState{Version: projectsStateVersion, Projects: make(map[string]stream)}
+	state := eventState{Version: namespacesStateVersion, Namespaces: make(map[string]stream)}
 	for i := range 1000 {
-		state.Projects[fmt.Sprintf("project-%04d", i)] = stream{position: position{
+		state.Namespaces[fmt.Sprintf("namespace-%04d", i)] = stream{position: position{
 			Cursor: eventstore.DAGRunCursor{
 				LastInboxFile:    strings.Repeat("i", 100),
 				CommittedOffsets: map[string]int64{strings.Repeat("c", 100): int64(i)},
@@ -257,20 +286,20 @@ func TestProjectsCursorSize(t *testing.T) {
 	token := state.token()
 
 	moved := state
-	moved.Projects = maps.Clone(state.Projects)
-	moved.Projects["project-0999"] = stream{}
+	moved.Namespaces = maps.Clone(state.Namespaces)
+	moved.Namespaces["namespace-0999"] = stream{}
 
 	assert.LessOrEqual(t, len(token), 4096)
 	assert.NotEqual(t, token, moved.token())
 }
 
-// A Dagu Console that does not speak protocol 3 refuses each report. The
+// A Dagu Console that does not speak protocol 4 refuses each report. The
 // reporter keeps its schedule and its place in the events, logs the refusal
 // once, and monitoring says why until a report is accepted.
-func TestReportProjectsRefused(t *testing.T) {
+func TestReportNamespacesRefused(t *testing.T) {
 	t.Parallel()
 
-	refused := consoleResponse{status: http.StatusBadRequest, body: `{"error":"bad_request","message":"unsupported report protocol 3"}`}
+	refused := consoleResponse{status: http.StatusBadRequest, body: `{"error":"bad_request","message":"unsupported report protocol 4"}`}
 	console := newFakeConsole(t, refused, refused, refused)
 	var logs bytes.Buffer
 	ctx := logger.WithLogger(t.Context(), logger.NewLogger(
@@ -278,7 +307,7 @@ func TestReportProjectsRefused(t *testing.T) {
 		logger.WithWriter(&logs),
 		logger.WithQuiet(),
 	))
-	p := newProjectStores(t)
+	p := newNamespaceStores(t)
 	reporter, clock := p.start(ctx, console.credentials, p.feed(), testClockStart)
 	// A failed run calls for an early report.
 	p.emit(namespace.DefaultName, eventstore.TypeDAGRunFailed, run("etl", "run-1", ir.Failed))
@@ -286,7 +315,7 @@ func TestReportProjectsRefused(t *testing.T) {
 	var waits []time.Duration
 	for range 3 {
 		report, waited := clock.nextReport(console)
-		assert.Equal(t, projectsProtocolVersion, decodeReport(t, report).Protocol)
+		assert.Equal(t, namespacesProtocolVersion, decodeReport(t, report).Protocol)
 		waits = append(waits, waited)
 	}
 	refusedStatus, err := reporter.monitoring.Status(ctx)
@@ -298,41 +327,41 @@ func TestReportProjectsRefused(t *testing.T) {
 
 	assert.Equal(t, []time.Duration{time.Minute, time.Minute}, waits[1:], "a refused report is not retried sooner")
 	assert.Equal(t, time.Minute, waited)
-	assert.Equal(t, "unsupported report protocol 3 (HTTP 400)", refusedStatus.LastRefusal)
+	assert.Equal(t, "unsupported report protocol 4 (HTTP 400)", refusedStatus.LastRefusal)
 	assert.Equal(t, refusedAt, refusedStatus.LastRefusalAt)
-	assert.Equal(t, []string{"default/run-1"}, finishedProjectRuns(t, accepted))
+	assert.Equal(t, []string{"default/run-1"}, finishedNamespaceRuns(t, accepted))
 	assert.Empty(t, acceptedStatus.LastRefusal)
 	assert.True(t, acceptedStatus.LastRefusalAt.IsZero())
 	assert.Equal(t, 1, strings.Count(logs.String(), "Dagu Console rejected the server report"))
-	assert.Contains(t, logs.String(), "protocol=3")
+	assert.Contains(t, logs.String(), "protocol=4")
 }
 
-// projectStores are projects, each with an event store and run history, and
+// namespaceStores are namespaces, each with an event store and run history, and
 // the server's data directory, which holds the reports' state and the
-// default project's events.
-type projectStores struct {
+// default namespace's events.
+type namespaceStores struct {
 	t      *testing.T
 	server *eventDir
-	// dirs holds each project's data directory by its name.
+	// dirs holds each namespace's data directory by its name.
 	dirs map[string]*eventDir
-	// recorded counts the events stored in any project.
+	// recorded counts the events stored in any namespace.
 	recorded int
 
 	mu   sync.Mutex
-	list []Project
+	list []Namespace
 }
 
-func newProjectStores(t *testing.T) *projectStores {
+func newNamespaceStores(t *testing.T) *namespaceStores {
 	t.Helper()
 	server := newEventDir(t)
-	p := &projectStores{t: t, server: server, dirs: map[string]*eventDir{namespace.DefaultName: server}}
-	p.list = []Project{testProject(namespace.DefaultName, server)}
+	p := &namespaceStores{t: t, server: server, dirs: map[string]*eventDir{namespace.DefaultName: server}}
+	p.list = []Namespace{testNamespace(namespace.DefaultName, server)}
 	return p
 }
 
-// testProject is the project called name whose events and runs dir holds.
-func testProject(name string, dir *eventDir) Project {
-	return Project{
+// testNamespace is the namespace called name whose events and runs dir holds.
+func testNamespace(name string, dir *eventDir) Namespace {
+	return Namespace{
 		ID:          "id-" + name,
 		Name:        name,
 		DisplayName: strings.ToUpper(name[:1]) + name[1:],
@@ -341,61 +370,61 @@ func testProject(name string, dir *eventDir) Project {
 	}
 }
 
-// add lists a new project called name.
-func (p *projectStores) add(name string) {
+// add lists a new namespace called name.
+func (p *namespaceStores) add(name string) {
 	p.t.Helper()
 	dir := newEventDir(p.t)
 	p.dirs[name] = dir
-	p.update(func(list []Project) []Project { return append(list, testProject(name, dir)) })
+	p.update(func(list []Namespace) []Namespace { return append(list, testNamespace(name, dir)) })
 }
 
-// remove stops listing the project called name.
-func (p *projectStores) remove(name string) {
-	p.update(func(list []Project) []Project {
-		return slices.DeleteFunc(list, func(proj Project) bool { return proj.Name == name })
+// remove stops listing the namespace called name.
+func (p *namespaceStores) remove(name string) {
+	p.update(func(list []Namespace) []Namespace {
+		return slices.DeleteFunc(list, func(ns Namespace) bool { return ns.Name == name })
 	})
 }
 
-// rename gives the project called name displayName.
-func (p *projectStores) rename(name, displayName string) {
-	p.change(name, func(proj *Project) { proj.DisplayName = displayName })
+// rename gives the namespace called name displayName.
+func (p *namespaceStores) rename(name, displayName string) {
+	p.change(name, func(ns *Namespace) { ns.DisplayName = displayName })
 }
 
-// closeStores lists the project called name without its stores, as while
+// closeStores lists the namespace called name without its stores, as while
 // they are closed.
-func (p *projectStores) closeStores(name string) {
-	p.change(name, func(proj *Project) { proj.Events, proj.Statuses = nil, nil })
+func (p *namespaceStores) closeStores(name string) {
+	p.change(name, func(ns *Namespace) { ns.Events, ns.Statuses = nil, nil })
 }
 
-// openStores lists the project called name with its stores again.
-func (p *projectStores) openStores(name string) {
+// openStores lists the namespace called name with its stores again.
+func (p *namespaceStores) openStores(name string) {
 	dir := p.dirs[name]
-	p.change(name, func(proj *Project) { proj.Events, proj.Statuses = dir.store, dir.statuses })
+	p.change(name, func(ns *Namespace) { ns.Events, ns.Statuses = dir.store, dir.statuses })
 }
 
-func (p *projectStores) change(name string, fn func(*Project)) {
-	p.update(func(list []Project) []Project {
-		i := slices.IndexFunc(list, func(proj Project) bool { return proj.Name == name })
+func (p *namespaceStores) change(name string, fn func(*Namespace)) {
+	p.update(func(list []Namespace) []Namespace {
+		i := slices.IndexFunc(list, func(ns Namespace) bool { return ns.Name == name })
 		fn(&list[i])
 		return list
 	})
 }
 
-func (p *projectStores) update(fn func([]Project) []Project) {
+func (p *namespaceStores) update(fn func([]Namespace) []Namespace) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.list = fn(slices.Clone(p.list))
 }
 
-func (p *projectStores) projects() ([]Project, bool) {
+func (p *namespaceStores) namespaces() ([]Namespace, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return slices.Clone(p.list), true
 }
 
-// emit stores the event of a status change in the project called name,
-// recorded after the events stored before it in any project.
-func (p *projectStores) emit(name string, eventType eventstore.EventType, status *ir.DAGRunStatus) {
+// emit stores the event of a status change in the namespace called name,
+// recorded after the events stored before it in any namespace.
+func (p *namespaceStores) emit(name string, eventType eventstore.EventType, status *ir.DAGRunStatus) {
 	p.t.Helper()
 	dir := p.dirs[name]
 	dir.recorded = p.recorded
@@ -403,14 +432,14 @@ func (p *projectStores) emit(name string, eventType eventstore.EventType, status
 	p.recorded = dir.recorded
 }
 
-// feed is a feed of the projects' events.
-func (p *projectStores) feed() *eventFeed {
-	return newEventFeed(p.server.events(), p.projects)
+// feed is a feed of the namespaces' events.
+func (p *namespaceStores) feed() *eventFeed {
+	return newEventFeed(p.server.events(), p.namespaces)
 }
 
-// start starts a reporter of feed at the runs level with projects on, and
+// start starts a reporter of feed at the runs level with namespaces on, and
 // returns it and its clock once it waits.
-func (p *projectStores) start(
+func (p *namespaceStores) start(
 	ctx context.Context,
 	credentials func() (license.CloudCredentials, bool),
 	feed *eventFeed,
@@ -418,15 +447,15 @@ func (p *projectStores) start(
 ) (*Reporter, *fakeClock) {
 	p.t.Helper()
 	r := newReporter(credentials, nil, fixedLevel(config.ReportRuns))
-	r.events, r.projects = feed, p.projects
+	r.events, r.namespaces = feed, p.namespaces
 	clock := startReporterAt(ctx, p.t, r, noJitter, start)
 	clock.wait()
 	return r, clock
 }
 
-// finishedProjectRuns returns the finished runs in report as their
-// project's name and run ID, or nil when it has none.
-func finishedProjectRuns(t *testing.T, report receivedReport) []string {
+// finishedNamespaceRuns returns the finished runs in report as their
+// namespace's name and run ID, or nil when it has none.
+func finishedNamespaceRuns(t *testing.T, report receivedReport) []string {
 	t.Helper()
 	finished := decodeFinished(t, report).Finished
 	if finished == nil {
@@ -436,18 +465,18 @@ func finishedProjectRuns(t *testing.T, report receivedReport) []string {
 	require.NoError(t, json.Unmarshal(finished, &runs))
 	var names []string
 	for _, run := range runs {
-		names = append(names, run.Project.Name+"/"+run.DAGRunID)
+		names = append(names, run.Namespace.Name+"/"+run.DAGRunID)
 	}
 	return names
 }
 
-// activeProjectRuns returns the runs in progress in report as their
-// project's name and run ID.
-func activeProjectRuns(t *testing.T, report receivedReport) []string {
+// activeNamespaceRuns returns the runs in progress in report as their
+// namespace's name and run ID.
+func activeNamespaceRuns(t *testing.T, report receivedReport) []string {
 	t.Helper()
 	names := []string{}
 	for _, run := range decodeActive(t, report).runs(t) {
-		names = append(names, run.Project.Name+"/"+run.DAGRunID)
+		names = append(names, run.Namespace.Name+"/"+run.DAGRunID)
 	}
 	return names
 }

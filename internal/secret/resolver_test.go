@@ -138,9 +138,9 @@ func TestReferenceResolver_WorkspaceSecretOverridesGlobalSecret(t *testing.T) {
 	assert.Equal(t, "workspace-secret", value)
 }
 
-// A project's resolver reads the project's own secret of a ref and never
+// A namespace's resolver reads the namespace's own secret of a ref and never
 // one a workspace holds.
-func TestProjectReferenceResolver_SkipsWorkspaces(t *testing.T) {
+func TestNamespaceReferenceResolver_SkipsWorkspaces(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -152,14 +152,14 @@ func TestProjectReferenceResolver_SkipsWorkspaces(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, store.Create(ctx, sec, &WriteValueInput{Value: value, CreatedBy: "alice", CreatedAt: now}))
 	}
-	create(GlobalWorkspace, "prod/db-password", "project-secret")
+	create(GlobalWorkspace, "prod/db-password", "namespace-secret")
 	create("payments", "prod/db-password", "workspace-secret")
 	create("payments", "prod/api-token", "workspace-token")
 
-	resolver := NewProjectReferenceResolver(store)
+	resolver := NewNamespaceReferenceResolver(store)
 	value, err := resolver.ResolveReference(ctx, secretref.Ref{Name: "DB_PASSWORD", Ref: "prod/db-password"})
 	require.NoError(t, err)
-	assert.Equal(t, "project-secret", value)
+	assert.Equal(t, "namespace-secret", value)
 	_, err = resolver.ResolveReference(ctx, secretref.Ref{Name: "API_TOKEN", Ref: "prod/api-token"})
 	require.ErrorIs(t, err, ErrNotFound)
 }

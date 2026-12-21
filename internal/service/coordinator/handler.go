@@ -2072,7 +2072,7 @@ func (h *Handler) markPreparedAttemptHeld(ctx context.Context, task *coordinator
 	var conditions []ir.DAGRunCondition
 	switch {
 	case errors.Is(shortfall, errNoNamespaceWorkers):
-		conditions = ir.NoProjectWorkerConditions(now)
+		conditions = ir.NoNamespaceWorkerConditions(now)
 	case errors.Is(shortfall, errNoConnectionWorkers):
 		conditions = ir.NoConnectionWorkerConditions(now)
 	case errors.Is(shortfall, errNoAgentRunWorkers):

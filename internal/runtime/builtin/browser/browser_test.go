@@ -1526,7 +1526,7 @@ func TestAskWaitsAndResumesSameBrowser(t *testing.T) {
 	records := run.records()
 	require.Len(t, records, 1)
 	assert.Equal(t, browserhost.StateDetached, records[0].State)
-	assert.Equal(t, "ops", records[0].Project, "the reaper reads the run in its project")
+	assert.Equal(t, "ops", records[0].Namespace, "the reaper reads the run in its namespace")
 	expiresAt, err := time.Parse(time.RFC3339Nano, interaction.ExpiresAt)
 	require.NoError(t, err)
 	assert.True(t, expiresAt.Equal(records[0].Deadline), "expiresAt %s, deadline %s", expiresAt, records[0].Deadline)

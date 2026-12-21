@@ -48,7 +48,7 @@ func (s *Store) Import(ctx context.Context, name string, files []ImportFile, pre
 	defer func() { _ = root.Close() }()
 
 	// Keep the real name for the format check and the same filesystem for
-	// publication. A read of the project never lists the hidden parent.
+	// publication. A read of the namespace never lists the hidden parent.
 	stage, err := os.MkdirTemp(s.root, ".import-")
 	if err != nil {
 		return nil, err

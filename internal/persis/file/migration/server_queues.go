@@ -148,7 +148,7 @@ func copiesOf(ctx context.Context, s *store.ServerQueueStore, name string) (map[
 	}
 	copied := make(map[string]string, len(items))
 	for _, item := range items {
-		p, ok := item.(queue.ProjectItem)
+		p, ok := item.(queue.NamespaceItem)
 		origin, moved := item.(interface{ MovedFrom() string })
 		if ok && moved && origin.MovedFrom() != "" {
 			copied[origin.MovedFrom()] = p.NamespaceID()
@@ -248,7 +248,7 @@ func moveServerQueue(
 		}
 		for _, item := range moved {
 			ref, err := item.Data()
-			if p, ok := item.(queue.ProjectItem); err == nil && ok {
+			if p, ok := item.(queue.NamespaceItem); err == nil && ok {
 				give(*ref, p.NamespaceID())
 			}
 		}

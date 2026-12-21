@@ -145,7 +145,7 @@ func (c *Connection) UseSharedKey(app *App) {
 	c.Model = &m
 }
 
-// SharedKeyConnection returns a connection on app that no project holds,
+// SharedKeyConnection returns a connection on app that no namespace holds,
 // with which the shared key's own catalog is read.
 func SharedKeyConnection(app *App) *Connection {
 	conn := &Connection{Name: app.Name, Provider: ProviderModel, App: app.ID, Grant: GrantAPIKey, Holder: HolderLocal}

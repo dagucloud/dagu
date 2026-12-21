@@ -229,7 +229,7 @@ func (h *Handler) ResolveSecretReference(ctx context.Context, req *coordinatorv1
 // workspace. While namespaces are on, the workspace adds no layer.
 func (h *Handler) secretReferenceResolver(ctx context.Context, workspace string) *secretpkg.ReferenceResolver {
 	if h.namespacesEnabled {
-		return secretpkg.NewProjectReferenceResolver(h.stores(ctx).SecretStore)
+		return secretpkg.NewNamespaceReferenceResolver(h.stores(ctx).SecretStore)
 	}
 	return secretpkg.NewReferenceResolver(h.stores(ctx).SecretStore, workspace)
 }

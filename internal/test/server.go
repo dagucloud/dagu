@@ -169,7 +169,7 @@ func (srv *Server) newFrontendServer(t *testing.T, listener net.Listener) (*fron
 	// namespace, as the one of dagu server does.
 	manager := srv.DAGRunMgr
 	if srv.Config.NamespacesEnabled {
-		manager = runtime.NewManager(srv.DAGRunRepository, srv.ProcRepository, srv.Config, runtime.WithManagerProject(namespace.DefaultName))
+		manager = runtime.NewManager(srv.DAGRunRepository, srv.ProcRepository, srv.Config, runtime.WithManagerNamespace(namespace.DefaultName))
 	}
 	server, err := frontend.NewServer(frontend.ServerConfig{
 		Context:              srv.Context,

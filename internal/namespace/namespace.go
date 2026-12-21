@@ -39,9 +39,9 @@ type Namespace struct {
 	DeleteMark string
 }
 
-// Binding links a namespace to a Dagu Cloud project. The zero value is
+// Binding links a namespace to a Dagu Cloud namespace. The zero value is
 // unbound.
 type Binding struct {
-	// CloudProjectID identifies the Dagu Cloud project.
-	CloudProjectID string
+	// CloudNamespaceID identifies the Dagu Cloud namespace.
+	CloudNamespaceID string
 }

@@ -735,7 +735,7 @@ func New(
 		runSortDAGLimit:     maxRunSortDAGs,
 	}
 	// Child commands address the project whose runs drm handles.
-	if name := drm.Project(); name != "" {
+	if name := drm.Namespace(); name != "" {
 		a.subCmdBuilder = a.subCmdBuilder.ForNamespace(name)
 	}
 	// A nil service must leave the field nil, not a typed nil.

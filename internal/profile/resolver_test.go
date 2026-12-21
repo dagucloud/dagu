@@ -108,17 +108,17 @@ func TestResolverFailsForDisabledProfile(t *testing.T) {
 	assert.ErrorIs(t, err, profile.ErrDisabled)
 }
 
-// A project's resolver applies the project's defaults and the selected
+// A namespace's resolver applies the namespace's defaults and the selected
 // profile, and no workspace defaults, even for a request that names the
 // workspace.
-func TestProjectResolverSkipsWorkspaceDefaults(t *testing.T) {
+func TestNamespaceResolverSkipsWorkspaceDefaults(t *testing.T) {
 	ctx := context.Background()
 	profileStore, err := store.NewProfileStore(testutil.NewMemoryBackend().Collection("profiles"))
 	require.NoError(t, err)
 	workspaceRef, err := profile.WorkspaceInheritedRef("payments")
 	require.NoError(t, err)
 	for ref, value := range map[profile.InheritedRef]string{
-		profile.GlobalInheritedRef(): "project",
+		profile.GlobalInheritedRef(): "namespace",
 		workspaceRef:                 "workspace",
 	} {
 		defaults, err := profile.NewInherited(ref, profile.InheritedCreateInput{CreatedBy: "alice"}, time.Now())
@@ -132,9 +132,9 @@ func TestProjectResolverSkipsWorkspaceDefaults(t *testing.T) {
 	require.NoError(t, profileStore.Create(ctx, selected))
 
 	req := profile.RuntimeRequest{ProfileName: "local", Workspace: "payments"}
-	resolved, err := profile.NewProjectResolver(profileStore, nil).ResolveRuntime(ctx, req)
+	resolved, err := profile.NewNamespaceResolver(profileStore, nil).ResolveRuntime(ctx, req)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"TIER": "project"}, resolved.Defaults.Variables)
+	assert.Equal(t, map[string]string{"TIER": "namespace"}, resolved.Defaults.Variables)
 	assert.Equal(t, map[string]string{"LOG_LEVEL": "debug"}, resolved.Selected.Variables)
 
 	// The resolver of v2 layers the workspace's defaults over the global ones.

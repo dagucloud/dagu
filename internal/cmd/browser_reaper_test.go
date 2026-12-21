@@ -78,7 +78,7 @@ func (f reaperFixture) sweep(t *testing.T, library bool) bool {
 	t.Helper()
 	now := time.Now()
 	record := browserhost.Record{
-		ID: "detached", DAGName: "portal", DAGRunID: "run-1", StepName: "sign-in", Project: "ops", Library: library,
+		ID: "detached", DAGName: "portal", DAGRunID: "run-1", StepName: "sign-in", Namespace: "ops", Library: library,
 		Profile: "portal", State: browserhost.StateDetached, Deadline: now.Add(time.Hour),
 	}
 	require.NoError(t, f.store.Save(record))

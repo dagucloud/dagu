@@ -89,7 +89,7 @@ func (h *Handler) candidateNodes(ctx context.Context) ([]inventory.ResolvedNode,
 	if h.workerNodes != nil {
 		workers = h.workerNodes.store
 	}
-	return inventory.NewProjectNodes(h.stores(ctx).NodeInventory, workers).Nodes(ctx)
+	return inventory.NewNamespaceNodes(h.stores(ctx).NodeInventory, workers).Nodes(ctx)
 }
 
 // authorizeNodeSecret lets a run read ref for node when the run targets

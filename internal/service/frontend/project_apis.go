@@ -595,7 +595,7 @@ func projectBackoff(backoff schedulerstate.RestartBackoffStore, p namespace.Name
 // projectRunManager returns the manager of the runs of p, or of the library
 // DAGs that run in p when library is set.
 func projectRunManager(cfg *config.Config, p namespace.Namespace, stores *persisfile.NamespaceStores, library bool) runtime.Manager {
-	opts := []runtime.ManagerOption{runtime.WithManagerProject(p.Name)}
+	opts := []runtime.ManagerOption{runtime.WithManagerNamespace(p.Name)}
 	if library {
 		opts = append(opts, runtime.WithManagerLibrary())
 	}
