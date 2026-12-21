@@ -120,6 +120,9 @@ func (c *remoteConversation) StartTurn(ctx context.Context, req dagrun.StartTurn
 
 // fetchHead fetches the head, after it starts a turn when start is set.
 func (c *remoteConversation) fetchHead(ctx context.Context, start *coordinatorv1.ConversationTurnStart) (dagrun.ConversationHead, error) {
+	// The head is the only message read, so the cancel ends the stream.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	stream, err := c.store.client.FetchConversation(ctx, c.store.owner, &coordinatorv1.FetchConversationRequest{Caller: c.caller(), Start: start})
 	if err != nil {
 		return dagrun.ConversationHead{}, conversationClientError(err)
