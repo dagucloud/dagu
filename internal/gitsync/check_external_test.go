@@ -253,14 +253,14 @@ func TestPullErrorHidesEchoedToken(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	for name, tt := range map[string]struct {
-		repo  string
-		auth  gitsync.AuthConfig
-		basic string
+		repo        string
+		auth        gitsync.AuthConfig
+		credentials string
 	}{
-		"TokenSetting":          {repo: server.URL + "/acme/dags.git", auth: gitsync.AuthConfig{Type: gitsync.AuthTypeToken, Token: token}, basic: "git:" + token},
-		"URLPassword":           {repo: strings.Replace(server.URL, "://", "://ci:"+token+"@", 1) + "/acme/dags.git", basic: "ci:" + token},
-		"URLTokenOnly":          {repo: strings.Replace(server.URL, "://", "://"+token+"@", 1) + "/acme/dags.git", basic: token + ":"},
-		"URLTokenEmptyPassword": {repo: strings.Replace(server.URL, "://", "://"+token+":@", 1) + "/acme/dags.git", basic: token + ":"},
+		"TokenSetting":          {repo: server.URL + "/acme/dags.git", auth: gitsync.AuthConfig{Type: gitsync.AuthTypeToken, Token: token}, credentials: "git:" + token},
+		"URLPassword":           {repo: strings.Replace(server.URL, "://", "://ci:"+token+"@", 1) + "/acme/dags.git", credentials: "ci:" + token},
+		"URLTokenOnly":          {repo: strings.Replace(server.URL, "://", "://"+token+"@", 1) + "/acme/dags.git", credentials: token + ":"},
+		"URLTokenEmptyPassword": {repo: strings.Replace(server.URL, "://", "://"+token+":@", 1) + "/acme/dags.git", credentials: token + ":"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -274,7 +274,7 @@ func TestPullErrorHidesEchoedToken(t *testing.T) {
 			status, statusErr := svc.GetStatus(t.Context())
 			require.NoError(t, statusErr)
 			require.NotNil(t, status.LastError)
-			basic := base64.StdEncoding.EncodeToString([]byte(tt.basic))
+			basic := base64.StdEncoding.EncodeToString([]byte(tt.credentials))
 			for _, text := range []string{err.Error(), *status.LastError} {
 				assert.Contains(t, text, "token REDACTED is refused; Authorization: Basic REDACTED")
 				assert.NotContains(t, text, token)
