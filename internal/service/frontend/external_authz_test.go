@@ -66,10 +66,12 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 	require.NoError(t, os.WriteFile(keysFile, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0o600))
 
 	var mu sync.Mutex
+	// Namespaces are off, so the PDP gets the resource type project, as
+	// releases before namespaces sent it.
 	allowed := map[string]bool{
-		"alice server.read server:dagu":       true,
-		"carol stream.read namespace:default": true,
-		"carol mcp.use server:dagu":           true,
+		"alice server.read server:dagu":     true,
+		"carol stream.read project:default": true,
+		"carol mcp.use server:dagu":         true,
 	}
 	pdp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -176,7 +178,7 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 	defer func() { _ = stream.Body.Close() }()
 	require.Equal(t, http.StatusOK, stream.StatusCode)
 	mu.Lock()
-	delete(allowed, "carol stream.read namespace:default")
+	delete(allowed, "carol stream.read project:default")
 	mu.Unlock()
 	closed := make(chan error, 1)
 	go func() {
