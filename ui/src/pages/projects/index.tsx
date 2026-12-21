@@ -42,7 +42,11 @@ import { useProjects } from '@/contexts/ProjectContext';
 import { useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
-import { DEFAULT_PROJECT_NAME, type Project } from '@/lib/project';
+import {
+  DEFAULT_PROJECT_NAME,
+  namespacesOf,
+  type Project,
+} from '@/lib/project';
 import { isNotFoundQueryError } from '@/lib/queryErrors';
 import {
   CreateProjectDialog,
@@ -94,7 +98,7 @@ export default function ProjectsPage(): React.ReactElement {
   const list = useQuery('/namespaces', {
     params: { query: { remoteNode } },
   });
-  const projects = list.data?.namespaces ?? [];
+  const projects = namespacesOf(list.data);
   const unattached = React.useMemo(
     () => unattachedProjects(list.data?.unattachedStateDirs ?? []),
     [list.data?.unattachedStateDirs]
@@ -493,7 +497,7 @@ function MigrationReportNotice({
   const attention = report.data?.attention ?? [];
   if (
     report.data &&
-    report.data.namespaces.length === 0 &&
+    namespacesOf(report.data).length === 0 &&
     report.data.moves.length === 0 &&
     attention.length === 0
   ) {
@@ -524,13 +528,13 @@ function MigrationReportNotice({
                   ? ts(
                       'Workspaces made into projects: {projects}. Groups that need your attention: {groups}.',
                       {
-                        projects: report.data.namespaces.length,
+                        projects: namespacesOf(report.data).length,
                         groups: attention.length,
                       }
                     )
                   : ts(
                       'Workspaces made into projects: {projects}. Nothing needs your attention.',
-                      { projects: report.data.namespaces.length }
+                      { projects: namespacesOf(report.data).length }
                     )}
               </p>
             ) : (

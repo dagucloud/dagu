@@ -46,6 +46,16 @@ export function withProject<Init>(
   } as Init;
 }
 
+/**
+ * The namespaces that a namespace list or migration report of the API names.
+ * A remote node of a release with projects names them projects.
+ */
+export function namespacesOf<T>(data: { namespaces?: T[] } | undefined): T[] {
+  return (
+    data?.namespaces ?? (data as { projects?: T[] } | undefined)?.projects ?? []
+  );
+}
+
 /** The projects a selector offers: those not being deleted. */
 export function selectableProjects(projects: Project[]): Project[] {
   return projects.filter((project) => project.state !== 'deleting');

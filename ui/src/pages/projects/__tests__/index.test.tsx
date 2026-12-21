@@ -113,6 +113,25 @@ describe('ProjectsPage', () => {
     expect(screen.queryByText('Migration report')).toBeNull();
   });
 
+  // A remote node of a release with projects names the list and the report's
+  // namespaces projects.
+  it('reads the list and report of a remote node that names them projects', () => {
+    answer(
+      { data: { projects: [project('ops', 'Operations')] } },
+      {
+        data: {
+          projects: [],
+          moves: [{ from: '/old', to: '/new' }],
+          attention: [],
+        },
+      }
+    );
+    renderPage();
+
+    expect(screen.getByText('Operations')).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Open report' })).toBeVisible();
+  });
+
   // An upgrade without workspaces still moved the default project's state,
   // which the report lists.
   it('points to a report that lists moves', () => {
