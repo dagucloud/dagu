@@ -1411,9 +1411,13 @@ Releases before the rename called a namespace a project. An install that
 turned the switch on under its old name keeps working, and each old name
 below is read as its new one. While namespaces are on, a config key, flag,
 variable, or command read under its old name logs a warning that it is read
-so until v3.1, and setting both the old and the new name is an error.
+so until v3.1. A config key set under both names is an error, except
+`paths.namespaces_dir`: there the source of higher precedence wins (a flag,
+Dagu Desktop's profile, a variable, then a config file), and both names
+from the same kind of source are an error.
 
-- The switch `experimental_projects` is read as `experimental_namespaces`.
+- The switch `experimental_projects` and `DAGU_EXPERIMENTAL_PROJECTS` are
+  read as `experimental_namespaces`.
 - `paths.projects_dir`, `DAGU_PROJECTS_DIR`, and `--projects-dir` are read
   as `paths.namespaces_dir`. While `paths.namespaces_dir` is not set and its
   default folder does not exist, an existing `projects` folder beside it is
@@ -1421,7 +1425,10 @@ so until v3.1, and setting both the old and the new name is an error.
 - `project_mappings` and `default_project_access` of OIDC and proxy
   authentication are read as `namespace_mappings` and
   `default_namespace_access`, and the `project` field of a grant as
-  `namespace`.
+  `namespace`. So are `DAGU_AUTH_OIDC_PROJECT_MAPPINGS`,
+  `DAGU_AUTH_OIDC_DEFAULT_PROJECT_ACCESS`,
+  `DAGU_AUTH_PROXY_PROJECT_MAPPINGS`, and
+  `DAGU_AUTH_PROXY_DEFAULT_PROJECT_ACCESS`.
 - `--project` is read as `--namespace`, `DAGU_PROJECT` as `DAGU_NAMESPACE`
   when that is not set, and `dagu project` as `dagu namespace`. When
   `DAGU_NAMESPACE` and `DAGU_PROJECT` name different namespaces, a command
@@ -1435,8 +1442,8 @@ so until v3.1, and setting both the old and the new name is an error.
   responses repeat the list under `projects`. A request that gives both
   names with different values gets `400`.
 - MCP tools read a `project` field, a resource URI's `?project=`, and a
-  prompt's `project` argument as `namespace`. A call whose `project` and
-  `namespace` differ is refused.
+  prompt's `project` argument as `namespace`. A tool call whose `project`
+  and `namespace` differ is refused; a prompt given both uses `namespace`.
 - Notification templates read `{{project.name}}` and
   `{{project.displayName}}`, a command channel gets `PROJECT_NAME` and
   `PROJECT_DISPLAY_NAME`, and each run of a webhook's default payload has
@@ -1446,11 +1453,16 @@ so until v3.1, and setting both the old and the new name is an error.
   project.
 - The first start renames the state that a release with projects kept:
   `<data_dir>/projects.json`, `<data_dir>/projects/`, each `project.json`
-  in it, and `.projects/` under each path set apart become
-  `namespaces.json`, `namespaces/`, `namespace.json`, and `.namespaces/`.
-  The DAG directories of namespaces stay where they are.
+  in it, `<data_dir>/projects-removing/`, and `.projects/` under each path
+  set apart become `namespaces.json`, `namespaces/`, `namespace.json`,
+  `namespaces-removing/`, and `.namespaces/`. The DAG directories of
+  namespaces stay where they are.
+- A worker keeps using the `@project-<id>` directory of a namespace's runs
+  that a release with projects made, until it is renamed `@namespace-<id>`.
 - Audit entries written with `project_id` and `project` are read as
-  `namespace_id` and `namespace`.
+  `namespace_id` and `namespace`. Users, API keys, and service accounts
+  stored with `project_grants`, each grant with `project_id`, are read as
+  `namespace_grants` and `namespace_id`.
 - Names that stored state or other systems keep do not change: the report
   kind `cross-project-call`, the incident dedup keys, and the slot keys of
   queues in distributed admission.
