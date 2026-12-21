@@ -476,6 +476,11 @@ func parseSyncToolInput(raw json.RawMessage, namespaces bool) (syncInput, *syncT
 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
 		return syncInput{}, syncInputError("Tool input must be a JSON object.", "")
 	}
+	if namespaces {
+		if msg := aliasLegacyNamespace(fields); msg != "" {
+			return syncInput{}, syncInputError(msg, fieldNamespace)
+		}
+	}
 
 	input := syncInput{Mode: syncModePreview}
 	provided := map[string]bool{}

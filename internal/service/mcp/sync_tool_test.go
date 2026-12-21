@@ -5,6 +5,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -327,4 +328,17 @@ func gitItems(t *testing.T, result *mcpsdk.CallToolResult) []map[string]any {
 		items[i] = item.(map[string]any)
 	}
 	return items
+}
+
+// dagu_sync reads project as namespace, as every other tool does.
+func TestSyncToolInputNamesNamespaceProject(t *testing.T) {
+	t.Parallel()
+
+	input, err := parseSyncToolInput(json.RawMessage(`{"action":"pull","project":"infra"}`), true)
+	require.Nil(t, err)
+	assert.Equal(t, "infra", input.Namespace)
+
+	_, err = parseSyncToolInput(json.RawMessage(`{"action":"pull","project":"infra","namespace":"ops"}`), true)
+	require.NotNil(t, err)
+	assert.Equal(t, fieldNamespace, err.Field)
 }
