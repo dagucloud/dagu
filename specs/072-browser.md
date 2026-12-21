@@ -475,8 +475,10 @@ operations that follow as above.
 A DAG with a browser action enables artifact storage unless it sets
 `artifacts.enabled: false`. Files are written under `browser/<step id>/` in the
 run's artifacts directory and are not masked. A step in a `foreach` body writes
-every item's files there, and each item's timeline names the screenshots and
-downloads that item saved.
+each item's files, its write gate report included, under
+`browser/<step id>/items/<item>/`, where `<item>` encodes the item's path
+through every enclosing `foreach`, so no two items share a directory. Each
+item's timeline names the screenshots and downloads that item saved.
 
 | `screenshots` | Automatic screenshots |
 | --- | --- |
@@ -490,8 +492,9 @@ operation fails, and the browser refuses downloads.
 
 ### Downloads
 
-Files the page downloads are saved under `browser/<step id>/downloads/` with
-the name the site suggests, made unique within the directory. Only `act` and
+Files the page downloads are saved under `browser/<step id>/downloads/`, or
+`browser/<step id>/items/<item>/downloads/` in a `foreach` body, with the name
+the site suggests, made unique within the directory. Only `act` and
 `goto` operations start downloads. Once one has run, the step waits for running
 downloads after every operation, and before it ends or pauses for an `ask` it
 also waits a few seconds for a download to begin. A download may run for the

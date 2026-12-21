@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/browserhost/writegate"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
 	"github.com/stretchr/testify/assert"
@@ -737,22 +738,32 @@ func TestRehearsalStopsAtAWriteOnARefusedPage(t *testing.T) {
 	}
 }
 
+// Items of different outer foreach items share the innermost index, yet
+// each keeps its own write gate report in its item's directory.
 func TestWriteGateReportsPerForeachItem(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
-	items := []string{"outer[0]/inner[0]", "outer[1]/inner[0]", ""}
+
+	run := newTestRun(t, pageModel(nil))
+	run.engine.handle.WriteGate = runningGate()
+	items := []string{`"outer"[0]"inner"[0]`, `"outer"[1]"inner"[0]`}
+	dealURL := func(i int) string { return fmt.Sprintf("https://books.example.com/api/deals/%d", i) }
 	for i, item := range items {
-		r := run{artifacts: browserArtifacts(root, "shop", item), writeGate: writegate.ModeRehearse}
-		r.keepWriteGateReport(&i, nil)
+		write := blockedSave
+		write.URL = dealURL(i)
+		run.foreachItem = item
+		run.engine.writes = nil
+		run.engine.actWrites = []writegate.Event{write}
+		// A distinct act per item asks the model instead of replaying the
+		// first item's cached act.
+		steps := fmt.Sprintf(`{"browser": {"write_gate": "rehearse"}, "do": [{"act": "Click the Save button of deal %d"}]}`, i)
+		require.NoError(t, run.execute(steps, nil).err)
 	}
 	for i, item := range items {
-		store := browserArtifacts(root, "shop", item)
-		data, err := os.ReadFile(filepath.Join(store.Dir(), writeGateFile))
+		data, err := os.ReadFile(filepath.Join(run.artifacts, "browser", "shop", "items", fileutil.SafeKey(item), writeGateFile))
 		require.NoError(t, err)
 		var report writeGateReport
 		require.NoError(t, json.Unmarshal(data, &report))
-		require.NotNil(t, report.StoppedAt)
-		assert.Equal(t, i, *report.StoppedAt)
-		assert.Equal(t, store.Dir(), filepath.Join(root, filepath.FromSlash(store.RelPath())))
+		require.NotNil(t, report.WouldSend)
+		assert.Equal(t, dealURL(i), report.WouldSend.URL)
 	}
 }
