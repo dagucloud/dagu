@@ -110,7 +110,7 @@ func runChatShow(ctx *Context, args []string, deps chatDeps) error {
 	if err != nil {
 		return err
 	}
-	service, _ := newLocalChatService(ctx, deps)
+	service, _ := newLocalChatService(ctx, args[0], deps)
 	conversation, err := service.Conversation(ctx, target)
 	if err != nil {
 		return err
@@ -130,7 +130,7 @@ func runChatSend(ctx *Context, args []string, deps chatDeps) error {
 	if err != nil {
 		return err
 	}
-	service, resumer := newLocalChatService(ctx, deps)
+	service, resumer := newLocalChatService(ctx, args[0], deps)
 	if _, err := service.Send(ctx, target, args[1], chatSubject(deps)); err != nil {
 		return err
 	}
@@ -161,7 +161,7 @@ func runChatEnd(ctx *Context, args []string, deps chatDeps) error {
 	if err != nil {
 		return err
 	}
-	service, resumer := newLocalChatService(ctx, deps)
+	service, resumer := newLocalChatService(ctx, args[0], deps)
 	result, err := service.End(ctx, target, chatSubject(deps))
 	if err != nil {
 		return err
@@ -224,8 +224,10 @@ func readChatTarget(ctx *Context, args []string) (chatstep.Target, error) {
 	}, nil
 }
 
-func newLocalChatService(ctx *Context, deps chatDeps) (*chatstep.Service, *localChatResumer) {
-	resumer := newLocalChatResumer(ctx, deps.run)
+// newLocalChatService returns the service that acts on the chat steps of
+// the runs of this host, and the resumer of the run that dagArg addresses.
+func newLocalChatService(ctx *Context, dagArg string, deps chatDeps) (*chatstep.Service, *localChatResumer) {
+	resumer := newLocalChatResumer(ctx, dagArg, deps.run)
 	return &chatstep.Service{
 		DAGRunRepository: ctx.Persistence.DAGRunRepository,
 		ProcRepository:   ctx.Persistence.ProcRepository,

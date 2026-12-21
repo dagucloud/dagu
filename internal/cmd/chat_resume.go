@@ -36,6 +36,10 @@ type localChatResumer struct {
 	ctx     *Context
 	builder *launcher.SubCmdBuilder
 	run     func(ctx context.Context, spec launcher.CmdSpec) error
+	// libraryDAG is the DAG argument of the command when it acts on a
+	// library DAG's run. The retry is addressed by it, as only the file
+	// leads to the library's stores.
+	libraryDAG string
 	// queued reports that the resume queued the DAG-run.
 	queued bool
 	// pending is the admitted retry that launch runs, if any.
@@ -52,12 +56,18 @@ type pendingRetry struct {
 	undo      chatstep.Undo
 }
 
-func newLocalChatResumer(ctx *Context, run func(context.Context, launcher.CmdSpec) error) *localChatResumer {
+// newLocalChatResumer returns the resumer of the command that addresses its
+// DAG-run with the DAG argument dagArg.
+func newLocalChatResumer(ctx *Context, dagArg string, run func(context.Context, launcher.CmdSpec) error) *localChatResumer {
 	builder := launcher.NewSubCmdBuilder(ctx.Config)
 	if name := ctx.DAGRunMgr.Namespace(); name != "" {
 		builder = builder.ForNamespace(name)
 	}
-	return &localChatResumer{ctx: ctx, builder: builder, run: run}
+	resumer := &localChatResumer{ctx: ctx, builder: builder, run: run}
+	if ctx.inLibrary() {
+		resumer.libraryDAG = dagArg
+	}
+	return resumer
 }
 
 func (r *localChatResumer) ResumeRun(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus, undo chatstep.Undo) error {
@@ -227,6 +237,7 @@ func (r *localChatResumer) launch(ctx context.Context) (runErr, err error) {
 		opts := pending.opts
 		opts.QueueDispatch = true
 		opts.TriggerActor = pending.status.TriggerActor
+		opts.Target = r.libraryDAG
 		if !pending.status.Root.Zero() && pending.status.Root.ID != opts.DAGRunID {
 			opts.Root = pending.status.Root
 		}
