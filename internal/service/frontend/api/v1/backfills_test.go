@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filebackfill "github.com/dagucloud/dagu/v2/internal/persis/file/backfill"
+	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
@@ -663,4 +664,72 @@ func TestDismissBackfill(t *testing.T) {
 	records := list.(api.ListBackfills200JSONResponse).Backfills
 	require.Len(t, records, 1)
 	assert.Equal(t, api.BackfillStatusFailed, records[0].Status)
+}
+
+type lookupScopeSpyStore struct {
+	persis.DAGDefinitionStore
+	sharedLookupCalls int
+}
+
+func (r *lookupScopeSpyStore) Get(ctx context.Context, id string) (persis.DAGDefinition, error) {
+	if _, err := persis.SharedDAGLookup(ctx, struct{}{}, func() (int, error) {
+		r.sharedLookupCalls++
+		return r.sharedLookupCalls, nil
+	}); err != nil {
+		return persis.DAGDefinition{}, err
+	}
+	return r.DAGDefinitionStore.Get(ctx, id)
+}
+
+func TestGetDAGListMissedSlotsSharesDAGLookupScope(t *testing.T) {
+	t.Parallel()
+	helper := test.Setup(t)
+	specYAML := []byte("schedule: \"0 * * * *\"\ncatchup_window: \"\"\nsteps:\n  - run: echo ${context.run.scheduled_at}\n")
+	names := []string{"dag-a", "dag-b", "dag-c"}
+	for _, name := range names {
+		helper.CreateDAGFile(t, helper.Config.Paths.DAGsDir, name, specYAML)
+	}
+
+	own := persistestutil.NewMemoryBackend().Collection(persis.CollectionSchedulerState)
+	process := persistestutil.NewMemoryBackend().Collection(persis.CollectionSchedulerProcess)
+	pause := persistestutil.NewMemoryBackend().Collection("scheduler")
+	periods := store.NewPeriodStore(own, process, store.NewSchedulerPauseStore(pause))
+	hour := time.Now().Truncate(time.Hour)
+	ctx := context.Background()
+	require.NoError(t, periods.AddDown(ctx, schedulerstate.Period{
+		From: hour.Add(-3*time.Hour + 30*time.Minute),
+		To:   hour.Add(-30 * time.Minute),
+	}))
+
+	seen := make(map[string]schedulerstate.DAGWatermark, len(names))
+	for _, name := range names {
+		seen[name] = schedulerstate.DAGWatermark{FirstSeen: hour.Add(-6 * time.Hour)}
+	}
+	states := &countingStates{stubSchedulerStateStore: stubSchedulerStateStore{state: &schedulerstate.State{DAGs: seen}}}
+	spyStore := &lookupScopeSpyStore{
+		DAGDefinitionStore: filedag.NewStore(helper.Config.Paths.DAGsDir, filedag.WithSkipExamples(true), filedag.WithRecursiveDiscovery(true)),
+	}
+	repo := persis.NewDAGRepository(spyStore, persis.DAGRepositoryOptions{})
+	apiImpl := localapi.New(
+		repo,
+		helper.DAGRunRepository,
+		helper.QueueStore,
+		helper.ProcRepository,
+		helper.DAGRunMgr,
+		helper.Config,
+		nil,
+		helper.ServiceRegistry,
+		nil,
+		nil,
+		localapi.WithPeriodStore(periods),
+		localapi.WithSchedulerStateStore(states),
+	)
+
+	resp, err := apiImpl.GetDAGListMissedSlots(ctx, api.GetDAGListMissedSlotsRequestObject{
+		Params: api.GetDAGListMissedSlotsParams{FileName: names},
+	})
+	require.NoError(t, err)
+	page := resp.(api.GetDAGListMissedSlots200JSONResponse)
+	require.Len(t, page.Dags, len(names))
+	assert.Equal(t, 1, spyStore.sharedLookupCalls, "all GetDetails calls in GetDAGListMissedSlots must share one DAG lookup scope")
 }

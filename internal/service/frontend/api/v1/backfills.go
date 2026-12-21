@@ -183,6 +183,7 @@ func (a *API) GetDAGMissedSlots(ctx context.Context, request api.GetDAGMissedSlo
 // them. The periods that hold for every DAG and the scheduler state are read
 // at most once.
 func (a *API) GetDAGListMissedSlots(ctx context.Context, request api.GetDAGListMissedSlotsRequestObject) (api.GetDAGListMissedSlotsResponseObject, error) {
+	ctx = persis.WithDAGLookupScope(ctx)
 	names, err := dagListFileNames(request.Params.FileName)
 	if err != nil {
 		return nil, err
