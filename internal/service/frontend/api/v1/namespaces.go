@@ -293,10 +293,19 @@ func (a *API) namespacesOffMiddleware(mountedAPIPath string) func(http.Handler) 
 	}
 }
 
-// isNamespaceDelete reports whether r deletes a namespace.
+// isNamespaceDelete reports whether r deletes a namespace, by its path or by
+// the path of releases with projects that a remote node may still serve.
 func isNamespaceDelete(r *http.Request, apiBasePath string) bool {
-	name, ok := strings.CutPrefix(r.URL.Path, strings.TrimRight(apiBasePath, "/")+"/namespaces/")
-	return r.Method == http.MethodDelete && ok && name != "" && !strings.Contains(name, "/")
+	if r.Method != http.MethodDelete {
+		return false
+	}
+	root := strings.TrimRight(apiBasePath, "/")
+	for _, prefix := range []string{root + "/namespaces/", root + "/projects/"} {
+		if name, ok := strings.CutPrefix(r.URL.Path, prefix); ok {
+			return name != "" && !strings.Contains(name, "/")
+		}
+	}
+	return false
 }
 
 // namespaceError answers a refused namespace request with its status, and

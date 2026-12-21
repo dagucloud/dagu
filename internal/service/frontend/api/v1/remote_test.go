@@ -1152,6 +1152,8 @@ func TestIsLogDownload(t *testing.T) {
 // process to release the namespace.
 func TestIsNamespaceDelete(t *testing.T) {
 	assert.True(t, isNamespaceDelete(httptest.NewRequest(http.MethodDelete, "/api/v1/namespaces/ops", nil), "/api/v1"))
+	// The path that a remote node of a release with projects serves.
+	assert.True(t, isNamespaceDelete(httptest.NewRequest(http.MethodDelete, "/api/v1/projects/ops", nil), "/api/v1"))
 	for _, request := range []*http.Request{
 		httptest.NewRequest(http.MethodPatch, "/api/v1/namespaces/ops", nil),
 		httptest.NewRequest(http.MethodDelete, "/api/v1/namespaces/", nil),
