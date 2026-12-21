@@ -623,7 +623,7 @@ wait of its own. A step that must wait for a limit uses `retry_policy` with `exi
 | Key | CLI value |
 | --- | --- |
 | `system` | `--append-system-prompt`. The CLI keeps its own prompt. |
-| `prompt` | The prompt of `-p`. |
+| `prompt` | The whole stdin of the CLI, after `-p`. Dagu ends stdin after the prompt, so a prompt that starts with `-` or names a subcommand is never read as one. |
 | `connection` | No flag. The adapter of `claude` points the CLI at the gateway of the attempt ([Spec 093](093-model-connections.md#adapters)). |
 | `model` | `--model`. A model alias or a full name. |
 | `effort` | `--effort`. |
@@ -646,7 +646,7 @@ absent.
 
 | Order | Flag | Source |
 | --- | --- | --- |
-| 1 | `-p <prompt>` | The prompt. |
+| 1 | `-p` | Always. The prompt is the stdin. |
 | 2 | `--output-format stream-json --verbose` | Always. |
 | 3 | `--no-session-persistence` | A step that is no chat step. A chat step passes `--session-id <id>` on its first turn and `--resume <id>` on each later one ([Spec 114](114-agent-conversations.md#turns-of-agentrun-and-harnessrun)). |
 | 4 | `--permission-mode dontAsk` | Always. |

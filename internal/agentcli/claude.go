@@ -23,8 +23,10 @@ import (
 // The provider claude runs Claude Code.
 func init() {
 	define(CLI{
-		Name:       "claude",
-		Harness:    Invocation{Binary: "claude", Prompt: Prompt{Mode: ir.HarnessPromptModeFlag, Flag: "-p"}},
+		Name: "claude",
+		// The prompt goes on stdin, where claude -p reads it to its end, so
+		// a prompt is never read as an option or a subcommand.
+		Harness:    Invocation{Binary: "claude", PrefixArgs: []string{"-p"}, Prompt: Prompt{Mode: ir.HarnessPromptModeStdin}},
 		SkillAgent: &SkillAgent{ID: "claude-code", Root: ".claude"},
 		Model: &ModelAdapter{
 			Protocols: []connection.Protocol{connection.ProtocolAnthropicMessages},
@@ -260,11 +262,12 @@ const claudeSkillsDir = "skills"
 // absent when its key is absent, and no key of the step becomes a free
 // flag. The CLI gets only the built-in tools of the step, and loads only the
 // settings of the empty config directory of its attempt (Spec 093, "CLIs"),
-// or of the agent directory when a skill is mounted. It needs no stdin. An
-// attempt of a conversation keeps its session, with the arguments of its
-// turn in place of --no-session-persistence.
+// or of the agent directory when a skill is mounted. The prompt is the whole
+// stdin, so a prompt is never read as an option or a subcommand. An attempt
+// of a conversation keeps its session, with the arguments of its turn in
+// place of --no-session-persistence.
 func claudeCommand(in Input) (Command, error) {
-	args := []string{"-p", in.Prompt, "--output-format", "stream-json", "--verbose"}
+	args := []string{"-p", "--output-format", "stream-json", "--verbose"}
 	if in.Turn != nil {
 		args = append(args, claudeTurnArgs(*in.Turn)...)
 	} else {
@@ -288,7 +291,7 @@ func claudeCommand(in Input) (Command, error) {
 	if in.SchemaJSON != "" {
 		args = append(args, "--json-schema", in.SchemaJSON)
 	}
-	command := Command{Args: append(args, "--"+claudeSettingSourcesFlag, "user")}
+	command := Command{Args: append(args, "--"+claudeSettingSourcesFlag, "user"), Stdin: []byte(in.Prompt)}
 	if in.AgentDir != "" {
 		command.Env = []string{claudeConfigDirEnv + "=" + in.AgentDir}
 	}

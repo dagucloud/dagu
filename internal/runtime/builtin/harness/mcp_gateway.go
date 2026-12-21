@@ -186,8 +186,11 @@ func checkMCPServers(step ir.Step, dag *ir.DAG, configs []providerConfig, prompt
 			return fmt.Errorf("step %q: %w", step.Name, agentcli.MCPArgConflict(options[0]))
 		}
 	}
-	// An ACP agent takes the prompt in a message, not in its arguments.
-	cliPrompt := slices.ContainsFunc(configs, func(cfg providerConfig) bool { return cfg.cli != nil })
+	// An ACP agent takes the prompt in a message, and a CLI that reads it
+	// from stdin never reads it as an option.
+	cliPrompt := slices.ContainsFunc(configs, func(cfg providerConfig) bool {
+		return cfg.cli != nil && cfg.invocation().Prompt.Mode != ir.HarnessPromptModeStdin
+	})
 	if cliPrompt && strings.HasPrefix(prompt, "-") {
 		return fmt.Errorf("step %q: %w", step.Name, errMCPPromptSwitch)
 	}

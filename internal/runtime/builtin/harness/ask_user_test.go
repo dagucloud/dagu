@@ -83,11 +83,11 @@ func TestAgentAskUser(t *testing.T) {
 	require.NoError(t, <-done)
 	assert.True(t, first.exec.(executor.QuestionAsker).AskedQuestion())
 
-	second := askUserRun(t, store, planStep(), &ir.ChatMessage{Content: "Postgres.", By: "alice"})
+	second := askUserRun(t, store, planStep(), &ir.ChatMessage{Content: "- Postgres", By: "alice"})
 	_, done = second.start(t, second.ctx)
 	args = argsOf(t, second)
 	assert.Equal(t, id, argAfter(args, "--resume"))
-	assert.Equal(t, "Postgres.", argAfter(args, "-p"))
+	assert.Equal(t, "- Postgres", second.file(t, "stdin"), "an answer is never an option")
 	second.finish(t, claudeConnected+claudeResult, "0")
 	require.NoError(t, <-done)
 	assert.False(t, second.exec.(executor.QuestionAsker).AskedQuestion())
@@ -95,7 +95,7 @@ func TestAgentAskUser(t *testing.T) {
 	turns := keptTurns(t, store)
 	require.Len(t, turns, 2)
 	assert.Equal(t, "Which database?", turns[0].Reply)
-	assert.Equal(t, "Postgres.", turns[1].Prompt)
+	assert.Equal(t, "- Postgres", turns[1].Prompt)
 	assert.Equal(t, "Ship it.", turns[1].Reply)
 }
 

@@ -3,8 +3,8 @@
 
 // Command claude is a fake Claude Code for chat steps. It runs a turn of the
 // session of --session-id, or of --resume, which needs the transcript of
-// the earlier turns where Claude Code reads it. It appends its prompt, the
-// value of -p, to the transcript and writes the file of a tool result, then
+// the earlier turns where Claude Code reads it. It appends its prompt, its
+// stdin after -p, to the transcript and writes the file of a tool result, then
 // answers "reply <n>", n being the number of turns of the transcript. The
 // first prompt "hang" writes $MARK_DIR/hanging and waits to be killed. A
 // prompt "ask:<question>" asks the question through the tool ask_user of the
@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -34,7 +35,15 @@ func main() {
 	if slices.Contains(args, "--no-session-persistence") {
 		fail("a turn of a chat step keeps its session")
 	}
-	prompt := value(args, "-p")
+	if !slices.Contains(args, "-p") {
+		fail("no -p")
+	}
+	data, err := io.ReadAll(os.Stdin)
+	check(err)
+	prompt := string(data)
+	if prompt == "" {
+		fail("no prompt on stdin")
+	}
 	id, resume := value(args, "--resume"), true
 	if id == "" {
 		id, resume = value(args, "--session-id"), false
@@ -45,7 +54,7 @@ func main() {
 	config := configDir()
 	dir := filepath.Join(config, "projects", projectFolder())
 	transcript := filepath.Join(dir, id+".jsonl")
-	_, err := os.Stat(transcript)
+	_, err = os.Stat(transcript)
 	switch {
 	case resume && err != nil:
 		fail("no transcript to resume: " + err.Error())
@@ -63,7 +72,7 @@ func main() {
 	_, err = fmt.Fprintf(file, "%q\n", prompt)
 	check(err)
 	check(file.Close())
-	data, err := os.ReadFile(transcript)
+	data, err = os.ReadFile(transcript)
 	check(err)
 	turns := bytes.Count(data, []byte("\n"))
 	check(os.WriteFile(filepath.Join(dir, id, "tool-results", strconv.Itoa(turns)+".txt"), []byte(prompt), 0o600))

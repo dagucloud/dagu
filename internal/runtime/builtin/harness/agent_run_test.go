@@ -86,10 +86,11 @@ func TestAgentRunClaude(t *testing.T) {
 	secret := env["ANTHROPIC_API_KEY"]
 	assert.Len(t, secret, 43, "the relay secret")
 	args := strings.Split(strings.TrimSuffix(run.file(t, "args"), "\n"), "\n")
-	require.Len(t, args, 23)
-	mcpConfig := args[18]
+	require.Len(t, args, 22)
+	mcpConfig := args[17]
+	assert.Equal(t, "Review 42.", run.file(t, "stdin"), "the prompt is the whole stdin")
 	assert.Equal(t, []string{
-		"-p", "Review 42.",
+		"-p",
 		"--output-format", "stream-json", "--verbose",
 		"--no-session-persistence",
 		"--permission-mode", "dontAsk",

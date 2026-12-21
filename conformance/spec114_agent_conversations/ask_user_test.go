@@ -137,8 +137,9 @@ func TestAskUserApproval(t *testing.T) {
 
 // The fake claude of an agent.run step with ask_user asks through the tool
 // bridge. The step waits with the question as the reply of its turn, the
-// answer is the prompt of the next turn in the same conversation, and that
-// turn, which asks nothing, succeeds the step.
+// answer is the prompt of the next turn in the same conversation, even one
+// that starts with "-", and that turn, which asks nothing, succeeds the
+// step.
 func TestAskUserAgent(t *testing.T) {
 	t.Parallel()
 
@@ -158,11 +159,11 @@ llm: { connection: anthropic-main, model: claude-sonnet-4-6 }`, `    action: age
 	dagu.WaitForStatus(env, runID, askFile, "Waiting")
 	require.Equal(t, []chatMessage{user("ask:Which database?"), assistant("Which database?")}, readMessages(t, step))
 
-	step.post(t, "messages", map[string]string{"message": "Postgres."}).expect(t, http.StatusOK)
+	step.post(t, "messages", map[string]string{"message": "- Postgres"}).expect(t, http.StatusOK)
 	dagu.WaitForStatus(env, runID, askFile, "Succeeded")
 	dagu.ExpectTextFileContent("after.txt", "reply 2\n")
 	require.Equal(t, []chatMessage{
 		user("ask:Which database?"), assistant("Which database?"),
-		user("Postgres."), assistant("reply 2"),
+		user("- Postgres"), assistant("reply 2"),
 	}, readMessages(t, step))
 }

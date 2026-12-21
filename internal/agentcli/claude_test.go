@@ -138,10 +138,24 @@ func TestClaudeArgsSystem(t *testing.T) {
 	assert.Equal(t, " Be brief.\n\n", command.Args[i+1])
 }
 
-// harness.run passes the prompt to claude with -p and the script on stdin.
+// harness.run gives claude -p and the prompt, then the script, on stdin.
 func TestClaudeHarnessRun(t *testing.T) {
 	t.Parallel()
-	requireHarnessRun(t, "claude", nil, "claude", []string{"-p", "hello"}, "context")
+	requireHarnessRun(t, "claude", nil, "claude", []string{"-p"}, "hello\n\ncontext")
+}
+
+// agent.run gives claude the prompt as its whole stdin, so a prompt that
+// starts with "-" or names a subcommand stays a prompt. Claude Code 2.1.353
+// takes both as the prompt there, and reads "- x" as an unknown option
+// after -p.
+func TestClaudePromptStdin(t *testing.T) {
+	t.Parallel()
+	for _, prompt := range []string{"- Postgres", "mcp"} {
+		command, err := claudeCommand(Input{Prompt: prompt})
+		require.NoError(t, err)
+		assert.Equal(t, prompt, string(command.Stdin))
+		assert.NotContains(t, command.Args, prompt)
+	}
 }
 
 // An attempt of no conversation keeps no session. A conversation starts
