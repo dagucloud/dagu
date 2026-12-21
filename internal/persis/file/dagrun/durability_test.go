@@ -60,6 +60,7 @@ func TestAbortSyncFailure(t *testing.T) {
 	for range 2 {
 		err = attempt.Abort(ctx)
 		require.ErrorIs(t, err, os.ErrPermission)
+		require.ErrorIs(t, err, dagrun.ErrStopSyncUnconfirmed)
 		require.ErrorContains(t, err, "run may already be stopping")
 		stopped, err := attempt.IsAborting(ctx)
 		require.NoError(t, err)

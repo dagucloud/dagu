@@ -53,7 +53,7 @@ func (r *DAGRunRepository) AbortWaitingRun(ctx context.Context, run dagrun.Attem
 	)
 	if err != nil {
 		if recorded {
-			return fmt.Errorf("stop recorded for %s but status update unconfirmed; retry stop if still waiting: %w", root, err)
+			return fmt.Errorf("%w for %s; retry stop if still waiting: %w", dagrun.ErrStopStatusUnconfirmed, root, err)
 		}
 		return fmt.Errorf("stop waiting dag-run %s: %w", root, err)
 	}

@@ -806,7 +806,7 @@ func (att *Attempt) Abort(ctx context.Context) error {
 	// Never roll it back, and retry the sync on a subsequent stop.
 	syncMarker := func() error {
 		if err := fileutil.SyncDir(dir); err != nil {
-			return fmt.Errorf("cancel marker is visible and the run may already be stopping; failed to sync %s: %w", dir, err)
+			return fmt.Errorf("%w; failed to sync %s: %w", dagrun.ErrStopSyncUnconfirmed, dir, err)
 		}
 		return nil
 	}

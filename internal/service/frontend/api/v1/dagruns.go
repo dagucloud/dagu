@@ -3858,8 +3858,20 @@ func failedAutoRetryCancelStateChangedError(updatedStatus *ir.DAGRunStatus) *Err
 	}
 }
 
-func waitingStopError(err error) error {
+func stopDAGRunError(err error) error {
 	switch {
+	case errors.Is(err, dagrun.ErrStopStatusUnconfirmed):
+		return fmt.Errorf("%w: %w", &Error{
+			HTTPStatus: http.StatusInternalServerError,
+			Code:       api.ErrorCodeInternalError,
+			Message:    "Stop recorded, but the status update is unconfirmed. Refresh and retry Stop if the run is still waiting.",
+		}, err)
+	case errors.Is(err, dagrun.ErrStopSyncUnconfirmed):
+		return fmt.Errorf("%w: %w", &Error{
+			HTTPStatus: http.StatusInternalServerError,
+			Code:       api.ErrorCodeInternalError,
+			Message:    "The stop marker is visible, but its durability is unconfirmed. The run may already be stopping. Refresh and retry Stop if needed.",
+		}, err)
 	case errors.Is(err, dagrun.ErrWaitingAbortNotRoot):
 		return &Error{
 			HTTPStatus: http.StatusBadRequest,
@@ -3873,7 +3885,7 @@ func waitingStopError(err error) error {
 			Message:    err.Error() + ". Refresh and try again.",
 		}
 	default:
-		return fmt.Errorf("error stopping waiting DAG-run: %w", err)
+		return fmt.Errorf("error stopping DAG: %w", err)
 	}
 }
 
@@ -3925,7 +3937,7 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 			return nil, fmt.Errorf("error reading DAG: %w", err)
 		}
 		if err := a.dagRunMgr.Stop(a.withEventContext(ctx), dag, request.DagRunId); err != nil {
-			return nil, waitingStopError(err)
+			return nil, stopDAGRunError(err)
 		}
 		terminateMode = "waiting_stop"
 	case ir.NotStarted, ir.Queued, ir.Running, ir.Succeeded, ir.PartiallySucceeded, ir.Aborted, ir.Rejected:
@@ -3976,7 +3988,7 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 			}
 
 			if err := a.dagRunMgr.Stop(ctx, dag, dagStatus.DAGRunID); err != nil {
-				return nil, fmt.Errorf("error stopping DAG: %w", err)
+				return nil, stopDAGRunError(err)
 			}
 		}
 	}

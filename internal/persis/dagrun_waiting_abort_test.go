@@ -167,7 +167,7 @@ func TestAbortWaitingRunStatusFailure(t *testing.T) {
 	failing := persis.NewDAGRunRepository(store, nil, persis.DAGRunRepositoryOptions{})
 	err := failing.AbortWaitingRun(ctx, attempt, waiting, time.Now())
 	require.ErrorIs(t, err, os.ErrPermission)
-	require.ErrorContains(t, err, "stop recorded")
+	require.ErrorIs(t, err, dagrun.ErrStopStatusUnconfirmed)
 	stopped, err := attempt.IsAborting(ctx)
 	require.NoError(t, err)
 	require.True(t, stopped)
