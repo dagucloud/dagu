@@ -28,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
@@ -2968,6 +2969,30 @@ steps:
 	require.NotEmpty(t, retriedStatus.Nodes)
 	require.Equal(t, sourceWorkDir, retriedStatus.Nodes[0].WorkingDir)
 	require.NotEqual(t, staleWorkDir, retriedStatus.Nodes[0].WorkingDir)
+}
+
+func TestTerminateDAGRunDuringHandoff(t *testing.T) {
+	server := test.SetupServer(t)
+	ctx := server.Context
+	dag := server.DAG(t, "name: handoff\nretry_policy:\n  limit: 3\nsteps:\n  - run: echo hold\n")
+	ref := seedLatestDAGRunStatus(t, server, dag.DAG, "handoff", ir.Failed, seedDAGRunStatusOptions{autoRetryCount: 1})
+	old, err := server.DAGRunRepository.FindAttempt(ctx, ref)
+	require.NoError(t, err)
+	next, err := server.DAGRunRepository.CreateAttempt(ctx, dag.DAG, time.Now(), ref.ID, persis.DAGRunCreateAttemptOptions{Retry: true})
+	require.NoError(t, err)
+	handle, err := server.ProcRepository.Acquire(ctx, dag.ProcGroup(), proc.ProcMeta{
+		Name: dag.Name, DAGRunID: ref.ID, AttemptID: next.ID(), RootName: dag.Name, RootDAGRunID: ref.ID,
+	})
+	require.NoError(t, err)
+	defer func() { _ = handle.Stop(ctx) }()
+
+	server.Client().Post("/api/v1/dag-runs/handoff/handoff/stop", nil).ExpectStatus(http.StatusOK).Send(t)
+	stopped, err := next.IsAborting(ctx)
+	require.NoError(t, err)
+	require.True(t, stopped)
+	status, err := old.ReadStatus(ctx)
+	require.NoError(t, err)
+	require.Equal(t, ir.Failed, status.Status)
 }
 
 func TestTerminateDAGRunCancelsFailedAutoRetryPendingRun(t *testing.T) {

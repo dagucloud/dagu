@@ -3876,6 +3876,12 @@ func stopDAGRunError(err error) error {
 			Code:       api.ErrorCodeInternalError,
 			Message:    "The stop marker is visible, but its durability is unconfirmed. The run may already be stopping. Refresh and retry Stop if needed.",
 		}, err)
+	case errors.Is(err, sock.ErrRejected), errors.Is(err, dagrun.ErrNoStatusData):
+		return &Error{
+			HTTPStatus: http.StatusConflict,
+			Code:       api.ErrorCodeConflict,
+			Message:    "The active attempt changed. Refresh the run and retry Stop.",
+		}
 	case errors.Is(err, dagrun.ErrWaitingAbortNotRoot):
 		return &Error{
 			HTTPStatus: http.StatusBadRequest,
@@ -3923,6 +3929,19 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 	terminateMode := "running_stop"
 	switch savedStatus.Status {
 	case ir.Failed:
+		if !dispatch.IsRemoteWorkerID(savedStatus.WorkerID) {
+			dag, err := attempt.ReadDAG(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("error reading DAG: %w", err)
+			}
+			stopped, err := a.dagRunMgr.StopLocalRetry(ctx, dag, savedStatus, attempt)
+			if err != nil {
+				return nil, stopDAGRunError(err)
+			}
+			if stopped {
+				break
+			}
+		}
 		if !dagrun.CanCancelFailedAutoRetryPendingRun(savedStatus) {
 			return nil, failedAutoRetryCancelError(savedStatus)
 		}

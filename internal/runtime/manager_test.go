@@ -1625,6 +1625,22 @@ func TestManagerStopPersistence(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, stopped)
 	})
+	t.Run("owner changed after publication", func(t *testing.T) {
+		const id = "owner-changed"
+		attempt := createLiveRootAttempt(t, th, dag.DAG, id)
+		stop := startSocketServer(t, ctx, th.DAGRunMgr.SocketAddr(ir.NewDAGRunRef(dag.Name, id)), func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body)
+			if err != nil || string(body) != attempt.ID() {
+				t.Errorf("stop was not bound to the recorded attempt: %q, %v", body, err)
+			}
+			w.WriteHeader(http.StatusConflict)
+		})
+		defer stop()
+		require.ErrorIs(t, th.DAGRunMgr.Stop(ctx, dag.DAG, id), sock.ErrRejected)
+		stopped, err := attempt.IsAborting(ctx)
+		require.NoError(t, err)
+		require.True(t, stopped)
+	})
 	t.Run("visible marker sync failure", func(t *testing.T) {
 		id := uuid.Must(uuid.NewV7()).String()
 		attempt := createLiveRootAttempt(t, th, dag.DAG, id)
@@ -1678,8 +1694,8 @@ func TestManagerStopPersistence(t *testing.T) {
 			called := make(chan struct{}, 1)
 			stop := startSocketServer(t, ctx, mgr.SocketAddr(ir.NewDAGRunRef(dag.Name, id)), func(w http.ResponseWriter, r *http.Request) {
 				body, err := io.ReadAll(r.Body)
-				if err != nil || len(body) != 0 || r.URL.Path != "/stop" {
-					t.Errorf("expected run stop, got %s %q: %v", r.URL.Path, body, err)
+				if err != nil || string(body) != attempt.ID() || r.URL.Path != "/stop" {
+					t.Errorf("expected attempt-specific stop, got %s %q: %v", r.URL.Path, body, err)
 				}
 				called <- struct{}{}
 				w.WriteHeader(http.StatusOK)

@@ -27,6 +27,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -34,6 +35,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/chat"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/stepmock"
+	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/google/uuid"
@@ -4813,6 +4815,113 @@ func TestLiveRetryChecks(t *testing.T) {
 			got, err := os.ReadFile(filepath.Join(p.workDir, "runs"))
 			require.NoError(t, err)
 			require.Equal(t, wantRuns, string(got))
+		})
+	}
+}
+
+func TestLiveRetryPushBack(t *testing.T) {
+	if windowsShellTest() {
+		t.Skip("uses POSIX shell file gates")
+	}
+	for _, mode := range []string{"reopen", "fail", "stop", "stop-running"} {
+		t.Run(mode, func(t *testing.T) {
+			r := setupRunner(t, withTimeout(10*time.Second), func(cfg *runtime.Config) {
+				cfg.DAGRunIsRoot = true
+				cfg.MaxActiveSteps = 1
+			})
+			dir := t.TempDir()
+			steps := []ir.Step{
+				newStep("B", withScript(`echo "$DAG_PUSHBACK_ITERATION:$feedback:$DAG_PUSHBACK_PREVIOUS_STDOUT_FILE"
+test -f fixed || exit 17
+touch retried
+while [ -f hold ]; do sleep 0.05; done`)),
+				newStep("C", withScript("while [ ! -f release ]; do sleep 0.05; done")),
+				newStep("review", withDepends("B"), withHumanTask(&ir.HumanTaskConfig{Prompt: "Review ${feedback}"})),
+			}
+			dag := &ir.DAG{Name: "pushback", Steps: steps, WorkingDir: dir}
+			status := &ir.DAGRunStatus{Status: ir.Waiting, Nodes: []*ir.Node{
+				{Step: steps[0], Status: ir.NodeSucceeded, Stdout: "previous.out"},
+				{Step: steps[1], Status: ir.NodeNotStarted},
+				{Step: steps[2], Status: ir.NodeWaiting},
+			}}
+			feedback := dagrun.PushBack{TargetName: "B", Inputs: map[string]string{"feedback": "tests"}, By: "alice"}
+			_, err := dagrun.ApplyPushBack(status, status.Nodes[2], feedback)
+			require.NoError(t, err)
+			nodes, err := transform.RetryNodes(dag, status.Nodes)
+			require.NoError(t, err)
+			ctx := runtime.NewContext(r.Context, dag, r.cfg.DAGRunID, "")
+			plan, err := runtime.CreateRetryPlanWithOptions(ctx, dag, runtime.RetryPlanOptions{Resume: true}, nodes...)
+			require.NoError(t, err)
+			done := make(chan error, 1)
+			go func() { done <- r.runner.Run(ctx, plan, nil) }()
+			var failure string
+			require.Eventually(t, func() bool {
+				_, ids := r.runner.LiveNodes(plan)
+				failure = ids["B"]
+				return failure != "" && plan.GetNodeByName("C").Status() == ir.NodeRunning
+			}, 5*time.Second, 10*time.Millisecond)
+			require.Equal(t, ir.NodeAborted, plan.GetNodeByName("review").Status())
+			log := plan.GetNodeByName("B").GetStdout()
+			require.True(t, r.runner.RetryFailedStep(ctx, "B", failure))
+			hold := filepath.Join(dir, "hold")
+			switch mode {
+			case "stop":
+				r.runner.RequestStop(plan)
+			case "reopen", "stop-running":
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "fixed"), nil, 0600))
+				if mode == "stop-running" {
+					require.NoError(t, os.WriteFile(hold, nil, 0600))
+				}
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "release"), nil, 0600))
+			if mode == "stop-running" {
+				require.Eventually(t, func() bool {
+					_, err := os.Stat(filepath.Join(dir, "retried"))
+					return err == nil
+				}, 5*time.Second, 10*time.Millisecond)
+				r.runner.RequestStop(plan)
+				require.NoError(t, os.Remove(hold))
+			}
+			err = <-done
+			saved := &ir.DAGRunStatus{Status: r.runner.Status(ctx, plan)}
+			transform.WithNodes(plan.NodeData())(saved)
+			b, review := saved.Nodes[0], saved.Nodes[2]
+			want := "1:tests:previous.out\n"
+			if mode != "stop" {
+				want += want
+			}
+			output, readErr := os.ReadFile(log)
+			require.NoError(t, readErr)
+			require.Equal(t, want, string(output))
+			require.Equal(t, log, b.Stdout)
+			require.Equal(t, "previous.out", b.PushBackPreviousStdout)
+			for _, node := range []*ir.Node{b, review} {
+				require.Equal(t, 1, node.ApprovalIteration)
+				require.Equal(t, feedback.Inputs, node.PushBackInputs)
+				require.Equal(t, status.Nodes[2].PushBackHistory, node.PushBackHistory)
+			}
+			switch mode {
+			case "reopen":
+				require.NoError(t, err)
+				require.Equal(t, ir.Waiting, saved.Status)
+				require.Equal(t, ir.NodeWaiting, review.Status)
+				require.Equal(t, "Review tests", review.Step.HumanTask.Prompt)
+				feedback.By = "bob"
+				iteration, err := dagrun.ApplyPushBack(saved, review, feedback)
+				require.NoError(t, err)
+				require.Equal(t, 2, iteration)
+				require.Len(t, review.PushBackHistory, 2)
+				require.Equal(t, "alice", review.PushBackHistory[0].By)
+				require.Equal(t, "bob", review.PushBackHistory[1].By)
+			case "stop-running":
+				require.Equal(t, ir.Aborted, saved.Status)
+				require.Equal(t, ir.NodeAborted, b.Status)
+				require.Equal(t, ir.NodeNotStarted, review.Status)
+			default:
+				require.Error(t, err)
+				require.Equal(t, ir.NodeFailed, b.Status)
+				require.Equal(t, ir.NodeAborted, review.Status)
+			}
 		})
 	}
 }

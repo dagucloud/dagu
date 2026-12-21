@@ -258,13 +258,17 @@ func (r *Runner) startLiveRetry(plan *Plan, node *Node, retry *queuedLiveRetry) 
 	for _, child := range retry.dependents {
 		child.SetBypassPreconditions(false)
 		if child.Status() == ir.NodeAborted && (child.Error() == ErrUpstreamFailed || child.Error() == ErrUpstreamAborted) {
-			child.ClearState(child.Step())
+			child.clearStateForRetry(child.Step())
 		}
 	}
 	r.metrics.failedNodes--
 	delete(r.nodeErrors, node)
 	previous := node.State()
-	node.ResetForRerun(*retry.step)
+	// A live retry stays in the same review iteration, but must evaluate
+	// the command again against the current environment.
+	node.clearStateForRetry(*retry.step)
+	node.cmdEvaluated.Store(false)
+	node.setRepeatCheck(nil)
 	node.SetStatus(ir.NodeRunning)
 	// A manual execution does not replenish the automatic retry budget.
 	node.SetRetryCount(previous.RetryCount)
