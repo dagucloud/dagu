@@ -395,28 +395,3 @@ func TestHTTPExecutor_WindowsPerformance(t *testing.T) {
 	assert.Less(t, avgDuration, 1*time.Second,
 		"HTTP executor performance on Windows seems slow: %v average", avgDuration)
 }
-
-// newHangingServer returns a server that never answers. Its handler returns
-// once the client drops the request or the test ends, since Close waits for
-// running handlers. Each request is reported on arrived when it is not nil.
-func newHangingServer(t *testing.T, arrived chan<- struct{}) *httptest.Server {
-	t.Helper()
-	release := make(chan struct{})
-	server := httptest.NewServer(nethttp.HandlerFunc(func(_ nethttp.ResponseWriter, r *nethttp.Request) {
-		if arrived != nil {
-			select {
-			case arrived <- struct{}{}:
-			default:
-			}
-		}
-		select {
-		case <-r.Context().Done():
-		case <-release:
-		}
-	}))
-	t.Cleanup(func() {
-		close(release)
-		server.Close()
-	})
-	return server
-}

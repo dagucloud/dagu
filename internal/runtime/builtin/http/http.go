@@ -374,12 +374,13 @@ func (e *http) Run(ctx context.Context) error {
 	runCtx, runCancel := context.WithCancel(ctx)
 	defer runCancel()
 
-	// Propagate cancellation from Kill or the context passed to newHTTP.
-	prevCtx := e.req.Context()
-	if prevCtx.Err() != nil {
+	// Kill and the context passed to newHTTP also cancel the request. A Kill
+	// before Run cancels it at once, so the request is never sent.
+	killCtx := e.req.Context()
+	if killCtx.Err() != nil {
 		runCancel()
 	} else {
-		stop := context.AfterFunc(prevCtx, runCancel)
+		stop := context.AfterFunc(killCtx, runCancel)
 		defer stop()
 	}
 	e.req.SetContext(runCtx)
