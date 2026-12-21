@@ -30,7 +30,7 @@ func (a *API) checkTargetNodes(ctx context.Context, dag *ir.DAG, names []string)
 	if a.inventoryStore == nil {
 		return nil, inventoryStoreUnavailable()
 	}
-	known, err := inventory.NewProjectNodes(a.inventoryStore, a.workerNodeStore).Nodes(ctx)
+	known, err := inventory.NewNamespaceNodes(a.inventoryStore, a.workerNodeStore).Nodes(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read nodes: %w", err)
 	}
@@ -73,7 +73,7 @@ func (a *API) projectNodes() runtime.NodeSelector {
 	if a.inventoryStore == nil {
 		return nil
 	}
-	return inventory.NewProjectNodes(a.inventoryStore, a.workerNodeStore)
+	return inventory.NewNamespaceNodes(a.inventoryStore, a.workerNodeStore)
 }
 
 // workerDispatchError answers the coordinator's refusal of a run bound to a

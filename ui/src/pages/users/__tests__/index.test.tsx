@@ -332,8 +332,9 @@ describe('UsersPage', () => {
     expect(
       screen.getByText('Without a license, every user you add is an admin.')
     ).toBeVisible();
+    // The page shows Add user before the list loads.
     await user.click(
-      screen.getByRole('button', { name: 'Actions for local-user' })
+      await screen.findByRole('button', { name: 'Actions for local-user' })
     );
     for (const name of ['Edit', 'Disable', 'Delete']) {
       expect(screen.getByRole('menuitem', { name })).toBeVisible();

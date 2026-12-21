@@ -24,9 +24,9 @@ func TestInLibraryDirInnermostRoot(t *testing.T) {
 		return path
 	}
 	a := &API{config: &config.Config{Paths: config.PathsConfig{
-		AltDAGsDir:  library,
-		ProjectsDir: projects,
-		DAGsDir:     filepath.Join(t.TempDir(), "dags"),
+		AltDAGsDir:    library,
+		NamespacesDir: projects,
+		DAGsDir:       filepath.Join(t.TempDir(), "dags"),
 	}}}
 
 	assert.True(t, a.inLibraryDir(write(filepath.Join(library, "etl.yaml"))))

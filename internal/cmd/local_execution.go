@@ -132,8 +132,8 @@ func withPreparedLocalExecution(
 		ScheduleTime:     opts.scheduleTime,
 		ScheduleWindow:   opts.scheduleWindow,
 		ProfileName:      opts.profileName,
-		LogBaseDir:       ctx.projectPaths().LogDir,
-		ArtifactBaseDir:  ctx.projectPaths().ArtifactDir,
+		LogBaseDir:       ctx.namespacePaths().LogDir,
+		ArtifactBaseDir:  ctx.namespacePaths().ArtifactDir,
 		BuildAttempt:     buildAttempt,
 	})
 	if err != nil {

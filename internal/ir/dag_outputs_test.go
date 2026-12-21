@@ -51,7 +51,7 @@ func outputsStatus(status Status, published string) *DAGRunStatus {
 const published = `{"summary":"all good","findings":"{\"n\":1,\"items\":[\"a\"]}","count":"3",` +
 	`"quoted":"\"x\"","num":"42","nothing":"null","list":"[1,2]","bad":"{not json"}`
 
-func TestProjectDAGOutputs(t *testing.T) {
+func TestNamespaceDAGOutputs(t *testing.T) {
 	t.Parallel()
 
 	got := ProjectDAGOutputs(outputsDAG(), outputsStatus(Succeeded, published))
@@ -63,13 +63,13 @@ func TestProjectDAGOutputs(t *testing.T) {
 		`"quoted":"x","num":42,"nothing":null,"list":[1,2],"bad":"{not json"}`, string(encoded))
 }
 
-func TestProjectDAGOutputsPartial(t *testing.T) {
+func TestNamespaceDAGOutputsPartial(t *testing.T) {
 	t.Parallel()
 
 	require.Len(t, ProjectDAGOutputs(outputsDAG(), outputsStatus(PartiallySucceeded, published)), 8)
 }
 
-func TestProjectDAGOutputsUnsuccessful(t *testing.T) {
+func TestNamespaceDAGOutputsUnsuccessful(t *testing.T) {
 	t.Parallel()
 
 	for _, status := range []Status{Failed, Aborted, Rejected, Queued, Running, Waiting, NotStarted} {
@@ -77,7 +77,7 @@ func TestProjectDAGOutputsUnsuccessful(t *testing.T) {
 	}
 }
 
-func TestProjectDAGOutputsMissingValue(t *testing.T) {
+func TestNamespaceDAGOutputsMissingValue(t *testing.T) {
 	t.Parallel()
 
 	got := ProjectDAGOutputs(outputsDAG(), outputsStatus(Succeeded, `{"summary":"ok"}`))
@@ -85,7 +85,7 @@ func TestProjectDAGOutputsMissingValue(t *testing.T) {
 	require.JSONEq(t, `"ok"`, string(got["summary"]))
 }
 
-func TestProjectDAGOutputsMasked(t *testing.T) {
+func TestNamespaceDAGOutputsMasked(t *testing.T) {
 	t.Parallel()
 
 	status := outputsStatus(Succeeded, published)
@@ -98,14 +98,14 @@ func TestProjectDAGOutputsMasked(t *testing.T) {
 	require.Nil(t, ProjectDAGOutputs(outputsDAG(), status))
 }
 
-func TestProjectDAGOutputsNone(t *testing.T) {
+func TestNamespaceDAGOutputsNone(t *testing.T) {
 	t.Parallel()
 
 	require.Nil(t, ProjectDAGOutputs(&DAG{}, outputsStatus(Succeeded, published)))
 	require.Nil(t, ProjectDAGOutputs(nil, nil))
 }
 
-func TestProjectDAGOutputsRuntimeOnlyStep(t *testing.T) {
+func TestNamespaceDAGOutputsRuntimeOnlyStep(t *testing.T) {
 	t.Parallel()
 
 	dag := &DAG{
@@ -119,7 +119,7 @@ func TestProjectDAGOutputsRuntimeOnlyStep(t *testing.T) {
 
 // Captured outputs, such as those of outputs.write or stdout.outputs, are
 // stored as JSON values and carry no declared type.
-func TestProjectDAGOutputsCaptured(t *testing.T) {
+func TestNamespaceDAGOutputsCaptured(t *testing.T) {
 	t.Parallel()
 
 	dag := &DAG{
@@ -137,4 +137,36 @@ func TestProjectDAGOutputsCaptured(t *testing.T) {
 	encoded, err := json.Marshal(ProjectDAGOutputs(dag, status))
 	require.NoError(t, err)
 	require.JSONEq(t, `{"report":{"ok":true},"count":3}`, string(encoded))
+}
+
+func TestIsStringDAGOutput(t *testing.T) {
+	t.Parallel()
+
+	capture := StepDeclaredOutputSourceCapture
+	decls := []StepOutputDeclaration{
+		{Name: "untyped"},
+		{Name: "text", Type: StepDeclaredOutputTypeString},
+		{Name: "doc", Type: StepDeclaredOutputTypeJSON},
+		{Name: "reply", Type: StepDeclaredOutputTypeString, Source: capture},
+		{Name: "count", Type: StepDeclaredOutputTypeJSON, Source: capture},
+		{Name: "written", Source: capture},
+		{Name: "report", Path: "out/report.md"},
+	}
+	dag := &DAG{
+		Outputs: map[string]DAGOutput{"undeclared": {Step: "sub", Output: "n"}},
+		Steps:   []Step{{ID: "s", Outputs: decls}, {ID: "sub"}},
+	}
+	for _, decl := range decls {
+		dag.Outputs[decl.Name] = DAGOutput{Step: "s", Output: decl.Name}
+	}
+
+	// A captured output with no type, such as a value of outputs.write, may hold
+	// any JSON value, so only a captured output typed string counts.
+	want := map[string]bool{
+		"untyped": true, "text": true, "reply": true,
+		"doc": false, "count": false, "written": false, "report": false, "undeclared": false, "unknown": false,
+	}
+	for name, isString := range want {
+		require.Equal(t, isString, IsStringDAGOutput(dag, name), name)
+	}
 }

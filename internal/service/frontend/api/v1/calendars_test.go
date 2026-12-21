@@ -228,7 +228,7 @@ func TestCalendarUsageAcrossProjects(t *testing.T) {
 	server, adminToken := setupProjectDAGsServer(t)
 	require.NoError(t, os.MkdirAll(server.Config.Paths.CalendarsDir, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(server.Config.Paths.CalendarsDir, "ops.yaml"), []byte("holidays: []\n"), 0o600))
-	infra, err := server.Config.ProjectPaths("infra")
+	infra, err := server.Config.NamespacePaths("infra")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(infra.DAGsDir, "nightly.yaml"),
 		[]byte("calendar: ops\nschedule: \"0 9 * * *\"\n"+projectTestDAG), 0o600))

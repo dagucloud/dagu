@@ -125,10 +125,10 @@ func (r *Router) Cleanup(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// runProject returns the project of the run that ctx carries, or "".
-func runProject(ctx context.Context) string {
+// runNamespace returns the namespace of the run that ctx carries, or "".
+func runNamespace(ctx context.Context) string {
 	if rCtx, ok := runctx.LookupContext(ctx); ok {
-		return rCtx.Project
+		return rCtx.Namespace
 	}
 	return ""
 }

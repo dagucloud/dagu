@@ -81,8 +81,8 @@ func awaitEvent(t *testing.T, events <-chan streamEvent, match func(streamEvent)
 // project topic with invalid_project.
 func TestLiveUpdatesChooseProject(t *testing.T) {
 	t.Parallel()
-	in := newProjectsInstall(t)
-	server, base := startProjectsServer(t, in)
+	in := newNamespacesInstall(t)
+	server, base := startNamespacesServer(t, in)
 	defer server.Stop()
 
 	events := openEventStream(t, base, url.Values{

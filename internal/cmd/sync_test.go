@@ -14,29 +14,29 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// The sync commands run the default project's git sync with the settings
-// set in the UI, unless config.yaml sets them, with projects on or off.
+// The sync commands run the default namespace's git sync with the settings
+// set in the UI, unless config.yaml sets them, with namespaces on or off.
 func TestGitSyncSettings(t *testing.T) {
 	t.Parallel()
-	for _, projects := range []bool{true, false} {
-		t.Run(fmt.Sprintf("projects=%t", projects), func(t *testing.T) {
+	for _, namespaces := range []bool{true, false} {
+		t.Run(fmt.Sprintf("namespaces=%t", namespaces), func(t *testing.T) {
 			t.Parallel()
-			checkGitSyncSettings(t, projects)
+			checkGitSyncSettings(t, namespaces)
 		})
 	}
 }
 
-func checkGitSyncSettings(t *testing.T, projects bool) {
+func checkGitSyncSettings(t *testing.T, namespaces bool) {
 	cfg := runtimeStoresConfig(t)
-	cfg.ProjectsEnabled = projects
+	cfg.NamespacesEnabled = namespaces
 	server := file.NewServerStores(cfg)
-	settings, err := file.NewProjectSettings(cfg, server, project.DefaultName)
+	settings, err := file.NewNamespaceSettings(cfg, server, namespace.DefaultName)
 	require.NoError(t, err)
 	store, err := settings.GitSyncStore()
 	require.NoError(t, err)
@@ -64,7 +64,7 @@ func checkGitSyncSettings(t *testing.T, projects bool) {
 func TestGitSyncSettingsUndecryptable(t *testing.T) {
 	t.Parallel()
 	cfg := runtimeStoresConfig(t)
-	settings, err := file.NewProjectSettings(cfg, file.NewServerStores(cfg), project.DefaultName)
+	settings, err := file.NewNamespaceSettings(cfg, file.NewServerStores(cfg), namespace.DefaultName)
 	require.NoError(t, err)
 	store, err := settings.GitSyncStore()
 	require.NoError(t, err)
@@ -87,7 +87,7 @@ func TestGitSyncSettingsUndecryptable(t *testing.T) {
 func TestSyncConnectionsOff(t *testing.T) {
 	t.Parallel()
 	cfg := runtimeStoresConfig(t)
-	settings, err := file.NewProjectSettings(cfg, file.NewServerStores(cfg), project.DefaultName)
+	settings, err := file.NewNamespaceSettings(cfg, file.NewServerStores(cfg), namespace.DefaultName)
 	require.NoError(t, err)
 	store, err := settings.GitSyncStore()
 	require.NoError(t, err)

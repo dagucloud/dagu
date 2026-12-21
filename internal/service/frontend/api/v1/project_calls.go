@@ -6,7 +6,7 @@ package api
 import (
 	"context"
 
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 )
 
 // Callers that invoke the handlers of an API directly, such as MCP, address
@@ -34,7 +34,7 @@ func (a *API) InProject(ctx context.Context, name string, library bool) (*API, c
 		return nil, ctx, errNoLibrary
 	}
 	if name == "" {
-		name = project.DefaultName
+		name = namespace.DefaultName
 	}
 	access, err := a.projectAccessFor(ctx, name)
 	if err != nil {
@@ -44,11 +44,11 @@ func (a *API) InProject(ctx context.Context, name string, library bool) (*API, c
 	if library {
 		lookup = a.libraryAPIs
 	}
-	target, ok := lookup(access.Project)
+	target, ok := lookup(access.Namespace)
 	if !ok {
-		return nil, ctx, projectUnserved(access.Project, name)
+		return nil, ctx, projectUnserved(access.Namespace, name)
 	}
-	ctx = withAuditProject(withProjectScope(ctx, access), access.Project)
+	ctx = withAuditProject(withProjectScope(ctx, access), access.Namespace)
 	if library {
 		ctx = context.WithValue(ctx, libraryScopeKey{}, true)
 	}

@@ -133,7 +133,7 @@ type TickPlannerConfig struct {
 	BeforeFlush func(ctx context.Context) bool
 
 	// scheduledSince is when the planner's DAGs came to be scheduled, such
-	// as when their project was created. A planner that finds no saved
+	// as when their namespace was created. A planner that finds no saved
 	// last tick replays no slot before it. Zero replays the whole catch-up
 	// window.
 	scheduledSince time.Time

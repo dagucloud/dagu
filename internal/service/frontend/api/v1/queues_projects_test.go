@@ -260,10 +260,10 @@ func admit(t *testing.T, server test.Server, runIDs ...string) {
 				continue
 			}
 			_, err := store.Admit(ctx, "shared", queue.AdmittedRun{
-				ProjectID:  item.(queue.ProjectItem).ProjectID(),
-				DAGRun:     *ref,
-				ItemID:     item.ID(),
-				AdmittedAt: time.Now(),
+				NamespaceID: item.(queue.NamespaceItem).NamespaceID(),
+				DAGRun:      *ref,
+				ItemID:      item.ID(),
+				AdmittedAt:  time.Now(),
 			})
 			require.NoError(t, err)
 		}
@@ -279,7 +279,7 @@ func setupSharedQueueServer(t *testing.T, wrap func(*store.ServerQueueStore) que
 	shared := &sharedQueuesProxy{}
 	server := setupBuiltinAuthServerWith(t,
 		test.WithConfigMutator(func(cfg *config.Config) {
-			cfg.ProjectsEnabled = true
+			cfg.NamespacesEnabled = true
 			cfg.Core.SkipExamples = true
 			cfg.Queues.Enabled = true
 			cfg.Queues.Config = []config.QueueConfig{{Name: "shared", MaxActiveRuns: 1}}

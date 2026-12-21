@@ -522,6 +522,9 @@ exists on disk or in `PATH` -- that is deferred to run time.
   012: Step Outputs](012-step-outputs.md)
 - Agent DAGs, which can use a harness step as one action among several in
   an LLM-driven decision loop: [Spec 032: Agent DAGs](032-agent-dag.md)
+- Chat steps and conversations, which continue an agent's session across
+  turns and steps of a run: [Spec 114: Agent
+  Conversations](114-agent-conversations.md)
 
 ## Examples
 

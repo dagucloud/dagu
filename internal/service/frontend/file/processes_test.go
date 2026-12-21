@@ -18,11 +18,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/incident"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/notification"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
 	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	schedulerfile "github.com/dagucloud/dagu/v2/internal/service/scheduler/file"
 )
@@ -46,7 +46,7 @@ func TestStoresShareDefaultProject(t *testing.T) {
 
 			state, events := cfg.Paths.DataDir, cfg.Paths.EventStoreDir
 			if projectsOn {
-				state = filepath.Join(cfg.Paths.DataDir, "projects", project.DefaultName, "state")
+				state = filepath.Join(cfg.Paths.DataDir, "namespaces", namespace.DefaultName, "state")
 				events = filepath.Join(state, "events")
 			}
 			assertState(t, filemonitor.NewStateStore(filepath.Join(state, "notifications", "monitor-state.json")).Load, `"notified"`)
@@ -74,8 +74,8 @@ func assertProcessesAgree(t *testing.T, cfg *config.Config) {
 	require.NoError(t, err)
 	// A command or the coordinator opens every store; a worker opens only
 	// settings.
-	runs, err := persisfile.NewProjectStores(ctx, cfg, persisfile.NewServerStores(cfg),
-		project.Project{Name: project.DefaultName}, persisfile.ProjectStoreOptions{})
+	runs, err := persisfile.NewNamespaceStores(ctx, cfg, persisfile.NewServerStores(cfg),
+		namespace.Namespace{Name: namespace.DefaultName}, persisfile.NamespaceStoreOptions{})
 	require.NoError(t, err)
 	worker := defaultSettings(t, cfg, persisfile.NewServerStores(cfg))
 
@@ -140,13 +140,13 @@ func sharedStoresConfig(t *testing.T, projectsOn bool) *config.Config {
 	t.Helper()
 	root := t.TempDir()
 	data := filepath.Join(root, "data")
-	cfg := &config.Config{ProjectsEnabled: projectsOn}
+	cfg := &config.Config{NamespacesEnabled: projectsOn}
 	cfg.Core.SkipExamples = true
 	cfg.EventStore.Enabled = true
 	cfg.Server.Auth.Mode = config.AuthModeNone
 	cfg.Paths = config.PathsConfig{
 		DAGsDir:            filepath.Join(root, "dags"),
-		ProjectsDir:        filepath.Join(root, "projects"),
+		NamespacesDir:      filepath.Join(root, "projects"),
 		DataDir:            data,
 		BaseConfig:         filepath.Join(root, "base.yaml"),
 		LogDir:             filepath.Join(root, "logs"),

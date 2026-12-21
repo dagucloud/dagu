@@ -107,6 +107,8 @@ type Definition struct {
 	Tunnel     *TunnelDef     `mapstructure:"tunnel"`
 	License    *LicenseDef    `mapstructure:"license"`
 	Cloud      *CloudDef      `mapstructure:"cloud"`
+	// Conversations configures the agent conversations of chat steps.
+	Conversations *ConversationsDef `mapstructure:"conversations"`
 }
 
 // OpenCodeDef configures the process-local managed OpenCode service.
@@ -261,8 +263,8 @@ type OIDCRoleMappingDef struct {
 	RoleAttributeStrict    *bool                           `mapstructure:"role_attribute_strict"`    // Deny login if no global or workspace mapping matches
 	SkipOrgRoleSync        *bool                           `mapstructure:"skip_org_role_sync"`       // Keep first-login authorization assignments
 
-	ProjectMappings      map[string][]ProjectMappingGrant `mapstructure:"project_mappings"`       // IdP group -> project grants
-	DefaultProjectAccess string                           `mapstructure:"default_project_access"` // Default: "all"; required with project mappings
+	NamespaceMappings      map[string][]NamespaceMappingGrant `mapstructure:"namespace_mappings"`       // IdP group -> namespace grants
+	DefaultNamespaceAccess string                             `mapstructure:"default_namespace_access"` // Default: "all"; required with namespace mappings
 }
 
 // AuthTrustedProxyDef configures authentication delegated to an authenticating reverse proxy.
@@ -290,8 +292,13 @@ type TrustedProxyRoleMappingDef struct {
 	RequireMapping         *bool                                   `mapstructure:"require_mapping" yaml:"require_mapping"`
 	SkipOrgRoleSync        *bool                                   `mapstructure:"skip_org_role_sync" yaml:"skip_org_role_sync"`
 
-	ProjectMappings      map[string][]ProjectMappingGrant `mapstructure:"project_mappings" yaml:"project_mappings"`
-	DefaultProjectAccess *string                          `mapstructure:"default_project_access" yaml:"default_project_access"`
+	NamespaceMappings      map[string][]NamespaceMappingGrant `mapstructure:"namespace_mappings" yaml:"namespace_mappings"`
+	DefaultNamespaceAccess *string                            `mapstructure:"default_namespace_access" yaml:"default_namespace_access"`
+	// LegacyNamespaceMappings and LegacyDefaultNamespaceAccess hold the
+	// deprecated keys of NamespaceMappings and DefaultNamespaceAccess, which
+	// Load reads in their place.
+	LegacyNamespaceMappings      map[string][]NamespaceMappingGrant `mapstructure:"project_mappings" yaml:"project_mappings"`
+	LegacyDefaultNamespaceAccess *string                            `mapstructure:"default_project_access" yaml:"default_project_access"`
 }
 
 // AuthExternalDef configures the external authorization hook.
@@ -330,9 +337,9 @@ type PermissionsDef struct {
 
 // PathsDef configures file system paths.
 type PathsDef struct {
-	DAGsDir     string `mapstructure:"dags_dir"`
-	ProjectsDir string `mapstructure:"projects_dir"`
-	WikiDir     string `mapstructure:"wiki_dir"`
+	DAGsDir       string `mapstructure:"dags_dir"`
+	NamespacesDir string `mapstructure:"namespaces_dir"`
+	WikiDir       string `mapstructure:"wiki_dir"`
 	// DocsDir is the deprecated name for WikiDir.
 	DocsDir            string `mapstructure:"docs_dir"`
 	Executable         string `mapstructure:"executable"`
@@ -598,6 +605,11 @@ type EventStoreDef struct {
 // WebhooksDef configures webhook trigger endpoints.
 type WebhooksDef struct {
 	MaxPayloadSize *int `mapstructure:"max_payload_size"` // Default: 1MiB
+}
+
+// ConversationsDef configures the agent conversations of chat steps.
+type ConversationsDef struct {
+	MaxSize *int64 `mapstructure:"max_size"` // Default: 256MiB
 }
 
 // A2ADef configures publishing workflows as A2A agents.

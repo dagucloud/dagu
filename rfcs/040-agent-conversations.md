@@ -1,46 +1,59 @@
 # RFC 040: Agent Conversations
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-19
-- **Builds on:** Spec 091 (`agent.run`), Spec 067 (`harness.run`), Spec 093
-  (model connections and adapters), and Spec 031 (human tasks)
+- **Builds on:** Spec 091 (`agent.run`), Spec 067 (`harness.run`), Spec 059
+  (`chat.completion`), Spec 093 (model connections and adapters), and
+  Spec 031 (human tasks)
 - **Used by:** [RFC 039](039-sandboxed-agent-sessions.md) (sandboxed agent
   sessions)
-- **Affected areas:** `spec` (`with.chat`, `with.conversation`, and
-  `with.flags`), `ir` (conversation records), `runtime` (turns, waiting,
-  retry), `agentcli` (provider conversations), `runtime/builtin/agent`,
-  `runtime/builtin/harness`, `service/worker`, `api/v1`, `ui`, `specs`,
-  `conformance`, and `docs`
+- **Affected areas:** `spec` (`with.chat` and `with.conversation`), `ir`
+  (conversation records), `persis` (conversation storage), `runtime` (turns,
+  waiting, retry), `agentcli` (provider conversations),
+  `runtime/builtin/agent`, `runtime/builtin/harness`,
+  `runtime/builtin/chat`, `service/worker`,
+  `service/coordinator`, `proto`, `api/v1`, `ui`, `specs`, `conformance`,
+  and `docs`
 
 ## Summary
 
 Let a person talk with an agent inside a workflow. A chat step runs the
 agent on its prompt, shows the reply, and waits. The person answers, and the
-agent continues the same conversation. When the person approves, the step
-succeeds and the workflow moves on.
+agent continues the same conversation. When the person ends the chat, the
+step succeeds with the agent's last reply, and the workflow moves on.
 
 Steps that name the same conversation continue it, so a later step works
-with what the person and the agent agreed on.
+with what the person and the agent agreed on. A `chat.completion` step can
+be a chat step too, with the messages that Dagu already keeps for it.
 
 The agent never waits inside a turn. Between turns, no process of the step
-runs, and the run waits as it waits for a human task.
+runs, and the run waits as it waits for a human task. The conversation is
+stored with the root DAG-run, so any host that can run the step can run its
+next turn.
 
 ## Problem statement
 
 - No step lets a person talk with an agent. `human.task` collects a form, and
   `agent.run` runs one prompt with no person in the loop.
+- The approval gate (`approval:`) lets a person judge a step's result:
+  approve it, reject it, or push it back, which runs the step again from
+  `Not Started`. That is a review of a result, not a conversation.
 - To change an agent's work, a person pushes back to an earlier step
-  (Spec 031). The agent then starts again with no memory of the first round
-  or of the person's reasons.
+  (Spec 031), which runs every step after it again. An agent step then
+  starts with no memory of the first round or of the person's reasons. A
+  `chat.completion` step keeps its messages, but a person can answer it
+  only through such a push-back.
 - `agent.run` is stateless by design. The `claude` provider runs with
   `--no-session-persistence`, `codex` runs with `--ephemeral`, and the
   configuration directory of an attempt is removed with the attempt
   (Spec 091). Context passes between steps only through outputs.
-- `with.session` continues an ACP session only through an ID that the DAG
-  carries by hand (Spec 067), and only for ACP agents.
-- `harness.run` passes each `with` key that it does not define to the CLI
-  as a flag (Spec 067). A new key, such as `chat`, would reach the CLI of an
-  older release as `--chat`.
+- A DAG continues a session only through an ID that it carries by hand:
+  `with.session` for an ACP agent, or `--resume` in `with.args` of a
+  `harness.run` step (Spec 067). Nothing ties the session to its run, so
+  two runs can continue the same one.
+- A CLI keeps its sessions in its own configuration directory. There they
+  outlive the run, mix with the user's own sessions, and exist only on the
+  host that ran them.
 
 ## Goals
 
@@ -48,16 +61,15 @@ runs, and the run waits as it waits for a human task.
    the step is done.
 2. Steps of a root DAG-run that name a conversation continue it.
 3. Waiting for a person holds no process and no worker slot.
-4. Conversations work on the server's host and on workers, and RFC 039
-   builds isolation on them.
-5. `harness.run` takes CLI flags only from an explicit list.
+4. A conversation lives and dies with its root DAG-run, on the server, and
+   no host keeps it between turns.
+5. RFC 039 builds isolation on conversations.
 
 ## Non-goals
 
 - Isolation. A chat step runs with the same trust as an agent step today.
   RFC 039 adds isolation.
 - Conversations that outlive their root DAG-run.
-- Keeping a conversation when its host is lost.
 - Interrupting a turn that runs.
 - Messages to an agent that no step waits for.
 - Managed OpenCode, `browser`, and `computer` steps, and agents that hold
@@ -70,7 +82,12 @@ runs, and the run waits as it waits for a human task.
   is never shared between root runs.
 - **S2.** A conversation runs one turn at a time.
 - **S3.** No process of a chat step runs while it waits for a person.
-- **S4.** A chat step succeeds only when a person approves it.
+- **S4.** A chat step ends only when a person ends it, or, with
+  `ask_user`, when the agent ends a turn without a question.
+- **S5.** A conversation is stored only with its root DAG-run. A host holds
+  its files only during a turn.
+- **S6.** A turn whose CLI does not exit on its own leaves the conversation
+  as it was before the turn.
 
 ## Design
 
@@ -78,10 +95,12 @@ runs, and the run waits as it waits for a human task.
 
 - **Conversation.** One agent's conversation with one provider, keyed by
   root DAG-run and name.
-- **Turn.** One run of the agent's CLI on one prompt in a conversation.
-- **Chat step.** An agent step that waits for a person after each turn.
-- **Host.** The host that keeps a conversation: the server's host or one
-  worker.
+- **Turn.** One run of the agent's CLI on one prompt in a conversation. In
+  a `chat.completion` step, one answer of the model, tool calls included.
+- **Chat step.** An `agent.run`, `harness.run`, or `chat.completion` step
+  that waits for a person after each turn.
+- **Host.** The machine that runs a turn: the server's host or a worker.
+- **Head.** The last turn that a conversation keeps.
 
 ### DAG syntax
 
@@ -115,103 +134,227 @@ steps:
     depends: [implement]
 ```
 
-- `with.chat: true` makes an `agent.run` or `harness.run` step a chat step.
+- `with.chat: true` makes an `agent.run`, `harness.run`, or
+  `chat.completion` step a chat step.
 - `with.conversation` is a name, scoped to the root DAG-run. A child DAG
   that names `main` uses the root's `main`. A chat step without
   `conversation` has a conversation of its own.
-- Both keys are valid only when the step's provider supports conversations
-  (see [Providers](#providers)). Other providers reject them with an error
-  that names the supported ones. DAG-level defaults, such as `harness:`,
-  refuse both, since every step would share them.
-- Steps that name one conversation use the same provider.
-- In a chat or conversation step, these are validation errors:
-  `with.session`, a flag that selects or turns off a session of the
-  provider (such as `--resume`, `--continue`, `--session-id`, or
-  `--no-session-persistence` for `claude`), and `fallback`, since a
-  fallback provider has another conversation.
+- In `agent.run` and `harness.run`, both keys are valid only when the
+  step's provider supports conversations (see [Providers](#providers)).
+  Other providers reject them with an error that names the supported ones.
+- `with.conversation` is a validation error in a `chat.completion` step
+  (see [`chat.completion`](#chatcompletion)).
+- DAG-level defaults, such as `harness:` and `llm:`, refuse both keys, since
+  every step would share them.
+- Steps that name one conversation use the same provider. They may mix
+  `agent.run` and `harness.run`, since both run that provider's CLI.
+- In a chat or conversation step of `agent.run` or `harness.run`, these are
+  validation errors: `with.session`; `fallback`, since a fallback provider
+  has another conversation; and an option of the CLI that the provider's
+  adapter refuses (see [Providers](#providers)).
 - `output_schema` is a validation error in a chat step.
+- `with.ask_user: true` lets the agent end the conversation itself (see
+  [Agent-led conversations](#agent-led-conversations)). It is a validation
+  error beside `chat`.
 - Steps of one DAG that name the same conversation must be ordered by
   `depends`. Two that could run at once are a validation error.
 
-### Flags of `harness.run`
-
-- `with.flags` is a list of arguments that Dagu passes to the CLI as
-  written, where the flags from keys go today. A step's `flags` follow those
-  of DAG-level `harness:` defaults.
-- The checks that Spec 067 makes on flags from keys apply to `flags`, and
-  so does the refusal of session flags above.
-- A `with` key that Dagu does not define is deprecated. It still becomes a
-  flag, and `dagu validate` warns and prints the `flags` entry to use
-  instead. A later release refuses it.
-- `chat` and `conversation` are keys that Dagu defines, so they never
-  become flags.
+`chat`, `conversation`, and `ask_user` are keys of `harness.run` (Spec 067).
+They never pass to the CLI, and a config with `with.args` can hold them.
 
 ### Chat steps
 
 ```text
 start ─▶ turn (prompt) ─▶ waiting ─┬─ message ─▶ turn (message) ─▶ waiting
-                                   ├─ approve ─▶ succeeded
-                                   └─ reject  ─▶ failed
+                                   └─ end ─────▶ succeeded
 ```
 
 1. The step runs its first turn with `prompt`.
 2. When a turn ends, the step waits, as a human task waits (Spec 031): its
    run becomes `waiting` when nothing else runs, its process may exit, and a
    run on a worker releases its slot. The reply is the result of the turn.
-3. A person sends a message. The run resumes on the conversation's host,
-   and the step runs a turn with the message as its prompt. Every turn uses
+3. A person sends a message. The message waits in the step's status, as a
+   human task's response does, and the run resumes on any host that can run
+   it. The step runs a turn with the message as its prompt. Every turn uses
    the step's `with` as it was resolved when the step started.
-4. A person approves. The step succeeds, and its outputs are those of its
-   last turn.
-5. A person rejects, with an optional reason. The step fails with that
-   reason.
+4. A person ends the chat. The step succeeds, and its outputs are those of
+   its last turn.
 
-A message, an approval, or a rejection is accepted only while the step
-waits. While a turn runs, or after the step has ended, it gets `409`.
+A message or an end is accepted only while the step waits. While a turn
+runs, or after the chat has ended, it gets `409`.
 
 `timeout_sec` limits each turn. A waiting chat step waits as long as a human
-task does, until a person acts or the run is stopped.
+task does, until a person acts or the run is stopped. Stopping the run is
+how a person abandons a chat.
+
+### Chat steps and the approval gate
+
+A chat is a conversation, and `approval:` is a judgment of a result. A step
+can have both. When the chat ends, the step has succeeded, so its approval
+gate opens as it does after any step:
+
+```yaml
+- id: plan
+  action: agent.run
+  with:
+    provider: claude
+    prompt: Propose a plan for issue ${params.ISSUE}.
+    chat: true
+  approval:
+    prompt: Proceed with this plan?
+```
+
+- Approving lets the dependents run.
+- Rejecting ends the run, as it does for any step.
+- A push-back runs the step again in the same conversation: a turn with its
+  `prompt` and the push-back's feedback, after which the chat waits for the
+  person again.
+
+### Agent-led conversations
+
+In a chat step, the person speaks after every turn. With `with.ask_user:
+true`, the agent decides instead:
+
+```text
+start ─▶ turn ─┬─ asks ─▶ waiting ─▶ answer ─▶ turn ─┬─ …
+               └─ no question ─▶ succeeded            └─ no question ─▶ succeeded
+```
+
+- The agent gets a tool, `ask_user`, named as in agent DAGs (Spec 032),
+  with one argument, the question. For a CLI, Dagu serves it through the
+  tool bridge of Spec 091. For `chat.completion`, it joins the tool loop.
+- The tool records the question and tells the agent to end its turn. When
+  the turn ends, the step waits, and the question is the reply that the
+  person sees.
+- The person's answer is the next turn's prompt, in the same conversation.
+  A person can also end the conversation while it waits, as in a chat step.
+- A turn that ends without a question ends the conversation, and the step
+  succeeds with that turn's outputs.
+
+This is the form for delegating a task to an agent that asks only when it
+needs to.
 
 ### Conversations across steps
 
 A step that names a conversation continues it. In the example, `implement`
-starts with the whole discussion of `plan` in its context.
+starts with the whole discussion of `plan` in its context. Turns of one
+conversation may run on different hosts, such as a child DAG-run on another
+worker, since each turn takes the conversation from the root DAG-run.
 
-A conversation's first turn fixes its host. Later turns run there. A run
-that resumes for a chat step goes to that host with `target_worker_id`, as a
-managed agent session resumes today. A turn that starts on another host,
-such as in a child DAG-run on another worker, fails with an error that names
-both hosts.
+### `chat.completion`
 
-The conversation record is stored with the root DAG-run and updated by
-compare-and-swap. It holds the name, the provider, the host, the provider's
-ID of the conversation, and the active turn. A turn starts only when a
-compare-and-swap makes it the active turn. A turn that finds another one
-active, such as in a child DAG-run, fails with an error that names the
-conversation.
+A `chat.completion` step keeps its messages as it does today: Dagu builds
+every request from them and writes them to the `messages/` directory of the
+step's DAG-run, beside its attempts. A chat step of `chat.completion` needs
+no provider files, no conversation directory, and no adapter, and any host
+can run its turns.
+
+- A turn is one request to the model, with the tool loop of `with.dags` and
+  `with.mcp_servers` when the step has them.
+- A message from a person becomes a user message at the end of the step's
+  messages, with who sent it in its metadata. The step writes its messages
+  when a turn ends, so a turn that does not end leaves them as they were.
+- A `with.model` list keeps its fallback: a model that fails a turn hands
+  the turn to the next entry, since the messages belong to no model.
+- A later `chat.completion` step that depends on a chat step inherits all
+  its messages, as dependent `chat.completion` steps do today. So
+  `with.conversation` would be a second way to name the same history.
+- A `chat.completion` step and an agent step never share a conversation. A
+  list of messages and a CLI's files cannot be turned into each other. A
+  later step reads a chat step's result through its outputs.
+
+### Storage
+
+A conversation is stored in its root DAG-run's directory, beside the run's
+attempts, since its turns span attempts and child DAG-runs:
+
+```text
+<root DAG-run>/conversations/<name>/
+  files/        the provider's files of the conversation
+  turns.jsonl   one line per kept turn
+  head.json     the active turn, and each file's length and hash at the head
+```
+
+- `files/` holds the files that the provider's adapter declares, as the CLI
+  wrote them. They are what the CLI needs to continue the conversation. Dagu
+  stores them as bytes and never parses them.
+- Each line of `turns.jsonl` records one kept turn: its number, the step,
+  attempt, and host that ran it, where its prompt came from (the step's
+  `prompt`, or a message and who sent it), the prompt, the reply, whether
+  the CLI succeeded, and when it started and ended. The API, the UI, and the
+  audit read the conversation from here.
+- `head.json` is written by compare-and-swap. It names the active turn, if
+  any, with its attempt, and the length and hash of each file at the head.
+
+A conversation is deleted with its root DAG-run, by retention or by hand.
+`conversations.max_size` in the server's configuration (default 256 MiB)
+bounds the files of one conversation.
+
+### Turns
+
+1. **Start.** A compare-and-swap on `head.json` makes the turn the active
+   one. A turn that finds another turn active fails, naming the
+   conversation, unless that turn's attempt no longer runs, in which case it
+   replaces that turn.
+2. **Fetch.** The host gets the files at the head. On the server's host they
+   come from the run directory. A worker fetches them through the
+   coordinator.
+3. **Run.** The adapter places the files where the CLI reads them (see
+   [Providers](#providers)), and the CLI runs.
+4. **Keep.** When the CLI exits on its own, with success or failure, the
+   host sends the bytes that the turn appended to each file. It sends a new
+   file, or one whose earlier bytes changed, whole. Dagu appends them to
+   `files/`, appends the turn's line to `turns.jsonl`, and moves `head.json`
+   to the new lengths. Moving `head.json` keeps the turn.
+5. **Clean up.** The host removes the files from the CLI's directory and
+   keeps no copy.
+
+A turn that ends any other way, by `timeout_sec`, by a stop, or with its
+host, keeps nothing. Bytes past the lengths in `head.json` belong to no kept
+turn, and the next turn cuts them off.
 
 ### Providers
 
 A provider supports conversations when its adapter declares:
 
-1. how to start a turn that continues a conversation by ID, and how the
-   provider reports the ID of a new conversation;
-2. which files hold a conversation;
-3. how to place those files for a turn in another working directory.
+1. how a turn starts a conversation, and how one continues it by ID;
+2. how Dagu learns the ID of a new conversation, by a means that the
+   step's options cannot change;
+3. which files hold a conversation, and how to place them for a turn in
+   any working directory;
+4. the options of the CLI that a conversation step refuses: those that
+   select, fork, or turn off a session, or move the CLI to another working
+   directory.
 
-The first providers are `claude` and `codex`, in `agent.run` and in
-`harness.run`:
+The first providers are `claude` and `codex`:
 
-| Provider | Continue | Files of a conversation |
-| --- | --- | --- |
-| `claude` | `--resume <id>`, without `--no-session-persistence` | Its file under `projects/` of the CLI's configuration directory, in the folder named for the working directory |
-| `codex` | `exec resume <id>`, without `--ephemeral` | Its rollout file under `sessions/` of `CODEX_HOME` |
+| Provider | Start | Continue | Refused options, for example | Files of a conversation |
+| --- | --- | --- | --- | --- |
+| `claude` | `--session-id <id>`, with an ID that Dagu derives from the root DAG-run and the name | `--resume <id>` | `--resume`, `--continue`, `--session-id`, `--fork-session`, `--no-session-persistence`, `--worktree` | `<id>.jsonl` and the folder `<id>/` under `projects/` of the CLI's configuration directory, in the folder named for the working directory |
+| `codex` | The ID of the one rollout file in the attempt's `CODEX_HOME`, recorded in the first turn's line | `resume <id>` and the prompt, after every option | `--ephemeral`, `--worktree`, `--cloud` | Its rollout file under `sessions/` of `CODEX_HOME` |
+
+In `agent.run`, Dagu builds every option, and a conversation step leaves
+out `--no-session-persistence` of `claude` and `--ephemeral` of `codex`. In
+`harness.run`, the step's `with.args` keep their place among the options
+(Spec 067), and the adapter adds the arguments of the conversation where
+its CLI takes them.
+
+Dagu reads the options of a conversation step as Spec 067 reads them for
+the settings of MCP servers: each key that becomes a flag, as its flag, and
+each long option in `with.args`, by name. It refuses each short option,
+such as `-r`, since it cannot tell which setting one names, and the error
+asks for the long form.
 
 In `agent.run`, the configuration directory is the attempt's own (Spec 093).
 In `harness.run`, the CLI keeps its own configuration directory, so a
-subscription sign-in still works. In both, Dagu places the conversation's
-files in that directory before a turn, and moves them to the
-conversation's directory on the host after the turn.
+subscription sign-in still works, and the files are there only during the
+turn. Each turn places the conversation in the directory of its own step's
+action, so a conversation may pass between the two actions from step to
+step.
+
+In `harness.run`, `codex` shares `CODEX_HOME` with other runs, so a new
+rollout file there does not show which conversation it holds (see
+[Open questions](#open-questions)).
 
 Exact flags and paths belong to Specs 091 and 067. An adapter that follows a
 new CLI version updates its declaration.
@@ -220,59 +363,73 @@ new CLI version updates its declaration.
 
 A turn runs its CLI where Spec 091 and Spec 067 run it today: in the step's
 working directory, or for an `agent.run` step with no built-in tool, in a
-folder of its own. That folder belongs to the conversation, so every turn of
-the conversation uses the same one. Turns of one conversation may run in
-different directories, such as a chat step with no built-in tool and a later
-step with tools, and the adapter places the conversation for each.
+new folder of its own. The adapter places the conversation for that
+directory, so turns of one conversation may run in different directories.
 
-The host keeps the conversation's folder, its files, and on a worker the
-run's workspace, until the root run ends. They survive the host's restarts.
-When the host is lost, the conversation is lost.
+A conversation keeps what the agent said and did, not the files it changed.
+On the server's host, a step's working directory stays between turns. On a
+worker, each dispatch of a run gets a new workspace, as today, so a turn
+that resumes after a wait does not see the files that an earlier dispatch
+changed. The fourth phase keeps those changes: with the turn's files, the
+host sends the diff of what the turn changed in the dispatch's workspace,
+and a later dispatch that continues the conversation applies the diffs in
+order to its new workspace.
+RFC 039 keeps a sandboxed session's files on its session disk.
 
 ### Retry
 
-A retry runs a turn again in the conversation as it is. The conversation and
-the files keep what the failed attempt did, so the agent sees what went
-wrong.
+A retry continues the conversation from its head.
 
+- A turn whose CLI exited, with success or failure, is kept, so the agent
+  sees what went wrong. So are the files it changed in the working
+  directory.
+- A turn that ended by timeout, by a stop, or with its host is not kept. A
+  retry runs it again from the head.
 - A retry of a chat step whose turn failed runs that turn's prompt again.
 - A retry of a step that had succeeded, by hand or after a push-back of
   Spec 031, runs its `prompt` again in the same conversation.
 
 ### Masking
 
-The conversation files on the host are unmasked, since a masked
-conversation cannot be resumed. Each turn writes its prompt and its reply to
-the step's log, which the API and the UI mask as they mask any log.
+`files/` is unmasked, since a masked conversation cannot be continued. The
+API never serves it. `turns.jsonl` holds prompts and replies masked when
+the turn is kept, as a log is masked when it is written, so the API never
+needs the run's secrets to serve them.
 
 ### API and CLI
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET …/steps/{stepName}/messages` | Read the conversation of a chat step: each prompt and reply, masked |
-| `POST …/steps/{stepName}/messages` | Send a message to a waiting chat step |
-| `POST …/steps/{stepName}/approve` | Approve a waiting chat step |
-| `POST …/steps/{stepName}/reject` | Reject a waiting chat step, with an optional reason |
+| `GET …/steps/{stepName}/messages` | Read the turns of the step's conversation, masked, each with the step that ran it |
+| `POST …/steps/{stepName}/messages` | Send a message, or an answer to the agent's question, to a waiting step |
+| `POST …/steps/{stepName}/end-chat` | End the conversation of a waiting step. The step succeeds |
 
 The paths are under `/dag-runs/{name}/{dagRunId}`, and under
 `…/sub-dag-runs/{subDAGRunId}` for a step of a child DAG-run. The `GET`
-endpoint exists for chat completion steps today and now also serves chat
-steps.
+endpoint exists for `chat.completion` steps today, where it keeps reading
+the step's messages, and now also serves agent chat steps.
 
-Sending, approving, and rejecting need the permission to run the DAG and
-write an audit entry. Reading needs the permission to read the run's logs.
+Sending a message and ending a conversation need the permission to run the
+DAG and write an audit entry. Reading needs the permission to read the
+run's logs. The `approve`, `reject`, and `push-back` endpoints stay those of
+the approval gate.
 
 ```sh
-dagu chat show    --run-id <id> --step <step> <dag>
-dagu chat send    --run-id <id> --step <step> <dag> "<message>"
-dagu chat approve --run-id <id> --step <step> <dag>
-dagu chat reject  --run-id <id> --step <step> <dag> [--reason <text>]
+dagu chat show --run-id <id> --step <step> <dag>
+dagu chat send --run-id <id> --step <step> <dag> "<message>"
+dagu chat end  --run-id <id> --step <step> <dag>
 ```
+
+A worker fetches a conversation's files and keeps a turn through two new
+coordinator RPCs, `FetchConversation` and `KeepConversationTurn`. The
+coordinator accepts them only for a step of the DAG-run that the worker's
+lease covers.
 
 ### UI
 
 A waiting chat step shows its conversation, a field to send a message, and
-buttons to approve and reject. While a turn runs, the step shows the turn's
+a button to end the chat. A step waiting on the agent's question shows
+the question in the same place. While a turn runs, the step shows the turn's
 log as it shows any running step, and the field is disabled. A run's status
 lists its waiting chat steps, as it lists waiting human tasks.
 
@@ -280,59 +437,68 @@ lists its waiting chat steps, as it lists waiting human tasks.
 
 | Event | Result |
 | --- | --- |
-| `chat` or `conversation` with an unsupported provider or in DAG-level defaults, steps of one conversation with different providers, or `with.session`, a session flag, `fallback`, or `output_schema` where they are refused | Validation error |
+| `chat` or `conversation` with an unsupported provider or in DAG-level defaults, `conversation` in a `chat.completion` step, steps of one conversation with different providers, or `with.session`, `fallback`, `output_schema`, an option that the adapter refuses, or a short option where they are refused | Validation error |
 | Two steps of one conversation that could run at once | Validation error |
-| A `harness.run` key that Dagu does not define | Validation warning. It still becomes a flag |
-| A message, approval, or rejection while a turn runs or after the step ended | `409` |
-| A turn fails | The step fails, and its retry policy applies |
-| A turn that starts on another host than the conversation's | The turn fails, naming both hosts |
-| A turn that starts while another turn of the conversation is active | The turn fails, naming the conversation |
-| A message to a chat step whose host is unavailable | `409`, naming the host |
-| The conversation's host is lost | The conversation is lost. Its waiting chat step can still be rejected |
+| A message or an end while a turn runs or after the conversation ended | `409` |
+| `chat` and `ask_user` in one step | Validation error |
+| A turn's CLI fails | The turn is kept. The step fails, and its retry policy applies |
+| A turn times out, is stopped, or loses its host | The turn keeps nothing. The step fails, and its retry policy applies |
+| A turn that starts while another turn of the conversation runs | The turn fails, naming the conversation |
+| The host cannot send the turn's files | The turn keeps nothing, and the step fails |
+| A turn would make the conversation larger than `conversations.max_size` | The turn keeps nothing and fails, naming the limit |
 | A provider writes no conversation file | The turn fails, since the conversation cannot continue |
 
 ## Performance
 
-- **Per turn.** One run of the CLI, as an agent step does today, a few file
-  moves of the conversation on the host, and one compare-and-swap write of
-  the conversation record.
+- **Per turn.** One run of the CLI, as an agent step does today. On the
+  server, an append to `files/` and to `turns.jsonl`, and one
+  compare-and-swap write of `head.json`. On a worker, one download of the
+  conversation's files and one upload of what the turn appended.
 - **When it stops.** Between turns, no process runs. A waiting chat step
-  holds no process and no worker slot, as a human task does.
+  holds no process and no worker slot, as a human task does. Hosts keep
+  nothing between turns.
 - **No polling.** A message resumes the run through the API, as a human task
-  completion does. Nothing reads the conversation record on a tick.
-- **Bytes sent and stored.** Each turn adds its prompt and reply to the
-  step's log. Conversation files stay on their host and are not sent.
-- **Request and SSE paths.** The conversation is read from the step's log
+  completion does. Nothing reads a conversation on a tick.
+- **Bytes sent and stored.** A turn stores what its CLI appended, usually
+  kilobytes to a few megabytes, and one line of `turns.jsonl`. A turn on a
+  worker downloads the whole conversation, at most `conversations.max_size`.
+  The bytes are those that a CLI keeps on its host today, now in the run
+  directory, and retention deletes them with the run.
+- **Request and SSE paths.** The conversation is read from `turns.jsonl`
   when a page asks for it. A turn's end updates node status, which sends the
   existing invalidation on its run's topic.
-- **Hosts.** Each conversation keeps its files and its folder on its host
-  until the root run ends.
 - **Upgrade.** No index change or migration.
 
 ## Compatibility and rollout
 
-- `agent.run` has a closed `with`, so an older binary rejects `chat` and
-  `conversation`. An older binary passes them to a `harness.run` CLI as
-  `--chat` and `--conversation`, which `claude` and `codex` reject as
-  unknown, so the step fails instead of running without them.
+- `agent.run` and `chat.completion` have a closed `with`, so an older
+  binary rejects `chat` and `conversation`.
+- In `harness.run`, an older binary with `with.args` refuses `chat` and
+  `conversation` beside `args` when the DAG loads. Without `args`, an older
+  binary passes them to the CLI as `--chat` and `--conversation`, which
+  `claude` and `codex` reject as unknown, so the step fails instead of
+  running without them.
 - Steps without them keep their behavior. `agent.run` stays stateless for
-  them, and `with.session` keeps its meaning.
-- Undefined `harness.run` keys keep working, with a warning, until a later
-  release refuses them.
+  them, and `with.session` and `with.args` keep their meaning.
 - A worker of an older release does not report conversation support, and
   the coordinator sends DAG-runs with chat or conversation steps only to
   workers that report it.
-- Conversation records are new files with the root DAG-run. Older binaries
-  ignore them. After a downgrade, such runs stay readable, and a retry of
-  one fails validation.
+- Conversations are new directories in the root DAG-run's directory. Older
+  binaries ignore them. After a downgrade, such runs stay readable, and a
+  retry of one fails validation.
 
 Phases:
 
-1. `with.flags` and the deprecation warning.
-2. Chat steps for `claude` and `codex` in `agent.run` and `harness.run`, on
-   the server's host and on workers, with the API, the CLI, and the UI.
-3. Conversations across steps.
-4. Sandbox hosts, in RFC 039.
+1. Chat steps for `chat.completion`, for `claude` in `agent.run` and
+   `harness.run`, and for `codex` in `agent.run`, on the server's host and
+   on workers, with storage, the API, the CLI, and the UI.
+2. Conversations across steps.
+3. Agent-led conversations with `ask_user`.
+4. Changes of a conversation's turns to the workspace, kept for later
+   dispatches on workers.
+5. `codex` in `harness.run`, once Dagu can learn the ID of its new
+   conversation.
+6. Sandbox hosts, in RFC 039.
 
 ## Security
 
@@ -340,11 +506,19 @@ Phases:
   reach today.
 - A message is a prompt. Anyone who can send one can steer the agent with
   the step's tools and connection, so sending needs the permission to run
-  the DAG and is audited. Approvals and rejections are audited too.
+  the DAG and is audited. Ending a conversation is audited too.
 - Whatever influenced the agent stays in its conversation for later turns.
   It never crosses root runs.
+- A conversation step refuses session options, so it cannot continue a
+  conversation of another run by ID. Other steps on a host run as the same
+  user and can read the files during a turn, as today. RFC 039 isolates
+  them.
+- An agent wrote the conversation's files. Dagu never parses them, and
+  `conversations.max_size` bounds them.
 - Replies are untrusted text, shown as plain text.
-- Conversation files on the host are readable only by the host's Dagu user.
+- Conversation files are stored in the run directory, readable only by the
+  server's Dagu user. A worker reaches only the conversations of the run
+  that its lease covers.
 
 ## Verification and acceptance criteria
 
@@ -352,24 +526,38 @@ Phases:
   exits, and a run on a worker releases its slot.
 - A message resumes the step, the agent recalls the earlier turns, and the
   step waits again.
-- An approval ends the step with the outputs of its last turn, and the
-  next step starts. A rejection fails the step with its reason.
-- A message, approval, or rejection during a turn or after the step ended
-  gets `409`.
-- On a worker, a resumed chat step runs on the same worker. With that worker
-  unavailable, a message gets `409` that names it.
+- Ending a chat succeeds the step with the outputs of its last turn, and
+  the next step starts.
+- A chat step with `approval:` waits for approval after its chat ends. A
+  push-back reopens the chat in the same conversation.
+- An `ask_user` step waits only when the agent asks, takes the answer as the
+  next turn, and succeeds after a turn without a question.
+- A message or an end during a turn or after the conversation ended gets
+  `409`.
+- On workers, a chat step's next turn runs on another worker after the
+  first one is gone, and the agent recalls the earlier turns.
+- A turn whose host is killed keeps nothing, and a retry runs it from the
+  head on another host.
+- After a turn, no file of the conversation is left in the CLI's directory
+  on the host, `~/.claude` included for `harness.run`.
 - A step that names the conversation of a finished chat step recalls the
-  discussion.
+  discussion, also when one step is `agent.run` and the other `harness.run`.
+- A `chat.completion` chat step answers a message with its earlier messages
+  in context, and a later `chat.completion` step that depends on it
+  inherits the whole discussion.
 - Two root runs that both name `main` share no conversation.
 - Two steps of one conversation that could run at once fail validation, and
   so do two with different providers.
 - A retry after a failed turn sees the conversation and files of the failed
   attempt.
-- `with.session`, `--resume`, `fallback`, or `output_schema` where refused
-  fails validation.
-- A `harness.run` step with `flags` passes them as written. An undefined key
-  still becomes a flag, and `dagu validate` warns.
-- Prompts and replies are masked in the API, and reading them needs the
+- A turn that would pass `conversations.max_size` fails and keeps nothing.
+- Deleting a root DAG-run deletes its conversations.
+- `with.conversation` in a `chat.completion` step fails validation.
+- `with.session`, `fallback`, `output_schema`, or `--resume` in
+  `with.args` or as a key, where refused, fails validation. `-r` fails with
+  an error that asks for the long form.
+- A `harness.run` chat step passes its `with.args` on every turn.
+- Prompts and replies are stored masked, and reading them needs the
   permission to read logs.
 
 ## Alternatives considered
@@ -384,18 +572,34 @@ Phases:
 - **Messages to a conversation from outside any step.** Each message would
   run in a child DAG-run with the settings of some earlier step, turns would
   need a queue, and the workflow would not know when the person is done.
-- **An `ask_person` tool.** In a chat step every turn already ends with the
-  person.
+- **Build the chat on the approval gate's push-back.** A push-back judges a
+  result and runs the step again from `Not Started`, as a revision. A
+  message is the next utterance of a conversation that goes on. The two
+  compose instead.
+- **Approve and reject in a chat step.** Ending a conversation is not a
+  judgment of its result. A step that needs one adds `approval:`.
 - **Let the agent wait for a person inside a turn.** The agent's process
   must stay alive, which holds a slot or VM while nobody answers and ends
   with the run's process.
-- **Save the conversation and the files on the server after every turn.**
-  A conversation would survive the loss of its host, and a retry could roll
-  back. Every turn would upload its changes, and the server would keep a
-  copy of each workspace. It can come later if hosts are lost often enough.
+- **Keep a conversation on the host of its first turn.** No transfer per
+  turn, but every later turn must go back to that host. A worker that is
+  replaced, scaled down, or offline while a person thinks loses the
+  conversation, and workers would keep state between dispatches, which they
+  do not today.
+- **Keep the files in the CLI's own directory.** They would outlive the run,
+  mix with the user's own sessions, and stay on one host.
+- **Copy the workspace to the server after every turn.** Workspaces hold
+  dependencies and build output. The diff of the agent's changes is the part
+  to keep, in the fourth phase.
 - **Store messages in Dagu and replay them.** CLIs keep state that a replay
   of messages cannot rebuild, such as tool results and compaction. The
   provider's own files are the unit to keep.
+- **Named conversations for `chat.completion`.** Its dependents already
+  inherit its messages, and a name would be a second way to say the same
+  thing.
+- **Show the conversation from the provider's files.** Their format belongs
+  to the CLI and changes with it, and an agent wrote them. `turns.jsonl`
+  holds what Dagu sent and received.
 - **Make `ir.AgentSession` span steps.** It is the state of one step's live
   managed session. Spanning steps would copy one session's state into many
   nodes.
@@ -404,20 +608,26 @@ Phases:
 
 - An agent step can wait for a person, which agents and workflows must
   expect.
-- Dagu must know where each provider keeps its conversations. A CLI update
-  that moves them breaks continuation until the adapter follows. Adapters
+- Dagu must know where each provider keeps its conversations and which
+  options change that. A CLI update that moves them or adds such an option
+  breaks continuation or its refusal until the adapter follows. Adapters
   pin CLI versions (Spec 093).
-- A conversation lives on one host until its root run ends. When the host is
-  lost, the conversation is lost.
-- DAGs that pass flags as `harness.run` keys must move them to `flags`
-  before a later release refuses them.
+- The server stores the conversations of its runs until retention deletes
+  the runs.
+- A turn on a worker moves its conversation over the network: whole on the
+  way in, and what it appended on the way out.
 
 ## Open questions
 
-1. Structured output for a chat step: a final turn under `output_schema`
-   when the person approves.
-2. Interrupting a turn that runs.
-3. Conversations that span root runs, for long-lived agents.
-4. More providers, ACP agents, and managed OpenCode.
-5. Keeping a conversation when its host is lost.
-6. The release that refuses undefined `harness.run` keys.
+1. How Dagu learns the ID of a new `codex` conversation in `harness.run`,
+   where `CODEX_HOME` is shared with other runs and `with.args` can change
+   the CLI's output.
+2. What a workspace diff of the fourth phase holds: untracked and binary
+   files, and a size limit.
+3. A cache of conversation files on workers, so that a turn on the host of
+   the last turn skips the download.
+4. Structured output for a chat step: a final turn under `output_schema`
+   when the person ends the chat.
+5. Interrupting a turn that runs.
+6. Conversations that span root runs, for long-lived agents.
+7. More providers, ACP agents, and managed OpenCode.

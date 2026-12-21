@@ -153,7 +153,7 @@ func TestCLIStepsCanTakeLLMConnection(t *testing.T) {
 	}
 }
 
-// A project's base config gives llm.connection to the CLI steps of each DAG,
+// A namespace's base config gives llm.connection to the CLI steps of each DAG,
 // as it does to its chat steps (Spec 093 "Keys").
 func TestCLIStepsCanTakeBaseConfigLLMConnection(t *testing.T) {
 	t.Parallel()

@@ -654,14 +654,14 @@ steps:
 Scope fields:
 
 - `scope` - state scope: `dag` (default), `root_dag`, `global`, or `custom`
-- `namespace` - namespace override. For `custom` scope, this is required.
+- `store` - name of the store that holds the key. For `custom` scope, this is required. `namespace` is its deprecated name; set one, not both.
 
-Default namespaces:
+Default stores:
 
 - `dag` - current DAG name
 - `root_dag` - root DAG name for nested DAG runs
 - `global` - `_`
-- `custom` - no default; set `namespace`
+- `custom` - no default; set `store`
 
 Operation fields:
 
@@ -671,7 +671,7 @@ Operation fields:
 - `state.list`: optional `prefix`, `limit`, `include_values`
 - `state.diff`: `key`, `value`, optional `expected_version`, `update`
 
-All state actions write JSON to stdout. Common output fields include `operation`, `scope`, `namespace`, and key or prefix information.
+All state actions write JSON to stdout. Common output fields include `operation`, `scope`, `store`, and key or prefix information. `namespace` repeats `store` for steps that read the deprecated name.
 
 - `state.get` returns `found`, and when found, `value`, `version`, and `hash`. If not found and `default` is set, `value` contains the default.
 - `state.set` returns `version`, `hash`, and `created`.
@@ -2613,7 +2613,7 @@ After a change in behavior, `dagu test --update [<test file, DAG file, DAG name,
 
 ### dagu validate
 
-Validate DAG YAML without executing, for local checks: `dagu validate <DAG file, DAG name, or directory>...`. A directory selects its DAG files by DAG discovery, as the server does: `.yaml` and `.yml` files other than test files (`*.test.yaml`, `*.test.yml`) and the project's base config, only at the top unless `dag_discovery.recursive` is on. It then also validates the child DAG files that those call by a fixed name that resolves to a file, wherever they lie; other children are left to the run. A file argument is validated wherever it lies, without its children. A test file argument exits 2 and validates nothing. Every file is validated even after one fails, and each finding prints one line with its file: `ERROR  <file>: <error>` for each error, such as `Step "backup": unknown field "depnds". Did you mean "depends"?`, and `WARN   <file>: <warning>` for each warning, such as `Step "fetch": command is deprecated. Use run.` The exit status is 1 when any file is invalid, or 2 when the arguments are, such as a directory with no DAG file. A valid DAG prints nothing, or only its warnings; `-v` adds `NOTE` lines such as `build -> deploy is inferred from steps[1].run.`, and `--show-unresolved` adds the references that only a run can resolve. With more than one file validated, the last line counts them, such as `DAGs: 3 valid, 1 invalid, 1 with warnings`. A directory argument that is `paths.a2a_dir` (default `<dags_dir>/a2a`), or a file directly in it, validates A2A publishing files instead of DAGs: strict YAML with `dag`, `name`, `description`, `tags`, `text_param`, and `retired`; a file name that is a valid agent ID (`^[A-Za-z0-9_-]+$`, at most 64 characters, `.yaml`); a DAG that exists and is valid; a `text_param` that names one of its parameters; and no other file that publishes the same DAG, retired ones included. A file directly in that directory that is not a `.yaml` publishing file, such as `notes.txt`, is an argument error: the command exits 2 and validates and reports nothing, including any valid publishing file named alongside it. A file directly in that directory is checked as a publishing file even when its name ends in `.test.yaml`, so the test-file refusal (exit 2) does not apply to it. Example, with the default directory: `dagu validate <dags_dir>/a2a`. In CI, `dagu test workflows/` already checks every DAG, with or without a test file.
+Validate DAG YAML without executing, for local checks: `dagu validate <DAG file, DAG name, or directory>...`. A directory selects its DAG files by DAG discovery, as the server does: `.yaml` and `.yml` files other than test files (`*.test.yaml`, `*.test.yml`) and the project's base config, only at the top unless `dag_discovery.recursive` is on. It then also validates the child DAG files that those call by a fixed name that resolves to a file, wherever they lie; other children are left to the run. A file argument is validated wherever it lies, without its children. A test file argument exits 2 and validates nothing. Every file is validated even after one fails, and each finding prints one line with its file: `ERROR  <file>: <error>` for each error, such as `Step "backup": unknown field "depnds". Did you mean "depends"?`, and `WARN   <file>: <warning>` for each warning, such as `Step "fetch": command is deprecated. Use run.` The exit status is 1 when any file is invalid, or 2 when the arguments are, such as a directory with no DAG file. A valid DAG prints nothing, or only its warnings; `-v` adds `NOTE` lines such as `build -> deploy is inferred from steps[1].run.`, and `--show-unresolved` adds the references that only a run can resolve. With more than one file validated, the last line counts them, such as `DAGs: 3 valid, 1 invalid, 1 with warnings`. A directory argument that is `paths.a2a_dir` (default `<dags_dir>/a2a`), or a file directly in it, validates A2A publishing files instead of DAGs: strict YAML with `dag`, `name`, `description`, `tags`, `text_param`, `text_output`, `retired`, and `stream_progress`; a file name that is a valid agent ID (`^[A-Za-z0-9_-]+$`, at most 64 characters, `.yaml`); a DAG that exists and is valid; a `text_param` that names one of its parameters; a `text_output` that names its only output, which is a string; and no other file that publishes the same DAG, retired ones included. A file directly in that directory that is not a `.yaml` publishing file, such as `notes.txt`, is an argument error: the command exits 2 and validates and reports nothing, including any valid publishing file named alongside it. A file directly in that directory is checked as a publishing file even when its name ends in `.test.yaml`, so the test-file refusal (exit 2) does not apply to it. Example, with the default directory: `dagu validate <dags_dir>/a2a`. In CI, `dagu test workflows/` already checks every DAG, with or without a test file.
 
 ### dagu status
 
@@ -3089,7 +3089,7 @@ Run and step metadata:
 | `${context.trigger.type}` | Run trigger type when trigger metadata is available |
 | `${context.trigger.actor}` | Trigger actor when trigger metadata includes one |
 | `${context.a2a.context_id}` | `contextId` of the A2A task of a run an A2A client started: the one the client sent, else the run ID; also `DAGU_A2A_CONTEXT_ID`. The client chooses it, so read `"$DAGU_A2A_CONTEXT_ID"` in shell |
-| `${context.a2a.context_key}` | Stable, storage-safe correlation key for the authenticated A2A subject, project, agent and effective context ID. Use it as a `state.*` custom namespace; absent outside authenticated A2A runs with a recorded key. Not an authorization credential |
+| `${context.a2a.context_key}` | Stable, storage-safe correlation key for the authenticated A2A subject, project, agent and effective context ID. Use it as the `store` of a `state.*` step with custom scope; absent outside authenticated A2A runs with a recorded key. Not an authorization credential |
 
 Path metadata:
 
@@ -3979,6 +3979,7 @@ Setting `DAGU_HOME` or `DAGU_DAGS_DIR` only points a local CLI at the server's f
 | List or read nodes and inventories | `dagu_read` (`nodes`, `node`, `inventories`) | `GET /nodes`, `GET /nodes/{name}`, `GET /inventories` | nodes: `dagu nodes list`, `show`; inventories: `dagu nodes export` prints them with their nodes |
 | Forget an offline worker node (admin; ask first) | not supported | `DELETE /nodes/{name}` | `dagu nodes forget` |
 | Add a worker on another host (admin) | `dagu_execute` `add_worker`: first without `address` for readiness, then with `address` | `GET /workers/join-readiness`, then `POST /workers/invites` | not supported; `dagu worker invite` runs on a host with the coordinator's peer token |
+| Upgrade Dagu to the latest release (admin; ask first; a binary install run by its installer's service, with `allow_web_upgrade` on) | `dagu_read` (`upgrade`) for the versions and why it cannot, then `dagu_execute` `upgrade`; Dagu restarts and the MCP session ends; runs keep running unless `restartStopsRuns` is true, so say so first | `GET /system/upgrade`, then `POST /system/upgrade` | not supported (`dagu upgrade` runs on the server host, then restart Dagu) |
 | List or delete worker invites (admin; ask before deleting) | not supported | `GET /workers/invites`, `DELETE /workers/invites/{id}` | no |
 | Remove a worker that joined with an invite (admin; ask first) | not supported | `POST /workers/removals` `{"workerId": "<worker ID>", "certificateId": "<certificate ID>", "runs": "finish"}` (`runs`: `finish` or `stop`) | no |
 | List or manage API keys and service accounts (builtin auth; admin, or with projects on a project `manager` for accounts and own user keys scoped only to projects they manage; no management role answers 403; out-of-scope IDs answer 404 and lists omit them; ask before delete, disable, or expiry changes) | not supported | `GET`/`POST /api-keys` and `GET`/`PATCH`/`DELETE /api-keys/{keyId}` (every key the caller manages, both kinds), `GET`/`POST /service-accounts`, `GET`/`PATCH`/`DELETE /service-accounts/{id}`, `POST /service-accounts/{id}/keys`, `PATCH`/`DELETE /service-accounts/{id}/keys/{keyId}` | no |
@@ -4028,6 +4029,7 @@ Publishing file fields:
 | `name`, `description` | Shown to callers. Default to the DAG's. |
 | `tags` | List of strings shown to callers. |
 | `text_param` | The declared param a plain-text message fills. |
+| `text_output` | The DAG's only output, published as one `text/plain` part of the `outputs` artifact instead of a JSON data part. Its step must declare it as a string: an `outputs` entry of type `string` or of no type, or a `type: string` property of `output_schema`. The file is invalid when the name is unknown, the output is not such a string, or the DAG declares other outputs. |
 | `retired` | `true` refuses new messages and hides the card and catalog entry. Existing tasks stay readable with direct `GetTask` by the original caller with workspace access, but `a2a.get_task` fails because it reads the card first. |
 | `stream_progress` | `true` lets `SendStreamingMessage` streams carry filtered ACP tool progress (kind and status only). Default `false`. |
 

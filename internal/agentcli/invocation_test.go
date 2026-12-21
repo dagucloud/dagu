@@ -133,8 +133,8 @@ func TestArgOptions(t *testing.T) {
 
 	claude, err := Provider{Name: "claude", CLI: registry["claude"]}.HarnessMCP()
 	require.NoError(t, err)
-	assert.Equal(t, []string{"--allowed-tools", "-d", "--"}, claude.RefusedArgs([]string{"--allowed-tools=Bash", "-d", "--verbose", "--"}))
-	assert.Equal(t, []string{"--"}, (&MCPHarness{}).RefusedArgs([]string{"-d", "--"}))
+	assert.Equal(t, []string{"--allowed-tools", "-d", "--"}, claude.Refused.Args([]string{"--allowed-tools=Bash", "-d", "--verbose", "--"}))
+	assert.Equal(t, []string{"--"}, Refusal(nil).Args([]string{"-d", "--"}))
 
 	codexCLI := registry["codex"].Harness
 	assert.ErrorContains(t, codexCLI.WorkDirArgsError([]string{"--json", "--cd=/tmp"}), "args cannot hold --cd")

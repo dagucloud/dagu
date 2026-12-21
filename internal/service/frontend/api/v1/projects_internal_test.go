@@ -13,8 +13,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/project"
-	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -31,10 +31,10 @@ type stubDeleteLifecycle struct {
 	results []deleteResult
 }
 
-func (l *stubDeleteLifecycle) Delete(context.Context, string, sync.Locker) (project.Project, []auth.ServiceAccount, error) {
+func (l *stubDeleteLifecycle) Delete(context.Context, string, sync.Locker) (namespace.Namespace, []auth.ServiceAccount, error) {
 	next := l.results[0]
 	l.results = l.results[1:]
-	return project.Project{ID: "p1", Name: "payments"}, next.accounts, next.err
+	return namespace.Namespace{ID: "p1", Name: "payments"}, next.accounts, next.err
 }
 
 // A project delete that fails after it deleted an account audits that
@@ -45,12 +45,12 @@ func TestDeleteProjectAuditsAccountsOfFailedDelete(t *testing.T) {
 	first := auth.ServiceAccount{ID: "sa-first", Name: "first-bot"}
 	second := auth.ServiceAccount{ID: "sa-second", Name: "second-bot"}
 	store := &restAuditStore{}
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{NamespacesEnabled: true}
 	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: true}
 	a := &API{
 		auditService:  audit.New(store),
 		config:        cfg,
-		projectAccess: &projectaccess.Checker{},
+		projectAccess: &namespaceaccess.Checker{},
 		projectLifecycle: &stubDeleteLifecycle{results: []deleteResult{
 			{accounts: []auth.ServiceAccount{first}, err: errors.New("keys not deleted")},
 			{accounts: []auth.ServiceAccount{second}},

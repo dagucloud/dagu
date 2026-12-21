@@ -81,34 +81,39 @@ steps:
 	require.Equal(t, dag.Steps[0].LLM.Skills, recorder.dispatched[0].Skills)
 }
 
+// The deadline that the server set when it read the request is lifted while
+// the handler runs, and the answer gets the whole timeout from the moment
+// the handler returns.
 func TestExecuteDAGSyncWriteDeadlineStartsWithResponse(t *testing.T) {
 	t.Parallel()
 
-	const timeout = 25 * time.Millisecond
+	const timeout = time.Minute
+	w := &writeDeadlineRecorder{ResponseWriter: httptest.NewRecorder(), deadline: time.Now()}
+	var returned time.Time
 	handler := resetSyncWriteDeadline(timeout)(
 		func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
-			time.Sleep(2 * timeout)
+			require.True(t, w.deadline.IsZero(), "the handler runs without a write deadline")
+			returned = time.Now()
 			return nil, nil
 		},
 		"ExecuteDAGSync",
 	)
-	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, err := handler(r.Context(), w, r, nil); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	server.Config.WriteTimeout = timeout
-	server.Start()
-	t.Cleanup(server.Close)
 
-	resp, err := server.Client().Get(server.URL)
+	_, err := handler(context.Background(), w, httptest.NewRequest(http.MethodPost, "/", nil), nil)
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		require.NoError(t, resp.Body.Close())
-	})
-	require.Equal(t, http.StatusNoContent, resp.StatusCode)
+	require.WithinRange(t, w.deadline, returned.Add(timeout), time.Now().Add(timeout))
+}
+
+// writeDeadlineRecorder holds the write deadline that an
+// http.ResponseController sets, in place of a server connection.
+type writeDeadlineRecorder struct {
+	http.ResponseWriter
+	deadline time.Time
+}
+
+func (w *writeDeadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+	w.deadline = deadline
+	return nil
 }
 
 func TestWaitForLocalDAGStartReturnsNilWhenStarterProcessStillAlive(t *testing.T) {

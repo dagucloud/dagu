@@ -138,7 +138,7 @@ func (n *Node) stepNodes(ctx context.Context) ([]executor.NodeRun, error) {
 }
 
 // recordedNodes returns the nodes an earlier attempt of a step recorded, each
-// with its child run, as the project holds them now. A node whose child run
+// with its child run, as the namespace holds them now. A node whose child run
 // succeeded keeps its result. Any other node is removed when it has left the
 // inventory, and disabled when it is disabled now. A node added since is not
 // added. The step fails when no node can run or keep its result.

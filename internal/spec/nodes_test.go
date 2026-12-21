@@ -180,7 +180,7 @@ func TestNodeRequired(t *testing.T) {
 	}
 }
 
-// Until RFC 003 ships, inventories belong to the installation's one project,
+// Until RFC 003 ships, inventories belong to the installation's one namespace,
 // so a DAG in a workspace cannot target nodes.
 func TestNodesInWorkspace(t *testing.T) {
 	t.Parallel()

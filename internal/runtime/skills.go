@@ -12,7 +12,7 @@ import (
 )
 
 // ReadStepSkills reads each skill of entries, for the step stepName, from the
-// skills directory of the run's project as it is now (Spec 090, "Skill
+// skills directory of the run's namespace as it is now (Spec 090, "Skill
 // list"). A run on a worker reads them from its source of skill files. A
 // skill that is gone or refused, and skills above the limits of a step, are
 // an error that names the skill.

@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 )
 
 // A project that is not registered is not found, while a registered one
@@ -25,21 +25,21 @@ func TestWebhookProjectsGet(t *testing.T) {
 
 	ctx := context.Background()
 	root := t.TempDir()
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{NamespacesEnabled: true}
 	cfg.Paths.DataDir = filepath.Join(root, "data")
-	cfg.Paths.ProjectsDir = filepath.Join(root, "projects")
-	registry := projectregistry.New(cfg.Paths.DataDir)
-	_, err := registry.Create(ctx, project.CreateInput{Name: "weather"})
+	cfg.Paths.NamespacesDir = filepath.Join(root, "projects")
+	registry := namespaceregistry.New(cfg.Paths.DataDir)
+	_, err := registry.Create(ctx, namespace.CreateInput{Name: "weather"})
 	require.NoError(t, err)
 	server := persisfile.NewServerStores(cfg)
 	// The cache never runs, so it opens no project.
-	cache := persisfile.NewProjectStoreCache(registry, nil, nil, server.ProjectReleases)
+	cache := persisfile.NewNamespaceStoreCache(registry, nil, nil, server.NamespaceReleases)
 	projects := NewWebhookProjects(cfg, server, registry, cache)
 
 	_, err = projects.Get(ctx, "nowhere")
-	assert.ErrorIs(t, err, project.ErrNotFound)
+	assert.ErrorIs(t, err, namespace.ErrNotFound)
 
 	_, err = projects.Get(ctx, "Weather")
 	require.Error(t, err)
-	assert.NotErrorIs(t, err, project.ErrNotFound)
+	assert.NotErrorIs(t, err, namespace.ErrNotFound)
 }

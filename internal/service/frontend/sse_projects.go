@@ -19,9 +19,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/sse"
 )
@@ -299,7 +299,7 @@ func (srv *Server) recheckStream(ctx context.Context) error {
 	_, _, err = srv.apiV1.InProject(authmodel.WithUser(ctx, user), name, false)
 	if apiErr, ok := errors.AsType[*apiv1.Error](err); ok && apiErr.HTTPStatus == http.StatusNotFound {
 		if name == "" {
-			name = project.DefaultName
+			name = namespace.DefaultName
 		}
 		return fmt.Errorf("access to project %q ended: it was revoked, or the project was deleted; ask an administrator for a grant, or sign in with an account that has one", name)
 	}
@@ -310,10 +310,10 @@ func (srv *Server) recheckStream(ctx context.Context) error {
 // than the default one while a stream serves topics of it.
 type projectStreams struct {
 	srv    *Server
-	stores *persisfile.ProjectStoreCache
+	stores *persisfile.NamespaceStoreCache
 	// wikiDir returns the directory of a project's wiki pages, or is nil
 	// when the server serves no wiki.
-	wikiDir func(context.Context, project.Project) (string, error)
+	wikiDir func(context.Context, namespace.Namespace) (string, error)
 
 	mu      sync.Mutex
 	watches map[string]*projectWatch
@@ -321,7 +321,7 @@ type projectStreams struct {
 
 // projectWatch is the watch of one project's wakes.
 type projectWatch struct {
-	project project.Project
+	project namespace.Namespace
 	end     func(error)
 
 	// mu is held while the watch starts, so halt waits for a start and then
@@ -341,7 +341,7 @@ func (w *projectWatch) halt() {
 	}
 }
 
-func newProjectStreams(srv *Server, stores *persisfile.ProjectStoreCache, wikiDir func(context.Context, project.Project) (string, error)) *projectStreams {
+func newProjectStreams(srv *Server, stores *persisfile.NamespaceStoreCache, wikiDir func(context.Context, namespace.Namespace) (string, error)) *projectStreams {
 	return &projectStreams{
 		srv:     srv,
 		stores:  stores,
@@ -483,7 +483,7 @@ func (p *projectStreams) inPlaceScopes() []string {
 
 // openAppStream opens the stream of the file changes of proj, or returns nil
 // when the server watches no files.
-func (p *projectStreams) openAppStream(ctx context.Context, proj project.Project, stores *persisfile.ProjectStores) (*sse.AppStreamService, error) {
+func (p *projectStreams) openAppStream(ctx context.Context, proj namespace.Namespace, stores *persisfile.NamespaceStores) (*sse.AppStreamService, error) {
 	if p.srv.appStream == nil {
 		return nil, nil
 	}
@@ -498,7 +498,7 @@ func (p *projectStreams) openAppStream(ctx context.Context, proj project.Project
 		}
 		paths.WikiDir = dir
 	}
-	stream, err := p.srv.appStream.ForProject(sse.AppStreamConfig{Paths: paths, Project: stores.Paths})
+	stream, err := p.srv.appStream.ForNamespace(sse.AppStreamConfig{Paths: paths, Project: stores.Paths})
 	if err != nil {
 		logger.Warn(ctx, "Failed to watch a project's files for live updates", tag.Name(proj.Name), tag.Error(err))
 		return nil, err
@@ -509,7 +509,7 @@ func (p *projectStreams) openAppStream(ctx context.Context, proj project.Project
 // openSources opens the stream of the file changes of proj and the reader
 // of its run events. Each is nil while the server watches no files or
 // records no events. The error says which cannot be read.
-func (p *projectStreams) openSources(ctx context.Context, proj project.Project, stores *persisfile.ProjectStores) (*sse.AppStreamService, *fileeventstore.Store, error) {
+func (p *projectStreams) openSources(ctx context.Context, proj namespace.Namespace, stores *persisfile.NamespaceStores) (*sse.AppStreamService, *fileeventstore.Store, error) {
 	stream, err := p.openAppStream(ctx, proj, stores)
 	if err != nil {
 		return nil, nil, fmt.Errorf("its files cannot be watched (%v)", err)
@@ -532,7 +532,7 @@ func (p *projectStreams) openSources(ctx context.Context, proj project.Project, 
 // tells the project's API of the runs they change, until ctx ends. The
 // returned stop, called once ctx ended, tells the API that the events are no
 // longer read: the next watch reads only the events after its start.
-func (p *projectStreams) startRunEventWakes(ctx context.Context, proj project.Project, stores *persisfile.ProjectStores, events *fileeventstore.Store) (stop func()) {
+func (p *projectStreams) startRunEventWakes(ctx context.Context, proj namespace.Namespace, stores *persisfile.NamespaceStores, events *fileeventstore.Store) (stop func()) {
 	var changed sse.DAGRunsChanged
 	stop = func() {}
 	if api, ok := p.srv.projectAPIs.get(proj); ok {
@@ -574,7 +574,7 @@ func (f *runEventFeed) stop() {
 
 // changed ends the topics of each watched project whose stores the cache no
 // longer holds: the project was deleted, or its stores closed.
-func (p *projectStreams) changed(projects []project.Project) {
+func (p *projectStreams) changed(projects []namespace.Namespace) {
 	p.mu.Lock()
 	ended := make(map[string]*projectWatch)
 	for id, watch := range p.watches {
@@ -603,7 +603,7 @@ func (p *projectStreams) changed(projects []project.Project) {
 
 // closedError is the error that closes the topics of a project whose stores
 // are not open, in the words the API answers a request with.
-func (p *projectStreams) closedError(id string, proj project.Project, registered bool) error {
+func (p *projectStreams) closedError(id string, proj namespace.Namespace, registered bool) error {
 	name := proj.Name
 	if name == "" {
 		name = id
@@ -615,16 +615,16 @@ func (p *projectStreams) closedError(id string, proj project.Project, registered
 }
 
 // project returns the registered project with the ID id.
-func (p *projectStreams) project(id string) (project.Project, bool) {
-	projects, _ := p.stores.Projects()
+func (p *projectStreams) project(id string) (namespace.Namespace, bool) {
+	projects, _ := p.stores.Namespaces()
 	return findProject(projects, id)
 }
 
-func findProject(projects []project.Project, id string) (project.Project, bool) {
+func findProject(projects []namespace.Namespace, id string) (namespace.Namespace, bool) {
 	for _, proj := range projects {
 		if strings.EqualFold(proj.ID, id) {
 			return proj, true
 		}
 	}
-	return project.Project{}, false
+	return namespace.Namespace{}, false
 }

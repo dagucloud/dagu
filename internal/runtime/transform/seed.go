@@ -121,6 +121,7 @@ func skippedNodeState(source *ir.Node) runtime.NodeState {
 	state.ApprovalIteration = source.ApprovalIteration
 	state.PushBackInputs = cloneStringMap(source.PushBackInputs)
 	state.PushBackHistory = dagrun.ClonePushBackHistory(source.PushBackHistory)
+	state.Chat = source.Chat.Clone()
 	return state
 }
 

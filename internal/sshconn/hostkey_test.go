@@ -33,7 +33,7 @@ const (
 	testPassword = "secret"
 )
 
-// trustedKeys holds the keys trusted for each node, as a project's host key
+// trustedKeys holds the keys trusted for each node, as a namespace's host key
 // store would.
 type trustedKeys map[string]gossh.PublicKey
 

@@ -154,11 +154,11 @@ steps:
 			name: "RejectCamelCaseInlineField",
 			spec: `
 params:
-  - name: project_name
+  - name: namespace_name
     type: string
     minLength: 3
 steps:
-  - run: echo "${project_name}"
+  - run: echo "${namespace_name}"
 `,
 			wantErr: "params",
 		},
@@ -166,7 +166,7 @@ steps:
 			name: "RejectLegacyNestedMapInlineEntry",
 			spec: `
 params:
-  - project_name:
+  - namespace_name:
       type: string
       default: demo
 steps:
@@ -1005,12 +1005,46 @@ steps:
 			wantErr: "did not validate",
 		},
 		{
-			name: "RejectStateCustomScopeMissingNamespace",
+			name: "RejectStateCustomScopeMissingStore",
 			spec: `
 steps:
   - action: state.get
     with:
       scope: custom
+      key: cursor
+`,
+			wantErr: "did not validate",
+		},
+		{
+			name: "StateCustomScopeStore",
+			spec: `
+steps:
+  - action: state.get
+    with:
+      scope: custom
+      store: orders
+      key: cursor
+`,
+		},
+		{
+			name: "StateCustomScopeDeprecatedNamespace",
+			spec: `
+steps:
+  - action: state.get
+    with:
+      scope: custom
+      namespace: orders
+      key: cursor
+`,
+		},
+		{
+			name: "RejectStateStoreAndNamespace",
+			spec: `
+steps:
+  - action: state.get
+    with:
+      store: orders
+      namespace: orders
       key: cursor
 `,
 			wantErr: "did not validate",
@@ -2078,6 +2112,106 @@ steps:
 	err := resolved.Validate(doc)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "steps")
+}
+
+func TestDAGSchemaStepFailOn(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveDAGSchema(t)
+
+	tests := []struct {
+		name  string
+		spec  string
+		valid bool
+	}{
+		{
+			name: "Command",
+			spec: `
+steps:
+  - run: echo hi
+    fail_on:
+      exit_code: 0
+      output: ["re:^ERROR"]
+`,
+			valid: true,
+		},
+		{
+			name: "NonZeroExitCode",
+			spec: `
+steps:
+  - run: echo hi
+    fail_on:
+      exit_code: 1
+`,
+		},
+		{
+			name: "ParallelExitCode",
+			spec: `
+steps:
+  - action: dag.run
+    with:
+      dag: child
+    parallel:
+      items: [a]
+    fail_on:
+      exit_code: 0
+`,
+			valid: true,
+		},
+		{
+			name: "ParallelOutput",
+			spec: `
+steps:
+  - action: dag.run
+    with:
+      dag: child
+    parallel:
+      items: [a]
+    fail_on:
+      output: failed
+`,
+		},
+		{
+			name: "ForeachOutput",
+			spec: `
+type: graph
+steps:
+  - id: each
+    foreach:
+      items: [a]
+      steps:
+        - id: show
+          run: echo ok
+    fail_on:
+      output: failed
+`,
+		},
+		{
+			name: "HumanTask",
+			spec: `
+steps:
+  - id: review
+    action: human.task
+    fail_on:
+      exit_code: 0
+    with:
+      prompt: Review
+`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := resolved.Validate(mustParseYAMLDocument(t, tt.spec))
+			if tt.valid {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+		})
+	}
 }
 
 func TestDAGSchemaStepWithFieldAndConfigAlias(t *testing.T) {

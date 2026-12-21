@@ -677,8 +677,9 @@ Rules:
   reads each row once more.
 - At each heartbeat of a stream, every 10 seconds by default, the server
   authenticates the stream's credentials again and checks the caller's
-  access to the stream's project. The first snapshots of a stream that
-  took longer than a heartbeat to read are checked so before any is sent.
+  access to the stream's project. The heartbeats sent while the first
+  snapshots are read check nothing, so first snapshots that took longer
+  than a heartbeat to read are checked so before any is sent.
   - When the caller lost that access, no snapshot that the check held back
     is sent, and each project topic ends with a `topic_error` event, code
     `invalid_project`, whose message says that access ended and how to
@@ -839,15 +840,15 @@ projects/day-ahead   day-ahead DAG ──dag.run──┘
   `dagu retry`, or `dagu stop`, reads and changes that library DAG's runs
   in the addressed project. Given a name, it addresses the project's DAG.
 - DAG state (Spec 068) keeps the meaning of each scope within the project.
-  A library DAG's name namespaces its state apart from a project DAG of the
+  A library DAG's name keeps its state apart from a project DAG of the
   same name:
 
-  | Scope | Namespaced by | Kept in |
+  | Scope | Store named by | Kept in |
   | --- | --- | --- |
   | `dag` | the DAG of the step | the library directories when that DAG is a library DAG, else the project's state |
   | `root_dag` | the DAG of the root run | the library directories when that DAG is a library DAG, else the project's state |
-  | `global` | `with.namespace` | the project's state |
-  | `custom` | `with.namespace` | the project's state |
+  | `global` | `with.store` | the project's state |
+  | `custom` | `with.store` | the project's state |
 
   So a library DAG that `dag.run` starts shares `root_dag`, `global`, and
   `custom` state with its caller, and keeps its `dag` state apart from a

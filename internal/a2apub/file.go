@@ -32,6 +32,7 @@ type fields struct {
 	Description    string   `yaml:"description"`
 	Tags           []string `yaml:"tags"`
 	TextParam      string   `yaml:"text_param"`
+	TextOutput     string   `yaml:"text_output"`
 	Retired        bool     `yaml:"retired"`
 	StreamProgress bool     `yaml:"stream_progress"`
 }
@@ -85,7 +86,7 @@ func checkTypes(data []byte) error {
 	if err := yaml.Unmarshal(data, &raw); err != nil {
 		return err
 	}
-	for _, key := range []string{"dag", "name", "description", "text_param"} {
+	for _, key := range []string{"dag", "name", "description", "text_param", "text_output"} {
 		if v, ok := raw[key]; ok && v != nil {
 			if _, isString := v.(string); !isString {
 				return fmt.Errorf("%s must be a string", key)

@@ -14,9 +14,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 )
@@ -27,8 +27,8 @@ import (
 type webhookProjects struct {
 	cfg      *config.Config
 	server   *persisfile.ServerStores
-	registry project.Registry
-	cache    *persisfile.ProjectStoreCache
+	registry namespace.Registry
+	cache    *persisfile.NamespaceStoreCache
 
 	mu sync.Mutex
 	// open holds each project's target by project ID, with the stores it
@@ -37,7 +37,7 @@ type webhookProjects struct {
 }
 
 type webhookProject struct {
-	stores *persisfile.ProjectStores
+	stores *persisfile.NamespaceStores
 	target *apiv1.WebhookProject
 }
 
@@ -46,8 +46,8 @@ type webhookProject struct {
 func NewWebhookProjects(
 	cfg *config.Config,
 	server *persisfile.ServerStores,
-	registry project.Registry,
-	cache *persisfile.ProjectStoreCache,
+	registry namespace.Registry,
+	cache *persisfile.NamespaceStoreCache,
 ) apiv1.WebhookProjects {
 	return &webhookProjects{
 		cfg:      cfg,
@@ -95,7 +95,7 @@ func (w *webhookProjects) Library(ctx context.Context, path string) (bool, error
 
 // target returns the webhook target of p, built once for each opening of
 // p's stores.
-func (w *webhookProjects) target(ctx context.Context, p project.Project) (*apiv1.WebhookProject, error) {
+func (w *webhookProjects) target(ctx context.Context, p namespace.Namespace) (*apiv1.WebhookProject, error) {
 	stores, ok := w.cache.Get(p.ID)
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -126,7 +126,7 @@ func (w *webhookProjects) target(ctx context.Context, p project.Project) (*apiv1
 		DAGRepository:    stores.DAGRepository,
 		DAGRunRepository: stores.DAGRunRepository,
 		DAGRunManager: runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, w.cfg,
-			runtime.WithManagerProject(p.Name)),
+			runtime.WithManagerNamespace(p.Name)),
 		QueueStore:       stores.QueueStore,
 		ProfileStore:     stores.ProfileStore(ctx),
 		DAGSettingsStore: settings,

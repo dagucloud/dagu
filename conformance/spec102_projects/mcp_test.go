@@ -23,7 +23,7 @@ import (
 // projects that have it; and a Wiki page is dagu://wiki/{project}/{path}.
 func TestMCPChoosesProject(t *testing.T) {
 	t.Parallel()
-	in := newProjectsInstall(t)
+	in := newNamespacesInstall(t)
 	port := harness.FreePort(t)
 	server := in.dagu.StartWithEnv(in.env, "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
 	defer server.Stop()
@@ -60,7 +60,7 @@ func TestMCPChoosesProject(t *testing.T) {
 
 	output, failed = call("dagu_read", map[string]any{"target": "dag_spec", "name": "forecast"})
 	require.True(t, failed)
-	require.Contains(t, output["message"], "projects with a DAG of that name: intraday")
+	require.Contains(t, output["message"], "namespaces with a DAG of that name: intraday")
 
 	output, failed = call("dagu_execute", map[string]any{
 		"action": "start", "name": "forecast", "project": "intraday", "wait": true, "waitTimeoutSeconds": 120,
@@ -68,7 +68,7 @@ func TestMCPChoosesProject(t *testing.T) {
 	require.False(t, failed, output)
 	require.Equal(t, true, output["completed"], output)
 	require.True(t, strings.HasSuffix(fmt.Sprint(output["runUri"]), "?project=intraday"), output["runUri"])
-	require.Equal(t, "intraday", in.projectOf(t, "forecast"))
+	require.Equal(t, "intraday", in.namespaceOf(t, "forecast"))
 	_, failed = call("dagu_read", map[string]any{"uri": output["runUri"]})
 	require.False(t, failed)
 

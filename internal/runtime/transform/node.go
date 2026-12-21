@@ -121,6 +121,7 @@ func ToNodeWithStep(n *ir.Node, step ir.Step) *runtime.Node {
 		PushBackInputs:         n.PushBackInputs,
 		PushBackHistory:        dagrun.ClonePushBackHistory(n.PushBackHistory),
 		PushBackPreviousStdout: n.PushBackPreviousStdout,
+		Chat:                   n.Chat.Clone(),
 	})
 }
 
@@ -174,7 +175,7 @@ func newNode(node runtime.NodeData) *ir.Node {
 		AgentState:             append([]byte(nil), node.State.AgentState...),
 		HumanTaskCompletedBy:   node.State.HumanTaskCompletedBy,
 		HumanTaskCompletedByID: node.State.HumanTaskCompletedByID,
-		ChatMessages:           node.State.ChatMessages,
+		ChatMessages:           statusChatMessages(node),
 		ToolDefinitions:        node.State.ToolDefinitions,
 		SkillDefinitions:       node.State.SkillDefinitions,
 		AgentSession:           ir.CloneAgentSession(node.State.AgentSession),
@@ -196,5 +197,17 @@ func newNode(node runtime.NodeData) *ir.Node {
 		PushBackInputs:         node.State.PushBackInputs,
 		PushBackHistory:        dagrun.ClonePushBackHistory(node.State.PushBackHistory),
 		PushBackPreviousStdout: node.State.PushBackPreviousStdout,
+		Chat:                   node.State.Chat.Clone(),
 	}
+}
+
+// statusChatMessages returns the messages that a status record of node holds.
+// A chat step runs on the server's host, whose messages store already keeps
+// its conversation, so its records leave out the conversation that grows with
+// every turn.
+func statusChatMessages(node runtime.NodeData) []ir.LLMMessage {
+	if node.Step.Chat {
+		return nil
+	}
+	return node.State.ChatMessages
 }

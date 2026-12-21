@@ -1666,6 +1666,7 @@ export const baseJapanese = {
   'Continue on failure': '失敗時も続行',
   'Continue when skipped': 'スキップ時も続行',
   'Mark as success': '成功としてマーク',
+  'Fail when the command succeeds': 'コマンド成功時に失敗にする',
   'No dependencies': '依存関係なし',
   'Edit dependencies on the canvas': '依存関係はキャンバスで編集してください',
   Environment: '環境変数',

@@ -516,7 +516,7 @@ func (a *API) requireChannelManagement(ctx context.Context) error {
 	if err := a.requireNotificationManagement(ctx); err != nil {
 		return err
 	}
-	if a.config != nil && a.config.ProjectsEnabled {
+	if a.config != nil && a.config.NamespacesEnabled {
 		return a.requireAdmin(ctx)
 	}
 	return nil
@@ -526,7 +526,7 @@ func (a *API) requireChannelManagement(ctx context.Context) error {
 // channel or an incident provider delivers. While projects are on, only
 // admins do; other users see its name and type.
 func (a *API) deliveryDetailsVisible(ctx context.Context) bool {
-	return a.config == nil || !a.config.ProjectsEnabled || a.requireAdmin(ctx) == nil
+	return a.config == nil || !a.config.NamespacesEnabled || a.requireAdmin(ctx) == nil
 }
 
 // deliveryErrorsVisible reports whether the caller sees the error of a failed

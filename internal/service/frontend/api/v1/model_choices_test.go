@@ -204,7 +204,7 @@ func TestModelChoicesInProjects(t *testing.T) {
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	resp := server.Client().Get(modelChoicesPath("", "report", "claude")).
 		WithBearerToken(token).ExpectStatus(http.StatusNotFound).Send(t)
-	assert.Equal(t, "DAG report not found in project default; projects with a DAG of that name: infra", errorMessage(t, resp))
+	assert.Equal(t, "DAG report not found in namespace default; namespaces with a DAG of that name: infra", errorMessage(t, resp))
 }
 
 // A DAG in a workspace that the caller cannot see is answered as a missing

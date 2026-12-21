@@ -20,10 +20,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/pagination"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	filewiki "github.com/dagucloud/dagu/v2/internal/persis/file/wiki"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/textsearch"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
 )
@@ -50,7 +50,7 @@ const (
 //	                  metadata in its state directory
 type projectWikis struct {
 	cfg      *config.Config
-	registry project.Registry
+	registry namespace.Registry
 	// shared is the store of the default wiki directory.
 	shared   *filewiki.Store
 	defaults *wikiView
@@ -73,7 +73,7 @@ type projectWikis struct {
 	opening map[string]*sync.Mutex
 }
 
-func newProjectWikis(cfg *config.Config, registry project.Registry, shared *filewiki.Store) *projectWikis {
+func newProjectWikis(cfg *config.Config, registry namespace.Registry, shared *filewiki.Store) *projectWikis {
 	w := &projectWikis{
 		cfg:      cfg,
 		registry: registry,
@@ -90,19 +90,19 @@ func newProjectWikis(cfg *config.Config, registry project.Registry, shared *file
 }
 
 // storeOf returns the wiki of p, a registered project.
-func (w *projectWikis) storeOf(ctx context.Context, p project.Project) (wiki.PageStore, error) {
-	if strings.EqualFold(p.Name, project.DefaultName) {
+func (w *projectWikis) storeOf(ctx context.Context, p namespace.Namespace) (wiki.PageStore, error) {
+	if strings.EqualFold(p.Name, namespace.DefaultName) {
 		return w.defaults, nil
 	}
 	// Drops the stores of projects the registry no longer holds.
 	if _, err := w.migratedRoots(ctx); err != nil {
 		return nil, err
 	}
-	paths, err := persisfile.ProjectStorePaths(w.cfg, p.Name)
+	paths, err := persisfile.NamespaceStorePaths(w.cfg, p.Name)
 	if err != nil {
 		return nil, err
 	}
-	dir, inPlace, err := persisfile.ProjectWikiDir(w.cfg, p)
+	dir, inPlace, err := persisfile.NamespaceWikiDir(w.cfg, p)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +112,7 @@ func (w *projectWikis) storeOf(ctx context.Context, p project.Project) (wiki.Pag
 	return w.ownStore(ctx, p, paths, dir)
 }
 
-func (w *projectWikis) ownStore(ctx context.Context, p project.Project, paths config.ProjectPaths, dir string) (wiki.PageStore, error) {
+func (w *projectWikis) ownStore(ctx context.Context, p namespace.Namespace, paths config.NamespacePaths, dir string) (wiki.PageStore, error) {
 	opening := w.openingLock(p.ID)
 	opening.Lock()
 	defer opening.Unlock()
@@ -198,7 +198,7 @@ func inAnyCase(name string, names []string, foldCase bool) bool {
 // warnLeftPages logs the pages left in the v2 wiki directory of p, a
 // migrated project with a wiki directory of its own. Those pages show in no
 // project's wiki.
-func (w *projectWikis) warnLeftPages(ctx context.Context, p project.Project, inRoot func(dir string) bool) {
+func (w *projectWikis) warnLeftPages(ctx context.Context, p namespace.Namespace, inRoot func(dir string) bool) {
 	dirs, err := w.wikiDirNames([]string{p.MigratedFrom})
 	if err != nil {
 		logger.Warn(ctx, "Failed to look for wiki pages left behind", tag.Name(p.Name), tag.Error(err))
@@ -690,15 +690,15 @@ func (v *wikiView) ExactDirectoryExists(ctx context.Context, id string) (bool, e
 // directory as soon as that directory exists.
 type projectWiki struct {
 	wikis   *projectWikis
-	project project.Project
+	project namespace.Namespace
 }
 
 // dirOf returns the wiki directory in the DAG directory of p, a registered
 // project other than the default one, whether or not it exists. The pages
 // of a project migrated from a v2 workspace stay in the default wiki
 // directory until that directory appears.
-func (w *projectWikis) dirOf(_ context.Context, p project.Project) (string, error) {
-	paths, err := persisfile.ProjectStorePaths(w.cfg, p.Name)
+func (w *projectWikis) dirOf(_ context.Context, p namespace.Namespace) (string, error) {
+	paths, err := persisfile.NamespaceStorePaths(w.cfg, p.Name)
 	if err != nil {
 		return "", err
 	}
@@ -706,7 +706,7 @@ func (w *projectWikis) dirOf(_ context.Context, p project.Project) (string, erro
 }
 
 // projectStore returns the wiki of p, a registered project.
-func (w *projectWikis) projectStore(p project.Project) wiki.PageStore {
+func (w *projectWikis) projectStore(p namespace.Namespace) wiki.PageStore {
 	return projectWiki{wikis: w, project: p}
 }
 

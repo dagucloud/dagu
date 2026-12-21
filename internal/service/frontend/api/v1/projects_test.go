@@ -12,10 +12,10 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/migration"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectrecord"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespacerecord"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -46,7 +46,7 @@ func projectNames(list api.ProjectListResponse) []string {
 func TestProjects(t *testing.T) {
 	t.Parallel()
 	server := setupProjectsAuthServer(t, "payments")
-	_, err := projectregistry.New(server.Config.Paths.DataDir).EnsureDefault(context.Background())
+	_, err := namespaceregistry.New(server.Config.Paths.DataDir).EnsureDefault(context.Background())
 	require.NoError(t, err)
 	adminToken := getAdminToken(t, server)
 
@@ -60,7 +60,7 @@ func TestProjects(t *testing.T) {
 	assert.Equal(t, "Operations", created.DisplayName)
 	assert.Equal(t, api.ProjectStateActive, created.State)
 	assert.Equal(t, api.UserRoleAdmin, created.Role)
-	assert.DirExists(t, filepath.Join(server.Config.Paths.ProjectsDir, "ops"))
+	assert.DirExists(t, filepath.Join(server.Config.Paths.NamespacesDir, "ops"))
 
 	for _, tc := range []struct {
 		name   string
@@ -106,7 +106,7 @@ func TestProjects(t *testing.T) {
 		Send(t)
 
 	// A git checkout owns the files in it, so the delete is refused.
-	gitDir := filepath.Join(server.Config.Paths.ProjectsDir, "ops", ".git")
+	gitDir := filepath.Join(server.Config.Paths.NamespacesDir, "ops", ".git")
 	require.NoError(t, os.MkdirAll(gitDir, 0o750))
 	server.Client().Delete("/api/v1/projects/ops").
 		WithBearerToken(adminToken).
@@ -119,7 +119,7 @@ func TestProjects(t *testing.T) {
 		ExpectStatus(http.StatusNoContent).
 		Send(t)
 	assert.Equal(t, []string{"default", "payments"}, projectNames(listProjects(t, server, adminToken)))
-	assert.NoDirExists(t, filepath.Join(server.Config.Paths.ProjectsDir, "ops"))
+	assert.NoDirExists(t, filepath.Join(server.Config.Paths.NamespacesDir, "ops"))
 	server.Client().Delete("/api/v1/projects/ops").
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusNotFound).
@@ -153,8 +153,8 @@ func TestProjectServedOnceCreated(t *testing.T) {
 		ExpectStatus(http.StatusOK).
 		Send(t)
 
-	stateDir := filepath.Join(server.Config.Paths.DataDir, "projects", "intraday")
-	require.NoError(t, projectrecord.Write(stateDir, projectrecord.Record{ID: "an-intraday-id", Name: "intraday"}))
+	stateDir := filepath.Join(server.Config.Paths.DataDir, "namespaces", "intraday")
+	require.NoError(t, namespacerecord.Write(stateDir, namespacerecord.Record{ID: "an-intraday-id", Name: "intraday"}))
 	server.Client().Post("/api/v1/projects/unattached/intraday/restore", nil).
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusOK).
@@ -180,7 +180,7 @@ func TestDeleteProjectNeedsDAGWrites(t *testing.T) {
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusForbidden).
 		Send(t)
-	_, err := projectregistry.New(server.Config.Paths.DataDir).Get(context.Background(), "payments")
+	_, err := namespaceregistry.New(server.Config.Paths.DataDir).Get(context.Background(), "payments")
 	require.NoError(t, err)
 }
 
@@ -204,7 +204,7 @@ func TestProjectsOff(t *testing.T) {
 		assert.Equal(t, absent.Body, resp.Body)
 		assert.Equal(t, absent.Response.Header().Get("Content-Type"), resp.Response.Header().Get("Content-Type"))
 	}
-	assert.NoDirExists(t, filepath.Join(server.Config.Paths.ProjectsDir, "ops"))
+	assert.NoDirExists(t, filepath.Join(server.Config.Paths.NamespacesDir, "ops"))
 }
 
 // TestProjectsMigrationReport proves that the report the migration recorded
@@ -223,7 +223,7 @@ func TestProjectsMigrationReport(t *testing.T) {
 		Send(t)
 	var report api.MigrationReport
 	resp.Unmarshal(t, &report)
-	assert.Len(t, report.Projects, len(recorded.Projects))
+	assert.Len(t, report.Projects, len(recorded.Namespaces))
 	assert.Len(t, report.Moves, len(recorded.Moves))
 	assert.Len(t, report.Attention, len(recorded.Attention))
 
@@ -243,13 +243,13 @@ func TestUnattachedProjects(t *testing.T) {
 	server := setupProjectsAuthServer(t, "payments")
 	adminToken := getAdminToken(t, server)
 	stateDir := func(name string) string {
-		return filepath.Join(server.Config.Paths.DataDir, "projects", name)
+		return filepath.Join(server.Config.Paths.DataDir, "namespaces", name)
 	}
-	for _, record := range []projectrecord.Record{
+	for _, record := range []namespacerecord.Record{
 		{ID: "an-intraday-id", Name: "intraday"},
 		{ID: "a-billing-id", Name: "billing"},
 	} {
-		require.NoError(t, projectrecord.Write(stateDir(record.Name), record))
+		require.NoError(t, namespacerecord.Write(stateDir(record.Name), record))
 	}
 	list := listProjects(t, server, adminToken)
 	require.NotNil(t, list.UnattachedStateDirs)
@@ -276,7 +276,7 @@ func TestUnattachedProjects(t *testing.T) {
 	var restored api.Project
 	resp.Unmarshal(t, &restored)
 	assert.Equal(t, "intraday", restored.Name)
-	registered, err := projectregistry.New(server.Config.Paths.DataDir).Get(context.Background(), "intraday")
+	registered, err := namespaceregistry.New(server.Config.Paths.DataDir).Get(context.Background(), "intraday")
 	require.NoError(t, err)
 	assert.Equal(t, "an-intraday-id", registered.ID)
 
@@ -307,8 +307,8 @@ func TestProjectsInPlaceFilesAndWarnings(t *testing.T) {
 	inPlace := filepath.Join(t.TempDir(), "etl.yaml")
 	server := setupBuiltinAuthServerWith(t, append(projectsOn(t, func(*config.Config) {}),
 		test.WithBeforeServe(func(helper test.Helper) {
-			_, err := projectregistry.New(helper.Config.Paths.DataDir).RegisterMigrated(context.Background(),
-				project.CreateInput{Name: "legacy", MigratedFrom: "legacy", InPlaceFiles: []string{inPlace}})
+			_, err := namespaceregistry.New(helper.Config.Paths.DataDir).RegisterMigrated(context.Background(),
+				namespace.CreateInput{Name: "legacy", MigratedFrom: "legacy", InPlaceFiles: []string{inPlace}})
 			require.NoError(t, err)
 		}))...)
 	adminToken := getAdminToken(t, server)
@@ -335,7 +335,7 @@ func TestAPIKeyGrantOnDeletingProject(t *testing.T) {
 	t.Parallel()
 	server := setupProjectsAuthServer(t, "payments")
 	adminToken := getAdminToken(t, server)
-	registry := projectregistry.New(server.Config.Paths.DataDir)
+	registry := namespaceregistry.New(server.Config.Paths.DataDir)
 	payments, err := registry.Get(context.Background(), "payments")
 	require.NoError(t, err)
 	_, err = registry.SetDeleting(context.Background(), payments.ID, true)

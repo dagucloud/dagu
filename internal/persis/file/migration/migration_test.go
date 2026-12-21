@@ -29,8 +29,8 @@ func TestRunMovesStateOnce(t *testing.T) {
 	runs := v2Dir(t, dataDir, "dag-runs", "etl", "status.jsonl")
 	logs := v2Dir(t, dataDir, "logs", "etl", "run.log")
 	moves := []move{
-		{From: runs, To: filepath.Join(dataDir, "projects", "default", "runs", "etl")},
-		{From: logs, To: filepath.Join(dataDir, "projects", "default", "logs", "etl")},
+		{From: runs, To: filepath.Join(dataDir, "namespaces", "default", "runs", "etl")},
+		{From: logs, To: filepath.Join(dataDir, "namespaces", "default", "logs", "etl")},
 	}
 	m, _ := newTestMigrator(t, dataDir, &fakeServices{}, moves)
 
@@ -61,9 +61,9 @@ func TestRunResumesAfterKill(t *testing.T) {
 		t.Parallel()
 		dataDir := t.TempDir()
 		moves := []move{
-			{From: v2Dir(t, dataDir, "dag-runs", "a", "f"), To: filepath.Join(dataDir, "projects", "default", "runs", "a")},
-			{From: v2Dir(t, dataDir, "dag-runs", "b", "f"), To: filepath.Join(dataDir, "projects", "default", "runs", "b")},
-			{From: v2Dir(t, dataDir, "dag-runs", "c", "f"), To: filepath.Join(dataDir, "projects", "default", "runs", "c")},
+			{From: v2Dir(t, dataDir, "dag-runs", "a", "f"), To: filepath.Join(dataDir, "namespaces", "default", "runs", "a")},
+			{From: v2Dir(t, dataDir, "dag-runs", "b", "f"), To: filepath.Join(dataDir, "namespaces", "default", "runs", "b")},
+			{From: v2Dir(t, dataDir, "dag-runs", "c", "f"), To: filepath.Join(dataDir, "namespaces", "default", "runs", "c")},
 		}
 		first, _ := newTestMigrator(t, dataDir, &fakeServices{}, moves)
 		first.afterMove = func(index int) error {
@@ -89,7 +89,7 @@ func TestRunResumesAfterKill(t *testing.T) {
 	t.Run("DuringCopy", func(t *testing.T) {
 		t.Parallel()
 		dataDir := t.TempDir()
-		mv := move{From: v2Dir(t, dataDir, "queue", "etl", "item.json"), To: filepath.Join(dataDir, "projects", "default", "state", "queue", "etl")}
+		mv := move{From: v2Dir(t, dataDir, "queue", "etl", "item.json"), To: filepath.Join(dataDir, "namespaces", "default", "state", "queue", "etl")}
 		first, _ := newTestMigrator(t, dataDir, &fakeServices{}, []move{mv})
 		first.mover.sameFileSystem = otherFileSystem
 		first.mover.beforeInstall = func() error { return errKilled }
@@ -111,7 +111,7 @@ func TestRunResumesAfterKill(t *testing.T) {
 func TestRunWaitsForV2Processes(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
-	mv := move{From: v2Dir(t, dataDir, "dag-runs", "etl", "f"), To: filepath.Join(dataDir, "projects", "default", "runs", "etl")}
+	mv := move{From: v2Dir(t, dataDir, "dag-runs", "etl", "f"), To: filepath.Join(dataDir, "namespaces", "default", "runs", "etl")}
 	services := &fakeServices{}
 	services.set(serviceregistry.ServiceNameScheduler, serviceregistry.HostInfo{ID: "s1", Host: "host-a"})
 	services.set(serviceregistry.ServiceNameCoordinator, serviceregistry.HostInfo{ID: "c1", Host: "host-b"})
@@ -146,7 +146,7 @@ func TestRunWaitsForV2Processes(t *testing.T) {
 func TestRunWaitsForAnotherProcess(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
-	mv := move{From: v2Dir(t, dataDir, "dag-runs", "etl", "f"), To: filepath.Join(dataDir, "projects", "default", "runs", "etl")}
+	mv := move{From: v2Dir(t, dataDir, "dag-runs", "etl", "f"), To: filepath.Join(dataDir, "namespaces", "default", "runs", "etl")}
 
 	first, _ := newTestMigrator(t, dataDir, &fakeServices{}, []move{mv})
 	moving := make(chan struct{})
@@ -180,7 +180,7 @@ func TestRunWaitsForFreeSpace(t *testing.T) {
 	dataDir := t.TempDir()
 	from := v2Dir(t, dataDir, "queue", "etl", "item.json")
 	require.NoError(t, os.WriteFile(filepath.Join(from, "item.json"), []byte("0123456789"), 0o600))
-	mv := move{From: from, To: filepath.Join(dataDir, "projects", "default", "state", "queue", "etl")}
+	mv := move{From: from, To: filepath.Join(dataDir, "namespaces", "default", "state", "queue", "etl")}
 	m, ticks := newTestMigrator(t, dataDir, &fakeServices{}, []move{mv})
 	m.mover.sameFileSystem = otherFileSystem
 	var free atomic.Uint64
@@ -215,7 +215,7 @@ func TestRunReclaimsStagedCopyBeforeSpaceCheck(t *testing.T) {
 	dataDir := t.TempDir()
 	from := v2Dir(t, dataDir, "queue", "etl", "item.json")
 	require.NoError(t, os.WriteFile(filepath.Join(from, "item.json"), []byte("0123456789"), 0o600))
-	mv := move{From: from, To: filepath.Join(dataDir, "projects", "default", "state", "queue", "etl")}
+	mv := move{From: from, To: filepath.Join(dataDir, "namespaces", "default", "state", "queue", "etl")}
 	staging := v2Dir(t, filepath.Dir(mv.To), filepath.Base(mv.To)+copySuffix, "etl", "item.json")
 	m, ticks := newTestMigrator(t, dataDir, &fakeServices{}, []move{mv})
 	m.mover.sameFileSystem = otherFileSystem
@@ -238,7 +238,7 @@ func TestRunSkipsInstalledCopyInSpaceCheck(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
 	from := v2Dir(t, dataDir, "queue", "etl", "item.json")
-	to := v2Dir(t, filepath.Join(dataDir, "projects", "default", "state"), "queue", "etl", "item.json")
+	to := v2Dir(t, filepath.Join(dataDir, "namespaces", "default", "state"), "queue", "etl", "item.json")
 	mv := move{From: from, To: to}
 	m, ticks := newTestMigrator(t, dataDir, &fakeServices{}, nil)
 	require.NoError(t, m.journal.writePlan(planFile{Version: planVersion, Moves: []move{mv}}), "the plan of the killed attempt")
@@ -258,7 +258,7 @@ func TestRunRefusesForeignDestination(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
 	from := v2Dir(t, dataDir, "queue", "etl", "item.json")
-	to := v2Dir(t, filepath.Join(dataDir, "projects", "default", "state"), "queue", "etl", "item.json")
+	to := v2Dir(t, filepath.Join(dataDir, "namespaces", "default", "state"), "queue", "etl", "item.json")
 	m, _ := newTestMigrator(t, dataDir, &fakeServices{}, nil)
 	require.NoError(t, m.journal.writePlan(planFile{Version: planVersion, Moves: []move{{From: from, To: to}}}))
 	m.planMoves = refusePlan(t)
@@ -277,7 +277,7 @@ func TestRunRefusesForeignDestination(t *testing.T) {
 func TestRunCopiesBesideDottedNames(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
-	dest := filepath.Join(dataDir, "projects", "default", "state", "queue")
+	dest := filepath.Join(dataDir, "namespaces", "default", "state", "queue")
 	moves := []move{
 		{From: v2Dir(t, dataDir, "queue", "etl.migrating", "item.json"), To: filepath.Join(dest, "etl.migrating")},
 		{From: v2Dir(t, dataDir, "queue", "etl", "item.json"), To: filepath.Join(dest, "etl")},
@@ -297,7 +297,7 @@ func TestRunCopiesBesideDottedNames(t *testing.T) {
 func TestRunWaitsWhenCopyFillsDisk(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
-	mv := move{From: v2Dir(t, dataDir, "queue", "etl", "item.json"), To: filepath.Join(dataDir, "projects", "default", "state", "queue", "etl")}
+	mv := move{From: v2Dir(t, dataDir, "queue", "etl", "item.json"), To: filepath.Join(dataDir, "namespaces", "default", "state", "queue", "etl")}
 	m, ticks := newTestMigrator(t, dataDir, &fakeServices{}, []move{mv})
 	m.mover.sameFileSystem = otherFileSystem
 	var free atomic.Uint64
@@ -334,7 +334,7 @@ func TestRunWaitsWhenCopyFillsDisk(t *testing.T) {
 func TestRunRetriesWhenJournalFills(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
-	mv := move{From: v2Dir(t, dataDir, "queue", "etl", "item.json"), To: filepath.Join(dataDir, "projects", "default", "state", "queue", "etl")}
+	mv := move{From: v2Dir(t, dataDir, "queue", "etl", "item.json"), To: filepath.Join(dataDir, "namespaces", "default", "state", "queue", "etl")}
 	m, ticks := newTestMigrator(t, dataDir, &fakeServices{}, []move{mv})
 	m.mover.sameFileSystem = otherFileSystem
 	m.mover.freeSpace = func(string) (uint64, error) { return 1 << 20, nil }
@@ -402,7 +402,7 @@ func TestRunStopsWaitingForV2WithoutLock(t *testing.T) {
 func TestRunStopsWhenLockRenewalIsLate(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
-	mv := move{From: v2Dir(t, dataDir, "dag-runs", "etl", "f"), To: filepath.Join(dataDir, "projects", "default", "runs", "etl")}
+	mv := move{From: v2Dir(t, dataDir, "dag-runs", "etl", "f"), To: filepath.Join(dataDir, "namespaces", "default", "runs", "etl")}
 	m, _ := newTestMigrator(t, dataDir, &fakeServices{}, nil)
 	var clock atomic.Int64
 	clock.Store(time.Now().UnixNano())
@@ -472,14 +472,14 @@ func TestRunRefusesOverlappingPlan(t *testing.T) {
 	}{
 		{name: "NestedDestinations", plan: func(dataDir, a, b string) []move {
 			return []move{
-				{From: b, To: filepath.Join(dataDir, "projects", "x", "y")},
-				{From: a, To: filepath.Join(dataDir, "projects", "x")},
+				{From: b, To: filepath.Join(dataDir, "namespaces", "x", "y")},
+				{From: a, To: filepath.Join(dataDir, "namespaces", "x")},
 			}
 		}},
 		{name: "NestedSources", plan: func(dataDir, a, _ string) []move {
 			return []move{
-				{From: a, To: filepath.Join(dataDir, "projects", "a")},
-				{From: filepath.Join(a, "f"), To: filepath.Join(dataDir, "projects", "f")},
+				{From: a, To: filepath.Join(dataDir, "namespaces", "a")},
+				{From: filepath.Join(a, "f"), To: filepath.Join(dataDir, "namespaces", "f")},
 			}
 		}},
 		{name: "DestinationInSource", plan: func(_, a, _ string) []move {
@@ -487,20 +487,20 @@ func TestRunRefusesOverlappingPlan(t *testing.T) {
 		}},
 		{name: "SameSource", plan: func(dataDir, a, _ string) []move {
 			return []move{
-				{From: a, To: filepath.Join(dataDir, "projects", "a")},
-				{From: a, To: filepath.Join(dataDir, "projects", "b")},
+				{From: a, To: filepath.Join(dataDir, "namespaces", "a")},
+				{From: a, To: filepath.Join(dataDir, "namespaces", "b")},
 			}
 		}},
 		{name: "DestinationNamesStagingCopy", plan: func(dataDir, a, b string) []move {
 			return []move{
-				{From: a, To: filepath.Join(dataDir, "projects", "a")},
-				{From: b, To: filepath.Join(dataDir, "projects", "a"+copySuffix)},
+				{From: a, To: filepath.Join(dataDir, "namespaces", "a")},
+				{From: b, To: filepath.Join(dataDir, "namespaces", "a"+copySuffix)},
 			}
 		}},
 		{name: "DestinationsDifferInCase", foldsCase: true, plan: func(dataDir, a, b string) []move {
 			return []move{
-				{From: a, To: filepath.Join(dataDir, "projects", "Etl")},
-				{From: b, To: filepath.Join(dataDir, "projects", "etl")},
+				{From: a, To: filepath.Join(dataDir, "namespaces", "Etl")},
+				{From: b, To: filepath.Join(dataDir, "namespaces", "etl")},
 			}
 		}},
 	} {
@@ -519,7 +519,7 @@ func TestRunRefusesOverlappingPlan(t *testing.T) {
 			assert.Contains(t, err.Error(), "plan the migration")
 			assert.FileExists(t, filepath.Join(a, "f"))
 			assert.FileExists(t, filepath.Join(b, "f"))
-			assert.NoDirExists(t, filepath.Join(dataDir, "projects"))
+			assert.NoDirExists(t, filepath.Join(dataDir, "namespaces"))
 		})
 	}
 }
@@ -554,8 +554,8 @@ func TestRunPlansAgainAfterEarlierRelease(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			dataDir := t.TempDir()
-			earlier := move{From: v2Dir(t, dataDir, "dag-runs", "a", "f"), To: filepath.Join(dataDir, "projects", "default", "runs", "a")}
-			later := move{From: v2Dir(t, dataDir, "logs", "a", "f"), To: filepath.Join(dataDir, "projects", "default", "logs", "a")}
+			earlier := move{From: v2Dir(t, dataDir, "dag-runs", "a", "f"), To: filepath.Join(dataDir, "namespaces", "default", "runs", "a")}
+			later := move{From: v2Dir(t, dataDir, "logs", "a", "f"), To: filepath.Join(dataDir, "namespaces", "default", "logs", "a")}
 			m, _ := newTestMigrator(t, dataDir, &fakeServices{}, []move{later})
 			tc.earlier(t, m.journal, earlier.From, earlier.To)
 
@@ -597,10 +597,10 @@ func newTestMigrator(t *testing.T, dataDir string, services serviceregistry.Serv
 	return m, ticks
 }
 
-// dataDirConfig is the configuration of a data directory that projects
+// dataDirConfig is the configuration of a data directory that namespaces
 // migrate.
 func dataDirConfig(dataDir string) *config.Config {
-	return &config.Config{ProjectsEnabled: true, Paths: config.PathsConfig{DataDir: dataDir}}
+	return &config.Config{NamespacesEnabled: true, Paths: config.PathsConfig{DataDir: dataDir}}
 }
 
 // noLiveRuns stops no run, as in a data directory without live runs.

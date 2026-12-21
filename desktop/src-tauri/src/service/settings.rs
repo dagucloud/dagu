@@ -89,8 +89,8 @@ impl Settings {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Notifications {
-    /// The keys of the statuses of the runs whose notices are off. A status
-    /// that the app tells of later starts on.
+    /// The keys of the kinds of notices that are off: the statuses of runs,
+    /// and updates. A kind that the app tells of later starts on.
     pub(crate) muted: Vec<String>,
     /// The workflows of the profile whose runs have no notices, by name.
     pub(crate) muted_workflows: Vec<String>,
@@ -268,7 +268,7 @@ pub(crate) fn set_open_links_without_asking(settings: &mut Map<String, Value>, o
     settings.insert(OPEN_LINKS_WITHOUT_ASKING.to_owned(), on.into());
 }
 
-/// Turns the notifications of the status with key on or off.
+/// Turns the notifications of the kind with key on or off.
 pub(crate) fn set_notified(settings: &mut Map<String, Value>, key: &str, on: bool) {
     set_listed(object_in(settings, NOTIFICATIONS), MUTED, key, !on);
 }

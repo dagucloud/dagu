@@ -100,7 +100,7 @@ func buildExecDAG(ctx *Context, opts ExecOptions) (*ir.DAG, string, error) {
 		_ = os.Remove(tempPath)
 	}()
 
-	loadOpts := append([]spec.LoadOption{spec.WithName(name)}, ctx.projectBaseConfigOptions()...)
+	loadOpts := append([]spec.LoadOption{spec.WithName(name)}, ctx.namespaceBaseConfigOptions()...)
 	if opts.BaseConfig != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfig(opts.BaseConfig))
 	}

@@ -1647,6 +1647,7 @@ export const baseEnglish = {
   'Continue on failure': 'Continue on failure',
   'Continue when skipped': 'Continue when skipped',
   'Mark as success': 'Mark as success',
+  'Fail when the command succeeds': 'Fail when the command succeeds',
   'No dependencies': 'No dependencies',
   'Edit dependencies on the canvas': 'Edit dependencies on the canvas',
   Environment: 'Environment',

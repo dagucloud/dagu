@@ -12,10 +12,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/pagination"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
+	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 )
 
 // While projects are on, every project shares the queues defined in
@@ -35,7 +35,7 @@ type sharedQueueView struct {
 	names map[string]struct{}
 	// projects holds the caller's access to each project it can see, by
 	// the ID that a queued item records for it.
-	projects map[string]projectaccess.Access
+	projects map[string]namespaceaccess.Access
 	// lines holds each shared queue's line once read, so that one request
 	// sees one line of each queue, its slot holders included.
 	lines map[string]queue.SharedLine
@@ -64,7 +64,7 @@ func (a *API) sharedQueueView(ctx context.Context) (*sharedQueueView, error) {
 	view := &sharedQueueView{
 		store:    a.sharedQueues,
 		names:    make(map[string]struct{}),
-		projects: make(map[string]projectaccess.Access, len(visible)),
+		projects: make(map[string]namespaceaccess.Access, len(visible)),
 		lines:    make(map[string]queue.SharedLine),
 	}
 	if a.config != nil && a.config.Queues.Enabled {
@@ -73,15 +73,15 @@ func (a *API) sharedQueueView(ctx context.Context) (*sharedQueueView, error) {
 		}
 	}
 	for _, access := range visible {
-		view.projects[queuedProjectID(access.Project)] = access
+		view.projects[queuedProjectID(access.Namespace)] = access
 	}
 	return view, nil
 }
 
 // queuedProjectID returns the ID that a queued item records for p: none for
 // the default project.
-func queuedProjectID(p project.Project) string {
-	if strings.EqualFold(p.Name, project.DefaultName) {
+func queuedProjectID(p namespace.Namespace) string {
+	if strings.EqualFold(p.Name, namespace.DefaultName) {
 		return ""
 	}
 	return p.ID
@@ -152,7 +152,7 @@ func (a *API) collectSharedRunning(ctx context.Context, view *sharedQueueView, q
 		runs := line.Admitted()
 		q.held = len(runs)
 		for _, run := range runs {
-			access, ok := view.projects[run.ProjectID]
+			access, ok := view.projects[run.NamespaceID]
 			if !ok {
 				q.hiddenRunning++
 				continue
@@ -172,8 +172,8 @@ func (a *API) collectSharedRunning(ctx context.Context, view *sharedQueueView, q
 
 // sharedRunningSummary returns the summary of a run of the project access
 // names that holds a slot of a shared queue, and false once it does not.
-func (a *API) sharedRunningSummary(ctx context.Context, access projectaccess.Access, ref ir.DAGRunRef) (api.DAGRunSummary, bool) {
-	target, ok := a.projectAPIs(access.Project)
+func (a *API) sharedRunningSummary(ctx context.Context, access namespaceaccess.Access, ref ir.DAGRunRef) (api.DAGRunSummary, bool) {
+	target, ok := a.projectAPIs(access.Namespace)
 	if !ok {
 		return api.DAGRunSummary{}, false
 	}
@@ -187,7 +187,7 @@ func (a *API) sharedRunningSummary(ctx context.Context, access projectaccess.Acc
 	}
 	summary, ok := slotHolderSummary(status)
 	if ok {
-		summary.Project = new(access.Project.Name)
+		summary.Project = new(access.Namespace.Name)
 	}
 	return summary, ok
 }
@@ -242,22 +242,22 @@ func (s *sharedQueued) list(ctx context.Context, cursor string, limit int) (pagi
 
 func (s *sharedQueued) summary(ctx context.Context, item queue.QueuedItemData, ref ir.DAGRunRef) (api.DAGRunSummary, error) {
 	var projectID string
-	if p, ok := item.(queue.ProjectItem); ok {
-		projectID = p.ProjectID()
+	if p, ok := item.(queue.NamespaceItem); ok {
+		projectID = p.NamespaceID()
 	}
 	access, ok := s.view.projects[projectID]
 	if !ok {
 		return api.DAGRunSummary{}, projectNotFound(projectID)
 	}
-	target, ok := s.a.projectAPIs(access.Project)
+	target, ok := s.a.projectAPIs(access.Namespace)
 	if !ok {
-		return api.DAGRunSummary{}, projectUnserved(access.Project, access.Project.Name)
+		return api.DAGRunSummary{}, projectUnserved(access.Namespace, access.Namespace.Name)
 	}
 	summary, err := target.fetchDAGRunSummary(withProjectScope(ctx, access), ref)
 	if err != nil {
 		return summary, err
 	}
-	summary.Project = new(access.Project.Name)
+	summary.Project = new(access.Namespace.Name)
 	return summary, nil
 }
 

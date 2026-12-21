@@ -73,7 +73,7 @@ func isFlagSuspended(ctx context.Context, isSuspended IsSuspendedFunc, name stri
 type IsDisabledFunc func(ctx context.Context, snapshot *ir.DAG) bool
 
 // newDisabledChecker reads a run's current definition with loadOptions, which
-// give the base configs of the scheduler's project.
+// give the base configs of the scheduler's namespace.
 func newDisabledChecker(loadOptions []spec.LoadOption) IsDisabledFunc {
 	return func(ctx context.Context, snapshot *ir.DAG) bool {
 		if snapshot == nil {

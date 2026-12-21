@@ -402,7 +402,7 @@ func TestTickPlanner_InitWithMissedRuns(t *testing.T) {
 }
 
 // A planner with no saved tick whose DAGs came to be scheduled at 10:30, as
-// those of a project created then, replays only the slots after that time.
+// those of a namespace created then, replays only the slots after that time.
 // It records no outage: no scheduler that ran them was down.
 func TestTickPlanner_InitReplaysSinceScheduled(t *testing.T) {
 	t.Parallel()

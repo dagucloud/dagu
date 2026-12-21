@@ -22,8 +22,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 )
@@ -206,7 +206,7 @@ func forEachSyncOwner(t *testing.T, check func(t *testing.T, projects bool, owne
 	for _, projects := range []bool{true, false} {
 		owner := secret.GlobalWorkspace
 		if projects {
-			owner = project.DefaultName
+			owner = namespace.DefaultName
 		}
 		t.Run(fmt.Sprintf("projects=%t", projects), func(t *testing.T) {
 			t.Parallel()
@@ -229,7 +229,7 @@ func newGitHubSyncAPI(t *testing.T, projects bool) (*API, connection.Store) {
 	t.Cleanup(cloud.Close)
 	cfg := &config.Config{
 		Paths:              config.PathsConfig{DataDir: t.TempDir()},
-		ProjectsEnabled:    projects,
+		NamespacesEnabled:  projects,
 		ConnectionsEnabled: true,
 	}
 	server := persisfile.NewServerStores(cfg)
@@ -245,7 +245,7 @@ func newGitHubSyncAPI(t *testing.T, projects bool) (*API, connection.Store) {
 	a.connectEngine = engine
 	var opts []runtime.ManagerOption
 	if projects {
-		opts = append(opts, runtime.WithManagerProject(project.DefaultName))
+		opts = append(opts, runtime.WithManagerNamespace(namespace.DefaultName))
 	}
 	a.dagRunMgr = runtime.NewManager(nil, nil, cfg, opts...)
 	a.cloud = cloudconn.New(func() (license.CloudCredentials, bool) {

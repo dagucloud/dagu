@@ -6,9 +6,13 @@ package agentcli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"net/http"
+	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -59,6 +63,15 @@ func init() {
 			BridgeMissed:  codexMissed("tool bridge"),
 			GatewayMissed: codexMissed("MCP gateway"),
 			ToolCalls:     codexToolCalls,
+		},
+		// Only agent.run holds a conversation of codex: in harness.run, the
+		// shared CODEX_HOME does not show which rollout file a turn wrote.
+		Conversation: &Conversation{
+			FindID: codexFindID,
+			Place:  codexConversationPlace,
+			Files:  codexConversationFiles,
+			// --remote keeps the session in another app server.
+			Refused: Refusal{"ephemeral", "worktree", "cloud", "remote"},
 		},
 	})
 }
@@ -280,7 +293,9 @@ func checkCodexSkills() error {
 // attempt holds its settings: a model catalog of the attempt decides the
 // tools of the CLI, whatever the model, the settings of the built-in tools
 // of the step decide what those tools may do, and the settings of the
-// loopback MCP servers follow them.
+// loopback MCP servers follow them. An attempt of a conversation keeps its
+// rollout file, and one that continues the conversation resumes it by ID
+// after every option.
 func codexCommand(in Input) (Command, error) {
 	var builtin *ir.BuiltinTools
 	if in.Tools != nil {
@@ -311,7 +326,11 @@ func codexCommand(in Input) (Command, error) {
 		return Command{}, fmt.Errorf("write the config profile of codex: %w", err)
 	}
 
-	args := []string{"exec", "--json", "--ephemeral", "--skip-git-repo-check", "--strict-config", "--profile", codexProfile, "--cd", in.WorkDir}
+	args := []string{"exec", "--json"}
+	if in.Turn == nil {
+		args = append(args, "--ephemeral")
+	}
+	args = append(args, "--skip-git-repo-check", "--strict-config", "--profile", codexProfile, "--cd", in.WorkDir)
 	if in.Model != "" {
 		args = append(args, "--model", in.Model)
 	}
@@ -322,8 +341,14 @@ func codexCommand(in Input) (Command, error) {
 	if schema != "" {
 		args = append(args, "--output-schema", schema)
 	}
+	// resume and the ID follow every option: the subcommand resume takes
+	// no --cd or --profile of its own.
+	prompt := []string{"--", "-"}
+	if in.Turn != nil && in.Turn.Resume {
+		prompt = []string{codexResumeCommand, in.Turn.ID, "-"}
+	}
 	return Command{
-		Args:  append(args, "--", "-"),
+		Args:  append(args, prompt...),
 		Env:   append(env, codexUserHomeEnv+"="+in.ConfigDir),
 		Stdin: []byte(in.Prompt),
 	}, nil
@@ -554,4 +579,89 @@ func codexTurnRequest(_ http.Header, body []byte) bool {
 		return true
 	}
 	return !slices.Contains(codexNonTurnKinds, metadata.RequestKind)
+}
+
+// The conversation adapter of codex: the CLI chooses the ID, and the
+// conversation is its rollout file, which codex writes in a folder of the
+// day under sessions/ of CODEX_HOME and finds there by the ID in its name.
+
+const (
+	// codexHomeDir is the CODEX_HOME of codex in the home directory of its
+	// user, when CODEX_HOME is not set.
+	codexHomeDir = ".codex"
+	// codexSessionsDir is the folder of CODEX_HOME that holds the rollout
+	// files.
+	codexSessionsDir = "sessions"
+	// codexResumeCommand is the subcommand of codex exec that continues a
+	// conversation by ID.
+	codexResumeCommand = "resume"
+	// codexRolloutPrefix and codexRolloutExt start and end the name of a
+	// rollout file: rollout-<time>-<id>.jsonl.
+	codexRolloutPrefix = "rollout-"
+	codexRolloutExt    = ".jsonl"
+)
+
+// codexConversationPlace places the rollout files in sessions/ of the
+// CODEX_HOME that env gives codex, whatever the working directory.
+func codexConversationPlace(env []string, workDir string) (Placement, error) {
+	home, err := configDir(env, codexHomeEnv, codexHomeDir)
+	if err != nil {
+		return Placement{}, fmt.Errorf("find CODEX_HOME: %w", err)
+	}
+	return Placement{Dir: filepath.Join(home, codexSessionsDir), WorkDir: workDir}, nil
+}
+
+// codexFindID returns the ID of the one conversation whose rollout file is
+// in fsys.
+func codexFindID(fsys fs.FS) (string, error) {
+	files, err := regularFiles(fsys, ".", func(rel string) bool {
+		_, ok := codexRolloutID(rel)
+		return ok
+	})
+	if err != nil {
+		return "", err
+	}
+	var ids []string
+	for _, rel := range files {
+		if id, _ := codexRolloutID(rel); !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	switch len(ids) {
+	case 0:
+		return "", errors.New("codex wrote no rollout file, so its conversation cannot continue")
+	case 1:
+		return ids[0], nil
+	default:
+		return "", fmt.Errorf("codex wrote the rollout files of %d conversations, where a conversation step needs one", len(ids))
+	}
+}
+
+// codexConversationFiles returns the rollout files of conversation id in
+// fsys.
+func codexConversationFiles(fsys fs.FS, id string) ([]string, error) {
+	if !canonicalUUID(id) {
+		return nil, fmt.Errorf("codex conversation ID %q is no UUID", id)
+	}
+	return regularFiles(fsys, ".", func(rel string) bool {
+		found, ok := codexRolloutID(rel)
+		return ok && found == id
+	})
+}
+
+// codexRolloutID returns the ID of the conversation of the rollout file
+// rel, a slash path, and false for a path that names no rollout file.
+func codexRolloutID(rel string) (string, bool) {
+	stem, ok := strings.CutSuffix(path.Base(rel), codexRolloutExt)
+	if !ok || !strings.HasPrefix(stem, codexRolloutPrefix) {
+		return "", false
+	}
+	// The ID follows the time and a "-".
+	const idLen = 36
+	stem = strings.TrimPrefix(stem, codexRolloutPrefix)
+	if len(stem) <= idLen || stem[len(stem)-idLen-1] != '-' {
+		return "", false
+	}
+	id := stem[len(stem)-idLen:]
+	return id, canonicalUUID(id)
 }

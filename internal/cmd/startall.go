@@ -88,7 +88,8 @@ This process runs continuously in the foreground until terminated.
 
 var startAllFlags = []commandLineFlag{
 	dagsFlag,
-	projectsDirFlag,
+	namespacesDirFlag,
+	legacyNamespacesDirFlag,
 	hostFlag,
 	portFlag,
 	coordinatorHostFlag,
@@ -255,12 +256,12 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 	}()
 
 	// Initialize all services using the signal-aware context
-	projects := serviceCtx.newProjectStoreCache()
-	if projects != nil {
+	namespaces := serviceCtx.newNamespaceStoreCache()
+	if namespaces != nil {
 		serviceCtx.Persistence.ServiceRegistry = sharedRegistration{serviceCtx.Persistence.ServiceRegistry}
 	}
-	startBrowserReaper(signalCtx, ctx.Config.Paths.DataDir, runRepositoryOf(ctx.Persistence.DAGRunRepository, projects))
-	scheduler, err := newScheduler(serviceCtx, schedulerDeps, projects)
+	startBrowserReaper(signalCtx, ctx.Config.Paths.DataDir, runRepositoryOf(ctx.Persistence.DAGRunRepository, namespaces))
+	scheduler, err := newScheduler(serviceCtx, schedulerDeps, namespaces)
 	if err != nil {
 		return fmt.Errorf("failed to initialize scheduler: %w", err)
 	}
@@ -314,15 +315,15 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 	webStopped, onWebStopped := closedOnce()
 	serverOpts = append(serverOpts, frontend.WithOnStopped(onWebStopped))
 	serverOpts = append(serverOpts, profile.serverOptions()...)
-	serverOpts = append(serverOpts, serviceCtx.servedProjects(projects)...)
+	serverOpts = append(serverOpts, serviceCtx.servedNamespaces(namespaces)...)
 	// The server is listed before its cache opens any store, so a delete
 	// never misses it.
-	unregister, err := serviceCtx.registerServer(serviceCtx, projects)
+	unregister, err := serviceCtx.registerServer(serviceCtx, namespaces)
 	if err != nil {
 		return err
 	}
 	// A server still serving when start-all gives up waiting may still be
-	// draining project git pulls, so it stays listed; its entry goes stale
+	// draining namespace git pulls, so it stays listed; its entry goes stale
 	// once the process ends, and no delete overlaps the pulls.
 	var serving atomic.Bool
 	defer func() {
@@ -330,10 +331,10 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 			unregister()
 		}
 	}()
-	runProjectStores(serviceCtx, projects)
+	runNamespaceStores(serviceCtx, namespaces)
 
 	// Use serviceCtx so auth initialization can respond to termination signals
-	server, err = newServer(serviceCtx, resourceService, stores, projects, serverOpts...)
+	server, err = newServer(serviceCtx, resourceService, stores, namespaces, serverOpts...)
 	if err != nil {
 		return fmt.Errorf("failed to initialize server: %w", err)
 	}
@@ -345,7 +346,7 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 		// The coordinator shares the server's inventory, so a change through
 		// the server reaches it at once.
 		var handler *coordinator.Handler
-		coord, handler, err = newCoordinator(serviceCtx, peerCA, stores.Secret, stores.Profile, stores.Inventory, stores.HostKeys, projects)
+		coord, handler, err = newCoordinator(serviceCtx, peerCA, stores.Secret, stores.Profile, stores.Inventory, stores.HostKeys, namespaces)
 		if err != nil {
 			return fmt.Errorf("failed to initialize coordinator: %w", withPortInUseHint(err, coordinatorPortInUseHint))
 		}
@@ -373,7 +374,7 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 
 	auditShipper := startCloudAudit(serviceCtx, stores.Secret)
 	if cloudReporter := startCloudReport(serviceCtx, cloudMonitoring, cloudAccess, resourceService,
-		cloudreport.Audit{Level: ctx.Config.Cloud.Audit, Backlog: auditShipper}, projects); cloudReporter != nil {
+		cloudreport.Audit{Level: ctx.Config.Cloud.Audit, Backlog: auditShipper}, namespaces); cloudReporter != nil {
 		defer cloudReporter.Stop()
 	}
 	// The drain runs alongside the scheduler's and coordinator's shutdown.
@@ -468,7 +469,7 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 	logger.Info(ctx, "Stopping all services")
 
 	// Stop coordinator first to unregister from service registry, which,
-	// while projects are on, the process leaves with the server instead
+	// while namespaces are on, the process leaves with the server instead
 	if coord != nil {
 		if err := coord.Stop(ctx); err != nil {
 			logger.Error(ctx, "Failed to stop coordinator",
@@ -520,7 +521,7 @@ func awaitStop(runsDone <-chan struct{}, services *sync.WaitGroup, timeout time.
 
 // sharedRegistration is the service registry of the services that run with
 // the server in one process. Their Unregister does nothing: the process
-// leaves the registry once the server stops, so a project delete waits for
+// leaves the registry once the server stops, so a namespace delete waits for
 // a process whose server still serves, as when another service failed.
 type sharedRegistration struct {
 	serviceregistry.ServiceRegistry

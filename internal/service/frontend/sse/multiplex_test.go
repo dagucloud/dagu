@@ -897,7 +897,7 @@ func TestStreamRecoveryIgnoresStaleFetch(t *testing.T) {
 				t.Fatal("snapshot recovery did not start")
 			}
 			// The response writer remains usable while recovery is blocked.
-			require.Empty(t, readTestFrame(t, reader).event)
+			require.Equal(t, EventTypeHeartbeat, readTestFrame(t, reader).event)
 			if reattach {
 				_, err := mux.mutateSession(t.Context(), session.id, nil, []string{"dag:small.yaml"})
 				require.NoError(t, err)
@@ -1696,6 +1696,275 @@ func TestRemoteStreamEndsWithCaller(t *testing.T) {
 	revoked.Store(true)
 	_, err = io.ReadAll(resp.Body)
 	require.NoError(t, err, "the proxied stream ends once the caller is gone")
+}
+
+// Heartbeats arrive as named SSE events with no id, and the initial control
+// event advertises the multiplexer's epoch and heartbeat interval so browser
+// clients can detect silently dropped streams.
+func TestStreamSendsNamedHeartbeatAndControlMetadata(t *testing.T) {
+	t.Parallel()
+
+	mux := NewMultiplexer(StreamConfig{HeartbeatInterval: 20 * time.Millisecond}, nil)
+	t.Cleanup(mux.Shutdown)
+
+	handler := NewMultiplexHandler(mux, nil, nil)
+	server := httptest.NewServer(http.HandlerFunc(handler.HandleStream))
+	t.Cleanup(server.Close)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/stream", nil)
+	require.NoError(t, err)
+	resp, err := server.Client().Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	reader := bufio.NewReader(resp.Body)
+	controlFrame := readTestFrame(t, reader)
+	require.Equal(t, "control", controlFrame.event)
+	var control StreamControlEvent
+	require.NoError(t, json.Unmarshal(controlFrame.data, &control))
+	assert.NotEmpty(t, control.Epoch)
+	assert.Equal(t, int64(20), control.HeartbeatIntervalMs)
+
+	hbFrame := readTestFrame(t, reader)
+	assert.Equal(t, EventTypeHeartbeat, hbFrame.event)
+	assert.Zero(t, hbFrame.id, "heartbeats must not advance Last-Event-ID")
+	assert.Equal(t, "{}", string(hbFrame.data))
+}
+
+// Reconnecting after a server restart can carry a lastEventId from the prior
+// process while an active topic on the new server has a lower lastChangeEventID.
+// A mismatched streamEpoch or an out-of-range lastEventId must still send fresh
+// snapshots instead of skipping bootstrap.
+func TestReconnectAfterServerRestartBootstrapsSnapshots(t *testing.T) {
+	t.Parallel()
+
+	mux := NewMultiplexer(StreamConfig{HeartbeatInterval: time.Hour}, nil)
+	t.Cleanup(mux.Shutdown)
+	mux.SetRefreshMode(TopicTypeDAG, TopicRefreshModeOnDemand)
+	var revision atomic.Int32
+	revision.Store(1)
+	mux.RegisterFetcher(TopicTypeDAG, func(_ context.Context, id string) (any, error) {
+		return map[string]any{"dag": id, "status": "succeeded", "rev": revision.Load()}, nil
+	})
+
+	handler := NewMultiplexHandler(mux, nil, nil)
+	server := httptest.NewServer(http.HandlerFunc(handler.HandleStream))
+	t.Cleanup(server.Close)
+
+	open := func(query string) (StreamControlEvent, *bufio.Reader) {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		t.Cleanup(cancel)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/stream?"+query, nil)
+		require.NoError(t, err)
+		resp, err := server.Client().Do(req)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = resp.Body.Close() })
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		reader := bufio.NewReader(resp.Body)
+		frame := readTestFrame(t, reader)
+		require.Equal(t, "control", frame.event)
+		var control StreamControlEvent
+		require.NoError(t, json.Unmarshal(frame.data, &control))
+		return control, reader
+	}
+
+	// Tab 2 creates the topic on the restarted server, setting lastChangeEventID = 1.
+	control, firstReader := open("topic=dag:demo")
+	firstMsg := readTestMessage(t, firstReader)
+	require.Equal(t, uint64(1), firstMsg.id)
+
+	// Case 1: Client sends an older server's epoch even if lastEventId <= currentEventID.
+	_, staleEpochReader := open("topic=dag:demo&lastEventId=1&streamEpoch=previous-boot")
+	staleEpochMsg := readTestMessage(t, staleEpochReader)
+	assert.Contains(t, string(staleEpochMsg.data), `"status":"succeeded"`)
+
+	// Case 2: Epoch-less lastEventId (e.g. from an older client or pre-upgrade
+	// stream) is rejected even when <= currentEventID so snapshots are not skipped.
+	_, epochlessReader := open("topic=dag:demo&lastEventId=1")
+	epochlessMsg := readTestMessage(t, epochlessReader)
+	assert.Contains(t, string(epochlessMsg.data), `"status":"succeeded"`)
+
+	// Case 3: Out-of-range lastEventId higher than this boot's counter is rejected.
+	_, highIDReader := open("topic=dag:demo&lastEventId=99&streamEpoch=" + control.Epoch)
+	highIDMsg := readTestMessage(t, highIDReader)
+	assert.Contains(t, string(highIDMsg.data), `"status":"succeeded"`)
+
+	// Case 4: Same epoch and valid lastEventId skips redundant bootstrap and
+	// delivers only subsequent updates.
+	_, sameEpochReader := open("topic=dag:demo&lastEventId=" + strconv.FormatUint(firstMsg.id, 10) + "&streamEpoch=" + control.Epoch)
+	revision.Store(2)
+	mux.WakeTopic("", TopicTypeDAG, "demo")
+	nextMsg := readTestMessage(t, sameEpochReader)
+	assert.Contains(t, string(nextMsg.data), `"rev":2`)
+}
+
+// Initial snapshot bootstrap that takes longer than multiple heartbeat
+// intervals must keep emitting heartbeats so client liveness watchdogs do not
+// disconnect before snapshots arrive.
+func TestSlowBootstrapEmitsHeartbeatsBeforeSnapshots(t *testing.T) {
+	t.Parallel()
+
+	const heartbeat = 20 * time.Millisecond
+	mux := NewMultiplexer(StreamConfig{HeartbeatInterval: heartbeat}, nil)
+	t.Cleanup(mux.Shutdown)
+	mux.SetRefreshMode(TopicTypeDAG, TopicRefreshModeOnDemand)
+
+	started, release := make(chan struct{}), make(chan struct{})
+	mux.RegisterFetcher(TopicTypeDAG, func(ctx context.Context, id string) (any, error) {
+		close(started)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return map[string]string{"dag": id, "state": "ready"}, nil
+	})
+
+	handler := NewMultiplexHandler(mux, nil, nil)
+	server := httptest.NewServer(http.HandlerFunc(handler.HandleStream))
+	t.Cleanup(server.Close)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/stream?topic=dag:slow", nil)
+	require.NoError(t, err)
+	resp, err := server.Client().Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	reader := bufio.NewReader(resp.Body)
+	controlFrame := readTestFrame(t, reader)
+	require.Equal(t, "control", controlFrame.event)
+
+	<-started
+	// Expect at least 4 heartbeats (exceeding the 3x watchdog multiplier) while
+	// bootstrap is still blocked, with no premature snapshot frames.
+	for range 4 {
+		frame := readTestFrame(t, reader)
+		require.Equal(t, EventTypeHeartbeat, frame.event)
+	}
+
+	close(release)
+	msg := readTestMessage(t, reader)
+	assert.Contains(t, string(msg.data), `"state":"ready"`)
+}
+
+// A slow post-bootstrap authorization recheck must also keep emitting
+// heartbeats while withholding snapshots until the recheck succeeds.
+func TestSlowBootstrapRecheckEmitsHeartbeats(t *testing.T) {
+	t.Parallel()
+
+	const heartbeat = 20 * time.Millisecond
+	recheckStarted, releaseRecheck := make(chan struct{}), make(chan struct{})
+	mux := NewMultiplexer(StreamConfig{
+		HeartbeatInterval: heartbeat,
+		RecheckStream: func(ctx context.Context) error {
+			select {
+			case <-recheckStarted:
+				return nil
+			default:
+				close(recheckStarted)
+			}
+			select {
+			case <-releaseRecheck:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		},
+	}, nil)
+	t.Cleanup(mux.Shutdown)
+	mux.SetRefreshMode(TopicTypeDAG, TopicRefreshModeOnDemand)
+	mux.RegisterFetcher(TopicTypeDAG, func(ctx context.Context, id string) (any, error) {
+		select {
+		case <-time.After(2 * heartbeat):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return map[string]string{"dag": id, "state": "authorized"}, nil
+	})
+
+	handler := NewMultiplexHandler(mux, nil, nil)
+	server := httptest.NewServer(http.HandlerFunc(handler.HandleStream))
+	t.Cleanup(server.Close)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/stream?topic=dag:slow-recheck", nil)
+	require.NoError(t, err)
+	resp, err := server.Client().Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	reader := bufio.NewReader(resp.Body)
+	controlFrame := readTestFrame(t, reader)
+	require.Equal(t, "control", controlFrame.event)
+
+	// Drain any heartbeats emitted during bootstrap until recheck starts, then
+	// verify heartbeats continue throughout the blocked recheck with zero
+	// snapshots sent beforehand.
+	<-recheckStarted
+	heartbeatsDuringRecheck := 0
+	for heartbeatsDuringRecheck < 4 {
+		frame := readTestFrame(t, reader)
+		require.Equal(t, EventTypeHeartbeat, frame.event, "snapshots must not flush while recheck is blocked")
+		heartbeatsDuringRecheck++
+	}
+
+	close(releaseRecheck)
+	msg := readTestMessage(t, reader)
+	assert.Contains(t, string(msg.data), `"state":"authorized"`)
+}
+
+// A first read that ignores cancellation, as a file read that storage holds
+// up, must not keep the session of a caller that left.
+func TestStalledBootstrapReleasesSessionOnLeave(t *testing.T) {
+	t.Parallel()
+
+	mux := NewMultiplexer(StreamConfig{HeartbeatInterval: 20 * time.Millisecond}, nil)
+	t.Cleanup(mux.Shutdown)
+	mux.SetRefreshMode(TopicTypeDAGRunLogs, TopicRefreshModePolling)
+
+	started, release := make(chan struct{}), make(chan struct{})
+	var startOnce sync.Once
+	mux.RegisterFetcher(TopicTypeDAGRunLogs, func(_ context.Context, _ string) (any, error) {
+		startOnce.Do(func() { close(started) })
+		<-release
+		return map[string]string{"log": "late"}, nil
+	})
+
+	handler := NewMultiplexHandler(mux, nil, nil)
+	server := httptest.NewServer(http.HandlerFunc(handler.HandleStream))
+	t.Cleanup(server.Close)
+	// The read ends before the server closes, which waits for its handlers.
+	t.Cleanup(func() { close(release) })
+
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/stream?topic=dagrunlogs:demo/r1", nil)
+	require.NoError(t, err)
+	resp, err := server.Client().Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Equal(t, "control", readTestFrame(t, bufio.NewReader(resp.Body)).event)
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first read did not start")
+	}
+
+	leave()
+	require.Eventually(t, func() bool {
+		mux.mu.RLock()
+		defer mux.mu.RUnlock()
+		return len(mux.sessions) == 0
+	}, 5*time.Second, 10*time.Millisecond, "the session must close before the read returns")
 }
 
 // Topic errors cannot be dropped as stale snapshots are, so a stream whose

@@ -54,7 +54,7 @@ The card is `application/json` with `Cache-Control: private, no-store`. A retire
 - One JSON-RPC interface, protocol version `1.0`, at the absolute URL `public_url` + `/a2a/agents/{id}`. `public_url` includes the base path, as in every link Dagu generates.
 - `version` is a short digest of the publication fields, the DAG's parameter schema, its output types, and its YAML, so any change to the DAG other than leading or trailing whitespace changes it.
 - One skill with the agent's ID, name, description, and tags. Name and description default to those of the DAG. Tags come only from the publishing file and are empty when it sets none.
-- `defaultInputModes` is `application/json`, plus `text/plain` only when the publication sets `text_param`. `defaultOutputModes` is `application/json`.
+- `defaultInputModes` is `application/json`, plus `text/plain` only when the publication sets `text_param`. `defaultOutputModes` is `application/json`, plus `text/plain` only when the publication sets `text_output`.
 - `capabilities` set `streaming` to true and `pushNotifications` to false and carry the extension `urn:dagu:a2a:workflow:v1` with `inputSchema` (the DAG's parameter schema as Dagu keeps it: the schema of the params its UI can render, else one built from the parameter definitions; a richer schema is still enforced by `SendMessage` but not shown), `outputs` (name to type; `json` for an output whose step does not declare it, since its source keeps the JSON value it published), and `maxWaitSeconds` (`a2a.max_wait`).
 - `securitySchemes` is one HTTP `Bearer` scheme, required by `securityRequirements`.
 
@@ -84,12 +84,12 @@ Admission rules: A new message answers `UnsupportedOperationError` while the DAG
 
 Before using `context.a2a.context_key`, upgrade every server, coordinator and
 worker that can admit, execute or write status for the affected runs. Older
-executors can treat the unresolved binding as a shared literal namespace;
+executors can treat the unresolved binding as a shared literal state store;
 older status writers can discard the stored key. Mixed-version execution of
 key-dependent workflows is not supported. Before rollback, stop new keyed
 admissions and finish or isolate existing keyed runs (including waiting runs)
 from older status writers. Upgrading again does not restore keys discarded by
-older writers or separate state already written to a shared literal namespace.
+older writers or separate state already written to a shared literal store.
 
 ### Task
 
@@ -106,6 +106,7 @@ older writers or separate state already written to a shared literal namespace.
 | `rejected` | `TASK_STATE_REJECTED` |
 
 - A completed task of a DAG with `outputs` carries one artifact, `outputs`, with one `application/json` data part built by `ir.ProjectDAGOutputs` (Spec 106) from the DAG stored with the run. Missing, skipped, and masked results are omitted, and when none is left the completed task has no artifact. JSON and string types are kept.
+- The publishing file may set `text_output`, the name of a DAG output. It is valid only when the DAG declares exactly that one output and its step declares it as a string: a value output (Spec 012) of type `string` or of no type, or a captured output of type `string`, such as a `type: string` property of `output_schema`. An unknown name, an output that is not such a string, such as a `json` output or an `outputs.write` value, or any other DAG output makes the file invalid, so no result is dropped. With it, the `outputs` artifact holds one text part (`{"text": "...", "mediaType": "text/plain"}`) instead of the JSON data part. Projection, masking, omission, and `max_output_size` are those of the JSON artifact, and the same representation is returned by `SendMessage`, `SendStreamingMessage`, `GetTask`, and `SubscribeToTask`. A run saved with a DAG that declares other outputs or does not declare the output as a string keeps the JSON artifact, and so does a result that is not a JSON string. Without `text_output` the card, its version, and the artifact are unchanged, even for a DAG with one string output.
 - When the encoded result is larger than the DAG's `max_output_size`, the artifact is omitted and the status message says so.
 - Failed, canceled, and rejected tasks carry no artifact and a fixed status message. No step, path, log, or error text is exposed.
 - Cost: a blocking `SendMessage` holds one connection and one goroutine while it polls for at most `a2a.max_wait`, which starts after admission, so the whole call can last somewhat longer. It reads the status every 100 ms, doubling to 2 s: about twenty reads in the default 30 s, the one at the limit included, and one more every 2 s beyond that, so a long `a2a.max_wait` raises the reads in proportion. Concurrent blocking calls multiply both, and `a2a.max_wait` is the only bound; the server adds no cap or per-key limit.

@@ -15,8 +15,8 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/project"
-	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 )
 
 // ProjectLifecycle creates and deletes the projects of the registry that
@@ -27,18 +27,18 @@ type ProjectLifecycle interface {
 	// project.ErrInvalidName, project.ErrInvalidDisplayName,
 	// project.ErrNameTaken, project.ErrStateDirTaken,
 	// project.ErrProtectedPath, or project.ErrLifecycleBusy.
-	Create(ctx context.Context, in project.CreateInput) (project.Project, error)
+	Create(ctx context.Context, in namespace.CreateInput) (namespace.Namespace, error)
 	// SetDisplayName changes the display name of the project with the
 	// given ID, as project.Registry does.
-	SetDisplayName(ctx context.Context, id, displayName string) (project.Project, error)
+	SetDisplayName(ctx context.Context, id, displayName string) (namespace.Namespace, error)
 	// Delete deletes the project called name, holding grantsLock, when set,
 	// while it changes grants and API keys. It returns the service accounts
 	// it deleted, also when it fails. It refuses with an error wrapping
 	// project.ErrNotFound, project.ErrDefaultProject,
 	// project.ErrLifecycleBusy, or project.ErrDeleteRefused.
-	Delete(ctx context.Context, name string, grantsLock sync.Locker) (project.Project, []auth.ServiceAccount, error)
+	Delete(ctx context.Context, name string, grantsLock sync.Locker) (namespace.Namespace, []auth.ServiceAccount, error)
 	// State returns the state of p, a registered project.
-	State(ctx context.Context, p project.Project) (api.ProjectState, error)
+	State(ctx context.Context, p namespace.Namespace) (api.ProjectState, error)
 	// Unattached returns the state directories that record a project the
 	// registry lacks.
 	Unattached(ctx context.Context) ([]api.UnattachedStateDir, error)
@@ -49,7 +49,7 @@ type ProjectLifecycle interface {
 	// that names the project with the name, one wrapping
 	// project.ErrStateDirTaken when the directories record different
 	// projects, and the errors of Create.
-	RestoreUnattached(ctx context.Context, name string) (project.Project, error)
+	RestoreUnattached(ctx context.Context, name string) (namespace.Namespace, error)
 	// DeleteUnattached removes the unattached state directories that record
 	// a project called name. It refuses with an error wrapping
 	// project.ErrNotFound, project.ErrDeleteRefused, or
@@ -80,8 +80,8 @@ func (a *API) ListProjects(ctx context.Context, _ api.ListProjectsRequestObject)
 	if err != nil {
 		return nil, fmt.Errorf("list projects: %w", err)
 	}
-	slices.SortStableFunc(visible, func(x, y projectaccess.Access) int {
-		return project.CompareNames(x.Project.Name, y.Project.Name)
+	slices.SortStableFunc(visible, func(x, y namespaceaccess.Access) int {
+		return namespace.CompareNames(x.Namespace.Name, y.Namespace.Name)
 	})
 	resp := api.ListProjects200JSONResponse{Projects: make([]api.Project, 0, len(visible))}
 	for _, access := range visible {
@@ -110,7 +110,7 @@ func (a *API) ListProjects(ctx context.Context, _ api.ListProjectsRequestObject)
 			return nil, fmt.Errorf("list unattached state directories: %w", err)
 		}
 		resp.UnattachedStateDirs = &unattached
-		warnings := append([]string{}, a.config.ProjectWarnings()...)
+		warnings := append([]string{}, a.config.NamespaceWarnings()...)
 		resp.Warnings = &warnings
 	}
 	return resp, nil
@@ -122,7 +122,7 @@ func (a *API) CreateProject(ctx context.Context, request api.CreateProjectReques
 	if err != nil {
 		return nil, err
 	}
-	in := project.CreateInput{Name: request.Body.Name, DisplayName: valueOf(request.Body.DisplayName)}
+	in := namespace.CreateInput{Name: request.Body.Name, DisplayName: valueOf(request.Body.DisplayName)}
 	created, err := a.projectLifecycle.Create(ctx, in)
 	if err != nil {
 		return nil, projectError(err)
@@ -131,7 +131,7 @@ func (a *API) CreateProject(ctx context.Context, request api.CreateProjectReques
 		"project_id": created.ID,
 		"project":    created.Name,
 	})
-	p, err := a.toAPIProject(ctx, projectaccess.Access{Project: created, Role: caller.Role})
+	p, err := a.toAPIProject(ctx, namespaceaccess.Access{Namespace: created, Role: caller.Role})
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +151,7 @@ func (a *API) UpdateProject(ctx context.Context, request api.UpdateProjectReques
 	if err != nil {
 		return nil, projectError(err)
 	}
-	updated, err := a.projectLifecycle.SetDisplayName(ctx, access.Project.ID, *request.Body.DisplayName)
+	updated, err := a.projectLifecycle.SetDisplayName(ctx, access.Namespace.ID, *request.Body.DisplayName)
 	if err != nil {
 		return nil, projectError(err)
 	}
@@ -160,7 +160,7 @@ func (a *API) UpdateProject(ctx context.Context, request api.UpdateProjectReques
 		"project":      updated.Name,
 		"display_name": updated.DisplayName,
 	})
-	p, err := a.toAPIProject(ctx, projectaccess.Access{Project: updated, Role: access.Role})
+	p, err := a.toAPIProject(ctx, namespaceaccess.Access{Namespace: updated, Role: access.Role})
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +208,7 @@ func (a *API) RestoreUnattachedProject(ctx context.Context, request api.RestoreU
 		"project_id": restored.ID,
 		"project":    restored.Name,
 	})
-	p, err := a.toAPIProject(ctx, projectaccess.Access{Project: restored, Role: caller.Role})
+	p, err := a.toAPIProject(ctx, namespaceaccess.Access{Namespace: restored, Role: caller.Role})
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +234,7 @@ func (a *API) DeleteUnattachedStateDirs(ctx context.Context, request api.DeleteU
 // the caller, or an admin when roles do not apply to the caller. The paths
 // are not found while projects are off.
 func (a *API) projectsCaller(ctx context.Context) (*auth.User, error) {
-	if a.config == nil || !a.config.ProjectsEnabled || a.projectAccess == nil || a.projectLifecycle == nil {
+	if a.config == nil || !a.config.NamespacesEnabled || a.projectAccess == nil || a.projectLifecycle == nil {
 		return nil, &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: "not found"}
 	}
 	if !a.rolesApply(ctx) {
@@ -259,15 +259,15 @@ func (a *API) projectsAdmin(ctx context.Context) (*auth.User, error) {
 	return caller, nil
 }
 
-func (a *API) toAPIProject(ctx context.Context, access projectaccess.Access) (api.Project, error) {
-	state, err := a.projectLifecycle.State(ctx, access.Project)
+func (a *API) toAPIProject(ctx context.Context, access namespaceaccess.Access) (api.Project, error) {
+	state, err := a.projectLifecycle.State(ctx, access.Namespace)
 	if err != nil {
-		return api.Project{}, fmt.Errorf("read the state of project %s: %w", access.Project.Name, err)
+		return api.Project{}, fmt.Errorf("read the state of project %s: %w", access.Namespace.Name, err)
 	}
 	return api.Project{
-		Name:        access.Project.Name,
-		DisplayName: access.Project.DisplayName,
-		CreatedAt:   access.Project.CreatedAt,
+		Name:        access.Namespace.Name,
+		DisplayName: access.Namespace.DisplayName,
+		CreatedAt:   access.Namespace.CreatedAt,
 		State:       state,
 		Role:        api.UserRole(access.Role),
 	}, nil
@@ -280,7 +280,7 @@ func (a *API) projectsOffMiddleware(mountedAPIPath string) func(http.Handler) ht
 	base := strings.TrimRight(mountedAPIPath, "/") + "/projects"
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !a.config.ProjectsEnabled && (r.URL.Path == base || strings.HasPrefix(r.URL.Path, base+"/")) {
+			if !a.config.NamespacesEnabled && (r.URL.Path == base || strings.HasPrefix(r.URL.Path, base+"/")) {
 				http.NotFound(w, r)
 				return
 			}
@@ -300,15 +300,15 @@ func isProjectDelete(r *http.Request, apiBasePath string) bool {
 func projectError(err error) error {
 	status, code := 0, api.ErrorCodeConflict
 	switch {
-	case errors.Is(err, project.ErrNotFound):
+	case errors.Is(err, namespace.ErrNotFound):
 		status, code = http.StatusNotFound, api.ErrorCodeNotFound
-	case errors.Is(err, project.ErrInvalidName), errors.Is(err, project.ErrInvalidDisplayName):
+	case errors.Is(err, namespace.ErrInvalidName), errors.Is(err, namespace.ErrInvalidDisplayName):
 		status, code = http.StatusBadRequest, api.ErrorCodeBadRequest
-	case errors.Is(err, project.ErrNameTaken):
+	case errors.Is(err, namespace.ErrNameTaken):
 		status, code = http.StatusConflict, api.ErrorCodeAlreadyExists
-	case errors.Is(err, project.ErrStateDirTaken), errors.Is(err, project.ErrProtectedPath),
-		errors.Is(err, project.ErrDeleteRefused), errors.Is(err, project.ErrDefaultProject),
-		errors.Is(err, project.ErrLifecycleBusy):
+	case errors.Is(err, namespace.ErrStateDirTaken), errors.Is(err, namespace.ErrProtectedPath),
+		errors.Is(err, namespace.ErrDeleteRefused), errors.Is(err, namespace.ErrDefaultNamespace),
+		errors.Is(err, namespace.ErrLifecycleBusy):
 		status = http.StatusConflict
 	default:
 		return err

@@ -373,13 +373,13 @@ func TestMiddleware_APIKeyValidation_RolesPreserved(t *testing.T) {
 }
 
 func TestMiddleware_APIKeyProjectGrants(t *testing.T) {
-	grants := []auth.ProjectGrant{{ProjectID: "project-a", Role: auth.RoleManager}}
+	grants := []auth.NamespaceGrant{{NamespaceID: "project-a", Role: auth.RoleManager}}
 	apiKeyValidator := newMockAPIKeyValidator()
 	apiKeyValidator.AddKey("dagu_testkey", &auth.APIKey{
-		ID:            "key-id",
-		Name:          "test-key",
-		Role:          auth.RoleViewer,
-		ProjectGrants: grants,
+		ID:              "key-id",
+		Name:            "test-key",
+		Role:            auth.RoleViewer,
+		NamespaceGrants: grants,
 	})
 	handler := &testHandler{}
 	server := httptest.NewServer(Middleware(Options{APIKeyValidator: apiKeyValidator})(handler))
@@ -394,7 +394,7 @@ func TestMiddleware_APIKeyProjectGrants(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	require.NotNil(t, handler.user)
-	assert.Equal(t, grants, handler.user.ProjectGrants)
+	assert.Equal(t, grants, handler.user.NamespaceGrants)
 }
 
 func TestMiddleware_PublicPaths(t *testing.T) {

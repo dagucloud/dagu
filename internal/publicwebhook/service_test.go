@@ -180,7 +180,7 @@ func digestOf(token string) string {
 
 // fakeRuns records the runs deliveries queue.
 type fakeRuns struct {
-	// unavailable makes DAG report the project unavailable.
+	// unavailable makes DAG report the namespace unavailable.
 	unavailable atomic.Bool
 	mu          sync.Mutex
 	queued      int
@@ -489,9 +489,9 @@ func TestServiceReportsLeftOutWithTheSetUnchanged(t *testing.T) {
 	ws.none(t, "hooks", 100*time.Millisecond)
 }
 
-// A delivery whose webhook's project cannot take it now waits at the
+// A delivery whose webhook's namespace cannot take it now waits at the
 // relay.
-func TestServiceRetriesUnavailableProject(t *testing.T) {
+func TestServiceRetriesUnavailableNamespace(t *testing.T) {
 	h := newHarness(t, 1000)
 	wh := h.addWebhook(t, "nightly", &auth.WebhookPublic{Token: "token-1", CreatedAt: time.Now()})
 	h.runs.unavailable.Store(true)

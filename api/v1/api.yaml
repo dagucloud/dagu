@@ -5898,6 +5898,100 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+    post:
+      summary: "Send a message to a waiting chat step"
+      description: "Sends a person's message to a waiting chat step (RFC 040). The message is stored in the step's status, and the run resumes so that the step's next turn answers it. Needs the permission to run the DAG, and is audited."
+      operationId: "sendDAGRunStepMessage"
+      tags:
+        - "dag-runs"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/DAGName"
+        - $ref: "#/components/parameters/DAGRunId"
+        - $ref: "#/components/parameters/StepName"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SendStepMessageRequest"
+      responses:
+        "200":
+          description: "The action was accepted"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatStepActionResponse"
+        "400":
+          description: "The step is not a chat step, or the message is empty or too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "DAG-run or step not found"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "The step does not wait for a message: the run is not waiting, a turn runs, or the chat has ended"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /dag-runs/{name}/{dagRunId}/steps/{stepName}/end-chat:
+    post:
+      summary: "End the chat of a waiting chat step"
+      description: "Ends the chat of a waiting chat step (RFC 040). The step succeeds with the outputs of its last turn, or, when it has an approval gate, waits for its approval. Needs the permission to run the DAG, and is audited."
+      operationId: "endDAGRunStepChat"
+      tags:
+        - "dag-runs"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/DAGName"
+        - $ref: "#/components/parameters/DAGRunId"
+        - $ref: "#/components/parameters/StepName"
+      responses:
+        "200":
+          description: "The action was accepted"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatStepActionResponse"
+        "400":
+          description: "The step is not a chat step"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "DAG-run or step not found"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "The step does not wait for a message: the run is not waiting, a turn runs, or the chat has ended"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 
   /dag-runs/{name}/{dagRunId}/steps/{stepName}/status:
     patch:
@@ -7044,6 +7138,112 @@ paths:
                 $ref: "#/components/schemas/ChatMessagesResponse"
         "404":
           description: "Sub DAG-run or step not found"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    post:
+      summary: "Send a message to a waiting chat step in a sub DAG-run"
+      description: "Sends a person's message to a waiting chat step (RFC 040). The message is stored in the step's status, and the run resumes so that the step's next turn answers it. Needs the permission to run the DAG, and is audited."
+      operationId: "sendSubDAGRunStepMessage"
+      tags:
+        - "dag-runs"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/DAGName"
+        - $ref: "#/components/parameters/DAGRunId"
+        - name: "subDAGRunId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+          description: "ID of the sub DAG-run"
+        - $ref: "#/components/parameters/StepName"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SendStepMessageRequest"
+      responses:
+        "200":
+          description: "The action was accepted"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatStepActionResponse"
+        "400":
+          description: "The step is not a chat step, or the message is empty or too large"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Sub DAG-run or step not found"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "The step does not wait for a message: the run is not waiting, a turn runs, or the chat has ended"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/end-chat:
+    post:
+      summary: "End the chat of a waiting chat step in a sub DAG-run"
+      description: "Ends the chat of a waiting chat step (RFC 040). The step succeeds with the outputs of its last turn, or, when it has an approval gate, waits for its approval. Needs the permission to run the DAG, and is audited."
+      operationId: "endSubDAGRunStepChat"
+      tags:
+        - "dag-runs"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/DAGName"
+        - $ref: "#/components/parameters/DAGRunId"
+        - name: "subDAGRunId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+          description: "ID of the sub DAG-run"
+        - $ref: "#/components/parameters/StepName"
+      responses:
+        "200":
+          description: "The action was accepted"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatStepActionResponse"
+        "400":
+          description: "The step is not a chat step"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Sub DAG-run or step not found"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "The step does not wait for a message: the run is not waiting, a turn runs, or the chat has ended"
           content:
             application/json:
               schema:
@@ -18343,6 +18543,35 @@ components:
         - stepName
         - resumed
 
+    SendStepMessageRequest:
+      type: object
+      description: "A person's message to a waiting chat step"
+      properties:
+        message:
+          type: string
+          minLength: 1
+          description: "The message, sent to the agent as written. At most 65,536 bytes."
+      required:
+        - message
+
+    ChatStepActionResponse:
+      type: object
+      description: "Response after sending a message to a chat step or ending its chat"
+      properties:
+        dagRunId:
+          type: string
+          description: "The ID of the DAG-run whose step took the action: the sub DAG-run for a step of one"
+        stepName:
+          type: string
+          description: "The chat step's name"
+        resumed:
+          type: boolean
+          description: "Whether resume execution was accepted, directly or through a queue"
+      required:
+        - dagRunId
+        - stepName
+        - resumed
+
     ChatMessage:
       type: object
       description: "A single chat message in an LLM session"
@@ -18404,6 +18633,9 @@ components:
           type: integer
           minimum: 0
           description: "Total tokens (prompt + completion)"
+        sentBy:
+          type: string
+          description: "The person who sent a user message to a chat step"
 
     ChatMessagesResponse:
       type: object
@@ -22046,11 +22278,23 @@ components:
 
     SelfUpgradeStatus:
       type: object
-      description: "Whether Dagu can upgrade itself from the web UI, and the state of an upgrade started there"
+      description: "Whether Dagu can upgrade itself from the web UI or MCP, and the state of an upgrade started there"
       properties:
         available:
           type: boolean
-          description: "An administrator can upgrade Dagu from the web UI"
+          description: "An administrator can upgrade Dagu from the web UI or MCP"
+        unavailableReason:
+          type: string
+          description: "Why Dagu cannot upgrade itself, and how to update it instead. Set when available is false."
+        currentVersion:
+          type: string
+          description: "Version of the running Dagu"
+        latestVersion:
+          type: string
+          description: "Latest release found by the last update check, when one is known"
+        restartStopsRuns:
+          type: boolean
+          description: "The restart that ends the upgrade also ends runs in progress, as the service is set up. Set when available is true."
         state:
           $ref: "#/components/schemas/SelfUpgradeState"
         targetVersion:
@@ -22069,17 +22313,18 @@ components:
           description: "Why the last upgrade failed, with state failed"
       required:
         - available
+        - currentVersion
         - state
 
     SelfUpgradeState:
       type: string
       description: |
-        Progress of an upgrade started from the web UI:
+        Progress of an upgrade started from the web UI or MCP:
         - idle: no upgrade has started.
         - downloading: the release is downloading.
         - installing: the release is verified and replaces the binary.
         - restarting: Dagu exits so its service restarts it with the new binary.
-        - failed: the upgrade stopped; error says why, and the binary is unchanged.
+        - failed: the upgrade stopped; error says why. The previous binary stays in place unless error says restoring it failed.
       enum: ["idle", "downloading", "installing", "restarting", "failed"]
 
     WorkerHealthStatus:

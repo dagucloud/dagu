@@ -765,11 +765,11 @@ func TestSaveCatalogHashesTools(t *testing.T) {
 	assert.NotEqual(t, original, hashOf("Search and delete mail", `{"type":"object","required":["q"]}`))
 }
 
-// A project's store names each record by the connection's name and owns
+// A namespace's store names each record by the connection's name and owns
 // every connection it holds, so the records that a workspace's store wrote
 // keep working, tokens and catalogs included, once a move names them by
 // the connection's name alone. A key of another owner is not found there.
-func TestProjectConnectionStore(t *testing.T) {
+func TestNamespaceConnectionStore(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	v2 := newConnectionFixture(t)
@@ -786,7 +786,7 @@ func TestProjectConnectionStore(t *testing.T) {
 	conns := backend.Collection(persis.CollectionConnections)
 	tokens := backend.Collection(persis.CollectionConnectionTokens)
 	catalogs := backend.Collection(persis.CollectionConnectionCatalogs)
-	project, err := store.NewProjectConnectionStore("Ops", backend.Collection(persis.CollectionOAuthApps),
+	namespace, err := store.NewNamespaceConnectionStore("Ops", backend.Collection(persis.CollectionOAuthApps),
 		conns, tokens, catalogs, backend.Lock(persis.CollectionConnections), enc)
 	require.NoError(t, err)
 	for _, m := range []struct {
@@ -798,29 +798,29 @@ func TestProjectConnectionStore(t *testing.T) {
 		require.NoError(t, m.to.Put(ctx, &persis.Record{ID: m.id, Data: rec.Data, CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt}))
 	}
 
-	got, err := project.Get(ctx, connection.Key{Workspace: "Ops", Name: "mail"})
+	got, err := namespace.Get(ctx, connection.Key{Workspace: "Ops", Name: "mail"})
 	require.NoError(t, err)
 	assert.Equal(t, moved.ID, got.ID)
 	assert.Equal(t, "Ops", got.Workspace)
-	state, err := project.TokenState(ctx, got)
+	state, err := namespace.TokenState(ctx, got)
 	require.NoError(t, err)
 	assert.Equal(t, "rt-1", state.RefreshToken)
-	_, err = project.Catalog(ctx, got, "gmail")
+	_, err = namespace.Catalog(ctx, got, "gmail")
 	require.NoError(t, err)
-	list, err := project.List(ctx, "Ops")
+	list, err := namespace.List(ctx, "Ops")
 	require.NoError(t, err)
 	assert.Len(t, list, 1)
 
-	_, err = project.Get(ctx, connection.Key{Workspace: "ops", Name: "mail"})
+	_, err = namespace.Get(ctx, connection.Key{Workspace: "ops", Name: "mail"})
 	require.ErrorIs(t, err, connection.ErrNotFound)
-	_, err = project.Create(ctx, newTestConnection("billing", "calendar"))
+	_, err = namespace.Create(ctx, newTestConnection("billing", "calendar"))
 	require.ErrorIs(t, err, connection.ErrInvalid)
 
-	created, err := project.Create(ctx, newTestConnection("Ops", "calendar"))
+	created, err := namespace.Create(ctx, newTestConnection("Ops", "calendar"))
 	require.NoError(t, err)
 	_, err = conns.Get(ctx, "calendar")
 	require.NoError(t, err, "the record is named by the connection's name")
-	require.NoError(t, project.Delete(ctx, created.Key()))
+	require.NoError(t, namespace.Delete(ctx, created.Key()))
 }
 
 func newSharedKey(key string, at time.Time) *connection.App {
@@ -951,8 +951,8 @@ func TestSharedKeyCatalog(t *testing.T) {
 	assert.Empty(t, left.Records)
 }
 
-// While projects are off, a share creates a connected connection on the
-// key in each workspace, and refuses all projects and a workspace with a
+// While namespaces are off, a share creates a connected connection on the
+// key in each workspace, and refuses all namespaces and a workspace with a
 // connection of the key's name. A key in use cannot be deleted, and the
 // delete of an unused one takes its catalog.
 func TestShareApp(t *testing.T) {
@@ -994,7 +994,7 @@ func TestShareApp(t *testing.T) {
 	require.ErrorIs(t, err, connection.ErrAppNotFound)
 }
 
-// Each project gets one connection per key shared with all projects, named
+// Each namespace gets one connection per key shared with all namespaces, named
 // after the key, so two such keys never share a name.
 func TestSharedWithAllName(t *testing.T) {
 	t.Parallel()

@@ -26,7 +26,7 @@ import (
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 )
 
@@ -233,9 +233,9 @@ func TestConnectionAddPaste(t *testing.T) {
 	assert.NotContains(t, printed, fakeState)
 }
 
-// In a project, the API reports a connection under the workspace global,
-// so the duplicate warning names the project instead.
-func TestConnectionAddPasteInProject(t *testing.T) {
+// In a namespace, the API reports a connection under the workspace global,
+// so the duplicate warning names the namespace instead.
+func TestConnectionAddPasteInNamespace(t *testing.T) {
 	t.Parallel()
 	pasted := "http://127.0.0.1:1/oauth/callback?code=" + url.QueryEscape(fakeCode) + "&state=" + fakeState
 	replies := pasteReplies()
@@ -246,7 +246,7 @@ func TestConnectionAddPasteInProject(t *testing.T) {
 	}
 	fake, client := newFakeConnectionAPI(t, replies)
 	c, out := testConnectionCLI(client, strings.NewReader("\n"+pasted+"\ny\n"), nil)
-	c.owner = connectionOwner{project: "ops"}
+	c.owner = connectionOwner{namespace: "ops"}
 
 	err := c.addGoogle(context.Background(), googleAddRequest{
 		name: "work", services: testServices, agent: true, appRef: "google-agent", noBrowser: true,
@@ -678,10 +678,10 @@ func TestLocalServerClientEveryAddress(t *testing.T) {
 	}
 }
 
-// While projects are on, a command in the local context acts on the
-// connections of the project it addresses, names that project, and
+// While namespaces are on, a command in the local context acts on the
+// connections of the namespace it addresses, names that namespace, and
 // refuses --workspace.
-func TestConnectionCLIInProject(t *testing.T) {
+func TestConnectionCLIInNamespace(t *testing.T) {
 	t.Parallel()
 	conn := testModelConnection()
 	conn.Workspace = "global"
@@ -691,13 +691,13 @@ func TestConnectionCLIInProject(t *testing.T) {
 	})
 	served, err := url.Parse(client.baseURL)
 	require.NoError(t, err)
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{NamespacesEnabled: true}
 	cfg.Server.Host = served.Hostname()
 	cfg.Server.Port, err = strconv.Atoi(served.Port())
 	require.NoError(t, err)
 	command := &cobra.Command{}
 	command.Flags().String(connectionWorkspaceFlag.name, "", "")
-	ctx := &Context{Context: context.Background(), Command: command, Config: cfg, project: project.Project{Name: "ops"}}
+	ctx := &Context{Context: context.Background(), Command: command, Config: cfg, namespace: namespace.Namespace{Name: "ops"}}
 
 	c, err := newConnectionCLI(ctx)
 	require.NoError(t, err)
@@ -705,15 +705,15 @@ func TestConnectionCLIInProject(t *testing.T) {
 	c.term = &connectionTerm{out: out}
 	require.NoError(t, c.list(ctx))
 	assert.Equal(t, []string{"GET /api/v1/connections?project=ops"}, fake.sent())
-	assert.Equal(t, "No connections in project ops. Add one with 'dagu connection add google --project ops'.\n", out.String())
+	assert.Equal(t, "No connections in namespace ops. Add one with 'dagu connection add google --namespace ops'.\n", out.String())
 
 	out = &syncBuffer{}
 	c.term = &connectionTerm{out: out}
 	require.NoError(t, c.show(ctx, "anthropic-main"))
-	assert.Regexp(t, `Project:\s+ops\n`, out.String())
+	assert.Regexp(t, `Namespace:\s+ops\n`, out.String())
 	assert.NotContains(t, out.String(), "Workspace:")
 
 	require.NoError(t, command.Flags().Set(connectionWorkspaceFlag.name, "ops"))
 	_, err = newConnectionCLI(ctx)
-	assert.ErrorIs(t, err, errConnectionWorkspaceInProjects)
+	assert.ErrorIs(t, err, errConnectionWorkspaceInNamespaces)
 }

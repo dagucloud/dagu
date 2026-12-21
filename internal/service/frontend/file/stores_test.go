@@ -21,10 +21,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
 	persiststore "github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 )
 
@@ -55,7 +55,7 @@ func storesTestConfig(tmpDir string, ia config.InitialAdmin) *config.Config {
 func newTestBuiltinAuth(t *testing.T, cfg *config.Config) (builtinAuth, error) {
 	t.Helper()
 	server := persisfile.NewServerStores(cfg)
-	settings, err := persisfile.NewProjectSettings(cfg, server, project.DefaultName)
+	settings, err := persisfile.NewNamespaceSettings(cfg, server, namespace.DefaultName)
 	require.NoError(t, err)
 	return newBuiltinAuth(t.Context(), cfg, server, settings)
 }
@@ -326,12 +326,12 @@ func TestNewStoresRecordConnectionEventsInProject(t *testing.T) {
 	root := t.TempDir()
 	cfg := &config.Config{
 		Paths: config.PathsConfig{
-			DAGsDir:     filepath.Join(root, "dags"),
-			ProjectsDir: filepath.Join(root, "projects"),
-			DataDir:     filepath.Join(root, "data"),
+			DAGsDir:       filepath.Join(root, "dags"),
+			NamespacesDir: filepath.Join(root, "projects"),
+			DataDir:       filepath.Join(root, "data"),
 		},
 		Server:             config.Server{Auth: config.Auth{Mode: config.AuthModeNone}},
-		ProjectsEnabled:    true,
+		NamespacesEnabled:  true,
 		ConnectionsEnabled: true,
 	}
 	cfg.EventStore.Enabled = true
@@ -344,7 +344,7 @@ func TestNewStoresRecordConnectionEventsInProject(t *testing.T) {
 	}
 
 	recorded := func(name string) []string {
-		paths, err := persisfile.ProjectStorePaths(cfg, name)
+		paths, err := persisfile.NamespaceStorePaths(cfg, name)
 		require.NoError(t, err)
 		collector, err := fileeventstore.NewCollector(paths.EventStoreDir, 0)
 		require.NoError(t, err)
@@ -362,7 +362,7 @@ func TestNewStoresRecordConnectionEventsInProject(t *testing.T) {
 		return keys
 	}
 	assert.Equal(t, []string{"ops/mail"}, recorded("ops"))
-	assert.Equal(t, []string{".notification/notify"}, recorded(project.DefaultName))
+	assert.Equal(t, []string{".notification/notify"}, recorded(namespace.DefaultName))
 }
 
 // A server whose secret store failed to start cannot mask the stored secret
@@ -530,9 +530,9 @@ func newStores(t *testing.T, cfg *config.Config) (frontend.Stores, error) {
 	return NewStores(t.Context(), cfg, server, defaultSettings(t, cfg, server))
 }
 
-func defaultSettings(t *testing.T, cfg *config.Config, server *persisfile.ServerStores) *persisfile.ProjectSettings {
+func defaultSettings(t *testing.T, cfg *config.Config, server *persisfile.ServerStores) *persisfile.NamespaceSettings {
 	t.Helper()
-	settings, err := persisfile.NewProjectSettings(cfg, server, project.DefaultName)
+	settings, err := persisfile.NewNamespaceSettings(cfg, server, namespace.DefaultName)
 	require.NoError(t, err)
 	return settings
 }
@@ -554,7 +554,7 @@ func TestNewBuiltinAuthAppliesConfiguredServiceAccounts(t *testing.T) {
 	}
 
 	servers := make([]*persisfile.ServerStores, 3)
-	settings := make([]*persisfile.ProjectSettings, len(servers))
+	settings := make([]*persisfile.NamespaceSettings, len(servers))
 	for i := range servers {
 		servers[i] = persisfile.NewServerStores(cfg)
 		settings[i] = defaultSettings(t, cfg, servers[i])

@@ -20,22 +20,22 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
 )
 
-// A live run of another project's DAG of the same name and queue holds back
-// no restart and fills no queue of the default project, nor the reverse.
-func TestProjectLeasesShowOwnRuns(t *testing.T) {
+// A live run of another namespace's DAG of the same name and queue holds back
+// no restart and fills no queue of the default namespace, nor the reverse.
+func TestNamespaceLeasesShowOwnRuns(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	leases := store.NewDAGRunLeaseStore(testutil.NewMemoryBackend().Collection("dag_run_leases"))
 	now := time.Now().UnixMilli()
-	weather := dispatch.ProjectScope{ID: "weather-id"}
-	for key, scope := range map[string]dispatch.ProjectScope{"default-key": {}, "weather-key": weather} {
+	weather := dispatch.NamespaceScope{ID: "weather-id"}
+	for key, scope := range map[string]dispatch.NamespaceScope{"default-key": {}, "weather-key": weather} {
 		require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
 			AttemptKey: key, AttemptID: "attempt-1", DAGRun: ir.NewDAGRunRef("etl", key),
-			QueueName: "etl", WorkerID: "worker-1", ClaimedAt: now, LastHeartbeatAt: now, Project: scope,
+			QueueName: "etl", WorkerID: "worker-1", ClaimedAt: now, LastHeartbeatAt: now, Namespace: scope,
 		}))
 	}
 
-	for scope, want := range map[dispatch.ProjectScope]string{{}: "default-key", weather: "weather-key"} {
+	for scope, want := range map[dispatch.NamespaceScope]string{{}: "default-key", weather: "weather-key"} {
 		own := ownLeases(leases, scope)
 		all, err := own.ListAll(ctx)
 		require.NoError(t, err)
@@ -49,7 +49,7 @@ func TestProjectLeasesShowOwnRuns(t *testing.T) {
 	assert.Nil(t, ownLeases(nil, weather))
 }
 
-// A project's webhook store that fails to open reads as unreadable, and is
+// A namespace's webhook store that fails to open reads as unreadable, and is
 // opened again at the next read.
 func TestOpeningWebhooksRetriesTheOpen(t *testing.T) {
 	t.Parallel()

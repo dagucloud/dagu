@@ -15,10 +15,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/project"
-	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
+	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 )
 
 // A2AProjects returns the projects whose agents A2A requests reach. While
@@ -42,14 +42,14 @@ func (p a2aProjects) Get(ctx context.Context, name string) (a2ainbound.Project, 
 		}
 		return p.project(a, nil)
 	}
-	access, err := a.projectAccessFor(ctx, cmp.Or(name, project.DefaultName))
+	access, err := a.projectAccessFor(ctx, cmp.Or(name, namespace.DefaultName))
 	var apiErr *Error
 	switch {
 	case errors.Is(err, errAuthRequired), errors.As(err, &apiErr) && apiErr.HTTPStatus == http.StatusNotFound:
 		return a2ainbound.Project{}, a2ainbound.ErrAgentNotFound
 	case err != nil:
 		return a2ainbound.Project{}, err
-	case access.Project.Deleting:
+	case access.Namespace.Deleting:
 		return a2ainbound.Project{}, a2ainbound.ErrAgentNotFound
 	}
 	return p.open(access)
@@ -74,13 +74,13 @@ func (p a2aProjects) List(ctx context.Context) ([]a2ainbound.Project, error) {
 	}
 	projects := make([]a2ainbound.Project, 0, len(visible))
 	for _, access := range visible {
-		if access.Project.Deleting {
+		if access.Namespace.Deleting {
 			continue
 		}
 		agents, err := p.open(access)
 		if err != nil {
 			// A project whose stores are not open yet is listed once they are.
-			logger.Warn(ctx, "Left a project out of the A2A AI Catalog", tag.Name(access.Project.Name), tag.Error(err))
+			logger.Warn(ctx, "Left a project out of the A2A AI Catalog", tag.Name(access.Namespace.Name), tag.Error(err))
 			continue
 		}
 		projects = append(projects, agents)
@@ -90,24 +90,24 @@ func (p a2aProjects) List(ctx context.Context) ([]a2ainbound.Project, error) {
 
 // open returns the agents of the project of access, served by the project's
 // API.
-func (p a2aProjects) open(access projectaccess.Access) (a2ainbound.Project, error) {
-	target, ok := p.api.projectAPIs(access.Project)
+func (p a2aProjects) open(access namespaceaccess.Access) (a2ainbound.Project, error) {
+	target, ok := p.api.projectAPIs(access.Namespace)
 	if !ok {
-		return a2ainbound.Project{}, fmt.Errorf("project %s is not open yet", access.Project.Name)
+		return a2ainbound.Project{}, fmt.Errorf("project %s is not open yet", access.Namespace.Name)
 	}
 	return p.project(target, &access)
 }
 
 // project returns the agents that target serves. access is the caller's
 // access to target's project while projects are on, and nil otherwise.
-func (p a2aProjects) project(target *API, access *projectaccess.Access) (a2ainbound.Project, error) {
+func (p a2aProjects) project(target *API, access *namespaceaccess.Access) (a2ainbound.Project, error) {
 	registry, err := target.a2aRegistry()
 	if err != nil {
 		return a2ainbound.Project{}, err
 	}
 	var name string
 	if access != nil {
-		name = access.Project.Name
+		name = access.Namespace.Name
 	}
 	return a2ainbound.Project{
 		Name:     name,
@@ -120,7 +120,7 @@ func (p a2aProjects) project(target *API, access *projectaccess.Access) (a2ainbo
 // built on first use and lives as long as the API.
 func (a *API) a2aRegistry() (*a2apub.Registry, error) {
 	a.a2aOnce.Do(func() {
-		dir, err := a.config.ProjectA2ADir(a.dagRunMgr.Project())
+		dir, err := a.config.NamespaceA2ADir(a.dagRunMgr.Namespace())
 		if err != nil {
 			a.a2aErr = fmt.Errorf("find the A2A publishing folder: %w", err)
 			return

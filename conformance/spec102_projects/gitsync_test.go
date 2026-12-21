@@ -37,7 +37,7 @@ func TestProjectGitSync(t *testing.T) {
 		"intraday/etl.yaml":     "steps:\n  - run: echo etl\n",
 		"day-ahead/report.yaml": "steps:\n  - run: echo report\n",
 	})
-	in := newProjectsInstall(t)
+	in := newNamespacesInstall(t)
 	env := append(slices.Clone(in.env),
 		"DAGU_AUTH_MODE=builtin",
 		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_USERNAME=admin",
@@ -80,18 +80,18 @@ func TestProjectGitSync(t *testing.T) {
 
 	code, body = post(t, base+"/sync/pull?project=intraday", developer, "")
 	require.Equal(t, http.StatusOK, code, body)
-	dagDir := filepath.Join(in.home, "projects", "intraday")
+	dagDir := filepath.Join(in.home, "namespaces", "intraday")
 	require.FileExists(t, filepath.Join(dagDir, "etl.yaml"))
 	require.NoFileExists(t, filepath.Join(dagDir, "report.yaml"))
-	require.NoFileExists(t, filepath.Join(in.home, "projects", "day-ahead", "report.yaml"))
+	require.NoFileExists(t, filepath.Join(in.home, "namespaces", "day-ahead", "report.yaml"))
 	require.NoDirExists(t, filepath.Join(dagDir, ".git"))
-	require.DirExists(t, filepath.Join(in.home, "data", "projects", "intraday", "gitsync", "repo", ".git"))
+	require.DirExists(t, filepath.Join(in.home, "data", "namespaces", "intraday", "gitsync", "repo", ".git"))
 
 	// forecast.yaml is a DAG of the project that the repository lacks.
 	code, body = post(t, base+"/sync/publish-all?project=intraday", developer, `{"message":"Add forecast"}`)
 	require.Equal(t, http.StatusOK, code, body)
 	pushed := runGitOutput(t, remote, "show", "main:intraday/forecast.yaml")
-	require.Contains(t, pushed, "DAGU_PROJECT")
+	require.Contains(t, pushed, "DAGU_NAMESPACE")
 
 	server.Stop()
 	require.NotContains(t, server.Output(), gitSyncToken)
@@ -120,7 +120,7 @@ func TestDefaultProjectGitSync(t *testing.T) {
 	_, repoURL := serveGitRepository(t, map[string]string{
 		"dags/report.yaml": "steps:\n  - run: echo report\n",
 	})
-	in := newProjectsInstall(t)
+	in := newNamespacesInstall(t)
 	env := append(slices.Clone(in.env),
 		"DAGU_AUTH_MODE=builtin",
 		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_USERNAME=admin",

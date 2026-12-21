@@ -20,10 +20,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/pagination"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/project"
-	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
+	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	openapitypes "github.com/oapi-codegen/runtime/types"
 )
@@ -465,7 +465,7 @@ func (a *API) calendarDAGs(ctx context.Context, every bool) ([]calendarDAG, erro
 	}
 	var dags []calendarDAG
 	for _, access := range projects {
-		p := access.Project
+		p := access.Namespace
 		repo, ok := a.projectDAGs(p)
 		if !ok {
 			// A count for display leaves out a project whose stores are
@@ -480,13 +480,13 @@ func (a *API) calendarDAGs(ctx context.Context, every bool) ([]calendarDAG, erro
 				Message:    fmt.Sprintf("project %s: its DAGs cannot be read yet; retry in a few seconds", p.Name),
 			}
 		}
-		isDefault := strings.EqualFold(p.Name, project.DefaultName)
+		isDefault := strings.EqualFold(p.Name, namespace.DefaultName)
 		items, err := listCalendarDAGs(ctx, repo, isDefault)
 		// A missing project, whose DAG directory is gone, has no DAGs.
 		if err != nil && (isDefault || !errors.Is(err, fs.ErrNotExist)) {
 			return nil, fmt.Errorf("project %s: %w", p.Name, err)
 		}
-		seen := slices.ContainsFunc(visible, func(v projectaccess.Access) bool { return v.Project.ID == p.ID })
+		seen := slices.ContainsFunc(visible, func(v namespaceaccess.Access) bool { return v.Namespace.ID == p.ID })
 		for _, item := range items {
 			dags = append(dags, calendarDAG{DAGListItem: item, project: p.Name, visible: seen})
 		}
