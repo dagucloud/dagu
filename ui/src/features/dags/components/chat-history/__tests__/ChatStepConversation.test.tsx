@@ -214,6 +214,25 @@ describe('ChatStepConversation', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
   });
 
+  it.each<[string, Node, Partial<Details>]>([
+    [
+      'a failed turn',
+      chatNode(NodeStatus.Failed),
+      { status: Status.Failed, statusLabel: StatusLabel.failed },
+    ],
+    [
+      'a cancel while a sent message waits',
+      chatNode(NodeStatus.NotStarted, { chat: { messagePending: true } }),
+      { status: Status.Aborted, statusLabel: StatusLabel.aborted },
+    ],
+  ])('keeps only the conversation of a chat stopped by %s', (_, node, run) => {
+    renderConversation(chatRun(node, run));
+
+    expect(screen.getByText('reply 1')).toBeVisible();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'End chat' })).toBeNull();
+  });
+
   it('starts another step without the draft of the previous one', () => {
     const { rerender } = renderConversation(
       chatRun(chatNode(NodeStatus.Waiting))

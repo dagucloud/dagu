@@ -14,7 +14,7 @@ import { getManualActionState } from '@/features/dag-runs/lib/manualActionState'
 import { isSubDAGRun } from '@/features/dags/hooks/useStepLogQuery';
 import { useClient } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
-import { isActiveNodeStatus } from '@/lib/status-utils';
+import { isActiveNodeStatus, isLiveRunStatus } from '@/lib/status-utils';
 import { InlineLogViewer } from '../common/InlineLogViewer';
 import { StepMessagesTable } from './StepMessagesTable';
 
@@ -34,11 +34,11 @@ interface ChatStepConversationProps {
 }
 
 /**
- * The conversation of a chat step, a field to send it a message, and a
- * button to end the chat. The messages are read when it opens and again
- * when the step's state in `dagRun` changes, as the run's stream reports;
- * the conversation is not polled. While a turn runs, the step's log shows
- * and the field is disabled.
+ * The conversation of a chat step and, while the chat takes a message or
+ * answers one, a field to send it a message and a button to end the chat.
+ * The messages are read when it opens and again when the step's state in
+ * `dagRun` changes, as the run's stream reports; the conversation is not
+ * polled. While a turn runs, the step's log shows and the field is disabled.
  */
 export function ChatStepConversation(props: ChatStepConversationProps) {
   // A draft, a request, and its error belong to one step of one run: another
@@ -69,7 +69,13 @@ function StepConversation({
     dagRun.status === Status.Waiting &&
     node.status === NodeStatus.Waiting;
   const turnRuns = isActiveNodeStatus(node.status);
-  const pending = !!node.chat?.messagePending;
+  // A sent message waits for its turn until the run ends.
+  const pending =
+    !!node.chat?.messagePending &&
+    (dagRun.status === Status.Queued || isLiveRunStatus(dagRun.status));
+  // A chat that its run stopped, by a failure or a cancel, keeps only its
+  // conversation.
+  const showField = open && (waiting || pending || turnRuns);
   const disabled = !waiting || busy || !canExecute;
   // A turn starts and ends with a change of the step's state, which is when
   // its messages change.
@@ -185,7 +191,7 @@ function StepConversation({
           {ts('The chat has ended.')}
         </p>
       )}
-      {open && (
+      {showField && (
         <form
           className="space-y-2"
           onSubmit={(event) => {
@@ -196,11 +202,7 @@ function StepConversation({
           <Textarea
             aria-label={ts('Message to {step}', { step: stepName })}
             placeholder={
-              waiting
-                ? ts('Write a message')
-                : pending || turnRuns
-                  ? ts('Waiting for the reply')
-                  : undefined
+              waiting ? ts('Write a message') : ts('Waiting for the reply')
             }
             value={message}
             disabled={disabled}
