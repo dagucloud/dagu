@@ -89,7 +89,12 @@ import {
   syncKindLabels,
   type SyncKind,
 } from './sync-kind';
-import { isPublishable, STATUS_ORDER, STATUS_POLL_MS } from './sync-status';
+import {
+  isPublishable,
+  rowStatus,
+  STATUS_ORDER,
+  STATUS_POLL_MS,
+} from './sync-status';
 import { useSyncReconcile } from './useSyncReconcile';
 import {
   EmptyState,
@@ -118,8 +123,8 @@ function formatInterval(seconds: number): string {
   return `${seconds}s`;
 }
 
-function isChange({ item }: SyncRow): boolean {
-  return item.status !== SyncStatus.synced;
+function isChange({ status }: SyncRow): boolean {
+  return status !== SyncStatus.synced;
 }
 
 /** A commit message that names the items, or the first of them. */
@@ -278,6 +283,7 @@ export default function GitSyncPage() {
             itemId: item.itemId,
             item,
             kind: normalizeSyncItemKind(item.kind),
+            status: rowStatus(item),
           }))
         : [],
     [status?.items]
@@ -287,7 +293,7 @@ export default function GitSyncPage() {
   const publishableIds = useMemo(
     () =>
       syncRows
-        .filter(({ item }) => isPublishable(item.status))
+        .filter((row) => isPublishable(row.status))
         .map(({ itemId }) => itemId)
         .sort(),
     [syncRows]
@@ -382,8 +388,7 @@ export default function GitSyncPage() {
     () =>
       [...filteredRows].sort(
         (a, b) =>
-          STATUS_ORDER.indexOf(a.item.status) -
-            STATUS_ORDER.indexOf(b.item.status) ||
+          STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) ||
           a.item.displayName.localeCompare(b.item.displayName)
       )[0]?.itemId,
     [filteredRows]
@@ -447,7 +452,7 @@ export default function GitSyncPage() {
       Array.from(selectedItems)
         .filter((id) => {
           const row = rowByID.get(id);
-          return row && isPublishable(row.item.status);
+          return row && isPublishable(row.status);
         })
         .sort(),
     [selectedItems, rowByID]
@@ -458,7 +463,7 @@ export default function GitSyncPage() {
     () =>
       Array.from(selectedItems).filter((id) => {
         const row = rowByID.get(id);
-        return row && row.item.status !== SyncStatus.untracked;
+        return row && row.status !== SyncStatus.untracked;
       }),
     [selectedItems, rowByID]
   );
@@ -469,8 +474,8 @@ export default function GitSyncPage() {
         const row = rowByID.get(id);
         return (
           row &&
-          (row.item.status === SyncStatus.modified ||
-            row.item.status === SyncStatus.conflict)
+          (row.status === SyncStatus.modified ||
+            row.status === SyncStatus.conflict)
         );
       }),
     [deletableSelectedIds, rowByID]
@@ -645,7 +650,7 @@ export default function GitSyncPage() {
       setItemMessage('');
       setPublishTarget({
         itemId,
-        force: rowByID.get(itemId)?.item.status === SyncStatus.conflict,
+        force: rowByID.get(itemId)?.status === SyncStatus.conflict,
       });
     },
     onDiscard: setRevertItem,
@@ -1182,8 +1187,7 @@ export default function GitSyncPage() {
         open={!!deleteItem}
         itemId={deleteItem || ''}
         itemStatus={
-          (deleteItem && rowByID.get(deleteItem)?.item.status) ||
-          SyncStatus.synced
+          (deleteItem && rowByID.get(deleteItem)?.status) || SyncStatus.synced
         }
         isDeleting={reconcile.isDeleting}
         onConfirm={async (force) => {
@@ -1200,7 +1204,7 @@ export default function GitSyncPage() {
         open={!!moveItem}
         itemId={moveItem || ''}
         itemStatus={
-          (moveItem && rowByID.get(moveItem)?.item.status) || SyncStatus.synced
+          (moveItem && rowByID.get(moveItem)?.status) || SyncStatus.synced
         }
         isMoving={reconcile.isMoving}
         onConfirm={async (newItemId, message, force) => {

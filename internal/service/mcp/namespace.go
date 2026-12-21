@@ -389,6 +389,15 @@ var changeNamespaceFields = map[string]any{
 	},
 }
 
+// syncNamespaceFields are the sync tool's schema changes while namespaces are
+// on.
+var syncNamespaceFields = map[string]any{
+	fieldNamespace: map[string]any{
+		"type":        "string",
+		"description": namespaceFieldDescription + " Each namespace has its own git sync.",
+	},
+}
+
 // executeNamespaceFields are the execute tool's schema changes while namespaces
 // are on.
 var executeNamespaceFields = map[string]any{
@@ -441,6 +450,8 @@ func namespacesToolDescription(namespaces bool, tool string) string {
 		return " Namespaces are on: each change addresses the DAGs, Wiki, or skills of namespace, which defaults to default."
 	case toolWatch:
 		return " Namespaces are on: DAGs and runs belong to a namespace. Pass namespace to watch one; it defaults to default. DAG and run URIs take ?namespace=<name>."
+	case toolSync:
+		return " Namespaces are on: each call addresses the git sync of namespace, which defaults to default."
 	default:
 		return " Namespaces are on: each action addresses the DAGs and runs of namespace, which defaults to default."
 	}
@@ -450,7 +461,7 @@ func namespacesToolDescription(namespaces bool, tool string) string {
 // fields.
 func referencesTools(topic string) bool {
 	switch topic {
-	case "tools", "read-tool", "change-tool", "execute-tool", "watch-tool":
+	case "tools", "read-tool", "change-tool", "execute-tool", "watch-tool", "sync-tool":
 		return true
 	default:
 		return false
@@ -464,7 +475,7 @@ Namespaces:
 
 Namespaces are on. DAGs, runs, Wiki pages, and skills belong to a namespace, and the fields below override what this reference says about workspace for them.
 
-- namespace: a namespace name, matched without regard to case. Defaults to default. A namespace you cannot see is not found, as one that does not exist. dagu_read takes it for every target except references, reference, workbook, and upgrade; dagu_change for every change type; dagu_execute for every action except add_worker and upgrade.
+- namespace: a namespace name, matched without regard to case. Defaults to default. A namespace you cannot see is not found, as one that does not exist. dagu_read takes it for every target except references, reference, workbook, and upgrade; dagu_change for every change type; dagu_execute for every action except add_worker and upgrade; dagu_sync for every action.
 - library: true addresses the library DAGs that run in namespace, and their runs there, apart from the namespace's own DAGs of the same names. dagu_read takes it for dags, dag, dag_spec, dag_search, runs, run, diagnose, run_logs, step_log, foreach_items, and foreach_item; dagu_execute for start with targetType dag, retry, and stop. A library run runs on this server and is not queued.
 - dag_search and wiki_search without namespace search every namespace you can see, a few at a time, in namespace name order; each result names its namespace. With namespace, they search that namespace alone. A cursor continues only the search that made it.
 - workspace does not apply to Wiki targets, Wiki changes, dag_search, connections, or connection. A namespace owns its connections. A page of a v2 workspace in the default namespace is addressed by its path, such as ops/runbook.

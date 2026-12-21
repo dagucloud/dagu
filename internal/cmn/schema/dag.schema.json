@@ -2685,6 +2685,17 @@
         },
         {
           "if": {
+            "properties": { "action": { "const": "dag.run" } },
+            "required": ["action", "nodes"]
+          },
+          "then": {
+            "properties": {
+              "fail_on": { "not": { "required": ["output"] } }
+            }
+          }
+        },
+        {
+          "if": {
             "required": ["run"]
           },
           "then": {

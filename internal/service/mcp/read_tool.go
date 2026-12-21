@@ -49,6 +49,9 @@ const (
 	readTargetConnections = "connections"
 	readTargetConnection  = "connection"
 
+	readTargetSync     = "sync"
+	readTargetSyncItem = "sync_item"
+
 	legacyReadTargetDocs      = "docs"
 	legacyReadTargetDoc       = "doc"
 	legacyReadTargetDocSearch = "doc_search"
@@ -93,7 +96,7 @@ const (
 )
 
 type readInput struct {
-	Target       string `json:"target" jsonschema:"Read target: dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, skills, skill, skill_file, runs, run, diagnose, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, upgrade, connections, connection, or reference."`
+	Target       string `json:"target" jsonschema:"Read target: dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, skills, skill, skill_file, sync, sync_item, runs, run, diagnose, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, upgrade, connections, connection, or reference."`
 	Name         string `json:"name,omitempty" jsonschema:"DAG name for dag, dag_spec, dag_profile, run, diagnose, run_logs, and step_log targets, node name for the node target, connection name for the connection target, or skill name for the skill and skill_file targets."`
 	DAGRunID     string `json:"dagRunId,omitempty" jsonschema:"DAG-run ID for run, diagnose, run_logs, and step_log targets. The value latest is accepted where Dagu accepts it."`
 	SubRunID     string `json:"subRunId,omitempty" jsonschema:"Child DAG-run ID for run, run_logs, and step_log targets, addressed under the root run identified by name and dagRunId."`
@@ -130,7 +133,7 @@ func readToolInputSchema(connections bool) json.RawMessage {
 		"properties": {
 			"target": {
 				"type": "string",
-				"enum": ["references", "reference", "dags", "dag", "dag_spec", "dag_profile", "dag_search", "wiki", "wiki_page", "wiki_search", "workbook", "skills", "skill", "skill_file", "runs", "run", "diagnose", "run_logs", "step_log", "foreach_items", "foreach_item", "nodes", "node", "inventories", "upgrade", "connections", "connection"],
+				"enum": ["references", "reference", "dags", "dag", "dag_spec", "dag_profile", "dag_search", "wiki", "wiki_page", "wiki_search", "workbook", "skills", "skill", "skill_file", "sync", "sync_item", "runs", "run", "diagnose", "run_logs", "step_log", "foreach_items", "foreach_item", "nodes", "node", "inventories", "upgrade", "connections", "connection"],
 				"description": "Read target."
 			},
 			"name": {
@@ -151,7 +154,7 @@ func readToolInputSchema(connections bool) json.RawMessage {
 			},
 			"item": {
 				"type": "string",
-				"description": "Foreach item path for the foreach_item target, or together with bodyStepName for step_log. A top-level item is its index; a nested item is the foreachParent a body step reports, a dot, and the index."
+				"description": "Foreach item path for the foreach_item target, or together with bodyStepName for step_log. A top-level item is its index; a nested item is the foreachParent a body step reports, a dot, and the index. For sync_item, the git sync item ID, which it requires."
 			},
 			"bodyStepName": {
 				"type": "string",
@@ -183,13 +186,13 @@ func readToolInputSchema(connections bool) json.RawMessage {
 			},
 			"cursor": {
 				"type": "string",
-				"description": "Opaque cursor returned by wiki_search or dag_search."
+				"description": "Opaque cursor returned by wiki_search, dag_search, or sync."
 			},
 			"limit": {
 				"type": "integer",
 				"minimum": 1,
 				"maximum": 50,
-				"description": "Maximum number of wiki_search or dag_search results to return."
+				"description": "Maximum number of wiki_search or dag_search results, or sync items, to return."
 			},
 			"uri": {
 				"type": "string",
@@ -356,6 +359,14 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 	case readTargetSkillFile:
 		if err = svc.requireAPI(); err == nil {
 			data, err = svc.readSkillFile(ctx, input.Name, input.Path)
+		}
+	case readTargetSync:
+		if err = svc.requireAPI(); err == nil {
+			data, err = svc.readSyncStatus(ctx, input.Cursor, input.Limit)
+		}
+	case readTargetSyncItem:
+		if err = svc.requireAPI(); err == nil {
+			data, err = svc.readSyncItem(ctx, input.Item)
 		}
 	case readTargetWorkbook:
 		// A workbook can be any file the server can read, so describing one
@@ -1147,7 +1158,7 @@ func validateTargetFields(input *readInput, namespaces bool) *readToolError {
 	if input.SubRunID != "" && input.Target != readTargetRun && input.Target != readTargetRunLogs && !stepTarget {
 		return invalidTargetField(input.Target, readFieldSubRunID)
 	}
-	if input.Item != "" && input.Target != readTargetStepLog && input.Target != readTargetForeachItem {
+	if input.Item != "" && input.Target != readTargetStepLog && input.Target != readTargetForeachItem && input.Target != readTargetSyncItem {
 		return invalidTargetField(input.Target, readFieldItem)
 	}
 	if input.BodyStepName != "" && input.Target != readTargetStepLog {
@@ -1172,10 +1183,10 @@ func validateTargetFields(input *readInput, namespaces bool) *readToolError {
 	if input.Prefix != "" && input.Target != readTargetWiki && input.Target != readTargetWikiSearch {
 		return invalidTargetField(input.Target, readFieldPrefix)
 	}
-	if input.Cursor != "" && !searchTarget {
+	if input.Cursor != "" && !searchTarget && input.Target != readTargetSync {
 		return invalidTargetField(input.Target, readFieldCursor)
 	}
-	if input.Limit != 0 && !searchTarget {
+	if input.Limit != 0 && !searchTarget && input.Target != readTargetSync {
 		return invalidTargetField(input.Target, readFieldLimit)
 	}
 	if input.Prefix != "" {
@@ -1510,6 +1521,19 @@ func validateTargetFields(input *readInput, namespaces bool) *readToolError {
 		}
 		if input.Query != "" {
 			return invalidTargetField(input.Target, readFieldQuery)
+		}
+	case readTargetSync, readTargetSyncItem:
+		if input.Name != "" {
+			return invalidTargetField(input.Target, readFieldName)
+		}
+		if input.DAGRunID != "" {
+			return invalidTargetField(input.Target, readFieldDAGRunID)
+		}
+		if input.Query != "" {
+			return invalidTargetField(input.Target, readFieldQuery)
+		}
+		if input.Target == readTargetSyncItem && input.Item == "" {
+			return missingTargetField(input.Target, readFieldItem)
 		}
 	default:
 		return unsupportedReadTargetError(input.Target)

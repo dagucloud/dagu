@@ -236,6 +236,7 @@ func resetStepRetryNode(node *Node, template ir.Step, resumeRetry bool) {
 	step.HumanTask = template.HumanTask
 	clearNodeForRetry(node, step)
 	node.SetRetryCount(retryCount)
+	node.resumesRetry = resumeRetry
 	if resumeRetry {
 		node.setDoneCount(doneCount)
 		return

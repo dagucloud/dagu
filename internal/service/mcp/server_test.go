@@ -63,7 +63,7 @@ func TestServerExposesCompactToolSurface(t *testing.T) {
 	}
 	slices.Sort(names)
 
-	require.Equal(t, []string{toolChange, toolExecute, toolRead}, names)
+	require.Equal(t, []string{toolChange, toolExecute, toolRead, toolSync}, names)
 }
 
 func TestChangeToolRenamesAndDeletesDAG(t *testing.T) {
@@ -1344,7 +1344,7 @@ func TestHTTPHandlerServesEveryRevision(t *testing.T) {
 
 			result, err := session.ListTools(ctx, nil)
 			require.NoError(t, err)
-			require.Len(t, result.Tools, 3)
+			require.Len(t, result.Tools, 4)
 			resource, err := session.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: runInspectorURI})
 			require.NoError(t, err)
 			require.Len(t, resource.Contents, 1)
@@ -1430,7 +1430,7 @@ func TestCloudHandlerIsStateless(t *testing.T) {
 
 	result, err := session.ListTools(ctx, nil)
 	require.NoError(t, err)
-	require.Len(t, result.Tools, 3)
+	require.Len(t, result.Tools, 4)
 
 	res, err := http.Get(httpServer.URL)
 	require.NoError(t, err)

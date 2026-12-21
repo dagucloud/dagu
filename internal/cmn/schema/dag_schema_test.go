@@ -2172,6 +2172,42 @@ steps:
 `,
 		},
 		{
+			name: "NodesDAGRunExitCode",
+			spec: `
+steps:
+  - action: dag.run
+    with:
+      dag: child
+    nodes: web
+    fail_on:
+      exit_code: 0
+`,
+			valid: true,
+		},
+		{
+			name: "NodesDAGRunOutput",
+			spec: `
+steps:
+  - action: dag.run
+    with:
+      dag: child
+    nodes: web
+    fail_on:
+      output: failed
+`,
+		},
+		{
+			name: "NodesCommandOutput",
+			spec: `
+steps:
+  - run: echo hi
+    nodes: web
+    fail_on:
+      output: failed
+`,
+			valid: true,
+		},
+		{
 			name: "ForeachOutput",
 			spec: `
 type: graph

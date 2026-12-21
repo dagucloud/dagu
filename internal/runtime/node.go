@@ -60,6 +60,9 @@ type Node struct {
 	// bypassPreconditions skips step precondition evaluation for this node.
 	// Step-retry plans set it when the retry asks to bypass preconditions.
 	bypassPreconditions bool
+	// resumesRetry reports that the node runs a retry its policy scheduled in an
+	// earlier attempt of this run. Step-retry plans set it.
+	resumesRetry bool
 	// preconditionCancel interrupts the running precondition check.
 	preconditionCancel context.CancelFunc
 	// cmdReturned reports that the command of the latest attempt returned.
@@ -1230,7 +1233,17 @@ func objectAsConfig(obj any) (map[string]any, error) {
 	return config, nil
 }
 
+// retriedByPolicy reports whether the step's retry policy runs the step again
+// after an attempt of the step failed, in this process or, for a retry that the
+// parent of the run schedules, in an earlier one.
+func (n *Node) retriedByPolicy() bool {
+	return n.resumesRetry || !n.State().RetriedAt.IsZero()
+}
+
 func (n *Node) configureSubDAGExecutor(cmd executor.Executor, runParams []executor.RunParams) error {
+	for i := range runParams {
+		runParams[i].Retried = n.retriedByPolicy()
+	}
 	if n.Step().Parallel == nil {
 		dagExecutor, ok := cmd.(executor.DAGExecutor)
 		if !ok {
