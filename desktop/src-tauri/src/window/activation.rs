@@ -8,7 +8,9 @@
 //! reports, and that view, which LaunchServices feeds, can still hold the
 //! previous switch. A refused switch would keep the app in the Dock after
 //! its last window closed, so the policy is checked again after each pass
-//! of the event loop, and switched once that view has caught up.
+//! of the event loop. AppKit updates that view only as the main run loop
+//! turns, and a pass ends before that loop sleeps, so a check follows each
+//! update.
 
 use std::cell::Cell;
 
