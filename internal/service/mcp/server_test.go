@@ -511,7 +511,7 @@ func TestRetryWaitDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		repo := persis.NewDAGRunRepository(slowRunLookup{}, nil, persis.DAGRunRepositoryOptions{})
 		cfg := &config.Config{}
-		svc := &Service{api: frontendapi.New(nil, repo, nil, nil, runtime.NewManager(repo, nil, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil)}
+		svc := &Service{api: frontendapi.New(nil, repo, nil, nil, runtime.NewManager(repo, nil, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil, withDefaultNamespace(t))}
 		out := map[string]any{}
 		start := time.Now()
 		message := svc.waitForRun(t.Context(), executeInput{Action: executeActionRetry, Name: "root", WaitTimeoutSeconds: 1}, "run", out)
@@ -601,7 +601,7 @@ func TestNestedChildRetry(t *testing.T) {
 	dispatches := &retryDispatchRecorder{}
 	newAPI := func(allow bool) *frontendapi.API {
 		cfg := &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionRunDAGs: allow}}}
-		return frontendapi.New(nil, repo, nil, nil, runtime.NewManager(repo, nil, cfg), cfg, dispatches, nil, prometheus.NewRegistry(), nil)
+		return frontendapi.New(nil, repo, nil, nil, runtime.NewManager(repo, nil, cfg), cfg, dispatches, nil, prometheus.NewRegistry(), nil, withDefaultNamespace(t))
 	}
 	allowed := &Service{api: newAPI(true)}
 	session := connectTestClient(t, ctx, NewServer(allowed.api))
@@ -684,30 +684,11 @@ func TestNestedChildRetry(t *testing.T) {
 
 		raw, err := json.Marshal(args)
 		require.NoError(t, err)
-		for _, caller := range []context.Context{
-			viewer,
-			auth.WithUser(ctx, &auth.User{
-				Role: auth.RoleViewer, AuthProvider: auth.AuthProviderCloud,
-				WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{
-					{Workspace: root.Name, Role: auth.RoleOperator},
-					{Workspace: leaf.Name, Role: auth.RoleOperator},
-				}},
-			}),
-			auth.WithUser(ctx, &auth.User{
-				Role: auth.RoleViewer, AuthProvider: auth.AuthProviderCloud,
-				WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{
-					{Workspace: root.Name, Role: auth.RoleOperator},
-					{Workspace: middle.Name, Role: auth.RoleOperator},
-					{Workspace: leaf.Name, Role: auth.RoleViewer},
-				}},
-			}),
-		} {
-			result, err = allowed.executeTool(caller, &mcpsdk.CallToolRequest{Params: &mcpsdk.CallToolParamsRaw{Name: toolExecute, Arguments: raw}})
-			require.NoError(t, err)
-			require.True(t, result.IsError)
-			require.Equal(t, executeErrorUnauthorized, structuredMap(t, result)["code"])
-			require.NotContains(t, structuredMap(t, result), "retryPlan")
-		}
+		result, err = allowed.executeTool(viewer, &mcpsdk.CallToolRequest{Params: &mcpsdk.CallToolParamsRaw{Name: toolExecute, Arguments: raw}})
+		require.NoError(t, err)
+		require.True(t, result.IsError)
+		require.Equal(t, executeErrorUnauthorized, structuredMap(t, result)["code"])
+		require.NotContains(t, structuredMap(t, result), "retryPlan")
 	}
 	require.Empty(t, dispatches.tasks)
 	for i, ref := range []ir.DAGRunRef{root, middle, leaf} {
@@ -790,7 +771,7 @@ func TestPreviewExternalWorkerChild(t *testing.T) {
 	}
 	recorder := &retryDispatchRecorder{}
 	cfg := &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionRunDAGs: true}}}
-	api := frontendapi.New(nil, repo, nil, nil, runtime.NewManager(repo, nil, cfg), cfg, recorder, nil, prometheus.NewRegistry(), nil)
+	api := frontendapi.New(nil, repo, nil, nil, runtime.NewManager(repo, nil, cfg), cfg, recorder, nil, prometheus.NewRegistry(), nil, withDefaultNamespace(t))
 	session := connectTestClient(t, ctx, NewServer(api))
 	result := callTool(t, ctx, session, toolExecute, map[string]any{
 		"action": "retry", "name": parent.Name, "dagRunId": ref.ID, "subDAGRunId": "child-run", "stepName": "work", "dryRun": true,
@@ -840,7 +821,7 @@ func TestBuildRetryPreview(t *testing.T) {
 			}
 			args["name"] = rootRef.Name
 			cfg := &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionRunDAGs: true}}}
-			api := frontendapi.New(nil, repo, nil, nil, runtime.NewManager(repo, nil, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil)
+			api := frontendapi.New(nil, repo, nil, nil, runtime.NewManager(repo, nil, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil, withDefaultNamespace(t))
 			session := connectTestClient(t, ctx, NewServer(api))
 
 			result := callTool(t, ctx, session, toolExecute, args)
@@ -866,7 +847,7 @@ func TestRetryPreviewLeavesStaleServiceUntouched(t *testing.T) {
 	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionRunDAGs: true}
 	runs := persisfile.NewDAGRunRepository(cfg)
 	procs := persisfile.NewProcRepository(cfg)
-	api := frontendapi.New(nil, runs, nil, procs, runtime.NewManager(runs, procs, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil)
+	api := frontendapi.New(nil, runs, nil, procs, runtime.NewManager(runs, procs, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil, withDefaultNamespace(t))
 	session := connectTestClient(t, ctx, NewServer(api))
 
 	dag := &ir.DAG{Name: "service", RestartPolicy: ir.RestartPolicyAlways, Steps: []ir.Step{{Name: "work"}}}

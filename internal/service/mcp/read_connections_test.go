@@ -121,7 +121,7 @@ func TestReadConnections(t *testing.T) {
 // not mention them.
 func TestConnectionTargetsOff(t *testing.T) {
 	t.Parallel()
-	api := frontendapi.New(nil, nil, nil, nil, runtime.Manager{}, &config.Config{}, nil, nil, prometheus.NewRegistry(), nil)
+	api := frontendapi.New(nil, nil, nil, nil, runtime.Manager{}, &config.Config{}, nil, nil, prometheus.NewRegistry(), nil, withDefaultNamespace(t))
 	svc := &Service{api: api}
 	ctx := auth.WithUser(context.Background(), auth.NewUser("admin", "", auth.RoleAdmin))
 

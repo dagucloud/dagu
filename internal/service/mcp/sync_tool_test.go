@@ -270,7 +270,7 @@ func newSyncToolTest(t *testing.T) syncToolTest {
 	wikiStore, err := filewiki.New(wikiDir)
 	require.NoError(t, err)
 	env.api = frontendapi.New(store, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil,
-		frontendapi.WithSyncService(apiSyncService{syncService}), frontendapi.WithWikiStore(wikiStore))
+		frontendapi.WithSyncService(apiSyncService{syncService}), frontendapi.WithWikiStore(wikiStore), withDefaultNamespace(t))
 	return env
 }
 
