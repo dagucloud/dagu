@@ -5148,6 +5148,24 @@ func TestLiveRetryDispatchFailure(t *testing.T) {
 			blocked := child.State()
 			require.True(t, r.runner.RetryFailedStep(ctx, "B", id))
 			if mode == "queued-stop" {
+				// C owns the only slot. Persist the same snapshot as a
+				// sibling progress update, then repair it without cleanup.
+				saved, err := attempt.ReadStatus(ctx)
+				require.NoError(t, err)
+				saved.Status = r.runner.Status(ctx, p.Plan)
+				transform.WithNodes(p.NodeData())(saved)
+				require.NoError(t, attempt.Open(ctx))
+				require.NoError(t, attempt.Write(ctx, *saved))
+				require.NoError(t, attempt.Close(ctx))
+				repaired, changed, err := runtime.RepairStaleLocalRun(ctx, attempt, nil)
+				require.NoError(t, err)
+				require.True(t, changed)
+				require.Equal(t, ir.Failed, repaired.Status)
+				require.Equal(t, staleLocalRunErrorText(), repaired.Nodes[1].Error)
+				require.Equal(t, original.Error.Error(), repaired.Nodes[0].Error)
+				require.Equal(t, stringutil.FormatTime(original.FinishedAt), repaired.Nodes[0].FinishedAt)
+				require.Equal(t, ir.NodeFailed, saved.Nodes[0].Status)
+				require.Equal(t, original.Stdout, repaired.Nodes[0].Stdout)
 				stop()
 			}
 			if mode == "recover" {
@@ -5186,6 +5204,10 @@ func TestLiveRetryDispatchFailure(t *testing.T) {
 				require.True(t, stopped)
 				require.Equal(t, ir.NodeRunning, reserved.Status)
 				require.Equal(t, ir.NodeRunning, b.Status())
+				// A reservation is not yet a new execution.
+				snapshot, ids := r.runner.LiveNodes(p.Plan)
+				require.Equal(t, original, snapshot[0].State)
+				require.Empty(t, ids["B"])
 				reserved.Status = ir.NodeFailed
 				require.Equal(t, original, reserved)
 				require.Equal(t, 1, r.runner.GetMetrics()["failedNodes"])

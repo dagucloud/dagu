@@ -690,7 +690,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	// A socket stop can close dispatch before an accepted retry gets a slot.
 	for node, retry := range queued {
 		if retry != nil {
-			node.SetStatus(ir.NodeFailed)
+			plan.restoreLiveRetry(node)
 			reportProgress(ctx, progressCh, ProgressUpdate{Node: node, Restored: true})
 		}
 	}

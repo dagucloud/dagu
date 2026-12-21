@@ -59,6 +59,9 @@ type Node struct {
 	continueOnDecision *bool
 	// continueOnStart excludes diagnostic history kept across live retries.
 	continueOnStart int64
+	// retryPending keeps the completed failure visible until dispatch.
+	// Guarded by the plan lock.
+	retryPending bool
 	// retryLog keeps the original log files for a live manual retry.
 	retryLog string
 	// bypassPreconditions skips step precondition evaluation for this node.

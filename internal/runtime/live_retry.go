@@ -199,9 +199,16 @@ func (r *Runner) dispatchNode(ctx context.Context, plan *Plan, node *Node, retry
 	if started {
 		settleBlockedNodes(ctx, plan, retry.dependents)
 	} else {
-		node.SetStatus(ir.NodeFailed)
+		plan.restoreLiveRetry(node)
 	}
 	return started, errors.Join(err, checkErr)
+}
+
+func (p *Plan) restoreLiveRetry(node *Node) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	node.retryPending = false
+	node.SetStatus(ir.NodeFailed)
 }
 
 func (r *Runner) acceptLiveRetry(ctx context.Context, plan *Plan, req liveRetryRequest, queued map[*Node]*queuedLiveRetry) *Node {
@@ -239,6 +246,7 @@ func (r *Runner) acceptLiveRetry(ctx context.Context, plan *Plan, req liveRetryR
 		delete(r.liveRetries, req.step)
 		// Only the scheduling state changes until dispatch commits.
 		queued[node] = &queuedLiveRetry{step: &steps[i], dependents: dependents}
+		node.retryPending = true
 		node.SetStatus(ir.NodeNotStarted)
 		return node
 	}
@@ -263,6 +271,7 @@ func (r *Runner) startLiveRetry(plan *Plan, node *Node, retry *queuedLiveRetry) 
 	}
 	r.metrics.failedNodes--
 	r.forgetNodeError(node)
+	node.retryPending = false
 	previous := node.State()
 	// A live retry stays in the same review iteration, but must evaluate
 	// the command again against the current environment.
