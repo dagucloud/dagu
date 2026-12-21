@@ -246,7 +246,7 @@ func (m *Manager) Stop(ctx context.Context, dag *ir.DAG, dagRunID string) error 
 		var stopErrors []error
 		for _, runID := range matchingRunIDs {
 			// The run's own DAG names the queue the run is in.
-			if err := m.stopSingleDAGRun(ctx, runDAGs[runID], runID, ""); err != nil {
+			if err := m.stopSingleDAGRun(ctx, runDAGs[runID], runID, "", true); err != nil {
 				stopErrors = append(stopErrors, fmt.Errorf("failed to stop DAG run %s: %w", runID, err))
 			}
 		}
@@ -260,7 +260,7 @@ func (m *Manager) Stop(ctx context.Context, dag *ir.DAG, dagRunID string) error 
 	}
 
 	// If dagRunID is specified, stop just that specific run
-	return m.stopSingleDAGRun(ctx, dag, dagRunID, "")
+	return m.stopSingleDAGRun(ctx, dag, dagRunID, "", true)
 }
 
 // aliveRunsOf returns the alive runs that may be the DAG's: those in its
@@ -293,13 +293,13 @@ func (m *Manager) aliveRunsOf(ctx context.Context, dag *ir.DAG) ([]ir.DAGRunRef,
 func (m *Manager) StopAttempt(ctx context.Context, dag *ir.DAG, dagRunID, attemptID string) error {
 	ctx = logger.WithValues(ctx, tag.DAG(dag.Name), tag.AttemptID(attemptID))
 	logger.Info(ctx, "Stopping DAG")
-	return m.stopSingleDAGRun(ctx, dag, dagRunID, attemptID)
+	return m.stopSingleDAGRun(ctx, dag, dagRunID, attemptID, false)
 }
 
 // stopSingleDAGRun stops a single DAG run by its ID. For explicit run IDs, it
 // can also cancel a failed root run that is waiting for DAG-level auto-retry.
 // A non-empty attemptID limits it to that attempt.
-func (m *Manager) stopSingleDAGRun(ctx context.Context, dag *ir.DAG, dagRunID, attemptID string) error {
+func (m *Manager) stopSingleDAGRun(ctx context.Context, dag *ir.DAG, dagRunID, attemptID string, explicitStop bool) error {
 	// Set run ID in context for all logs in this function
 	ctx = logger.WithValues(ctx, tag.RunID(dagRunID))
 	runRef := ir.NewDAGRunRef(dag.Name, dagRunID)
@@ -343,6 +343,14 @@ func (m *Manager) stopSingleDAGRun(ctx context.Context, dag *ir.DAG, dagRunID, a
 	// A socket signal alone would let unless-stopped restart the run.
 	if findErr == nil {
 		if err := run.Abort(ctx); err != nil {
+			// The agent already sees this marker. Signal only its exact
+			// owner, never a legacy agent that ignores the /stop body.
+			if explicitStop && alive && run.ID() != "" && errors.Is(err, dagrun.ErrStopSyncUnconfirmed) {
+				client := sock.NewClient(m.SocketAddr(runRef))
+				if _, signalErr := client.RequestContext(ctx, "POST", "/stop-attempt", strings.NewReader(run.ID())); signalErr != nil {
+					logger.Debug(ctx, "Attempt stop request failed", tag.Error(signalErr))
+				}
+			}
 			return fmt.Errorf("failed to request cancel for dag-run %s: %w", dagRunID, err)
 		}
 		attemptID = run.ID()
@@ -693,10 +701,11 @@ func (m *Manager) RetryStepLive(ctx context.Context, req LiveStepRetry) error {
 	path := m.liveRetryGrantPath(req.Run, token)
 	dir := filepath.Dir(path)
 	auth := filepath.Dir(dir)
-	if err := fileutil.MkdirAll(auth, 0700); err != nil {
-		return fmt.Errorf("%w: create auth directory: %w", sock.ErrRejected, err)
-	}
-	if err := fileutil.CheckOnlyOwnerWrites(auth); err != nil {
+	if err := fileutil.CheckOnlyOwnerWrites(auth); errors.Is(err, os.ErrNotExist) {
+		if err := fileutil.EnsurePrivateDir(ctx, auth); err != nil {
+			return fmt.Errorf("%w: create auth directory: %w", sock.ErrRejected, err)
+		}
+	} else if err != nil {
 		return fmt.Errorf("%w: unsafe auth directory: %w", sock.ErrRejected, err)
 	}
 	if err := fileutil.EnsurePrivateDir(ctx, dir); err != nil {

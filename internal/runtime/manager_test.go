@@ -1625,6 +1625,40 @@ func TestManagerStopPersistence(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, stopped)
 	})
+	t.Run("visible marker sync failure", func(t *testing.T) {
+		id := uuid.Must(uuid.NewV7()).String()
+		attempt := createLiveRootAttempt(t, th, dag.DAG, id)
+		require.NoError(t, attempt.Abort(ctx))
+		dir := attempt.(interface{ Dir() string }).Dir()
+		fileutil.OnSyncDirForTest(t, func(path string) error {
+			if path == dir {
+				return os.ErrPermission
+			}
+			return nil
+		})
+		mgr := th.DAGRunMgr
+		called := make(chan string, 3)
+		stop := startSocketServer(t, ctx, mgr.SocketAddr(ir.NewDAGRunRef(dag.Name, id)), func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Error(err)
+			}
+			called <- r.URL.Path + ":" + string(body)
+			w.WriteHeader(http.StatusOK)
+		})
+		defer stop()
+		for _, target := range []string{attempt.ID(), ""} {
+			err := mgr.StopAttempt(ctx, dag.DAG, id, target)
+			require.ErrorIs(t, err, dagrun.ErrStopSyncUnconfirmed)
+			require.ErrorIs(t, err, os.ErrPermission)
+			require.Empty(t, called)
+		}
+		err := mgr.Stop(ctx, dag.DAG, id)
+		require.ErrorIs(t, err, dagrun.ErrStopSyncUnconfirmed)
+		require.ErrorIs(t, err, os.ErrPermission)
+		require.Len(t, called, 1)
+		require.Equal(t, "/stop-attempt:"+attempt.ID(), <-called)
+	})
 	for _, mode := range []string{"lock", "write"} {
 		t.Run(mode, func(t *testing.T) {
 			id := uuid.Must(uuid.NewV7()).String()

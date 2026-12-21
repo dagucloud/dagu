@@ -38,8 +38,11 @@ func EnsurePrivateDir(ctx context.Context, dir string) error {
 	var err error
 	if runtime.GOOS == "windows" {
 		err = publishPrivateDir(ctx, dir)
-	} else {
-		err = os.Mkdir(dir, privateDirMode)
+	} else if err = os.Mkdir(dir, privateDirMode); err == nil {
+		// The umask can remove owner write access as well.
+		if err := RestrictToOwner(dir); err != nil {
+			return err
+		}
 	}
 	if err != nil && !errors.Is(err, fs.ErrExist) {
 		return err

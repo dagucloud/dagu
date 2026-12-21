@@ -2608,18 +2608,19 @@ func (a *Agent) HandleHTTP(ctx context.Context) sock.HTTPHandlerFunc {
 				return
 			}
 			w.WriteHeader(http.StatusAccepted)
-		case r.Method == http.MethodPost && stopRe.MatchString(r.URL.Path):
-			// Older clients send an empty body. A named attempt may have
-			// handed the socket to a successor since the marker was written.
-			if r.Body != nil {
-				id, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1024))
-				a.lock.RLock()
-				match := err == nil && (len(id) == 0 || string(id) == a.dagRunAttemptID)
-				a.lock.RUnlock()
-				if !match {
-					http.Error(w, "Attempt no longer owns this socket", http.StatusConflict)
-					return
-				}
+		case r.Method == http.MethodPost && (stopRe.MatchString(r.URL.Path) || r.URL.Path == "/stop-attempt"):
+			// Only the legacy /stop route permits an unnamed attempt.
+			body := r.Body
+			if body == nil {
+				body = http.NoBody
+			}
+			id, err := io.ReadAll(http.MaxBytesReader(w, body, 1024))
+			a.lock.RLock()
+			match := len(id) > 0 && string(id) == a.dagRunAttemptID
+			a.lock.RUnlock()
+			if err != nil || !match && (len(id) > 0 || r.URL.Path == "/stop-attempt") {
+				http.Error(w, "Attempt no longer owns this socket", http.StatusConflict)
+				return
 			}
 			// Handle Stop request for the dag-run. The stop is recorded
 			// before the reply, so a run still starting up when the caller
