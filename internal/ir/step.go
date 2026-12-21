@@ -150,6 +150,10 @@ type Step struct {
 	// Chat makes the step a chat step (RFC 040): after each turn it waits for
 	// a person's message, and it succeeds when a person ends the chat.
 	Chat bool `json:"chat,omitempty"`
+	// AskUser gives the agent of the step the tool ask_user (RFC 040): a
+	// turn that asks waits for the person's answer, and a turn that does
+	// not ends the step.
+	AskUser bool `json:"askUser,omitempty"`
 	// HumanTask configures a processless step completed by a local operator.
 	HumanTask *HumanTaskConfig `json:"humanTask,omitempty"`
 	// AgentRun is the compiled form of a step that was written as action
@@ -383,6 +387,13 @@ func (s Step) HasStdoutOutputs() bool {
 // HasDeclaredOutputs reports whether the step declares named outputs.
 func (s Step) HasDeclaredOutputs() bool {
 	return len(s.Outputs) > 0
+}
+
+// TalksWithPerson reports whether the step holds a conversation that a
+// person takes part in between its turns: a chat step or a step with
+// ask_user.
+func (s Step) TalksWithPerson() bool {
+	return s.Chat || s.AskUser
 }
 
 // HasOutputSchema reports whether the step validates stdout JSON with an output schema.

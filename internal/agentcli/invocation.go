@@ -239,12 +239,13 @@ func IsReservedKey(key string) bool {
 
 // harnessKeys are the keys of harness.run that are no option of the CLI:
 // the keys that Dagu reads itself, prompt_files, the keys of the model and
-// of an ACP session, chat, and args. The inputs prompt and stdin are keys of the
-// with of a step, which the load takes out of it; in a fallback entry or
-// the defaults, they pass to the CLI as flags.
+// of an ACP session, chat, ask_user, and args. The inputs prompt and stdin
+// are keys of the with of a step, which the load takes out of it; in a
+// fallback entry or the defaults, they pass to the CLI as flags.
 var harnessKeys = slices.Concat(reservedKeys, []string{
 	"prompt_files", ir.HarnessMCPServersKey,
-	ir.HarnessConnectionKey, "model", "effort", "session", "session_config", ir.HarnessChatKey, ir.HarnessArgsKey,
+	ir.HarnessConnectionKey, "model", "effort", "session", "session_config", ir.HarnessChatKey, ir.HarnessAskUserKey,
+	ir.HarnessArgsKey,
 })
 
 // FlagKeys returns the sorted keys of block, the with of a harness.run step,
