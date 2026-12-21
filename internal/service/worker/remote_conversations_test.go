@@ -65,6 +65,7 @@ func newConversationCoordinator(t *testing.T, runIDs ...string) *conversationCoo
 		key := ir.GenerateAttemptKey(dag.Name, runID, dag.Name, runID, attempt.ID())
 		writeRunStatus(t, attempt, ir.DAGRunStatus{
 			Name: dag.Name, DAGRunID: runID, AttemptID: attempt.ID(), AttemptKey: key, WorkerID: "worker-1", Status: ir.Running,
+			Nodes: planNodes(),
 		})
 		require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
 			AttemptKey: key, AttemptID: attempt.ID(), WorkerID: "worker-1", DAGRun: ref, Root: ref,
@@ -126,6 +127,12 @@ func (c *conversationCoordinator) conversation(t *testing.T, runID, claimToken, 
 	conv, err := conversations.Open(t.Context(), root, name)
 	require.NoError(t, err)
 	return conv
+}
+
+// planNodes are the nodes of a run whose step plan is its one chat step,
+// beside the command step deploy.
+func planNodes() []*ir.Node {
+	return []*ir.Node{{Step: ir.Step{Name: "plan", Chat: true}}, {Step: ir.Step{Name: "deploy"}}}
 }
 
 // planConversation is the conversation of the step plan of the run runID.
@@ -257,8 +264,8 @@ func TestRemoteConversationOfAnotherRun(t *testing.T) {
 // A turn on a worker belongs to the attempt of the worker's lease or to a
 // sub DAG-run of the same root that the worker runs, and starts in the
 // conversation of its step. A start that names another attempt, another
-// root DAG-run, a sub DAG-run of another worker, or the conversation of
-// another step is refused.
+// root DAG-run, a sub DAG-run of another worker, the conversation of
+// another step, or a step that is no chat step is refused.
 func TestRemoteConversationTurnOwner(t *testing.T) {
 	t.Parallel()
 
@@ -271,29 +278,31 @@ func TestRemoteConversationTurnOwner(t *testing.T) {
 		require.NoError(t, err)
 		writeRunStatus(t, attempt, ir.DAGRunStatus{
 			Name: child.Name, DAGRunID: runID, AttemptID: attempt.ID(), Root: root, WorkerID: workerID, Status: ir.Running,
+			Nodes: planNodes(),
 		})
 		subAttempts[runID] = attempt.ID()
 	}
 	// startStep starts and releases a turn of step in the conversation of
-	// the step plan of dagRun.
-	startStep := func(dagRun ir.DAGRunRef, attemptID, step string) error {
-		conv := coord.conversation(t, "run-1", "claim-run-1", dagrun.StepConversation(dagRun, "plan"))
+	// the step named conversation of dagRun.
+	startStep := func(dagRun ir.DAGRunRef, attemptID, conversation, step string) error {
+		conv := coord.conversation(t, "run-1", "claim-run-1", dagrun.StepConversation(dagRun, conversation))
 		head, err := conv.StartTurn(t.Context(), dagrun.StartTurnRequest{DAGRun: dagRun, AttemptID: attemptID, Step: step})
 		if err == nil {
 			require.NoError(t, conv.ReleaseTurn(t.Context(), head.Active.ID))
 		}
 		return err
 	}
-	start := func(dagRun ir.DAGRunRef, attemptID string) error { return startStep(dagRun, attemptID, "plan") }
+	start := func(dagRun ir.DAGRunRef, attemptID string) error { return startStep(dagRun, attemptID, "plan", "plan") }
 
 	require.NoError(t, start(root, coord.runs["run-1"].AttemptID))
 	require.NoError(t, start(ir.NewDAGRunRef("child-dag", "sub-1"), subAttempts["sub-1"]))
 	for name, denied := range map[string]error{
-		"another attempt":            start(root, "attempt-0"),
-		"another root DAG-run":       start(ir.NewDAGRunRef("chat-dag", "run-2"), coord.runs["run-2"].AttemptID),
-		"a sub DAG-run of worker-2":  start(ir.NewDAGRunRef("child-dag", "sub-2"), subAttempts["sub-2"]),
-		"another attempt of a child": start(ir.NewDAGRunRef("child-dag", "sub-1"), "attempt-0"),
-		"another step":               startStep(root, coord.runs["run-1"].AttemptID, "review"),
+		"another attempt":             start(root, "attempt-0"),
+		"another root DAG-run":        start(ir.NewDAGRunRef("chat-dag", "run-2"), coord.runs["run-2"].AttemptID),
+		"a sub DAG-run of worker-2":   start(ir.NewDAGRunRef("child-dag", "sub-2"), subAttempts["sub-2"]),
+		"another attempt of a child":  start(ir.NewDAGRunRef("child-dag", "sub-1"), "attempt-0"),
+		"another step":                startStep(root, coord.runs["run-1"].AttemptID, "plan", "review"),
+		"a step that is no chat step": startStep(root, coord.runs["run-1"].AttemptID, "deploy", "deploy"),
 	} {
 		assert.ErrorContains(t, denied, "conversation access denied", name)
 	}

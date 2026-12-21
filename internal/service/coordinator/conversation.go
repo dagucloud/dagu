@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
@@ -69,69 +70,84 @@ func (h *Handler) FetchConversation(req *coordinatorv1.FetchConversationRequest,
 }
 
 // startTurn starts a turn of the conversation of call as start names it,
-// once the conversation is the one of the turn's step and the turn's
-// DAG-run and attempt belong to the caller. The coordinator,
-// not the worker, decides by dagrun.StaleTurn whether an active turn is
-// stale, with the liveness that the runs' statuses tell.
+// once the conversation is the one of the turn's step, the step is a chat
+// step of the turn's DAG-run, and that DAG-run and attempt belong to the
+// caller. The coordinator, not the worker, decides by dagrun.StaleTurn
+// whether an active turn is stale, with the liveness that the runs'
+// statuses and leases tell.
 func (h *Handler) startTurn(call *conversationCall, start *coordinatorv1.ConversationTurnStart) (dagrun.ConversationHead, error) {
 	dagRun := ir.NewDAGRunRef(start.GetDagRunName(), start.GetDagRunId())
-	if start.GetStep() == "" {
+	step := start.GetStep()
+	if step == "" {
 		return dagrun.ConversationHead{}, status.Error(codes.InvalidArgument, "the step of the turn is required")
 	}
-	if call.name != dagrun.StepConversation(dagRun, start.GetStep()) {
+	if call.name != dagrun.StepConversation(dagRun, step) {
 		return dagrun.ConversationHead{}, status.Errorf(codes.PermissionDenied, "%s: the conversation belongs to another step", conversationDenied)
 	}
-	if err := h.checkTurnOwner(call, dagRun, start.GetAttemptId()); err != nil {
+	runStatus, err := h.checkTurnOwner(call, dagRun, start.GetAttemptId())
+	if err != nil {
 		return dagrun.ConversationHead{}, err
+	}
+	if !slices.ContainsFunc(runStatus.Nodes, func(node *ir.Node) bool {
+		return node != nil && node.Step.Name == step && node.Step.Chat
+	}) {
+		return dagrun.ConversationHead{}, status.Errorf(codes.PermissionDenied, "%s: the DAG-run has no chat step %q", conversationDenied, step)
 	}
 	return call.conv.StartTurn(call.ctx, dagrun.StartTurnRequest{
 		DAGRun:    dagRun,
 		AttemptID: start.GetAttemptId(),
-		Step:      start.GetStep(),
-		Stale:     dagrun.StaleTurn(dagRun, start.GetStep(), h.turnAlive(call)),
+		Step:      step,
+		Stale:     dagrun.StaleTurn(dagRun, step, h.turnAlive(call)),
 	})
 }
 
 // checkTurnOwner refuses a turn of dagRun and its attempt attemptID that
-// the caller does not run: the turn belongs to the attempt of the caller's
-// lease, or to a sub DAG-run under the lease's root whose latest status
-// names that attempt and the caller's worker.
-func (h *Handler) checkTurnOwner(call *conversationCall, dagRun ir.DAGRunRef, attemptID string) error {
+// the caller does not run, and returns the latest status of dagRun. The
+// turn belongs to the attempt of the caller's lease, or to a sub DAG-run
+// under the lease's root whose latest status names that attempt and the
+// caller's worker.
+func (h *Handler) checkTurnOwner(call *conversationCall, dagRun ir.DAGRunRef, attemptID string) (*ir.DAGRunStatus, error) {
 	lease := call.lease
-	if dagRun == lease.DAGRun {
-		if attemptID != lease.AttemptID {
-			return status.Errorf(codes.PermissionDenied, "%s: the turn belongs to another attempt of the DAG-run", conversationDenied)
-		}
-		return nil
+	own := dagRun == lease.DAGRun
+	if own && attemptID != lease.AttemptID {
+		return nil, status.Errorf(codes.PermissionDenied, "%s: the turn belongs to another attempt of the DAG-run", conversationDenied)
 	}
-	runStatus, err := h.turnRunStatus(call, dagRun)
-	if err != nil {
-		return err
-	}
-	if runStatus == nil || runStatus.Name != dagRun.Name || runStatus.AttemptID != attemptID || runStatus.WorkerID != lease.WorkerID {
-		return status.Errorf(codes.PermissionDenied, "%s: the caller's worker does not run the DAG-run of the turn", conversationDenied)
-	}
-	return nil
-}
-
-// turnRunStatus reads the latest status of dagRun, a sub DAG-run under the
-// root of call. A DAG-run that the root does not hold is refused.
-func (h *Handler) turnRunStatus(call *conversationCall, dagRun ir.DAGRunRef) (*ir.DAGRunStatus, error) {
-	if dagRun.ID == "" || dagRun == call.root {
+	if dagRun.ID == "" {
 		return nil, status.Errorf(codes.PermissionDenied, "%s: the caller's lease does not cover the DAG-run of the turn", conversationDenied)
 	}
-	attempt, err := h.stores(call.ctx).DAGRunRepository.FindSubAttempt(call.ctx, call.root, dagRun.ID)
+	runStatus, err := h.rootRunStatus(call.ctx, call.root, dagRun)
+	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
+		return nil, status.Errorf(codes.PermissionDenied, "%s: the root DAG-run holds no status of DAG-run %s", conversationDenied, dagRun)
+	}
 	if err != nil {
-		if errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
-			return nil, status.Errorf(codes.PermissionDenied, "%s: the root DAG-run holds no DAG-run %s", conversationDenied, dagRun)
-		}
 		return nil, status.Error(codes.Unavailable, err.Error())
 	}
-	runStatus, err := attempt.ReadStatus(call.ctx)
-	if err != nil {
-		return nil, status.Error(codes.Unavailable, err.Error())
+	if runStatus == nil || runStatus.Name != dagRun.Name {
+		return nil, status.Errorf(codes.PermissionDenied, "%s: the root DAG-run holds no status of DAG-run %s", conversationDenied, dagRun)
+	}
+	if !own && (runStatus.AttemptID != attemptID || runStatus.WorkerID != lease.WorkerID) {
+		return nil, status.Errorf(codes.PermissionDenied, "%s: the caller's worker does not run the DAG-run of the turn", conversationDenied)
 	}
 	return runStatus, nil
+}
+
+// rootRunStatus reads the latest status of dagRun: root itself, or a sub
+// DAG-run under root.
+func (h *Handler) rootRunStatus(ctx context.Context, root, dagRun ir.DAGRunRef) (*ir.DAGRunStatus, error) {
+	var (
+		attempt dagrun.Attempt
+		err     error
+	)
+	repo := h.stores(ctx).DAGRunRepository
+	if dagRun == root {
+		attempt, err = repo.FindAttempt(ctx, dagRun)
+	} else {
+		attempt, err = repo.FindSubAttempt(ctx, root, dagRun.ID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return attempt.ReadStatus(ctx)
 }
 
 // turnAlive returns the liveness of the active turns of the conversation
@@ -140,28 +156,14 @@ func (h *Handler) turnRunStatus(call *conversationCall, dagRun ir.DAGRunRef) (*i
 // lease, as a run on a worker does, while that lease is fresh.
 func (h *Handler) turnAlive(call *conversationCall) dagrun.TurnAlive {
 	return func(ctx context.Context, active dagrun.ActiveTurn) (bool, error) {
-		var (
-			attempt dagrun.Attempt
-			err     error
-		)
-		repo := h.stores(ctx).DAGRunRepository
-		if active.DAGRun == call.root {
-			attempt, err = repo.FindAttempt(ctx, active.DAGRun)
-		} else {
-			attempt, err = repo.FindSubAttempt(ctx, call.root, active.DAGRun.ID)
-		}
-		if errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
+		runStatus, err := h.rootRunStatus(ctx, call.root, active.DAGRun)
+		switch {
+		case errors.Is(err, dagrun.ErrDAGRunIDNotFound):
 			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		runStatus, err := attempt.ReadStatus(ctx)
-		if errors.Is(err, dagrun.ErrNoStatusData) {
+		case errors.Is(err, dagrun.ErrNoStatusData):
 			// The attempt has not reported its first status yet.
 			return true, nil
-		}
-		if err != nil {
+		case err != nil:
 			return false, err
 		}
 		if runStatus == nil || runStatus.AttemptID != active.AttemptID || runStatus.Status != ir.Running {
@@ -252,7 +254,8 @@ func (h *Handler) checkActiveTurnOwner(call *conversationCall, turnID string) er
 	if head.Active == nil || head.Active.ID != turnID {
 		return nil
 	}
-	return h.checkTurnOwner(call, head.Active.DAGRun, head.Active.AttemptID)
+	_, err = h.checkTurnOwner(call, head.Active.DAGRun, head.Active.AttemptID)
+	return err
 }
 
 // keepTurn keeps the turn whose record is turn and whose files the chunks
