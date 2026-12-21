@@ -666,6 +666,9 @@ func TestDismissBackfill(t *testing.T) {
 	assert.Equal(t, api.BackfillStatusFailed, records[0].Status)
 }
 
+// lookupScopeSpyStore is a DAG store whose Get counts the loads of a shared
+// DAG lookup, as a recursive store's walk of the DAG directory does. Gets in
+// one lookup scope count one load; Gets without a scope count one each.
 type lookupScopeSpyStore struct {
 	persis.DAGDefinitionStore
 	sharedLookupCalls int
@@ -681,6 +684,9 @@ func (r *lookupScopeSpyStore) Get(ctx context.Context, id string) (persis.DAGDef
 	return r.DAGDefinitionStore.Get(ctx, id)
 }
 
+// The definition loads of one DAG list request share a DAG lookup scope, so
+// a recursive store walks the DAG directory once however many DAGs missed
+// slots.
 func TestGetDAGListMissedSlotsSharesDAGLookupScope(t *testing.T) {
 	t.Parallel()
 	helper := test.Setup(t)
