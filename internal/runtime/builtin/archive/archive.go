@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -136,37 +135,23 @@ func (e *executorImpl) SetStderr(out io.Writer) {
 }
 
 func (e *executorImpl) Run(ctx context.Context) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	e.mu.Lock()
-	execCtx := e.ctx
-	execCancel := e.cancel
-	e.mu.Unlock()
-	if execCancel != nil {
-		defer execCancel()
-	}
+	defer e.cancel()
 
-	runCtx, runCancel := context.WithCancel(ctx)
-	defer runCancel()
-	if execCtx != nil {
-		if execCtx.Err() != nil {
-			runCancel()
-		} else {
-			stop := context.AfterFunc(execCtx, runCancel)
-			defer stop()
-		}
-	}
+	// Kill and the context passed to newExecutor also cancel the run. A Kill
+	// before Run does no work.
+	err := e.ctx.Err()
+	if err == nil {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		defer context.AfterFunc(e.ctx, cancel)()
 
-	var err error
-	if err = runCtx.Err(); err == nil {
 		switch e.operation {
 		case opExtract:
-			err = e.runExtract(runCtx)
+			err = e.runExtract(ctx)
 		case opCreate:
-			err = e.runCreate(runCtx)
+			err = e.runCreate(ctx)
 		case opList:
-			err = e.runList(runCtx)
+			err = e.runList(ctx)
 		default:
 			err = fmt.Errorf("%w: unknown operation %q", ErrConfig, e.operation)
 		}
@@ -273,15 +258,14 @@ func sanitizeArchivePath(name string, strip int, preserve bool) (string, error) 
 	if name == "" {
 		return "", nil
 	}
+	// A name that leaves the destination fails before path options apply,
+	// since stripping or flattening would turn it into a local path.
 	if !filepath.IsLocal(name) {
 		return "", fmt.Errorf("%w: target %q escapes destination", ErrCorrupted, name)
 	}
-	clean := path.Clean(filepath.ToSlash(name))
-	if clean == "" || clean == "." {
+	clean := filepath.ToSlash(filepath.Clean(name))
+	if clean == "." {
 		return "", nil
-	}
-	if clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
-		return "", fmt.Errorf("%w: target %q escapes destination", ErrCorrupted, name)
 	}
 	parts := strings.Split(clean, "/")
 	if strip > 0 {
@@ -291,7 +275,7 @@ func sanitizeArchivePath(name string, strip int, preserve bool) (string, error) 
 		parts = parts[strip:]
 	}
 	if !preserve {
-		return parts[len(parts)-1], nil
+		return filepath.Base(strings.Join(parts, "/")), nil
 	}
 	return filepath.Join(parts...), nil
 }

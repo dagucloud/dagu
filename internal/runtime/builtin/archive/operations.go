@@ -267,14 +267,13 @@ func (e *executorImpl) runExtract(ctx context.Context) error {
 
 // TAR hard-link targets are archive-root-relative, not relative to the link's
 // directory. Apply the same path options to the target as to entry names.
-func (e *executorImpl) extractHardlink(root *os.Root, name, target string) error {
-	rawTarget := target
-	target, err := sanitizeArchivePath(rawTarget, e.cfg.StripComponents, e.cfg.PreservePaths)
+func (e *executorImpl) extractHardlink(root *os.Root, name, linkname string) error {
+	target, err := sanitizeArchivePath(linkname, e.cfg.StripComponents, e.cfg.PreservePaths)
 	if err != nil {
-		return fmt.Errorf("%w: invalid hard link target %q", ErrCorrupted, rawTarget)
+		return fmt.Errorf("%w: invalid hard link target %q", ErrCorrupted, linkname)
 	}
-	if target == "" || !filepath.IsLocal(target) {
-		return fmt.Errorf("%w: invalid hard link target %q after path options", ErrCorrupted, rawTarget)
+	if target == "" {
+		return fmt.Errorf("%w: invalid hard link target %q after path options", ErrCorrupted, linkname)
 	}
 	info, err := root.Lstat(target)
 	if err != nil {
@@ -569,9 +568,6 @@ func (e *executorImpl) verifyArchiveReadable(ctx context.Context, path string, s
 	}
 
 	return fs.WalkDir(fsys, ".", func(rel string, d fs.DirEntry, walkErr error) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
 		if walkErr != nil {
 			return walkErr
 		}
@@ -603,9 +599,6 @@ func (e *executorImpl) walkArchive(ctx context.Context, file *os.File, path stri
 
 	var entries []listEntry
 	if walkErr := fs.WalkDir(fsys, ".", func(rel string, d fs.DirEntry, walkErr error) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
 		if walkErr != nil {
 			return walkErr
 		}
