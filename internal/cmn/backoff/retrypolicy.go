@@ -72,22 +72,21 @@ func (p *ExponentialBackoffPolicy) ComputeNextInterval(retryCount int, _ time.Du
 		return 0, ErrRetriesExhausted
 	}
 
-	if p.InitialInterval <= 0 || p.MaxInterval <= 0 {
+	// Zero times a growth factor that has overflowed to +Inf is NaN.
+	if p.InitialInterval <= 0 {
 		return 0, nil
 	}
 
 	// Calculate the interval using exponential backoff
 	interval := float64(p.InitialInterval) * math.Pow(p.BackoffFactor, float64(retryCount))
 
-	// Cap the interval at MaxInterval without overflowing int64 conversion
-	if math.IsNaN(interval) || math.IsInf(interval, 1) || interval >= float64(p.MaxInterval) {
+	// Cap before converting back: float64(MaxInterval) can round up to 2^63,
+	// which does not fit in a Duration.
+	if interval >= float64(p.MaxInterval) {
 		return p.MaxInterval, nil
 	}
-	if interval <= 0 {
-		return 0, nil
-	}
 
-	return min(time.Duration(interval), p.MaxInterval), nil
+	return time.Duration(interval), nil
 }
 
 // ConstantBackoffPolicy is a retry policy that uses a constant interval between retries.
@@ -145,24 +144,17 @@ func (p *LinearBackoffPolicy) ComputeNextInterval(retryCount int, _ time.Duratio
 		return 0, ErrRetriesExhausted
 	}
 
-	if p.InitialInterval >= p.MaxInterval {
-		return p.MaxInterval, nil
-	}
-	if retryCount <= 0 || p.Increment <= 0 {
-		return p.InitialInterval, nil
-	}
-	if p.MaxInterval <= 0 {
-		return p.InitialInterval, nil
-	}
-
-	// Cap the interval at MaxInterval without overflowing duration arithmetic
-	base := max(p.InitialInterval, 0)
-	remaining := p.MaxInterval - base
-	if time.Duration(retryCount) > remaining/p.Increment {
+	// Compare against the headroom so retryCount*Increment cannot overflow.
+	if p.Increment > 0 && time.Duration(retryCount) > (p.MaxInterval-p.InitialInterval)/p.Increment {
 		return p.MaxInterval, nil
 	}
 
-	return min(p.InitialInterval+(time.Duration(retryCount)*p.Increment), p.MaxInterval), nil
+	// Calculate the interval using linear backoff
+	interval := min(
+		// Cap the interval at MaxInterval
+		p.InitialInterval+(time.Duration(retryCount)*p.Increment), p.MaxInterval)
+
+	return interval, nil
 }
 
 // NewRetrier creates a new Retrier instance with the specified retry policy.
