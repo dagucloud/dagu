@@ -17,6 +17,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type unwritableStopAttempt struct{ dagrun.Attempt }
+
+func (unwritableStopAttempt) Abort(context.Context) error { return os.ErrPermission }
+
 // A root run that waits on a sub-run, which itself waits on a leaf run, ends
 // aborted together with both; steps that are not waiting keep their status.
 func TestAbortWaitingRunEndsWaitingSubRuns(t *testing.T) {
@@ -80,6 +84,14 @@ func TestAbortWaitingRunEndsWaitingSubRuns(t *testing.T) {
 		Status:   ir.Waiting,
 		Nodes:    []*ir.Node{{Step: approveStep, Status: ir.NodeWaiting}},
 	})
+
+	// Publishing Aborted without a stop marker would allow unless-stopped
+	// to restart the root. Leave the entire checkpoint intact for retry.
+	err := repository.AbortWaitingRun(ctx, unwritableStopAttempt{attempt}, readRootStatus(t, ctx, repository, rootRef), time.Now())
+	require.ErrorIs(t, err, os.ErrPermission)
+	require.Equal(t, ir.Waiting, readRootStatus(t, ctx, repository, rootRef).Status)
+	require.Equal(t, ir.Waiting, readSubStatus(t, ctx, repository, rootRef, "child-waiting").Status)
+	require.Equal(t, ir.Waiting, readSubStatus(t, ctx, repository, rootRef, "leaf-waiting").Status)
 
 	stoppedAt := time.Now()
 	finishedAt := stringutil.FormatTime(stoppedAt)

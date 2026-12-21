@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -3378,7 +3379,10 @@ func (a *API) RetryStepLive(ctx context.Context, request api.RetryStepLiveReques
 	// Once sent, observe the owner even if the browser disconnects. The
 	// socket bounds this single request independently of the HTTP client.
 	if err := a.dagRunMgr.RetryStepLive(context.WithoutCancel(ctx), req); err != nil {
-		if errors.Is(err, sock.ErrRejected) || errors.Is(err, os.ErrNotExist) {
+		// A stale socket can refuse the connection before the owner sees
+		// the request. A broken connection after dialing is ambiguous.
+		op, isNetworkError := errors.AsType[*net.OpError](err)
+		if errors.Is(err, sock.ErrRejected) || errors.Is(err, os.ErrNotExist) || (isNetworkError && op.Op == "dial") {
 			return nil, &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "This failure is no longer available for retry. Refresh the run."}
 		}
 		result = "unconfirmed"

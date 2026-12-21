@@ -6,6 +6,7 @@ package api
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -391,6 +392,7 @@ func TestLiveRetryAudit(t *testing.T) {
 		{"accepted", http.StatusAccepted, 0},
 		{"rejected", http.StatusConflict, http.StatusConflict},
 		{"unconfirmed", http.StatusAccepted, http.StatusBadGateway},
+		{"refused", 0, http.StatusConflict},
 	} {
 		t.Run(tc.result, func(t *testing.T) {
 			ctx := t.Context()
@@ -410,26 +412,41 @@ func TestLiveRetryAudit(t *testing.T) {
 			a := &API{dagRunMgr: mgr, dagRunRepository: repo, config: cfg, auditService: audit.New(store)}
 			client, disconnect := context.WithCancel(ctx)
 			defer disconnect()
-			var calls atomic.Int32
-			srv, err := sock.NewServer(mgr.SocketAddr(status.DAGRun()), func(w http.ResponseWriter, r *http.Request) {
-				calls.Add(1)
-				assert.Equal(t, "/retry-step-live", r.URL.Path)
-				assert.Equal(t, http.MethodPost, r.Method)
-				disconnect()
-				if tc.result == "unconfirmed" {
-					// Truncate the owner's reply after the decision.
-					w.Header().Set("Content-Length", "100")
-				}
-				w.WriteHeader(tc.reply)
-			})
-			require.NoError(t, err)
-			listen := make(chan error, 1)
-			go func() { _ = srv.Serve(ctx, listen) }()
-			require.NoError(t, <-listen)
-			defer func() { require.NoError(t, srv.Shutdown(ctx)) }()
-			resp, err := a.RetryStepLive(client, openapiv1.RetryStepLiveRequestObject{Name: "live", DagRunId: "run", Body: &openapiv1.RetryStepLiveJSONRequestBody{
+			addr := mgr.SocketAddr(status.DAGRun())
+			request := openapiv1.RetryStepLiveRequestObject{Name: "live", DagRunId: "run", Body: &openapiv1.RetryStepLiveJSONRequestBody{
 				AttemptId: attempt.ID(), StepName: "B", FailureId: "first",
-			}})
+			}}
+			var calls atomic.Int32
+			wantCalls := 1
+			wantResult := tc.result
+			if tc.result == "refused" {
+				listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: addr, Net: "unix"})
+				require.NoError(t, err)
+				listener.SetUnlinkOnClose(false)
+				require.NoError(t, listener.Close())
+				t.Cleanup(func() { _ = fileutil.Remove(addr) })
+				_, err = os.Lstat(addr)
+				require.NoError(t, err)
+				wantCalls, wantResult = 0, "rejected"
+			} else {
+				srv, err := sock.NewServer(addr, func(w http.ResponseWriter, r *http.Request) {
+					calls.Add(1)
+					assert.Equal(t, "/retry-step-live", r.URL.Path)
+					assert.Equal(t, http.MethodPost, r.Method)
+					disconnect()
+					if tc.result == "unconfirmed" {
+						// Truncate the owner's reply after the decision.
+						w.Header().Set("Content-Length", "100")
+					}
+					w.WriteHeader(tc.reply)
+				})
+				require.NoError(t, err)
+				listen := make(chan error, 1)
+				go func() { _ = srv.Serve(ctx, listen) }()
+				require.NoError(t, <-listen)
+				defer func() { require.NoError(t, srv.Shutdown(ctx)) }()
+			}
+			resp, err := a.RetryStepLive(client, request)
 			if tc.want == 0 {
 				require.NoError(t, err)
 				require.IsType(t, openapiv1.RetryStepLive202Response{}, resp)
@@ -438,9 +455,9 @@ func TestLiveRetryAudit(t *testing.T) {
 				require.ErrorAs(t, err, &apiErr)
 				require.Equal(t, tc.want, apiErr.HTTPStatus)
 			}
-			require.EqualValues(t, 1, calls.Load())
+			require.EqualValues(t, wantCalls, calls.Load())
 			require.Len(t, store.entries, 1)
-			require.Equal(t, tc.result, store.entries[0].Result)
+			require.Equal(t, wantResult, store.entries[0].Result)
 			require.Contains(t, store.entries[0].Details, `"failure_id":"first"`)
 			require.Contains(t, store.entries[0].Details, attempt.ID())
 		})

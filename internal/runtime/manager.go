@@ -699,15 +699,7 @@ func (m *Manager) RetryStepLive(ctx context.Context, req LiveStepRetry) error {
 	if err := fileutil.CheckOnlyOwnerWrites(auth); err != nil {
 		return fmt.Errorf("%w: unsafe auth directory: %w", sock.ErrRejected, err)
 	}
-	// Do not change permissions on a pre-existing directory or link.
-	if err := os.Mkdir(dir, 0700); err == nil {
-		if err := fileutil.RestrictToOwner(dir); err != nil {
-			return fmt.Errorf("%w: protect retry grants: %w", sock.ErrRejected, err)
-		}
-	} else if !errors.Is(err, os.ErrExist) {
-		return fmt.Errorf("%w: create retry grant directory: %w", sock.ErrRejected, err)
-	}
-	if err := fileutil.CheckPrivate(dir); err != nil {
+	if err := fileutil.EnsurePrivateDir(ctx, dir); err != nil {
 		return fmt.Errorf("%w: unsafe retry grant directory: %w", sock.ErrRejected, err)
 	}
 	// An empty directory publishes the digest exclusively in one operation.
