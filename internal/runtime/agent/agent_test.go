@@ -1847,7 +1847,7 @@ steps:
 						stopFailed.Store(true)
 						http.Error(w, "unavailable", http.StatusServiceUnavailable)
 						return
-					case "/retry-step-live":
+					case "/retry":
 						if mode == "in-flight" {
 							close(entered)
 							<-resume
@@ -1882,18 +1882,19 @@ steps:
 				if err != nil || json.Unmarshal([]byte(data), &status) != nil || len(status.Nodes) != 2 {
 					return false
 				}
-				failure = status.Nodes[0].LiveRetry
+				failure = status.Nodes[0].FailureID
 				return failure != "" && status.Nodes[1].Status == ir.NodeRunning
 			}, agentRunStartTimeout(), 10*time.Millisecond)
 			touch := func(name string) {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0600))
 			}
 			touch("fixed")
-			retry := func(want int) {
-				server.Client().Post("/api/v1/dag-runs/"+ref.Name+"/"+ref.ID+"/retry-step-live",
-					api.RetryStepLiveJSONRequestBody{AttemptId: attempt.ID(), StepName: "B", FailureId: failure},
+			retryAttempt := func(id, failureID string, want int) {
+				server.Client().Post("/api/v1/dag-runs/"+ref.Name+"/"+ref.ID+"/attempts/"+id+"/retry",
+					api.RetryAttemptJSONRequestBody{StepName: "B", FailureId: failureID},
 				).ExpectStatus(want).Send(t)
 			}
+			retry := func(want int) { retryAttempt(attempt.ID(), failure, want) }
 			stop := func() {
 				require.NoError(t, server.DAGRunMgr.Stop(ctx, dag.DAG, ref.ID))
 				require.True(t, stopFailed.Load())
@@ -1974,11 +1975,14 @@ steps:
 					Run: ref, AttemptID: attempt.ID(), StepName: "B", FailureID: failure,
 				})
 				require.NoError(t, err)
-				_, err = client.RequestContext(ctx, http.MethodPost, "/retry-step-live", bytes.NewReader(raw))
+				_, err = client.RequestContext(ctx, http.MethodPost, "/retry", bytes.NewReader(raw))
 				require.ErrorIs(t, err, sock.ErrRejected)
 				require.Equal(t, "B\n", count())
 				require.NoError(t, os.WriteFile(dag.SourceFile, source, 0600))
+				retryAttempt("stale", failure, http.StatusConflict)
+				retryAttempt(attempt.ID(), "stale", http.StatusConflict)
 				retry(http.StatusAccepted)
+				retry(http.StatusConflict)
 				require.Eventually(t, func() bool {
 					status := a.Status(ctx)
 					return status.Nodes[0].Status == ir.NodeSucceeded && status.Nodes[1].Status == ir.NodeRunning

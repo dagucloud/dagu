@@ -729,7 +729,7 @@ func (m *Manager) RetryStepLive(ctx context.Context, req LiveStepRetry) error {
 	}
 	defer func() { _ = fileutil.Remove(path) }()
 	client := sock.NewClient(m.SocketAddr(req.Run))
-	_, err = client.RequestContext(ctx, "POST", "/retry-step-live", strings.NewReader(token))
+	_, err = client.RequestContext(ctx, "POST", "/retry", strings.NewReader(token))
 	return err
 }
 

@@ -2138,7 +2138,7 @@ func (a *Agent) status(ctx context.Context, live bool) ir.DAGRunStatus {
 	if len(ids) != 0 && !status.RetryDisabled && !status.Ephemeral {
 		for _, node := range status.Nodes {
 			if node.Status == ir.NodeFailed {
-				node.LiveRetry = ids[node.Step.Name]
+				node.FailureID = ids[node.Step.Name]
 			}
 		}
 	}
@@ -2581,7 +2581,7 @@ func (a *Agent) HandleHTTP(ctx context.Context) sock.HTTPHandlerFunc {
 			// read the socket, so no field of the response holds a secret of
 			// the run (Spec 103).
 			_, _ = w.Write([]byte(a.maskSecrets(string(statusJSON))))
-		case r.Method == http.MethodPost && r.URL.Path == "/retry-step-live":
+		case r.Method == http.MethodPost && r.URL.Path == "/retry":
 			token, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
 			if err != nil {
 				http.Error(w, "Invalid retry request", http.StatusBadRequest)

@@ -63,10 +63,10 @@ export function StepRetryDialog({
     attemptId: dagRun.attemptId,
     stepName,
     remoteNode,
-    live: dagRun.status === Status.Running,
+    running: dagRun.status === Status.Running,
     failureId,
   };
-  // A live confirmation must never turn into a new-attempt retry on refresh.
+  // Refreshing the run must never retarget an open confirmation.
   const [target, setTarget] = useState(current);
   const stale =
     target.name !== current.name ||
@@ -74,9 +74,9 @@ export function StepRetryDialog({
     target.attemptId !== current.attemptId ||
     target.stepName !== stepName ||
     target.remoteNode !== remoteNode ||
-    target.live !== current.live ||
+    target.running !== current.running ||
     target.failureId !== failureId ||
-    (target.live && (!target.failureId || !target.attemptId || disabled));
+    (target.running && (!target.failureId || !target.attemptId || disabled));
 
   // Adjusted during render so a reopened dialog never shows the old options.
   const [prevOpen, setPrevOpen] = useState(open);
@@ -103,18 +103,21 @@ export function StepRetryDialog({
     setLoading(true);
     setError(null);
     try {
-      if (target.live) {
+      if (target.running) {
         if (!target.attemptId || !target.failureId || isSubDAGRun) return;
         const { error } = await client.POST(
-          '/dag-runs/{name}/{dagRunId}/retry-step-live',
+          '/dag-runs/{name}/{dagRunId}/attempts/{attemptId}/retry',
           {
             params: {
-              path: { name: target.name, dagRunId: target.id },
+              path: {
+                name: target.name,
+                dagRunId: target.id,
+                attemptId: target.attemptId,
+              },
               query: { remoteNode },
             },
             body: {
               stepName: target.stepName,
-              attemptId: target.attemptId,
               failureId: target.failureId,
             },
           }
@@ -172,7 +175,7 @@ export function StepRetryDialog({
     } finally {
       pending.current = false;
       setLoading(false);
-      if (target.live) {
+      if (target.running) {
         if (onRetried) onRetried();
         else dagContext.refresh();
       }
@@ -215,7 +218,7 @@ export function StepRetryDialog({
               />
             </p>
           )}
-          {target.live ? (
+          {target.running ? (
             <p>
               <I18nText
                 text={

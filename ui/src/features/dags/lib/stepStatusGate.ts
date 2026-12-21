@@ -112,7 +112,7 @@ export function canRetryStep(
     };
   }
   if (run.status === Status.Running) {
-    if (run.attemptId && node.status === NodeStatus.Failed && node.liveRetry) {
+    if (run.attemptId && node.status === NodeStatus.Failed && node.failureId) {
       return { ok: true, disabled: false };
     }
     return {

@@ -2669,16 +2669,16 @@ steps:
 		if run == "wrong-attempt" {
 			id = "stale"
 		}
-		server.Client().Post("/api/v1/dag-runs/live_retry/"+run+"/retry-step-live", api.RetryStepLiveJSONRequestBody{
-			StepName: "main", AttemptId: id, FailureId: "stale",
+		server.Client().Post("/api/v1/dag-runs/live_retry/"+run+"/attempts/"+id+"/retry", api.RetryAttemptJSONRequestBody{
+			StepName: "main", FailureId: "stale",
 		}).ExpectStatus(http.StatusConflict).Send(t)
 		after, err := server.DAGRunRepository.FindAttempt(server.Context, ref)
 		require.NoError(t, err)
 		require.Equal(t, attempt.ID(), after.ID())
 	}
 	server.Config.Server.Permissions[config.PermissionRunDAGs] = false
-	server.Client().Post("/api/v1/dag-runs/live_retry/no-socket/retry-step-live", api.RetryStepLiveJSONRequestBody{
-		StepName: "main", AttemptId: "attempt", FailureId: "stale",
+	server.Client().Post("/api/v1/dag-runs/live_retry/no-socket/attempts/attempt/retry", api.RetryAttemptJSONRequestBody{
+		StepName: "main", FailureId: "stale",
 	}).ExpectStatus(http.StatusForbidden).Send(t)
 }
 

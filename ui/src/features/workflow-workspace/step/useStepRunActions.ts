@@ -611,7 +611,7 @@ export function useStepRunActions(
           },
           dagRun: details,
           stepName: retryNode.step.name,
-          failureId: retryNode.liveRetry,
+          failureId: retryNode.failureId,
           disabled: retryGateOf(retryNode).disabled,
           onRetried: () => void refreshHolder(),
         })

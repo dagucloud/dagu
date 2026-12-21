@@ -138,11 +138,11 @@ describe('canRetryStep', () => {
 
   it('requires a failed step, an attempt and a current offer for a running root', () => {
     const run = { status: Status.Running, attemptId: 'first' };
-    const failed = { ...node(NodeStatus.Failed), liveRetry: 'one' };
+    const failed = { ...node(NodeStatus.Failed), failureId: 'one' };
     const p = { runDags: true, rootRunning: false };
     expect(canRetryStep(run, failed, p).disabled).toBe(false);
     expect(
-      canRetryStep(run, { ...failed, liveRetry: undefined }, p).disabled
+      canRetryStep(run, { ...failed, failureId: undefined }, p).disabled
     ).toBe(true);
     expect(
       canRetryStep(run, { ...failed, status: NodeStatus.Success }, p).disabled

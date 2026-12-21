@@ -100,7 +100,7 @@ describe('StepRetryDialog', () => {
     postMock.mockReset();
   });
 
-  it('pins a live retry to the failure even if the run ends or the step fails again', async () => {
+  it('pins Retry to the failure even if the attempt changes or ends', async () => {
     const live = { ...rootRun, status: Status.Running, attemptId: 'a' };
     const dialog = (dagRun: DAGRunDetails, failureId?: string) => (
       <ToastProvider>
@@ -123,6 +123,8 @@ describe('StepRetryDialog', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent(
       'External side effects'
     );
+    rerender(dialog({ ...live, attemptId: 'b' }, 'one'));
+    expect(retry).toBeDisabled();
     rerender(dialog(live, 'two'));
     expect(retry).toBeDisabled();
     rerender(dialog({ ...live, status: Status.Failed }));
@@ -131,7 +133,7 @@ describe('StepRetryDialog', () => {
     expect(postMock).not.toHaveBeenCalled();
   });
 
-  it('sends one live request without terminal retry options', async () => {
+  it('targets the attempt without terminal retry options', async () => {
     const user = userEvent.setup();
     const refresh = vi.fn();
     postMock.mockResolvedValueOnce({});
@@ -152,13 +154,13 @@ describe('StepRetryDialog', () => {
     await user.click(screen.getByRole('button', { name: 'Retry' }));
     expect(postMock).toHaveBeenCalledTimes(1);
     expect(postMock).toHaveBeenCalledWith(
-      '/dag-runs/{name}/{dagRunId}/retry-step-live',
+      '/dag-runs/{name}/{dagRunId}/attempts/{attemptId}/retry',
       {
         params: {
-          path: { name: 'example', dagRunId: 'run-1' },
+          path: { name: 'example', dagRunId: 'run-1', attemptId: 'a' },
           query: { remoteNode: 'node-a' },
         },
-        body: { stepName: 'build', attemptId: 'a', failureId: 'one' },
+        body: { stepName: 'build', failureId: 'one' },
       }
     );
     expect(refresh).toHaveBeenCalledOnce();

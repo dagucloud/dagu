@@ -413,9 +413,10 @@ func TestLiveRetryAudit(t *testing.T) {
 			client, disconnect := context.WithCancel(ctx)
 			defer disconnect()
 			addr := mgr.SocketAddr(status.DAGRun())
-			request := openapiv1.RetryStepLiveRequestObject{Name: "live", DagRunId: "run", Body: &openapiv1.RetryStepLiveJSONRequestBody{
-				AttemptId: attempt.ID(), StepName: "B", FailureId: "first",
-			}}
+			request := openapiv1.RetryAttemptRequestObject{
+				Name: "live", DagRunId: "run", AttemptId: attempt.ID(),
+				Body: &openapiv1.RetryAttemptJSONRequestBody{StepName: "B", FailureId: "first"},
+			}
 			var calls atomic.Int32
 			wantCalls := 1
 			wantResult := tc.result
@@ -431,7 +432,7 @@ func TestLiveRetryAudit(t *testing.T) {
 			} else {
 				srv, err := sock.NewServer(addr, func(w http.ResponseWriter, r *http.Request) {
 					calls.Add(1)
-					assert.Equal(t, "/retry-step-live", r.URL.Path)
+					assert.Equal(t, "/retry", r.URL.Path)
 					assert.Equal(t, http.MethodPost, r.Method)
 					disconnect()
 					if tc.result == "unconfirmed" {
@@ -446,10 +447,10 @@ func TestLiveRetryAudit(t *testing.T) {
 				require.NoError(t, <-listen)
 				defer func() { require.NoError(t, srv.Shutdown(ctx)) }()
 			}
-			resp, err := a.RetryStepLive(client, request)
+			resp, err := a.RetryAttempt(client, request)
 			if tc.want == 0 {
 				require.NoError(t, err)
-				require.IsType(t, openapiv1.RetryStepLive202Response{}, resp)
+				require.IsType(t, openapiv1.RetryAttempt202Response{}, resp)
 			} else {
 				var apiErr *Error
 				require.ErrorAs(t, err, &apiErr)

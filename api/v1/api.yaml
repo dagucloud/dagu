@@ -5054,11 +5054,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /dag-runs/{name}/{dagRunId}/retry-step-live:
+  /dag-runs/{name}/{dagRunId}/attempts/{attemptId}/retry:
     post:
-      summary: "Retry a failed command in its running local root attempt"
-      description: "Only blocked dependents can resume. Never starts a new attempt or falls back to a queued retry. Refresh run details if the response is lost."
-      operationId: "retryStepLive"
+      summary: "Retry a failed step in the current attempt"
+      description: "Retries a failed command in a running local root attempt. Only blocked dependents can resume. Never starts a new attempt or falls back to a queued retry. Refresh run details if the response is lost."
+      operationId: "retryAttempt"
       tags: ["dag-runs"]
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
@@ -5066,6 +5066,12 @@ paths:
         - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunConcreteId"
+        - name: attemptId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
       requestBody:
         required: true
         content:
@@ -5073,18 +5079,15 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [stepName, attemptId, failureId]
+              required: [stepName, failureId]
               properties:
                 stepName:
-                  type: string
-                  minLength: 1
-                attemptId:
                   type: string
                   minLength: 1
                 failureId:
                   type: string
                   minLength: 1
-                  description: "The failed node's current liveRetry value."
+                  description: "The failed node's current failureId."
       responses:
         "202":
           description: "Accepted by the running attempt. Execution follows normal scheduling."
@@ -23906,9 +23909,9 @@ components:
         retryCount:
           type: integer
           description: "Number of retry attempts made for this step"
-        liveRetry:
+        failureId:
           type: string
-          description: "One-time failure ID for retry-step-live, available only while the local root attempt can retry this command."
+          description: "One-time identifier available while this failed command can be retried in the current local root attempt."
         doneCount:
           type: integer
           description: "Number of successful completions for repeating steps"

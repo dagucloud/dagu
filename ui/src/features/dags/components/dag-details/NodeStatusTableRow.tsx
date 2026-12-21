@@ -573,7 +573,7 @@ function NodeStatusTableRow({
       onOpenChange={setShowDialog}
       dagRun={dagRun}
       stepName={node.step.name}
-      failureId={node.liveRetry}
+      failureId={node.failureId}
       disabled={retryDisabled || !canRetry}
     />
   );

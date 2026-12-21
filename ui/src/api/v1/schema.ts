@@ -1760,7 +1760,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/dag-runs/{name}/{dagRunId}/retry-step-live": {
+    "/dag-runs/{name}/{dagRunId}/attempts/{attemptId}/retry": {
         parameters: {
             query?: never;
             header?: never;
@@ -1770,10 +1770,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Retry a failed command in its running local root attempt
-         * @description Only blocked dependents can resume. Never starts a new attempt or falls back to a queued retry. Refresh run details if the response is lost.
+         * Retry a failed step in the current attempt
+         * @description Retries a failed command in a running local root attempt. Only blocked dependents can resume. Never starts a new attempt or falls back to a queued retry. Refresh run details if the response is lost.
          */
-        post: operations["retryStepLive"];
+        post: operations["retryAttempt"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9579,8 +9579,8 @@ export interface components {
             statusLabel: components["schemas"]["NodeStatusLabel"];
             /** @description Number of retry attempts made for this step */
             retryCount: number;
-            /** @description One-time failure ID for retry-step-live, available only while the local root attempt can retry this command. */
-            liveRetry?: string;
+            /** @description One-time identifier available while this failed command can be retried in the current local root attempt. */
+            failureId?: string;
             /** @description Number of successful completions for repeating steps */
             doneCount: number;
             /** @description True for a continuous step: a step that repeats without a limit. Its executions are recorded as samples (see the samples, events and availability endpoints). */
@@ -19280,7 +19280,7 @@ export interface operations {
             };
         };
     };
-    retryStepLive: {
+    retryAttempt: {
         parameters: {
             query?: {
                 /** @description name of the remote node */
@@ -19296,6 +19296,7 @@ export interface operations {
                 name: components["parameters"]["DAGName"];
                 /** @description ID of the DAG-run; must not be the special 'latest' alias */
                 dagRunId: components["parameters"]["DAGRunConcreteId"];
+                attemptId: string;
             };
             cookie?: never;
         };
@@ -19303,8 +19304,7 @@ export interface operations {
             content: {
                 "application/json": {
                     stepName: string;
-                    attemptId: string;
-                    /** @description The failed node's current liveRetry value. */
+                    /** @description The failed node's current failureId. */
                     failureId: string;
                 };
             };

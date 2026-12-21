@@ -3321,8 +3321,8 @@ func (a *API) SubmitRetry(ctx context.Context, request api.RetryDAGRunRequestObj
 	return result.runID, err
 }
 
-// RetryStepLive never enters the run launch or enqueue paths.
-func (a *API) RetryStepLive(ctx context.Context, request api.RetryStepLiveRequestObject) (api.RetryStepLiveResponseObject, error) {
+// RetryAttempt never enters the run launch or enqueue paths.
+func (a *API) RetryAttempt(ctx context.Context, request api.RetryAttemptRequestObject) (api.RetryAttemptResponseObject, error) {
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 		return nil, err
 	}
@@ -3330,7 +3330,7 @@ func (a *API) RetryStepLive(ctx context.Context, request api.RetryStepLiveReques
 		return nil, err
 	}
 	body := request.Body
-	if body == nil || body.AttemptId == "" || body.FailureId == "" || body.StepName == "" || request.DagRunId == "" || request.DagRunId == "latest" {
+	if body == nil || request.AttemptId == "" || body.FailureId == "" || body.StepName == "" || request.DagRunId == "" || request.DagRunId == "latest" {
 		return nil, &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeBadRequest, Message: "A specific run, attempt, step and failure are required"}
 	}
 	attempt, _, err := a.resolveAttemptForDAGRun(ctx, request.Name, request.DagRunId)
@@ -3359,7 +3359,7 @@ func (a *API) RetryStepLive(ctx context.Context, request api.RetryStepLiveReques
 		return nil, retryDisabledError(queue.ErrRetryDisabled)
 	}
 	ref := ir.NewDAGRunRef(request.Name, request.DagRunId)
-	req := runtime.LiveStepRetry{Run: ref, AttemptID: body.AttemptId, StepName: body.StepName, FailureID: body.FailureId}
+	req := runtime.LiveStepRetry{Run: ref, AttemptID: request.AttemptId, StepName: body.StepName, FailureID: body.FailureId}
 	result := "rejected"
 	defer func() {
 		a.logAudit(context.WithoutCancel(ctx), audit.CategoryDAG, "dag_retry", map[string]any{
@@ -3367,7 +3367,7 @@ func (a *API) RetryStepLive(ctx context.Context, request api.RetryStepLiveReques
 			"step_name": req.StepName, "failure_id": req.FailureID, "live": true, "result": result,
 		})
 	}()
-	if st.Status != ir.Running || !st.Parent.Zero() || dispatch.IsRemoteWorkerID(st.WorkerID) || st.DAGRun() != ref || st.AttemptID != body.AttemptId || attempt.ID() != body.AttemptId {
+	if st.Status != ir.Running || !st.Parent.Zero() || dispatch.IsRemoteWorkerID(st.WorkerID) || st.DAGRun() != ref || st.AttemptID != req.AttemptID || attempt.ID() != req.AttemptID {
 		return nil, &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "This local attempt is no longer running"}
 	}
 	if err := a.checkNewRunAfter(ctx, dag, dag, ref.ID); err != nil {
@@ -3389,7 +3389,7 @@ func (a *API) RetryStepLive(ctx context.Context, request api.RetryStepLiveReques
 		return nil, &Error{HTTPStatus: http.StatusBadGateway, Code: api.ErrorCodeBadGateway, Message: "The retry may have been accepted. Refresh the run before trying again."}
 	}
 	result = "accepted"
-	return api.RetryStepLive202Response{}, nil
+	return api.RetryAttempt202Response{}, nil
 }
 
 func (a *API) RetryDAGRun(ctx context.Context, request api.RetryDAGRunRequestObject) (api.RetryDAGRunResponseObject, error) {
