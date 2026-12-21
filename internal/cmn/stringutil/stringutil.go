@@ -482,6 +482,12 @@ func isSpaceByte(c byte) bool {
 	return false
 }
 
+// isQuotedTokenSeparator reports whether c separates tokens outside quotes:
+// whitespace or one of the delimiters ',', ';', and '|'.
+func isQuotedTokenSeparator(c byte) bool {
+	return isSpaceByte(c) || c == ',' || c == ';' || c == '|'
+}
+
 func parseQuotedStrings(s string) []string {
 	var result []string
 	var current strings.Builder
@@ -504,9 +510,9 @@ func parseQuotedStrings(s string) []string {
 		} else if inQuotes {
 			// Inside quotes, collect everything
 			current.WriteByte(c)
-		} else if !isSpaceByte(c) {
-			// Outside quotes, collect non-space characters as unquoted value
-			for i < len(s) && !isSpaceByte(s[i]) && s[i] != '"' {
+		} else if !isQuotedTokenSeparator(c) {
+			// Outside quotes, collect characters up to a separator as unquoted value
+			for i < len(s) && !isQuotedTokenSeparator(s[i]) && s[i] != '"' {
 				current.WriteByte(s[i])
 				i++
 			}
