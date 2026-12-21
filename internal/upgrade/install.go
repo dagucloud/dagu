@@ -120,10 +120,8 @@ func extractArchive(ctx context.Context, archivePath, destDir string) error {
 			return fmt.Errorf("unsupported non-regular entry in archive: %s", f.NameInArchive)
 		}
 
-		if parent := filepath.Dir(f.NameInArchive); parent != "." {
-			if err := root.MkdirAll(parent, 0o750); err != nil {
-				return err
-			}
+		if err := root.MkdirAll(filepath.Dir(f.NameInArchive), 0o750); err != nil {
+			return err
 		}
 
 		src, err := f.Open()
