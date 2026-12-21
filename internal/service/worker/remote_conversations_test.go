@@ -45,6 +45,7 @@ type conversationCoordinator struct {
 	owner  serviceregistry.HostInfo
 	runs   map[string]coordinator.WorkerAttempt
 	repo   *persis.DAGRunRepository
+	leases dispatch.DAGRunLeaseStore
 }
 
 func newConversationCoordinator(t *testing.T, runIDs ...string) *conversationCoordinator {
@@ -89,7 +90,7 @@ func newConversationCoordinator(t *testing.T, runIDs ...string) *conversationCoo
 	owner := serviceregistry.HostInfo{ID: "coord-1", Host: addr.IP.String(), Port: addr.Port, Status: serviceregistry.ServiceStatusActive}
 	client := coordinator.New(oneCoordinator{owner}, coordinator.DefaultConfig())
 	t.Cleanup(func() { _ = client.Cleanup(context.Background()) })
-	return &conversationCoordinator{client: client, owner: owner, runs: runs, repo: repo}
+	return &conversationCoordinator{client: client, owner: owner, runs: runs, repo: repo, leases: leases}
 }
 
 // writeRunStatus writes status as the latest status of attempt.
@@ -308,9 +309,36 @@ func TestRemoteConversationTurnOwner(t *testing.T) {
 		assert.ErrorContains(t, denied, "conversation access denied", name)
 	}
 
-	// A retry that replaced the lease's attempt ends its turns.
+	// The lease of a sub DAG-run that the worker runs reaches no turn of
+	// its root.
+	subLease, err := coord.repo.CreateAttempt(t.Context(), child, time.Now(), "sub-3", persis.DAGRunCreateAttemptOptions{RootDAGRun: root})
+	require.NoError(t, err)
+	subRef := ir.NewDAGRunRef(child.Name, "sub-3")
+	subKey := ir.GenerateAttemptKey(root.Name, root.ID, subRef.Name, subRef.ID, subLease.ID())
+	writeRunStatus(t, subLease, ir.DAGRunStatus{
+		Name: child.Name, DAGRunID: subRef.ID, AttemptID: subLease.ID(), AttemptKey: subKey, Root: root, WorkerID: "worker-1", Status: ir.Running, Nodes: planNodes(),
+	})
+	now := time.Now().UnixMilli()
+	require.NoError(t, coord.leases.Upsert(t.Context(), dispatch.DAGRunLease{
+		AttemptKey: subKey, AttemptID: subLease.ID(), WorkerID: "worker-1", DAGRun: subRef, Root: root,
+		ClaimToken: "claim-sub-3", ClaimedAt: now, LastHeartbeatAt: now,
+	}))
+	fromSub := newRemoteConversations(coord.client, coord.owner, coordinator.WorkerAttempt{WorkerID: "worker-1", AttemptKey: subKey, AttemptID: subLease.ID()}, "claim-sub-3", root)
+	rootConv, err := fromSub.Open(t.Context(), root, planConversation("run-1"))
+	require.NoError(t, err)
+	_, err = rootConv.StartTurn(t.Context(), dagrun.StartTurnRequest{DAGRun: root, AttemptID: coord.runs["run-1"].AttemptID, Step: "plan"})
+	assert.ErrorContains(t, err, "conversation access denied", "a sub DAG-run's lease")
+
+	// A run that has not reported its nodes yet starts the turns of the
+	// chat steps of its DAG.
 	attempt, err := coord.repo.FindAttempt(t.Context(), root)
 	require.NoError(t, err)
+	writeRunStatus(t, attempt, ir.DAGRunStatus{
+		Name: root.Name, DAGRunID: root.ID, AttemptID: coord.runs["run-1"].AttemptID, WorkerID: "worker-1", Status: ir.NotStarted,
+	})
+	require.NoError(t, start(root, coord.runs["run-1"].AttemptID))
+
+	// A retry that replaced the lease's attempt ends its turns.
 	writeRunStatus(t, attempt, ir.DAGRunStatus{
 		Name: root.Name, DAGRunID: root.ID, AttemptID: "attempt-retry", WorkerID: "worker-2", Status: ir.Running, Nodes: planNodes(),
 	})

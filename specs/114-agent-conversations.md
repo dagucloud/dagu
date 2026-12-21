@@ -241,14 +241,15 @@ Rules:
   attempt, with the claim token of its dispatch or the worker's certificate,
   while the attempt's lease is fresh. A call reaches the conversations of
   the root DAG-run of that lease alone. A turn that a call starts, keeps,
-  or releases belongs to the attempt of the lease, or to a sub DAG-run of
-  the same root whose latest status names the turn's attempt and the
-  caller's worker. Its attempt is the one that the latest status of its
-  DAG-run names, checked again when a start meets an active turn, so an
-  attempt that a retry replaced cannot displace the turn of its successor. It starts only in the conversation of its step,
-  and only for a step that the latest status of its DAG-run holds as a
-  chat step.
-  Any other turn is refused with `PermissionDenied`.
+  or releases belongs to the attempt of the lease, or to a sub DAG-run
+  under the lease's root, never the root itself of a sub DAG-run's lease,
+  whose latest status names the caller's worker. Its attempt is the one
+  that the latest status of its DAG-run names, checked again when a start
+  meets an active turn, so an attempt that a retry replaced cannot
+  displace the turn of its successor. It starts only in the conversation
+  of its step, and only for a chat step of its DAG-run: a node of the
+  latest status, or a step of the attempt's DAG before the run reports its
+  nodes. Any other turn is refused with `PermissionDenied`.
 - While a kept turn streams its files, the coordinator checks the lease
   again every 10 seconds and once more when the stream ends. A lease that
   is no longer fresh ends the call and keeps nothing.
