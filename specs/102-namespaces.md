@@ -40,7 +40,7 @@ This spec does not define:
   only which namespace's apply.
 - MCP resource URIs and tool parameters beyond the `namespace` parameter and
   the wiki URIs. Specs 020 and 021 define them.
-- report protocol 4 and Dagu Cloud namespace bindings. RFC 002 defines them;
+- report protocol 4 and Dagu Cloud project bindings. RFC 002 defines them;
   the registry only holds the binding.
 - moving a DAG between namespaces with its history, and the All namespaces
   view. Both ship after v3.0.
