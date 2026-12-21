@@ -393,11 +393,11 @@ func (f *chatFixture) attempt(t *testing.T, ref, root ir.DAGRunRef) dagrun.Attem
 	return attempt
 }
 
-// chatTestNodes returns a waiting chat step plan and a step that depends on
-// it.
+// chatTestNodes returns a waiting chat.completion chat step plan and a step
+// that depends on it.
 func chatTestNodes() []*ir.Node {
 	return []*ir.Node{
-		{Step: ir.Step{Name: "plan", Chat: true}, Status: ir.NodeWaiting},
+		{Step: ir.Step{Name: "plan", Chat: true, ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeChat}}, Status: ir.NodeWaiting},
 		{Step: ir.Step{Name: "next", Depends: []string{"plan"}}, Status: ir.NodeNotStarted},
 	}
 }

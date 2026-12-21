@@ -273,10 +273,12 @@ where they run; no server is needed.
 
 Rules:
 
-- `show` prints the messages of the step that a person or the agent wrote,
-  as stored and so masked, each as `<role>:` and its text, then the state of
-  the step: `Step <step> waits for a message.`, `The chat of step <step>
-  has ended.`, or `Step <step> is <status>.`
+- `show` prints the user and assistant messages of the step that
+  `GET …/messages` serves, as stored and so masked, each as `<role>:` and
+  its text: for an `agent.run` or `harness.run` chat step, the prompt and
+  the reply of each kept turn. It then prints the state of the step:
+  `Step <step> waits for a message.`, `The chat of step <step> has ended.`,
+  or `Step <step> is <status>.`
 - `send` and `end` accept and refuse what the `POST` endpoints accept and
   refuse, with the same reasons, and write the same audit entries when
   audit logging is enabled, as the local OS user. The entry is written when

@@ -6,6 +6,7 @@ package chatstep_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -254,6 +255,29 @@ func TestConversation(t *testing.T) {
 	require.ErrorIs(t, err, dagrun.ErrNotChatStep)
 }
 
+// The conversation of an agent.run or harness.run chat step is the kept
+// turns of its agent conversation: each turn's prompt, from the person who
+// sent it, and the agent's reply.
+func TestAgentConversation(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	nodes := chatNodes(nil)
+	nodes[0].Step.ExecutorConfig.Type = "harness"
+	status := f.writeRun(t, rootRef, ir.DAGRunRef{}, nodes)
+	f.keepTurn(t, status, "Propose a plan.", "", "Plan A.")
+	f.keepTurn(t, status, "Take plan B.", "alice", "Plan B.")
+
+	conversation, err := f.service.Conversation(t.Context(), chatstep.Target{Root: rootRef, Step: planStep})
+	require.NoError(t, err)
+
+	assert.Equal(t, []ir.LLMMessage{
+		{Role: ir.LLMRoleUser, Content: "Propose a plan.", Metadata: &ir.LLMMessageMetadata{Step: planStep}},
+		{Role: ir.LLMRoleAssistant, Content: "Plan A.", Metadata: &ir.LLMMessageMetadata{Step: planStep}},
+		{Role: ir.LLMRoleUser, Content: "Take plan B.", Metadata: &ir.LLMMessageMetadata{Step: planStep, SentBy: "alice"}},
+		{Role: ir.LLMRoleAssistant, Content: "Plan B.", Metadata: &ir.LLMMessageMetadata{Step: planStep}},
+	}, conversation.Messages)
+}
+
 type fixture struct {
 	repo    *persis.DAGRunRepository
 	resumer *fakeResumer
@@ -269,9 +293,12 @@ type audited struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := &fixture{
-		repo:    persis.NewDAGRunRepository(filedagrun.NewStore(t.TempDir()), nil, persis.DAGRunRepositoryOptions{}),
 		resumer: &fakeResumer{},
 	}
+	store := filedagrun.NewStore(t.TempDir())
+	f.repo = persis.NewDAGRunRepository(store, nil, persis.DAGRunRepositoryOptions{
+		Conversations: filedagrun.NewConversationStore(store, 1<<20),
+	})
 	f.service = &chatstep.Service{
 		DAGRunRepository: f.repo,
 		ProcRepository:   deadProcesses{},
@@ -300,6 +327,22 @@ func (f *fixture) writeRun(t *testing.T, ref, root ir.DAGRunRef, nodes []*ir.Nod
 	}
 	writeStatus(t, attempt, status)
 	return status
+}
+
+// keepTurn keeps a turn of the agent conversation of plan in the DAG-run of
+// status, as a turn of an agent CLI keeps it.
+func (f *fixture) keepTurn(t *testing.T, status *ir.DAGRunStatus, prompt, sender, reply string) {
+	t.Helper()
+	conversation, err := f.repo.Conversations().Open(t.Context(), status.DAGRun(), dagrun.StepConversation(status.DAGRun(), planStep))
+	require.NoError(t, err)
+	head, err := conversation.StartTurn(t.Context(), dagrun.StartTurnRequest{DAGRun: status.DAGRun(), AttemptID: status.AttemptID, Step: planStep})
+	require.NoError(t, err)
+	_, err = conversation.KeepTurn(t.Context(), dagrun.KeepTurnRequest{
+		TurnID: head.Active.ID,
+		Files:  []dagrun.ConversationFileUpdate{{Name: "session.jsonl", Data: strings.NewReader(prompt)}},
+		Turn:   dagrun.ConversationTurn{Prompt: prompt, Sender: sender, Reply: reply},
+	})
+	require.NoError(t, err)
 }
 
 func (f *fixture) write(t *testing.T, ref, root ir.DAGRunRef, status *ir.DAGRunStatus) {
@@ -338,11 +381,14 @@ func (f *fixture) attempt(t *testing.T, ref, root ir.DAGRunRef) dagrun.Attempt {
 	return attempt
 }
 
-// chatNodes returns a waiting chat step plan, with approval as its gate, and
-// a step next that depends on it.
+// chatNodes returns a waiting chat.completion chat step plan, with approval
+// as its gate, and a step next that depends on it.
 func chatNodes(approval *ir.ApprovalConfig) []*ir.Node {
 	return []*ir.Node{
-		{Step: ir.Step{Name: planStep, Chat: true, Approval: approval}, Status: ir.NodeWaiting},
+		{
+			Step:   ir.Step{Name: planStep, Chat: true, Approval: approval, ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeChat}},
+			Status: ir.NodeWaiting,
+		},
 		{Step: ir.Step{Name: nextStep, Depends: []string{planStep}}, Status: ir.NodeNotStarted},
 	}
 }

@@ -199,7 +199,7 @@ func (s *Service) Conversation(ctx context.Context, target Target) (*Conversatio
 	if !node.Step.Chat {
 		return nil, fmt.Errorf("%w: %s", dagrun.ErrNotChatStep, target.Step)
 	}
-	messages, err := attempt.ReadStepMessages(ctx, target.Step)
+	messages, err := StepMessages(ctx, s.DAGRunRepository.Conversations(), status.DAGRun(), node, attempt)
 	if err != nil {
 		return nil, fmt.Errorf("read the messages of step %s: %w", target.Step, err)
 	}
