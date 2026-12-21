@@ -1356,6 +1356,22 @@ describe('DagsPage', () => {
     );
   });
 
+  it('reads the missed slots of the listed workflows on the selected node', async () => {
+    renderPage();
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(clientGetMock).toHaveBeenCalledWith(
+      '/dag-list-missed-slots',
+      expect.objectContaining({
+        params: {
+          query: { fileName: ['demo.yaml'], remoteNode: 'remote-a' },
+        },
+      })
+    );
+  });
+
   // The rows draw their activity. The list reads it in requests that name the
   // rows, and reads again the rows that the change feed names.
   describe('activity of the rows', () => {
