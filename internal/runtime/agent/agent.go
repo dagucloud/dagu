@@ -1084,19 +1084,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		contextOpts = append(contextOpts, runtime.WithStateStore(a.stateStore))
 	}
 	if a.conversations != nil {
-		var conversations dagrun.RunConversations
-		if attempt != nil {
-			if conversations, err = a.conversations.Of(dagrun.AttemptDir(attempt)); err != nil {
-				// A chat step of an agent CLI then fails its turn.
-				logger.Warn(ctx, "The run keeps no agent conversations", tag.Error(err))
-			}
-		}
-		if conversations != nil && a.statusPusher != nil {
-			conversations = reportedConversations{RunConversations: conversations, report: func(ctx context.Context) error {
-				return a.reportStatusOnce(ctx, attempt)
-			}}
-		}
-		contextOpts = append(contextOpts, runtime.WithConversations(a.conversations, conversations))
+		contextOpts = append(contextOpts, runtime.WithConversations(a.conversations, a.runConversations(ctx, attempt)))
 	}
 	if a.materializationStore != nil {
 		contextOpts = append(contextOpts, runtime.WithMaterializationStore(a.materializationStore))
@@ -2418,6 +2406,27 @@ func (a *Agent) recordCurrentStatus(ctx context.Context, attempt runstate.Attemp
 		return status, nil
 	}
 	return status, a.writeStatus(ctx, attempt, status)
+}
+
+// runConversations returns the conversations of the run of attempt, or nil
+// when it keeps none. A run whose status goes to the coordinator starts a
+// turn only once the coordinator holds a status of its attempt.
+func (a *Agent) runConversations(ctx context.Context, attempt runstate.Attempt) dagrun.RunConversations {
+	if attempt == nil {
+		return nil
+	}
+	conversations, err := a.conversations.Of(dagrun.AttemptDir(attempt))
+	if err != nil {
+		// A chat step of an agent CLI then fails its turn.
+		logger.Warn(ctx, "The run keeps no agent conversations", tag.Error(err))
+		return nil
+	}
+	if conversations != nil && a.statusPusher != nil {
+		conversations = reportedConversations{RunConversations: conversations, report: func(ctx context.Context) error {
+			return a.reportStatusOnce(ctx, attempt)
+		}}
+	}
+	return conversations
 }
 
 // reportStatusOnce pushes the current status of the run unless the

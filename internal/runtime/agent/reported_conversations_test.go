@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
 )
 
 // A turn of a run on a worker starts only once the coordinator holds a
@@ -43,7 +44,9 @@ func TestReportedConversationStartsAfterStatus(t *testing.T) {
 		plan, err := runtime.NewPlan(step)
 		require.NoError(t, err)
 		pusher := &scriptedStatusPusher{coordinator: coordinator, errs: tc.pushErrs}
+		attempt := newPushedAttempt(runstate.NewNoopAttempt(runstate.BeginAttemptRequest{AttemptID: tc.attemptID}), nil)
 		a := &Agent{
+			conversations:   turnStore{coordinator},
 			dag:             &ir.DAG{Name: "child", Steps: []ir.Step{step}},
 			dagRunID:        "child-run",
 			dagRunAttemptID: tc.attemptID,
@@ -53,13 +56,10 @@ func TestReportedConversationStartsAfterStatus(t *testing.T) {
 			statusPusher:    pusher,
 		}
 		// The attempt's first report, which the coordinator never gets.
-		require.ErrorIs(t, a.writeStatus(t.Context(), nil, a.Status(t.Context())), lost)
+		require.ErrorIs(t, a.writeStatus(t.Context(), attempt, a.Status(t.Context())), lost)
 
 		coordinator.started = nil
-		conversations := reportedConversations{RunConversations: coordinator, report: func(ctx context.Context) error {
-			return a.reportStatusOnce(ctx, nil)
-		}}
-		conv, err := conversations.Open(t.Context(), "plan")
+		conv, err := a.runConversations(t.Context(), attempt).Open(t.Context(), "plan")
 		require.NoError(t, err)
 		for range 2 {
 			_, _ = conv.StartTurn(t.Context(), dagrun.StartTurnRequest{AttemptID: tc.attemptID, Step: "plan"})
@@ -85,6 +85,16 @@ func (p *scriptedStatusPusher) Push(_ context.Context, status ir.DAGRunStatus) e
 	p.coordinator.accept(status.AttemptID)
 	return nil
 }
+
+// turnStore is the conversation store of a run on a worker, whose
+// conversations coordinator keeps.
+type turnStore struct{ coordinator *turnCoordinator }
+
+func (s turnStore) Open(context.Context, ir.DAGRunRef, string) (dagrun.Conversation, error) {
+	return s.coordinator, nil
+}
+
+func (s turnStore) Of(string) (dagrun.RunConversations, error) { return s.coordinator, nil }
 
 // turnCoordinator keeps the latest attempt of a run whose status it
 // accepted, and starts the turns of that attempt alone.
