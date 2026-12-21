@@ -39,6 +39,7 @@ import {
   viewScopeForSelection,
 } from '../../features/views/viewScope';
 import { buildDAGPageURL } from '../../features/dag-runs/lib/dagRunUrls';
+import { useDAGListMissedSlots } from '../../features/backfills/hooks/useDAGListMissedSlots';
 import { useDAGListActivity } from '../../features/dags/hooks/useDAGListActivity';
 import { setDAGPinned } from '../../features/dags/lib/dagPins';
 import { PeekHost } from '../../features/peek/PeekHost';
@@ -1095,6 +1096,16 @@ function DAGsContent() {
     filtersReady && showsActivity && activityFileNames.length > 0
   );
 
+  const { missedSlots, reread: rereadMissedSlots } = useDAGListMissedSlots(
+    dagFiles,
+    remoteNode,
+    filtersReady
+  );
+  const refreshList = React.useCallback(() => {
+    refreshFn();
+    rereadMissedSlots();
+  }, [refreshFn, rereadMissedSlots]);
+
   // The order of the first page: its workflows and the total.
   const headOrder = React.useMemo(
     () =>
@@ -1251,7 +1262,7 @@ function DAGsContent() {
 
   return (
     <div className="flex min-h-full flex-col">
-      <DAGListHeader onRefresh={refreshFn} />
+      <DAGListHeader onRefresh={refreshList} />
       {filtersReady && data ? (
         <>
           <DAGErrors
@@ -1262,6 +1273,7 @@ function DAGsContent() {
           <DAGTable
             dags={dagFiles}
             activity={activity}
+            missedSlots={missedSlots}
             group={group}
             refreshFn={refreshFn}
             searchText={searchText}

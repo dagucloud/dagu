@@ -36,6 +36,8 @@ These rules apply to `ssh.run`, `sftp.upload`, `sftp.download`, and DAG-level
 
 - `key` is a path, `{ file: <path> }`, or `{ secret: <ref> }`. It holds a
   private key, or the public key of a key that ssh-agent holds.
+- A relative `key`, `bastion.key`, or `known_host_file` path under a step's
+  `with` names a file under the step working directory.
 - `password` and `passphrase` are a string or `{ secret: <ref> }`.
 - `<ref>` names a Dagu-managed secret in the registry and follows the ref
   grammar of [Spec 069: Secrets Providers](069-secrets-providers.md). It

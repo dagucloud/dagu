@@ -68,12 +68,13 @@ func deriveExternalCheck(method, path string) externalCheck {
 // before any check.
 var externalOperations = map[string][]externalCheck{
 	// Workflows.
-	"ListDAGs":           {{extauthz.ActionWorkflowsList, scopeProject}},
-	"GetAllDAGLabels":    {{extauthz.ActionWorkflowsList, scopeProject}},
-	"GetAllDAGTags":      {{extauthz.ActionWorkflowsList, scopeProject}},
-	"GetDAGListActivity": {{extauthz.ActionWorkflowsList, scopeProject}},
-	"ListServiceDAGs":    {{extauthz.ActionWorkflowsList, scopeProject}},
-	"ListWebhooks":       {{extauthz.ActionWorkflowsList, scopeProject}},
+	"ListDAGs":              {{extauthz.ActionWorkflowsList, scopeProject}},
+	"GetAllDAGLabels":       {{extauthz.ActionWorkflowsList, scopeProject}},
+	"GetAllDAGTags":         {{extauthz.ActionWorkflowsList, scopeProject}},
+	"GetDAGListActivity":    {{extauthz.ActionWorkflowsList, scopeProject}},
+	"GetDAGListMissedSlots": {{extauthz.ActionWorkflowsList, scopeProject}},
+	"ListServiceDAGs":       {{extauthz.ActionWorkflowsList, scopeProject}},
+	"ListWebhooks":          {{extauthz.ActionWorkflowsList, scopeProject}},
 
 	"SearchDAGs":    {{extauthz.ActionWorkflowsSearch, scopeProject}},
 	"SearchDAGFeed": {{extauthz.ActionWorkflowsSearch, scopeProject}},
