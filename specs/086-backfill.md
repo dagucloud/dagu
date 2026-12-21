@@ -258,8 +258,9 @@ dagu backfill start <DAG> (--from <time> [--to <time>] [--by <dates entry>] | --
 - `POST /api/v1/backfills/{id}/dismissal` hides a failed backfill from
   `latestBackfill` and `GET /api/v1/dags` for everyone. An older unresolved,
   undismissed failure can then appear. Backfill history keeps the failed status.
-  The server returns 404 for missing backfills or hidden workspaces and 403
-  unless `run_dags` and workspace execute permission are granted. An open
+  The server returns 404 for missing backfills or a namespace the caller
+  cannot see, and 403 unless the server allows running DAGs and the caller
+  has an operator role or above in the backfill's namespace. An open
   backfill returns 409. Closed backfills return 204. Only a new dismissal
   records the time and actor and emits the DAG audit event `backfill_dismiss`
   with `dag_name` and `backfill_id`. Resume or retry clears the dismissal
