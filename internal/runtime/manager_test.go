@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
@@ -1548,6 +1549,24 @@ func TestLiveRetryGrant(t *testing.T) {
 	got, err := mgr.VerifyLiveRetry(token, req.Run)
 	require.NoError(t, err)
 	require.Equal(t, req, got)
+	dir := filepath.Join(cfg.Paths.DataDir, "auth", "live-retry")
+	require.NoError(t, fileutil.CheckPrivate(dir))
+	// A matching digest in an inherited Windows DACL or a shared Unix
+	// directory must not be trusted, even before the first legitimate grant.
+	saved := dir + "-private"
+	require.NoError(t, os.Rename(dir, saved))
+	require.NoError(t, os.Mkdir(dir, 0750))
+	require.NoError(t, os.Chmod(dir, 0750))
+	entries, err := os.ReadDir(saved)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.NoError(t, os.Mkdir(filepath.Join(dir, entries[0].Name()), 0700))
+	_, err = mgr.VerifyLiveRetry(token, req.Run)
+	require.ErrorIs(t, err, sock.ErrRejected)
+	require.ErrorIs(t, mgr.RetryStepLive(t.Context(), req), sock.ErrRejected)
+	require.Empty(t, sent)
+	require.NoError(t, os.RemoveAll(dir))
+	require.NoError(t, os.Rename(saved, dir))
 	// Valid JSON with the same fields but no matching frontend grant.
 	_, err = mgr.VerifyLiveRetry(token+" ", req.Run)
 	require.ErrorIs(t, err, sock.ErrRejected)
@@ -1634,6 +1653,12 @@ func TestManagerStopPersistence(t *testing.T) {
 				w.WriteHeader(http.StatusOK)
 			})
 			t.Cleanup(stop)
+			if mode == "write" {
+				// Restart returns on persistence failure, before launching a
+				// replacement. It must not interrupt the current attempt.
+				require.ErrorIs(t, mgr.StopAttempt(ctx, dag.DAG, id, attempt.ID()), os.ErrPermission)
+				require.Empty(t, called)
+			}
 			err := mgr.Stop(ctx, dag.DAG, id)
 			if mode == "write" {
 				require.ErrorIs(t, err, os.ErrPermission)

@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package desktop
+package fileutil
 
 import (
 	"errors"
@@ -30,9 +30,9 @@ type folderSecurity struct {
 	sd   *windows.SECURITY_DESCRIPTOR
 }
 
-// checkPrivate fails unless dir is a folder that the user owns and whose
+// CheckPrivate fails unless dir is a folder that the user owns and whose
 // access list, protected from inheritance, grants access only to the user.
-func checkPrivate(dir string) error {
+func CheckPrivate(dir string) error {
 	security, err := readFolderSecurity(dir)
 	if err != nil {
 		return err
@@ -52,9 +52,9 @@ func checkPrivate(dir string) error {
 	})
 }
 
-// checkOnlyOwnerWrites fails unless dir is a folder that the user owns and
-// that no other account can write.
-func checkOnlyOwnerWrites(dir string) error {
+// CheckOnlyOwnerWrites fails unless dir is a folder that the user owns and
+// that no other non-administrative account can write.
+func CheckOnlyOwnerWrites(dir string) error {
 	security, err := readFolderSecurity(dir)
 	if err != nil {
 		return err
@@ -86,7 +86,7 @@ func readFolderSecurity(dir string) (*folderSecurity, error) {
 	if err != nil {
 		return nil, err
 	}
-	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
+	sd, err := windows.GetNamedSecurityInfo(longPath(dir), windows.SE_FILE_OBJECT,
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return nil, &os.PathError{Op: "read security", Path: dir, Err: err}

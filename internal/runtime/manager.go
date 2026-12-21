@@ -246,7 +246,7 @@ func (m *Manager) Stop(ctx context.Context, dag *ir.DAG, dagRunID string) error 
 		var stopErrors []error
 		for _, runID := range matchingRunIDs {
 			// The run's own DAG names the queue the run is in.
-			if err := m.stopSingleDAGRun(ctx, runDAGs[runID], runID, ""); err != nil {
+			if err := m.stopSingleDAGRun(ctx, runDAGs[runID], runID, "", true); err != nil {
 				stopErrors = append(stopErrors, fmt.Errorf("failed to stop DAG run %s: %w", runID, err))
 			}
 		}
@@ -260,7 +260,7 @@ func (m *Manager) Stop(ctx context.Context, dag *ir.DAG, dagRunID string) error 
 	}
 
 	// If dagRunID is specified, stop just that specific run
-	return m.stopSingleDAGRun(ctx, dag, dagRunID, "")
+	return m.stopSingleDAGRun(ctx, dag, dagRunID, "", true)
 }
 
 // aliveRunsOf returns the alive runs that may be the DAG's: those in its
@@ -284,22 +284,23 @@ func (m *Manager) aliveRunsOf(ctx context.Context, dag *ir.DAG) ([]ir.DAGRunRef,
 	return refs, nil
 }
 
-// StopAttempt stops one attempt of a DAG-run, as Stop does for the run. It
-// changes no other attempt's saved state: while another attempt reads as the
-// run's latest, it only asks the run's socket to stop when attemptID holds a
-// fresh process record, and returns an error wrapping dagrun.ErrNoStatusData
-// when the socket does not answer. The socket belongs to the run, so a retry
-// that started after attemptID ended can receive that request.
+// StopAttempt stops one attempt for restart. If recording the stop fails,
+// it sends no socket request. It changes no other attempt's saved state.
+// While another attempt reads as latest, it only asks the run's socket to
+// stop when attemptID holds a fresh process record, and returns an error
+// wrapping dagrun.ErrNoStatusData when the socket does not answer. The
+// socket belongs to the run, so a retry that started after attemptID ended
+// can receive that request.
 func (m *Manager) StopAttempt(ctx context.Context, dag *ir.DAG, dagRunID, attemptID string) error {
 	ctx = logger.WithValues(ctx, tag.DAG(dag.Name), tag.AttemptID(attemptID))
 	logger.Info(ctx, "Stopping DAG")
-	return m.stopSingleDAGRun(ctx, dag, dagRunID, attemptID)
+	return m.stopSingleDAGRun(ctx, dag, dagRunID, attemptID, false)
 }
 
 // stopSingleDAGRun stops a single DAG run by its ID. For explicit run IDs, it
 // can also cancel a failed root run that is waiting for DAG-level auto-retry.
 // A non-empty attemptID limits it to that attempt.
-func (m *Manager) stopSingleDAGRun(ctx context.Context, dag *ir.DAG, dagRunID, attemptID string) error {
+func (m *Manager) stopSingleDAGRun(ctx context.Context, dag *ir.DAG, dagRunID, attemptID string, allowSocketFallback bool) error {
 	// Set run ID in context for all logs in this function
 	ctx = logger.WithValues(ctx, tag.RunID(dagRunID))
 	runRef := ir.NewDAGRunRef(dag.Name, dagRunID)
@@ -340,12 +341,15 @@ func (m *Manager) stopSingleDAGRun(ctx context.Context, dag *ir.DAG, dagRunID, a
 		return fmt.Errorf("failed to retrieve status from proc store: %w", err)
 	}
 
-	// Always try the local socket even if persistence failed. A socket
-	// acknowledgement alone cannot suppress a policy restart.
+	// Only explicit Stop tries the socket after a write failure. Restart
+	// would return that failure without starting a replacement.
 	var abortErr error
 	if findErr == nil {
 		if err := run.Abort(ctx); err != nil {
 			abortErr = fmt.Errorf("failed to request cancel for dag-run %s: %w", dagRunID, err)
+			if !allowSocketFallback {
+				return abortErr
+			}
 		} else {
 			logger.Info(ctx, "Abort flag created for DAG run")
 		}
@@ -679,8 +683,12 @@ func (m *Manager) VerifyLiveRetry(token string, owner ir.DAGRunRef) (LiveStepRet
 		grant.Nonce == "" || !m.nowFunc().Before(grant.Expires) {
 		return LiveStepRetry{}, sock.ErrRejected
 	}
-	info, err := fileutil.Stat(m.liveRetryGrantPath(owner, token))
-	if err != nil || !info.IsDir() {
+	path := m.liveRetryGrantPath(owner, token)
+	// Check on the receiving side too: a request can arrive before the
+	// frontend has ever created the grant directory.
+	dir := filepath.Dir(path)
+	if fileutil.CheckOnlyOwnerWrites(filepath.Dir(dir)) != nil || fileutil.CheckPrivate(dir) != nil ||
+		fileutil.CheckOnlyOwnerWrites(path) != nil {
 		return LiveStepRetry{}, sock.ErrRejected
 	}
 	return grant.Request, nil
@@ -698,8 +706,24 @@ func (m *Manager) RetryStepLive(ctx context.Context, req LiveStepRetry) error {
 	}
 	token := string(body)
 	path := m.liveRetryGrantPath(req.Run, token)
-	if err := fileutil.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	dir := filepath.Dir(path)
+	auth := filepath.Dir(dir)
+	if err := fileutil.MkdirAll(auth, 0700); err != nil {
+		return fmt.Errorf("%w: create auth directory: %w", sock.ErrRejected, err)
+	}
+	if err := fileutil.CheckOnlyOwnerWrites(auth); err != nil {
+		return fmt.Errorf("%w: unsafe auth directory: %w", sock.ErrRejected, err)
+	}
+	// Do not change permissions on a pre-existing directory or link.
+	if err := os.Mkdir(dir, 0700); err == nil {
+		if err := fileutil.RestrictToOwner(dir); err != nil {
+			return fmt.Errorf("%w: protect retry grants: %w", sock.ErrRejected, err)
+		}
+	} else if !errors.Is(err, os.ErrExist) {
 		return fmt.Errorf("%w: create retry grant directory: %w", sock.ErrRejected, err)
+	}
+	if err := fileutil.CheckPrivate(dir); err != nil {
+		return fmt.Errorf("%w: unsafe retry grant directory: %w", sock.ErrRejected, err)
 	}
 	// An empty directory publishes the digest exclusively in one operation.
 	if err := os.Mkdir(path, 0700); err != nil {
