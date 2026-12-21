@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -130,10 +131,18 @@ type OptionConflict struct {
 // checks the values that references resolved to.
 func (c *Conversation) OptionConflicts(config map[string]any, inv Invocation) []OptionConflict {
 	var conflicts []OptionConflict
-	if option := inv.PromptOf(Attempt{Options: config}).NotText; option != "" {
-		key := option
-		if _, ok := config[option]; !ok {
-			key = ir.HarnessArgsKey
+	// A malformed args fails the load elsewhere.
+	args, _ := ir.HarnessArgs(config)
+	options := maps.Clone(config)
+	if args != nil {
+		options[ir.HarnessArgsKey] = args
+	}
+	if option := inv.PromptOf(Attempt{Options: options}).NotText; option != "" {
+		key := ir.HarnessArgsKey
+		for name := range config {
+			if optionKey(name) == optionKey(option) {
+				key = name
+			}
 		}
 		conflicts = append(conflicts, OptionConflict{Key: key, Err: fmt.Errorf(
 			"option_conflict: option %q makes the CLI read its stdin as other than the text of the prompt, which each turn of a conversation step takes", option)})
@@ -145,8 +154,6 @@ func (c *Conversation) OptionConflicts(config map[string]any, inv Invocation) []
 		conflicts = append(conflicts, OptionConflict{Key: key, Err: fmt.Errorf(
 			"option_conflict: a value of option %q starts with \"-\", which the CLI can read as an option that %s", key, conversationRefusedWhat)})
 	}
-	// A malformed args fails the load elsewhere.
-	args, _ := ir.HarnessArgs(config)
 	for _, option := range c.Refused.Args(args) {
 		conflicts = append(conflicts, OptionConflict{Key: ir.HarnessArgsKey, Err: ConversationArgConflict(option)})
 	}

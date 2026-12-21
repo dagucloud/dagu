@@ -87,48 +87,40 @@ var claudeHarness = Invocation{
 // claudeStdinPrompt is the prompt of claude on stdin, after -p.
 var claudeStdinPrompt = Prompt{Mode: ir.HarnessPromptModeStdin, Flag: "-p"}
 
-// claudePrompt is where claude takes the prompt of attempt a. With
-// --input-format other than text, claude reads stdin as stream-json
-// messages and ignores the prompt, so the prompt follows -p and the
-// script of the step is the stdin, as the messages.
-func claudePrompt(a Attempt) Prompt {
-	option := claudeInputOption(a.Options)
+// claudePrompt is where claude, which inv runs, takes the prompt of
+// attempt a. With --input-format other than text among the flags of the
+// attempt, claude reads stdin as stream-json messages and ignores the
+// prompt, so the prompt follows -p and the script of the step is the stdin,
+// as the messages.
+func claudePrompt(inv Invocation, a Attempt) Prompt {
+	option := claudeInputOption(inv.Flags(a.Options))
 	if option == "" {
 		return claudeStdinPrompt
 	}
 	return Prompt{Mode: ir.HarnessPromptModeFlag, Flag: "-p", NotText: option}
 }
 
-// claudeInputOption returns the key of options, or the option in its args,
-// that sets --input-format to other than text, or "".
-func claudeInputOption(options map[string]any) string {
-	for key, value := range options {
-		if optionKey(key) != claudeInputFormatOption {
+// claudeInputOption returns the option among flags, the arguments of the
+// options of an attempt, whose last value sets --input-format to other than
+// text, or "".
+func claudeInputOption(flags []string) string {
+	var option, format string
+	for i, arg := range flags {
+		name, ok := argOption(arg)
+		if !ok || isShortOption(name) || optionKey(name) != claudeInputFormatOption {
 			continue
 		}
-		if _, format, ok := strings.Cut(key, "="); ok {
-			value = format
-		}
-		if value != false && value != claudeTextInput {
-			return key
-		}
-	}
-	// A malformed args fails elsewhere.
-	args, _ := ir.HarnessArgs(options)
-	for i, arg := range args {
-		option, ok := argOption(arg)
-		if !ok || isShortOption(option) || optionKey(option) != claudeInputFormatOption {
-			continue
-		}
-		_, format, joined := strings.Cut(arg, "=")
-		if !joined && i+1 < len(args) {
-			format = args[i+1]
-		}
-		if format != claudeTextInput {
-			return option
+		option, format = name, ""
+		if _, value, joined := strings.Cut(arg, "="); joined {
+			format = value
+		} else if i+1 < len(flags) {
+			format = flags[i+1]
 		}
 	}
-	return ""
+	if option == "" || format == claudeTextInput {
+		return ""
+	}
+	return option
 }
 
 const (

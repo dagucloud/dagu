@@ -28,6 +28,16 @@ steps:
       provider: claude
       prompt: Review.
       chat: true
+  # Each input format here passes the prompt as text.
+  - id: text
+    action: harness.run
+    with: { provider: claude, prompt: Review., chat: true, input_format: text }
+  - id: empty
+    action: harness.run
+    with: { provider: claude, prompt: Review., chat: true, input_format: "" }
+  - id: list
+    action: harness.run
+    with: { provider: claude, prompt: Review., chat: true, input_format: [stream-json, text] }
 `)
 	require.NoError(t, err)
 	for _, step := range dag.Steps {
@@ -76,7 +86,7 @@ steps:
 steps:
   - action: harness.run
     with: { provider: claude, prompt: Hi., chat: true, input_format: stream-json }
-`, `option_conflict: option "input_format" makes the CLI read its stdin`},
+`, `option_conflict: option "--input-format" makes the CLI read its stdin`},
 		{"output_schema", `
 steps:
   - action: agent.run
@@ -213,7 +223,7 @@ steps:
 steps:
   - action: harness.run
     with: { provider: claude, prompt: Hi., ask_user: true, input_format: stream-json }
-`, `option_conflict: option "input_format" makes the CLI read its stdin as other than the text of the prompt`},
+`, `option_conflict: option "--input-format" makes the CLI read its stdin as other than the text of the prompt`},
 		{"stream-json input in args", `
 steps:
   - action: harness.run

@@ -43,7 +43,7 @@ type Invocation struct {
 	ManagedKeys []string
 	// promptOf, when set, returns where the CLI of an attempt takes its
 	// prompt, in place of Prompt, for a CLI whose options move it.
-	promptOf func(a Attempt) Prompt
+	promptOf func(inv Invocation, a Attempt) Prompt
 	// flag returns the flag of a key. Nil spells a key --key, with each "_"
 	// as "-".
 	flag func(key string) string
@@ -146,7 +146,7 @@ func (inv Invocation) Args(a Attempt, prompt, script string) ([]string, []byte, 
 // PromptOf returns where the CLI of attempt a takes its prompt.
 func (inv Invocation) PromptOf(a Attempt) Prompt {
 	if inv.promptOf != nil {
-		return inv.promptOf(a)
+		return inv.promptOf(inv, a)
 	}
 	return inv.Prompt
 }
