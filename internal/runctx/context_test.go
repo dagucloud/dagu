@@ -16,6 +16,7 @@ import (
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/stretchr/testify/assert"
@@ -784,6 +785,17 @@ func TestPendingStepRetryJSON(t *testing.T) {
 		})
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"stepName":"step1","interval":"2s"}`, string(data))
+	})
+
+	t.Run("MarshalKeepsHTMLCharacters", func(t *testing.T) {
+		t.Parallel()
+
+		data, err := jsonutil.MarshalUnescaped(ir.PendingStepRetry{
+			StepName: "a&b <x>",
+			Interval: 2 * time.Second,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, `{"stepName":"a&b <x>","interval":"2s"}`, string(data))
 	})
 
 	t.Run("UnmarshalSupportsLegacyNumericInterval", func(t *testing.T) {

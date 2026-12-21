@@ -5,7 +5,6 @@ package dag
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -311,7 +310,7 @@ func (e *enqueueExecutor) writeOutput(outputs []enqueueRunOutput, parallel bool)
 		payload = summary
 	}
 
-	data, err := json.MarshalIndent(payload, "", "  ")
+	data, err := marshalOutput(payload)
 	if err != nil {
 		return fmt.Errorf("failed to marshal enqueue output: %w", err)
 	}
