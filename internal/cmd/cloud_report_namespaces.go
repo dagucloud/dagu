@@ -29,10 +29,11 @@ func cloudReportNamespaces(ctx *Context, cache *persisfile.NamespaceStoreCache) 
 		return nil
 	}
 	p := &reportedNamespaces{
-		ctx:     ctx,
-		cache:   cache,
-		events:  ctx.Config.EventStore.Enabled,
-		readers: make(map[string]eventstore.DAGRunReader),
+		ctx:      ctx,
+		cache:    cache,
+		events:   ctx.Config.EventStore.Enabled,
+		readers:  make(map[string]eventstore.DAGRunReader),
+		services: make(map[*persisfile.NamespaceStores]*cloudReportServices),
 	}
 	return p.list
 }
@@ -40,7 +41,7 @@ func cloudReportNamespaces(ctx *Context, cache *persisfile.NamespaceStoreCache) 
 // reportedNamespaces lists the namespaces for reports, opening each namespace's
 // event store once.
 type reportedNamespaces struct {
-	ctx    context.Context
+	ctx    *Context
 	cache  *persisfile.NamespaceStoreCache
 	events bool
 
@@ -49,6 +50,9 @@ type reportedNamespaces struct {
 	// directory, and warned the directories that failed to open.
 	readers map[string]eventstore.DAGRunReader
 	warned  map[string]bool
+	// services holds the service DAGs of each listed namespace by its
+	// stores, so that each keeps when it last read its DAG directory.
+	services map[*persisfile.NamespaceStores]*cloudReportServices
 }
 
 func (p *reportedNamespaces) list() ([]cloudreport.Namespace, bool) {
@@ -60,6 +64,7 @@ func (p *reportedNamespaces) list() ([]cloudreport.Namespace, bool) {
 	defer p.mu.Unlock()
 	listed := make([]cloudreport.Namespace, 0, len(namespaces))
 	readers := make(map[string]eventstore.DAGRunReader, len(namespaces))
+	services := make(map[*persisfile.NamespaceStores]*cloudReportServices, len(namespaces))
 	for _, ns := range namespaces {
 		entry := cloudreport.Namespace{ID: ns.ID, Name: ns.Name, DisplayName: ns.DisplayName}
 		// A namespace marked deleting stays listed without its stores, so a
@@ -71,6 +76,11 @@ func (p *reportedNamespaces) list() ([]cloudreport.Namespace, bool) {
 			if queues := stores.OwnQueueStore(); queues != nil {
 				entry.Queues = queues
 			}
+			read := p.services[stores]
+			if read == nil {
+				read = namespaceReportServices(p.ctx, ns, stores)
+			}
+			services[stores], entry.Services = read, read
 			if p.events {
 				dir := stores.Paths.EventStoreDir
 				if reader := p.reader(ns.Name, dir); reader != nil {
@@ -80,7 +90,7 @@ func (p *reportedNamespaces) list() ([]cloudreport.Namespace, bool) {
 		}
 		listed = append(listed, entry)
 	}
-	p.readers = readers
+	p.readers, p.services = readers, services
 	return listed, true
 }
 
