@@ -197,6 +197,7 @@ examples of this spec show the inner part.
 | `max_tool_iterations` | integer | Optional. At least 1. The limit of model turns of one attempt. It has the name that `chat.completion` has. |
 | `max_tool_calls` | integer | Optional. At least 1. Default 100. The limit of the calls of the tool bridge in one attempt. See [Tool bridge](#tool-bridge). |
 | `chat` | boolean | Optional. `true` makes the step a chat step of [Spec 114](114-agent-conversations.md), whose provider is `claude` or `codex`. It passes to the CLI as no flag. |
+| `conversation` | string | Optional. Names a conversation of the root DAG-run that the step continues ([Spec 114](114-agent-conversations.md#conversations-across-steps)), whose provider is `claude` or `codex`. It passes to the CLI as no flag. |
 
 These step keys apply to an agent node:
 
@@ -648,7 +649,7 @@ absent.
 | --- | --- | --- |
 | 1 | `-p` | Always. The prompt is the stdin. |
 | 2 | `--output-format stream-json --verbose` | Always. |
-| 3 | `--no-session-persistence` | A step that is no chat step. A chat step passes `--session-id <id>` on its first turn and `--resume <id>` on each later one ([Spec 114](114-agent-conversations.md#turns-of-agentrun-and-harnessrun)). |
+| 3 | `--no-session-persistence` | A step that is no chat step and names no conversation. A chat or conversation step passes `--session-id <id>` on its first turn and `--resume <id>` on each later one ([Spec 114](114-agent-conversations.md#turns-of-agentrun-and-harnessrun)). |
 | 4 | `--permission-mode dontAsk` | Always. |
 | 5 | `--model <value>` | The model of the step, from `model` or the `llm` block ([Spec 093](093-model-connections.md#keys)). |
 | 6 | `--effort <level>` | `effort`. It comes right after `--model`. |
@@ -838,7 +839,7 @@ This version does not give:
 
 Dagu runs `codex exec --json --ephemeral --skip-git-repo-check --strict-config --profile dagu --cd
 <folder>`, then `--model`, then `--output-schema` for a step with `output_schema`, then `-- -`. A
-chat step leaves out `--ephemeral`, and a turn that continues its conversation ends with `resume
+chat or conversation step leaves out `--ephemeral`, and a turn that continues its conversation ends with `resume
 <id> -` instead of `-- -` ([Spec 114](114-agent-conversations.md#turns-of-agentrun-and-harnessrun)). The
 CLI runs in the folder of [Working directory](#working-directory), which `--cd` names. Its `HOME`
 is the config folder of the attempt, its `CODEX_HOME`. The settings of the attempt are one

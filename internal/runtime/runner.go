@@ -1234,10 +1234,10 @@ func (r *Runner) teardownPreparedNode(node *Node) {
 }
 
 // setupChatContext loads the messages that a step's execution continues. A
-// step whose conversation Dagu keeps loads them on each attempt instead
+// step that talks with a person loads them on each attempt instead
 // (loadChatTurn).
 func (r *Runner) setupChatContext(ctx context.Context, node *Node) error {
-	if node.Step().HoldsConversation() {
+	if node.Step().TalksWithPerson() {
 		return nil
 	}
 	r.setupChatMessages(ctx, node)
@@ -1248,7 +1248,7 @@ func (r *Runner) setupChatContext(ctx context.Context, node *Node) error {
 // continues, so a retry never answers without them. An error fails the
 // attempt, which the step's retry policy may retry.
 func (r *Runner) loadChatTurn(ctx context.Context, node *Node) error {
-	if !node.Step().HoldsConversation() {
+	if !node.Step().TalksWithPerson() {
 		return nil
 	}
 	// A failed attempt leaves the messages it had, which the next one
@@ -1265,7 +1265,7 @@ func (r *Runner) loadChatTurn(ctx context.Context, node *Node) error {
 // ends only once they are saved: an error fails the attempt, and the step
 // keeps the message that the turn answered.
 func (r *Runner) saveChatTurn(ctx context.Context, node *Node) error {
-	if !node.Step().HoldsConversation() {
+	if !node.Step().TalksWithPerson() {
 		return nil
 	}
 	if err := r.saveChatMessages(ctx, node); err != nil {
@@ -1275,11 +1275,10 @@ func (r *Runner) saveChatTurn(ctx context.Context, node *Node) error {
 }
 
 // finishChatMessages saves the messages of a step that ran. The attempt of
-// a step whose conversation Dagu keeps saved them already, so its turn
-// answered its message. An ask_user turn that asked nothing ends the
-// conversation.
+// a step that talks with a person saved them already, so its turn answered
+// its message. An ask_user turn that asked nothing ends the conversation.
 func (r *Runner) finishChatMessages(ctx context.Context, node *Node) {
-	if step := node.Step(); step.HoldsConversation() {
+	if step := node.Step(); step.TalksWithPerson() {
 		switch {
 		case step.AskUser && !node.askedQuestion.Load():
 			node.endConversation(time.Now())
@@ -1358,13 +1357,13 @@ func (r *Runner) setupPushBackConversation(ctx context.Context, node *Node) erro
 	if !stepSupportsChatMessages(step) {
 		return nil
 	}
-	if !step.HoldsConversation() && node.State().ApprovalIteration == 0 {
+	if !step.TalksWithPerson() && node.State().ApprovalIteration == 0 {
 		return nil
 	}
 
 	ownMessages, err := r.messagesHandler.ReadStepMessages(ctx, step.Name)
 	if err != nil {
-		if step.HoldsConversation() {
+		if step.TalksWithPerson() {
 			return fmt.Errorf("reading the step's earlier messages: %w", err)
 		}
 		logger.Warn(ctx, "Failed to read own messages for push-back",

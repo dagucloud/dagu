@@ -1085,6 +1085,11 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	}
 	if a.conversations != nil {
 		contextOpts = append(contextOpts, runtime.WithConversations(a.conversations, a.runConversations(ctx, attempt)))
+		// A run whose status goes to the coordinator has no store of
+		// statuses here: the coordinator judges its turns.
+		if a.statusPusher == nil {
+			contextOpts = append(contextOpts, runtime.WithAttemptLiveness(&a.dagRunMgr), runtime.WithRunStatuses(&a.dagRunMgr))
+		}
 	}
 	if a.materializationStore != nil {
 		contextOpts = append(contextOpts, runtime.WithMaterializationStore(a.materializationStore))

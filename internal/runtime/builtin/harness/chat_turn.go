@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 )
@@ -47,9 +48,9 @@ var (
 	errNoConversationFile = errors.New("the CLI wrote no file of its conversation, so the conversation cannot continue")
 )
 
-// chatTurn is one turn of the conversation of a chat step. A nil chatTurn
-// is the turn of a step that is no chat step: each method then does
-// nothing.
+// chatTurn is one turn of the conversation of a chat step or of a step that
+// names a conversation. A nil chatTurn is the turn of a step that holds no
+// conversation: each method then does nothing.
 type chatTurn struct {
 	conv    dagrun.Conversation
 	adapter *agentcli.Conversation
@@ -79,11 +80,12 @@ type chatTurn struct {
 	log io.Writer
 }
 
-// startChatTurn starts the turn of the chat step of e, whose CLI is cli,
-// in the store of the run, and returns nil for a step that is no chat
-// step. prompt is the prompt of the turn: the message that it answers, or
-// the step's own prompt. harness tells whether the step is a harness.run
-// step, which places the arguments of the turn itself.
+// startChatTurn starts the turn of the step of e, whose CLI is cli, in the
+// conversation that the step continues, in the store of the run, and
+// returns nil for a step that holds no conversation. prompt is the prompt
+// of the turn: the message that it answers, or the step's own prompt.
+// harness tells whether the step is a harness.run step, which places the
+// arguments of the turn itself.
 func (e *harnessExecutor) startChatTurn(ctx context.Context, cli *agentcli.CLI, prompt string, harness bool) (*chatTurn, error) {
 	if !e.step.HoldsConversation() {
 		return nil, nil
@@ -114,17 +116,29 @@ func (e *harnessExecutor) startChatTurn(ctx context.Context, cli *agentcli.CLI, 
 	if root.Zero() {
 		root = dagRun
 	}
-	name := dagrun.StepConversation(dagRun, e.step.Name)
+	name := dagrun.StepConversation(dagRun, e.step)
+	label := fmt.Sprintf("the conversation of step %q", e.step.Name)
+	if e.step.Conversation != "" {
+		label = fmt.Sprintf("the conversation %q", e.step.Conversation)
+	}
+	// The own conversation of a chat step holds turns of its DAG-run alone.
+	// On a worker, the coordinator checks the workspace as it starts the
+	// turn.
+	if e.step.Conversation != "" && dagRun != root && !dispatch.IsRemoteWorkerID(rCtx.WorkerID) {
+		if err := checkRootWorkspace(ctx, rCtx, root, e.step.Conversation); err != nil {
+			return nil, err
+		}
+	}
 	conv, err := rCtx.RunConversations.Open(ctx, name)
 	if err != nil {
-		return nil, fmt.Errorf("chat: open the conversation: %w", err)
+		return nil, fmt.Errorf("chat: open %s: %w", label, err)
 	}
 	head, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{
 		DAGRun: dagRun, AttemptID: rCtx.AttemptID, Step: e.step.Name,
-		Stale: dagrun.StaleTurn(dagRun, e.step.Name),
+		Stale: dagrun.StaleTurn(rCtx.Attempts, root, dagRun),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("chat: start a turn of the conversation of step %q: %w", e.step.Name, err)
+		return nil, fmt.Errorf("chat: start a turn of %s: %w", label, err)
 	}
 	t := &chatTurn{
 		conv: conv, adapter: adapter, activeID: head.Active.ID, head: head, log: e.stderrWriter(),
@@ -273,6 +287,23 @@ func (t *chatTurn) place(ctx context.Context, env []string, workDir string) (str
 		return "", fmt.Errorf("chat: place the conversation: %w", err)
 	}
 	return placement.WorkDir, nil
+}
+
+// checkRootWorkspace applies dagrun.CheckTurnWorkspace to a turn of the
+// named conversation conversation in a child DAG-run on this host. Without
+// a way to read the root DAG-run, the turn is refused.
+func checkRootWorkspace(ctx context.Context, rCtx runtime.Context, root ir.DAGRunRef, conversation string) error {
+	if rCtx.RunStatuses == nil {
+		return fmt.Errorf("chat: the conversation %q cannot continue in a child DAG-run where the workspace of the root DAG-run is unknown", conversation)
+	}
+	status, err := rCtx.RunStatuses.GetSavedStatus(ctx, root)
+	if err != nil {
+		return fmt.Errorf("chat: read the root DAG-run of the conversation %q: %w", conversation, err)
+	}
+	if err := dagrun.CheckTurnWorkspace(conversation, status.Labels, rCtx.DAG.Labels.Strings()); err != nil {
+		return fmt.Errorf("chat: %w", err)
+	}
+	return nil
 }
 
 // writeConversationFile writes data to the new file name, a slash path in

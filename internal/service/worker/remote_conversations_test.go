@@ -138,7 +138,7 @@ func planNodes() []*ir.Node {
 
 // planConversation is the conversation of the step plan of the run runID.
 func planConversation(runID string) string {
-	return dagrun.StepConversation(ir.NewDAGRunRef("chat-dag", runID), "plan")
+	return dagrun.StepConversation(ir.NewDAGRunRef("chat-dag", runID), ir.Step{Name: "plan"})
 }
 
 func readConversationFiles(t *testing.T, conv dagrun.Conversation) (dagrun.ConversationHead, map[string]string, error) {
@@ -287,7 +287,7 @@ func TestRemoteConversationTurnOwner(t *testing.T) {
 	// startStep starts and releases a turn of step in the conversation of
 	// the step named conversation of dagRun.
 	startStep := func(dagRun ir.DAGRunRef, attemptID, conversation, step string) error {
-		conv := coord.conversation(t, "run-1", "claim-run-1", dagrun.StepConversation(dagRun, conversation))
+		conv := coord.conversation(t, "run-1", "claim-run-1", dagrun.StepConversation(dagRun, ir.Step{Name: conversation}))
 		head, err := conv.StartTurn(t.Context(), dagrun.StartTurnRequest{DAGRun: dagRun, AttemptID: attemptID, Step: step})
 		if err == nil {
 			require.NoError(t, conv.ReleaseTurn(t.Context(), head.Active.ID))
@@ -345,6 +345,91 @@ func TestRemoteConversationTurnOwner(t *testing.T) {
 		Name: root.Name, DAGRunID: root.ID, AttemptID: "attempt-retry", WorkerID: "worker-2", Status: ir.Running, Nodes: planNodes(),
 	})
 	assert.ErrorContains(t, start(root, coord.runs["run-1"].AttemptID), "conversation access denied")
+}
+
+// A step on a worker that names a conversation continues the one of the
+// root DAG-run that steps of the root and of its sub DAG-runs share, in the
+// root's workspace alone. An active turn of another DAG-run blocks a start
+// while a worker holds a fresh lease of the claim that run's status names.
+func TestRemoteNamedConversation(t *testing.T) {
+	t.Parallel()
+
+	coord := newConversationCoordinator(t, "run-1")
+	root := ir.NewDAGRunRef("chat-dag", "run-1")
+	rootAttempt := coord.runs["run-1"].AttemptID
+	named := func(step string) []*ir.Node {
+		return append(planNodes(), &ir.Node{Step: ir.Step{Name: step, Conversation: "main"}})
+	}
+	attempt, err := coord.repo.FindAttempt(t.Context(), root)
+	require.NoError(t, err)
+	writeRunStatus(t, attempt, ir.DAGRunStatus{
+		Name: root.Name, DAGRunID: root.ID, AttemptID: rootAttempt, AttemptKey: coord.runs["run-1"].AttemptKey,
+		WorkerID: "worker-1", Status: ir.Running, Nodes: named("implement"),
+	})
+	child := &ir.DAG{Name: "child-dag", Steps: []ir.Step{{Name: "review", Conversation: "main"}}}
+	// subRun records a running sub DAG-run of root on workerID.
+	subRun := func(runID, workerID string, status ir.DAGRunStatus) (ir.DAGRunRef, string) {
+		sub, err := coord.repo.CreateAttempt(t.Context(), child, time.Now(), runID, persis.DAGRunCreateAttemptOptions{RootDAGRun: root})
+		require.NoError(t, err)
+		status.Name, status.DAGRunID, status.AttemptID, status.Root = child.Name, runID, sub.ID(), root
+		status.WorkerID, status.Status, status.Nodes = workerID, ir.Running, named("review")
+		writeRunStatus(t, sub, status)
+		return ir.NewDAGRunRef(child.Name, runID), sub.ID()
+	}
+	conv := coord.conversation(t, "run-1", "claim-run-1", "main")
+	// start starts a turn of step in dagRun, and keeps it when keep is set
+	// or releases it.
+	start := func(dagRun ir.DAGRunRef, attemptID, step string, keep bool) (dagrun.ConversationHead, error) {
+		head, err := conv.StartTurn(t.Context(), dagrun.StartTurnRequest{DAGRun: dagRun, AttemptID: attemptID, Step: step})
+		if err != nil {
+			return head, err
+		}
+		if keep {
+			_, err = keepTurn(t, conv, head.Active.ID, false, map[string]string{"session.jsonl": step + "\n"})
+			return head, err
+		}
+		return head, conv.ReleaseTurn(t.Context(), head.Active.ID)
+	}
+
+	_, err = start(root, rootAttempt, "implement", true)
+	require.NoError(t, err)
+	review, reviewAttempt := subRun("sub-1", "worker-1", ir.DAGRunStatus{})
+	head, err := start(review, reviewAttempt, "review", false)
+	require.NoError(t, err)
+	assert.Equal(t, 1, head.Turns, "the sub DAG-run continues the root's turns")
+	_, err = start(root, rootAttempt, "plan", false)
+	assert.ErrorContains(t, err, "conversation access denied", "the conversation of another step")
+
+	lab, labAttempt := subRun("sub-lab", "worker-1", ir.DAGRunStatus{Labels: []string{"workspace=lab"}})
+	_, err = start(lab, labAttempt, "review", false)
+	assert.ErrorContains(t, err, `the conversation "main" belongs to the workspace ""`)
+
+	// sub-2 runs on worker-2 under its own lease, and sub-3 in its process
+	// under the claim of sub-2.
+	dispatched, dispatchedAttempt := subRun("sub-2", "worker-2", ir.DAGRunStatus{})
+	key := ir.GenerateAttemptKey(root.Name, root.ID, dispatched.Name, dispatched.ID, dispatchedAttempt)
+	sub2, err := coord.repo.FindSubAttempt(t.Context(), root, dispatched.ID)
+	require.NoError(t, err)
+	writeRunStatus(t, sub2, ir.DAGRunStatus{
+		Name: dispatched.Name, DAGRunID: dispatched.ID, AttemptID: dispatchedAttempt, AttemptKey: key, Root: root,
+		WorkerID: "worker-2", Status: ir.Running, Nodes: named("review"),
+	})
+	lease := dispatch.DAGRunLease{
+		AttemptKey: key, AttemptID: dispatchedAttempt, WorkerID: "worker-2", DAGRun: dispatched, Root: root,
+		ClaimToken: "claim-sub-2", ClaimedAt: time.Now().UnixMilli(), LastHeartbeatAt: time.Now().UnixMilli(),
+	}
+	require.NoError(t, coord.leases.Upsert(t.Context(), lease))
+	inProcess, inProcessAttempt := subRun("sub-3", "worker-2", ir.DAGRunStatus{Parent: dispatched, ClaimKey: key})
+	stored, err := coord.repo.Conversations().Open(t.Context(), root, "main")
+	require.NoError(t, err)
+	_, err = stored.StartTurn(t.Context(), dagrun.StartTurnRequest{DAGRun: inProcess, AttemptID: inProcessAttempt, Step: "review"})
+	require.NoError(t, err)
+
+	_, err = start(root, rootAttempt, "implement", false)
+	require.ErrorIs(t, err, dagrun.ErrConversationBusy, "worker-2 holds a fresh lease of sub-2")
+	require.NoError(t, coord.leases.Delete(t.Context(), key))
+	_, err = start(root, rootAttempt, "implement", false)
+	require.NoError(t, err, "the turn of sub-3 ended with worker-2's lease of sub-2")
 }
 
 // A keep whose answer is lost after the coordinator kept the turn reports

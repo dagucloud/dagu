@@ -112,6 +112,20 @@ type StartTurnRequest struct {
 	Stale func(ctx context.Context, active ActiveTurn) (bool, error)
 }
 
+// AttemptLiveness tells whether an attempt of a DAG-run still runs, which
+// the Stale of a StartTurnRequest decides with.
+type AttemptLiveness interface {
+	// AttemptAlive reports whether the attempt attemptID of dagRun, the
+	// root DAG-run root or one of its child DAG-runs, still runs.
+	AttemptAlive(ctx context.Context, root, dagRun ir.DAGRunRef, attemptID string) (bool, error)
+}
+
+// RunStatuses reads the latest status of a DAG-run, from which a turn of a
+// child DAG-run learns the workspace of its root DAG-run.
+type RunStatuses interface {
+	GetSavedStatus(ctx context.Context, dagRun ir.DAGRunRef) (*ir.DAGRunStatus, error)
+}
+
 // KeepTurnRequest describes the turn to keep.
 type KeepTurnRequest struct {
 	// TurnID is the ID of the active turn.
@@ -212,13 +226,19 @@ const (
 )
 
 // stepConversationPrefix starts the name of the conversation of a chat step
-// that names none.
+// that names none. ir.ValidateConversationName refuses every name with a
+// slash, so no step names it.
 const stepConversationPrefix = "step/"
 
-// StepConversation returns the name of the conversation of the chat step
-// step of the DAG-run dagRun, a step that names no conversation. No two
-// steps of a root DAG-run share it, and every turn and retry of the step
+// StepConversation returns the name of the conversation that step, a step
+// of the DAG-run dagRun, continues: the conversation that it names, which
+// every step of the root DAG-run that names it shares, or for a chat step
+// that names none, one of its own. No two steps of a root DAG-run share a
+// conversation of their own, and every turn and retry of the step
 // continues it.
-func StepConversation(dagRun ir.DAGRunRef, step string) string {
-	return stepConversationPrefix + dagRun.ID + "/" + step
+func StepConversation(dagRun ir.DAGRunRef, step ir.Step) string {
+	if step.Conversation != "" {
+		return step.Conversation
+	}
+	return stepConversationPrefix + dagRun.ID + "/" + step.Name
 }

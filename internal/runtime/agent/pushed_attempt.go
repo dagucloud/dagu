@@ -70,7 +70,7 @@ func (a *pushedAttempt) withChatMessages(status ir.DAGRunStatus) (ir.DAGRunStatu
 	defer a.mu.Unlock()
 	var sent map[string]int
 	for i, node := range status.Nodes {
-		if node == nil || !node.Step.HoldsConversation() || a.changes[node.Step.Name] == a.pushed[node.Step.Name] {
+		if node == nil || !node.Step.TalksWithPerson() || a.changes[node.Step.Name] == a.pushed[node.Step.Name] {
 			continue
 		}
 		if sent == nil {

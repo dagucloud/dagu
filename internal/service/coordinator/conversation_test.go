@@ -62,7 +62,7 @@ func TestKeepConversationTurnLeaseEnds(t *testing.T) {
 	})
 	coordinator.SetRelayRecheckIntervalForTest(handler, 10*time.Millisecond)
 
-	name := dagrun.StepConversation(root, "plan")
+	name := dagrun.StepConversation(root, ir.Step{Name: "plan"})
 	conv, err := repo.Conversations().Open(ctx, root, name)
 	require.NoError(t, err)
 	head, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{DAGRun: root, AttemptID: attempt.ID(), Step: "plan"})

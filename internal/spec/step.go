@@ -2297,6 +2297,9 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 		if stepConfig, err = takeHarnessChat(s, stepConfig, result); err != nil {
 			return err
 		}
+		if stepConfig, err = takeHarnessConversation(s, stepConfig, result); err != nil {
+			return err
+		}
 		if raw, ok := stepConfig["prompt_files"]; ok {
 			files, err := parseHarnessPromptFiles(raw)
 			if err != nil {

@@ -28,7 +28,7 @@ import (
 var agentRunWithKeys = []string{
 	"prompt", "system", "provider", "connection", "model", "effort",
 	"dags", "tools", "skills", "max_tool_iterations", "max_tool_calls", mcpServersKey, "session", "session_config",
-	ir.HarnessChatKey, ir.HarnessAskUserKey,
+	ir.HarnessChatKey, ir.HarnessAskUserKey, ir.HarnessConversationKey,
 }
 
 // agentRunAction is the name of the action.
@@ -162,9 +162,9 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 	if raw := src.raw["session_config"]; raw != nil {
 		compiled.With["session_config"] = raw
 	}
-	// The build of the harness.run step reads chat and ask_user
-	// (takeHarnessChat).
-	for _, key := range []string{ir.HarnessChatKey, ir.HarnessAskUserKey} {
+	// The build of the harness.run step reads chat, ask_user, and
+	// conversation (takeHarnessChat, takeHarnessConversation).
+	for _, key := range []string{ir.HarnessChatKey, ir.HarnessAskUserKey, ir.HarnessConversationKey} {
 		if raw, present := src.raw[key]; present {
 			compiled.With[key] = raw
 		}

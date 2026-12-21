@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
@@ -70,31 +69,38 @@ func (h *Handler) FetchConversation(req *coordinatorv1.FetchConversationRequest,
 }
 
 // startTurn starts a turn of the conversation of call as start names it,
-// once the conversation is the one of the turn's step, the step holds a
-// conversation in the turn's DAG-run, and that DAG-run and attempt belong
-// to the caller. The coordinator, not the worker, decides by dagrun.StaleTurn
-// whether an active turn is stale.
+// once the turn's DAG-run and attempt belong to the caller, its step holds
+// a conversation in that DAG-run, the conversation is the one of the step,
+// and a named conversation stays in the workspace of the root DAG-run. The
+// coordinator, not the worker, decides by dagrun.StaleTurn whether an
+// active turn is stale.
 func (h *Handler) startTurn(call *conversationCall, start *coordinatorv1.ConversationTurnStart) (dagrun.ConversationHead, error) {
 	dagRun := ir.NewDAGRunRef(start.GetDagRunName(), start.GetDagRunId())
-	step := start.GetStep()
-	if step == "" {
+	stepName := start.GetStep()
+	if stepName == "" {
 		return dagrun.ConversationHead{}, status.Error(codes.InvalidArgument, "the step of the turn is required")
-	}
-	if call.name != dagrun.StepConversation(dagRun, step) {
-		return dagrun.ConversationHead{}, status.Errorf(codes.PermissionDenied, "%s: the conversation belongs to another step", conversationDenied)
 	}
 	attempt, runStatus, err := h.checkTurnOwner(call, dagRun, start.GetAttemptId())
 	if err != nil {
 		return dagrun.ConversationHead{}, err
 	}
-	if err := checkConversationStep(call.ctx, attempt, runStatus, step); err != nil {
+	step, err := conversationStep(call.ctx, attempt, runStatus, stepName)
+	if err != nil {
 		return dagrun.ConversationHead{}, err
 	}
-	stale := dagrun.StaleTurn(dagRun, step)
+	if call.name != dagrun.StepConversation(dagRun, step) {
+		return dagrun.ConversationHead{}, status.Errorf(codes.PermissionDenied, "%s: the conversation belongs to another step", conversationDenied)
+	}
+	if step.Conversation != "" && dagRun != call.root {
+		if err := h.checkTurnWorkspace(call, step.Conversation, runStatus); err != nil {
+			return dagrun.ConversationHead{}, err
+		}
+	}
+	stale := dagrun.StaleTurn(coordinatorAttempts{h}, call.root, dagRun)
 	return call.conv.StartTurn(call.ctx, dagrun.StartTurnRequest{
 		DAGRun:    dagRun,
 		AttemptID: start.GetAttemptId(),
-		Step:      step,
+		Step:      stepName,
 		Stale: func(ctx context.Context, active dagrun.ActiveTurn) (bool, error) {
 			// A retry may have replaced the attempt since the check above;
 			// its turn must not be displaced by the replaced attempt.
@@ -106,26 +112,79 @@ func (h *Handler) startTurn(call *conversationCall, start *coordinatorv1.Convers
 	})
 }
 
-// checkConversationStep refuses a turn of step unless step holds a
-// conversation, as a chat or ask_user step does, in the DAG-run of attempt:
-// a node of its latest status, or, before the run reports its nodes, a step
-// of the DAG of the attempt.
-func checkConversationStep(ctx context.Context, attempt dagrun.Attempt, runStatus *ir.DAGRunStatus, step string) error {
-	if slices.ContainsFunc(runStatus.Nodes, func(node *ir.Node) bool {
-		return node != nil && node.Step.Name == step && node.Step.HoldsConversation()
-	}) {
-		return nil
+// conversationStep returns the step called name of the DAG-run of attempt
+// if it holds a conversation: a node of its latest status, or, before the
+// run reports its nodes, a step of the DAG of the attempt. Any other step
+// is refused.
+func conversationStep(ctx context.Context, attempt dagrun.Attempt, runStatus *ir.DAGRunStatus, name string) (ir.Step, error) {
+	for _, node := range runStatus.Nodes {
+		if node != nil && node.Step.Name == name && node.Step.HoldsConversation() {
+			return node.Step, nil
+		}
 	}
 	if len(runStatus.Nodes) == 0 {
 		dag, err := attempt.ReadDAG(ctx)
 		if err != nil {
-			return status.Error(codes.Unavailable, err.Error())
+			return ir.Step{}, status.Error(codes.Unavailable, err.Error())
 		}
-		if dag != nil && slices.ContainsFunc(dag.Steps, func(s ir.Step) bool { return s.Name == step && s.HoldsConversation() }) {
-			return nil
+		if dag != nil {
+			for _, step := range dag.Steps {
+				if step.Name == name && step.HoldsConversation() {
+					return step, nil
+				}
+			}
 		}
 	}
-	return status.Errorf(codes.PermissionDenied, "%s: the DAG-run has no step %q that holds a conversation", conversationDenied, step)
+	return ir.Step{}, status.Errorf(codes.PermissionDenied, "%s: the DAG-run has no step %q that holds a conversation", conversationDenied, name)
+}
+
+// checkTurnWorkspace applies dagrun.CheckTurnWorkspace to a turn of the
+// named conversation conversation in the sub DAG-run whose latest status
+// is runStatus.
+func (h *Handler) checkTurnWorkspace(call *conversationCall, conversation string, runStatus *ir.DAGRunStatus) error {
+	_, rootStatus, err := h.rootRunStatus(call.ctx, call.root, call.root)
+	if err != nil || rootStatus == nil {
+		return status.Errorf(codes.Unavailable, "the status of the root DAG-run cannot be read: %v", err)
+	}
+	if err := dagrun.CheckTurnWorkspace(conversation, rootStatus.Labels, runStatus.Labels); err != nil {
+		return status.Errorf(codes.PermissionDenied, "%s: %v", conversationDenied, err)
+	}
+	return nil
+}
+
+// coordinatorAttempts tells, as the coordinator can, whether an attempt of
+// a DAG-run of a root DAG-run still runs.
+type coordinatorAttempts struct{ h *Handler }
+
+// AttemptAlive reports whether attemptID is the latest attempt of dagRun,
+// whose status is running and, when a worker runs it, whose worker holds a
+// fresh lease of the claim the status names. The server's host judges a
+// run on itself, so such a run counts as running while its status says so.
+func (a coordinatorAttempts) AttemptAlive(ctx context.Context, root, dagRun ir.DAGRunRef, attemptID string) (bool, error) {
+	h := a.h
+	_, runStatus, err := h.rootRunStatus(ctx, root, dagRun)
+	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
+		return false, nil
+	}
+	if err != nil || runStatus == nil || runStatus.AttemptID != attemptID || runStatus.Status != ir.Running {
+		return false, err
+	}
+	workerID := runStatus.WorkerID
+	if !dispatch.IsRemoteWorkerID(workerID) || h.dagRunLeaseStore == nil {
+		return true, nil
+	}
+	claimKey := runStatus.EffectiveClaimKey()
+	if claimKey == "" {
+		return false, nil
+	}
+	lease, err := h.dagRunLeaseStore.Get(ctx, claimKey)
+	if errors.Is(err, dispatch.ErrDAGRunLeaseNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return lease.MatchesClaim(claimKey, workerID) && lease.IsFresh(h.clock().UTC(), h.staleLeaseThreshold), nil
 }
 
 // checkTurnOwner refuses a turn of dagRun and its attempt attemptID that

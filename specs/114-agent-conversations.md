@@ -3,17 +3,18 @@
 ## Status
 
 Partially implemented. Chat steps of `chat.completion`, `agent.run`, and
-`harness.run` run on the server's host and on workers, as
+`harness.run`, and steps that name a conversation, run on the server's host
+and on workers, as
 [Chat steps](#chat-steps),
 [States of a chat step](#states-of-a-chat-step),
 [Turns of `chat.completion`](#turns-of-chatcompletion),
 [Turns of `agent.run` and `harness.run`](#turns-of-agentrun-and-harnessrun),
 [Steps that ask the person](#steps-that-ask-the-person),
+[Conversations across steps](#conversations-across-steps),
 [Chat steps on workers](#chat-steps-on-workers),
 [The approval gate](#the-approval-gate), [Endpoints](#endpoints), and
-[`dagu chat`](#dagu-chat) state.
-Named conversations and `harness.run` chat steps of `codex` are not
-implemented; each adds its section here.
+[`dagu chat`](#dagu-chat) state. `harness.run` chat steps of `codex` are
+not implemented; they add their section here.
 
 ## Scope
 
@@ -21,9 +22,10 @@ This spec defines chat steps: steps that run an agent turn by turn and wait
 for a person between turns. It covers the key that makes a step a chat step,
 the states of a chat step, how a turn of `chat.completion` builds its
 request, how a turn of an agent CLI continues the conversation that Dagu
-keeps, steps whose agent asks the person only when it needs to, the
-approval gate on a chat step, and the API endpoints and the `dagu chat`
-commands that send a message and end a chat.
+keeps, steps whose agent asks the person only when it needs to, steps
+that continue a conversation that they name, the approval gate on a chat
+step, and the API endpoints and the `dagu chat` commands that send a
+message and end a chat.
 
 The design and its reasons are in
 [RFC 040](../rfcs/040-agent-conversations.md). The request, response, and
@@ -45,7 +47,10 @@ runs.
   an `agent.run` or `harness.run` step, one run of the CLI.
 - **Conversation.** The files in which an agent CLI keeps a session, which
   Dagu stores between the turns of an `agent.run` or `harness.run` chat
-  step, and the record of each turn.
+  step, or of the steps that name the conversation, and the record of each
+  turn.
+- **Conversation step.** An `agent.run` or `harness.run` step whose
+  `with.conversation` names a conversation.
 - **Message.** What a person sends to a waiting chat step. It is the prompt
   of the next turn.
 - **Ask_user step.** A step whose `with.ask_user` is `true`. It waits for
@@ -271,15 +276,105 @@ Rules:
   the outputs of that turn, and its node has `chat.endedAt` with no
   `endedBy`. A step with an approval gate waits for its approval instead.
 
+### Conversations across steps
+
+`with.conversation` names a conversation of the root DAG-run that an
+`agent.run` or `harness.run` step continues. A later step works with what
+an earlier one and a person agreed on.
+
+```yaml
+steps:
+  - id: plan
+    action: agent.run
+    with:
+      provider: claude
+      prompt: Propose a fix. Change no files yet.
+      chat: true
+      conversation: main
+
+  - id: implement
+    action: harness.run
+    depends: [plan]
+    with:
+      provider: claude
+      prompt: Implement the plan that we agreed on.
+      conversation: main
+```
+
+Rules:
+
+- The name has 1 to 64 letters, digits, `_`, `.`, or `-`, and no
+  reference. It is a key of Dagu, never an option of the CLI.
+- The name is scoped to the root DAG-run. A step of a child DAG-run that
+  names `main` continues the root's `main`. Two root DAG-runs never share a
+  conversation. A chat step or an ask_user step that names none has a
+  conversation of its own, which no conversation step shares.
+- A step may have `chat: true` or `ask_user: true` beside `conversation`.
+  Its turns are turns of the named conversation.
+- A conversation step without `chat` or `ask_user` runs one turn, as
+  [Turns of `agent.run` and `harness.run`](#turns-of-agentrun-and-harnessrun)
+  states, and ends as an agent step does: the turn continues the
+  conversation from its last kept turn, is kept when its CLI exits on its
+  own, and keeps nothing on a timeout, a stop, or a kill. A turn that
+  cannot be kept, such as one whose CLI wrote no file of the conversation
+  or one past the conversation's size limit, fails the step. A retry runs
+  the step's prompt again from the last kept turn, so the agent repeats
+  what the failed turn did; a step whose agent changes things outside Dagu
+  must be safe to repeat.
+- A push-back of its approval gate runs a turn on the step's prompt and the
+  push-back's feedback in the same conversation. The prompt does not name
+  the stdout log of the earlier turn.
+- A conversation step has the provider rules of a chat step: a
+  conversation adapter, no `session`, no `fallback`, no option or variable
+  that selects, forks, or moves a session, and for `harness.run`, no
+  container. `output_schema` and `repeat_policy` stay valid.
+- The steps of a DAG that name one conversation use one provider, and may
+  mix `agent.run` and `harness.run`. Each depends, through `depends` or a
+  reference to the output of another step, at any depth, on the one before
+  it, so no two run at once.
+- A conversation step cannot be a `handler_on` step or a step in
+  `foreach.steps`.
+- A conversation step runs where a chat step runs: on the server's host,
+  or on a worker that runs chat steps, as
+  [Chat steps on workers](#chat-steps-on-workers) states. The steps of one
+  conversation may run on different hosts.
+- Steps of different DAG-runs of one root are not ordered when the DAG
+  loads. A turn that starts while a turn of another DAG-run of the
+  conversation is active fails, naming the conversation, while the attempt
+  of that turn runs. Once that attempt no longer runs, the new turn
+  replaces the active one. An active turn of the turn's own DAG-run is
+  always replaced: its steps run turns one at a time.
+- The host that starts a turn tells whether the attempt of the active turn
+  runs. The server's host runs it while that attempt is the latest of its
+  DAG-run and its status, with a stale local run repaired, is `running`.
+  The coordinator, for a turn on a worker, runs it while that holds and,
+  when a worker runs the attempt, the worker holds a fresh lease of the
+  claim the attempt's status names. A sub DAG-run in a worker's process
+  names the claim of the DAG-run the worker was dispatched.
+- A turn of a child DAG-run continues a named conversation only when the
+  child DAG-run is in the workspace of the root DAG-run. Otherwise it fails,
+  naming the conversation and both workspaces, since its reply could carry
+  what earlier turns saw into another workspace. The server's host checks
+  a turn that it runs; the coordinator checks a turn on a worker as it
+  starts it.
+- A secret that only a child DAG-run declares is not masked in the turns
+  of other DAG-runs of the conversation, since the conversation's files
+  are unmasked and a run masks only its own secrets and those of its
+  parents ([Spec 103](103-step-secrets.md)).
+- `GET …/messages` of a conversation step, and `dagu chat show` with it,
+  serve the kept turns of the whole conversation, each with the step that
+  ran it. `GET …/messages` leaves out a turn whose DAG-run is in a
+  workspace the caller cannot see.
+
 ### Chat steps on workers
 
-A DAG-run with a chat step or an ask_user step runs on a worker that runs
-chat steps, and every rule of this section holds for an ask_user step as
-for a chat step. The conversation stays with the root DAG-run on the
-coordinator's host, as on the server's host. A worker keeps no file of it
-after a turn that ends; a worker that stops during a turn leaves the files
-in the folder of the CLI, and only a later turn of the step on that worker
-removes them.
+A DAG-run with a chat step, an ask_user step, or a conversation step runs
+on a worker that runs chat steps, and every rule of this section holds for
+an ask_user step and a conversation step as for a chat step. The
+conversation stays with the root DAG-run on the coordinator's host, as on
+the server's host. A worker keeps no file of it after a turn that ends; a
+worker that stops during a turn leaves the files in the folder of the CLI,
+and only a later turn of the step on that worker removes them.
 
 ```text
 worker                         coordinator
@@ -308,8 +403,8 @@ Rules:
   coordinator applies both to the store of the root DAG-run, and enforces
   `conversations.max_size` there.
 - The coordinator decides whether the active turn that blocks a start is
-  stale, by the rule of a turn on the server's host: a turn that the same
-  step of the same DAG-run left active is stale.
+  stale, by the rule of a turn on the server's host, as
+  [Conversations across steps](#conversations-across-steps) states.
 - The coordinator accepts a call only from the worker of a DAG-run's
   attempt, with the claim token of its dispatch or the worker's certificate,
   while the attempt's lease is fresh. A call reaches the conversations of
@@ -319,10 +414,13 @@ Rules:
   whose latest status names the caller's worker. Its attempt is the one
   that the latest status of its DAG-run names, checked again when a start
   meets an active turn, so an attempt that a retry replaced cannot
-  displace the turn of its successor. It starts only in the conversation
-  of its step, and only for a chat step of its DAG-run: a node of the
-  latest status, or a step of the attempt's DAG before the run reports its
-  nodes. Any other turn is refused with `PermissionDenied`.
+  displace the turn of its successor. It starts only for a step of its
+  DAG-run that holds a conversation, a chat, ask_user, or conversation
+  step: a node of the latest status, or a step of the attempt's DAG before
+  the run reports its nodes. It starts only in that step's conversation,
+  and a turn of a named conversation in a sub DAG-run only in the
+  workspace of the root DAG-run. Any other turn is refused with
+  `PermissionDenied`.
 - Before a turn starts, a run on a worker, a sub DAG-run in the worker's
   process included, makes sure that the coordinator holds a status of its
   attempt: until the coordinator accepted one, it pushes the run's status
@@ -399,10 +497,12 @@ Rules:
   message that is empty or longer than 65,536 bytes.
 - A run or step that does not exist answers `404`.
 - `GET …/messages` serves the messages of a `chat.completion` step, as for
-  any `chat.completion` step. For an `agent.run` or `harness.run` chat step,
-  it serves each kept turn as a user message, its prompt, and an assistant
-  message, its reply, each with `metadata.step`, the step that ran the turn.
-  It never serves the files of a conversation.
+  any `chat.completion` step. For an `agent.run` or `harness.run` chat step
+  or conversation step, it serves each kept turn of its conversation as a
+  user message, its prompt, and an assistant message, its reply, each with
+  `metadata.step`, the step that ran the turn. It leaves out a turn whose
+  DAG-run is in a workspace the caller cannot see. It never serves the
+  files of a conversation.
 
 The endpoints serve an ask_user step as they serve a chat step.
 
@@ -488,6 +588,20 @@ names a chat step names an ask_user step.
 | A `harness.run` ask_user step option or `args` option that sets the MCP servers or the tool permissions | `option_conflict: option "<key>" can change the MCP servers or the tool permissions of the CLI ...` |
 | A short option in `args` of a `harness.run` ask_user step | `option_conflict: Dagu cannot tell whether the short option "<option>" changes the MCP servers ...` |
 | An option value of a `harness.run` ask_user step that starts with `-` | `option_conflict: a value of option "<key>" starts with "-" ...` |
+| A `conversation` that is no name of 1 to 64 letters, digits, `_`, `.`, or `-` | `conversation must be a name of 1 to 64 letters, digits, '_', '.', or '-' ...` |
+| `conversation` in DAG-level `harness` defaults | `conversation is not valid in DAG-level harness defaults` |
+| `conversation` in a `fallback` entry | `declare conversation on the step itself` |
+| `session` or `fallback` on a conversation step | `<key> is not valid in a conversation step` |
+| Two steps of one conversation with different providers | `steps "<a>" and "<b>" name the conversation "<name>" with the providers "<p>" and "<q>" ...` |
+| Two steps of one conversation that no `depends` orders | `steps "<a>" and "<b>" name the conversation "<name>" and could run at once ...` |
+| A conversation step in `handler_on` | `conversation steps cannot be used in handler_on.<handler>` |
+| A conversation step in `foreach.steps` | `conversation steps cannot be used inside foreach.steps ...` |
+
+A turn fails at run time:
+
+| Case | Error |
+| --- | --- |
+| A child DAG-run in another workspace than its root DAG-run names a conversation | `the conversation "<name>" belongs to the workspace "<root's>" of the root DAG-run, and the DAG-run of the turn is in the workspace "<its own>"`, after `chat:` on the server's host and after `conversation access denied:` on a worker |
 
 ## Examples
 

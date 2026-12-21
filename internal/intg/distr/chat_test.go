@@ -137,6 +137,59 @@ steps:
 	}, second[len(second)-2:])
 }
 
+// A step of a child DAG-run on another worker that names the conversation
+// of its root DAG-run continues it: the fake claude resumes the transcript
+// of the root's turn, which the coordinator keeps, and counts its turns.
+func TestNamedConversation_ChildOnAnotherWorker(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	bin := buildFakeClaude(t)
+	configDir := t.TempDir()
+	env := fmt.Sprintf("env:\n  - PATH=%s%c${PATH}\n  - CLAUDE_CONFIG_DIR=%s\n",
+		filepath.ToSlash(bin), os.PathListSeparator, filepath.ToSlash(configDir))
+	f := newTestFixture(t, `
+worker_selector:
+  type: chat-worker
+`+env+`
+steps:
+  - id: plan
+    action: harness.run
+    with: { provider: claude, prompt: Propose a plan., conversation: main }
+  - id: review
+    depends: [plan]
+    action: dag.run
+    with:
+      dag: conversation-child
+`, withLabels(chatWorkerLabels), withCoordinatorEnabled())
+	defer f.cleanup()
+	f.coord.CreateDAGFile(t, f.coord.Config.Paths.DAGsDir, "conversation-child", []byte(`
+name: conversation-child
+worker_selector:
+  type: review-worker
+`+env+`
+steps:
+  - id: review
+    action: harness.run
+    with: { provider: claude, prompt: Review the plan., conversation: main }
+`))
+	f.setupWorker("worker-2", map[string]string{"type": "review-worker"}, "")
+
+	require.NoError(t, f.enqueue())
+	f.waitForQueued()
+	f.startScheduler(30 * time.Second)
+	status := f.waitForStatus(ir.Succeeded, 30*time.Second)
+	require.Equal(t, "worker-1", status.WorkerID)
+	assertNoConversationFiles(t, configDir)
+
+	shown := f.runChatCommand("show", status.DAGRunID)
+	reply := func(n int) string {
+		return `{"mcp_servers":[],"model":"sonnet","subtype":"init","type":"system"}` + "\n" +
+			fmt.Sprintf(`{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"reply %d"}`, n)
+	}
+	assert.Contains(t, shown, "user:\nPropose a plan.\n\nassistant:\n"+reply(1)+"\n\n"+
+		"user:\nReview the plan.\n\nassistant:\n"+reply(2)+"\n\n")
+}
+
 // firstChatTurn runs the run of the fixture until its chat step waits
 // after its first turn on worker-1, and stops worker-1.
 func (f *testFixture) firstChatTurn() ir.DAGRunStatus {
