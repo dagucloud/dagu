@@ -203,6 +203,13 @@ type ChatTurnAware interface {
 	SetChatMessage(message ir.ChatMessage)
 }
 
+// QuestionAsker is implemented by executors of steps with ask_user (RFC
+// 040). AskedQuestion reports whether the turn that ran put a question to
+// the person, which the step then waits to be answered.
+type QuestionAsker interface {
+	AskedQuestion() bool
+}
+
 // PushBackAware is implemented by executors that can incorporate
 // push-back feedback into their conversation flow. It is called only for a step
 // that ran before the push-back.

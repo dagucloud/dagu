@@ -202,11 +202,11 @@ func newNode(node runtime.NodeData) *ir.Node {
 }
 
 // statusChatMessages returns the messages that a status record of node holds.
-// A chat step runs on the server's host, whose messages store already keeps
-// its conversation, so its records leave out the conversation that grows with
-// every turn.
+// A step that talks with a person runs on the server's host, whose messages
+// store already keeps its conversation, so its records leave out the
+// conversation that grows with every turn.
 func statusChatMessages(node runtime.NodeData) []ir.LLMMessage {
-	if node.Step.Chat {
+	if node.Step.TalksWithPerson() {
 		return nil
 	}
 	return node.State.ChatMessages
