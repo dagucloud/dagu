@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
@@ -337,6 +338,22 @@ func formatUnixToRFC3339(unix int64) string {
 		return ""
 	}
 	return time.Unix(unix, 0).UTC().Format(time.RFC3339)
+}
+
+// LockRootCreation serializes the peer lookup and creation across processes.
+// Take this before either store's own DAG lock. Retries and children need
+// only the lock of the store that already owns their root.
+func (store *Store) LockRootCreation(ctx context.Context, name string) (func() error, error) {
+	root := store.dataRoot(name)
+	lock := dirlock.New(filepath.Join(filepath.Dir(root.dagRunsDir), ".root-creation"), &dirlock.LockOptions{
+		StaleThreshold: LockStaleThreshold, RetryInterval: lockRetryInterval,
+	})
+	lockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := lock.Lock(lockCtx); err != nil {
+		return nil, err
+	}
+	return lock.Unlock, nil
 }
 
 // CreateAttempt creates an attempt within a root or child DAG run.

@@ -69,7 +69,16 @@ func rejectExistingRun(ctx context.Context, store DAGRunStore, ref ir.DAGRunRef)
 	if err == nil || errors.Is(err, dagrun.ErrNoStatusData) {
 		return fmt.Errorf("%w: %s", dagrun.ErrDAGRunAlreadyExists, ref.ID)
 	}
+	if !errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
+		return fmt.Errorf("check for run in peer store: %w", err)
+	}
 	return nil
+}
+
+// Root creation spans two stores. The history store supplies the common
+// lock when both stores persist runs in separate directories.
+type rootCreationLocker interface {
+	LockRootCreation(context.Context, string) (func() error, error)
 }
 
 // storeHolding returns the store that holds the root run, and whether that

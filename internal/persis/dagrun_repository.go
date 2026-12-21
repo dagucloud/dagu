@@ -82,6 +82,17 @@ func (r *DAGRunRepository) CreateAttempt(
 	if !options.RootDAGRun.Zero() && options.RootDAGRun.ID == "" {
 		return nil, dagrun.ErrDAGRunIDEmpty
 	}
+	if locker, ok := r.store.(rootCreationLocker); ok && r.ephemeral != nil && dag != nil && !options.Retry && options.RootDAGRun.Zero() {
+		unlock, err := locker.LockRootCreation(ctx, dag.Name)
+		if err != nil {
+			return nil, fmt.Errorf("lock root creation: %w", err)
+		}
+		defer func() {
+			if err := unlock(); err != nil {
+				logger.Error(ctx, "Failed to release root creation lock", slog.Any("error", err))
+			}
+		}()
+	}
 	store, ephemeral, err := r.createStore(ctx, dag, dagRunID, options)
 	if err != nil {
 		return nil, err
