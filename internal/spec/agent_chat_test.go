@@ -124,9 +124,10 @@ steps:
 }
 
 // with.conversation names a conversation that agent.run and harness.run
-// steps of one provider continue in turn, beside chat or alone. The key
-// never reaches the CLI. Steps ordered through another step, or through a
-// reference to the output of an earlier one, are in turn.
+// steps of one provider continue in turn, beside chat, beside ask_user, or
+// alone. The key never reaches the CLI. Steps ordered through another
+// step, or through a reference to the output of an earlier one, are in
+// turn.
 func TestConversationSteps(t *testing.T) {
 	t.Parallel()
 	dag, err := loadAgentRun(t, t.TempDir(), `
@@ -145,11 +146,12 @@ steps:
   - id: review
     action: agent.run
     output: REVIEW
-    with: { provider: claude, prompt: "Review ${steps.implement.outputs.stdout}.", conversation: main }
+    with: { provider: claude, prompt: "Review ${steps.implement.outputs.stdout}.", ask_user: true, conversation: main }
 `)
 	require.NoError(t, err)
 	assert.True(t, dag.Steps[0].Chat)
-	for _, step := range []int{0, 2} {
+	assert.True(t, dag.Steps[3].AskUser)
+	for _, step := range []int{0, 2, 3} {
 		assert.Equal(t, "main", dag.Steps[step].Conversation)
 		assert.NotContains(t, dag.Steps[step].ExecutorConfig.Config, "conversation")
 	}

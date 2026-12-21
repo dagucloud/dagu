@@ -542,6 +542,37 @@ func TestConversationStepBusy(t *testing.T) {
 	}
 }
 
+// A step with ask_user that names a conversation asks within it: its turn
+// resumes the session of the earlier step, and the answer to its question
+// runs the next turn in the same conversation.
+func TestConversationStepAskUser(t *testing.T) {
+	t.Parallel()
+	store := &memoryConversations{}
+	id := planConversation(t, store)
+
+	review := conversationStep("review", "Review the plan.")
+	first := askUserRun(t, store, review, nil)
+	env, done := first.start(t, first.ctx)
+	assert.Equal(t, id, argAfter(argsOf(t, first), "--resume"))
+	ask(t, first, "Which tests?")
+	appendFile(t, filepath.Join(conversationDir(t, first, env), id+".jsonl"), "turn 2\n")
+	first.finish(t, claudeConnected+`{"type":"result","subtype":"success","is_error":false,"result":"I asked."}`, "0")
+	require.NoError(t, <-done)
+	assert.True(t, first.exec.(executor.QuestionAsker).AskedQuestion())
+
+	answer := askUserRun(t, store, review, &ir.ChatMessage{Content: "The unit tests."})
+	_, done = answer.start(t, answer.ctx)
+	assert.Equal(t, id, argAfter(argsOf(t, answer), "--resume"))
+	answer.finish(t, claudeConnected+claudeResult, "0")
+	require.NoError(t, <-done)
+
+	turns := keptTurns(t, store)
+	require.Len(t, turns, 3)
+	assert.Equal(t, []string{"plan", "review", "review"}, []string{turns[0].Step, turns[1].Step, turns[2].Step})
+	assert.Equal(t, "Which tests?", turns[1].Reply)
+	assert.Equal(t, "The unit tests.", turns[2].Prompt)
+}
+
 // A turn of a child DAG-run continues a conversation of its root DAG-run
 // only when both are in one workspace. It is refused when the workspace of
 // the root DAG-run cannot be read.
