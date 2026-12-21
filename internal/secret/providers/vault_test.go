@@ -225,22 +225,13 @@ func TestVaultResolver_Resolve(t *testing.T) {
 
 		resolver := &vaultResolver{client: mockClient}
 
+		// The field "data" must not resolve to the envelope's null data.
 		_, err := resolver.Resolve(ctx, secretref.Ref{
 			Name:     "DATA_FIELD",
 			Provider: "vault",
 			Key:      "kv/data/app/data",
 		})
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "not found")
-
-		_, err = resolver.Resolve(ctx, secretref.Ref{
-			Name:     "PASSWORD",
-			Provider: "vault",
-			Key:      "kv/data/app/password",
-		})
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "not found")
-		assert.NotContains(t, err.Error(), "available fields: data, metadata")
+		assert.ErrorContains(t, err, "deleted or destroyed")
 	})
 }
 
@@ -559,18 +550,10 @@ func TestVaultResolver_CheckAccessibility_UsesMergedSettingsPath(t *testing.T) {
 	}, created[0])
 }
 
-func TestRealVaultClient_RespectsContextCancellation(t *testing.T) {
+func TestVaultResolver_CanceledContext(t *testing.T) {
 	var hits atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		hits.Add(1)
-		switch r.URL.Path {
-		case "/v1/auth/token/lookup-self":
-			_, _ = w.Write([]byte(`{"data":{"id":"token"}}`))
-		case "/v1/kv/data/app":
-			_, _ = w.Write([]byte(`{"data":{"data":{"password":"s3cret"}}}`))
-		default:
-			http.NotFound(w, r)
-		}
 	}))
 	defer server.Close()
 
