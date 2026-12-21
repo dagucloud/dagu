@@ -49,13 +49,13 @@ func TestChatMessageRetryExitsEarly(t *testing.T) {
 	require.NoError(t, err)
 	require.IsType(t, openapiv1.SendDAGRunStepMessage200JSONResponse{}, response)
 
+	// The retry counts as running until the undo that follows its exit ends.
 	<-processes.Idle()
-	require.Eventually(t, func() bool {
-		latest, readErr := attempt.ReadStatusUncached(t.Context())
-		if readErr != nil || latest.Status != ir.Waiting {
-			return false
-		}
-		node, nodeErr := latest.NodeByName("plan")
-		return nodeErr == nil && node.Status == ir.NodeWaiting && node.Chat.PendingMessage() == nil
-	}, 5*time.Second, 10*time.Millisecond)
+	latest, err := attempt.ReadStatusUncached(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, ir.Waiting, latest.Status)
+	node, err := latest.NodeByName("plan")
+	require.NoError(t, err)
+	require.Equal(t, ir.NodeWaiting, node.Status)
+	require.Nil(t, node.Chat.PendingMessage())
 }
