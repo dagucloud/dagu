@@ -367,10 +367,16 @@ func compileAgentRunToolKeys(ctx stepBuildContext, src agentRunSource, run *ir.A
 		if err != nil {
 			errs = append(errs, err)
 		}
+		// The tool ask_user has the name of its key.
+		askUser, _ := src.raw[ir.HarnessAskUserKey].(bool)
 		for i, entry := range cli.Tools {
-			if name := entry.ToolName(); slices.Contains(reserved, name) {
+			switch name := entry.ToolName(); {
+			case slices.Contains(reserved, name):
 				errs = append(errs, ir.NewValidationError(src.field(fmt.Sprintf("dags[%d]", i)), nil,
 					fmt.Errorf("the tool name %q is reserved for a tool of the provider %q", name, run.Provider)))
+			case askUser && name == ir.HarnessAskUserKey:
+				errs = append(errs, ir.NewValidationError(src.field(fmt.Sprintf("dags[%d]", i)), nil,
+					fmt.Errorf("the tool name %q is reserved for the question of ask_user", name)))
 			}
 		}
 	}

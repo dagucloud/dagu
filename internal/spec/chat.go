@@ -69,12 +69,9 @@ func conversationKind(step ir.Step) string {
 }
 
 // checkChatStepKeys refuses the step keys that a step of kind, a chat step
-// or an ask_user step of any action, cannot have.
+// or an ask_user step of any action, cannot have. validateChatSteps refuses
+// output_schema, which a custom action can add after the build.
 func checkChatStepKeys(s *step, kind string) error {
-	if s.OutputSchema != nil {
-		return ir.NewValidationError(outputSchemaKey, nil,
-			fmt.Errorf("output_schema is not valid in %s; the step ends with the outputs of its last turn", kind))
-	}
 	if s.RepeatPolicy != nil {
 		return ir.NewValidationError("repeat_policy", nil,
 			fmt.Errorf("repeat_policy is not valid in %s; a turn waits for the person", kind))
@@ -82,19 +79,22 @@ func checkChatStepKeys(s *step, kind string) error {
 	return nil
 }
 
-// validateChatSteps checks each agent.run and harness.run chat step and
-// ask_user step of the DAG, at any depth, against its provider: the provider holds a
-// conversation, and nothing in the step can make the CLI select, fork, or
-// move a session in place of the one that Dagu keeps (RFC 040
-// "Providers"). The errors carry no value.
+// validateChatSteps checks each chat step and ask_user step of the DAG, at
+// any depth, as built: it has no output_schema, and in agent.run and
+// harness.run its provider holds a conversation, and nothing in the step
+// can make the CLI select, fork, or move a session in place of the one that
+// Dagu keeps (RFC 040 "Providers"). The errors carry no value.
 func validateChatSteps(dag *ir.DAG) ir.ErrorList {
 	var errs ir.ErrorList
 	walkSteps(dag, func(step ir.Step, path string) {
-		if step.ExecutorConfig.Type != "harness" {
-			return
-		}
 		add := func(field string, err error) {
 			errs = append(errs, ir.NewValidationError(path+"."+field, nil, err))
+		}
+		if step.HoldsConversation() && step.HasOutputSchema() {
+			add(outputSchemaKey, fmt.Errorf("output_schema is not valid in %s; the step ends with the outputs of its last turn", conversationKind(step)))
+		}
+		if step.ExecutorConfig.Type != "harness" {
+			return
 		}
 		attempts := ir.HarnessAttempts(step.ExecutorConfig.Config)
 		for i, attempt := range attempts {
@@ -104,7 +104,7 @@ func validateChatSteps(dag *ir.DAG) ir.ErrorList {
 				}
 			}
 		}
-		if !step.TalksWithPerson() {
+		if !step.HoldsConversation() {
 			return
 		}
 		kind := conversationKind(step)

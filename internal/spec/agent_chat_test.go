@@ -199,6 +199,11 @@ steps:
   - action: harness.run
     with: { provider: claude, prompt: Hi., ask_user: true, continue: true }
 `, `option_conflict: option "continue"`},
+		{"DAG named ask_user", `
+steps:
+  - action: agent.run
+    with: { provider: claude, prompt: Hi., ask_user: true, dags: [{ name: ask_user }] }
+`, `the tool name "ask_user" is reserved for the question of ask_user`},
 		{"MCP option", `
 steps:
   - action: harness.run
@@ -215,6 +220,18 @@ steps:
   - action: chat.completion
     with: { provider: openai, model: gpt-4o, prompt: Hi., ask_user: true }
     output_schema: { type: object, properties: { a: { type: string } } }
+`, "output_schema is not valid in an ask_user step"},
+		{"output_schema of a custom action", `
+step_types:
+  triage:
+    type: chat
+    input_schema: { type: object, additionalProperties: false }
+    output_schema: { type: object, properties: { a: { type: string } } }
+    template:
+      llm: { provider: openai, model: gpt-4o, ask_user: true }
+      messages: [{ role: user, content: Hi. }]
+steps:
+  - type: triage
 `, "output_schema is not valid in an ask_user step"},
 		{"worker_selector", `
 worker_selector: { gpu: "true" }
