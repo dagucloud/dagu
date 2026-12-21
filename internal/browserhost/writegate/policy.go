@@ -189,13 +189,14 @@ type description struct {
 
 // describe returns what an event reports of a write.
 func (r *rules) describe(req request) description {
+	address := r.maskURL(req.URL)
 	u, err := url.Parse(req.URL)
 	if err != nil {
-		return description{URL: r.masker.MaskString(req.URL), Signature: req.Method + " " + req.URL}
+		return description{URL: address, Signature: req.Method + " " + address}
 	}
 	fields, discriminators := bodyFields(req.ContentType, req.Body, req.complete())
 	return description{
-		URL:       r.masker.MaskString(maskQuery(u).String()),
+		URL:       address,
 		Body:      r.masker.MaskString(strings.ToValidUTF8(string(maskBody(req.ContentType, req.Body)), "\uFFFD")),
 		Fields:    fields,
 		Signature: signature(req.Method, u, fields, discriminators),
@@ -278,28 +279,35 @@ func sensitiveField(name string) bool {
 	return flush()
 }
 
-func maskQuery(u *url.URL) *url.URL {
-	masked := *u
-	if u.RawQuery == "" {
-		return &masked
-	}
-	values, err := url.ParseQuery(u.RawQuery)
+// maskURL returns an address without its credentials, with the values of
+// its sensitive query fields and of the secrets hidden. An address that
+// does not parse has only the secrets hidden.
+func (r *rules) maskURL(raw string) string {
+	u, err := url.Parse(raw)
 	if err != nil {
-		return &masked
+		return r.masker.MaskString(raw)
 	}
-	changed := false
-	for name, list := range values {
-		if sensitiveField(name) {
-			for i := range list {
-				list[i] = hidden
-			}
-			changed = true
+	// Credentials are dropped rather than masked, as a URL would print the
+	// mask escaped.
+	u.User = nil
+	u.RawQuery = string(maskFormEncoded([]byte(u.RawQuery)))
+	return r.masker.MaskString(u.String())
+}
+
+// maskFormEncoded hides the values of the sensitive fields of form-encoded
+// text. A name that does not decode is judged as written.
+func maskFormEncoded(body []byte) []byte {
+	return formPair.ReplaceAllFunc(body, func(m []byte) []byte {
+		parts := formPair.FindSubmatch(m)
+		name, err := url.QueryUnescape(string(parts[2]))
+		if err != nil {
+			name = string(parts[2])
 		}
-	}
-	if changed {
-		masked.RawQuery = values.Encode()
-	}
-	return &masked
+		if !sensitiveField(name) {
+			return m
+		}
+		return slices.Concat(parts[1], parts[2], []byte("="+hidden))
+	})
 }
 
 var (
@@ -321,14 +329,7 @@ func maskBody(contentType string, body []byte) []byte {
 			return slices.Concat(parts[1], []byte(hidden), parts[4])
 		})
 	case mediaType == "application/x-www-form-urlencoded":
-		return formPair.ReplaceAllFunc(body, func(m []byte) []byte {
-			parts := formPair.FindSubmatch(m)
-			name, _ := url.QueryUnescape(string(parts[2]))
-			if !sensitiveField(name) {
-				return m
-			}
-			return slices.Concat(parts[1], parts[2], []byte("="+hidden))
-		})
+		return maskFormEncoded(body)
 	}
 	trimmed := bytes.TrimSpace(body)
 	if strings.Contains(mediaType, "json") || len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
