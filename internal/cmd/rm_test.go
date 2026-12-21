@@ -173,9 +173,9 @@ steps:
 		require.NoError(t, err)
 	})
 
-	// A distributed run of another project's DAG of the same name does not
+	// A distributed run of another namespace's DAG of the same name does not
 	// block the delete.
-	t.Run("IgnoresDistributedRunOfAnotherProject", func(t *testing.T) {
+	t.Run("IgnoresDistributedRunOfAnotherNamespace", func(t *testing.T) {
 		t.Parallel()
 
 		th := test.SetupCommand(t)
@@ -190,7 +190,7 @@ steps:
 			AttemptID:  "attempt-1",
 			WorkerID:   "worker-1",
 			Status:     ir.Running,
-			Project:    dispatch.ProjectScope{ID: "weather-id"},
+			Namespace:  dispatch.NamespaceScope{ID: "weather-id"},
 		}))
 
 		th.RunCommand(t, cmd.Rm(), test.CmdTest{

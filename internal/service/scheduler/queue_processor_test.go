@@ -483,7 +483,7 @@ func testLeaseRelease(t *testing.T, pending bool) {
 	}, leaseReleaseMinInterval+time.Second, 10*time.Millisecond, "the next run waited for the periodic pass")
 }
 
-func TestLeaseReleaseWakesBusyProjects(t *testing.T) {
+func TestLeaseReleaseWakesBusyNamespaces(t *testing.T) {
 	t.Parallel()
 	processor := func(busy bool) *QueueProcessor {
 		p := &QueueProcessor{leaseReleaseCh: make(chan struct{}, 1)}
@@ -494,7 +494,7 @@ func TestLeaseReleaseWakesBusyProjects(t *testing.T) {
 	s := &Scheduler{
 		queueProcessor: processor(true),
 		serverQueues:   &serverQueues{processor: processor(true)},
-		units:          &projectUnits{},
+		units:          &namespaceUnits{},
 	}
 	s.units.view.Store(&map[string]*unit{
 		"busy": {scheduler: &Scheduler{queueProcessor: busy}},
@@ -1770,7 +1770,7 @@ func (m *mockDispatchTaskStore) ListBundleDigests(context.Context) ([]string, er
 	return nil, nil
 }
 
-func (m *mockDispatchTaskStore) CountOutstandingByQueue(ctx context.Context, _ dispatch.ProjectScope, queueName string, claimTimeout time.Duration) (int, error) {
+func (m *mockDispatchTaskStore) CountOutstandingByQueue(ctx context.Context, _ dispatch.NamespaceScope, queueName string, claimTimeout time.Duration) (int, error) {
 	if m.countOutstandingByQueueFunc != nil {
 		return m.countOutstandingByQueueFunc(ctx, queueName, claimTimeout)
 	}
@@ -1788,7 +1788,7 @@ func (m *mockDispatchTaskStore) HasOutstandingAttemptUncached(ctx context.Contex
 	return m.HasOutstandingAttempt(ctx, attemptKey, 0)
 }
 
-func (*mockDispatchTaskStore) ProjectTask(context.Context, string) (*dispatch.DispatchTask, error) {
+func (*mockDispatchTaskStore) NamespaceTask(context.Context, string) (*dispatch.DispatchTask, error) {
 	return nil, nil
 }
 

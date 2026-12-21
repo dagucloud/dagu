@@ -422,14 +422,14 @@ steps:
 Scope fields:
 
 - `scope` - state scope: `dag` (default), `root_dag`, `global`, or `custom`
-- `namespace` - namespace override. For `custom` scope, this is required.
+- `store` - name of the store that holds the key. For `custom` scope, this is required. `namespace` is its deprecated name; set one, not both.
 
-Default namespaces:
+Default stores:
 
 - `dag` - current DAG name
 - `root_dag` - root DAG name for nested DAG runs
 - `global` - `_`
-- `custom` - no default; set `namespace`
+- `custom` - no default; set `store`
 
 Operation fields:
 
@@ -439,7 +439,7 @@ Operation fields:
 - `state.list`: optional `prefix`, `limit`, `include_values`
 - `state.diff`: `key`, `value`, optional `expected_version`, `update`
 
-All state actions write JSON to stdout. Common output fields include `operation`, `scope`, `namespace`, and key or prefix information.
+All state actions write JSON to stdout. Common output fields include `operation`, `scope`, `store`, and key or prefix information. `namespace` repeats `store` for steps that read the deprecated name.
 
 - `state.get` returns `found`, and when found, `value`, `version`, and `hash`. If not found and `default` is set, `value` contains the default.
 - `state.set` returns `version`, `hash`, and `created`.

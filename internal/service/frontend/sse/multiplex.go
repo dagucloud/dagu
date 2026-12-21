@@ -52,7 +52,7 @@ type StreamConfig struct {
 	// Evicted topics receive a fresh snapshot after queued messages drain.
 	WriteBufferSize   int
 	SlowClientTimeout time.Duration
-	// WatchScope, when set, is called when the first topic of a project
+	// WatchScope, when set, is called when the first topic of a namespace
 	// scope opens, and the stop it returns when the last one closes. Calls
 	// for one scope never overlap. Once WatchScope returns, end may be
 	// called to close every topic of the scope: each subscriber gets a
@@ -125,24 +125,24 @@ type queuedMessage struct {
 	event string
 }
 
-// topicErrorCodeInvalidProject is the code of a topic that its project
-// cannot serve: the caller cannot see the project, it does not exist, or
+// topicErrorCodeInvalidNamespace is the code of a topic that its namespace
+// cannot serve: the caller cannot see the namespace, it does not exist, or
 // its stores are not open.
-const topicErrorCodeInvalidProject = "invalid_project"
+const topicErrorCodeInvalidNamespace = "invalid_project"
 
 // eventTypeTopicError is the event that ends a subscription the server
 // closed, with a TopicMutationError as its data.
 const eventTypeTopicError = "topic_error"
 
-// streamScope is the project a stream serves.
+// streamScope is the namespace a stream serves.
 type streamScope struct {
-	// key is the scope of the stream's project topics: empty for the
-	// default project and while projects are off, and the project's ID
+	// key is the scope of the stream's namespace topics: empty for the
+	// default namespace and while namespaces are off, and the namespace's ID
 	// otherwise.
 	key string
-	// query holds the parameters that name the stream's project.
+	// query holds the parameters that name the stream's namespace.
 	query url.Values
-	// err tells why the stream's project cannot be served, for a request
+	// err tells why the stream's namespace cannot be served, for a request
 	// that could not resolve it.
 	err error
 }
@@ -335,7 +335,7 @@ func (m *Multiplexer) RegisterValidator(topicType TopicType, validator TopicVali
 
 // WakeTopic requests an immediate refetch for an active exact topic of the
 // scope. A DAG or DAG history topic matches its file with or without a YAML
-// extension. The empty scope holds the default project's topics.
+// extension. The empty scope holds the default namespace's topics.
 func (m *Multiplexer) WakeTopic(scope string, topicType TopicType, identifier string) {
 	if topicType == TopicTypeDAG || topicType == TopicTypeDAGHistory {
 		m.wakeDAGFileTopics(scope, topicType, identifier)
@@ -489,7 +489,7 @@ func (m *Multiplexer) createSession(ctx context.Context, w http.ResponseWriter, 
 	return m.createScopedSession(ctx, w, requested, lastEventID, streamScope{})
 }
 
-// createScopedSession creates a session that serves the project of scope.
+// createScopedSession creates a session that serves the namespace of scope.
 func (m *Multiplexer) createScopedSession(ctx context.Context, w http.ResponseWriter, requested []string, lastEventID uint64, scope streamScope) (createSessionResult, error) {
 	session, err := newStreamSession(w, m, context.WithoutCancel(ctx))
 	if err != nil {
@@ -544,7 +544,7 @@ func (m *Multiplexer) mutateSession(ctx context.Context, sessionID string, add, 
 }
 
 // mutate applies add/remove topic mutations to session. scopeErr tells why
-// the request cannot reach the session's project.
+// the request cannot reach the session's namespace.
 func (m *Multiplexer) mutate(ctx context.Context, session *streamSession, add, remove []string, scopeErr error) (mutationResult, error) {
 	result, err := m.applyMutation(ctx, session, add, remove, scopeErr)
 	if err != nil {
@@ -679,10 +679,10 @@ func (m *Multiplexer) applyMutation(ctx context.Context, session *streamSession,
 	}, nil
 }
 
-// classifyAddedTopics filters requested topics by project, authorization,
+// classifyAddedTopics filters requested topics by namespace, authorization,
 // identifier validity, and fetcher support, collecting a mutation error for
 // each rejected topic. scopeErr, when set, rejects every topic that belongs
-// to a project.
+// to a namespace.
 func (m *Multiplexer) classifyAddedTopics(ctx context.Context, addedParsed []ParsedTopic, scopeErr error) ([]ParsedTopic, []TopicMutationError) {
 	mutationErrors := make([]TopicMutationError, 0)
 	authorizedAdds := make([]ParsedTopic, 0, len(addedParsed))
@@ -690,7 +690,7 @@ func (m *Multiplexer) classifyAddedTopics(ctx context.Context, addedParsed []Par
 		if scopeErr != nil {
 			mutationErrors = append(mutationErrors, TopicMutationError{
 				Topic:   parsed.Key,
-				Code:    topicErrorCodeInvalidProject,
+				Code:    topicErrorCodeInvalidNamespace,
 				Message: scopeErr.Error(),
 			})
 			continue
@@ -932,7 +932,7 @@ func (m *Multiplexer) syncScope(scope string) {
 
 // scopeWatchOf returns the watch of scope. The entry of a scope stays once
 // made, so that every call for the scope takes the same lock; there is one
-// for each project ever watched.
+// for each namespace ever watched.
 func (m *Multiplexer) scopeWatchOf(scope string) *scopeWatch {
 	m.scopeMu.Lock()
 	defer m.scopeMu.Unlock()
@@ -997,7 +997,7 @@ func (m *Multiplexer) endWatch(scope string, w *scopeWatch, generation uint64, e
 // endScope closes the topics of scope while serving reports true. Each
 // subscriber gets a topic error that carries err.
 func (m *Multiplexer) endScope(scope string, err error, serving func() bool) {
-	// A subscription whose request resolved the project before it closed
+	// A subscription whose request resolved the namespace before it closed
 	// may join a topic of the scope while the topics end, so the scope is
 	// read again until a pass ends nothing.
 	for m.endScopeTopics(scope, err, serving) {
@@ -1025,7 +1025,7 @@ func (m *Multiplexer) endScopeTopics(scope string, err error, serving func() boo
 		}
 		data, marshalErr := json.Marshal(TopicMutationError{
 			Topic:   topic.key,
-			Code:    topicErrorCodeInvalidProject,
+			Code:    topicErrorCodeInvalidNamespace,
 			Message: err.Error(),
 		})
 		if marshalErr != nil {
@@ -1049,7 +1049,7 @@ func (m *Multiplexer) endScopeTopics(scope string, err error, serving func() boo
 }
 
 // recheckSession checks with check that the caller of session may still
-// read its topics. On an error other than ErrUnauthenticated, the project
+// read its topics. On an error other than ErrUnauthenticated, the namespace
 // topics of session end with it, their queued messages unsent.
 func (m *Multiplexer) recheckSession(ctx context.Context, session *streamSession, check func(context.Context) error) error {
 	err := check(ctx)
@@ -1076,7 +1076,7 @@ func (m *Multiplexer) endSessionTopics(session *streamSession, err error) {
 		}
 		data, marshalErr := json.Marshal(TopicMutationError{
 			Topic:   key,
-			Code:    topicErrorCodeInvalidProject,
+			Code:    topicErrorCodeInvalidNamespace,
 			Message: err.Error(),
 		})
 		if marshalErr != nil {
@@ -1289,7 +1289,7 @@ type streamSession struct {
 	pendingSnapshots []*pendingSnapshot
 	ready            chan struct{}
 	lastSeenEventID  uint64
-	// scope is the project the session serves. It is set before the
+	// scope is the namespace the session serves. It is set before the
 	// session subscribes to any topic and never changes.
 	scope streamScope
 }

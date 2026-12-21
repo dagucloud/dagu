@@ -1321,6 +1321,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dag-list-missed-slots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the slots that DAGs of a DAG list missed
+         * @description Gives each DAG that a `fileName` names, in the order of the request,
+         *     each name once, with its missed slots as
+         *     `GET /dags/{fileName}/missed-slots` gives them: none when it missed
+         *     none. A name that names no DAG of `GET /dags` that the caller can see
+         *     is left out, with no error. A DAG whose missed slots cannot be read is
+         *     left out too, adds to `errors`, and leaves the others as they are.
+         *
+         */
+        get: operations["getDAGListMissedSlots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dag-run-changes": {
         parameters: {
             query?: never;
@@ -7189,6 +7215,18 @@ export interface components {
              * @description When the newest period that holds a missed slot ended. It changes only when a newer period adds missed slots, so it identifies them for a dismissal.
              */
             until: string;
+        };
+        /** @description The missed slots of the DAGs that a request names, in the order of the request */
+        DAGListMissedSlotsPage: {
+            dags: components["schemas"]["DAGListMissedSlotsEntry"][];
+            /** @description Errors encountered while reading the missed slots of the DAGs */
+            errors: string[];
+        };
+        /** @description One DAG whose missed slots were read */
+        DAGListMissedSlotsEntry: {
+            /** @description The fileName of the DAG, as the request names it */
+            fileName: string;
+            missedSlots?: components["schemas"]["MissedSlots"];
         };
         /**
          * @description The DAG was suspended, the scheduler paused, or no scheduler ran
@@ -17774,6 +17812,51 @@ export interface operations {
                 };
             };
             /** @description The window is invalid, or no fileName or more than 100 are given */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getDAGListMissedSlots: {
+        parameters: {
+            query: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
+                /** @description The fileName of a DAG in `GET /dags`. Repeat the parameter for each DAG, at most 100 times, so that the request line stays under 8 KiB. */
+                fileName: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The named DAGs, each with its missed slots */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DAGListMissedSlotsPage"];
+                };
+            };
+            /** @description No fileName or more than 100 are given */
             400: {
                 headers: {
                     [name: string]: unknown;

@@ -472,15 +472,15 @@ func sanitizeName(name string) string {
 	for len(result) > 0 && (result[0] < 'a' || result[0] > 'z') {
 		result = result[1:]
 	}
-	// Trim trailing hyphens
-	result = strings.TrimRight(result, "-")
-	if result == "" {
-		result = "dagu-k8s"
-	}
 	// Kubernetes GenerateName adds a suffix, keep prefix short
 	const maxLen = 50
 	if len(result) > maxLen {
 		result = result[:maxLen]
+	}
+	// Trim trailing hyphens after truncation so GenerateName does not end with "--"
+	result = strings.TrimRight(result, "-")
+	if result == "" {
+		result = "dagu-k8s"
 	}
 	return result
 }

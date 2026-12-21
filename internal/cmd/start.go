@@ -574,12 +574,12 @@ func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool, extraOpts 
 	}
 
 	// The file is checked before a full load, which may evaluate its
-	// parameters. With projects off the check passes every file.
+	// parameters. With namespaces off the check passes every file.
 	checked := false
-	if !isSubDAGRun && ctx.Config.ProjectsEnabled {
+	if !isSubDAGRun && ctx.Config.NamespacesEnabled {
 		meta, err := ctx.loadDAGArg(args[0], spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
 		if err == nil {
-			if err := ctx.projectStores.CheckStart(ctx, meta.Location); err != nil {
+			if err := ctx.namespaceStores.CheckStart(ctx, meta.Location); err != nil {
 				return nil, "", err
 			}
 			checked = true
@@ -591,7 +591,7 @@ func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool, extraOpts 
 	}
 	// A child that dag.run started was resolved by its caller.
 	if !isSubDAGRun && !checked {
-		if err := ctx.projectStores.CheckStart(ctx, dag.Location); err != nil {
+		if err := ctx.namespaceStores.CheckStart(ctx, dag.Location); err != nil {
 			return nil, "", err
 		}
 	}
@@ -821,9 +821,9 @@ func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, 
 			Dates:                    opts.dates,
 			DefaultSlot:              opts.defaultSlot,
 			ArtifactDir:              artifactDir,
-			SkillsDir:                ctx.projectSkillsDir(),
-			DAGRunLogDir:             ctx.projectPaths().LogDir,
-			DAGRunArtifactDir:        ctx.projectPaths().ArtifactDir,
+			SkillsDir:                ctx.namespaceSkillsDir(),
+			DAGRunLogDir:             ctx.namespacePaths().LogDir,
+			DAGRunArtifactDir:        ctx.namespacePaths().ArtifactDir,
 			ExpandSubRuns:            opts.recursiveOutput,
 		}),
 	)
@@ -913,7 +913,7 @@ func dispatchToCoordinatorAndWait(ctx *Context, d *ir.DAG, dagRunID string, opts
 	)
 
 	taskOpts := []executor.TaskOption{
-		executor.WithBaseConfig(executor.ResolveBaseConfig(d.BaseConfigData, ctx.projectBaseConfigFile()), d.BaseConfigWorkspace),
+		executor.WithBaseConfig(executor.ResolveBaseConfig(d.BaseConfigData, ctx.namespaceBaseConfigFile()), d.BaseConfigWorkspace),
 	}
 	if len(d.WorkerSelector) > 0 {
 		taskOpts = append(taskOpts, executor.WithWorkerSelector(d.WorkerSelector))

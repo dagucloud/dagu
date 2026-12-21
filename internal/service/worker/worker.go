@@ -221,11 +221,11 @@ func NewWorker(
 	return w
 }
 
-// projectsEnabled reports whether the worker has projects on. Such a worker
-// runs the tasks of every project, and takes tasks only from coordinators
-// that serve every project.
-func (w *Worker) projectsEnabled() bool {
-	return w.cfg != nil && w.cfg.ProjectsEnabled
+// namespacesEnabled reports whether the worker has namespaces on. Such a worker
+// runs the tasks of every namespace, and takes tasks only from coordinators
+// that serve every namespace.
+func (w *Worker) namespacesEnabled() bool {
+	return w.cfg != nil && w.cfg.NamespacesEnabled
 }
 
 // Start begins the worker's operation, launching multiple polling goroutines.
@@ -323,7 +323,7 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 			}
 			poller := NewPoller(w.id, w.coordinatorCli, wrappedHandler, pollerIndex, w.labels)
 			poller.removal = w.removal
-			poller.projects = w.projectsEnabled()
+			poller.namespaces = w.namespacesEnabled()
 			poller.Run(pollCtx)
 		}(i)
 	}
@@ -435,7 +435,7 @@ func (w *Worker) cleanupAgentSessions(ctx context.Context) {
 		}
 		completeCtx, completeCancel := context.WithTimeout(ctx, 15*time.Second)
 		_, completeErr := client.CompleteAgentSessionCleanupTo(completeCtx, owner, &coordinatorv1.CompleteAgentSessionCleanupRequest{
-			WorkerId: w.id, JobId: resp.JobId, ClaimToken: resp.ClaimToken, Error: message, Project: resp.Project,
+			WorkerId: w.id, JobId: resp.JobId, ClaimToken: resp.ClaimToken, Error: message, Namespace: resp.Namespace,
 		})
 		completeCancel()
 		if completeErr != nil {
@@ -806,7 +806,7 @@ func (t *trackingHandler) Handle(ctx context.Context, task *coordinatorv1.Task) 
 		ParentDagRunName: task.ParentDagRunName,
 		ParentDagRunId:   task.ParentDagRunId,
 		AttemptKey:       attemptKey,
-		Project:          task.GetProject(),
+		Namespace:        task.GetNamespace(),
 	}
 
 	if task.AttemptKey != "" && owner.Host != "" {
@@ -1098,7 +1098,7 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 		ConnectionTokens:    true,
 		ConnectionConsumers: spec.SupportedConnectionConsumers(),
 		Environment:         coordinator.ProcessEnvironment(),
-		Projects:            w.projectsEnabled(),
+		Namespaces:          w.namespacesEnabled(),
 	}
 
 	resp, err := w.coordinatorCli.Heartbeat(ctx, req)

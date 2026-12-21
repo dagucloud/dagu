@@ -136,8 +136,8 @@ func runDry(ctx *Context, args []string) error {
 			ScheduleWindow:           slot.window,
 			Dates:                    dates,
 			DefaultSlot:              slot.isDefault,
-			DAGRunLogDir:             ctx.projectPaths().LogDir,
-			DAGRunArtifactDir:        ctx.projectPaths().ArtifactDir,
+			DAGRunLogDir:             ctx.namespacePaths().LogDir,
+			DAGRunArtifactDir:        ctx.namespacePaths().ArtifactDir,
 		},
 	)
 

@@ -127,12 +127,12 @@ func TestTopicWatchOutlivesFailedStream(t *testing.T) {
 }
 
 // A watch holds its topic as a subscription does: the watch of the topic's
-// project runs while the watch is open, and the topic retires once it
+// namespace runs while the watch is open, and the topic retires once it
 // closes.
 func TestTopicWatchHoldsTopic(t *testing.T) {
 	t.Parallel()
 	watches := newScopeWatches()
-	mux, _ := newProjectMux(t, StreamConfig{WatchScope: watches.watch})
+	mux, _ := newNamespaceMux(t, StreamConfig{WatchScope: watches.watch})
 
 	w, err := mux.WatchTopic("id-a", "dag:etl")
 	require.NoError(t, err)
@@ -147,12 +147,12 @@ func TestTopicWatchHoldsTopic(t *testing.T) {
 	mux.mu.RUnlock()
 }
 
-// Ending a project ends its watches with the reason, and the project's
+// Ending a namespace ends its watches with the reason, and the namespace's
 // watch stays stopped.
-func TestTopicWatchEndsWithProject(t *testing.T) {
+func TestTopicWatchEndsWithNamespace(t *testing.T) {
 	t.Parallel()
 	watches := newScopeWatches()
-	mux, _ := newProjectMux(t, StreamConfig{WatchScope: watches.watch})
+	mux, _ := newNamespaceMux(t, StreamConfig{WatchScope: watches.watch})
 	w, err := mux.WatchTopic("id-a", "dag:etl")
 	require.NoError(t, err)
 	defer w.Close()

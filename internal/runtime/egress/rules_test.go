@@ -35,6 +35,8 @@ func TestRulesAllow(t *testing.T) {
 		{"a.b.cdn.example.net", 65535, true},
 		{"cdn.example.net", 443, false},
 		{"xcdn.example.net", 443, false},
+		{".a.cdn.example.net", 443, false},
+		{"a..b.cdn.example.net", 443, false},
 		{"registry.example.org", 5000, true},
 		{"10.1.2.3", 8080, true},
 		{"10.1.2.3", 80, false},

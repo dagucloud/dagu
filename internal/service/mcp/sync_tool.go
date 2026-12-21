@@ -23,7 +23,7 @@ import (
 )
 
 // dagu_sync publishes, pulls, and discards the git sync changes of a
-// project. A publish names each item at the revision the caller read:
+// namespace. A publish names each item at the revision the caller read:
 //
 //	dagu_change apply ──▶ git.items [{id, revision}]
 //	dagu_sync publish items=[{id, revision}] ──▶ one commit, or none
@@ -82,15 +82,15 @@ const (
 const syncReceiptWait = 5 * time.Second
 
 type syncInput struct {
-	Action  string
-	Mode    string
-	Items   []gitsync.ItemRevision
-	Message string
-	Project string
+	Action    string
+	Mode      string
+	Items     []gitsync.ItemRevision
+	Message   string
+	Namespace string
 }
 
-func (input syncInput) ref() projectRef {
-	return projectRef{name: input.Project}
+func (input syncInput) ref() namespaceRef {
+	return namespaceRef{name: input.Namespace}
 }
 
 type syncToolError struct {
@@ -148,11 +148,11 @@ func syncToolInputSchema() json.RawMessage {
 	}`)
 }
 
-func syncToolDescription(projects bool) string {
+func syncToolDescription(namespaces bool) string {
 	return "Publish, pull, or discard git sync changes. publish commits the listed items, at the revisions you read, in one commit and pushes it, or changes nothing: " +
 		"writes, renames, and deletes go together, a file changed since its revision was read is refused, and a conflict publishes only with resolves set to its remote commit. " +
 		"A push reaches every server that pulls the branch. Use mode=preview, the default, before mode=apply." +
-		projectsToolDescription(projects, toolSync)
+		namespacesToolDescription(namespaces, toolSync)
 }
 
 func (svc *Service) syncTool(ctx context.Context, req *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
@@ -160,12 +160,12 @@ func (svc *Service) syncTool(ctx context.Context, req *mcpsdk.CallToolRequest) (
 	if req != nil && req.Params != nil {
 		raw = req.Params.Arguments
 	}
-	input, inputErr := parseSyncToolInput(raw, svc.projectsEnabled())
+	input, inputErr := parseSyncToolInput(raw, svc.namespacesEnabled())
 	if inputErr != nil {
 		return syncErrorResult(inputErr), nil
 	}
 
-	scoped, scopeErr := svc.inProject(ctx, input.ref())
+	scoped, scopeErr := svc.inNamespace(ctx, input.ref())
 	result, output, err := auditToolCall(scoped, svc.api, req, toolSync, syncAuditMetadata(input), func(ctx context.Context) (*mcpsdk.CallToolResult, map[string]any, error) {
 		if scopeErr != nil {
 			return nil, nil, scopeErr
@@ -178,8 +178,8 @@ func (svc *Service) syncTool(ctx context.Context, req *mcpsdk.CallToolRequest) (
 	if err != nil {
 		return syncErrorResult(classifySyncToolError(input, err)), nil
 	}
-	if input.Project != "" {
-		output[fieldProject] = input.Project
+	if input.Namespace != "" {
+		output[fieldNamespace] = input.Namespace
 	}
 	result.StructuredContent = output
 	return result, nil
@@ -466,9 +466,9 @@ func nonNilStrings(values []string) []string {
 	return values
 }
 
-// parseSyncToolInput parses the sync tool's arguments. While projects are
-// on, it takes project.
-func parseSyncToolInput(raw json.RawMessage, projects bool) (syncInput, *syncToolError) {
+// parseSyncToolInput parses the sync tool's arguments. While namespaces
+// are on, it takes namespace.
+func parseSyncToolInput(raw json.RawMessage, namespaces bool) (syncInput, *syncToolError) {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)
 	}
@@ -500,12 +500,12 @@ func parseSyncToolInput(raw json.RawMessage, projects bool) (syncInput, *syncToo
 			input.Message, err = syncStringField(field, value)
 		case syncFieldItems:
 			input.Items, err = parseSyncItems(value)
-		case fieldProject:
-			if !projects {
+		case fieldNamespace:
+			if !namespaces {
 				err = syncInputError("Unknown field "+field+".", field)
 				break
 			}
-			input.Project, err = syncStringField(field, value)
+			input.Namespace, err = syncStringField(field, value)
 		default:
 			err = syncInputError("Unknown field "+field+".", field)
 		}
@@ -725,7 +725,7 @@ func syncErrorResult(err *syncToolError) *mcpsdk.CallToolResult {
 	}
 }
 
-// readSyncStatus returns the git sync state of the project ctx addresses,
+// readSyncStatus returns the git sync state of the namespace ctx addresses,
 // with a page of the items that are not synced, each with its revision.
 func (svc *Service) readSyncStatus(ctx context.Context, cursor string, limit int) (map[string]any, error) {
 	api := svc.apiIn(ctx)
@@ -954,7 +954,7 @@ func skillSyncItem(name, rel string, tree bool) frontendapi.SyncItemRef {
 // under it.
 func (s wikiSpace) syncItem(path string, tree bool) frontendapi.SyncItemRef {
 	ref := frontendapi.SyncItemRef{Kind: gitsync.SyncItemKindWikiPage, Name: path, Tree: tree}
-	if !s.project {
+	if !s.namespace {
 		ref.Workspace = s.name
 	}
 	return ref

@@ -154,11 +154,11 @@ steps:
 			name: "RejectCamelCaseInlineField",
 			spec: `
 params:
-  - name: project_name
+  - name: namespace_name
     type: string
     minLength: 3
 steps:
-  - run: echo "${project_name}"
+  - run: echo "${namespace_name}"
 `,
 			wantErr: "params",
 		},
@@ -166,7 +166,7 @@ steps:
 			name: "RejectLegacyNestedMapInlineEntry",
 			spec: `
 params:
-  - project_name:
+  - namespace_name:
       type: string
       default: demo
 steps:
@@ -1005,12 +1005,46 @@ steps:
 			wantErr: "did not validate",
 		},
 		{
-			name: "RejectStateCustomScopeMissingNamespace",
+			name: "RejectStateCustomScopeMissingStore",
 			spec: `
 steps:
   - action: state.get
     with:
       scope: custom
+      key: cursor
+`,
+			wantErr: "did not validate",
+		},
+		{
+			name: "StateCustomScopeStore",
+			spec: `
+steps:
+  - action: state.get
+    with:
+      scope: custom
+      store: orders
+      key: cursor
+`,
+		},
+		{
+			name: "StateCustomScopeDeprecatedNamespace",
+			spec: `
+steps:
+  - action: state.get
+    with:
+      scope: custom
+      namespace: orders
+      key: cursor
+`,
+		},
+		{
+			name: "RejectStateStoreAndNamespace",
+			spec: `
+steps:
+  - action: state.get
+    with:
+      store: orders
+      namespace: orders
       key: cursor
 `,
 			wantErr: "did not validate",
@@ -2136,6 +2170,42 @@ steps:
     fail_on:
       output: failed
 `,
+		},
+		{
+			name: "NodesDAGRunExitCode",
+			spec: `
+steps:
+  - action: dag.run
+    with:
+      dag: child
+    nodes: web
+    fail_on:
+      exit_code: 0
+`,
+			valid: true,
+		},
+		{
+			name: "NodesDAGRunOutput",
+			spec: `
+steps:
+  - action: dag.run
+    with:
+      dag: child
+    nodes: web
+    fail_on:
+      output: failed
+`,
+		},
+		{
+			name: "NodesCommandOutput",
+			spec: `
+steps:
+  - run: echo hi
+    nodes: web
+    fail_on:
+      output: failed
+`,
+			valid: true,
 		},
 		{
 			name: "ForeachOutput",

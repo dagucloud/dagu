@@ -179,6 +179,7 @@ func TestRemoteNodeAuthorization(t *testing.T) {
 	}{
 		{name: "viewer lists DAGs", method: http.MethodGet, path: "/api/v1/dags", user: viewer, wantCall: true},
 		{name: "viewer reads DAG list activity", method: http.MethodGet, path: "/api/v1/dag-list-activity", user: viewer, wantCall: true},
+		{name: "viewer reads DAG list missed slots", method: http.MethodGet, path: "/api/v1/dag-list-missed-slots", user: viewer, wantCall: true},
 		{name: "viewer reads DAG run changes", method: http.MethodGet, path: "/api/v1/dag-run-changes", user: viewer, wantCall: true},
 		{name: "viewer reads a step log", method: http.MethodGet, path: "/api/v1/dag-runs/deploy/run-1/steps/build/log", user: viewer, wantCall: true},
 		{name: "viewer reads missed slots", method: http.MethodGet, path: "/api/v1/dags/deploy/missed-slots", user: viewer, wantCall: true},
@@ -344,9 +345,9 @@ func connectionAPIPath(path string) bool {
 	return false
 }
 
-// A remote node answers a project list with its stored credential, often an
+// A remote node answers a namespace list with its stored credential, often an
 // admin's, which shows host paths, so forwarding one needs a local admin.
-func TestRemoteNodeProjectListNeedsAdmin(t *testing.T) {
+func TestRemoteNodeNamespaceListNeedsAdmin(t *testing.T) {
 	all := auth.AllWorkspaceAccess()
 	for _, tc := range []struct {
 		user     *auth.User
@@ -361,7 +362,7 @@ func TestRemoteNodeProjectListNeedsAdmin(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"projects":[]}`))
 		})
-		status := serveRemoteNodeRequestWith(t, remote, &config.Config{ProjectsEnabled: true}, tc.user,
+		status := serveRemoteNodeRequestWith(t, remote, &config.Config{NamespacesEnabled: true}, tc.user,
 			http.MethodGet, "/api/v1/projects", "", nil)
 		assert.Equal(t, tc.wantCall, called.Load(), tc.user.Role)
 		if !tc.wantCall {
@@ -370,9 +371,9 @@ func TestRemoteNodeProjectListNeedsAdmin(t *testing.T) {
 	}
 }
 
-// A project delete forwards to a remote node only for an administrator
+// A namespace delete forwards to a remote node only for an administrator
 // on a server that allows DAG writes, as the local delete needs both.
-func TestRemoteNodeProjectDeleteNeedsDAGWrites(t *testing.T) {
+func TestRemoteNodeNamespaceDeleteNeedsDAGWrites(t *testing.T) {
 	admin := &auth.User{Role: auth.RoleAdmin, WorkspaceAccess: auth.AllWorkspaceAccess()}
 	for _, writes := range []bool{false, true} {
 		var called atomic.Bool
@@ -380,7 +381,7 @@ func TestRemoteNodeProjectDeleteNeedsDAGWrites(t *testing.T) {
 			called.Store(true)
 			w.WriteHeader(http.StatusNoContent)
 		})
-		cfg := &config.Config{ProjectsEnabled: true}
+		cfg := &config.Config{NamespacesEnabled: true}
 		cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: writes}
 		status := serveRemoteNodeRequestWith(t, remote, cfg, admin, http.MethodDelete, "/api/v1/projects/ops", "", nil)
 		assert.Equal(t, writes, called.Load(), "DAG writes %t", writes)
@@ -1147,17 +1148,17 @@ func TestIsLogDownload(t *testing.T) {
 	}
 }
 
-// A proxied project delete gets a timeout that covers its wait for every
-// process to release the project.
-func TestIsProjectDelete(t *testing.T) {
-	assert.True(t, isProjectDelete(httptest.NewRequest(http.MethodDelete, "/api/v1/projects/ops", nil), "/api/v1"))
+// A proxied namespace delete gets a timeout that covers its wait for every
+// process to release the namespace.
+func TestIsNamespaceDelete(t *testing.T) {
+	assert.True(t, isNamespaceDelete(httptest.NewRequest(http.MethodDelete, "/api/v1/projects/ops", nil), "/api/v1"))
 	for _, request := range []*http.Request{
 		httptest.NewRequest(http.MethodPatch, "/api/v1/projects/ops", nil),
 		httptest.NewRequest(http.MethodDelete, "/api/v1/projects/", nil),
 		httptest.NewRequest(http.MethodDelete, "/api/v1/projects/ops/other", nil),
 		httptest.NewRequest(http.MethodDelete, "/api/v1/workspaces/ops", nil),
 	} {
-		assert.False(t, isProjectDelete(request, "/api/v1"), request.Method+" "+request.URL.Path)
+		assert.False(t, isNamespaceDelete(request, "/api/v1"), request.Method+" "+request.URL.Path)
 	}
 }
 

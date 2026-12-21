@@ -24,11 +24,11 @@ import (
 	generatedapi "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	frontendauth "github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
-	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
+	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
@@ -145,9 +145,9 @@ func (e externalTestEnv) token(t *testing.T, sub string) string {
 // externalRoute is one strict operation mounted for a test.
 type externalRoute struct {
 	method, pattern, operationID string
-	// takesProject tells that the operation takes the project parameter.
-	takesProject bool
-	// scope, when set, decorates the request context as the project
+	// takesNamespace tells that the operation takes the namespace parameter.
+	takesNamespace bool
+	// scope, when set, decorates the request context as the namespace
 	// dispatch does before the operation runs.
 	scope func(context.Context) context.Context
 	// request is the decoded request object the operation receives.
@@ -168,7 +168,7 @@ func (e externalTestEnv) serve(t *testing.T, route externalRoute, target, sub st
 		called = true
 		return nil, nil
 	}
-	takes := map[string]bool{route.operationID: route.takesProject}
+	takes := map[string]bool{route.operationID: route.takesNamespace}
 	wrapped := e.api.externalAuthorizationMiddleware(takes, route.derived)(handler, route.operationID)
 
 	r := chi.NewRouter()
@@ -197,14 +197,14 @@ func (e externalTestEnv) serve(t *testing.T, route externalRoute, target, sub st
 	return rec.Code, called
 }
 
-func inProject(name string) func(context.Context) context.Context {
+func inNamespace(name string) func(context.Context) context.Context {
 	return func(ctx context.Context) context.Context {
-		return withProjectScope(ctx, projectaccess.Access{Project: project.Project{Name: name}})
+		return withNamespaceScope(ctx, namespaceaccess.Access{Namespace: namespace.Namespace{Name: name}})
 	}
 }
 
 var startRoute = externalRoute{
-	method: http.MethodPost, pattern: "/api/v1/dags/{fileName}/start", operationID: "ExecuteDAG", takesProject: true,
+	method: http.MethodPost, pattern: "/api/v1/dags/{fileName}/start", operationID: "ExecuteDAG", takesNamespace: true,
 	request: generatedapi.ExecuteDAGRequestObject{Body: &generatedapi.ExecuteDAGJSONRequestBody{}},
 }
 
@@ -257,26 +257,26 @@ func TestExternalAuthzTrimsYAMLExtension(t *testing.T) {
 	}
 }
 
-// The project and library scope of a request are part of the workflow
-// resource, so a grant in one project does not reach a workflow of the
-// same name in another project or in the library.
-func TestExternalAuthzWorkflowProject(t *testing.T) {
+// The namespace and library scope of a request are part of the workflow
+// resource, so a grant in one namespace does not reach a workflow of the
+// same name in another namespace or in the library.
+func TestExternalAuthzWorkflowNamespace(t *testing.T) {
 	t.Parallel()
 	env := newExternalTestEnv(t, "alice runs.start workflow:analytics/daily-report")
 
 	inAnalytics := startRoute
-	inAnalytics.scope = inProject("analytics")
+	inAnalytics.scope = inNamespace("analytics")
 	code, _ := env.serve(t, inAnalytics, "/api/v1/dags/daily-report/start", "alice")
 	require.Equal(t, http.StatusOK, code)
 
 	inBilling := startRoute
-	inBilling.scope = inProject("billing")
+	inBilling.scope = inNamespace("billing")
 	code, _ = env.serve(t, inBilling, "/api/v1/dags/daily-report/start", "alice")
 	require.Equal(t, http.StatusForbidden, code)
 
 	library := startRoute
 	library.scope = func(ctx context.Context) context.Context {
-		return context.WithValue(inProject("analytics")(ctx), libraryScopeKey{}, true)
+		return context.WithValue(inNamespace("analytics")(ctx), libraryScopeKey{}, true)
 	}
 	code, _ = env.serve(t, library, "/api/v1/dags/daily-report/start", "alice")
 	require.Equal(t, http.StatusForbidden, code)
@@ -292,7 +292,7 @@ func TestExternalAuthzRunResource(t *testing.T) {
 	t.Parallel()
 	env := newExternalTestEnv(t, "alice runs.stop workflow:default/etl#r-42")
 	route := externalRoute{
-		method: http.MethodPost, pattern: "/api/v1/dag-runs/{name}/{dagRunId}/stop", operationID: "TerminateDAGRun", takesProject: true,
+		method: http.MethodPost, pattern: "/api/v1/dag-runs/{name}/{dagRunId}/stop", operationID: "TerminateDAGRun", takesNamespace: true,
 	}
 
 	code, called := env.serve(t, route, "/api/v1/dag-runs/etl/r-42/stop", "alice")
@@ -338,14 +338,14 @@ func TestExternalAuthzBodyNamedWorkflows(t *testing.T) {
 	)
 
 	create := externalRoute{
-		method: http.MethodPost, pattern: "/api/v1/dags", operationID: "CreateNewDAG", takesProject: true,
+		method: http.MethodPost, pattern: "/api/v1/dags", operationID: "CreateNewDAG", takesNamespace: true,
 		request: generatedapi.CreateNewDAGRequestObject{Body: &generatedapi.CreateNewDAGJSONRequestBody{Name: "draft"}},
 	}
 	code, _ := env.serve(t, create, "/api/v1/dags", "alice")
 	require.Equal(t, http.StatusOK, code)
 
 	rename := externalRoute{
-		method: http.MethodPost, pattern: "/api/v1/dags/{fileName}/rename", operationID: "RenameDAG", takesProject: true,
+		method: http.MethodPost, pattern: "/api/v1/dags/{fileName}/rename", operationID: "RenameDAG", takesNamespace: true,
 		request: generatedapi.RenameDAGRequestObject{Body: &generatedapi.RenameDAGJSONRequestBody{NewFileName: "deploy"}},
 	}
 	code, _ = env.serve(t, rename, "/api/v1/dags/report/rename", "alice")
@@ -368,7 +368,7 @@ func TestExternalAuthzModelChoices(t *testing.T) {
 	)
 	choices := func(dag string) externalRoute {
 		return externalRoute{
-			method: http.MethodGet, pattern: "/api/v1/model-choices", operationID: "ListModelChoices", takesProject: true,
+			method: http.MethodGet, pattern: "/api/v1/model-choices", operationID: "ListModelChoices", takesNamespace: true,
 			request: generatedapi.ListModelChoicesRequestObject{Params: generatedapi.ListModelChoicesParams{Dag: dag}},
 		}
 	}
@@ -386,10 +386,10 @@ func TestExternalAuthzModelChoices(t *testing.T) {
 	}, env.pdp.questions())
 }
 
-// An operation of a project is asked on the project the request addresses;
-// one that takes no project, or searches every project, is asked on the
+// An operation of a namespace is asked on the namespace the request addresses;
+// one that takes no namespace, or searches every namespace, is asked on the
 // server.
-func TestExternalAuthzProjectResource(t *testing.T) {
+func TestExternalAuthzNamespaceResource(t *testing.T) {
 	t.Parallel()
 	env := newExternalTestEnv(t,
 		"alice secrets.read project:analytics",
@@ -397,8 +397,8 @@ func TestExternalAuthzProjectResource(t *testing.T) {
 	)
 
 	secrets := externalRoute{
-		method: http.MethodGet, pattern: "/api/v1/secrets", operationID: "ListSecrets", takesProject: true,
-		scope: inProject("analytics"),
+		method: http.MethodGet, pattern: "/api/v1/secrets", operationID: "ListSecrets", takesNamespace: true,
+		scope: inNamespace("analytics"),
 	}
 	code, _ := env.serve(t, secrets, "/api/v1/secrets", "alice")
 	require.Equal(t, http.StatusOK, code)
@@ -411,11 +411,11 @@ func TestExternalAuthzProjectResource(t *testing.T) {
 	code, _ = env.serve(t, users, "/api/v1/users", "alice")
 	require.Equal(t, http.StatusOK, code)
 
-	env.api.projectRequests = &projectaccess.Checker{}
+	env.api.namespaceRequests = &namespaceaccess.Checker{}
 	feed := externalRoute{
-		method: http.MethodGet, pattern: "/api/v1/dags/search/feed", operationID: "SearchDAGFeed", takesProject: true,
+		method: http.MethodGet, pattern: "/api/v1/dags/search/feed", operationID: "SearchDAGFeed", takesNamespace: true,
 		scope: func(ctx context.Context) context.Context {
-			return context.WithValue(ctx, allProjectsSearchKey{}, true)
+			return context.WithValue(ctx, allNamespacesSearchKey{}, true)
 		},
 	}
 	code, _ = env.serve(t, feed, "/api/v1/dags/search/feed", "alice")
@@ -435,7 +435,7 @@ func TestExternalAuthzProjectResource(t *testing.T) {
 func TestExternalAuthzUnmappedOperation(t *testing.T) {
 	t.Parallel()
 	env := newExternalTestEnv(t, "alice new_things.write project:default")
-	route := externalRoute{method: http.MethodPost, pattern: "/api/v1/new-things", operationID: "NoSuchOperation", takesProject: true}
+	route := externalRoute{method: http.MethodPost, pattern: "/api/v1/new-things", operationID: "NoSuchOperation", takesNamespace: true}
 
 	code, called := env.serve(t, route, "/api/v1/new-things", "alice")
 	require.Equal(t, http.StatusForbidden, code)
@@ -478,7 +478,7 @@ func TestExternalAuthzRemoteNode(t *testing.T) {
 		"alice workflows.list project:default",
 		"alice remote_nodes.use remote_node:edge",
 	)
-	route := externalRoute{method: http.MethodGet, pattern: "/api/v1/dags", operationID: "ListDAGs", takesProject: true}
+	route := externalRoute{method: http.MethodGet, pattern: "/api/v1/dags", operationID: "ListDAGs", takesNamespace: true}
 
 	code, _ := env.serve(t, route, "/api/v1/dags?remoteNode=local", "alice")
 	require.Equal(t, http.StatusOK, code)
@@ -506,22 +506,22 @@ func (e externalTestEnv) openExternalStream(t *testing.T, query, sub string) (in
 	return rec.Code, streamCtx
 }
 
-// A stream is asked about on the project it names, by the project's stored
+// A stream is asked about on the namespace it names, by the namespace's stored
 // name, and a stream forwarded to a remote node on that node.
 func TestExternalStreamAuthorization(t *testing.T) {
 	t.Parallel()
-	registry := projectregistry.New(t.TempDir())
+	registry := namespaceregistry.New(t.TempDir())
 	_, err := registry.EnsureDefault(t.Context())
 	require.NoError(t, err)
-	_, err = registry.Create(t.Context(), project.CreateInput{Name: "analytics"})
+	_, err = registry.Create(t.Context(), namespace.CreateInput{Name: "analytics"})
 	require.NoError(t, err)
 
 	env := newExternalTestEnv(t,
 		"alice stream.read project:analytics",
 		"alice remote_nodes.use remote_node:edge",
 	)
-	env.api.projectRequests = projectaccess.New(registry)
-	env.api.projectAPIs = func(project.Project) (*API, bool) { return env.api, true }
+	env.api.namespaceRequests = namespaceaccess.New(registry)
+	env.api.namespaceAPIs = func(namespace.Namespace) (*API, bool) { return env.api, true }
 
 	code, _ := env.openExternalStream(t, "?project=analytics", "")
 	require.Equal(t, http.StatusUnauthorized, code)
@@ -563,9 +563,9 @@ func TestExternalStreamRecheck(t *testing.T) {
 		"a stream the hook did not admit has nothing to ask again")
 }
 
-// A library workflow's definition is shared by every project, so changing
+// A library workflow's definition is shared by every namespace, so changing
 // it needs a grant on the library workflow itself, not only on the
-// workflow in the project the request addresses.
+// workflow in the namespace the request addresses.
 func TestExternalLibraryWrite(t *testing.T) {
 	t.Parallel()
 	env := newExternalTestEnv(t, "alice workflows.write library_workflow:report")
@@ -573,8 +573,8 @@ func TestExternalLibraryWrite(t *testing.T) {
 	file := filepath.Join(library, "report.yaml")
 	require.NoError(t, os.WriteFile(file, []byte("steps: []\n"), 0o600))
 	env.api.config.Paths.AltDAGsDir = library
-	env.api.projectRequests = &projectaccess.Checker{}
-	env.api.projectAPIs = func(project.Project) (*API, bool) { return env.api, true }
+	env.api.namespaceRequests = &namespaceaccess.Checker{}
+	env.api.namespaceAPIs = func(namespace.Namespace) (*API, bool) { return env.api, true }
 	dag := &ir.DAG{Location: file}
 
 	require.NoError(t, env.api.requireLibraryWrite(asSubject("alice"), "report.yaml", dag))
@@ -640,7 +640,7 @@ func TestExternalOperationsCoverAPI(t *testing.T) {
 	opts, err := (&API{config: cfg}).buildAuthOptions("/api/v1")
 	require.NoError(t, err)
 	isPublic := frontendauth.PublicPathMatcher(opts)
-	takes := newProjectOperations(swagger).takes
+	takes := newNamespaceOperations(swagger).takes
 	derived := derivedExternalChecks(swagger)
 	pathParam := regexp.MustCompile(`\{[^}]+\}`)
 
@@ -669,8 +669,8 @@ func TestExternalOperationsCoverAPI(t *testing.T) {
 					requireRunAsName(t, id)
 				case scopeModelChoicesWorkflow:
 					require.Equalf(t, "ListModelChoices", id, "%s is checked on the workflow of a dag query parameter it lacks", id)
-				case scopeProject, scopeNewWorkflow, scopeRenamedWorkflow, scopeValidatedWorkflow:
-					// These fit any path: they read the project or the body.
+				case scopeNamespace, scopeNewWorkflow, scopeRenamedWorkflow, scopeValidatedWorkflow:
+					// These fit any path: they read the namespace or the body.
 				}
 			}
 		}

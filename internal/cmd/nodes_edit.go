@@ -196,7 +196,7 @@ type localAdder struct {
 	store   inventory.Store
 	target  inventory.Stored
 	node    inventory.Node
-	// nodes are the project's nodes with node added; staged are those with
+	// nodes are the namespace's nodes with node added; staged are those with
 	// the keys of the last test pinned, which add trusts.
 	nodes  []inventory.ResolvedNode
 	staged []inventory.ResolvedNode

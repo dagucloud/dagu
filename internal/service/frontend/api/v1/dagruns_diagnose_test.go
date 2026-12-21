@@ -20,7 +20,7 @@ import (
 
 func TestMCPDiagnoseParallelRun(t *testing.T) {
 	t.Parallel()
-	server, token := setupProjectDAGsServer(t)
+	server, token := setupNamespaceDAGsServer(t)
 	command := test.ForOS(
 		"if [ '${params.branch}' = bad ]; then exit 42; fi",
 		"if ('${params.branch}' -eq 'bad') { exit 42 }",
@@ -66,7 +66,7 @@ steps:
 	}).WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
 
 	const runID = "diagnosis-fixture"
-	paths, err := server.Config.ProjectPaths("infra")
+	paths, err := server.Config.NamespacePaths("infra")
 	require.NoError(t, err)
 	cmd := exec.CommandContext(t.Context(), server.Config.Paths.Executable, "start",
 		"--config", server.Config.Paths.ConfigFileUsed, "--project", "infra", "--run-id", runID,
@@ -79,7 +79,7 @@ steps:
 	require.Equal(t, 1, exitErr.ExitCode(), string(output))
 
 	args := map[string]any{"target": "diagnose", "project": "infra", "name": "diagnosis-root", "dagRunId": runID}
-	viewer := createAPIKey(t, server, token, newProjectAPIKeyRequest("diagnosis-viewer",
+	viewer := createAPIKey(t, server, token, newNamespaceAPIKeyRequest("diagnosis-viewer",
 		api.ProjectGrant{Project: "infra", Role: api.UserRoleViewer}))
 	data := readMCP(t, connectMCP(t, server, viewer.Key), args)["data"].(map[string]any)
 	require.Equal(t, "failed", data["root"].(map[string]any)["statusLabel"], data)
@@ -94,7 +94,7 @@ steps:
 	require.True(t, strings.HasPrefix(logURI, "dagu://runs/diagnosis-root/"+runID+"/sub/"), logURI)
 	require.True(t, strings.HasSuffix(logURI, "/steps/work/logs?project=infra"), logURI)
 
-	outsider := createAPIKey(t, server, token, newProjectAPIKeyRequest("diagnosis-outsider",
+	outsider := createAPIKey(t, server, token, newNamespaceAPIKeyRequest("diagnosis-outsider",
 		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
 	denied, failed := callMCP(t, connectMCP(t, server, outsider.Key), "dagu_read", args)
 	require.True(t, failed, denied)
@@ -127,9 +127,9 @@ func TestMCPDiagnoseLibraryRun(t *testing.T) {
 // reported at the step that calls it.
 func TestMCPDiagnoseActionRun(t *testing.T) {
 	t.Parallel()
-	server, token := setupProjectDAGsServer(t)
+	server, token := setupNamespaceDAGsServer(t)
 	session := connectMCP(t, server, token)
-	paths, err := server.Config.ProjectPaths("infra")
+	paths, err := server.Config.NamespacePaths("infra")
 	require.NoError(t, err)
 
 	for _, tc := range []struct {

@@ -32,7 +32,7 @@ func TestRunMovesJunctionAsLink(t *testing.T) {
 
 	require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
 
-	runs := filepath.Join(cfg.Paths.DataDir, "projects", "default", "runs")
+	runs := filepath.Join(cfg.Paths.DataDir, "namespaces", "default", "runs")
 	assert.FileExists(t, filepath.Join(runs, "etl", "status.jsonl"))
 	assert.FileExists(t, filepath.Join(disk, "etl", "status.jsonl"), "the runs stay where the junction leads")
 	_, err = os.Lstat(cfg.Paths.DAGRunsDir)
@@ -40,7 +40,7 @@ func TestRunMovesJunctionAsLink(t *testing.T) {
 }
 
 // A log directory that is a junction to another volume, and holds the admin
-// logs, keeps the project's logs where the junction leads. Following the
+// logs, keeps the namespace's logs where the junction leads. Following the
 // junction needs more than filepath.EvalSymlinks, which does not.
 func TestRunKeepsSplitJunctionOnItsDisk(t *testing.T) {
 	t.Parallel()
@@ -57,15 +57,15 @@ func TestRunKeepsSplitJunctionOnItsDisk(t *testing.T) {
 
 	require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
 
-	logs := filepath.Join(cfg.Paths.DataDir, "projects", "default", "logs")
+	logs := filepath.Join(cfg.Paths.DataDir, "namespaces", "default", "logs")
 	assert.FileExists(t, filepath.Join(logs, "etl", "run_1.log"))
-	assert.FileExists(t, filepath.Join(disk, ".projects", "default", "etl", "run_1.log"), "the logs stay where the junction leads")
+	assert.FileExists(t, filepath.Join(disk, ".namespaces", "default", "etl", "run_1.log"), "the logs stay where the junction leads")
 	assert.FileExists(t, filepath.Join(cfg.Paths.LogDir, "admin", "audit", "a.jsonl"))
 }
 
 // A workspace whose DAG's runs v2 kept through a junction migrates without
 // the privilege to create symbolic links. The planner takes the junction
-// for one to another volume, so it tries to link the project's directory
+// for one to another volume, so it tries to link the namespace's directory
 // beside it, and copies the runs when it cannot.
 func TestRunMigratesWorkspaceThroughJunction(t *testing.T) {
 	t.Parallel()
@@ -77,7 +77,7 @@ func TestRunMigratesWorkspaceThroughJunction(t *testing.T) {
 	out, err := exec.Command("cmd", "/c", "mklink", "/J", runs, disk).CombinedOutput()
 	require.NoError(t, err, "%s", out)
 	m := newStateMigrator(t, in.cfg)
-	billing := filepath.Join(in.cfg.Paths.DataDir, "projects", "billing")
+	billing := filepath.Join(in.cfg.Paths.DataDir, "namespaces", "billing")
 	m.mover.sameFileSystem = func(_, b string) (bool, error) {
 		return !strings.HasPrefix(strings.ToLower(b), strings.ToLower(billing)), nil
 	}
@@ -85,6 +85,6 @@ func TestRunMigratesWorkspaceThroughJunction(t *testing.T) {
 	require.NoError(t, m.Run(context.Background()))
 
 	assert.FileExists(t, filepath.Join(billing, "runs", "invoices", "dag-runs", "2026", "01", "02", "dag-run_1", "status.jsonl"))
-	assert.FileExists(t, filepath.Join(in.cfg.Paths.DataDir, "projects", "con-2", "runs", "deploy",
+	assert.FileExists(t, filepath.Join(in.cfg.Paths.DataDir, "namespaces", "con-2", "runs", "deploy",
 		"dag-runs", "2026", "01", "02", "dag-run_4", "status.jsonl"))
 }

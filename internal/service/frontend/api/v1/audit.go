@@ -152,11 +152,11 @@ func (a *API) ListAuditLogs(ctx context.Context, request api.ListAuditLogsReques
 		if e.Workspace != "" {
 			entry.Workspace = &e.Workspace
 		}
-		if e.ProjectID != "" {
-			entry.ProjectId = &e.ProjectID
+		if e.NamespaceID != "" {
+			entry.ProjectId = &e.NamespaceID
 		}
-		if e.Project != "" {
-			entry.Project = &e.Project
+		if e.Namespace != "" {
+			entry.Project = &e.Namespace
 		}
 		if e.CredentialID != "" {
 			entry.CredentialId = &e.CredentialID

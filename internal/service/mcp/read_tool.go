@@ -112,17 +112,17 @@ type readInput struct {
 	Cursor       string `json:"cursor,omitempty" jsonschema:"Opaque cursor returned by wiki_search or dag_search."`
 	Limit        int    `json:"limit,omitempty" jsonschema:"Maximum search results to return, from 1 to 50."`
 	URI          string `json:"uri,omitempty" jsonschema:"Resource URI to read directly, for example dagu://reference/authoring."`
-	Project      string `json:"project,omitempty" jsonschema:"Project to read while projects are on. Defaults to default."`
+	Namespace    string `json:"project,omitempty" jsonschema:"Project to read while projects are on. Defaults to default."`
 	Library      bool   `json:"library,omitempty" jsonschema:"Read the library DAGs that run in the project, and their runs there."`
 	// space is the part of the wiki a Wiki target addresses.
 	space wikiSpace
-	// acrossProjects marks a search of every project the caller can see.
-	acrossProjects bool
+	// acrossNamespaces marks a search of every namespace the caller can see.
+	acrossNamespaces bool
 }
 
-// ref returns the project the input addresses.
-func (input readInput) ref() projectRef {
-	return projectRef{name: input.Project, library: input.Library}
+// ref returns the namespace the input addresses.
+func (input readInput) ref() namespaceRef {
+	return namespaceRef{name: input.Namespace, library: input.Library}
 }
 
 // readToolInputSchema returns the read tool's input schema, which lists the
@@ -228,7 +228,7 @@ type readResourcePath struct {
 }
 
 func (svc *Service) readTool(ctx context.Context, req *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
-	input, readErr := parseReadToolInput(req.Params.Arguments, svc.projectsEnabled())
+	input, readErr := parseReadToolInput(req.Params.Arguments, svc.namespacesEnabled())
 	// While connections are off, their targets read as unknown, before
 	// any check of their fields.
 	target := input.Target
@@ -256,9 +256,9 @@ func (svc *Service) readTool(ctx context.Context, req *mcpsdk.CallToolRequest) (
 	return result, nil
 }
 
-// readFailure classifies err, the failure of a read of input in the project
+// readFailure classifies err, the failure of a read of input in the namespace
 // that ctx addresses. A missing DAG carries close names when resolved
-// reports that the project resolved.
+// reports that the namespace resolved.
 func (svc *Service) readFailure(ctx context.Context, input readInput, err error, resolved bool) *readToolError {
 	readErr := classifyReadToolError(input, err)
 	if readErr.Details == nil && isDAGNotFound(err) && resolved && !isSkillReadTarget(input.Target) {
@@ -267,17 +267,17 @@ func (svc *Service) readFailure(ctx context.Context, input readInput, err error,
 	return readErr
 }
 
-// readScope returns ctx addressing the project input reads while projects
-// are on. A search that names no project covers every project the caller
+// readScope returns ctx addressing the namespace input reads while namespaces
+// are on. A search that names no namespace covers every namespace the caller
 // can see.
 func (svc *Service) readScope(ctx context.Context, input readInput) (context.Context, error) {
 	switch {
-	case !svc.projectsEnabled() || !readTargetTakesProject(input.Target):
+	case !svc.namespacesEnabled() || !readTargetTakesNamespace(input.Target):
 		return ctx, nil
-	case input.acrossProjects:
-		return acrossProjects(ctx), nil
+	case input.acrossNamespaces:
+		return acrossNamespaces(ctx), nil
 	default:
-		return svc.inProject(ctx, input.ref())
+		return svc.inNamespace(ctx, input.ref())
 	}
 }
 
@@ -492,7 +492,7 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 		}
 		return nil, nil, err
 	}
-	if !input.acrossProjects {
+	if !input.acrossNamespaces {
 		data = input.ref().scopeData(data)
 	}
 
@@ -501,8 +501,8 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 		"data":       data,
 		"references": defaultReferenceURIs(),
 	}
-	if input.Project != "" {
-		output[fieldProject] = input.Project
+	if input.Namespace != "" {
+		output[fieldNamespace] = input.Namespace
 	}
 	if input.Library {
 		output[fieldLibrary] = true
@@ -564,9 +564,9 @@ func dagProfileData(name string, selection frontendapi.DAGProfileSelection) map[
 	}
 }
 
-// parseReadToolInput parses the read tool's arguments. While projects are
-// on, it takes project and library too.
-func parseReadToolInput(raw json.RawMessage, projects bool) (readInput, *readToolError) {
+// parseReadToolInput parses the read tool's arguments. While namespaces are
+// on, it takes namespace and library too.
+func parseReadToolInput(raw json.RawMessage, namespaces bool) (readInput, *readToolError) {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)
 	}
@@ -581,8 +581,8 @@ func parseReadToolInput(raw json.RawMessage, projects bool) (readInput, *readToo
 	library := false
 	emptyTarget := false
 	for field, value := range fields {
-		projectField := projects && (field == fieldProject || field == fieldLibrary)
-		if !isReadInputField(field) && !projectField {
+		namespaceField := namespaces && (field == fieldNamespace || field == fieldLibrary)
+		if !isReadInputField(field) && !namespaceField {
 			return readInput{}, &readToolError{
 				Code:    readErrorInvalidToolInput,
 				Message: "Unknown field " + field + ".",
@@ -643,7 +643,7 @@ func parseReadToolInput(raw json.RawMessage, projects bool) (readInput, *readToo
 			readFieldSearch,
 			readFieldPrefix,
 			readFieldCursor,
-			fieldProject,
+			fieldNamespace,
 		} {
 			if values[field] != "" {
 				mixed = append(mixed, field)
@@ -668,7 +668,7 @@ func parseReadToolInput(raw json.RawMessage, projects bool) (readInput, *readToo
 		if limit != 0 {
 			return readInput{}, invalidToolInput("URI mode cannot be combined with target-mode fields.", readFieldLimit)
 		}
-		return parseReadResourceURI(values[readFieldURI], projects)
+		return parseReadResourceURI(values[readFieldURI], namespaces)
 	}
 
 	target := canonicalReadTarget(values[readFieldTarget])
@@ -695,10 +695,10 @@ func parseReadToolInput(raw json.RawMessage, projects bool) (readInput, *readToo
 		Prefix:       values[readFieldPrefix],
 		Cursor:       values[readFieldCursor],
 		Limit:        limit,
-		Project:      values[fieldProject],
+		Namespace:    values[fieldNamespace],
 		Library:      library,
 	}
-	if err := validateTargetReadInput(&input, projects); err != nil {
+	if err := validateTargetReadInput(&input, namespaces); err != nil {
 		return readInput{}, err
 	}
 	return input, nil
@@ -742,11 +742,11 @@ func canonicalReadTarget(target string) string {
 }
 
 // parseReadResourceURI parses a resource URI of the read tool. While
-// projects are on, the first segment of a wiki URI names a project, and a
-// DAG or run URI names its project with the project and library query
+// namespaces are on, the first segment of a wiki URI names a namespace, and a
+// DAG or run URI names its namespace with the namespace and library query
 // parameters.
-func parseReadResourceURI(rawURI string, projects bool) (readInput, *readToolError) {
-	if !projects {
+func parseReadResourceURI(rawURI string, namespaces bool) (readInput, *readToolError) {
+	if !namespaces {
 		input, readErr := parseResourceURI(rawURI)
 		if readErr == nil {
 			input.space = wikiSpace{name: input.Workspace}
@@ -759,9 +759,9 @@ func parseReadResourceURI(rawURI string, projects bool) (readInput, *readToolErr
 	}
 	switch resource.host {
 	case readTargetWiki, legacyReadTargetDocs:
-		return parseProjectWikiURI(resource)
+		return parseNamespaceWikiURI(resource)
 	case readTargetDAGs, readTargetRuns:
-		ref, rest, problem := splitProjectQuery(resource.query)
+		ref, rest, problem := splitNamespaceQuery(resource.query)
 		if problem != "" {
 			return readInput{}, invalidResourceURI(rawURI, problem)
 		}
@@ -771,8 +771,8 @@ func parseReadResourceURI(rawURI string, projects bool) (readInput, *readToolErr
 			readErr.URI = rawURI
 			return readInput{}, readErr
 		}
-		input.Project, input.Library = ref.name, ref.library
-		if readErr := validateReadProject(&input); readErr != nil {
+		input.Namespace, input.Library = ref.name, ref.library
+		if readErr := validateReadNamespace(&input); readErr != nil {
 			readErr.Code, readErr.URI, readErr.Field = readErrorInvalidResourceURI, rawURI, ""
 			return readInput{}, readErr
 		}
@@ -783,10 +783,10 @@ func parseReadResourceURI(rawURI string, projects bool) (readInput, *readToolErr
 	}
 }
 
-// parseProjectWikiURI parses a wiki URI while projects are on:
-// dagu://wiki and dagu://wiki/{project} list a project's pages, the default
-// project's for the first, and dagu://wiki/{project}/{path} reads a page.
-func parseProjectWikiURI(resource readResourcePath) (readInput, *readToolError) {
+// parseNamespaceWikiURI parses a wiki URI while namespaces are on:
+// dagu://wiki and dagu://wiki/{namespace} list a namespace's pages, the default
+// namespace's for the first, and dagu://wiki/{namespace}/{path} reads a page.
+func parseNamespaceWikiURI(resource readResourcePath) (readInput, *readToolError) {
 	rawURI := resource.rawURI
 	switch len(resource.segments) {
 	case 0, 1:
@@ -795,9 +795,9 @@ func parseProjectWikiURI(resource readResourcePath) (readInput, *readToolError) 
 		}
 		input := readInput{Target: readTargetWiki, Query: resource.query}
 		if len(resource.segments) == 1 {
-			input.Project = resource.segments[0]
+			input.Namespace = resource.segments[0]
 		}
-		input.space = wikiSpace{name: input.ref().projectName(), project: true}
+		input.space = wikiSpace{name: input.ref().namespaceName(), namespace: true}
 		input.URI = uriWithQuery(input.space.collectionURI(), resource.query)
 		if len(resource.segments) == 0 {
 			input.URI = uriWithQuery(readResourceWikiCollectionURI, resource.query)
@@ -808,9 +808,9 @@ func parseProjectWikiURI(resource readResourcePath) (readInput, *readToolError) 
 			return readInput{}, invalidResourceURI(rawURI, "Wiki page resources do not support query parameters.")
 		}
 		input := readInput{
-			Target:  readTargetWikiPage,
-			Project: resource.segments[0],
-			Path:    resource.segments[1],
+			Target:    readTargetWikiPage,
+			Namespace: resource.segments[0],
+			Path:      resource.segments[1],
 		}
 		if err := validateTargetReadInput(&input, true); err != nil {
 			err.Code = readErrorInvalidResourceURI
@@ -824,7 +824,7 @@ func parseProjectWikiURI(resource readResourcePath) (readInput, *readToolError) 
 	}
 }
 
-// parseResourceURI parses a resource URI as it reads while projects are
+// parseResourceURI parses a resource URI as it reads while namespaces are
 // off.
 func parseResourceURI(rawURI string) (readInput, *readToolError) {
 	resource, readErr := parseReadResourcePath(rawURI)
@@ -1039,9 +1039,9 @@ func parseReadResourcePath(rawURI string) (readResourcePath, *readToolError) {
 	}, nil
 }
 
-// readTargetTakesProject reports whether a read target addresses one
-// project's data while projects are on, as its REST path takes project.
-func readTargetTakesProject(target string) bool {
+// readTargetTakesNamespace reports whether a read target addresses one
+// namespace's data while namespaces are on, as its REST path takes namespace.
+func readTargetTakesNamespace(target string) bool {
 	switch target {
 	case readTargetReferences, readTargetReference, readTargetWorkbook, readTargetUpgrade:
 		return false
@@ -1064,7 +1064,7 @@ func readTargetTakesLibrary(target string) bool {
 }
 
 // readTargetAddressesDAG reports whether a read target reads one DAG, whose
-// not-found error names the projects that have it.
+// not-found error names the namespaces that have it.
 func readTargetAddressesDAG(target string) bool {
 	return target == readTargetDAG || target == readTargetDAGSpec || target == readTargetDAGProfile
 }
@@ -1073,17 +1073,17 @@ func isWikiReadTarget(target string) bool {
 	return target == readTargetWiki || target == readTargetWikiPage || target == readTargetWikiSearch
 }
 
-// validateReadProject checks the project fields of input while projects
-// are on, and selects the wiki space and the search of every project.
-func validateReadProject(input *readInput) *readToolError {
+// validateReadNamespace checks the namespace fields of input while namespaces
+// are on, and selects the wiki space and the search of every namespace.
+func validateReadNamespace(input *readInput) *readToolError {
 	refuse := func(field, message string) *readToolError {
 		return &readToolError{Code: readErrorInvalidToolInput, Message: message, Target: input.Target, Field: field}
 	}
-	if input.Project != "" && !readTargetTakesProject(input.Target) {
-		return refuse(fieldProject, projectFieldHint(fieldProject, "target "+input.Target))
+	if input.Namespace != "" && !readTargetTakesNamespace(input.Target) {
+		return refuse(fieldNamespace, namespaceFieldHint(fieldNamespace, "target "+input.Target))
 	}
 	if input.Library && !readTargetTakesLibrary(input.Target) {
-		return refuse(fieldLibrary, projectFieldHint(fieldLibrary, "target "+input.Target))
+		return refuse(fieldLibrary, namespaceFieldHint(fieldLibrary, "target "+input.Target))
 	}
 	switch {
 	case isWikiReadTarget(input.Target):
@@ -1091,16 +1091,16 @@ func validateReadProject(input *readInput) *readToolError {
 			return refuse(readFieldWorkspace, "The workspace field does not apply to Wiki targets while projects are on: name the project with project, "+
 				"and give a page of a v2 workspace by its path in the default project's Wiki, such as ops/runbook.")
 		}
-		input.space = wikiSpace{name: input.ref().projectName(), project: true}
-		if input.Target == readTargetWikiSearch && input.Project == "" {
-			input.space.name, input.acrossProjects = "", true
+		input.space = wikiSpace{name: input.ref().namespaceName(), namespace: true}
+		if input.Target == readTargetWikiSearch && input.Namespace == "" {
+			input.space.name, input.acrossNamespaces = "", true
 		}
 	case input.Target == readTargetDAGSearch:
 		if input.Workspace != "" {
 			return refuse(readFieldWorkspace, "The workspace field does not apply to dag_search while projects are on: name the project with project, "+
 				"or omit it to search every project you can see.")
 		}
-		input.acrossProjects = input.Project == "" && !input.Library
+		input.acrossNamespaces = input.Namespace == "" && !input.Library
 	case input.Target == readTargetConnections || input.Target == readTargetConnection:
 		if input.Workspace != "" {
 			return refuse(readFieldWorkspace, "The workspace field does not apply to connections while projects are on: a project owns its connections, so name it with project.")
@@ -1111,7 +1111,7 @@ func validateReadProject(input *readInput) *readToolError {
 
 // wikiCollectionURIOf returns the URI of the Wiki collection input lists.
 func (input readInput) wikiCollectionURIOf() string {
-	if input.space.project {
+	if input.space.namespace {
 		return input.space.collectionURI()
 	}
 	return wikiCollectionURI(input.Workspace)
@@ -1119,25 +1119,25 @@ func (input readInput) wikiCollectionURIOf() string {
 
 // wikiPageURIOf returns the URI of the Wiki page at path of input's space.
 func (input readInput) wikiPageURIOf(path string) string {
-	if input.space.project {
+	if input.space.namespace {
 		return input.space.pageURI(input.space.name, path)
 	}
 	return wikiPageURI(input.Workspace, path)
 }
 
 // validateTargetReadInput checks the fields of input for its target and
-// fills in their defaults. While projects are on, it checks the project
+// fills in their defaults. While namespaces are on, it checks the namespace
 // fields too.
-func validateTargetReadInput(input *readInput, projects bool) *readToolError {
-	if projects {
-		if err := validateReadProject(input); err != nil {
+func validateTargetReadInput(input *readInput, namespaces bool) *readToolError {
+	if namespaces {
+		if err := validateReadNamespace(input); err != nil {
 			return err
 		}
 	}
-	if err := validateTargetFields(input, projects); err != nil {
+	if err := validateTargetFields(input, namespaces); err != nil {
 		return err
 	}
-	if projects {
+	if namespaces {
 		input.URI = input.ref().scopeURI(input.URI)
 	} else {
 		input.space = wikiSpace{name: input.Workspace}
@@ -1145,7 +1145,7 @@ func validateTargetReadInput(input *readInput, projects bool) *readToolError {
 	return nil
 }
 
-func validateTargetFields(input *readInput, projects bool) *readToolError {
+func validateTargetFields(input *readInput, namespaces bool) *readToolError {
 	stepTarget := input.Target == readTargetStepLog || input.Target == readTargetForeachItems || input.Target == readTargetForeachItem
 	if input.StepName != "" && !stepTarget {
 		return invalidTargetField(input.Target, readFieldStepName)
@@ -1252,7 +1252,7 @@ func validateTargetFields(input *readInput, projects bool) *readToolError {
 		if input.Query != "" {
 			return invalidTargetField(input.Target, readFieldQuery)
 		}
-		if input.Workspace == "" && !projects {
+		if input.Workspace == "" && !namespaces {
 			input.Workspace = "all"
 		}
 		if input.Search == "" {
@@ -1265,7 +1265,7 @@ func validateTargetFields(input *readInput, projects bool) *readToolError {
 		if input.DAGRunID != "" {
 			return invalidTargetField(input.Target, readFieldDAGRunID)
 		}
-		if input.Workspace == "" && !projects {
+		if input.Workspace == "" && !namespaces {
 			input.Workspace = "all"
 		}
 		if input.Prefix != "" {
@@ -1340,7 +1340,7 @@ func validateTargetFields(input *readInput, projects bool) *readToolError {
 		if input.Query != "" {
 			return invalidTargetField(input.Target, readFieldQuery)
 		}
-		if input.Workspace == "" && !projects {
+		if input.Workspace == "" && !namespaces {
 			return missingTargetField(input.Target, readFieldWorkspace)
 		}
 		if input.Workspace == "all" {
@@ -1363,7 +1363,7 @@ func validateTargetFields(input *readInput, projects bool) *readToolError {
 		if input.Query != "" {
 			return invalidTargetField(input.Target, readFieldQuery)
 		}
-		if input.Workspace == "" && !projects {
+		if input.Workspace == "" && !namespaces {
 			input.Workspace = "all"
 		}
 		if input.Search == "" {

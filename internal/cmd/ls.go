@@ -155,7 +155,7 @@ func lsNextRunProjection(ctx *Context) func(*ir.DAG, time.Time) time.Time {
 		state = nil
 	}
 
-	projectNextRun := scheduler.NewNextRunProjection(ctx.Config.Core.Location, state)
+	namespaceNextRun := scheduler.NewNextRunProjection(ctx.Config.Core.Location, state)
 
 	// A pause only reaches the persisted projection on the scheduler's next
 	// tick, so report no next run as soon as the pause is recorded.
@@ -167,7 +167,7 @@ func lsNextRunProjection(ctx *Context) func(*ir.DAG, time.Time) time.Time {
 			return func(*ir.DAG, time.Time) time.Time { return time.Time{} }
 		}
 	}
-	return projectNextRun
+	return namespaceNextRun
 }
 
 func sortLsRowsByLastRun(rows []lsRow, reverse bool) {

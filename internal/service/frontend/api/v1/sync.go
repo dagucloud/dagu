@@ -62,10 +62,10 @@ func (a *API) requireSyncService() error {
 }
 
 // requireSyncRead allows reading git sync's status and settings: to anyone
-// with a role in the project a request addresses, and otherwise to a user
+// with a role in the namespace a request addresses, and otherwise to a user
 // who can see every workspace.
 func (a *API) requireSyncRead(ctx context.Context) error {
-	if _, ok := projectScopeFrom(ctx); ok {
+	if _, ok := namespaceScopeFrom(ctx); ok {
 		return nil
 	}
 	if a.authService == nil {
@@ -82,9 +82,9 @@ func (a *API) requireSyncRead(ctx context.Context) error {
 }
 
 // requireSyncWrite allows pulls and pushes to whoever may edit the DAGs of
-// the project a request addresses, and otherwise of every workspace.
+// the namespace a request addresses, and otherwise of every workspace.
 func (a *API) requireSyncWrite(ctx context.Context) error {
-	if _, ok := projectScopeFrom(ctx); ok {
+	if _, ok := namespaceScopeFrom(ctx); ok {
 		return a.requireDAGWriteForWorkspace(ctx, "")
 	}
 	if err := a.requireDAGWrite(ctx); err != nil {
@@ -219,7 +219,7 @@ func (a *API) SyncPublishAll(ctx context.Context, req api.SyncPublishAllRequestO
 	result, err := a.syncService.PublishAll(ctx, message, itemIDs)
 	if err != nil {
 		if apiErr, ok := errors.AsType[*Error](err); ok {
-			// A project's git sync answers with its own error.
+			// A namespace's git sync answers with its own error.
 			return nil, apiErr
 		}
 		if gitsync.IsNotEnabled(err) {
@@ -362,7 +362,7 @@ func (a *API) GetSyncItemDiff(ctx context.Context, req api.GetSyncItemDiffReques
 // syncConfigUpdates makes each settings update read, change, and save the
 // settings in one step, so two updates at once never undo each other's
 // change, such as a new token. It spans every API of the server, as a
-// project's API is built again while an update may run on the old one.
+// namespace's API is built again while an update may run on the old one.
 var syncConfigUpdates sync.Mutex
 
 // maxAutoSyncIntervalSeconds is the longest auto-sync interval, one year.

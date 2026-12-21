@@ -4,6 +4,7 @@
 package ssh
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -42,7 +43,7 @@ func TestNodeConnectionWithOverrides(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			cfg, err := node.configWith(tc.with)
+			cfg, err := node.configWith(tc.with, "")
 			require.NoError(t, err)
 			require.Equal(t, tc.user, cfg.User)
 			require.Equal(t, "127.0.0.1", cfg.Host)
@@ -53,6 +54,35 @@ func TestNodeConnectionWithOverrides(t *testing.T) {
 	}
 	require.Equal(t, []string{"-e"}, node.cfg.ShellArgs, "the node's own arguments are unchanged")
 
-	_, err := node.configWith(map[string]any{"known_host_file": "/tmp/known_hosts"})
+	_, err := node.configWith(map[string]any{"known_host_file": "/tmp/known_hosts"}, "")
 	require.ErrorContains(t, err, "with.known_host_file does not apply to a node")
+}
+
+// A relative key under a step's with names a file under the step working
+// directory. An empty with.key keeps the node's key as the inventory sets it.
+func TestNodeConnectionRelativeKey(t *testing.T) {
+	t.Parallel()
+
+	workDir := t.TempDir()
+	node := &nodeConnection{cfg: sshconn.Config{
+		Host:    "127.0.0.1",
+		SSHAuth: ir.SSHAuth{Key: filepath.Join("keys", "node_key")},
+	}}
+
+	for _, tc := range []struct {
+		name string
+		key  string
+		want string
+	}{
+		{name: "StepKey", key: filepath.Join("keys", "step_key"), want: filepath.Join(workDir, "keys", "step_key")},
+		{name: "NodeKey", key: "", want: filepath.Join("keys", "node_key")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg, err := node.configWith(map[string]any{"key": tc.key}, workDir)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, cfg.Key)
+		})
+	}
 }

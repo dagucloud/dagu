@@ -20,11 +20,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
@@ -56,12 +56,12 @@ This process runs continuously in the foreground until terminated.
 	)
 }
 
-var schedulerFlags = []commandLineFlag{dagsFlag, projectsDirFlag}
+var schedulerFlags = []commandLineFlag{dagsFlag, namespacesDirFlag, legacyNamespacesDirFlag}
 
-// newScheduler builds the scheduler of every project: the default one from
-// the command's stores and deps, and, while projects are on, each other
-// project that projects holds from its own stores.
-func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfile.ProjectStoreCache) (*scheduler.Scheduler, error) {
+// newScheduler builds the scheduler of every namespace: the default one from
+// the command's stores and deps, and, while namespaces are on, each other
+// namespace that namespaces holds from its own stores.
+func newScheduler(ctx *Context, deps scheduler.Dependencies, namespaces *persisfile.NamespaceStoreCache) (*scheduler.Scheduler, error) {
 	if deps.DAGSettingsStore == nil {
 		return nil, errors.New("DAG settings store is not configured")
 	}
@@ -78,11 +78,11 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 		ctx.Config,
 		runtime.WithLatestStatusAllHistory(),
 	)
-	// While projects are on, the entry readers of every project share one
-	// file watcher, so the number of projects does not count against the
+	// While namespaces are on, the entry readers of every namespace share one
+	// file watcher, so the number of namespaces does not count against the
 	// host's limit on inotify instances.
 	var watchers *filenotify.Shared
-	if projects != nil {
+	if namespaces != nil {
 		watchers = filenotify.NewShared(newFileWatcher)
 	}
 	if deps.EntryReader == nil {
@@ -102,42 +102,42 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 	deps.PeriodStore = ctx.Persistence.PeriodStore
 	deps.BackfillStore = ctx.Persistence.BackfillStore
 	deps.WatchStore = ctx.Persistence.WatchStateStore
-	deps.DAGRunLeaseStore = ownLeases(ctx.Persistence.DAGRunLeaseStore, dispatch.ProjectScope{})
+	deps.DAGRunLeaseStore = ownLeases(ctx.Persistence.DAGRunLeaseStore, dispatch.NamespaceScope{})
 	deps.LeaseReleases = ctx.Persistence.LeaseReleases
 	deps.DispatchTaskStore = ctx.Persistence.DispatchTaskStore
 	deps.WorkerHeartbeatStore = ctx.Persistence.WorkerHeartbeatStore
 	deps.LicenseManager = ctx.LicenseManager
-	deps.LibraryDAGRunRepository, deps.LibraryProcRepository = ctx.projectStores.LibraryRuns()
-	if projects != nil {
+	deps.LibraryDAGRunRepository, deps.LibraryProcRepository = ctx.namespaceStores.LibraryRuns()
+	if namespaces != nil {
 		deps.LibraryDAG = libraryDAG(ctx)
 	}
 	if inventories := ctx.serviceInventoryStore(); inventories != nil {
-		deps.Nodes = inventory.NewProjectNodes(inventories, ctx.runtimeWorkerNodeStore())
+		deps.Nodes = inventory.NewNamespaceNodes(inventories, ctx.runtimeWorkerNodeStore())
 	}
 	addPublicWebhooks(ctx, &deps)
-	if projects != nil {
-		deps.Projects = projects
+	if namespaces != nil {
+		deps.Namespaces = namespaces
 		deps.ServerQueues = ctx.serverStores.QueueStore
 		// Every unit shares the process's notification broker, so the
 		// process keeps one cache of the notification connection's tokens.
 		notificationConnections := deps.NotificationConnections
-		deps.OpenProject = func(c context.Context, p project.Project, stores *persisfile.ProjectStores) (scheduler.Dependencies, error) {
+		deps.OpenNamespace = func(c context.Context, p namespace.Namespace, stores *persisfile.NamespaceStores) (scheduler.Dependencies, error) {
 			unit, err := unitDependencies(ctx.WithContext(c), p, stores, watchers)
 			unit.NotificationConnections = notificationConnections
 			return unit, err
 		}
-		deps.InPlace = projectregistry.New(ctx.Config.Paths.DataDir).InPlace(ctx.Config.Paths.ProjectsDir)
+		deps.InPlace = namespaceregistry.New(ctx.Config.Paths.DataDir).InPlace(ctx.Config.Paths.NamespacesDir)
 	}
 	return scheduler.New(ctx.Config, deps)
 }
 
 // unitDependencies returns the dependencies of the scheduler unit of
-// project p, from its stores and the stores every project shares. The
+// namespace p, from its stores and the stores every namespace shares. The
 // unit's webhooks go into the relay the scheduler holds. Its runs on
 // workers go to the coordinator as p's, and it sees the leases of p's runs
 // alone.
-func unitDependencies(ctx *Context, p project.Project, stores *persisfile.ProjectStores, watchers *filenotify.Shared) (scheduler.Dependencies, error) {
-	deps, err := schedulerfile.NewDependencies(ctx, ctx.Config, ctx.serverStores, stores.ProjectSettings,
+func unitDependencies(ctx *Context, p namespace.Namespace, stores *persisfile.NamespaceStores, watchers *filenotify.Shared) (scheduler.Dependencies, error) {
+	deps, err := schedulerfile.NewDependencies(ctx, ctx.Config, ctx.serverStores, stores.NamespaceSettings,
 		unitEventDedupeBytes(ctx))
 	if err != nil {
 		return scheduler.Dependencies{}, err
@@ -156,7 +156,7 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 	}
 	deps.EntryReader = newEntryReader(ctx, stores.Paths.DAGsDir, stores.DAGRepository,
 		baseConfig, workspaceDir, stores.DAGChangeMarkerPath(), watchers, readerOpts...)
-	managerOpts, err := projectManagerOptions(ctx.Config, p)
+	managerOpts, err := namespaceManagerOptions(ctx.Config, p)
 	if err != nil {
 		return scheduler.Dependencies{}, err
 	}
@@ -166,11 +166,11 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 	deps.DAGRunRepository = stores.DAGRunRepository
 	deps.QueueStore = stores.QueueStore
 	deps.ProcRepository = stores.ProcRepository
-	scope := dispatch.ProjectScope{ID: p.ID}
-	deps.CoordinatorClient = coordinator.InProject(coordinatorClient, scope)
+	scope := dispatch.NamespaceScope{ID: p.ID}
+	deps.CoordinatorClient = coordinator.InNamespace(coordinatorClient, scope)
 	deps.SchedulerStateStore = stores.SchedulerStateStore
 	deps.SchedulerPauseStore = server.SchedulerPauseStore
-	deps.RestartBackoffStore = server.RestartBackoffStore.ForProject(p.ID)
+	deps.RestartBackoffStore = server.RestartBackoffStore.ForNamespace(p.ID)
 	deps.PeriodStore = stores.PeriodStore
 	deps.BackfillStore = stores.BackfillStore
 	deps.WatchStore = stores.WatchStateStore
@@ -180,16 +180,16 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 	deps.DAGRunLeaseStore = ownLeases(server.DAGRunLeaseStore, scope)
 	deps.DispatchTaskStore = server.DispatchTaskStore
 	deps.WorkerHeartbeatStore = server.WorkerHeartbeatStore
-	// A queued run bound to a worker node is checked against the project's
+	// A queued run bound to a worker node is checked against the namespace's
 	// nodes when it is dispatched (Spec 089).
 	if inventories, err := stores.CachedInventoryStore(); err != nil {
 		logger.Warn(ctx, "Node inventory is unavailable", tag.Error(err))
 	} else {
-		deps.Nodes = inventory.NewProjectNodes(inventories, ctx.runtimeWorkerNodeStore())
+		deps.Nodes = inventory.NewNamespaceNodes(inventories, ctx.runtimeWorkerNodeStore())
 	}
 	if ctx.Config.Server.Auth.Mode == config.AuthModeBuiltin {
 		deps.Webhooks = &openingWebhooks{open: func() (publicwebhook.Webhooks, error) {
-			webhooks, _, err := schedulerfile.NewPublicWebhookStores(server, stores.ProjectSettings)
+			webhooks, _, err := schedulerfile.NewPublicWebhookStores(server, stores.NamespaceSettings)
 			return webhooks, err
 		}}
 	}
@@ -206,9 +206,9 @@ func libraryDAG(ctx *Context) func(context.Context, string) (bool, error) {
 	}
 }
 
-// openingWebhooks opens a project's webhook store when first read, and
+// openingWebhooks opens a namespace's webhook store when first read, and
 // again at each read until it opens, so a store that fails to open for a
-// while reads as unreadable rather than as a project with no webhooks.
+// while reads as unreadable rather than as a namespace with no webhooks.
 type openingWebhooks struct {
 	open func() (publicwebhook.Webhooks, error)
 
@@ -245,48 +245,48 @@ func (w *openingWebhooks) GetByID(ctx context.Context, id string) (*auth.Webhook
 	return store.GetByID(ctx, id)
 }
 
-// projectLeases shows a scheduler the leases of its own project's runs
-// alone. Every project's runs on workers share the lease store, and a DAG
-// of one project may share its name and queue with another project's, so a
-// live run of another project must not hold back a restart or fill a queue.
-type projectLeases struct {
+// namespaceLeases shows a scheduler the leases of its own namespace's runs
+// alone. Every namespace's runs on workers share the lease store, and a DAG
+// of one namespace may share its name and queue with another namespace's, so a
+// live run of another namespace must not hold back a restart or fill a queue.
+type namespaceLeases struct {
 	dispatch.DAGRunLeaseStore
-	scope dispatch.ProjectScope
+	scope dispatch.NamespaceScope
 }
 
 // ownLeases returns leases showing only the leases of scope's runs, or nil
 // when there is no lease store.
-func ownLeases(leases dispatch.DAGRunLeaseStore, scope dispatch.ProjectScope) dispatch.DAGRunLeaseStore {
+func ownLeases(leases dispatch.DAGRunLeaseStore, scope dispatch.NamespaceScope) dispatch.DAGRunLeaseStore {
 	if leases == nil {
 		return nil
 	}
-	return projectLeases{DAGRunLeaseStore: leases, scope: scope}
+	return namespaceLeases{DAGRunLeaseStore: leases, scope: scope}
 }
 
-func (l projectLeases) ListAll(ctx context.Context) ([]dispatch.DAGRunLease, error) {
+func (l namespaceLeases) ListAll(ctx context.Context) ([]dispatch.DAGRunLease, error) {
 	return l.own(l.DAGRunLeaseStore.ListAll(ctx))
 }
 
-func (l projectLeases) ListByQueue(ctx context.Context, queueName string) ([]dispatch.DAGRunLease, error) {
+func (l namespaceLeases) ListByQueue(ctx context.Context, queueName string) ([]dispatch.DAGRunLease, error) {
 	return l.own(l.DAGRunLeaseStore.ListByQueue(ctx, queueName))
 }
 
-func (l projectLeases) own(leases []dispatch.DAGRunLease, err error) ([]dispatch.DAGRunLease, error) {
+func (l namespaceLeases) own(leases []dispatch.DAGRunLease, err error) ([]dispatch.DAGRunLease, error) {
 	if err != nil {
 		return nil, err
 	}
 	own := make([]dispatch.DAGRunLease, 0, len(leases))
 	for _, lease := range leases {
-		if lease.Project == l.scope {
+		if lease.Namespace == l.scope {
 			own = append(own, lease)
 		}
 	}
 	return own, nil
 }
 
-// unitEventDedupeShare is the part of a project's event dedupe budget that
-// the event collector of each unit keeps: a unit's project holds a share of
-// the server's events, and the size does not depend on how many projects
+// unitEventDedupeShare is the part of a namespace's event dedupe budget that
+// the event collector of each unit keeps: a unit's namespace holds a share of
+// the server's events, and the size does not depend on how many namespaces
 // there are or the order they arrive in.
 const unitEventDedupeShare = 64
 
@@ -378,9 +378,9 @@ func runScheduler(ctx *Context, _ []string) error {
 
 	ctx.Context = ctx.withRunRegistry(ctx.Context)
 	schedulerCtx := ctx.WithEventSource(eventstore.SourceServiceScheduler)
-	projects := ctx.newProjectStoreCache()
-	startBrowserReaper(schedulerCtx, ctx.Config.Paths.DataDir, runRepositoryOf(ctx.Persistence.DAGRunRepository, projects))
-	scheduler, err := newScheduler(schedulerCtx, deps, projects)
+	namespaces := ctx.newNamespaceStoreCache()
+	startBrowserReaper(schedulerCtx, ctx.Config.Paths.DataDir, runRepositoryOf(ctx.Persistence.DAGRunRepository, namespaces))
+	scheduler, err := newScheduler(schedulerCtx, deps, namespaces)
 	if err != nil {
 		return fmt.Errorf("failed to initialize scheduler: %w", err)
 	}
@@ -389,7 +389,7 @@ func runScheduler(ctx *Context, _ []string) error {
 
 	followCtx, stopFollowing := context.WithCancel(schedulerCtx)
 	defer stopFollowing()
-	runProjectStores(followCtx, projects)
+	runNamespaceStores(followCtx, namespaces)
 
 	if err := scheduler.Start(schedulerCtx); err != nil {
 		return fmt.Errorf("failed to start scheduler in directory %s: %w",

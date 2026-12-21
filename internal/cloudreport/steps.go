@@ -204,9 +204,9 @@ type readSteps struct {
 // stepReader reads the steps of the runs in progress, reusing a read for
 // activeStepsEvery.
 type stepReader struct {
-	// runs returns what reads the runs of the project with the given ID, ""
-	// while projects are off, or nil when none does.
-	runs func(projectID string) RunFinder
+	// runs returns what reads the runs of the namespace with the given ID, ""
+	// while namespaces are off, or nil when none does.
+	runs func(namespaceID string) RunFinder
 	// read holds the last read of each run listed, by the run as listed, so
 	// a run whose status changed is read again.
 	read map[activeRun]readSteps
@@ -222,7 +222,7 @@ func (s *stepReader) entries(ctx context.Context, runs []activeRun, now time.Tim
 	budget := maxActiveStepsBytes
 	for i, run := range runs {
 		entries[i] = activeEntry{activeRun: run}
-		finder := s.runs(run.Project.ID)
+		finder := s.runs(run.Namespace.ID)
 		if finder == nil {
 			continue
 		}

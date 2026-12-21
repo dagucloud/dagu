@@ -17,7 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 )
 
-// InventoryStore is the part of a project's node inventories that a pull
+// InventoryStore is the part of a namespace's node inventories that a pull
 // changes to match the repository's inventory file.
 type InventoryStore interface {
 	List(ctx context.Context) ([]inventory.Stored, error)

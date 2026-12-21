@@ -41,10 +41,10 @@ func TestRestoreSnapshotSMTP(t *testing.T) {
 	assert.Equal(t, dag.YamlData, restored.YamlData)
 }
 
-// A retry in a project made from a v2 workspace, which has no base.yaml of
+// A retry in a namespace made from a v2 workspace, which has no base.yaml of
 // its own, keeps the mail settings of v2's base configs, the workspace's
 // over paths.base_config.
-func TestRestoreMigratedProjectSMTP(t *testing.T) {
+func TestRestoreMigratedNamespaceSMTP(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()

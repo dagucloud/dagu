@@ -351,9 +351,9 @@ type CreateUserInput struct {
 	Password        string
 	Role            auth.Role
 	WorkspaceAccess *auth.WorkspaceAccess
-	// ProjectGrants give roles in single projects. With them, workspace
+	// NamespaceGrants give roles in single namespaces. With them, workspace
 	// access limited to no workspace leaves the user no server-wide role.
-	ProjectGrants []auth.ProjectGrant
+	NamespaceGrants []auth.NamespaceGrant
 }
 
 // CreateUser creates a new user.
@@ -365,7 +365,7 @@ func (s *Service) CreateUser(ctx context.Context, input CreateUserInput) (*auth.
 	if !input.Role.Valid() {
 		return nil, fmt.Errorf("invalid role: %s", input.Role)
 	}
-	if err := auth.ValidateAccess(input.Role, input.WorkspaceAccess, input.ProjectGrants); err != nil {
+	if err := auth.ValidateAccess(input.Role, input.WorkspaceAccess, input.NamespaceGrants); err != nil {
 		return nil, err
 	}
 
@@ -376,7 +376,7 @@ func (s *Service) CreateUser(ctx context.Context, input CreateUserInput) (*auth.
 
 	user := auth.NewUser(input.Username, string(passwordHash), input.Role)
 	user.WorkspaceAccess = auth.CloneWorkspaceAccess(input.WorkspaceAccess)
-	user.ProjectGrants = slices.Clone(input.ProjectGrants)
+	user.NamespaceGrants = slices.Clone(input.NamespaceGrants)
 	if err := s.store.Create(ctx, user); err != nil {
 		return nil, err
 	}
@@ -402,10 +402,10 @@ type UpdateUserInput struct {
 	Username        *string
 	Role            *auth.Role
 	WorkspaceAccess *auth.WorkspaceAccess
-	// ProjectGrants, when non-nil, replaces the user's project grants.
-	ProjectGrants *[]auth.ProjectGrant
-	Password      *string
-	IsDisabled    *bool
+	// NamespaceGrants, when non-nil, replaces the user's namespace grants.
+	NamespaceGrants *[]auth.NamespaceGrant
+	Password        *string
+	IsDisabled      *bool
 }
 
 // UpdateUser updates an existing user. It returns [ErrLastAdmin] when the
@@ -457,15 +457,15 @@ func (s *Service) updateUser(ctx context.Context, id string, input UpdateUserInp
 		effectiveWorkspaceAccess = patch.WorkspaceAccess
 	}
 
-	effectiveProjectGrants := user.ProjectGrants
-	if input.ProjectGrants != nil {
-		grants := slices.Clone(*input.ProjectGrants)
-		patch.ProjectGrants = &grants
-		effectiveProjectGrants = grants
+	effectiveNamespaceGrants := user.NamespaceGrants
+	if input.NamespaceGrants != nil {
+		grants := slices.Clone(*input.NamespaceGrants)
+		patch.NamespaceGrants = &grants
+		effectiveNamespaceGrants = grants
 	}
 
-	if input.Role != nil || input.WorkspaceAccess != nil || input.ProjectGrants != nil {
-		if err := auth.ValidateAccess(effectiveRole, effectiveWorkspaceAccess, effectiveProjectGrants); err != nil {
+	if input.Role != nil || input.WorkspaceAccess != nil || input.NamespaceGrants != nil {
+		if err := auth.ValidateAccess(effectiveRole, effectiveWorkspaceAccess, effectiveNamespaceGrants); err != nil {
 			return nil, err
 		}
 	}
@@ -644,9 +644,9 @@ type CreateAPIKeyInput struct {
 	AttributionClass   auth.APIKeyAttributionClass
 	OwnerUserID        string
 	ServiceAccountName string
-	// ProjectGrants limit the key to projects. With them, workspace access
+	// NamespaceGrants limit the key to namespaces. With them, workspace access
 	// limited to no workspace leaves the key no server-wide role.
-	ProjectGrants []auth.ProjectGrant
+	NamespaceGrants []auth.NamespaceGrant
 	// ExpiresAt, when set, is the time from which the key fails. It must be
 	// in the future.
 	ExpiresAt *time.Time
@@ -674,7 +674,7 @@ func (s *Service) CreateAPIKey(ctx context.Context, input CreateAPIKeyInput, cre
 	if !input.Role.Valid() {
 		return nil, fmt.Errorf("invalid role: %s", input.Role)
 	}
-	if err := auth.ValidateAccess(input.Role, input.WorkspaceAccess, input.ProjectGrants); err != nil {
+	if err := auth.ValidateAccess(input.Role, input.WorkspaceAccess, input.NamespaceGrants); err != nil {
 		return nil, err
 	}
 
@@ -699,7 +699,7 @@ func (s *Service) CreateAPIKey(ctx context.Context, input CreateAPIKeyInput, cre
 	apiKey.KeyDigest = keyParts.keyDigest
 	apiKey.ExpiresAt = expiresAt
 	apiKey.WorkspaceAccess = auth.CloneWorkspaceAccess(input.WorkspaceAccess)
-	apiKey.ProjectGrants = slices.Clone(input.ProjectGrants)
+	apiKey.NamespaceGrants = slices.Clone(input.NamespaceGrants)
 	if err := s.applyAPIKeyCreateMetadata(ctx, apiKey, input); err != nil {
 		return nil, err
 	}
@@ -838,8 +838,8 @@ type UpdateAPIKeyInput struct {
 	AttributionClass   *auth.APIKeyAttributionClass
 	OwnerUserID        *string
 	ServiceAccountName *string
-	// ProjectGrants, when non-nil, replaces the key's project grants.
-	ProjectGrants *[]auth.ProjectGrant
+	// NamespaceGrants, when non-nil, replaces the key's namespace grants.
+	NamespaceGrants *[]auth.NamespaceGrant
 	// ExpiresAt, when non-nil, replaces the key's expiry. Any time is
 	// accepted; a past one expires the key at once.
 	ExpiresAt *time.Time
@@ -915,8 +915,8 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKe
 	if input.OwnerUserID != nil {
 		apiKey.OwnerUserID = *input.OwnerUserID
 	}
-	if input.ProjectGrants != nil {
-		apiKey.ProjectGrants = slices.Clone(*input.ProjectGrants)
+	if input.NamespaceGrants != nil {
+		apiKey.NamespaceGrants = slices.Clone(*input.NamespaceGrants)
 	}
 	if input.ClearExpiresAt {
 		apiKey.ExpiresAt = nil
@@ -930,7 +930,7 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKe
 		return nil, err
 	}
 
-	if err := auth.ValidateAccess(apiKey.Role, apiKey.WorkspaceAccess, apiKey.ProjectGrants); err != nil {
+	if err := auth.ValidateAccess(apiKey.Role, apiKey.WorkspaceAccess, apiKey.NamespaceGrants); err != nil {
 		return nil, err
 	}
 
@@ -940,7 +940,7 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKe
 	// key keeps a copy for older releases.
 	var restoreAccount func() error
 	if account != nil && (input.Role != nil || input.WorkspaceAccess != nil ||
-		input.ProjectGrants != nil || input.ServiceAccountName != nil) {
+		input.NamespaceGrants != nil || input.ServiceAccountName != nil) {
 		input.Check = s.refuseSharedAccountChange(ctx, input.Check)
 		previous, err := s.updateServiceAccount(ctx, account, apiKey, input)
 		if err != nil {
@@ -1176,7 +1176,7 @@ func (s *Service) applyAPIKeyOwner(ctx context.Context, key *auth.APIKey) error 
 		return ErrInvalidAPIKey
 	}
 	access := auth.OwnerCappedAccess(key, owner)
-	key.Role, key.WorkspaceAccess, key.ProjectGrants = access.Role, access.WorkspaceAccess, access.ProjectGrants
+	key.Role, key.WorkspaceAccess, key.NamespaceGrants = access.Role, access.WorkspaceAccess, access.NamespaceGrants
 	return nil
 }
 
@@ -1620,7 +1620,7 @@ func (s *Service) ValidateWebhookToken(ctx context.Context, dagName, token strin
 
 // AuthorizeWebhookRequestInput contains the credentials and signed content for a webhook request.
 type AuthorizeWebhookRequestInput struct {
-	// Webhooks holds the webhooks of the project the request reaches; nil
+	// Webhooks holds the webhooks of the namespace the request reaches; nil
 	// means the service's own store.
 	Webhooks    auth.WebhookStore
 	DAGName     string

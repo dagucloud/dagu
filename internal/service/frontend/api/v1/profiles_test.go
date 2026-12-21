@@ -615,16 +615,16 @@ steps:
 }
 
 // The default profile that workspace ops names applies to a started run of
-// a DAG labelled with ops only while projects are off.
-func TestRuntimeProfilesAPI_WorkspaceDefaultProfileNeedsProjectsOff(t *testing.T) {
+// a DAG labelled with ops only while namespaces are off.
+func TestRuntimeProfilesAPI_WorkspaceDefaultProfileNeedsNamespacesOff(t *testing.T) {
 	t.Parallel()
 
-	for projectsOn, want := range map[bool]string{false: "prod", true: ""} {
-		t.Run(fmt.Sprintf("ProjectsOn=%t", projectsOn), func(t *testing.T) {
+	for namespacesOn, want := range map[bool]string{false: "prod", true: ""} {
+		t.Run(fmt.Sprintf("ProjectsOn=%t", namespacesOn), func(t *testing.T) {
 			t.Parallel()
 
 			server := testhelper.SetupServer(t, testhelper.WithConfigMutator(func(cfg *config.Config) {
-				cfg.ProjectsEnabled = projectsOn
+				cfg.NamespacesEnabled = namespacesOn
 			}))
 			server.Client().Post("/api/v1/workspaces", apigen.CreateWorkspaceJSONRequestBody{Name: "ops"}).
 				ExpectStatus(http.StatusCreated).Send(t)

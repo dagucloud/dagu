@@ -28,11 +28,11 @@ const runPathsDAG = "etl"
 var runPathsStartedAt = time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 
 // runPathsFixture is a v2 install and the state directory its default
-// project uses once projects are on.
+// namespace uses once namespaces are on.
 type runPathsFixture struct {
-	runsDir string
-	project runpath.Dirs
-	legacy  runpath.Dirs
+	runsDir   string
+	namespace runpath.Dirs
+	legacy    runpath.Dirs
 	// outside is a log file a DAG placed outside every directory above.
 	outside string
 }
@@ -40,12 +40,12 @@ type runPathsFixture struct {
 func newRunPathsFixture(t *testing.T) runPathsFixture {
 	t.Helper()
 	home := t.TempDir()
-	state := filepath.Join(home, "data", "projects", "default")
+	state := filepath.Join(home, "data", "namespaces", "default")
 	return runPathsFixture{
-		runsDir: filepath.Join(home, "data", "dag-runs"),
-		project: runpath.Dirs{Log: filepath.Join(state, "logs"), Artifact: filepath.Join(state, "artifacts")},
-		legacy:  runpath.Dirs{Log: filepath.Join(home, "logs"), Artifact: filepath.Join(home, "data", "artifacts")},
-		outside: filepath.Join(t.TempDir(), "custom", "load.out"),
+		runsDir:   filepath.Join(home, "data", "dag-runs"),
+		namespace: runpath.Dirs{Log: filepath.Join(state, "logs"), Artifact: filepath.Join(state, "artifacts")},
+		legacy:    runpath.Dirs{Log: filepath.Join(home, "logs"), Artifact: filepath.Join(home, "data", "artifacts")},
+		outside:   filepath.Join(t.TempDir(), "custom", "load.out"),
 	}
 }
 
@@ -123,8 +123,8 @@ func TestRunPathsStoredRelative(t *testing.T) {
 	t.Parallel()
 
 	f := newRunPathsFixture(t)
-	repo := f.repository(runpath.New(f.project, f.project, true), f.project.Artifact)
-	status := f.status(f.project, "run-1")
+	repo := f.repository(runpath.New(f.namespace, f.namespace, true), f.namespace.Artifact)
+	status := f.status(f.namespace, "run-1")
 
 	writeRun(t, repo, status)
 
@@ -140,13 +140,13 @@ func TestRunPathsStoredRelative(t *testing.T) {
 	assert.Equal(t, "./etl/dag-run_run-1/on_exit.log", stored.OnExit.Stdout)
 
 	assertRunPaths(t, status, readRun(t, repo, "run-1"))
-	assert.Equal(t, filepath.Join(f.project.Log, "etl", "dag-run_run-1", "extract.out"), status.Nodes[0].Stdout,
+	assert.Equal(t, filepath.Join(f.namespace.Log, "etl", "dag-run_run-1", "extract.out"), status.Nodes[0].Stdout,
 		"the status written is left as it is")
 }
 
-// With projects off, a record is the one an install without projects
+// With namespaces off, a record is the one an install without namespaces
 // writes, so an older binary reads it.
-func TestRunPathsStoredAsGivenWithProjectsOff(t *testing.T) {
+func TestRunPathsStoredAsGivenWithNamespacesOff(t *testing.T) {
 	t.Parallel()
 
 	v2 := newRunPathsFixture(t)
@@ -164,8 +164,8 @@ func TestRunPathsStoredAsGivenWithProjectsOff(t *testing.T) {
 	assert.Equal(t, string(want), string(got))
 }
 
-// A record written before projects maps its paths under the v2 directories
-// to the project's, and is not rewritten.
+// A record written before namespaces maps its paths under the v2 directories
+// to the namespace's, and is not rewritten.
 func TestRunPathsReadV2Record(t *testing.T) {
 	t.Parallel()
 
@@ -175,8 +175,8 @@ func TestRunPathsReadV2Record(t *testing.T) {
 	before, err := os.ReadFile(statusFile)
 	require.NoError(t, err)
 
-	repo := f.repository(runpath.New(f.project, f.legacy, true), f.project.Artifact)
-	assertRunPaths(t, f.status(f.project, "run-1"), readRun(t, repo, "run-1"))
+	repo := f.repository(runpath.New(f.namespace, f.legacy, true), f.namespace.Artifact)
+	assertRunPaths(t, f.status(f.namespace, "run-1"), readRun(t, repo, "run-1"))
 
 	after, err := os.ReadFile(statusFile)
 	require.NoError(t, err)
@@ -187,8 +187,8 @@ func TestRunPathsRemoveRun(t *testing.T) {
 	t.Parallel()
 
 	f := newRunPathsFixture(t)
-	repo := f.repository(runpath.New(f.project, f.project, true), f.project.Artifact)
-	status := f.status(f.project, "run-1")
+	repo := f.repository(runpath.New(f.namespace, f.namespace, true), f.namespace.Artifact)
+	status := f.status(f.namespace, "run-1")
 	files := []string{status.Log, status.Nodes[0].Stdout, status.Nodes[0].Stderr, filepath.Join(status.ArchiveDir, "report.csv")}
 	for _, file := range files {
 		require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o750))
@@ -211,10 +211,10 @@ func TestRunPathsListing(t *testing.T) {
 	t.Parallel()
 
 	f := newRunPathsFixture(t)
-	repo := f.repository(runpath.New(f.project, f.project, true), f.project.Artifact)
-	want := f.status(f.project, "run-0")
+	repo := f.repository(runpath.New(f.namespace, f.namespace, true), f.namespace.Artifact)
+	want := f.status(f.namespace, "run-0")
 	for i := range dagrunindex.MinRunsForIndex {
-		writeRun(t, repo, f.status(f.project, fmt.Sprintf("run-%d", i)))
+		writeRun(t, repo, f.status(f.namespace, fmt.Sprintf("run-%d", i)))
 	}
 
 	opts := persis.DAGRunListOptions{AllHistory: true, DAGRunID: "run-0", Limit: 20}
@@ -237,14 +237,14 @@ func TestRunPathsArtifactIndexRecord(t *testing.T) {
 	t.Parallel()
 
 	f := newRunPathsFixture(t)
-	repo := f.repository(runpath.New(f.project, f.project, true), f.project.Artifact)
-	status := f.status(f.project, "run-1")
+	repo := f.repository(runpath.New(f.namespace, f.namespace, true), f.namespace.Artifact)
+	status := f.status(f.namespace, "run-1")
 	require.NoError(t, os.MkdirAll(status.ArchiveDir, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(status.ArchiveDir, "report.csv"), []byte("x"), 0o600))
 
 	writeRun(t, repo, status)
 
-	metaPath, ok := artifactpath.MetaPath(f.project.Artifact, status.ArchiveDir)
+	metaPath, ok := artifactpath.MetaPath(f.namespace.Artifact, status.ArchiveDir)
 	require.True(t, ok)
 	record, err := artifact.ReadRecord(metaPath)
 	require.NoError(t, err)

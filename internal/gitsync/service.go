@@ -410,7 +410,7 @@ func (s *serviceImpl) holdExcluded() (release func()) {
 	}
 	s.excludedNow, s.excludedErr = s.excluded(s.cfg)
 	if s.excludedErr != nil {
-		s.excludedErr = fmt.Errorf("cannot tell which paths projects sync: %w", s.excludedErr)
+		s.excludedErr = fmt.Errorf("cannot tell which paths namespaces sync: %w", s.excludedErr)
 		s.excludedNow = nil
 	}
 	return func() { s.excludedNow, s.excludedErr = nil, nil }
@@ -1624,7 +1624,7 @@ func (s *serviceImpl) reconcile(ctx context.Context, state *State) bool {
 	}
 
 	for dagID, dagState := range state.Items {
-		// The item's file name counts too: a project may sync a directory
+		// The item's file name counts too: a namespace may sync a directory
 		// named like it, such as ops.yaml/.
 		if s.isRepoPathExcluded(path.Join(synced, dagID+s.syncItemFileExtension(dagID, dagState))) {
 			// Another sync owns the item now. Its file stays as it is,

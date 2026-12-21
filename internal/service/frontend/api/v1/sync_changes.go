@@ -46,7 +46,7 @@ type SyncItemRef struct {
 	// for one file of it, by the file's path.
 	Name string
 	// Workspace is the Wiki workspace of a page, as the Wiki API takes it,
-	// while projects are off.
+	// while namespaces are off.
 	Workspace string
 	// Tree selects every item under Name.
 	Tree bool
@@ -107,7 +107,7 @@ func (a *API) SyncItemRevisionsData(ctx context.Context, ids []string) ([]gitsyn
 	return a.syncService.Items(ctx, selectors)
 }
 
-// SyncStatusData returns the git sync status of the project that ctx
+// SyncStatusData returns the git sync status of the namespace that ctx
 // addresses, with its repository as git sync displays it.
 func (a *API) SyncStatusData(ctx context.Context) (*gitsync.OverallStatus, error) {
 	if err := a.requireSyncAccess(ctx, a.requireSyncRead, extauthz.ActionSyncRead); err != nil {
@@ -242,7 +242,7 @@ func (a *API) pullSync(ctx context.Context) (*gitsync.SyncResult, error) {
 
 // requireSyncAccess runs check, the role check of the REST operations of
 // git sync, then asks the external authorization policy for each of actions
-// on the project ctx addresses, as its middleware asks of those operations.
+// on the namespace ctx addresses, as its middleware asks of those operations.
 // The methods that call it are outside REST, where that middleware asks
 // only for the surface, such as mcp.use. Their writes return item content
 // or revisions, so they ask for sync.read as well, as the role check of a
@@ -255,7 +255,7 @@ func (a *API) requireSyncAccess(ctx context.Context, check func(context.Context)
 	if !ok {
 		return nil
 	}
-	resource := extauthz.ProjectResource(externalProjectName(ctx))
+	resource := extauthz.NamespaceResource(externalNamespaceName(ctx))
 	for _, action := range actions {
 		if err := a.externalAuthz.Check(ctx, subject, action, resource); err != nil {
 			return externalCheckError(err)

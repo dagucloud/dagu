@@ -56,6 +56,7 @@ const operations = [
   'GET /connections/{name}/tools',
   'POST /connections/{name}/tools/{tool}/call',
   'GET /dag-list-activity',
+  'GET /dag-list-missed-slots',
   'GET /dag-run-activity',
   'GET /dag-run-changes',
   'GET /dag-run-notices',

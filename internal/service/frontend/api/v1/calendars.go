@@ -20,10 +20,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/pagination"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/project"
-	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
+	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	openapitypes "github.com/oapi-codegen/runtime/types"
 )
@@ -384,8 +384,8 @@ type calendarUse struct {
 // calendarDAG is a DAG that calendar usage counts.
 type calendarDAG struct {
 	persis.DAGListItem
-	// project names the DAG's project while projects are on.
-	project string
+	// namespace names the DAG's namespace while namespaces are on.
+	namespace string
 	// visible reports whether the caller can see the DAG.
 	visible bool
 }
@@ -428,12 +428,12 @@ func (a *API) calendarUsage(ctx context.Context, summaries []spec.CalendarSummar
 }
 
 // calendarDAGs returns the DAGs the caller can see, or every DAG when every
-// is set, each marked whether the caller can see it. The default project's
-// DAGs include those of the extra search directories. While projects are
-// on, calendars are server-wide, so the DAGs of every project count, read
-// through each project's DAG index.
+// is set, each marked whether the caller can see it. The default namespace's
+// DAGs include those of the extra search directories. While namespaces are
+// on, calendars are server-wide, so the DAGs of every namespace count, read
+// through each namespace's DAG index.
 func (a *API) calendarDAGs(ctx context.Context, every bool) ([]calendarDAG, error) {
-	if a.projectRequests == nil || a.projectDAGs == nil {
+	if a.namespaceRequests == nil || a.namespaceDAGs == nil {
 		filter := a.workspaceFilterForContext(ctx)
 		items, err := listCalendarDAGs(ctx, a.dagRepository, true)
 		if err != nil {
@@ -449,26 +449,26 @@ func (a *API) calendarDAGs(ctx context.Context, every bool) ([]calendarDAG, erro
 		return dags, nil
 	}
 
-	user, err := a.projectCaller(ctx)
+	user, err := a.namespaceCaller(ctx)
 	if err != nil {
 		return nil, err
 	}
-	visible, err := a.projectRequests.List(ctx, user)
+	visible, err := a.namespaceRequests.List(ctx, user)
 	if err != nil {
 		return nil, err
 	}
-	projects := visible
+	namespaces := visible
 	if every {
-		if projects, err = a.projectRequests.List(ctx, &auth.User{Role: auth.RoleAdmin}); err != nil {
+		if namespaces, err = a.namespaceRequests.List(ctx, &auth.User{Role: auth.RoleAdmin}); err != nil {
 			return nil, err
 		}
 	}
 	var dags []calendarDAG
-	for _, access := range projects {
-		p := access.Project
-		repo, ok := a.projectDAGs(p)
+	for _, access := range namespaces {
+		p := access.Namespace
+		repo, ok := a.namespaceDAGs(p)
 		if !ok {
-			// A count for display leaves out a project whose stores are
+			// A count for display leaves out a namespace whose stores are
 			// not open, but a delete cannot tell that its DAGs do not use
 			// the calendar.
 			if !every {
@@ -480,15 +480,15 @@ func (a *API) calendarDAGs(ctx context.Context, every bool) ([]calendarDAG, erro
 				Message:    fmt.Sprintf("project %s: its DAGs cannot be read yet; retry in a few seconds", p.Name),
 			}
 		}
-		isDefault := strings.EqualFold(p.Name, project.DefaultName)
+		isDefault := strings.EqualFold(p.Name, namespace.DefaultName)
 		items, err := listCalendarDAGs(ctx, repo, isDefault)
-		// A missing project, whose DAG directory is gone, has no DAGs.
+		// A missing namespace, whose DAG directory is gone, has no DAGs.
 		if err != nil && (isDefault || !errors.Is(err, fs.ErrNotExist)) {
 			return nil, fmt.Errorf("project %s: %w", p.Name, err)
 		}
-		seen := slices.ContainsFunc(visible, func(v projectaccess.Access) bool { return v.Project.ID == p.ID })
+		seen := slices.ContainsFunc(visible, func(v namespaceaccess.Access) bool { return v.Namespace.ID == p.ID })
 		for _, item := range items {
-			dags = append(dags, calendarDAG{DAGListItem: item, project: p.Name, visible: seen})
+			dags = append(dags, calendarDAG{DAGListItem: item, namespace: p.Name, visible: seen})
 		}
 	}
 	return dags, nil
@@ -524,11 +524,11 @@ func (u calendarUsage) dependents(name string) []string {
 	return dependents
 }
 
-// users returns the DAGs that use calendar name, sorted by project and file
+// users returns the DAGs that use calendar name, sorted by namespace and file
 // name. A DAG that uses it only through an including calendar names that
 // calendar as via.
 func (u calendarUsage) users(name string) []calendarUser {
-	type dagKey struct{ project, id string }
+	type dagKey struct{ namespace, id string }
 	seen := map[dagKey]bool{}
 	var users []calendarUser
 	add := func(calendar, via string) {
@@ -537,7 +537,7 @@ func (u calendarUsage) users(name string) []calendarUser {
 			return
 		}
 		for _, dag := range use.dags {
-			key := dagKey{dag.project, dag.ID}
+			key := dagKey{dag.namespace, dag.ID}
 			if seen[key] {
 				continue
 			}
@@ -550,7 +550,7 @@ func (u calendarUsage) users(name string) []calendarUser {
 		add(dependent, dependent)
 	}
 	slices.SortFunc(users, func(a, b calendarUser) int {
-		return cmp.Or(strings.Compare(a.project, b.project), strings.Compare(a.ID, b.ID))
+		return cmp.Or(strings.Compare(a.namespace, b.namespace), strings.Compare(a.ID, b.ID))
 	})
 	return users
 }
@@ -559,8 +559,8 @@ func toAPICalendarUsers(users []calendarUser) []api.CalendarUser {
 	out := make([]api.CalendarUser, 0, len(users))
 	for _, user := range users {
 		item := api.CalendarUser{FileName: user.ID, Name: user.Name}
-		if user.project != "" {
-			item.Project = ptrOf(user.project)
+		if user.namespace != "" {
+			item.Project = ptrOf(user.namespace)
 		} else if ws := dagWorkspaceName(user.DAG); ws != "" {
 			item.Workspace = ptrOf(ws)
 		}
@@ -588,8 +588,8 @@ func (u calendarUsage) inUse(name string) string {
 				hidden++
 				continue
 			}
-			if user.project != "" {
-				names = append(names, fmt.Sprintf("%s (project %s)", user.ID, user.project))
+			if user.namespace != "" {
+				names = append(names, fmt.Sprintf("%s (project %s)", user.ID, user.namespace))
 			} else {
 				names = append(names, user.ID)
 			}

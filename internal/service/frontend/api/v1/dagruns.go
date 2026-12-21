@@ -4266,7 +4266,7 @@ func (a *API) enqueuePreparedDAGRun(
 }
 
 // runQueue is where a run is queued: the stores and directories of the
-// project it runs in.
+// namespace it runs in.
 type runQueue struct {
 	runs        *persis.DAGRunRepository
 	queue       queue.QueueStore
@@ -4288,7 +4288,7 @@ func (a *API) defaultRunQueue() runQueue {
 	}
 }
 
-// enqueuePreparedDAGRunIn is enqueuePreparedDAGRun for the project whose
+// enqueuePreparedDAGRunIn is enqueuePreparedDAGRun for the namespace whose
 // queue is target.
 func (a *API) enqueuePreparedDAGRunIn(
 	ctx context.Context,

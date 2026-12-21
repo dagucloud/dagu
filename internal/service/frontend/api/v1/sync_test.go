@@ -428,9 +428,9 @@ func TestSyncPublishAll_Validation(t *testing.T) {
 		assert.Contains(t, apiErr.Message, "not tracked")
 	})
 
-	// A project's git sync that is off answers with its own message, and is
+	// A namespace's git sync that is off answers with its own message, and is
 	// also gitsync.ErrNotEnabled.
-	t.Run("keeps a project's answer for its git sync being off", func(t *testing.T) {
+	t.Run("keeps a namespace's answer for its git sync being off", func(t *testing.T) {
 		t.Parallel()
 
 		off := &Error{Code: apigen.ErrorCodeInternalError, Message: "git sync is off for project ops", HTTPStatus: http.StatusServiceUnavailable}

@@ -278,8 +278,8 @@ func runSelectedSteps(ctx *Context, dag *ir.DAG, dagRunID, params string, opts r
 		NoReuse:          opts.noReuse,
 		ScheduleTime:     opts.scheduleTime,
 		ScheduleWindow:   opts.scheduleWindow,
-		LogBaseDir:       ctx.projectPaths().LogDir,
-		ArtifactBaseDir:  ctx.projectPaths().ArtifactDir,
+		LogBaseDir:       ctx.namespacePaths().LogDir,
+		ArtifactBaseDir:  ctx.namespacePaths().ArtifactDir,
 	}
 
 	placement, err := placeRun(ctx, dag, nil, "")

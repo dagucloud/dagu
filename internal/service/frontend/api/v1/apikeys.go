@@ -68,13 +68,13 @@ func (a *API) CreateAPIKey(ctx context.Context, request api.CreateAPIKeyRequestO
 			HTTPStatus: http.StatusBadRequest,
 		}
 	}
-	var projectGrants []auth.ProjectGrant
-	if manager.projectsOn && request.Body.ProjectGrants != nil {
-		if projectGrants, err = manager.projectGrants(*request.Body.ProjectGrants); err != nil {
+	var namespaceGrants []auth.NamespaceGrant
+	if manager.namespacesOn && request.Body.ProjectGrants != nil {
+		if namespaceGrants, err = manager.namespaceGrants(*request.Body.ProjectGrants); err != nil {
 			return nil, err
 		}
 	}
-	workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, role, request.Body.WorkspaceAccess, len(projectGrants) > 0)
+	workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, role, request.Body.WorkspaceAccess, len(namespaceGrants) > 0)
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +98,7 @@ func (a *API) CreateAPIKey(ctx context.Context, request api.CreateAPIKeyRequestO
 	}
 	if !manager.manages(&auth.APIKey{
 		WorkspaceAccess:  workspaceAccess,
-		ProjectGrants:    projectGrants,
+		NamespaceGrants:  namespaceGrants,
 		AttributionClass: attributionClass,
 		OwnerUserID:      valueOf(request.Body.OwnerUserId),
 	}) {
@@ -107,7 +107,7 @@ func (a *API) CreateAPIKey(ctx context.Context, request api.CreateAPIKeyRequestO
 
 	a.apiKeyWriteMu.Lock()
 	defer a.apiKeyWriteMu.Unlock()
-	if err := a.refuseGrantsOnDeleting(ctx, projectGrants); err != nil {
+	if err := a.refuseGrantsOnDeleting(ctx, namespaceGrants); err != nil {
 		return nil, err
 	}
 
@@ -120,12 +120,12 @@ func (a *API) CreateAPIKey(ctx context.Context, request api.CreateAPIKeyRequestO
 		AttributionClass:   attributionClass,
 		OwnerUserID:        valueOf(request.Body.OwnerUserId),
 		ServiceAccountName: valueOf(request.Body.ServiceAccountName),
-		ProjectGrants:      projectGrants,
+		NamespaceGrants:    namespaceGrants,
 		ExpiresAt:          request.Body.ExpiresAt,
-		// A delete from another process, which marks the project before it
+		// A delete from another process, which marks the namespace before it
 		// removes its grants, may have removed them since the check above,
-		// so a key that would keep a grant on such a project is not kept.
-		Admit: func(ctx context.Context) error { return a.refuseGrantsOnDeleting(ctx, projectGrants) },
+		// so a key that would keep a grant on such a namespace is not kept.
+		Admit: func(ctx context.Context) error { return a.refuseGrantsOnDeleting(ctx, namespaceGrants) },
 	}, currentUser.ID)
 	if err != nil {
 		return nil, apiKeyError(err)
@@ -138,8 +138,8 @@ func (a *API) CreateAPIKey(ctx context.Context, request api.CreateAPIKeyRequestO
 	createDetails["role"] = string(result.APIKey.Role)
 	createDetails["allowed_surfaces"] = auth.APIKeySurfaceStrings(result.APIKey.AllowedSurfaces)
 	createDetails["attribution_class"] = string(result.APIKey.AttributionClass)
-	if len(projectGrants) > 0 {
-		createDetails["project_grants"] = projectGrants
+	if len(namespaceGrants) > 0 {
+		createDetails["project_grants"] = namespaceGrants
 	}
 	if result.APIKey.ExpiresAt != nil {
 		createDetails["expires_at"] = result.APIKey.ExpiresAt
@@ -192,13 +192,13 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 		}
 	}
 
-	// While projects are on, the key's current grants decide who may change
+	// While namespaces are on, the key's current grants decide who may change
 	// it and how its workspace access is checked. The lock keeps the key as
 	// read here until the update writes it.
 	a.apiKeyWriteMu.Lock()
 	defer a.apiKeyWriteMu.Unlock()
 	var currentKey *auth.APIKey
-	if manager.projectsOn {
+	if manager.namespacesOn {
 		if currentKey, err = a.managedAPIKey(ctx, manager, request.KeyId); err != nil {
 			return nil, err
 		}
@@ -222,16 +222,16 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 		}
 		input.Role = &role
 	}
-	if manager.projectsOn && request.Body.ProjectGrants != nil {
-		projectGrants, err := manager.projectGrants(*request.Body.ProjectGrants)
+	if manager.namespacesOn && request.Body.ProjectGrants != nil {
+		namespaceGrants, err := manager.namespaceGrants(*request.Body.ProjectGrants)
 		if err != nil {
 			return nil, err
 		}
-		if err := a.refuseGrantsOnDeleting(ctx, projectGrants); err != nil {
+		if err := a.refuseGrantsOnDeleting(ctx, namespaceGrants); err != nil {
 			return nil, err
 		}
-		keepFallback(projectGrants, currentKey.ProjectGrants)
-		input.ProjectGrants = &projectGrants
+		keepFallback(namespaceGrants, currentKey.NamespaceGrants)
+		input.NamespaceGrants = &namespaceGrants
 	}
 	if request.Body.WorkspaceAccess != nil {
 		var roleForAccess auth.Role
@@ -245,11 +245,11 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 			}
 			roleForAccess = currentKey.Role
 		}
-		hasProjectGrants := currentKey != nil && len(currentKey.ProjectGrants) > 0
-		if input.ProjectGrants != nil {
-			hasProjectGrants = len(*input.ProjectGrants) > 0
+		hasNamespaceGrants := currentKey != nil && len(currentKey.NamespaceGrants) > 0
+		if input.NamespaceGrants != nil {
+			hasNamespaceGrants = len(*input.NamespaceGrants) > 0
 		}
-		workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, roleForAccess, request.Body.WorkspaceAccess, hasProjectGrants)
+		workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, roleForAccess, request.Body.WorkspaceAccess, hasNamespaceGrants)
 		if err != nil {
 			return nil, err
 		}
@@ -278,8 +278,8 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 		if input.WorkspaceAccess != nil {
 			updated.WorkspaceAccess = input.WorkspaceAccess
 		}
-		if input.ProjectGrants != nil {
-			updated.ProjectGrants = *input.ProjectGrants
+		if input.NamespaceGrants != nil {
+			updated.NamespaceGrants = *input.NamespaceGrants
 		}
 		if input.AttributionClass != nil {
 			updated.AttributionClass = *input.AttributionClass
@@ -325,8 +325,8 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 	if input.OwnerUserID != nil {
 		updateDetails["owner_user_id"] = *input.OwnerUserID
 	}
-	if input.ProjectGrants != nil {
-		updateDetails["project_grants"] = *input.ProjectGrants
+	if input.NamespaceGrants != nil {
+		updateDetails["project_grants"] = *input.NamespaceGrants
 	}
 	auditExpiryChange(updateDetails, input, key)
 	a.logAudit(ctx, audit.CategoryAPIKey, "api_key_update", updateDetails)
@@ -420,8 +420,8 @@ func apiKeyError(err error) error {
 		}
 	case errors.Is(err, auth.ErrInvalidWorkspaceAccess):
 		return badWorkspaceAccessError(err.Error())
-	case errors.Is(err, auth.ErrInvalidProjectGrant):
-		return badProjectGrantError(err.Error())
+	case errors.Is(err, auth.ErrInvalidNamespaceGrant):
+		return badNamespaceGrantError(err.Error())
 	case errors.Is(err, auth.ErrInvalidAPIKeySurface):
 		return invalidAPIKeySurfaceError()
 	case errors.Is(err, auth.ErrInvalidAPIKeyAttribution):

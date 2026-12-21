@@ -10,7 +10,7 @@ import (
 
 // App is an OAuth client registration that several connections share, or,
 // for ProviderModel, a shared key: one model API key that connections in
-// several projects use.
+// several namespaces use.
 type App struct {
 	ID       string
 	Name     string
@@ -53,7 +53,7 @@ type App struct {
 	// of a replaced key changes nothing.
 	Generation int64
 	// SharedWithAll is set only for ProviderModel: the key is shared with
-	// every project, also with each project created later.
+	// every namespace, also with each namespace created later.
 	SharedWithAll bool
 
 	Status       AppStatus

@@ -15,7 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
@@ -23,14 +23,14 @@ import (
 // stepItems are the report's items that the steps of the DAG files of a
 // plan give.
 type stepItems struct {
-	// skills are the skills that a DAG of a migrated project names and its
-	// project lacks.
+	// skills are the skills that a DAG of a migrated namespace names and its
+	// namespace lacks.
 	skills []string
-	// crossProject are the calls whose target lands in another project.
-	crossProject []string
+	// crossNamespace are the calls whose target lands in another namespace.
+	crossNamespace []string
 	// variable are the calls whose target contains a variable.
 	variable []string
-	// library are the library DAGs that a DAG of another project than the
+	// library are the library DAGs that a DAG of another namespace than the
 	// one whose base config they read on v2 calls, with those callers.
 	library []string
 }
@@ -91,48 +91,48 @@ type stepReader struct {
 	// byStem and byPath find the DAGs of the plan by file name without its
 	// extension and by path.
 	byStem, byPath map[string]scannedDAG
-	// callers holds, by library file, each caller whose project's base
+	// callers holds, by library file, each caller whose namespace's base
 	// config the library DAG now reads in place of the one it read on v2.
 	callers map[string][]string
 	items   stepItems
 }
 
-// projectOf returns the project of the DAGs of v2 workspace ws, "" for the
-// default project's.
-func (r *stepReader) projectOf(ws string) string {
+// namespaceOf returns the namespace of the DAGs of v2 workspace ws, "" for the
+// default namespace's.
+func (r *stepReader) namespaceOf(ws string) string {
 	if ws == "" {
-		return project.DefaultName
+		return namespace.DefaultName
 	}
 	return r.plan.names[ws]
 }
 
 // readSkills lists each skill of paths.dags_dir that a workspace DAG names
-// and that its project's skills directory lacks. The skills of
-// paths.dags_dir stay the default project's.
+// and that its namespace's skills directory lacks. The skills of
+// paths.dags_dir stay the default namespace's.
 func (r *stepReader) readSkills(dag scannedDAG, loaded *ir.DAG) {
 	if dag.workspace == "" {
 		return
 	}
 	name := r.plan.names[dag.workspace]
 	v2Skills := filepath.Join(r.cfg.Paths.DAGsDir, spec.SkillsDirName)
-	skills := filepath.Join(r.cfg.Paths.ProjectsDir, name, spec.SkillsDirName)
+	skills := filepath.Join(r.cfg.Paths.NamespacesDir, name, spec.SkillsDirName)
 	for _, entry := range ir.SkillEntries(loaded) {
 		if had, err := exists(filepath.Join(v2Skills, entry.Name)); err != nil || !had {
 			continue
 		}
 		if found, err := exists(filepath.Join(skills, entry.Name)); err == nil && !found {
-			r.items.skills = append(r.items.skills, fmt.Sprintf("%s (project %s) names skill %s", dag.path, name, entry.Name))
+			r.items.skills = append(r.items.skills, fmt.Sprintf("%s (namespace %s) names skill %s", dag.path, name, entry.Name))
 		}
 	}
 }
 
 // readCalls lists the calls of the DAGs of caller's file, in steps, their
 // foreach bodies, and handlers, whose target contains a variable or lands
-// in another project,
-// and records each library DAG it calls from another project than the
+// in another namespace,
+// and records each library DAG it calls from another namespace than the
 // library DAG's own.
 func (r *stepReader) readCalls(caller scannedDAG, loaded *ir.DAG) {
-	from := r.projectOf(caller.workspace)
+	from := r.namespaceOf(caller.workspace)
 	dags := []*ir.DAG{loaded}
 	for _, name := range slices.Sorted(maps.Keys(loaded.LocalDAGs)) {
 		dags = append(dags, loaded.LocalDAGs[name])
@@ -152,7 +152,7 @@ func (r *stepReader) readCalls(caller scannedDAG, loaded *ir.DAG) {
 				continue
 			}
 			target := step.SubDAG.Name
-			// A DAG of the same file runs in the caller's project.
+			// A DAG of the same file runs in the caller's namespace.
 			if _, local := loaded.LocalDAGs[target]; local {
 				continue
 			}
@@ -168,8 +168,8 @@ func (r *stepReader) readCalls(caller scannedDAG, loaded *ir.DAG) {
 				r.recordLibraryCaller(library, from, caller.name)
 			case callee.unsure():
 			default:
-				if to := r.projectOf(callee.workspace); to != from {
-					r.items.crossProject = append(r.items.crossProject, fmt.Sprintf("%s (project %s) calls %s (project %s)",
+				if to := r.namespaceOf(callee.workspace); to != from {
+					r.items.crossNamespace = append(r.items.crossNamespace, fmt.Sprintf("%s (namespace %s) calls %s (namespace %s)",
 						caller.path, from, callee.path, to))
 				}
 			}
@@ -189,12 +189,12 @@ func appendWithBodies(out, steps []ir.Step) []ir.Step {
 	return out
 }
 
-// recordLibraryCaller records the DAG named name of project from as a
+// recordLibraryCaller records the DAG named name of namespace from as a
 // caller of the library file at path when the library DAG read another
-// project's base config on v2: that of its workspace label, or the default
-// project's without one.
+// namespace's base config on v2: that of its workspace label, or the default
+// namespace's without one.
 func (r *stepReader) recordLibraryCaller(path, from, name string) {
-	owner := project.DefaultName
+	owner := namespace.DefaultName
 	if ws := strings.TrimPrefix(readRawDAG(path).label, workspaceLabel+"="); slices.Contains(r.plan.workspaces, ws) {
 		owner = r.plan.names[ws]
 	}

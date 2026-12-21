@@ -219,20 +219,20 @@ func TestCalendarUsageIncludesSearchPaths(t *testing.T) {
 	assert.ErrorContains(t, err, "used by DAG alt-dag")
 }
 
-// While projects are on, calendars are server-wide: a DAG of any project
+// While namespaces are on, calendars are server-wide: a DAG of any namespace
 // that uses one keeps it from being deleted, and a caller sees by name only
-// the DAGs of the projects it has a role in (Spec 102 "Server-Wide and
-// Project State").
-func TestCalendarUsageAcrossProjects(t *testing.T) {
+// the DAGs of the namespaces it has a role in (Spec 102 "Server-Wide and
+// Namespace State").
+func TestCalendarUsageAcrossNamespaces(t *testing.T) {
 	t.Parallel()
-	server, adminToken := setupProjectDAGsServer(t)
+	server, adminToken := setupNamespaceDAGsServer(t)
 	require.NoError(t, os.MkdirAll(server.Config.Paths.CalendarsDir, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(server.Config.Paths.CalendarsDir, "ops.yaml"), []byte("holidays: []\n"), 0o600))
-	infra, err := server.Config.ProjectPaths("infra")
+	infra, err := server.Config.NamespacePaths("infra")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(infra.DAGsDir, "nightly.yaml"),
-		[]byte("calendar: ops\nschedule: \"0 9 * * *\"\n"+projectTestDAG), 0o600))
-	paymentsViewer := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("payments-viewer",
+		[]byte("calendar: ops\nschedule: \"0 9 * * *\"\n"+namespaceTestDAG), 0o600))
+	paymentsViewer := createAPIKey(t, server, adminToken, newNamespaceAPIKeyRequest("payments-viewer",
 		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
 
 	usedBy := func(token string) []api.CalendarUser {
@@ -258,7 +258,7 @@ func TestCalendarUsageAcrossProjects(t *testing.T) {
 	require.Equal(t, http.StatusConflict, resp.Response.StatusCode())
 	assert.Equal(t, `calendar "ops" is in use: used by DAG nightly (project infra)`, errorMessage(t, resp))
 
-	// A missing project, whose DAG directory is gone, has no DAG to use the
+	// A missing namespace, whose DAG directory is gone, has no DAG to use the
 	// calendar.
 	require.NoError(t, os.RemoveAll(infra.DAGsDir))
 	assert.Empty(t, usedBy(adminToken))

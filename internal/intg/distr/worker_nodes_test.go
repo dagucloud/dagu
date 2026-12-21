@@ -25,7 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
-// workerNodes is a project of fixed worker nodes, matched as the store
+// workerNodes is a namespace of fixed worker nodes, matched as the store
 // matches.
 type workerNodes []inventory.ResolvedNode
 
@@ -154,7 +154,7 @@ steps:
 		f.coord.Backend.Lock(persis.CollectionInventories), nil)
 	require.NoError(t, err)
 
-	dagAgent := f.dagWrapper.Agent(test.WithAgentOptions(agent.Options{NodeSelector: inventory.NewProjectNodes(inventories, workers)}))
+	dagAgent := f.dagWrapper.Agent(test.WithAgentOptions(agent.Options{NodeSelector: inventory.NewNamespaceNodes(inventories, workers)}))
 	dagAgent.RunSuccess(t)
 
 	status := dagAgent.Status(f.coord.Context)

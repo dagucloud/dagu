@@ -25,21 +25,21 @@ import (
 // so with a limit of one the two projects' runs never overlap.
 func TestConfigQueueAdmitsAcrossProjects(t *testing.T) {
 	t.Parallel()
-	in := newProjectsInstall(t)
+	in := newNamespacesInstall(t)
 	require.NoError(t, os.WriteFile(filepath.Join(in.home, "config.yaml"),
 		[]byte("queues:\n  enabled: true\n  config:\n    - name: shared\n      max_active_runs: 1\n"), 0o600))
 	marks := t.TempDir()
 	for _, p := range []string{"intraday", "day-ahead"} {
-		path := filepath.Join(in.home, "projects", p, "batch.yaml")
+		path := filepath.Join(in.home, "namespaces", p, "batch.yaml")
 		require.NoError(t, os.WriteFile(path, fmt.Appendf(nil, "queue: shared\nsteps:\n"+
 			"  - run: |\n"+
 			"      if [ -e '%[1]s/running' ]; then touch '%[1]s/overlap'; fi\n"+
 			"      touch '%[1]s/running'\n"+
 			"      sleep 2\n"+
 			"      rm '%[1]s/running'\n"+
-			"      touch '%[1]s/done-'\"$DAGU_PROJECT\"\n",
+			"      touch '%[1]s/done-'\"$DAGU_NAMESPACE\"\n",
 			filepath.ToSlash(marks)), 0o600))
-		in.run(t, "enqueue", "--project", p, "batch").ExpectExitCode(0)
+		in.run(t, "enqueue", "--namespace", p, "batch").ExpectExitCode(0)
 	}
 	items, err := filepath.Glob(filepath.Join(in.home, "data", "server", "queues", "shared", "item_*.json"))
 	require.NoError(t, err)
@@ -68,11 +68,11 @@ func TestConfigQueueAdmitsAcrossProjects(t *testing.T) {
 // queue list.
 func TestConfigQueuePageAcrossProjects(t *testing.T) {
 	t.Parallel()
-	in := newProjectsInstall(t)
+	in := newNamespacesInstall(t)
 	require.NoError(t, os.WriteFile(filepath.Join(in.home, "config.yaml"),
 		[]byte("queues:\n  enabled: true\n  config:\n    - name: shared\n      max_active_runs: 1\n"), 0o600))
 	queued := "queue: shared\nsteps:\n  - run: echo queued\n"
-	for _, rel := range []string{"projects/intraday/forecast.yaml", "projects/day-ahead/auction.yaml", "dags/cleanup.yaml"} {
+	for _, rel := range []string{"namespaces/intraday/forecast.yaml", "namespaces/day-ahead/auction.yaml", "dags/cleanup.yaml"} {
 		require.NoError(t, os.WriteFile(filepath.Join(in.home, filepath.FromSlash(rel)), []byte(queued), 0o600))
 	}
 	for _, run := range [][]string{
@@ -81,7 +81,7 @@ func TestConfigQueuePageAcrossProjects(t *testing.T) {
 		{"default", "cleanup", "other-2"},
 		{"intraday", "forecast", "seen-2"},
 	} {
-		in.run(t, "enqueue", "--project", run[0], "--run-id="+run[2], run[1]).ExpectExitCode(0)
+		in.run(t, "enqueue", "--namespace", run[0], "--run-id="+run[2], run[1]).ExpectExitCode(0)
 	}
 
 	env := append(slices.Clone(in.env),
