@@ -22,14 +22,12 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
@@ -2970,59 +2968,6 @@ steps:
 	require.NotEmpty(t, retriedStatus.Nodes)
 	require.Equal(t, sourceWorkDir, retriedStatus.Nodes[0].WorkingDir)
 	require.NotEqual(t, staleWorkDir, retriedStatus.Nodes[0].WorkingDir)
-}
-
-func TestTerminateDAGRunDuringHandoff(t *testing.T) {
-	server := test.SetupServer(t)
-	ctx := server.Context
-	dag := server.DAG(t, "name: handoff\nretry_policy:\n  limit: 3\nsteps:\n  - run: echo hold\n")
-	for _, state := range []ir.Status{ir.Failed, ir.Aborted, ir.Succeeded, ir.PartiallySucceeded, ir.Rejected} {
-		t.Run(state.String(), func(t *testing.T) {
-			ref := seedLatestDAGRunStatus(t, server, dag.DAG, fmt.Sprintf("handoff-%d", state), state, seedDAGRunStatusOptions{autoRetryCount: 1})
-			path := "/api/v1/dag-runs/handoff/" + ref.ID + "/stop"
-			old, err := server.DAGRunRepository.FindAttempt(ctx, ref)
-			require.NoError(t, err)
-			if state != ir.Failed {
-				server.Client().Post(path, nil).ExpectStatus(http.StatusBadRequest).Send(t)
-			}
-			next, err := server.DAGRunRepository.CreateAttempt(ctx, dag.DAG, time.Now(), ref.ID, persis.DAGRunCreateAttemptOptions{Retry: true})
-			require.NoError(t, err)
-			handle, err := server.ProcRepository.Acquire(ctx, dag.ProcGroup(), proc.ProcMeta{
-				Name: dag.Name, DAGRunID: ref.ID, AttemptID: next.ID(), RootName: dag.Name, RootDAGRunID: ref.ID,
-			})
-			require.NoError(t, err)
-			defer func() { _ = handle.Stop(ctx) }()
-			signal := make(chan string, 1)
-			srv, err := sock.NewServer(server.DAGRunMgr.SocketAddr(ref), func(w http.ResponseWriter, r *http.Request) {
-				body, _ := io.ReadAll(r.Body)
-				stopped, err := next.IsAborting(ctx)
-				if err != nil || !stopped || r.Method != http.MethodPost || r.URL.Path != "/stop" {
-					w.WriteHeader(http.StatusConflict)
-					return
-				}
-				signal <- string(body)
-			})
-			require.NoError(t, err)
-			listen := make(chan error, 1)
-			go func() { _ = srv.Serve(ctx, listen) }()
-			require.NoError(t, <-listen)
-			defer func() { _ = srv.Shutdown(ctx) }()
-
-			server.Client().Post(path, nil).ExpectStatus(http.StatusOK).Send(t)
-			select {
-			case id := <-signal:
-				require.Equal(t, next.ID(), id)
-			default:
-				t.Fatal("missing stop for successor")
-			}
-			stopped, err := old.IsAborting(ctx)
-			require.NoError(t, err)
-			require.False(t, stopped)
-			status, err := old.ReadStatus(ctx)
-			require.NoError(t, err)
-			require.Equal(t, state, status.Status)
-		})
-	}
 }
 
 func TestTerminateDAGRunCancelsFailedAutoRetryPendingRun(t *testing.T) {

@@ -99,9 +99,8 @@ type pagedStopDAGRunStore struct {
 type stopDAGRunAttempt struct {
 	dagrun.Attempt
 
-	status   *ir.DAGRunStatus
-	aborted  bool
-	abortErr error
+	status  *ir.DAGRunStatus
+	aborted bool
 }
 
 type stopDAGRunProcRepository struct{}
@@ -129,23 +128,9 @@ func (a *stopDAGRunAttempt) ReadStatusUncached(ctx context.Context) (*ir.DAGRunS
 	return a.ReadStatus(ctx)
 }
 
-func (a *stopDAGRunAttempt) ID() string { return a.status.AttemptID }
-
-func (a *stopDAGRunAttempt) ReadDAG(context.Context) (*ir.DAG, error) {
-	return &ir.DAG{Name: a.status.Name}, nil
-}
-
 func (a *stopDAGRunAttempt) Abort(context.Context) error {
 	a.aborted = true
-	return a.abortErr
-}
-
-func (s *pagedStopDAGRunStore) CompareAndSwapLatestAttemptStatus(_ context.Context, req persis.DAGRunCompareAndSwapStatusRequest) (*ir.DAGRunStatus, bool, error) {
-	snapshot := *s.attempts[req.DAGRun.ID].status
-	if err := req.Mutate(&snapshot); err != nil {
-		return nil, false, err
-	}
-	return nil, false, &os.PathError{Op: "write", Path: "/private/run/status", Err: os.ErrPermission}
+	return nil
 }
 
 func (stopDAGRunProcRepository) IsRunAlive(context.Context, string, ir.DAGRunRef) (bool, error) {
@@ -248,51 +233,6 @@ type recordingHistoryDAGRunStore struct {
 func (s *recordingHistoryDAGRunStore) QueryStatuses(_ context.Context, query persis.DAGRunStatusQuery) (persis.DAGRunStatusPage, error) {
 	s.queries = append(s.queries, query)
 	return persis.DAGRunStatusPage{}, nil
-}
-
-func TestTerminateDAGRunPartialStop(t *testing.T) {
-	cause := &os.PathError{Op: "sync", Path: "/private/run/attempt", Err: os.ErrPermission}
-	syncErr := fmt.Errorf("%w: %w", dagrun.ErrStopSyncUnconfirmed, cause)
-	const syncMessage = "The stop marker is visible, but its durability is unconfirmed. The run may already be stopping. Refresh and retry Stop if needed."
-	for _, tc := range []struct {
-		name     string
-		status   ir.Status
-		abortErr error
-		message  string
-	}{
-		{"WaitingStatus", ir.Waiting, nil, "Stop recorded, but the status update is unconfirmed. Refresh and retry Stop if the run is still waiting."},
-		{"WaitingSync", ir.Waiting, syncErr, syncMessage},
-		{"RunningSync", ir.Running, syncErr, syncMessage},
-		{"UnrelatedFailure", ir.Running, cause, "An unexpected error occurred"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			now := time.Now()
-			status := &ir.DAGRunStatus{
-				Name: "daily", DAGRunID: "run-1", AttemptID: "attempt-1", Status: tc.status,
-				StartedAt: stringutil.FormatTime(now),
-			}
-			if tc.status == ir.Waiting {
-				status.FinishedAt = stringutil.FormatTime(now)
-			}
-			attempt := &stopDAGRunAttempt{status: status, abortErr: tc.abortErr}
-			store := &pagedStopDAGRunStore{attempts: map[string]*stopDAGRunAttempt{"run-1": attempt}}
-			repo := persis.NewDAGRunRepository(store, nil, persis.DAGRunRepositoryOptions{})
-			cfg := &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionRunDAGs: true}}}
-			cfg.Paths.DataDir = t.TempDir()
-			a := &API{
-				config: cfg, dagRunRepository: repo,
-				dagRunMgr: runtimepkg.NewManager(repo, stopDAGRunProcRepository{}, cfg, runtimepkg.WithManagerClock(func() time.Time { return now })),
-			}
-			handler := openapiv1.NewStrictHandlerWithOptions(a, nil, openapiv1.StrictHTTPServerOptions{
-				ResponseErrorHandlerFunc: a.handleError,
-			})
-			rec := httptest.NewRecorder()
-			openapiv1.Handler(handler).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/dag-runs/daily/run-1/stop", nil))
-			require.True(t, attempt.aborted)
-			require.Equal(t, http.StatusInternalServerError, rec.Code)
-			require.JSONEq(t, fmt.Sprintf(`{"code":"internal_error","message":%q}`, tc.message), rec.Body.String())
-		})
-	}
 }
 
 func TestStopAllDAGRunsProcessesBoundedPages(t *testing.T) {

@@ -106,7 +106,7 @@ type Runner struct {
 	failed        int32
 	mu            sync.RWMutex
 	lastError     error
-	nodeErrors    map[*Node]error
+	nodeErrors    []nodeFailure
 	liveRetries   map[string]string
 	retryRequests chan liveRetryRequest
 	checkLiveStop func(context.Context) (bool, error)
@@ -701,7 +701,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			logger.Warn(ctx, "Could not check stop at graph completion", tag.Error(err))
 		}
 	}
-	r.settleNodeErrors(ctx, nodes)
+	r.settleNodeErrors()
 	// When the deadline and the end of the last node are ready together, the
 	// select above may take the node and end the loop without the deadline.
 	// Only a run the deadline could have stopped records it: one that
@@ -740,7 +740,7 @@ func (r *Runner) runDeadlineEnded(ctx context.Context) bool {
 func (r *Runner) recordDeadline(ctx context.Context) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.lastError == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if r.lastError == nil && len(r.nodeErrors) == 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		r.lastError = ctx.Err()
 	}
 }
@@ -1186,34 +1186,30 @@ func (r *Runner) setLastError(err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	// A run-level result supersedes all earlier step failures. Later
+	// failures can still be withdrawn without losing this result.
 	r.lastError = err
-	if err == nil {
-		// Agent actions report their outcome as observations.
-		clear(r.nodeErrors)
-	}
+	r.nodeErrors = nil
 }
 
-// Resolve only failures of this graph, after its workers and any repeats
-// have settled. Run-level errors take precedence over execution failures.
-func (r *Runner) settleNodeErrors(ctx context.Context, nodes []*Node) {
-	r.mu.RLock()
-	pending := r.lastError == nil && len(r.nodeErrors) != 0
-	r.mu.RUnlock()
-	if !pending {
-		return
+type nodeFailure struct {
+	node *Node
+	err  error
+}
+
+// Called with r.mu held when a repeat or a live retry actually starts.
+func (r *Runner) forgetNodeError(node *Node) {
+	r.nodeErrors = slices.DeleteFunc(r.nodeErrors, func(f nodeFailure) bool { return f.node == node })
+}
+
+// Preserve the last recorded failure, independent of plan order.
+func (r *Runner) settleNodeErrors() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if n := len(r.nodeErrors); n > 0 {
+		r.lastError = r.nodeErrors[n-1].err
+		r.nodeErrors = nil
 	}
-	// No worker writes nodeErrors after the graph joins. ShouldContinue
-	// may read logs, so do not hold the runner lock here.
-	var failure error
-	for _, node := range nodes {
-		if err := r.nodeErrors[node]; err != nil {
-			failure = err
-			if !node.ShouldContinue(ctx) {
-				break
-			}
-		}
-	}
-	r.setLastError(failure)
 }
 
 func (r *Runner) setPreconditionResults(results []ir.ConditionResult) {
@@ -2687,10 +2683,7 @@ func (r *Runner) finalizeFailedNode(ctx context.Context, node *Node, execErr err
 	}
 	node.MarkError(execErr)
 	r.mu.Lock()
-	if r.nodeErrors == nil {
-		r.nodeErrors = make(map[*Node]error)
-	}
-	r.nodeErrors[node] = execErr
+	r.nodeErrors = append(r.nodeErrors, nodeFailure{node, execErr})
 	r.mu.Unlock()
 }
 
@@ -2887,7 +2880,7 @@ func (r *Runner) prepareNodeForRepeat(ctx context.Context, node *Node, progressC
 
 	node.SetStatus(ir.NodeRunning) // reset status to running for the repeat
 	r.mu.Lock()
-	delete(r.nodeErrors, node)
+	r.forgetNodeError(node)
 	r.mu.Unlock()
 	logRepeat(ctx, "Step will be repeated",
 		slog.Duration("interval", step.RepeatPolicy.Interval),

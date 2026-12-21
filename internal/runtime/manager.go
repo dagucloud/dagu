@@ -246,7 +246,7 @@ func (m *Manager) Stop(ctx context.Context, dag *ir.DAG, dagRunID string) error 
 		var stopErrors []error
 		for _, runID := range matchingRunIDs {
 			// The run's own DAG names the queue the run is in.
-			if err := m.stopSingleDAGRun(ctx, runDAGs[runID], runID, "", true); err != nil {
+			if err := m.stopSingleDAGRun(ctx, runDAGs[runID], runID, ""); err != nil {
 				stopErrors = append(stopErrors, fmt.Errorf("failed to stop DAG run %s: %w", runID, err))
 			}
 		}
@@ -260,7 +260,7 @@ func (m *Manager) Stop(ctx context.Context, dag *ir.DAG, dagRunID string) error 
 	}
 
 	// If dagRunID is specified, stop just that specific run
-	return m.stopSingleDAGRun(ctx, dag, dagRunID, "", true)
+	return m.stopSingleDAGRun(ctx, dag, dagRunID, "")
 }
 
 // aliveRunsOf returns the alive runs that may be the DAG's: those in its
@@ -284,152 +284,114 @@ func (m *Manager) aliveRunsOf(ctx context.Context, dag *ir.DAG) ([]ir.DAGRunRef,
 	return refs, nil
 }
 
-// StopAttempt stops one attempt for restart. A fresh process can identify a
-// new attempt before its first status is readable. Never redirect a named
-// stop to another attempt.
+// StopAttempt stops one attempt of a DAG-run, as Stop does for the run. It
+// changes no other attempt's saved state: while another attempt reads as the
+// run's latest, it only asks the run's socket to stop when attemptID holds a
+// fresh process record, and returns an error wrapping dagrun.ErrNoStatusData
+// when the socket does not answer. The socket belongs to the run, so a retry
+// that started after attemptID ended can receive that request.
 func (m *Manager) StopAttempt(ctx context.Context, dag *ir.DAG, dagRunID, attemptID string) error {
 	ctx = logger.WithValues(ctx, tag.DAG(dag.Name), tag.AttemptID(attemptID))
 	logger.Info(ctx, "Stopping DAG")
-	return m.stopSingleDAGRun(ctx, dag, dagRunID, attemptID, false)
-}
-
-// localStopTarget resolves the fresh process to the attempt it watches.
-// FindAttempt can still point at the predecessor while a retry starts.
-// Only a disagreement needs the list, which includes attempts without status.
-func (m *Manager) localStopTarget(ctx context.Context, dag *ir.DAG, ref ir.DAGRunRef, saved dagrun.Attempt, named string) (dagrun.Attempt, error) {
-	entries, err := m.procRepository.FreshEntriesByDAGName(ctx, dag.ProcGroup(), ref.Name)
-	if err != nil {
-		return nil, fmt.Errorf("find live attempt of %s: %w", ref, err)
-	}
-	var id string
-	var legacy bool
-	for _, entry := range entries {
-		if entry.Meta.DAGRunID != ref.ID {
-			continue
-		}
-		if id != "" && (legacy || entry.Legacy || id != entry.Meta.AttemptID) {
-			return nil, fmt.Errorf("multiple live attempts of %s: %w", ref, dagrun.ErrNoStatusData)
-		}
-		id, legacy = entry.Meta.AttemptID, entry.Legacy
-	}
-	if id == "" {
-		return nil, nil
-	}
-	if !legacy && saved != nil && saved.ID() == id {
-		return saved, nil
-	}
-	attempts, err := m.dagRunRepository.ListAttempts(ctx, ref)
-	if err != nil {
-		return nil, fmt.Errorf("list attempts of %s: %w", ref, err)
-	}
-	// A legacy heartbeat names only the run. Never infer its owner across
-	// an attempt without status, or from a terminal predecessor.
-	if legacy {
-		if saved != nil && len(attempts) > 0 && attempts[0].ID() == saved.ID() {
-			status, err := saved.ReadStatus(ctx)
-			if err != nil {
-				return nil, err
-			}
-			if status.Status == ir.Running && !dispatch.IsRemoteWorkerID(status.WorkerID) &&
-				(status.AttemptID == "" || status.AttemptID == saved.ID()) {
-				return saved, nil
-			}
-		}
-		return nil, fmt.Errorf("ambiguous legacy owner of %s: %w", ref, dagrun.ErrNoStatusData)
-	}
-	for i, attempt := range attempts {
-		if attempt.ID() == id {
-			if i != 0 && named != id {
-				return nil, fmt.Errorf("live attempt %s of %s is no longer current: %w", id, ref, dagrun.ErrNoStatusData)
-			}
-			return attempt, nil
-		}
-	}
-	return nil, fmt.Errorf("live attempt %s of %s is not listed: %w", id, ref, dagrun.ErrNoStatusData)
-}
-
-// StopLocalRetry reports whether a live local successor was found and
-// requests its cancellation before the caller acts on the terminal status.
-func (m *Manager) StopLocalRetry(ctx context.Context, dag *ir.DAG, saved *ir.DAGRunStatus, attempt dagrun.Attempt) (bool, error) {
-	ref := saved.DAGRun()
-	live, err := m.localStopTarget(ctx, dag, ref, attempt, "")
-	if err != nil || live == nil || live.ID() == saved.AttemptID {
-		return false, err
-	}
-	return true, m.requestStop(ctx, dag, ref, live, true, true)
+	return m.stopSingleDAGRun(ctx, dag, dagRunID, attemptID)
 }
 
 // stopSingleDAGRun stops a single DAG run by its ID. For explicit run IDs, it
 // can also cancel a failed root run that is waiting for DAG-level auto-retry.
 // A non-empty attemptID limits it to that attempt.
-func (m *Manager) stopSingleDAGRun(ctx context.Context, dag *ir.DAG, dagRunID, attemptID string, explicitStop bool) error {
+func (m *Manager) stopSingleDAGRun(ctx context.Context, dag *ir.DAG, dagRunID, attemptID string) error {
 	// Set run ID in context for all logs in this function
 	ctx = logger.WithValues(ctx, tag.RunID(dagRunID))
 	runRef := ir.NewDAGRunRef(dag.Name, dagRunID)
 	run, findErr := m.dagRunRepository.FindAttempt(ctx, runRef)
-	live, err := m.localStopTarget(ctx, dag, runRef, run, attemptID)
-	if err != nil {
-		return err
-	}
-	if live != nil {
-		run = live
-	} else if findErr != nil {
-		return nil
-	}
-	if attemptID != "" && run.ID() != attemptID {
-		return nil
+	if findErr == nil && attemptID != "" && run.ID() != attemptID {
+		// The latest attempt is another one, whose state is not touched.
+		run, findErr = nil, fmt.Errorf("%w: attempt %s is not the latest", dagrun.ErrNoStatusData, attemptID)
 	}
 
-	if status, statusErr := run.ReadStatus(ctx); statusErr == nil {
-		if dagrun.CanCancelFailedAutoRetryPendingRun(status) {
+	if findErr == nil {
+		status, statusErr := run.ReadStatus(ctx)
+		if statusErr == nil && dagrun.CanCancelFailedAutoRetryPendingRun(status) {
 			if err := m.dagRunRepository.CancelFailedAutoRetryPendingRun(ctx, status); err != nil {
 				return fmt.Errorf("failed to cancel pending auto-retry for dag-run %s: %w", dagRunID, err)
 			}
 			logger.Info(ctx, "Canceled pending auto-retry for failed DAG run")
 			return nil
 		}
-		if status.Status == ir.Waiting {
+		if statusErr == nil && status.Status == ir.Waiting {
 			return m.abortWaitingRun(ctx, dag, run, status)
 		}
 	}
-	return m.requestStop(ctx, dag, runRef, run, live != nil, explicitStop)
-}
 
-func (m *Manager) requestStop(ctx context.Context, dag *ir.DAG, ref ir.DAGRunRef, run dagrun.Attempt, alive, explicitStop bool) error {
-	// A socket signal alone would let unless-stopped restart the run.
-	if err := run.Abort(ctx); err != nil {
-		// The agent already sees this marker. Signal only its exact
-		// owner, never a legacy agent that ignores the /stop body.
-		if explicitStop && alive && run.ID() != "" && errors.Is(err, dagrun.ErrStopSyncUnconfirmed) {
-			client := sock.NewClient(m.SocketAddr(ref))
-			if _, signalErr := client.RequestContext(ctx, "POST", "/stop-attempt", strings.NewReader(run.ID())); signalErr != nil {
-				logger.Debug(ctx, "Attempt stop request failed", tag.Error(signalErr))
-			}
-		}
-		return fmt.Errorf("failed to request cancel for dag-run %s: %w", ref.ID, err)
+	// Check if the process is running locally using proc store
+	var (
+		alive bool
+		err   error
+	)
+	// While the named attempt is the run's latest, the run's record counts
+	// as it does for Stop, so a record whose attempt ID does not match, as
+	// one an earlier version wrote, still reaches the socket.
+	if attemptID != "" && findErr != nil {
+		alive, err = m.procRepository.IsAttemptAlive(ctx, dag.ProcGroup(), runRef, attemptID)
+	} else {
+		alive, err = m.procRepository.IsRunAlive(ctx, dag.ProcGroup(), runRef)
 	}
-	logger.Info(ctx, "Abort flag created for DAG run")
-	if !alive {
-		return nil
+	if err != nil {
+		return fmt.Errorf("failed to retrieve status from proc store: %w", err)
 	}
-	for _, addr := range m.stopSocketCandidates(ref, dag) {
-		if !fileutil.FileExists(addr) {
-			continue
-		}
-		client := sock.NewClient(addr)
-		_, err := client.RequestContext(ctx, "POST", "/stop", strings.NewReader(run.ID()))
-		if err == nil {
-			logger.Info(ctx, "Successfully stopped DAG via socket")
+
+	abortRequested := false
+	requestAbort := func() error {
+		if abortRequested {
 			return nil
 		}
-		// A lost reply leaves the marker for this attempt. A refusal says
-		// the socket now belongs to another attempt of the requested run.
-		if explicitStop && errors.Is(err, sock.ErrRejected) {
-			return fmt.Errorf("stop recorded for %s but the live attempt changed: %w", run.ID(), err)
+		if err := run.Abort(ctx); err != nil {
+			return fmt.Errorf("failed to request cancel for dag-run %s: %w", dagRunID, err)
 		}
-		logger.Debug(ctx, "Socket stop request failed", tag.Addr(addr), tag.Error(err))
+		abortRequested = true
+		logger.Info(ctx, "Abort flag created for DAG run")
+		return nil
 	}
-	return nil
+
+	// Running local attempts receive a durable cancel request before the
+	// live socket is notified for immediate process termination.
+	if alive {
+		if findErr == nil {
+			if err := requestAbort(); err != nil {
+				return err
+			}
+		}
+		for _, addr := range m.stopSocketCandidates(runRef, dag) {
+			if !fileutil.FileExists(addr) {
+				continue
+			}
+			client := sock.NewClient(addr)
+			_, requestErr := client.Request("POST", "/stop")
+			if requestErr == nil {
+				logger.Info(ctx, "Successfully stopped DAG via socket")
+				return nil
+			}
+			logger.Debug(ctx, "Socket stop request failed",
+				tag.Addr(addr),
+				tag.Error(requestErr))
+		}
+	}
+
+	if findErr == nil {
+		// Request cancel for active runs (works for both local and distributed
+		// execution). This creates an abort flag that the runner or coordinator
+		// can detect on heartbeat.
+		return requestAbort()
+	}
+
+	// If we couldn't find the attempt and the process isn't running locally, nothing to do
+	if !alive {
+		logger.Info(ctx, "The DAG is not running locally and no attempt found")
+		return nil
+	}
+
+	// Process is alive but we couldn't find the attempt - this shouldn't happen
+	return fmt.Errorf("failed to find dag-run attempt: %w", findErr)
 }
 
 // abortWaitingRun ends a waiting DAG-run once the process that recorded its
@@ -440,8 +402,13 @@ func (m *Manager) abortWaitingRun(ctx context.Context, dag *ir.DAG, run dagrun.A
 	if err != nil {
 		return err
 	}
-	if err := m.dagRunRepository.AbortWaitingRun(ctx, run, status, m.nowFunc()); err != nil {
+	if err := m.dagRunRepository.AbortWaitingRun(ctx, status, m.nowFunc()); err != nil {
 		return err
+	}
+	// The cancel request marks an operator stop, which keeps a DAG with a
+	// restart policy from starting again.
+	if err := run.Abort(ctx); err != nil {
+		return fmt.Errorf("record the stop of dag-run %s: %w", status.DAGRunID, err)
 	}
 	logger.Info(ctx, "Stopped waiting DAG run")
 	return nil

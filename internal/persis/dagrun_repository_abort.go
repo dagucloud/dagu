@@ -21,7 +21,7 @@ import (
 // attempt. Its waiting steps end aborted, as do the waiting sub-DAG-runs those
 // steps wait on. It fails with dagrun.ErrWaitingAbortStateChanged, changing
 // nothing, when the run has left the waiting checkpoint that status describes.
-func (r *DAGRunRepository) AbortWaitingRun(ctx context.Context, run dagrun.Attempt, status *ir.DAGRunStatus, stoppedAt time.Time) error {
+func (r *DAGRunRepository) AbortWaitingRun(ctx context.Context, status *ir.DAGRunStatus, stoppedAt time.Time) error {
 	if status == nil || status.Status != ir.Waiting {
 		return dagrun.ErrWaitingAbortStateChanged
 	}
@@ -35,26 +35,10 @@ func (r *DAGRunRepository) AbortWaitingRun(ctx context.Context, run dagrun.Attem
 		return nil
 	}
 
-	// Suppress policy restart before publishing Aborted, but only once the
-	// checkpoint is known to still belong to this waiting root.
-	var recorded bool
-	stopRoot := func(latest *ir.DAGRunStatus) error {
-		if latest.AttemptID != run.ID() {
-			return dagrun.ErrWaitingAbortStateChanged
-		}
-		if err := run.Abort(ctx); err != nil {
-			return fmt.Errorf("record the stop of dag-run %s: %w", latest.DAGRunID, err)
-		}
-		recorded = true
-		return abort(latest)
-	}
 	latest, swapped, err := r.CompareAndSwapLatestAttemptStatus(
-		ctx, root, status.AttemptID, ir.Waiting, stopRoot, DAGRunCompareAndSwapOptions{},
+		ctx, root, status.AttemptID, ir.Waiting, abort, DAGRunCompareAndSwapOptions{},
 	)
 	if err != nil {
-		if recorded {
-			return fmt.Errorf("%w for %s; retry stop if still waiting: %w", dagrun.ErrStopStatusUnconfirmed, root, err)
-		}
 		return fmt.Errorf("stop waiting dag-run %s: %w", root, err)
 	}
 	if !swapped {

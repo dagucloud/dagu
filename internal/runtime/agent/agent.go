@@ -1308,18 +1308,6 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		}
 	}
 
-	// The proc record precedes the socket. A stop in that gap left only
-	// this attempt's marker, and a short step could beat the first poll.
-	cancelled, err := attempt.CancelRequested(initializationCtx)
-	if err != nil {
-		initErr = fmt.Errorf("check startup cancellation: %w", err)
-		return initErr
-	}
-	if cancelled {
-		a.requestStop(ctx, syscall.SIGTERM, true)
-		return context.Canceled
-	}
-
 	// Update the initial persisted status. A failed write is logged, and
 	// later status writes record the run again.
 	st := a.Status(ctx)
@@ -2620,20 +2608,7 @@ func (a *Agent) HandleHTTP(ctx context.Context) sock.HTTPHandlerFunc {
 				return
 			}
 			w.WriteHeader(http.StatusAccepted)
-		case r.Method == http.MethodPost && (stopRe.MatchString(r.URL.Path) || r.URL.Path == "/stop-attempt"):
-			// Only the legacy /stop route permits an unnamed attempt.
-			body := r.Body
-			if body == nil {
-				body = http.NoBody
-			}
-			id, err := io.ReadAll(http.MaxBytesReader(w, body, 1024))
-			a.lock.RLock()
-			match := len(id) > 0 && string(id) == a.dagRunAttemptID
-			a.lock.RUnlock()
-			if err != nil || !match && (len(id) > 0 || r.URL.Path == "/stop-attempt") {
-				http.Error(w, "Attempt no longer owns this socket", http.StatusConflict)
-				return
-			}
+		case r.Method == http.MethodPost && stopRe.MatchString(r.URL.Path):
 			// Handle Stop request for the dag-run. The stop is recorded
 			// before the reply, so a run still starting up when the caller
 			// reads OK starts no step.

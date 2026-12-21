@@ -262,7 +262,7 @@ func (r *Runner) startLiveRetry(plan *Plan, node *Node, retry *queuedLiveRetry) 
 		}
 	}
 	r.metrics.failedNodes--
-	delete(r.nodeErrors, node)
+	r.forgetNodeError(node)
 	previous := node.State()
 	// A live retry stays in the same review iteration, but must evaluate
 	// the command again against the current environment.

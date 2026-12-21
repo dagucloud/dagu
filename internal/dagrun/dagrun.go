@@ -16,10 +16,4 @@ var (
 	ErrDAGRunActive        = errors.New("dag-run is active")
 	ErrNoStatusData        = errors.New("no status data")
 	ErrCorruptedStatusData = errors.New("corrupted status data")
-	// ErrStopSyncUnconfirmed means the agent can see the marker, but the
-	// directory sync failed after publication.
-	ErrStopSyncUnconfirmed = errors.New("cancel marker is visible and the run may already be stopping")
-	// ErrStopStatusUnconfirmed means a waiting run's marker was recorded
-	// before its status update failed.
-	ErrStopStatusUnconfirmed = errors.New("stop recorded but status update unconfirmed")
 )

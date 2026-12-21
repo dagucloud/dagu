@@ -5,7 +5,6 @@ package persis_test
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -16,10 +15,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/stretchr/testify/require"
 )
-
-type unwritableStopAttempt struct{ dagrun.Attempt }
-
-func (unwritableStopAttempt) Abort(context.Context) error { return os.ErrPermission }
 
 // A root run that waits on a sub-run, which itself waits on a leaf run, ends
 // aborted together with both; steps that are not waiting keep their status.
@@ -32,7 +27,7 @@ func TestAbortWaitingRunEndsWaitingSubRuns(t *testing.T) {
 	callStep := ir.Step{Name: "call-child", SubDAG: &ir.SubDAG{Name: "child"}, Parallel: &ir.ParallelConfig{}}
 	laterStep := ir.Step{Name: "later"}
 	rootDAG := &ir.DAG{Name: rootRef.Name, Steps: []ir.Step{reviewStep, callStep, laterStep}}
-	attempt := createRetryTestAttempt(t, ctx, repository, rootDAG, rootRef.ID, ir.DAGRunRef{}, ir.DAGRunStatus{
+	createRetryTestAttempt(t, ctx, repository, rootDAG, rootRef.ID, ir.DAGRunRef{}, ir.DAGRunStatus{
 		Name:       rootRef.Name,
 		DAGRunID:   rootRef.ID,
 		Status:     ir.Waiting,
@@ -85,17 +80,9 @@ func TestAbortWaitingRunEndsWaitingSubRuns(t *testing.T) {
 		Nodes:    []*ir.Node{{Step: approveStep, Status: ir.NodeWaiting}},
 	})
 
-	// Publishing Aborted without a stop marker would allow unless-stopped
-	// to restart the root. Leave the entire checkpoint intact for retry.
-	err := repository.AbortWaitingRun(ctx, unwritableStopAttempt{attempt}, readRootStatus(t, ctx, repository, rootRef), time.Now())
-	require.ErrorIs(t, err, os.ErrPermission)
-	require.Equal(t, ir.Waiting, readRootStatus(t, ctx, repository, rootRef).Status)
-	require.Equal(t, ir.Waiting, readSubStatus(t, ctx, repository, rootRef, "child-waiting").Status)
-	require.Equal(t, ir.Waiting, readSubStatus(t, ctx, repository, rootRef, "leaf-waiting").Status)
-
 	stoppedAt := time.Now()
 	finishedAt := stringutil.FormatTime(stoppedAt)
-	require.NoError(t, repository.AbortWaitingRun(ctx, attempt, readRootStatus(t, ctx, repository, rootRef), stoppedAt))
+	require.NoError(t, repository.AbortWaitingRun(ctx, readRootStatus(t, ctx, repository, rootRef), stoppedAt))
 
 	root := readRootStatus(t, ctx, repository, rootRef)
 	require.Equal(t, ir.Aborted, root.Status)
@@ -152,46 +139,16 @@ func TestAbortWaitingRunRejectsChangedRun(t *testing.T) {
 	require.NoError(t, attempt.Write(ctx, queued))
 	require.NoError(t, attempt.Close(ctx))
 
-	err := repository.AbortWaitingRun(ctx, attempt, waiting, time.Now())
+	err := repository.AbortWaitingRun(ctx, waiting, time.Now())
 	require.ErrorIs(t, err, dagrun.ErrWaitingAbortStateChanged)
-	stopped, err := attempt.IsAborting(ctx)
-	require.NoError(t, err)
-	require.False(t, stopped)
 	require.Equal(t, ir.Queued, readRootStatus(t, ctx, repository, rootRef).Status)
 	require.Equal(t, ir.Waiting, readSubStatus(t, ctx, repository, rootRef, "child-waiting").Status)
-}
-
-func TestAbortWaitingRunStatusFailure(t *testing.T) {
-	ctx := t.Context()
-	repo := newRetryPathRepository(t.TempDir())
-	ref := ir.NewDAGRunRef("root", "waiting")
-	attempt := createRetryTestAttempt(t, ctx, repo, &ir.DAG{Name: ref.Name}, ref.ID, ir.DAGRunRef{}, ir.DAGRunStatus{
-		Name: ref.Name, DAGRunID: ref.ID, Status: ir.Waiting,
-	})
-	waiting := readRootStatus(t, ctx, repo, ref)
-	store := &failedAutoRetryCancelStoreStub{
-		compareAndSwap: func(_ context.Context, req persis.DAGRunCompareAndSwapStatusRequest) (*ir.DAGRunStatus, bool, error) {
-			snapshot := *waiting
-			require.NoError(t, req.Mutate(&snapshot))
-			return nil, false, os.ErrPermission
-		},
-	}
-	failing := persis.NewDAGRunRepository(store, nil, persis.DAGRunRepositoryOptions{})
-	err := failing.AbortWaitingRun(ctx, attempt, waiting, time.Now())
-	require.ErrorIs(t, err, os.ErrPermission)
-	require.ErrorIs(t, err, dagrun.ErrStopStatusUnconfirmed)
-	stopped, err := attempt.IsAborting(ctx)
-	require.NoError(t, err)
-	require.True(t, stopped)
-	require.Equal(t, ir.Waiting, readRootStatus(t, ctx, repo, ref).Status)
-	require.NoError(t, repo.AbortWaitingRun(ctx, attempt, waiting, time.Now()))
-	require.Equal(t, ir.Aborted, readRootStatus(t, ctx, repo, ref).Status)
 }
 
 func TestAbortWaitingRunRejectsSubRun(t *testing.T) {
 	repository := newRetryPathRepository(filepath.Join(t.TempDir(), "dag-runs"))
 	rootRef := ir.NewDAGRunRef("root", "root-run")
-	err := repository.AbortWaitingRun(context.Background(), nil, &ir.DAGRunStatus{
+	err := repository.AbortWaitingRun(context.Background(), &ir.DAGRunStatus{
 		Root:     rootRef,
 		Parent:   rootRef,
 		Name:     "child",

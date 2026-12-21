@@ -3862,26 +3862,8 @@ func failedAutoRetryCancelStateChangedError(updatedStatus *ir.DAGRunStatus) *Err
 	}
 }
 
-func stopDAGRunError(err error) error {
+func waitingStopError(err error) error {
 	switch {
-	case errors.Is(err, dagrun.ErrStopStatusUnconfirmed):
-		return fmt.Errorf("%w: %w", &Error{
-			HTTPStatus: http.StatusInternalServerError,
-			Code:       api.ErrorCodeInternalError,
-			Message:    "Stop recorded, but the status update is unconfirmed. Refresh and retry Stop if the run is still waiting.",
-		}, err)
-	case errors.Is(err, dagrun.ErrStopSyncUnconfirmed):
-		return fmt.Errorf("%w: %w", &Error{
-			HTTPStatus: http.StatusInternalServerError,
-			Code:       api.ErrorCodeInternalError,
-			Message:    "The stop marker is visible, but its durability is unconfirmed. The run may already be stopping. Refresh and retry Stop if needed.",
-		}, err)
-	case errors.Is(err, sock.ErrRejected), errors.Is(err, dagrun.ErrNoStatusData):
-		return &Error{
-			HTTPStatus: http.StatusConflict,
-			Code:       api.ErrorCodeConflict,
-			Message:    "The active attempt changed. Refresh the run and retry Stop.",
-		}
 	case errors.Is(err, dagrun.ErrWaitingAbortNotRoot):
 		return &Error{
 			HTTPStatus: http.StatusBadRequest,
@@ -3895,7 +3877,7 @@ func stopDAGRunError(err error) error {
 			Message:    err.Error() + ". Refresh and try again.",
 		}
 	default:
-		return fmt.Errorf("error stopping DAG: %w", err)
+		return fmt.Errorf("error stopping waiting DAG-run: %w", err)
 	}
 }
 
@@ -3927,24 +3909,8 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 	}
 
 	terminateMode := "running_stop"
-	switch {
-	case savedStatus.Status.IsTerminal():
-		if !dispatch.IsRemoteWorkerID(savedStatus.WorkerID) {
-			dag, err := attempt.ReadDAG(ctx)
-			if err != nil {
-				return nil, fmt.Errorf("error reading DAG: %w", err)
-			}
-			stopped, err := a.dagRunMgr.StopLocalRetry(ctx, dag, savedStatus, attempt)
-			if err != nil {
-				return nil, stopDAGRunError(err)
-			}
-			if stopped {
-				break
-			}
-		}
-		if savedStatus.Status != ir.Failed {
-			return nil, dagNotRunningError()
-		}
+	switch savedStatus.Status {
+	case ir.Failed:
 		if !dagrun.CanCancelFailedAutoRetryPendingRun(savedStatus) {
 			return nil, failedAutoRetryCancelError(savedStatus)
 		}
@@ -3955,7 +3921,7 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 			return nil, err
 		}
 		terminateMode = "failed_auto_retry_cancel"
-	case savedStatus.Status == ir.Waiting:
+	case ir.Waiting:
 		// A waiting run holds no process or worker, so it ends in the run
 		// store whether it ran locally or on a worker.
 		dag, err := attempt.ReadDAG(ctx)
@@ -3963,10 +3929,10 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 			return nil, fmt.Errorf("error reading DAG: %w", err)
 		}
 		if err := a.dagRunMgr.Stop(a.withEventContext(ctx), dag, request.DagRunId); err != nil {
-			return nil, stopDAGRunError(err)
+			return nil, waitingStopError(err)
 		}
 		terminateMode = "waiting_stop"
-	default:
+	case ir.NotStarted, ir.Queued, ir.Running, ir.Succeeded, ir.PartiallySucceeded, ir.Aborted, ir.Rejected:
 		dag, err := attempt.ReadDAG(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("error reading DAG: %w", err)
@@ -3977,7 +3943,11 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 			// queued run that no worker took, as one held for a worker, ends
 			// at the coordinator too, which drops its hold.
 			if savedStatus.Status != ir.Running && !queuedForWorker(savedStatus) {
-				return nil, dagNotRunningError()
+				return nil, &Error{
+					HTTPStatus: http.StatusBadRequest,
+					Code:       api.ErrorCodeNotRunning,
+					Message:    "DAG is not running",
+				}
 			}
 			// Send cancel request via coordinator
 			if a.coordinatorCli == nil {
@@ -4002,11 +3972,15 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 			}
 
 			if dagStatus.Status != ir.Running {
-				return nil, dagNotRunningError()
+				return nil, &Error{
+					HTTPStatus: http.StatusBadRequest,
+					Code:       api.ErrorCodeNotRunning,
+					Message:    "DAG is not running",
+				}
 			}
 
 			if err := a.dagRunMgr.Stop(ctx, dag, dagStatus.DAGRunID); err != nil {
-				return nil, stopDAGRunError(err)
+				return nil, fmt.Errorf("error stopping DAG: %w", err)
 			}
 		}
 	}
@@ -4018,14 +3992,6 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 	})
 
 	return api.TerminateDAGRun200Response{}, nil
-}
-
-func dagNotRunningError() *Error {
-	return &Error{
-		HTTPStatus: http.StatusBadRequest,
-		Code:       api.ErrorCodeNotRunning,
-		Message:    "DAG is not running",
-	}
 }
 
 // queuedForWorker reports whether status is of a queued run that no worker

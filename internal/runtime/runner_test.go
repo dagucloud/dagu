@@ -4926,6 +4926,43 @@ while [ -f hold ]; do sleep 0.05; done`)),
 	}
 }
 
+func TestLiveRetryLastFailure(t *testing.T) {
+	if windowsShellTest() {
+		t.Skip("uses POSIX shell file gates")
+	}
+	for _, mode := range []string{"untouched", "recover-B"} {
+		t.Run(mode, func(t *testing.T) {
+			r := setupRunner(t, withMaxActiveRuns(1), withTimeout(10*time.Second), withDAGAutoRetry(0, 0, true))
+			steps := []ir.Step{
+				newStep("A", withScript("exit 17")),
+				newStep("B", withScript("test -f fixed || exit 23")),
+			}
+			if mode == "recover-B" {
+				steps = append(steps, newStep("C", withScript("while [ ! -f release ]; do sleep 0.05; done")))
+			}
+			p := r.newPlan(t, steps...)
+			ctx := runtime.NewContext(r.Context, &ir.DAG{Name: "last", Steps: steps, WorkingDir: p.workDir}, r.cfg.DAGRunID, "")
+			if mode == "untouched" {
+				require.ErrorContains(t, r.runner.Run(ctx, p.Plan, nil), "exit status 23")
+				return
+			}
+			done := make(chan error, 1)
+			go func() { done <- r.runner.Run(ctx, p.Plan, nil) }()
+			var id string
+			require.Eventually(t, func() bool {
+				_, ids := r.runner.LiveNodes(p.Plan)
+				id = ids["B"]
+				return id != "" && p.GetNodeByName("C").Status() == ir.NodeRunning
+			}, 5*time.Second, 10*time.Millisecond)
+			require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "fixed"), nil, 0600))
+			require.True(t, r.runner.RetryFailedStep(ctx, "B", id))
+			require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "release"), nil, 0600))
+			require.ErrorContains(t, <-done, "exit status 17")
+			require.Equal(t, ir.NodeSucceeded, p.GetNodeByName("B").Status())
+		})
+	}
+}
+
 func TestLiveRetryJoin(t *testing.T) {
 	if windowsShellTest() {
 		t.Skip("uses POSIX shell file gates")

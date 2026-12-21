@@ -6,7 +6,6 @@ package cmd
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -31,7 +30,6 @@ import (
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
@@ -63,106 +61,6 @@ func TestRequireWorkerOnline(t *testing.T) {
 	require.NoError(t, requireWorkerOnline(context.Background(), client, ""), "a run not bound to a worker needs only the coordinator")
 	require.EqualError(t, requireWorkerOnline(context.Background(), client, "gw-2"), `worker node "gw-2" is offline`)
 	require.EqualError(t, requireWorkerOnline(context.Background(), client, "gw-3"), `worker node "gw-3" is offline`)
-}
-
-func TestStopDuringAttemptHandoff(t *testing.T) {
-	for _, mode := range []string{"run", "pending", "named", "stale"} {
-		t.Run(mode, func(t *testing.T) {
-			th := test.Setup(t)
-			ctx := th.Context
-			dag := th.DAG(t, "restart_policy: unless-stopped\nrestart_wait_sec: 1\nsteps:\n  - run: echo hold\n")
-			const id = "handoff"
-			previous := writeAttempt(t, th, dag.DAG, id, time.Now().Add(-time.Minute), false, ir.Failed, 0, 0, func(s *ir.DAGRunStatus) {
-				if mode == "pending" {
-					s.AutoRetryLimit = 3
-				}
-			})
-			next, err := th.DAGRunRepository.CreateAttempt(ctx, dag.DAG, time.Now(), id, persis.DAGRunCreateAttemptOptions{Retry: true})
-			require.NoError(t, err)
-			reached := serveRunUntilStop(t, th, dag.DAG, id, next.ID())
-
-			// The socket has moved on before the new status is published.
-			switch mode {
-			case "stale":
-				require.NoError(t, th.DAGRunMgr.StopAttempt(ctx, dag.DAG, id, previous.ID()))
-				select {
-				case <-reached:
-					t.Fatal("attempt stop reached the successor")
-				default:
-				}
-				for _, attempt := range []dagrun.Attempt{previous, next} {
-					stopped, err := attempt.IsAborting(ctx)
-					require.NoError(t, err)
-					require.False(t, stopped)
-				}
-				return
-			case "named":
-				require.NoError(t, th.DAGRunMgr.StopAttempt(ctx, dag.DAG, id, next.ID()))
-			default:
-				require.NoError(t, th.DAGRunMgr.Stop(ctx, dag.DAG, id))
-			}
-			select {
-			case <-reached:
-			default:
-				t.Fatal("stop missed the live owner")
-			}
-			stopped, err := previous.IsAborting(ctx)
-			require.NoError(t, err)
-			require.False(t, stopped)
-			old, err := previous.ReadStatus(ctx)
-			require.NoError(t, err)
-			require.Equal(t, ir.Failed, old.Status)
-			stopped, err = next.IsAborting(ctx)
-			require.NoError(t, err)
-			require.True(t, stopped)
-
-			endAttempt(t, th, dag.DAG, id, next, time.Now())
-			latest, err := next.ReadStatus(ctx)
-			require.NoError(t, err)
-			state, err := scheduler.DescribeServiceDAG(dag.RestartPolicy, latest, false, func() (bool, error) {
-				return scheduler.IsStopRequested(ctx, th.DAGRunRepository, dag.DAG, id)
-			})
-			require.NoError(t, err)
-			require.Equal(t, scheduler.ServiceDAGStateStopped, state)
-		})
-	}
-}
-
-func TestRestartStopVisibleMarker(t *testing.T) {
-	th := test.Setup(t)
-	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
-	const id = "visible-marker"
-	attempt := writeAttempt(t, th, dag.DAG, id, time.Now().Add(-time.Minute), false, ir.Running, 0, 0)
-	handle := acquireRunRecord(t, th, dag.DAG, id, attempt.ID())
-	require.NoError(t, attempt.Abort(th.Context))
-	dir := filepath.Dir(statusFilePath(t, th, attempt.ID()))
-	var calls atomic.Int32
-	retried := make(chan struct{})
-	fileutil.OnSyncDirForTest(t, func(path string) error {
-		if path == dir {
-			switch calls.Add(1) {
-			case 1:
-				return os.ErrPermission
-			case 2:
-				close(retried)
-				return os.ErrPermission
-			}
-		}
-		return nil
-	})
-	stop := startStop(t, th, dag.DAG, attempt)
-	select {
-	case err := <-stop.done:
-		t.Fatalf("restart returned with the old attempt alive: %v", err)
-	case <-retried:
-	case <-time.After(5 * time.Second):
-		t.Fatal("restart did not keep checking the live attempt")
-	}
-	require.NoError(t, attempt.Open(th.Context))
-	require.NoError(t, attempt.Write(th.Context, ir.NewStatusBuilder(dag.DAG).Create(id, ir.Aborted, 0, time.Now(), ir.WithAttemptID(attempt.ID()))))
-	require.NoError(t, attempt.Close(th.Context))
-	require.NoError(t, handle.Stop(th.Context))
-	require.NoError(t, <-stop.done)
 }
 
 // A run saves its final status and leaves its socket before it closes its
@@ -237,13 +135,8 @@ func serveRunUntilStop(t *testing.T, th test.Helper, dag *ir.DAG, runID, attempt
 	var once sync.Once
 	var server *sock.Server
 	server, err = sock.NewServer(th.DAGRunMgr.SocketAddr(ir.NewDAGRunRef(dag.Name, runID)), func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
 		if r.Method == http.MethodPost {
-			body, err := io.ReadAll(r.Body)
-			if err != nil || string(body) != attemptID {
-				w.WriteHeader(http.StatusConflict)
-				return
-			}
-			w.WriteHeader(http.StatusOK)
 			once.Do(func() {
 				close(reached)
 				go func() {

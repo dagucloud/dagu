@@ -5,7 +5,6 @@ package runtime_test
 
 import (
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
@@ -1593,195 +1592,9 @@ func TestLiveRetryGrant(t *testing.T) {
 	require.Empty(t, sent)
 }
 
-type failedAbortAttempt struct {
-	dagrun.Attempt
-}
-
-func (failedAbortAttempt) Abort(context.Context) error { return os.ErrPermission }
-
-func TestManagerStopPersistence(t *testing.T) {
-	th := test.Setup(t)
-	ctx := th.Context
-	dag := th.DAG(t, "steps:\n  - run: echo hold\n")
-	t.Run("waiting", func(t *testing.T) {
-		id := uuid.Must(uuid.NewV7()).String()
-		attempt := createWaitingRootAttempt(t, th, dag.DAG, id)
-		status, err := attempt.ReadStatus(ctx)
-		require.NoError(t, err)
-		err = th.DAGRunRepository.AbortWaitingRun(ctx, failedAbortAttempt{attempt}, status, time.Now())
-		require.ErrorIs(t, err, os.ErrPermission)
-		latest, err := attempt.ReadStatus(ctx)
-		require.NoError(t, err)
-		require.Equal(t, ir.Waiting, latest.Status)
-
-		if !windowsShellTest() {
-			lock := filepath.Join(attempt.(interface{ Dir() string }).Dir(), ".cancel.lock")
-			require.NoError(t, os.Symlink(lock, lock))
-		}
-		require.NoError(t, th.DAGRunMgr.Stop(ctx, dag.DAG, id))
-		latest, err = attempt.ReadStatus(ctx)
-		require.NoError(t, err)
-		require.Equal(t, ir.Aborted, latest.Status)
-		stopped, err := attempt.IsAborting(ctx)
-		require.NoError(t, err)
-		require.True(t, stopped)
-	})
-	t.Run("owner changed after publication", func(t *testing.T) {
-		const id = "owner-changed"
-		attempt := createLiveRootAttempt(t, th, dag.DAG, id)
-		stop := startSocketServer(t, ctx, th.DAGRunMgr.SocketAddr(ir.NewDAGRunRef(dag.Name, id)), func(w http.ResponseWriter, r *http.Request) {
-			body, err := io.ReadAll(r.Body)
-			if err != nil || string(body) != attempt.ID() {
-				t.Errorf("stop was not bound to the recorded attempt: %q, %v", body, err)
-			}
-			w.WriteHeader(http.StatusConflict)
-		})
-		defer stop()
-		require.ErrorIs(t, th.DAGRunMgr.Stop(ctx, dag.DAG, id), sock.ErrRejected)
-		stopped, err := attempt.IsAborting(ctx)
-		require.NoError(t, err)
-		require.True(t, stopped)
-	})
-	t.Run("visible marker sync failure", func(t *testing.T) {
-		id := uuid.Must(uuid.NewV7()).String()
-		attempt := createLiveRootAttempt(t, th, dag.DAG, id)
-		require.NoError(t, attempt.Abort(ctx))
-		dir := attempt.(interface{ Dir() string }).Dir()
-		fileutil.OnSyncDirForTest(t, func(path string) error {
-			if path == dir {
-				return os.ErrPermission
-			}
-			return nil
-		})
-		mgr := th.DAGRunMgr
-		called := make(chan string, 3)
-		stop := startSocketServer(t, ctx, mgr.SocketAddr(ir.NewDAGRunRef(dag.Name, id)), func(w http.ResponseWriter, r *http.Request) {
-			body, err := io.ReadAll(r.Body)
-			if err != nil {
-				t.Error(err)
-			}
-			called <- r.URL.Path + ":" + string(body)
-			w.WriteHeader(http.StatusOK)
-		})
-		defer stop()
-		for _, target := range []string{attempt.ID(), ""} {
-			err := mgr.StopAttempt(ctx, dag.DAG, id, target)
-			require.ErrorIs(t, err, dagrun.ErrStopSyncUnconfirmed)
-			require.ErrorIs(t, err, os.ErrPermission)
-			require.Empty(t, called)
-		}
-		err := mgr.Stop(ctx, dag.DAG, id)
-		require.ErrorIs(t, err, dagrun.ErrStopSyncUnconfirmed)
-		require.ErrorIs(t, err, os.ErrPermission)
-		require.Len(t, called, 1)
-		require.Equal(t, "/stop-attempt:"+attempt.ID(), <-called)
-	})
-	for _, mode := range []string{"lock", "write"} {
-		t.Run(mode, func(t *testing.T) {
-			id := uuid.Must(uuid.NewV7()).String()
-			attempt := createLiveRootAttempt(t, th, dag.DAG, id)
-			mgr := th.DAGRunMgr
-			if mode == "write" {
-				store := &managerDAGRunStore{rootAttempt: failedAbortAttempt{attempt}}
-				repo := persis.NewDAGRunRepository(store, nil, persis.DAGRunRepositoryOptions{})
-				mgr = runtime.NewManager(repo, th.ProcRepository, th.Config)
-			} else {
-				if windowsShellTest() {
-					t.Skip("uses a symlink loop")
-				}
-				lock := filepath.Join(attempt.(interface{ Dir() string }).Dir(), ".cancel.lock")
-				require.NoError(t, os.Symlink(lock, lock))
-			}
-			called := make(chan struct{}, 1)
-			stop := startSocketServer(t, ctx, mgr.SocketAddr(ir.NewDAGRunRef(dag.Name, id)), func(w http.ResponseWriter, r *http.Request) {
-				body, err := io.ReadAll(r.Body)
-				if err != nil || string(body) != attempt.ID() || r.URL.Path != "/stop" {
-					t.Errorf("expected attempt-specific stop, got %s %q: %v", r.URL.Path, body, err)
-				}
-				called <- struct{}{}
-				w.WriteHeader(http.StatusOK)
-			})
-			t.Cleanup(stop)
-			if mode == "write" {
-				// Restart returns on persistence failure, before launching a
-				// replacement. It must not interrupt the current attempt.
-				require.ErrorIs(t, mgr.StopAttempt(ctx, dag.DAG, id, attempt.ID()), os.ErrPermission)
-				require.Empty(t, called)
-			}
-			err := mgr.Stop(ctx, dag.DAG, id)
-			if mode == "write" {
-				require.ErrorIs(t, err, os.ErrPermission)
-				require.Empty(t, called)
-			} else {
-				require.NoError(t, err)
-				require.Len(t, called, 1)
-			}
-			stopped, err := attempt.IsAborting(ctx)
-			require.NoError(t, err)
-			require.Equal(t, mode == "lock", stopped)
-		})
-	}
-}
-
-func writeLegacyProc(t *testing.T, th test.Helper, dag *ir.DAG, id string, now time.Time) {
-	t.Helper()
-	dir := filepath.Join(th.Config.Paths.ProcDir, fileutil.EscapeName(dag.ProcGroup()), dag.Name)
-	require.NoError(t, os.MkdirAll(dir, 0o750))
-	path := filepath.Join(dir, "proc_"+now.UTC().Format("20060102_150405Z")+"_"+id+".proc")
-	require.NoError(t, os.WriteFile(path, binary.BigEndian.AppendUint64(nil, uint64(now.Unix())), 0o600)) //nolint:gosec // current heartbeat
-}
-
-func TestManagerStopLegacy(t *testing.T) {
-	for _, mode := range []string{"Running", "OtherAttempt", "TwoOwners", "Successor", "Terminal", "UnknownModern"} {
-		t.Run(mode, func(t *testing.T) {
-			th := test.Setup(t)
-			ctx := th.Context
-			dag := th.DAG(t, "name: legacy-stop\nsteps:\n  - run: echo hold\n")
-			const id = "legacy-run"
-			now := time.Now()
-			att, err := th.DAGRunRepository.CreateAttempt(ctx, dag.DAG, now.Add(-time.Minute), id, persis.DAGRunCreateAttemptOptions{})
-			require.NoError(t, err)
-			require.NoError(t, att.Open(ctx))
-			status := testNewStatus(dag.DAG, id, ir.Running, ir.NodeRunning)
-			status.AttemptID = att.ID()
-			if mode == "Terminal" {
-				status.Status = ir.Aborted
-			}
-			require.NoError(t, att.Write(ctx, status))
-			require.NoError(t, att.Close(ctx))
-			if mode == "UnknownModern" {
-				handle, err := th.ProcRepository.Acquire(ctx, dag.ProcGroup(), procctrl.ProcMeta{
-					Name: dag.Name, DAGRunID: id, AttemptID: "legacy_unknown", RootName: dag.Name, RootDAGRunID: id,
-				})
-				require.NoError(t, err)
-				defer func() { _ = handle.Stop(ctx) }()
-			} else {
-				writeLegacyProc(t, th, dag.DAG, id, now)
-			}
-			switch mode {
-			case "TwoOwners":
-				writeLegacyProc(t, th, dag.DAG, id, now.Add(-time.Second))
-			case "Successor":
-				_, err := th.DAGRunRepository.CreateAttempt(ctx, dag.DAG, now, id, persis.DAGRunCreateAttemptOptions{Retry: true})
-				require.NoError(t, err)
-			}
-			switch mode {
-			case "Running":
-				require.NoError(t, th.DAGRunMgr.Stop(ctx, dag.DAG, id))
-			case "OtherAttempt":
-				require.NoError(t, th.DAGRunMgr.StopAttempt(ctx, dag.DAG, id, "other"))
-			case "UnknownModern":
-				require.ErrorIs(t, th.DAGRunMgr.StopAttempt(ctx, dag.DAG, id, att.ID()), dagrun.ErrNoStatusData)
-			default:
-				require.ErrorIs(t, th.DAGRunMgr.Stop(ctx, dag.DAG, id), dagrun.ErrNoStatusData)
-			}
-			stopped, err := att.IsAborting(ctx)
-			require.NoError(t, err)
-			require.Equal(t, mode == "Running", stopped)
-		})
-	}
-}
-
+// While the named attempt is the run's latest, StopAttempt reaches the run's
+// socket on a fresh record of the run whose attempt ID does not match, as one
+// an earlier version wrote, as Stop does.
 func TestManagerStopAttemptLatestReachesSocket(t *testing.T) {
 	t.Parallel()
 
@@ -1796,7 +1609,15 @@ func TestManagerStopAttemptLatestReachesSocket(t *testing.T) {
 	running.AttemptID = attempt.ID()
 	require.NoError(t, attempt.Write(ctx, running))
 	require.NoError(t, attempt.Close(ctx))
-	writeLegacyProc(t, th, dag.DAG, dagRunID, time.Now())
+	handle, err := th.ProcRepository.Acquire(ctx, dag.ProcGroup(), procctrl.ProcMeta{
+		Name:         dag.Name,
+		DAGRunID:     dagRunID,
+		AttemptID:    "legacy",
+		RootName:     dag.Name,
+		RootDAGRunID: dagRunID,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = handle.Stop(context.Background()) })
 
 	stopped := make(chan struct{}, 1)
 	stopServer := startSocketServer(t, ctx, th.DAGRunMgr.SocketAddr(ir.NewDAGRunRef(dag.Name, dagRunID)), func(w http.ResponseWriter, r *http.Request) {

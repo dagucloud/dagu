@@ -59,7 +59,7 @@ func TestLiveRetryErrorOwnership(t *testing.T) {
 		for _, n := range []*Node{target, repeating, p.GetNodeByName("active")} {
 			n.SetStatus(ir.NodeSucceeded)
 		}
-		r.settleNodeErrors(ctx, p.Nodes())
+		r.settleNodeErrors()
 		require.ErrorIs(t, r.lastError, want)
 		require.True(t, r.isError())
 	}

@@ -456,7 +456,7 @@ func (s runStopper) stopNewerAttempt(ctx context.Context, target stopTarget, att
 			}
 			// A live attempt whose status does not read can still take a stop
 			// through its socket.
-			if err := s.cli.StopAttempt(ctx, s.dag, target.status.DAGRunID, attempt.ID()); err != nil && !retryLocalStop(err) {
+			if err := s.cli.StopAttempt(ctx, s.dag, target.status.DAGRunID, attempt.ID()); err != nil && !errors.Is(err, dagrun.ErrNoStatusData) {
 				return err
 			}
 		} else {
@@ -477,13 +477,6 @@ func (s runStopper) stopNewerAttempt(ctx context.Context, target stopTarget, att
 			return err
 		}
 	}
-}
-
-// A local agent can see the marker even when syncing its directory failed.
-// Keep polling the attempt and retrying the stop until it exits, just as
-// when its status is briefly unavailable. A worker may not see the marker.
-func retryLocalStop(err error) bool {
-	return errors.Is(err, dagrun.ErrNoStatusData) || errors.Is(err, dagrun.ErrStopSyncUnconfirmed)
 }
 
 // stopAttempt stops the attempt while it runs and returns once it no longer
@@ -508,7 +501,7 @@ func (s runStopper) stopAttempt(ctx context.Context, target stopTarget) error {
 		// did not reach it, and is sent again on the next check. One that
 		// finds the attempt's directory gone met a removed run, which the
 		// next check sees.
-		if err := s.cli.StopAttempt(ctx, s.dag, st.DAGRunID, st.AttemptID); err != nil && !errors.Is(err, os.ErrNotExist) && (!isLocalRun(st) || !retryLocalStop(err)) {
+		if err := s.cli.StopAttempt(ctx, s.dag, st.DAGRunID, st.AttemptID); err != nil && !errors.Is(err, os.ErrNotExist) && (!isLocalRun(st) || !errors.Is(err, dagrun.ErrNoStatusData)) {
 			return err
 		}
 

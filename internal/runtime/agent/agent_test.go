@@ -460,66 +460,17 @@ func (unreadableCancelAttempt) IsAborting(context.Context) (bool, error) {
 	return false, os.ErrPermission
 }
 
-func TestStopBeforeSocket(t *testing.T) {
-	for name, want := range map[string]ir.Status{"Stop": ir.Aborted, "ReadError": ir.Failed, "Normal": ir.Succeeded} {
-		t.Run(name, func(t *testing.T) {
-			th := test.Setup(t)
-			ctx := th.Context
-			marker := filepath.Join(t.TempDir(), "executed")
-			dag := th.DAG(t, fmt.Sprintf("steps:\n  - script: %q\n", writeFileCommand(marker, "started")))
-			const id = "before-socket"
-			attempt, err := th.DAGRunRepository.CreateAttempt(ctx, dag.DAG, time.Now(), id, persis.DAGRunCreateAttemptOptions{})
-			require.NoError(t, err)
-			handle, err := th.ProcRepository.Acquire(ctx, dag.ProcGroup(), proc.ProcMeta{
-				Name: dag.Name, DAGRunID: id, AttemptID: attempt.ID(), RootName: dag.Name, RootDAGRunID: id,
-			})
-			require.NoError(t, err)
-			defer func() { _ = handle.Stop(ctx) }()
-			if want == ir.Failed {
-				attempt = unreadableCancelAttempt{attempt}
-			}
-			barrier := &startupBarrier{started: make(chan struct{}), release: make(chan struct{}), returned: make(chan struct{})}
-			defer barrier.unblock()
-			a := dag.Agent(test.WithDAGRunID(id), test.WithAgentOptions(agent.Options{
-				RunStateStore: persis.NewRunStateStore(th.DAGRunRepository, attempt),
-				SocketServerFactory: func(addr string, handler sock.HTTPHandlerFunc) (agent.SocketServer, error) {
-					barrier.wait()
-					return sock.NewServer(addr, handler)
-				},
-			}))
-			agent.SetCancelRequestPollForTest(a.Agent, time.Hour)
-			done := make(chan error, 1)
-			go func() { done <- a.Run(ctx) }()
-			waitForCancel(t, barrier.started, agentRunStartTimeout())
-			if want == ir.Aborted {
-				stops := make(chan error, 2)
-				for range 2 {
-					go func() { stops <- th.DAGRunMgr.Stop(ctx, dag.DAG, id) }()
-				}
-				require.NoError(t, <-stops)
-				require.NoError(t, <-stops)
-				stopped, err := attempt.IsAborting(ctx)
-				require.NoError(t, err)
-				require.True(t, stopped)
-			}
-			barrier.unblock()
-			err = <-done
-			if want == ir.Failed {
-				require.ErrorIs(t, err, os.ErrPermission)
-			} else {
-				require.NoError(t, err)
-			}
-			if want == ir.Succeeded {
-				require.FileExists(t, marker)
-			} else {
-				require.NoFileExists(t, marker)
-			}
-			status, err := attempt.ReadStatus(ctx)
-			require.NoError(t, err)
-			require.Equal(t, want, status.Status)
-			require.Equal(t, attempt.ID(), status.AttemptID)
-		})
-	}
+func TestStartupWithoutCancelRead(t *testing.T) {
+	th := test.Setup(t)
+	dag := th.DAG(t, "steps:\n  - run: echo started\n")
+	const id = "ordinary-start"
+	attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, dag.DAG, time.Now(), id, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	a := dag.Agent(test.WithDAGRunID(id), test.WithAgentOptions(agent.Options{
+		RunStateStore: persis.NewRunStateStore(th.DAGRunRepository, unreadableCancelAttempt{attempt}),
+	}))
+	require.NoError(t, a.Run(th.Context))
+	dag.AssertLatestStatus(t, ir.Succeeded)
 }
 
 // Startup termination cannot wait for a provider that ignores cancellation.
@@ -1860,7 +1811,7 @@ func TestLiveRetryDurableStop(t *testing.T) {
 		t.Skip("uses POSIX shell gates and a symlink loop")
 	}
 	server := test.SetupServer(t)
-	for _, mode := range []string{"after-stop", "attempt-stop", "visible-stop", "in-flight", "queued", "finish", "read-error", "dispatch-error", "lock-stop", "queued-lock-stop", "recover"} {
+	for _, mode := range []string{"after-stop", "in-flight", "queued", "finish", "read-error", "dispatch-error", "lock-stop", "queued-lock-stop", "recover"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(server.Context)
 			defer cancel()
@@ -1893,10 +1844,6 @@ steps:
 				return sock.NewServer(addr, func(w http.ResponseWriter, r *http.Request) {
 					switch r.URL.Path {
 					case "/stop":
-						if mode == "attempt-stop" {
-							handler(w, r)
-							return
-						}
 						stopFailed.Store(true)
 						http.Error(w, "unavailable", http.StatusServiceUnavailable)
 						return
@@ -2015,23 +1962,6 @@ steps:
 				}
 				touch("release")
 				want = ir.Failed
-			case "attempt-stop":
-				_, err = client.RequestContext(ctx, http.MethodPost, "/stop", strings.NewReader("prior-"+attempt.ID()))
-				require.ErrorIs(t, err, sock.ErrRejected)
-				require.Equal(t, ir.Running, a.Status(ctx).Status)
-				require.NoError(t, server.DAGRunMgr.Stop(ctx, dag.DAG, ref.ID))
-				stopped, err := attempt.IsAborting(ctx)
-				require.NoError(t, err)
-				require.True(t, stopped)
-			case "visible-stop":
-				for _, id := range []string{"", "prior-" + attempt.ID()} {
-					_, err = client.RequestContext(ctx, http.MethodPost, "/stop-attempt", strings.NewReader(id))
-					require.ErrorIs(t, err, sock.ErrRejected)
-				}
-				require.Equal(t, ir.Running, a.Status(ctx).Status)
-				require.NoError(t, attempt.Abort(ctx))
-				_, err = client.RequestContext(ctx, http.MethodPost, "/stop-attempt", strings.NewReader(attempt.ID()))
-				require.NoError(t, err)
 			case "recover":
 				// A status reader knows the entire request but cannot grant it.
 				// Disabling the current definition prevents the frontend from
