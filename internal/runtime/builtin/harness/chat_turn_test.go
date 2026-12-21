@@ -333,11 +333,10 @@ func TestAgentChatPushBack(t *testing.T) {
 	pushed.exec.(executor.PushBackPreviousStdoutAware).SetPushBackPreviousStdout("/logs/plan.out")
 	_, done := pushed.start(t, pushed.ctx)
 	assert.Equal(t, id, argAfter(argsOf(t, pushed), "--resume"))
-	// The prompt spans lines of the file of the arguments.
-	args := pushed.file(t, "args")
-	assert.Contains(t, args, "Plan the release.")
-	assert.Contains(t, args, "FEEDBACK: cheaper")
-	assert.NotContains(t, args, "/logs/plan.out")
+	prompt := pushed.file(t, "stdin")
+	assert.Contains(t, prompt, "Plan the release.")
+	assert.Contains(t, prompt, "FEEDBACK: cheaper")
+	assert.NotContains(t, prompt, "/logs/plan.out")
 	pushed.finish(t, claudeResult, "0")
 	require.NoError(t, <-done)
 }
