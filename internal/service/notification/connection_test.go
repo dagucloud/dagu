@@ -400,7 +400,7 @@ Reconnect it on the Connections page, or run: dagu connection reconnect work-goo
 		publicURL:  "https://dagu.example.com",
 		namespaces: true,
 		want: `Connection work-google (ops) needs to be reconnected.
-Reconnect: https://dagu.example.com/connections/work-google?project=ops`,
+Reconnect: https://dagu.example.com/connections/work-google?namespace=ops`,
 	}, {
 		name:       "InNamespaceNoPublicURL",
 		eventType:  eventstore.TypeConnectionNeedsAttention,

@@ -6,9 +6,9 @@ import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import {
-  ProjectContext,
-  type ProjectContextValue,
-} from '@/contexts/ProjectContext';
+  NamespaceContext,
+  type NamespaceContextValue,
+} from '@/contexts/NamespaceContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useSSE } from '@/hooks/useSSE';
 import { applyEdit } from '@/features/visual-editor/doc';
@@ -44,15 +44,17 @@ const tracker = {
 function renderConnections(
   remoteNode: string,
   spec: string,
-  options: { workspace?: string; projects?: boolean } = {}
+  options: { workspace?: string; namespaces?: boolean } = {}
 ) {
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <ConfigContext.Provider value={{ connectionsEnabled: true } as Config}>
-      <ProjectContext.Provider
-        value={{ enabled: options.projects ?? false } as ProjectContextValue}
+      <NamespaceContext.Provider
+        value={
+          { enabled: options.namespaces ?? false } as NamespaceContextValue
+        }
       >
         {children}
-      </ProjectContext.Provider>
+      </NamespaceContext.Provider>
     </ConfigContext.Provider>
   );
   return renderHook(
@@ -86,11 +88,11 @@ describe('useEditorConnections', () => {
   it('names the saved DAG with a revision of its model choices', () => {
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <ConfigContext.Provider value={{ connectionsEnabled: true } as Config}>
-        <ProjectContext.Provider
-          value={{ enabled: false } as ProjectContextValue}
+        <NamespaceContext.Provider
+          value={{ enabled: false } as NamespaceContextValue}
         >
           {children}
-        </ProjectContext.Provider>
+        </NamespaceContext.Provider>
       </ConfigContext.Provider>
     );
     const { result, rerender } = renderHook(
@@ -191,12 +193,12 @@ describe('useEditorConnections', () => {
     });
   });
 
-  // A project owns the connections of its DAGs: the API refuses a
+  // A namespace owns the connections of its DAGs: the API refuses a
   // workspace for them, so a DAG's workspace label must not reach it.
-  it('reads the project connections for a DAG with a workspace label', () => {
+  it('reads the namespace connections for a DAG with a workspace label', () => {
     const { result } = renderConnections('local', '', {
       workspace: 'ops',
-      projects: true,
+      namespaces: true,
     });
 
     expect(lastQuery()[1]).toEqual({

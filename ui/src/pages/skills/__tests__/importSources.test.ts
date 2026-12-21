@@ -267,7 +267,7 @@ it('skips test fixtures at a GitHub repository root but accepts an explicit fold
     return Response.json(url.includes('/commits/') ? { sha } : { tree });
   });
   vi.stubGlobal('fetch', fetch);
-  const repo = 'https://github.com/example/project';
+  const repo = 'https://github.com/example/namespace';
   const root = await githubSource(repo, signal);
   const folders = await findSkillFolders(root, signal);
   expect(folders.map((folder) => folder.path)).toEqual(['skills/dagu']);

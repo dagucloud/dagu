@@ -46,8 +46,8 @@ import { useViews } from '@/hooks/useViews';
 import { useUserPreferences } from './contexts/UserPreference';
 import { ThemeSelector } from './components/ThemeSelector';
 import { WorkspaceSelector } from './components/workspace/WorkspaceSelector';
-import { ProjectSelector } from './components/project/ProjectSelector';
-import { useProjects } from './contexts/ProjectContext';
+import { NamespaceSelector } from './components/namespace/NamespaceSelector';
+import { useNamespaces } from './contexts/NamespaceContext';
 import { LanguageSelector } from './components/LanguageSelector';
 import { WorkspaceDeprecationNotice } from './components/WorkspaceDeprecationNotice';
 import { useI18n } from './i18n/I18nProvider';
@@ -669,7 +669,7 @@ export const mainListItems = React.forwardRef<
     config.authMode !== 'builtin'
       ? config.permissions.writeDags
       : roleAtLeast(user?.role ?? null, UserRole.developer);
-  const { enabled: projectsOn } = useProjects();
+  const { enabled: namespacesOn } = useNamespaces();
   const { t, ts } = useI18n();
   const navigation = useNavigationSections();
   const { preferences, updatePreference } = useUserPreferences();
@@ -753,7 +753,7 @@ export const mainListItems = React.forwardRef<
       })
     ),
   }));
-  // Pin only links visible in the current project, role and node.
+  // Pin only links visible in the current namespace, role and node.
   const pinnedItems = navSections
     .flatMap((section) => section.items)
     .filter((item) => pinnedPages.includes(item.navKey))
@@ -854,12 +854,13 @@ export const mainListItems = React.forwardRef<
               deleteWorkspace,
             } = context;
             const selectableRemoteNodes = uniqueRemoteNodes(remoteNodes ?? []);
-            if (!projectsOn && selectableRemoteNodes.length === 0) return null;
+            if (!namespacesOn && selectableRemoteNodes.length === 0)
+              return null;
 
             return (
               <div className="space-y-2 empty:hidden">
-                {projectsOn ? (
-                  <ProjectSelector
+                {namespacesOn ? (
+                  <NamespaceSelector
                     collapsed={!isOpen}
                     onNavigate={onNavItemClick}
                   />

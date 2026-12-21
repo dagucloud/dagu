@@ -3,21 +3,21 @@
 
 import { useEffect, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
-import { useRequestProject } from '@/contexts/ProjectContext';
-import { PROJECT_PARAM } from '@/lib/project';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
+import { linkedNamespace } from '@/lib/namespace';
 
 function insideBase(pathname: string, base: string): boolean {
   return pathname === base || pathname.startsWith(`${base}/`);
 }
 
 /**
- * Whether url stays on the page shown: under its base, and naming no project
- * other than project, since a switch shows another page.
+ * Whether url stays on the page shown: under its base, and naming no namespace
+ * other than namespace, since a switch shows another page.
  */
-function staysOn(url: URL, base: string, project: string): boolean {
+function staysOn(url: URL, base: string, namespace: string): boolean {
   if (!insideBase(url.pathname.replace(/\/+$/, ''), base)) return false;
-  const linked = url.searchParams.get(PROJECT_PARAM)?.trim().toLowerCase();
-  return !project || !linked || linked === project.toLowerCase();
+  const linked = linkedNamespace(url.searchParams)?.trim().toLowerCase();
+  return !namespace || !linked || linked === namespace.toLowerCase();
 }
 
 /**
@@ -45,7 +45,7 @@ export function useLeaveGuardLinks({
   baseHref: string;
   guard: (next: () => void) => void;
 }): void {
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   const { key } = useLocation();
 
   // The history index of the entry that the router shows. Navigation of the
@@ -73,7 +73,7 @@ export function useLeaveGuardLinks({
       if (anchor.hasAttribute('download')) return;
       const url = new URL(anchor.href, window.location.href);
       if (url.origin !== window.location.origin) return;
-      if (staysOn(url, baseHref, project)) return;
+      if (staysOn(url, baseHref, namespace)) return;
       event.preventDefault();
       event.stopPropagation();
       guard(() => {
@@ -93,7 +93,7 @@ export function useLeaveGuardLinks({
       if (typeof from !== 'number' || typeof to !== 'number' || from === to) {
         return;
       }
-      if (staysOn(new URL(window.location.href), baseHref, project)) return;
+      if (staysOn(new URL(window.location.href), baseHref, namespace)) return;
       if (leaveAtRisk && !leaveAtRisk()) return;
       // Keep the router on the page, then ask.
       event.stopImmediatePropagation();
@@ -110,5 +110,5 @@ export function useLeaveGuardLinks({
       document.removeEventListener('click', onClick, true);
       window.removeEventListener('popstate', onPopState, true);
     };
-  }, [dirty, atRisk, baseHref, guard, leaveAtRisk, project]);
+  }, [dirty, atRisk, baseHref, guard, leaveAtRisk, namespace]);
 }

@@ -423,7 +423,7 @@ describe('RunSplitButton', () => {
           fileName: 'etl.yaml',
           dagRunId: 'new-run',
           remoteNode: 'local',
-          project: '',
+          namespace: '',
         })
       );
       expect(h.client.POST).toHaveBeenCalledWith(path, {

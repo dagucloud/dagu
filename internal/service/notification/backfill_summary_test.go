@@ -107,8 +107,8 @@ func TestService_SendBackfillSummaryLinksNamespace(t *testing.T) {
 		Failures: []BackfillFailure{{Slots: 1, Slot: time.Date(2026, 10, 2, 2, 0, 0, 0, time.UTC), RunID: "run-1"}},
 	}))
 	body, _ := bodies.Load().(string)
-	assert.Contains(t, body, "https://dagu.example.com/dag-runs/daily-report/run-1?project=ops")
-	assert.Contains(t, body, "https://dagu.example.com/backfills/bf123456?project=ops")
+	assert.Contains(t, body, "https://dagu.example.com/dag-runs/daily-report/run-1?namespace=ops")
+	assert.Contains(t, body, "https://dagu.example.com/backfills/bf123456?namespace=ops")
 }
 
 // A webhook target receives the summary as JSON its receiver can read.

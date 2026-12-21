@@ -7,12 +7,12 @@ import { I18nText } from '@/i18n/I18nText';
 type Worker = components['schemas']['Worker'];
 
 // WorkerVersion shows the Dagu version a worker runs, whether it differs
-// from the server's, and whether the worker is too old for other projects'
+// from the server's, and whether the worker is too old for other namespaces'
 // runs.
 export function WorkerVersion({ worker }: { worker: Worker }) {
-  const defaultProjectOnly = worker.defaultNamespaceOnly && (
+  const defaultNamespaceOnly = worker.defaultNamespaceOnly && (
     <span className="text-warning">
-      <I18nText text="gets only default-project runs" />
+      <I18nText text="gets only default-namespace runs" />
     </span>
   );
   if (!worker.version) {
@@ -21,7 +21,7 @@ export function WorkerVersion({ worker }: { worker: Worker }) {
         <span className="text-muted-foreground">
           <I18nText text="Version not reported" />
         </span>
-        {defaultProjectOnly}
+        {defaultNamespaceOnly}
       </span>
     );
   }
@@ -40,7 +40,7 @@ export function WorkerVersion({ worker }: { worker: Worker }) {
           <I18nText text="newer than the server" />
         </span>
       )}
-      {defaultProjectOnly}
+      {defaultNamespaceOnly}
     </span>
   );
 }

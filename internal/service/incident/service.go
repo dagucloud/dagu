@@ -1424,8 +1424,8 @@ func (s *Service) runLinks() runLinks {
 }
 
 // namespacePageParam is the query parameter that names the namespace of a
-// page of the UI, which reads it under its old name.
-const namespacePageParam = "project"
+// page of the UI.
+const namespacePageParam = "namespace"
 
 // run returns the path of the page of the run status reports, with the query
 // parameter that names the namespace of the runs, or "" when status names no

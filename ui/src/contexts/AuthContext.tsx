@@ -12,8 +12,8 @@ import {
 import { mutate as globalMutate } from 'swr';
 import { AppBarContext } from './AppBarContext';
 import { useConfig } from './ConfigContext';
-import { DEFAULT_PROJECT_NAME } from '@/lib/project';
-import { useProjectRole, useProjects } from './ProjectContext';
+import { DEFAULT_NAMESPACE_NAME } from '@/lib/namespace';
+import { useNamespaceRole, useNamespaces } from './NamespaceContext';
 import { components, UserRole } from '@/api/v1/schema';
 import { sseManager } from '@/hooks/SSEManager';
 import {
@@ -233,27 +233,28 @@ export function useIsAdmin(): boolean {
 }
 
 /**
- * Whether the user can open the API keys page: an admin, or while projects
- * are on, a manager of a project, who manages the keys limited to the
- * projects they manage.
+ * Whether the user can open the API keys page: an admin, or while namespaces
+ * are on, a manager of a namespace, who manages the keys limited to the
+ * namespaces they manage.
  */
 export function useCanManageAPIKeys(): boolean {
   const isAdmin = useIsAdmin();
-  const { enabled, projects } = useProjects();
+  const { enabled, namespaces } = useNamespaces();
   return (
     isAdmin ||
-    (enabled && projects.some((project) => project.role === UserRole.manager))
+    (enabled &&
+      namespaces.some((namespace) => namespace.role === UserRole.manager))
   );
 }
 
 /**
- * The user's role for what the server keeps per project, such as nodes and
- * webhooks: while projects are on, the role in the project of the page.
+ * The user's role for what the server keeps per namespace, such as nodes and
+ * webhooks: while namespaces are on, the role in the namespace of the page.
  */
 function useScopedRole(): UserRole | null {
   const { user } = useAuth();
-  const projectRole = useProjectRole();
-  return projectRole !== undefined ? projectRole : (user?.role ?? null);
+  const namespaceRole = useNamespaceRole();
+  return namespaceRole !== undefined ? namespaceRole : (user?.role ?? null);
 }
 
 /** Whether the user can test node connections, which takes the operator role. */
@@ -281,20 +282,20 @@ export function useCanTrustNodeHostKeys(): boolean {
 }
 
 /**
- * The user's role for the DAGs and runs of a workspace: while projects are
- * on, the role in the project of the page, whatever the workspace.
+ * The user's role for the DAGs and runs of a workspace: while namespaces are
+ * on, the role in the namespace of the page, whatever the workspace.
  */
 function useWorkspaceRole(): (
   user: User | null,
   workspace: string
 ) => UserRole | null {
-  const projectRole = useProjectRole();
+  const namespaceRole = useNamespaceRole();
   return useCallback(
     (user: User | null, workspace: string) =>
-      projectRole !== undefined
-        ? projectRole
+      namespaceRole !== undefined
+        ? namespaceRole
         : effectiveWorkspaceRole(user, workspace),
-    [projectRole]
+    [namespaceRole]
   );
 }
 
@@ -366,53 +367,53 @@ export function useCanWriteWorkspaceSettings(
 }
 
 /**
- * Whether the user can change saved views of a workspace: while projects are
- * on, the role in the project of the page decides, as views belong to it. As
- * on the server, a view saved for a workspace in the default project, where
+ * Whether the user can change saved views of a workspace: while namespaces are
+ * on, the role in the namespace of the page decides, as views belong to it. As
+ * on the server, a view saved for a workspace in the default namespace, where
  * migration keeps such views, takes the role that workspace gives.
  */
 export function useCanManageViews(workspace?: string | null): boolean {
   const { user } = useAuth();
   const config = useConfig();
   const roleIn = useWorkspaceRole();
-  const { project } = useProjects();
+  const { namespace } = useNamespaces();
   if (config.authMode !== 'builtin') return config.permissions.writeDags;
   if (!user) return false;
   const role =
-    workspace && project === DEFAULT_PROJECT_NAME
+    workspace && namespace === DEFAULT_NAMESPACE_NAME
       ? effectiveWorkspaceRole(user, workspace)
       : roleIn(user, workspace ?? '');
   return roleAtLeast(role, UserRole.developer);
 }
 
 /**
- * Whether the user can read git sync: while projects are on, with any role
- * in the selected project; otherwise with access to every workspace.
+ * Whether the user can read git sync: while namespaces are on, with any role
+ * in the selected namespace; otherwise with access to every workspace.
  */
 export function useCanAccessGitSync(): boolean {
   const { user } = useAuth();
   const config = useConfig();
-  const projectRole = useProjectRole();
+  const namespaceRole = useNamespaceRole();
   if (config.authMode !== 'builtin') return true;
   if (!user) return false;
-  if (projectRole !== undefined) return projectRole !== null;
+  if (namespaceRole !== undefined) return namespaceRole !== null;
   return normalizeAccess(user.workspaceAccess).all;
 }
 
 /**
- * Whether the user can pull and push: while projects are on, as a developer
- * in the selected project; otherwise as a developer with access to every
+ * Whether the user can pull and push: while namespaces are on, as a developer
+ * in the selected namespace; otherwise as a developer with access to every
  * workspace.
  */
 export function useCanWriteGitSync(): boolean {
   const { user } = useAuth();
   const config = useConfig();
-  const projectRole = useProjectRole();
+  const namespaceRole = useNamespaceRole();
   if (!config.permissions.writeDags) return false;
   if (config.authMode !== 'builtin') return true;
   if (!user) return false;
-  if (projectRole !== undefined) {
-    return roleAtLeast(projectRole, UserRole.developer);
+  if (namespaceRole !== undefined) {
+    return roleAtLeast(namespaceRole, UserRole.developer);
   }
   return (
     normalizeAccess(user.workspaceAccess).all &&
@@ -508,13 +509,13 @@ export function useCanManageNotifications(): boolean {
 
 /**
  * Reports whether the current user may open the notification channels page
- * and change or test a channel. While projects are on, channels serve every
- * project and only admins change them.
+ * and change or test a channel. While namespaces are on, channels serve every
+ * namespace and only admins change them.
  */
 export function useCanChangeNotificationChannels(): boolean {
   const canManage = useCanManageNotifications();
   const isAdmin = useIsAdmin();
-  const { enabled } = useProjects();
+  const { enabled } = useNamespaces();
   return enabled ? isAdmin : canManage;
 }
 

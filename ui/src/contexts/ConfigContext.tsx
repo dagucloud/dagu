@@ -82,8 +82,8 @@ export type Config = {
   gitSyncEnabled: boolean;
   /** Whether the server's experimental_connections switch is on. */
   connectionsEnabled?: boolean;
-  /** Whether the server's experimental_projects switch is on. */
-  projectsEnabled?: boolean;
+  /** Whether the server's experimental_namespaces switch is on. */
+  namespacesEnabled?: boolean;
   updateAvailable: boolean;
   latestVersion: string;
   upgradeCommand: string;

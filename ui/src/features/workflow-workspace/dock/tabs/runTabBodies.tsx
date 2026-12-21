@@ -68,8 +68,8 @@ import { AgentRunSummary } from './AgentRunSummary';
 import { logTargetFromUrl } from './logTarget';
 import { scopeDetailsToStep } from './stepScope';
 import type { DockTabBodyProps, RunTabProps } from './types';
-import { useRequestProject } from '@/contexts/ProjectContext';
-import { projectLink } from '@/lib/project';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
+import { namespaceLink } from '@/lib/namespace';
 
 type AgentEvent = components['schemas']['AgentEvent'];
 
@@ -145,7 +145,7 @@ export function RunTimelineWithOpener({
 }) {
   const openOnStack = useOpenSubRun();
   const remoteNode = useRemoteNode();
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   const hidden = useDockHidden();
   const newTab = useRef(false);
   const note = (event: MouseEvent | KeyboardEvent) => {
@@ -158,19 +158,19 @@ export function RunTimelineWithOpener({
         return;
       }
       window.open(
-        projectLink(
+        namespaceLink(
           buildDAGRunPageURL({
             rootDAGRunName: details.rootDAGRunName || details.name,
             rootDAGRunId: details.rootDAGRunId || details.dagRunId,
             subDAGRunId: entry.dagRunId,
             remoteNode,
           }),
-          project
+          namespace
         ),
         '_blank'
       );
     },
-    [details, openOnStack, project, remoteNode]
+    [details, openOnStack, namespace, remoteNode]
   );
   return (
     <div className={className} onClickCapture={note} onKeyDownCapture={note}>

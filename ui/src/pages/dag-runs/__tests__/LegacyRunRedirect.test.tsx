@@ -87,10 +87,10 @@ describe('LegacyRunRedirect', () => {
     );
   });
 
-  // A notification or incident link names the run's project.
-  it('reads and keeps the project of the link', () => {
+  // A notification or incident link names the run's namespace.
+  it('reads and keeps the namespace of the link', () => {
     h.latest = { data: { dagRunDetails: { dagRunId: 'run-9' } } };
-    renderAt('/dag-runs/nightly/latest?project=ops');
+    renderAt('/dag-runs/nightly/latest?namespace=ops');
 
     expect(h.calls).toEqual([
       {
@@ -101,7 +101,7 @@ describe('LegacyRunRedirect', () => {
       },
     ]);
     expect(screen.getByTestId('location')).toHaveTextContent(
-      '/dags/nightly?remoteNode=local&run=run-9&project=ops'
+      '/dags/nightly?remoteNode=local&run=run-9&namespace=ops'
     );
   });
 

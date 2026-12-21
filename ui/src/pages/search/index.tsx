@@ -11,7 +11,7 @@ import { useLocation, useSearchParams } from 'react-router-dom';
 import { ToggleButton, ToggleGroup } from '@/components/ui/toggle-group';
 import { components } from '@/api/v1/schema';
 import { AppBarContext } from '../../contexts/AppBarContext';
-import { useRequestProject } from '../../contexts/ProjectContext';
+import { useRequestNamespace } from '../../contexts/NamespaceContext';
 import { useSearchState } from '../../contexts/SearchStateContext';
 import {
   workspaceSelectionKey,
@@ -259,8 +259,8 @@ function CursorSearchFeed<T extends SearchPageResult>({
   const [refusingNode, setRefusingNode] = React.useState<string | null>(
     null
   );
-  const projectRefused = refusingNode === remoteNode;
-  const project = useRequestProject();
+  const namespaceRefused = refusingNode === remoteNode;
+  const namespace = useRequestNamespace();
   const { data, error, isLoading, isValidating, setSize, mutate } = useInfinite(
     endpoint,
     (pageIndex, previousPage: SearchFeedPage | null) => {
@@ -278,13 +278,13 @@ function CursorSearchFeed<T extends SearchPageResult>({
             q: query,
             cursor: pageIndex === 0 ? undefined : previousPage?.nextCursor,
             ...workspaceQuery,
-            // The DAG and Wiki pages open the selected project's items, so
-            // the page searches that project alone, on this server and on
-            // remote nodes; the default one while projects are off here.
-            // Servers with projects off ignore the parameter; an older
+            // The DAG and Wiki pages open the selected namespace's items, so
+            // the page searches that namespace alone, on this server and on
+            // remote nodes; the default one while namespaces are off here.
+            // Servers with namespaces off ignore the parameter; an older
             // remote node refuses it and is asked again without it, which
-            // null asks for (see withProject).
-            namespace: projectRefused ? (null as never) : project || 'default',
+            // null asks for (see withNamespace).
+            namespace: namespaceRefused ? (null as never) : namespace || 'default',
           },
         },
       };
@@ -299,13 +299,13 @@ function CursorSearchFeed<T extends SearchPageResult>({
 
   useEffect(() => {
     if (
-      !projectRefused &&
+      !namespaceRefused &&
       error &&
       REFUSED_NAMESPACE.test(getErrorMessage(error, ''))
     ) {
       setRefusingNode(remoteNode);
     }
-  }, [error, projectRefused, remoteNode]);
+  }, [error, namespaceRefused, remoteNode]);
 
   const pages = (data ?? []) as SearchFeedPage[];
   const results = pages.flatMap((page) => page.results ?? []) as T[];
