@@ -8,7 +8,7 @@ Use `action: harness.run` to invoke external coding agents from DAG steps. Dagu 
 |----------|--------|------------|---------------------|
 | `aider` | `aider` | `aider --message "<prompt>" [flags]` | Folded into the prompt |
 | `amp` | `amp` | `amp -x "<prompt>" [flags]` | Piped to stdin |
-| `claude` | `claude` | `claude -p [flags]`, with the prompt on stdin | Piped to stdin after the prompt and a blank line |
+| `claude` | `claude` | `claude -p [flags]`, with the prompt on stdin | Folded into the prompt |
 | `cline` | `cline` | `cline " " [flags]`, with the prompt on stdin | Folded into the prompt |
 | `codex` | `codex` | `codex exec "<prompt>" [flags]` | Piped to stdin |
 | `copilot` | `copilot` | `copilot -p "<prompt>" [flags]` | Piped to stdin |
