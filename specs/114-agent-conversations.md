@@ -7,7 +7,8 @@ Partially implemented. Chat steps of `chat.completion`, `agent.run`, and
 [States of a chat step](#states-of-a-chat-step),
 [Turns of `chat.completion`](#turns-of-chatcompletion),
 [Turns of `agent.run` and `harness.run`](#turns-of-agentrun-and-harnessrun),
-[The approval gate](#the-approval-gate), and [Endpoints](#endpoints) state.
+[The approval gate](#the-approval-gate), [Endpoints](#endpoints), and
+[`dagu chat`](#dagu-chat) state.
 Named conversations, chat steps on workers, `harness.run` chat steps of
 `codex`, and `ask_user` are not implemented; each adds its section here.
 
@@ -17,8 +18,8 @@ This spec defines chat steps: steps that run an agent turn by turn and wait
 for a person between turns. It covers the key that makes a step a chat step,
 the states of a chat step, how a turn of `chat.completion` builds its
 request, how a turn of an agent CLI continues the conversation that Dagu
-keeps, the approval gate on a chat step, and the API endpoints that send a
-message and end a chat.
+keeps, the approval gate on a chat step, and the API endpoints and the
+`dagu chat` commands that send a message and end a chat.
 
 The design and its reasons are in
 [RFC 040](../rfcs/040-agent-conversations.md). The request, response, and
@@ -256,6 +257,52 @@ In the run details, a chat step's `step` has `chat: true`. Its node has
 for the turn that answers it, and `endedAt` and `endedBy` once the chat
 ended. The node never holds the text of a message.
 
+### `dagu chat`
+
+```sh
+dagu chat show --run-id <id> [--sub-run-id <id>] --step <step> <dag>
+dagu chat send --run-id <id> [--sub-run-id <id>] --step <step> <dag> "<message>"
+dagu chat end  --run-id <id> [--sub-run-id <id>] --step <step> <dag>
+```
+
+`<dag>` is a DAG name or the path of its file, and names the DAG of the
+DAG-run of `--run-id`. With `--sub-run-id`, the step is in that sub DAG-run of
+the DAG-run of `--run-id`, and `<dag>` still names the root DAG, not the
+DAG of the sub DAG-run. The commands read and change the runs on the host
+where they run; no server is needed.
+
+Rules:
+
+- `show` prints the user and assistant messages of the step that
+  `GET …/messages` serves, as stored and so masked, each as `<role>:` and
+  its text: for an `agent.run` or `harness.run` chat step, the prompt and
+  the reply of each kept turn. It then prints the state of the step:
+  `Step <step> waits for a message.`, `The chat of step <step> has ended.`,
+  or `Step <step> is <status>.`
+- `send` and `end` accept and refuse what the `POST` endpoints accept and
+  refuse, with the same reasons, and write the same audit entries when
+  audit logging is enabled, as the local OS user. The entry is written when
+  the action is applied, not when the resumed run ends.
+- When the run resumes, `send` and `end` run its retry in the foreground
+  until the run waits again or finishes. `send` then prints the reply of the
+  turn it ran and the state of the step. A root DAG-run whose queue is
+  configured, or that runs on a worker, is queued for resume instead, and
+  the command says so. A resume that must run on a worker and cannot be
+  queued, such as a sub DAG-run or a root that resumes through the step
+  that calls one, is refused and leaves the step as it was.
+- The run of a library DAG is named by the path of its file, and its
+  resume runs in the library's stores. A resume of it that would be queued
+  is refused and leaves the step as it was, as `dagu retry` refuses it: no
+  scheduler reads the queues of library DAGs.
+- A resumed sub DAG-run whose chat ended, with no step waiting, resumes with
+  the root DAG-run that waits on it, so that the root takes its outcome.
+- A retry that fails before it starts the run leaves the step waiting for a
+  message, as it was, and the command fails.
+- A resumed run that fails, as `dagu retry` reports it, fails the command
+  after it prints the state of the step. Otherwise the command exits with
+  status 0, also when the run waits again.
+- The commands work in the local context only.
+
 ## Errors
 
 `dagu validate` refuses:
@@ -309,4 +356,16 @@ curl -X POST "$DAGU/api/v1/dag-runs/plan/$RUN_ID/steps/plan/messages" \
 curl -X POST "$DAGU/api/v1/dag-runs/plan/$RUN_ID/steps/plan/end-chat"
 curl -X POST "$DAGU/api/v1/dag-runs/plan/$RUN_ID/steps/plan/approve" \
   -H 'Content-Type: application/json' -d '{}'
+```
+
+The same chat from the shell:
+
+```sh
+$ dagu chat send --run-id "$RUN_ID" --step plan plan "Take plan B."
+assistant:
+Plan B: ...
+
+Step plan waits for a message.
+$ dagu chat end --run-id "$RUN_ID" --step plan plan
+Ended the chat of step plan; DAG-run remains waiting.
 ```
