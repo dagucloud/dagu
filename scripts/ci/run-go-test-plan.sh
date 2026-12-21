@@ -36,12 +36,18 @@ run_lane() {
     if [[ -n "${run}" ]]; then
       args=(-run "${run}")
     fi
+    if [[ "${TRACE_TEST_PLAN:-}" == 1 ]]; then
+      echo "Starting ${lane} plan line ${line}: ${packages} ${run}"
+    fi
     # shellcheck disable=SC2086 # packages is a space-separated list.
     if ! "$@" ${args[@]+"${args[@]}"} ${packages}; then
       status=1
       if [[ -n "${ON_FAILURE:-}" ]]; then
         bash -c "${ON_FAILURE}" || true
       fi
+    fi
+    if [[ "${TRACE_TEST_PLAN:-}" == 1 ]]; then
+      echo "Finished ${lane} plan line ${line} at ${SECONDS}s"
     fi
   done
   return "${status}"
