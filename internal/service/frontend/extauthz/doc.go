@@ -18,7 +18,10 @@
 //	              "properties": {"namespace": "<namespace>", "name": "<workflow>"}}}
 //
 // The actions and resource types are the Action and ResourceType constants.
-// A request that names no namespace addresses the default namespace.
+// A request that names no namespace addresses the default namespace. While
+// namespaces are off, the request names the namespace project, as releases
+// with projects did: the property project, the resource type project, and
+// the actions projects.read and projects.write.
 //
 // A missing or invalid token is rejected with 401 and a "false" decision with
 // 403. A PDP error, a timeout or a malformed PDP answer is rejected with 503,
