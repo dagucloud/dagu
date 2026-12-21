@@ -288,24 +288,24 @@ func TestQueuesListAtMostTheLimit(t *testing.T) {
 	assert.Equal(t, "q000", read.queues[0].Name, "the longest wait first")
 }
 
-// listedProjects lists projects as a reporter reads them.
-func listedProjects(projects ...Project) func() ([]Project, bool) {
-	return func() ([]Project, bool) { return projects, true }
+// listedNamespaces lists namespaces as a reporter reads them.
+func listedNamespaces(namespaces ...Namespace) func() ([]Namespace, bool) {
+	return func() ([]Namespace, bool) { return namespaces, true }
 }
 
 // A queue config.yaml defines is listed once with what waits and runs in it
-// in every project, and each project's own queues carry the project. Runs
-// count once per project; the default project's leases and queued runs
-// carry no project ID, and a lease of a project not listed counts in no
-// project's own queue. A shared queue's next run is read in its project.
-func TestQueuesAcrossProjects(t *testing.T) {
+// in every namespace, and each namespace's own queues carry the namespace. Runs
+// count once per namespace; the default namespace's leases and queued runs
+// carry no namespace ID, and a lease of a namespace not listed counts in no
+// namespace's own queue. A shared queue's next run is read in its namespace.
+func TestQueuesAcrossNamespaces(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	shared := []string{"batch"}
 	server := store.NewServerQueueStore(persistest.NewMemoryBackend().Collection("queue"))
 	defaultOwn, salesOwn := newTestQueueStore(t), newTestQueueStore(t)
-	defaultView := server.ForProject("", defaultOwn, shared)
-	salesView := server.ForProject("id-sales", salesOwn, shared)
+	defaultView := server.ForNamespace("", defaultOwn, shared)
+	salesView := server.ForNamespace("id-sales", salesOwn, shared)
 	require.NoError(t, defaultView.Enqueue(ctx, "batch", queue.QueuePriorityHigh, ir.NewDAGRunRef("report", "b1")))
 	require.NoError(t, salesView.Enqueue(ctx, "batch", queue.QueuePriorityLow, ir.NewDAGRunRef("report", "b2")))
 	require.NoError(t, defaultView.Enqueue(ctx, "etl", queue.QueuePriorityLow, ir.NewDAGRunRef("etl", "e1")))
@@ -318,9 +318,9 @@ func TestQueuesAcrossProjects(t *testing.T) {
 		"e1": {},
 	}}
 	salesRuns := &fakeRuns{statuses: map[string]*ir.DAGRunStatus{"s1": {Conditions: ir.NoAvailableWorkerConditions(now)}}}
-	defaultProject := Project{ID: "id-default", Name: "default", DisplayName: "Default", Queues: defaultOwn,
+	defaultNamespace := Namespace{ID: "id-default", Name: "default", DisplayName: "Default", Queues: defaultOwn,
 		Procs: fakeProcs{"other": {ir.NewDAGRunRef("other", "o1")}}, Runs: defaultRuns}
-	salesProject := Project{ID: "id-sales", Name: "sales", DisplayName: "Sales", Queues: salesOwn,
+	salesNamespace := Namespace{ID: "id-sales", Name: "sales", DisplayName: "Sales", Queues: salesOwn,
 		Procs: fakeProcs{"batch": {ir.NewDAGRunRef("report", "b0")}}, Runs: salesRuns}
 	fresh := now.UnixMilli()
 	q := Queues{
@@ -328,11 +328,11 @@ func TestQueuesAcrossProjects(t *testing.T) {
 		Leases: fakeLeases{
 			{DAGRun: ir.NewDAGRunRef("report", "b0"), AttemptKey: "b0-a1", QueueName: "batch", LastHeartbeatAt: fresh},
 			{DAGRun: ir.NewDAGRunRef("report", "b0"), AttemptKey: "b0-a2", QueueName: "batch", LastHeartbeatAt: fresh,
-				Project: dispatch.ProjectScope{ID: "id-sales"}},
+				Namespace: dispatch.NamespaceScope{ID: "id-sales"}},
 			{DAGRun: ir.NewDAGRunRef("load", "l1"), QueueName: "load", LastHeartbeatAt: fresh,
-				Project: dispatch.ProjectScope{ID: "id-sales"}},
+				Namespace: dispatch.NamespaceScope{ID: "id-sales"}},
 			{DAGRun: ir.NewDAGRunRef("gone", "g1"), QueueName: "gone", LastHeartbeatAt: fresh,
-				Project: dispatch.ProjectScope{ID: "id-deleted"}},
+				Namespace: dispatch.NamespaceScope{ID: "id-deleted"}},
 		},
 		Capacity: func(name string) int {
 			if name == "batch" {
@@ -340,8 +340,8 @@ func TestQueuesAcrossProjects(t *testing.T) {
 			}
 			return 1
 		},
-		Shared:   shared,
-		projects: listedProjects(defaultProject, salesProject),
+		Shared:     shared,
+		namespaces: listedNamespaces(defaultNamespace, salesNamespace),
 	}
 
 	read, ok := q.read(ctx, now, nil)
@@ -355,31 +355,31 @@ func TestQueuesAcrossProjects(t *testing.T) {
 		}
 		queues[i].next, queues[i].nextAt = "", time.Time{}
 	}
-	inDefault := reportedProject{ID: "id-default", Name: "default", DisplayName: "Default"}
-	inSales := reportedProject{ID: "id-sales", Name: "sales", DisplayName: "Sales"}
+	inDefault := reportedNamespace{ID: "id-default", Name: "default", DisplayName: "Default"}
+	inSales := reportedNamespace{ID: "id-sales", Name: "sales", DisplayName: "Sales"}
 	assert.Equal(t, []queueHealth{
 		{Name: "batch", Queued: 2, Running: 2, MaxActive: 3, NextQueuedAt: "set", BlockedReason: ir.DAGRunReasonNoMatchingWorker},
-		{Project: inSales, Name: "etl", Queued: 1, MaxActive: 1, NextQueuedAt: "set", BlockedReason: ir.DAGRunReasonNoAvailableWorker},
-		{Project: inDefault, Name: "etl", Queued: 1, MaxActive: 1, NextQueuedAt: "set"},
-		{Project: inSales, Name: "load", Running: 1, MaxActive: 1},
-		{Project: inDefault, Name: "other", Running: 1, MaxActive: 1},
+		{Namespace: inSales, Name: "etl", Queued: 1, MaxActive: 1, NextQueuedAt: "set", BlockedReason: ir.DAGRunReasonNoAvailableWorker},
+		{Namespace: inDefault, Name: "etl", Queued: 1, MaxActive: 1, NextQueuedAt: "set"},
+		{Namespace: inSales, Name: "load", Running: 1, MaxActive: 1},
+		{Namespace: inDefault, Name: "other", Running: 1, MaxActive: 1},
 	}, queues)
 	assert.ElementsMatch(t, []string{"b1", "e1"}, defaultRuns.openedRuns())
 	assert.Equal(t, []string{"s1"}, salesRuns.openedRuns())
 }
 
-// The limit applies to every project's queues in one order, and the total
+// The limit applies to every namespace's queues in one order, and the total
 // counts them all.
-func TestQueuesListAtMostTheLimitAcrossProjects(t *testing.T) {
+func TestQueuesListAtMostTheLimitAcrossNamespaces(t *testing.T) {
 	t.Parallel()
 	own := []*store.QueueStore{newTestQueueStore(t), newTestQueueStore(t)}
 	for i := range maxQueues + 1 {
 		name := fmt.Sprintf("q%03d", i)
 		enqueue(t, own[i%2], name, name, "r"+name)
 	}
-	q := Queues{Store: newTestQueueStore(t), projects: listedProjects(
-		Project{ID: "id-default", Name: "default", Queues: own[0]},
-		Project{ID: "id-sales", Name: "sales", Queues: own[1]},
+	q := Queues{Store: newTestQueueStore(t), namespaces: listedNamespaces(
+		Namespace{ID: "id-default", Name: "default", Queues: own[0]},
+		Namespace{ID: "id-sales", Name: "sales", Queues: own[1]},
 	)}
 
 	read, ok := q.read(context.Background(), time.Now(), nil)
@@ -388,5 +388,5 @@ func TestQueuesListAtMostTheLimitAcrossProjects(t *testing.T) {
 	assert.Len(t, read.queues, maxQueues)
 	assert.Equal(t, maxQueues+1, read.total)
 	assert.Equal(t, []string{"q000", "q001"}, []string{read.queues[0].Name, read.queues[1].Name}, "the longest waits first")
-	assert.Equal(t, "sales", read.queues[1].Project.Name)
+	assert.Equal(t, "sales", read.queues[1].Namespace.Name)
 }

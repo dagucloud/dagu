@@ -22,7 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
 )
 
-// An app's event reaches each channel that the project's routes send
+// An app's event reaches each channel that the namespace's routes send
 // connection events to as one plain-text message, whatever template the
 // channel sets, listing the app's connections in every workspace. A route
 // saved without events receives no connection event.
@@ -366,12 +366,12 @@ func TestConnectionText(t *testing.T) {
 
 	ops := []eventstore.ConnectionName{{Workspace: "ops", Name: "work-google"}}
 	tests := []struct {
-		name      string
-		eventType eventstore.EventType
-		change    eventstore.ConnectionChange
-		publicURL string
-		projects  bool
-		want      string
+		name       string
+		eventType  eventstore.EventType
+		change     eventstore.ConnectionChange
+		publicURL  string
+		namespaces bool
+		want       string
 	}{{
 		name:      "NeedsReconnect",
 		eventType: eventstore.TypeConnectionNeedsAttention,
@@ -388,21 +388,21 @@ Reconnect: https://dagu.example.com/base/connections/work-google?workspace=ops`,
 Reason: invalid_grant
 Reconnect it on the Connections page, or run: dagu connection reconnect work-google --workspace ops`,
 	}, {
-		// While projects are on, a connection event names the project.
-		name:      "InProject",
-		eventType: eventstore.TypeConnectionNeedsAttention,
-		change:    eventstore.ConnectionChange{Connections: ops, Status: "needs_reconnect"},
-		publicURL: "https://dagu.example.com",
-		projects:  true,
+		// While namespaces are on, a connection event names the namespace.
+		name:       "InNamespace",
+		eventType:  eventstore.TypeConnectionNeedsAttention,
+		change:     eventstore.ConnectionChange{Connections: ops, Status: "needs_reconnect"},
+		publicURL:  "https://dagu.example.com",
+		namespaces: true,
 		want: `Connection work-google (ops) needs to be reconnected.
-Reconnect: https://dagu.example.com/connections/work-google?project=ops`,
+Reconnect: https://dagu.example.com/connections/work-google?namespace=ops`,
 	}, {
-		name:      "InProjectNoPublicURL",
-		eventType: eventstore.TypeConnectionNeedsAttention,
-		change:    eventstore.ConnectionChange{Connections: ops, Status: "needs_reconnect"},
-		projects:  true,
+		name:       "InNamespaceNoPublicURL",
+		eventType:  eventstore.TypeConnectionNeedsAttention,
+		change:     eventstore.ConnectionChange{Connections: ops, Status: "needs_reconnect"},
+		namespaces: true,
 		want: `Connection work-google (ops) needs to be reconnected.
-Reconnect it on the Connections page, or run: dagu connection reconnect work-google --project ops`,
+Reconnect it on the Connections page, or run: dagu connection reconnect work-google --namespace ops`,
 	}, {
 		name:      "GlobalNoPublicURL",
 		eventType: eventstore.TypeConnectionNeedsAttention,
@@ -454,7 +454,7 @@ Rotate the credentials on the Connections page.`,
 			t.Parallel()
 			change := tt.change
 			event := chatbridge.NotificationEvent{Type: tt.eventType, Connection: &change}
-			assert.Equal(t, tt.want, connectionText(event, runLinks{publicURL: tt.publicURL, projects: tt.projects}))
+			assert.Equal(t, tt.want, connectionText(event, runLinks{publicURL: tt.publicURL, namespaces: tt.namespaces}))
 		})
 	}
 }

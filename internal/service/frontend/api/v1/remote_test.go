@@ -179,6 +179,7 @@ func TestRemoteNodeAuthorization(t *testing.T) {
 	}{
 		{name: "viewer lists DAGs", method: http.MethodGet, path: "/api/v1/dags", user: viewer, wantCall: true},
 		{name: "viewer reads DAG list activity", method: http.MethodGet, path: "/api/v1/dag-list-activity", user: viewer, wantCall: true},
+		{name: "viewer reads DAG list missed slots", method: http.MethodGet, path: "/api/v1/dag-list-missed-slots", user: viewer, wantCall: true},
 		{name: "viewer reads DAG run changes", method: http.MethodGet, path: "/api/v1/dag-run-changes", user: viewer, wantCall: true},
 		{name: "viewer reads a step log", method: http.MethodGet, path: "/api/v1/dag-runs/deploy/run-1/steps/build/log", user: viewer, wantCall: true},
 		{name: "viewer reads missed slots", method: http.MethodGet, path: "/api/v1/dags/deploy/missed-slots", user: viewer, wantCall: true},
@@ -188,6 +189,9 @@ func TestRemoteNodeAuthorization(t *testing.T) {
 		{name: "viewer cannot dismiss missed slots", method: http.MethodPost, path: "/api/v1/dags/deploy/missed-slots/dismissal", user: viewer, permissions: writeAndRun},
 		{name: "operator dismisses missed slots", method: http.MethodPost, path: "/api/v1/dags/deploy/missed-slots/dismissal", user: operator, permissions: writeAndRun, wantCall: true},
 		{name: "dismissal needs run permission", method: http.MethodPost, path: "/api/v1/dags/deploy/missed-slots/dismissal", user: admin, permissions: writeOnly},
+		{name: "viewer cannot dismiss a failed backfill", method: http.MethodPost, path: "/api/v1/backfills/bf123456/dismissal", user: viewer, permissions: writeAndRun},
+		{name: "operator dismisses a failed backfill", method: http.MethodPost, path: "/api/v1/backfills/bf123456/dismissal", user: operator, permissions: writeAndRun, wantCall: true},
+		{name: "backfill dismissal needs run permission", method: http.MethodPost, path: "/api/v1/backfills/bf123456/dismissal", user: admin, permissions: writeOnly},
 		{name: "viewer cannot start a run", method: http.MethodPost, path: "/api/v1/dags/deploy/start", user: viewer, permissions: writeAndRun},
 		{name: "operator starts a run", method: http.MethodPost, path: "/api/v1/dags/deploy/start", user: operator, permissions: writeAndRun, wantCall: true},
 		{name: "run permission applies to admins", method: http.MethodPost, path: "/api/v1/dags/deploy/start", user: admin, permissions: writeOnly},
@@ -235,7 +239,7 @@ func TestRemoteNodeAuthorization(t *testing.T) {
 		{name: "unknown endpoints need an admin", method: http.MethodGet, path: "/api/v1/not-an-endpoint", user: developer},
 		{name: "scoped user cannot read", method: http.MethodGet, path: "/api/v1/dags", user: scoped},
 		{name: "webhooks are never forwarded", method: http.MethodPost, path: "/api/v1/webhooks/deploy", user: admin},
-		{name: "project webhooks are never forwarded", method: http.MethodPost, path: "/api/v1/webhooks/ops/deploy", user: admin},
+		{name: "namespace webhooks are never forwarded", method: http.MethodPost, path: "/api/v1/webhooks/ops/deploy", user: admin},
 		{name: "password changes are never forwarded", method: http.MethodPost, path: "/api/v1/auth/change-password", user: admin},
 	}
 
@@ -341,9 +345,9 @@ func connectionAPIPath(path string) bool {
 	return false
 }
 
-// A remote node answers a project list with its stored credential, often an
+// A remote node answers a namespace list with its stored credential, often an
 // admin's, which shows host paths, so forwarding one needs a local admin.
-func TestRemoteNodeProjectListNeedsAdmin(t *testing.T) {
+func TestRemoteNodeNamespaceListNeedsAdmin(t *testing.T) {
 	all := auth.AllWorkspaceAccess()
 	for _, tc := range []struct {
 		user     *auth.User
@@ -356,10 +360,10 @@ func TestRemoteNodeProjectListNeedsAdmin(t *testing.T) {
 		remote := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			called.Store(true)
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"projects":[]}`))
+			_, _ = w.Write([]byte(`{"namespaces":[]}`))
 		})
 		status := serveRemoteNodeRequestWith(t, remote, &config.Config{}, tc.user,
-			http.MethodGet, "/api/v1/projects", "", nil)
+			http.MethodGet, "/api/v1/namespaces", "", nil)
 		assert.Equal(t, tc.wantCall, called.Load(), tc.user.Role)
 		if !tc.wantCall {
 			assert.Equal(t, http.StatusForbidden, status)
@@ -367,9 +371,9 @@ func TestRemoteNodeProjectListNeedsAdmin(t *testing.T) {
 	}
 }
 
-// A project delete forwards to a remote node only for an administrator
+// A namespace delete forwards to a remote node only for an administrator
 // on a server that allows DAG writes, as the local delete needs both.
-func TestRemoteNodeProjectDeleteNeedsDAGWrites(t *testing.T) {
+func TestRemoteNodeNamespaceDeleteNeedsDAGWrites(t *testing.T) {
 	admin := &auth.User{Role: auth.RoleAdmin, WorkspaceAccess: auth.AllWorkspaceAccess()}
 	for _, writes := range []bool{false, true} {
 		var called atomic.Bool
@@ -379,7 +383,7 @@ func TestRemoteNodeProjectDeleteNeedsDAGWrites(t *testing.T) {
 		})
 		cfg := &config.Config{}
 		cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: writes}
-		status := serveRemoteNodeRequestWith(t, remote, cfg, admin, http.MethodDelete, "/api/v1/projects/ops", "", nil)
+		status := serveRemoteNodeRequestWith(t, remote, cfg, admin, http.MethodDelete, "/api/v1/namespaces/ops", "", nil)
 		assert.Equal(t, writes, called.Load(), "DAG writes %t", writes)
 		if !writes {
 			assert.Equal(t, http.StatusForbidden, status)
@@ -743,6 +747,38 @@ func TestRemoteNodeProxyKeepsEscapedPath(t *testing.T) {
 	assert.Equal(t, "/api/v1/dag-runs/job%2Frun-1%2Fdequeue", <-received)
 }
 
+func TestRemoteNodeProxyCopyProfileOnLegacyServer(t *testing.T) {
+	t.Parallel()
+
+	const createPath = "/api/v1/profiles"
+	const copyPath = "/api/v1/profiles/prod/copies"
+	paths := make(chan string, 2)
+	legacy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths <- r.URL.Path
+		if r.Method == http.MethodPost && r.URL.Path == createPath {
+			w.WriteHeader(http.StatusCreated)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(legacy.Close)
+	resolver := remotenode.NewResolver([]config.RemoteNode{{
+		Name:       "legacy",
+		APIBaseURL: legacy.URL + "/api/v1",
+	}}, nil)
+	handler := withRemoteNode(resolver, "/api/v1", nil)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "local handler called", http.StatusInternalServerError)
+	}))
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, copyPath+"?remoteNode=legacy", strings.NewReader(`{"name":"staging"}`))
+	handler.ServeHTTP(recorder, request)
+
+	assert.Equal(t, http.StatusNotFound, recorder.Code)
+	require.Len(t, paths, 1)
+	assert.Equal(t, copyPath, <-paths)
+}
+
 func TestRemoteNodeProxyPreservesStructuredError(t *testing.T) {
 	t.Parallel()
 	const responseBody = `{
@@ -819,7 +855,7 @@ func TestLegacyWikiProxyPath(t *testing.T) {
 	}
 	for requestPath, expected := range tests {
 		t.Run(requestPath, func(t *testing.T) {
-			actual, ok := legacyWikiProxyPath(requestPath, "/api/v1")
+			actual, ok := legacyProxyPath(requestPath, "/api/v1")
 			require.True(t, ok)
 			assert.Equal(t, expected, actual)
 		})
@@ -1112,17 +1148,19 @@ func TestIsLogDownload(t *testing.T) {
 	}
 }
 
-// A proxied project delete gets a timeout that covers its wait for every
-// process to release the project.
-func TestIsProjectDelete(t *testing.T) {
-	assert.True(t, isProjectDelete(httptest.NewRequest(http.MethodDelete, "/api/v1/projects/ops", nil), "/api/v1"))
+// A proxied namespace delete gets a timeout that covers its wait for every
+// process to release the namespace.
+func TestIsNamespaceDelete(t *testing.T) {
+	assert.True(t, isNamespaceDelete(httptest.NewRequest(http.MethodDelete, "/api/v1/namespaces/ops", nil), "/api/v1"))
+	// The path that a remote node of a release with projects serves.
+	assert.True(t, isNamespaceDelete(httptest.NewRequest(http.MethodDelete, "/api/v1/projects/ops", nil), "/api/v1"))
 	for _, request := range []*http.Request{
-		httptest.NewRequest(http.MethodPatch, "/api/v1/projects/ops", nil),
-		httptest.NewRequest(http.MethodDelete, "/api/v1/projects/", nil),
-		httptest.NewRequest(http.MethodDelete, "/api/v1/projects/ops/other", nil),
+		httptest.NewRequest(http.MethodPatch, "/api/v1/namespaces/ops", nil),
+		httptest.NewRequest(http.MethodDelete, "/api/v1/namespaces/", nil),
+		httptest.NewRequest(http.MethodDelete, "/api/v1/namespaces/ops/other", nil),
 		httptest.NewRequest(http.MethodDelete, "/api/v1/workspaces/ops", nil),
 	} {
-		assert.False(t, isProjectDelete(request, "/api/v1"), request.Method+" "+request.URL.Path)
+		assert.False(t, isNamespaceDelete(request, "/api/v1"), request.Method+" "+request.URL.Path)
 	}
 }
 

@@ -34,6 +34,18 @@ func TestMkdirPrivate(t *testing.T) {
 	}
 }
 
+// RestrictToOwner restricts a directory that exists and creates none.
+func TestRestrictToOwner(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "private")
+	require.ErrorIs(t, RestrictToOwner(dir), fs.ErrNotExist)
+	require.NoDirExists(t, dir)
+
+	require.NoError(t, os.Mkdir(dir, 0o755))
+	require.NoError(t, RestrictToOwner(dir))
+	requireOwnerOnly(t, dir)
+}
+
 // A failure to restrict the directory is a path error for it, so a caller
 // can report the system's cause apart from the path.
 func TestMkdirPrivateFailure(t *testing.T) {

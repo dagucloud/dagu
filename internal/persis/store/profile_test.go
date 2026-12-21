@@ -98,7 +98,7 @@ func TestProfileStoreInheritedProfilesMustStayActiveProtected(t *testing.T) {
 	assert.Contains(t, err.Error(), "inherited profiles must be active")
 }
 
-// A runtime profile names no default profile; the project defaults do.
+// A runtime profile names no default profile; the namespace defaults do.
 func TestProfileStoreDefaultProfileOnlyOnInherited(t *testing.T) {
 	ctx := context.Background()
 	s := newProfileStore(t)

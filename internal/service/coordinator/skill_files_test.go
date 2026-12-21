@@ -49,7 +49,7 @@ var guideSkill = map[string]string{
 }
 
 // skillRun is an attempt that worker-1 runs of agent-dag, served by a
-// coordinator over gRPC with a skills directory of the run's project that
+// coordinator over gRPC with a skills directory of the run's namespace that
 // holds guide, tone and secret. Its agent.run step review names guide, its
 // step plain names no skill, its step twin names guide while its exit
 // handler, also named twin, names none, and the step review of its local DAG
@@ -64,8 +64,8 @@ type skillRun struct {
 
 // skillRunOptions change the run of a test.
 type skillRunOptions struct {
-	project dispatch.ProjectScope
-	// linkedSkills makes the skills directory of the project a link.
+	namespace dispatch.NamespaceScope
+	// linkedSkills makes the skills directory of the namespace a link.
 	linkedSkills bool
 	runStatus    ir.Status
 	// guide replaces the files of guide.
@@ -115,7 +115,7 @@ func newSkillRun(t *testing.T, opts skillRunOptions) *skillRun {
 		AttemptKey: attemptKey, AttemptID: attempt.ID(), WorkerID: "worker-1",
 		DAGRun:     ir.DAGRunRef{Name: dag.Name, ID: "run-1"},
 		Root:       ir.DAGRunRef{Name: dag.Name, ID: "run-1"},
-		ClaimToken: "claim-1", Project: opts.project,
+		ClaimToken: "claim-1", Namespace: opts.namespace,
 		ClaimedAt: now.UnixMilli(), LastHeartbeatAt: now.UnixMilli(),
 	}))
 	if opts.leases != nil {
@@ -127,20 +127,20 @@ func newSkillRun(t *testing.T, opts skillRunOptions) *skillRun {
 		StaleLeaseThreshold: time.Minute,
 		SkillsDir:           skillsDir,
 	}
-	if opts.project != (dispatch.ProjectScope{}) {
-		// The run and its skills are the project's; the default project has
+	if opts.namespace != (dispatch.NamespaceScope{}) {
+		// The run and its skills are the namespace's; the default namespace has
 		// neither.
 		cfg.DAGRunRepository = runtestutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{})
 		cfg.SkillsDir = t.TempDir()
-		projectSkills := skillsDir
+		namespaceSkills := skillsDir
 		if opts.linkedSkills {
-			projectSkills = filepath.Join(t.TempDir(), "skills")
-			if err := os.Symlink(skillsDir, projectSkills); err != nil {
+			namespaceSkills = filepath.Join(t.TempDir(), "skills")
+			if err := os.Symlink(skillsDir, namespaceSkills); err != nil {
 				t.Skipf("this system cannot make a link: %v", err)
 			}
 		}
-		cfg.Projects = oneProject{scope: opts.project, stores: &coordinator.ProjectStores{
-			Name: "weather", DAGRunRepository: repo, SkillsDir: projectSkills,
+		cfg.Namespaces = oneNamespace{scope: opts.namespace, stores: &coordinator.NamespaceStores{
+			Name: "weather", DAGRunRepository: repo, SkillsDir: namespaceSkills,
 		}}
 	}
 	handler := coordinator.NewHandler(cfg)
@@ -318,13 +318,13 @@ func (s *recordedStream) Send(chunk *coordinatorv1.SkillFileChunk) error {
 	return nil
 }
 
-// A run of a project other than the default one gets the skills of the
-// skills directory of its project. A skills directory that is a link, or a
+// A run of a namespace other than the default one gets the skills of the
+// skills directory of its namespace. A skills directory that is a link, or a
 // skill folder that is a link, gives no file.
-func TestFetchSkillFilesOfAProject(t *testing.T) {
+func TestFetchSkillFilesOfANamespace(t *testing.T) {
 	t.Parallel()
-	project := dispatch.ProjectScope{ID: "p1"}
-	r := newSkillRun(t, skillRunOptions{project: project})
+	namespace := dispatch.NamespaceScope{ID: "p1"}
+	r := newSkillRun(t, skillRunOptions{namespace: namespace})
 	got, err := readSkill(t, newSource(t, r.client, r.run, "claim-1"), "agent-dag", "review", "guide")
 	require.NoError(t, err)
 	assert.Equal(t, guideSkill, got)
@@ -339,9 +339,9 @@ func TestFetchSkillFilesOfAProject(t *testing.T) {
 	require.ErrorContains(t, err, `skill "guide" is refused because it no longer follows the Agent Skills format: rules folder-link`)
 	assert.Empty(t, got)
 
-	r = newSkillRun(t, skillRunOptions{project: project, linkedSkills: true})
+	r = newSkillRun(t, skillRunOptions{namespace: namespace, linkedSkills: true})
 	got, err = readSkill(t, newSource(t, r.client, r.run, "claim-1"), "agent-dag", "review", "guide")
-	require.ErrorContains(t, err, `skill "guide": the skills directory of the run's project is a symbolic link`)
+	require.ErrorContains(t, err, `skill "guide": the skills directory of the run's namespace is a symbolic link`)
 	assert.Empty(t, got)
 }
 
@@ -383,7 +383,7 @@ func TestFetchSkillFilesRefused(t *testing.T) {
 			run:  func(run *coordinator.WorkerAttempt) { run.WorkerID = "worker-2" },
 			want: "skill files access denied",
 		},
-		"skill of the project that no step names": {
+		"skill of the namespace that no step names": {
 			skill: "secret",
 			want:  `the step "review" of the DAG "agent-dag" does not name the skill "secret"`,
 		},

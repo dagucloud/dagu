@@ -38,9 +38,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
 	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
@@ -129,9 +129,9 @@ func TestConnectionsRoles(t *testing.T) {
 	}
 	viewer, developer, manager := opsRole(auth.RoleViewer), opsRole(auth.RoleDeveloper), opsRole(auth.RoleManager)
 	globalDeveloper := asConnectionUser(auth.RoleDeveloper, auth.AllWorkspaceAccess())
-	projectManager := auth.WithUser(context.Background(), &auth.User{
-		ID: "cloud:project-manager", Username: "project-manager", Role: auth.RoleViewer, AuthProvider: auth.AuthProviderCloud,
-		ProjectGrants: []auth.ProjectGrant{{ProjectID: "ops-id", Role: auth.RoleManager}},
+	namespaceManager := auth.WithUser(context.Background(), &auth.User{
+		ID: "cloud:namespace-manager", Username: "namespace-manager", Role: auth.RoleViewer, AuthProvider: auth.AuthProviderCloud,
+		NamespaceGrants: []auth.NamespaceGrant{{NamespaceID: "ops-id", Role: auth.RoleManager}},
 	})
 
 	create := func(ctx context.Context, ws, name string, export bool) error {
@@ -168,7 +168,7 @@ func TestConnectionsRoles(t *testing.T) {
 
 	requireForbidden(t, createApp(manager))
 	require.NoError(t, createApp(admin))
-	require.NoError(t, listApps(projectManager), "a manager in a project picks an app")
+	require.NoError(t, listApps(namespaceManager), "a manager in a namespace picks an app")
 	require.NoError(t, listApps(globalDeveloper), "a developer may change the notification settings")
 	requireForbidden(t, listApps(viewer))
 
@@ -516,7 +516,7 @@ func newConnectionsFixtureWith(t *testing.T, readsModels bool, opts ...apiv1.API
 		// The handlers run as they do behind experimental_connections.
 		ConnectionsEnabled: true,
 	}
-	registerProject(t, dataDir, "ops")
+	registerNamespace(t, dataDir, "ops")
 	stores := persisfile.NewServerStores(cfg)
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
@@ -582,11 +582,11 @@ func newConnectionsFixtureWith(t *testing.T, readsModels bool, opts ...apiv1.API
 	return f
 }
 
-// registerProject registers the project name in dataDir, so the connection
+// registerNamespace registers the namespace name in dataDir, so the connection
 // store holds connections whose owner is name.
-func registerProject(t *testing.T, dataDir, name string) {
+func registerNamespace(t *testing.T, dataDir, name string) {
 	t.Helper()
-	_, err := projectregistry.New(dataDir).Create(t.Context(), project.CreateInput{Name: name})
+	_, err := namespaceregistry.New(dataDir).Create(t.Context(), namespace.CreateInput{Name: name})
 	require.NoError(t, err)
 }
 
@@ -633,12 +633,12 @@ func (f *connectionsFixture) connect(t *testing.T, ws, name string) {
 	require.NoError(t, err)
 }
 
-// tokenFiles returns the token state files of the connections of project
+// tokenFiles returns the token state files of the connections of namespace
 // ops.
 func (f *connectionsFixture) tokenFiles(t *testing.T) []string {
 	t.Helper()
 	var files []string
-	err := filepath.WalkDir(filepath.Join(f.dataDir, "projects", "ops", "settings", "connection-tokens"), func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(filepath.Join(f.dataDir, "namespaces", "ops", "settings", "connection-tokens"), func(path string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && strings.HasSuffix(path, ".json") {
 			files = append(files, path)
 		}
@@ -773,7 +773,7 @@ func TestConnectionAttention(t *testing.T) {
 	t.Parallel()
 	f := newConnectionsFixture(t)
 	admin := f.admin()
-	registerProject(t, f.dataDir, "dev")
+	registerNamespace(t, f.dataDir, "dev")
 	require.NoError(t, f.workspaces.Create(t.Context(), workspace.NewWorkspace("dev", "")))
 	app := f.createApp(t, admin)
 	for _, c := range []struct{ ws, name string }{{"ops", "work"}, {"ops", "fine"}, {"dev", "other"}} {
@@ -873,7 +873,7 @@ func TestConnectionAttentionExpiry(t *testing.T) {
 	now := start
 	f := newConnectionsFixture(t, apiv1.WithConnectionAttentionClockForTest(func() time.Time { return now }))
 	admin := f.admin()
-	registerProject(t, f.dataDir, "dev")
+	registerNamespace(t, f.dataDir, "dev")
 	require.NoError(t, f.workspaces.Create(t.Context(), workspace.NewWorkspace("dev", "")))
 	app := f.createApp(t, admin)
 	for _, c := range []struct {

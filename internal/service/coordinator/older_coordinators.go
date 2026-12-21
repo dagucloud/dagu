@@ -19,17 +19,17 @@ import (
 )
 
 // olderCoordinatorRecheck is how long a worker polls no more a coordinator
-// that answered a poll without projects. The coordinator
+// that answered a poll without namespaces. The coordinator
 // may be upgraded in place meanwhile.
 const olderCoordinatorRecheck = 5 * time.Minute
 
-// withoutProjects says why a worker takes no task from a coordinator, and
+// withoutNamespaces says why a worker takes no task from a coordinator, and
 // what to change.
-const withoutProjects = "answers without projects, as it runs a Dagu version older than this worker's; upgrade it to the worker's version"
+const withoutNamespaces = "answers without namespaces, as it runs a Dagu version older than this worker's; upgrade it to the worker's version"
 
-// errNoCoordinatorServesProjects fails a poll or heartbeat of a worker
-// while every coordinator it knows answered without projects.
-var errNoCoordinatorServesProjects = fmt.Errorf("no coordinator serves projects: every coordinator answers without projects, so it runs a Dagu version older than this worker's %s; upgrade the coordinators to %s",
+// errNoCoordinatorServesNamespaces fails a poll or heartbeat of a worker
+// while every coordinator it knows answered without namespaces.
+var errNoCoordinatorServesNamespaces = fmt.Errorf("no coordinator serves namespaces: every coordinator answers without namespaces, so it runs a Dagu version older than this worker's %s; upgrade the coordinators to %s",
 	daguVersion(config.Version), daguVersion(config.Version))
 
 // olderCoordinators holds the coordinators a worker takes no task from,
@@ -69,7 +69,7 @@ func (o *olderCoordinators) track(member serviceregistry.HostInfo, cancel contex
 	}
 }
 
-// refuse records that the coordinator member answered without projects at
+// refuse records that the coordinator member answered without namespaces at
 // now. It reports whether the coordinator was not refused already, so the
 // refusal is logged once per recheck.
 func (o *olderCoordinators) refuse(member serviceregistry.HostInfo, now time.Time) bool {
@@ -106,29 +106,29 @@ func (o *olderCoordinators) serving(members []serviceregistry.HostInfo, now time
 }
 
 // refuseOlderCoordinator records and logs that the coordinator member
-// answered a poll or heartbeat without projects. The task it answered with,
+// answered a poll or heartbeat without namespaces. The task it answered with,
 // if any, is not run: its claim lapses and the task returns to the queue.
 func (cli *clientImpl) refuseOlderCoordinator(ctx context.Context, member serviceregistry.HostInfo) error {
 	if cli.older.refuse(member, time.Now()) {
-		logger.Warn(ctx, "Taking no task from a coordinator that "+withoutProjects,
+		logger.Warn(ctx, "Taking no task from a coordinator that "+withoutNamespaces,
 			slog.String("coordinator-id", member.ID),
 			tag.Host(member.Host),
 			tag.Port(member.Port),
 			slog.String("worker-version", config.Version))
 	}
-	return errors.New("coordinator " + member.ID + " does not serve projects")
+	return errors.New("coordinator " + member.ID + " does not serve namespaces")
 }
 
-// projectMembers returns the members that may take a call for the runs
-// scope addresses: every member for the default project's own DAGs, and
+// namespaceMembers returns the members that may take a call for the runs
+// scope addresses: every member for the default namespace's own DAGs, and
 // otherwise those this client has not refused, which would look the run up
-// among the default project's.
-func (cli *clientImpl) projectMembers(members []serviceregistry.HostInfo, scope dispatch.ProjectScope) ([]serviceregistry.HostInfo, error) {
-	if scope == (dispatch.ProjectScope{}) {
+// among the default namespace's.
+func (cli *clientImpl) namespaceMembers(members []serviceregistry.HostInfo, scope dispatch.NamespaceScope) ([]serviceregistry.HostInfo, error) {
+	if scope == (dispatch.NamespaceScope{}) {
 		return members, nil
 	}
 	if members = cli.older.serving(members, time.Now()); len(members) == 0 {
-		return nil, errNoCoordinatorServesProjects
+		return nil, errNoCoordinatorServesNamespaces
 	}
 	return members, nil
 }

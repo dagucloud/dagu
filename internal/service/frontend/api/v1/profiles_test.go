@@ -373,6 +373,60 @@ func TestRuntimeProfilesAPI_WorkspaceDefaultsAuthorizeBeforeWorkspaceLookup(t *t
 		WithBearerToken(viewerToken).ExpectStatus(http.StatusForbidden).Send(t)
 }
 
+func TestRuntimeProfilesAPI_CopyProtected(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t)
+	adminToken := getAdminToken(t, server)
+	managerToken := createRuntimeProfileUserToken(
+		t, server, adminToken, "copy-manager", "managerpass1", apigen.UserRoleManager,
+	)
+	server.Client().Post("/api/v1/profiles", apigen.CreateRuntimeProfileJSONRequestBody{
+		Name:        "prod",
+		Description: new("Production profile"),
+		Protected:   new(true),
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
+	server.Client().Patch("/api/v1/profiles/prod", apigen.UpdateRuntimeProfileJSONRequestBody{
+		Status: new(apigen.RuntimeProfileStatusDisabled),
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
+	server.Client().Put("/api/v1/profiles/prod/variables/LOG_LEVEL", apigen.SetRuntimeProfileVariableJSONRequestBody{
+		Value: "debug",
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
+	server.Client().Put("/api/v1/profiles/prod/secrets/API_TOKEN", apigen.SetRuntimeProfileSecretJSONRequestBody{
+		Value: new("test-secret"),
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
+
+	request := apigen.CopyRuntimeProfileJSONRequestBody{
+		Name:      "staging",
+		Protected: new(false),
+	}
+	const copyPath = "/api/v1/profiles/prod/copies"
+	server.Client().Post(copyPath, request).
+		WithBearerToken(managerToken).ExpectStatus(http.StatusForbidden).Send(t)
+	response := server.Client().Post(copyPath, request).
+		WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
+	var copied apigen.RuntimeProfileResponse
+	response.Unmarshal(t, &copied)
+	assert.Equal(t, "staging", copied.Name)
+	assert.True(t, copied.Protected)
+	assert.Equal(t, new("Production profile"), copied.Description)
+	assert.Equal(t, apigen.RuntimeProfileStatusDisabled, copied.Status)
+	require.Len(t, copied.Entries, 1)
+	assert.Equal(t, "LOG_LEVEL", copied.Entries[0].Key)
+	assert.Equal(t, apigen.RuntimeProfileEntryKindVariable, copied.Entries[0].Kind)
+	assert.Equal(t, new("debug"), copied.Entries[0].Value)
+
+	var source apigen.RuntimeProfileResponse
+	server.Client().Get("/api/v1/profiles/prod").WithBearerToken(adminToken).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &source)
+	assert.NotEqual(t, source.Id, copied.Id)
+	assert.Len(t, source.Entries, 2)
+
+	server.Client().Post(copyPath, request).
+		WithBearerToken(adminToken).ExpectStatus(http.StatusConflict).Send(t)
+	server.Client().Post("/api/v1/profiles/missing/copies", request).
+		WithBearerToken(adminToken).ExpectStatus(http.StatusNotFound).Send(t)
+}
+
 func TestRuntimeProfilesAPI_ProtectedProfileUseRequiresAdmin(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthServer(t)
@@ -623,23 +677,23 @@ steps:
 }
 
 // A run that selects no profile, of a DAG without a default profile of its
-// own, uses the project's default profile.
-func TestRuntimeProfilesAPI_ProjectDefaultProfileRun(t *testing.T) {
+// own, uses the namespace's default profile.
+func TestRuntimeProfilesAPI_NamespaceDefaultProfileRun(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthServer(t)
 	adminToken := getAdminToken(t, server)
 	managerToken := createRuntimeProfileUserToken(
-		t, server, adminToken, "project-default-profile-manager", "managerpass1", apigen.UserRoleManager,
+		t, server, adminToken, "namespace-default-profile-manager", "managerpass1", apigen.UserRoleManager,
 	)
 	operatorToken := createRuntimeProfileUserToken(
-		t, server, adminToken, "project-default-profile-operator", "operatorpass1", apigen.UserRoleOperator,
+		t, server, adminToken, "namespace-default-profile-operator", "operatorpass1", apigen.UserRoleOperator,
 	)
 
 	server.Client().Post("/api/v1/profiles", apigen.CreateRuntimeProfileJSONRequestBody{
 		Name: "local",
 	}).WithBearerToken(managerToken).ExpectStatus(http.StatusCreated).Send(t)
 
-	// Only an admin sets the default project's profile defaults.
+	// Only an admin sets the default namespace's profile defaults.
 	localProfile := apigen.RuntimeProfileName("local")
 	defaults := apigen.UpdateGlobalRuntimeProfileDefaultsJSONRequestBody{DefaultProfile: &localProfile}
 	server.Client().Patch("/api/v1/profiles/_global", defaults).
@@ -647,18 +701,18 @@ func TestRuntimeProfilesAPI_ProjectDefaultProfileRun(t *testing.T) {
 	server.Client().Patch("/api/v1/profiles/_global", defaults).
 		WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
 
-	dagName := "project_default_profile_dag"
+	dagName := "namespace_default_profile_dag"
 	spec := `
 steps:
   - name: main
-    run: echo project default profile
+    run: echo namespace default profile
 `
 	server.Client().Post("/api/v1/dags", apigen.CreateNewDAGJSONRequestBody{
 		Name: dagName,
 		Spec: &spec,
 	}).WithBearerToken(managerToken).ExpectStatus(http.StatusCreated).Send(t)
 
-	runID := "uses-project-default-profile"
+	runID := "uses-namespace-default-profile"
 	server.Client().Post(fmt.Sprintf("/api/v1/dags/%s/start", dagName), apigen.ExecuteDAGJSONRequestBody{
 		DagRunId: &runID,
 	}).WithBearerToken(operatorToken).ExpectStatus(http.StatusOK).Send(t)

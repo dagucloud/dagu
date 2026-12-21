@@ -186,23 +186,23 @@ func registerCoordinator(t *testing.T, home, addr string) {
 	t.Cleanup(func() { registry.Unregister(context.Background()) })
 }
 
-// noOtherProjects is the project source of a coordinator whose registry
-// holds only the default project. A worker takes tasks only from a
-// coordinator that serves projects.
-type noOtherProjects struct{}
+// noOtherNamespaces is the namespace source of a coordinator whose registry
+// holds only the default namespace. A worker takes tasks only from a
+// coordinator that serves namespaces.
+type noOtherNamespaces struct{}
 
-func (noOtherProjects) Stores(context.Context, dispatch.ProjectScope) (*coordinator.ProjectStores, error) {
-	return nil, errors.New("no project other than the default one is registered")
+func (noOtherNamespaces) Stores(context.Context, dispatch.NamespaceScope) (*coordinator.NamespaceStores, error) {
+	return nil, errors.New("no namespace other than the default one is registered")
 }
 
-func (noOtherProjects) Projects() []dispatch.ProjectScope { return nil }
+func (noOtherNamespaces) Namespaces() []dispatch.NamespaceScope { return nil }
 
 // startCheckCoordinator starts a coordinator on h2c that serves the health
 // service and the worker list, and returns its address.
 func startCheckCoordinator(t *testing.T) string {
 	t.Helper()
 	server := grpc.NewServer()
-	coordinatorv1.RegisterCoordinatorServiceServer(server, coordinator.NewHandler(coordinator.HandlerConfig{Projects: noOtherProjects{}}))
+	coordinatorv1.RegisterCoordinatorServiceServer(server, coordinator.NewHandler(coordinator.HandlerConfig{Namespaces: noOtherNamespaces{}}))
 	healthServer := health.NewServer()
 	healthServer.SetServingStatus("", grpc_health_v1.HealthCheckResponse_SERVING)
 	grpc_health_v1.RegisterHealthServer(server, healthServer)

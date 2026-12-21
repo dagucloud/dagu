@@ -31,7 +31,7 @@ import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
-import { useProjectLabel } from '@/contexts/ProjectContext';
+import { useNamespaceLabel } from '@/contexts/NamespaceContext';
 
 type IncidentsTabProps = {
   fileName: string;
@@ -54,8 +54,8 @@ export default function IncidentsTab({
   workspaceName,
   onDirtyChange,
 }: IncidentsTabProps): ReactElement {
-  // While projects are on, the project's routing stands in for Global.
-  const projectLabel = useProjectLabel();
+  // While namespaces are on, the namespace's routing stands in for Global.
+  const namespaceLabel = useNamespaceLabel();
   const license = useLicense();
   const licensed = hasActiveLicense(license);
   const remoteNode = useRemoteNode();
@@ -225,10 +225,10 @@ export default function IncidentsTab({
                       text="workspace {name}"
                       values={{ name: workspaceName }}
                     />
-                  ) : projectLabel ? (
+                  ) : namespaceLabel ? (
                     <I18nText
-                      text="{project} project"
-                      values={{ project: projectLabel }}
+                      text="{namespace} namespace"
+                      values={{ namespace: namespaceLabel }}
                     />
                   ) : (
                     <I18nText text="Global" />

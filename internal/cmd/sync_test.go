@@ -13,19 +13,19 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// The sync commands run the default project's git sync with the settings
+// The sync commands run the default namespace's git sync with the settings
 // set in the UI, unless config.yaml sets them.
 func TestGitSyncSettings(t *testing.T) {
 	t.Parallel()
 	cfg := runtimeStoresConfig(t)
 	server := file.NewServerStores(cfg)
-	settings, err := file.NewProjectSettings(cfg, server, project.DefaultName)
+	settings, err := file.NewNamespaceSettings(cfg, server, namespace.DefaultName)
 	require.NoError(t, err)
 	store, err := settings.GitSyncStore()
 	require.NoError(t, err)
@@ -53,7 +53,7 @@ func TestGitSyncSettings(t *testing.T) {
 func TestGitSyncSettingsUndecryptable(t *testing.T) {
 	t.Parallel()
 	cfg := runtimeStoresConfig(t)
-	settings, err := file.NewProjectSettings(cfg, file.NewServerStores(cfg), project.DefaultName)
+	settings, err := file.NewNamespaceSettings(cfg, file.NewServerStores(cfg), namespace.DefaultName)
 	require.NoError(t, err)
 	store, err := settings.GitSyncStore()
 	require.NoError(t, err)
@@ -76,7 +76,7 @@ func TestGitSyncSettingsUndecryptable(t *testing.T) {
 func TestSyncConnectionsOff(t *testing.T) {
 	t.Parallel()
 	cfg := runtimeStoresConfig(t)
-	settings, err := file.NewProjectSettings(cfg, file.NewServerStores(cfg), project.DefaultName)
+	settings, err := file.NewNamespaceSettings(cfg, file.NewServerStores(cfg), namespace.DefaultName)
 	require.NoError(t, err)
 	store, err := settings.GitSyncStore()
 	require.NoError(t, err)
@@ -88,4 +88,19 @@ func TestSyncConnectionsOff(t *testing.T) {
 	ctx := &Context{Context: t.Context(), Config: cfg, serverStores: file.NewServerStores(cfg)}
 	_, err = newSyncService(ctx)
 	require.ErrorIs(t, err, connection.ErrDisabled)
+}
+
+// The dry runs of cleanup and delete --all-missing list what the server
+// takes, which leaves deletions in conflict.
+func TestSettledMissingItems(t *testing.T) {
+	t.Parallel()
+
+	items := map[string]*gitsync.SyncItemState{
+		"b":        {Status: gitsync.StatusMissing, PreviousStatus: string(gitsync.StatusSynced)},
+		"a":        {Status: gitsync.StatusMissing, PreviousStatus: string(gitsync.StatusModified)},
+		"conflict": {Status: gitsync.StatusMissing, PreviousStatus: string(gitsync.StatusConflict)},
+		"synced":   {Status: gitsync.StatusSynced},
+	}
+
+	assert.Equal(t, []string{"a", "b"}, settledMissingItems(items))
 }

@@ -13,31 +13,31 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const ownerCapProject = "intraday-id"
+const ownerCapNamespace = "intraday-id"
 
-// projectsOnly is workspace access that leaves no server-wide role.
-func projectsOnly() *auth.WorkspaceAccess {
+// namespacesOnly is workspace access that leaves no server-wide role.
+func namespacesOnly() *auth.WorkspaceAccess {
 	return &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}
 }
 
 // createOwner stores an enabled user whose only roles are grants.
-func createOwner(t *testing.T, svc *Service, grants ...auth.ProjectGrant) *auth.User {
+func createOwner(t *testing.T, svc *Service, grants ...auth.NamespaceGrant) *auth.User {
 	t.Helper()
 	owner := auth.NewUser("alice", "unused-password-hash", auth.RoleViewer)
-	owner.WorkspaceAccess = projectsOnly()
-	owner.ProjectGrants = grants
+	owner.WorkspaceAccess = namespacesOnly()
+	owner.NamespaceGrants = grants
 	require.NoError(t, svc.store.Create(context.Background(), owner))
 	return owner
 }
 
 // createOwnedKey creates a key of owner whose only roles are grants.
-func createOwnedKey(t *testing.T, svc *Service, owner *auth.User, grants ...auth.ProjectGrant) *CreateAPIKeyResult {
+func createOwnedKey(t *testing.T, svc *Service, owner *auth.User, grants ...auth.NamespaceGrant) *CreateAPIKeyResult {
 	t.Helper()
 	result, err := svc.CreateAPIKey(context.Background(), CreateAPIKeyInput{
 		Name:             "alice-laptop",
 		Role:             auth.RoleViewer,
-		WorkspaceAccess:  projectsOnly(),
-		ProjectGrants:    grants,
+		WorkspaceAccess:  namespacesOnly(),
+		NamespaceGrants:  grants,
 		AttributionClass: auth.APIKeyAttributionUserOwned,
 		OwnerUserID:      owner.ID,
 	}, "admin-id")
@@ -45,16 +45,16 @@ func createOwnedKey(t *testing.T, svc *Service, owner *auth.User, grants ...auth
 	return result
 }
 
-// roleIn returns the role a validated key has in the project.
-func roleIn(key *auth.APIKey, projectID string) auth.Role {
-	return auth.RoleInProject(auth.ServerRole(key.Role, key.WorkspaceAccess), key.ProjectGrants, projectID)
+// roleIn returns the role a validated key has in the namespace.
+func roleIn(key *auth.APIKey, namespaceID string) auth.Role {
+	return auth.RoleInNamespace(auth.ServerRole(key.Role, key.WorkspaceAccess), key.NamespaceGrants, namespaceID)
 }
 
-func grantOn(role auth.Role) auth.ProjectGrant {
-	return auth.ProjectGrant{ProjectID: ownerCapProject, Role: role}
+func grantOn(role auth.Role) auth.NamespaceGrant {
+	return auth.NamespaceGrant{NamespaceID: ownerCapNamespace, Role: role}
 }
 
-// A user's key wider than its owner in a project runs with the owner's role
+// A user's key wider than its owner in a namespace runs with the owner's role
 // there.
 func TestValidateAPIKeyOwnerCap(t *testing.T) {
 	t.Parallel()
@@ -64,7 +64,7 @@ func TestValidateAPIKeyOwnerCap(t *testing.T) {
 
 	key, err := svc.ValidateAPIKey(context.Background(), created.FullKey)
 	require.NoError(t, err)
-	assert.Equal(t, auth.RoleViewer, roleIn(key, ownerCapProject))
+	assert.Equal(t, auth.RoleViewer, roleIn(key, ownerCapNamespace))
 }
 
 // The owner is read on every request: lowering the owner lowers the key at
@@ -77,8 +77,8 @@ func TestValidateAPIKeyFollowsOwner(t *testing.T) {
 	owner := createOwner(t, svc, grantOn(auth.RoleDeveloper))
 	created := createOwnedKey(t, svc, owner, grantOn(auth.RoleDeveloper))
 	setOwner := func(role auth.Role) {
-		grants := []auth.ProjectGrant{grantOn(role)}
-		_, err := svc.UpdateUser(ctx, owner.ID, UpdateUserInput{ProjectGrants: &grants})
+		grants := []auth.NamespaceGrant{grantOn(role)}
+		_, err := svc.UpdateUser(ctx, owner.ID, UpdateUserInput{NamespaceGrants: &grants})
 		require.NoError(t, err)
 	}
 
@@ -92,26 +92,26 @@ func TestValidateAPIKeyFollowsOwner(t *testing.T) {
 		setOwner(step.owner)
 		key, err := svc.ValidateAPIKey(ctx, created.FullKey)
 		require.NoError(t, err)
-		assert.Equal(t, step.want, roleIn(key, ownerCapProject), "owner %s", step.owner)
+		assert.Equal(t, step.want, roleIn(key, ownerCapNamespace), "owner %s", step.owner)
 	}
 
 	stored, err := svc.apiKeyStore.GetByID(ctx, created.APIKey.ID)
 	require.NoError(t, err)
-	assert.Equal(t, []auth.ProjectGrant{grantOn(auth.RoleDeveloper)}, stored.ProjectGrants)
+	assert.Equal(t, []auth.NamespaceGrant{grantOn(auth.RoleDeveloper)}, stored.NamespaceGrants)
 }
 
-// A key whose owner has only the fallback grant in a project has the
+// A key whose owner has only the fallback grant in a namespace has the
 // fallback grant there, whatever the key's own role there.
 func TestValidateAPIKeyOwnerFallback(t *testing.T) {
 	t.Parallel()
 	svc, _ := setupTestServiceWithAPIKeys(t)
-	owner := createOwner(t, svc, auth.ProjectGrant{ProjectID: ownerCapProject, Role: auth.RoleViewer, Fallback: true})
+	owner := createOwner(t, svc, auth.NamespaceGrant{NamespaceID: ownerCapNamespace, Role: auth.RoleViewer, Fallback: true})
 	created := createOwnedKey(t, svc, owner, grantOn(auth.RoleDeveloper))
 
 	key, err := svc.ValidateAPIKey(context.Background(), created.FullKey)
 	require.NoError(t, err)
-	assert.Equal(t, auth.RoleViewer, roleIn(key, ownerCapProject))
-	assert.True(t, auth.FallbackOnlyIn(auth.ServerRole(key.Role, key.WorkspaceAccess), key.ProjectGrants, ownerCapProject))
+	assert.Equal(t, auth.RoleViewer, roleIn(key, ownerCapNamespace))
+	assert.True(t, auth.FallbackOnlyIn(auth.ServerRole(key.Role, key.WorkspaceAccess), key.NamespaceGrants, ownerCapNamespace))
 }
 
 // A grant the owner has through a group counts toward the owner's role.
@@ -123,13 +123,13 @@ func TestValidateAPIKeyOwnerGroupGrant(t *testing.T) {
 	svc, _ := setupTestServiceWithAPIKeys(t)
 	owner := createOwner(t, svc)
 	created := createOwnedKey(t, svc, owner, grantOn(auth.RoleDeveloper))
-	groupGrants := []auth.ProjectGrant{grantOn(auth.RoleOperator)}
-	_, err := svc.store.(*persiststore.UserStore).SyncAuthorization(ctx, owner.ID, auth.RoleViewer, projectsOnly(), &groupGrants)
+	groupGrants := []auth.NamespaceGrant{grantOn(auth.RoleOperator)}
+	_, err := svc.store.(*persiststore.UserStore).SyncAuthorization(ctx, owner.ID, auth.RoleViewer, namespacesOnly(), &groupGrants)
 	require.NoError(t, err)
 
 	key, err := svc.ValidateAPIKey(ctx, created.FullKey)
 	require.NoError(t, err)
-	assert.Equal(t, auth.RoleOperator, roleIn(key, ownerCapProject))
+	assert.Equal(t, auth.RoleOperator, roleIn(key, ownerCapNamespace))
 }
 
 // The effective access that reads of a user's key answer is the access its
@@ -146,13 +146,13 @@ func TestAPIKeyEffectiveAccessMatchesValidation(t *testing.T) {
 	want := &auth.APIKeyAccess{
 		Role:            validated.Role,
 		WorkspaceAccess: validated.WorkspaceAccess,
-		ProjectGrants:   validated.ProjectGrants,
+		NamespaceGrants: validated.NamespaceGrants,
 	}
 
 	got, err := svc.GetAPIKey(ctx, created.APIKey.ID)
 	require.NoError(t, err)
 	assert.Equal(t, want, got.EffectiveAccess)
-	assert.Equal(t, []auth.ProjectGrant{grantOn(auth.RoleManager)}, got.ProjectGrants)
+	assert.Equal(t, []auth.NamespaceGrant{grantOn(auth.RoleManager)}, got.NamespaceGrants)
 
 	listed, err := svc.ListAPIKeys(ctx)
 	require.NoError(t, err)

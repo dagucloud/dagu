@@ -301,7 +301,7 @@ function importFailure({ status, statusText }: Response): string {
     case 401:
       return 'Sign in again to import skills.';
     case 403:
-      return 'You do not have permission to import skills in this project.';
+      return 'You do not have permission to import skills in this namespace.';
     default:
       return `HTTP ${status} ${statusText}`.trim();
   }

@@ -32,14 +32,14 @@ import { useSimpleToast } from '@/components/ui/simple-toast';
 import { Spinner } from '@/components/ui/spinner';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useCanWriteGitSync, useIsAdmin } from '@/contexts/AuthContext';
-import { useProjects } from '@/contexts/ProjectContext';
+import { useNamespaces } from '@/contexts/NamespaceContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { LAPTOP_QUERY } from '@/lib/breakpoints';
 import { shouldIgnoreKeyboardShortcuts } from '@/lib/keyboard-shortcuts';
-import { DEFAULT_PROJECT_NAME } from '@/lib/project';
+import { DEFAULT_NAMESPACE_NAME } from '@/lib/namespace';
 import { cn } from '@/lib/utils';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import {
@@ -89,7 +89,12 @@ import {
   syncKindLabels,
   type SyncKind,
 } from './sync-kind';
-import { isPublishable, STATUS_ORDER, STATUS_POLL_MS } from './sync-status';
+import {
+  isPublishable,
+  rowStatus,
+  STATUS_ORDER,
+  STATUS_POLL_MS,
+} from './sync-status';
 import { useSyncReconcile } from './useSyncReconcile';
 import {
   EmptyState,
@@ -118,8 +123,8 @@ function formatInterval(seconds: number): string {
   return `${seconds}s`;
 }
 
-function isChange({ item }: SyncRow): boolean {
-  return item.status !== SyncStatus.synced;
+function isChange({ status }: SyncRow): boolean {
+  return status !== SyncStatus.synced;
 }
 
 /** A commit message that names the items, or the first of them. */
@@ -214,22 +219,23 @@ export default function GitSyncPage() {
   });
 
   // Admins change the git sync settings here, unless git_sync in
-  // config.yaml sets the default project's.
-  const { enabled: projectsOn, project, projects } = useProjects();
-  const projectLabel =
-    projects.find((p) => p.name === project)?.displayName || project;
+  // config.yaml sets the default namespace's.
+  const { enabled: namespacesOn, namespace, namespaces } = useNamespaces();
+  const namespaceLabel =
+    namespaces.find((p) => p.name === namespace)?.displayName || namespace;
 
   const status = statusData as SyncStatusResponse | undefined;
   const config = useMemo(() => {
     const response = configData as SyncConfigResponse | undefined;
     // A remote node older than source keeps a change of the default
-    // project's settings only until it restarts, so they stay read-only.
-    const defaultProject = !projectsOn || project === DEFAULT_PROJECT_NAME;
-    if (!response || response.source || !defaultProject) {
+    // namespace's settings only until it restarts, so they stay read-only.
+    const defaultNamespace =
+      !namespacesOn || namespace === DEFAULT_NAMESPACE_NAME;
+    if (!response || response.source || !defaultNamespace) {
       return response;
     }
     return { ...response, source: SyncConfigResponseSource.config };
-  }, [configData, projectsOn, project]);
+  }, [configData, namespacesOn, namespace]);
   const settingsFromConfig = config?.source === SyncConfigResponseSource.config;
   const pushEnabled = !!config?.pushEnabled;
   const canPublish = canWrite && pushEnabled;
@@ -278,6 +284,7 @@ export default function GitSyncPage() {
             itemId: item.itemId,
             item,
             kind: normalizeSyncItemKind(item.kind),
+            status: rowStatus(item),
           }))
         : [],
     [status?.items]
@@ -287,7 +294,7 @@ export default function GitSyncPage() {
   const publishableIds = useMemo(
     () =>
       syncRows
-        .filter(({ item }) => isPublishable(item.status))
+        .filter((row) => isPublishable(row.status))
         .map(({ itemId }) => itemId)
         .sort(),
     [syncRows]
@@ -382,8 +389,7 @@ export default function GitSyncPage() {
     () =>
       [...filteredRows].sort(
         (a, b) =>
-          STATUS_ORDER.indexOf(a.item.status) -
-            STATUS_ORDER.indexOf(b.item.status) ||
+          STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) ||
           a.item.displayName.localeCompare(b.item.displayName)
       )[0]?.itemId,
     [filteredRows]
@@ -447,7 +453,7 @@ export default function GitSyncPage() {
       Array.from(selectedItems)
         .filter((id) => {
           const row = rowByID.get(id);
-          return row && isPublishable(row.item.status);
+          return row && isPublishable(row.status);
         })
         .sort(),
     [selectedItems, rowByID]
@@ -458,7 +464,7 @@ export default function GitSyncPage() {
     () =>
       Array.from(selectedItems).filter((id) => {
         const row = rowByID.get(id);
-        return row && row.item.status !== SyncStatus.untracked;
+        return row && row.status !== SyncStatus.untracked;
       }),
     [selectedItems, rowByID]
   );
@@ -469,8 +475,8 @@ export default function GitSyncPage() {
         const row = rowByID.get(id);
         return (
           row &&
-          (row.item.status === SyncStatus.modified ||
-            row.item.status === SyncStatus.conflict)
+          (row.status === SyncStatus.modified ||
+            row.status === SyncStatus.conflict)
         );
       }),
     [deletableSelectedIds, rowByID]
@@ -645,7 +651,7 @@ export default function GitSyncPage() {
       setItemMessage('');
       setPublishTarget({
         itemId,
-        force: rowByID.get(itemId)?.item.status === SyncStatus.conflict,
+        force: rowByID.get(itemId)?.status === SyncStatus.conflict,
       });
     },
     onDiscard: setRevertItem,
@@ -661,7 +667,7 @@ export default function GitSyncPage() {
       configError={configError}
       onRetry={() => void mutateConfig()}
       remoteNode={remoteNode}
-      projectName={projectLabel}
+      namespaceName={namespaceLabel}
       onClose={() => setEditingSettings(false)}
       onSaved={handleSettingsSaved}
     />
@@ -687,8 +693,10 @@ export default function GitSyncPage() {
           headingLevel={1}
           icon={<GitBranch />}
           title={
-            projectsOn
-              ? ts('Git sync is off for {project}', { project: projectLabel })
+            namespacesOn
+              ? ts('Git sync is off for {namespace}', {
+                  namespace: namespaceLabel,
+                })
               : ts('Git sync is off')
           }
           description={
@@ -1182,8 +1190,7 @@ export default function GitSyncPage() {
         open={!!deleteItem}
         itemId={deleteItem || ''}
         itemStatus={
-          (deleteItem && rowByID.get(deleteItem)?.item.status) ||
-          SyncStatus.synced
+          (deleteItem && rowByID.get(deleteItem)?.status) || SyncStatus.synced
         }
         isDeleting={reconcile.isDeleting}
         onConfirm={async (force) => {
@@ -1200,7 +1207,7 @@ export default function GitSyncPage() {
         open={!!moveItem}
         itemId={moveItem || ''}
         itemStatus={
-          (moveItem && rowByID.get(moveItem)?.item.status) || SyncStatus.synced
+          (moveItem && rowByID.get(moveItem)?.status) || SyncStatus.synced
         }
         isMoving={reconcile.isMoving}
         onConfirm={async (newItemId, message, force) => {

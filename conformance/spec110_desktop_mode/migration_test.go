@@ -161,7 +161,7 @@ func TestDesktopCLIMigratesWhereDesktopCannotRun(t *testing.T) {
 
 	result.ExpectExitCode(0)
 	result.ExpectStderrNotContains("needs an update that Dagu Desktop runs")
-	assert.DirExists(t, filepath.Join(p.dataDir, "projects"))
+	assert.DirExists(t, filepath.Join(p.dataDir, "namespaces"))
 }
 
 // migrationEnv is the environment of a desktop service whose web server

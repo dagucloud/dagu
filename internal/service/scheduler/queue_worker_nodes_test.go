@@ -22,7 +22,7 @@ import (
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
 )
 
-// fixedNodes is a project of fixed nodes, read by name as the store reads
+// fixedNodes is a namespace of fixed nodes, read by name as the store reads
 // them.
 type fixedNodes []inventory.ResolvedNode
 
@@ -120,14 +120,14 @@ func TestQueueProcessor_FailsWorkerBoundRunWhenNodeChanged(t *testing.T) {
 }
 
 // A coordinator refuses a queued run bound to gw-1 because its worker is
-// being removed, or runs a version without projects for another project's
+// being removed, or runs a version without namespaces for another namespace's
 // run. The run fails rather than staying queued, as for a worker that is
 // offline.
 func TestQueueProcessor_FailsWorkerBoundRunOfRemovedWorker(t *testing.T) {
 	for name, refusal := range map[string]string{
 		"Removing": `worker node "gw-1" is being removed`,
-		"WithoutProjects": `worker node "gw-1": no workers match the required selector: the run belongs to another project than the default one, ` +
-			`and no matching worker supports projects: gw-1 (Dagu 2.28.1); upgrade them to Dagu 3.0.0`,
+		"WithoutNamespaces": `worker node "gw-1": no workers match the required selector: the run belongs to another namespace than the default one, ` +
+			`and no matching worker supports namespaces: gw-1 (Dagu 2.28.1); upgrade them to Dagu 3.0.0`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newQueueFixture(t).withDAG("deploy-one", 1).

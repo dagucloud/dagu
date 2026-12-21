@@ -4,6 +4,7 @@
 package jq
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -107,6 +109,7 @@ func newJQ(ctx context.Context, step ir.Step) (executor.Executor, error) {
 
 	return &jq{
 		stdout:    os.Stdout,
+		stderr:    os.Stderr,
 		input:     input,
 		query:     query,
 		cfg:       &jqCfg,
@@ -197,7 +200,10 @@ func (*jq) Kill(_ os.Signal) error {
 	return nil
 }
 
-func (e *jq) Run(_ context.Context) error {
+func (e *jq) Run(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	query, err := gojq.Parse(e.query)
 	if err != nil {
 		return err
@@ -206,7 +212,7 @@ func (e *jq) Run(_ context.Context) error {
 	if err != nil {
 		return err
 	}
-	iter := code.Run(e.input, e.values...)
+	iter := code.RunWithContext(ctx, e.input, e.values...)
 	for {
 		v, ok := iter.Next()
 		if !ok {
@@ -239,9 +245,11 @@ func (e *jq) Run(_ context.Context) error {
 				_, _ = fmt.Fprintln(e.stdout, strconv.FormatFloat(v, 'f', -1, 64))
 			default:
 				// For arrays/objects or other types, marshal to JSON
-				val, err := json.Marshal(v)
+				val, err := jsonutil.MarshalUnescaped(v)
 				if err != nil {
-					_, _ = fmt.Fprintf(e.stderr, "failed to marshal jq output: %v", err)
+					if e.stderr != nil {
+						_, _ = fmt.Fprintf(e.stderr, "failed to marshal jq output: %v\n", err)
+					}
 					continue
 				}
 				// If the JSON is a quoted string, unquote it
@@ -259,9 +267,17 @@ func (e *jq) Run(_ context.Context) error {
 			}
 		} else {
 			// In non-raw mode, use JSON formatting
-			val, err := json.MarshalIndent(v, "", "    ")
+			val, err := jsonutil.MarshalUnescaped(v)
+			if err == nil {
+				var indented bytes.Buffer
+				if err = json.Indent(&indented, val, "", "    "); err == nil {
+					val = indented.Bytes()
+				}
+			}
 			if err != nil {
-				_, _ = fmt.Fprintf(e.stderr, "failed to marshal jq output: %v", err)
+				if e.stderr != nil {
+					_, _ = fmt.Fprintf(e.stderr, "failed to marshal jq output: %v\n", err)
+				}
 				continue
 			}
 			_, _ = e.stdout.Write(val)

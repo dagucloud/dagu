@@ -26,7 +26,14 @@ var labelPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 // Canonical returns host lower-cased, without surrounding spaces, trailing
 // dots, or the brackets of an IPv6 literal.
 func Canonical(host string) string {
-	host = strings.TrimRight(strings.ToLower(strings.TrimSpace(host)), ".")
+	host = strings.ToLower(strings.TrimSpace(host))
+	if rest, ok := strings.CutPrefix(host, WildcardPrefix); ok {
+		if trimmed := strings.TrimRight(rest, "."); trimmed != "" {
+			host = WildcardPrefix + trimmed
+		}
+	} else {
+		host = strings.TrimRight(host, ".")
+	}
 	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
 		host = host[1 : len(host)-1]
 	}
@@ -78,7 +85,8 @@ func Match(host, pattern string) bool {
 		return true
 	}
 	if domain, wildcard := strings.CutPrefix(pattern, WildcardPrefix); wildcard {
-		return strings.HasSuffix(host, "."+domain)
+		prefix, ok := strings.CutSuffix(host, "."+domain)
+		return domain != "" && ok && !hasEmptyLabel(prefix)
 	}
 	if hostAddr, err := netip.ParseAddr(host); err == nil {
 		patternAddr, err := netip.ParseAddr(pattern)
@@ -104,4 +112,15 @@ func validName(name string) bool {
 		}
 	}
 	return true
+}
+
+// hasEmptyLabel reports whether name is empty or has an empty label, left
+// by a leading, trailing, or doubled dot.
+func hasEmptyLabel(name string) bool {
+	for label := range strings.SplitSeq(name, ".") {
+		if label == "" {
+			return true
+		}
+	}
+	return false
 }

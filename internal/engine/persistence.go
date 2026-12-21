@@ -69,7 +69,7 @@ type RuntimeStores struct {
 	// connection while connections are off.
 	connectionChecker rtagent.ConnectionChecker
 	// secretResolver and profileResolver resolve in the engine's settings
-	// alone, whatever workspace a DAG's label names, as in a project.
+	// alone, whatever workspace a DAG's label names, as in a namespace.
 	secretResolver  providers.ReferenceResolver
 	profileResolver profile.RuntimeResolver
 }

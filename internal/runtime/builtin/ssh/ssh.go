@@ -218,7 +218,10 @@ func resolveShell(step ir.Step, client *sshconn.Client) (string, []string) {
 		return client.Shell, slices.Clone(client.ShellArgs)
 	}
 	if step.Shell != "" {
-		return step.Shell, slices.Clone(step.ShellArgs)
+		// The step's shell is split into words when the DAG loads, and the
+		// words keep their shell syntax, such as ~ and $VAR. They are joined
+		// and sent as written, for the server's shell to read.
+		return strings.Join(append([]string{step.Shell}, step.ShellArgs...), " "), nil
 	}
 	return sshconn.DefaultShell, nil
 }
@@ -247,11 +250,14 @@ func init() {
 
 func hasShellConfigured(ctx context.Context, step ir.Step) bool {
 	if config := step.ExecutorConfig.Config; len(config) > 0 {
-		if cmdutil.IsShellValueSet(config["shell"]) {
+		if rawShell, ok := config["shell"]; ok {
+			if cmdutil.IsShellValueSet(rawShell) {
+				return true
+			}
+		} else if node := nodeConnectionFor(ctx, config); node != nil && strings.TrimSpace(node.cfg.Shell) != "" {
 			return true
 		}
-		node := nodeConnectionFor(ctx, config)
-		return node != nil && node.cfg.Shell != ""
+		return step.Shell != ""
 	}
 	if cli := getSSHClientFromContext(ctx); cli != nil && cli.Shell != "" {
 		return true

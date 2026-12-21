@@ -10,12 +10,12 @@ import (
 
 // SetOpenRetryForTest sets the first wait before c opens failed stores
 // again; each later wait doubles. It must be called before Run.
-func (c *ProjectStoreCache) SetOpenRetryForTest(wait time.Duration) {
+func (c *NamespaceStoreCache) SetOpenRetryForTest(wait time.Duration) {
 	c.retryMin = wait
 }
 
 // SetReleaseWait sets how long and how often a delete waits for processes
-// to release a project, until t ends.
+// to release a namespace, until t ends.
 func SetReleaseWait(t *testing.T, timeout, poll time.Duration) {
 	t.Helper()
 	prevTimeout, prevPoll := releaseTimeout, releasePollInterval

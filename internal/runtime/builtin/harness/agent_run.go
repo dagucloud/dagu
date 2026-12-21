@@ -165,13 +165,24 @@ func (a *agentHarness) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if prompt, err = a.provisionWorkDirSkills(ctx, prompt, secrets); err != nil {
+	withSkills, err := a.provisionWorkDirSkills(ctx, prompt, secrets)
+	if err != nil {
 		return err
+	}
+	if !a.step.Chat || a.chatMessage == nil {
+		// A message goes as written. The first turn of its conversation
+		// holds the list of the skills.
+		prompt = withSkills
 	}
 	if a.agent == nil {
 		return a.runACPAgent(ctx, prompt)
 	}
-	at, err := a.prepare(ctx, prompt, system, secrets)
+	turn, err := a.startChatTurn(ctx, a.cli, prompt, false)
+	if err != nil {
+		return err
+	}
+	defer turn.close(ctx)
+	at, err := a.prepare(ctx, prompt, system, secrets, turn)
 	if err != nil {
 		return err
 	}
@@ -180,7 +191,11 @@ func (a *agentHarness) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return a.outcome(ctx, at, exitCode, waitErr)
+	err = a.outcome(ctx, at, exitCode, waitErr)
+	if turn == nil {
+		return err
+	}
+	return errors.Join(err, turn.keep(ctx, err == nil, at.reply, at.masker.MaskString))
 }
 
 // agentAttempt is one attempt of an agent.run step: what its preparation
@@ -202,17 +217,29 @@ type agentAttempt struct {
 	watched []string
 	// spool holds the stdout of the CLI.
 	spool *os.File
+	// turn is the turn of a chat step, or nil, and reply the text of the
+	// final answer of its CLI.
+	turn  *chatTurn
+	reply string
 }
 
 // resolveText returns the prompt and the system text of the step with their
 // value references of Spec 003 resolved, with no command substitution. The
 // arguments of the CLI hold none of secrets (Spec 091): a reference to the
 // output of another step can carry one that the load cannot see, and a
-// shell pattern passes as written.
+// shell pattern passes as written. The prompt of a turn of a chat step that
+// answers a message is the message as written, and that of a turn after a
+// push-back has its feedback.
 func (a *agentHarness) resolveText(ctx context.Context, secrets []string) (prompt, system string, err error) {
 	run := a.step.AgentRun
 	if prompt, err = runtime.ResolveString(ctx, run.Prompt, cmnvalue.WorkflowField("prompt")); err != nil {
 		return "", "", fmt.Errorf("agent.run: resolve the prompt: %w", err)
+	}
+	switch {
+	case a.step.Chat && a.chatMessage != nil:
+		prompt = a.chatMessage.Content
+	case a.step.Chat:
+		prompt = a.withPushBack(prompt)
 	}
 	if system, err = runtime.ResolveString(ctx, run.System, cmnvalue.WorkflowField("system")); err != nil {
 		return "", "", fmt.Errorf("agent.run: resolve the system text: %w", err)
@@ -241,9 +268,10 @@ func (a *agentHarness) resolveText(ctx context.Context, secrets []string) (promp
 // prepare starts what one attempt with prompt and system needs before its
 // CLI starts: the relay of its model connection, the MCP gateway and the
 // tool bridge, the MCP config, the skills mount and the working directory,
-// and builds the command of the CLI. secrets are the values of the secrets
-// of the run. On an error, what it started has ended.
-func (a *agentHarness) prepare(ctx context.Context, prompt, system string, secrets []string) (_ *agentAttempt, err error) {
+// and builds the command of the CLI, which runs turn, the turn of a chat
+// step, or nil. secrets are the values of the secrets of the run. On an
+// error, what it started has ended.
+func (a *agentHarness) prepare(ctx context.Context, prompt, system string, secrets []string, turn *chatTurn) (_ *agentAttempt, err error) {
 	run := a.step.AgentRun
 	var jsonSchema []byte
 	if a.schema != nil {
@@ -270,7 +298,7 @@ func (a *agentHarness) prepare(ctx context.Context, prompt, system string, secre
 	if err != nil {
 		return nil, err
 	}
-	at := &agentAttempt{cliAttempt: cli, calls: &agenttools.CallLog{}, closeGateway: func() {}}
+	at := &agentAttempt{cliAttempt: cli, calls: &agenttools.CallLog{}, closeGateway: func() {}, turn: turn}
 	defer func() {
 		if err != nil {
 			a.closeAttempt(ctx, at)
@@ -329,6 +357,7 @@ func (a *agentHarness) prepare(ctx context.Context, prompt, system string, secre
 		Attempt: agentcli.Attempt{Options: at.cfg.flags, Args: at.cfg.args}, Files: at.files,
 		Prompt: prompt, Model: at.cfg.model, Effort: run.Effort, System: system, Tools: run.CLI,
 		Servers: servers, MCP: delivery, MaxTurns: run.MaxToolIterations, SchemaJSON: string(jsonSchema),
+		Turn: turn.agentTurn(),
 	}
 	var skills []ir.SkillEntry
 	if run.CLI != nil {
@@ -407,14 +436,22 @@ func (a *agentHarness) outcome(ctx context.Context, at *agentAttempt, exitCode i
 	if err != nil {
 		return a.endAttempt(at.stepLog, executor.NewAgentError(ir.AgentKindError, 1, reasonStdout, err))
 	}
+	at.reply = transcript.Text
 	if usage := at.command.Usage; usage != nil {
 		transcript.Usage = fileUsage(usage, at.stepLog)
 	}
 	saveErr := saveStream(ctx, a.step.Name, a.stdoutLog, at.spool, at.masker)
 
-	if usage := transcript.Usage; usage != nil {
-		// The tokens of an attempt count whatever its outcome, a stop
-		// included (Spec 093, "Runs").
+	// The CLI has exited, so the relay settles the reason that the gateway
+	// gave the latest request, and the usage of every answer.
+	var relayErr error
+	if at.conn != nil {
+		relayErr = at.conn.settle()
+	}
+	// The tokens of an attempt count whatever its outcome, a stop included
+	// (Spec 093, "Runs"). The relay's reading of the answers stands over
+	// what the CLI reports of them.
+	if usage := transcript.Usage; usage != nil && !at.conn.meteredUsage() {
 		used := *usage
 		used.Provider, used.Model = at.cfg.name, at.cfg.model
 		modelusage.FromContext(ctx).Add([]ir.ModelUsage{used})
@@ -422,12 +459,6 @@ func (a *agentHarness) outcome(ctx context.Context, at *agentAttempt, exitCode i
 	if ctx.Err() != nil || a.isStopRequested() {
 		return a.endAttempt(at.stepLog, executor.NewAgentError(ir.AgentKindError, exitCode, reasonInterrupted,
 			errors.Join(ctx.Err(), waitErr, saveErr)))
-	}
-	// The CLI has exited, so the relay settles the reason that the gateway
-	// gave the latest request.
-	var relayErr error
-	if at.conn != nil {
-		relayErr = at.conn.settle()
 	}
 	relayFailure, _ := errors.AsType[*aigateway.Failure](relayErr)
 	outcome := transcript.Outcome
@@ -710,6 +741,10 @@ func (a *agentHarness) runCLI(ctx context.Context, at *agentAttempt) (exitCode i
 			return 0, nil, fmt.Errorf("harness: failed to create working directory: %w", err)
 		}
 	}
+	if err := a.placeTurn(ctx, at.turn, cmd); err != nil {
+		a.mu.Unlock()
+		return 0, nil, err
+	}
 	process, err := startAgentProcess(cmd, a.step.Name, runSecrets(ctx), at.files.written)
 	if err != nil {
 		a.mu.Unlock()
@@ -742,6 +777,9 @@ func (a *agentHarness) runCLI(ctx context.Context, at *agentAttempt) (exitCode i
 			}
 		}()
 	}
+	// stopped tells that Dagu stopped the CLI, which then did not exit on
+	// its own.
+	stopped := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -751,8 +789,10 @@ func (a *agentHarness) runCLI(ctx context.Context, at *agentAttempt) (exitCode i
 		case <-unreached:
 			// Not a stop of the step: the attempt reports the server.
 			unreached = nil
+			stopped = true
 			_, _ = process.Stop(cmdutil.StopRequest{Intent: cmdutil.ForceTermination()})
 		case waitErr := <-waitDone:
+			at.turn.exit(waitErr, stopped || a.isStopRequested())
 			return exitCodeFromError(waitErr), waitErr, nil
 		}
 	}

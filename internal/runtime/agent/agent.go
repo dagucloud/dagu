@@ -106,6 +106,8 @@ type Agent struct {
 
 	// stateStore is the persistent state store shared across DAG runs.
 	stateStore dagrun.StateStore
+	// conversations keeps the agent conversations of the chat steps.
+	conversations dagrun.ConversationStore
 
 	// materializationStore coordinates build file materializations.
 	materializationStore build.MaterializationStore
@@ -159,7 +161,7 @@ type Agent struct {
 	// artifactDir is the per-run artifact directory when artifact storage is enabled.
 	artifactDir string
 
-	// skillsDir is the skills directory of the run's project.
+	// skillsDir is the skills directory of the run's namespace.
 	skillsDir string
 	// skillFiles gives the files of the run's skills in place of skillsDir.
 	skillFiles runtime.SkillFiles
@@ -475,6 +477,8 @@ type Options struct {
 	RunStateStore runstate.Store
 	// StateStore is the persistent state store shared across DAG runs.
 	StateStore dagrun.StateStore
+	// Conversations keeps the agent conversations of the chat steps.
+	Conversations dagrun.ConversationStore
 	// MaterializationStore coordinates build file materializations.
 	MaterializationStore build.MaterializationStore
 	// SecretStore resolves local registry refs and runtime profile secrets.
@@ -549,7 +553,7 @@ type Options struct {
 	DefaultSlot bool
 	// ArtifactDir is the per-run artifact directory when artifact storage is enabled.
 	ArtifactDir string
-	// SkillsDir is the skills directory of the run's project, from which a
+	// SkillsDir is the skills directory of the run's namespace, from which a
 	// step reads its skills. When empty, a step with skills fails.
 	SkillsDir string
 	// SkillFiles gives the files of the skills of a step in place of
@@ -635,6 +639,7 @@ func New(
 		dagLoader:                dagLoader,
 		runStateStore:            opts.RunStateStore,
 		stateStore:               opts.StateStore,
+		conversations:            opts.Conversations,
 		materializationStore:     opts.MaterializationStore,
 		secretStore:              opts.SecretStore,
 		secretReferenceResolver:  secretReferenceResolverForDAG(dag, opts),
@@ -1005,12 +1010,13 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		runtime.WithBypassPreconditions(a.bypassPreconditions),
 		runtime.WithAttemptID(a.dagRunAttemptID),
 		runtime.WithWorkerID(a.workerID),
-		runtime.WithProject(a.dagRunMgr.Project()),
+		runtime.WithNamespace(a.dagRunMgr.Namespace()),
 		runtime.WithLibrary(a.dagRunMgr.Library()),
 		runtime.WithWikiDir(a.dagRunMgr.WikiDir()),
 		runtime.WithTriggerType(a.triggerType),
 		runtime.WithTriggerActor(a.triggerActor),
 		runtime.WithA2AContextID(a.a2aContextID()),
+		runtime.WithA2AContextKey(a.a2aContextKey()),
 		runtime.WithRunStartedAt(contextTimeString(a.plan.StartAt())),
 		runtime.WithParams(payload.params),
 		runtime.WithRuntimeProfileValues(
@@ -1073,6 +1079,16 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	}
 	if a.stateStore != nil {
 		contextOpts = append(contextOpts, runtime.WithStateStore(a.stateStore))
+	}
+	if a.conversations != nil {
+		var conversations dagrun.RunConversations
+		if attempt != nil {
+			if conversations, err = a.conversations.Of(dagrun.AttemptDir(attempt)); err != nil {
+				// A chat step of an agent CLI then fails its turn.
+				logger.Warn(ctx, "The run keeps no agent conversations", tag.Error(err))
+			}
+		}
+		contextOpts = append(contextOpts, runtime.WithConversations(a.conversations, conversations))
 	}
 	if a.materializationStore != nil {
 		contextOpts = append(contextOpts, runtime.WithMaterializationStore(a.materializationStore))
@@ -1436,10 +1452,8 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 
 	// A run bound to an inventory node reaches it as DAG-level ssh does.
 	if a.binding != nil && a.binding.connects {
-		cfg, err := a.binding.sshConfig(a.hostKeys)
-		if err == nil {
-			ctx, err = ssh.WithNodeConnection(ctx, cfg)
-		}
+		var err error
+		ctx, err = ssh.WithNodeConnection(ctx, a.binding.sshConfig(a.hostKeys))
 		if err != nil {
 			initErr = fmt.Errorf("failed to set up the connection to node %q: %w", a.binding.node.Name, err)
 			return initErr
@@ -2017,6 +2031,7 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 				ir.WithTriggerSubject(source.TriggerSubject),
 				ir.WithRetryDisabled(source.RetryDisabled),
 				ir.WithA2AContextID(source.A2AContextID),
+				ir.WithA2AContextKey(source.A2AContextKey),
 			)
 		}
 		statusOpts = append(statusOpts, a.slotStatusOptions(source)...)
@@ -2088,6 +2103,7 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 			ir.WithTriggerSubject(source.TriggerSubject),
 			ir.WithRetryDisabled(source.RetryDisabled),
 			ir.WithA2AContextID(source.A2AContextID),
+			ir.WithA2AContextKey(source.A2AContextKey),
 		)
 	}
 	opts = append(opts, a.slotStatusOptions(source)...)
@@ -2130,6 +2146,13 @@ func (a *Agent) statusSourceTarget() *ir.DAGRunStatus {
 func (a *Agent) a2aContextID() string {
 	if source := a.statusSourceTarget(); source != nil {
 		return source.A2AContextID
+	}
+	return ""
+}
+
+func (a *Agent) a2aContextKey() string {
+	if source := a.statusSourceTarget(); source != nil {
+		return source.A2AContextKey
 	}
 	return ""
 }
@@ -3157,12 +3180,13 @@ func (a *Agent) dryRun(ctx context.Context) error {
 		runtime.WithBypassPreconditions(a.bypassPreconditions),
 		runtime.WithAttemptID(a.dagRunAttemptID),
 		runtime.WithWorkerID(a.workerID),
-		runtime.WithProject(a.dagRunMgr.Project()),
+		runtime.WithNamespace(a.dagRunMgr.Namespace()),
 		runtime.WithLibrary(a.dagRunMgr.Library()),
 		runtime.WithWikiDir(a.dagRunMgr.WikiDir()),
 		runtime.WithTriggerType(a.triggerType),
 		runtime.WithTriggerActor(a.triggerActor),
 		runtime.WithA2AContextID(a.a2aContextID()),
+		runtime.WithA2AContextKey(a.a2aContextKey()),
 		runtime.WithRunStartedAt(contextTimeString(a.plan.StartAt())),
 		runtime.WithParams(a.dag.Params),
 	}
@@ -3357,28 +3381,7 @@ func (a *Agent) setupFreshPlan() (*runtime.Plan, error) {
 }
 
 func (a *Agent) retryNodes() ([]*runtime.Node, error) {
-	steps := make(map[string]ir.Step, len(a.dag.Steps))
-	for _, step := range a.dag.Steps {
-		steps[step.Name] = step
-	}
-
-	nodes := make([]*runtime.Node, 0, len(a.retryTarget.Nodes))
-	for _, node := range a.retryTarget.Nodes {
-		if node == nil {
-			continue
-		}
-		step, ok := steps[node.Step.Name]
-		if !ok {
-			return nil, fmt.Errorf("%w: %s", runtime.ErrMissingNode, node.Step.Name)
-		}
-		// Carry the persisted human-task snapshot; the retry plan decides
-		// whether the task keeps it.
-		if step.HumanTask != nil && node.Step.HumanTask != nil {
-			step.HumanTask = node.Step.HumanTask
-		}
-		nodes = append(nodes, transform.ToNodeWithStep(node, step))
-	}
-	return nodes, nil
+	return transform.RetryNodes(a.dag, a.retryTarget.Nodes)
 }
 
 // setupStepRetryPlan sets up the plan for retrying a specific step.

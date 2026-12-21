@@ -597,7 +597,7 @@ func TestValidateCalledChildDAGs(t *testing.T) {
 
 	th := test.SetupCommand(t)
 
-	dir := projectSubdir(t, th)
+	dir := namespaceSubdir(t, th)
 	parent := filepath.Join(dir, "parent.yaml")
 	child := filepath.Join(dir, "etl", "daily.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(child), 0o750))
@@ -637,7 +637,7 @@ func TestValidateChildOfLocalDAG(t *testing.T) {
 
 	th := test.SetupCommand(t)
 
-	dir := projectSubdir(t, th)
+	dir := namespaceSubdir(t, th)
 	child := filepath.Join(dir, "etl", "daily.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(child), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "parent.yaml"), []byte(
@@ -804,10 +804,10 @@ func assertContainsAll(t *testing.T, text string, parts ...string) {
 	}
 }
 
-// projectSubdir returns a new directory in the default project's DAG
+// namespaceSubdir returns a new directory in the default namespace's DAG
 // directory. A child DAG resolves only among the files of its caller's
-// project and the library, so a caller and its child lie there.
-func projectSubdir(t *testing.T, th test.Command) string {
+// namespace and the library, so a caller and its child lie there.
+func namespaceSubdir(t *testing.T, th test.Command) string {
 	t.Helper()
 
 	dir := filepath.Join(th.Config.Paths.DAGsDir, "pipelines")

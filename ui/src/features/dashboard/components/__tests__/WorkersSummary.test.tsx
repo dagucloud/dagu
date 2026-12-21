@@ -14,9 +14,9 @@ import {
 } from '@/api/v1/schema';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import {
-  ProjectContext,
-  type ProjectContextValue,
-} from '@/contexts/ProjectContext';
+  NamespaceContext,
+  type NamespaceContextValue,
+} from '@/contexts/NamespaceContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import WorkersSummary from '../WorkersSummary';
@@ -70,25 +70,25 @@ function Where() {
   );
 }
 
-// Renders the list on a page of the default project.
-function renderInProject(workers: Worker[]) {
-  const projects = {
+// Renders the list on a page of the default namespace.
+function renderInNamespace(workers: Worker[]) {
+  const namespaces = {
     enabled: true,
     loaded: true,
-    project: 'default',
-    projects: [],
-  } as unknown as ProjectContextValue;
+    namespace: 'default',
+    namespaces: [],
+  } as unknown as NamespaceContextValue;
   return render(
     <MemoryRouter initialEntries={['/system-status']}>
       <ConfigContext.Provider value={{ version: '2.28.0' } as Config}>
-        <ProjectContext.Provider value={projects}>
+        <NamespaceContext.Provider value={namespaces}>
           <UserPreferencesProvider>
             <I18nProvider>
               <WorkersSummary workers={workers} isLoading={false} />
               <Where />
             </I18nProvider>
           </UserPreferencesProvider>
-        </ProjectContext.Provider>
+        </NamespaceContext.Provider>
       </ConfigContext.Provider>
     </MemoryRouter>
   );
@@ -181,36 +181,36 @@ describe('WorkersSummary', () => {
     expectConnection('Upgrade it to use TLS');
   });
 
-  // A worker older than projects takes only the default project's runs, so
-  // the runs of other projects wait for another worker.
-  it('marks a worker that gets only default-project runs', () => {
+  // A worker older than namespaces takes only the default namespace's runs, so
+  // the runs of other namespaces wait for another worker.
+  it('marks a worker that gets only default-namespace runs', () => {
     renderSummary([
-      { ...worker({}), defaultProjectOnly: true },
+      { ...worker({}), defaultNamespaceOnly: true },
       { ...worker({}), id: 'worker-2' },
     ]);
 
     expect(
-      screen.getAllByText('gets only default-project runs')
+      screen.getAllByText('gets only default-namespace runs')
     ).toHaveLength(1);
   });
 
-  // Workers run the tasks of every project, so a task names its project and
-  // opens its run there, not in the page's project.
-  it('opens the run of a task in its project', () => {
-    renderInProject([
+  // Workers run the tasks of every namespace, so a task names its namespace and
+  // opens its run there, not in the page's namespace.
+  it('opens the run of a task in its namespace', () => {
+    renderInNamespace([
       {
         ...worker({}),
         runningTasks: [
           {
             dagName: 'etl',
             dagRunId: 'run-weather',
-            project: 'weather',
+            namespace: 'weather',
             startedAt: new Date().toISOString(),
           },
           {
             dagName: 'etl',
             dagRunId: 'run-default',
-            project: 'default',
+            namespace: 'default',
             startedAt: new Date().toISOString(),
           },
         ],
@@ -221,7 +221,7 @@ describe('WorkersSummary', () => {
     expect(screen.getAllByText('weather')).toHaveLength(1);
     fireEvent.click(screen.getByText('run-weather'));
     expect(screen.getByTestId('where')).toHaveTextContent(
-      '/dags/etl?remoteNode=local&run=run-weather&project=weather'
+      '/dags/etl?remoteNode=local&run=run-weather&namespace=weather'
     );
 
     fireEvent.click(screen.getByText('run-default'));
@@ -229,12 +229,12 @@ describe('WorkersSummary', () => {
       /^\/dags\/etl\?remoteNode=local&run=run-default$/
     );
 
-    // A new tab keeps the task's project too.
+    // A new tab keeps the task's namespace too.
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
     try {
       fireEvent.click(screen.getByText('run-weather'), { metaKey: true });
       expect(open).toHaveBeenCalledWith(
-        '/dags/etl?remoteNode=local&run=run-weather&project=weather',
+        '/dags/etl?remoteNode=local&run=run-weather&namespace=weather',
         '_blank',
         'noopener'
       );

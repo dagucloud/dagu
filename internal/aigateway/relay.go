@@ -76,6 +76,9 @@ type Relay struct {
 	turns   *TurnLimit
 	turnsMu sync.Mutex
 	taken   int
+
+	// onUsage receives the usage of each answer, or is nil.
+	onUsage UsageFunc
 }
 
 // TurnLimit is the limit of model turns of an attempt whose CLI has none of
@@ -93,8 +96,10 @@ type TurnLimit struct {
 // gives the transport of each request. Each refused request writes one line
 // to stepLog, which must take concurrent writes. With turns, the relay
 // refuses each model turn after the first turns.Max with
-// max_tool_iterations. The relay ends when ctx ends or Close is called.
-func StartRelay(ctx context.Context, protocol connection.Protocol, newTransport func() RelayTransport, stepLog io.Writer, turns *TurnLimit) (*Relay, error) {
+// max_tool_iterations. With onUsage, the relay reads the usage of each
+// answer of a model that it passes. The relay ends when ctx ends or Close
+// is called.
+func StartRelay(ctx context.Context, protocol connection.Protocol, newTransport func() RelayTransport, stepLog io.Writer, turns *TurnLimit, onUsage UsageFunc) (*Relay, error) {
 	raw := make([]byte, relaySecretBytes)
 	if _, err := rand.Read(raw); err != nil {
 		return nil, fmt.Errorf("the model relay cannot make its secret: %w", err)
@@ -115,6 +120,7 @@ func StartRelay(ctx context.Context, protocol connection.Protocol, newTransport 
 		secretSum:    sha256.Sum256([]byte(secret)),
 		port:         port,
 		turns:        turns,
+		onUsage:      onUsage,
 		cancel:       cancel,
 		served:       make(chan struct{}),
 	}
@@ -198,7 +204,8 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	header.Del("Authorization")
 	ctx := req.Context()
-	if r.turns != nil && asksForAnswer(r.protocol, req.Method, req.URL.Path) {
+	asksAnswer := asksForAnswer(r.protocol, req.Method, req.URL.Path)
+	if r.turns != nil && asksAnswer {
 		ctx = withAdmit(ctx, func(body []byte) *Failure { return r.countTurn(req.Header, body) })
 	}
 	out := req.Clone(ctx)
@@ -227,7 +234,13 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("X-Should-Retry", "false")
 	}
 	w.WriteHeader(resp.StatusCode)
-	err = copyAnswer(rc, w, resp.Body)
+	var answer io.Reader = resp.Body
+	var usage *usageReader
+	if r.onUsage != nil && asksAnswer && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		usage = newUsageReader(r.protocol, resp.Header)
+		answer = io.TeeReader(resp.Body, usage)
+	}
+	err = copyAnswer(rc, w, answer)
 	if refused != nil {
 		endRead(w)
 	}
@@ -237,6 +250,12 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	_ = resp.Body.Close()
 	_, _ = io.Copy(io.Discard, resp.Body)
 	r.setFailure(transport.Failure())
+	if usage != nil {
+		// A cut answer counts what it reported: the provider spent it.
+		if model, used := usage.Result(); used != nil {
+			r.onUsage(model, *used)
+		}
+	}
 	if err != nil && !errors.Is(err, errClientWrite) {
 		// The answer is cut: the client sees a broken connection, not an end.
 		panic(http.ErrAbortHandler)

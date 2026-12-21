@@ -3,7 +3,7 @@
 
 import type { CliProvider } from '@/lib/cliProviders';
 import type { StepView } from '../contracts';
-import { stepFieldsInYaml } from '../doc';
+import { stepFieldsInYaml, stepValueMerged } from '../doc';
 import type { AiAction } from '../inspector/sections/ai/sections';
 import {
   isConnectionName,
@@ -57,6 +57,22 @@ export function stepSource(text: string, step: StepView): string {
   const dash = text.lastIndexOf('-', step.range.from - 1);
   const start = Math.min(text.lastIndexOf('\n', dash) + 1, step.range.from);
   return text.slice(start, step.range.to);
+}
+
+const MERGE_KEY = '<<';
+
+/**
+ * The value of the step as the loader reads it, with its merge keys
+ * applied, or null when the YAML gives no map. `text` is the YAML of the
+ * DAG; a step whose YAML has no merge key is not read again.
+ */
+export function loadedStepValue(
+  step: StepView,
+  text: string | undefined
+): Record<string, unknown> | null {
+  return text !== undefined && stepSource(text, step).includes(MERGE_KEY)
+    ? stepValueMerged(text, step.key)
+    : step.value;
 }
 
 /**

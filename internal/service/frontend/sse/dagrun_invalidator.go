@@ -147,7 +147,7 @@ type DAGRunsChanged func(changes []*eventstore.DAGRunStatusSnapshot)
 
 // StartDAGRunEventInvalidation wakes the topics of scope that show the runs
 // of new DAG-run events in service. The empty scope holds the default
-// project's topics. serviceDAGs tells which events concern a service DAG;
+// namespace's topics. serviceDAGs tells which events concern a service DAG;
 // when it is nil or does not know them, every event counts as one that may.
 // changed, when set, is told no changes once the cursor starts, and the DAGs
 // whose runs changed after each read.

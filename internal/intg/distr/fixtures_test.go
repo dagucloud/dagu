@@ -27,11 +27,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	persiststore "github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
@@ -456,12 +456,12 @@ func (f *testFixture) startSchedulerWithOptions(
 		WorkerHeartbeatStore: f.coord.WorkerHeartbeatStore,
 		WorkerStaleAfter:     f.coord.StaleHeartbeatThreshold,
 		LeaseStaleAfter:      f.coord.StaleLeaseThreshold,
-		Nodes:                f.projectNodes(),
+		Nodes:                f.namespaceNodes(),
 		// As dagu scheduler does, the scheduler admits the runs of the
-		// queues config.yaml defines, which every project shares.
-		Projects:     f.projectStores(server),
-		OpenProject:  openNoOtherProject,
-		ServerQueues: server.QueueStore,
+		// queues config.yaml defines, which every namespace shares.
+		Namespaces:    f.namespaceStores(server),
+		OpenNamespace: openNoOtherNamespace,
+		ServerQueues:  server.QueueStore,
 	})
 	require.NoError(f.t, err)
 	if clock != nil {
@@ -534,16 +534,16 @@ func (f *testFixture) startSchedulerWithOptions(
 	require.NoError(f.t, startErr)
 }
 
-// projectStores follows the projects of the registry, which holds the
-// default project alone, until the test ends.
-func (f *testFixture) projectStores(server *file.ServerStores) *file.ProjectStoreCache {
+// namespaceStores follows the namespaces of the registry, which holds the
+// default namespace alone, until the test ends.
+func (f *testFixture) namespaceStores(server *file.ServerStores) *file.NamespaceStoreCache {
 	f.t.Helper()
-	open := func(ctx context.Context, p project.Project) (*file.ProjectStores, error) {
-		return file.NewProjectStores(ctx, f.coord.Config, server, p, file.ProjectStoreOptions{})
+	open := func(ctx context.Context, p namespace.Namespace) (*file.NamespaceStores, error) {
+		return file.NewNamespaceStores(ctx, f.coord.Config, server, p, file.NamespaceStoreOptions{})
 	}
-	defaults, err := open(f.coord.Context, project.Project{Name: project.DefaultName})
+	defaults, err := open(f.coord.Context, namespace.Namespace{Name: namespace.DefaultName})
 	require.NoError(f.t, err)
-	cache := file.NewProjectStoreCache(projectregistry.New(f.coord.Config.Paths.DataDir), defaults, open, server.ProjectReleases)
+	cache := file.NewNamespaceStoreCache(namespaceregistry.New(f.coord.Config.Paths.DataDir), defaults, open, server.NamespaceReleases)
 	ctx, cancel := context.WithCancel(f.coord.Context)
 	done := make(chan struct{})
 	go func() {
@@ -557,26 +557,26 @@ func (f *testFixture) projectStores(server *file.ServerStores) *file.ProjectStor
 	return cache
 }
 
-// openNoOtherProject refuses to schedule a project other than the default
+// openNoOtherNamespace refuses to schedule a namespace other than the default
 // one, which no test registers.
-func openNoOtherProject(context.Context, project.Project, *file.ProjectStores) (scheduler.Dependencies, error) {
-	return scheduler.Dependencies{}, errors.New("no project other than the default one is registered")
+func openNoOtherNamespace(context.Context, namespace.Namespace, *file.NamespaceStores) (scheduler.Dependencies, error) {
+	return scheduler.Dependencies{}, errors.New("no namespace other than the default one is registered")
 }
 
-// projectNodes returns the nodes of the installation: those of its
+// namespaceNodes returns the nodes of the installation: those of its
 // inventories and its worker nodes.
-func (f *testFixture) projectNodes() inventory.ProjectNodes {
+func (f *testFixture) namespaceNodes() inventory.NamespaceNodes {
 	f.t.Helper()
 	workers, err := persiststore.NewWorkerNodeStore(f.coord.Backend.Collection(persis.CollectionWorkerNodes), f.coord.WorkerHeartbeatStore)
 	require.NoError(f.t, err)
-	return inventory.NewProjectNodes(f.inventories(), workers)
+	return inventory.NewNamespaceNodes(f.inventories(), workers)
 }
 
-// inventories returns the node inventories of the default project, where
+// inventories returns the node inventories of the default namespace, where
 // the test's dagu commands read them.
 func (f *testFixture) inventories() inventory.Store {
 	f.t.Helper()
-	settings, err := file.NewProjectSettings(f.coord.Config, file.NewServerStores(f.coord.Config), project.DefaultName)
+	settings, err := file.NewNamespaceSettings(f.coord.Config, file.NewServerStores(f.coord.Config), namespace.DefaultName)
 	require.NoError(f.t, err)
 	inventories, err := settings.InventoryStore()
 	require.NoError(f.t, err)
@@ -918,16 +918,16 @@ func (f *testFixture) assertWorkerID(status ir.DAGRunStatus, expected string) {
 	require.Equal(f.t, expected, status.WorkerID, "unexpected worker ID")
 }
 
-// logDir returns the log directory of the default project, whose runs the
+// logDir returns the log directory of the default namespace, whose runs the
 // test starts.
 func (f *testFixture) logDir() string {
 	return f.coord.LogDir()
 }
 
-// artifactDir returns the artifact directory of the default project.
+// artifactDir returns the artifact directory of the default namespace.
 func (f *testFixture) artifactDir() string {
 	f.t.Helper()
-	paths, err := f.coord.Config.ProjectPaths(project.DefaultName)
+	paths, err := f.coord.Config.NamespacePaths(namespace.DefaultName)
 	require.NoError(f.t, err)
 	return paths.ArtifactDir
 }

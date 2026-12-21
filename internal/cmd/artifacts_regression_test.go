@@ -47,11 +47,11 @@ func TestNewContext_DAGRunRepositoryUsesConfiguredArtifactDirForCleanup(t *testi
 	require.NoError(t, err)
 	require.NoError(t, attempt.Open(ctx.Context))
 
-	// The configured artifact directory keeps the default project's
+	// The configured artifact directory keeps the default namespace's
 	// artifacts in a directory of their own.
-	projectArtifacts := ctx.projectPaths().ArtifactDir
-	require.True(t, strings.HasPrefix(projectArtifacts, artifactRoot+string(filepath.Separator)), projectArtifacts)
-	archiveDir := filepath.Join(projectArtifacts, dag.Name, "dag-run_custom_"+dagRunID)
+	namespaceArtifacts := ctx.namespacePaths().ArtifactDir
+	require.True(t, strings.HasPrefix(namespaceArtifacts, artifactRoot+string(filepath.Separator)), namespaceArtifacts)
+	archiveDir := filepath.Join(namespaceArtifacts, dag.Name, "dag-run_custom_"+dagRunID)
 	require.NoError(t, os.MkdirAll(archiveDir, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(archiveDir, "artifact.txt"), []byte("artifact"), 0o600))
 

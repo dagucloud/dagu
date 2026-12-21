@@ -137,12 +137,12 @@ func describeRun(status *ir.DAGRunStatus, readErr error) string {
 	return text
 }
 
-// storedRunRepository returns a function that opens the default project's
+// storedRunRepository returns a function that opens the default namespace's
 // run records afresh, with the paths of logs and artifacts resolved as the
 // server resolves them.
 func storedRunRepository(t *testing.T, server test.Server) func() *persis.DAGRunRepository {
 	t.Helper()
-	paths := server.ProjectPaths
+	paths := server.NamespacePaths
 	runPaths := filedagrun.WithRunPaths(runpath.New(runpath.Dirs{Log: paths.LogDir, Artifact: paths.ArtifactDir}, runpath.Dirs{}, true))
 	return func() *persis.DAGRunRepository {
 		return testutil.NewFileDAGRunRepository(paths.DAGRunsDir, persis.DAGRunRepositoryOptions{

@@ -166,14 +166,14 @@ func (a *API) SearchDAGFeed(ctx context.Context, request api.SearchDAGFeedReques
 	if err != nil {
 		return nil, err
 	}
-	if a.searchesAllProjects(ctx) {
-		return a.searchDAGFeedInProjects(ctx, request, query)
+	if a.searchesAllNamespaces(ctx) {
+		return a.searchDAGFeedInNamespaces(ctx, request, query)
 	}
 	workspaceFilter, err := a.workspaceFilterForParams(ctx, request.Params.Workspace)
 	if err != nil {
 		return nil, err
 	}
-	cursor, bind, err := a.projectSearchCursor(ctx, dagSearchScope(ctx, request.Params, query), valueOf(request.Params.Cursor))
+	cursor, bind, err := a.namespaceSearchCursor(ctx, dagSearchScope(ctx, request.Params, query), valueOf(request.Params.Cursor))
 	if err != nil {
 		return nil, err
 	}
@@ -199,12 +199,12 @@ func (a *API) SearchDAGFeed(ctx context.Context, request api.SearchDAGFeedReques
 
 	response := toDAGSearchFeedResponse(result)
 	response.NextCursor = bind(response.NextCursor)
-	if scope, ok := projectScopeFrom(ctx); ok {
+	if scope, ok := namespaceScopeFrom(ctx); ok {
 		for i := range response.Results {
 			item := &response.Results[i]
 			item.NextMatchesCursor = a.bindMatchesCursor(ctx,
 				dagMatchesScope(ctx, item.FileName, query, valueOf(request.Params.Labels)), item.NextMatchesCursor)
-			response.Results[i].Project = ptrOf(scope.Project.Name)
+			response.Results[i].Namespace = ptrOf(scope.Namespace.Name)
 			if inLibraryScope(ctx) {
 				response.Results[i].Library = ptrOf(true)
 			}
@@ -213,25 +213,25 @@ func (a *API) SearchDAGFeed(ctx context.Context, request api.SearchDAGFeedReques
 	return api.SearchDAGFeed200JSONResponse(response), nil
 }
 
-// searchDAGFeedInProjects searches the DAGs of every project the caller
+// searchDAGFeedInNamespaces searches the DAGs of every namespace the caller
 // can see.
-func (a *API) searchDAGFeedInProjects(ctx context.Context, request api.SearchDAGFeedRequestObject, query string) (api.SearchDAGFeedResponseObject, error) {
-	page, err := searchProjects(ctx, a,
+func (a *API) searchDAGFeedInNamespaces(ctx context.Context, request api.SearchDAGFeedRequestObject, query string) (api.SearchDAGFeedResponseObject, error) {
+	page, err := searchNamespaces(ctx, a,
 		dagSearchScope(ctx, request.Params, query),
 		valueOf(request.Params.Cursor),
 		normalizeSearchLimit(valueOf(request.Params.Limit), searchDefaultLimit),
-		func(ctx context.Context, target *API, cursor string, limit int) (projectSearchPage[api.DAGSearchPageItem], error) {
+		func(ctx context.Context, target *API, cursor string, limit int) (namespaceSearchPage[api.DAGSearchPageItem], error) {
 			inner := request
 			inner.Params.Cursor, inner.Params.Limit = optionalString(cursor), &limit
 			response, err := target.SearchDAGFeed(ctx, inner)
 			if err != nil {
-				return projectSearchPage[api.DAGSearchPageItem]{}, err
+				return namespaceSearchPage[api.DAGSearchPageItem]{}, err
 			}
 			body, ok := response.(api.SearchDAGFeed200JSONResponse)
 			if !ok {
-				return projectSearchPage[api.DAGSearchPageItem]{}, fmt.Errorf("unexpected search response %T", response)
+				return namespaceSearchPage[api.DAGSearchPageItem]{}, fmt.Errorf("unexpected search response %T", response)
 			}
-			return projectSearchPage[api.DAGSearchPageItem]{items: body.Results, hasMore: body.HasMore, next: valueOf(body.NextCursor)}, nil
+			return namespaceSearchPage[api.DAGSearchPageItem]{items: body.Results, hasMore: body.HasMore, next: valueOf(body.NextCursor)}, nil
 		})
 	if err != nil {
 		return nil, err
@@ -252,8 +252,8 @@ func (a *API) SearchWikiPageFeed(ctx context.Context, request api.SearchWikiPage
 	if err != nil {
 		return nil, err
 	}
-	if a.searchesAllProjects(ctx) {
-		return a.searchWikiPageFeedInProjects(ctx, request, query)
+	if a.searchesAllNamespaces(ctx) {
+		return a.searchWikiPageFeedInNamespaces(ctx, request, query)
 	}
 	a.workspaceWikiMu.RLock()
 	defer a.workspaceWikiMu.RUnlock()
@@ -269,7 +269,7 @@ func (a *API) SearchWikiPageFeed(ctx context.Context, request api.SearchWikiPage
 		}
 	}
 
-	cursor, bind, err := a.projectSearchCursor(ctx, wikiSearchScope(request.Params, query), valueOf(request.Params.Cursor))
+	cursor, bind, err := a.namespaceSearchCursor(ctx, wikiSearchScope(request.Params, query), valueOf(request.Params.Cursor))
 	if err != nil {
 		return nil, err
 	}
@@ -303,34 +303,34 @@ func (a *API) SearchWikiPageFeed(ctx context.Context, request api.SearchWikiPage
 
 	response := toWikiPageSearchFeedResponse(result, workspaceName, visibility)
 	response.NextCursor = bind(response.NextCursor)
-	if scope, ok := projectScopeFrom(ctx); ok {
+	if scope, ok := namespaceScopeFrom(ctx); ok {
 		for i := range response.Results {
 			response.Results[i].NextMatchesCursor = a.bindMatchesCursor(ctx, wikiMatchesScope(query), response.Results[i].NextMatchesCursor)
-			response.Results[i].Project = ptrOf(scope.Project.Name)
+			response.Results[i].Namespace = ptrOf(scope.Namespace.Name)
 		}
 	}
 	return api.SearchWikiPageFeed200JSONResponse(response), nil
 }
 
-// searchWikiPageFeedInProjects searches the Wiki pages of every project the
+// searchWikiPageFeedInNamespaces searches the Wiki pages of every namespace the
 // caller can see.
-func (a *API) searchWikiPageFeedInProjects(ctx context.Context, request api.SearchWikiPageFeedRequestObject, query string) (api.SearchWikiPageFeedResponseObject, error) {
-	page, err := searchProjects(ctx, a,
+func (a *API) searchWikiPageFeedInNamespaces(ctx context.Context, request api.SearchWikiPageFeedRequestObject, query string) (api.SearchWikiPageFeedResponseObject, error) {
+	page, err := searchNamespaces(ctx, a,
 		wikiSearchScope(request.Params, query),
 		valueOf(request.Params.Cursor),
 		normalizeSearchLimit(valueOf(request.Params.Limit), searchDefaultLimit),
-		func(ctx context.Context, target *API, cursor string, limit int) (projectSearchPage[api.WikiPageSearchPageItem], error) {
+		func(ctx context.Context, target *API, cursor string, limit int) (namespaceSearchPage[api.WikiPageSearchPageItem], error) {
 			inner := request
 			inner.Params.Cursor, inner.Params.Limit = optionalString(cursor), &limit
 			response, err := target.SearchWikiPageFeed(ctx, inner)
 			if err != nil {
-				return projectSearchPage[api.WikiPageSearchPageItem]{}, err
+				return namespaceSearchPage[api.WikiPageSearchPageItem]{}, err
 			}
 			body, ok := response.(api.SearchWikiPageFeed200JSONResponse)
 			if !ok {
-				return projectSearchPage[api.WikiPageSearchPageItem]{}, fmt.Errorf("unexpected search response %T", response)
+				return namespaceSearchPage[api.WikiPageSearchPageItem]{}, fmt.Errorf("unexpected search response %T", response)
 			}
-			return projectSearchPage[api.WikiPageSearchPageItem]{items: body.Results, hasMore: body.HasMore, next: valueOf(body.NextCursor)}, nil
+			return namespaceSearchPage[api.WikiPageSearchPageItem]{items: body.Results, hasMore: body.HasMore, next: valueOf(body.NextCursor)}, nil
 		})
 	if err != nil {
 		return nil, err

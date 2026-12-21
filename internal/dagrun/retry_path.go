@@ -85,6 +85,13 @@ func (p RetryPath) NextLeaf() RetryLeaf {
 	return ""
 }
 
+// ContinuesRuns reports whether the child runs on the path are in progress. A
+// path with a Leaf follows runs that wait for a person; a path to a Step may
+// retry runs that ended.
+func (p RetryPath) ContinuesRuns() bool {
+	return p.Leaf != ""
+}
+
 // Encode serializes the path for internal transport.
 func (p RetryPath) Encode() string {
 	if len(p.Hops) == 0 || !p.hasTarget() {

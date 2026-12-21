@@ -130,7 +130,7 @@ const addButton = () =>
   screen.queryByRole('button', { name: 'Add an MCP server' });
 
 describe.skipIf(!realSchema)('MCP servers section', () => {
-  it("adds a pick of the project's mcp connections", () => {
+  it("adds a pick of the namespace's mcp connections", () => {
     const { servers } = setup(chat(), ready([tracker(), docs, anthropic]));
 
     fireEvent.click(addButton()!);
@@ -163,7 +163,7 @@ describe.skipIf(!realSchema)('MCP servers section', () => {
   it("writes the allow-list from the catalog's tools", () => {
     const { servers } = setup(chat(['tracker']), ready([tracker()]));
 
-    const boxes = screen.getAllByRole('checkbox');
+    const boxes = ['create_issue', 'list_issues', 'ping'].map(offerBox);
     expect(boxes.map((box) => box.getAttribute('aria-checked'))).toEqual([
       'true',
       'true',
@@ -334,7 +334,7 @@ describe.skipIf(!realSchema)('MCP servers section', () => {
           'These MCP servers share YAML through an anchor or alias. Edit them in YAML.'
         )
       ).toBeVisible();
-      expect(screen.queryByRole('checkbox')).toBeNull();
+      expect(screen.queryByRole('checkbox', { name: 'ping' })).toBeNull();
       expect(addButton()).toBeNull();
     }
   );

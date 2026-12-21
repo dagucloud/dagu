@@ -99,6 +99,9 @@ func TestComposePAC(t *testing.T) {
 		"https://10.0.0.5/":            proxy,
 		"http://portal.example.com/":   "PROXY system:8080",
 		"https://corp.example/":        "PROXY system:8080",
+		"https://.corp.example/":       "PROXY system:8080",
+		"https://..corp.example/":      "PROXY system:8080",
+		"https://a..corp.example/":     "PROXY system:8080",
 		"https://other.example.com/":   "PROXY system:8080",
 		"https://10.0.0.6/":            "PROXY system:8080",
 	} {
@@ -273,9 +276,13 @@ func TestPACTimeHelpers(t *testing.T) {
 		`dateRange("SEP", "NOV")`:                    true,
 		`dateRange("NOV", "FEB")`:                    false,
 		`dateRange("DEC", "OCT")`:                    true,
+		`dateRange("NOV", "OCT")`:                    true,
 		`dateRange(1, 15)`:                           true,
 		`dateRange(15, 31)`:                          false,
+		`dateRange(14, 14)`:                          true,
+		`dateRange(15, 14)`:                          true,
 		`dateRange(14, "OCT", 14, "OCT")`:            true,
+		`dateRange(15, "OCT", 14, "OCT")`:            true,
 		`dateRange(1, "OCT", 2026, 31, "DEC", 2026)`: true,
 		`dateRange("JAN", 2027, "MAR", 2027)`:        false,
 		`dateRange("OCT", "GMT")`:                    true,
@@ -343,6 +350,54 @@ function FindProxyForURLEx(url, host) { return "PROXY ex:1"; }`)
 		assert.Equal(t, []route{{kind: routeProxy, addr: "p1:1"}}, first.routes)
 		assert.Equal(t, first, again)
 		assert.Equal(t, []route{{kind: routeProxy, addr: "p2:1"}}, other.routes)
+	})
+
+	t.Run("UndefinedAndNullFallbackToDirect", func(t *testing.T) {
+		t.Parallel()
+		evaluator := newTestEvaluator(t, `function FindProxyForURL(url, host) { if (host === "null.test") return null; }`)
+		for _, host := range []string{"undefined.test", "null.test"} {
+			res := evaluator.routes(context.Background(), "https://"+host+"/", host)
+			assert.Equal(t, []route{{kind: routeDirect}}, res.routes, host)
+			assert.Empty(t, res.skipped, host)
+		}
+	})
+
+	// The first caller gives up while the script resolves a name, so the
+	// script answers DIRECT; the next caller still gets the real route.
+	t.Run("CanceledContextDoesNotPoisonCache", func(t *testing.T) {
+		t.Parallel()
+		canceled, cancel := context.WithCancel(context.Background())
+		env := testPACEnv()
+		resolve := env.lookup
+		env.lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
+			cancel()
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return resolve(ctx, host)
+		}
+		evaluator, err := newPACEvaluator(`function FindProxyForURL(url, host) { return isInNet(dnsResolve("portal.corp"), "10.0.0.0", "255.0.0.0") ? "PROXY corp:8080" : "DIRECT"; }`, env)
+		require.NoError(t, err)
+
+		_ = evaluator.routes(canceled, "https://portal.example.com/", "portal.example.com")
+		res := evaluator.routes(context.Background(), "https://portal.example.com/", "portal.example.com")
+		assert.Equal(t, []route{{kind: routeProxy, addr: "corp:8080"}}, res.routes)
+	})
+
+	t.Run("CacheUsesInjectedClock", func(t *testing.T) {
+		t.Parallel()
+		now := testNow
+		env := testPACEnv()
+		env.now = func() time.Time { return now }
+		evaluator, err := newPACEvaluator(`var calls = 0; function FindProxyForURL(url, host) { calls++; return "PROXY p" + calls + ":1"; }`, env)
+		require.NoError(t, err)
+
+		first := evaluator.routes(context.Background(), "https://portal.example.com/", "portal.example.com")
+		assert.Equal(t, []route{{kind: routeProxy, addr: "p1:1"}}, first.routes)
+
+		now = now.Add(pacCacheTTL + time.Second)
+		refreshed := evaluator.routes(context.Background(), "https://portal.example.com/", "portal.example.com")
+		assert.Equal(t, []route{{kind: routeProxy, addr: "p2:1"}}, refreshed.routes)
 	})
 }
 

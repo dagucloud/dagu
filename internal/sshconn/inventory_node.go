@@ -4,11 +4,9 @@
 package sshconn
 
 import (
-	"fmt"
 	"strconv"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
@@ -17,18 +15,13 @@ import (
 // NodeConfig returns the connection to an inventory node, through bastion
 // when the node has one. Each hop accepts only its own node's pinned or
 // trusted host key, unless that node sets strict_host_key: false.
-func NodeConfig(node inventory.ResolvedNode, bastion *inventory.ResolvedNode, trusted TrustedHostKeys) (Config, error) {
-	shell, shellArgs, err := splitShell(node.Shell)
-	if err != nil {
-		return Config{}, fmt.Errorf("node %q: invalid shell: %w", node.Name, err)
-	}
+func NodeConfig(node inventory.ResolvedNode, bastion *inventory.ResolvedNode, trusted TrustedHostKeys) Config {
 	cfg := Config{
 		User:        node.User,
 		Host:        node.Host,
 		Port:        nodePort(node),
 		SSHAuth:     node.Auth,
-		Shell:       shell,
-		ShellArgs:   shellArgs,
+		Shell:       strings.TrimSpace(node.Shell),
 		Timeout:     node.Timeout,
 		NodeHostKey: nodeHostKey(node, trusted),
 	}
@@ -41,7 +34,7 @@ func NodeConfig(node inventory.ResolvedNode, bastion *inventory.ResolvedNode, tr
 			NodeHostKey: nodeHostKey(*bastion, trusted),
 		}
 	}
-	return cfg, nil
+	return cfg
 }
 
 // NodeSecretRefs returns the secret refs of the credentials of node and of
@@ -69,13 +62,4 @@ func nodePort(node inventory.ResolvedNode) string {
 		return ""
 	}
 	return strconv.Itoa(node.Port)
-}
-
-// splitShell splits a node's shell, such as "bash -e", into the shell and
-// its arguments.
-func splitShell(shell string) (string, []string, error) {
-	if strings.TrimSpace(shell) == "" {
-		return "", nil, nil
-	}
-	return cmdutil.SplitCommand(shell)
 }

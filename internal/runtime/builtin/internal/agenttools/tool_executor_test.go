@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
@@ -213,6 +214,9 @@ func TestToolArgsRoundTrip(t *testing.T) {
 			registry, err := newRegistryOfDAGs(runctx.NewContext(context.Background(), parent, "run-1", "/tmp/log"), []string{"tool"})
 			require.NoError(t, err)
 			schema := registry.ToLLMTools()[0].Function.Parameters["properties"].(map[string]any)
+			if name != "None" {
+				require.NotEmpty(t, schema)
+			}
 
 			for _, value := range values {
 				args := map[string]any{}
@@ -370,4 +374,31 @@ func TestNewToolExecutor(t *testing.T) {
 		assert.Equal(t, "/work/dir", executor.parentWorkDir)
 		assert.NotNil(t, executor.runningDAGs)
 	})
+}
+
+// Integers beyond float64 precision keep every digit at any depth. Other
+// numbers are normalized: 1.50 becomes 1.5.
+func TestToolParamsPreserveLargeIntegers(t *testing.T) {
+	t.Parallel()
+
+	lookup := toolDAG("lookup", "Lookup", "ID", "IDS", "RATE")
+	ctx := catalogContext(t, map[string]*ir.DAG{"lookup": lookup})
+	registry, err := BuildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: []ir.ToolEntry{dagEntry("lookup")}})
+	require.NoError(t, err)
+
+	results := NewToolExecutor(registry, t.TempDir()).ExecuteToolCalls(ctx, []llmpkg.ToolCall{
+		{ID: "call", Function: llmpkg.ToolCallFunction{
+			Name:      "lookup",
+			Arguments: `{"ID":1234567890123456789,"IDS":[9007199254740993,1.50],"RATE":1.50}`,
+		}},
+	})
+	require.Len(t, results, 1)
+	assert.Equal(t, `{"ID":"1234567890123456789","IDS":"[9007199254740993,1.5]","RATE":"1.5"}`, results[0].SubRun.Params)
+
+	// A numeric secret is found with every digit, as the child run gets it.
+	bridge := &Bridge{
+		masker:   masking.NewValueMasker([]string{"9007199254740993"}),
+		executor: NewToolExecutor(registry, t.TempDir()),
+	}
+	assert.True(t, bridge.holdsSecret("lookup", []byte(`{"ID":9007199254740993}`)))
 }

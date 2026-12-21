@@ -44,7 +44,7 @@ For host subprocess runs, built-in provider adapters resolve binaries through `P
 - `with.stdin` is optional supplementary input. Each built-in adapter either pipes it to stdin or folds it into the prompt as shown above, on the host and in a container alike.
 - Built-in provider adapters are those of the table above. Non-reserved `with` keys become CLI flags.
 - Custom providers must be declared under top-level `harnesses:`. A non-null custom definition shadows a built-in provider with the same name; deleting the custom definition exposes the built-in again.
-- `fallback` is an ordered list of provider configs. Dagu tries the next config only when the previous attempt fails and the run context is still active. Fallback configs cannot contain another `fallback`.
+- `fallback` is an ordered list of provider configs. Dagu tries the next config only when the previous attempt fails and the run context is still active. Fallback configs cannot contain another `fallback`. A step with `mcp_servers` runs no fallback after a `gateway_unavailable` failure, such as an ACP agent without HTTP MCP support or one that makes no gateway request.
 - `provider` may use value references only if they resolve to a concrete provider string before executor creation. If `${...}` remains unresolved at runtime, the harness fails with an unresolved provider template error.
 - `provider`, `fallback`, `skills`, and `mcp_servers` are harness control keys, and so is `connection` on a CLI with a model adapter, one with protocols in the table of the built-in agent CLIs in `references/steptypes.md`. They are not passed as CLI flags.
 
@@ -150,6 +150,9 @@ steps:
       provider: agent
       prompt: Review this project.
       acp_permission: deny
+      session_config:           # optional, applied in order before the prompt
+        - model: ${MODEL}
+        - thought_level: high
     output: REVIEW
 ```
 
@@ -181,15 +184,25 @@ HTTP uses the ACP SDK's experimental Streamable HTTP profile, with connection an
 session SSE streams; endpoints must implement that profile.
 
 All transports capture assistant text as stdout and support ordered fallback.
+`with.session` continues an ACP session: a non-empty ID is loaded with `session/load`
+only when the agent advertises `loadSession`; otherwise, or when the load fails, the step
+fails without starting a new session or a fallback provider. History replayed by the load is
+not part of stdout. Declare `outputs: [{name: session_id}]` to read the session ID of a
+successful turn (also for a new session); the same applies to `action: agent.run` with an
+ACP provider. Remote steps accept `session` and `session_config`.
 `with.stdin` is appended to the prompt after a blank line. `with.acp_permission`
 defaults to `deny`; `allow` selects only an offered `allow_once` permission and
-never grants persistent approval. A DAG-level `acp_permission` applies only to
+never grants persistent approval. With `mcp_servers`, a request whose tool-call metadata attributes it to the session's gateway server `dagu_gateway`, as `claude-agent-acp` reports it, gets `allow_once` even when `acp_permission` is `deny`; the gateway still applies the tool restrictions. `with.session_config` (also in `agent.run`) is a
+list of single-key maps from an option ID that the agent advertises to one of its
+values, set with `session/set_config_option` in list order before the prompt, for a new and a loaded
+(`session`) session alike; a
+missing option or unoffered value fails the attempt. A DAG-level `acp_permission` applies only to
 ACP steps; CLI providers never receive it as a flag. A denial selects the agent's reject option and
 fails the attempt. Only `end_turn` succeeds. A graceful Stop sends
 `session/cancel` and waits for the agent to end its turn; a forced Stop (after
 `max_clean_up_time_sec`) or a timeout also closes the connection. Stop skips
 fallback. Use `timeout_sec` to bound a turn. Client filesystem/terminal
-callbacks, interactive authentication, session resume, and local adapters inside
+callbacks, interactive authentication, `session/resume`, and local adapters inside
 containers are unsupported; remote steps ignore a DAG-level `container:`.
 
 ## DAG-Level Defaults and Fallback
@@ -270,7 +283,7 @@ See the AI Steps section of `references/steptypes.md` for protocols, errors, and
 
 ## MCP Servers
 
-`with.mcp_servers` gives a `claude` step the MCP servers of `mcp` connections, or of inline entries with `name` and `url`, through Dagu's MCP gateway, in a local run and on a worker. The visual editor does not edit it on `harness.run`; set it in YAML:
+`with.mcp_servers` gives a `claude` step, or a step of a local ACP agent (`protocol: acp`, stdio, advertising HTTP MCP support), the MCP servers of `mcp` connections, or of inline entries with `name` and `url`, through Dagu's MCP gateway, in a local run, and for `claude` also on a worker (a local ACP agent runs only locally). The visual editor does not edit it on `harness.run`; set it in YAML:
 
 ```yaml
 steps:
@@ -287,7 +300,7 @@ steps:
           unattended: [search, read_page]
 ```
 
-- Declare it on the step, not in `harness:` defaults or in `fallback`. Every attempt, `fallback` entries included, must be `claude`, outside a container.
+- Declare it on the step, not in `harness:` defaults or in `fallback`. Every attempt, `fallback` entries included, must be `claude` or a local ACP agent (`protocol: acp`, stdio), outside a container.
 - List in `unattended` each tool the agent should call; the gateway refuses any other tool.
 - An inline entry's `url` and headers cannot refer to a secret on `harness.run` or `agent.run`, since the CLI would hold it; `dagu validate` refuses it. Use an `mcp` connection for a server that needs a key. See `references/steptypes.md` for inline entries.
 - Do not also set the CLI's own MCP or permission flags, such as `mcp_config`, `strict_mcp_config`, `allowed_tools`, or `disallowed_tools`.

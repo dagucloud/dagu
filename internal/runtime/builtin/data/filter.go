@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -578,13 +579,14 @@ func (d dateValue) end() time.Time {
 }
 
 var (
-	// westernDate is 2026/11/12, 2026-11-12, 2026.11.12, 1983年5月, or
-	// 2026年11月12日, with the day left out or not.
-	westernDate = regexp.MustCompile(`(\d{4})\s*[年/.\-]\s*(\d{1,2})(?:\s*[月/.\-]\s*(\d{1,2}))?`)
+	// westernDate is a four-digit year and a month, with a day or not:
+	// 2026/11/12, 2026-11, 2026.11.12, 1983年5月, or 2026年11月12日.
+	// parseDate checks that its separators agree, which RE2 cannot.
+	westernDate = regexp.MustCompile(`(?:^|\D)(\d{4})\s*([年/.\-])\s*(\d+)(?:\s*([月/.\-])(?:\s*(\d+)(\s*日)?)?)?`)
 	// eraDate is a date of a Japanese era, such as 昭和58年5月.
 	eraDate = regexp.MustCompile(`(明治|大正|昭和|平成|令和)\s*(元|\d{1,2})\s*年(?:\s*(\d{1,2})\s*月(?:\s*(\d{1,2})\s*日)?)?`)
 	// yearOnly is a year alone, such as 1983年 or 1983.
-	yearOnly = regexp.MustCompile(`^(\d{4})\s*年?$|(\d{4})\s*年`)
+	yearOnly = regexp.MustCompile(`^(\d{4})\s*年?$|(?:^|\D)(\d{4})\s*年`)
 )
 
 // eraStart is the western year before the first year of each era.
@@ -599,14 +601,34 @@ func parseDate(text string) (dateValue, bool) {
 		if m[2] != "元" {
 			n, _ = strconv.Atoi(m[2])
 		}
+		if n < 1 {
+			return dateValue{}, false
+		}
 		d := dateValue{year: eraStart[m[1]] + n, precision: precisionYear}
 		d.month, d.day, d.precision = dateParts(m[3], m[4], d.precision)
 		return d, d.valid()
 	}
 	if m := westernDate.FindStringSubmatch(s); m != nil {
+		month, day := m[3], m[5]
+		switch {
+		case m[2] == "年" && m[4] == "":
+			// A year and a number that is no month, as in 2026年 3棟.
+			month, day = "", ""
+		case m[2] == "年" && m[4] == "月":
+			// A day after 年 and 月 is written with 日: 1983年5月 2階 is May.
+			if m[6] == "" {
+				day = ""
+			}
+		case m[4] != "" && m[4] != m[2]:
+			// Mixed separators, as in 2026/11-12 or 2026年11/12.
+			return dateValue{}, false
+		}
+		if len(month) > 2 || len(day) > 2 {
+			return dateValue{}, false
+		}
 		year, _ := strconv.Atoi(m[1])
 		d := dateValue{year: year, precision: precisionYear}
-		d.month, d.day, d.precision = dateParts(m[2], m[3], d.precision)
+		d.month, d.day, d.precision = dateParts(month, day, d.precision)
 		return d, d.valid()
 	}
 	if m := yearOnly.FindStringSubmatch(s); m != nil {
@@ -647,8 +669,13 @@ func (d dateValue) valid() bool {
 }
 
 func dateOf(value any) (dateValue, bool) {
-	if t, ok := value.(time.Time); ok {
-		return dateValue{year: t.Year(), month: int(t.Month()), day: t.Day(), precision: precisionDay}, true
+	switch v := value.(type) {
+	case time.Time:
+		return dateValue{year: v.Year(), month: int(v.Month()), day: v.Day(), precision: precisionDay}, true
+	case float64:
+		if math.Trunc(v) != v {
+			return dateValue{}, false
+		}
 	}
 	return parseDate(stringifyText(value))
 }

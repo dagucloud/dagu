@@ -36,8 +36,8 @@ type ScopedView = { workspace?: string; workspaceScope?: ViewWorkspaceScope };
 
 /**
  * Reports whether the view belongs to the scope. The all scope holds every
- * view, whatever workspace scope it was saved with: projects replace
- * workspace scopes, so each view of a project stays listed.
+ * view, whatever workspace scope it was saved with: namespaces replace
+ * workspace scopes, so each view of a namespace stays listed.
  */
 export function viewMatchesScope(view: ScopedView, scope: ViewScope): boolean {
   return (

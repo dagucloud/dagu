@@ -28,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 )
 
 // gatewayConnection is the mcp connection of the steps with mcp_servers.
@@ -544,6 +545,20 @@ func TestHarnessRunClaudeGatewayUnreached(t *testing.T) {
 			assert.Empty(t, run.stdout.String())
 		})
 	}
+}
+
+// An attempt on a model connection whose CLI exits without reaching the
+// gateway still names its CLI as not reported when the relay read no usage.
+func TestHarnessRunGatewayUnreachedUsage(t *testing.T) {
+	t.Parallel()
+	gateway := &fakeMCPGateway{tools: []string{"search"}}
+	run, err := newGatewayHarnessRun(t, gateway, map[string]any{"provider": "claude", "connection": "anthropic-main"})
+	require.NoError(t, err)
+	meter := modelusage.NewMeter(nil)
+	_, done := run.start(t, modelusage.WithMeter(run.ctx, meter))
+	run.exit(t, "0")
+	require.ErrorContains(t, <-done, "gateway_unavailable")
+	assert.Equal(t, &ir.StepModelUsage{NotReported: "claude"}, meter.Snapshot())
 }
 
 // The node records the use of mcp_servers of the last attempt of a

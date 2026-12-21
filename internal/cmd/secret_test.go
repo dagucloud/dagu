@@ -28,7 +28,7 @@ func TestSecretResolve(t *testing.T) {
 	t.Parallel()
 
 	th := test.SetupCommand(t)
-	store := projectSecrets(t, th)
+	store := namespaceSecrets(t, th)
 	seed := func(workspace, ref string, value *string) *secret.Secret {
 		t.Helper()
 		sec, err := secret.New(secret.CreateInput{Workspace: workspace, Ref: ref, ProviderType: secret.ProviderDaguManaged}, time.Time{})
@@ -121,7 +121,7 @@ func TestSecretResolveRequiresAudit(t *testing.T) {
 	t.Parallel()
 
 	th := test.SetupCommand(t)
-	store := projectSecrets(t, th)
+	store := namespaceSecrets(t, th)
 	sec, err := secret.New(secret.CreateInput{Ref: "api/token", ProviderType: secret.ProviderDaguManaged}, time.Time{})
 	require.NoError(t, err)
 	require.NoError(t, store.Create(th.Context, sec, &secret.WriteValueInput{Value: "token"}))
@@ -133,11 +133,11 @@ func TestSecretResolveRequiresAudit(t *testing.T) {
 	assert.Empty(t, out)
 }
 
-// projectSecrets opens the default project's secret store, which dagu secret
+// namespaceSecrets opens the default namespace's secret store, which dagu secret
 // resolve reads.
-func projectSecrets(t *testing.T, th test.Command) secret.Store {
+func namespaceSecrets(t *testing.T, th test.Command) secret.Store {
 	t.Helper()
-	store := file.NewSecretStore(th.Context, th.Config, file.NewProjectBackend(th.ProjectPaths).Collection(persis.CollectionSecrets))
+	store := file.NewSecretStore(th.Context, th.Config, file.NewNamespaceBackend(th.NamespacePaths).Collection(persis.CollectionSecrets))
 	require.NotNil(t, store)
 	return store
 }

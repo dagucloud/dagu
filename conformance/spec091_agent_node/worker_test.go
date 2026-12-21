@@ -25,8 +25,8 @@ import (
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	namespacepkg "github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	projectpkg "github.com/dagucloud/dagu/v2/internal/project"
 )
 
 const (
@@ -250,7 +250,7 @@ func startOn(t *testing.T, p *provider, ip net.IP) string {
 }
 
 // modelHome stores the model connection anthropic-main in the default
-// project of a new home, connected with modelKey and served at baseURL, and
+// namespace of a new home, connected with modelKey and served at baseURL, and
 // returns the environment that points dagu at that home with connections on.
 func modelHome(t *testing.T, baseURL string) []string {
 	t.Helper()
@@ -263,7 +263,7 @@ func modelHome(t *testing.T, baseURL string) []string {
 		connection.ProtocolAnthropicMessages: {BaseURL: baseURL, Auth: connection.AuthXAPIKey},
 	}
 	conn, err := store.Create(ctx, &connection.Connection{
-		Workspace: projectpkg.DefaultName, Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Workspace: namespacepkg.DefaultName, Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "custom", Protocols: connection.ModelProtocols(endpoints)},
 	})
 	require.NoError(t, err)

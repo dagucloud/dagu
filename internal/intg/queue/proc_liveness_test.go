@@ -83,7 +83,7 @@ steps:
 
 	procFile := test.CreateStaleLegacyProcFileWithAttempt(
 		t,
-		f.th.ProjectPaths.ProcDir,
+		f.th.NamespacePaths.ProcDir,
 		f.dag.ProcGroup(),
 		ref,
 		attempt.ID(),
@@ -118,7 +118,7 @@ steps:
 	staleStartedAt := time.Now().Add(-30 * time.Second)
 	procFile := test.CreateStaleLegacyProcFile(
 		t,
-		f.th.ProjectPaths.ProcDir,
+		f.th.NamespacePaths.ProcDir,
 		f.dag.ProcGroup(),
 		fakeRef,
 		staleStartedAt,

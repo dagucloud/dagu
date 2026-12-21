@@ -26,9 +26,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/google"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 )
 
 const (
@@ -399,14 +399,14 @@ func (f *fixture) revoked() []connect.Revocation {
 	return slices.Clone(f.revocations)
 }
 
-// newFixture returns a connection of project ops of services through a web
+// newFixture returns a connection of namespace ops of services through a web
 // client, with the agent flag when agent is set, and an engine whose
 // Google provider calls a fake Google.
 func newFixture(t *testing.T, agent bool, services ...connection.Service) *fixture {
 	t.Helper()
 	ctx := context.Background()
 	dataDir := t.TempDir()
-	_, err := projectregistry.New(dataDir).Create(ctx, project.CreateInput{Name: "ops"})
+	_, err := namespaceregistry.New(dataDir).Create(ctx, namespace.CreateInput{Name: "ops"})
 	require.NoError(t, err)
 	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: dataDir}})
 	s, err := stores.ConnectionStore()

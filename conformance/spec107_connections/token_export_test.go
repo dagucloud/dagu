@@ -89,14 +89,14 @@ func TestTokenExportNotAllowed(t *testing.T) {
 	require.Zero(t, refreshes.Load())
 }
 
-// exportConnection adds work-api to project ops in the home that
+// exportConnection adds work-api to namespace ops in the home that
 // connections makes, as addExportConnection does. It returns the
 // environment that points dagu at the home.
 func exportConnection(t *testing.T, tokenURL string, allowExport bool, lifetime time.Duration) []string {
 	t.Helper()
 
 	env, store := connections(t)
-	addExportConnection(t, store, opsProject, tokenURL, allowExport, lifetime)
+	addExportConnection(t, store, opsNamespace, tokenURL, allowExport, lifetime)
 	return env
 }
 

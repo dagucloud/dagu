@@ -62,7 +62,7 @@ func SetupScheduler(t *testing.T, opts ...HelperOption) *Scheduler {
 	helper.Config.Scheduler.LockStaleThreshold = 30 * time.Second
 	helper.Config.Scheduler.LockRetryInterval = 50 * time.Millisecond
 
-	// The scheduler serves the default project's stores, which the helper
+	// The scheduler serves the default namespace's stores, which the helper
 	// opens, as the runs it starts do.
 	pauseStore := store.NewSchedulerPauseStore(helper.Backend.Collection(persis.CollectionSchedulerProcess))
 

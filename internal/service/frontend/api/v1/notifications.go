@@ -308,9 +308,9 @@ func (a *API) DeleteNotificationChannel(ctx context.Context, request api.DeleteN
 	if err := a.requireChannelManagement(ctx); err != nil {
 		return nil, err
 	}
-	err := a.checkProjects(ctx, notificationmodel.ErrChannelInUse, func(ctx context.Context, target *API) error {
+	err := a.checkNamespaces(ctx, notificationmodel.ErrChannelInUse, func(ctx context.Context, target *API) error {
 		if target.notificationService == nil {
-			return errProjectSettingsUnreadable
+			return errNamespaceSettingsUnreadable
 		}
 		return target.notificationService.CheckChannelUnused(ctx, request.ChannelId)
 	})

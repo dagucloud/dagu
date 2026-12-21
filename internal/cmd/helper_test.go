@@ -397,9 +397,9 @@ func TestExtractDAGNameYAMLCase(t *testing.T) {
 
 			cfg := &config.Config{}
 			cfg.Paths.DAGsDir = dagsDir
-			stores, err := openProject(context.Background(), cfg, file.NewServerStores(cfg), defaultProject(), file.ProjectStoreOptions{})
+			stores, err := openNamespace(context.Background(), cfg, file.NewServerStores(cfg), defaultNamespace(), file.NamespaceStoreOptions{})
 			require.NoError(t, err)
-			ctx := &Context{Context: context.Background(), Config: cfg, projectStores: stores}
+			ctx := &Context{Context: context.Background(), Config: cfg, namespaceStores: stores}
 
 			name, err := extractDAGName(ctx, path)
 			require.NoError(t, err)

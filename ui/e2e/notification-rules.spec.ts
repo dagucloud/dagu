@@ -94,7 +94,7 @@ test('edits notification events and adds a route', async ({
     ).toBeChecked();
     await page.getByRole('button', { name: 'Save changes' }).click();
     await expect(
-      page.getByText('Project rules saved', { exact: true })
+      page.getByText('Namespace rules saved', { exact: true })
     ).toBeVisible();
 
     await page.reload();

@@ -4,13 +4,12 @@
 import { useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useSWRConfig } from 'swr';
-import { MissedSlotsReason } from '@/api/v1/schema';
 import { useErrorModal } from '@/components/ui/error-modal';
-import { useRequestProject } from '@/contexts/ProjectContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import type { WorkspaceNotice } from '@/features/dags/components/dag-editor/hostTypes';
 import { useClient, useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
-import { formatAbsoluteTime } from '@/lib/dagRunTiming';
+import { missedSlotsMessage } from '../lib/missedSlots';
 
 const MISSED_SLOTS_NOTICE_PRIORITY = 15;
 const MISSED_SLOTS_PATH = '/dags/{fileName}/missed-slots';
@@ -19,37 +18,24 @@ const MISSED_SLOTS_PATH = '/dags/{fileName}/missed-slots';
 export const GAP_FROM_PARAM = 'gapFrom';
 export const GAP_TO_PARAM = 'gapTo';
 
-/** Why the slots did not run; slots missed for several reasons name none. */
-const WHY: Record<MissedSlotsReason | 'several', string> = {
-  [MissedSlotsReason.suspended]: 'this DAG was suspended',
-  [MissedSlotsReason.paused]: 'the scheduler was paused',
-  [MissedSlotsReason.down]: 'the scheduler was down',
-  several: 'this DAG could not run',
-};
-
-/** The most slots the server looks at. */
-const MAX_MISSED_SLOTS = 10000;
-
-const formatBound = (value: string) =>
-  formatAbsoluteTime(value, { seconds: false }) ?? value;
-
 /**
  * Whether an SWR key reads the missed slots of fileName on remoteNode, in
- * project ('' while projects are off).
+ * namespace ('' while namespaces are off).
  */
 const readsMissedSlotsOf =
-  (fileName: string, remoteNode: string, project: string) => (key: unknown) => {
+  (fileName: string, remoteNode: string, namespace: string) =>
+  (key: unknown) => {
     if (!Array.isArray(key) || key[1] !== MISSED_SLOTS_PATH) return false;
     const { params } = (key[2] ?? {}) as {
       params?: {
         path?: { fileName?: string };
-        query?: { remoteNode?: string; project?: string };
+        query?: { remoteNode?: string; namespace?: string };
       };
     };
     return (
       params?.path?.fileName === fileName &&
       params?.query?.remoteNode === remoteNode &&
-      (params?.query?.project ?? '') === project
+      (params?.query?.namespace ?? '') === namespace
     );
   };
 
@@ -63,7 +49,7 @@ export function useDismissMissedSlotsOnStart(
   remoteNode: string
 ): () => Promise<void> {
   const client = useClient();
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   const { mutate } = useSWRConfig();
   return async () => {
     try {
@@ -77,7 +63,7 @@ export function useDismissMissedSlotsOnStart(
       }
       // The server now answers none, so the slots read are dropped.
       void mutate(
-        readsMissedSlotsOf(fileName, remoteNode, project),
+        readsMissedSlotsOf(fileName, remoteNode, namespace),
         {},
         { revalidate: false }
       );
@@ -122,26 +108,7 @@ export function useMissedSlotsNotice(
     if (!missed || missed.slots === 0) {
       return null;
     }
-    const [reason] = missed.reasons;
-    const why = ts(
-      WHY[missed.reasons.length === 1 && reason ? reason : 'several']
-    );
-    const message =
-      missed.slots === 1
-        ? ts('1 slot passed at {at} while {why}', {
-            at: formatBound(missed.first),
-            why,
-          })
-        : ts('{count} slots passed from {from} to {to} while {why}', {
-            // At the cap, more slots may have been missed.
-            count:
-              missed.slots >= MAX_MISSED_SLOTS
-                ? `${MAX_MISSED_SLOTS}+`
-                : String(missed.slots),
-            from: formatBound(missed.first),
-            to: formatBound(missed.last),
-            why,
-          });
+    const message = missedSlotsMessage(missed, ts);
     const action = {
       label: ts('Backfill'),
       run: () => {

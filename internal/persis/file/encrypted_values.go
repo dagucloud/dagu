@@ -9,9 +9,9 @@ import (
 	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 )
 
 // encryptedCollections are the collections whose stores encrypt values
@@ -30,26 +30,26 @@ var encryptedCollections = []string{
 
 // HoldsEncryptedValues reports whether a store of the data folder of cfg
 // that encrypts values with the store key holds a record: a store every
-// project shares, the store of a registered project, or a store where v2
+// namespace shares, the store of a registered namespace, or a store where v2
 // keeps state. It creates nothing.
 func HoldsEncryptedValues(ctx context.Context, cfg *config.Config) (bool, error) {
-	backends := []*Backend{newServerBackend(cfg.Paths), NewProjectBackend(v2ProjectPaths(cfg.Paths))}
-	projects, err := projectregistry.New(cfg.Paths.DataDir).List(ctx)
+	backends := []*Backend{newServerBackend(cfg.Paths), NewNamespaceBackend(v2NamespacePaths(cfg.Paths))}
+	namespaces, err := namespaceregistry.New(cfg.Paths.DataDir).List(ctx)
 	if err != nil {
 		return false, err
 	}
-	names := []string{project.DefaultName}
-	for _, p := range projects {
+	names := []string{namespace.DefaultName}
+	for _, p := range namespaces {
 		if !slices.Contains(names, p.Name) {
 			names = append(names, p.Name)
 		}
 	}
 	for _, name := range names {
-		paths, err := ProjectStorePaths(cfg, name)
+		paths, err := NamespaceStorePaths(cfg, name)
 		if err != nil {
 			return false, err
 		}
-		backends = append(backends, NewProjectBackend(paths))
+		backends = append(backends, NewNamespaceBackend(paths))
 	}
 	for _, backend := range backends {
 		for _, name := range encryptedCollections {

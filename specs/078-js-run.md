@@ -27,7 +27,8 @@ Objects and lists arrive as native JavaScript objects and arrays. String values
 follow ordinary executor-config reference resolution and contribute inferred
 dependencies.
 
-`with.input_file` names a file whose contents are bound to `input`.
+`with.input_file` names a file whose contents are bound to `input`. A
+relative path names a file under the step working directory.
 `with.format` selects how string input is interpreted. `auto` (default)
 parses a string that is a JSON object or array and binds any other string
 as-is, `text` always binds the string as-is, and `json` always parses and

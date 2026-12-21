@@ -19,11 +19,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/statusevent"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 )
 
 // Each status change records one event and one audit entry. An app's
@@ -34,7 +34,7 @@ func TestRecord(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 
-	_, err := projectregistry.New(dir).Create(ctx, project.CreateInput{Name: "ops"})
+	_, err := namespaceregistry.New(dir).Create(ctx, namespace.CreateInput{Name: "ops"})
 	require.NoError(t, err)
 	store, err := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: dir}}).ConnectionStore()
 	require.NoError(t, err)
@@ -64,7 +64,7 @@ func TestRecord(t *testing.T) {
 	}
 	google, other := newApp("Google"), newApp("Other")
 	work := newConnection("ops", "work", google.ID)
-	newConnection(project.DefaultName, "shared", google.ID)
+	newConnection(namespace.DefaultName, "shared", google.ID)
 	newConnection("", connection.NotificationName, google.ID)
 	newConnection("ops", "unrelated", other.ID)
 
@@ -109,7 +109,7 @@ func TestRecord(t *testing.T) {
 	assert.Equal(t, "invalid_client", appChange.Reason)
 	assert.ElementsMatch(t, []eventstore.ConnectionName{
 		{Workspace: "ops", Name: "work"},
-		{Workspace: project.DefaultName, Name: "shared"},
+		{Workspace: namespace.DefaultName, Name: "shared"},
 		{Name: connection.NotificationName, Notification: true},
 	}, appChange.Connections)
 

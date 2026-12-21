@@ -21,19 +21,19 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
 // modelChoicesPath is the path of the model choices of a step of dag for
-// consumer, in project when it is not empty.
-func modelChoicesPath(project, dag, consumer string) string {
+// consumer, in namespace when it is not empty.
+func modelChoicesPath(namespace, dag, consumer string) string {
 	query := url.Values{"dag": {dag}, "consumer": {consumer}}
-	if project != "" {
-		query.Set("project", project)
+	if namespace != "" {
+		query.Set("namespace", namespace)
 	}
 	return "/api/v1/model-choices?" + query.Encode()
 }
@@ -81,7 +81,7 @@ func TestListModelChoices(t *testing.T) {
 	require.NoError(t, err)
 	// mistral has a models URL and no catalog.
 	_, err = store.Create(server.Context, &connection.Connection{
-		Workspace: project.DefaultName, Name: "mistral", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Workspace: namespace.DefaultName, Name: "mistral", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "mistral", Protocols: map[connection.Protocol]connection.ModelProtocol{
 			connection.ProtocolOpenAIChat: {Origin: "https://api.mistral.ai", Auth: connection.AuthBearer},
 		}},
@@ -95,7 +95,7 @@ func TestListModelChoices(t *testing.T) {
 		}},
 		"openai-responses": {RefreshedAt: refreshed.Add(-48 * time.Hour), Models: []connection.Model{{ID: "gpt-5"}}},
 	} {
-		conn, err := store.Get(server.Context, connection.Key{Workspace: project.DefaultName, Name: name})
+		conn, err := store.Get(server.Context, connection.Key{Workspace: namespace.DefaultName, Name: name})
 		require.NoError(t, err)
 		require.NoError(t, store.SaveModelCatalog(server.Context, conn, catalog, func() error { return nil }))
 	}
@@ -162,27 +162,27 @@ func TestListModelChoices(t *testing.T) {
 		"the choices start no read of a stale or missing catalog")
 }
 
-// While projects are on, the model choices come from the project the
+// While namespaces are on, the model choices come from the namespace the
 // request names, whose DAG the caller must be able to edit: a developer
 // reads them, a viewer is refused, and so is a developer for a library DAG,
-// which only an admin edits. A DAG of another project is not found, and
-// the error names the project that has it.
-func TestModelChoicesInProjects(t *testing.T) {
+// which only an admin edits. A DAG of another namespace is not found, and
+// the error names the namespace that has it.
+func TestModelChoicesInNamespaces(t *testing.T) {
 	t.Parallel()
-	server, token := setupProjectDAGsServerWith(t, func(cfg *config.Config) {
+	server, token := setupNamespaceDAGsServerWith(t, func(cfg *config.Config) {
 		cfg.ConnectionsEnabled = true
 		cfg.Paths.AltDAGsDir = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "library")
 		require.NoError(t, os.MkdirAll(cfg.Paths.AltDAGsDir, 0o750))
 		require.NoError(t, os.WriteFile(filepath.Join(cfg.Paths.AltDAGsDir, "shared.yaml"), []byte(libraryTestDAG), 0o600))
 	})
 	// The deepseek preset has no models URL, so the create reads no models.
-	server.Client().Post("/api/v1/connections?project=infra", api.CreateConnectionRequest{
+	server.Client().Post("/api/v1/connections?namespace=infra", api.CreateConnectionRequest{
 		Name: "deepseek", Provider: new(api.CreateConnectionRequestProviderModel), Preset: new("deepseek"),
 		Key: new("sk-test"), Services: []api.ConnectionServiceRequest{},
 	}).WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
 	userToken := func(name string, role api.UserRole) string {
 		t.Helper()
-		createUser(t, server, token, newProjectUserRequest(name, api.ProjectGrant{Project: "infra", Role: role}))
+		createUser(t, server, token, newNamespaceUserRequest(name, api.NamespaceGrant{Namespace: "infra", Role: role}))
 		return loginAndGetToken(t, server, name, "testpass123")
 	}
 	developer, viewer := userToken("dev", api.UserRoleDeveloper), userToken("view", api.UserRoleViewer)
@@ -204,7 +204,7 @@ func TestModelChoicesInProjects(t *testing.T) {
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	resp := server.Client().Get(modelChoicesPath("", "report", "claude")).
 		WithBearerToken(token).ExpectStatus(http.StatusNotFound).Send(t)
-	assert.Equal(t, "DAG report not found in project default; projects with a DAG of that name: infra", errorMessage(t, resp))
+	assert.Equal(t, "DAG report not found in namespace default; namespaces with a DAG of that name: infra", errorMessage(t, resp))
 }
 
 // A DAG in a workspace that the caller cannot see is answered as a missing

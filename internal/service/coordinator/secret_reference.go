@@ -41,8 +41,8 @@ type WorkerAttempt struct {
 	// StepName is the step that fetches a registry secret of its list when it
 	// starts (Spec 103). It is empty at the start of the run.
 	StepName string
-	// Project is the project whose run the attempt runs.
-	Project dispatch.ProjectScope
+	// Namespace is the namespace whose run the attempt runs.
+	Namespace dispatch.NamespaceScope
 }
 
 const secretReferenceAccessDenied = "secret reference access denied"
@@ -175,12 +175,12 @@ func secretReferenceRequest(ref secretref.Ref, workspace string, checkOnly bool,
 		AttemptId:  run.AttemptID,
 		DagName:    run.DAGName,
 		StepName:   run.StepName,
-		Project:    convert.ProjectScopeToProto(run.Project),
+		Namespace:  convert.NamespaceScopeToProto(run.Namespace),
 	}
 }
 
 func (h *Handler) ResolveSecretReference(ctx context.Context, req *coordinatorv1.ResolveSecretReferenceRequest) (*coordinatorv1.ResolveSecretReferenceResponse, error) {
-	ctx, err := h.inProjectOf(ctx, req.GetProject())
+	ctx, err := h.inNamespaceOf(ctx, req.GetNamespace())
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +210,7 @@ func (h *Handler) ResolveSecretReference(ctx context.Context, req *coordinatorv1
 		return nil, err
 	}
 
-	resolver := secretpkg.NewProjectReferenceResolver(h.stores(ctx).SecretStore)
+	resolver := secretpkg.NewNamespaceReferenceResolver(h.stores(ctx).SecretStore)
 	if req.GetCheckOnly() {
 		if err := resolver.CheckReferenceAccessibility(ctx, ref); err != nil {
 			return nil, secretReferenceRPCError(err)
@@ -306,7 +306,7 @@ func (h *Handler) authorizedAttempt(ctx context.Context, lease *dispatch.DAGRunL
 	if lease == nil {
 		return nil, status.Error(codes.PermissionDenied, deniedMessage)
 	}
-	if err := h.checkLeaseProject(ctx, lease); err != nil {
+	if err := h.checkLeaseNamespace(ctx, lease); err != nil {
 		return nil, err
 	}
 

@@ -18,9 +18,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/project"
 
 	// Registers the chat executor that the test workflow uses.
 	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin"
@@ -280,7 +280,7 @@ func assertListUsesDataDirIndex(t *testing.T, repo *persis.DAGRepository, dataDi
 	assert.Len(t, indexes, 1)
 }
 
-// A repository neither lists nor finds by path a DAG in paths.projects_dir
+// A repository neither lists nor finds by path a DAG in paths.namespaces_dir
 // or paths.alt_dags_dir nested in paths.dags_dir.
 func TestDAGRepositorySkipsNestedRoots(t *testing.T) {
 	t.Parallel()
@@ -289,11 +289,11 @@ func TestDAGRepositorySkipsNestedRoots(t *testing.T) {
 	data := filepath.Join(home, "data")
 	cfg := suspendFlagsTestConfig(home, data, filepath.Join(data, "suspend"), "")
 	cfg.DAGDiscovery.Recursive = true
-	cfg.Paths.ProjectsDir = filepath.Join(cfg.Paths.DAGsDir, "projects")
+	cfg.Paths.NamespacesDir = filepath.Join(cfg.Paths.DAGsDir, "namespaces")
 	cfg.Paths.AltDAGsDir = filepath.Join(cfg.Paths.DAGsDir, "library")
 	for _, file := range []string{
 		filepath.Join(cfg.Paths.DAGsDir, "alpha.yaml"),
-		filepath.Join(cfg.Paths.ProjectsDir, "weather", "beta.yaml"),
+		filepath.Join(cfg.Paths.NamespacesDir, "weather", "beta.yaml"),
 		filepath.Join(cfg.Paths.AltDAGsDir, "gamma.yaml"),
 	} {
 		require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o750))
@@ -310,8 +310,8 @@ func TestDAGRepositorySkipsNestedRoots(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []string{"alpha"}, names)
 
-	nestedFile := filepath.Join(cfg.Paths.ProjectsDir, "weather", "beta.yaml")
-	for _, path := range []string{"projects/weather/beta", nestedFile} {
+	nestedFile := filepath.Join(cfg.Paths.NamespacesDir, "weather", "beta.yaml")
+	for _, path := range []string{"namespaces/weather/beta", nestedFile} {
 		_, err := repo.GetMetadata(context.Background(), path)
 		assert.ErrorIs(t, err, os.ErrNotExist, "path %s", path)
 	}
@@ -495,11 +495,11 @@ func newLegacyFlagsRepository(t *testing.T) (*persis.DAGRepository, *config.Conf
 }
 
 // TestDAGChangeMarkerPathMatchesStore verifies the path readers poll is the
-// file the default project's DAG store bumps.
+// file the default namespace's DAG store bumps.
 func TestDAGChangeMarkerPathMatchesStore(t *testing.T) {
-	cfg := projectStoresConfig(t)
-	stores, err := persisfile.NewProjectStores(context.Background(), cfg, persisfile.NewServerStores(cfg),
-		project.Project{Name: project.DefaultName}, persisfile.ProjectStoreOptions{})
+	cfg := namespaceStoresConfig(t)
+	stores, err := persisfile.NewNamespaceStores(context.Background(), cfg, persisfile.NewServerStores(cfg),
+		namespace.Namespace{Name: namespace.DefaultName}, persisfile.NamespaceStoreOptions{})
 	require.NoError(t, err)
 
 	markerPath := defaultDAGChangeMarkerPath(t, cfg)
@@ -512,10 +512,10 @@ func TestDAGChangeMarkerPathMatchesStore(t *testing.T) {
 }
 
 // defaultDAGChangeMarkerPath returns the change marker that readers of the
-// default project's DAGs poll.
+// default namespace's DAGs poll.
 func defaultDAGChangeMarkerPath(t *testing.T, cfg *config.Config) string {
 	t.Helper()
-	settings, err := persisfile.NewProjectSettings(cfg, persisfile.NewServerStores(cfg), project.DefaultName)
+	settings, err := persisfile.NewNamespaceSettings(cfg, persisfile.NewServerStores(cfg), namespace.DefaultName)
 	require.NoError(t, err)
 	return settings.DAGChangeMarkerPath()
 }

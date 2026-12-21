@@ -139,8 +139,8 @@ func TestInitialize(t *testing.T) {
 		assert.Nil(t, config.RetryPolicy)
 	})
 
-	// The file is the default project's base config alone, so its header
-	// must not promise its settings to the DAGs of other projects.
+	// The file is the default namespace's base config alone, so its header
+	// must not promise its settings to the DAGs of other namespaces.
 	t.Run("header names the DAGs that inherit it", func(t *testing.T) {
 		filePath := filepath.Join(t.TempDir(), "base.yaml")
 		store, err := New(filePath)
@@ -150,8 +150,8 @@ func TestInitialize(t *testing.T) {
 
 		data, err := os.ReadFile(filePath)
 		require.NoError(t, err)
-		assert.Contains(t, string(data), "inherited by the default project's DAGs")
-		assert.Contains(t, string(data), "Every other project reads base.yaml in its own DAG directory")
+		assert.Contains(t, string(data), "inherited by the default namespace's DAGs")
+		assert.Contains(t, string(data), "Every other namespace reads base.yaml in its own DAG directory")
 		assert.Contains(t, string(data), "Precedence: base config -> DAG.")
 	})
 

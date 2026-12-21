@@ -17,31 +17,31 @@ import (
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 )
 
-// opsProject is the project that holds the connections of Spec 107's
+// opsNamespace is the namespace that holds the connections of Spec 107's
 // examples.
-const opsProject = "ops"
+const opsNamespace = "ops"
 
-const missingConnection = `connection not found: "missing" in project "ops"`
+const missingConnection = `connection not found: "missing" in namespace "ops"`
 
-// inOps returns the arguments of the dagu command that runs in project ops.
+// inOps returns the arguments of the dagu command that runs in namespace ops.
 func inOps(command string, args ...string) []string {
-	return append([]string{command, "--project", opsProject}, args...)
+	return append([]string{command, "--namespace", opsNamespace}, args...)
 }
 
 // connections stores the records of Spec 107's examples in a new home: in
-// project ops, work-google on an app with the agent flag and ops-mail on
-// one without, and shared-google in the default project. It returns the
+// namespace ops, work-google on an app with the agent flag and ops-mail on
+// one without, and shared-google in the default namespace. It returns the
 // environment that points dagu at that home, and the store.
 func connections(t *testing.T) ([]string, connection.Store) {
 	t.Helper()
 
 	ctx := context.Background()
-	_, env, store := newHome(t, opsProject)
+	_, env, store := newHome(t, opsNamespace)
 	newApp := func(name string, agent bool) string {
 		app, err := store.CreateApp(ctx, &connection.App{
 			Name:       name,
@@ -57,12 +57,12 @@ func connections(t *testing.T) ([]string, connection.Store) {
 	agentApp, stdApp := newApp("google-agent", true), newApp("google-std", false)
 	gmail := []connection.Service{{Name: "gmail", Access: connection.AccessRead}}
 	for _, conn := range []connection.Connection{
-		{Workspace: opsProject, Name: "work-google", App: agentApp, Services: gmail},
-		{Workspace: opsProject, Name: "ops-mail", App: stdApp, Services: []connection.Service{
+		{Workspace: opsNamespace, Name: "work-google", App: agentApp, Services: gmail},
+		{Workspace: opsNamespace, Name: "ops-mail", App: stdApp, Services: []connection.Service{
 			{Name: "gmail", Access: connection.AccessWrite},
 			{Name: "mailbox", Access: connection.AccessWrite},
 		}},
-		{Workspace: project.DefaultName, Name: "shared-google", App: agentApp, Services: gmail},
+		{Workspace: namespace.DefaultName, Name: "shared-google", App: agentApp, Services: gmail},
 	} {
 		conn.Provider = connection.ProviderGoogle
 		conn.Grant = connection.GrantAuthorizationCode
@@ -76,24 +76,24 @@ func connections(t *testing.T) ([]string, connection.Store) {
 	})
 	require.NoError(t, err)
 	_, err = store.Create(ctx, &connection.Connection{
-		Workspace: opsProject, Name: "tracker", Provider: connection.ProviderMCP, App: mcpApp.ID,
+		Workspace: opsNamespace, Name: "tracker", Provider: connection.ProviderMCP, App: mcpApp.ID,
 		Grant: connection.GrantAuthorizationCode, Resource: "https://mcp.example.com/mcp",
 	})
 	require.NoError(t, err)
 	return env, store
 }
 
-// newHome returns a new dagu home with projects registered beside the
+// newHome returns a new dagu home with namespaces registered beside the
 // default one, the environment that points dagu at it with connections on,
 // and its connection store.
-func newHome(t *testing.T, projects ...string) (string, []string, connection.Store) {
+func newHome(t *testing.T, namespaces ...string) (string, []string, connection.Store) {
 	t.Helper()
 
 	home := t.TempDir()
 	cfg := &config.Config{Paths: config.PathsConfig{DataDir: filepath.Join(home, "data")}}
-	registry := projectregistry.New(cfg.Paths.DataDir)
-	for _, name := range projects {
-		_, err := registry.Create(context.Background(), project.CreateInput{Name: name})
+	registry := namespaceregistry.New(cfg.Paths.DataDir)
+	for _, name := range namespaces {
+		_, err := registry.Create(context.Background(), namespace.CreateInput{Name: name})
 		require.NoError(t, err)
 	}
 	store, err := file.NewServerStores(cfg).ConnectionStore()
@@ -109,7 +109,7 @@ func TestAdmissionFailures(t *testing.T) {
 	tests := []struct {
 		file   string
 		stderr string
-		// inDefault runs the DAG in the default project instead of ops.
+		// inDefault runs the DAG in the default namespace instead of ops.
 		inDefault bool
 	}{
 		{file: "missing.yaml", stderr: missingConnection},
@@ -120,12 +120,12 @@ func TestAdmissionFailures(t *testing.T) {
 		{file: "mcp_server.yaml", stderr: `connection "tracker": an mcp connection calls its one MCP server and takes no server (gmail)`},
 		{file: "http_request_not_https.yaml", stderr: `connection "ops-mail": http.request URL http://gmail.googleapis.com is not HTTPS`},
 		{file: "http_request_unbound.yaml", stderr: `connection "ops-mail": http.request URL host api.example.com is not one of its bound hosts`},
-		// The default project's connection is no fallback for a run in
-		// another project.
-		{file: "shared_google.yaml", stderr: `connection not found: "shared-google" in project "ops"`},
-		// Project ops's connection never serves a run in the default
-		// project, and the DAG's workspace=ops label chooses no project.
-		{file: "workspace_label.yaml", stderr: `connection not found: "work-google" in project "default"`, inDefault: true},
+		// The default namespace's connection is no fallback for a run in
+		// another namespace.
+		{file: "shared_google.yaml", stderr: `connection not found: "shared-google" in namespace "ops"`},
+		// Namespace ops's connection never serves a run in the default
+		// namespace, and the DAG's workspace=ops label chooses no namespace.
+		{file: "workspace_label.yaml", stderr: `connection not found: "work-google" in namespace "default"`, inDefault: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.file, func(t *testing.T) {
@@ -209,8 +209,8 @@ func TestAdmissionWhileOff(t *testing.T) {
 }
 
 // A run whose connections pass the checks reaches its first step: one in
-// project ops with ops's connection, and one in the default project with
-// the default project's.
+// namespace ops with ops's connection, and one in the default namespace with
+// the default namespace's.
 func TestAdmitted(t *testing.T) {
 	t.Parallel()
 
@@ -254,9 +254,9 @@ func TestRestartChecksConnections(t *testing.T) {
 	defer proc.Stop()
 	waitForFile(t, dagu, proc, "marks.txt")
 
-	require.NoError(t, store.Delete(context.Background(), connection.Key{Workspace: opsProject, Name: "work-google"}))
+	require.NoError(t, store.Delete(context.Background(), connection.Key{Workspace: opsNamespace, Name: "work-google"}))
 	restart := dagu.RunWithEnv(env, inOps("restart", "restart")...)
-	restart.ExpectStderrContains(`connection not found: "work-google" in project "ops"`)
+	restart.ExpectStderrContains(`connection not found: "work-google" in namespace "ops"`)
 
 	select {
 	case <-proc.Done():
@@ -276,11 +276,11 @@ func TestDryRunReportsConnections(t *testing.T) {
 	result := dagu.RunWithEnv(env, inOps("dry", "missing.yaml")...)
 	result.ExpectExitCode(0)
 	// The warning is a logfmt line, which escapes the quotes in the error.
-	result.ExpectStderrContains("Dry run: run may fail on this host", `connection not found: \"missing\" in project \"ops\"`)
+	result.ExpectStderrContains("Dry run: run may fail on this host", `connection not found: \"missing\" in namespace \"ops\"`)
 }
 
 // A sub-DAG that runs in the parent's process checks its own connections,
-// in the parent's project, before its first step.
+// in the parent's namespace, before its first step.
 func TestSubDAGChecksConnections(t *testing.T) {
 	t.Parallel()
 

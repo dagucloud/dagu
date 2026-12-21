@@ -247,6 +247,37 @@ func (use ModelConnection) OptionConflict(key string) error {
 	return fmt.Errorf("option_conflict: option %q changes the provider, base URL, credential, or server of %s, which connection %q decides", key, use.Provider, use.Name)
 }
 
+// ConflictingArgs returns the options in args, the arguments of args of the
+// attempt of use, that conflict with its connection: a long option that its
+// adapter lists in Conflicts, and each short option when the adapter lists
+// any, since Dagu cannot tell which option a short option names.
+func (use ModelConnection) ConflictingArgs(args []string) []string {
+	conflicts := registry[use.Provider].Model.Conflicts
+	if len(conflicts) == 0 {
+		return nil
+	}
+	var options []string
+	for _, arg := range args {
+		option, ok := argOption(arg)
+		if !ok {
+			continue
+		}
+		if isShortOption(option) || slices.Contains(conflicts, optionName(strings.TrimPrefix(option, "--"))) {
+			options = append(options, option)
+		}
+	}
+	return options
+}
+
+// ArgConflict is the option_conflict error of option, an option that
+// ConflictingArgs returns.
+func (use ModelConnection) ArgConflict(option string) error {
+	if isShortOption(option) {
+		return fmt.Errorf("option_conflict: Dagu cannot tell whether the short option %q changes the provider, base URL, credential, or server of %s, which connection %q decides; pass its long form in args", option, use.Provider, use.Name)
+	}
+	return use.OptionConflict(option)
+}
+
 // ContainerConflict is the option_conflict error of a step that runs in a
 // container and uses use, which no adapter supports there yet.
 func (use ModelConnection) ContainerConflict() error {

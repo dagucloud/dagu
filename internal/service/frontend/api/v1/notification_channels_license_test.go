@@ -16,9 +16,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	notificationmodel "github.com/dagucloud/dagu/v2/internal/notification"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
@@ -94,7 +94,7 @@ func TestNotificationChannels_CommandChannelRequiresAdmin(t *testing.T) {
 // Channels are server-wide: only admins change or test them, and a
 // developer sees a channel's name and type, never its URL or a preview of
 // it.
-func TestNotificationChannels_ProjectsAdminOnly(t *testing.T) {
+func TestNotificationChannels_NamespacesAdminOnly(t *testing.T) {
 	t.Parallel()
 
 	server := setupWebhookTestServer(t)
@@ -771,9 +771,9 @@ func TestDAGNotifications_SubscriptionUpdatesWithoutLicense(t *testing.T) {
 func seedReusableNotificationSubscription(t *testing.T, server test.Server, dagName string) notificationmodel.Store {
 	t.Helper()
 
-	projectSettings, err := persisfile.NewProjectSettings(server.Config, persisfile.NewServerStores(server.Config), project.DefaultName)
+	namespaceSettings, err := persisfile.NewNamespaceSettings(server.Config, persisfile.NewServerStores(server.Config), namespace.DefaultName)
 	require.NoError(t, err)
-	store, err := projectSettings.NotificationStore()
+	store, err := namespaceSettings.NotificationStore()
 	require.NoError(t, err)
 
 	channel, err := notificationmodel.NormalizeChannel(&notificationmodel.Channel{

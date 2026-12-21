@@ -28,7 +28,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/test/mailtest"
 	"github.com/dagucloud/dagu/v2/internal/test/oauth2test"
 )
@@ -441,12 +441,12 @@ func (s *sweep) expectSome(t *testing.T, parts ...string) {
 	}
 }
 
-// expireToken marks the access token of the default project's connection
+// expireToken marks the access token of the default namespace's connection
 // name as expired, so its next use refreshes it.
 func expireToken(t *testing.T, store connection.Store, name string) {
 	t.Helper()
 	ctx := context.Background()
-	conn, err := store.Get(ctx, connection.Key{Workspace: project.DefaultName, Name: name})
+	conn, err := store.Get(ctx, connection.Key{Workspace: namespace.DefaultName, Name: name})
 	require.NoError(t, err)
 	_, err = store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
 		at := st.AccessTokens[""]

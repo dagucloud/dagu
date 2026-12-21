@@ -23,8 +23,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -401,14 +401,14 @@ steps:
 	require.Equal(t, "1.2.3 1.2.3 0 web01\n", string(data))
 }
 
-// dagu start reads the inventory of its project, and a command step's child,
+// dagu start reads the inventory of its namespace, and a command step's child,
 // the parent's definition narrowed to the step, takes the parent run's params,
 // so it loads even when a param has no default.
 func TestNodeSteps_StartReadsInventory(t *testing.T) {
 	t.Parallel()
 
 	th := test.SetupCommand(t)
-	settings, err := file.NewProjectSettings(th.Config, file.NewServerStores(th.Config), project.DefaultName)
+	settings, err := file.NewNamespaceSettings(th.Config, file.NewServerStores(th.Config), namespace.DefaultName)
 	require.NoError(t, err)
 	inventories, err := settings.InventoryStore()
 	require.NoError(t, err)

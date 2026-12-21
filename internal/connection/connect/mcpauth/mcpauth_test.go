@@ -26,9 +26,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/test/oauth2test"
 )
 
@@ -67,6 +67,21 @@ func TestDiscover(t *testing.T) {
 			assert.Equal(t, tt.wantScopes, d.Scopes)
 		})
 	}
+}
+
+// Discovery works when DefaultTransport has been replaced by another
+// RoundTripper. The test replaces the process-wide DefaultTransport, so it
+// does not run in parallel.
+func TestDiscoverFallbackTransport(t *testing.T) {
+	as := oauth2test.New(t, oauth2test.Options{ClientID: clientID, TLS: true})
+	mcp := newMCPServer(t, as.URL, true)
+
+	orig := http.DefaultTransport
+	http.DefaultTransport = struct{ http.RoundTripper }{orig}
+	defer func() { http.DefaultTransport = orig }()
+
+	_, err := trusting(as.Certificate(), mcp.Certificate()).Discover(t.Context(), mcp.URL+"/mcp")
+	require.NoError(t, err)
 }
 
 // Discovery accepts authorization server metadata only for its issuer, and
@@ -553,12 +568,12 @@ func (s *flakyApps) GetApp(ctx context.Context, id string) (*connection.App, err
 	return s.Store.GetApp(ctx, id)
 }
 
-// newFixture returns an engine with p, whose connections are in project
+// newFixture returns an engine with p, whose connections are in namespace
 // ops.
 func newFixture(t *testing.T, p *Provider) *fixture {
 	t.Helper()
 	dataDir := t.TempDir()
-	_, err := projectregistry.New(dataDir).Create(t.Context(), project.CreateInput{Name: "ops"})
+	_, err := namespaceregistry.New(dataDir).Create(t.Context(), namespace.CreateInput{Name: "ops"})
 	require.NoError(t, err)
 	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: dataDir}})
 	store, err := stores.ConnectionStore()

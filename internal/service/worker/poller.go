@@ -218,9 +218,9 @@ func (p *Poller) pollForTask(ctx context.Context, policy backoff.RetryPolicy) (*
 		// tokens, for each consumer the DAG loader recognizes.
 		ConnectionTokens:    true,
 		ConnectionConsumers: spec.SupportedConnectionConsumers(),
-		// The worker claims the tasks of every project, from coordinators
-		// that serve every project.
-		Projects: true,
+		// The worker claims the tasks of every namespace, from coordinators
+		// that serve every namespace.
+		Namespaces: true,
 	}
 
 	// Use coordinator client's Poll method which handles retries and failover

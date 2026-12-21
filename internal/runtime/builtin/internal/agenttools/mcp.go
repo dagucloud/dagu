@@ -82,8 +82,9 @@ type MCPTool struct {
 // budget, the limits, and the hold of a 429. It writes a line for each call
 // to the step log, and sends the calls through the gateway of the attempt.
 type MCPSession struct {
-	gateway runctx.MCPAttempt
-	stepLog io.Writer
+	gateway   runctx.MCPAttempt
+	stepLogMu sync.Mutex
+	stepLog   io.Writer
 	// record, when set, records each call for the step's node status.
 	record  *runtime.MCPRecord
 	servers []*mcpServer
@@ -171,7 +172,7 @@ func (s *MCPSession) Close(ctx context.Context) {
 	if past == 0 {
 		return
 	}
-	_, _ = fmt.Fprintf(s.stepLog, "mcp gateway: %d calls past the budget of %d got %s\n", past, mcpBudget, mcpBudgetExhausted)
+	s.writeStepLog("mcp gateway: %d calls past the budget of %d got %s\n", past, mcpBudget, mcpBudgetExhausted)
 	logger.Warn(ctx, "MCP gateway calls past the budget",
 		slog.String("action", "mcp_gateway_call"),
 		slog.String("outcome", string(mcpBudgetExhausted)),
@@ -280,12 +281,18 @@ func (s *MCPSession) logCall(ctx context.Context, connection, tool string, outco
 	if connection == "" {
 		// The name comes from the agent and can hold a secret of the
 		// attempt, which only the masked step log may show.
-		_, _ = fmt.Fprintf(s.stepLog, "mcp call %s: %s in %d ms, %d bytes sent, %d bytes received\n", tool, outcome, ms, sent, received)
+		s.writeStepLog("mcp call %s: %s in %d ms, %d bytes sent, %d bytes received\n", tool, outcome, ms, sent, received)
 		logger.Info(ctx, "MCP gateway call", attrs...)
 		return
 	}
-	_, _ = fmt.Fprintf(s.stepLog, "mcp call %s %s: %s in %d ms, %d bytes sent, %d bytes received\n", connection, tool, outcome, ms, sent, received)
+	s.writeStepLog("mcp call %s %s: %s in %d ms, %d bytes sent, %d bytes received\n", connection, tool, outcome, ms, sent, received)
 	logger.Info(ctx, "MCP gateway call", append(attrs, slog.String("connection", connection), tag.Tool(tool))...)
+}
+
+func (s *MCPSession) writeStepLog(format string, args ...any) {
+	s.stepLogMu.Lock()
+	defer s.stepLogMu.Unlock()
+	_, _ = fmt.Fprintf(s.stepLog, format, args...)
 }
 
 // CallTool makes the call of the tool name that a CLI sent through the

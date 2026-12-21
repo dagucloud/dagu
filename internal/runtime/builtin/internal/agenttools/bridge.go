@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -300,9 +301,11 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 func (b *Bridge) holdsSecret(name string, arguments json.RawMessage) bool {
 	var args map[string]any
 	if len(arguments) > 0 {
-		if err := json.Unmarshal(arguments, &args); err != nil {
+		decoded, err := cmnvalue.DecodeJSONObject(arguments)
+		if err != nil {
 			return false
 		}
+		args = decoded
 	}
 	if holdsMatch(args, b.masker.Matches) {
 		return true

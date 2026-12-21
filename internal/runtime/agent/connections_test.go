@@ -21,9 +21,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
@@ -129,7 +129,7 @@ steps:
 func TestAgent_InheritedConnectionUnusable(t *testing.T) {
 	t.Parallel()
 
-	stores := projectStores(t, "ops")
+	stores := namespaceStores(t, "ops")
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	ctx := context.Background()
@@ -271,14 +271,14 @@ func (c *notFoundConnections) CheckConnection(ctx context.Context, owner string,
 	return fmt.Errorf("%w: %q", connection.ErrNotFound, ref.Name)
 }
 
-// A run in a project checks its connections in the project, whatever the
+// A run in a namespace checks its connections in the namespace, whatever the
 // DAG's workspace labels, and a missing connection's error names the
-// project.
-func TestAgent_ConnectionCheckInProject(t *testing.T) {
+// namespace.
+func TestAgent_ConnectionCheckInNamespace(t *testing.T) {
 	t.Parallel()
 
 	th := test.Setup(t)
-	th.DAGRunMgr = runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config, runtime.WithManagerProject("ops"))
+	th.DAGRunMgr = runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config, runtime.WithManagerNamespace("ops"))
 	dag := th.DAG(t, `
 labels:
   - workspace=sales
@@ -290,7 +290,7 @@ steps:
 `)
 	checker := &notFoundConnections{}
 	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: checker}))
-	dagAgent.RunCheckErr(t, `connection not found: "work-google" in project "ops"`)
+	dagAgent.RunCheckErr(t, `connection not found: "work-google" in namespace "ops"`)
 	require.Equal(t, []string{"ops/work-google[gmail]"}, checker.checks)
 }
 
@@ -315,26 +315,26 @@ steps:
 	require.Empty(t, checker.checks)
 }
 
-// projectStores returns the server stores of a new data directory in which
-// projects are registered.
-func projectStores(t *testing.T, projects ...string) *file.ServerStores {
+// namespaceStores returns the server stores of a new data directory in which
+// namespaces are registered.
+func namespaceStores(t *testing.T, namespaces ...string) *file.ServerStores {
 	t.Helper()
 	dataDir := t.TempDir()
-	for _, name := range projects {
-		_, err := projectregistry.New(dataDir).Create(context.Background(), project.CreateInput{Name: name})
+	for _, name := range namespaces {
+		_, err := namespaceregistry.New(dataDir).Create(context.Background(), namespace.CreateInput{Name: name})
 		require.NoError(t, err)
 	}
 	return file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: dataDir}})
 }
 
-// A run's steps get the connections of the run's project, and the run
+// A run's steps get the connections of the run's namespace, and the run
 // keeps each token it receives, so a later change of the stored token does
 // not reach it.
 func TestStoreConnections(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	stores := projectStores(t, "ops", "sales")
+	stores := namespaceStores(t, "ops", "sales")
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	app, err := store.CreateApp(ctx, &connection.App{
@@ -387,7 +387,7 @@ func TestRefusedConnectionGetsNoToken(t *testing.T) {
 
 	ctx := context.Background()
 	provider := oauth2test.New(t, oauth2test.Options{ClientID: "client"})
-	stores := projectStores(t, "ops")
+	stores := namespaceStores(t, "ops")
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	app, err := store.CreateApp(ctx, &connection.App{
@@ -431,7 +431,7 @@ func TestMCPGatewayPending(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	stores := projectStores(t, "ops")
+	stores := namespaceStores(t, "ops")
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	app, err := store.CreateApp(ctx, &connection.App{
@@ -462,7 +462,7 @@ func TestMCPGatewayCheckRefreshesNothing(t *testing.T) {
 
 	ctx := context.Background()
 	provider := oauth2test.New(t, oauth2test.Options{ClientID: "client"})
-	stores := projectStores(t, "ops")
+	stores := namespaceStores(t, "ops")
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	app, err := store.CreateApp(ctx, &connection.App{
@@ -504,7 +504,7 @@ func TestMCPGatewayCallReconnected(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
 	t.Cleanup(srv.Close)
 	ctx := context.Background()
-	stores := projectStores(t, "ops")
+	stores := namespaceStores(t, "ops")
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	app, err := store.CreateApp(ctx, &connection.App{

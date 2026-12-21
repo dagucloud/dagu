@@ -10,14 +10,14 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/browserhost"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 // startBrowserReaper closes browsers that browser steps left open for input
 // once no step can resume them, and browser sessions that went idle. It
-// stops when ctx is cancelled. runs returns the run repository of a project.
+// stops when ctx is cancelled. runs returns the run repository of a namespace.
 func startBrowserReaper(ctx context.Context, dataDir string, runs func(name string, library bool) *persis.DAGRunRepository) {
 	if dataDir == "" {
 		return
@@ -25,27 +25,27 @@ func startBrowserReaper(ctx context.Context, dataDir string, runs func(name stri
 	go browserhost.RunReaper(ctx, filepath.Join(dataDir, browserhost.DataDirName), browserStepResumable(runs))
 }
 
-// runRepositoryOf returns the run repository of a project by name, or of
-// its library DAGs when library is set: defaults for the default project's
-// own runs and for a record that names none, and the stores that projects
-// holds for any other. It returns nil for a project whose stores projects
+// runRepositoryOf returns the run repository of a namespace by name, or of
+// its library DAGs when library is set: defaults for the default namespace's
+// own runs and for a record that names none, and the stores that namespaces
+// holds for any other. It returns nil for a namespace whose stores namespaces
 // does not hold.
-func runRepositoryOf(defaults *persis.DAGRunRepository, projects *file.ProjectStoreCache) func(string, bool) *persis.DAGRunRepository {
+func runRepositoryOf(defaults *persis.DAGRunRepository, namespaces *file.NamespaceStoreCache) func(string, bool) *persis.DAGRunRepository {
 	return func(name string, library bool) *persis.DAGRunRepository {
-		isDefault := name == "" || strings.EqualFold(name, project.DefaultName)
+		isDefault := name == "" || strings.EqualFold(name, namespace.DefaultName)
 		if isDefault && !library {
 			return defaults
 		}
-		if projects == nil {
+		if namespaces == nil {
 			return nil
 		}
-		stores := projects.Default()
+		stores := namespaces.Default()
 		if !isDefault {
 			stores = nil
-			listed, _ := projects.Projects()
+			listed, _ := namespaces.Namespaces()
 			for _, p := range listed {
 				if strings.EqualFold(p.Name, name) {
-					stores, _ = projects.Get(p.ID)
+					stores, _ = namespaces.Get(p.ID)
 					break
 				}
 			}
@@ -62,14 +62,14 @@ func runRepositoryOf(defaults *persis.DAGRunRepository, projects *file.ProjectSt
 }
 
 // browserStepResumable keeps a browser while its step has not finished. It
-// reads the run in the project and scope the browser's record names. A run whose
+// reads the run in the namespace and scope the browser's record names. A run whose
 // status this process cannot read keeps its browser until the ask deadline.
 func browserStepResumable(runs func(name string, library bool) *persis.DAGRunRepository) browserhost.ResumableFunc {
 	if runs == nil {
 		return nil
 	}
 	return func(ctx context.Context, record browserhost.Record) bool {
-		repository := runs(record.Project, record.Library)
+		repository := runs(record.Namespace, record.Library)
 		if repository == nil {
 			return true
 		}

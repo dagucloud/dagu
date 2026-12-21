@@ -25,12 +25,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	runtestutil "github.com/dagucloud/dagu/v2/internal/testutil"
@@ -156,7 +156,7 @@ func (a *fakeMCPAttempt) End() {
 	a.gateway.ended++
 }
 
-// mcpRun is an attempt that worker-1 runs of mcp-dag in the default project,
+// mcpRun is an attempt that worker-1 runs of mcp-dag in the default namespace,
 // dispatched with the claim token claim-1, whose steps name the static mcp
 // connection docs of the tools search, read, and delete:
 //
@@ -203,7 +203,7 @@ func newMCPRun(t *testing.T, opts mcpRunOptions) *mcpRun {
 	var docs *connection.Connection
 	for name, resource := range map[string]string{"docs": "https://docs.example.com", "local": "https://localhost:8443"} {
 		conn, err := conns.Create(ctx, &connection.Connection{
-			Workspace: project.DefaultName, Name: name, Provider: connection.ProviderMCP, Grant: connection.GrantStatic, Resource: resource,
+			Workspace: namespace.DefaultName, Name: name, Provider: connection.ProviderMCP, Grant: connection.GrantStatic, Resource: resource,
 		})
 		require.NoError(t, err)
 		if name == "docs" {
@@ -401,14 +401,14 @@ func TestMCPGatewayListAndCall(t *testing.T) {
 	assert.Len(t, r.gateway.sent(), 1)
 }
 
-// A step on a worker lists the tools of an mcp connection of the project
+// A step on a worker lists the tools of an mcp connection of the namespace
 // that its lease names, whatever its DAG's workspace labels.
-func TestMCPGatewayProjectRun(t *testing.T) {
+func TestMCPGatewayNamespaceRun(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	data := t.TempDir()
 	cfg := &config.Config{Paths: config.PathsConfig{DataDir: data, DAGsDir: filepath.Join(data, "dags")}}
-	weather, err := projectregistry.New(data).Create(ctx, project.CreateInput{Name: "weather"})
+	weather, err := namespaceregistry.New(data).Create(ctx, namespace.CreateInput{Name: "weather"})
 	require.NoError(t, err)
 	conns, err := file.NewServerStores(cfg).ConnectionStore()
 	require.NoError(t, err)
@@ -431,12 +431,12 @@ func TestMCPGatewayProjectRun(t *testing.T) {
 		Name: dag.Name, DAGRunID: "run-1", AttemptID: attempt.ID(), AttemptKey: attemptKey, Status: ir.Running,
 		Nodes: []*ir.Node{{Step: step, Status: ir.NodeRunning}},
 	}))
-	scope := dispatch.ProjectScope{ID: weather.ID}
+	scope := dispatch.NamespaceScope{ID: weather.ID}
 	leases := store.NewDAGRunLeaseStore(testutil.NewMemoryBackend().Collection(persis.CollectionDAGRunLeases))
 	require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
 		AttemptKey: attemptKey, AttemptID: attempt.ID(), WorkerID: "worker-1",
 		DAGRun: ir.DAGRunRef{Name: dag.Name, ID: "run-1"}, Root: ir.DAGRunRef{Name: dag.Name, ID: "run-1"},
-		ClaimToken: "claim-1", ClaimedAt: now.UnixMilli(), LastHeartbeatAt: now.UnixMilli(), Project: scope,
+		ClaimToken: "claim-1", ClaimedAt: now.UnixMilli(), LastHeartbeatAt: now.UnixMilli(), Namespace: scope,
 	}))
 	handler := coordinator.NewHandler(coordinator.HandlerConfig{
 		ConnectionStore:     conns,
@@ -447,7 +447,7 @@ func TestMCPGatewayProjectRun(t *testing.T) {
 		MCPGateway: &fakeMCPGateway{catalog: connection.Catalog{ListedAt: now, Generation: 1, Tools: []connection.Tool{
 			{Name: "search", InputSchema: json.RawMessage(`{"type":"object"}`), Hash: "h1"},
 		}}},
-		Projects: oneProject{scope: scope, stores: &coordinator.ProjectStores{Name: "weather", DAGRunRepository: repo}},
+		Namespaces: oneNamespace{scope: scope, stores: &coordinator.NamespaceStores{Name: "weather", DAGRunRepository: repo}},
 	})
 
 	listed, err := handler.ListMCPTools(ctx, &coordinatorv1.ListMCPToolsRequest{
@@ -606,7 +606,7 @@ func TestMCPGatewayConnectionChanged(t *testing.T) {
 			require.NoError(t, r.conns.Delete(ctx, r.docs.Key()))
 			if replace {
 				_, err := r.conns.Create(ctx, &connection.Connection{
-					Workspace: project.DefaultName, Name: "docs", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+					Workspace: namespace.DefaultName, Name: "docs", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 					Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
 						connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
 					}},

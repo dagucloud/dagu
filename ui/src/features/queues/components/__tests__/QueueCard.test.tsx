@@ -138,8 +138,8 @@ describe('QueueList service DAGs', () => {
   });
 });
 
-describe('QueueCard runs of other projects', () => {
-  // A queue defined in config.yaml shares its limit with projects the user
+describe('QueueCard runs of other namespaces', () => {
+  // A queue defined in config.yaml shares its limit with namespaces the user
   // cannot see; their runs are counted but not listed.
   it('counts the slots they hold and says how many there are', () => {
     renderList(
@@ -156,13 +156,13 @@ describe('QueueCard runs of other projects', () => {
     );
     const card = screen.getByRole('link', { name: /shared/ });
     expect(card).toHaveTextContent('3/4 in use');
-    expect(card).toHaveTextContent('Runs in other projects: 5');
+    expect(card).toHaveTextContent('Runs in other namespaces: 5');
   });
 
-  it('says nothing of other projects when none has a run', () => {
+  it('says nothing of other namespaces when none has a run', () => {
     renderList([queue('shared', QueueType.global)], []);
     expect(screen.getByRole('link', { name: /shared/ })).not.toHaveTextContent(
-      'other projects'
+      'other namespaces'
     );
   });
 });

@@ -21,9 +21,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 )
 
 const (
@@ -1120,7 +1120,7 @@ type fixture struct {
 	conn  *connection.Connection
 }
 
-// newFixture returns a connected connection of project ops whose access
+// newFixture returns a connected connection of namespace ops whose access
 // token expired, with refresh token rt-1, on an app whose token endpoint
 // answers with respond.
 func newFixture(t *testing.T, respond func(http.ResponseWriter, tokenRequest)) *fixture {
@@ -1130,7 +1130,7 @@ func newFixture(t *testing.T, respond func(http.ResponseWriter, tokenRequest)) *
 		cfg:      &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}},
 		endpoint: newTokenEndpoint(t, respond),
 	}
-	_, err := projectregistry.New(f.cfg.Paths.DataDir).Create(ctx, project.CreateInput{Name: "ops"})
+	_, err := namespaceregistry.New(f.cfg.Paths.DataDir).Create(ctx, namespace.CreateInput{Name: "ops"})
 	require.NoError(t, err)
 	stores := file.NewServerStores(f.cfg)
 	s, err := stores.ConnectionStore()

@@ -88,7 +88,7 @@ func startIn(t *testing.T, home string, enabled bool, extraEnv ...string) *insta
 			require.FailNowf(t, "the server exited", "%s", server.FailureOutput())
 		default:
 		}
-		// A fresh home first migrates state to projects, and health answers
+		// A fresh home first migrates state to namespaces, and health answers
 		// "migrating" until it is done.
 		if code, body := in.do(t, http.MethodGet, "/api/v1/health", "", ""); code == http.StatusOK && strings.Contains(body, `"status":"healthy"`) {
 			return in
@@ -106,7 +106,9 @@ func install(t *testing.T, name, dir string) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, filepath.Base(name)), data, 0o600))
 }
 
-func (in *instance) do(t *testing.T, method, path, token, body string) (int, string) {
+// request returns an A2A request to path, with token as its bearer
+// credential when set.
+func (in *instance) request(t *testing.T, method, path, token, body string) *http.Request {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), method, in.base+path, strings.NewReader(body))
 	require.NoError(t, err)
@@ -115,7 +117,12 @@ func (in *instance) do(t *testing.T, method, path, token, body string) (int, str
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	return req
+}
+
+func (in *instance) do(t *testing.T, method, path, token, body string) (int, string) {
+	t.Helper()
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(in.request(t, method, path, token, body))
 	if err != nil {
 		return 0, err.Error()
 	}
@@ -324,12 +331,73 @@ func TestAgentLifecycle(t *testing.T) {
 	require.Equal(t, http.StatusRequestEntityTooLarge, code)
 }
 
+// TestContextState proves that independent A2A runs share state only within
+// the same authenticated context, including the implicit first contextId.
+func TestContextState(t *testing.T) {
+	t.Parallel()
+	home := newHome(t)
+	writeFile(t, home, "dags/hello.yaml", `params:
+  - name: PROMPT
+    type: string
+outputs:
+  previous: ${lookup.outputs.previous}
+steps:
+  - id: lookup
+    action: state.get
+    with:
+      scope: custom
+      store: "${context.a2a.context_key}"
+      key: session_id
+      default: none
+    stdout:
+      outputs:
+        fields:
+          previous:
+            decode: json
+            select: .value
+  - id: save
+    depends: lookup
+    action: state.set
+    with:
+      scope: custom
+      store: "${context.a2a.context_key}"
+      key: session_id
+      value: "${params.PROMPT}"
+`)
+	in := startIn(t, home, true)
+	in.login(t)
+	alice := in.key(t, "alice", "a2a")
+	bob := in.key(t, "bob", "a2a")
+
+	send := func(key, id, contextID, value, previous string) task {
+		params := message(id, map[string]any{"PROMPT": value})
+		msg := params["message"].(map[string]any)
+		if contextID == "" {
+			delete(msg, "contextId")
+		} else {
+			msg["contextId"] = contextID
+		}
+		created, code := in.rpc(t, key, "SendMessage", params)
+		require.Zero(t, code)
+		done := in.waitState(t, "hello", key, created.ID, "TASK_STATE_COMPLETED")
+		require.Len(t, done.Artifacts, 1)
+		require.JSONEq(t, fmt.Sprintf(`{"previous":%q}`, previous), string(done.Artifacts[0].Parts[0].Data))
+		return done
+	}
+
+	first := send(alice, "m1", "", "session-1", "none")
+	require.Equal(t, first.ID, first.ContextID)
+	second := send(alice, "m2", first.ContextID, "session-2", "session-1")
+	require.NotEqual(t, first.ID, second.ID)
+	send(bob, "m3", first.ContextID, "session-bob", "none")
+	send(alice, "m4", "different", "session-new", "none")
+	send(alice, "m5", first.ContextID, "session-3", "session-2")
+}
+
 // TestKeysOfOneAccountShareTasks proves Spec 111 "Access" with Spec 112
 // "Subject": a task belongs to the service account, not the key. A second
 // key of the account reads and cancels it, also after the first key is
 // deleted, and a key of another account with the same access finds no task.
-// A server without a license holds 2 keys, so the other account's key
-// replaces the first key.
 func TestKeysOfOneAccountShareTasks(t *testing.T) {
 	t.Parallel()
 	in := start(t, true)
@@ -459,29 +527,29 @@ func TestSharedDAGNamePublishesNothing(t *testing.T) {
 	require.Equal(t, first.ID, got.ID)
 }
 
-// TestProjects proves Spec 111 "Projects". Project billing publishes its
+// TestNamespaces proves Spec 111 "Namespaces". Namespace billing publishes its
 // own hello from its own folder: it is served at billing's paths and runs
-// its DAG in billing, while the paths without a project reach the default
-// project's hello. A key with a grant on billing alone finds no agent of
-// the default project, and the AI Catalog lists the agents of the projects
-// a key can see, by project. A publishing file that names a library DAG
+// its DAG in billing, while the paths without a namespace reach the default
+// namespace's hello. A key with a grant on billing alone finds no agent of
+// the default namespace, and the AI Catalog lists the agents of the namespaces
+// a key can see, by namespace. A publishing file that names a library DAG
 // publishes nothing, and the server log says why.
-func TestProjects(t *testing.T) {
+func TestNamespaces(t *testing.T) {
 	t.Parallel()
 	home := newHome(t)
-	// The registry is written as `dagu project create` would write it.
-	writeFile(t, home, "data/projects.json", `{"schema_version":1,"projects":[`+
+	// The registry is written as `dagu namespace create` would write it.
+	writeFile(t, home, "data/namespaces.json", `{"schema_version":1,"namespaces":[`+
 		`{"id":"0f6a1c52-58f4-4d0e-9a3e-3b7c2d1e9a40","name":"billing","display_name":"billing",`+
 		`"created_at":"2026-01-01T00:00:00Z","slot_seed":"0f6a1c52-58f4-4d0e-9a3e-3b7c2d1e9a40"}]}`)
-	writeFile(t, home, "projects/billing/hello.yaml", helloDAG)
-	writeFile(t, home, "projects/billing/a2a/hello.yaml", "dag: hello\ntext_param: PROMPT\n")
+	writeFile(t, home, "namespaces/billing/hello.yaml", helloDAG)
+	writeFile(t, home, "namespaces/billing/a2a/hello.yaml", "dag: hello\ntext_param: PROMPT\n")
 	writeFile(t, home, "library/shared.yaml", helloDAG)
-	writeFile(t, home, "projects/billing/a2a/shared.yaml", "dag: shared\n")
+	writeFile(t, home, "namespaces/billing/a2a/shared.yaml", "dag: shared\n")
 	in := startIn(t, home, true, "DAGU_ALT_DAGS_DIR="+filepath.Join(home, "library"))
 	in.login(t)
 	key := in.key(t, "agent", "a2a")
 	billing := in.createKey(t, "/api/v1/api-keys", `{"name":"billing","role":"viewer","workspaceAccess":{"all":false,"grants":[]},`+
-		`"projectGrants":[{"project":"billing","role":"operator"}],"allowedSurfaces":["a2a"],`+
+		`"namespaceGrants":[{"namespace":"billing","role":"operator"}],"allowedSurfaces":["a2a"],`+
 		`"attributionClass":"service_account","serviceAccountName":"billing"}`).secret
 	card := func(path string) string { return "/a2a/agents/" + path + "/.well-known/agent-card.json" }
 	url := func(path string) string { return "https://dagu.example.test/dagu/a2a/agents/" + path }
@@ -498,7 +566,7 @@ func TestProjects(t *testing.T) {
 	}
 	created, errCode := in.rpcTo(t, "billing/hello", key, "SendMessage", message("m1", map[string]any{"PROMPT": "hi"}))
 	require.Zero(t, errCode)
-	code, body := in.do(t, http.MethodGet, "/api/v1/dag-runs/hello/"+created.ID+"?project=billing", in.admin, "")
+	code, body := in.do(t, http.MethodGet, "/api/v1/dag-runs/hello/"+created.ID+"?namespace=billing", in.admin, "")
 	require.Equal(t, http.StatusOK, code, body)
 	require.Contains(t, body, `"triggerType":"a2a"`)
 	code, body = in.do(t, http.MethodGet, "/api/v1/dag-runs/hello/"+created.ID, in.admin, "")

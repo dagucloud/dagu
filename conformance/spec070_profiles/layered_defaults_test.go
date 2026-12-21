@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The project's defaults apply first, then the explicitly selected profile
+// The namespace's defaults apply first, then the explicitly selected profile
 // overrides them. A DAG's `workspace` label adds no layer, even one naming
 // a workspace that has defaults of its own.
 func TestLayeredDefaults(t *testing.T) {

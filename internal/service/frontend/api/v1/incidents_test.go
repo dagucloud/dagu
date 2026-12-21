@@ -52,7 +52,7 @@ func TestIncidentManagement_AcceptsExistingLicenseWithoutFeatureClaim(t *testing
 // Providers are server-wide: only admins change or test them, and a
 // developer sees a provider's name and type, never its credentials or a
 // preview of them.
-func TestIncidentManagement_ProjectsAdminOnlyProviders(t *testing.T) {
+func TestIncidentManagement_NamespacesAdminOnlyProviders(t *testing.T) {
 	t.Parallel()
 
 	server := setupWebhookTestServer(t)

@@ -83,7 +83,7 @@ func runRestart(ctx *Context, args []string) error {
 		}
 	} else {
 		attempt, err = ctx.Persistence.DAGRunRepository.LatestAttempt(ctx, name, persis.DAGRunLatestAttemptOptions{})
-		// A name the project lacks, with no runs, is another project's.
+		// A name the namespace lacks, with no runs, is another namespace's.
 		if _, elsewhere := errors.AsType[*dagElsewhereError](loadErr); elsewhere && errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
 			return loadErr
 		}
@@ -98,6 +98,13 @@ func runRestart(ctx *Context, args []string) error {
 	}
 
 	dag, readErr := attempt.ReadDAG(ctx)
+	// The argument may name the DAG rather than its file, so the file the run
+	// came from decides whether the DAG is disabled.
+	if readErr == nil {
+		if err := runDefinition(ctx, dag).DisabledError(); err != nil {
+			return err
+		}
+	}
 	if readErr == nil && loadErr != nil && dag.RestartPolicy.Enabled() {
 		return errRestartServiceDAG(dag.Name, dag.RestartPolicy)
 	}
@@ -283,6 +290,7 @@ func executeDAGWithRunID(
 			AttemptID:                agentAttemptID("", preparedAttempt),
 			RunStateStore:            runState,
 			StateStore:               ctx.Persistence.StateStore,
+			Conversations:            ctx.Persistence.DAGRunRepository.Conversations(),
 			MaterializationStore:     as.MaterializationStore,
 			NoReuse:                  opts.noReuse,
 			DAGDefinitionID:          opts.definitionID,
@@ -306,9 +314,9 @@ func executeDAGWithRunID(
 			ScheduleWindow:           opts.scheduleWindow,
 			Dates:                    opts.dates,
 			ArtifactDir:              artifactDir,
-			SkillsDir:                ctx.projectSkillsDir(),
-			DAGRunLogDir:             ctx.projectPaths().LogDir,
-			DAGRunArtifactDir:        ctx.projectPaths().ArtifactDir,
+			SkillsDir:                ctx.namespaceSkillsDir(),
+			DAGRunLogDir:             ctx.namespacePaths().LogDir,
+			DAGRunArtifactDir:        ctx.namespacePaths().ArtifactDir,
 		})
 
 	ctx.LogToFile(logFile)

@@ -37,7 +37,7 @@ export const mcpCallSchema: JSONSchema = {
 
 export const createIssue: ConnectionTool = {
   name: 'create_issue',
-  description: 'Create an issue in a project.',
+  description: 'Create an issue in a namespace.',
   annotations: { destructiveHint: true },
   inputSchema: {
     $schema: 'https://json-schema.org/draft/2020-12/schema',

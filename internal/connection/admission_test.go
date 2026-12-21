@@ -13,12 +13,12 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 )
 
-// The fixture follows Spec 107's examples: projects ops and sales, a
+// The fixture follows Spec 107's examples: namespaces ops and sales, a
 // Google app with the agent flag and one without, and a connection that
 // signs in no user.
 func TestAdmit(t *testing.T) {
@@ -38,10 +38,10 @@ func TestAdmit(t *testing.T) {
 		notFound bool
 	}{
 		{name: "AgentApp", workspace: "ops", conn: "work-google", servers: []string{"gmail"}},
-		{name: "SameNameOtherProject", workspace: "sales", conn: "work-google", servers: []string{"gmail"}},
+		{name: "SameNameOtherNamespace", workspace: "sales", conn: "work-google", servers: []string{"gmail"}},
 		{name: "NoServer", workspace: "ops", conn: "ops-mail"},
 		{name: "ClientCredentialsNeedsNoAgent", workspace: "ops", conn: "ops-robot", servers: []string{"gmail"}},
-		{name: "DefaultProject", workspace: project.DefaultName, conn: "shared"},
+		{name: "DefaultNamespace", workspace: namespace.DefaultName, conn: "shared"},
 		// Admission reads no token state, so a broken connection runs its
 		// other steps and fails only where a step asks for a token.
 		{name: "NeedsReconnectOnInvalidApp", workspace: "ops", conn: "broken", servers: []string{"gmail"}},
@@ -54,7 +54,7 @@ func TestAdmit(t *testing.T) {
 			wantErr: `connection not found: "shared"`,
 		},
 		{
-			name: "OtherProjectIsNoFallback", workspace: project.DefaultName, conn: "work-google", notFound: true,
+			name: "OtherNamespaceIsNoFallback", workspace: namespace.DefaultName, conn: "work-google", notFound: true,
 			wantErr: `connection not found: "work-google"`,
 		},
 		{
@@ -112,7 +112,7 @@ func admissionStore(t *testing.T) connection.Store {
 	ctx := context.Background()
 	cfg := &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}}
 	for _, name := range []string{"ops", "sales"} {
-		_, err := projectregistry.New(cfg.Paths.DataDir).Create(ctx, project.CreateInput{Name: name})
+		_, err := namespaceregistry.New(cfg.Paths.DataDir).Create(ctx, namespace.CreateInput{Name: name})
 		require.NoError(t, err)
 	}
 	store, err := file.NewServerStores(cfg).ConnectionStore()
@@ -148,7 +148,7 @@ func admissionStore(t *testing.T) connection.Store {
 			Grant: connection.GrantClientCredentials,
 		},
 		{Workspace: "ops", Name: "broken", App: invalidApp.ID, Services: gmailRead},
-		{Workspace: project.DefaultName, Name: "shared", App: stdApp.ID, Services: gmailRead},
+		{Workspace: namespace.DefaultName, Name: "shared", App: stdApp.ID, Services: gmailRead},
 	} {
 		conn.Provider = connection.ProviderGoogle
 		if conn.Grant == "" {

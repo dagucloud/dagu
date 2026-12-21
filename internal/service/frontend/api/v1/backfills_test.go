@@ -5,6 +5,7 @@ package api_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -22,7 +23,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filebackfill "github.com/dagucloud/dagu/v2/internal/persis/file/backfill"
+	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	localapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -340,6 +343,126 @@ func TestGetDAGMissedSlots(t *testing.T) {
 	requireAPIErrorStatus(t, err, http.StatusNotFound)
 }
 
+// readCounter is a collection that counts its reads and fails those of the
+// record failID.
+type readCounter struct {
+	persis.Collection
+	reads  map[string]int
+	failID string
+}
+
+func (c *readCounter) Get(ctx context.Context, id string) (*persis.Record, error) {
+	c.reads[id]++
+	if id == c.failID {
+		return nil, errors.New("record unavailable")
+	}
+	return c.Collection.Get(ctx, id)
+}
+
+// The DAG list gives each DAG that the user can see the missed slots that its
+// page gives, in the order asked for. A DAG that cannot be read is left out,
+// adds an error, and fails no other. However many DAGs a request names, it
+// reads the outages, the pauses, and the scheduler state once.
+func TestGetDAGListMissedSlots(t *testing.T) {
+	t.Parallel()
+	helper := test.Setup(t)
+	const reads = "steps:\n  - run: ./load.sh ${context.run.scheduled_at}\n"
+	const hourly = "schedule: \"0 * * * *\"\ncatchup_window: \"\"\n"
+	for name, spec := range map[string]string{
+		"ops-load":      hourly + reads,
+		"ops-suspended": hourly + reads,
+		"ops-half":      "schedule: \"*/30 * * * *\"\ncatchup_window: \"\"\n" + reads,
+		"ops-dismissed": hourly + reads,
+		"ops-new":       hourly + reads,
+		"ops-caught":    "schedule: \"0 * * * *\"\ncatchup_window: 6h\n" + reads,
+		"ops-sync":      hourly + "steps:\n  - run: ./sync.sh\n",
+		"ops-manual":    reads,
+		"ops-broken":    hourly + "steps:\n  - id: load\n    run: ./load.sh ${context.run.scheduled_at}\n    depends: missing\n",
+		"ops-failing":   hourly + reads,
+	} {
+		helper.CreateDAGFile(t, helper.Config.Paths.DAGsDir, name, []byte("labels: [workspace=ops]\n"+spec))
+	}
+	helper.CreateDAGFile(t, helper.Config.Paths.DAGsDir, "secret-load", []byte("labels: [workspace=secret]\n"+hourly+reads))
+
+	own := &readCounter{Collection: helper.Backend.Collection(persis.CollectionSchedulerState), reads: map[string]int{}}
+	process := &readCounter{Collection: helper.Backend.Collection(persis.CollectionSchedulerProcess), reads: map[string]int{}}
+	pause := &readCounter{Collection: persistestutil.NewMemoryBackend().Collection("scheduler"), reads: map[string]int{}}
+	pauses := store.NewSchedulerPauseStore(pause)
+	periods := store.NewPeriodStore(own, process, pauses)
+	hour := time.Now().Truncate(time.Hour)
+	ctx := context.Background()
+	require.NoError(t, periods.AddDown(ctx, schedulerstate.Period{From: hour.Add(-5*time.Hour + 30*time.Minute), To: hour.Add(-2*time.Hour + 30*time.Minute)}))
+	require.NoError(t, periods.AddSuspended(ctx, "ops-suspended", schedulerstate.Period{From: hour.Add(-90 * time.Minute), To: hour.Add(-30 * time.Minute)}))
+	require.NoError(t, periods.Dismiss(ctx, "ops-dismissed", schedulerstate.Dismissal{At: time.Now()}))
+	require.NoError(t, pauses.Set(ctx, true, "alice", ""))
+	require.NoError(t, pauses.Set(ctx, false, "", ""))
+
+	seen := map[string]schedulerstate.DAGWatermark{"ops-new": {FirstSeen: hour.Add(-2 * time.Hour)}}
+	names := []string{
+		"ops-suspended", "ops-load", "ops-half", "ops-dismissed", "ops-caught", "ops-sync",
+		"ops-manual", "ops-broken", "ops-failing", "secret-load",
+	}
+	for _, name := range names {
+		seen[name] = schedulerstate.DAGWatermark{FirstSeen: hour.Add(-6 * time.Hour)}
+	}
+	names = append(names, "ops-new", "ops-missing", "ops-load", "../ops-load")
+	states := &countingStates{stubSchedulerStateStore: stubSchedulerStateStore{state: &schedulerstate.State{DAGs: seen}}}
+	apiImpl := newDAGPinAPIWithStore(helper, nil, localapi.WithPeriodStore(periods), localapi.WithSchedulerStateStore(states), localapi.WithAuthService(stubAuthService{}))
+	viewer := auth.WithUser(ctx, &auth.User{
+		Username: "viewer", Role: auth.RoleViewer,
+		WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleViewer}}},
+	})
+	list := func(names ...string) api.GetDAGListMissedSlots200JSONResponse {
+		t.Helper()
+		resp, err := apiImpl.GetDAGListMissedSlots(viewer, api.GetDAGListMissedSlotsRequestObject{
+			Params: api.GetDAGListMissedSlotsParams{FileName: names},
+		})
+		require.NoError(t, err)
+		return resp.(api.GetDAGListMissedSlots200JSONResponse)
+	}
+
+	own.failID = persis.SchedulerDAGRecordID("ops-failing")
+	clear(process.reads)
+	clear(pause.reads)
+	page := list(names...)
+
+	assert.Equal(t, map[string]int{"down": 1}, process.reads, "the outages are read once")
+	assert.LessOrEqual(t, len(pause.reads), 1)
+	for id, n := range pause.reads {
+		assert.Equal(t, 1, n, "the pauses are read once: %s", id)
+	}
+	assert.Equal(t, 1, states.loads, "the scheduler state is read once")
+	assert.Zero(t, states.dagLoads)
+
+	visible := []string{
+		"ops-suspended", "ops-load", "ops-half", "ops-dismissed", "ops-caught", "ops-sync", "ops-manual", "ops-broken", "ops-new",
+	}
+	slots := map[string]int{}
+	var order []string
+	for _, entry := range page.Dags {
+		order = append(order, entry.FileName)
+		if entry.MissedSlots != nil {
+			slots[entry.FileName] = entry.MissedSlots.Slots
+		}
+	}
+	assert.Equal(t, visible, order)
+	// The outage holds the hourly slots 4, 3 and 2 hours ago, and the
+	// suspension the one an hour ago.
+	assert.Equal(t, map[string]int{"ops-suspended": 4, "ops-load": 3, "ops-half": 5}, slots)
+	require.Len(t, page.Errors, 1)
+	assert.Contains(t, page.Errors[0], "ops-failing")
+	assert.NotContains(t, fmt.Sprint(page), "secret-load")
+
+	// Each DAG's page says the same.
+	for _, name := range visible {
+		resp, err := apiImpl.GetDAGMissedSlots(viewer, api.GetDAGMissedSlotsRequestObject{FileName: name})
+		require.NoError(t, err)
+		entries := list(name).Dags
+		require.Len(t, entries, 1, name)
+		assert.Equal(t, resp.(api.GetDAGMissedSlots200JSONResponse).MissedSlots, entries[0].MissedSlots, name)
+	}
+}
+
 // A dismissal hides a DAG's missed slots from every user who can see the
 // DAG, from the first dismissal on with no record of the DAG yet, until a
 // period that ends after it adds missed slots. Only a user who may suspend
@@ -471,4 +594,148 @@ steps:
 	server.Client().Post("/api/v1/dags/"+fileName+"/backfills", api.BackfillRequest{
 		From: &from, To: &to, Profile: &staging,
 	}).ExpectStatus(http.StatusNotFound).Send(t)
+}
+
+func TestDismissBackfill(t *testing.T) {
+	t.Parallel()
+	helper := test.Setup(t)
+	dagFile := helper.CreateDAGFile(t, helper.Config.Paths.DAGsDir, "ops-etl", []byte("labels: [workspace=ops]\nschedule: \"0 2 * * *\"\nsteps:\n  - run: echo ops\n"))
+	store := filebackfill.New(t.TempDir())
+	slot := time.Date(2025, 10, 1, 2, 0, 0, 0, time.UTC)
+	require.NoError(t, store.Create(context.Background(), &backfill.Record{
+		ID: "ops12345", DAGName: "ops-etl", DAGFile: dagFile, Labels: ir.NewLabels([]string{"workspace=ops"}),
+		Options:   backfill.Options{From: slot, Rerun: backfill.RerunNone, MaxConcurrency: 1, OnFailure: backfill.OnFailureStop},
+		CreatedAt: slot, PlannedAt: slot, Slots: []backfill.RecordSlot{{At: slot}},
+	}))
+	apiImpl := newDAGPinAPIWithStore(helper, nil, localapi.WithBackfillStore(store), localapi.WithAuthService(stubAuthService{}))
+	ctx := context.Background()
+	user := func(name, workspace string, role auth.Role) context.Context {
+		return auth.WithUser(ctx, &auth.User{
+			Username: name, Role: auth.RoleViewer,
+			WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: workspace, Role: role}}},
+		})
+	}
+	viewer, operator := user("bob", "ops", auth.RoleViewer), user("alice", "ops", auth.RoleOperator)
+	const id = "ops12345"
+	dismiss := func(ctx context.Context, id string) (api.DismissBackfillResponseObject, error) {
+		return apiImpl.DismissBackfill(ctx, api.DismissBackfillRequestObject{BackfillId: id})
+	}
+	_, err := dismiss(operator, "missing1")
+	requireAPIErrorStatus(t, err, http.StatusNotFound)
+	_, err = dismiss(user("eve", "other", auth.RoleOperator), id)
+	requireAPIErrorStatus(t, err, http.StatusNotFound)
+	_, err = dismiss(viewer, id)
+	requireAPIErrorStatus(t, err, http.StatusForbidden)
+	helper.Config.Server.Permissions[config.PermissionRunDAGs] = false
+	_, err = dismiss(operator, id)
+	requireAPIErrorStatus(t, err, http.StatusForbidden)
+	helper.Config.Server.Permissions[config.PermissionRunDAGs] = true
+	resp, err := dismiss(operator, id)
+	require.NoError(t, err)
+	require.IsType(t, api.DismissBackfill409JSONResponse{}, resp)
+	assert.Equal(t, api.ErrorCodeConflict, resp.(api.DismissBackfill409JSONResponse).Code)
+
+	require.NoError(t, store.Append(ctx, id, backfill.Progress{Slot: slot, Kind: backfill.ProgressFailed, At: slot}))
+	require.NoError(t, store.End(ctx, id, backfill.StatusFailed, slot))
+	checkNotice := func(visible bool) {
+		t.Helper()
+		details, err := apiImpl.GetDAGDetails(viewer, api.GetDAGDetailsRequestObject{FileName: "ops-etl"})
+		require.NoError(t, err)
+		assert.Equal(t, visible, details.(api.GetDAGDetails200JSONResponse).LatestBackfill != nil)
+		list, err := apiImpl.ListDAGs(viewer, api.ListDAGsRequestObject{})
+		require.NoError(t, err)
+		dags := list.(*api.ListDAGs200JSONResponse).Dags
+		require.Len(t, dags, 1)
+		assert.Equal(t, visible, dags[0].Backfill != nil)
+	}
+	checkNotice(true)
+	resp, err = dismiss(operator, id)
+	require.NoError(t, err)
+	assert.IsType(t, api.DismissBackfill204Response{}, resp)
+	checkNotice(false)
+	record, err := store.Get(ctx, id)
+	require.NoError(t, err)
+	assert.Equal(t, "alice", record.Dismissal.By)
+	got, err := apiImpl.GetBackfill(viewer, api.GetBackfillRequestObject{BackfillId: id})
+	require.NoError(t, err)
+	assert.Equal(t, api.BackfillStatusFailed, got.(api.GetBackfill200JSONResponse).Status)
+	list, err := apiImpl.ListBackfills(viewer, api.ListBackfillsRequestObject{})
+	require.NoError(t, err)
+	records := list.(api.ListBackfills200JSONResponse).Backfills
+	require.Len(t, records, 1)
+	assert.Equal(t, api.BackfillStatusFailed, records[0].Status)
+}
+
+// lookupScopeSpyStore is a DAG store whose Get counts the loads of a shared
+// DAG lookup, as a recursive store's walk of the DAG directory does. Gets in
+// one lookup scope count one load; Gets without a scope count one each.
+type lookupScopeSpyStore struct {
+	persis.DAGDefinitionStore
+	sharedLookupCalls int
+}
+
+func (r *lookupScopeSpyStore) Get(ctx context.Context, id string) (persis.DAGDefinition, error) {
+	if _, err := persis.SharedDAGLookup(ctx, struct{}{}, func() (int, error) {
+		r.sharedLookupCalls++
+		return r.sharedLookupCalls, nil
+	}); err != nil {
+		return persis.DAGDefinition{}, err
+	}
+	return r.DAGDefinitionStore.Get(ctx, id)
+}
+
+// The definition loads of one DAG list request share a DAG lookup scope, so
+// a recursive store walks the DAG directory once however many DAGs missed
+// slots.
+func TestGetDAGListMissedSlotsSharesDAGLookupScope(t *testing.T) {
+	t.Parallel()
+	helper := test.Setup(t)
+	specYAML := []byte("schedule: \"0 * * * *\"\ncatchup_window: \"\"\nsteps:\n  - run: echo ${context.run.scheduled_at}\n")
+	names := []string{"dag-a", "dag-b", "dag-c"}
+	for _, name := range names {
+		helper.CreateDAGFile(t, helper.Config.Paths.DAGsDir, name, specYAML)
+	}
+
+	own := persistestutil.NewMemoryBackend().Collection(persis.CollectionSchedulerState)
+	process := persistestutil.NewMemoryBackend().Collection(persis.CollectionSchedulerProcess)
+	pause := persistestutil.NewMemoryBackend().Collection("scheduler")
+	periods := store.NewPeriodStore(own, process, store.NewSchedulerPauseStore(pause))
+	hour := time.Now().Truncate(time.Hour)
+	ctx := context.Background()
+	require.NoError(t, periods.AddDown(ctx, schedulerstate.Period{
+		From: hour.Add(-3*time.Hour + 30*time.Minute),
+		To:   hour.Add(-30 * time.Minute),
+	}))
+
+	seen := make(map[string]schedulerstate.DAGWatermark, len(names))
+	for _, name := range names {
+		seen[name] = schedulerstate.DAGWatermark{FirstSeen: hour.Add(-6 * time.Hour)}
+	}
+	states := &countingStates{stubSchedulerStateStore: stubSchedulerStateStore{state: &schedulerstate.State{DAGs: seen}}}
+	spyStore := &lookupScopeSpyStore{
+		DAGDefinitionStore: filedag.NewStore(helper.Config.Paths.DAGsDir, filedag.WithSkipExamples(true), filedag.WithRecursiveDiscovery(true)),
+	}
+	repo := persis.NewDAGRepository(spyStore, persis.DAGRepositoryOptions{})
+	apiImpl := localapi.New(
+		repo,
+		helper.DAGRunRepository,
+		helper.QueueStore,
+		helper.ProcRepository,
+		helper.DAGRunMgr,
+		helper.Config,
+		nil,
+		helper.ServiceRegistry,
+		nil,
+		nil,
+		localapi.WithPeriodStore(periods),
+		localapi.WithSchedulerStateStore(states),
+	)
+
+	resp, err := apiImpl.GetDAGListMissedSlots(ctx, api.GetDAGListMissedSlotsRequestObject{
+		Params: api.GetDAGListMissedSlotsParams{FileName: names},
+	})
+	require.NoError(t, err)
+	page := resp.(api.GetDAGListMissedSlots200JSONResponse)
+	require.Len(t, page.Dags, len(names))
+	assert.Equal(t, 1, spyStore.sharedLookupCalls, "all GetDetails calls in GetDAGListMissedSlots must share one DAG lookup scope")
 }

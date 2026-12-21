@@ -478,7 +478,7 @@ func filePersistenceFactory(ctx context.Context, cfg *config.Config) (iengine.Pe
 // engineConnectionStore opens the connections of the engine's data
 // directory as v2 keeps them: each workspace's under connections/, and
 // those of DAGs without a workspace label under the .global workspace. The
-// engine has no projects, so its runs resolve connections as v2 runs do.
+// engine has no namespaces, so its runs resolve connections as v2 runs do.
 func engineConnectionStore(cfg *config.Config, backend *file.Backend) (connection.Store, error) {
 	enc, err := file.NewServerStores(cfg).Encryptor()
 	if err != nil {

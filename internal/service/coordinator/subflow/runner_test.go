@@ -106,6 +106,16 @@ func TestRunnerShouldRun(t *testing.T) {
 			want:   true,
 		},
 		{
+			name:   "child with chat steps stays local in distributed mode",
+			runner: subflow.New(dispatcher, config.ExecutionModeDistributed),
+			req: runtimeexec.SubWorkflowRequest{
+				DAG:        &ir.DAG{Name: "child", Steps: []ir.Step{{Name: "plan", Chat: true}}},
+				RootDAGRun: ir.NewDAGRunRef("parent", "root-1"),
+				RunID:      "child-1",
+			},
+			want: false,
+		},
+		{
 			name:   "bound child stays local in distributed mode",
 			runner: subflow.New(dispatcher, config.ExecutionModeDistributed),
 			req: runtimeexec.SubWorkflowRequest{
@@ -522,7 +532,7 @@ func TestRunnerRunReturnsFailedChildError(t *testing.T) {
 // child's outcome unknown, so the parent waits for the child through each
 // outage shorter than the unavailable limit, and an answer between outages
 // restarts the limit. An outage past the limit has a lasting cause, such as
-// a project the coordinator never opens, and ends the wait, also when the
+// a namespace the coordinator never opens, and ends the wait, also when the
 // coordinator accepts lookups but never answers them.
 func TestRunnerRunCoordinatorOutage(t *testing.T) {
 	t.Parallel()

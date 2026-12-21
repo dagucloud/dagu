@@ -95,7 +95,7 @@ Implemented so far:
   and the node status has the same record.
 - The [Step Forms](#step-forms) of `chat.completion`, `agent.run`, and
   `harness.run`. The MCP servers of a `chat.completion` step, and of an
-  `agent.run` step whose provider has an MCP gateway, list the project's
+  `agent.run` step whose provider has an MCP gateway, list the namespace's
   `mcp` connections, and each entry shows the tools of its catalog with
   check boxes and a toggle "Run without a person". Another `agent.run`
   step says that its CLI cannot use MCP servers, a `harness.run` step
@@ -155,11 +155,12 @@ Implemented so far:
 
 An `agent.run` step reaches the gateway as the section of its provider
 in [Spec 091](091-agent-node.md) states. `mcp_servers` on `harness.run`
-of the built-in CLIs other than `claude` and on ACP agents, and the DAGs
+of the built-in CLIs other than `claude`, and the DAGs
 on a row of the Connections Page, come later. Until then `dagu validate`
 refuses `mcp_servers` on an `agent.run` step whose provider has no MCP
 gateway ([Spec 091](091-agent-node.md#capabilities)), and on
-`harness.run` steps with an attempt of a provider other than `claude`.
+`harness.run` steps with an attempt of a provider other than `claude` or a
+local ACP agent.
 
 The gateway comes in this order, each step working on its own:
 
@@ -182,7 +183,11 @@ The gateway comes in this order, each step working on its own:
    CLIs. `claude` on a worker and `agent.run` of every provider with an
    MCP gateway are implemented.
 
-A Google preset and ACP agents come after these.
+`harness.run` and `agent.run` of a local ACP agent in a local run are
+implemented; on a worker they fail with `gateway_unavailable`. Permission
+attribution is agent-reported and grants only `allow_once` for the server
+`dagu_gateway`; an agent that makes no request to the gateway fails with
+`gateway_unavailable`, as the CLIs do. A Google preset, and ACP agents on a worker, come after these.
 
 **Open items.** These points are not decided:
 
@@ -374,7 +379,7 @@ mcp_servers:
     unattended: [add_comment]
 ```
 
-Here `docs` and `tracker` are `mcp` connections of the step's project.
+Here `docs` and `tracker` are `mcp` connections of the step's namespace.
 
 - An entry is a connection name, or an object with `connection` and the
   optional `tools` and `unattended`, each a list of tool names. The
@@ -388,7 +393,7 @@ Here `docs` and `tracker` are `mcp` connections of the step's project.
   connection. The checks that need a connection record run at
   admission, as Spec 107
   [Admission Checks](107-connections.md#admission-checks) states: the
-  connection exists in the run's project and is an `mcp` connection. The
+  connection exists in the run's namespace and is an `mcp` connection. The
   checks that need the connection's status or a catalog run when the step
   starts, as [MCP Gateway](#mcp-gateway) states.
 - The [MCP gateway](#mcp-gateway) offers the agent only the tools in
@@ -418,7 +423,7 @@ Here `docs` and `tracker` are `mcp` connections of the step's project.
 | `gemini` | For `agent.run`, the server `dagu-gateway` of the setting `mcpServers` of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-gemini)). For `harness.run`, no adapter yet. See [Status](#status) |
 | `goose` | In `agent.run`, the extension `dagu_gateway` of the recipe of the attempt, with the secret in its header ([Spec 091](091-agent-node.md#tool-bridge-of-goose)). `harness.run` refuses `mcp_servers`: the flag of goose that adds an HTTP server takes no header |
 | `kilo` | For `agent.run`, the server `dagu-gateway` of the config file of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-kilo)). For `harness.run`, no adapter yet. See [Status](#status) |
-| A local ACP agent, such as `opencode acp` | HTTP MCP entries in `session/new`, as RFC 026 states |
+| A local ACP agent, such as `opencode acp` | In `harness.run` and `agent.run`, an HTTP MCP entry `dagu_gateway` in `session/new` and `session/load`, if the agent advertises `mcpCapabilities.http`, as [Spec 067](067-harness.md#mcp-servers-for-a-local-acp-agent) states. Dagu accepts a permission request for a gateway tool only when `toolCall._meta.claudeCode.mcpServer` names the server `dagu_gateway` with the source `dynamic` of a session server, as `claude-agent-acp` sends it |
 | A remote ACP agent | None. It cannot reach the gateway, and RFC 026 refuses it |
 | `opencode`, outside ACP | For `agent.run`, the server `dagu-gateway` of the config of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-opencode)). For `harness.run`, no adapter yet. See [Status](#status) |
 | `pi` | For `agent.run`, the server `dagu_gateway` of the `mcp.json` of the attempt ([Spec 091](091-agent-node.md#tool-bridge-of-pi)). For `harness.run`, no adapter yet. See [Status](#status) |
@@ -722,7 +727,7 @@ A CLI step reaches the gateway of its attempt through one listener.
     running before the handler runs. The status of a foreach item stays
     on the worker, so a step of a foreach body counts as running while
     its foreach step runs;
-  - the connection resolves in the run's project, and the step names it
+  - the connection resolves in the run's namespace, and the step names it
     in `mcp_servers`. When several steps of that DAG have the step's name,
     each of them names it, and the step gets only the tools and the
     `unattended` names that all of them allow.
@@ -864,7 +869,7 @@ with these differences:
 
 ### Step Forms
 
-- The Tools section lists the project's MCP connections. A pick adds an
+- The Tools section lists the namespace's MCP connections. A pick adds an
   `mcp_servers` entry.
 - The entry shows the catalog's tools with check boxes. Each write tool
   has a toggle "Run without a person", which writes `unattended`.
@@ -954,7 +959,7 @@ A read of it:
 
 ### A Step
 
-The step needs the connection `docs` above in its project. The tools of a
+The step needs the connection `docs` above in its namespace. The tools of a
 static server count as write tools, so a harness step lists the ones it
 calls in `unattended`:
 

@@ -32,9 +32,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 )
 
 const (
@@ -153,9 +153,9 @@ func TestRefreshTokenExpiryFromExchange(t *testing.T) {
 	assert.Equal(t, exchangedAt.Add(time.Minute), status.RefreshTokenExpiresAt)
 }
 
-// A consent names the other connections of its project that hold the
+// A consent names the other connections of its namespace that hold the
 // same account through the same client, whichever app record holds it.
-// One in another project, of another client, of the same client ID on
+// One in another namespace, of another client, of the same client ID on
 // another server, or of another account is not named. A connection whose
 // token state cannot be read is skipped, since the check only warns.
 func TestConsentNamesDuplicates(t *testing.T) {
@@ -182,7 +182,7 @@ func TestConsentNamesDuplicates(t *testing.T) {
 	respelled := appWith("client", strings.Replace(f.provider.server.URL, "http://", "HTTP://", 1)+"/")
 	var broken *connection.Connection
 	for _, other := range []struct {
-		project, name, app, accountID string
+		namespace, name, app, accountID string
 	}{
 		{"ops", "twin", f.conn.App, "sub-1"},
 		{"ops", "copy", sameClient, "sub-1"},
@@ -194,7 +194,7 @@ func TestConsentNamesDuplicates(t *testing.T) {
 		{"dev", "elsewhere", f.conn.App, "sub-1"},
 	} {
 		conn, err := f.store.Create(ctx, &connection.Connection{
-			Workspace: other.project,
+			Workspace: other.namespace,
 			Name:      other.name,
 			Provider:  f.conn.Provider,
 			App:       other.app,
@@ -834,9 +834,9 @@ func newFixture(t *testing.T, opts ...func(*connect.Config)) *fixture {
 	t.Helper()
 	ctx := context.Background()
 	dataDir := t.TempDir()
-	// The projects that hold the tests' connections.
+	// The namespaces that hold the tests' connections.
 	for _, name := range []string{"ops", "dev"} {
-		_, err := projectregistry.New(dataDir).Create(ctx, project.CreateInput{Name: name})
+		_, err := namespaceregistry.New(dataDir).Create(ctx, namespace.CreateInput{Name: name})
 		require.NoError(t, err)
 	}
 	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: dataDir}})

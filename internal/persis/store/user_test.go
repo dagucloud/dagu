@@ -356,13 +356,13 @@ func TestUserPatchPreservesUnspecifiedAuthorization(t *testing.T) {
 	assert.Equal(t, u.PasswordHash, patched.PasswordHash)
 }
 
-// Project grants stay when other authorization fields change.
-func TestUserKeepsProjectGrants(t *testing.T) {
+// Namespace grants stay when other authorization fields change.
+func TestUserKeepsNamespaceGrants(t *testing.T) {
 	ctx := context.Background()
 	s := newUserStore(t)
 	u := newUser("granted")
-	grants := []auth.ProjectGrant{{ProjectID: "project-a", Role: auth.RoleManager}}
-	u.ProjectGrants = grants
+	grants := []auth.NamespaceGrant{{NamespaceID: "namespace-a", Role: auth.RoleManager}}
+	u.NamespaceGrants = grants
 	require.NoError(t, s.Create(ctx, u))
 
 	role := auth.RoleOperator
@@ -370,44 +370,44 @@ func TestUserKeepsProjectGrants(t *testing.T) {
 	require.NoError(t, err)
 	result, err := s.SyncAuthorization(ctx, u.ID, auth.RoleViewer, nil, nil)
 	require.NoError(t, err)
-	assert.Equal(t, grants, result.User.ProjectGrants)
+	assert.Equal(t, grants, result.User.NamespaceGrants)
 
 	got, err := s.GetByID(ctx, u.ID)
 	require.NoError(t, err)
 	assert.Equal(t, auth.RoleViewer, got.Role)
-	assert.Equal(t, grants, got.ProjectGrants)
+	assert.Equal(t, grants, got.NamespaceGrants)
 }
 
-func TestUserSyncAuthorizationSetsProjectGrants(t *testing.T) {
+func TestUserSyncAuthorizationSetsNamespaceGrants(t *testing.T) {
 	ctx := context.Background()
 	s := newUserStore(t)
 	u := newUser("mapped")
 	u.Role = auth.RoleViewer
-	before := []auth.ProjectGrant{{ProjectID: "project-a", Role: auth.RoleManager}}
-	u.ProjectGrants = before
+	before := []auth.NamespaceGrant{{NamespaceID: "namespace-a", Role: auth.RoleManager}}
+	u.NamespaceGrants = before
 	require.NoError(t, s.Create(ctx, u))
 
-	mapped := []auth.ProjectGrant{
-		{ProjectID: "project-b", Role: auth.RoleViewer},
-		{ProjectID: "project-a", Role: auth.RoleOperator},
+	mapped := []auth.NamespaceGrant{
+		{NamespaceID: "namespace-b", Role: auth.RoleViewer},
+		{NamespaceID: "namespace-a", Role: auth.RoleOperator},
 	}
 	result, err := s.SyncAuthorization(ctx, u.ID, auth.RoleViewer, nil, &mapped)
 	require.NoError(t, err)
 	assert.True(t, result.Changed)
-	assert.Equal(t, before, result.PreviousProjectGrants)
-	assert.Equal(t, mapped, result.User.ProjectGrants)
+	assert.Equal(t, before, result.PreviousNamespaceGrants)
+	assert.Equal(t, mapped, result.User.NamespaceGrants)
 
-	reordered := []auth.ProjectGrant{mapped[1], mapped[0]}
+	reordered := []auth.NamespaceGrant{mapped[1], mapped[0]}
 	result, err = s.SyncAuthorization(ctx, u.ID, auth.RoleViewer, nil, &reordered)
 	require.NoError(t, err)
 	assert.False(t, result.Changed, "grants in another order are the same grants")
 
-	result, err = s.SyncAuthorization(ctx, u.ID, auth.RoleViewer, nil, &[]auth.ProjectGrant{})
+	result, err = s.SyncAuthorization(ctx, u.ID, auth.RoleViewer, nil, &[]auth.NamespaceGrant{})
 	require.NoError(t, err)
 	assert.True(t, result.Changed)
 	got, err := s.GetByID(ctx, u.ID)
 	require.NoError(t, err)
-	assert.Empty(t, got.ProjectGrants)
+	assert.Empty(t, got.NamespaceGrants)
 }
 
 func TestUserSyncAuthorizationPreservesAdministrativeFields(t *testing.T) {
@@ -786,4 +786,80 @@ func TestUserTrustedProxyIndexChangesOnlyAfterPersistence(t *testing.T) {
 	got, err := userStore.GetByTrustedProxyIdentity(ctx, user.TrustedProxySource, user.TrustedProxyUser)
 	require.NoError(t, err)
 	assert.Equal(t, user.ID, got.ID)
+}
+
+// writeAfterReadCollection runs onRead once, right after a Get, so a write
+// from another server lands between a store's read and its write.
+type writeAfterReadCollection struct {
+	persis.Collection
+	onRead func()
+}
+
+func (c *writeAfterReadCollection) Get(ctx context.Context, id string) (*persis.Record, error) {
+	rec, err := c.Collection.Get(ctx, id)
+	if hook := c.onRead; hook != nil {
+		c.onRead = nil
+		hook()
+	}
+	return rec, err
+}
+
+// newUserStoresSharingCollection returns two stores over one collection, as
+// two servers sharing a data directory see it, and the first store's
+// collection for injecting a write after its read.
+func newUserStoresSharingCollection(t *testing.T, user *auth.User) (*store.UserStore, *store.UserStore, *writeAfterReadCollection) {
+	t.Helper()
+	backend := testutil.NewMemoryBackend()
+	col := &writeAfterReadCollection{Collection: backend.Collection("users")}
+	first, err := store.NewUserStore(col)
+	require.NoError(t, err)
+	require.NoError(t, first.Create(context.Background(), user))
+	second, err := store.NewUserStore(backend.Collection("users"))
+	require.NoError(t, err)
+	return first, second, col
+}
+
+// A password change keeps a role change that another server writes between
+// the change's read and its write.
+func TestUserPatchKeepsConcurrentChange(t *testing.T) {
+	ctx := context.Background()
+	user := newUser("bob")
+	user.Role = auth.RoleViewer
+	first, second, col := newUserStoresSharingCollection(t, user)
+
+	admin := auth.RoleAdmin
+	col.onRead = func() {
+		_, err := second.Patch(ctx, user.ID, auth.UserPatch{Role: &admin})
+		require.NoError(t, err)
+	}
+	hash := "new-hash"
+	_, err := first.Patch(ctx, user.ID, auth.UserPatch{PasswordHash: &hash})
+	require.NoError(t, err)
+
+	got, err := second.GetByID(ctx, user.ID)
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleAdmin, got.Role)
+	assert.Equal(t, hash, got.PasswordHash)
+}
+
+// An authorization sync keeps a change that another server writes between
+// the sync's read and its write.
+func TestUserSyncAuthorizationKeepsConcurrentChange(t *testing.T) {
+	ctx := context.Background()
+	user := newUser("bob")
+	first, second, col := newUserStoresSharingCollection(t, user)
+
+	hash := "new-hash"
+	col.onRead = func() {
+		_, err := second.Patch(ctx, user.ID, auth.UserPatch{PasswordHash: &hash})
+		require.NoError(t, err)
+	}
+	result, err := first.SyncAuthorization(ctx, user.ID, auth.RoleViewer, nil, nil)
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleAdmin, result.PreviousRole)
+
+	got, err := second.GetByID(ctx, user.ID)
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleViewer, got.Role)
+	assert.Equal(t, hash, got.PasswordHash)
 }

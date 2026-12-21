@@ -336,7 +336,7 @@ func TestServiceTrustUnknownNode(t *testing.T) {
 	t.Parallel()
 
 	results := trust(t, nodeconn.New(newHostKeys(t), newSecrets()), nil, nodeconn.TrustRequest{Node: "web09", Fingerprint: "SHA256:x"})
-	require.ErrorContains(t, results[0].Err, `node "web09" is not in the project's inventories`)
+	require.ErrorContains(t, results[0].Err, `node "web09" is not in the namespace's inventories`)
 }
 
 func newKey(t *testing.T) ssh.PublicKey {

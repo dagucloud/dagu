@@ -32,6 +32,8 @@ message DAGIndexEntry {
   int64 restart_wait_sec = 13;
   // Queue that the DAG sets; empty when it sets none.
   string queue = 14;
+  // True when the DAG sets disabled: true, itself or through a base config.
+  bool disabled = 15;
 }
 
 // DAGRunIndex stores cached summaries for a single day's DAG runs.

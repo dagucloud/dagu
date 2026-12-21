@@ -19,6 +19,8 @@
 //! This module also runs the app: the window, the tray and Settings of
 //! [`crate::tray`], and the startup of [`crate::startup`].
 
+#[cfg(target_os = "macos")]
+pub(crate) mod activation;
 mod downloads;
 mod http;
 #[cfg_attr(unix, path = "os_unix.rs")]
@@ -87,9 +89,9 @@ const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'_')
     .remove(b'~');
 
-/// The project whose runs the app follows (crate::runs). A link names it, so
-/// that the UI opens the run there whichever project the user chose.
-const RUN_PROJECT: &str = "default";
+/// The namespace whose runs the app follows (crate::runs). A link names it,
+/// so that the UI opens the run there whichever namespace the user chose.
+const RUN_NAMESPACE: &str = "default";
 /// The node whose runs the app follows. A run link names it, so that the UI
 /// reads the run there whichever node the user chose.
 const RUN_NODE: &str = "local";
@@ -191,6 +193,7 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             tray::settings::set_schedules_paused,
             tray::settings::save_port,
             tray::settings::save_coordinator,
+            tray::settings::save_open_links_without_asking,
             tray::settings::show_peer_token,
             tray::settings::show_browser_password,
             tray::settings::change_browser_password,
@@ -299,7 +302,7 @@ pub(crate) fn show(app: &AppHandle) {
 /// Dagu, at its approval with approval.
 pub(crate) fn show_run(app: &AppHandle, name: &str, dag_run_id: &str, approval: bool) {
     let mut page = format!(
-        "/dag-runs/{}/{}?project={RUN_PROJECT}&remoteNode={RUN_NODE}",
+        "/dag-runs/{}/{}?namespace={RUN_NAMESPACE}&remoteNode={RUN_NODE}",
         utf8_percent_encode(name, PATH_SEGMENT),
         utf8_percent_encode(dag_run_id, PATH_SEGMENT)
     );
@@ -313,7 +316,7 @@ pub(crate) fn show_run(app: &AppHandle, name: &str, dag_run_id: &str, approval: 
 pub(crate) fn show_activity(app: &AppHandle) {
     // The overview at / opens the tab the user last chose, which may not
     // list runs.
-    show_page(app, &format!("/dashboard?project={RUN_PROJECT}"));
+    show_page(app, &format!("/dashboard?namespace={RUN_NAMESPACE}"));
 }
 
 /// Shows page, a path under the base path of the server, in the window of
@@ -370,9 +373,7 @@ pub(crate) fn present(
     };
     // Restore the Dock, app switcher and menu before requesting focus.
     #[cfg(target_os = "macos")]
-    window
-        .app_handle()
-        .set_activation_policy(tauri::ActivationPolicy::Regular)?;
+    window.run_on_main_thread(activation::regular)?;
     let _ = window.unminimize();
     let _ = window.show();
     let _ = window.set_focus();

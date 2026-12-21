@@ -40,7 +40,7 @@ type startAll struct {
 	server      string
 	coordinator string
 	// home is the Dagu home, and so the data directory, it shares with the
-	// processes that get it. It lies outside the project directory, which
+	// processes that get it. It lies outside the namespace directory, which
 	// is the DAG directory and must not contain state.
 	home string
 }

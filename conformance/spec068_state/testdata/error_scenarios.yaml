@@ -28,7 +28,7 @@ steps:
       key: does-not-exist
       required: true
 
-  - id: custom_scope_missing_namespace
+  - id: custom_scope_missing_store
     action: state.set
     with:
       scope: custom

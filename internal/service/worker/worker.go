@@ -427,7 +427,7 @@ func (w *Worker) cleanupAgentSessions(ctx context.Context) {
 		}
 		completeCtx, completeCancel := context.WithTimeout(ctx, 15*time.Second)
 		_, completeErr := client.CompleteAgentSessionCleanupTo(completeCtx, owner, &coordinatorv1.CompleteAgentSessionCleanupRequest{
-			WorkerId: w.id, JobId: resp.JobId, ClaimToken: resp.ClaimToken, Error: message, Project: resp.Project,
+			WorkerId: w.id, JobId: resp.JobId, ClaimToken: resp.ClaimToken, Error: message, Namespace: resp.Namespace,
 		})
 		completeCancel()
 		if completeErr != nil {
@@ -798,7 +798,7 @@ func (t *trackingHandler) Handle(ctx context.Context, task *coordinatorv1.Task) 
 		ParentDagRunName: task.ParentDagRunName,
 		ParentDagRunId:   task.ParentDagRunId,
 		AttemptKey:       attemptKey,
-		Project:          task.GetProject(),
+		Namespace:        task.GetNamespace(),
 	}
 
 	if task.AttemptKey != "" && owner.Host != "" {
@@ -1090,9 +1090,9 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 		ConnectionTokens:    true,
 		ConnectionConsumers: spec.SupportedConnectionConsumers(),
 		Environment:         coordinator.ProcessEnvironment(),
-		// The worker runs the tasks of every project, and takes tasks
-		// only from coordinators that serve every project.
-		Projects: true,
+		// The worker runs the tasks of every namespace, and takes tasks
+		// only from coordinators that serve every namespace.
+		Namespaces: true,
 	}
 
 	resp, err := w.coordinatorCli.Heartbeat(ctx, req)

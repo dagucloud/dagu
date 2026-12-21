@@ -185,7 +185,7 @@ func (a *API) defaultRunProfileName(ctx context.Context, dagName string) (string
 	return a.defaultRunProfileNameIn(ctx, a.dagSettingsStore, a.profileStore, dagName)
 }
 
-// defaultRunProfileNameIn is defaultRunProfileName for a project's DAG
+// defaultRunProfileNameIn is defaultRunProfileName for a namespace's DAG
 // settings and profiles.
 func (a *API) defaultRunProfileNameIn(
 	ctx context.Context,
@@ -193,7 +193,7 @@ func (a *API) defaultRunProfileNameIn(
 	profiles profilepkg.Store,
 	dagName string,
 ) (string, error) {
-	// The project's default profile applies to every DAG of the project,
+	// The namespace's default profile applies to every DAG of the namespace,
 	// whatever workspace its label names.
 	profileName, err := dagsettings.ResolveProfile(ctx, settings, profiles, dagName)
 	if err != nil {

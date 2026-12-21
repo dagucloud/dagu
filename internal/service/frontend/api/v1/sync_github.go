@@ -17,7 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cloudconn"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 )
 
 // githubReposService is the GitHub preset that git sync's connections use.
@@ -102,7 +102,7 @@ func (a *API) ListSyncGitHubRepositories(ctx context.Context, req api.ListSyncGi
 }
 
 // ConnectSyncGitHubAccount adds an account that Dagu Cloud holds to the
-// project as a GitHub connection, or returns the project's connection to
+// namespace as a GitHub connection, or returns the namespace's connection to
 // it, raising its access to write when asked.
 func (a *API) ConnectSyncGitHubAccount(ctx context.Context, req api.ConnectSyncGitHubAccountRequestObject) (api.ConnectSyncGitHubAccountResponseObject, error) {
 	owner, err := a.githubSyncOwner(ctx)
@@ -166,7 +166,7 @@ func (a *API) ConnectSyncGitHubAccount(ctx context.Context, req api.ConnectSyncG
 }
 
 // checkGitSyncConnection refuses connection authentication of cfg unless
-// it names a GitHub connection of the project, the repository is on
+// it names a GitHub connection of the namespace, the repository is on
 // GitHub, and the connection can push when the sync does.
 func (a *API) checkGitSyncConnection(ctx context.Context, cfg *gitsync.Config) error {
 	// Settings that are off use no connection, so an admin can turn off a
@@ -216,13 +216,13 @@ func (a *API) githubSyncOwner(ctx context.Context) (string, error) {
 }
 
 // gitSyncConnectionOwner returns the owner of the connections that the git
-// sync the API serves authenticates with: the project the API serves, or
-// the default project.
+// sync the API serves authenticates with: the namespace the API serves, or
+// the default namespace.
 func (a *API) gitSyncConnectionOwner() string {
-	if owner := a.connectionProject(); owner != "" {
+	if owner := a.connectionNamespace(); owner != "" {
 		return owner
 	}
-	return project.DefaultName
+	return namespace.DefaultName
 }
 
 // githubAccounts returns the GitHub accounts that Dagu Cloud holds for the
@@ -260,7 +260,7 @@ func reposAccess(conn *connection.Connection) connection.Access {
 }
 
 // githubConnectionName returns github-<login>, with a number added when
-// one of conns, the project's connections, already has the name.
+// one of conns, the namespace's connections, already has the name.
 func githubConnectionName(login string, conns []*connection.Connection) string {
 	taken := make(map[string]bool, len(conns))
 	for _, conn := range conns {

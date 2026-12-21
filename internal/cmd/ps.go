@@ -12,11 +12,11 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/proc"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/spf13/cobra"
 )
 
@@ -33,7 +33,7 @@ Flags:
   -r, --run-id string   Filter by run ID (partial match supported)
   -f, --format string   Output format: table or json (default: table)
 
-Columns: PROJECT, DAG, RUN_ID, ATTEMPT, STARTED, GROUP, FRESH
+Columns: NAMESPACE, DAG, RUN_ID, ATTEMPT, STARTED, GROUP, FRESH
 
 JSON output is a list, empty when nothing is running, so a script can read
 the result without parsing the table.
@@ -100,7 +100,7 @@ func runPs(ctx *Context, args []string) error {
 			if runIDFilter != "" && !strings.Contains(entry.Meta.DAGRunID, runIDFilter) {
 				continue
 			}
-			matched = append(matched, psRow{ProcEntry: entry, project: source.project, library: source.library})
+			matched = append(matched, psRow{ProcEntry: entry, namespace: source.namespace, library: source.library})
 		}
 	}
 
@@ -111,8 +111,8 @@ func runPs(ctx *Context, args []string) error {
 	if len(matched) == 0 {
 		if !ctx.Quiet {
 			message := "No running processes"
-			if namedProject(ctx.Command) != "" {
-				message += " in project " + ctx.project.Name
+			if namedNamespace(ctx.Command) != "" {
+				message += " in namespace " + ctx.namespace.Name
 			}
 			if _, err := fmt.Fprintln(ctx.Command.OutOrStdout(), message); err != nil {
 				return err
@@ -124,46 +124,46 @@ func runPs(ctx *Context, args []string) error {
 	return renderPsTable(ctx.Command.OutOrStdout(), matched)
 }
 
-// psSource is a process store that ps lists, and the project whose runs it
+// psSource is a process store that ps lists, and the namespace whose runs it
 // holds.
 type psSource struct {
-	procs   *persis.ProcRepository
-	project string
+	procs     *persis.ProcRepository
+	namespace string
 	// library reports that the store holds the runs of the library DAGs
-	// that run in project.
+	// that run in namespace.
 	library bool
 }
 
-// psRow is a live process that ps lists, with the project of its run.
+// psRow is a live process that ps lists, with the namespace of its run.
 type psRow struct {
 	proc.ProcEntry
-	project string
-	library bool
+	namespace string
+	library   bool
 }
 
 // psSources returns the process stores that ps lists. ps covers the host:
-// every project and the library DAGs that run in each, unless --project or
-// DAGU_PROJECT names one project. The current
+// every namespace and the library DAGs that run in each, unless --namespace or
+// DAGU_NAMESPACE names one namespace. The current
 // directory does not narrow it. It opens only process stores, so listing
 // runs creates no directory and reads no DAG file.
 func psSources(ctx *Context) ([]psSource, error) {
-	projects := []project.Project{ctx.project}
-	if namedProject(ctx.Command) == "" {
+	namespaces := []namespace.Namespace{ctx.namespace}
+	if namedNamespace(ctx.Command) == "" {
 		var err error
-		if projects, err = projectregistry.New(ctx.Config.Paths.DataDir).List(ctx); err != nil {
-			return nil, fmt.Errorf("failed to list projects: %w", err)
+		if namespaces, err = namespaceregistry.New(ctx.Config.Paths.DataDir).List(ctx); err != nil {
+			return nil, fmt.Errorf("failed to list namespaces: %w", err)
 		}
-		// The first server start registers the default project.
-		if !slices.ContainsFunc(projects, func(p project.Project) bool { return p.Name == project.DefaultName }) {
-			projects = append(projects, defaultProject())
+		// The first server start registers the default namespace.
+		if !slices.ContainsFunc(namespaces, func(p namespace.Namespace) bool { return p.Name == namespace.DefaultName }) {
+			namespaces = append(namespaces, defaultNamespace())
 		}
-		slices.SortStableFunc(projects, func(a, b project.Project) int {
-			return project.CompareNames(a.Name, b.Name)
+		slices.SortStableFunc(namespaces, func(a, b namespace.Namespace) int {
+			return namespace.CompareNames(a.Name, b.Name)
 		})
 	}
 	var sources []psSource
-	for _, p := range projects {
-		paths, err := ctx.Config.ProjectPaths(p.Name)
+	for _, p := range namespaces {
+		paths, err := ctx.Config.NamespacePaths(p.Name)
 		if err != nil {
 			return nil, err
 		}
@@ -172,8 +172,8 @@ func psSources(ctx *Context) ([]psSource, error) {
 			return nil, err
 		}
 		sources = append(sources,
-			psSource{procs: ctx.procRepositoryIn(paths.ProcDir), project: p.Name},
-			psSource{procs: ctx.procRepositoryIn(library.ProcDir), project: p.Name, library: true})
+			psSource{procs: ctx.procRepositoryIn(paths.ProcDir), namespace: p.Name},
+			psSource{procs: ctx.procRepositoryIn(library.ProcDir), namespace: p.Name, library: true})
 	}
 	return sources, nil
 }
@@ -198,10 +198,10 @@ func validatePsFormat(format string) error {
 
 // renderPsJSON writes live DAG processes as a list, which stays empty rather
 // than becoming a message when nothing is running. Each item names the
-// project of its run and marks a library DAG's run.
+// namespace of its run and marks a library DAG's run.
 func renderPsJSON(out io.Writer, entries []psRow) error {
 	type psEntry struct {
-		Project   string `json:"project,omitempty"`
+		Namespace string `json:"namespace,omitempty"`
 		Library   bool   `json:"library,omitempty"`
 		Name      string `json:"name"`
 		DAGRunID  string `json:"dagRunId"`
@@ -213,7 +213,7 @@ func renderPsJSON(out io.Writer, entries []psRow) error {
 	listed := make([]psEntry, 0, len(entries))
 	for _, entry := range entries {
 		item := psEntry{
-			Project:   entry.project,
+			Namespace: entry.namespace,
 			Library:   entry.library,
 			Name:      entry.Meta.Name,
 			DAGRunID:  entry.Meta.DAGRunID,
@@ -231,11 +231,11 @@ func renderPsJSON(out io.Writer, entries []psRow) error {
 	return encoder.Encode(listed)
 }
 
-// renderPsTable writes live DAG processes as a table, with the project of
+// renderPsTable writes live DAG processes as a table, with the namespace of
 // each run, and names a library DAG's run "<DAG> (library)".
 func renderPsTable(out io.Writer, entries []psRow) error {
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(w, "PROJECT\tDAG\tRUN_ID\tATTEMPT\tSTARTED\tGROUP\tFRESH"); err != nil {
+	if _, err := fmt.Fprintln(w, "NAMESPACE\tDAG\tRUN_ID\tATTEMPT\tSTARTED\tGROUP\tFRESH"); err != nil {
 		return err
 	}
 
@@ -256,7 +256,7 @@ func renderPsTable(out io.Writer, entries []psRow) error {
 		if entry.library {
 			name += " (library)"
 		}
-		line := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s", entry.project, name, entry.Meta.DAGRunID, attempt, started, entry.GroupName, fresh)
+		line := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s", entry.namespace, name, entry.Meta.DAGRunID, attempt, started, entry.GroupName, fresh)
 		if _, err := fmt.Fprintln(w, line); err != nil {
 			return err
 		}

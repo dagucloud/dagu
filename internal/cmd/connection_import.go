@@ -154,8 +154,8 @@ func (c *connectionCLI) importConnection(ctx context.Context, req importRequest)
 	}
 	if len(imported.Duplicates) > 0 {
 		owner := "workspace"
-		if c.owner.project != "" {
-			owner = "project"
+		if c.owner.namespace != "" {
+			owner = "namespace"
 		}
 		c.term.printf("Warning: %s in this %s hold the same account through the same client.\n", strings.Join(imported.Duplicates, ", "), owner)
 	}

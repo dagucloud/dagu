@@ -129,10 +129,17 @@ type Node struct {
 	// SkippedByNodeList marks a step with nodes that the run's node list left
 	// with no node. Like SkippedByRetry, it does not block later steps.
 	SkippedByNodeList bool `json:"skippedByNodeList,omitempty"`
+	// NotRoutedBy names the routers that did not route the skipped step
+	// (Spec 040).
+	NotRoutedBy []string `json:"notRoutedBy,omitempty"`
 	// RetryNodeRunsDir is the directory of the node run records whose nodes
 	// a retry of this step with nodes keeps: those of the step's latest
 	// attempt that recorded its nodes (RFC 013 §Retry).
 	RetryNodeRunsDir string `json:"retryNodeRunsDir,omitempty"`
+	// ToolProgress is the live state of the latest tool calls of an
+	// A2A-triggered ACP step. It is cleared when the step ends and is never
+	// restored into a new attempt, whose process holds none of those calls.
+	ToolProgress []ToolProgress `json:"toolProgress,omitempty"`
 	// HumanTaskCompletedBy records who completed this human task.
 	HumanTaskCompletedBy string `json:"humanTaskCompletedBy,omitempty"`
 	// HumanTaskCompletedByID records the subject ID that completed this human task.
@@ -163,6 +170,8 @@ type Node struct {
 	// PushBackPreviousStdout stores the stdout log path from the execution that
 	// was reset by the latest push-back.
 	PushBackPreviousStdout string `json:"pushBackPreviousStdout,omitempty"`
+	// Chat is the state of a chat step between its turns.
+	Chat *NodeChat `json:"chat,omitempty"`
 	// ChatMessages stores the session messages for chat/LLM steps.
 	// This field is populated during execution and synced via status updates
 	// from workers.

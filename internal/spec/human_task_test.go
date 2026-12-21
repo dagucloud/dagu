@@ -455,6 +455,19 @@ steps:
 			message: "does not support approval",
 		},
 		{
+			name: "FailOnHasNoCommand",
+			yaml: `
+steps:
+  - id: review
+    action: human.task
+    fail_on:
+      exit_code: 0
+    with:
+      prompt: Review
+`,
+			message: "does not support fail_on",
+		},
+		{
 			name: "OneOfConstDoesNotMatchType",
 			yaml: `
 steps:

@@ -244,6 +244,8 @@ func quotedParamEnd(s string, p int) (int, bool) {
 	lastEscaped := -1
 	for q := p + 1; q < len(s); q++ {
 		switch {
+		case s[q] == '\\' && q+1 < len(s) && s[q+1] == '\\':
+			q++
 		case s[q] == '\\' && q+1 < len(s) && s[q+1] == '"':
 			q++
 			lastEscaped = q

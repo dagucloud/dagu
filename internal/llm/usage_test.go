@@ -98,6 +98,31 @@ func TestChatStreamRecordsUsage(t *testing.T) {
 	assert.Equal(t, (<-chan StreamEvent)(stream), events, "no sink, no forwarding")
 }
 
+// A stream that fails after the provider reported usage still records it; a
+// failure without usage records nothing.
+func TestChatStreamRecordsFailedUsage(t *testing.T) {
+	t.Parallel()
+
+	usage := Usage{PromptTokens: 8, TotalTokens: 8}
+	sink := &recordingSink{}
+	ctx := WithUsageSink(context.Background(), sink)
+	req := &ChatRequest{Model: "m1", Messages: []Message{{Role: RoleUser, Content: "hi"}}}
+	for _, final := range []StreamEvent{
+		{Done: true, Error: ErrStreamClosed, Usage: &usage},
+		{Done: true, Error: ErrStreamClosed},
+	} {
+		stream := make(chan StreamEvent, 1)
+		stream <- final
+		close(stream)
+		provider := normalizedProvider{Provider: &stubProvider{stream: stream}}
+		events, err := provider.ChatStream(ctx, req)
+		require.NoError(t, err)
+		for range events {
+		}
+	}
+	assert.Equal(t, []UsageRecord{{Provider: "stub", Model: "m1", Usage: usage}}, sink.all())
+}
+
 // A nil sink hides the one an outer context carries.
 func TestWithUsageSinkNilHides(t *testing.T) {
 	t.Parallel()

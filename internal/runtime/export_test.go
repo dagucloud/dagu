@@ -19,8 +19,8 @@ func (r *Runner) SetupChatMessages(ctx context.Context, node *Node) {
 }
 
 // SetupPushBackConversation exports setupPushBackConversation for testing.
-func (r *Runner) SetupPushBackConversation(ctx context.Context, node *Node) {
-	r.setupPushBackConversation(ctx, node)
+func (r *Runner) SetupPushBackConversation(ctx context.Context, node *Node) error {
+	return r.setupPushBackConversation(ctx, node)
 }
 
 // CheckDryRunStep exposes checkDryRunStep for testing.
@@ -46,6 +46,13 @@ func StepSupportsChatMessages(step ir.Step) bool {
 // AppendShellCommandFlag exposes appendShellCommandFlag for testing.
 func AppendShellCommandFlag(shell string, args []string) []string {
 	return appendShellCommandFlag(shell, args)
+}
+
+// SetChat sets the chat state of a chat step for testing.
+func (n *Node) SetChat(chat *ir.NodeChat) {
+	n.Data.mu.Lock()
+	defer n.Data.mu.Unlock()
+	n.inner.State.Chat = chat
 }
 
 // SetApprovalIteration sets the approval iteration count for testing.
