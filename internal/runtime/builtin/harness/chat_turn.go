@@ -127,19 +127,7 @@ func (e *harnessExecutor) startChatTurn(ctx context.Context, cli *agentcli.CLI, 
 	head, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{
 		DAGRun: dagRun, AttemptID: rCtx.AttemptID, Step: e.step.Name,
 		Stale: func(ctx context.Context, active dagrun.ActiveTurn) (bool, error) {
-			// The steps of one DAG that share a conversation are ordered,
-			// and one attempt of a DAG-run runs at a time, so a turn of
-			// this DAG-run that is still active ended with the process
-			// that ran it.
-			if active.DAGRun == dagRun {
-				return true, nil
-			}
-			if rCtx.Attempts == nil {
-				// Without a way to tell, the turn counts as running.
-				return false, nil
-			}
-			alive, err := rCtx.Attempts.AttemptAlive(ctx, root, active.DAGRun, active.AttemptID)
-			return !alive, err
+			return dagrun.StaleTurn(ctx, rCtx.Attempts, root, dagRun, active)
 		},
 	})
 	if err != nil {
