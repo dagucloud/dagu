@@ -84,7 +84,7 @@ function runFileURL(
 
 /** The projects that a 404 of a DAG names as having a DAG of that name. */
 function projectsWithDAG(error: unknown): string[] {
-  const projects = (error as { details?: { projects?: unknown } } | null)
+  const projects = (error as { details?: { namespaces?: unknown } } | null)
     ?.details?.namespaces;
   return Array.isArray(projects)
     ? projects.filter((name): name is string => typeof name === 'string')

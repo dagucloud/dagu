@@ -28,7 +28,7 @@ const readsMissedSlotsOf =
     const { params } = (key[2] ?? {}) as {
       params?: {
         path?: { fileName?: string };
-        query?: { remoteNode?: string; project?: string };
+        query?: { remoteNode?: string; namespace?: string };
       };
     };
     return (
