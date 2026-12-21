@@ -736,3 +736,23 @@ func TestRehearsalStopsAtAWriteOnARefusedPage(t *testing.T) {
 		})
 	}
 }
+
+func TestWriteGateReportsPerForeachItem(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	items := []string{"outer[0]/inner[0]", "outer[1]/inner[0]", ""}
+	for i, item := range items {
+		r := run{artifacts: browserArtifacts(root, "shop", item), writeGate: writegate.ModeRehearse}
+		r.keepWriteGateReport(&i, nil)
+	}
+	for i, item := range items {
+		store := browserArtifacts(root, "shop", item)
+		data, err := os.ReadFile(filepath.Join(store.Dir(), writeGateFile))
+		require.NoError(t, err)
+		var report writeGateReport
+		require.NoError(t, json.Unmarshal(data, &report))
+		require.NotNil(t, report.StoppedAt)
+		assert.Equal(t, i, *report.StoppedAt)
+		assert.Equal(t, store.Dir(), filepath.Join(root, filepath.FromSlash(store.RelPath())))
+	}
+}
