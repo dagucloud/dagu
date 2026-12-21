@@ -250,6 +250,10 @@ Rules:
   of its step, and only for a chat step of its DAG-run: a node of the
   latest status, or a step of the attempt's DAG before the run reports its
   nodes. Any other turn is refused with `PermissionDenied`.
+- Before a turn starts, a run on a worker, a sub DAG-run in the worker's
+  process included, makes sure that the coordinator holds a status of its
+  attempt: until the coordinator accepted one, it pushes the run's status
+  first, and the turn fails when that push fails.
 - While a kept turn streams its files, the coordinator checks the lease
   again every 10 seconds and once more when the stream ends. A lease that
   is no longer fresh ends the call and keeps nothing.

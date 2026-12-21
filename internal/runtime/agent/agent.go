@@ -197,6 +197,9 @@ type Agent struct {
 
 	// finished is true if the dag-run is finished.
 	finished atomic.Bool
+	// statusReported is true once the coordinator accepted a status of the
+	// run's attempt.
+	statusReported atomic.Bool
 	// stoppedByDeadline reports that the run's deadline, before any other
 	// stop, stopped the run.
 	stoppedByDeadline atomic.Bool
@@ -1087,6 +1090,11 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 				// A chat step of an agent CLI then fails its turn.
 				logger.Warn(ctx, "The run keeps no agent conversations", tag.Error(err))
 			}
+		}
+		if conversations != nil && a.statusPusher != nil {
+			conversations = reportedConversations{RunConversations: conversations, report: func(ctx context.Context) error {
+				return a.reportStatusOnce(ctx, attempt)
+			}}
 		}
 		contextOpts = append(contextOpts, runtime.WithConversations(a.conversations, conversations))
 	}
@@ -2393,6 +2401,7 @@ func (a *Agent) writeStatus(ctx context.Context, attempt runstate.Attempt, statu
 			return err
 		}
 		pushed.markPushed(sent)
+		a.statusReported.Store(true)
 		return nil
 	}
 	return a.writeStatusLocally(ctx, attempt, status)
@@ -2409,6 +2418,19 @@ func (a *Agent) recordCurrentStatus(ctx context.Context, attempt runstate.Attemp
 		return status, nil
 	}
 	return status, a.writeStatus(ctx, attempt, status)
+}
+
+// reportStatusOnce pushes the current status of the run unless the
+// coordinator already accepted a status of its attempt. The status pushes
+// of a run go out after its steps move on, and a failed push leaves the
+// run going, so a step that needs the coordinator to know the attempt
+// calls it first.
+func (a *Agent) reportStatusOnce(ctx context.Context, attempt runstate.Attempt) error {
+	if a.statusReported.Load() {
+		return nil
+	}
+	_, err := a.recordCurrentStatus(ctx, attempt)
+	return err
 }
 
 func (a *Agent) pushStatus(ctx context.Context, status ir.DAGRunStatus) error {
