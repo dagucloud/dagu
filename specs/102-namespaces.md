@@ -562,6 +562,7 @@ Rules:
   <name>` deletes one, and `dagu namespace list` lists the registered
   namespaces with each one's display name, DAG directory, and state:
   `active`, `missing`, or `deleting`. See [Lifecycle](#lifecycle).
+  `dagu ns` is the same command.
 - `dagu namespace delete` names what it removes and asks before it removes
   anything. `--yes` deletes without asking. Without a terminal and without
   `--yes`, it fails, says to pass `--yes`, and changes nothing.
