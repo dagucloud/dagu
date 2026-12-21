@@ -73,8 +73,7 @@ func (h *Handler) FetchConversation(req *coordinatorv1.FetchConversationRequest,
 // once the conversation is the one of the turn's step, the step holds a
 // conversation in the turn's DAG-run, and that DAG-run and attempt belong
 // to the caller. The coordinator, not the worker, decides by dagrun.StaleTurn
-// whether an active turn is stale, with the liveness that the runs'
-// statuses and leases tell.
+// whether an active turn is stale.
 func (h *Handler) startTurn(call *conversationCall, start *coordinatorv1.ConversationTurnStart) (dagrun.ConversationHead, error) {
 	dagRun := ir.NewDAGRunRef(start.GetDagRunName(), start.GetDagRunId())
 	step := start.GetStep()
@@ -91,7 +90,7 @@ func (h *Handler) startTurn(call *conversationCall, start *coordinatorv1.Convers
 	if err := checkConversationStep(call.ctx, attempt, runStatus, step); err != nil {
 		return dagrun.ConversationHead{}, err
 	}
-	stale := dagrun.StaleTurn(dagRun, step, h.turnAlive(call))
+	stale := dagrun.StaleTurn(dagRun, step)
 	return call.conv.StartTurn(call.ctx, dagrun.StartTurnRequest{
 		DAGRun:    dagRun,
 		AttemptID: start.GetAttemptId(),
@@ -183,36 +182,6 @@ func (h *Handler) rootRunStatus(ctx context.Context, root, dagRun ir.DAGRunRef) 
 	}
 	runStatus, err := attempt.ReadStatus(ctx)
 	return attempt, runStatus, err
-}
-
-// turnAlive returns the liveness of the active turns of the conversation
-// of call. The attempt of a turn runs while the latest status of its
-// DAG-run names that attempt as running and, when the attempt holds a
-// lease, as a run on a worker does, while that lease is fresh.
-func (h *Handler) turnAlive(call *conversationCall) dagrun.TurnAlive {
-	return func(ctx context.Context, active dagrun.ActiveTurn) (bool, error) {
-		_, runStatus, err := h.rootRunStatus(ctx, call.root, active.DAGRun)
-		switch {
-		case errors.Is(err, dagrun.ErrDAGRunIDNotFound):
-			return false, nil
-		case errors.Is(err, dagrun.ErrNoStatusData):
-			// The attempt has not reported its first status yet.
-			return true, nil
-		case err != nil:
-			return false, err
-		}
-		if runStatus == nil || runStatus.AttemptID != active.AttemptID || runStatus.Status != ir.Running {
-			return false, nil
-		}
-		lease, err := h.dagRunLeaseStore.Get(ctx, runStatus.AttemptKey)
-		if errors.Is(err, dispatch.ErrDAGRunLeaseNotFound) {
-			return true, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		return lease.IsFresh(time.Now().UTC(), h.staleLeaseThreshold), nil
-	}
 }
 
 // sendConversationFile sends file, whose bytes data reads, in chunks.

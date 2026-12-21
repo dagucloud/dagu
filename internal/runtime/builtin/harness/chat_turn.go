@@ -121,7 +121,7 @@ func (e *harnessExecutor) startChatTurn(ctx context.Context, cli *agentcli.CLI, 
 	}
 	head, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{
 		DAGRun: dagRun, AttemptID: rCtx.AttemptID, Step: e.step.Name,
-		Stale: dagrun.StaleTurn(dagRun, e.step.Name, nil),
+		Stale: dagrun.StaleTurn(dagRun, e.step.Name),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("chat: start a turn of the conversation of step %q: %w", e.step.Name, err)

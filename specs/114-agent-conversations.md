@@ -309,9 +309,7 @@ Rules:
   `conversations.max_size` there.
 - The coordinator decides whether the active turn that blocks a start is
   stale, by the rule of a turn on the server's host: a turn that the same
-  step of the same DAG-run left active is stale. Any other active turn is
-  stale once the latest status of its DAG-run no longer names its attempt
-  as running, or the lease of that attempt is no longer fresh.
+  step of the same DAG-run left active is stale.
 - The coordinator accepts a call only from the worker of a DAG-run's
   attempt, with the claim token of its dispatch or the worker's certificate,
   while the attempt's lease is fresh. A call reaches the conversations of
@@ -339,9 +337,7 @@ Rules:
   root DAG-run's folder as a status report does: it lists the DAG's date
   folders, newest first, until one holds the run. A turn makes three or
   four calls. A start, and a keep or release of the active turn, also
-  reads the status of the turn's DAG-run. A start that meets an active
-  turn of another DAG-run or step reads the status and lease of its
-  attempt.
+  reads the status of the turn's DAG-run.
 - A turn on another worker starts from the files of the last kept turn
   alone: edits that an earlier turn made to the workspace of the run do
   not carry over.
