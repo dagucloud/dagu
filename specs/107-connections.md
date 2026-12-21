@@ -1570,9 +1570,9 @@ an event, so a first connect from `pending` sends none.
   app's event goes through the routes of each namespace with a connection on
   the app.
 - The event of a namespace's connection is recorded in that namespace's event
-  store and goes through that namespace's routes alone, never the default
-  namespace's. An app's event and the notification connection's are recorded
-  in the default namespace's store.
+  store and goes through that namespace's routes alone. An app's event and
+  the notification connection's are recorded in the default namespace's
+  store.
 - A channel gets at most one message per event, also when several routes
   reach it. A connection that stays broken while many runs fail sends one
   message per channel.

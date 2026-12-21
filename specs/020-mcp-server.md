@@ -189,9 +189,9 @@ DAGs, runs, and Wiki pages belong to a namespace
   its own namespace.
 - Wiki URIs are `dagu://wiki/{namespace}` for a namespace's page tree and
   `dagu://wiki/{namespace}/{path}` for a page. `dagu://wiki` is the default
-  namespace's page tree. No workspace narrows a namespace's Wiki: a page of a
-  v2 workspace in the default namespace is addressed by its path, such as
-  `ops/runbook`.
+  namespace's page tree. No workspace narrows a namespace's Wiki: the pages
+  of a v2 workspace belong to the namespace that migration made of it, as
+  Spec 102 "Wiki of Migrated Namespaces" states.
 - A resource of a namespace the caller cannot see is not found, as for a
   namespace that does not exist. A resource of a namespace whose stores are not
   open fails as unavailable.

@@ -1194,9 +1194,9 @@ Rules:
 - A wiki link resolves in the page's namespace. Backlinks of a page list only
   pages of its namespace.
 - A user without a role in a namespace gets `404` for its wiki pages.
-- A role in a namespace covers its whole wiki. A page under a v2 workspace's
-  directory of the default namespace's wiki is listed, read, and written by
-  its path, such as `ops/runbook`, without `workspace`.
+- A role in a namespace covers its whole wiki. No request takes
+  `workspace`: the pages of a v2 workspace belong to the namespace that
+  migration made of it.
 - A namespace that migration made reads its wiki from its v2 directory until
   `<namespaces_dir>/<name>/wiki/` exists. See
   [Wiki of Migrated Namespaces](#wiki-of-migrated-namespaces).

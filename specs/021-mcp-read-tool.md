@@ -382,9 +382,9 @@ Rules:
   each result `library`. A cursor continues only the search that made it, as
   Spec 102 "Search" states.
 - No target takes `workspace`, and its error says to name the namespace
-  instead. A page of a v2 workspace in the default namespace is read by its
-  path, such as `ops/runbook`. A namespace owns its connections
-  ([Spec 107](107-connections.md)).
+  instead. The pages of a v2 workspace belong to the namespace that migration
+  made of it, as Spec 102 "Wiki of Migrated Namespaces" states. A namespace
+  owns its connections ([Spec 107](107-connections.md)).
 - A DAG target for a DAG the namespace lacks fails with `resource_not_found`,
   and the message names the namespaces the caller can see that have a DAG of
   that name.

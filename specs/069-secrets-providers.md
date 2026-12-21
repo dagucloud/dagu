@@ -27,8 +27,8 @@ It does not define:
 - The namespace secret registry, its API, or `ref:`-style entries.
 - Live network resolution for `gcp`, `azure`, `alibaba`, `kubernetes`, or
   `vault`. Each of these providers only accepts a server address or
-  credential file through `options.*` or the namespace's configuration,
-  neither of which a DAG's `secrets:` field can set dynamically (`key` and
+  credential file through `options.*` or Dagu's configuration, neither of
+  which a DAG's `secrets:` field can set dynamically (`key` and
   `options` values are used literally and are not expanded like `with:` or
   `env:` values). `vault` also falls back to the standard `VAULT_ADDR`,
   `VAULT_TOKEN`, and other `VAULT_*` variables when its Dagu settings are
