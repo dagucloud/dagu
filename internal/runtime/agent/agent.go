@@ -2387,7 +2387,7 @@ func appendDAGRunError(current string, err error) string {
 // Otherwise, it writes to local storage via the run-state attempt.
 func (a *Agent) writeStatus(ctx context.Context, attempt runstate.Attempt, status ir.DAGRunStatus) error {
 	if a.statusPusher != nil {
-		return a.pushStatus(ctx, status)
+		return a.pushStatus(ctx, withChatMessages(ctx, attempt, status))
 	}
 	return a.writeStatusLocally(ctx, attempt, status)
 }
@@ -3420,7 +3420,7 @@ func (a *Agent) setupAttempt(ctx context.Context) (runstate.Attempt, error) {
 		RootDAGRun: a.rootDAGRun,
 	}
 	if a.runStateStore == nil {
-		return runstate.NewNoopAttempt(req), nil
+		return newPushedAttempt(runstate.NewNoopAttempt(req), a.retryTarget), nil
 	}
 	attempt, err := a.runStateStore.BeginAttempt(ctx, req)
 	if err != nil {

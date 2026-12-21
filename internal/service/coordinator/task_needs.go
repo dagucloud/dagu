@@ -63,11 +63,11 @@ func loadNeedsDAG(ctx context.Context, task *coordinatorv1.Task) (*ir.DAG, error
 }
 
 // apply records the needs on task, where a claim reads them. The consumers
-// of agent.run alone need no connection token.
+// of agent.run and of chat steps alone need no connection token.
 func (n taskNeeds) apply(task *coordinatorv1.Task) {
 	task.ConnectionConsumers = n.connectionConsumers
 	task.NeedsConnectionTokens = slices.ContainsFunc(n.connectionConsumers, func(consumer string) bool {
-		return !spec.IsAgentRunConsumer(consumer)
+		return !spec.IsAgentRunConsumer(consumer) && consumer != spec.ConnectionConsumerChat
 	})
 }
 

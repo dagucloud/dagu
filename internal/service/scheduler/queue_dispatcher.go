@@ -319,6 +319,20 @@ var (
 			message:       ir.NoAgentRunWorkerReadyMessage,
 		},
 	}
+	noChatWorkerConditionDefs = []queuedConditionDef{
+		{
+			conditionType: dagRunConditionRunnable,
+			status:        dagRunConditionStatusFalse,
+			reason:        queuedConditionReasonNoMatchingWorker,
+			message:       ir.NoChatWorkerRunnableMessage,
+		},
+		{
+			conditionType: dagRunConditionWorkerReady,
+			status:        dagRunConditionStatusFalse,
+			reason:        queuedConditionReasonNoMatchingWorker,
+			message:       ir.NoChatWorkerReadyMessage,
+		},
+	}
 	noNamespaceWorkerConditionDefs = []queuedConditionDef{
 		{
 			conditionType: dagRunConditionRunnable,
@@ -1761,13 +1775,16 @@ func workerAvailableInSnapshot(
 ) (bool, []queuedConditionDef) {
 	targetWorkerID := ir.RetryAgentOwnerWorkerID(status, "", false)
 	consumers := spec.ConnectionConsumers(dag)
-	// The consumers other than agent.run tell a worker that lacks only
-	// agent.run from one that lacks more.
+	// The consumers other than chat steps, and those other than agent.run,
+	// tell a worker that lacks only one of them from one that lacks more.
+	withoutChat := slices.DeleteFunc(slices.Clone(consumers), func(consumer string) bool {
+		return consumer == spec.ConnectionConsumerChat
+	})
 	others := slices.DeleteFunc(slices.Clone(consumers), func(consumer string) bool {
 		return spec.IsAgentRunConsumer(consumer)
 	})
 	healthyWorkers := 0
-	tooOld, withoutAgentRun, withoutNamespaces := false, false, false
+	tooOld, withoutChatSteps, withoutAgentRun, withoutNamespaces := false, false, false, false
 	for _, record := range records {
 		if !dispatch.WorkerHeartbeatFresh(record, now, staleThreshold) {
 			continue
@@ -1780,9 +1797,12 @@ func workerAvailableInSnapshot(
 		// it, and only one with namespaces runs another namespace's run, as only
 		// such a worker claims it.
 		if !dispatch.RunsConnectionConsumers(record.ConnectionConsumers, consumers) {
-			if dispatch.RunsConnectionConsumers(record.ConnectionConsumers, others) {
+			switch {
+			case dispatch.RunsConnectionConsumers(record.ConnectionConsumers, withoutChat):
+				withoutChatSteps = true
+			case dispatch.RunsConnectionConsumers(record.ConnectionConsumers, others):
 				withoutAgentRun = true
-			} else {
+			default:
 				tooOld = true
 			}
 			continue
@@ -1796,6 +1816,8 @@ func workerAvailableInSnapshot(
 	switch {
 	case withoutNamespaces:
 		return false, noNamespaceWorkerConditionDefs
+	case withoutChatSteps:
+		return false, noChatWorkerConditionDefs
 	case withoutAgentRun:
 		return false, noAgentRunWorkerConditionDefs
 	case tooOld:
@@ -1829,6 +1851,9 @@ func queuedDispatchCondition(err error) []queuedConditionDef {
 	}
 	if isNoAgentRunWorker(err) {
 		return noAgentRunWorkerConditionDefs
+	}
+	if isNoChatWorker(err) {
+		return noChatWorkerConditionDefs
 	}
 	if isNoMatchingWorker(err) {
 		return noMatchingWorkerConditionDefs
@@ -1866,6 +1891,12 @@ func isNoConnectionWorker(err error) bool {
 // agent.run step when no matching worker runs agent.run.
 func isNoAgentRunWorker(err error) bool {
 	return strings.Contains(errorMessage(err), "no worker runs agent.run")
+}
+
+// isNoChatWorker reports the coordinator's refusal of a DAG with a chat step
+// when no matching worker runs chat steps.
+func isNoChatWorker(err error) bool {
+	return strings.Contains(errorMessage(err), "no worker runs chat steps")
 }
 
 func isNoAvailableWorker(err error) bool {
@@ -1935,7 +1966,7 @@ func isWorkerNodeUnreachable(err error) bool {
 	message := errorMessage(err)
 	return strings.Contains(message, `worker node "`) &&
 		(strings.Contains(message, `" is offline`) || strings.Contains(message, `" is being removed`) ||
-			isNoNamespaceWorker(err) || isNoAgentRunWorker(err))
+			isNoNamespaceWorker(err) || isNoAgentRunWorker(err) || isNoChatWorker(err))
 }
 
 func errorMessage(err error) string {

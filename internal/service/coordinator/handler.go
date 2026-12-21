@@ -134,6 +134,7 @@ var (
 	errNoConnectionWorkers          = fmt.Errorf("%w: the DAG declares connections, which no matching worker supports; upgrade the matching workers", errNoMatchingWorkers)
 	errNoNamespaceWorkers           = fmt.Errorf("%w: the run belongs to another namespace than the default one, and no matching worker has namespaces on", errNoMatchingWorkers)
 	errNoAgentRunWorkers            = noMatchError("no worker runs agent.run: upgrade the matching workers")
+	errNoChatWorkers                = noMatchError("no worker runs chat steps: upgrade the matching workers")
 	errRunHeartbeatRepairSkipped    = errors.New("run heartbeat repair skipped")
 	errManualActionCheckpointChange = errors.New("completed manual action checkpoint changed")
 )
@@ -807,6 +808,12 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 		} else {
 			h.ensureTaskAttemptMetadata(req.Task)
 		}
+		if prepared != nil {
+			if err := withChatStepMessages(ctx, prepared.attempt, req.Task); err != nil {
+				h.markPreparedAttemptDispatchFailed(ctx, req.Task, prepared, err)
+				return nil, status.Error(codes.Internal, err.Error())
+			}
+		}
 
 		if err := h.dispatchToWaitingPoller(ctx, req.Task); err != nil {
 			h.markPreparedAttemptDispatchFailed(ctx, req.Task, prepared, err)
@@ -867,7 +874,7 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 	}
 	if shortfall != nil && req.Task.BoundNode != "" {
 		if errors.Is(shortfall, errNoConnectionWorkers) || errors.Is(shortfall, errNoAgentRunWorkers) ||
-			errors.Is(shortfall, errNoNamespaceWorkers) {
+			errors.Is(shortfall, errNoChatWorkers) || errors.Is(shortfall, errNoNamespaceWorkers) {
 			return nil, status.Errorf(codes.FailedPrecondition, "worker node %q: %v", req.Task.BoundNode, shortfall)
 		}
 		return nil, status.Errorf(codes.FailedPrecondition, "worker node %q is offline", req.Task.BoundNode)
@@ -892,6 +899,14 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 			tag.AttemptKey(req.Task.AttemptKey),
 		)
 		return &coordinatorv1.DispatchResponse{}, nil
+	}
+	if prepared != nil {
+		err = withChatStepMessages(ctx, prepared.attempt, req.Task)
+	}
+	if err != nil {
+		h.markPreparedAttemptDispatchFailed(ctx, req.Task, prepared, err)
+		h.releaseAdmissionToken(ctx, admissionToken)
+		return nil, status.Error(codes.Internal, err.Error())
 	}
 	dispatchTask, err := convert.ProtoToDispatchTask(req.Task)
 	if err != nil {
@@ -1997,6 +2012,7 @@ func (h *Handler) markPreparedAttemptDispatchFailed(ctx context.Context, task *c
 // none carries the task's selector or target, errNoConnectionWorkers when
 // none of those runs every connection consumer that needs reports the task
 // uses, errNoAgentRunWorkers when agent.run is the only consumer they lack,
+// errNoChatWorkers when chat steps are,
 // errNoNamespaceWorkers when none of those runs another namespace's task
 // and the task is one, nil when one can take it. needs is called only once
 // the first two pass, so a dispatch they refuse loads no definition.
@@ -2018,9 +2034,16 @@ func workerShortfall(healthyWorkers []dispatch.WorkerHeartbeatRecord, task *coor
 }
 
 // connectionShortfall tells why no worker of workers that carries selector
-// and targetWorkerID runs each of consumers: errNoAgentRunWorkers when one
-// runs each of them but agent.run, errNoConnectionWorkers otherwise.
+// and targetWorkerID runs each of consumers: errNoChatWorkers when one runs
+// each of them but chat steps, errNoAgentRunWorkers when one runs each of
+// them but agent.run, errNoConnectionWorkers otherwise.
 func connectionShortfall(workers []dispatch.WorkerHeartbeatRecord, selector map[string]string, targetWorkerID string, consumers []string) error {
+	withoutChat := slices.DeleteFunc(slices.Clone(consumers), func(consumer string) bool {
+		return consumer == spec.ConnectionConsumerChat
+	})
+	if len(withoutChat) < len(consumers) && anyWorkerMatches(workers, selector, targetWorkerID, taskNeeds{connectionConsumers: withoutChat}) {
+		return errNoChatWorkers
+	}
 	others := slices.DeleteFunc(slices.Clone(consumers), func(consumer string) bool {
 		return spec.IsAgentRunConsumer(consumer)
 	})
@@ -2077,6 +2100,8 @@ func (h *Handler) markPreparedAttemptHeld(ctx context.Context, task *coordinator
 		conditions = ir.NoConnectionWorkerConditions(now)
 	case errors.Is(shortfall, errNoAgentRunWorkers):
 		conditions = ir.NoAgentRunWorkerConditions(now)
+	case errors.Is(shortfall, errNoChatWorkers):
+		conditions = ir.NoChatWorkerConditions(now)
 	case errors.Is(shortfall, errNoAvailableWorkers):
 		conditions = ir.NoAvailableWorkerConditions(now)
 	default:
@@ -2290,12 +2315,14 @@ func (h *Handler) writeHeldAttemptStatus(ctx context.Context, dagRunID string, a
 
 // heldDispatchError is the run error for a held dispatch no worker took. A
 // run with an agent.run step whose matching workers lack only agent.run gets
-// the error of Spec 091. A run outside the default namespace's own DAGs whose
-// matching workers all lack namespaces is told so.
+// the error of Spec 091, and one with a chat step whose matching workers
+// lack only chat steps that of Spec 114. A run outside the default
+// namespace's own DAGs whose matching workers all lack namespaces is told so.
 // None names a worker, since the run's readers need not see the worker list.
 func (h *Handler) heldDispatchError(ctx context.Context, task *dispatch.DispatchTask) string {
 	if task.Namespace != (dispatch.NamespaceScope{}) ||
-		slices.ContainsFunc(task.ConnectionConsumers, spec.IsAgentRunConsumer) {
+		slices.ContainsFunc(task.ConnectionConsumers, spec.IsAgentRunConsumer) ||
+		slices.Contains(task.ConnectionConsumers, spec.ConnectionConsumerChat) {
 		workers, err := h.listHealthyWorkers(ctx)
 		current := &coordinatorv1.Task{WorkerSelector: task.WorkerSelector, TargetWorkerId: task.TargetWorkerID, Namespace: convert.NamespaceScopeToProto(task.Namespace)}
 		needs := func() taskNeeds { return taskNeeds{connectionConsumers: task.ConnectionConsumers} }
@@ -2303,6 +2330,8 @@ func (h *Handler) heldDispatchError(ctx context.Context, task *dispatch.Dispatch
 			switch shortfall := workerShortfall(workers, current, needs); {
 			case errors.Is(shortfall, errNoAgentRunWorkers):
 				return errNoAgentRunWorkers.Error()
+			case errors.Is(shortfall, errNoChatWorkers):
+				return errNoChatWorkers.Error()
 			case errors.Is(shortfall, errNoNamespaceWorkers):
 				return heldDispatchFailure(task, h.workerWaitTimeout) +
 					"; the run needs a worker that supports namespaces, and the matching workers do not: upgrade them"
@@ -3353,6 +3382,7 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	if len(dagRunStatus.Labels) == 0 {
 		dagRunStatus.Labels = splitTaskLabels(req.Labels)
 	}
+	chatSteps := takeChatStepMessages(dagRunStatus)
 	var activeLease *dispatch.DAGRunLease
 	leaseMissing := false
 	if h.dagRunLeaseStore != nil {
@@ -3407,7 +3437,7 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 				return nil, status.Error(codes.Internal, "failed to write status: "+err.Error())
 			}
 
-			h.persistChatMessages(ctx, bootstrappedAttempt, dagRunStatus)
+			h.persistChatMessages(ctx, bootstrappedAttempt, dagRunStatus, chatSteps)
 
 			h.syncReportedStatus(ctx, h.attemptOwnership(), req.WorkerId, dagRunStatus, bootstrappedAttempt.ID())
 			h.closeCachedInactiveAttempt(ctx, dagRunStatus, bootstrappedAttempt)
@@ -3541,7 +3571,7 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	}
 
 	// Persist chat messages for each node.
-	h.persistChatMessages(ctx, attempt, dagRunStatus)
+	h.persistChatMessages(ctx, attempt, dagRunStatus, chatSteps)
 
 	h.syncReportedStatus(ctx, ownership, req.WorkerId, dagRunStatus, attempt.ID())
 	h.closeCachedInactiveAttempt(ctx, dagRunStatus, attempt)
@@ -3948,9 +3978,18 @@ func artifactRunTime(status *ir.DAGRunStatus) time.Time {
 	return time.Now()
 }
 
-// persistChatMessages writes chat messages from status to the attempt.
+// persistChatMessages writes chat messages from status, and those of the
+// chat steps in chatSteps, to the attempt.
 // Errors are logged but don't fail the status update since messages are auxiliary data.
-func (h *Handler) persistChatMessages(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) {
+func (h *Handler) persistChatMessages(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus, chatSteps map[string][]ir.LLMMessage) {
+	write := func(stepName string, messages []ir.LLMMessage) {
+		if err := attempt.WriteStepMessages(ctx, stepName, messages); err != nil {
+			logger.Warn(ctx, "Failed to persist chat messages",
+				tag.Step(stepName),
+				tag.Error(err),
+			)
+		}
+	}
 	// Helper to persist messages for a single node
 	persistNode := func(node *ir.Node, fallbackName string) {
 		if node == nil || len(node.ChatMessages) == 0 {
@@ -3961,12 +4000,10 @@ func (h *Handler) persistChatMessages(ctx context.Context, attempt dagrun.Attemp
 		if stepName == "" {
 			stepName = fallbackName
 		}
-		if err := attempt.WriteStepMessages(ctx, stepName, node.ChatMessages); err != nil {
-			logger.Warn(ctx, "Failed to persist chat messages",
-				tag.Step(stepName),
-				tag.Error(err),
-			)
-		}
+		write(stepName, node.ChatMessages)
+	}
+	for stepName, messages := range chatSteps {
+		write(stepName, messages)
 	}
 
 	// Persist messages for regular nodes
@@ -3981,6 +4018,50 @@ func (h *Handler) persistChatMessages(ctx context.Context, attempt dagrun.Attemp
 	persistNode(status.OnFailure, "on_failure")
 	persistNode(status.OnAbort, "on_abort")
 	persistNode(status.OnWait, "on_wait")
+}
+
+// takeChatStepMessages removes from status the messages of each chat step
+// and returns them by step. A worker sends them with the status of a step
+// that waits after its turn; the run's messages store keeps them, and a
+// status record leaves them out, as on the server's host.
+func takeChatStepMessages(status *ir.DAGRunStatus) map[string][]ir.LLMMessage {
+	var taken map[string][]ir.LLMMessage
+	for _, node := range status.Nodes {
+		if node == nil || !node.Step.Chat || len(node.ChatMessages) == 0 {
+			continue
+		}
+		if taken == nil {
+			taken = make(map[string][]ir.LLMMessage)
+		}
+		taken[node.Step.Name] = node.ChatMessages
+		node.ChatMessages = nil
+	}
+	return taken
+}
+
+// withChatStepMessages puts in the status of the run that task retries the
+// messages of each of its chat steps from the run's messages store, which
+// attempt reads. A worker keeps no messages between turns, and a status
+// record leaves them out, so the next turn gets them this way.
+func withChatStepMessages(ctx context.Context, attempt dagrun.Attempt, task *coordinatorv1.Task) error {
+	if attempt == nil || task.Operation != coordinatorv1.Operation_OPERATION_RETRY || task.PreviousStatus == nil ||
+		!slices.Contains(task.ConnectionConsumers, spec.ConnectionConsumerChat) {
+		return nil
+	}
+	previous, err := convert.ProtoToDAGRunStatus(task.PreviousStatus)
+	if err != nil || previous == nil {
+		return err
+	}
+	for _, node := range previous.Nodes {
+		if node == nil || !node.Step.Chat {
+			continue
+		}
+		if node.ChatMessages, err = attempt.ReadStepMessages(ctx, node.Step.Name); err != nil {
+			return fmt.Errorf("read the messages of chat step %q: %w", node.Step.Name, err)
+		}
+	}
+	task.PreviousStatus, err = convert.DAGRunStatusToProto(previous)
+	return err
 }
 
 func (h *Handler) getOrOpenRootLocked(ctx context.Context, dagName, dagRunID string) (dagrun.Attempt, error) {

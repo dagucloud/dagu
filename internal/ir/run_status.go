@@ -140,6 +140,25 @@ func NoAgentRunWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 	}
 }
 
+// NoChatWorkerConditions are the conditions a run of a DAG with a chat step
+// waits under when its matching workers run every other consumer of the DAG
+// but not chat steps, as a worker of an older release does. The scheduler's
+// queue and the coordinator write the same pair.
+func NoChatWorkerConditions(checkedAt time.Time) []DAGRunCondition {
+	return []DAGRunCondition{
+		NewDAGRunCondition(DAGRunConditionRunnable, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoChatWorkerRunnableMessage, checkedAt),
+		NewDAGRunCondition(DAGRunConditionWorkerReady, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoChatWorkerReadyMessage, checkedAt),
+	}
+}
+
+// Messages of NoChatWorkerConditions.
+const (
+	NoChatWorkerRunnableMessage = "The DAG-run cannot start because it has a chat step, and no healthy matching worker runs chat steps. Upgrade the matching workers."
+	NoChatWorkerReadyMessage    = "No healthy matching worker runs chat steps. Upgrade the matching workers."
+)
+
 // Messages of NoAgentRunWorkerConditions.
 const (
 	NoAgentRunWorkerRunnableMessage = "The DAG-run cannot start because it has an agent.run step, and no healthy matching worker runs agent.run. Upgrade the matching workers."
