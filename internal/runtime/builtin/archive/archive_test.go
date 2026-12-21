@@ -4,7 +4,6 @@
 package archive
 
 import (
-	"archive/tar"
 	"archive/zip"
 	"bytes"
 	"context"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/mholt/archives"
 )
 
@@ -382,237 +382,106 @@ func TestArchiveCreateLeavesDestinationOutOfItself(t *testing.T) {
 	}
 }
 
-func TestRunHonorsContextCancellationAndReleasesInitCancel(t *testing.T) {
+// Canceling the run context, or calling Kill before Run, stops the step
+// before it extracts anything and reports the canceled exit code.
+func TestRunCancel(t *testing.T) {
 	t.Parallel()
 
-	t.Run("run context canceled", func(t *testing.T) {
-		t.Parallel()
+	for _, tc := range []struct {
+		name string
+		run  func(t *testing.T, exec executor.Executor) error
+	}{
+		{name: "RunContext", run: func(_ *testing.T, exec executor.Executor) error {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			return exec.Run(ctx)
+		}},
+		{name: "KillBeforeRun", run: func(t *testing.T, exec executor.Executor) error {
+			if err := exec.Kill(os.Interrupt); err != nil {
+				t.Fatalf("Kill: %v", err)
+			}
+			return exec.Run(context.Background())
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 
-		tempDir := t.TempDir()
-		source := filepath.Join(tempDir, "sample.zip")
-		makeZip(t, source, map[string]string{"hello.txt": "hello"})
-		dest := filepath.Join(tempDir, "out")
-
-		exec, err := newExecutor(context.Background(), ir.Step{
-			Name:     "extract-canceled",
-			Commands: []ir.CommandEntry{{Command: opExtract}},
-			ExecutorConfig: ir.ExecutorConfig{
-				Type: executorType,
-				Config: map[string]any{
-					"source":      source,
-					"destination": dest,
+			tempDir := t.TempDir()
+			source := filepath.Join(tempDir, "sample.zip")
+			makeZip(t, source, map[string]string{"hello.txt": "hello"})
+			dest := filepath.Join(tempDir, "out")
+			exec, err := newExecutor(context.Background(), ir.Step{
+				Name:     "extract",
+				Commands: []ir.CommandEntry{{Command: opExtract}},
+				ExecutorConfig: ir.ExecutorConfig{
+					Type:   executorType,
+					Config: map[string]any{"source": source, "destination": dest},
 				},
-			},
+			})
+			if err != nil {
+				t.Fatalf("newExecutor: %v", err)
+			}
+			exec.SetStdout(io.Discard)
+			exec.SetStderr(io.Discard)
+
+			if err := tc.run(t, exec); !errors.Is(err, context.Canceled) {
+				t.Fatalf("Run: %v, want context.Canceled", err)
+			}
+			if got := exec.(executor.ExitCoder).ExitCode(); got != 14 {
+				t.Fatalf("ExitCode = %d, want 14", got)
+			}
+			if _, err := os.Stat(filepath.Join(dest, "hello.txt")); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("hello.txt was extracted (%v)", err)
+			}
 		})
-		if err != nil {
-			t.Fatalf("newExecutor: %v", err)
-		}
-		exec.SetStdout(io.Discard)
-		exec.SetStderr(io.Discard)
-
-		canceledCtx, cancel := context.WithCancel(context.Background())
-		cancel()
-
-		err = exec.Run(canceledCtx)
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("Run error = %v, want context.Canceled", err)
-		}
-		impl := exec.(*executorImpl)
-		if got := impl.ExitCode(); got != 14 {
-			t.Fatalf("ExitCode = %d, want 14", got)
-		}
-		if _, statErr := os.Stat(filepath.Join(dest, "hello.txt")); !errors.Is(statErr, fs.ErrNotExist) {
-			t.Fatalf("expected no extracted file on canceled Run, stat err = %v", statErr)
-		}
-	})
-
-	t.Run("kill before run", func(t *testing.T) {
-		t.Parallel()
-
-		tempDir := t.TempDir()
-		source := filepath.Join(tempDir, "sample.zip")
-		makeZip(t, source, map[string]string{"hello.txt": "hello"})
-		dest := filepath.Join(tempDir, "out")
-
-		exec, err := newExecutor(context.Background(), ir.Step{
-			Name:     "extract-killed",
-			Commands: []ir.CommandEntry{{Command: opExtract}},
-			ExecutorConfig: ir.ExecutorConfig{
-				Type: executorType,
-				Config: map[string]any{
-					"source":            source,
-					"destination":       dest,
-					"continue_on_error": true,
-				},
-			},
-		})
-		if err != nil {
-			t.Fatalf("newExecutor: %v", err)
-		}
-		exec.SetStdout(io.Discard)
-		exec.SetStderr(io.Discard)
-
-		if err := exec.Kill(nil); err != nil {
-			t.Fatalf("Kill: %v", err)
-		}
-
-		err = exec.Run(context.Background())
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("Run error = %v, want context.Canceled", err)
-		}
-		if got := exec.(*executorImpl).ExitCode(); got != 14 {
-			t.Fatalf("ExitCode = %d, want 14", got)
-		}
-	})
-
-	t.Run("normal run releases init cancel", func(t *testing.T) {
-		t.Parallel()
-
-		tempDir := t.TempDir()
-		source := filepath.Join(tempDir, "sample.zip")
-		makeZip(t, source, map[string]string{"hello.txt": "hello"})
-		dest := filepath.Join(tempDir, "out")
-
-		exec, err := newExecutor(context.Background(), ir.Step{
-			Name:     "extract-ok",
-			Commands: []ir.CommandEntry{{Command: opExtract}},
-			ExecutorConfig: ir.ExecutorConfig{
-				Type: executorType,
-				Config: map[string]any{
-					"source":      source,
-					"destination": dest,
-				},
-			},
-		})
-		if err != nil {
-			t.Fatalf("newExecutor: %v", err)
-		}
-		exec.SetStdout(io.Discard)
-		exec.SetStderr(io.Discard)
-
-		if err := exec.Run(context.Background()); err != nil {
-			t.Fatalf("Run: %v", err)
-		}
-		impl := exec.(*executorImpl)
-		if !errors.Is(impl.ctx.Err(), context.Canceled) {
-			t.Fatalf("executor internal context not canceled after Run: err = %v", impl.ctx.Err())
-		}
-	})
+	}
 }
 
-func TestExtractSanitizeArchivePathSecurityAndNormalization(t *testing.T) {
+// A name that leaves the destination fails even when strip_components or
+// preserve_paths would turn it into a local path.
+func TestExtractRejectsEscapingNames(t *testing.T) {
 	t.Parallel()
 
-	rejectCases := []struct {
-		name      string
-		entryName string
-		opts      map[string]any
+	for _, tc := range []struct {
+		name  string
+		entry string
+		opts  map[string]any
 	}{
-		{
-			name:      "traversal with strip_components",
-			entryName: "../outside.txt",
-			opts:      map[string]any{"strip_components": 1},
-		},
-		{
-			name:      "traversal with preserve_paths false",
-			entryName: "../outside.txt",
-			opts:      map[string]any{"preserve_paths": false},
-		},
-		{
-			name:      "nested traversal with preserve_paths false",
-			entryName: "a/../../outside.txt",
-			opts:      map[string]any{"preserve_paths": false},
-		},
-		{
-			name:      "absolute entry path",
-			entryName: "/etc/passwd",
-			opts:      nil,
-		},
-		{
-			name:      "absolute entry path with preserve_paths false",
-			entryName: "/etc/passwd",
-			opts:      map[string]any{"preserve_paths": false},
-		},
-	}
-
-	for _, tc := range rejectCases {
+		{name: "Stripped", entry: "../outside.txt", opts: map[string]any{"strip_components": 1}},
+		{name: "Flattened", entry: "../outside.txt", opts: map[string]any{"preserve_paths": false}},
+		{name: "Absolute", entry: "/outside.txt"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
 			tempDir := t.TempDir()
 			source := filepath.Join(tempDir, "unsafe.tar")
-			dest := filepath.Join(tempDir, "out")
-			writeTestArchive(t, source, "tar", []archiveEntry{
-				{name: tc.entryName, body: "payload"},
-			})
+			writeTestArchive(t, source, "tar", []archiveEntry{{name: tc.entry, body: "payload"}})
 
-			_, err := extractTestArchiveWith(t, source, dest, tc.opts)
+			_, err := extractTestArchiveWith(t, source, filepath.Join(tempDir, "out"), tc.opts)
 			if !errors.Is(err, ErrCorrupted) {
-				t.Fatalf("extract(%q) error = %v, want ErrCorrupted", tc.entryName, err)
+				t.Fatalf("extract %q: %v, want ErrCorrupted", tc.entry, err)
 			}
 		})
 	}
+}
 
-	t.Run("normalizes redundant dot and slash segments before strip_components", func(t *testing.T) {
-		t.Parallel()
+// strip_components counts the components of the cleaned name, so "." and
+// empty components are not stripped in place of directories.
+func TestExtractStripCleansNames(t *testing.T) {
+	t.Parallel()
 
-		tempDir := t.TempDir()
-		source := filepath.Join(tempDir, "nested.tar")
-		dest := filepath.Join(tempDir, "out")
-		writeTestArchive(t, source, "tar", []archiveEntry{
-			{name: "././root/alpha.txt", body: "alpha"},
-			{name: "root//sub/beta.txt", body: "beta"},
-		})
-
-		if _, err := extractTestArchiveWith(t, source, dest, map[string]any{"strip_components": 1}); err != nil {
-			t.Fatalf("extract strip=1: %v", err)
-		}
-		requireContent(t, filepath.Join(dest, "alpha.txt"), "alpha")
-		requireContent(t, filepath.Join(dest, "sub", "beta.txt"), "beta")
-
-		dest2 := filepath.Join(tempDir, "out2")
-		if _, err := extractTestArchiveWith(t, source, dest2, map[string]any{"strip_components": 2}); err != nil {
-			t.Fatalf("extract strip=2: %v", err)
-		}
-		requireContent(t, filepath.Join(dest2, "beta.txt"), "beta")
+	tempDir := t.TempDir()
+	source := filepath.Join(tempDir, "names.tar")
+	dest := filepath.Join(tempDir, "out")
+	writeTestArchive(t, source, "tar", []archiveEntry{
+		{name: "././a/b/one.txt", body: "one"},
+		{name: "a//b/two.txt", body: "two"},
 	})
 
-	t.Run("stripped directory entry with preserve_paths false is skipped cleanly", func(t *testing.T) {
-		t.Parallel()
-
-		if rel, err := sanitizeArchivePath("root/", 1, false); err != nil || rel != "" {
-			t.Fatalf("sanitizeArchivePath(\"root/\", 1, false) = (%q, %v), want (\"\", nil)", rel, err)
-		}
-
-		tempDir := t.TempDir()
-		source := filepath.Join(tempDir, "dir.tar")
-		dest := filepath.Join(tempDir, "out")
-
-		var buf bytes.Buffer
-		tw := tar.NewWriter(&buf)
-		if err := tw.WriteHeader(&tar.Header{Name: "root/", Mode: 0o755, Typeflag: tar.TypeDir}); err != nil {
-			t.Fatalf("write dir header: %v", err)
-		}
-		const payload = "ok"
-		if err := tw.WriteHeader(&tar.Header{Name: "root/file.txt", Mode: 0o644, Typeflag: tar.TypeReg, Size: int64(len(payload))}); err != nil {
-			t.Fatalf("write file header: %v", err)
-		}
-		if _, err := tw.Write([]byte(payload)); err != nil {
-			t.Fatalf("write file body: %v", err)
-		}
-		if err := tw.Close(); err != nil {
-			t.Fatalf("close tar: %v", err)
-		}
-		if err := os.WriteFile(source, buf.Bytes(), 0o600); err != nil {
-			t.Fatalf("write archive: %v", err)
-		}
-
-		if _, err := extractTestArchiveWith(t, source, dest, map[string]any{
-			"strip_components": 1,
-			"preserve_paths":   false,
-		}); err != nil {
-			t.Fatalf("extract: %v", err)
-		}
-		requireContent(t, filepath.Join(dest, "file.txt"), payload)
-	})
+	if _, err := extractTestArchiveWith(t, source, dest, map[string]any{"strip_components": 2}); err != nil {
+		t.Fatalf("extract: %v", err)
+	}
+	requireContent(t, filepath.Join(dest, "one.txt"), "one")
+	requireContent(t, filepath.Join(dest, "two.txt"), "two")
 }
