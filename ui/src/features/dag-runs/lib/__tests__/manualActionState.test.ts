@@ -79,7 +79,8 @@ describe('getManualActionState', () => {
   });
 
   // The runtime shows a call step as waiting while the run that it called
-  // waits for a person: the action is in that run.
+  // waits for a person: the action is in that run. A chat step that called
+  // DAG tools waits for its own person instead.
   it('finds a step that waits in the run that it called', () => {
     const call = {
       ...node(NodeStatus.Waiting, {
@@ -99,9 +100,16 @@ describe('getManualActionState', () => {
       ...node(NodeStatus.Success, { name: 'extract' } as DAGRunNode['step']),
       subRuns: [{ dagRunId: 'sub-3' }],
     } as DAGRunNode;
+    const chat = {
+      ...node(NodeStatus.Waiting, {
+        name: 'plan',
+        chat: true,
+      } as DAGRunNode['step']),
+      subRuns: [{ dagRunId: 'sub-4' }],
+    } as DAGRunNode;
     const dagRun = {
       status: Status.Waiting,
-      nodes: [call, approval, done],
+      nodes: [call, approval, done, chat],
     } as DAGRunDetails;
 
     expect(getManualActionState(dagRun).waitingSubRunNodes).toEqual([call]);

@@ -67,6 +67,7 @@ export function getManualActionState(dagRun?: DAGRun): ManualActionState {
       node.status === NodeStatus.Waiting &&
       node.step.approval === undefined &&
       node.step.humanTask === undefined &&
+      !talksWithPerson(node.step) &&
       (node.subRuns?.length ?? 0) + (node.subRunsRepeated?.length ?? 0) > 0
   );
   // Open tasks stay listed while a resume executes the run so their drafts

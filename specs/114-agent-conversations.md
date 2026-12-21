@@ -194,7 +194,9 @@ Rules:
 - A message is the prompt of its turn as written: Dagu adds no list of
   skills to it, passes no `with.stdin` with it, and does not evaluate
   `${...}` in it. The step's prompt and its `with.stdin` go to the first
-  turn and to a push-back turn.
+  turn and to a push-back turn. The CLI reads the prompt of every turn
+  where it never takes it as an option: `claude` and `codex` on stdin. A
+  message that starts with `-`, such as `- Postgres`, is the prompt.
 - A `harness.run` turn checks its options again after references resolve,
   and fails with the `option_conflict` of the load.
 - The CLI of a turn does not get a variable that, by its name, makes it
@@ -236,20 +238,29 @@ Rules:
 - The tool is named and shaped as in agent DAGs (Spec 032): `ask_user`,
   with one string argument, `question`. A call records the question and
   answers that the person will see it and that the agent ends its turn. A
-  call with no question fails as a tool call.
-- In `chat.completion`, `ask_user` joins the step's tools (Spec 059), and no
-  tool of the step can take its name. The response that calls it ends the
-  turn: the calls of that response run, then the questions are the
-  assistant message that ends the turn and its stdout. No further request
-  is sent.
+  call with no question fails as a tool call. The tool counts against
+  `max_tools` (Spec 090), and no other tool of the step can take its name.
+- In `chat.completion`, `ask_user` joins the step's tools (Spec 059). The
+  response that calls it ends the turn: the calls of that response run,
+  then the questions are the assistant message that ends the turn and its
+  stdout. No further request is sent.
 - In `agent.run` and `harness.run`, the CLI reaches `ask_user` through the
-  tool bridge of Spec 091, also in a step without `dags`. In `harness.run`
-  the bridge is another MCP server of the attempt, beside the gateway of
-  `mcp_servers`, with the same delivery, approval, and checks of options
-  (Spec 067 "MCP servers"); a CLI that exits with 0 without reaching it
-  fails the step. Each turn has its own bridge, which ends with the turn.
-  The reply in the record of a turn that asked is its questions; the
-  step's stdout and outputs stay those of the CLI.
+  tool bridge of Spec 091, also in a step without `dags`. Each turn has its
+  own bridge, which ends with the turn. The reply in the record of a turn
+  that asked is its questions; the step's stdout and outputs stay those of
+  the CLI.
+- In `harness.run`, the bridge is another MCP server of the attempt, beside
+  the gateway of `mcp_servers`, and `ask_user` holds the step to the rules
+  of `mcp_servers` (Spec 067 "MCP servers"), also without `mcp_servers`:
+  - The CLI runs with `--strict-mcp-config` and the MCP config of the
+    attempt, so it loads none of its own MCP servers, such as those of
+    `.mcp.json` or `~/.claude.json`, and `--allowedTools` allows
+    `mcp__dagu__ask_user`.
+  - The step refuses the options `mcp_config`, `strict_mcp_config`,
+    `allowedTools`, `disallowedTools`, and `permission_prompt_tool`, in any
+    spelling and in `args`, a short option in `args`, and an option value
+    that starts with `-`.
+  - A CLI that exits with 0 without reaching the bridge fails the step.
 - A turn that asks more than once has every question as its reply, in the
   order of the calls, separated by a blank line. Each call told the agent
   that the person sees its question, so the reply keeps them all: the agent
@@ -397,6 +408,9 @@ names a chat step names an ask_user step.
 | An option value of a `harness.run` chat step that starts with `-` | `option_conflict: a value of option "<key>" starts with "-" ...` |
 | A variable in `env` or DAG `env` that makes the CLI select, fork, or move a session | `the variable <name> can make the CLI select, fork, or move a session ...` |
 | A `harness.run` chat step in a container | `a chat step of harness.run cannot run in a container` |
+| A `harness.run` ask_user step option or `args` option that sets the MCP servers or the tool permissions | `option_conflict: option "<key>" can change the MCP servers or the tool permissions of the CLI ...` |
+| A short option in `args` of a `harness.run` ask_user step | `option_conflict: Dagu cannot tell whether the short option "<option>" changes the MCP servers ...` |
+| An option value of a `harness.run` ask_user step that starts with `-` | `option_conflict: a value of option "<key>" starts with "-" ...` |
 
 ## Examples
 

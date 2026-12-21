@@ -9927,7 +9927,7 @@ export interface components {
             humanTask?: components["schemas"]["HumanTaskConfig"];
             /** @description The step is a chat step: after each turn it waits for a person's message (RFC 040) */
             chat?: boolean;
-            /** @description The agent of the step has the tool ask_user: the step waits for a person's answer after a turn that asks, and succeeds after a turn that asks nothing (RFC 040) */
+            /** @description The agent of the step has the tool ask_user: the step waits for a person's answer after a turn that asks, and after a turn that asks nothing it succeeds or, with an approval gate, waits for its approval (RFC 040) */
             askUser?: boolean;
         };
         /** @description Individual search result item for a DAG */
