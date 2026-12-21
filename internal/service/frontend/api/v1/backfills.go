@@ -180,7 +180,7 @@ func (a *API) GetDAGMissedSlots(ctx context.Context, request api.GetDAGMissedSlo
 // DAG that missed none is left out. The periods that hold for every DAG and
 // the scheduler state are read at most once.
 func (a *API) GetDAGListMissedSlots(ctx context.Context, request api.GetDAGListMissedSlotsRequestObject) (api.GetDAGListMissedSlotsResponseObject, error) {
-	names, err := activityFileNames(request.Params.FileName)
+	names, err := dagListFileNames(request.Params.FileName)
 	if err != nil {
 		return nil, err
 	}

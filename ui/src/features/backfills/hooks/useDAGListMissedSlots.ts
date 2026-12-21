@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { components } from '@/api/v1/schema';
-import { readBatches } from '@/features/dags/hooks/useDAGListActivity';
+import { readBatches } from '@/features/dags/lib/dagListReads';
 import { useClient } from '@/hooks/api';
 import { usePageVisible } from '@/hooks/usePageVisible';
 
