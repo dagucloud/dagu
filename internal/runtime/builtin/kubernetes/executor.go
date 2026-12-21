@@ -119,9 +119,7 @@ func (e *kubernetesExecutor) Run(ctx context.Context) error {
 		logger.Error(ctx, "Kubernetes executor: failed to create client", slog.Any("error", err))
 		return fmt.Errorf("failed to create kubernetes client: %w", err)
 	}
-	if !e.setClient(client) {
-		return context.Canceled
-	}
+	e.setClient(client)
 
 	// Build command from step
 	command := buildCommand(e.step)
@@ -242,14 +240,10 @@ func (e *kubernetesExecutor) clearCancel() {
 	e.cancel = nil
 }
 
-func (e *kubernetesExecutor) setClient(client jobClient) bool {
+func (e *kubernetesExecutor) setClient(client jobClient) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.killed {
-		return false
-	}
 	e.client = client
-	return true
 }
 
 func (e *kubernetesExecutor) getClient() jobClient {
