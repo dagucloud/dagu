@@ -206,6 +206,10 @@ Rules:
   the command says so. A resume that must run on a worker and cannot be
   queued, such as a sub DAG-run or a root that resumes through the step
   that calls one, is refused and leaves the step as it was.
+- The run of a library DAG is named by the path of its file, and its
+  resume runs in the library's stores. A resume of it that would be queued
+  is refused and leaves the step as it was, as `dagu retry` refuses it: no
+  scheduler reads the queues of library DAGs.
 - A resumed sub DAG-run whose chat ended, with no step waiting, resumes with
   the root DAG-run that waits on it, so that the root takes its outcome.
 - A retry that fails before it starts the run leaves the step waiting for a

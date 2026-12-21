@@ -31,7 +31,8 @@ const (
 // retry, and launch runs it to its end once the action is recorded. A root
 // DAG-run whose queue is configured, or that the rules place on a worker, is
 // queued instead, and the queue places it. A retry that must run on a worker
-// and cannot be queued is refused, which undoes the action.
+// and cannot be queued is refused, which undoes the action. So is a library
+// DAG's run that would be queued: no scheduler reads the library's queues.
 type localChatResumer struct {
 	ctx     *Context
 	builder *launcher.SubCmdBuilder
@@ -91,6 +92,9 @@ func (r *localChatResumer) ResumeRun(ctx context.Context, ref ir.DAGRunRef, stat
 	}
 	pending := queue.ResumeAdmissionPending(status) && r.ctx.Persistence.QueueStore != nil
 	if remote || pending || r.ctx.Config.FindQueueConfig(group) != nil {
+		if err := r.ctx.checkLibraryEnqueue(); err != nil {
+			return err
+		}
 		r.queued, err = queue.EnqueueRetry(ctx, repo, r.ctx.Persistence.QueueStore, dag, status, opts)
 		return err
 	}
