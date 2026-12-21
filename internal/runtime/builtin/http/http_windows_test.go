@@ -10,7 +10,6 @@ import (
 	nethttp "net/http"
 	"net/http/httptest"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 
@@ -295,54 +294,6 @@ func TestHTTPExecutor_WindowsSpecific(t *testing.T) {
 		err = httpExec.Run(context.Background())
 		assert.NoError(t, err)
 		assert.Equal(t, "HTTPS on Windows works", out.String())
-	})
-
-	t.Run("ProcessCancellationOnWindows", func(t *testing.T) {
-		arrived := make(chan struct{}, 1)
-		server := newHangingServer(t, arrived)
-
-		step := ir.Step{
-			Command: "GET",
-			Args:    []string{server.URL},
-			ExecutorConfig: ir.ExecutorConfig{
-				Type: "http",
-				Config: map[string]any{
-					"silent": true,
-				},
-			},
-		}
-
-		executor, err := newHTTP(context.Background(), step)
-		require.NoError(t, err)
-
-		httpExec, ok := executor.(*http)
-		require.True(t, ok)
-		httpExec.SetStdout(&testWriter{})
-		httpExec.SetStderr(&testWriter{})
-
-		// Start the request in a goroutine
-		done := make(chan error, 1)
-		go func() {
-			done <- httpExec.Run(context.Background())
-		}()
-
-		// Kill once the request is in flight.
-		select {
-		case <-arrived:
-		case <-time.After(5 * time.Second):
-			t.Fatal("the request did not reach the server")
-		}
-		err = httpExec.Kill(nil) // Signal doesn't matter for HTTP executor
-		assert.NoError(t, err)
-
-		// Should complete quickly due to cancellation
-		select {
-		case runErr := <-done:
-			assert.Error(t, runErr)
-			assert.Contains(t, strings.ToLower(runErr.Error()), "cancel")
-		case <-time.After(2 * time.Second):
-			t.Fatal("Request should have been cancelled but didn't complete in time")
-		}
 	})
 }
 

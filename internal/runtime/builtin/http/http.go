@@ -371,21 +371,18 @@ func (e *http) hasFileOutput() bool {
 func (e *http) Run(ctx context.Context) error {
 	defer e.reqCancel()
 
-	runCtx, runCancel := context.WithCancel(ctx)
-	defer runCancel()
-
 	// Kill and the context passed to newHTTP also cancel the request. A Kill
-	// before Run cancels it at once, so the request is never sent.
+	// before Run sends no request.
 	killCtx := e.req.Context()
-	if killCtx.Err() != nil {
-		runCancel()
-	} else {
-		stop := context.AfterFunc(killCtx, runCancel)
-		defer stop()
+	if err := killCtx.Err(); err != nil {
+		return err
 	}
-	e.req.SetContext(runCtx)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(killCtx, cancel)()
+	e.req.SetContext(ctx)
 
-	rsp, err := e.send(runCtx)
+	rsp, err := e.send(ctx)
 	if err != nil {
 		return err
 	}
@@ -445,7 +442,7 @@ func (e *http) send(ctx context.Context) (*resty.Response, error) {
 	if err := auth.renew(ctx); err != nil {
 		return nil, fmt.Errorf("http.request: %w", err)
 	}
-	rsp, err = newRequest(e.req.Context(), e.client, e.cfg).Execute(method, e.url)
+	rsp, err = newRequest(ctx, e.client, e.cfg).Execute(method, e.url)
 	return rsp, originOnly(err)
 }
 
