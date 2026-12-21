@@ -3825,6 +3825,14 @@ func buildHarness(ctx buildContext, d *dag) (*ir.HarnessConfig, error) {
 	if err != nil {
 		return nil, ir.NewValidationError("harness", d.Harness, err)
 	}
+	for i, fallback := range fallbacks {
+		for _, key := range []string{ir.HarnessChatKey, ir.HarnessConversationKey} {
+			if _, ok := fallback[key]; ok {
+				return nil, ir.NewValidationError(fmt.Sprintf("harness.fallback[%d].%s", i, key), nil,
+					fmt.Errorf("declare %s on the step itself, not in harness defaults or a fallback entry", key))
+			}
+		}
+	}
 
 	if err := registry.ValidateExecutorConfig("harness", config); err != nil {
 		return nil, ir.NewValidationError("harness", d.Harness, err)
@@ -4213,15 +4221,6 @@ func buildStepDefaults(ctx buildContext, d *dag) (*defaults, error) {
 	return mergeDefaults(ctx.baseDefaults, localDefs, d.defaultsRaw), nil
 }
 
-// hasChatStep reports whether step, or a step of its foreach bodies, is a
-// chat step.
-func hasChatStep(step ir.Step) bool {
-	if step.Chat {
-		return true
-	}
-	return step.Foreach != nil && slices.ContainsFunc(step.Foreach.Steps, hasChatStep)
-}
-
 // buildHandlers builds the handler_on steps of d with defs applied.
 func buildHandlers(ctx buildContext, d *dag, result *ir.DAG, defs *defaults) (ir.HandlerOn, error) {
 	buildCtx := stepBuildContext{buildContext: ctx, dag: result}
@@ -4244,11 +4243,8 @@ func buildHandlers(ctx buildContext, d *dag, result *ir.DAG, defs *defaults) (ir
 		if handler.HumanTask != nil {
 			return nil, fmt.Errorf("action human.task cannot be used in handler_on.%s", handlerFieldName(name))
 		}
-		if hasChatStep(*handler) {
-			return nil, fmt.Errorf("chat steps cannot be used in handler_on.%s", handlerFieldName(name))
-		}
-		if handler.Conversation != "" {
-			return nil, fmt.Errorf("conversation steps cannot be used in handler_on.%s", handlerFieldName(name))
+		if found, ok := conversationStepIn(*handler); ok {
+			return nil, fmt.Errorf("%ss cannot be used in handler_on.%s", conversationStepKind(found), handlerFieldName(name))
 		}
 		return handler, nil
 	}

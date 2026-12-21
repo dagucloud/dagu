@@ -110,10 +110,12 @@ steps:
 
 // with.conversation names a conversation that agent.run and harness.run
 // steps of one provider continue in turn, beside chat or alone. The key
-// never reaches the CLI. Steps ordered through another step are in turn.
+// never reaches the CLI. Steps ordered through another step, or through a
+// reference to the output of an earlier one, are in turn.
 func TestConversationSteps(t *testing.T) {
 	t.Parallel()
 	dag, err := loadAgentRun(t, t.TempDir(), `
+type: graph
 steps:
   - id: plan
     action: agent.run
@@ -125,6 +127,10 @@ steps:
     action: harness.run
     depends: [build]
     with: { provider: claude, prompt: Implement., conversation: main }
+  - id: review
+    action: agent.run
+    output: REVIEW
+    with: { provider: claude, prompt: "Review ${steps.implement.outputs.stdout}.", conversation: main }
 `)
 	require.NoError(t, err)
 	assert.True(t, dag.Steps[0].Chat)
@@ -221,6 +227,23 @@ handler_on:
 steps:
   - run: "true"
 `, "conversation steps cannot be used in handler_on.exit"},
+		{"handler foreach", `
+handler_on:
+  exit:
+    foreach:
+      items: [a, b]
+      steps:
+        - id: review
+          action: harness.run
+          with: { provider: claude, prompt: Hi., conversation: main }
+steps:
+  - run: "true"
+`, "conversation steps cannot be used in handler_on.exit"},
+		{"DAG-level fallback", `
+harness: { provider: claude, fallback: [{ provider: claude, conversation: main }] }
+steps:
+  - run: "true"
+`, "declare conversation on the step itself"},
 		{"foreach", `
 steps:
   - id: each

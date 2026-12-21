@@ -344,7 +344,7 @@ func (e *harnessExecutor) withPushBack(prompt string) string {
 	sb.WriteString(prompt)
 	sb.WriteString("\n\n## Push-back Context\n\n")
 	fmt.Fprintf(&sb, "Push-back iteration: %d\n", e.pushBackIteration)
-	if e.pushBackPreviousStdout != "" && !e.holdsConversation() {
+	if e.pushBackPreviousStdout != "" && !e.step.HoldsConversation() {
 		fmt.Fprintf(&sb, "Previous stdout log: %s\n", e.pushBackPreviousStdout)
 	}
 

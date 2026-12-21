@@ -268,6 +268,13 @@ type InferredDependency struct {
 	Field string `json:"field,omitempty"`
 }
 
+// HoldsConversation reports whether the step continues a conversation that
+// the server keeps between its turns (RFC 040): a chat step, or a step that
+// names a conversation.
+func (s *Step) HoldsConversation() bool {
+	return s.Chat || s.Conversation != ""
+}
+
 // AllDepends returns the explicit dependencies followed by the inferred ones,
 // without duplicates.
 func (s *Step) AllDepends() []string {

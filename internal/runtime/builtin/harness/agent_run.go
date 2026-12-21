@@ -238,7 +238,7 @@ func (a *agentHarness) resolveText(ctx context.Context, secrets []string) (promp
 	switch {
 	case a.step.Chat && a.chatMessage != nil:
 		prompt = a.chatMessage.Content
-	case a.holdsConversation():
+	case a.step.HoldsConversation():
 		prompt = a.withPushBack(prompt)
 	}
 	if system, err = runtime.ResolveString(ctx, run.System, cmnvalue.WorkflowField("system")); err != nil {

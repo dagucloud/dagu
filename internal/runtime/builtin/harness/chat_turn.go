@@ -86,7 +86,7 @@ type chatTurn struct {
 // harness tells whether the step is a harness.run step, which places the
 // arguments of the turn itself.
 func (e *harnessExecutor) startChatTurn(ctx context.Context, cli *agentcli.CLI, prompt string, harness bool) (*chatTurn, error) {
-	if !e.holdsConversation() {
+	if !e.step.HoldsConversation() {
 		return nil, nil
 	}
 	var adapter *agentcli.Conversation
@@ -197,12 +197,6 @@ func (t *chatTurn) readReply(stdout *os.File, limit int) error {
 	}
 	t.reply = string(reply)
 	return nil
-}
-
-// holdsConversation reports whether the step continues a conversation that
-// Dagu keeps: a chat step, or a step that names a conversation.
-func (e *harnessExecutor) holdsConversation() bool {
-	return e.step.Chat || e.step.Conversation != ""
 }
 
 // turnScript returns the stdin of a turn: the step's stdin for a turn that

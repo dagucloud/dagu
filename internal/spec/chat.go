@@ -99,13 +99,10 @@ func validateChatSteps(dag *ir.DAG) ir.ErrorList {
 				}
 			}
 		}
-		if !step.Chat && step.Conversation == "" {
+		if !step.HoldsConversation() {
 			return
 		}
-		kind := "chat step"
-		if !step.Chat {
-			kind = "conversation step"
-		}
+		kind := conversationStepKind(step)
 		var adapter *agentcli.Conversation
 		var err error
 		if run := step.AgentRun; run != nil {
@@ -159,6 +156,32 @@ func harnessChatAdapter(dag *ir.DAG, attempts []map[string]any, kind string, add
 		return nil, fmt.Errorf("the provider of a %s must be a literal name, since Dagu checks its conversation when it loads the DAG", kind)
 	}
 	return agentcli.Resolve(provider, dag.Harnesses).Conversation(true)
+}
+
+// conversationStepIn returns step, or the first step of its foreach bodies
+// at any depth, that holds a conversation, and whether there is one. Every
+// check of where a chat or conversation step may stand reads it.
+func conversationStepIn(step ir.Step) (ir.Step, bool) {
+	if step.HoldsConversation() {
+		return step, true
+	}
+	if step.Foreach != nil {
+		for _, body := range step.Foreach.Steps {
+			if found, ok := conversationStepIn(body); ok {
+				return found, true
+			}
+		}
+	}
+	return ir.Step{}, false
+}
+
+// conversationStepKind names the kind of step, a step that holds a
+// conversation, in errors: a chat step, or a conversation step.
+func conversationStepKind(step ir.Step) string {
+	if step.Chat {
+		return "chat step"
+	}
+	return "conversation step"
 }
 
 // validateConversationSteps refuses two steps of the DAG that name one

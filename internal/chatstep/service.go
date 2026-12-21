@@ -197,7 +197,7 @@ func (s *Service) Conversation(ctx context.Context, target Target) (*Conversatio
 	if err != nil {
 		return nil, err
 	}
-	if !node.Step.Chat && node.Step.Conversation == "" {
+	if !node.Step.HoldsConversation() {
 		return nil, fmt.Errorf("%w: %s", dagrun.ErrNotChatStep, target.Step)
 	}
 	messages, err := StepMessages(ctx, s.DAGRunRepository.Conversations(), status.DAGRun(), node, attempt)

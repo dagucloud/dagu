@@ -49,7 +49,7 @@ func StepMessages(
 // chat step or names a conversation. A chat.completion chat step keeps its
 // messages instead.
 func holdsAgentConversation(step ir.Step) bool {
-	return step.Conversation != "" || step.Chat && step.ExecutorConfig.Type != ir.ExecutorTypeChat
+	return step.HoldsConversation() && step.ExecutorConfig.Type != ir.ExecutorTypeChat
 }
 
 // turnMessages returns each turn as a user message, its prompt from the
