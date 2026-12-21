@@ -243,7 +243,8 @@ Rules:
   the root DAG-run of that lease alone. A turn that a call starts, keeps,
   or releases belongs to the attempt of the lease, or to a sub DAG-run of
   the same root whose latest status names the turn's attempt and the
-  caller's worker; any other turn is refused with `PermissionDenied`.
+  caller's worker, and it starts only in the conversation of its step. Any
+  other turn is refused with `PermissionDenied`.
 - While a kept turn streams its files, the coordinator checks the lease
   again every 10 seconds and once more when the stream ends. A lease that
   is no longer fresh ends the call and keeps nothing.

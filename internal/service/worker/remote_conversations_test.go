@@ -128,6 +128,11 @@ func (c *conversationCoordinator) conversation(t *testing.T, runID, claimToken, 
 	return conv
 }
 
+// planConversation is the conversation of the step plan of the run runID.
+func planConversation(runID string) string {
+	return dagrun.StepConversation(ir.NewDAGRunRef("chat-dag", runID), "plan")
+}
+
 func readConversationFiles(t *testing.T, conv dagrun.Conversation) (dagrun.ConversationHead, map[string]string, error) {
 	t.Helper()
 	files := make(map[string]string)
@@ -160,7 +165,7 @@ func TestRemoteConversationTurn(t *testing.T) {
 	t.Parallel()
 
 	coord := newConversationCoordinator(t, "run-1")
-	conv := coord.conversation(t, "run-1", "claim-run-1", "planning")
+	conv := coord.conversation(t, "run-1", "claim-run-1", planConversation("run-1"))
 	start := dagrun.StartTurnRequest{DAGRun: ir.NewDAGRunRef("chat-dag", "run-1"), AttemptID: coord.runs["run-1"].AttemptID, Step: "plan"}
 
 	head, err := conv.StartTurn(t.Context(), start)
@@ -188,13 +193,13 @@ func TestRemoteConversationTurn(t *testing.T) {
 
 // The coordinator decides whether an active turn is stale, whatever the
 // worker's Stale says: a turn that the same step of the same DAG-run left
-// active ended with the process that ran it, and a new turn replaces it; a
-// turn of another step keeps the conversation busy.
-func TestRemoteConversationBusy(t *testing.T) {
+// active ended with the process that ran it, and a new turn replaces it. A
+// turn of another step cannot start in the step's conversation.
+func TestRemoteConversationStaleTurn(t *testing.T) {
 	t.Parallel()
 
 	coord := newConversationCoordinator(t, "run-1")
-	conv := coord.conversation(t, "run-1", "claim-run-1", "planning")
+	conv := coord.conversation(t, "run-1", "claim-run-1", planConversation("run-1"))
 	start := dagrun.StartTurnRequest{
 		DAGRun: ir.NewDAGRunRef("chat-dag", "run-1"), AttemptID: coord.runs["run-1"].AttemptID, Step: "plan",
 		Stale: func(context.Context, dagrun.ActiveTurn) (bool, error) { return true, nil },
@@ -205,7 +210,7 @@ func TestRemoteConversationBusy(t *testing.T) {
 	other := start
 	other.Step = "review"
 	_, err = conv.StartTurn(t.Context(), other)
-	require.ErrorIs(t, err, dagrun.ErrConversationBusy)
+	require.ErrorContains(t, err, "conversation access denied")
 
 	second, err := conv.StartTurn(t.Context(), start)
 	require.NoError(t, err)
@@ -222,13 +227,13 @@ func TestRemoteConversationBusy(t *testing.T) {
 
 // A worker reaches the conversations of the root DAG-run of its own
 // attempt alone: a call without its claim token is refused, as is a call
-// that names another run, and the same name in another run is another
-// conversation.
+// that names another run, and the name of another run's conversation
+// opens no conversation of that run.
 func TestRemoteConversationOfAnotherRun(t *testing.T) {
 	t.Parallel()
 
 	coord := newConversationCoordinator(t, "run-1", "run-2")
-	other := coord.conversation(t, "run-2", "claim-run-2", "planning")
+	other := coord.conversation(t, "run-2", "claim-run-2", planConversation("run-2"))
 	head, err := other.StartTurn(t.Context(), dagrun.StartTurnRequest{
 		DAGRun: ir.NewDAGRunRef("chat-dag", "run-2"), AttemptID: coord.runs["run-2"].AttemptID, Step: "plan",
 	})
@@ -236,23 +241,24 @@ func TestRemoteConversationOfAnotherRun(t *testing.T) {
 	_, err = keepTurn(t, other, head.Active.ID, false, map[string]string{"notes.md": "secret\n"})
 	require.NoError(t, err)
 
-	_, err = coord.conversation(t, "run-1", "claim-run-2", "planning").Head(t.Context())
+	_, err = coord.conversation(t, "run-1", "claim-run-2", planConversation("run-2")).Head(t.Context())
 	require.ErrorContains(t, err, "conversation access denied")
 
 	own := newRemoteConversations(coord.client, coord.owner, coord.runs["run-1"], "claim-run-1", ir.NewDAGRunRef("chat-dag", "run-1"))
-	_, err = own.Open(t.Context(), ir.NewDAGRunRef("chat-dag", "run-2"), "planning")
+	_, err = own.Open(t.Context(), ir.NewDAGRunRef("chat-dag", "run-2"), planConversation("run-2"))
 	require.Error(t, err)
 
-	head, files, err := readConversationFiles(t, coord.conversation(t, "run-1", "claim-run-1", "planning"))
+	head, files, err := readConversationFiles(t, coord.conversation(t, "run-1", "claim-run-1", planConversation("run-2")))
 	require.NoError(t, err)
 	assert.Zero(t, head.Turns)
 	assert.Empty(t, files)
 }
 
 // A turn on a worker belongs to the attempt of the worker's lease or to a
-// sub DAG-run of the same root that the worker runs. A start that names
-// another attempt, another root DAG-run, or a sub DAG-run of another
-// worker is refused.
+// sub DAG-run of the same root that the worker runs, and starts in the
+// conversation of its step. A start that names another attempt, another
+// root DAG-run, a sub DAG-run of another worker, or the conversation of
+// another step is refused.
 func TestRemoteConversationTurnOwner(t *testing.T) {
 	t.Parallel()
 
@@ -268,14 +274,17 @@ func TestRemoteConversationTurnOwner(t *testing.T) {
 		})
 		subAttempts[runID] = attempt.ID()
 	}
-	conv := coord.conversation(t, "run-1", "claim-run-1", "planning")
-	start := func(dagRun ir.DAGRunRef, attemptID string) error {
-		head, err := conv.StartTurn(t.Context(), dagrun.StartTurnRequest{DAGRun: dagRun, AttemptID: attemptID, Step: "plan"})
+	// startStep starts and releases a turn of step in the conversation of
+	// the step plan of dagRun.
+	startStep := func(dagRun ir.DAGRunRef, attemptID, step string) error {
+		conv := coord.conversation(t, "run-1", "claim-run-1", dagrun.StepConversation(dagRun, "plan"))
+		head, err := conv.StartTurn(t.Context(), dagrun.StartTurnRequest{DAGRun: dagRun, AttemptID: attemptID, Step: step})
 		if err == nil {
 			require.NoError(t, conv.ReleaseTurn(t.Context(), head.Active.ID))
 		}
 		return err
 	}
+	start := func(dagRun ir.DAGRunRef, attemptID string) error { return startStep(dagRun, attemptID, "plan") }
 
 	require.NoError(t, start(root, coord.runs["run-1"].AttemptID))
 	require.NoError(t, start(ir.NewDAGRunRef("child-dag", "sub-1"), subAttempts["sub-1"]))
@@ -284,6 +293,7 @@ func TestRemoteConversationTurnOwner(t *testing.T) {
 		"another root DAG-run":       start(ir.NewDAGRunRef("chat-dag", "run-2"), coord.runs["run-2"].AttemptID),
 		"a sub DAG-run of worker-2":  start(ir.NewDAGRunRef("child-dag", "sub-2"), subAttempts["sub-2"]),
 		"another attempt of a child": start(ir.NewDAGRunRef("child-dag", "sub-1"), "attempt-0"),
+		"another step":               startStep(root, coord.runs["run-1"].AttemptID, "review"),
 	} {
 		assert.ErrorContains(t, denied, "conversation access denied", name)
 	}
@@ -298,7 +308,7 @@ func TestRemoteConversationKeepAnswerLost(t *testing.T) {
 	root := ir.NewDAGRunRef("chat-dag", "run-1")
 	lossy := &lostKeepAnswers{ConversationClient: coord.client.(coordinator.ConversationClient)}
 	conversations := &remoteConversations{client: lossy, owner: coord.owner, run: coord.runs["run-1"], claimToken: "claim-run-1", root: root}
-	conv, err := conversations.Open(t.Context(), root, "planning")
+	conv, err := conversations.Open(t.Context(), root, planConversation("run-1"))
 	require.NoError(t, err)
 	head, err := conv.StartTurn(t.Context(), dagrun.StartTurnRequest{DAGRun: root, AttemptID: coord.runs["run-1"].AttemptID, Step: "plan"})
 	require.NoError(t, err)
@@ -309,7 +319,7 @@ func TestRemoteConversationKeepAnswerLost(t *testing.T) {
 	assert.Equal(t, 1, head.Turns)
 	assert.Equal(t, turnID, head.LastTurnID)
 
-	head, err = keepTurn(t, coord.conversation(t, "run-1", "claim-run-1", "planning"), turnID, true, map[string]string{"notes.md": "again\n"})
+	head, err = keepTurn(t, coord.conversation(t, "run-1", "claim-run-1", planConversation("run-1")), turnID, true, map[string]string{"notes.md": "again\n"})
 	require.NoError(t, err)
 	assert.Equal(t, 1, head.Turns)
 	_, files, err := readConversationFiles(t, conv)

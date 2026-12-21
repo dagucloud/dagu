@@ -69,13 +69,17 @@ func (h *Handler) FetchConversation(req *coordinatorv1.FetchConversationRequest,
 }
 
 // startTurn starts a turn of the conversation of call as start names it,
-// once the turn's DAG-run and attempt belong to the caller. The coordinator,
+// once the conversation is the one of the turn's step and the turn's
+// DAG-run and attempt belong to the caller. The coordinator,
 // not the worker, decides by dagrun.StaleTurn whether an active turn is
 // stale, with the liveness that the runs' statuses tell.
 func (h *Handler) startTurn(call *conversationCall, start *coordinatorv1.ConversationTurnStart) (dagrun.ConversationHead, error) {
 	dagRun := ir.NewDAGRunRef(start.GetDagRunName(), start.GetDagRunId())
 	if start.GetStep() == "" {
 		return dagrun.ConversationHead{}, status.Error(codes.InvalidArgument, "the step of the turn is required")
+	}
+	if call.name != dagrun.StepConversation(dagRun, start.GetStep()) {
+		return dagrun.ConversationHead{}, status.Errorf(codes.PermissionDenied, "%s: the conversation belongs to another step", conversationDenied)
 	}
 	if err := h.checkTurnOwner(call, dagRun, start.GetAttemptId()); err != nil {
 		return dagrun.ConversationHead{}, err
@@ -376,6 +380,7 @@ type conversationCall struct {
 	id    relayIdentity
 	lease *dispatch.DAGRunLease
 	root  ir.DAGRunRef
+	name  string
 	conv  dagrun.Conversation
 }
 
@@ -408,7 +413,7 @@ func (h *Handler) authorizedConversation(ctx context.Context, caller *coordinato
 	if err != nil {
 		return nil, conversationRPCError(err)
 	}
-	return &conversationCall{ctx: ctx, id: id, lease: lease, root: root, conv: conv}, nil
+	return &conversationCall{ctx: ctx, id: id, lease: lease, root: root, name: caller.GetConversation(), conv: conv}, nil
 }
 
 // conversationRPCError maps an error of the conversation store to its
