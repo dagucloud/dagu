@@ -1432,7 +1432,7 @@ from the same kind of source are an error.
 - `--project` is read as `--namespace`, `DAGU_PROJECT` as `DAGU_NAMESPACE`
   when that is not set, and `dagu project` as `dagu namespace`. When
   `DAGU_NAMESPACE` and `DAGU_PROJECT` name different namespaces, a command
-  fails. A step gets `DAGU_PROJECT` beside `DAGU_NAMESPACE`, with one value.
+  without `--namespace` fails. A step gets `DAGU_PROJECT` beside `DAGU_NAMESPACE`, with one value.
 - The API, `/events/stream` included, reads `?project=` as `?namespace=`
   and a path under `/projects` as the same path under `/namespaces`. A
   request whose `project` and `namespace` name different namespaces gets
@@ -1463,9 +1463,17 @@ from the same kind of source are an error.
   `namespace_id` and `namespace`. Users, API keys, and service accounts
   stored with `project_grants`, each grant with `project_id`, are read as
   `namespace_grants` and `namespace_id`.
+- Records that a release with projects stored are read under their old
+  keys too: the namespace registry, the migration report and workspace
+  moves, queue items and indexes, admission records, restart backoff
+  records, and the released stores of a service instance
+  (`releasedProjects`).
 - Names that stored state or other systems keep do not change: the report
-  kind `cross-project-call`, the incident dedup keys, and the slot keys of
-  queues in distributed admission.
+  kind `cross-project-call`, the incident dedup keys, the slot keys of
+  queues in distributed admission, the `project` and `projects` keys of
+  distributed dispatch records and worker heartbeats, the `project` key of
+  a browser session record, the `project` and `projects` keys of Dagu Cloud
+  report state, and the lock file `project-git-sync.lock`.
 
 ### Migration
 
