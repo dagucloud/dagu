@@ -86,8 +86,7 @@ func Match(host, pattern string) bool {
 	}
 	if domain, wildcard := strings.CutPrefix(pattern, WildcardPrefix); wildcard {
 		prefix, ok := strings.CutSuffix(host, "."+domain)
-		return domain != "" && ok && len(prefix) > 0 &&
-			prefix[0] != '.' && prefix[len(prefix)-1] != '.' && !strings.Contains(prefix, "..")
+		return domain != "" && ok && !hasEmptyLabel(prefix)
 	}
 	if hostAddr, err := netip.ParseAddr(host); err == nil {
 		patternAddr, err := netip.ParseAddr(pattern)
@@ -113,4 +112,15 @@ func validName(name string) bool {
 		}
 	}
 	return true
+}
+
+// hasEmptyLabel reports whether name is empty or has an empty label, left
+// by a leading, trailing, or doubled dot.
+func hasEmptyLabel(name string) bool {
+	for label := range strings.SplitSeq(name, ".") {
+		if label == "" {
+			return true
+		}
+	}
+	return false
 }
