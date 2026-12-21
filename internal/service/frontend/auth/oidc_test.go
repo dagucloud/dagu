@@ -10,7 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"sync/atomic"
+	"net/url"
 	"testing"
 	"time"
 
@@ -116,121 +116,101 @@ func TestBuiltinOIDCCallbackHandlerAllowsCompletedSetup(t *testing.T) {
 	assert.Contains(t, recorder.Header().Get("Location"), "/dagu/login?error=Authentication+failed")
 }
 
+// staticOIDCKeySet accepts any signature and returns a fixed payload, so a test
+// can issue ID tokens without a signing key.
 type staticOIDCKeySet struct {
 	payload []byte
 }
 
-func (s staticOIDCKeySet) VerifySignature(_ context.Context, _ string) ([]byte, error) {
+func (s staticOIDCKeySet) VerifySignature(context.Context, string) ([]byte, error) {
 	return s.payload, nil
 }
 
-func TestOIDCEmptyCookies(t *testing.T) {
+// An empty cookie must not match a missing state parameter or a missing nonce
+// claim. The fake provider issues an ID token without a nonce claim.
+func TestBuiltinOIDCCallbackHandlerRejectsEmptyCookies(t *testing.T) {
 	t.Parallel()
 
-	t.Run("EmptyStateCookie", func(t *testing.T) {
-		t.Parallel()
-
-		var tokenCalled atomic.Bool
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			tokenCalled.Store(true)
-			w.WriteHeader(http.StatusInternalServerError)
-		}))
-		t.Cleanup(srv.Close)
-
-		cfg := &BuiltinOIDCConfig{
-			OAuth2Config: &oauth2.Config{
-				ClientID: "c1",
-				Endpoint: oauth2.Endpoint{TokenURL: srv.URL + "/token"},
-			},
-			LoginBasePath: "/dagu",
-			InitialSetupComplete: func(context.Context) (bool, error) {
-				return true, nil
-			},
+	const clientID = "c1"
+	var issuerURL, rawIDToken string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"issuer":         issuerURL,
+				"token_endpoint": issuerURL + "/token",
+			})
+		case "/token":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token": "access-token",
+				"token_type":   "Bearer",
+				"id_token":     rawIDToken,
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
 		}
-		req := httptest.NewRequest(http.MethodGet, "/dagu/oidc-callback?code=attacker-code", nil)
-		req.AddCookie(&http.Cookie{Name: cookieState, Value: ""})
-		rec := httptest.NewRecorder()
+	}))
+	t.Cleanup(srv.Close)
+	issuerURL = srv.URL
 
-		BuiltinOIDCCallbackHandler(cfg).ServeHTTP(rec, req)
-
-		assert.False(t, tokenCalled.Load())
-		assert.Equal(t, http.StatusFound, rec.Code)
-		assert.Contains(t, rec.Header().Get("Location"), "state+not+found")
+	payload, err := json.Marshal(map[string]any{
+		"iss": issuerURL,
+		"sub": "u1",
+		"aud": clientID,
+		"exp": time.Now().Add(time.Hour).Unix(),
 	})
+	require.NoError(t, err)
+	rawIDToken = base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256"}`)) + "." +
+		base64.RawURLEncoding.EncodeToString(payload) + ".sig"
 
-	t.Run("EmptyNonceCookie", func(t *testing.T) {
-		t.Parallel()
+	provider, err := oidc.NewProvider(t.Context(), issuerURL)
+	require.NoError(t, err)
+	cfg := &BuiltinOIDCConfig{
+		Provider:      provider,
+		Verifier:      oidc.NewVerifier(issuerURL, staticOIDCKeySet{payload: payload}, &oidc.Config{ClientID: clientID}),
+		OAuth2Config:  &oauth2.Config{ClientID: clientID, Endpoint: provider.Endpoint()},
+		Provision:     &oidcprovision.Service{},
+		LoginBasePath: "/dagu",
+		InitialSetupComplete: func(context.Context) (bool, error) {
+			return true, nil
+		},
+	}
 
-		var userInfoCalled atomic.Bool
-		var issuerURL string
-		var idTokenRaw string
-		var payloadBytes []byte
+	tests := []struct {
+		name    string
+		query   string
+		cookies []*http.Cookie
+		wantErr string
+	}{
+		{
+			name:    "State",
+			query:   "code=attacker-code",
+			cookies: []*http.Cookie{{Name: cookieState, Value: ""}},
+			wantErr: "Authentication failed: state not found",
+		},
+		{
+			name:    "Nonce",
+			query:   "code=code&state=state",
+			cookies: []*http.Cookie{{Name: cookieState, Value: "state"}, {Name: cookieNonce, Value: ""}},
+			wantErr: "Authentication failed: nonce not found",
+		},
+	}
 
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			switch r.URL.Path {
-			case "/.well-known/openid-configuration":
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"issuer":                 issuerURL,
-					"authorization_endpoint": issuerURL + "/auth",
-					"token_endpoint":         issuerURL + "/token",
-					"jwks_uri":               issuerURL + "/jwks",
-					"userinfo_endpoint":      issuerURL + "/userinfo",
-				})
-			case "/token":
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"access_token": "acc-token",
-					"token_type":   "Bearer",
-					"id_token":     idTokenRaw,
-				})
-			case "/userinfo":
-				userInfoCalled.Store(true)
-				_ = json.NewEncoder(w).Encode(map[string]any{"sub": "u1"})
-			default:
-				w.WriteHeader(http.StatusNotFound)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			req := httptest.NewRequest(http.MethodGet, "/dagu/oidc-callback?"+tt.query, nil)
+			for _, c := range tt.cookies {
+				req.AddCookie(c)
 			}
-		}))
-		t.Cleanup(srv.Close)
-		issuerURL = srv.URL
+			rec := httptest.NewRecorder()
 
-		var err error
-		payloadBytes, err = json.Marshal(map[string]any{
-			"iss": issuerURL,
-			"sub": "u1",
-			"aud": "c1",
-			"exp": time.Now().Add(time.Hour).Unix(),
+			BuiltinOIDCCallbackHandler(cfg).ServeHTTP(rec, req)
+
+			assert.Equal(t, http.StatusFound, rec.Code)
+			assert.Equal(t, "/dagu/login?error="+url.QueryEscape(tt.wantErr), rec.Header().Get("Location"))
 		})
-		require.NoError(t, err)
-		header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256"}`))
-		payload := base64.RawURLEncoding.EncodeToString(payloadBytes)
-		idTokenRaw = header + "." + payload + ".sig"
-
-		provider, err := oidc.NewProvider(context.Background(), issuerURL)
-		require.NoError(t, err)
-		verifier := oidc.NewVerifier(issuerURL, staticOIDCKeySet{payload: payloadBytes}, &oidc.Config{ClientID: "c1"})
-
-		cfg := &BuiltinOIDCConfig{
-			Provider: provider,
-			Verifier: verifier,
-			OAuth2Config: &oauth2.Config{
-				ClientID: "c1",
-				Endpoint: provider.Endpoint(),
-			},
-			Provision:     &oidcprovision.Service{},
-			LoginBasePath: "/dagu",
-			InitialSetupComplete: func(context.Context) (bool, error) {
-				return true, nil
-			},
-		}
-		req := httptest.NewRequest(http.MethodGet, "/dagu/oidc-callback?code=ok&state=valid", nil)
-		req.AddCookie(&http.Cookie{Name: cookieState, Value: "valid"})
-		req.AddCookie(&http.Cookie{Name: cookieNonce, Value: ""})
-		rec := httptest.NewRecorder()
-
-		BuiltinOIDCCallbackHandler(cfg).ServeHTTP(rec, req)
-
-		assert.False(t, userInfoCalled.Load())
-		assert.Equal(t, http.StatusFound, rec.Code)
-		assert.Contains(t, rec.Header().Get("Location"), "nonce+not+found")
-	})
+	}
 }
