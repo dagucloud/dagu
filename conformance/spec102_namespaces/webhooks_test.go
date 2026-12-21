@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package spec102_projects_test
+package spec102_namespaces_test
 
 import (
 	"bytes"
@@ -19,10 +19,10 @@ import (
 )
 
 // TestWebhookURLs proves Spec 102 "Webhooks". A v2 server gives a DAG of
-// the default project and a library DAG webhooks. With namespaces on, the
-// default project's DAG answers both its v2 URL and its per-project URL,
+// the default namespace and a library DAG webhooks. With namespaces on, the
+// default namespace's DAG answers both its v2 URL and its per-namespace URL,
 // neither URL reaches the library DAG, and a URL that names no registered
-// project is not found. With namespaces off, no per-project URL exists.
+// namespace is not found. With namespaces off, no per-namespace URL exists.
 func TestWebhookURLs(t *testing.T) {
 	t.Parallel()
 
@@ -125,7 +125,7 @@ func authorized(t *testing.T, method, url, token, body string) (int, string) {
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	// A project delete waits for every process to release the project.
+	// A namespace delete waits for every process to release the namespace.
 	resp, err := (&http.Client{Timeout: time.Minute}).Do(req)
 	require.NoError(t, err)
 	defer func() { _ = resp.Body.Close() }()

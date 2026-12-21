@@ -33,13 +33,13 @@ steps:
     run: printf %s "$API_TOKEN" | od -An -tx1 | tr -d ' \n' > default.hex
 `
 
-// TestConnectionsMoveIntoProjects proves RFC 025 criterion 10 and Spec 107
+// TestConnectionsMoveIntoNamespaces proves RFC 025 criterion 10 and Spec 107
 // "v3.0". On v2, workspace ops and the DAGs without a workspace label each
 // have a connection work-api whose token needs a refresh. After the first
 // start with namespaces on, ops's is namespace ops's, and the other is the
 // default namespace's. Each exists once, in its namespace's settings, and a
 // run in its namespace refreshes its token.
-func TestConnectionsMoveIntoProjects(t *testing.T) {
+func TestConnectionsMoveIntoNamespaces(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses POSIX shell snippets")

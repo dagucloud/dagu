@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package spec102_projects_test
+package spec102_namespaces_test
 
 import (
 	"encoding/json"
@@ -13,12 +13,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestProjectLifecycle proves Spec 102 "Lifecycle": an admin creates a
-// project over the API, lists it, and deletes it once the server that
-// serves it has released it; the default project cannot be deleted; and
+// TestNamespaceLifecycle proves Spec 102 "Lifecycle": an admin creates a
+// namespace over the API, lists it, and deletes it once the server that
+// serves it has released it; the default namespace cannot be deleted; and
 // dagu namespace delete removes a namespace the same way. With namespaces
-// off, /projects does not exist.
-func TestProjectLifecycle(t *testing.T) {
+// off, /namespaces does not exist.
+func TestNamespaceLifecycle(t *testing.T) {
 	t.Parallel()
 
 	in := newLibraryInstall(t)

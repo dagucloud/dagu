@@ -345,7 +345,7 @@ no other workspace.
 
 This follows Spec 102: a project owns its connections as it owns its
 secrets, and the notification connection is server-wide infrastructure, as
-notification settings are (`specs/102-projects.md:408`).
+notification settings are (`specs/102-namespaces.md:408`).
 
 ### Providers and services
 
@@ -696,7 +696,7 @@ many runs then fail on it.
 The notification connection belongs to no project, so its events go
 through the global routes. From v3.0 they go through the default project's
 routes, where RFC 003 moves the global routes
-(`specs/102-projects.md:885`). Email cannot report this connection's own
+(`specs/102-namespaces.md:885`). Email cannot report this connection's own
 failure, so the message reaches only the routes' other channels, such as
 chat. The navigation badge and the notification settings page also show
 its status.

@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package spec102_projects_test
+package spec102_namespaces_test
 
 import (
 	"bytes"
@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// settingsDAG runs in the default project under the label of workspace ops.
+// settingsDAG runs in the default namespace under the label of workspace ops.
 // Each step runs only when its value is the one expected, and prints the
 // secret so the test can see it masked.
 const settingsDAG = `name: settings
@@ -38,12 +38,12 @@ steps:
     run: echo "tier ${TIER}"
 `
 
-// TestRunUsesProjectSettings proves Spec 102 "Settings". The default
-// project and workspace ops hold a secret and a profile default of the same
+// TestRunUsesNamespaceSettings proves Spec 102 "Settings". The default
+// namespace and workspace ops hold a secret and a profile default of the same
 // names with different values. With namespaces on, a run of a DAG whose
 // label names ops reads the namespace's values, and its output masks the
 // secret. With namespaces off, the same run reads the workspace's, as on v2.
-func TestRunUsesProjectSettings(t *testing.T) {
+func TestRunUsesNamespaceSettings(t *testing.T) {
 	t.Parallel()
 
 	dagu := harness.NewRunner(t)
@@ -51,7 +51,7 @@ func TestRunUsesProjectSettings(t *testing.T) {
 		namespacesOn bool
 		scope        string
 	}{
-		{namespacesOn: true, scope: "project"},
+		{namespacesOn: true, scope: "namespace"},
 		{namespacesOn: false, scope: "workspace"},
 	} {
 		// Each install keeps its settings where its first start leaves
@@ -68,13 +68,13 @@ func TestRunUsesProjectSettings(t *testing.T) {
 		result.ExpectExitCode(0)
 		require.Contains(t, result.Stdout(), "token *******")
 		require.Contains(t, result.Stdout(), "tier "+tc.scope)
-		for _, value := range []string{"project-token", "workspace-token"} {
+		for _, value := range []string{"namespace-token", "workspace-token"} {
 			require.NotContains(t, result.Stdout()+result.Stderr(), value)
 		}
 	}
 }
 
-// seedSettings gives the default project and workspace ops the secret
+// seedSettings gives the default namespace and workspace ops the secret
 // api/token and the profile default TIER through the API of a server that
 // runs with env.
 func seedSettings(t *testing.T, dagu *harness.Runner, env []string) {
@@ -88,7 +88,7 @@ func seedSettings(t *testing.T, dagu *harness.Runner, env []string) {
 	})
 
 	send(t, http.MethodPost, base+"/workspaces", `{"name":"ops"}`)
-	for _, scope := range []string{"project", "workspace"} {
+	for _, scope := range []string{"namespace", "workspace"} {
 		workspace, defaults := "", "_global"
 		if scope == "workspace" {
 			workspace, defaults = "ops", "_workspaces/ops"
@@ -116,13 +116,13 @@ func send(t *testing.T, method, url, body string) {
 	require.NotContains(t, answer.String(), "-token")
 }
 
-// TestRunUsesProjectBaseConfig proves Spec 102 "Base Config". With
+// TestRunUsesNamespaceBaseConfig proves Spec 102 "Base Config". With
 // namespaces on, a run of weather reads base.yaml in its DAG directory, a
 // run of day-ahead, which has none, reads no base config, not even through a
 // library child, and a default-namespace DAG whose label names workspace ops
 // reads paths.base_config alone. With namespaces off, the label's workspace
 // base config layers over paths.base_config, as on v2.
-func TestRunUsesProjectBaseConfig(t *testing.T) {
+func TestRunUsesNamespaceBaseConfig(t *testing.T) {
 	t.Parallel()
 
 	in := newLibraryInstall(t)

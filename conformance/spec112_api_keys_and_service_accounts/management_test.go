@@ -40,7 +40,7 @@ func (in *instance) createKey(t *testing.T, body string) (secret, accountID stri
 // TestManageServiceAccounts proves Spec 112 "Management API" for accounts.
 // An admin creates and changes an account, and a taken name answers 409.
 // Disabling an account fails its key with 401, enabling restores it, and
-// deleting the account deletes the key. A project manager gets 404 for an
+// deleting the account deletes the key. A namespace manager gets 404 for an
 // account with a server-wide role.
 func TestManageServiceAccounts(t *testing.T) {
 	t.Parallel()

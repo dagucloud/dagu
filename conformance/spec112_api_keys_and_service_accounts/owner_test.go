@@ -62,7 +62,7 @@ func namespaceID(t *testing.T, home, name string) string {
 }
 
 // TestUserKeyFollowsOwner proves Spec 112 "A User's Key Follows Its Owner":
-// a key that is developer in a project whose owner is viewer there can read
+// a key that is developer in a namespace whose owner is viewer there can read
 // and cannot run, answers viewer there as its effective access while its own
 // grant stays developer, and can run once the owner becomes developer.
 func TestUserKeyFollowsOwner(t *testing.T) {
@@ -74,7 +74,7 @@ func TestUserKeyFollowsOwner(t *testing.T) {
 	dag := filepath.Join(home, "namespaces", "intraday", "forecast.yaml")
 	require.NoError(t, os.WriteFile(dag, []byte("steps:\n  - run: echo forecast\n"), 0o600))
 	in := serve(t, dagu, environment, "server")
-	// The server opens the project's stores once it has read the registry.
+	// The server opens the namespace's stores once it has read the registry.
 	require.Eventually(t, func() bool {
 		code, _ := in.do(t, http.MethodGet, "/api/v1/dags?namespace=intraday", in.admin, "")
 		return code == http.StatusOK

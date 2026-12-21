@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package spec102_projects_test
+package spec102_namespaces_test
 
 import (
 	"os"
@@ -14,13 +14,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestFirstStartMovesDefaultProjectState proves Spec 102 "First Start" and
+// TestFirstStartMovesDefaultNamespaceState proves Spec 102 "First Start" and
 // "What Moves" for an install without workspaces. A run finished on v2 and a
 // run still running when the first start with namespaces on begins: the
 // first start cancels the live run and waits for its process to exit, then
 // moves the default namespace's runs and logs into its state directory,
 // where its commands read them as before.
-func TestFirstStartMovesDefaultProjectState(t *testing.T) {
+func TestFirstStartMovesDefaultNamespaceState(t *testing.T) {
 	t.Parallel()
 
 	dagu := harness.NewRunner(t)
