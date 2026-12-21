@@ -673,9 +673,10 @@ namespaces:
   minute and listed together, in protocol 2's order and limits, with a
   count of all. A queue defined in `config.yaml` is listed once, with the
   runs of every namespace.
-- On its first v3.0 start, a server starts each namespace at its newest
-  event and reports a gap from its last protocol 2 report. A namespace
-  created later is read from its oldest event.
+- On its first v3.0 start, a server whose last report spoke protocol 2
+  starts each namespace at its newest event and reports a gap from that
+  report. A server that spoke protocol 3 or 4 keeps its cursors. A
+  namespace created later is read from its oldest event.
 - A Dagu Cloud that does not speak protocol 4 refuses the report. The server
   keeps its schedule and cursors, logs the refusal once, and its license
   settings page shows why until Dagu Cloud accepts a report. It does not

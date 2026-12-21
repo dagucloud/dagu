@@ -1028,11 +1028,12 @@ dagu connection call NAME --server gmail --tool search_threads --args '{"query":
 dagu connection apps list | remove APP
 ```
 
-- A command acts in the project that `--project`, `DAGU_PROJECT`, or the
-  current directory addresses, as other commands do, and a remote context
-  passes that project to its server. `--notifications` acts on the
-  notification connection instead, with the role that changes the
-  notification settings. Client credentials connections need `admin`.
+- A command acts in the project that `--namespace`, `DAGU_NAMESPACE`, or
+  the current directory addresses, as other commands do. A command in a
+  remote context acts in the remote server's default project.
+  `--notifications` acts on the notification connection instead, with the
+  role that changes the notification settings. Client credentials
+  connections need `admin`.
 - `--client-file` registers an OAuth app, which needs `admin`. A manager
   names an app an admin registered with `--app`.
 - `connections` is an alias. The group follows
@@ -1095,7 +1096,7 @@ Connection work-google is ready. Try: dagu connection tools work-google --server
 
 - `GET /oauth/callback` and `GET /oauth/client-metadata.json` sit outside
   the generated API, as `oidc-callback` does.
-- A `project` parameter qualifies `{name}` in these paths, as on a
+- A `namespace` parameter qualifies `{name}` in these paths, as on a
   project's other paths, since a name is unique only in its project. The
   caller's role in that project applies. The notification connection has
   the same paths under `/notification-settings/connection` in place of
