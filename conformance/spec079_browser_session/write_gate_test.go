@@ -452,7 +452,7 @@ func TestSessionWriteGateHolds(t *testing.T) {
 			}
 		}
 		return false
-	}, 20*time.Second, 200*time.Millisecond, "the session ends") {
+	}, harness.WaitTimeout(t), 200*time.Millisecond, "the session ends") {
 		// Retiring closes the browser, removes its profile, and then marks the
 		// session ended, but reports no error. What is left shows the step it
 		// had not finished, so a slow retire can be told from a stuck one.
