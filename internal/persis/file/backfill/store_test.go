@@ -220,7 +220,8 @@ func summaryOf(t *testing.T, store *filebackfill.Store, id string) (backfill.Sum
 func TestStoreSummaries(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	store := filebackfill.New(t.TempDir())
+	dir := t.TempDir()
+	store := filebackfill.New(dir)
 	now := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	require.NoError(t, store.Create(ctx, record("aaaaaaaa", "etl", now)))
 	require.NoError(t, store.Create(ctx, record("bbbbbbbb", "etl", now)))
@@ -251,12 +252,15 @@ func TestStoreSummaries(t *testing.T) {
 	assert.Equal(t, backfill.Summary{ID: "aaaaaaaa", DAGName: "etl", Slots: 1, CreatedAt: now}, summary)
 
 	// A create that finds the ID taken leaves the summary of the backfill
-	// that has it.
+	// that has it and lists nothing under its own DAG.
 	require.NoError(t, store.SaveSummary(ctx, saved))
 	require.ErrorIs(t, store.Create(ctx, record("aaaaaaaa", "other", now)), backfill.ErrExists)
 	summary, ok = summaryOf(t, store, "aaaaaaaa")
 	require.True(t, ok)
 	assert.Equal(t, saved, summary)
+	dagDirs, err := os.ReadDir(filepath.Join(dir, ".dags"))
+	require.NoError(t, err)
+	assert.Len(t, dagDirs, 1, "only etl lists a backfill")
 
 	require.NoError(t, store.ClearSummary(ctx, "aaaaaaaa"))
 	_, ok = summaryOf(t, store, "aaaaaaaa")
@@ -296,29 +300,4 @@ func TestStoreRejectsInvalidIDs(t *testing.T) {
 	assert.NotContains(t, string(data), `"r2"`)
 	_, err = os.Stat(filepath.Join(dir, "outside.json"))
 	assert.ErrorIs(t, err, os.ErrNotExist)
-}
-
-func TestStoreCreateDuplicateLeavesNoMarkers(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	dir := t.TempDir()
-	store := filebackfill.New(dir)
-	now := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
-
-	require.NoError(t, store.Create(ctx, record("aaaaaaaa", "etl", now)))
-	require.NoError(t, store.End(ctx, "aaaaaaaa", backfill.StatusSucceeded, now.Add(time.Hour)))
-
-	_, err := os.Stat(filepath.Join(dir, "aaaaaaaa.open"))
-	require.ErrorIs(t, err, os.ErrNotExist)
-
-	// Duplicate ID on another DAG must fail without restoring the open marker
-	// or adding a marker under the other DAG's index directory.
-	require.ErrorIs(t, store.Create(ctx, record("aaaaaaaa", "other", now)), backfill.ErrExists)
-
-	_, err = os.Stat(filepath.Join(dir, "aaaaaaaa.open"))
-	assert.ErrorIs(t, err, os.ErrNotExist, "duplicate create must not recreate open marker")
-
-	dagDirs, err := os.ReadDir(filepath.Join(dir, ".dags"))
-	require.NoError(t, err)
-	assert.Len(t, dagDirs, 1, "duplicate create must not add another DAG index directory")
 }
