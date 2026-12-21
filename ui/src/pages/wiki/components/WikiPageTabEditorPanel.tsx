@@ -131,7 +131,6 @@ function WikiPageTabEditorPanel({
         <WikiPageTabBar
           className="flex-1 min-w-0 border-b-0"
           onCloseTabWithUnsaved={handleCloseTabWithUnsaved}
-          onDeleteWikiPage={onDeleteWikiPage}
           onCloseAllTabs={handleCloseAllTabs}
           onCloseOtherTabs={handleCloseOtherTabs}
         />

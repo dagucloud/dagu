@@ -114,7 +114,9 @@ func (r apiChatResumer) ResumeRun(ctx context.Context, ref ir.DAGRunRef, status 
 	return r.a.resumeWaitingDAGRun(withUnclaimedRetryUndo(ctx, undo), ref, status)
 }
 
-func (r apiChatResumer) ResumeSubRun(ctx context.Context, root ir.DAGRunRef, subDAGRunID string, undo chatstep.Undo) error {
+// ResumeSubRun resumes the sub DAG-run, which resumeSubDAGRun finds under its
+// storage root again.
+func (r apiChatResumer) ResumeSubRun(ctx context.Context, root, _ ir.DAGRunRef, subDAGRunID string, undo chatstep.Undo) error {
 	return r.a.resumeSubDAGRun(withUnclaimedRetryUndo(ctx, undo), root, subDAGRunID)
 }
 

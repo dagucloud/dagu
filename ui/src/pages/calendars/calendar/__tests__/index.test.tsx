@@ -178,8 +178,8 @@ describe('CalendarPage', () => {
     );
   });
 
-  // While namespaces are on, a DAG of any namespace can use the calendar, and
-  // its link opens it in its namespace.
+  // A DAG of any namespace can use the calendar, and its link opens it in
+  // its namespace.
   it('links a DAG in its namespace', () => {
     renderPage(
       calendar({

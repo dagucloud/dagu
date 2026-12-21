@@ -68,7 +68,7 @@ func namespaceID(t *testing.T, home, name string) string {
 func TestUserKeyFollowsOwner(t *testing.T) {
 	t.Parallel()
 	home := filepath.Join(t.TempDir(), "dagu")
-	environment := append(serverEnv(home), "DAGU_EXPERIMENTAL_NAMESPACES=true")
+	environment := serverEnv(home)
 	dagu := harness.NewRunner(t)
 	dagu.RunWithEnv(environment, "namespace", "create", "intraday").ExpectExitCode(0)
 	dag := filepath.Join(home, "namespaces", "intraday", "forecast.yaml")

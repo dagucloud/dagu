@@ -394,7 +394,11 @@ func (b *SubCmdBuilder) Retry(dag *ir.DAG, opts RetryOptions) CmdSpec {
 	if b.configFile != "" {
 		args = append(args, "--config", b.configFile)
 	}
-	args = append(args, dag.Name)
+	target := dag.Name
+	if opts.Target != "" {
+		target = opts.Target
+	}
+	args = append(args, target)
 
 	spec := CmdSpec{
 		Executable:      b.executable,
@@ -508,6 +512,9 @@ type RetryOptions struct {
 	RetryPath           dagrun.RetryPath
 	TriggerActor        string
 	QueueDispatch       bool
+	// Target names the DAG in place of its name, such as the file of a
+	// library DAG, whose runs are found through the file.
+	Target string
 }
 
 // RestartOptions contains options for restarting a dag-run.
