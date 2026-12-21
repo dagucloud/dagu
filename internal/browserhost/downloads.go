@@ -108,6 +108,14 @@ func WatchDownloads(ctx context.Context, cdpURL, dir string) (*DownloadWatcher, 
 // progress. It fails when a download was canceled or is still running when
 // timeout passes.
 func (w *DownloadWatcher) Wait(ctx context.Context, grace, timeout time.Duration) ([]Download, error) {
+	return w.WaitUntilQuiet(ctx, grace, timeout, nil)
+}
+
+// WaitUntilQuiet is Wait with an optional page check that can end the
+// grace period early. The check is asked only before the grace and timeout
+// end, which it is given as end, and should answer by then. An active
+// download still has to finish.
+func (w *DownloadWatcher) WaitUntilQuiet(ctx context.Context, grace, timeout time.Duration, quiet func(ctx context.Context, end time.Time) bool) ([]Download, error) {
 	graceEnds := time.Now().Add(grace)
 	deadline := time.Now().Add(timeout)
 	for {
@@ -132,6 +140,20 @@ func (w *DownloadWatcher) Wait(ctx context.Context, grace, timeout time.Duration
 		wake := deadline
 		if len(inProgress) == 0 {
 			wake = graceEnds
+			if quiet != nil && now.Before(deadline) {
+				end := graceEnds
+				if deadline.Before(end) {
+					end = deadline
+				}
+				if quiet(ctx, end) {
+					// Recheck downloads that began while querying the page.
+					graceEnds = time.Now()
+					continue
+				}
+				if next := time.Now().Add(100 * time.Millisecond); next.Before(wake) {
+					wake = next
+				}
+			}
 		}
 		timer := time.NewTimer(time.Until(wake))
 		select {

@@ -182,8 +182,8 @@ func (s *Service) End(ctx context.Context, target Target, by Actor) (Result, err
 	})
 }
 
-// Conversation reads the conversation of the step of target, a chat step or
-// a step that names a conversation.
+// Conversation reads the conversation of the step of target, a step whose
+// conversation Dagu keeps.
 func (s *Service) Conversation(ctx context.Context, target Target) (*Conversation, error) {
 	attempt, _, err := s.findAttempt(ctx, target)
 	if err != nil {

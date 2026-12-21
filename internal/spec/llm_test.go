@@ -516,7 +516,7 @@ handler_on:
 steps:
   - run: "true"
 `,
-			want: "chat steps cannot be used in handler_on.success",
+			want: "chat and ask_user steps cannot be used in handler_on.success",
 		},
 		{
 			name: "handler foreach",
@@ -536,7 +536,7 @@ handler_on:
 steps:
   - run: "true"
 `,
-			want: "chat steps cannot be used in handler_on.exit",
+			want: "chat and ask_user steps cannot be used in handler_on.exit",
 		},
 		{
 			name: "foreach",
@@ -554,7 +554,7 @@ steps:
             prompt: Hello.
             chat: true
 `,
-			want: "chat steps cannot be used inside foreach.steps",
+			want: "chat and ask_user steps cannot be used inside foreach.steps",
 		},
 		{
 			name: "conversation",

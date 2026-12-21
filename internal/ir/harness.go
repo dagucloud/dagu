@@ -168,6 +168,10 @@ const HarnessMCPServersKey = "mcp_servers"
 // a chat step (RFC 040). It never becomes a CLI flag.
 const HarnessChatKey = "chat"
 
+// HarnessAskUserKey is the key of a harness.run or agent.run step that gives
+// its agent the tool ask_user (RFC 040). It never becomes a CLI flag.
+const HarnessAskUserKey = "ask_user"
+
 // HarnessConversationKey is the key of a harness.run or agent.run step that
 // names the conversation of its root DAG-run that the step continues
 // (RFC 040). It never becomes a CLI flag.
@@ -224,7 +228,7 @@ var ErrHarnessMCPContainer = errors.New("a harness.run step with mcp_servers can
 // HarnessMCPOptionConflict is the option_conflict error of the option key of
 // an attempt in a harness.run step with mcp_servers.
 func HarnessMCPOptionConflict(key string) error {
-	return fmt.Errorf("option_conflict: option %q can change the MCP servers or the tool permissions of the CLI, which mcp_servers decides", key)
+	return fmt.Errorf("option_conflict: option %q can change the MCP servers or the tool permissions of the CLI, which mcp_servers and ask_user decide", key)
 }
 
 // HarnessMCPSwitchValues returns the sorted keys of attempt, an attempt in a
@@ -265,7 +269,7 @@ func HarnessMCPSwitchValues(attempt map[string]any) []string {
 // attempt in a harness.run step with mcp_servers whose value starts with
 // "-".
 func HarnessMCPSwitchValue(key string) error {
-	return fmt.Errorf("option_conflict: a value of option %q starts with \"-\", which the CLI can read as an option that changes the MCP servers or the tool permissions, which mcp_servers decides", key)
+	return fmt.Errorf("option_conflict: a value of option %q starts with \"-\", which the CLI can read as an option that changes the MCP servers or the tool permissions, which mcp_servers and ask_user decide", key)
 }
 
 // HarnessAttempts returns the provider attempts of a harness step config: the

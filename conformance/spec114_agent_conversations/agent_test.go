@@ -153,7 +153,7 @@ steps:
 	}, turns)
 	require.Equal(t, "Implement the plan.", read.Messages[2].Content)
 	// The reply of harness.run is the stdout of the fake.
-	const implemented = `{"type":"system","subtype":"init","model":"sonnet","mcp_servers":[]}
+	const implemented = `{"mcp_servers":[],"model":"sonnet","subtype":"init","type":"system"}
 {"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"reply 2"}
 `
 	require.Equal(t, implemented, read.Messages[3].Content)

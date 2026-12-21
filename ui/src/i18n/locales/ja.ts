@@ -1898,6 +1898,8 @@ export const baseJapanese = {
   'Resize step details': 'ステップ詳細のサイズを変更',
   'Maximize panel': 'パネルを最大化',
   'Restore panel': 'パネルを元のサイズに戻す',
+  'Full screen': '全画面表示',
+  'Exit full screen': '全画面表示を終了',
   'Resize sub-run view': 'サブ実行ビューのサイズを変更',
   'Resize workflow view': 'ワークフロービューのサイズを変更',
   'Cmd/Ctrl+Click for new tab': 'Cmd/Ctrl+クリックで新しいタブを開く',

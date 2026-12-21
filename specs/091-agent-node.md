@@ -624,7 +624,7 @@ wait of its own. A step that must wait for a limit uses `retry_policy` with `exi
 | Key | CLI value |
 | --- | --- |
 | `system` | `--append-system-prompt`. The CLI keeps its own prompt. |
-| `prompt` | The prompt of `-p`. |
+| `prompt` | The whole stdin of the CLI, after `-p`. Dagu ends stdin after the prompt, so a prompt that starts with `-` or names a subcommand is never read as one. |
 | `connection` | No flag. The adapter of `claude` points the CLI at the gateway of the attempt ([Spec 093](093-model-connections.md#adapters)). |
 | `model` | `--model`. A model alias or a full name. |
 | `effort` | `--effort`. |
@@ -647,7 +647,7 @@ absent.
 
 | Order | Flag | Source |
 | --- | --- | --- |
-| 1 | `-p <prompt>` | The prompt. |
+| 1 | `-p` | Always. The prompt is the stdin. |
 | 2 | `--output-format stream-json --verbose` | Always. |
 | 3 | `--no-session-persistence` | A step that is no chat step and names no conversation. A chat or conversation step passes `--session-id <id>` on its first turn and `--resume <id>` on each later one ([Spec 114](114-agent-conversations.md#turns-of-agentrun-and-harnessrun)). |
 | 4 | `--permission-mode dontAsk` | Always. |
@@ -672,8 +672,9 @@ absent.
 Dagu does not pass `--bare`: the mount of [Skills of `claude`](#skills-of-claude) is measured with
 the bare mode off. A `with` key of an `agent.run` step never becomes a free CLI flag.
 
-The prompt, the system text and the schema are arguments of the CLI process, and any local user can
-read them ([Spec 103](103-step-secrets.md#limits)). They must hold no secret. [Prompt
+The system text and the schema are arguments of the CLI process, and any local user can read them
+([Spec 103](103-step-secrets.md#limits)). They must hold no secret. The prompt is the stdin of the
+CLI; it holds no secret either, since it reaches the model and the logs of the CLI. [Prompt
 template](#prompt-template) refuses a secret reference in the prompt and the system text.
 
 The MCP config has the server `dagu` of the tool bridge, with its URL and the header

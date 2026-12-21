@@ -169,7 +169,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !a.step.Chat || a.chatMessage == nil {
+	if !a.step.HoldsConversation() || a.chatMessage == nil {
 		// A message goes as written. The first turn of its conversation
 		// holds the list of the skills.
 		prompt = withSkills
@@ -195,7 +195,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	if turn == nil {
 		return err
 	}
-	return errors.Join(err, turn.keep(ctx, err == nil, at.reply, at.masker.MaskString))
+	return errors.Join(err, turn.keep(ctx, err == nil, a.turnReply(at.reply), at.masker.MaskString))
 }
 
 // agentAttempt is one attempt of an agent.run step: what its preparation
@@ -236,7 +236,7 @@ func (a *agentHarness) resolveText(ctx context.Context, secrets []string) (promp
 		return "", "", fmt.Errorf("agent.run: resolve the prompt: %w", err)
 	}
 	switch {
-	case a.step.Chat && a.chatMessage != nil:
+	case a.step.HoldsConversation() && a.chatMessage != nil:
 		prompt = a.chatMessage.Content
 	case a.step.HoldsConversation():
 		prompt = a.withPushBack(prompt)

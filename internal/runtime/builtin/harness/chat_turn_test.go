@@ -245,7 +245,7 @@ func TestAgentChatTurns(t *testing.T) {
 	assert.NotContains(t, args, "--no-session-persistence")
 	id := argAfter(args, "--session-id")
 	require.NotEmpty(t, id)
-	assert.Equal(t, "Plan the release.", argAfter(args, "-p"))
+	assert.Equal(t, "Plan the release.", first.file(t, "stdin"))
 	transcript := filepath.Join(conversationDir(t, first, env), id+".jsonl")
 	require.NoError(t, os.WriteFile(transcript, []byte("turn 1\n"), 0o600))
 	first.finish(t, claudeResult, "0")
@@ -256,7 +256,7 @@ func TestAgentChatTurns(t *testing.T) {
 	env, done = second.start(t, second.ctx)
 	args = argsOf(t, second)
 	assert.Equal(t, id, argAfter(args, "--resume"))
-	assert.Equal(t, "Add the changelog.", argAfter(args, "-p"))
+	assert.Equal(t, "Add the changelog.", second.file(t, "stdin"))
 	transcript = filepath.Join(conversationDir(t, second, env), id+".jsonl")
 	data, err := os.ReadFile(transcript)
 	require.NoError(t, err)
@@ -333,11 +333,10 @@ func TestAgentChatPushBack(t *testing.T) {
 	pushed.exec.(executor.PushBackPreviousStdoutAware).SetPushBackPreviousStdout("/logs/plan.out")
 	_, done := pushed.start(t, pushed.ctx)
 	assert.Equal(t, id, argAfter(argsOf(t, pushed), "--resume"))
-	// The prompt spans lines of the file of the arguments.
-	args := pushed.file(t, "args")
-	assert.Contains(t, args, "Plan the release.")
-	assert.Contains(t, args, "FEEDBACK: cheaper")
-	assert.NotContains(t, args, "/logs/plan.out")
+	prompt := pushed.file(t, "stdin")
+	assert.Contains(t, prompt, "Plan the release.")
+	assert.Contains(t, prompt, "FEEDBACK: cheaper")
+	assert.NotContains(t, prompt, "/logs/plan.out")
 	pushed.finish(t, claudeResult, "0")
 	require.NoError(t, <-done)
 }
@@ -381,8 +380,8 @@ func TestAgentChatCodex(t *testing.T) {
 // after its own, and leaves neither a file of the conversation, the session
 // state, nor a folder that it made in the user's config directory of the
 // CLI, which outlives the turn. A folder that was there before the turn
-// stays. Removing the state follows no link. A message turn gets no stdin,
-// which the step's prompt alone has.
+// stays. Removing the state follows no link. claude reads the prompt of a
+// turn on stdin: the step's prompt and its stdin, or the message alone.
 func TestHarnessChatTurn(t *testing.T) {
 	t.Parallel()
 	store := &memoryConversations{}
@@ -399,7 +398,7 @@ func TestHarnessChatTurn(t *testing.T) {
 	run := chatRun(t, store, "claude", step, nil, opts...)
 	env, done := run.start(t, run.ctx)
 	assert.NotContains(t, env, "CLAUDE_CODE_RESUME_FROM_SESSION")
-	assert.Equal(t, "the diff", run.file(t, "stdin"))
+	assert.Equal(t, "Review.\n\nthe diff", run.file(t, "stdin"))
 	id := argAfter(argsOf(t, run), "--session-id")
 	require.NotEmpty(t, id)
 	dir := conversationDir(t, run, env)
@@ -442,7 +441,7 @@ func TestHarnessChatTurn(t *testing.T) {
 
 	message := chatRun(t, store, "claude", step, &ir.ChatMessage{Content: "Shorter."}, opts...)
 	_, done = message.start(t, message.ctx)
-	assert.Empty(t, message.file(t, "stdin"))
+	assert.Equal(t, "Shorter.", message.file(t, "stdin"))
 	message.exit(t, "0")
 	require.NoError(t, <-done)
 	assert.FileExists(t, shared)
@@ -503,7 +502,7 @@ func TestConversationStepTurn(t *testing.T) {
 	env, done := run.start(t, run.ctx)
 	args := argsOf(t, run)
 	assert.Equal(t, id, argAfter(args, "--resume"))
-	assert.Equal(t, "Implement the plan.", argAfter(args, "-p"))
+	assert.Equal(t, "Implement the plan.", run.file(t, "stdin"))
 	transcript := filepath.Join(conversationDir(t, run, env), id+".jsonl")
 	data, err := os.ReadFile(transcript)
 	require.NoError(t, err)
@@ -589,10 +588,10 @@ func TestConversationStepPushBack(t *testing.T) {
 	pushed.exec.(executor.PushBackPreviousStdoutAware).SetPushBackPreviousStdout("/logs/implement.out")
 	_, done := pushed.start(t, pushed.ctx)
 	assert.Equal(t, id, argAfter(argsOf(t, pushed), "--resume"))
-	args := pushed.file(t, "args")
-	assert.Contains(t, args, "Implement the plan.")
-	assert.Contains(t, args, "FEEDBACK: smaller")
-	assert.NotContains(t, args, "/logs/implement.out")
+	prompt := pushed.file(t, "stdin")
+	assert.Contains(t, prompt, "Implement the plan.")
+	assert.Contains(t, prompt, "FEEDBACK: smaller")
+	assert.NotContains(t, prompt, "/logs/implement.out")
 	pushed.finish(t, claudeResult, "0")
 	require.NoError(t, <-done)
 }

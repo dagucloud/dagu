@@ -383,6 +383,9 @@ type llmConfig struct {
 	MCPServers any `yaml:"mcp_servers,omitempty"`
 	// Chat makes a chat.completion step a chat step (RFC 040).
 	Chat *bool `yaml:"chat,omitempty"`
+	// AskUser gives the model of a chat.completion step the tool ask_user
+	// (RFC 040).
+	AskUser *bool `yaml:"ask_user,omitempty"`
 	// Conversation is refused: a chat.completion step keeps its messages,
 	// which the chat.completion steps that depend on it inherit.
 	Conversation any `yaml:"conversation,omitempty"`
@@ -2968,7 +2971,7 @@ func buildStepLLM(ctx stepBuildContext, s *step, result *ir.Step) error {
 }
 
 // buildStepChat makes a chat.completion step whose with sets chat a chat
-// step (RFC 040).
+// step, and one whose with sets ask_user an ask_user step (RFC 040).
 func buildStepChat(s *step, result *ir.Step) error {
 	if s.LLM == nil {
 		return nil
@@ -2976,18 +2979,20 @@ func buildStepChat(s *step, result *ir.Step) error {
 	if s.LLM.Conversation != nil {
 		return ir.NewValidationError("llm.conversation", nil, errChatCompletionConversation)
 	}
-	if s.LLM.Chat == nil || !*s.LLM.Chat {
-		return nil
-	}
+	chat := s.LLM.Chat != nil && *s.LLM.Chat
+	askUser := s.LLM.AskUser != nil && *s.LLM.AskUser
 	if result.ExecutorConfig.Type != ir.ExecutorTypeChat {
-		return ir.NewValidationError("llm.chat", true,
-			fmt.Errorf("chat works only on a chat.completion step, under with"))
+		for _, key := range []struct {
+			name string
+			set  bool
+		}{{ir.HarnessChatKey, chat}, {ir.HarnessAskUserKey, askUser}} {
+			if key.set {
+				return ir.NewValidationError("llm."+key.name, true,
+					fmt.Errorf("%s works only on a chat.completion step, under with", key.name))
+			}
+		}
 	}
-	if err := checkChatStepKeys(s); err != nil {
-		return err
-	}
-	result.Chat = true
-	return nil
+	return setConversationKeys(s, "llm.", chat, askUser, result)
 }
 
 // errChatCompletionConversation refuses with.conversation, which a

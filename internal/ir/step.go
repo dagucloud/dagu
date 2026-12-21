@@ -150,6 +150,10 @@ type Step struct {
 	// Chat makes the step a chat step (RFC 040): after each turn it waits for
 	// a person's message, and it succeeds when a person ends the chat.
 	Chat bool `json:"chat,omitempty"`
+	// AskUser gives the agent of the step the tool ask_user (RFC 040): a
+	// turn that asks waits for the person's answer, and a turn that does
+	// not ends the step.
+	AskUser bool `json:"askUser,omitempty"`
 	// Conversation names the conversation of the root DAG-run that the step
 	// continues (RFC 040), or is empty.
 	Conversation string `json:"conversation,omitempty"`
@@ -266,13 +270,6 @@ func (s Step) ValueOutputs() []StepOutputDeclaration {
 type InferredDependency struct {
 	Step  string `json:"step"`
 	Field string `json:"field,omitempty"`
-}
-
-// HoldsConversation reports whether the step continues a conversation that
-// the server keeps between its turns (RFC 040): a chat step, or a step that
-// names a conversation.
-func (s *Step) HoldsConversation() bool {
-	return s.Chat || s.Conversation != ""
 }
 
 // AllDepends returns the explicit dependencies followed by the inferred ones,
@@ -393,6 +390,19 @@ func (s Step) HasStdoutOutputs() bool {
 // HasDeclaredOutputs reports whether the step declares named outputs.
 func (s Step) HasDeclaredOutputs() bool {
 	return len(s.Outputs) > 0
+}
+
+// TalksWithPerson reports whether the step can wait for a person between
+// its turns: a chat step or a step with ask_user.
+func (s Step) TalksWithPerson() bool {
+	return s.Chat || s.AskUser
+}
+
+// HoldsConversation reports whether Dagu keeps the conversation of the step
+// across its turns, which runs it on the server's host: a step that talks
+// with a person, or one that names a conversation.
+func (s Step) HoldsConversation() bool {
+	return s.TalksWithPerson() || s.Conversation != ""
 }
 
 // HasOutputSchema reports whether the step validates stdout JSON with an output schema.

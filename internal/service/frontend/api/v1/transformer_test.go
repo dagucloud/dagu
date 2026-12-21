@@ -665,7 +665,7 @@ func TestToDAGRunDetailsIncludesLifecycleHandlers(t *testing.T) {
 }
 
 // A chat step's node tells that a message waits and who ended the chat,
-// never the text of the message.
+// never the text of the message, and an ask_user step's tells it asks.
 func TestToNodeChat(t *testing.T) {
 	t.Parallel()
 	pending := toNode(&ir.Node{
@@ -685,6 +685,10 @@ func TestToNodeChat(t *testing.T) {
 		Chat: &ir.NodeChat{EndedAt: "2026-12-20T00:00:00Z", EndedBy: "alice"},
 	})
 	assert.Equal(t, openapi.NodeChat{EndedAt: new("2026-12-20T00:00:00Z"), EndedBy: new("alice")}, *ended.Chat)
+
+	asking := toNode(&ir.Node{Step: ir.Step{Name: "fix", AskUser: true}})
+	require.NotNil(t, asking.Step.AskUser)
+	assert.True(t, *asking.Step.AskUser)
 }
 
 func TestToNodeIncludesNormalizedPushBackHistory(t *testing.T) {

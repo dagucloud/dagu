@@ -13,9 +13,9 @@ import (
 
 // StepMessages reads the messages of the step node of the DAG-run dagRun,
 // whose attempt is attempt, as stored: masked. The messages of an agent.run
-// or harness.run step that is a chat step or names a conversation are the
-// kept turns of its agent conversation in conversations, of every step
-// that ran one, each a user message, its prompt, and an assistant message,
+// or harness.run step whose conversation Dagu keeps are the kept turns of
+// its agent conversation in conversations, of every step that ran one,
+// each a user message, its prompt, and an assistant message,
 // its reply; the conversation is found from attempt, with no second lookup
 // of the run, and its files are never read. A turn that another DAG-run
 // ran is left out unless visible reports that run visible; a nil visible

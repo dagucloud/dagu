@@ -167,8 +167,12 @@ steps:
       args: ["--max-turns", "5", "--verbose"]
 ```
 
-runs `claude -p "Summarize the open issues." --model sonnet --max-turns 5
---verbose`. `deepseek` reads its launcher options, such as `--patch`, only
+runs `claude -p --model sonnet --max-turns 5 --verbose` with
+`Summarize the open issues.` on stdin. `claude` reads its prompt from stdin,
+then `with.stdin` after a blank line, so a prompt is never read as an
+option or a subcommand. With `--input-format` other than `text`, as a key
+or in `args`, claude reads `with.stdin` as messages and ignores the
+prompt; the prompt then follows `-p`, and `with.stdin` alone is the stdin. `deepseek` reads its launcher options, such as `--patch`, only
 before its other options, so for it the arguments come right after the
 flags of its launcher options, before the other flags.
 
@@ -411,8 +415,8 @@ The step fails before its first attempt starts when:
   as `-c`, of a CLI that refuses any name, since it cannot tell which
   setting a short option names. The error asks for the long form.
 - a string value of an option of an attempt other than `args`, or a string
-  in its list, starts with `-`, or the prompt does, since the CLI can read
-  it as an option of its own
+  in its list, starts with `-`, or the prompt does for a CLI that takes it
+  as an argument, since the CLI can read it as an option of its own
 
 `dagu validate` checks the option values as written, and the step checks
 them again, with the prompt, after references resolve.

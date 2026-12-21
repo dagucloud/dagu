@@ -544,7 +544,7 @@ func validateForeachConfig(step ir.Step, visibleNames, visibleIDs map[string]str
 		// The check of a nested foreach reaches its own bodies.
 		if bodyStep.HoldsConversation() {
 			*errs = append(*errs, ir.NewValidationError("foreach.steps", bodyStep.ID,
-				fmt.Errorf("%ss cannot be used inside foreach.steps", conversationStepKind(bodyStep))))
+				fmt.Errorf("%s cannot be used inside foreach.steps", conversationSteps(bodyStep))))
 		}
 		*errs = append(*errs, validateStep(bodyStep)...)
 		validateForeachConfig(bodyStep, bodyNames, bodyIDs, errs)

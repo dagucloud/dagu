@@ -980,10 +980,11 @@ ExecRepeat: // repeat execution
 	if node.State().Status == ir.NodeRunning {
 		if !isRepetitive && r.isCanceled() {
 			node.SetStatus(ir.NodeAborted)
-		} else if node.Step().Approval != nil || node.Step().Chat {
+		} else if node.Step().Approval != nil || node.Step().Chat || node.askedQuestion.Load() {
 			// Step has approval config — enter waiting state for human review.
 			// Push-back is human-controlled, no iteration limit. A chat step
-			// waits for a person's message after each turn.
+			// waits for a person's message after each turn, and an ask_user
+			// step after a turn that asked.
 			node.SetStatus(ir.NodeWaiting)
 		} else {
 			node.SetStatus(ir.NodeSucceeded)
@@ -1237,10 +1238,10 @@ func (r *Runner) teardownPreparedNode(node *Node) {
 }
 
 // setupChatContext loads the messages that a step's execution continues. A
-// chat step loads them on each attempt instead (loadChatTurn), and fails
-// when a worker runs it.
+// step whose conversation Dagu keeps loads them on each attempt instead
+// (loadChatTurn), and fails when a worker runs it.
 func (r *Runner) setupChatContext(ctx context.Context, node *Node) error {
-	if !node.Step().Chat {
+	if !node.Step().HoldsConversation() {
 		r.setupChatMessages(ctx, node)
 		return r.setupPushBackConversation(ctx, node)
 	}
@@ -1254,7 +1255,7 @@ func (r *Runner) setupChatContext(ctx context.Context, node *Node) error {
 // continues, so a retry never answers without them. An error fails the
 // attempt, which the step's retry policy may retry.
 func (r *Runner) loadChatTurn(ctx context.Context, node *Node) error {
-	if !node.Step().Chat {
+	if !node.Step().HoldsConversation() {
 		return nil
 	}
 	// A failed attempt leaves the messages it had, which the next one
@@ -1271,7 +1272,7 @@ func (r *Runner) loadChatTurn(ctx context.Context, node *Node) error {
 // ends only once they are saved: an error fails the attempt, and the step
 // keeps the message that the turn answered.
 func (r *Runner) saveChatTurn(ctx context.Context, node *Node) error {
-	if !node.Step().Chat {
+	if !node.Step().HoldsConversation() {
 		return nil
 	}
 	if err := r.saveChatMessages(ctx, node); err != nil {
@@ -1280,11 +1281,16 @@ func (r *Runner) saveChatTurn(ctx context.Context, node *Node) error {
 	return nil
 }
 
-// finishChatMessages saves the messages of a step that ran. A chat step's
-// attempt saved them already, so its waiting turn answered its message.
+// finishChatMessages saves the messages of a step that ran. The attempt of
+// a step whose conversation Dagu keeps saved them already, so its turn
+// answered its message. An ask_user turn that asked nothing ends the
+// conversation.
 func (r *Runner) finishChatMessages(ctx context.Context, node *Node) {
-	if node.Step().Chat {
-		if node.State().Status == ir.NodeWaiting {
+	if step := node.Step(); step.HoldsConversation() {
+		switch {
+		case step.AskUser && !node.askedQuestion.Load():
+			node.endConversation(time.Now())
+		case node.State().Status == ir.NodeWaiting:
 			node.finishChatTurn()
 		}
 		return
@@ -1345,11 +1351,12 @@ func (r *Runner) saveChatMessages(ctx context.Context, node *Node) error {
 }
 
 // setupPushBackConversation loads the step's own previous conversation for
-// AI steps being re-executed after push-back, and for every turn of a chat
-// step, so a retry continues its conversation too. The step's own messages
-// REPLACE any dependency messages, which they already hold from the first
-// execution. Non-AI steps are unaffected. An error means a chat step's
-// earlier messages could not be read; another step goes on without them.
+// AI steps being re-executed after push-back, and for every turn of a step
+// that talks with a person, so a retry continues its conversation too. The
+// step's own messages REPLACE any dependency messages, which they already
+// hold from the first execution. Non-AI steps are unaffected. An error
+// means such a step's earlier messages could not be read; another step goes
+// on without them.
 func (r *Runner) setupPushBackConversation(ctx context.Context, node *Node) error {
 	if r.messagesHandler == nil {
 		return nil
@@ -1358,13 +1365,13 @@ func (r *Runner) setupPushBackConversation(ctx context.Context, node *Node) erro
 	if !stepSupportsChatMessages(step) {
 		return nil
 	}
-	if !step.Chat && node.State().ApprovalIteration == 0 {
+	if !step.HoldsConversation() && node.State().ApprovalIteration == 0 {
 		return nil
 	}
 
 	ownMessages, err := r.messagesHandler.ReadStepMessages(ctx, step.Name)
 	if err != nil {
-		if step.Chat {
+		if step.HoldsConversation() {
 			return fmt.Errorf("reading the step's earlier messages: %w", err)
 		}
 		logger.Warn(ctx, "Failed to read own messages for push-back",
