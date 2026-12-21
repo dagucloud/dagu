@@ -28,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/netutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
@@ -185,8 +186,11 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 
 	// Create a signal-aware context for services
 	serviceCtx := ctx.WithContext(ctx.withRunRegistry(signalCtx))
+	// The cache is created before the local cleanup loop, which follows it;
+	// it opens no store until it runs below, after the server is listed.
+	namespaces := serviceCtx.newNamespaceStoreCache()
 	openCodeHost := opencodehost.New(signalCtx, ctx.Config.OpenCode)
-	cleanupCancel, cleanupDone := startLocalAgentSessionCleanup(signalCtx, ctx.Persistence, openCodeHost)
+	cleanupCancel, cleanupDone := startLocalAgentSessionCleanup(signalCtx, ctx.Persistence, namespaces, openCodeHost)
 	var tunnelService *tunnel.Service
 	var resourceService *resource.Service
 	var cloudReporter *cloudreport.Reporter
@@ -279,11 +283,10 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 		records.withdraw(ctx)
 		profile.closed(webStopped, nil, serviceStopTimeout)
 	}))
-	// The server is listed before its cache opens any store, so a delete
-	// never misses it.
-	namespaces := serviceCtx.newNamespaceStoreCache()
 	startBrowserReaper(signalCtx, ctx.Config.Paths.DataDir, runRepositoryOf(ctx.Persistence.DAGRunRepository, namespaces))
 	serverOpts = append(serverOpts, serviceCtx.servedNamespaces(namespaces)...)
+	// The server is listed before its cache opens any store, so a delete
+	// never misses it.
 	unregister, err := serviceCtx.registerServer(serviceCtx, namespaces)
 	if err != nil {
 		return err
@@ -342,24 +345,134 @@ func withPortInUseHint(err error, hint string) error {
 	return fmt.Errorf("%w (%s)", err, hint)
 }
 
-func startLocalAgentSessionCleanup(ctx context.Context, persistence Persistence, host *opencodehost.Host) (context.CancelFunc, <-chan struct{}) {
+// localCleanupWorkerID is the worker identity the local cleanup loops claim
+// their jobs under.
+const localCleanupWorkerID = "local"
+
+func startLocalAgentSessionCleanup(
+	ctx context.Context,
+	persistence Persistence,
+	namespaces *persisfile.NamespaceStoreCache,
+	host *opencodehost.Host,
+) (context.CancelFunc, <-chan struct{}) {
 	cleanupCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
+	deleteSession := func(cleanupCtx context.Context, resource ir.AgentSessionResource) error {
+		if resource.Provider != "opencode" {
+			return fmt.Errorf("unsupported managed agent provider %q", resource.Provider)
+		}
+		hostConfig, err := host.Ensure()
+		if err != nil {
+			return err
+		}
+		return opencodehost.DeleteSession(cleanupCtx, hostConfig, resource.Directory, resource.SessionID)
+	}
 	go func() {
 		defer close(done)
-		agentsession.RunCleanupLoop(cleanupCtx, "local", persistence.AgentSessionCleanupQueue, persistence.DAGRunRepository,
-			func(cleanupCtx context.Context, resource ir.AgentSessionResource) error {
-				if resource.Provider != "opencode" {
-					return fmt.Errorf("unsupported managed agent provider %q", resource.Provider)
-				}
-				hostConfig, err := host.Ensure()
-				if err != nil {
-					return err
-				}
-				return opencodehost.DeleteSession(cleanupCtx, hostConfig, resource.Directory, resource.SessionID)
-			})
+		runLocalAgentSessionCleanup(cleanupCtx, persistence, namespaces, deleteSession)
 	}()
 	return cancel, done
+}
+
+// runLocalAgentSessionCleanup deletes the managed agent sessions of removed
+// runs until ctx is cancelled. With a cache, each live namespace the cache
+// holds stores for gets a loop that drains the namespace's cleanup queue and
+// checks runs in its own and its library's repositories. With a nil cache,
+// as while namespaces are off, it drains persistence's queue against
+// persistence's run repository.
+func runLocalAgentSessionCleanup(
+	ctx context.Context,
+	persistence Persistence,
+	namespaces *persisfile.NamespaceStoreCache,
+	deleteSession agentsession.SessionDeleter,
+) {
+	if namespaces == nil {
+		agentsession.RunCleanupLoop(ctx, localCleanupWorkerID, persistence.AgentSessionCleanupQueue, persistence.DAGRunRepository, deleteSession)
+		return
+	}
+	loops := &namespaceCleanupLoops{ctx: ctx, cache: namespaces, deleteSession: deleteSession, running: map[string]localCleanupLoop{}}
+	namespaces.OnChange(loops.follow)
+	<-ctx.Done()
+	loops.stop()
+}
+
+// localCleanupLoop is one namespace's local cleanup loop: its cancel function
+// and the channel its goroutine closes when the loop returns.
+type localCleanupLoop struct {
+	cancel context.CancelFunc
+	done   <-chan struct{}
+}
+
+// namespaceCleanupLoops holds a local cleanup loop for each live namespace
+// whose stores the cache holds, keyed by namespace ID. It is the cache's
+// subscriber: a namespace the registry gains gets a loop, and the loop of a
+// namespace the registry drops or marks deleting stops before follow returns.
+// The cache records a namespace marked deleting as released only after its
+// subscribers return, so no loop uses a namespace's stores once released.
+type namespaceCleanupLoops struct {
+	ctx           context.Context
+	cache         *persisfile.NamespaceStoreCache
+	deleteSession agentsession.SessionDeleter
+
+	mu      sync.Mutex
+	running map[string]localCleanupLoop
+	stopped bool
+}
+
+// follow starts a cleanup loop for each live namespace the cache holds stores
+// for and stops the loops of the namespaces the cache no longer lists,
+// waiting for them to return.
+func (l *namespaceCleanupLoops) follow(namespaces []namespace.Namespace) {
+	live := make(map[string]bool, len(namespaces))
+	for _, p := range namespaces {
+		if !p.Deleting {
+			live[p.ID] = true
+		}
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.stopped {
+		return
+	}
+	for id, loop := range l.running {
+		if live[id] {
+			continue
+		}
+		loop.cancel()
+		<-loop.done
+		delete(l.running, id)
+	}
+	for _, p := range namespaces {
+		if !live[p.ID] {
+			continue
+		}
+		if _, ok := l.running[p.ID]; ok {
+			continue
+		}
+		stores, ok := l.cache.Get(p.ID)
+		if !ok {
+			continue
+		}
+		loopCtx, cancel := context.WithCancel(l.ctx)
+		done := make(chan struct{})
+		l.running[p.ID] = localCleanupLoop{cancel: cancel, done: done}
+		go func() {
+			defer close(done)
+			agentsession.RunCleanupLoop(loopCtx, localCleanupWorkerID, stores.AgentSessionCleanupQueue, namespaceRuns{stores: stores}, l.deleteSession)
+		}()
+	}
+}
+
+// stop stops every loop and waits for them to return.
+func (l *namespaceCleanupLoops) stop() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.stopped = true
+	for id, loop := range l.running {
+		loop.cancel()
+		<-loop.done
+		delete(l.running, id)
+	}
 }
 
 func stopLocalAgentSessionCleanup(
