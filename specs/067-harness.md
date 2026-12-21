@@ -168,7 +168,9 @@ steps:
 runs `claude -p --model sonnet --max-turns 5 --verbose` with
 `Summarize the open issues.` on stdin. `claude` reads its prompt from stdin,
 then `with.stdin` after a blank line, so a prompt is never read as an
-option or a subcommand. `deepseek` reads its launcher options, such as `--patch`, only
+option or a subcommand. With `--input-format` other than `text`, as a key
+or in `args`, claude reads `with.stdin` as messages and ignores the
+prompt; the prompt then follows `-p`, and `with.stdin` alone is the stdin. `deepseek` reads its launcher options, such as `--patch`, only
 before its other options, so for it the arguments come right after the
 flags of its launcher options, before the other flags.
 

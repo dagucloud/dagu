@@ -98,7 +98,7 @@ func (e *harnessExecutor) startChatTurn(ctx context.Context, cli *agentcli.CLI, 
 	if harness {
 		// A reference can resolve to an option that the load could not see.
 		var errs []error
-		for _, conflict := range adapter.OptionConflicts(e.configs[0].flags) {
+		for _, conflict := range adapter.OptionConflicts(e.configs[0].flags, e.configs[0].invocation()) {
 			errs = append(errs, fmt.Errorf("chat: with.%s: %w", conflict.Key, conflict.Err))
 		}
 		if err := errors.Join(errs...); err != nil {

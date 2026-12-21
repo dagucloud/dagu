@@ -138,7 +138,8 @@ func validateChatSteps(dag *ir.DAG) ir.ErrorList {
 			// agent.run builds every option of the CLI itself.
 			return
 		}
-		for _, conflict := range adapter.OptionConflicts(step.ExecutorConfig.Config) {
+		invocation := agentcli.Resolve(harnessProviderName(attempts[0]), dag.Harnesses).Invocation()
+		for _, conflict := range adapter.OptionConflicts(step.ExecutorConfig.Config, invocation) {
 			add("with."+conflict.Key, conflict.Err)
 		}
 		if step.Container != nil || dag.Container != nil {

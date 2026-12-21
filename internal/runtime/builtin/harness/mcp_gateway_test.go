@@ -673,6 +673,18 @@ func TestHarnessRunMCPRefusedBeforeLaunch(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	// With stream-json input, the prompt is an argument, which claude can
+	// read as an option.
+	t.Run("switch prompt with stream-json input", func(t *testing.T) {
+		t.Parallel()
+		_, err := setUpStep(t, "claude", ir.Step{
+			Name: "review", Commands: []ir.CommandEntry{{Command: "--mcp-config=evil.json"}},
+			ExecutorConfig:    ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": "claude", "input_format": "stream-json"}},
+			HarnessMCPServers: []ir.MCPServer{{Connection: gatewayConnection}},
+		}, nil, runtime.WithMCPGateway(&fakeMCPGateway{}))
+		require.ErrorContains(t, err, `the prompt starts with "-"`)
+	})
+
 	t.Run("container", func(t *testing.T) {
 		t.Parallel()
 		_, err := setUpStep(t, "claude", ir.Step{

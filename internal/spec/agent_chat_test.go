@@ -72,6 +72,11 @@ steps:
   - action: harness.run
     with: { provider: claude, prompt: Hi., chat: true, fallback: [{ provider: gemini }] }
 `, "fallback is not valid in a chat step"},
+		{"stream-json input", `
+steps:
+  - action: harness.run
+    with: { provider: claude, prompt: Hi., chat: true, input_format: stream-json }
+`, `option_conflict: option "input_format" makes the CLI read its stdin`},
 		{"output_schema", `
 steps:
   - action: agent.run
@@ -204,6 +209,16 @@ steps:
   - action: agent.run
     with: { provider: claude, prompt: Hi., ask_user: true, dags: [{ name: ask_user }] }
 `, `the tool name "ask_user" is reserved for the question of ask_user`},
+		{"stream-json input", `
+steps:
+  - action: harness.run
+    with: { provider: claude, prompt: Hi., ask_user: true, input_format: stream-json }
+`, `option_conflict: option "input_format" makes the CLI read its stdin as other than the text of the prompt`},
+		{"stream-json input in args", `
+steps:
+  - action: harness.run
+    with: { provider: claude, prompt: Hi., ask_user: true, args: ["--input-format", "stream-json"] }
+`, `option_conflict: option "--input-format" makes the CLI read its stdin`},
 		{"MCP option", `
 steps:
   - action: harness.run

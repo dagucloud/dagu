@@ -23,10 +23,8 @@ import (
 // The provider claude runs Claude Code.
 func init() {
 	define(CLI{
-		Name: "claude",
-		// The prompt goes on stdin, where claude -p reads it to its end, so
-		// a prompt is never read as an option or a subcommand.
-		Harness:    Invocation{Binary: "claude", PrefixArgs: []string{"-p"}, Prompt: Prompt{Mode: ir.HarnessPromptModeStdin}},
+		Name:       "claude",
+		Harness:    claudeHarness,
 		SkillAgent: &SkillAgent{ID: "claude-code", Root: ".claude"},
 		Model: &ModelAdapter{
 			Protocols: []connection.Protocol{connection.ProtocolAnthropicMessages},
@@ -77,7 +75,69 @@ func init() {
 	})
 }
 
+// claudeHarness is how harness.run runs claude. The prompt goes on stdin,
+// where claude -p reads it to its end, so a prompt is never read as an
+// option or a subcommand.
+var claudeHarness = Invocation{
+	Binary:   "claude",
+	Prompt:   claudeStdinPrompt,
+	promptOf: claudePrompt,
+}
+
+// claudeStdinPrompt is the prompt of claude on stdin, after -p.
+var claudeStdinPrompt = Prompt{Mode: ir.HarnessPromptModeStdin, Flag: "-p"}
+
+// claudePrompt is where claude takes the prompt of attempt a. With
+// --input-format other than text, claude reads stdin as stream-json
+// messages and ignores the prompt, so the prompt follows -p and the
+// script of the step is the stdin, as the messages.
+func claudePrompt(a Attempt) Prompt {
+	option := claudeInputOption(a.Options)
+	if option == "" {
+		return claudeStdinPrompt
+	}
+	return Prompt{Mode: ir.HarnessPromptModeFlag, Flag: "-p", NotText: option}
+}
+
+// claudeInputOption returns the key of options, or the option in its args,
+// that sets --input-format to other than text, or "".
+func claudeInputOption(options map[string]any) string {
+	for key, value := range options {
+		if optionKey(key) != claudeInputFormatOption {
+			continue
+		}
+		if _, format, ok := strings.Cut(key, "="); ok {
+			value = format
+		}
+		if value != false && value != claudeTextInput {
+			return key
+		}
+	}
+	// A malformed args fails elsewhere.
+	args, _ := ir.HarnessArgs(options)
+	for i, arg := range args {
+		option, ok := argOption(arg)
+		if !ok || isShortOption(option) || optionKey(option) != claudeInputFormatOption {
+			continue
+		}
+		_, format, joined := strings.Cut(arg, "=")
+		if !joined && i+1 < len(args) {
+			format = args[i+1]
+		}
+		if format != claudeTextInput {
+			return option
+		}
+	}
+	return ""
+}
+
 const (
+	// claudeInputFormatOption is the option that sets the format of the
+	// stdin of claude -p, as optionKey names it.
+	claudeInputFormatOption = "inputformat"
+	// claudeTextInput is the input format in which claude reads its stdin
+	// as the text of the prompt.
+	claudeTextInput = "text"
 	// claudeConfigDirEnv names the config directory of Claude Code, which
 	// holds its settings, its login, and its state.
 	claudeConfigDirEnv = "CLAUDE_CONFIG_DIR"

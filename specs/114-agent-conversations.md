@@ -404,6 +404,7 @@ names a chat step names an ask_user step.
 | A provider with no conversation adapter | `the provider "<name>" cannot hold a conversation in <action>; use ...` |
 | `session` or `fallback` on an `agent.run` or `harness.run` chat step | `<key> is not valid in a chat step` |
 | A `harness.run` chat step option or `args` option that selects, forks, or turns off a session | `option_conflict: option "<key>" can select, fork, or turn off a session ...` |
+| `--input-format` other than `text` on a `harness.run` chat step, as a key or in `args`: the CLI would ignore the message of each turn | `option_conflict: option "<key>" makes the CLI read its stdin as other than the text of the prompt ...` |
 | A short option in `args` of a `harness.run` chat step that Dagu cannot tell apart | `option_conflict: Dagu cannot tell whether the short option "<option>" ...` |
 | An option value of a `harness.run` chat step that starts with `-` | `option_conflict: a value of option "<key>" starts with "-" ...` |
 | A variable in `env` or DAG `env` that makes the CLI select, fork, or move a session | `the variable <name> can make the CLI select, fork, or move a session ...` |
