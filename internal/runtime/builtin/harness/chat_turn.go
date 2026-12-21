@@ -23,9 +23,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 // A turn of a chat step on this host (RFC 040 "Turns"):
@@ -122,8 +122,10 @@ func (e *harnessExecutor) startChatTurn(ctx context.Context, cli *agentcli.CLI, 
 		label = fmt.Sprintf("the conversation %q", e.step.Conversation)
 	}
 	// The own conversation of a chat step holds turns of its DAG-run alone.
-	if e.step.Conversation != "" && dagRun != root {
-		if err := checkRootWorkspace(ctx, rCtx, root, label); err != nil {
+	// On a worker, the coordinator checks the workspace as it starts the
+	// turn.
+	if e.step.Conversation != "" && dagRun != root && !dispatch.IsRemoteWorkerID(rCtx.WorkerID) {
+		if err := checkRootWorkspace(ctx, rCtx, root, e.step.Conversation); err != nil {
 			return nil, err
 		}
 	}
@@ -133,9 +135,7 @@ func (e *harnessExecutor) startChatTurn(ctx context.Context, cli *agentcli.CLI, 
 	}
 	head, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{
 		DAGRun: dagRun, AttemptID: rCtx.AttemptID, Step: e.step.Name,
-		Stale: func(ctx context.Context, active dagrun.ActiveTurn) (bool, error) {
-			return dagrun.StaleTurn(ctx, rCtx.Attempts, root, dagRun, active)
-		},
+		Stale: dagrun.StaleTurn(rCtx.Attempts, root, dagRun),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("chat: start a turn of %s: %w", label, err)
@@ -289,23 +289,19 @@ func (t *chatTurn) place(ctx context.Context, env []string, workDir string) (str
 	return placement.WorkDir, nil
 }
 
-// checkRootWorkspace refuses a turn of a child DAG-run whose workspace is
-// not that of its root DAG-run root. The turn resumes what every earlier
-// turn of the conversation saw, and its reply is readable wherever the child
-// DAG-run is. Without a way to read the root DAG-run, the turn is refused.
-func checkRootWorkspace(ctx context.Context, rCtx runtime.Context, root ir.DAGRunRef, label string) error {
+// checkRootWorkspace applies dagrun.CheckTurnWorkspace to a turn of the
+// named conversation conversation in a child DAG-run on this host. Without
+// a way to read the root DAG-run, the turn is refused.
+func checkRootWorkspace(ctx context.Context, rCtx runtime.Context, root ir.DAGRunRef, conversation string) error {
 	if rCtx.RunStatuses == nil {
-		return fmt.Errorf("chat: %s cannot continue in a child DAG-run where the workspace of the root DAG-run is unknown", label)
+		return fmt.Errorf("chat: the conversation %q cannot continue in a child DAG-run where the workspace of the root DAG-run is unknown", conversation)
 	}
 	status, err := rCtx.RunStatuses.GetSavedStatus(ctx, root)
 	if err != nil {
-		return fmt.Errorf("chat: read the root DAG-run of %s: %w", label, err)
+		return fmt.Errorf("chat: read the root DAG-run of the conversation %q: %w", conversation, err)
 	}
-	rootWorkspace, rootState := workspace.WorkspaceLabelFromLabels(ir.NewLabels(status.Labels))
-	runWorkspace, runState := workspace.WorkspaceLabelFromLabels(rCtx.DAG.Labels)
-	if rootState != runState || rootWorkspace != runWorkspace {
-		return fmt.Errorf("chat: %s belongs to the workspace %q of the root DAG-run, and this DAG-run is in the workspace %q",
-			label, rootWorkspace, runWorkspace)
+	if err := dagrun.CheckTurnWorkspace(conversation, status.Labels, rCtx.DAG.Labels.Strings()); err != nil {
+		return fmt.Errorf("chat: %w", err)
 	}
 	return nil
 }

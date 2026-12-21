@@ -70,7 +70,9 @@ type Conversation interface {
 	// StartTurn makes a new turn the active one and returns the head that
 	// names it. While another turn is active, it fails with
 	// ErrConversationBusy, unless req.Stale reports that the attempt of the
-	// active turn no longer runs, in which case the new turn replaces it.
+	// active turn no longer runs, in which case the new turn replaces it. A
+	// store that starts the turn on another host, as the store of a run on a
+	// worker does, ignores req.Stale: that host decides by StaleTurn.
 	StartTurn(ctx context.Context, req StartTurnRequest) (ConversationHead, error)
 	// ReadFiles calls fn with each file of the head, in the order of
 	// ConversationHead.Files, and a reader of the file's bytes at the head.
@@ -83,7 +85,10 @@ type Conversation interface {
 	// ErrConversationTooLarge when the files would pass the store's limit.
 	// A failed KeepTurn keeps nothing and leaves the turn active, except
 	// when the store fails both to write the head and to read it back: the
-	// turn is then kept if a record that Turns returns holds its ID.
+	// turn is then kept if a record that Turns returns holds its ID. A
+	// KeepTurn of the turn that the head names as LastTurnID returns the
+	// head and keeps nothing more, so a caller that lost the answer can
+	// repeat it.
 	KeepTurn(ctx context.Context, req KeepTurnRequest) (ConversationHead, error)
 	// ReleaseTurn ends the active turn turnID and keeps nothing of it. It
 	// fails with ErrTurnNotActive when the turn is not active.
@@ -102,7 +107,8 @@ type StartTurnRequest struct {
 	// Step is the step that runs the turn.
 	Step string
 	// Stale reports whether the attempt of the active turn no longer runs.
-	// A nil Stale treats every active turn as running.
+	// A nil Stale treats every active turn as running. A caller passes
+	// StaleTurn, the rule that a store on another host applies too.
 	Stale func(ctx context.Context, active ActiveTurn) (bool, error)
 }
 
@@ -152,6 +158,9 @@ type ConversationFileUpdate struct {
 type ConversationHead struct {
 	// Turns is the number of kept turns.
 	Turns int
+	// LastTurnID is the ID of the last kept turn, or "" before the first
+	// one, or in a head that an older release wrote.
+	LastTurnID string
 	// Active is the active turn, or nil when no turn is active.
 	Active *ActiveTurn
 	// Files holds the conversation's files, ordered by name.

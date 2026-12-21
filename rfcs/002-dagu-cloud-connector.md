@@ -657,10 +657,11 @@ treats namespaces on two servers as one only through a binding.
 Protocol 4 extends the [wire contract](#wire-contract) for servers with
 namespaces:
 
-- Each run, scheduled DAG, and queue that is not defined in `config.yaml`
-  carries `namespace`: the local namespace's ID, name, and display name,
-  and the Dagu Cloud project's ID when bound. Like DAG names, these are
-  sent at `runs` and `errors` only.
+- Each run, scheduled DAG, service DAG
+  ([RFC 024](024-service-dag-reports.md)), and queue that is not defined
+  in `config.yaml` carries `namespace`: the local namespace's ID, name,
+  and display name, and the Dagu Cloud project's ID when bound. Like DAG
+  names, these are sent at `runs` and `errors` only.
 - Dagu Cloud keys a server's workflows by namespace ID and DAG name, so
   `etl` in two namespaces is two workflows. A protocol 2 report belongs to
   the server's default namespace.
@@ -669,6 +670,11 @@ namespaces:
   4096 bytes, and reports a gap when any namespace lost events. The
   `cursor` is a digest of every namespace's cursor, so its size does not
   grow with the number of namespaces.
+- The service DAGs of every namespace are listed together, namespace by
+  namespace in name order, within protocol 2's limits, with a count of
+  all. The reporter keeps what it sent of each by namespace and DAG name,
+  so `web` in two namespaces is two services. A namespace whose service
+  DAGs cannot be read leaves the list out of that report.
 - The scheduled DAGs and queues of every namespace are read at most once a
   minute and listed together, in protocol 2's order and limits, with a
   count of all. A queue defined in `config.yaml` is listed once, with the

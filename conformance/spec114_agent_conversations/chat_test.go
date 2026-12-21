@@ -269,7 +269,6 @@ func TestChatConfig(t *testing.T) {
 		{"chat_dag_level.yaml", "chat is not valid in a DAG-level llm block"},
 		{"chat_conversation.yaml", "conversation is not valid in a chat.completion step"},
 		{"chat_output_schema.yaml", "output_schema is not valid in a chat step"},
-		{"chat_worker_selector.yaml", "DAG with chat steps cannot be dispatched to workers"},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()

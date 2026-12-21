@@ -9,20 +9,22 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
-// StaleTurn reports whether active, the active turn of a conversation of
-// the root DAG-run root, ended with the process that ran it, as seen by a
-// turn of dagRun that is about to start. A turn of dagRun is stale. A turn
-// of another DAG-run is stale once liveness reports its attempt no longer
-// running; with a nil liveness, it counts as running.
-func StaleTurn(ctx context.Context, liveness AttemptLiveness, root, dagRun ir.DAGRunRef, active ActiveTurn) (bool, error) {
-	// The steps of one DAG that share a conversation are ordered, and one
-	// attempt of a DAG-run runs at a time.
-	if active.DAGRun == dagRun {
-		return true, nil
+// StaleTurn returns the StartTurnRequest.Stale of a turn of dagRun, a
+// DAG-run of the root DAG-run root: the one rule of every host that starts
+// turns. An active turn of dagRun is stale: the steps of one DAG-run that
+// share a conversation run its turns one at a time, in the one attempt of
+// the DAG-run that runs, so that turn ended with the process that ran it.
+// An active turn of another DAG-run is stale once liveness reports that its
+// attempt no longer runs; with a nil liveness, it runs.
+func StaleTurn(liveness AttemptLiveness, root, dagRun ir.DAGRunRef) func(context.Context, ActiveTurn) (bool, error) {
+	return func(ctx context.Context, active ActiveTurn) (bool, error) {
+		if active.DAGRun == dagRun {
+			return true, nil
+		}
+		if liveness == nil {
+			return false, nil
+		}
+		alive, err := liveness.AttemptAlive(ctx, root, active.DAGRun, active.AttemptID)
+		return !alive, err
 	}
-	if liveness == nil {
-		return false, nil
-	}
-	alive, err := liveness.AttemptAlive(ctx, root, active.DAGRun, active.AttemptID)
-	return !alive, err
 }

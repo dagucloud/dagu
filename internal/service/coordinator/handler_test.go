@@ -27,6 +27,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/chat"
@@ -5942,6 +5943,41 @@ func TestHandler_ReportStatus(t *testing.T) {
 		require.True(t, attempt.WasWritten())
 	})
 
+	// The messages of a chat step that waits after its turn are part of the
+	// report: when they cannot be written, the report fails and the step
+	// does not wait, as a turn on the server's host fails when it cannot
+	// save them.
+	t.Run("ChatStepMessagesWriteErrorFailsStatus", func(t *testing.T) {
+		t.Parallel()
+
+		for _, reported := range []ir.Status{ir.Waiting, ir.Running} {
+			store := newMockDAGRunStore()
+			h := NewHandler(HandlerConfig{DAGRunRepository: store.repository})
+			ref := ir.DAGRunRef{Name: "chat-dag", ID: "chat-run-" + reported.String()}
+			attempt := store.addAttempt(ref, &ir.DAGRunStatus{
+				Name: ref.Name, DAGRunID: ref.ID, AttemptID: "attempt-1", AttemptKey: "attempt-key-1", Status: ir.Running,
+			})
+			attempt.writeStepMessagesError = errors.New("simulated write failure")
+
+			protoStatus, convErr := convert.DAGRunStatusToProto(&ir.DAGRunStatus{
+				Name: ref.Name, DAGRunID: ref.ID, AttemptID: "attempt-1", AttemptKey: "attempt-key-1", Status: reported,
+				Nodes: []*ir.Node{{
+					Step:         ir.Step{Name: "plan", Chat: true},
+					Status:       ir.NodeWaiting,
+					ChatMessages: []ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "Propose a plan."}},
+				}},
+			})
+			require.NoError(t, convErr)
+
+			_, err := h.ReportStatus(t.Context(), &coordinatorv1.ReportStatusRequest{Status: protoStatus})
+			require.Equal(t, codes.Internal, status.Code(err), reported.String())
+			current, err := attempt.ReadStatus(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, ir.Running, current.Status, reported.String())
+			assert.Empty(t, current.Nodes, reported.String())
+		}
+	})
+
 	t.Run("ReportStatusSyncsSharedLeaseWithoutStampingLeaseAt", func(t *testing.T) {
 		t.Parallel()
 
@@ -7396,6 +7432,40 @@ func TestReportStatusBootstrapClosesReplacedAttempt(t *testing.T) {
 	require.True(t, resp.Accepted)
 
 	assert.True(t, stale.WasClosed(), "the replaced cached attempt must be closed")
+}
+
+// A sub DAG-run whose first report failed before its status was written,
+// such as when its chat step's messages could not be saved, accepts a
+// later report.
+func TestReportStatusRecoversStatuslessSubAttempt(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	runStore := filedagrun.NewStore(filepath.Join(t.TempDir(), "dag-runs"))
+	repo := persis.NewDAGRunRepository(runStore, nil, persis.DAGRunRepositoryOptions{})
+	h := NewHandler(HandlerConfig{DAGRunRepository: repo})
+	rootRef := ir.NewDAGRunRef("root-dag", "root-run")
+	root, err := repo.CreateAttempt(ctx, &ir.DAG{Name: rootRef.Name}, time.Now(), rootRef.ID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, root.Open(ctx))
+	require.NoError(t, root.Write(ctx, ir.DAGRunStatus{Name: rootRef.Name, DAGRunID: rootRef.ID, AttemptID: root.ID(), Status: ir.Running}))
+	require.NoError(t, root.Close(ctx))
+	_, err = repo.CreateAttempt(ctx, &ir.DAG{Name: "child-dag"}, time.Now(), "child-run", persis.DAGRunCreateAttemptOptions{RootDAGRun: rootRef})
+	require.NoError(t, err)
+
+	report, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{
+		Name: "child-dag", DAGRunID: "child-run", Root: rootRef, Parent: rootRef,
+		AttemptID: "child-attempt", WorkerID: "worker-1", Status: ir.Running,
+	})
+	require.NoError(t, err)
+	resp, err := h.ReportStatus(ctx, &coordinatorv1.ReportStatusRequest{Status: report, WorkerId: "worker-1"})
+	require.NoError(t, err)
+	require.True(t, resp.Accepted, resp.Error)
+	child, err := repo.FindSubAttempt(ctx, rootRef, "child-run")
+	require.NoError(t, err)
+	saved, err := child.ReadStatus(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, ir.Running, saved.Status)
 }
 
 // An accepted status report names the attempt of the status the coordinator

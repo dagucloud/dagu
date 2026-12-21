@@ -586,21 +586,6 @@ steps:
 `,
 			want: "output_schema is not valid in a chat step",
 		},
-		{
-			name: "worker_selector",
-			yaml: `
-worker_selector:
-  gpu: "true"
-steps:
-  - action: chat.completion
-    with:
-      provider: openai
-      model: gpt-4o
-      prompt: Hello.
-      chat: true
-`,
-			want: "DAG with chat steps cannot be dispatched to workers",
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

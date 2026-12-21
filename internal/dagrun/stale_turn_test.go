@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// An active turn of the same DAG-run is stale; one of another DAG-run is
-// stale only once its attempt no longer runs, and counts as running when
-// nothing can tell.
+// An active turn of the same DAG-run is stale, whichever step left it. One
+// of another DAG-run is stale only once its attempt no longer runs, and
+// counts as running when nothing can tell.
 func TestStaleTurn(t *testing.T) {
 	t.Parallel()
 	root := ir.NewDAGRunRef("deploy", "run-1")
@@ -22,12 +22,12 @@ func TestStaleTurn(t *testing.T) {
 	childTurn := dagrun.ActiveTurn{DAGRun: child, AttemptID: "attempt-2"}
 	stale := func(liveness dagrun.AttemptLiveness, active dagrun.ActiveTurn) bool {
 		t.Helper()
-		stale, err := dagrun.StaleTurn(t.Context(), liveness, root, root, active)
+		stale, err := dagrun.StaleTurn(liveness, root, root)(t.Context(), active)
 		require.NoError(t, err)
 		return stale
 	}
 
-	require.True(t, stale(nil, dagrun.ActiveTurn{DAGRun: root, AttemptID: "attempt-1"}))
+	require.True(t, stale(nil, dagrun.ActiveTurn{DAGRun: root, AttemptID: "attempt-1", Step: "plan"}))
 	require.False(t, stale(nil, childTurn))
 	require.False(t, stale(liveAttempts{"attempt-2": true}, childTurn))
 	require.True(t, stale(liveAttempts{}, childTurn))
