@@ -143,11 +143,16 @@ const watchExpression = `(() => {
 var quietExpression = fmt.Sprintf(`(() => { const s = window.__daguSettle; return s ? s.pending <= 0 && Date.now() - s.changed >= %d : null; })()`, settleQuiet.Milliseconds())
 
 // downloadsBegunExpression reports whether the browser has begun a download
-// for every click on a download link the page did not cancel, given how many
-// downloads it has begun.
+// for every click on a download link the page did not cancel, given %[2]d,
+// the downloads the engine %[1]q saw begin. An engine that has not watched
+// the page itself, as after a goto to a fragment, finds what another engine
+// kept there, and counts only the clicks of its own %[3]d milliseconds.
 const downloadsBegunExpression = `(() => {
   const s = window.__daguSettle;
-  return !s || [...s.clicks].filter((event) => !event.defaultPrevented).length <= %d - s.begun;
+  if (!s) return true;
+  const own = s.engine === %[1]q;
+  const clicks = [...s.clicks].filter((event) => !event.defaultPrevented && (own || performance.now() - event.timeStamp <= %[3]d));
+  return clicks.length <= %[2]d - (own ? s.begun : 0);
 })()`
 
 // shownDocumentsFunction declares shownDocuments, which returns a document
@@ -605,6 +610,7 @@ func startEngine(ctx context.Context, browser *stagehand.Browser, cdpURL string,
 	}
 	eng := &stagehandEngine{
 		id:              rand.Text(),
+		attached:        time.Now(),
 		browser:         browser,
 		client:          client,
 		endCalls:        endCalls,
@@ -673,9 +679,11 @@ func createClient(ctx context.Context, options stagehand.CreateOptions) (*stageh
 // stagehandEngine is an engine backed by one Stagehand client.
 type stagehandEngine struct {
 	// id tells the engine from others that drove the same page.
-	id      string
-	browser *stagehand.Browser
-	client  *stagehand.Stagehand
+	id string
+	// attached is when the engine took over the browser.
+	attached time.Time
+	browser  *stagehand.Browser
+	client   *stagehand.Stagehand
 	// endCalls ends the model calls the runtime is waiting on.
 	endCalls context.CancelFunc
 	sink     *telemetrySink
@@ -1638,7 +1646,7 @@ func (e *stagehandEngine) downloadPageQuiet(ctx context.Context, end time.Time) 
 	if err != nil || string(quiet) != "true" {
 		return false
 	}
-	begun, err := page.Evaluate(ctx, fmt.Sprintf(downloadsBegunExpression, e.downloadsBegun()))
+	begun, err := page.Evaluate(ctx, fmt.Sprintf(downloadsBegunExpression, e.id, e.downloadsBegun(), time.Since(e.attached).Milliseconds()))
 	if err != nil {
 		return false
 	}

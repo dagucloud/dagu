@@ -1864,14 +1864,25 @@ func TestStagehandDownloadWaitAfterReattach(t *testing.T) {
 	require.Equal(t, []string{"report.csv"}, names)
 	require.NoError(t, lease.detach(t.Context()))
 
-	eng = lease.attach(t, opts)
-	// An action that starts nothing on the page.
-	eng.(*stagehandEngine).watch(t.Context())
-	began := time.Now()
-	names, err = eng.WaitForDownloads(t.Context(), downloadGrace, time.Minute)
-	require.NoError(t, err)
-	assert.Empty(t, names)
-	assert.Less(t, time.Since(began), downloadGrace)
+	for _, tc := range []struct {
+		name string
+		run  func(eng engine)
+	}{
+		{"Fragment", func(eng engine) {
+			require.NoError(t, eng.Goto(t.Context(), server.URL+"/#totals", time.Minute))
+		}},
+		// An action that starts nothing on the page.
+		{"Action", func(eng engine) { eng.(*stagehandEngine).watch(t.Context()) }},
+	} {
+		eng = lease.attach(t, opts)
+		tc.run(eng)
+		began := time.Now()
+		names, err = eng.WaitForDownloads(t.Context(), downloadGrace, time.Minute)
+		require.NoError(t, err, tc.name)
+		assert.Empty(t, names, tc.name)
+		assert.Less(t, time.Since(began), downloadGrace, tc.name)
+		require.NoError(t, lease.detach(t.Context()), tc.name)
+	}
 }
 
 // A download wait's quiet check asked as the wait ends leaves the browser
