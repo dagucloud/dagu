@@ -1402,9 +1402,6 @@ func (s *dagBuildState) validateResult() {
 				fmt.Errorf("DAG with approval steps cannot be dispatched to workers"),
 			))
 		}
-		if len(s.result.WorkerSelector) > 0 && s.result.HasChatSteps() {
-			s.errs = append(s.errs, ir.NewValidationError("worker_selector", s.result.WorkerSelector, ir.ErrWorkerSelectorChat))
-		}
 
 		s.errs = append(s.errs, validateDAGOutputs(s.result)...)
 

@@ -808,10 +808,6 @@ func (e *parallelExecutor) newChildExecutor(
 		_ = child.Cleanup(context.WithoutCancel(ctx))
 		return nil, runParams, err
 	}
-	if err := validateChatHost(ctx, child.DAG, target, runParams); err != nil {
-		_ = child.Cleanup(context.WithoutCancel(ctx))
-		return nil, runParams, err
-	}
 
 	child.SetWorkerSelector(runParams.WorkerSelector)
 	child.SetExternalStepRetry(true)

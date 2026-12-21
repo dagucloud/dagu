@@ -3,14 +3,16 @@
 ## Status
 
 Partially implemented. Chat steps of `chat.completion`, `agent.run`, and
-`harness.run` run on the server's host, as [Chat steps](#chat-steps),
+`harness.run` run on the server's host and on workers, as
+[Chat steps](#chat-steps),
 [States of a chat step](#states-of-a-chat-step),
 [Turns of `chat.completion`](#turns-of-chatcompletion),
 [Turns of `agent.run` and `harness.run`](#turns-of-agentrun-and-harnessrun),
+[Chat steps on workers](#chat-steps-on-workers),
 [The approval gate](#the-approval-gate), [Endpoints](#endpoints), and
 [`dagu chat`](#dagu-chat) state.
-Named conversations, chat steps on workers, `harness.run` chat steps of
-`codex`, and `ask_user` are not implemented; each adds its section here.
+Named conversations, `harness.run` chat steps of `codex`, and `ask_user`
+are not implemented; each adds its section here.
 
 ## Scope
 
@@ -76,13 +78,9 @@ Rules:
 - In `agent.run` and `harness.run`, `chat` is a key of Dagu, never an
   option of the CLI. It is not valid in DAG-level `harness` defaults or in a
   `fallback` entry.
-- A chat step runs on the server's host, in every execution mode. A DAG with
-  a chat step is not dispatched to a worker, even when the default execution
-  mode is `distributed`. A DAG with a chat step and a `worker_selector` fails
-  validation, as a DAG with an approval gate does. A call of such a DAG
-  fails when it would run on a worker: with a `worker_selector`, bound to a
-  worker node, or from a run on a worker. A chat step that a worker runs
-  fails.
+- A DAG with a chat step runs where any DAG runs: on the server's host, or
+  on a worker as the execution mode, its `worker_selector`, or its worker
+  node places it ([Chat steps on workers](#chat-steps-on-workers)).
 
 ### States of a chat step
 
@@ -200,6 +198,55 @@ Rules:
   the CLI, such as `~/.claude/settings.json` or `.claude/settings*.json` of
   the working directory, can still set one.
 
+### Chat steps on workers
+
+A DAG-run with a chat step runs on a worker that runs chat steps. The
+conversation stays with the root DAG-run on the coordinator's host, as on
+the server's host; a worker keeps no file of it between turns.
+
+```text
+worker                         coordinator
+turn ── FetchConversation ───▶ start the turn, send the files of the head
+CLI runs
+     ── KeepConversationTurn ─▶ keep the appended bytes and the turn's record
+waiting: the run ends on the worker and holds no slot of it
+message ─▶ queued ─▶ any worker that runs chat steps runs the next turn
+```
+
+Rules:
+
+- A worker reports in `Poll` and `Heartbeat`, among the connection
+  consumers it runs, `chat`. A DAG-run with a chat step goes only to a
+  worker that reports it. While the matching workers run every other
+  consumer of the run but not chat steps, as workers of an older release
+  do, the run waits with the conditions `Runnable` and `WorkerReady` false
+  and the reason `NoMatchingWorker`, or the dispatch fails with
+  `no worker runs chat steps: upgrade the matching workers`.
+- A turn of an `agent.run` or `harness.run` chat step on a worker reads and
+  keeps its conversation through two coordinator calls. `FetchConversation`
+  starts the turn or reads the head, and streams the files of the head in
+  chunks of 64 KiB; the worker checks each file against its size and
+  SHA-256. `KeepConversationTurn` streams the turn's masked record and the
+  bytes that the turn appended to each file, or releases the turn. The
+  coordinator applies both to the store of the root DAG-run, and enforces
+  `conversations.max_size` there.
+- The coordinator decides whether the active turn that blocks a start is
+  stale, by the rule of a turn on the server's host, so the rule is the
+  same wherever a turn runs.
+- The coordinator accepts a call only from the worker of a DAG-run's
+  attempt, with the claim token of its dispatch or the worker's certificate,
+  while the attempt's lease is fresh. A call reaches the conversations of
+  the root DAG-run of that lease alone: a sub DAG-run in the attempt's
+  process reaches its root's conversations, and no call names another
+  DAG-run. The coordinator walks no run history to answer it.
+- A `chat.completion` chat step on a worker sends the coordinator its
+  messages with the status of the step when it waits, and the coordinator
+  writes them to the run's messages. A resumed run on a worker gets them
+  with the status that it retries.
+- A waiting run on a worker ends its process, as on the server's host, and
+  releases its lease and slot. The next turn runs on whichever worker that
+  runs chat steps claims the resumed run.
+
 ### The approval gate
 
 A chat step may have `approval:`. Its gate opens when the chat ends.
@@ -315,7 +362,6 @@ Rules:
 | `repeat_policy` on a chat step | `repeat_policy is not valid in a chat step` |
 | A chat step in `handler_on` | `chat steps cannot be used in handler_on.<handler>` |
 | A chat step in `foreach.steps` | `chat steps cannot be used inside foreach.steps` |
-| A DAG with a chat step and a `worker_selector` | `DAG with chat steps cannot be dispatched to workers` |
 | `chat` in DAG-level `harness` defaults | `chat is not valid in DAG-level harness defaults` |
 | `chat` in a `fallback` entry | `declare chat on the step itself` |
 | A provider with no conversation adapter | `the provider "<name>" cannot hold a conversation in <action>; use ...` |
