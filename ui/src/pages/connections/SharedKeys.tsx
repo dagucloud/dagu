@@ -362,12 +362,14 @@ function SharedKeyDialog({
       // The answer names the new recipients before the refresh does, so
       // Share never offers a pick that they make invalid.
       const known = shares?.namespaces ?? [];
+      const namespaces = [
+        ...known,
+        ...created.filter((owner) => !known.includes(owner)),
+      ].sort();
       void reloadShares({
         all: (shares?.all ?? false) || target.all,
-        namespaces: [
-          ...known,
-          ...created.filter((owner) => !known.includes(owner)),
-        ].sort(),
+        namespaces,
+        projects: namespaces,
       });
       setTarget(null);
       onChanged();
