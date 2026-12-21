@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
@@ -22,7 +24,9 @@ import (
 // through the coordinator, which applies both to the store of the root
 // DAG-run, so that head.json stays the one record of the head. A call
 // reaches only the conversations of the root DAG-run of the lease that
-// the caller holds, and reads no run history.
+// the caller holds, and a turn that it starts, keeps, or releases belongs
+// to the attempt of that lease or to a sub DAG-run that the caller's
+// worker runs.
 
 const (
 	conversationDenied = "conversation access denied"
@@ -34,11 +38,11 @@ const (
 // the caller's attempt, sends the head of the conversation, or sends its
 // files and then the head.
 func (h *Handler) FetchConversation(req *coordinatorv1.FetchConversationRequest, stream coordinatorv1.CoordinatorService_FetchConversationServer) error {
-	ctx := stream.Context()
-	conv, err := h.authorizedConversation(ctx, req.GetCaller())
+	call, err := h.authorizedConversation(stream.Context(), req.GetCaller())
 	if err != nil {
 		return err
 	}
+	ctx, conv := call.ctx, call.conv
 	start := req.GetStart()
 	if start != nil && req.GetFiles() {
 		return status.Error(codes.InvalidArgument, "a start sends no files")
@@ -46,7 +50,7 @@ func (h *Handler) FetchConversation(req *coordinatorv1.FetchConversationRequest,
 	var head dagrun.ConversationHead
 	switch {
 	case start != nil:
-		head, err = startTurn(ctx, conv, start)
+		head, err = h.startTurn(call, start)
 	case req.GetFiles():
 		head, err = conv.ReadFiles(ctx, func(file dagrun.ConversationFile, data io.Reader) error {
 			return sendConversationFile(stream, file, data)
@@ -64,22 +68,110 @@ func (h *Handler) FetchConversation(req *coordinatorv1.FetchConversationRequest,
 	return stream.Send(&coordinatorv1.ConversationChunk{Head: wire})
 }
 
-// startTurn starts a turn of conv. The coordinator, not the worker, decides
-// whether an active turn is stale, so that the rule is the same wherever a
-// turn runs: the rule of a turn on the server's host.
-func startTurn(ctx context.Context, conv dagrun.Conversation, start *coordinatorv1.ConversationTurnStart) (dagrun.ConversationHead, error) {
+// startTurn starts a turn of the conversation of call as start names it,
+// once the turn's DAG-run and attempt belong to the caller. The coordinator,
+// not the worker, decides by dagrun.StaleTurn whether an active turn is
+// stale, with the liveness that the runs' statuses tell.
+func (h *Handler) startTurn(call *conversationCall, start *coordinatorv1.ConversationTurnStart) (dagrun.ConversationHead, error) {
 	dagRun := ir.NewDAGRunRef(start.GetDagRunName(), start.GetDagRunId())
-	return conv.StartTurn(ctx, dagrun.StartTurnRequest{
+	if start.GetStep() == "" {
+		return dagrun.ConversationHead{}, status.Error(codes.InvalidArgument, "the step of the turn is required")
+	}
+	if err := h.checkTurnOwner(call, dagRun, start.GetAttemptId()); err != nil {
+		return dagrun.ConversationHead{}, err
+	}
+	return call.conv.StartTurn(call.ctx, dagrun.StartTurnRequest{
 		DAGRun:    dagRun,
 		AttemptID: start.GetAttemptId(),
 		Step:      start.GetStep(),
-		// Only the step runs turns of its conversation, one at a time, in
-		// the one attempt of its DAG-run that runs. A turn of the step that
-		// is still active ended with the process that ran it.
-		Stale: func(_ context.Context, active dagrun.ActiveTurn) (bool, error) {
-			return active.DAGRun == dagRun && active.Step == start.GetStep(), nil
-		},
+		Stale:     dagrun.StaleTurn(dagRun, start.GetStep(), h.turnAlive(call)),
 	})
+}
+
+// checkTurnOwner refuses a turn of dagRun and its attempt attemptID that
+// the caller does not run: the turn belongs to the attempt of the caller's
+// lease, or to a sub DAG-run under the lease's root whose latest status
+// names that attempt and the caller's worker.
+func (h *Handler) checkTurnOwner(call *conversationCall, dagRun ir.DAGRunRef, attemptID string) error {
+	lease := call.lease
+	if dagRun == lease.DAGRun {
+		if attemptID != lease.AttemptID {
+			return status.Errorf(codes.PermissionDenied, "%s: the turn belongs to another attempt of the DAG-run", conversationDenied)
+		}
+		return nil
+	}
+	runStatus, err := h.turnRunStatus(call, dagRun)
+	if err != nil {
+		return err
+	}
+	if runStatus == nil || runStatus.Name != dagRun.Name || runStatus.AttemptID != attemptID || runStatus.WorkerID != lease.WorkerID {
+		return status.Errorf(codes.PermissionDenied, "%s: the caller's worker does not run the DAG-run of the turn", conversationDenied)
+	}
+	return nil
+}
+
+// turnRunStatus reads the latest status of dagRun, a sub DAG-run under the
+// root of call. A DAG-run that the root does not hold is refused.
+func (h *Handler) turnRunStatus(call *conversationCall, dagRun ir.DAGRunRef) (*ir.DAGRunStatus, error) {
+	if dagRun.ID == "" || dagRun == call.root {
+		return nil, status.Errorf(codes.PermissionDenied, "%s: the caller's lease does not cover the DAG-run of the turn", conversationDenied)
+	}
+	attempt, err := h.stores(call.ctx).DAGRunRepository.FindSubAttempt(call.ctx, call.root, dagRun.ID)
+	if err != nil {
+		if errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
+			return nil, status.Errorf(codes.PermissionDenied, "%s: the root DAG-run holds no DAG-run %s", conversationDenied, dagRun)
+		}
+		return nil, status.Error(codes.Unavailable, err.Error())
+	}
+	runStatus, err := attempt.ReadStatus(call.ctx)
+	if err != nil {
+		return nil, status.Error(codes.Unavailable, err.Error())
+	}
+	return runStatus, nil
+}
+
+// turnAlive returns the liveness of the active turns of the conversation
+// of call. The attempt of a turn runs while the latest status of its
+// DAG-run names that attempt as running and, when the attempt holds a
+// lease, as a run on a worker does, while that lease is fresh.
+func (h *Handler) turnAlive(call *conversationCall) dagrun.TurnAlive {
+	return func(ctx context.Context, active dagrun.ActiveTurn) (bool, error) {
+		var (
+			attempt dagrun.Attempt
+			err     error
+		)
+		repo := h.stores(ctx).DAGRunRepository
+		if active.DAGRun == call.root {
+			attempt, err = repo.FindAttempt(ctx, active.DAGRun)
+		} else {
+			attempt, err = repo.FindSubAttempt(ctx, call.root, active.DAGRun.ID)
+		}
+		if errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		runStatus, err := attempt.ReadStatus(ctx)
+		if errors.Is(err, dagrun.ErrNoStatusData) {
+			// The attempt has not reported its first status yet.
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if runStatus == nil || runStatus.AttemptID != active.AttemptID || runStatus.Status != ir.Running {
+			return false, nil
+		}
+		lease, err := h.dagRunLeaseStore.Get(ctx, runStatus.AttemptKey)
+		if errors.Is(err, dispatch.ErrDAGRunLeaseNotFound) {
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return lease.IsFresh(time.Now().UTC(), h.staleLeaseThreshold), nil
+	}
 }
 
 // sendConversationFile sends file, whose bytes data reads, in chunks.
@@ -108,17 +200,20 @@ func sendConversationFile(stream coordinatorv1.CoordinatorService_FetchConversat
 // KeepConversationTurn keeps the active turn of a conversation of the root
 // DAG-run of the caller's attempt, or releases it.
 func (h *Handler) KeepConversationTurn(stream coordinatorv1.CoordinatorService_KeepConversationTurnServer) error {
-	ctx := stream.Context()
 	first, err := stream.Recv()
 	if err != nil {
 		return err
 	}
-	conv, err := h.authorizedConversation(ctx, first.GetCaller())
+	call, err := h.authorizedConversation(stream.Context(), first.GetCaller())
 	if err != nil {
 		return err
 	}
+	ctx, conv := call.ctx, call.conv
 	if first.GetTurnId() == "" {
 		return status.Error(codes.InvalidArgument, "turn_id is required")
+	}
+	if err := h.checkActiveTurnOwner(call, first.GetTurnId()); err != nil {
+		return err
 	}
 	if first.GetRelease() {
 		if err := conv.ReleaseTurn(ctx, first.GetTurnId()); err != nil {
@@ -130,12 +225,7 @@ func (h *Handler) KeepConversationTurn(stream coordinatorv1.CoordinatorService_K
 	if err := json.Unmarshal(first.GetTurn(), &turn); err != nil {
 		return status.Errorf(codes.InvalidArgument, "the record of the turn: %v", err)
 	}
-	files := &keptFiles{stream: stream, count: len(first.GetFiles())}
-	updates := make([]dagrun.ConversationFileUpdate, len(first.GetFiles()))
-	for i, file := range first.GetFiles() {
-		updates[i] = dagrun.ConversationFileUpdate{Name: file.GetName(), Append: file.GetAppend(), Data: files.reader(i)}
-	}
-	head, err := conv.KeepTurn(ctx, dagrun.KeepTurnRequest{TurnID: first.GetTurnId(), Files: updates, Turn: turn})
+	head, err := h.keepTurn(call, stream, first, turn)
 	if err != nil {
 		return conversationRPCError(err)
 	}
@@ -146,12 +236,91 @@ func (h *Handler) KeepConversationTurn(stream coordinatorv1.CoordinatorService_K
 	return stream.SendAndClose(&coordinatorv1.KeepConversationTurnResponse{Head: wire})
 }
 
+// checkActiveTurnOwner refuses a keep or a release of turnID, while it is
+// the active turn, by a caller that does not run it. A turn that is not
+// active is left to the store, which refuses it or, for the last kept
+// turn, answers a repeated keep with the head.
+func (h *Handler) checkActiveTurnOwner(call *conversationCall, turnID string) error {
+	head, err := call.conv.Head(call.ctx)
+	if err != nil {
+		return conversationRPCError(err)
+	}
+	if head.Active == nil || head.Active.ID != turnID {
+		return nil
+	}
+	return h.checkTurnOwner(call, head.Active.DAGRun, head.Active.AttemptID)
+}
+
+// keepTurn keeps the turn whose record is turn and whose files the chunks
+// of stream after first hold. While the upload runs, it checks the caller's
+// lease again at each interval and ends the upload, keeping nothing, once
+// the lease is no longer fresh. The lease is checked once more when the
+// upload ends, before the store moves the head.
+func (h *Handler) keepTurn(call *conversationCall, stream coordinatorv1.CoordinatorService_KeepConversationTurnServer,
+	first *coordinatorv1.KeepConversationTurnChunk, turn dagrun.ConversationTurn) (dagrun.ConversationHead, error) {
+	recheck := func() error {
+		_, err := h.dispatchLease(call.ctx, call.id, conversationDenied)
+		return err
+	}
+	uploaded := make(chan struct{})
+	files := &keptFiles{stream: stream, count: len(first.GetFiles()), atEnd: func() error {
+		if err := recheck(); err != nil {
+			return err
+		}
+		close(uploaded)
+		return nil
+	}}
+	if files.count == 0 {
+		files.ended = true
+		if err := files.atEnd(); err != nil {
+			return dagrun.ConversationHead{}, err
+		}
+	}
+	updates := make([]dagrun.ConversationFileUpdate, len(first.GetFiles()))
+	for i, file := range first.GetFiles() {
+		updates[i] = dagrun.ConversationFileUpdate{Name: file.GetName(), Append: file.GetAppend(), Data: files.reader(i)}
+	}
+	type kept struct {
+		head dagrun.ConversationHead
+		err  error
+	}
+	done := make(chan kept, 1)
+	go func() {
+		head, err := call.conv.KeepTurn(call.ctx, dagrun.KeepTurnRequest{TurnID: first.GetTurnId(), Files: updates, Turn: turn})
+		done <- kept{head, err}
+	}()
+	interval := h.relayRecheckInterval
+	if interval <= 0 {
+		interval = defaultRelayRecheckInterval
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	ticks := ticker.C
+	for {
+		select {
+		case result := <-done:
+			return result.head, result.err
+		case <-uploaded:
+			// The lease held when the upload ended; the store commits now.
+			ticks, uploaded = nil, nil
+		case <-ticks:
+			// The return ends the stream and so the read that the store
+			// waits on: the store keeps nothing.
+			if err := recheck(); err != nil {
+				return dagrun.ConversationHead{}, err
+			}
+		}
+	}
+}
+
 // keptFiles reads the bytes of the files of a kept turn from the chunks of
 // its stream: each chunk belongs to the file at its index, and the files
 // come in order.
 type keptFiles struct {
 	stream coordinatorv1.CoordinatorService_KeepConversationTurnServer
 	count  int
+	// atEnd runs when the stream ends, before the last file ends.
+	atEnd func() error
 	// current is the index of the file that pending belongs to, and pending
 	// the bytes of the last chunk not yet read. ended tells that the stream
 	// has no further chunk.
@@ -173,6 +342,9 @@ func (k *keptFiles) read(i int, p []byte) (int, error) {
 		chunk, err := k.stream.Recv()
 		if errors.Is(err, io.EOF) {
 			k.ended = true
+			if err := k.atEnd(); err != nil {
+				return 0, err
+			}
 			return 0, io.EOF
 		}
 		if err != nil {
@@ -196,16 +368,28 @@ type readerFunc func([]byte) (int, error)
 
 func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
+// conversationCall is a call on a conversation of the root DAG-run of the
+// caller's lease.
+type conversationCall struct {
+	// ctx is the call's context in the namespace of the lease.
+	ctx   context.Context
+	id    relayIdentity
+	lease *dispatch.DAGRunLease
+	root  ir.DAGRunRef
+	conv  dagrun.Conversation
+}
+
 // authorizedConversation runs the identity checks of the model relay that
 // prove the dispatch of the caller's attempt and its fresh lease, and opens
 // the conversation that caller names in the root DAG-run of the lease.
-func (h *Handler) authorizedConversation(ctx context.Context, caller *coordinatorv1.ConversationCaller) (dagrun.Conversation, error) {
+func (h *Handler) authorizedConversation(ctx context.Context, caller *coordinatorv1.ConversationCaller) (*conversationCall, error) {
 	if caller.GetConversation() == "" {
 		return nil, status.Error(codes.InvalidArgument, "conversation is required")
 	}
-	lease, err := h.dispatchLease(ctx, relayIdentity{
+	id := relayIdentity{
 		workerID: caller.GetWorkerId(), attemptKey: caller.GetAttemptKey(), attemptID: caller.GetAttemptId(), claimToken: caller.GetClaimToken(),
-	}, conversationDenied)
+	}
+	lease, err := h.dispatchLease(ctx, id, conversationDenied)
 	if err != nil {
 		return nil, err
 	}
@@ -224,7 +408,7 @@ func (h *Handler) authorizedConversation(ctx context.Context, caller *coordinato
 	if err != nil {
 		return nil, conversationRPCError(err)
 	}
-	return conv, nil
+	return &conversationCall{ctx: ctx, id: id, lease: lease, root: root, conv: conv}, nil
 }
 
 // conversationRPCError maps an error of the conversation store to its

@@ -16,8 +16,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/health"
 	"google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/status"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
@@ -42,6 +44,7 @@ type conversationCoordinator struct {
 	client coordinator.Client
 	owner  serviceregistry.HostInfo
 	runs   map[string]coordinator.WorkerAttempt
+	repo   *persis.DAGRunRepository
 }
 
 func newConversationCoordinator(t *testing.T, runIDs ...string) *conversationCoordinator {
@@ -60,6 +63,9 @@ func newConversationCoordinator(t *testing.T, runIDs ...string) *conversationCoo
 		require.NoError(t, err)
 		ref := ir.NewDAGRunRef(dag.Name, runID)
 		key := ir.GenerateAttemptKey(dag.Name, runID, dag.Name, runID, attempt.ID())
+		writeRunStatus(t, attempt, ir.DAGRunStatus{
+			Name: dag.Name, DAGRunID: runID, AttemptID: attempt.ID(), AttemptKey: key, WorkerID: "worker-1", Status: ir.Running,
+		})
 		require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
 			AttemptKey: key, AttemptID: attempt.ID(), WorkerID: "worker-1", DAGRun: ref, Root: ref,
 			ClaimToken: "claim-" + runID, ClaimedAt: now.UnixMilli(), LastHeartbeatAt: now.UnixMilli(),
@@ -82,7 +88,15 @@ func newConversationCoordinator(t *testing.T, runIDs ...string) *conversationCoo
 	owner := serviceregistry.HostInfo{ID: "coord-1", Host: addr.IP.String(), Port: addr.Port, Status: serviceregistry.ServiceStatusActive}
 	client := coordinator.New(oneCoordinator{owner}, coordinator.DefaultConfig())
 	t.Cleanup(func() { _ = client.Cleanup(context.Background()) })
-	return &conversationCoordinator{client: client, owner: owner, runs: runs}
+	return &conversationCoordinator{client: client, owner: owner, runs: runs, repo: repo}
+}
+
+// writeRunStatus writes status as the latest status of attempt.
+func writeRunStatus(t *testing.T, attempt dagrun.Attempt, status ir.DAGRunStatus) {
+	t.Helper()
+	require.NoError(t, attempt.Open(t.Context()))
+	require.NoError(t, attempt.Write(t.Context(), status))
+	require.NoError(t, attempt.Close(t.Context()))
 }
 
 // oneCoordinator is a service registry with one coordinator.
@@ -233,4 +247,94 @@ func TestRemoteConversationOfAnotherRun(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, head.Turns)
 	assert.Empty(t, files)
+}
+
+// A turn on a worker belongs to the attempt of the worker's lease or to a
+// sub DAG-run of the same root that the worker runs. A start that names
+// another attempt, another root DAG-run, or a sub DAG-run of another
+// worker is refused.
+func TestRemoteConversationTurnOwner(t *testing.T) {
+	t.Parallel()
+
+	coord := newConversationCoordinator(t, "run-1", "run-2")
+	root := ir.NewDAGRunRef("chat-dag", "run-1")
+	child := &ir.DAG{Name: "child-dag", Steps: []ir.Step{{Name: "plan", Chat: true}}}
+	subAttempts := make(map[string]string)
+	for runID, workerID := range map[string]string{"sub-1": "worker-1", "sub-2": "worker-2"} {
+		attempt, err := coord.repo.CreateAttempt(t.Context(), child, time.Now(), runID, persis.DAGRunCreateAttemptOptions{RootDAGRun: root})
+		require.NoError(t, err)
+		writeRunStatus(t, attempt, ir.DAGRunStatus{
+			Name: child.Name, DAGRunID: runID, AttemptID: attempt.ID(), Root: root, WorkerID: workerID, Status: ir.Running,
+		})
+		subAttempts[runID] = attempt.ID()
+	}
+	conv := coord.conversation(t, "run-1", "claim-run-1", "planning")
+	start := func(dagRun ir.DAGRunRef, attemptID string) error {
+		head, err := conv.StartTurn(t.Context(), dagrun.StartTurnRequest{DAGRun: dagRun, AttemptID: attemptID, Step: "plan"})
+		if err == nil {
+			require.NoError(t, conv.ReleaseTurn(t.Context(), head.Active.ID))
+		}
+		return err
+	}
+
+	require.NoError(t, start(root, coord.runs["run-1"].AttemptID))
+	require.NoError(t, start(ir.NewDAGRunRef("child-dag", "sub-1"), subAttempts["sub-1"]))
+	for name, denied := range map[string]error{
+		"another attempt":            start(root, "attempt-0"),
+		"another root DAG-run":       start(ir.NewDAGRunRef("chat-dag", "run-2"), coord.runs["run-2"].AttemptID),
+		"a sub DAG-run of worker-2":  start(ir.NewDAGRunRef("child-dag", "sub-2"), subAttempts["sub-2"]),
+		"another attempt of a child": start(ir.NewDAGRunRef("child-dag", "sub-1"), "attempt-0"),
+	} {
+		assert.ErrorContains(t, denied, "conversation access denied", name)
+	}
+}
+
+// A keep whose answer is lost after the coordinator kept the turn reports
+// the turn kept, and a repeated keep of that turn keeps nothing more.
+func TestRemoteConversationKeepAnswerLost(t *testing.T) {
+	t.Parallel()
+
+	coord := newConversationCoordinator(t, "run-1")
+	root := ir.NewDAGRunRef("chat-dag", "run-1")
+	lossy := &lostKeepAnswers{ConversationClient: coord.client.(coordinator.ConversationClient)}
+	conversations := &remoteConversations{client: lossy, owner: coord.owner, run: coord.runs["run-1"], claimToken: "claim-run-1", root: root}
+	conv, err := conversations.Open(t.Context(), root, "planning")
+	require.NoError(t, err)
+	head, err := conv.StartTurn(t.Context(), dagrun.StartTurnRequest{DAGRun: root, AttemptID: coord.runs["run-1"].AttemptID, Step: "plan"})
+	require.NoError(t, err)
+	turnID := head.Active.ID
+
+	head, err = keepTurn(t, conv, turnID, false, map[string]string{"notes.md": "plan\n"})
+	require.NoError(t, err)
+	assert.Equal(t, 1, head.Turns)
+	assert.Equal(t, turnID, head.LastTurnID)
+
+	head, err = keepTurn(t, coord.conversation(t, "run-1", "claim-run-1", "planning"), turnID, true, map[string]string{"notes.md": "again\n"})
+	require.NoError(t, err)
+	assert.Equal(t, 1, head.Turns)
+	_, files, err := readConversationFiles(t, conv)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"notes.md": "plan\n"}, files)
+}
+
+// lostKeepAnswers is a conversation client whose kept turns lose the
+// coordinator's answer.
+type lostKeepAnswers struct {
+	coordinator.ConversationClient
+}
+
+func (c *lostKeepAnswers) KeepConversationTurn(ctx context.Context, owner serviceregistry.HostInfo) (coordinatorv1.CoordinatorService_KeepConversationTurnClient, error) {
+	stream, err := c.ConversationClient.KeepConversationTurn(ctx, owner)
+	return lostAnswerStream{stream}, err
+}
+
+type lostAnswerStream struct {
+	coordinatorv1.CoordinatorService_KeepConversationTurnClient
+}
+
+func (s lostAnswerStream) CloseAndRecv() (*coordinatorv1.KeepConversationTurnResponse, error) {
+	if _, err := s.CoordinatorService_KeepConversationTurnClient.CloseAndRecv(); err != nil {
+		return nil, err
+	}
+	return nil, status.Error(codes.Unavailable, "connection reset")
 }

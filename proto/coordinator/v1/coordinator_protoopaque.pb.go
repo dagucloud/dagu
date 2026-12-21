@@ -13755,12 +13755,13 @@ func (b0 ConversationChunk_builder) Build() *ConversationChunk {
 
 // The state of a conversation that readers see.
 type ConversationHead struct {
-	state             protoimpl.MessageState   `protogen:"opaque.v1"`
-	xxx_hidden_Turns  int32                    `protobuf:"varint,1,opt,name=turns,proto3"`
-	xxx_hidden_Active *ConversationActiveTurn  `protobuf:"bytes,2,opt,name=active,proto3"`
-	xxx_hidden_Files  *[]*ConversationFileInfo `protobuf:"bytes,3,rep,name=files,proto3"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	state                 protoimpl.MessageState   `protogen:"opaque.v1"`
+	xxx_hidden_Turns      int32                    `protobuf:"varint,1,opt,name=turns,proto3"`
+	xxx_hidden_Active     *ConversationActiveTurn  `protobuf:"bytes,2,opt,name=active,proto3"`
+	xxx_hidden_Files      *[]*ConversationFileInfo `protobuf:"bytes,3,rep,name=files,proto3"`
+	xxx_hidden_LastTurnId string                   `protobuf:"bytes,4,opt,name=last_turn_id,json=lastTurnId,proto3"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *ConversationHead) Reset() {
@@ -13811,6 +13812,13 @@ func (x *ConversationHead) GetFiles() []*ConversationFileInfo {
 	return nil
 }
 
+func (x *ConversationHead) GetLastTurnId() string {
+	if x != nil {
+		return x.xxx_hidden_LastTurnId
+	}
+	return ""
+}
+
 func (x *ConversationHead) SetTurns(v int32) {
 	x.xxx_hidden_Turns = v
 }
@@ -13821,6 +13829,10 @@ func (x *ConversationHead) SetActive(v *ConversationActiveTurn) {
 
 func (x *ConversationHead) SetFiles(v []*ConversationFileInfo) {
 	x.xxx_hidden_Files = &v
+}
+
+func (x *ConversationHead) SetLastTurnId(v string) {
+	x.xxx_hidden_LastTurnId = v
 }
 
 func (x *ConversationHead) HasActive() bool {
@@ -13837,9 +13849,10 @@ func (x *ConversationHead) ClearActive() {
 type ConversationHead_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	Turns  int32
-	Active *ConversationActiveTurn
-	Files  []*ConversationFileInfo
+	Turns      int32
+	Active     *ConversationActiveTurn
+	Files      []*ConversationFileInfo
+	LastTurnId string
 }
 
 func (b0 ConversationHead_builder) Build() *ConversationHead {
@@ -13849,6 +13862,7 @@ func (b0 ConversationHead_builder) Build() *ConversationHead {
 	x.xxx_hidden_Turns = b.Turns
 	x.xxx_hidden_Active = b.Active
 	x.xxx_hidden_Files = &b.Files
+	x.xxx_hidden_LastTurnId = b.LastTurnId
 	return m0
 }
 
@@ -15144,11 +15158,13 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x11ConversationChunk\x128\n" +
 	"\x04file\x18\x01 \x01(\v2$.coordinator.v1.ConversationFileInfoR\x04file\x12\x12\n" +
 	"\x04data\x18\x02 \x01(\fR\x04data\x124\n" +
-	"\x04head\x18\x03 \x01(\v2 .coordinator.v1.ConversationHeadR\x04head\"\xa4\x01\n" +
+	"\x04head\x18\x03 \x01(\v2 .coordinator.v1.ConversationHeadR\x04head\"\xc6\x01\n" +
 	"\x10ConversationHead\x12\x14\n" +
 	"\x05turns\x18\x01 \x01(\x05R\x05turns\x12>\n" +
 	"\x06active\x18\x02 \x01(\v2&.coordinator.v1.ConversationActiveTurnR\x06active\x12:\n" +
-	"\x05files\x18\x03 \x03(\v2$.coordinator.v1.ConversationFileInfoR\x05files\"\xba\x01\n" +
+	"\x05files\x18\x03 \x03(\v2$.coordinator.v1.ConversationFileInfoR\x05files\x12 \n" +
+	"\flast_turn_id\x18\x04 \x01(\tR\n" +
+	"lastTurnId\"\xba\x01\n" +
 	"\x16ConversationActiveTurn\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12 \n" +
 	"\fdag_run_name\x18\x02 \x01(\tR\n" +

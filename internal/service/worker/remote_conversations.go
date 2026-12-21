@@ -218,7 +218,9 @@ func (f *streamedFile) Read(p []byte) (int, error) {
 }
 
 // KeepTurn sends the turn's record and then the bytes of its files, in
-// chunks, as Data reads them.
+// chunks, as Data reads them. When the call fails, a head that names the
+// turn as the last kept one tells that the coordinator kept it and only
+// its answer was lost.
 func (c *remoteConversation) KeepTurn(ctx context.Context, req dagrun.KeepTurnRequest) (dagrun.ConversationHead, error) {
 	record, err := json.Marshal(req.Turn)
 	if err != nil {
@@ -230,6 +232,9 @@ func (c *remoteConversation) KeepTurn(ctx context.Context, req dagrun.KeepTurnRe
 	}
 	resp, err := c.keep(ctx, first, req.Files)
 	if err != nil {
+		if head, headErr := c.fetchHead(ctx, nil); headErr == nil && head.LastTurnID == req.TurnID {
+			return head, nil
+		}
 		return dagrun.ConversationHead{}, err
 	}
 	return convert.ProtoToConversationHead(resp.GetHead()), nil

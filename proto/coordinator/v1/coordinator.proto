@@ -1348,6 +1348,7 @@ message ConversationHead {
   int32 turns = 1;                       // The number of kept turns
   ConversationActiveTurn active = 2;     // Unset when no turn is active
   repeated ConversationFileInfo files = 3;  // Ordered by name
+  string last_turn_id = 4;               // The ID of the last kept turn
 }
 
 message ConversationActiveTurn {
