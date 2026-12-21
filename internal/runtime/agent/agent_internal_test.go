@@ -6,7 +6,11 @@ package agent
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -18,6 +22,25 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestLiveStopBeforeCleanup(t *testing.T) {
+	dag := &ir.DAG{Name: "stop", Steps: []ir.Step{{Name: "B"}}}
+	p, err := runtime.NewPlan(dag.Steps...)
+	require.NoError(t, err)
+	r := runtime.New(&runtime.Config{})
+	a := &Agent{dag: dag, runner: r, plan: p, dagRunID: "run", dagRunAttemptID: "attempt"}
+	// Delay the cleanup path completely. A request that already captured
+	// the runner must see the stop even before process signaling starts.
+	startup, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	a.startupCancel = cancel
+	a.requestStop(t.Context(), syscall.SIGTERM, true)
+	require.ErrorIs(t, startup.Err(), context.Canceled)
+	require.Equal(t, ir.Aborted, r.Status(t.Context(), p))
+	rec := httptest.NewRecorder()
+	a.HandleHTTP(t.Context())(rec, httptest.NewRequest(http.MethodPost, "/retry-step-live", strings.NewReader(`{"run":{"name":"stop","id":"run"},"attemptId":"attempt","stepName":"B","failureId":"first"}`)))
+	require.Equal(t, http.StatusConflict, rec.Code)
+}
 
 func TestMailerConfigFromSMTP(t *testing.T) {
 	t.Parallel()

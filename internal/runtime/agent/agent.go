@@ -1992,6 +1992,10 @@ func (a *Agent) subRunResolver(ctx context.Context) output.SubRunResolver {
 
 // Status collects the current running status of the DAG and returns it.
 func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
+	return a.status(ctx, false)
+}
+
+func (a *Agent) status(ctx context.Context, live bool) ir.DAGRunStatus {
 	// Lock to avoid race condition.
 	a.lock.RLock()
 	defer a.lock.RUnlock()
@@ -2062,9 +2066,16 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 		runnerStatus = ir.Running
 	}
 
+	var nodes []runtime.NodeData
+	var ids map[string]string
+	if live && runnerStatus == ir.Running && a.liveRunnerLocked() != nil {
+		nodes, ids = a.runner.LiveNodes(a.plan)
+	} else {
+		nodes = a.plan.NodeData()
+	}
 	opts := []ir.StatusOption{
 		ir.WithFinishedAt(finishedAt),
-		transform.WithNodes(a.plan.NodeData()),
+		transform.WithNodes(nodes),
 		ir.WithLogFilePath(a.logFile),
 		ir.WithWorkingDir(a.evaluatedWorkingDir),
 		ir.WithArchiveDir(a.artifactDir),
@@ -2122,6 +2133,13 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 			a.plan.StartAt(),
 			opts...,
 		)
+	if len(ids) != 0 && !status.RetryDisabled && !status.Ephemeral {
+		for _, node := range status.Nodes {
+			if node.Status == ir.NodeFailed {
+				node.LiveRetry = ids[node.Step.Name]
+			}
+		}
+	}
 	a.maskStatusSecrets(&status)
 	return status
 }
@@ -2533,11 +2551,9 @@ var (
 	stopRe   = regexp.MustCompile(`^/stop[/]?$`)
 )
 
-func (a *Agent) liveRunner(run ir.DAGRunRef, attempt string) *runtime.Runner {
-	a.lock.RLock()
-	defer a.lock.RUnlock()
+func (a *Agent) liveRunnerLocked() *runtime.Runner {
 	if a.stopRequest != nil || !a.parentDAGRun.Zero() || dispatch.IsRemoteWorkerID(a.workerID) ||
-		attempt == "" || attempt != a.dagRunAttemptID || run.Name != a.dag.Name || run.ID != a.dagRunID ||
+		a.dagRunAttemptID == "" ||
 		(a.retryTarget != nil && (a.retryTarget.RetryDisabled || a.retryTarget.Ephemeral)) {
 		return nil
 	}
@@ -2551,18 +2567,7 @@ func (a *Agent) HandleHTTP(ctx context.Context) sock.HTTPHandlerFunc {
 		switch {
 		case r.Method == http.MethodGet && statusRe.MatchString(r.URL.Path):
 			// Return the current status of the dag-run.
-			dagStatus := a.Status(ctx)
-			if dagStatus.Status == ir.Running && !dagStatus.RetryDisabled && !dagStatus.Ephemeral {
-				if runner := a.liveRunner(dagStatus.DAGRun(), dagStatus.AttemptID); runner != nil {
-					if ids := runner.LiveRetries(); len(ids) != 0 {
-						for _, node := range dagStatus.Nodes {
-							if node.Status == ir.NodeFailed {
-								node.LiveRetry = ids[node.Step.Name]
-							}
-						}
-					}
-				}
-			}
+			dagStatus := a.status(ctx, true)
 			dagStatus.Status = ir.Running
 			statusJSON, err := json.Marshal(dagStatus)
 			if err != nil {
@@ -2580,7 +2585,12 @@ func (a *Agent) HandleHTTP(ctx context.Context) sock.HTTPHandlerFunc {
 				http.Error(w, "Invalid retry request", http.StatusBadRequest)
 				return
 			}
-			runner := a.liveRunner(req.Run, req.AttemptID)
+			a.lock.RLock()
+			runner := a.liveRunnerLocked()
+			if req.AttemptID != a.dagRunAttemptID || req.Run.Name != a.dag.Name || req.Run.ID != a.dagRunID {
+				runner = nil
+			}
+			a.lock.RUnlock()
 			requestCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 			defer cancel()
 			if runner == nil || !runner.RetryFailedStep(requestCtx, req.StepName, req.FailureID) {
@@ -3313,6 +3323,9 @@ func (a *Agent) requestStop(ctx context.Context, sig os.Signal, allowOverride bo
 	a.lock.Lock()
 	if intent.IsTermination() {
 		if a.stopRequest == nil {
+			if a.runner != nil && a.plan != nil {
+				a.runner.RequestStop(a.plan)
+			}
 			a.stopRequest = &stopRequest{intent: intent, allowOverride: allowOverride, deadline: time.Now().Add(a.dag.MaxCleanUpTime)}
 			// The first stop decides whether the run's deadline stopped it.
 			a.stoppedByDeadline.Store(ctx.Value(deadlineStopKey{}) != nil)

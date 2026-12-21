@@ -19292,8 +19292,8 @@ export interface operations {
             path: {
                 /** @description name of the DAG */
                 name: components["parameters"]["DAGName"];
-                /** @description ID of the DAG-run or 'latest' to get the most recent DAG-run */
-                dagRunId: components["parameters"]["DAGRunId"];
+                /** @description ID of the DAG-run; must not be the special 'latest' alias */
+                dagRunId: components["parameters"]["DAGRunConcreteId"];
             };
             cookie?: never;
         };

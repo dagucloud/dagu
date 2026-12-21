@@ -30,6 +30,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/yamlutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
@@ -3328,7 +3329,7 @@ func (a *API) RetryStepLive(ctx context.Context, request api.RetryStepLiveReques
 		return nil, err
 	}
 	body := request.Body
-	if body == nil || body.AttemptId == "" || body.FailureId == "" || body.StepName == "" || request.DagRunId == "latest" {
+	if body == nil || body.AttemptId == "" || body.FailureId == "" || body.StepName == "" || request.DagRunId == "" || request.DagRunId == "latest" {
 		return nil, &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeBadRequest, Message: "A specific run, attempt, step and failure are required"}
 	}
 	attempt, _, err := a.resolveAttemptForDAGRun(ctx, request.Name, request.DagRunId)
@@ -3357,17 +3358,33 @@ func (a *API) RetryStepLive(ctx context.Context, request api.RetryStepLiveReques
 		return nil, retryDisabledError(queue.ErrRetryDisabled)
 	}
 	ref := ir.NewDAGRunRef(request.Name, request.DagRunId)
+	req := runtime.LiveStepRetry{Run: ref, AttemptID: body.AttemptId, StepName: body.StepName, FailureID: body.FailureId}
+	result := "rejected"
+	defer func() {
+		a.logAudit(context.WithoutCancel(ctx), audit.CategoryDAG, "dag_retry", map[string]any{
+			"dag_name": ref.Name, "dag_run_id": ref.ID, "attempt_id": req.AttemptID,
+			"step_name": req.StepName, "failure_id": req.FailureID, "live": true, "result": result,
+		})
+	}()
 	if st.Status != ir.Running || !st.Parent.Zero() || dispatch.IsRemoteWorkerID(st.WorkerID) || st.DAGRun() != ref || st.AttemptID != body.AttemptId || attempt.ID() != body.AttemptId {
 		return nil, &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "This local attempt is no longer running"}
 	}
 	if err := a.checkNewRunAfter(ctx, dag, dag, ref.ID); err != nil {
 		return nil, err
 	}
-	req := runtime.LiveStepRetry{Run: ref, AttemptID: body.AttemptId, StepName: body.StepName, FailureID: body.FailureId}
-	if err := a.dagRunMgr.RetryStepLive(ctx, req); err != nil {
-		return nil, &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "The failure expired or the local runner did not confirm the retry. Refresh the run before trying again."}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	a.logAudit(ctx, audit.CategoryDAG, "dag_retry", map[string]any{"dag_name": ref.Name, "dag_run_id": ref.ID, "attempt_id": req.AttemptID, "step_name": req.StepName, "live": true})
+	// Once sent, observe the owner even if the browser disconnects. The
+	// socket bounds this single request independently of the HTTP client.
+	if err := a.dagRunMgr.RetryStepLive(context.WithoutCancel(ctx), req); err != nil {
+		if errors.Is(err, sock.ErrRejected) || errors.Is(err, os.ErrNotExist) {
+			return nil, &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "This failure is no longer available for retry. Refresh the run."}
+		}
+		result = "unconfirmed"
+		return nil, &Error{HTTPStatus: http.StatusBadGateway, Code: api.ErrorCodeBadGateway, Message: "The retry may have been accepted. Refresh the run before trying again."}
+	}
+	result = "accepted"
 	return api.RetryStepLive202Response{}, nil
 }
 

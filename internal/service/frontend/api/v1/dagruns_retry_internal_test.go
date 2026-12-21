@@ -9,18 +9,22 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
@@ -376,6 +380,69 @@ func (s *detachedAttemptStore) FindSubAttempt(context.Context, ir.DAGRunRef, str
 
 func (s *detachedAttemptStore) FindAttempt(context.Context, ir.DAGRunRef) (dagrun.Attempt, error) {
 	return s.attempt, nil
+}
+
+func TestLiveRetryAudit(t *testing.T) {
+	for _, tc := range []struct {
+		result      string
+		reply, want int
+	}{
+		{"accepted", http.StatusAccepted, 0},
+		{"rejected", http.StatusConflict, http.StatusConflict},
+		{"unconfirmed", http.StatusAccepted, http.StatusBadGateway},
+	} {
+		t.Run(tc.result, func(t *testing.T) {
+			ctx := t.Context()
+			repo := testutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+			dag := &ir.DAG{Name: "live", Steps: []ir.Step{{Name: "B"}}}
+			attempt, err := repo.CreateAttempt(ctx, dag, time.Now(), "run", persis.DAGRunCreateAttemptOptions{})
+			require.NoError(t, err)
+			status := ir.NewStatusBuilder(dag).Create("run", ir.Running, 0, time.Now(), ir.WithAttemptID(attempt.ID()))
+			require.NoError(t, attempt.Open(ctx))
+			require.NoError(t, attempt.Write(ctx, status))
+			require.NoError(t, attempt.Close(ctx))
+			cfg := &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionRunDAGs: true}}}
+			cfg.Paths.DataDir = t.TempDir()
+			mgr := runtime.NewManager(repo, nil, cfg)
+			store := &restAuditStore{}
+			a := &API{dagRunMgr: mgr, dagRunRepository: repo, config: cfg, auditService: audit.New(store)}
+			client, disconnect := context.WithCancel(ctx)
+			defer disconnect()
+			var calls atomic.Int32
+			srv, err := sock.NewServer(mgr.SocketAddr(status.DAGRun()), func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				assert.Equal(t, "/retry-step-live", r.URL.Path)
+				assert.Equal(t, http.MethodPost, r.Method)
+				disconnect()
+				if tc.result == "unconfirmed" {
+					// Truncate the owner's reply after the decision.
+					w.Header().Set("Content-Length", "100")
+				}
+				w.WriteHeader(tc.reply)
+			})
+			require.NoError(t, err)
+			listen := make(chan error, 1)
+			go func() { _ = srv.Serve(ctx, listen) }()
+			require.NoError(t, <-listen)
+			defer func() { require.NoError(t, srv.Shutdown(ctx)) }()
+			resp, err := a.RetryStepLive(client, openapiv1.RetryStepLiveRequestObject{Name: "live", DagRunId: "run", Body: &openapiv1.RetryStepLiveJSONRequestBody{
+				AttemptId: attempt.ID(), StepName: "B", FailureId: "first",
+			}})
+			if tc.want == 0 {
+				require.NoError(t, err)
+				require.IsType(t, openapiv1.RetryStepLive202Response{}, resp)
+			} else {
+				var apiErr *Error
+				require.ErrorAs(t, err, &apiErr)
+				require.Equal(t, tc.want, apiErr.HTTPStatus)
+			}
+			require.EqualValues(t, 1, calls.Load())
+			require.Len(t, store.entries, 1)
+			require.Equal(t, tc.result, store.entries[0].Result)
+			require.Contains(t, store.entries[0].Details, `"failure_id":"first"`)
+			require.Contains(t, store.entries[0].Details, attempt.ID())
+		})
+	}
 }
 
 func TestRetryDAGRun_DispatchesRetryToCoordinator(t *testing.T) {

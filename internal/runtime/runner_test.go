@@ -4748,6 +4748,39 @@ func TestRunner_RetryPolicyDefaults(t *testing.T) {
 	assert.Equal(t, 1, node.State().RetryCount)
 }
 
+func TestLiveRetryBudget(t *testing.T) {
+	if windowsShellTest() {
+		t.Skip("uses POSIX shell file gates")
+	}
+	r := setupRunner(t, withTimeout(10*time.Second), withDAGAutoRetry(0, 0, true))
+	steps := []ir.Step{
+		newStep("B", withScript("echo B >> runs; exit 1"), withRetryPolicy(1, time.Millisecond)),
+		newStep("C", withScript("while [ ! -f release ]; do sleep 0.05; done")),
+	}
+	p := r.newPlan(t, steps...)
+	ctx := runtime.NewContext(r.Context, &ir.DAG{Name: "budget", Steps: steps, WorkingDir: p.workDir}, r.cfg.DAGRunID, "")
+	done := make(chan error, 1)
+	go func() { done <- r.runner.Run(ctx, p.Plan, nil) }()
+	var id string
+	for range 2 {
+		require.Eventually(t, func() bool {
+			_, ids := r.runner.LiveNodes(p.Plan)
+			return ids["B"] != "" && ids["B"] != id
+		}, 4*time.Second, 10*time.Millisecond)
+		if id == "" {
+			_, ids := r.runner.LiveNodes(p.Plan)
+			id = ids["B"]
+			require.True(t, r.runner.RetryFailedStep(ctx, "B", id))
+		}
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "release"), nil, 0600))
+	require.Error(t, <-done)
+	content, err := os.ReadFile(filepath.Join(p.workDir, "runs"))
+	require.NoError(t, err)
+	require.Equal(t, "B\nB\nB\n", string(content))
+	require.Equal(t, 1, p.GetNodeByName("B").GetRetryCount())
+}
+
 func TestLiveStepRetry(t *testing.T) {
 	if windowsShellTest() {
 		t.Skip("uses POSIX shell file gates")
@@ -4783,7 +4816,10 @@ func TestLiveStepRetry(t *testing.T) {
 					(tc != "independent failure" || status("E") == ir.NodeFailed)
 			}, 5*time.Second, 10*time.Millisecond)
 			start := p.GetNodeByName("C").State().StartedAt
-			token := func() string { return r.runner.LiveRetries()["B"] }
+			token := func() string {
+				_, ids := r.runner.LiveNodes(p.Plan)
+				return ids["B"]
+			}
 			if tc == "consumed" {
 				require.Empty(t, token())
 			} else {

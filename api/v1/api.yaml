@@ -5065,7 +5065,7 @@ paths:
         - $ref: "#/components/parameters/NamespaceSelector"
         - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
-        - $ref: "#/components/parameters/DAGRunId"
+        - $ref: "#/components/parameters/DAGRunConcreteId"
       requestBody:
         required: true
         content:

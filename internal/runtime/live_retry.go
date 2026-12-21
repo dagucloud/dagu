@@ -21,14 +21,38 @@ type liveRetryRequest struct {
 	accepted      chan bool
 }
 
-// LiveRetries returns the current one-use failure IDs, keyed by step name.
-func (r *Runner) LiveRetries() map[string]string {
+// LiveNodes snapshots node data and failure IDs together. A retry cannot
+// replace a failure between copying its error and copying its offer.
+func (r *Runner) LiveNodes(plan *Plan) ([]NodeData, map[string]string) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
+	nodes := plan.NodeData()
 	if r.canceled != 0 || r.failed != 0 {
-		return nil
+		return nodes, nil
 	}
-	return maps.Clone(r.liveRetries)
+	return nodes, maps.Clone(r.liveRetries)
+}
+
+// A join can become skipped or rejected after an earlier parent failed.
+// Only its ancestors can have lost eligibility.
+func (r *Runner) withdrawLiveRetries(plan *Plan, child *Node) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.liveRetries) == 0 {
+		return
+	}
+	seen := make(map[int]bool)
+	work := plan.Dependencies(child.id)
+	for len(work) > 0 && len(r.liveRetries) > 0 {
+		id := work[0]
+		work = work[1:]
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		delete(r.liveRetries, plan.GetNode(id).Name())
+		work = append(work, plan.Dependencies(id)...)
+	}
 }
 
 // RetryFailedStep asks the running graph to schedule one failed command.
@@ -49,12 +73,9 @@ func (r *Runner) RetryFailedStep(ctx context.Context, step, failure string) bool
 	case <-ctx.Done():
 		return false
 	}
-	select {
-	case accepted := <-req.accepted:
-		return accepted
-	case <-ctx.Done():
-		return false
-	}
+	// The unbuffered handoff commits the graph loop to replying. Cancellation
+	// after its decision must not turn an acceptance into a rejection.
+	return <-req.accepted
 }
 
 func (r *Runner) offerLiveRetry(ctx context.Context, plan *Plan, node *Node, queued map[*Node]bool) {
@@ -141,17 +162,13 @@ func (r *Runner) acceptLiveRetry(ctx context.Context, plan *Plan, req liveRetryR
 		}
 		delete(r.liveRetries, req.step)
 		r.metrics.failedNodes--
-		if r.lastErrorNode == node {
-			r.lastError, r.lastErrorNode = nil, nil
-			for _, other := range plan.nodes {
-				if other != node && other.Status() == ir.NodeFailed && other.Error() != nil {
-					r.lastError, r.lastErrorNode = other.Error(), other
-					break
-				}
-			}
-		}
-		stdout := node.State().Stdout
+		delete(r.nodeErrors, node)
+		previous := node.State()
+		stdout := previous.Stdout
 		node.ResetForRerun(step)
+		// A manual execution does not replenish the automatic retry budget.
+		node.SetRetryCount(previous.RetryCount)
+		node.SetRetriedAt(previous.RetriedAt)
 		node.mu.Lock()
 		node.retryLog = strings.TrimSuffix(stdout, filepath.Ext(stdout))
 		node.continueOnDecision = nil

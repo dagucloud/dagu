@@ -19,6 +19,7 @@ var (
 	ErrTimeout          = errors.New("unix socket timeout")
 	ErrTransport        = errors.New("unix socket transport error")
 	ErrUnexpectedStatus = errors.New("unexpected HTTP status")
+	ErrRejected         = errors.New("unix socket request rejected")
 )
 
 // Client is a unix socket client that can send requests
@@ -109,10 +110,14 @@ func (cl *Client) RequestContext(ctx context.Context, method, path string, data 
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		body, _ := io.ReadAll(io.LimitReader(response.Body, maxUnexpectedStatusBodyBytes))
 		detail := strings.TrimSpace(string(body))
-		if detail == "" {
-			return "", fmt.Errorf("%w: %s", ErrUnexpectedStatus, response.Status)
+		statusErr := ErrUnexpectedStatus
+		if response.StatusCode >= 400 && response.StatusCode < 500 {
+			statusErr = fmt.Errorf("%w: %w", ErrUnexpectedStatus, ErrRejected)
 		}
-		return "", fmt.Errorf("%w: %s: %s", ErrUnexpectedStatus, response.Status, detail)
+		if detail == "" {
+			return "", fmt.Errorf("%w: %s", statusErr, response.Status)
+		}
+		return "", fmt.Errorf("%w: %s: %s", statusErr, response.Status, detail)
 	}
 
 	body, err := io.ReadAll(response.Body)
