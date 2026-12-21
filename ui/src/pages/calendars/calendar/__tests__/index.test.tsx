@@ -183,7 +183,9 @@ describe('CalendarPage', () => {
   it('links a DAG in its project', () => {
     renderPage(
       calendar({
-        usedBy: [{ fileName: 'payroll', name: 'payroll', project: 'finance' }],
+        usedBy: [
+          { fileName: 'payroll', name: 'payroll', namespace: 'finance' },
+        ],
       })
     );
 

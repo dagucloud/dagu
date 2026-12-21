@@ -99,12 +99,12 @@ describe('WorkerList', () => {
   // says why its runs never come.
   it('marks a worker that gets only default-project runs', () => {
     renderList([
-      { ...worker, defaultProjectOnly: true },
+      { ...worker, defaultNamespaceOnly: true },
       {
         ...worker,
         id: 'worker-2',
         version: undefined,
-        defaultProjectOnly: true,
+        defaultNamespaceOnly: true,
       },
     ]);
 

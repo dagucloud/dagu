@@ -87,8 +87,8 @@ function projectRole(
   project: string
 ): UserRole | undefined {
   const server = serverRole(access);
-  const granted = access.projectGrants?.find(
-    (grant) => grant.project === project
+  const granted = access.namespaceGrants?.find(
+    (grant) => grant.namespace === project
   )?.role;
   if (!server || !granted) {
     return server ?? granted;
@@ -112,8 +112,8 @@ function accessSignature(access: APIKeyAccess): string {
     ...access.workspaceAccess.grants.map(
       (grant) => `workspace:${grant.workspace}=${grant.role}`
     ),
-    ...(access.projectGrants ?? []).map(
-      (grant) => `project:${grant.project}=${grant.role}`
+    ...(access.namespaceGrants ?? []).map(
+      (grant) => `project:${grant.namespace}=${grant.role}`
     ),
   ].sort();
   return [access.role, String(access.workspaceAccess.all), ...scopes].join('|');
@@ -150,12 +150,12 @@ function scopesOf(own: APIKeyAccess, effective: APIKeyAccess): ScopeAccess[] {
       own: workspaceRole(own, grant.workspace),
     });
   }
-  for (const grant of effective.projectGrants ?? []) {
+  for (const grant of effective.namespaceGrants ?? []) {
     scopes.push({
-      key: `project:${grant.project}`,
-      label: grant.project,
-      role: projectRole(effective, grant.project) ?? grant.role,
-      own: projectRole(own, grant.project),
+      key: `project:${grant.namespace}`,
+      label: grant.namespace,
+      role: projectRole(effective, grant.namespace) ?? grant.role,
+      own: projectRole(own, grant.namespace),
     });
   }
   return scopes;

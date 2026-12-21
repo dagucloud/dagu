@@ -34,7 +34,7 @@ const readsMissedSlotsOf =
     return (
       params?.path?.fileName === fileName &&
       params?.query?.remoteNode === remoteNode &&
-      (params?.query?.project ?? '') === project
+      (params?.query?.namespace ?? '') === project
     );
   };
 

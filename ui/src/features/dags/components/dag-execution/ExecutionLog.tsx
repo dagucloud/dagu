@@ -25,6 +25,7 @@ import { useSimpleToast } from '@/components/ui/simple-toast';
 import { useConfig } from '../../../../contexts/ConfigContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
 import { useRequestProject } from '../../../../contexts/ProjectContext';
+import { NAMESPACE_PARAM } from '@/lib/project';
 import { useUserPreferences } from '../../../../contexts/UserPreference';
 import { useQuery } from '../../../../hooks/api';
 import { whenEnabled } from '../../../../hooks/queryUtils';
@@ -408,7 +409,7 @@ function ExecutionLog({
 
     const url = new URL(endpoint, window.location.origin);
     url.searchParams.set('remoteNode', remoteNode);
-    if (project) url.searchParams.set('project', project);
+    if (project) url.searchParams.set(NAMESPACE_PARAM, project);
 
     try {
       await downloadFile(url.toString(), `${name}-${dagRunId}-scheduler.log`);
@@ -427,7 +428,7 @@ function ExecutionLog({
           : `${config.apiURL}/dag-runs/${name}/${dagRunId}/steps/log/download`;
         const url = new URL(endpoint, window.location.origin);
         url.searchParams.set('remoteNode', remoteNode);
-        if (project) url.searchParams.set('project', project);
+        if (project) url.searchParams.set(NAMESPACE_PARAM, project);
         const outcome = await downloadFile(
           url.toString(),
           `${name}-${dagRunId}-steps.zip`,

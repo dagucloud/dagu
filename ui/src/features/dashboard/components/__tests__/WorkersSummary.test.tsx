@@ -185,7 +185,7 @@ describe('WorkersSummary', () => {
   // the runs of other projects wait for another worker.
   it('marks a worker that gets only default-project runs', () => {
     renderSummary([
-      { ...worker({}), defaultProjectOnly: true },
+      { ...worker({}), defaultNamespaceOnly: true },
       { ...worker({}), id: 'worker-2' },
     ]);
 
@@ -204,13 +204,13 @@ describe('WorkersSummary', () => {
           {
             dagName: 'etl',
             dagRunId: 'run-weather',
-            project: 'weather',
+            namespace: 'weather',
             startedAt: new Date().toISOString(),
           },
           {
             dagName: 'etl',
             dagRunId: 'run-default',
-            project: 'default',
+            namespace: 'default',
             startedAt: new Date().toISOString(),
           },
         ],

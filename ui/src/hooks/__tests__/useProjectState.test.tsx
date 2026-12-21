@@ -3,7 +3,7 @@
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ProjectState, UserRole } from '@/api/v1/schema';
+import { NamespaceState, UserRole } from '@/api/v1/schema';
 import type { Project } from '@/lib/project';
 import { useProjectState } from '../useProjectState';
 
@@ -17,7 +17,7 @@ vi.mock('@/hooks/api', () => ({
 
 function project(
   name: string,
-  state: Project['state'] = ProjectState.active
+  state: Project['state'] = NamespaceState.active
 ): Project {
   return {
     name,
@@ -29,7 +29,7 @@ function project(
 }
 
 function listed(...projects: Project[]) {
-  return { data: { projects }, response: { status: 200 } };
+  return { data: { namespaces: projects }, response: { status: 200 } };
 }
 
 function renderState(enabled = true, remoteNode = 'local') {
@@ -54,7 +54,7 @@ describe('useProjectState', () => {
       listed(
         project('default'),
         project('infra'),
-        project('old', ProjectState.deleting)
+        project('old', NamespaceState.deleting)
       )
     );
     const { result } = renderState();

@@ -13,6 +13,7 @@ import {
   isDesktopSession,
   openEventSource,
 } from '@/lib/desktopSession';
+import { NAMESPACE_PARAM } from '@/lib/project';
 
 const MAX_RETRY_DELAY_MS = 16000;
 const CONNECT_TIMEOUT_MS = 15000;
@@ -268,7 +269,7 @@ function topicForRemoteNode(topic: string, remoteNode: string): string {
 
 function setProject(url: URL, project: string): void {
   if (project) {
-    url.searchParams.set('project', project);
+    url.searchParams.set(NAMESPACE_PARAM, project);
   }
 }
 

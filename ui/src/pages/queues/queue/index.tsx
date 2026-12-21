@@ -109,7 +109,7 @@ function queueRefreshToken(
     queuedCount: queue.queuedCount,
     running: (queue.running ?? []).map(
       (dagRun) =>
-        `${dagRun.project ?? ''}:${dagRun.name}:${dagRun.dagRunId}:${dagRun.status}`
+        `${dagRun.namespace ?? ''}:${dagRun.name}:${dagRun.dagRunId}:${dagRun.status}`
     ),
   });
 }
@@ -535,7 +535,7 @@ function QueueDetailsPage() {
                       toggleSelection({
                         name: dagRun.name,
                         dagRunId: dagRun.dagRunId,
-                        project: dagRun.project,
+                        namespace: dagRun.namespace,
                       })
                     }
                     showQueuedAt

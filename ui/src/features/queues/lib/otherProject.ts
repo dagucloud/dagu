@@ -13,10 +13,10 @@ const DEFAULT_PROJECT = 'default';
  * caller can see.
  */
 export function otherProject(
-  dagRun: Pick<components['schemas']['DAGRunSummary'], 'project'>,
+  dagRun: Pick<components['schemas']['DAGRunSummary'], 'namespace'>,
   pageProject: string
 ): string | undefined {
-  const { project } = dagRun;
+  const { namespace: project } = dagRun;
   const page = (pageProject || DEFAULT_PROJECT).toLowerCase();
   return project && project.toLowerCase() !== page ? project : undefined;
 }

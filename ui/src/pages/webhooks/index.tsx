@@ -30,6 +30,7 @@ import {
 } from '@/components/ui/table';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useRequestProject } from '@/contexts/ProjectContext';
+import { NAMESPACE_PARAM } from '@/lib/project';
 import { useCanManageWebhooks } from '@/contexts/AuthContext';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '@/contexts/ConfigContext';
@@ -123,7 +124,7 @@ export default function WebhooksPage() {
     const query = new URLSearchParams({
       remoteNode: appBarContext.selectedRemoteNode || 'local',
     });
-    if (project) query.set('project', project);
+    if (project) query.set(NAMESPACE_PARAM, project);
     return query.toString();
   }, [appBarContext.selectedRemoteNode, project]);
 

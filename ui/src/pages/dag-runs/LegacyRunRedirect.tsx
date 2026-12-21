@@ -29,7 +29,7 @@ export default function LegacyRunRedirect(): React.ReactElement {
         path: { name, dagRunId },
         query: {
           remoteNode: search.get('remoteNode')?.trim() || fallbackRemoteNode,
-          project: search.get(PROJECT_PARAM)?.trim() || undefined,
+          namespace: search.get(PROJECT_PARAM)?.trim() || undefined,
         },
       },
     })

@@ -4,10 +4,12 @@
 import type { components } from '@/api/v1/schema';
 import { takesProject } from '@/api/v1/projectOperations';
 
-export type Project = components['schemas']['Project'];
+export type Project = components['schemas']['Namespace'];
 
-/** The query parameter that names the project of a request or a link. */
+/** The query parameter that names the project of a page link. */
 export const PROJECT_PARAM = 'project';
+/** The query parameter that names the namespace of an API request. */
+export const NAMESPACE_PARAM = 'namespace';
 export const DEFAULT_PROJECT_NAME = 'default';
 const PROJECT_STORAGE_KEY = 'dagu-selected-project';
 
@@ -32,14 +34,14 @@ export function withProject<Init>(
   }
   const current = (init ?? {}) as RequestInit;
   const query = (current.params?.query ?? {}) as Record<string, unknown>;
-  if (query[PROJECT_PARAM] !== undefined) {
+  if (query[NAMESPACE_PARAM] !== undefined) {
     return init;
   }
   return {
     ...current,
     params: {
       ...current.params,
-      query: { ...query, [PROJECT_PARAM]: project },
+      query: { ...query, [NAMESPACE_PARAM]: project },
     },
   } as Init;
 }

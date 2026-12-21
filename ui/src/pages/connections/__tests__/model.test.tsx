@@ -739,7 +739,7 @@ describe('shared keys', () => {
     expect(document.body.textContent).not.toContain(KEY);
 
     mocks.routes['POST /oauth-apps/{appId}/shares'] = () => ({
-      projects: ['global'],
+      namespaces: ['global'],
     });
     await user.click(within(dialog).getByLabelText('ops'));
     await user.click(within(dialog).getByLabelText('Global'));
@@ -765,8 +765,8 @@ describe('shared keys', () => {
       },
     ]);
     expect(mocks.bodies['POST /oauth-apps/{appId}/shares']).toEqual([
-      { projects: ['ops'] },
-      { projects: ['global'] },
+      { namespaces: ['ops'] },
+      { namespaces: ['global'] },
     ]);
     // The workspace got no connection, so the page lists the new key.
     expect(await screen.findByRole('button', { name: 'llm' })).toBeVisible();
@@ -780,7 +780,7 @@ describe('shared keys', () => {
     mocks.routes['GET /oauth-apps'] = () => ({ apps: [] });
     mocks.routes['POST /oauth-apps'] = () => sharedKey();
     mocks.routes['POST /oauth-apps/{appId}/shares'] = () => ({
-      projects: ['default', 'research'],
+      namespaces: ['default', 'research'],
     });
     mocks.routes['GET /connections/{name}'] = () =>
       connection({ name: 'llm', app: 'app-1', sharedKey: 'llm' });
@@ -822,7 +822,7 @@ describe('shared keys', () => {
     mocks.routes['POST /oauth-apps/{appId}/shares'] = () => {
       keyAtShare = (document.getElementById('model-key') as HTMLInputElement)
         .value;
-      return { projects: ['global'] };
+      return { namespaces: ['global'] };
     };
 
     const dialog = await startWizard(user, 'openai');
@@ -840,7 +840,7 @@ describe('shared keys', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(keyAtShare).toBe('');
     expect(mocks.bodies['POST /oauth-apps/{appId}/shares']).toEqual([
-      { projects: ['ops'] },
+      { namespaces: ['ops'] },
     ]);
   });
 
@@ -898,12 +898,12 @@ describe('shared keys', () => {
     mocks.routes['GET /oauth-apps'] = () => ({ apps: [sharedKey()] });
     mocks.routes['GET /oauth-apps/{appId}/shares'] = () => ({
       all: false,
-      projects: [],
+      namespaces: [],
     });
     mocks.routes['POST /oauth-apps/{appId}/shares'] = () => {
       mocks.routes['GET /oauth-apps/{appId}/shares'] = () =>
         new Promise(() => undefined);
-      return { projects: ['research'] };
+      return { namespaces: ['research'] };
     };
 
     renderAt('/connections', PROJECTS_ON);
@@ -925,7 +925,7 @@ describe('shared keys', () => {
       )
     ).toBeDisabled();
     expect(mocks.bodies['POST /oauth-apps/{appId}/shares']).toEqual([
-      { projects: ['research'] },
+      { namespaces: ['research'] },
     ]);
   });
 
@@ -959,7 +959,7 @@ describe('shared keys', () => {
     });
     mocks.routes['GET /oauth-apps/{appId}/shares'] = () => ({
       all: false,
-      projects: ['global', 'ops'],
+      namespaces: ['global', 'ops'],
     });
     mocks.routes['PATCH /oauth-apps/{appId}'] = () => sharedKey();
     mocks.routes['DELETE /oauth-apps/{appId}'] = () =>
@@ -1018,10 +1018,10 @@ describe('shared keys', () => {
     mocks.routes['GET /oauth-apps'] = () => ({ apps: [sharedKey()] });
     mocks.routes['GET /oauth-apps/{appId}/shares'] = () => ({
       all: true,
-      projects: ['default'],
+      namespaces: ['default'],
     });
     mocks.routes['POST /oauth-apps/{appId}/shares'] = () => ({
-      projects: ['research'],
+      namespaces: ['research'],
     });
 
     renderAt('/connections', PROJECTS_ON);
@@ -1049,7 +1049,7 @@ describe('shared keys', () => {
 
     await waitFor(() =>
       expect(mocks.bodies['POST /oauth-apps/{appId}/shares']).toEqual([
-        { projects: ['research'] },
+        { namespaces: ['research'] },
       ])
     );
   });

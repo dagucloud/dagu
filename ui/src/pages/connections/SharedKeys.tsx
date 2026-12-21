@@ -59,7 +59,7 @@ export function useShareKey(): (
       if (error || !data) {
         throw new Error(error?.message || ts('Could not share the key.'));
       }
-      return data.projects;
+      return data.namespaces;
     },
     [client, ts]
   );
@@ -346,7 +346,8 @@ function SharedKeyDialog({
   } = useQuery('/oauth-apps/{appId}/shares', { params });
   const [picked, setTarget] = useState<ShareTarget | null>(null);
   // A refresh of the shares may make part of the pick invalid.
-  const target = picked && shares ? validTarget(picked, shares.projects) : null;
+  const target =
+    picked && shares ? validTarget(picked, shares.namespaces) : null;
   const [busy, setBusy] = useState(false);
   const [rotating, setRotating] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -360,10 +361,10 @@ function SharedKeyDialog({
       const created = await shareKey(app.id, target);
       // The answer names the new recipients before the refresh does, so
       // Share never offers a pick that they make invalid.
-      const known = shares?.projects ?? [];
+      const known = shares?.namespaces ?? [];
       void reloadShares({
         all: (shares?.all ?? false) || target.all,
-        projects: [
+        namespaces: [
           ...known,
           ...created.filter((owner) => !known.includes(owner)),
         ].sort(),
@@ -478,10 +479,10 @@ function SharedKeyDialog({
                 </span>
               ) : (
                 <>
-                  {shares.projects.length > 0 ? (
+                  {shares.namespaces.length > 0 ? (
                     // One item each, since a display name may hold a comma.
                     <ul className="space-y-0.5">
-                      {shares.projects.map((owner) => (
+                      {shares.namespaces.map((owner) => (
                         <li key={owner}>{label(owner)}</li>
                       ))}
                     </ul>
@@ -501,7 +502,7 @@ function SharedKeyDialog({
             <SharePicker
               target={target}
               onTarget={setTarget}
-              shared={shares.projects}
+              shared={shares.namespaces}
               disabled={busy}
             />
           )}

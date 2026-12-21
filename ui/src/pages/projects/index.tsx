@@ -14,7 +14,7 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import { ProjectState, type components } from '@/api/v1/schema';
+import { NamespaceState, type components } from '@/api/v1/schema';
 import {
   InlineLoadError,
   LoadErrorState,
@@ -91,10 +91,10 @@ export default function ProjectsPage(): React.ReactElement {
     setTitle(t('navigation.projects'));
   }, [setTitle, t]);
 
-  const list = useQuery('/projects', {
+  const list = useQuery('/namespaces', {
     params: { query: { remoteNode } },
   });
-  const projects = list.data?.projects ?? [];
+  const projects = list.data?.namespaces ?? [];
   const unattached = React.useMemo(
     () => unattachedProjects(list.data?.unattachedStateDirs ?? []),
     [list.data?.unattachedStateDirs]
@@ -234,7 +234,7 @@ function ProjectRow({
 }): React.ReactElement {
   const { ts } = useI18n();
   const isDefault = project.name === DEFAULT_PROJECT_NAME;
-  const deleting = project.state === ProjectState.deleting;
+  const deleting = project.state === NamespaceState.deleting;
   return (
     <TableRow>
       <TableCell className="whitespace-normal">
@@ -298,12 +298,12 @@ function ProjectRow({
   );
 }
 
-function StateBadge({ state }: { state: ProjectState }): React.ReactElement {
+function StateBadge({ state }: { state: NamespaceState }): React.ReactElement {
   const { ts } = useI18n();
   switch (state) {
-    case ProjectState.missing:
+    case NamespaceState.missing:
       return <Badge variant="warning">{ts('Missing')}</Badge>;
-    case ProjectState.deleting:
+    case NamespaceState.deleting:
       return <Badge variant="error">{ts('Deleting')}</Badge>;
     default:
       return <Badge variant="success">{ts('Active')}</Badge>;
@@ -314,15 +314,15 @@ function StateBadge({ state }: { state: ProjectState }): React.ReactElement {
 function StateNote({
   state,
 }: {
-  state: ProjectState;
+  state: NamespaceState;
 }): React.ReactElement | null {
   const { ts } = useI18n();
   let text: string | null = null;
-  if (state === ProjectState.missing) {
+  if (state === NamespaceState.missing) {
     text = ts(
       'Its DAG directory is gone, so it is not scheduled. Its runs, settings, and access stay until the directory returns or you delete the project.'
     );
-  } else if (state === ProjectState.deleting) {
+  } else if (state === NamespaceState.deleting) {
     text = ts(
       'A delete is running, or stopped after it began removing files. Delete the project again to finish it.'
     );
@@ -483,7 +483,7 @@ function MigrationReportNotice({
 }): React.ReactElement | null {
   const { t, ts } = useI18n();
   const report = useQuery(
-    '/projects/migration-report',
+    '/namespaces/migration-report',
     { params: { query: { remoteNode } } },
     { shouldRetryOnError: false }
   );
@@ -493,7 +493,7 @@ function MigrationReportNotice({
   const attention = report.data?.attention ?? [];
   if (
     report.data &&
-    report.data.projects.length === 0 &&
+    report.data.namespaces.length === 0 &&
     report.data.moves.length === 0 &&
     attention.length === 0
   ) {
@@ -524,13 +524,13 @@ function MigrationReportNotice({
                   ? ts(
                       'Workspaces made into projects: {projects}. Groups that need your attention: {groups}.',
                       {
-                        projects: report.data.projects.length,
+                        projects: report.data.namespaces.length,
                         groups: attention.length,
                       }
                     )
                   : ts(
                       'Workspaces made into projects: {projects}. Nothing needs your attention.',
-                      { projects: report.data.projects.length }
+                      { projects: report.data.namespaces.length }
                     )}
               </p>
             ) : (

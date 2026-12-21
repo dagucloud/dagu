@@ -1139,9 +1139,9 @@ export default function AuditLogsPage() {
                       <div className="break-all text-xs font-medium">
                         {entry.username || '—'}
                       </div>
-                      {entry.project || entry.workspace ? (
+                      {entry.namespace || entry.workspace ? (
                         <div className="mt-0.5 break-all text-xs text-muted-foreground">
-                          {entry.project || entry.workspace}
+                          {entry.namespace || entry.workspace}
                         </div>
                       ) : null}
                     </div>

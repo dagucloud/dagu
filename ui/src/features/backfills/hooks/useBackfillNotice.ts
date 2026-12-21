@@ -60,7 +60,7 @@ export function useDismissBackfill(remoteNode: string) {
           return (
             (path === '/dags/{fileName}' || path === '/dags') &&
             query?.remoteNode === remoteNode &&
-            (query?.project ?? '') === project
+            (query?.namespace ?? '') === project
           );
         },
         (data) => {
