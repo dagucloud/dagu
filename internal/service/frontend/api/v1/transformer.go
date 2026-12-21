@@ -282,6 +282,7 @@ func toStep(obj ir.Step) api.Step {
 		}
 		step.HumanTask = humanTask
 	}
+	step.Chat = ptrOf(obj.Chat)
 
 	if obj.Router != nil {
 		routes := make([]struct {
@@ -711,6 +712,13 @@ func toNode(node *ir.Node) api.Node {
 	}
 	if node.AgentSession != nil {
 		result.AgentSession = toAgentSession(node.AgentSession)
+	}
+	if chat := node.Chat; chat != nil {
+		result.Chat = &api.NodeChat{
+			MessagePending: ptrOf(chat.PendingMessage() != nil),
+			EndedAt:        ptrOf(chat.EndedAt),
+			EndedBy:        ptrOf(chat.EndedBy),
+		}
 	}
 	result.ModelUsage = toStepModelUsage(node.ModelUsage)
 	if conn := node.Connection; conn != nil {

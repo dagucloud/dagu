@@ -112,7 +112,7 @@ function agentModel(
 /**
  * What the slots of a chat or agent step show, or undefined for a step of
  * another action. It reads the step and the DAG's `llm` block as the loader
- * does with clis, the built-in CLIs, without the defaults of the project,
+ * does with clis, the built-in CLIs, without the defaults of the namespace,
  * which only the server knows. With `docText`, the YAML of the DAG, the
  * merge keys of the step apply, a step whose YAML gives no map has no
  * slots, and an entry that YAML nodes share points at the notice of its

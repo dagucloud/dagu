@@ -38,8 +38,8 @@ Implemented so far:
   the connection of each attempt of a `harness.run` step, its own, a
   `fallback` entry's, or the `llm.connection` that it takes, in the
   protocol that the CLI of that attempt chooses. When several steps have
-  the name, each one must choose that protocol. A run of a project
-  other than the default project is refused, as [Open Items](#open-items)
+  the name, each one must choose that protocol. A run of a namespace
+  other than the default namespace is refused, as [Open Items](#open-items)
   states.
 - [The Relay](#the-relay) for an attempt of a CLI with an adapter in a
   `harness.run` step: the relay of the attempt, its secret, its checks
@@ -173,7 +173,7 @@ single point of failure for their model requests.
 
 | Party | Trust |
 | --- | --- |
-| An admin, and a manager of the project | Trusted. They add and rotate keys, as Spec 093 [Credentials](093-model-connections.md#credentials) states |
+| An admin, and a manager of the namespace | Trusted. They add and rotate keys, as Spec 093 [Credentials](093-model-connections.md#credentials) states |
 | The coordinator and the server | Trusted. They hold the keys and use them |
 | The Dagu worker process | Trusted for the attempts dispatched to it. It never holds a key |
 | The CLI agent and its processes | Not trusted. A prompt, a repository file, or a tool result can control it |
@@ -472,7 +472,7 @@ failure ends the call.
    entry's, a model entry's, or the `llm.connection` that it takes. When
    several steps of that DAG have the name, each one names the connection.
    Otherwise: `connection_forbidden`.
-6. The connection resolves in the run's project, and has the provider
+6. The connection resolves in the run's namespace, and has the provider
    `model`. Otherwise: `connection_unknown`.
    No base URL of it is local to the coordinator's host, by Spec 093
    [Binding](093-model-connections.md#binding), whatever the worker
@@ -564,7 +564,7 @@ output.
 | `path_not_allowed` | 404 | `error` | The path or the query is not in the list of the protocol |
 | `method_not_allowed` | 405 | `error` | The method is not in the list of the path |
 | `connection_forbidden` | 403 | `error` | The step does not name the connection, or the caller does not hold the attempt or its lease |
-| `connection_unknown` | 404 | `error` | The connection does not resolve in the run's project, or is not a model connection |
+| `connection_unknown` | 404 | `error` | The connection does not resolve in the run's namespace, or is not a model connection |
 | `protocol_mismatch` | 400 | `error` | The protocol is not the one that the step chose for the connection |
 | `key_missing` | 503 | `error` | The connection has no key and the grant `api_key` |
 | `reconnect_required` | 401 | `auth_required` | The connection is `needs_reconnect`, or its shared key is `invalid` |
@@ -638,7 +638,7 @@ check refuses. A refusal of the checks 1 to 3 gives a line with no run ID.
 The line has:
 
 - the run ID, the DAG name, the step name, and the worker ID
-- the connection name and its project
+- the connection name and its namespace
 - the method and the name of the route (`messages`, `count_tokens`,
   `chat_completions`, `responses`, `generate_content`,
   `stream_generate_content`, or `models`), not the raw path
@@ -818,7 +818,7 @@ Each item has a default. The default applies until the owner decides.
 
 | Item | Default |
 | --- | --- |
-| A step on a worker in a project other than the default project | Refused. Spec 102 lets v3.0 workers serve every project, and neither Spec 102 nor Spec 107 limits connections to the default project, so this item closes when the gateway serves every project |
+| A step on a worker in a namespace other than the default namespace | Refused. Spec 102 lets v3.0 workers serve every namespace, and neither Spec 102 nor Spec 107 limits connections to the default namespace, so this item closes when the gateway serves every namespace |
 | An OpenAI Responses request with `background: true`, which keeps a billed response running after its stream ends | Refused with `request_not_allowed` |
 | Whether the gateway refuses a request that asks the provider to run a tool that calls other hosts, such as the MCP connector, web fetch, or web search | Not refused in v1 |
 | The path `GET /responses/{id}`, which some OpenAI clients use | Not served |

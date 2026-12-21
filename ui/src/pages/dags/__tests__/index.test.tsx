@@ -1081,8 +1081,8 @@ describe('DagsPage', () => {
     ]);
   });
 
-  // Saved views follow the workspace role, and workflows the project role,
-  // so a project developer limited to viewing workspaces deletes workflows.
+  // Saved views follow the workspace role, and workflows the namespace role,
+  // so a namespace developer limited to viewing workspaces deletes workflows.
   it('allows deletion and view changes by their own roles', () => {
     permissions.write = true;
     permissions.views = false;

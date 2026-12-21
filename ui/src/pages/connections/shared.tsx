@@ -18,14 +18,14 @@ import { Label } from '@/components/ui/label';
 import { useAuth } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import {
-  useProjectRole,
-  useProjects,
-  useRequestProject,
-} from '@/contexts/ProjectContext';
+  useNamespaceRole,
+  useNamespaces,
+  useRequestNamespace,
+} from '@/contexts/NamespaceContext';
 import { useClient } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
-import { projectLink } from '@/lib/project';
+import { namespaceLink } from '@/lib/namespace';
 import { cn } from '@/lib/utils';
 import { WorkspaceKind, sanitizeWorkspaceSelection } from '@/lib/workspace';
 import type { WorkspaceSelection } from '@/lib/workspace';
@@ -89,7 +89,7 @@ export function workspaceForSelection(selection?: WorkspaceSelection): string {
 
 /**
  * The workspace whose connections a page addresses: the one its address
- * names, else fallback. While projects are on, the page's project owns its
+ * names, else fallback. While namespaces are on, the page's namespace owns its
  * connections, which the API lists under the global workspace, so a
  * workspace that an older link names is ignored.
  */
@@ -97,7 +97,7 @@ export function useConnectionWorkspace(
   named: string | null,
   fallback: string = GLOBAL_WORKSPACE
 ): string {
-  const { enabled } = useProjects();
+  const { enabled } = useNamespaces();
   if (enabled) return GLOBAL_WORKSPACE;
   return named || fallback;
 }
@@ -196,7 +196,7 @@ export function useFetchToken(): (
 
 /**
  * What the current user may do with the connections of a workspace, or,
- * while projects are on, of the page's project: test them and list their
+ * while namespaces are on, of the page's namespace: test them and list their
  * tools as developer, and change, connect, and remove them as manager.
  */
 export function useConnectionAccess(workspace: string): {
@@ -205,13 +205,13 @@ export function useConnectionAccess(workspace: string): {
 } {
   const { user } = useAuth();
   const config = useConfig();
-  const projectRole = useProjectRole();
+  const namespaceRole = useNamespaceRole();
   if (config.authMode !== 'builtin') {
     return { canTest: true, canManage: true };
   }
   const role =
-    projectRole !== undefined
-      ? projectRole
+    namespaceRole !== undefined
+      ? namespaceRole
       : effectiveWorkspaceRole(
           user,
           workspace === GLOBAL_WORKSPACE ? '' : workspace
@@ -224,18 +224,18 @@ export function useConnectionAccess(workspace: string): {
 
 /**
  * Whether the current user may read OAuth apps: developer or above, or
- * manager in some workspace, or, while projects are on, in some project
+ * manager in some workspace, or, while namespaces are on, in some namespace
  * (Spec 107, Permissions).
  */
 export function useCanReadOAuthApps(): boolean {
   const { user } = useAuth();
   const config = useConfig();
-  const { enabled, projects } = useProjects();
+  const { enabled, namespaces } = useNamespaces();
   if (config.authMode !== 'builtin') return true;
   if (roleAtLeast(user?.role ?? null, UserRole.developer)) return true;
   if (enabled) {
-    return projects.some((project) =>
-      roleAtLeast(project.role, UserRole.manager)
+    return namespaces.some((namespace) =>
+      roleAtLeast(namespace.role, UserRole.manager)
     );
   }
   return normalizeAccess(user?.workspaceAccess).grants.some((grant) =>
@@ -376,7 +376,7 @@ export function NameField({
   placeholder: string;
 }): React.ReactElement {
   const { ts } = useI18n();
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   const invalid = name !== '' && !nameValid;
   return (
     <div className="space-y-1.5">
@@ -408,7 +408,7 @@ export function NameField({
             name,
           })}{' '}
           <Link
-            to={projectLink(connectionPath(name, workspace), project)}
+            to={namespaceLink(connectionPath(name, workspace), namespace)}
             target="_blank"
             rel="noreferrer"
             className="font-medium underline"

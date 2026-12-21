@@ -789,6 +789,7 @@ func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts run
 			AttemptID:                agentAttemptID(opts.attemptID, opts.preparedAttempt),
 			RunStateStore:            runState,
 			StateStore:               ctx.Persistence.StateStore,
+			Conversations:            ctx.Persistence.DAGRunRepository.Conversations(),
 			MaterializationStore:     as.MaterializationStore,
 			NoReuse:                  opts.noReuse,
 			SecretStore:              as.SecretStore,

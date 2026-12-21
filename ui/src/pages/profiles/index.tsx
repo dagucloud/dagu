@@ -51,10 +51,10 @@ import {
   useIsAdmin,
 } from '@/contexts/AuthContext';
 import {
-  useProjectLabel,
-  useProjectRole,
-  useRequestProject,
-} from '@/contexts/ProjectContext';
+  useNamespaceLabel,
+  useNamespaceRole,
+  useRequestNamespace,
+} from '@/contexts/NamespaceContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import dayjs from '@/lib/dayjs';
@@ -364,14 +364,14 @@ export default function ProfilesPage(): React.ReactNode {
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
   const canManageProfiles = useCanManageProfiles();
   const canManageProtectedProfiles = useIsAdmin();
-  const projectRole = useProjectRole();
-  const projectLabel = useProjectLabel();
-  const project = useRequestProject();
-  // The defaults of a project other than the default one take its developer
+  const namespaceRole = useNamespaceRole();
+  const namespaceLabel = useNamespaceLabel();
+  const namespace = useRequestNamespace();
+  // The defaults of a namespace other than the default one take its developer
   // role; otherwise those of the server take an admin.
   const canManageDefaults =
-    projectRole !== undefined && project !== 'default'
-      ? roleAtLeast(projectRole, UserRole.developer)
+    namespaceRole !== undefined && namespace !== 'default'
+      ? roleAtLeast(namespaceRole, UserRole.developer)
       : canManageProtectedProfiles;
   const selectedWorkspaceName = workspaceNameForSelection(
     appBarContext.workspaceSelection
@@ -688,10 +688,10 @@ export default function ProfilesPage(): React.ReactNode {
           <I18nText text={'Profiles & Secrets'} />
         </h1>
         <p className="text-sm text-muted-foreground">
-          {projectLabel ? (
+          {namespaceLabel ? (
             <I18nText
-              text="Manage the environment profiles and secret references that runs in the {project} project use."
-              values={{ project: projectLabel }}
+              text="Manage the environment profiles and secret references that runs in the {namespace} namespace use."
+              values={{ namespace: namespaceLabel }}
             />
           ) : (
             <I18nText

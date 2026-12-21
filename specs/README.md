@@ -99,7 +99,7 @@ It must not be treated as product behavior until implementation catches up.
 | [099: A2A Actions](099-a2a.md) | Implemented |
 | [100: Service Run History](100-service-run-history.md) | Implemented |
 | [101: Workflow Tests](101-workflow-tests.md) | Implemented |
-| [102: Projects](102-projects.md) | Not implemented |
+| [102: Namespaces](102-namespaces.md) | Not implemented |
 | [103: Step Secrets](103-step-secrets.md) | Partially implemented |
 | [105: Egress Proxy](105-egress-proxy.md) | Partially implemented |
 | [106: DAG Outputs](106-dag-outputs.md) | Implemented |

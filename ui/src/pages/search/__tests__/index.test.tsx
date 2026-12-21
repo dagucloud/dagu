@@ -7,7 +7,7 @@ import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useInfinite } from '@/hooks/api';
-import { ProjectContext } from '@/contexts/ProjectContext';
+import { NamespaceContext } from '@/contexts/NamespaceContext';
 import { SearchStateProvider } from '@/contexts/SearchStateContext';
 import SearchPage from '../index';
 
@@ -116,7 +116,7 @@ describe('SearchPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('searches the selected project', () => {
+  it('searches the selected namespace', () => {
     mockUseInfinite.mockReturnValue({
       data: [],
       error: undefined,
@@ -127,14 +127,14 @@ describe('SearchPage', () => {
     } as never);
 
     render(
-      <ProjectContext.Provider
+      <NamespaceContext.Provider
         value={{
           enabled: true,
-          projects: [],
+          namespaces: [],
           loaded: true,
           error: null,
-          project: 'infra',
-          selectProject: () => undefined,
+          namespace: 'infra',
+          selectNamespace: () => undefined,
           refresh: () => undefined,
         }}
       >
@@ -143,7 +143,7 @@ describe('SearchPage', () => {
             <SearchPage />
           </SearchStateProvider>
         </MemoryRouter>
-      </ProjectContext.Provider>
+      </NamespaceContext.Provider>
     );
 
     const calls = (useInfinite as unknown as { mock: { calls: unknown[][] } })

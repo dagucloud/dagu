@@ -37,7 +37,7 @@ export function CalendarDependents({
                 <Link
                   to={dagPath(user.fileName, remoteNode, {
                     workspace: user.workspace,
-                    project: user.namespace,
+                    namespace: user.namespace,
                   })}
                   className="text-primary hover:underline"
                 >

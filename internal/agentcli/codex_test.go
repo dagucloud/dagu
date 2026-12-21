@@ -302,6 +302,9 @@ func TestCodexConversationFiles(t *testing.T) {
 	files, err := conv.Files(fsys, id)
 	require.NoError(t, err)
 	assert.Equal(t, []string{rollout}, files)
+	found, err = conv.IDOf(files)
+	require.NoError(t, err)
+	assert.Equal(t, id, found, "the names of the files of a conversation name its ID")
 
 	_, err = conv.FindID(fstest.MapFS{"2026/12/20/format.jsonl": file})
 	assert.ErrorContains(t, err, "no rollout file")

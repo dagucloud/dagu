@@ -20,12 +20,12 @@ import {
   useHideBreadcrumb,
 } from '@/contexts/LayoutChromeContext';
 import {
-  ProjectProvider,
-  type ProjectContextValue,
-} from '@/contexts/ProjectContext';
+  NamespaceProvider,
+  type NamespaceContextValue,
+} from '@/contexts/NamespaceContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { I18nProvider } from '@/i18n/I18nProvider';
-import type { Project } from '@/lib/project';
+import type { Namespace } from '@/lib/namespace';
 import { dispatchHandledEscape } from '@/test/keyboard';
 import Layout from '../Layout';
 import { preloadStaticCatalogs } from '@/test/catalogs';
@@ -50,8 +50,8 @@ vi.mock('@/components/SchedulerPauseBanner', () => ({
   SchedulerPauseBanner: () => <div data-testid="scheduler-pause-banner" />,
 }));
 
-vi.mock('@/components/project/MissingProjectBanner', () => ({
-  MissingProjectBanner: () => null,
+vi.mock('@/components/namespace/MissingNamespaceBanner', () => ({
+  MissingNamespaceBanner: () => null,
 }));
 
 const isAdmin = vi.hoisted(() => vi.fn());
@@ -80,7 +80,7 @@ function HideBreadcrumbPage({ on }: { on: boolean }) {
   return <div>Page Content</div>;
 }
 
-function project(name: string, displayName: string): Project {
+function namespace(name: string, displayName: string): Namespace {
   return {
     name,
     displayName,
@@ -90,14 +90,14 @@ function project(name: string, displayName: string): Project {
   };
 }
 
-const OPS = project('ops', 'Operations');
-const INFRA = project('infra', 'Infrastructure Team');
+const OPS = namespace('ops', 'Operations');
+const INFRA = namespace('infra', 'Infrastructure Team');
 
 function renderLayout(
   path: string,
   configOverride?: Partial<Config>,
   page: React.ReactElement = <div>Page Content</div>,
-  projects?: Partial<ProjectContextValue>
+  namespaces?: Partial<NamespaceContextValue>
 ) {
   const layout = <Layout>{page}</Layout>;
   return render(
@@ -105,21 +105,21 @@ function renderLayout(
       <I18nProvider>
         <MemoryRouter initialEntries={[path]}>
           <ConfigContext.Provider value={{ ...config, ...configOverride }}>
-            {projects ? (
-              <ProjectProvider
+            {namespaces ? (
+              <NamespaceProvider
                 value={{
                   enabled: true,
-                  projects: [OPS, INFRA],
+                  namespaces: [OPS, INFRA],
                   loaded: true,
                   error: null,
-                  project: 'ops',
-                  selectProject: vi.fn(),
+                  namespace: 'ops',
+                  selectNamespace: vi.fn(),
                   refresh: vi.fn(),
-                  ...projects,
+                  ...namespaces,
                 }}
               >
                 {layout}
-              </ProjectProvider>
+              </NamespaceProvider>
             ) : (
               layout
             )}
@@ -214,13 +214,13 @@ describe('Layout', () => {
   });
 
   // On a narrow window the menu, and the selector in it, is closed, so the
-  // top bar names the project of the page and switches it.
-  it('names the selected project in the top bar and switches it', async () => {
-    const selectProject = vi.fn();
-    renderLayout('/dags', undefined, undefined, { selectProject });
+  // top bar names the namespace of the page and switches it.
+  it('names the selected namespace in the top bar and switches it', async () => {
+    const selectNamespace = vi.fn();
+    renderLayout('/dags', undefined, undefined, { selectNamespace });
 
     const selector = within(screen.getByRole('banner')).getByRole('combobox', {
-      name: 'Project',
+      name: 'Namespace',
     });
     expect(selector).toHaveTextContent('Operations');
     const user = userEvent.setup();
@@ -228,14 +228,14 @@ describe('Layout', () => {
     await user.click(
       screen.getByRole('option', { name: 'Infrastructure Team' })
     );
-    await waitFor(() => expect(selectProject).toHaveBeenCalledWith('infra'));
+    await waitFor(() => expect(selectNamespace).toHaveBeenCalledWith('infra'));
   });
 
-  // As in the sidebar, a non-admin who sees one project has none to tell
+  // As in the sidebar, a non-admin who sees one namespace has none to tell
   // apart.
-  it('names no project in the top bar to a non-admin who sees one', () => {
+  it('names no namespace in the top bar to a non-admin who sees one', () => {
     isAdmin.mockReturnValue(false);
-    renderLayout('/dags', undefined, undefined, { projects: [OPS] });
+    renderLayout('/dags', undefined, undefined, { namespaces: [OPS] });
 
     expect(
       within(screen.getByRole('banner')).queryByRole('combobox')

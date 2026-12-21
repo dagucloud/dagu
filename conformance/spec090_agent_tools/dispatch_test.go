@@ -19,7 +19,7 @@ import (
 )
 
 // Spec 090, "Skill list": a step on a worker reads the skills of the run's
-// project, which the coordinator sends; the worker here has no skills
+// namespace, which the coordinator sends; the worker here has no skills
 // directory. Spec 090,
 // "Record" and "Skill record": the step messages API returns the source of
 // each offered tool and the name, the description and the hash of each

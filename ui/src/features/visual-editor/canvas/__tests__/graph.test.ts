@@ -93,7 +93,7 @@ function inputOf(
 }
 
 describe('buildCanvasGraph nodes', () => {
-  it('projects steps in YAML order', () => {
+  it('namespaces steps in YAML order', () => {
     const graph = buildCanvasGraph({
       model: modelArraySteps,
       names: namesArraySteps,

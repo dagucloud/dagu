@@ -4,7 +4,7 @@
 import { useState, useEffect, useContext } from 'react';
 import { useConfig } from '@/contexts/ConfigContext';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { useProjects } from '@/contexts/ProjectContext';
+import { useNamespaces } from '@/contexts/NamespaceContext';
 import { useHasFeature, useLicenseState } from '@/hooks/useLicense';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { components, UserAuthProvider, UserRole } from '@/api/v1/schema';
@@ -16,13 +16,13 @@ import {
   WorkspaceAccessSummary,
 } from '@/components/WorkspaceAccessEditor';
 import {
-  hasProjectAccess,
-  ProjectAccessEditor,
-  projectAccessOf,
-  projectAccessPayload,
-  type ProjectAccess,
-} from '@/components/project/ProjectAccessEditor';
-import { RoleBadge } from '@/components/project/RoleBadge';
+  hasNamespaceAccess,
+  NamespaceAccessEditor,
+  namespaceAccessOf,
+  namespaceAccessPayload,
+  type NamespaceAccess,
+} from '@/components/namespace/NamespaceAccessEditor';
+import { RoleBadge } from '@/components/namespace/RoleBadge';
 import { Badge } from '@/components/ui/badge';
 import {
   Dialog,
@@ -97,7 +97,7 @@ export function UserFormModal({
   const { t, ts } = useI18n();
   const config = useConfig();
   const appBarContext = useContext(AppBarContext);
-  const projects = useProjects();
+  const namespaces = useNamespaces();
   const hasRbac = useHasFeature('rbac');
   const { loading: licenseLoading, error: licenseError } = useLicenseState();
   // Until the license is known, the form cannot tell which access it may set.
@@ -129,7 +129,7 @@ export function UserFormModal({
   const [workspaceAccess, setWorkspaceAccess] = useState<WorkspaceAccess>(
     defaultWorkspaceAccess()
   );
-  const [projectAccess, setProjectAccess] = useState<ProjectAccess>({
+  const [namespaceAccess, setNamespaceAccess] = useState<NamespaceAccess>({
     role: null,
     grants: [],
   });
@@ -142,8 +142,8 @@ export function UserFormModal({
       setUsername(user.username);
       setRole(user.role);
       setWorkspaceAccess(normalizeWorkspaceAccess(user.workspaceAccess));
-      setProjectAccess(
-        projectAccessOf(user.role, user.workspaceAccess, user.namespaceGrants)
+      setNamespaceAccess(
+        namespaceAccessOf(user.role, user.workspaceAccess, user.namespaceGrants)
       );
       setPassword('');
     } else {
@@ -151,7 +151,7 @@ export function UserFormModal({
       setPassword('');
       setRole('viewer');
       setWorkspaceAccess(emptyWorkspaceAccess());
-      setProjectAccess({ role: null, grants: [] });
+      setNamespaceAccess({ role: null, grants: [] });
     }
     setError(null);
   }, [user, open]);
@@ -165,14 +165,14 @@ export function UserFormModal({
       return;
     }
     // Only a licensed form sets access, so only it checks access.
-    if (hasRbac && projects.enabled) {
+    if (hasRbac && namespaces.enabled) {
       // An edit that leaves access as saved sends none, so needs no check.
       const changed =
-        Object.keys(projectAccessPayload(projectAccess, user)).length > 0;
+        Object.keys(namespaceAccessPayload(namespaceAccess, user)).length > 0;
       if (
         !workspaceAccessManaged &&
         changed &&
-        !hasProjectAccess(projectAccess)
+        !hasNamespaceAccess(namespaceAccess)
       ) {
         setError(t('common.needRole'));
         return;
@@ -201,8 +201,8 @@ export function UserFormModal({
             workspaceAccess: undefined,
             namespaceGrants: undefined,
           }
-        : projects.enabled
-          ? projectAccessPayload(projectAccess, user)
+        : namespaces.enabled
+          ? namespaceAccessPayload(namespaceAccess, user)
           : {
               role: effectiveRole,
               workspaceAccess,
@@ -324,11 +324,11 @@ export function UserFormModal({
                 />
               </div>
             </div>
-          ) : projects.enabled ? (
-            <ProjectAccessEditor
-              value={projectAccess}
-              onChange={setProjectAccess}
-              projects={projects.projects}
+          ) : namespaces.enabled ? (
+            <NamespaceAccessEditor
+              value={namespaceAccess}
+              onChange={setNamespaceAccess}
+              namespaces={namespaces.namespaces}
               managedRole={roleManaged ? user.role : undefined}
               roleDisabled={
                 roleManaged &&

@@ -2109,7 +2109,7 @@ export interface paths {
         };
         /**
          * Retrieve chat messages for a step
-         * @description Fetches the LLM chat message history for a chat step. Returns empty array for non-chat steps.
+         * @description Fetches the LLM chat message history for a chat step. For an agent.run or harness.run chat step, returns each kept turn of its agent conversation as its prompt and its reply, masked, with the step that ran it. Returns empty array for non-chat steps.
          */
         get: operations["getDAGRunStepMessages"];
         put?: never;
@@ -2634,7 +2634,7 @@ export interface paths {
         };
         /**
          * Retrieve chat messages for a step in a sub DAG-run
-         * @description Fetches the LLM chat message history for a chat step in a sub DAG-run. Returns empty array for non-chat steps.
+         * @description Fetches the LLM chat message history for a chat step in a sub DAG-run. For an agent.run or harness.run chat step, returns each kept turn of its agent conversation as its prompt and its reply, masked, with the step that ran it. Returns empty array for non-chat steps.
          */
         get: operations["getSubDAGRunStepMessages"];
         put?: never;
@@ -6786,6 +6786,8 @@ export interface components {
             totalTokens?: number;
             /** @description The person who sent a user message to a chat step */
             sentBy?: string;
+            /** @description The step that ran the turn of an agent conversation that holds the message */
+            step?: string;
         };
         /** @description Response containing chat messages for a step */
         ChatMessagesResponse: {
@@ -9602,6 +9604,7 @@ export interface components {
             /** @description Chronological push-back history for this step */
             pushBackHistory?: components["schemas"]["PushBackHistoryEntry"][];
             agentSession?: components["schemas"]["AgentSession"];
+            chat?: components["schemas"]["NodeChat"];
             modelUsage?: components["schemas"]["StepModelUsage"];
             connection?: components["schemas"]["NodeConnection"];
             /** @description Connections that caused the failure of the sub-DAG runs of the step's latest attempt, each named once. Set only when every failed sub-DAG run is in the step's workspace and failed on a connection that needs attention */
@@ -9612,6 +9615,15 @@ export interface components {
             mcpCalls?: number;
             /** @description Calls of the step's latest attempt that the MCP gateway did not send to a server */
             mcpRefused?: number;
+        };
+        /** @description The state of a chat step after a person acted on it (RFC 040). It never holds the text of a message. */
+        NodeChat: {
+            /** @description A person's message waits for the turn that answers it */
+            messagePending?: boolean;
+            /** @description When a person ended the chat */
+            endedAt?: string;
+            /** @description Username of who ended the chat */
+            endedBy?: string;
         };
         /** @description Durable state for a managed coding-agent session */
         AgentSession: {
@@ -9915,6 +9927,8 @@ export interface components {
             };
             approval?: components["schemas"]["ApprovalConfig"];
             humanTask?: components["schemas"]["HumanTaskConfig"];
+            /** @description The step is a chat step: after each turn it waits for a person's message (RFC 040) */
+            chat?: boolean;
         };
         /** @description Individual search result item for a DAG */
         SearchResultItem: {

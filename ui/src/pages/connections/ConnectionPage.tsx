@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { useProjectLabel, useProjects } from '@/contexts/ProjectContext';
+import { useNamespaceLabel, useNamespaces } from '@/contexts/NamespaceContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -91,7 +91,7 @@ export default function ConnectionPage(): React.ReactElement {
 function ConnectionDetails(): React.ReactElement {
   const { name = '' } = useParams();
   const [searchParams] = useSearchParams();
-  const { enabled: projectsEnabled } = useProjects();
+  const { enabled: namespacesEnabled } = useNamespaces();
   const workspace = useConnectionWorkspace(searchParams.get('workspace'));
   const { ts } = useI18n();
   const { data, error, isLoading, mutate } = useQuery('/connections/{name}', {
@@ -108,8 +108,8 @@ function ConnectionDetails(): React.ReactElement {
         <NotFoundState
           title={ts('Connection not found')}
           description={
-            projectsEnabled
-              ? ts('No connection {name} in this project.', { name })
+            namespacesEnabled
+              ? ts('No connection {name} in this namespace.', { name })
               : ts('No connection {name} in workspace {workspace}.', {
                   name,
                   workspace,
@@ -158,8 +158,8 @@ function ConnectionView({
   const navigate = useNavigate();
   const { ts } = useI18n();
   const { canTest, canManage } = useConnectionAccess(connection.workspace);
-  const { enabled: projectsEnabled } = useProjects();
-  const projectLabel = useProjectLabel();
+  const { enabled: namespacesEnabled } = useNamespaces();
+  const namespaceLabel = useNamespaceLabel();
   const location = useLocation();
   // The wizard opens a new connection's page to sign in at once.
   const [connecting, setConnecting] = useState(
@@ -412,8 +412,8 @@ function ConnectionView({
               <span className="text-muted-foreground">{ts('None')}</span>
             )}
           </Detail>
-          {projectsEnabled ? (
-            <Detail label={ts('Project')}>{projectLabel}</Detail>
+          {namespacesEnabled ? (
+            <Detail label={ts('Namespace')}>{namespaceLabel}</Detail>
           ) : (
             <Detail label={ts('Workspace')}>
               {connection.workspace === GLOBAL_WORKSPACE

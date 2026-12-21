@@ -318,7 +318,7 @@ func TestBaseTemplateRendersNamespacesSwitch(t *testing.T) {
 	t.Parallel()
 
 	assert.Contains(t, renderBaseTemplate(t, &funcsConfig{NamespacesEnabled: true}),
-		`projectsEnabled: "true" === "true"`)
+		`namespacesEnabled: "true" === "true"`)
 	assert.Contains(t, renderBaseTemplate(t, &funcsConfig{}),
-		`projectsEnabled: "false" === "true"`)
+		`namespacesEnabled: "false" === "true"`)
 }

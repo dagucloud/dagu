@@ -262,7 +262,7 @@ func defaultFunctions(cfg *funcsConfig) template.FuncMap {
 		"connectionsEnabled": func() string {
 			return boolStr(cfg.ConnectionsEnabled)
 		},
-		"projectsEnabled": func() string { return boolStr(cfg.NamespacesEnabled) },
+		"namespacesEnabled": func() string { return boolStr(cfg.NamespacesEnabled) },
 
 		"setupRequired": func() string {
 			if cfg.SetupRequiredChecker == nil {

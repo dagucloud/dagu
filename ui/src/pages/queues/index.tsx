@@ -184,7 +184,7 @@ function Queues() {
         <div className="flex items-center gap-2">
           {hiddenTotal > 0 && (
             <span className="text-xs text-muted-foreground">
-              {t('common.runsInOtherProjects', { count: hiddenTotal })}
+              {t('common.runsInOtherNamespaces', { count: hiddenTotal })}
             </span>
           )}
           {data?.queues && (

@@ -883,7 +883,7 @@ func TestService_SendTestWebhookIncludesRunLinks(t *testing.T) {
 		{
 			name:     "NamespacesOn",
 			opts:     []Option{WithNamespacesEnabled(true), WithNamespace("ops team")},
-			wantPath: "/dag-runs/daily-report/notification-test?project=ops+team",
+			wantPath: "/dag-runs/daily-report/notification-test?namespace=ops+team",
 		},
 	}
 	for _, tt := range tests {
@@ -1078,10 +1078,10 @@ func TestNotificationTemplateRunPathSupportsSubDAGRun(t *testing.T) {
 	assert.Contains(t, rendered, "subDAGRunId=child+run")
 	assert.Contains(t, rendered, "https://dagu.example.com/workflows/dag-runs/root%20dag/root%20run?")
 	assert.Contains(t, rendered, "Run: https://dagu.example.com/workflows/dag-runs/root%20dag/root%20run?")
-	assert.NotContains(t, rendered, "project=")
+	assert.NotContains(t, rendered, "namespace=")
 
 	rendered = renderNotificationTemplate("{{run.path}}", event, runLinks{namespace: "ops"})
-	assert.Equal(t, "/dag-runs/root%20dag/root%20run?dagRunId=root+run&dagRunName=root+dag&subDAGRunId=child+run&project=ops", rendered)
+	assert.Equal(t, "/dag-runs/root%20dag/root%20run?dagRunId=root+run&dagRunName=root+dag&subDAGRunId=child+run&namespace=ops", rendered)
 }
 
 // A step failure leaves the run-level error empty; every error output must
@@ -2652,21 +2652,21 @@ func TestNotificationsNameTheNamespace(t *testing.T) {
 		name:         "DefaultNamespace",
 		opts:         []Option{WithNamespacesEnabled(true), WithNamespace("default"), displayName("Main")},
 		title:        "daily-report failed",
-		body:         body + "?project=default\n",
-		payload:      `{"events":[{` + item + `,"runPath":"/dag-runs/daily-report/run-1?project=default","runUrl":"https://dagu.example.com/dag-runs/daily-report/run-1?project=default","status":"failed"}],"version":"v1"}`,
+		body:         body + "?namespace=default\n",
+		payload:      `{"events":[{` + item + `,"runPath":"/dag-runs/daily-report/run-1?namespace=default","runUrl":"https://dagu.example.com/dag-runs/daily-report/run-1?namespace=default","status":"failed"}],"version":"v1"}`,
 		bfTitle:      "Backfill bf1 of daily-report failed",
-		bfText:       backfillText + "?project=default\n",
+		bfText:       backfillText + "?namespace=default\n",
 		tokenName:    "default",
 		tokenDisplay: "Main",
 	}, {
 		name:  "OtherNamespace",
 		opts:  []Option{WithNamespacesEnabled(true), WithNamespace("ops"), displayName("Ops Team")},
 		title: "Ops Team / daily-report failed",
-		body:  "Namespace: Ops Team\n" + body + "?project=ops\n",
+		body:  "Namespace: Ops Team\n" + body + "?namespace=ops\n",
 		payload: `{"events":[{"dagName":"daily-report","dagRunId":"run-1","error":"boom","eventType":"dag.run.failed",` +
-			`"namespace":"ops","observedAt":"2026-12-01T09:00:03Z","project":"ops","runPath":"/dag-runs/daily-report/run-1?project=ops","runUrl":"https://dagu.example.com/dag-runs/daily-report/run-1?project=ops","status":"failed"}],"version":"v1"}`,
+			`"namespace":"ops","observedAt":"2026-12-01T09:00:03Z","project":"ops","runPath":"/dag-runs/daily-report/run-1?namespace=ops","runUrl":"https://dagu.example.com/dag-runs/daily-report/run-1?namespace=ops","status":"failed"}],"version":"v1"}`,
 		bfTitle:      "Ops Team / Backfill bf1 of daily-report failed",
-		bfText:       "Ops Team / " + backfillText + "?project=ops\n",
+		bfText:       "Ops Team / " + backfillText + "?namespace=ops\n",
 		tokenName:    "ops",
 		tokenDisplay: "Ops Team",
 	}} {

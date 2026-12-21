@@ -11,9 +11,9 @@ import {
   StatusLabel,
 } from '@/api/v1/schema';
 import {
-  ProjectContext,
-  type ProjectContextValue,
-} from '@/contexts/ProjectContext';
+  NamespaceContext,
+  type NamespaceContextValue,
+} from '@/contexts/NamespaceContext';
 import QueueRunsTable from '../QueueRunsTable';
 
 vi.mock('@/contexts/ConfigContext', () => ({
@@ -241,12 +241,12 @@ describe('QueueRunsTable', () => {
     expect(marks[0]).toHaveAttribute('title', 'Backfill bf123456');
   });
 
-  // A shared queue lists the runs of other projects too; the page cannot open
-  // them, so their rows name the project instead.
-  it('names the project of a run of another project and does not open it', () => {
+  // A shared queue lists the runs of other namespaces too; the page cannot open
+  // them, so their rows name the namespace instead.
+  it('names the namespace of a run of another namespace and does not open it', () => {
     const run = (
       dagRunId: string,
-      project?: string
+      namespace?: string
     ): components['schemas']['DAGRunSummary'] => ({
       dagRunId,
       name: 'etl',
@@ -257,7 +257,7 @@ describe('QueueRunsTable', () => {
       artifactsAvailable: false,
       autoRetryCount: 0,
       queuedAt: '2026-05-19T01:00:00Z',
-      namespace: project,
+      namespace,
     });
     const onDAGRunClick = vi.fn();
 
@@ -272,7 +272,7 @@ describe('QueueRunsTable', () => {
     const other = screen.getByText('other-run').closest('tr')!;
     expect(other).toHaveAttribute(
       'title',
-      'This run belongs to project payments'
+      'This run belongs to namespace payments'
     );
     expect(screen.getByText('payments')).toBeInTheDocument();
     expect(screen.queryByText('default')).not.toBeInTheDocument();
@@ -286,8 +286,8 @@ describe('QueueRunsTable', () => {
     );
   });
 
-  it('opens the runs of the selected project and names the default one', () => {
-    const run = (dagRunId: string, project: string) =>
+  it('opens the runs of the selected namespace and names the default one', () => {
+    const run = (dagRunId: string, namespace: string) =>
       ({
         dagRunId,
         name: 'etl',
@@ -298,32 +298,32 @@ describe('QueueRunsTable', () => {
         artifactsAvailable: false,
         autoRetryCount: 0,
         queuedAt: '2026-05-19T01:00:00Z',
-        namespace: project,
+        namespace,
       }) satisfies components['schemas']['DAGRunSummary'];
     const onDAGRunClick = vi.fn();
-    const projects = {
+    const namespaces = {
       enabled: true,
-      projects: [],
+      namespaces: [],
       loaded: true,
       error: null,
-      project: 'payments',
-      selectProject: () => undefined,
+      namespace: 'payments',
+      selectNamespace: () => undefined,
       refresh: () => undefined,
-    } satisfies ProjectContextValue;
+    } satisfies NamespaceContextValue;
 
     render(
-      <ProjectContext.Provider value={projects}>
+      <NamespaceContext.Provider value={namespaces}>
         <QueueRunsTable
           items={[run('own-run', 'payments'), run('other-run', 'default')]}
           onDAGRunClick={onDAGRunClick}
           showQueuedAt
         />
-      </ProjectContext.Provider>
+      </NamespaceContext.Provider>
     );
 
     expect(screen.getByText('other-run').closest('tr')).toHaveAttribute(
       'title',
-      'This run belongs to project default'
+      'This run belongs to namespace default'
     );
     fireEvent.click(screen.getByText('own-run').closest('tr')!);
     expect(onDAGRunClick).toHaveBeenCalledWith(

@@ -130,7 +130,7 @@ const addButton = () =>
   screen.queryByRole('button', { name: 'Add an MCP server' });
 
 describe.skipIf(!realSchema)('MCP servers section', () => {
-  it("adds a pick of the project's mcp connections", () => {
+  it("adds a pick of the namespace's mcp connections", () => {
     const { servers } = setup(chat(), ready([tracker(), docs, anthropic]));
 
     fireEvent.click(addButton()!);

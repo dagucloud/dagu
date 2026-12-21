@@ -94,7 +94,7 @@ func TestNarrowedRuns(t *testing.T) {
 	})
 }
 
-// A list that names no node of the project, or that the DAG cannot take, is
+// A list that names no node of the namespace, or that the DAG cannot take, is
 // refused before any run starts.
 func TestNarrowedRunsRefused(t *testing.T) {
 	t.Parallel()

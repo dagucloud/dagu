@@ -9,7 +9,7 @@ import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
-import { projectMessages } from '@/pages/projects/messages';
+import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
 import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
 import { workerAdminMessages } from '@/features/workers/messages';
@@ -77,8 +77,8 @@ export const baseJapanese = {
     'ローカルコマンドのチャネルを変更・テストできるのは管理者だけです。',
   'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.':
     'このサーバーはローカルコマンドを実行しません。このチャネルに送信するには permissions.write_dags と permissions.run_dags を有効にしてください。',
-  'Set the rules of the selected project.':
-    '選択したプロジェクトのルールを設定します。',
+  'Set the rules of the selected namespace.':
+    '選択した名前空間のルールを設定します。',
   'Set Global defaults and workspace overrides.':
     'グローバルのデフォルトとワークスペースの個別設定を設定します。',
   'Manage Slack, email, webhook, Telegram, and local command destinations.':
@@ -162,7 +162,7 @@ export const baseJapanese = {
     'チャネルごとに1つのルールを設定できます。通知先ごとに複数のイベントを選択できます。',
   'All changes saved': 'すべての変更を保存済み',
   'Rules take effect after saving.': 'ルールは保存後に適用されます。',
-  'Project rules saved': 'プロジェクトのルールを保存しました',
+  'Namespace rules saved': '名前空間のルールを保存しました',
   'Global rules saved': 'グローバルのルールを保存しました',
   'Workspace rules saved': 'ワークスペースのルールを保存しました',
   'Workspace now inherits Global rules':
@@ -487,8 +487,8 @@ export const baseJapanese = {
   Connection: '接続',
   'Connection disabled': '接続が無効',
   Connections: '接続',
-  'Connections are configured once, then selected by project or workflow incident routing.':
-    '接続は一度設定され、その後プロジェクトまたはワークフローのインシデントルーティングによって選択されます。',
+  'Connections are configured once, then selected by namespace or workflow incident routing.':
+    '接続は一度設定され、その後名前空間またはワークフローのインシデントルーティングによって選択されます。',
   'Connections are configured once, then selected by Global, workspace, or workflow incident routing.':
     '接続は一度設定され、その後グローバル、ワークスペース、またはワークフローのインシデントルーティングによって選択されます。',
   'console.dagu.sh': 'console.dagu.sh',
@@ -509,8 +509,8 @@ export const baseJapanese = {
   Create: '作成',
   'Create a channel before adding notification routes.':
     '通知ルートを追加する前にチャネルを作成します。',
-  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.':
-    'このワークフローが異なるイベントまたは宛先を必要とする場合のみ、ワークフローのオーバーライドを作成します。有効な順序はワークフロー、次にプロジェクトです。',
+  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then namespace.':
+    'このワークフローが異なるイベントまたは宛先を必要とする場合のみ、ワークフローのオーバーライドを作成します。有効な順序はワークフロー、次に名前空間です。',
   'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.':
     'このワークフローが異なるイベントまたは宛先を必要とする場合のみ、ワークフローのオーバーライドを作成します。有効な順序はワークフロー、次にワークスペース、最後にグローバルです。',
   'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.':
@@ -697,8 +697,8 @@ export const baseJapanese = {
   'Edit workflow': 'ワークフローを編集',
   Edited: '編集済み',
   'Effective Inherited Routes': '有効な継承ルート',
-  'Effective order is workflow, then project.':
-    '有効な順序はワークフロー、プロジェクトの順です。',
+  'Effective order is workflow, then namespace.':
+    '有効な順序はワークフロー、名前空間の順です。',
   'Effective order is workflow, workspace, then Global.':
     '有効な順序はワークフロー、ワークスペース、グローバルの順です。',
   'Eligible steps execute and replace their materializations only after success.':
@@ -832,14 +832,14 @@ export const baseJapanese = {
   'Generate HMAC': 'HMAC を生成',
   'Git Sync': 'Git 同期',
   Global: 'グローバル',
-  '{project} project defaults inherited by its workflows':
-    '{project} プロジェクトのワークフローに継承されるデフォルト',
-  'Choose where the {project} project sends workflow updates, and when.':
-    '{project} プロジェクトがワークフローの通知を送る先とタイミングを設定します。',
-  'Manage the environment profiles and secret references that runs in the {project} project use.':
-    '{project} プロジェクトの実行で使用される環境プロファイルとシークレット参照を管理します。',
-  'The secret ref belongs to project {project}.':
-    'このシークレット参照はプロジェクト {project} に属します。',
+  '{namespace} namespace defaults inherited by its workflows':
+    '{namespace} 名前空間のワークフローに継承されるデフォルト',
+  'Choose where the {namespace} namespace sends workflow updates, and when.':
+    '{namespace} 名前空間がワークフローの通知を送る先とタイミングを設定します。',
+  'Manage the environment profiles and secret references that runs in the {namespace} namespace use.':
+    '{namespace} 名前空間の実行で使用される環境プロファイルとシークレット参照を管理します。',
+  'The secret ref belongs to namespace {namespace}.':
+    'このシークレット参照は名前空間 {namespace} に属します。',
   'Global defaults inherited by all workflows':
     'すべてのワークフローに継承されるグローバルデフォルト',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
@@ -1151,7 +1151,7 @@ export const baseJapanese = {
   'No path information available': 'パス情報が利用できません',
   'No profile': 'プロファイルなし',
   'No profiles found.': 'プロファイルが見つかりません。',
-  'No project roles': 'プロジェクトのロールなし',
+  'No namespace roles': '名前空間のロールなし',
   'No workspace roles': 'ワークスペースのロールなし',
   'No queued items in this queue.':
     'このキューにキューイングされた項目はありません。',
@@ -1223,8 +1223,8 @@ export const baseJapanese = {
   'No workers connected': 'ワーカーが接続されていません',
   'Version not reported': 'バージョン未報告',
   'older than the server': 'サーバーより古い',
-  'gets only default-project runs':
-    'デフォルトプロジェクトの実行のみを受け取ります',
+  'gets only default-namespace runs':
+    'デフォルト名前空間の実行のみを受け取ります',
   'newer than the server': 'サーバーより新しい',
   '{count} worker runs an older Dagu version than the server.':
     '{count} 台のワーカーがサーバーより古い Dagu を実行しています。',
@@ -1552,16 +1552,16 @@ export const baseJapanese = {
     '{name} を追加しましたが、まだ接続していません。',
   'Only a manager of this workspace adds or reconnects connections.':
     '接続の追加と再接続は、このワークスペースのマネージャーだけが行えます。',
-  'Only a manager of this project adds or reconnects connections.':
-    '接続の追加と再接続は、このプロジェクトのマネージャーだけが行えます。',
+  'Only a manager of this namespace adds or reconnects connections.':
+    '接続の追加と再接続は、この名前空間のマネージャーだけが行えます。',
   "Couldn't load the connections.": '接続を読み込めませんでした。',
   'Edit the other fields in YAML':
     'その他のフィールドは YAML で編集してください',
-  'Project default ({name})': 'プロジェクトの既定 ({name})',
+  'Namespace default ({name})': '名前空間の既定 ({name})',
   "The CLI's own sign-in": 'CLI 自身のサインイン',
   "No connection: the step's provider settings":
     '接続なし: ステップのプロバイダー設定',
-  'Project default model ({model})': 'プロジェクトの既定モデル ({model})',
+  'Namespace default model ({model})': '名前空間の既定モデル ({model})',
   'Choose a model': 'モデルを選択',
   'Search models': 'モデルを検索',
   'No matching models': '一致するモデルがありません',
@@ -1723,8 +1723,8 @@ export const baseJapanese = {
   'No error recorded': 'エラーの記録なし',
   'Run of {time}': '{time} の実行',
   'Backfill {id}': 'バックフィル {id}',
-  'This run belongs to project {project}':
-    'この実行はプロジェクト {project} に属しています',
+  'This run belongs to namespace {namespace}':
+    'この実行は名前空間 {namespace} に属しています',
   Slot: 'スロット',
   'the latest fire': '直近の実行時刻',
   'from the clock': '現在時刻から',
@@ -1865,8 +1865,8 @@ export const baseJapanese = {
   'Remove incident connection': 'インシデント接続を削除',
   'Remove the license from this machine and return to community mode.':
     'このマシンからライセンスを削除し、コミュニティモードに戻ります。',
-  'Remove this workflow override and inherit the project notification rules?':
-    'このワークフローのオーバーライドを削除し、プロジェクトの通知ルールを継承しますか？',
+  'Remove this workflow override and inherit the namespace notification rules?':
+    'このワークフローのオーバーライドを削除し、名前空間の通知ルールを継承しますか？',
   'Remove this workflow override and inherit workspace or Global notification rules?':
     'このワークフローのオーバーライドを削除し、ワークスペースまたはグローバルの通知ルールを継承しますか？',
   Rename: '名前の変更',
@@ -2269,8 +2269,8 @@ export const baseJapanese = {
     'このワークフローは選択されたワークスペースにはありません。',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'このワークフローのオーバーライドには宛先がありません。オーバーライドが存在する間、継承されたルールは使用されません。',
-  'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
-    'このワークフローのオーバーライドは、今後の実行でプロジェクトのルールを置き換えます。テスト送信で現在の配信を確認します。',
+  'This workflow override replaces the namespace rules for future runs. Send test verifies delivery now.':
+    'このワークフローのオーバーライドは、今後の実行で名前空間のルールを置き換えます。テスト送信で現在の配信を確認します。',
   'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
     'このワークフローのオーバーライドは、今後の実行でワークスペースおよびグローバルルールを置き換えます。テスト送信で現在の配信を確認します。',
   'This DAG uses': 'この DAG は',
@@ -2619,7 +2619,7 @@ export const baseJapanese = {
   '{title} column': '{title}列',
   '{workspace} overrides layered on top of global defaults':
     '{workspace} の上書き設定をグローバル既定値に重ねて適用',
-  '{project} project': '{project} プロジェクト',
+  '{namespace} namespace': '{namespace} 名前空間',
   '{workspace} workspace': '{workspace} ワークスペース',
   '{workspace} override': '{workspace} の上書き設定',
   'Actions for {name}': '{name} のアクション',
@@ -2860,7 +2860,7 @@ export const baseJapanese = {
   'Retrying steps': '再試行中のステップ',
   'Failed steps': '失敗したステップ',
   'Partial Success': '一部成功',
-  '{project} project rules': '{project} プロジェクトのルール',
+  '{namespace} namespace rules': '{namespace} 名前空間のルール',
   'Global rules': 'グローバルルール',
   '{workspace} workspace rules': '{workspace} のワークスペースルール',
   'No events': 'イベントなし',
@@ -3266,6 +3266,17 @@ export const baseJapanese = {
     'ほかに {count} 件のサブ実行が待っています',
   'Action required': '対応が必要',
   'An agent is waiting for an answer.': 'エージェントが回答を待っています。',
+  Send: '送信',
+  'End chat': 'チャットを終了',
+  'Write a message': 'メッセージを入力',
+  'Waiting for the reply': '返信を待っています',
+  'Message to {step}': '{step} へのメッセージ',
+  'The agent is answering.': 'エージェントが応答しています。',
+  'The chat has ended.': 'チャットは終了しました。',
+  'Failed to send the message': 'メッセージを送信できませんでした',
+  'Failed to end the chat': 'チャットを終了できませんでした',
+  'Execute permission is required to chat with this step.':
+    'このステップとチャットするには実行権限が必要です。',
   'Queue wait': 'キュー待ち',
   Manual: '手動',
   'Sub-DAG': 'サブワークフロー',
@@ -3603,8 +3614,8 @@ export const baseJapanese = {
     'サービスアカウントが持てるキーは10個までです。別のキーを作成するには、既存のキーを削除してください。',
   'An API key with this name already exists.':
     '同じ名前のAPIキーがすでに存在します。',
-  'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a project you do not manage.':
-    'サーバー全体のロール、ワークスペースの権限、または管理していないプロジェクトの権限をサービスアカウントに与えられるのは管理者だけです。',
+  'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a namespace you do not manage.':
+    'サーバー全体のロール、ワークスペースの権限、または管理していない名前空間の権限をサービスアカウントに与えられるのは管理者だけです。',
   'The request failed.': 'リクエストに失敗しました。',
   'Edit service account': 'サービスアカウントを編集',
   'Create service account': 'サービスアカウントを作成',
@@ -3662,7 +3673,7 @@ export const japanese = {
   ...workerAdminMessages.ja,
   ...inventoryMessages.ja,
   ...connectionMessages.ja,
-  ...projectMessages.ja,
+  ...namespaceMessages.ja,
   ...libraryMessages.ja,
   ...skillMessages.ja,
   ...gitSyncMessages.ja,

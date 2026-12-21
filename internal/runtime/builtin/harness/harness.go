@@ -28,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
@@ -52,6 +53,7 @@ var _ executor.PushBackAware = (*harnessExecutor)(nil)
 var _ executor.PushBackPreviousStdoutAware = (*harnessExecutor)(nil)
 var _ executor.RepeatCheckAware = (*harnessExecutor)(nil)
 var _ executor.SecretMaskerAware = (*harnessExecutor)(nil)
+var _ executor.ChatTurnAware = (*harnessExecutor)(nil)
 
 const failedStdoutTailLimit = 1024
 
@@ -111,14 +113,17 @@ type harnessExecutor struct {
 	pushBackInputs         map[string]string
 	pushBackIteration      int
 	pushBackPreviousStdout string
-	repeatCheck            *executor.RepeatCheck
-	agentSession           *ir.AgentSession
-	progressCallback       func()
-	maskSecrets            func(values ...string)
-	managedHost            opencodehost.Config
-	promptSubmitted        bool
-	determinedStatus       ir.NodeStatus
-	hasDeterminedStatus    bool
+	// chatMessage is the person's message that the turn of a chat step
+	// answers, or nil for a turn on the step's prompt.
+	chatMessage         *ir.ChatMessage
+	repeatCheck         *executor.RepeatCheck
+	agentSession        *ir.AgentSession
+	progressCallback    func()
+	maskSecrets         func(values ...string)
+	managedHost         opencodehost.Config
+	promptSubmitted     bool
+	determinedStatus    ir.NodeStatus
+	hasDeterminedStatus bool
 	// reconcileInterval and jobGracePeriod replace managedReconcileInterval
 	// and managedJobGracePeriod when set.
 	reconcileInterval time.Duration
@@ -290,13 +295,22 @@ func (e *harnessExecutor) SetPushBackPreviousStdout(path string) {
 	e.pushBackPreviousStdout = path
 }
 
+// SetChatMessage implements executor.ChatTurnAware.
+func (e *harnessExecutor) SetChatMessage(message ir.ChatMessage) {
+	e.chatMessage = &message
+}
+
 func (e *harnessExecutor) SetRepeatCheck(check executor.RepeatCheck) {
 	e.repeatCheck = &check
 }
 
 // effectivePrompt is the prompt with the context of a push-back and of a
-// failed repeat check, when the step has them.
+// failed repeat check, when the step has them. A turn of a chat step that
+// answers a message has the message as written.
 func (e *harnessExecutor) effectivePrompt() string {
+	if e.chatMessage != nil {
+		return e.chatMessage.Content
+	}
 	prompt := e.pushBackPrompt()
 	if e.repeatCheck == nil {
 		return prompt
@@ -315,7 +329,13 @@ func (e *harnessExecutor) effectivePrompt() string {
 }
 
 func (e *harnessExecutor) pushBackPrompt() string {
-	prompt := e.prompt + e.skillPrompt
+	return e.withPushBack(e.prompt + e.skillPrompt)
+}
+
+// withPushBack returns prompt with the context of the push-back of the
+// step, when it has one. The context names the stdout log of the earlier
+// run, except in a chat step, whose conversation holds that run.
+func (e *harnessExecutor) withPushBack(prompt string) string {
 	if e.pushBackIteration == 0 {
 		return prompt
 	}
@@ -324,7 +344,7 @@ func (e *harnessExecutor) pushBackPrompt() string {
 	sb.WriteString(prompt)
 	sb.WriteString("\n\n## Push-back Context\n\n")
 	fmt.Fprintf(&sb, "Push-back iteration: %d\n", e.pushBackIteration)
-	if e.pushBackPreviousStdout != "" {
+	if e.pushBackPreviousStdout != "" && !e.step.Chat {
 		fmt.Fprintf(&sb, "Previous stdout log: %s\n", e.pushBackPreviousStdout)
 	}
 
@@ -521,6 +541,12 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 		return nil, err
 	}
 	defer at.close(ctx)
+	turn, err := e.startChatTurn(ctx, cfg.cli, e.effectivePrompt(), true)
+	if err != nil {
+		e.exitCode = 1
+		return nil, err
+	}
+	defer turn.close(ctx)
 	cfg, stderr, conn := at.cfg, at.stepLog, at.conn
 	var usage *usageReceiver
 	if conn == nil {
@@ -549,12 +575,13 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 	env := runtime.GetEnv(ctx)
 	tw := executor.NewTailWriterWithEncoding(stderr, 0, env.LogEncodingCharset)
 	e.stderrTail = tw
-	args, stdin, err := cfg.buildInvocation(e.effectivePrompt(), e.script)
+	args, stdin, err := cfg.buildInvocation(e.effectivePrompt(), e.turnScript())
 	if err != nil {
 		e.exitCode = 1
 		e.mu.Unlock()
 		return nil, err
 	}
+	args = append(args, turn.args()...)
 	if gateway != nil {
 		args = slices.Concat(gateway.args, args)
 	}
@@ -591,8 +618,14 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 			return nil, fmt.Errorf("harness: failed to create working directory: %w", err)
 		}
 	}
+	if err := e.placeTurn(ctx, turn, cmd); err != nil {
+		e.exitCode = 1
+		_ = cleanupStdoutSpool(stdout)
+		e.mu.Unlock()
+		return nil, err
+	}
 
-	out, err := e.startAndWaitLocked(ctx, cmd, stdout, tw, env.LogEncodingCharset)
+	out, err := e.startAndWaitLocked(ctx, cmd, stdout, tw, env.LogEncodingCharset, turn)
 	// The CLI has exited, so the relay settles the reason that the gateway
 	// gave the latest request, and the relay or the receiver the usage of
 	// every model request, whatever the outcome of the attempt.
@@ -603,12 +636,22 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 	if !conn.meteredUsage() && !usage.settle(ctx) {
 		modelusage.FromContext(ctx).MarkNotReported(cfg.name)
 	}
+	var missed error
 	if err == nil && gateway != nil {
-		if missed := gateway.missed(); missed != nil {
+		missed = gateway.missed()
+	}
+	if turn != nil {
+		masker := masking.NewValueMasker(runSecrets(ctx))
+		if keepErr := turn.keep(ctx, err == nil && missed == nil, turn.reply, masker.MaskString); keepErr != nil {
 			e.exitCode = 1
 			_ = cleanupStdoutSpool(out)
-			return nil, missed
+			return nil, errors.Join(err, missed, keepErr)
 		}
+	}
+	if missed != nil {
+		e.exitCode = 1
+		_ = cleanupStdoutSpool(out)
+		return nil, missed
 	}
 	if err != nil && conn != nil {
 		return out, conn.failed(err, reason)
@@ -1021,7 +1064,7 @@ func sharedContainerHarnessEnv(userEnv map[string]string) []string {
 	return envs
 }
 
-func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, cmd *exec.Cmd, stdout *os.File, tw *executor.TailWriter, logEncoding string) (*os.File, error) {
+func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, cmd *exec.Cmd, stdout *os.File, tw *executor.TailWriter, logEncoding string, turn *chatTurn) (*os.File, error) {
 	process, err := cmdutil.StartManagedProcess(cmd)
 	if err != nil {
 		e.exitCode = exitCodeFromError(err)
@@ -1058,6 +1101,12 @@ func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, cmd *exec.Cmd,
 		_ = cleanupStdoutSpool(stdout)
 		return nil, ctx.Err()
 	case err := <-waitDone:
+		turn.exit(err, e.isStopRequested())
+		if replyErr := turn.readReply(stdout, outputLimit(ctx)); replyErr != nil {
+			e.exitCode = 1
+			_ = cleanupStdoutSpool(stdout)
+			return nil, replyErr
+		}
 		if err != nil {
 			e.exitCode = exitCodeFromError(err)
 			stdoutTail, tailErr := readSpoolTail(stdout, failedStdoutTailLimit, logEncoding)

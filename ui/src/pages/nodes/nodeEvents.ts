@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { handleAuthResponse } from '@/lib/authSession';
-import { NAMESPACE_PARAM } from '@/lib/project';
+import { NAMESPACE_PARAM } from '@/lib/namespace';
 import { postStream } from '@/lib/postStream';
 
 /** The endpoints that answer with a stream of node events. */
@@ -12,8 +12,8 @@ export type NodeEventPath =
   | `/inventories/${string}/node-tests`;
 
 /**
- * Posts body to a node test or trust endpoint of project, or of the default
- * project when empty, and reads its server-sent event stream: onResult gets
+ * Posts body to a node test or trust endpoint of namespace, or of the default
+ * namespace when empty, and reads its server-sent event stream: onResult gets
  * each `result` event as it arrives, and the promise resolves with the
  * closing `done` event. A refused request, or a stream that ends without
  * `done`, rejects.
@@ -24,10 +24,10 @@ export async function postNodeEvents<Result, Done>(
   body: unknown,
   onResult: (result: Result) => void,
   signal?: AbortSignal,
-  project = ''
+  namespace = ''
 ): Promise<Done> {
-  const query = project
-    ? `?${new URLSearchParams({ [NAMESPACE_PARAM]: project }).toString()}`
+  const query = namespace
+    ? `?${new URLSearchParams({ [NAMESPACE_PARAM]: namespace }).toString()}`
     : '';
   const response = await postStream(`${apiURL}${path}${query}`, body, signal);
   handleAuthResponse(response);
