@@ -40,6 +40,52 @@ The coordinator certificate must cover the `dagu-coordinator` DNS name. Missing 
 
 Coordinator port `50055` remains inside `dagu-net`. Before connecting external workers, set `DAGU_COORDINATOR_ADVERTISE` to an address covered by the coordinator certificate and reachable by those workers. Publish port `50055` only to the restricted worker network.
 
+### Connect an external worker
+
+The worker initiates a gRPC connection to the coordinator. Forward only TCP
+port `50055` for that connection. Keep peer authentication enabled and use a
+server name covered by the coordinator certificate, even through a tunnel.
+
+**Direct Tailscale connection.** A standalone coordinator defaults to
+`coordinator.host: 127.0.0.1`. Joining the tailnet alone leaves it on loopback.
+Bind it to the host's Tailscale IP or use `0.0.0.0` with firewall rules that
+restrict access to workers. In the production Compose example the coordinator
+already listens on all container interfaces. Publish the port on the host's
+Tailscale IP, for example `100.64.0.10:50055:50055` under the coordinator's
+`ports`, and configure workers to use the reachable address.
+
+**Tailscale Serve.** To keep the host listener on loopback, publish
+`127.0.0.1:50055:50055` in Compose and use
+[raw TCP forwarding](https://tailscale.com/docs/reference/tailscale-cli/serve)
+on the coordinator host. If a worker retries with
+`error reading server preface: EOF`, check for an HTTP or HTTPS proxy.
+Use TCP pass-through so Dagu can negotiate its own connection.
+
+**SSH tunnel.** With the coordinator reachable on its host's loopback port,
+choose one direction. Run this on the worker if it can SSH to the coordinator.
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:50055:127.0.0.1:50055 user@coordinator-host
+```
+
+If only the coordinator can initiate SSH, run this on the coordinator instead.
+
+```sh
+ssh -N -o ExitOnForwardFailure=yes -R 127.0.0.1:50055:127.0.0.1:50055 user@worker-host
+```
+
+Both commands stay in the foreground. A worker running directly on the SSH
+host connects to `127.0.0.1:50055`. A container has its own loopback interface,
+so run the tunnel in its network namespace if the worker is containerized.
+
+**Health checks.** The HTTP health listeners are separate. Setting
+`--worker.health-port=0` disables the worker's health endpoint only. The worker
+continues running. The coordinator health listener (default `8091`) binds all
+interfaces in its network namespace independently of `coordinator.host`.
+Keep it private or disable it with `--coordinator.health-port=0` and adjust
+any probes that depend on it.
+
+
 ## Run as a non-root user
 
 To run the official image under a numeric UID and GID, keep the image
