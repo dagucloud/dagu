@@ -27,6 +27,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/chat"
@@ -7431,6 +7432,40 @@ func TestReportStatusBootstrapClosesReplacedAttempt(t *testing.T) {
 	require.True(t, resp.Accepted)
 
 	assert.True(t, stale.WasClosed(), "the replaced cached attempt must be closed")
+}
+
+// A sub DAG-run whose first report failed before its status was written,
+// such as when its chat step's messages could not be saved, accepts a
+// later report.
+func TestReportStatusRecoversStatuslessSubAttempt(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	runStore := filedagrun.NewStore(filepath.Join(t.TempDir(), "dag-runs"))
+	repo := persis.NewDAGRunRepository(runStore, nil, persis.DAGRunRepositoryOptions{})
+	h := NewHandler(HandlerConfig{DAGRunRepository: repo})
+	rootRef := ir.NewDAGRunRef("root-dag", "root-run")
+	root, err := repo.CreateAttempt(ctx, &ir.DAG{Name: rootRef.Name}, time.Now(), rootRef.ID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, root.Open(ctx))
+	require.NoError(t, root.Write(ctx, ir.DAGRunStatus{Name: rootRef.Name, DAGRunID: rootRef.ID, AttemptID: root.ID(), Status: ir.Running}))
+	require.NoError(t, root.Close(ctx))
+	_, err = repo.CreateAttempt(ctx, &ir.DAG{Name: "child-dag"}, time.Now(), "child-run", persis.DAGRunCreateAttemptOptions{RootDAGRun: rootRef})
+	require.NoError(t, err)
+
+	report, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{
+		Name: "child-dag", DAGRunID: "child-run", Root: rootRef, Parent: rootRef,
+		AttemptID: "child-attempt", WorkerID: "worker-1", Status: ir.Running,
+	})
+	require.NoError(t, err)
+	resp, err := h.ReportStatus(ctx, &coordinatorv1.ReportStatusRequest{Status: report, WorkerId: "worker-1"})
+	require.NoError(t, err)
+	require.True(t, resp.Accepted, resp.Error)
+	child, err := repo.FindSubAttempt(ctx, rootRef, "child-run")
+	require.NoError(t, err)
+	saved, err := child.ReadStatus(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, ir.Running, saved.Status)
 }
 
 // An accepted status report names the attempt of the status the coordinator

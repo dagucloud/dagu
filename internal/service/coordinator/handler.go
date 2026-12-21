@@ -3710,7 +3710,10 @@ func (h *Handler) bootstrapMissingSubAttempt(
 	runStatus *ir.DAGRunStatus,
 	resolveErr error,
 ) (dagrun.Attempt, bool, error) {
-	if !errors.Is(resolveErr, dagrun.ErrDAGRunIDNotFound) || runStatus == nil {
+	// A sub DAG-run whose first report failed before its status was written
+	// holds an attempt with no status; a later report adds a new attempt.
+	statusless := errors.Is(resolveErr, dagrun.ErrNoStatusData)
+	if !errors.Is(resolveErr, dagrun.ErrDAGRunIDNotFound) && !statusless || runStatus == nil {
 		return nil, false, nil
 	}
 
@@ -3747,7 +3750,7 @@ func (h *Handler) bootstrapMissingSubAttempt(
 
 	dag := &ir.DAG{Name: runStatus.Name, SourceFile: sourceFile}
 	attempt, err := h.stores(ctx).DAGRunRepository.CreateAttempt(ctx, dag, time.Now(), runStatus.DAGRunID, persis.DAGRunCreateAttemptOptions{
-		RootDAGRun: rootRef,
+		RootDAGRun: rootRef, Retry: statusless,
 	})
 	if err != nil {
 		return nil, false, fmt.Errorf("create sub-attempt: %w", err)
