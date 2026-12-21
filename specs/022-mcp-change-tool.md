@@ -257,28 +257,28 @@ Rules:
 - Previews, profile changes, and applies while git sync is off have no
   `git` field. An apply does not commit, push, or pull.
 
-### Projects
+### Namespaces
 
-While `experimental_projects` is on ([Spec 102](102-projects.md)):
+While `experimental_namespaces` is on ([Spec 102](102-namespaces.md)):
 
-- Every change type takes the optional string field `project`, a project
+- Every change type takes the optional string field `namespace`, a namespace
   name matched without regard to case, defaulting to `default`. The change
-  reads and writes that project's DAGs, DAG settings, Wiki, or skills, with
-  the caller's role in it. A project the caller cannot see fails with
+  reads and writes that namespace's DAGs, DAG settings, Wiki, or skills, with
+  the caller's role in it. A namespace the caller cannot see fails with
   `resource_not_found`, as one that does not exist.
 - Wiki changes take no `workspace`: `upsert_wiki_page` requires `path` and
   `content`, `rename_wiki_page` requires `path` and `newPath`, and
   `delete_wiki_page` requires `path`. A Wiki change with `workspace` fails
-  with `invalid_tool_input`, and the message says to name the project
-  instead. Wiki output carries `project` in place of `workspace`, and its
-  URIs are `dagu://wiki/{project}/{path}`.
-- A change of a DAG the project lacks fails with `resource_not_found`, and
-  the message names the projects the caller can see that have a DAG of that
+  with `invalid_tool_input`, and the message says to name the namespace
+  instead. Wiki output carries `namespace` in place of `workspace`, and its
+  URIs are `dagu://wiki/{namespace}/{path}`.
+- A change of a DAG the namespace lacks fails with `resource_not_found`, and
+  the message names the namespaces the caller can see that have a DAG of that
   name.
-- `dagUri`, `newDagUri`, and the resource links carry `?project=<name>` when
-  the change names a project.
+- `dagUri`, `newDagUri`, and the resource links carry `?namespace=<name>` when
+  the change names a namespace.
 
-While `experimental_projects` is off, `project` is an unknown field.
+While `experimental_namespaces` is off, `namespace` is an unknown field.
 
 ## Errors
 

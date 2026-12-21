@@ -133,7 +133,7 @@ Implemented so far:
   DAG's other uses of the connection.
 - `GET /model-choices` ([REST API](#rest-api)), for whoever may edit the
   DAG and read its connections ([Permissions](#permissions)): the model
-  connections of the DAG's project, or of its workspace while projects
+  connections of the DAG's namespace, or of its workspace while namespaces
   are off, for a consumer of
   [Choosing the Protocol](#choosing-the-protocol). A connection that
   serves none of the consumer's protocols is listed disabled, with the
@@ -158,14 +158,14 @@ Implemented so far:
   connection through the same Add.
 - Shared key and Share on the [Connections Page](#connections-page), for
   an admin only: Add of the Connections page offers Shared key, which
-  creates the key and shares it with picked projects, or all projects,
-  or workspaces while projects are off; a refused share keeps the key and
-  names the projects, and a pick shares it again. The page lists the
+  creates the key and shares it with picked namespaces, or all namespaces,
+  or workspaces while namespaces are off; a refused share keeps the key and
+  names the namespaces, and a pick shares it again. The page lists the
   shared keys with their preset, origins, when the key was set, and
   status, and a key's dialog shows where it is shared, with Share, Rotate
   key, and Delete, which a key in use refuses with the connections that
   use it. A connection on a shared key shows the key's name, has no
-  Rotate key, and keeps Remove for a manager of its project.
+  Rotate key, and keeps Remove for a manager of its namespace.
 - The [Step Forms](#step-forms) of the visual editor, from `GET
   /model-choices`: the Agent CLI, Connection, Model, and Effort fields of
   `chat.completion`, `agent.run`, and `harness.run`; the first item of the
@@ -179,10 +179,10 @@ Implemented so far:
   DAG's own `harness` and `harnesses`, not those of the base config.
 - [Shared Keys](#shared-keys): `POST /oauth-apps` with `provider: model`,
   `PATCH /oauth-apps/{id}` for its name, key, `protocols`, and
-  `models_url`, `POST /oauth-apps/{id}/shares` with picked projects, or
-  with all projects while projects are on, and `GET
+  `models_url`, `POST /oauth-apps/{id}/shares` with picked namespaces, or
+  with all namespaces while namespaces are on, and `GET
   /oauth-apps/{id}/shares`, the share list, all admin only. While
-  projects are off, a share picks workspaces. A connection on the key is
+  namespaces are off, a share picks workspaces. A connection on the key is
   `connected` at once, shows the key's name and status, and serves the
   key lookup, its catalog, which all its connections share, Test, and
   `GET /model-choices`. A rejection of the key sets the app's status, and
@@ -216,7 +216,7 @@ its row and on Remove, and the connection of a model step in its status
   only two records per connection, and the catalog is a third.
 
 This spec extends [Spec 107: Connections](107-connections.md) with the
-provider `model`. It uses [Spec 102: Projects](102-projects.md) for
+provider `model`. It uses [Spec 102: Namespaces](102-namespaces.md) for
 ownership and base config. [Spec 059](059-chat-completion.md),
 [Spec 067](067-harness.md), and [Spec 091](091-agent-node.md) define
 the steps that use a model connection. [Spec 095](095-mcp-servers.md) and
@@ -229,7 +229,7 @@ This spec defines:
 
 - the provider `model` of a connection: its fields, credentials, status,
   and presets
-- shared keys: one key that connections in several projects use
+- shared keys: one key that connections in several namespaces use
 - the models list of a connection
 - the step keys `connection`, `model`, and `effort` of `chat.completion`,
   `agent.run`, and `harness.run`, and the keys `connection` and `model` of
@@ -254,7 +254,7 @@ This spec does not define:
   writes a key in a DAG, in a file, or in an environment variable.
 - The same keys work for `chat.completion` and for every CLI that has an
   adapter, as [CLIs](#clis) lists them.
-- An admin adds a key once, shares it with projects, and rotates it in
+- An admin adds a key once, shares it with namespaces, and rotates it in
   one place.
 - On a personal machine, an agent step runs with the CLI's own sign-in
   and no setup.
@@ -266,21 +266,21 @@ This spec does not define:
 This section is informative. The sections after it state the rules.
 
 An admin adds a provider's API key once, as a shared key, and shares it
-with projects. A manager can instead add a key that only one project
+with namespaces. A manager can instead add a key that only one namespace
 uses. A DAG author names a connection and a model, and never writes the
 key.
 
 ```mermaid
 flowchart LR
   app["Shared key openai-team<br/>server-wide, added by an admin"]
-  mgr["Manager of project A"]
-  subgraph pa["Project A"]
+  mgr["Manager of namespace A"]
+  subgraph pa["Namespace A"]
     ca["Connection openai-team<br/>no key of its own"]
     own["Connection anthropic-main<br/>its own key"]
     s1["Step<br/>connection: openai-team"]
     s2["Step<br/>connection: anthropic-main"]
   end
-  subgraph pb["Project B"]
+  subgraph pb["Namespace B"]
     cb["Connection openai-team<br/>no key of its own"]
   end
   app -- Share --> ca
@@ -332,7 +332,7 @@ A preset is a row group of [Presets](#presets). It gives one provider's
 defaults.
 
 A shared key is an app of Spec 107 with the provider `model`. It holds one
-key, and connections in several projects use it.
+key, and connections in several namespaces use it.
 
 An adapter is the part of Dagu that points one CLI at the gateway of its
 step. A CLI is a harness provider of Spec 067, such as `claude` or
@@ -347,7 +347,7 @@ The gateway, the relay, and the relay secret are as in Spec 094.
 
 ### Fields
 
-A model connection has the Spec 107 metadata fields `name`, `project`,
+A model connection has the Spec 107 metadata fields `name`, `namespace`,
 `provider`, `app`, `grant`, and `holder`, and these fields:
 
 | Field | Values and rules |
@@ -378,9 +378,9 @@ A model connection has the Spec 107 metadata fields `name`, `project`,
 
 | Credential | `grant` and `app` | Where the key is | Who adds it |
 | --- | --- | --- | --- |
-| Own key | `api_key`, no `app` | In the connection's token state, encrypted | `manager` or above in the project |
+| Own key | `api_key`, no `app` | In the connection's token state, encrypted | `manager` or above in the namespace |
 | Shared key | `api_key`, `app` names a [shared key](#shared-keys) | In the app | An admin, through Share |
-| No key | `none`, no `app` | Nowhere. Valid for a local-model preset only | `manager` or above in the project |
+| No key | `none`, no `app` | Nowhere. Valid for a local-model preset only | `manager` or above in the namespace |
 
 - A key is write-only. After a save, no route and no page shows it, or
   any value derived from it. Pages show only that a key is set, and when.
@@ -429,17 +429,17 @@ This spec adds these transitions to Spec 107, for the grants `api_key` and
 - Only an admin creates, changes, rotates, shares, or deletes a shared
   key. A rotation works while connections use the key. Only a delete
   needs the key unused.
-- Only Share attaches a shared key to a project. A connection request
+- Only Share attaches a shared key to a namespace. A connection request
   that names a `model` app is refused.
-- Share picks projects, or all projects. Dagu creates, in each picked
-  project, a connection of the app's name with the grant `api_key` and
-  that app. With all projects, a project created later gets one too.
-  Share refuses a project that already has a connection of that name, and
-  the error names the project.
+- Share picks namespaces, or all namespaces. Dagu creates, in each picked
+  namespace, a connection of the app's name with the grant `api_key` and
+  that app. With all namespaces, a namespace created later gets one too.
+  Share refuses a namespace that already has a connection of that name, and
+  the error names the namespace.
 - A connection on a shared key holds no key. It takes `preset`,
-  `protocols`, and `models_url` from the app. A manager of its project
+  `protocols`, and `models_url` from the app. A manager of its namespace
   may set its `allowed_models`, or remove it. Removing it leaves the
-  connections of other projects working.
+  connections of other namespaces working.
 - An app that a connection uses cannot be deleted, as Spec 107 states.
   The share list shows where each connection is used.
 
@@ -577,7 +577,7 @@ serves all of them with one key.
 
 | Key | Rule |
 | --- | --- |
-| `connection` | The name of a model connection of the run's project. A literal: a reference fails validation. `with.connection` and each `fallback` entry's `connection` on a provider with an adapter, the `connection` of each chat model entry, and `llm.connection` when the DAG has a step that can use it, are sources of Spec 107 [Declared Connections](107-connections.md#declared-connections) |
+| `connection` | The name of a model connection of the run's namespace. A literal: a reference fails validation. `with.connection` and each `fallback` entry's `connection` on a provider with an adapter, the `connection` of each chat model entry, and `llm.connection` when the DAG has a step that can use it, are sources of Spec 107 [Declared Connections](107-connections.md#declared-connections) |
 | `model` | A model ID of the connection, or an alias that the CLI's adapter lists. May be a `${...}` reference |
 | `effort` | `low`, `medium`, `high`, `xhigh`, or `max`. `chat.completion` keeps `thinking` of Spec 059 instead |
 
@@ -618,9 +618,9 @@ flowchart TD
   when it is one model and `llm.connection` names the same connection.
   Otherwise it fails
   validation.
-- A project's base config sets `llm` for every DAG of the project, as
-  Spec 102 [Base Config](102-projects.md#base-config) states. So
-  `llm.connection` in the base config is the project's default model.
+- A namespace's base config sets `llm` for every DAG of the namespace, as
+  Spec 102 [Base Config](102-namespaces.md#base-config) states. So
+  `llm.connection` in the base config is the namespace's default model.
   It does not configure the decision loop of an agent DAG, which keeps
   the model keys of Spec 032. A DAG's `llm` that sets `provider` or a
   model list replaces an inherited `connection` and its model, and one
@@ -919,7 +919,7 @@ Effort      [high            v]   levels both the CLI and the model accept
 - The Connection select reads `GET /model-choices`. A connection that the
   step cannot use is listed disabled, with the reason. Its first item
   names what the step takes with no `connection`, by
-  [Keys](#keys): "Project default (`<name>`)" or "The CLI's own
+  [Keys](#keys): "Namespace default (`<name>`)" or "The CLI's own
   sign-in". On an `agent.run` step, it names the inherited
   `llm.connection` when the step can use it, and the step needs a
   selection otherwise.
@@ -945,10 +945,10 @@ This spec adds to the routes of Spec 107:
 | `GET /connection-providers` | Also lists the provider `model`, its presets, and their protocols |
 | `POST /connections`, `PATCH /connections/{name}` | Create or change a model connection. A `key` field sets or rotates the key. A blank `key` keeps it. A request that names a `model` app is refused |
 | `POST /oauth-apps`, `PATCH /oauth-apps/{id}` | Create or change a shared key, with the provider `model`. `PATCH` rotates its key while connections use it |
-| `POST /oauth-apps/{id}/shares` | Share a shared key with projects, or with all projects |
+| `POST /oauth-apps/{id}/shares` | Share a shared key with namespaces, or with all namespaces |
 | `GET /connections/{name}/models` | The catalog. It waits for no provider call, yet a catalog older than `ai.models_refresh_hours` starts a read in the background, as [When Dagu Reads](#when-dagu-reads) states |
 | `POST /connections/{name}/models/reload` | Read the models now, and answer with the catalog |
-| `GET /model-choices?project=<name>&dag=<name>&consumer=<name>` | The connections that a step of the DAG can use, with models, display names, effort levels, aliases, and the reason a connection is disabled. The models come from the stored catalogs: it starts no read. `consumer` is `chat.completion` or a CLI with an adapter, as in [Choosing the Protocol](#choosing-the-protocol), and another value gives the status 400. It resolves and authorizes the DAG in `project`, as Spec 102 states |
+| `GET /model-choices?namespace=<name>&dag=<name>&consumer=<name>` | The connections that a step of the DAG can use, with models, display names, effort levels, aliases, and the reason a connection is disabled. The models come from the stored catalogs: it starts no read. `consumer` is `chat.completion` or a CLI with an adapter, as in [Choosing the Protocol](#choosing-the-protocol), and another value gives the status 400. It resolves and authorizes the DAG in `namespace`, as Spec 102 states |
 
 - No response holds a key or a value derived from it. A response holds
   `keySet` and `keyUpdatedAt`.
@@ -963,9 +963,9 @@ This spec adds to the routes of Spec 107:
 | Action | Role |
 | --- | --- |
 | Create, change, rotate, share, or delete a shared key | `admin` |
-| Create, change, rotate, or remove a model connection, or set its `allowed_models` | `manager` or above in its project |
-| Reload or test a model connection | `developer` or above in its project |
-| Read the model choices of a DAG | Whoever may edit the DAG and read the connections of its project |
+| Create, change, rotate, or remove a model connection, or set its `allowed_models` | `manager` or above in its namespace |
+| Reload or test a model connection | `developer` or above in its namespace |
+| Read the model choices of a DAG | Whoever may edit the DAG and read the connections of its namespace |
 
 ## Audit
 
@@ -1006,7 +1006,7 @@ No entry holds a key or a value derived from it.
 
 Admission, at the start of a run and in the editor, fails with:
 
-- a connection that the run's project lacks, as Spec 107 states
+- a connection that the run's namespace lacks, as Spec 107 states
 - `protocol_mismatch`: the connection serves none of the consumer's
   protocols
 - `connection_required`: the policy needs a connection and the step has
@@ -1064,7 +1064,7 @@ A read of it:
 
 ### Steps
 
-The project's base config sets the default model:
+The namespace's base config sets the default model:
 
 ```yaml
 llm:

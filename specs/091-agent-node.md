@@ -113,7 +113,7 @@ Not implemented:
   there ([Spec 095](095-mcp-servers.md#clis))
 - the other admission errors of Spec 093
 - the rest of the UI contract: the slots of a handler step, the slots on the canvas of a sub-run,
-  which the API gives without the YAML, and a model that only the defaults of the project give
+  which the API gives without the YAML, and a model that only the defaults of the namespace give
 
 The section of each provider lists what else this version does not give it, such as `effort` for
 `goose` and `qwen`.
@@ -436,7 +436,7 @@ the `SKILL.md` of each copy. These skills count in the rule of Spec 067 that giv
 source in a DAG. A remote ACP agent lacks a skill delivery.
 
 On a worker, the agent of a step gets every file of each skill from the coordinator, which reads the
-skills directory of the run's project. This holds for a step of the DAG of the dispatched attempt and
+skills directory of the run's namespace. This holds for a step of the DAG of the dispatched attempt and
 for a step of a child DAG of the same file that runs in the process of the worker. See [The
 contract](#the-contract).
 
@@ -2786,11 +2786,11 @@ contract adds:
 - The child runs of the tool bridge report to the coordinator as the child runs of a local run do.
   The references to them travel in the step status, so they follow the rules of step status.
 - The worker gets every file of each skill that a step reads, for every provider, as the
-  coordinator reads it from the skills directory of the run's project when the step starts
+  coordinator reads it from the skills directory of the run's namespace when the step starts
   ([Spec 090](090-agent-tools.md#skill-list)). A step whose provider mounts the skills mounts them
   as the section of its provider states. The coordinator sends an attempt only a skill that a step of
   its DAG, or of a DAG of the same file, names, and only while the attempt runs. It reads only
-  inside the skills directory of the run's project and follows no link: a skills directory that is
+  inside the skills directory of the run's namespace and follows no link: a skills directory that is
   a link gives no skill. A skill that the worker cannot get whole fails the step, and an
   `agent.run` step with `skills_mount`. The worker keeps the files of each version of a skill for
   the attempt in a folder that only the worker user can write. When the skill still has a version
@@ -2950,7 +2950,7 @@ it in `unattended` ([Spec 095](095-mcp-servers.md#one-key)):
         builtin: { read: true, search: true }
 ```
 
-A step with an MCP server that needs a token. `tracker` is an `mcp` connection of the project. The
+A step with an MCP server that needs a token. `tracker` is an `mcp` connection of the namespace. The
 agent sees only the two tools of `tools`, and the token stays in the MCP gateway of the step. The
 tools of such a server count as write tools, so the step lists them in `unattended` ([Spec
 095](095-mcp-servers.md#one-key)):
