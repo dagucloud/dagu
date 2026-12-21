@@ -541,9 +541,10 @@ func validateForeachConfig(step ir.Step, visibleNames, visibleIDs map[string]str
 			*errs = append(*errs, ir.NewValidationError("foreach.steps", bodyStep.ID,
 				fmt.Errorf("human.task cannot be used inside foreach.steps")))
 		}
-		if found, ok := conversationStepIn(bodyStep); ok {
+		// The check of a nested foreach reaches its own bodies.
+		if bodyStep.HoldsConversation() {
 			*errs = append(*errs, ir.NewValidationError("foreach.steps", bodyStep.ID,
-				fmt.Errorf("%ss cannot be used inside foreach.steps", conversationStepKind(found))))
+				fmt.Errorf("%ss cannot be used inside foreach.steps", conversationStepKind(bodyStep))))
 		}
 		*errs = append(*errs, validateStep(bodyStep)...)
 		validateForeachConfig(bodyStep, bodyNames, bodyIDs, errs)

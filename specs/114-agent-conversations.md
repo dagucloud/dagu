@@ -276,6 +276,10 @@ Rules:
   child DAG-run is in the workspace of the root DAG-run. Otherwise it fails,
   naming the conversation and both workspaces, since its reply could carry
   what earlier turns saw into another workspace.
+- A secret that only a child DAG-run declares is not masked in the turns
+  of other DAG-runs of the conversation, since the conversation's files
+  are unmasked and a run masks only its own secrets and those of its
+  parents ([Spec 103](103-step-secrets.md)).
 - `GET …/messages` of a conversation step, and `dagu chat show` with it,
   serve the kept turns of the whole conversation, each with the step that
   ran it. `GET …/messages` leaves out a turn whose DAG-run is in a
