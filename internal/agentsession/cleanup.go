@@ -52,8 +52,8 @@ func NewCleanupQueue(col persis.Collection) *CleanupQueue {
 // SessionDeleter removes one provider resource from its owning host.
 type SessionDeleter func(context.Context, ir.AgentSessionResource) error
 
-// RunRepository finds the latest attempt of a DAG run.
-type RunRepository interface {
+// RunFinder finds the latest attempt of a DAG run.
+type RunFinder interface {
 	FindAttempt(ctx context.Context, ref ir.DAGRunRef) (dagrun.Attempt, error)
 }
 
@@ -62,7 +62,7 @@ func RunCleanupLoop(
 	ctx context.Context,
 	ownerWorkerID string,
 	queue *CleanupQueue,
-	repository RunRepository,
+	repository RunFinder,
 	deleteSession SessionDeleter,
 ) {
 	ticker := time.NewTicker(5 * time.Second)
@@ -91,7 +91,7 @@ func ProcessNextCleanup(
 	ctx context.Context,
 	ownerWorkerID string,
 	queue *CleanupQueue,
-	repository RunRepository,
+	repository RunFinder,
 	deleteSession SessionDeleter,
 ) (bool, error) {
 	job, err := queue.Claim(ctx, ownerWorkerID, time.Minute)

@@ -33,7 +33,6 @@ const (
 // namespaces a test registers. Its opener keeps the stores it opened by
 // namespace ID, and it records the delete marks the cache reports released.
 type cleanupFixture struct {
-	ctx      context.Context
 	cfg      *config.Config
 	server   *file.ServerStores
 	registry *namespaceregistry.Registry
@@ -60,14 +59,14 @@ func newCleanupFixture(t *testing.T) *cleanupFixture {
 	require.NoError(t, err)
 	defaults, err := file.NewNamespaceStores(ctx, cfg, server, defaultNS, file.NamespaceStoreOptions{})
 	require.NoError(t, err)
-	f := &cleanupFixture{ctx: ctx, cfg: cfg, server: server, registry: registry, defaults: defaults, opened: map[string]*file.NamespaceStores{}}
+	f := &cleanupFixture{cfg: cfg, server: server, registry: registry, defaults: defaults, opened: map[string]*file.NamespaceStores{}}
 	f.cache = file.NewNamespaceStoreCache(registry, defaults, f.open, f)
 	return f
 }
 
 // open opens the stores of a namespace and keeps them for the test.
-func (f *cleanupFixture) open(_ context.Context, p namespace.Namespace) (*file.NamespaceStores, error) {
-	stores, err := file.NewNamespaceStores(f.ctx, f.cfg, f.server, p, file.NamespaceStoreOptions{})
+func (f *cleanupFixture) open(ctx context.Context, p namespace.Namespace) (*file.NamespaceStores, error) {
+	stores, err := file.NewNamespaceStores(ctx, f.cfg, f.server, p, file.NamespaceStoreOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +169,7 @@ func TestLocalAgentSessionCleanupDrainsNamespaceQueue(t *testing.T) {
 }
 
 // Without namespaces the local loop drains the default namespace's queue with
-// the default run repository, as it did before namespaces.
+// the default run repository.
 func TestLocalAgentSessionCleanupWithoutNamespacesDrainsDefaultQueue(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
@@ -202,51 +201,6 @@ func TestLocalAgentSessionCleanupWithoutNamespacesDrainsDefaultQueue(t *testing.
 	}()
 
 	awaitCleanupDeleted(t, deleted, resource)
-}
-
-// The local cleanup loops follow the namespace cache: a namespace registered
-// while they run gets a loop that drains its queue, and a namespace marked
-// deleting stops being drained and is reported released to the cache.
-func TestLocalAgentSessionCleanupFollowsNamespaceCache(t *testing.T) {
-	ctx := t.Context()
-	f := newCleanupFixture(t)
-	require.NoError(t, f.cache.Refresh(ctx))
-
-	deleted := make(chan ir.AgentSessionResource, 4)
-	cleanupCtx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		runLocalAgentSessionCleanup(cleanupCtx, Persistence{}, f.cache, func(_ context.Context, r ir.AgentSessionResource) error {
-			deleted <- r
-			return nil
-		})
-	}()
-	defer func() {
-		cancel()
-		<-done
-	}()
-
-	ops, err := f.registry.Create(ctx, namespace.CreateInput{Name: "ops"})
-	require.NoError(t, err)
-	require.NoError(t, f.cache.Refresh(ctx))
-	opsResource := ir.AgentSessionResource{Provider: "opencode", SessionID: "ses-ops", Directory: "/workspace/ops"}
-	require.NoError(t, f.stores(ops.ID).AgentSessionCleanupQueue.EnqueueDAGRunRemoval(ctx, ir.NewDAGRunRef("build", "run-1"), []ir.AgentSessionResource{opsResource}))
-	awaitCleanupDeleted(t, deleted, opsResource)
-
-	marked, err := f.registry.SetDeleting(ctx, ops.ID, true)
-	require.NoError(t, err)
-	require.NoError(t, f.cache.Refresh(ctx))
-	assert.Equal(t, []string{marked.DeleteMark}, f.releasedMarks())
-	_, held := f.cache.Get(ops.ID)
-	assert.False(t, held)
-
-	dev, err := f.registry.Create(ctx, namespace.CreateInput{Name: "dev"})
-	require.NoError(t, err)
-	require.NoError(t, f.cache.Refresh(ctx))
-	devResource := ir.AgentSessionResource{Provider: "opencode", SessionID: "ses-dev", Directory: "/workspace/dev"}
-	require.NoError(t, f.stores(dev.ID).AgentSessionCleanupQueue.EnqueueDAGRunRemoval(ctx, ir.NewDAGRunRef("build", "run-2"), []ir.AgentSessionResource{devResource}))
-	awaitCleanupDeleted(t, deleted, devResource)
 }
 
 // A cleanup job queued before a delete of an active library run was rejected

@@ -374,14 +374,12 @@ func startLocalAgentSessionCleanup(
 	return cancel, done
 }
 
-// runLocalAgentSessionCleanup drains the cleanup queues of the runs this host
-// removed until ctx is cancelled. While namespaces are on, it follows the
-// namespace cache: every live namespace the cache holds stores for has a loop
-// of its own, draining that namespace's cleanup queue and checking runs in its
-// own and its library's repositories, so a run removed in a namespace other
-// than the default is cleaned up too. On a nil cache (namespaces off) it
-// drains the default namespace's queue with persistence's run repository, as
-// it did before namespaces existed.
+// runLocalAgentSessionCleanup deletes the managed agent sessions of removed
+// runs until ctx is cancelled. With a cache, each live namespace the cache
+// holds stores for gets a loop that drains the namespace's cleanup queue and
+// checks runs in its own and its library's repositories. With a nil cache,
+// as while namespaces are off, it drains persistence's queue against
+// persistence's run repository.
 func runLocalAgentSessionCleanup(
 	ctx context.Context,
 	persistence Persistence,
