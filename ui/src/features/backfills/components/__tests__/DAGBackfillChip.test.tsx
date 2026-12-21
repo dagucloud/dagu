@@ -20,7 +20,7 @@ vi.mock('@/hooks/api', () => ({
 vi.mock('@/components/ui/error-modal', () => ({
   useErrorModal: () => ({ showError }),
 }));
-vi.mock('@/contexts/ProjectContext', () => ({ useRequestProject: () => 'ops' }));
+vi.mock('@/contexts/NamespaceContext', () => ({ useRequestNamespace: () => 'ops' }));
 vi.mock('swr', async (importOriginal) => ({
   ...(await importOriginal<typeof import('swr')>()),
   useSWRConfig: () => ({ mutate }),

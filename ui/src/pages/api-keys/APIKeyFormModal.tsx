@@ -6,7 +6,7 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useAuth, useIsAdmin } from '@/contexts/AuthContext';
-import { useProjects } from '@/contexts/ProjectContext';
+import { useNamespaces } from '@/contexts/NamespaceContext';
 import {
   APIKeyAllowedSurfaces,
   APIKeyAttributionClass,
@@ -80,7 +80,7 @@ export function APIKeyFormModal({
   const client = useClient();
   const { t, ts } = useI18n();
   const appBarContext = useContext(AppBarContext);
-  const projects = useProjects();
+  const namespaces = useNamespaces();
   const isAdmin = useIsAdmin();
   const { user } = useAuth();
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
@@ -173,7 +173,7 @@ export function APIKeyFormModal({
 
     const invalid = accessError(
       access,
-      projects.enabled,
+      namespaces.enabled,
       t('common.needRole'),
       apiKey
     );
@@ -207,7 +207,7 @@ export function APIKeyFormModal({
         body: JSON.stringify({
           name,
           description: description || undefined,
-          ...accessPayload(access, projects.enabled, apiKey),
+          ...accessPayload(access, namespaces.enabled, apiKey),
           allowedSurfaces,
           // Only a new key names its class; the server refuses a change.
           attributionClass: isEditing

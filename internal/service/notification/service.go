@@ -2311,8 +2311,8 @@ func (l runLinks) run(status *ir.DAGRunStatus) string {
 }
 
 // namespacePageParam is the query parameter that names the namespace of a
-// page of the UI, which reads it under its old name.
-const namespacePageParam = "project"
+// page of the UI.
+const namespacePageParam = "namespace"
 
 // legacyNamespaceToken is the old name of the namespace in templates and in
 // the events of the webhook payload, which both still carry it so templates

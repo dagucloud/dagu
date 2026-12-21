@@ -42,7 +42,7 @@ vi.mock('@/hooks/api', () => ({
 vi.mock('@/components/ui/error-modal', () => ({
   useErrorModal: () => ({ showError }),
 }));
-vi.mock('@/contexts/ProjectContext', () => ({ useRequestProject: () => 'ops' }));
+vi.mock('@/contexts/NamespaceContext', () => ({ useRequestNamespace: () => 'ops' }));
 vi.mock('swr', async (importOriginal) => ({
   ...(await importOriginal<typeof import('swr')>()),
   useSWRConfig: () => ({ mutate }),
@@ -93,7 +93,7 @@ describe('useBackfillNotice', () => {
     ]);
   });
 
-  it('dismisses a failure in both DAG caches for this node and project', async () => {
+  it('dismisses a failure in both DAG caches for this node and namespace', async () => {
     const failed = backfill({
       status: BackfillStatus.failed,
       counts: { succeeded: 8, failed: 1, 'not run': 19 },
@@ -117,8 +117,8 @@ describe('useBackfillNotice', () => {
       params: { path: { backfillId: failed.id }, query: { remoteNode: 'local' } },
     });
     const [matches, update, options] = mutate.mock.calls[0]!;
-    const key = (path: string, remoteNode = 'local', project = 'ops') => [
-      'get', path, { params: { query: { remoteNode, namespace: project } } },
+    const key = (path: string, remoteNode = 'local', namespace = 'ops') => [
+      'get', path, { params: { query: { remoteNode, namespace } } },
     ];
     expect(matches(key('/dags'))).toBe(true);
     expect(matches(key('/dags/{fileName}'))).toBe(true);

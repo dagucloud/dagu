@@ -46,8 +46,8 @@ import { Switch } from '@/components/ui/switch';
 import { useIsAdmin } from '../../../../contexts/AuthContext';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '../../../../contexts/ConfigContext';
-import { useRequestProject } from '../../../../contexts/ProjectContext';
-import { NAMESPACE_PARAM } from '@/lib/project';
+import { useRequestNamespace } from '../../../../contexts/NamespaceContext';
+import { NAMESPACE_PARAM } from '@/lib/namespace';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
 import { useClient } from '../../../../hooks/api';
 import dayjs from '../../../../lib/dayjs';
@@ -133,7 +133,7 @@ function WebhookTab({
   const { ts } = useI18n();
   const config = useConfig();
   const remoteNode = useRemoteNode();
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   const client = useClient();
   const isAdmin = useIsAdmin();
   const { mutate } = useSWRConfig();
@@ -183,9 +183,9 @@ function WebhookTab({
     );
 
   // Construct webhook URL (include remoteNode if not local). A DAG of a
-  // project is reached under the project's name.
-  const webhookPath = project
-    ? `${encodeURIComponent(project)}/${encodeURIComponent(fileName)}`
+  // namespace is reached under the namespace's name.
+  const webhookPath = namespace
+    ? `${encodeURIComponent(namespace)}/${encodeURIComponent(fileName)}`
     : encodeURIComponent(fileName);
   const webhookUrl =
     remoteNode && remoteNode !== 'local'
@@ -206,9 +206,9 @@ function WebhookTab({
 
   const getRequestQuery = useCallback(() => {
     const query = new URLSearchParams({ remoteNode: getRemoteNodeParam() });
-    if (project) query.set(NAMESPACE_PARAM, project);
+    if (namespace) query.set(NAMESPACE_PARAM, namespace);
     return query.toString();
-  }, [getRemoteNodeParam, project]);
+  }, [getRemoteNodeParam, namespace]);
 
   // Other views, such as the chip of the workflow bar, read the webhook
   // from the list of webhooks through SWR. A create, a toggle or a delete

@@ -32,14 +32,14 @@ import { useSimpleToast } from '@/components/ui/simple-toast';
 import { Spinner } from '@/components/ui/spinner';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useCanWriteGitSync, useIsAdmin } from '@/contexts/AuthContext';
-import { useProjects } from '@/contexts/ProjectContext';
+import { useNamespaces } from '@/contexts/NamespaceContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { LAPTOP_QUERY } from '@/lib/breakpoints';
 import { shouldIgnoreKeyboardShortcuts } from '@/lib/keyboard-shortcuts';
-import { DEFAULT_PROJECT_NAME } from '@/lib/project';
+import { DEFAULT_NAMESPACE_NAME } from '@/lib/namespace';
 import { cn } from '@/lib/utils';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import {
@@ -219,22 +219,23 @@ export default function GitSyncPage() {
   });
 
   // Admins change the git sync settings here, unless git_sync in
-  // config.yaml sets the default project's.
-  const { enabled: projectsOn, project, projects } = useProjects();
-  const projectLabel =
-    projects.find((p) => p.name === project)?.displayName || project;
+  // config.yaml sets the default namespace's.
+  const { enabled: namespacesOn, namespace, namespaces } = useNamespaces();
+  const namespaceLabel =
+    namespaces.find((p) => p.name === namespace)?.displayName || namespace;
 
   const status = statusData as SyncStatusResponse | undefined;
   const config = useMemo(() => {
     const response = configData as SyncConfigResponse | undefined;
     // A remote node older than source keeps a change of the default
-    // project's settings only until it restarts, so they stay read-only.
-    const defaultProject = !projectsOn || project === DEFAULT_PROJECT_NAME;
-    if (!response || response.source || !defaultProject) {
+    // namespace's settings only until it restarts, so they stay read-only.
+    const defaultNamespace =
+      !namespacesOn || namespace === DEFAULT_NAMESPACE_NAME;
+    if (!response || response.source || !defaultNamespace) {
       return response;
     }
     return { ...response, source: SyncConfigResponseSource.config };
-  }, [configData, projectsOn, project]);
+  }, [configData, namespacesOn, namespace]);
   const settingsFromConfig = config?.source === SyncConfigResponseSource.config;
   const pushEnabled = !!config?.pushEnabled;
   const canPublish = canWrite && pushEnabled;
@@ -666,7 +667,7 @@ export default function GitSyncPage() {
       configError={configError}
       onRetry={() => void mutateConfig()}
       remoteNode={remoteNode}
-      projectName={projectLabel}
+      namespaceName={namespaceLabel}
       onClose={() => setEditingSettings(false)}
       onSaved={handleSettingsSaved}
     />
@@ -692,8 +693,10 @@ export default function GitSyncPage() {
           headingLevel={1}
           icon={<GitBranch />}
           title={
-            projectsOn
-              ? ts('Git sync is off for {project}', { project: projectLabel })
+            namespacesOn
+              ? ts('Git sync is off for {namespace}', {
+                  namespace: namespaceLabel,
+                })
               : ts('Git sync is off')
           }
           description={

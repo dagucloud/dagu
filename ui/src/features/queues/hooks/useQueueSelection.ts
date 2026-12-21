@@ -9,7 +9,7 @@ export type QueueSelectionItem = Pick<
   'name' | 'dagRunId' | 'namespace'
 >;
 
-/** Tells runs apart: runs of two projects can share a name and a run ID. */
+/** Tells runs apart: runs of two namespaces can share a name and a run ID. */
 export const getQueueSelectionKey = ({
   name,
   dagRunId,

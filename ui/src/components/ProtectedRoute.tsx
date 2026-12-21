@@ -2,29 +2,29 @@ import { ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth, hasRole, type UserRole } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useProjectRole, useProjects } from '@/contexts/ProjectContext';
+import { useNamespaceRole, useNamespaces } from '@/contexts/NamespaceContext';
 
 type ProtectedRouteProps = {
   children: ReactNode;
   requiredRole?: UserRole;
   /**
    * Whether requiredRole is checked against the role in the selected
-   * project while projects are on, for a page that works on one project.
+   * namespace while namespaces are on, for a page that works on one namespace.
    */
-  projectScoped?: boolean;
+  namespaceScoped?: boolean;
 };
 
 export function ProtectedRoute({
   children,
   requiredRole,
-  projectScoped = false,
+  namespaceScoped = false,
 }: ProtectedRouteProps) {
   const config = useConfig();
   const { isAuthenticated, isLoading, setupRequired, user } = useAuth();
-  const projects = useProjects();
-  const projectRole = useProjectRole();
+  const namespaces = useNamespaces();
+  const namespaceRole = useNamespaceRole();
   const location = useLocation();
-  const byProject = projectScoped && projectRole !== undefined;
+  const byNamespace = namespaceScoped && namespaceRole !== undefined;
 
   if (config.authMode !== 'builtin') {
     return <>{children}</>;
@@ -42,11 +42,11 @@ export function ProtectedRoute({
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  if (byProject && !projects.loaded) {
+  if (byNamespace && !namespaces.loaded) {
     return null;
   }
 
-  const role = byProject ? projectRole : user?.role;
+  const role = byNamespace ? namespaceRole : user?.role;
   if (requiredRole && user && !(role && hasRole(role, requiredRole))) {
     return <Navigate to="/" replace />;
   }

@@ -24,7 +24,10 @@ import {
   useWorkspaceWriteCheck,
 } from '../AuthContext';
 import { type Config, ConfigContext } from '../ConfigContext';
-import { ProjectContext, type ProjectContextValue } from '../ProjectContext';
+import {
+  NamespaceContext,
+  type NamespaceContextValue,
+} from '../NamespaceContext';
 
 function renderExecuteChecks(runDags: boolean) {
   const config = {
@@ -84,8 +87,8 @@ describe('execute permission hooks', () => {
   );
 });
 
-// Nodes and webhooks are kept per project, so the server checks the role in
-// the project, which a grant may raise above the server-wide one.
+// Nodes and webhooks are kept per namespace, so the server checks the role in
+// the namespace, which a grant may raise above the server-wide one.
 describe('write permission hooks', () => {
   afterEach(() => {
     localStorage.clear();
@@ -147,18 +150,18 @@ describe('write permission hooks', () => {
   );
 });
 
-describe('project-scoped permission hooks', () => {
+describe('namespace-scoped permission hooks', () => {
   afterEach(() => {
     localStorage.clear();
     vi.unstubAllGlobals();
   });
 
-  /** Renders hooks for a user whose role in the selected project, projectName, is projectRole. */
-  function renderInProject<T>(
+  /** Renders hooks for a user whose role in the selected namespace, namespaceName, is namespaceRole. */
+  function renderInNamespace<T>(
     user: Record<string, unknown>,
-    projectRole: UserRole,
+    namespaceRole: UserRole,
     hooks: () => T,
-    projectName = 'ops'
+    namespaceName = 'ops'
   ) {
     localStorage.setItem(TOKEN_KEY, 'token');
     vi.stubGlobal(
@@ -175,28 +178,28 @@ describe('project-scoped permission hooks', () => {
       setupRequired: false,
       permissions: { writeDags: true, runDags: true },
     } as unknown as Config;
-    const projects: ProjectContextValue = {
+    const namespaces: NamespaceContextValue = {
       enabled: true,
-      projects: [
+      namespaces: [
         {
-          name: projectName,
-          displayName: projectName,
+          name: namespaceName,
+          displayName: namespaceName,
           createdAt: '2026-01-01T00:00:00Z',
           state: NamespaceState.active,
-          role: projectRole,
+          role: namespaceRole,
         },
       ],
       loaded: true,
       error: null,
-      project: projectName,
-      selectProject: vi.fn(),
+      namespace: namespaceName,
+      selectNamespace: vi.fn(),
       refresh: vi.fn(),
     };
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <ConfigContext.Provider value={config}>
-        <ProjectContext.Provider value={projects}>
+        <NamespaceContext.Provider value={namespaces}>
           <AuthProvider>{children}</AuthProvider>
-        </ProjectContext.Provider>
+        </NamespaceContext.Provider>
       </ConfigContext.Provider>
     );
     return renderHook(() => ({ user: useAuth().user, ...hooks() }), {
@@ -204,8 +207,8 @@ describe('project-scoped permission hooks', () => {
     });
   }
 
-  it('read the role in the selected project', async () => {
-    const { result } = renderInProject(
+  it('read the role in the selected namespace', async () => {
+    const { result } = renderInNamespace(
       { id: 'user-1', username: 'v', role: UserRole.viewer },
       UserRole.developer,
       () => ({ webhooks: useCanManageWebhooks(), nodes: useCanTestNodes() })
@@ -217,21 +220,21 @@ describe('project-scoped permission hooks', () => {
   });
 
   // After migration, a user once limited to workspaces has only grants:
-  // the selected project's role decides git sync, as the server checks it.
+  // the selected namespace's role decides git sync, as the server checks it.
   it.each([
-    { projectRole: UserRole.developer, write: true },
-    { projectRole: UserRole.viewer, write: false },
+    { namespaceRole: UserRole.developer, write: true },
+    { namespaceRole: UserRole.viewer, write: false },
   ])(
-    'let a $projectRole grant read git sync, and pull and push: $write',
-    async ({ projectRole, write }) => {
-      const { result } = renderInProject(
+    'let a $namespaceRole grant read git sync, and pull and push: $write',
+    async ({ namespaceRole, write }) => {
+      const { result } = renderInNamespace(
         {
           id: 'user-1',
           username: 'grantee',
           role: UserRole.viewer,
           workspaceAccess: { all: false, grants: [] },
         },
-        projectRole,
+        namespaceRole,
         () => ({
           read: useCanAccessGitSync(),
           write: useCanWriteGitSync(),
@@ -244,22 +247,22 @@ describe('project-scoped permission hooks', () => {
     }
   );
 
-  // A manager of a project manages the API keys limited to the projects
+  // A manager of a namespace manages the API keys limited to the namespaces
   // they manage, as the server allows.
   it.each([
-    { projectRole: UserRole.manager, manage: true },
-    { projectRole: UserRole.developer, manage: false },
+    { namespaceRole: UserRole.manager, manage: true },
+    { namespaceRole: UserRole.developer, manage: false },
   ])(
-    'let a $projectRole grant manage API keys: $manage',
-    async ({ projectRole, manage }) => {
-      const { result } = renderInProject(
+    'let a $namespaceRole grant manage API keys: $manage',
+    async ({ namespaceRole, manage }) => {
+      const { result } = renderInNamespace(
         {
           id: 'user-1',
           username: 'grantee',
           role: UserRole.viewer,
           workspaceAccess: { all: false, grants: [] },
         },
-        projectRole,
+        namespaceRole,
         () => ({ manage: useCanManageAPIKeys() })
       );
 
@@ -268,21 +271,21 @@ describe('project-scoped permission hooks', () => {
     }
   );
 
-  // Saved views belong to the project, so its developers change them.
+  // Saved views belong to the namespace, so its developers change them.
   it.each([
-    { projectRole: UserRole.developer, manage: true },
-    { projectRole: UserRole.operator, manage: false },
+    { namespaceRole: UserRole.developer, manage: true },
+    { namespaceRole: UserRole.operator, manage: false },
   ])(
-    'let a $projectRole grant manage saved views: $manage',
-    async ({ projectRole, manage }) => {
-      const { result } = renderInProject(
+    'let a $namespaceRole grant manage saved views: $manage',
+    async ({ namespaceRole, manage }) => {
+      const { result } = renderInNamespace(
         {
           id: 'user-1',
           username: 'grantee',
           role: UserRole.viewer,
           workspaceAccess: { all: false, grants: [] },
         },
-        projectRole,
+        namespaceRole,
         () => ({ manage: useCanManageViews() })
       );
 
@@ -291,10 +294,10 @@ describe('project-scoped permission hooks', () => {
     }
   );
 
-  // Migration keeps a view saved for a workspace in the default project,
+  // Migration keeps a view saved for a workspace in the default namespace,
   // where the workspace's developer has only the viewer grant it adds.
-  it("let a workspace's developer manage its view in the default project", async () => {
-    const { result } = renderInProject(
+  it("let a workspace's developer manage its view in the default namespace", async () => {
+    const { result } = renderInNamespace(
       {
         id: 'user-1',
         username: 'grantee',

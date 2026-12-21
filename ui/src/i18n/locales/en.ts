@@ -9,7 +9,7 @@ import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
-import { projectMessages } from '@/pages/projects/messages';
+import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
 import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
 import { workerAdminMessages } from '@/features/workers/messages';
@@ -75,8 +75,8 @@ export const baseEnglish = {
     'Only admins can change or test local command channels.',
   'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.':
     'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.',
-  'Set the rules of the selected project.':
-    'Set the rules of the selected project.',
+  'Set the rules of the selected namespace.':
+    'Set the rules of the selected namespace.',
   'Set Global defaults and workspace overrides.':
     'Set Global defaults and workspace overrides.',
   'Manage Slack, email, webhook, Telegram, and local command destinations.':
@@ -158,7 +158,7 @@ export const baseEnglish = {
     'One rule per channel. Select multiple events for each destination.',
   'All changes saved': 'All changes saved',
   'Rules take effect after saving.': 'Rules take effect after saving.',
-  'Project rules saved': 'Project rules saved',
+  'Namespace rules saved': 'Namespace rules saved',
   'Global rules saved': 'Global rules saved',
   'Workspace rules saved': 'Workspace rules saved',
   'Workspace now inherits Global rules': 'Workspace now inherits Global rules',
@@ -479,8 +479,8 @@ export const baseEnglish = {
   Connection: 'Connection',
   'Connection disabled': 'Connection disabled',
   Connections: 'Connections',
-  'Connections are configured once, then selected by project or workflow incident routing.':
-    'Connections are configured once, then selected by project or workflow incident routing.',
+  'Connections are configured once, then selected by namespace or workflow incident routing.':
+    'Connections are configured once, then selected by namespace or workflow incident routing.',
   'Connections are configured once, then selected by Global, workspace, or workflow incident routing.':
     'Connections are configured once, then selected by Global, workspace, or workflow incident routing.',
   'console.dagu.sh': 'console.dagu.sh',
@@ -501,8 +501,8 @@ export const baseEnglish = {
   Create: 'Create',
   'Create a channel before adding notification routes.':
     'Create a channel before adding notification routes.',
-  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.':
-    'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.',
+  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then namespace.':
+    'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then namespace.',
   'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.':
     'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.',
   'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.':
@@ -689,8 +689,8 @@ export const baseEnglish = {
   'Edit workflow': 'Edit workflow',
   Edited: 'Edited',
   'Effective Inherited Routes': 'Effective Inherited Routes',
-  'Effective order is workflow, then project.':
-    'Effective order is workflow, then project.',
+  'Effective order is workflow, then namespace.':
+    'Effective order is workflow, then namespace.',
   'Effective order is workflow, workspace, then Global.':
     'Effective order is workflow, workspace, then Global.',
   'Eligible steps execute and replace their materializations only after success.':
@@ -823,14 +823,14 @@ export const baseEnglish = {
   'Generate HMAC': 'Generate HMAC',
   'Git Sync': 'Git Sync',
   Global: 'Global',
-  '{project} project defaults inherited by its workflows':
-    '{project} project defaults inherited by its workflows',
-  'Choose where the {project} project sends workflow updates, and when.':
-    'Choose where the {project} project sends workflow updates, and when.',
-  'Manage the environment profiles and secret references that runs in the {project} project use.':
-    'Manage the environment profiles and secret references that runs in the {project} project use.',
-  'The secret ref belongs to project {project}.':
-    'The secret ref belongs to project {project}.',
+  '{namespace} namespace defaults inherited by its workflows':
+    '{namespace} namespace defaults inherited by its workflows',
+  'Choose where the {namespace} namespace sends workflow updates, and when.':
+    'Choose where the {namespace} namespace sends workflow updates, and when.',
+  'Manage the environment profiles and secret references that runs in the {namespace} namespace use.':
+    'Manage the environment profiles and secret references that runs in the {namespace} namespace use.',
+  'The secret ref belongs to namespace {namespace}.':
+    'The secret ref belongs to namespace {namespace}.',
   'Global defaults inherited by all workflows':
     'Global defaults inherited by all workflows',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
@@ -1135,7 +1135,7 @@ export const baseEnglish = {
   'No path information available': 'No path information available',
   'No profile': 'No profile',
   'No profiles found.': 'No profiles found.',
-  'No project roles': 'No project roles',
+  'No namespace roles': 'No namespace roles',
   'No workspace roles': 'No workspace roles',
   'No queued items in this queue.': 'No queued items in this queue.',
   'No remote nodes configured': 'No remote nodes configured',
@@ -1206,7 +1206,7 @@ export const baseEnglish = {
   'No workers connected': 'No workers connected',
   'Version not reported': 'Version not reported',
   'older than the server': 'older than the server',
-  'gets only default-project runs': 'gets only default-project runs',
+  'gets only default-namespace runs': 'gets only default-namespace runs',
   'newer than the server': 'newer than the server',
   '{count} worker runs an older Dagu version than the server.':
     '{count} worker runs an older Dagu version than the server.',
@@ -1534,15 +1534,15 @@ export const baseEnglish = {
     '{name} was added but is not connected yet.',
   'Only a manager of this workspace adds or reconnects connections.':
     'Only a manager of this workspace adds or reconnects connections.',
-  'Only a manager of this project adds or reconnects connections.':
-    'Only a manager of this project adds or reconnects connections.',
+  'Only a manager of this namespace adds or reconnects connections.':
+    'Only a manager of this namespace adds or reconnects connections.',
   "Couldn't load the connections.": "Couldn't load the connections.",
   'Edit the other fields in YAML': 'Edit the other fields in YAML',
-  'Project default ({name})': 'Project default ({name})',
+  'Namespace default ({name})': 'Namespace default ({name})',
   "The CLI's own sign-in": "The CLI's own sign-in",
   "No connection: the step's provider settings":
     "No connection: the step's provider settings",
-  'Project default model ({model})': 'Project default model ({model})',
+  'Namespace default model ({model})': 'Namespace default model ({model})',
   'Choose a model': 'Choose a model',
   'Search models': 'Search models',
   'No matching models': 'No matching models',
@@ -1704,8 +1704,8 @@ export const baseEnglish = {
   'No error recorded': 'No error recorded',
   'Run of {time}': 'Run of {time}',
   'Backfill {id}': 'Backfill {id}',
-  'This run belongs to project {project}':
-    'This run belongs to project {project}',
+  'This run belongs to namespace {namespace}':
+    'This run belongs to namespace {namespace}',
   Slot: 'Slot',
   'the latest fire': 'the latest fire',
   'from the clock': 'from the clock',
@@ -1845,8 +1845,8 @@ export const baseEnglish = {
   'Remove incident connection': 'Remove incident connection',
   'Remove the license from this machine and return to community mode.':
     'Remove the license from this machine and return to community mode.',
-  'Remove this workflow override and inherit the project notification rules?':
-    'Remove this workflow override and inherit the project notification rules?',
+  'Remove this workflow override and inherit the namespace notification rules?':
+    'Remove this workflow override and inherit the namespace notification rules?',
   'Remove this workflow override and inherit workspace or Global notification rules?':
     'Remove this workflow override and inherit workspace or Global notification rules?',
   Rename: 'Rename',
@@ -2237,8 +2237,8 @@ export const baseEnglish = {
     'This workflow is not in the selected workspace.',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'This workflow override has no destinations. Inherited rules are not used while the override exists.',
-  'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
-    'This workflow override replaces the project rules for future runs. Send test verifies delivery now.',
+  'This workflow override replaces the namespace rules for future runs. Send test verifies delivery now.':
+    'This workflow override replaces the namespace rules for future runs. Send test verifies delivery now.',
   'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
     'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.',
   'This DAG uses': 'This DAG uses',
@@ -2586,7 +2586,7 @@ export const baseEnglish = {
   '{title} column': '{title} column',
   '{workspace} overrides layered on top of global defaults':
     '{workspace} overrides layered on top of global defaults',
-  '{project} project': '{project} project',
+  '{namespace} namespace': '{namespace} namespace',
   '{workspace} workspace': '{workspace} workspace',
   '{workspace} override': '{workspace} override',
   'Actions for {name}': 'Actions for {name}',
@@ -2824,7 +2824,7 @@ export const baseEnglish = {
   'Retrying steps': 'Retrying steps',
   'Failed steps': 'Failed steps',
   'Partial Success': 'Partial Success',
-  '{project} project rules': '{project} project rules',
+  '{namespace} namespace rules': '{namespace} namespace rules',
   'Global rules': 'Global rules',
   '{workspace} workspace rules': '{workspace} workspace rules',
   'No events': 'No events',
@@ -3563,8 +3563,8 @@ export const baseEnglish = {
     'A service account holds at most 10 keys. Delete one of its keys to create another.',
   'An API key with this name already exists.':
     'An API key with this name already exists.',
-  'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a project you do not manage.':
-    'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a project you do not manage.',
+  'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a namespace you do not manage.':
+    'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a namespace you do not manage.',
   'The request failed.': 'The request failed.',
   'Edit service account': 'Edit service account',
   'Create service account': 'Create service account',
@@ -3623,7 +3623,7 @@ export const english = {
   ...workerAdminMessages.en,
   ...inventoryMessages.en,
   ...connectionMessages.en,
-  ...projectMessages.en,
+  ...namespaceMessages.en,
   ...libraryMessages.en,
   ...skillMessages.en,
   ...gitSyncMessages.en,
