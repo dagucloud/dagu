@@ -100,14 +100,16 @@ func newDAGRunRepository(
 		onRetry = followBackfillRetry(filebackfill.New(filebackfill.Dir(p.OtherStateDir)))
 	}
 	return persis.NewDAGRunRepository(store, workDirs, persis.DAGRunRepositoryOptions{
-		LatestStatusToday: options.LatestStatusToday,
-		Location:          cfg.Core.Location,
-		RetentionDays:     cfg.DAGRuns.RetentionDays,
-		RemovalEnqueuer:   options.RemovalEnqueuer,
-		EphemeralStore:    ephemeralStore,
-		SlotIndex:         slots,
-		CalendarsDir:      cfg.Paths.CalendarsDir,
-		OnRetry:           onRetry,
+		LatestStatusToday:      options.LatestStatusToday,
+		Location:               cfg.Core.Location,
+		RetentionDays:          cfg.DAGRuns.RetentionDays,
+		RemovalEnqueuer:        options.RemovalEnqueuer,
+		EphemeralStore:         ephemeralStore,
+		Conversations:          filedagrun.NewConversationStore(store, cfg.Conversations.MaxSize),
+		EphemeralConversations: filedagrun.NewConversationStore(ephemeralStore, cfg.Conversations.MaxSize),
+		SlotIndex:              slots,
+		CalendarsDir:           cfg.Paths.CalendarsDir,
+		OnRetry:                onRetry,
 	})
 }
 

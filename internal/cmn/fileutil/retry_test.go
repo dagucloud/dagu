@@ -35,6 +35,30 @@ func TestRemoveInRoot(t *testing.T) {
 	require.FileExists(t, filepath.Join(outside, "outside.txt"))
 }
 
+// RemoveAllInRoot deletes a tree inside the root and refuses a name that
+// leaves it, also through a symbolic link.
+func TestRemoveAllInRoot(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	outside := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "tree", "sub"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "tree", "sub", "inside.txt"), []byte("in"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(outside, "tree"), 0o700))
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = root.Close() })
+
+	require.NoError(t, RemoveAllInRoot(root, "tree"))
+	require.NoDirExists(t, filepath.Join(dir, "tree"))
+	require.Error(t, RemoveAllInRoot(root, filepath.Join("..", filepath.Base(outside), "tree")))
+	if runtime.GOOS != "windows" {
+		require.NoError(t, os.Symlink(outside, filepath.Join(dir, "link")))
+		require.Error(t, RemoveAllInRoot(root, filepath.Join("link", "tree")))
+	}
+	require.DirExists(t, filepath.Join(outside, "tree"))
+}
+
 // TestReplaceFile verifies replacing existing and missing target files.
 func TestReplaceFile(t *testing.T) {
 	t.Parallel()

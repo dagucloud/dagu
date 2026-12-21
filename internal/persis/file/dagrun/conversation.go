@@ -84,11 +84,43 @@ func (s *ConversationStore) Open(ctx context.Context, root ir.DAGRunRef, name st
 	if err != nil {
 		return nil, err
 	}
+	return runConversations{runDir: run.baseDir, maxSize: s.maxSize}.Open(ctx, name)
+}
+
+// Of implements dagrun.ConversationStore for the directory of an attempt
+// of a store of this package.
+func (s *ConversationStore) Of(dir string) (dagrun.RunConversations, error) {
+	if dir == "" {
+		return nil, errors.New("the attempt keeps no run directory that holds conversations")
+	}
+	// An attempt is a folder of its run. A child DAG-run is a folder of the
+	// sub-run folder of its root DAG-run, whatever its depth.
+	runDir := filepath.Dir(dir)
+	if parent := filepath.Dir(runDir); slices.Contains([]string{SubDAGRunsDir, LegacySubDAGRunsDir}, filepath.Base(parent)) {
+		runDir = filepath.Dir(parent)
+	}
+	if !strings.HasPrefix(filepath.Base(runDir), DAGRunDirPrefix) {
+		return nil, fmt.Errorf("the attempt directory %s is in no DAG-run directory", dir)
+	}
+	return runConversations{runDir: runDir, maxSize: s.maxSize}, nil
+}
+
+// runConversations are the conversations kept in the run directory runDir.
+type runConversations struct {
+	runDir  string
+	maxSize int64
+}
+
+// Open implements dagrun.RunConversations.
+func (r runConversations) Open(_ context.Context, name string) (dagrun.Conversation, error) {
+	if name == "" {
+		return nil, errors.New("a conversation needs a name")
+	}
 	return &conversation{
 		name:    name,
-		runDir:  run.baseDir,
-		dir:     filepath.Join(run.baseDir, conversationsDir, conversationKey(name)),
-		maxSize: s.maxSize,
+		runDir:  r.runDir,
+		dir:     filepath.Join(r.runDir, conversationsDir, conversationKey(name)),
+		maxSize: r.maxSize,
 	}, nil
 }
 
