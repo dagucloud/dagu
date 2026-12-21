@@ -6,12 +6,17 @@
 // the earlier turns where Claude Code reads it. It appends its prompt, the
 // value of -p, to the transcript and writes the file of a tool result, then
 // answers "reply <n>", n being the number of turns of the transcript. The
-// first prompt "hang" writes $MARK_DIR/hanging and waits to be killed.
+// first prompt "hang" writes $MARK_DIR/hanging and waits to be killed. A
+// prompt "ask:<question>" asks the question through the tool ask_user of the
+// MCP server dagu of --mcp-config before it answers.
 package main
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,6 +25,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func main() {
@@ -64,8 +71,70 @@ func main() {
 		check(os.WriteFile(mark, nil, 0o600))
 		time.Sleep(time.Hour)
 	}
-	fmt.Println(`{"type":"system","subtype":"init","model":"sonnet","mcp_servers":[]}`)
+	servers := mcpServers(value(args, "--mcp-config"))
+	if question, ok := strings.CutPrefix(prompt, "ask:"); ok {
+		askUser(servers["dagu"], question)
+	}
+	connected := []map[string]string{}
+	for name := range servers {
+		connected = append(connected, map[string]string{"name": name, "status": "connected"})
+	}
+	line, err := json.Marshal(map[string]any{"type": "system", "subtype": "init", "model": "sonnet", "mcp_servers": connected})
+	check(err)
+	fmt.Println(string(line))
 	fmt.Printf(`{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"reply %d"}`+"\n", turns)
+}
+
+// mcpServer is a server of the MCP config of Claude Code.
+type mcpServer struct {
+	URL     string            `json:"url"`
+	Headers map[string]string `json:"headers"`
+}
+
+// mcpServers returns the servers of the MCP config at path, or none.
+func mcpServers(path string) map[string]mcpServer {
+	if path == "" {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	check(err)
+	var config struct {
+		MCPServers map[string]mcpServer `json:"mcpServers"`
+	}
+	check(json.Unmarshal(data, &config))
+	return config.MCPServers
+}
+
+// askUser calls the tool ask_user of server with question.
+func askUser(server mcpServer, question string) {
+	if server.URL == "" {
+		fail("no MCP server dagu to ask through")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "claude", Version: "fake"}, nil)
+	session, err := client.Connect(ctx, &mcpsdk.StreamableClientTransport{
+		Endpoint: server.URL, HTTPClient: &http.Client{Transport: headers(server.Headers)},
+		DisableStandaloneSSE: true, MaxRetries: -1,
+	}, nil)
+	check(err)
+	defer func() { _ = session.Close() }()
+	result, err := session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "ask_user", Arguments: map[string]any{"question": question}})
+	check(err)
+	if result.IsError {
+		fail("ask_user failed")
+	}
+}
+
+// headers sends each request with the headers of an MCP server.
+type headers map[string]string
+
+func (h headers) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	for key, value := range h {
+		req.Header.Set(key, value)
+	}
+	return http.DefaultTransport.RoundTrip(req)
 }
 
 // configDir returns the config directory of Claude Code: CLAUDE_CONFIG_DIR,
