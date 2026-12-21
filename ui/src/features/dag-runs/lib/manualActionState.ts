@@ -15,10 +15,18 @@ type ManualActionState = {
   waitingHumanTaskNodes: DAGRunNode[];
   /** Steps that wait while a run that they called waits for a person. */
   waitingSubRunNodes: DAGRunNode[];
-  /** Chat steps that wait for a message. */
+  /** Chat steps that wait for a message, and ask_user steps for an answer. */
   waitingChatNodes: DAGRunNode[];
   hasHumanTaskWork: boolean;
 };
+
+/**
+ * Whether the step talks with a person between its turns: a chat step, or a
+ * step whose agent asks with ask_user.
+ */
+export function talksWithPerson(step: DAGRunNode['step']): boolean {
+  return step.chat === true || step.askUser === true;
+}
 
 function hasNodeDetails(dagRun: DAGRun): dagRun is DAGRunDetails {
   return 'nodes' in dagRun && Array.isArray(dagRun.nodes);
@@ -41,7 +49,7 @@ export function getManualActionState(dagRun?: DAGRun): ManualActionState {
   const waitingChatNodes = dagRun.nodes.filter(
     (node) =>
       node.status === NodeStatus.Waiting &&
-      node.step.chat === true &&
+      talksWithPerson(node.step) &&
       !node.chat?.endedAt
   );
   const waitingApprovalNodes = dagRun.nodes.filter(

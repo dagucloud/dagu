@@ -55,6 +55,29 @@ describe('getManualActionState', () => {
     expect(state.waitingApprovalNodes).toEqual([ended]);
   });
 
+  // An ask_user step waits for the answer to its question. Its agent ends
+  // the conversation with a turn that asks nothing, and its approval gate
+  // then opens.
+  it('finds ask_user steps that wait for an answer', () => {
+    const step = {
+      name: 'delegate',
+      askUser: true,
+      approval: { prompt: 'Proceed?' },
+    } as DAGRunNode['step'];
+    const asking = node(NodeStatus.Waiting, step);
+    const done = {
+      ...node(NodeStatus.Waiting, { ...step, name: 'finish' }),
+      chat: { endedAt: '2026-12-20T00:00:00Z' },
+    } as DAGRunNode;
+    const state = getManualActionState({
+      status: Status.Waiting,
+      nodes: [asking, done],
+    } as DAGRunDetails);
+
+    expect(state.waitingChatNodes).toEqual([asking]);
+    expect(state.waitingApprovalNodes).toEqual([done]);
+  });
+
   // The runtime shows a call step as waiting while the run that it called
   // waits for a person: the action is in that run.
   it('finds a step that waits in the run that it called', () => {
