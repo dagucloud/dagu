@@ -431,7 +431,7 @@ EOF
         );
         assert!(!flags.join("notes.txt").exists());
         assert_eq!(report.workflow_folder(), None);
-        // The workflows of other projects count too (Spec 102).
+        // The workflows of other namespaces count too (Spec 102).
         let weather = dir.0.join("projects").join("weather");
         fs::create_dir_all(&weather).unwrap();
         fs::write(weather.join("forecast.yaml"), "").unwrap();
