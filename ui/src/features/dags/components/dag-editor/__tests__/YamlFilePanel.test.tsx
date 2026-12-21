@@ -275,6 +275,52 @@ describe('YamlFilePanel', () => {
     expect(editor.props?.onChange).toBeUndefined();
   });
 
+  it('keeps the YAML buffer mounted across fullscreen and browser exit', () => {
+    const enabled = Object.getOwnPropertyDescriptor(
+      document,
+      'fullscreenEnabled'
+    );
+    const current = Object.getOwnPropertyDescriptor(
+      document,
+      'fullscreenElement'
+    );
+    const restore = (key: string, descriptor?: PropertyDescriptor) => {
+      if (descriptor) Object.defineProperty(document, key, descriptor);
+      else Reflect.deleteProperty(document, key);
+    };
+    try {
+      Object.defineProperty(document, 'fullscreenEnabled', {
+        configurable: true,
+        value: true,
+      });
+      renderPanel({ text: 'name: unsaved' });
+      const body = screen.getByTestId('yaml-file-body');
+      const buffer = screen.getByTestId('yaml-editor');
+      const toggle = within(body).getByRole('button', {
+        name: 'Maximize panel',
+      });
+      body.requestFullscreen = vi.fn().mockResolvedValue(undefined);
+      fireEvent.click(toggle);
+      expect(body.requestFullscreen).toHaveBeenCalledOnce();
+      for (const element of [body, null]) {
+        Object.defineProperty(document, 'fullscreenElement', {
+          configurable: true,
+          value: element,
+        });
+        fireEvent(document, new Event('fullscreenchange'));
+        expect(toggle).toHaveAttribute(
+          'aria-pressed',
+          String(element === body)
+        );
+        expect(screen.getByTestId('yaml-editor')).toBe(buffer);
+        expect(buffer).toHaveValue('name: unsaved');
+      }
+    } finally {
+      restore('fullscreenEnabled', enabled);
+      restore('fullscreenElement', current);
+    }
+  });
+
   it('copies the text from the overlay and shows when it is done', async () => {
     copyText.mockReset().mockResolvedValue(true);
     renderPanel({ readOnly: true });

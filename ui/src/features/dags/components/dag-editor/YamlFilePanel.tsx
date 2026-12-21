@@ -8,7 +8,8 @@
  *
  * @module features/dags/components/dag-editor
  */
-import { Lock } from 'lucide-react';
+import { Lock, Maximize2, Minimize2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import type { ComponentProps, ReactNode } from 'react';
 import { CopyButton } from '@/components/ui/copy-button';
 import {
@@ -71,13 +72,45 @@ export function YamlFileBody({
   ...editor
 }: YamlFileBodyProps) {
   const { ts } = useI18n();
+  const body = useRef<HTMLDivElement>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  useEffect(() => {
+    const sync = () =>
+      setFullscreen(document.fullscreenElement === body.current);
+    document.addEventListener('fullscreenchange', sync);
+    return () => document.removeEventListener('fullscreenchange', sync);
+  }, []);
+  const toggleLabel = ts(fullscreen ? 'Restore panel' : 'Maximize panel');
+  const ToggleIcon = fullscreen ? Minimize2 : Maximize2;
   return (
     <>
       <div
+        ref={body}
         hidden={formMode}
         data-testid="yaml-file-body"
-        className="relative flex min-h-0 flex-1 flex-col"
+        className="relative flex min-h-0 flex-1 flex-col bg-background"
       >
+        {!readOnly && document.fullscreenEnabled && (
+          <button
+            type="button"
+            aria-label={toggleLabel}
+            title={toggleLabel}
+            aria-pressed={fullscreen}
+            className={cn(
+              'absolute right-14 top-1.5 z-10 rounded-md border border-border bg-card/80 p-1.5 hover:bg-muted',
+              FOCUS_RING
+            )}
+            onClick={() => {
+              const request = fullscreen
+                ? document.exitFullscreen()
+                : body.current?.requestFullscreen();
+              // A browser policy can deny a request. The event owns the state.
+              void request?.catch(() => {});
+            }}
+          >
+            <ToggleIcon className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
         <CopyButton
           text={text}
           label={ts('Copy YAML')}
