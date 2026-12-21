@@ -4,6 +4,7 @@
 package backoff
 
 import (
+	"math"
 	"math/rand"
 	"sync"
 	"time"
@@ -55,12 +56,15 @@ func (j *jitterImpl) Apply(interval time.Duration) time.Duration {
 		return interval
 	case FullJitter:
 		// Return a random value between 0 and interval
+		if interval == math.MaxInt64 {
+			return time.Duration(j.randSource.Int63())
+		}
 		return time.Duration(j.randSource.Int63n(int64(interval) + 1))
 	case Jitter:
-		// Return interval ± 50%
-		// This gives a range of [0.5 * interval, 1.5 * interval]
+		// Return interval ± 50%, capped at math.MaxInt64 to avoid int64 overflow
 		half := interval / 2
-		jitter := time.Duration(j.randSource.Int63n(int64(interval) + 1))
+		span := min(interval, time.Duration(math.MaxInt64)-half)
+		jitter := time.Duration(j.randSource.Int63n(int64(span) + 1))
 		return half + jitter
 	default:
 		return interval
