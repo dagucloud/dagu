@@ -6,7 +6,7 @@ Implemented.
 
 ## Scope
 
-This spec defines how Dagu serves a published DAG as an A2A 1.0 agent over the JSON-RPC binding: the endpoints, the authenticated Agent Card, the AI Catalog, the `a2a` API-key surface and its access checks, `SendMessage` admission and deduplication, the task a run namespaces to, `GetTask`, `CancelTask`, the task streams of `SendStreamingMessage` and `SubscribeToTask`, and the failure answers. [RFC 023](../rfcs/023-a2a-agents.md) holds the rationale.
+This spec defines how Dagu serves a published DAG as an A2A 1.0 agent over the JSON-RPC binding: the endpoints, the authenticated Agent Card, the AI Catalog, the `a2a` API-key surface and its access checks, `SendMessage` admission and deduplication, the task a run projects to, `GetTask`, `CancelTask`, the task streams of `SendStreamingMessage` and `SubscribeToTask`, and the failure answers. [RFC 023](../rfcs/023-a2a-agents.md) holds the rationale.
 
 It does not define the publishing files and their loader (`a2a.enabled`, `a2a.max_wait`, `paths.a2a_dir`), DAG outputs (Spec 106), run ownership and retry refusal, or outbound delegation (Spec 099). It does not define `ListTasks`, push notifications, extended or public cards, or multi-turn tasks.
 

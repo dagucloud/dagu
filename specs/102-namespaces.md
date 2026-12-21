@@ -1441,6 +1441,10 @@ from the same kind of source are an error.
   key's share request reads `projects` as `namespaces`, and the share
   responses repeat the list under `projects`. A request that gives both
   names with different values gets `400`.
+- While namespaces are off, the external authorization hook names a
+  namespace as releases with projects did: the resource type `project`,
+  the resource property `project`, and the actions `projects.read` and
+  `projects.write`. While they are on, it sends the new names.
 - MCP tools read a `project` field, a resource URI's `?project=`, and a
   prompt's `project` argument as `namespace`. A tool call whose `project`
   and `namespace` differ is refused; a prompt given both uses `namespace`.
