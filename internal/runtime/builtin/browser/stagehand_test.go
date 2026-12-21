@@ -1770,6 +1770,110 @@ func TestStagehandWaitsForDownloads(t *testing.T) {
 	assert.Equal(t, reportBody, string(data))
 }
 
+// A file behind a download link that the site is slow to answer is saved:
+// the browser tells of such a request only once the answer begins. A click
+// the page handles itself asks for no file, so the wait still ends early.
+func TestStagehandWaitsForSlowDownloadLinks(t *testing.T) {
+	t.Parallel()
+	chrometest.Require(t)
+
+	const answerDelay = 1500 * time.Millisecond
+	for name, tc := range map[string]struct {
+		body string
+		want []string
+	}{
+		"Link": {
+			body: `<a href="/report.csv" download>Download report</a>`,
+			want: []string{"report.csv"},
+		},
+		"ShadowLink": {
+			body: `<div id="host"></div><script>
+				document.getElementById('host').attachShadow({mode: 'open'}).innerHTML = '<a href="/report.csv" download><b>Download report</b></a>';
+			</script>`,
+			want: []string{"report.csv"},
+		},
+		"ScriptedLink": {
+			body: `<a href="#" onclick="const a = document.createElement('a'); a.href = '/report.csv'; a.download = ''; a.click(); return false">Download report</a>`,
+			want: []string{"report.csv"},
+		},
+		"HandledLink": {
+			body: `<a href="/report.csv" download onclick="return false">Download report</a>`,
+			want: []string{},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			mux := http.NewServeMux()
+			mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/html")
+				_, _ = io.WriteString(w, "<!doctype html><html><body>"+tc.body+"</body></html>")
+			})
+			mux.HandleFunc("/report.csv", func(w http.ResponseWriter, _ *http.Request) {
+				time.Sleep(answerDelay)
+				w.Header().Set("Content-Type", "text/csv")
+				w.Header().Set("Content-Disposition", `attachment; filename="report.csv"`)
+				_, _ = io.WriteString(w, reportBody)
+			})
+			server := httptest.NewServer(mux)
+			t.Cleanup(server.Close)
+
+			eng := borrowBrowser(t, borrowOptions{DownloadsDir: t.TempDir(), Generate: reportModel})
+			require.NoError(t, eng.Goto(t.Context(), server.URL, time.Minute))
+			outcome, err := eng.Act(t.Context(), "Click the Download report link", nil, nil, time.Minute)
+			require.NoError(t, err)
+			require.True(t, outcome.Success, outcome.Message)
+
+			// The final wait of a step, as settleDownloads makes it.
+			began := time.Now()
+			names, err := eng.WaitForDownloads(t.Context(), downloadGrace, time.Minute)
+			t.Logf("waited %s", time.Since(began))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, names)
+			if len(tc.want) == 0 {
+				assert.Less(t, time.Since(began), downloadGrace)
+			}
+		})
+	}
+}
+
+// A download one engine saw begin does not hold the wait of the next engine
+// on the same page, as the commands of a browser session take turns.
+func TestStagehandDownloadWaitAfterReattach(t *testing.T) {
+	t.Parallel()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, `<!doctype html><html><body><a href="/report.csv" download>Download report</a></body></html>`)
+	})
+	mux.HandleFunc("/report.csv", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, reportBody)
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	lease := leaseBrowser(t)
+	opts := borrowOptions{DownloadsDir: t.TempDir(), Generate: reportModel}
+	eng := lease.attach(t, opts)
+	require.NoError(t, eng.Goto(t.Context(), server.URL, time.Minute))
+	outcome, err := eng.Act(t.Context(), "Click the Download report link", nil, nil, time.Minute)
+	require.NoError(t, err)
+	require.True(t, outcome.Success, outcome.Message)
+	names, err := eng.WaitForDownloads(t.Context(), downloadGrace, time.Minute)
+	require.NoError(t, err)
+	require.Equal(t, []string{"report.csv"}, names)
+	require.NoError(t, lease.detach(t.Context()))
+
+	eng = lease.attach(t, opts)
+	// An action that starts nothing on the page.
+	eng.(*stagehandEngine).watch(t.Context())
+	began := time.Now()
+	names, err = eng.WaitForDownloads(t.Context(), downloadGrace, time.Minute)
+	require.NoError(t, err)
+	assert.Empty(t, names)
+	assert.Less(t, time.Since(began), downloadGrace)
+}
+
 // A download wait's quiet check asked as the wait ends leaves the browser
 // answering. A page read whose context ends as it is sent closes the
 // browser runtime's connection.
