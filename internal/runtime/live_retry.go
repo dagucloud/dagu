@@ -88,7 +88,7 @@ func (r *Runner) offerLiveRetry(ctx context.Context, plan *Plan, node *Node, que
 	if _, ok := errors.AsType[*exec.ExitError](state.Error); !ok || node.ShouldContinue(ctx) {
 		return
 	}
-	if _, safe := blockedDependents(plan, node, queued); !safe {
+	if _, safe := liveRetryDependents(plan, node, queued); !safe {
 		return
 	}
 	id := uuid.NewString()
@@ -102,14 +102,11 @@ func (r *Runner) offerLiveRetry(ctx context.Context, plan *Plan, node *Node, que
 
 // Walk actual edges, including inferred ones. Restored errors do not have
 // the sentinel identity of a block propagated by this graph.
-func blockedDependents(plan *Plan, target *Node, queued map[*Node]bool) ([]*Node, bool) {
+func liveRetryDependents(plan *Plan, target *Node, queued map[*Node]bool) ([]*Node, bool) {
 	seen := map[int]bool{target.id: true}
 	work := []*Node{target}
-	var blocked []*Node
-	for len(work) > 0 {
-		n := work[0]
-		work = work[1:]
-		for _, id := range plan.Dependents(n.id) {
+	for i := 0; i < len(work); i++ {
+		for _, id := range plan.Dependents(work[i].id) {
 			if seen[id] {
 				continue
 			}
@@ -119,15 +116,14 @@ func blockedDependents(plan *Plan, target *Node, queued map[*Node]bool) ([]*Node
 			if _, ok := queued[child]; ok || !s.StartedAt.IsZero() || s.DoneCount != 0 {
 				return nil, false
 			}
-			if s.Status == ir.NodeAborted && (s.Error == ErrUpstreamFailed || s.Error == ErrUpstreamAborted) {
-				blocked = append(blocked, child)
-			} else if s.Status != ir.NodeNotStarted {
+			blocked := s.Status == ir.NodeAborted && (s.Error == ErrUpstreamFailed || s.Error == ErrUpstreamAborted)
+			if !blocked && s.Status != ir.NodeNotStarted {
 				return nil, false
 			}
 			work = append(work, child)
 		}
 	}
-	return blocked, true
+	return work[1:], true
 }
 
 // The file lock orders each decision against Abort in another process.
@@ -173,7 +169,7 @@ func (r *Runner) acceptLiveRetry(ctx context.Context, plan *Plan, req liveRetryR
 	if node == nil || node.Status() != ir.NodeFailed {
 		return nil, nil
 	}
-	blocked, safe := blockedDependents(plan, node, queued)
+	dependents, safe := liveRetryDependents(plan, node, queued)
 	if !safe {
 		return nil, nil
 	}
@@ -218,9 +214,15 @@ func (r *Runner) acceptLiveRetry(ctx context.Context, plan *Plan, req liveRetryR
 		node.cmdReturned = false
 		node.done.Store(false)
 		node.mu.Unlock()
-		for _, child := range blocked {
-			child.ClearState(child.Step())
+		// A join waiting on another parent can still be NotStarted. It
+		// loses the earlier waiver too, but only blocked nodes need a reset.
+		blocked := dependents[:0]
+		for _, child := range dependents {
 			child.SetBypassPreconditions(false)
+			if child.Status() == ir.NodeAborted {
+				child.ClearState(child.Step())
+				blocked = append(blocked, child)
+			}
 		}
 		return node, blocked
 	}

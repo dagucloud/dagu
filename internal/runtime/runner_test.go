@@ -4817,6 +4817,61 @@ func TestLiveRetryChecks(t *testing.T) {
 	}
 }
 
+func TestLiveRetryJoin(t *testing.T) {
+	if windowsShellTest() {
+		t.Skip("uses POSIX shell file gates")
+	}
+	for _, tc := range []struct {
+		parents []string
+		before  ir.NodeStatus
+	}{
+		{[]string{"C", "B"}, ir.NodeNotStarted},
+		{[]string{"B", "C"}, ir.NodeAborted},
+	} {
+		t.Run(strings.Join(tc.parents, ","), func(t *testing.T) {
+			r := setupRunner(t, withTimeout(10*time.Second), withDAGAutoRetry(0, 0, true))
+			gate := &ir.Condition{Condition: "no", Expected: "yes"}
+			steps := []ir.Step{
+				successStep("A"),
+				newStep("B", withDepends("A"), withScript("echo B >> runs; test -f fixed")),
+				newStep("C", withDepends("A"), withScript("while [ ! -f release ]; do sleep 0.05; done")),
+				newStep("D", withDepends(tc.parents...), withPrecondition(gate), withScript("echo D >> runs")),
+				newStep("E", withDepends("C"), withPrecondition(gate), withScript("echo E >> runs")),
+			}
+			p := r.newPlan(t, steps...)
+			dag := &ir.DAG{Name: "join", Steps: steps, WorkingDir: p.workDir}
+			plan, err := runtime.CreateStepRetryPlanWithOptions(dag, p.Nodes(), "A", runtime.StepRetryPlanOptions{
+				IncludeDownstream: true, BypassPreconditions: true,
+			})
+			require.NoError(t, err)
+			ctx := runtime.NewContext(r.Context, dag, r.cfg.DAGRunID, "")
+			done := make(chan error, 1)
+			go func() { done <- r.runner.Run(ctx, plan, nil) }()
+			var id string
+			require.Eventually(t, func() bool {
+				_, ids := r.runner.LiveNodes(plan)
+				id = ids["B"]
+				return id != "" && plan.GetNodeByName("C").Status() == ir.NodeRunning
+			}, 5*time.Second, 10*time.Millisecond)
+			join := plan.GetNodeByName("D")
+			require.Equal(t, tc.before, join.Status())
+			require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "fixed"), nil, 0600))
+			require.True(t, r.runner.RetryFailedStep(ctx, "B", id))
+			require.Eventually(t, func() bool {
+				return plan.GetNodeByName("B").Status() == ir.NodeSucceeded
+			}, 5*time.Second, 10*time.Millisecond)
+			require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "release"), nil, 0600))
+			require.NoError(t, <-done)
+			require.Equal(t, ir.NodeSkipped, join.Status())
+			// The sibling branch keeps the waiver granted by the retry of A.
+			require.Equal(t, ir.NodeSucceeded, plan.GetNodeByName("E").Status())
+			runs, err := os.ReadFile(filepath.Join(p.workDir, "runs"))
+			require.NoError(t, err)
+			require.Equal(t, "B\nB\nE\n", string(runs))
+		})
+	}
+}
+
 func TestLiveRetryBudget(t *testing.T) {
 	if windowsShellTest() {
 		t.Skip("uses POSIX shell file gates")
