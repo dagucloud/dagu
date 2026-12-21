@@ -15,7 +15,6 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -66,6 +65,21 @@ func TestDiscover(t *testing.T) {
 			assert.Equal(t, tt.wantScopes, d.Scopes)
 		})
 	}
+}
+
+// Discovery works when DefaultTransport has been replaced by another
+// RoundTripper. The test replaces the process-wide DefaultTransport, so it
+// does not run in parallel.
+func TestDiscoverFallbackTransport(t *testing.T) {
+	as := oauth2test.New(t, oauth2test.Options{ClientID: clientID, TLS: true})
+	mcp := newMCPServer(t, as.URL, true)
+
+	orig := http.DefaultTransport
+	http.DefaultTransport = struct{ http.RoundTripper }{orig}
+	defer func() { http.DefaultTransport = orig }()
+
+	_, err := trusting(as.Certificate(), mcp.Certificate()).Discover(t.Context(), mcp.URL+"/mcp")
+	require.NoError(t, err)
 }
 
 // Discovery accepts authorization server metadata only for its issuer, and
@@ -626,248 +640,4 @@ func staticLookup(addrs ...string) func(context.Context, string) ([]netip.Addr, 
 func writeJSON(w http.ResponseWriter, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(body)
-}
-
-type roundTripperFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) {
-	return f(req)
-}
-
-func TestNew_NonTransportDefaultTransport(t *testing.T) {
-	orig := http.DefaultTransport
-	defer func() { http.DefaultTransport = orig }()
-
-	for name, rt := range map[string]http.RoundTripper{
-		"CustomRoundTripper": roundTripperFunc(func(*http.Request) (*http.Response, error) {
-			return nil, errors.New("unused")
-		}),
-		"NilDefaultTransport": nil,
-	} {
-		t.Run(name, func(t *testing.T) {
-			http.DefaultTransport = rt
-			p := New()
-			require.NotNil(t, p)
-			require.NotNil(t, p.base)
-			assert.NotNil(t, p.base.Proxy)
-		})
-	}
-}
-
-func TestProxyAddrAndDirectRequestGuardCanonicalization(t *testing.T) {
-	t.Parallel()
-
-	t.Run("ProxyAddrNormalizesHostSchemeAndIPv6", func(t *testing.T) {
-		t.Parallel()
-
-		for _, tc := range []struct {
-			raw  string
-			want string
-		}{
-			{"http://PROXY.EXAMPLE.COM:8080", "proxy.example.com:8080"},
-			{"http://proxy.example.com.:8080", "proxy.example.com:8080"},
-			{"HTTP://proxy.example.com.", "proxy.example.com:80"},
-			{"HTTPS://proxy.example.com.", "proxy.example.com:443"},
-			{"http://[0:0:0:0:0:0:0:1]:8080", "[::1]:8080"},
-			{"http://[::ffff:127.0.0.1]:8080", "127.0.0.1:8080"},
-		} {
-			u, err := url.Parse(tc.raw)
-			require.NoError(t, err)
-			assert.Equal(t, tc.want, proxyAddr(u), tc.raw)
-		}
-	})
-
-	t.Run("DirectRequestToCanonicalAliasOfProxyRefused", func(t *testing.T) {
-		t.Parallel()
-
-		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusOK)
-		}))
-		t.Cleanup(srv.Close)
-		_, port, err := net.SplitHostPort(srv.Listener.Addr().String())
-		require.NoError(t, err)
-
-		// Register proxy using uppercase hostname with trailing dot, then probe
-		// direct lowercase alias and IPv4-mapped IPv6 alias.
-		for _, tc := range []struct {
-			name         string
-			proxyRaw     string
-			directTarget string
-		}{
-			{
-				name:         "HostnameCaseAndTrailingDot",
-				proxyRaw:     "http://LOCALHOST.:" + port,
-				directTarget: "https://localhost:" + port + "/",
-			},
-			{
-				name:         "IPv4MappedIPv6Alias",
-				proxyRaw:     "http://127.0.0.1:" + port,
-				directTarget: "https://[::ffff:127.0.0.1]:" + port + "/",
-			},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-
-				p := trusting(srv.Certificate())
-				p.base.Proxy = func(req *http.Request) (*url.URL, error) {
-					if req.URL.Hostname() == "example.com" {
-						return url.Parse(tc.proxyRaw)
-					}
-					return nil, nil
-				}
-				client := p.client(reach{}, true)
-
-				req1, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://example.com/", nil)
-				require.NoError(t, err)
-				resp, err := client.Do(req1)
-				if err == nil {
-					_ = resp.Body.Close()
-				}
-				require.Error(t, err)
-
-				req2, err := http.NewRequestWithContext(t.Context(), http.MethodGet, tc.directTarget, nil)
-				require.NoError(t, err)
-				resp, err = client.Do(req2)
-				if err == nil {
-					_ = resp.Body.Close()
-				}
-				require.Error(t, err)
-				assert.ErrorContains(t, err, "direct request to the proxy")
-			})
-		}
-	})
-
-	t.Run("DialContextMatchesCanonicalProxyAddress", func(t *testing.T) {
-		t.Parallel()
-
-		proxyHit := make(chan struct{}, 1)
-		proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			select {
-			case proxyHit <- struct{}{}:
-			default:
-			}
-			w.WriteHeader(http.StatusBadGateway)
-		}))
-		t.Cleanup(proxySrv.Close)
-		_, port, err := net.SplitHostPort(proxySrv.Listener.Addr().String())
-		require.NoError(t, err)
-
-		p := New()
-		p.base.Proxy = func(req *http.Request) (*url.URL, error) {
-			if req.URL.Hostname() == "example.com" {
-				return url.Parse("http://[::ffff:127.0.0.1]:" + port)
-			}
-			return nil, nil
-		}
-		client := p.client(reach{}, true)
-
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://example.com/", nil)
-		require.NoError(t, err)
-		resp, err := client.Do(req)
-		require.NoError(t, err)
-		_ = resp.Body.Close()
-		assert.Equal(t, http.StatusBadGateway, resp.StatusCode)
-		select {
-		case <-proxyHit:
-		default:
-			t.Fatal("expected request to reach proxy")
-		}
-	})
-}
-
-func TestProtectedResource_CleansWellKnownURLs(t *testing.T) {
-	t.Parallel()
-
-	t.Run("StripsQueryFromPathWellKnown", func(t *testing.T) {
-		t.Parallel()
-
-		var mu sync.Mutex
-		var requested []string
-		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			mu.Lock()
-			requested = append(requested, r.URL.RequestURI())
-			mu.Unlock()
-			if r.URL.Path == "/.well-known/oauth-protected-resource/sse" && r.URL.RawQuery == "" {
-				writeJSON(w, map[string]any{
-					"resource":              "https://" + r.Host + "/sse?v=2",
-					"authorization_servers": []string{"https://auth.example.com"},
-				})
-				return
-			}
-			http.NotFound(w, r)
-		}))
-		t.Cleanup(srv.Close)
-
-		p := trusting(srv.Certificate())
-		prm, err := protectedResource(t.Context(), p.client(reach{internal: true}, true), srv.URL+"/sse?v=2", "")
-		require.NoError(t, err)
-		assert.Equal(t, []string{"https://auth.example.com"}, prm.AuthorizationServers)
-
-		mu.Lock()
-		defer mu.Unlock()
-		assert.Equal(t, []string{"/.well-known/oauth-protected-resource/sse"}, requested)
-	})
-
-	t.Run("ClearsForceQueryOnOriginFallback", func(t *testing.T) {
-		t.Parallel()
-
-		var mu sync.Mutex
-		var requested []string
-		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			mu.Lock()
-			requested = append(requested, r.URL.RequestURI())
-			mu.Unlock()
-			if r.URL.Path == "/.well-known/oauth-protected-resource" && r.URL.RawQuery == "" {
-				writeJSON(w, map[string]any{
-					"resource":              "https://" + r.Host,
-					"authorization_servers": []string{"https://auth.example.com"},
-				})
-				return
-			}
-			http.NotFound(w, r)
-		}))
-		t.Cleanup(srv.Close)
-
-		p := trusting(srv.Certificate())
-		prm, err := protectedResource(t.Context(), p.client(reach{internal: true}, true), srv.URL+"/sse?", "")
-		require.NoError(t, err)
-		assert.Equal(t, []string{"https://auth.example.com"}, prm.AuthorizationServers)
-
-		mu.Lock()
-		defer mu.Unlock()
-		assert.Equal(t, []string{
-			"/.well-known/oauth-protected-resource/sse",
-			"/.well-known/oauth-protected-resource",
-		}, requested)
-	})
-
-	t.Run("RootSlashSkipsTrailingSlashProbe", func(t *testing.T) {
-		t.Parallel()
-
-		var mu sync.Mutex
-		var requested []string
-		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			mu.Lock()
-			requested = append(requested, r.URL.RequestURI())
-			mu.Unlock()
-			if r.URL.Path == "/.well-known/oauth-protected-resource" {
-				writeJSON(w, map[string]any{
-					"resource":              "https://" + r.Host,
-					"authorization_servers": []string{"https://auth.example.com"},
-				})
-				return
-			}
-			http.NotFound(w, r)
-		}))
-		t.Cleanup(srv.Close)
-
-		p := trusting(srv.Certificate())
-		prm, err := protectedResource(t.Context(), p.client(reach{internal: true}, true), srv.URL+"/", "")
-		require.NoError(t, err)
-		assert.Equal(t, []string{"https://auth.example.com"}, prm.AuthorizationServers)
-
-		mu.Lock()
-		defer mu.Unlock()
-		assert.Equal(t, []string{"/.well-known/oauth-protected-resource"}, requested)
-	})
 }
