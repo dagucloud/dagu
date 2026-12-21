@@ -68,11 +68,11 @@ type namespaceAPIs struct {
 
 // forget drops the API of p, so the next lookup builds it again on p's
 // current settings.
-func (p *namespaceAPIs) forget(proj namespace.Namespace) {
+func (p *namespaceAPIs) forget(ns namespace.Namespace) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	delete(p.apis, namespaceAPIKey{id: proj.ID})
-	p.forgets[proj.ID]++
+	delete(p.apis, namespaceAPIKey{id: ns.ID})
+	p.forgets[ns.ID]++
 }
 
 // connectionsChanged tells the default namespace's API, and each namespace's
@@ -102,22 +102,22 @@ type namespaceAPI struct {
 
 // get returns the API of p, and false while the cache holds no stores of
 // p.
-func (p *namespaceAPIs) get(proj namespace.Namespace) (*apiv1.API, bool) {
-	if isDefaultNamespace(proj) {
+func (p *namespaceAPIs) get(ns namespace.Namespace) (*apiv1.API, bool) {
+	if isDefaultNamespace(ns) {
 		return p.root(), true
 	}
-	return p.lookup(proj, false)
+	return p.lookup(ns, false)
 }
 
 // library returns the API of the library DAGs that run in p, and false
 // while the cache holds no stores of p.
-func (p *namespaceAPIs) library(proj namespace.Namespace) (*apiv1.API, bool) {
-	return p.lookup(proj, true)
+func (p *namespaceAPIs) library(ns namespace.Namespace) (*apiv1.API, bool) {
+	return p.lookup(ns, true)
 }
 
-func (p *namespaceAPIs) lookup(proj namespace.Namespace, library bool) (*apiv1.API, bool) {
-	key := namespaceAPIKey{id: proj.ID, library: library}
-	stores, ok := p.open(proj)
+func (p *namespaceAPIs) lookup(ns namespace.Namespace, library bool) (*apiv1.API, bool) {
+	key := namespaceAPIKey{id: ns.ID, library: library}
+	stores, ok := p.open(ns)
 	if !ok {
 		return nil, false
 	}
@@ -125,35 +125,35 @@ func (p *namespaceAPIs) lookup(proj namespace.Namespace, library bool) (*apiv1.A
 		return api, true
 	}
 	p.mu.Lock()
-	forgets := p.forgets[proj.ID]
+	forgets := p.forgets[ns.ID]
 	p.mu.Unlock()
 	// The key names the stores and the forgets too, so a lookup never
 	// joins a build on stores that the cache has since replaced, or on
 	// settings that a save has since replaced.
-	build := fmt.Sprintf("%s\x00%t\x00%p\x00%d", proj.ID, library, stores, forgets)
+	build := fmt.Sprintf("%s\x00%t\x00%p\x00%d", ns.ID, library, stores, forgets)
 	built, err, _ := p.builds.Do(build, func() (any, error) {
 		if api, ok := p.kept(key, stores, true); ok {
 			return api, nil
 		}
-		api, err := p.build(proj, stores, library)
+		api, err := p.build(ns, stores, library)
 		if err != nil {
 			return nil, err
 		}
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		// The cache may have released the stores while the API was built.
-		if current, ok := p.open(proj); !ok || current != stores {
+		if current, ok := p.open(ns); !ok || current != stores {
 			return (*apiv1.API)(nil), nil
 		}
 		// A save during the build leaves it to serve this lookup alone.
-		if p.forgets[proj.ID] != forgets {
+		if p.forgets[ns.ID] != forgets {
 			return api, nil
 		}
-		p.apis[key] = namespaceAPI{namespace: proj, stores: stores, api: api}
+		p.apis[key] = namespaceAPI{namespace: ns, stores: stores, api: api}
 		return api, nil
 	})
 	if err != nil {
-		logger.Warn(p.ctx, "Failed to open the API of a project", tag.Name(proj.Name), tag.Error(err))
+		logger.Warn(p.ctx, "Failed to open the API of a project", tag.Name(ns.Name), tag.Error(err))
 		return nil, false
 	}
 	api, _ := built.(*apiv1.API)
@@ -161,11 +161,11 @@ func (p *namespaceAPIs) lookup(proj namespace.Namespace, library bool) (*apiv1.A
 }
 
 // open returns the stores that the cache holds for p.
-func (p *namespaceAPIs) open(proj namespace.Namespace) (*persisfile.NamespaceStores, bool) {
-	if isDefaultNamespace(proj) {
+func (p *namespaceAPIs) open(ns namespace.Namespace) (*persisfile.NamespaceStores, bool) {
+	if isDefaultNamespace(ns) {
 		return p.stores.Default(), true
 	}
-	return p.stores.Get(proj.ID)
+	return p.stores.Get(ns.ID)
 }
 
 // kept returns the API kept for key when it was built on stores. With
@@ -209,11 +209,11 @@ func isDefaultNamespace(p namespace.Namespace) bool {
 
 // dags returns the DAG store of p, and false while the cache holds no
 // stores of p.
-func (p *namespaceAPIs) dags(proj namespace.Namespace) (*persis.DAGRepository, bool) {
-	if isDefaultNamespace(proj) {
+func (p *namespaceAPIs) dags(ns namespace.Namespace) (*persis.DAGRepository, bool) {
+	if isDefaultNamespace(ns) {
 		return p.stores.Default().DAGRepository, true
 	}
-	stores, ok := p.stores.Get(proj.ID)
+	stores, ok := p.stores.Get(ns.ID)
 	if !ok {
 		return nil, false
 	}

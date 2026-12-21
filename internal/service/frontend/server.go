@@ -1057,12 +1057,12 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		// A namespace's API takes the read-only mode of its git sync when
 		// built, so a save of its settings builds it again.
 		namespaceGitSyncs.onSave = apis.forget
-		namespaceGitSyncs.onRelease = func(ctx context.Context, proj namespace.Namespace, removed []string) {
+		namespaceGitSyncs.onRelease = func(ctx context.Context, ns namespace.Namespace, removed []string) {
 			for _, itemID := range removed {
 				srv.apiV1.LogAudit(ctx, audit.CategoryGitSync, "sync_handoff_remove", map[string]any{
 					"item_id": itemID,
 					"from":    namespace.DefaultName,
-					"to":      proj.Name,
+					"to":      ns.Name,
 				})
 			}
 		}

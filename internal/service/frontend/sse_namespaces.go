@@ -369,27 +369,27 @@ func (p *namespaceStreams) watch(id string, end func(error)) func() {
 		}
 		p.mu.Unlock()
 	}
-	proj, ok := p.namespace(id)
+	ns, ok := p.namespace(id)
 	stores, open := p.stores.Get(id)
 	if !ok || !open {
 		forget()
 		// end must not run before watch returns.
-		go end(p.closedError(id, proj, ok))
+		go end(p.closedError(id, ns, ok))
 		return nil
 	}
 	p.mu.Lock()
-	watch.namespace = proj
+	watch.namespace = ns
 	p.mu.Unlock()
 
 	srv := p.srv
 	ctx, cancel := context.WithCancel(srv.sseMultiplexer.Context())
-	stream, runEvents, err := p.openSources(ctx, proj, stores)
+	stream, runEvents, err := p.openSources(ctx, ns, stores)
 	if err != nil {
 		cancel()
 		forget()
 		// A topic that file changes or run events wake would never read
 		// again, so each topic ends with the reason rather than go stale.
-		go end(fmt.Errorf("live updates of project %q stopped: %v; see the server log, then reopen the stream", proj.Name, err))
+		go end(fmt.Errorf("live updates of project %q stopped: %v; see the server log, then reopen the stream", ns.Name, err))
 		return nil
 	}
 	var wg sync.WaitGroup
@@ -404,7 +404,7 @@ func (p *namespaceStreams) watch(id string, end func(error)) func() {
 	}
 	stopRunEvents := func() {}
 	if runEvents != nil {
-		stopRunEvents = p.startRunEventWakes(ctx, proj, stores, runEvents)
+		stopRunEvents = p.startRunEventWakes(ctx, ns, stores, runEvents)
 	}
 	watch.stop = func() {
 		cancel()
@@ -481,9 +481,9 @@ func (p *namespaceStreams) inPlaceScopes() []string {
 	return scopes
 }
 
-// openAppStream opens the stream of the file changes of proj, or returns nil
+// openAppStream opens the stream of the file changes of ns, or returns nil
 // when the server watches no files.
-func (p *namespaceStreams) openAppStream(ctx context.Context, proj namespace.Namespace, stores *persisfile.NamespaceStores) (*sse.AppStreamService, error) {
+func (p *namespaceStreams) openAppStream(ctx context.Context, ns namespace.Namespace, stores *persisfile.NamespaceStores) (*sse.AppStreamService, error) {
 	if p.srv.appStream == nil {
 		return nil, nil
 	}
@@ -492,25 +492,25 @@ func (p *namespaceStreams) openAppStream(ctx context.Context, proj namespace.Nam
 	paths.BaseConfig, _ = stores.BaseConfig()
 	paths.WikiDir = ""
 	if p.wikiDir != nil {
-		dir, err := p.wikiDir(ctx, proj)
+		dir, err := p.wikiDir(ctx, ns)
 		if err != nil {
-			logger.Warn(ctx, "Failed to find a project's wiki directory for live updates", tag.Name(proj.Name), tag.Error(err))
+			logger.Warn(ctx, "Failed to find a project's wiki directory for live updates", tag.Name(ns.Name), tag.Error(err))
 		}
 		paths.WikiDir = dir
 	}
 	stream, err := p.srv.appStream.ForNamespace(sse.AppStreamConfig{Paths: paths, Namespace: stores.Paths})
 	if err != nil {
-		logger.Warn(ctx, "Failed to watch a project's files for live updates", tag.Name(proj.Name), tag.Error(err))
+		logger.Warn(ctx, "Failed to watch a project's files for live updates", tag.Name(ns.Name), tag.Error(err))
 		return nil, err
 	}
 	return stream, nil
 }
 
-// openSources opens the stream of the file changes of proj and the reader
+// openSources opens the stream of the file changes of ns and the reader
 // of its run events. Each is nil while the server watches no files or
 // records no events. The error says which cannot be read.
-func (p *namespaceStreams) openSources(ctx context.Context, proj namespace.Namespace, stores *persisfile.NamespaceStores) (*sse.AppStreamService, *fileeventstore.Store, error) {
-	stream, err := p.openAppStream(ctx, proj, stores)
+func (p *namespaceStreams) openSources(ctx context.Context, ns namespace.Namespace, stores *persisfile.NamespaceStores) (*sse.AppStreamService, *fileeventstore.Store, error) {
+	stream, err := p.openAppStream(ctx, ns, stores)
 	if err != nil {
 		return nil, nil, fmt.Errorf("its files cannot be watched (%v)", err)
 	}
@@ -519,7 +519,7 @@ func (p *namespaceStreams) openSources(ctx context.Context, proj namespace.Names
 	}
 	events, err := fileeventstore.New(stores.Paths.EventStoreDir)
 	if err != nil {
-		logger.Warn(ctx, "Failed to read a project's run events for live updates", tag.Name(proj.Name), tag.Error(err))
+		logger.Warn(ctx, "Failed to read a project's run events for live updates", tag.Name(ns.Name), tag.Error(err))
 		if stream != nil {
 			stream.Shutdown()
 		}
@@ -528,20 +528,20 @@ func (p *namespaceStreams) openSources(ctx context.Context, proj namespace.Names
 	return stream, events, nil
 }
 
-// startRunEventWakes wakes the topics of proj that its run events reach, and
+// startRunEventWakes wakes the topics of ns that its run events reach, and
 // tells the namespace's API of the runs they change, until ctx ends. The
 // returned stop, called once ctx ended, tells the API that the events are no
 // longer read: the next watch reads only the events after its start.
-func (p *namespaceStreams) startRunEventWakes(ctx context.Context, proj namespace.Namespace, stores *persisfile.NamespaceStores, events *fileeventstore.Store) (stop func()) {
+func (p *namespaceStreams) startRunEventWakes(ctx context.Context, ns namespace.Namespace, stores *persisfile.NamespaceStores, events *fileeventstore.Store) (stop func()) {
 	var changed sse.DAGRunsChanged
 	stop = func() {}
-	if api, ok := p.srv.namespaceAPIs.get(proj); ok {
+	if api, ok := p.srv.namespaceAPIs.get(ns); ok {
 		feed := &runEventFeed{api: api}
 		changed, stop = feed.changed, feed.stop
 	}
 	// The namespace's connection events, which its store records while
 	// namespaces are on, change what the badge counts.
-	sse.StartDAGRunEventInvalidation(ctx, proj.ID, eventstore.New(events), p.srv.sseMultiplexer,
+	sse.StartDAGRunEventInvalidation(ctx, ns.ID, eventstore.New(events), p.srv.sseMultiplexer,
 		stores.DAGRepository.SavedServiceDAGNames, changed, p.srv.connectionsChanged, slog.Default(), time.Second)
 	return stop
 }
@@ -587,28 +587,28 @@ func (p *namespaceStreams) changed(namespaces []namespace.Namespace) {
 		// The cache records the namespace released once this returns, so the
 		// watch stops using its stores and directories first.
 		watch.halt()
-		proj, registered := findNamespace(namespaces, id)
+		ns, registered := findNamespace(namespaces, id)
 		if !registered {
 			// A deleted namespace leaves the registry; its name is the one
 			// the watch knew.
 			p.mu.Lock()
-			proj = watch.namespace
+			ns = watch.namespace
 			p.mu.Unlock()
 		}
 		// Ending the topics waits for their fetches, so they end apart from
 		// the cache's call.
-		go watch.end(p.closedError(id, proj, registered))
+		go watch.end(p.closedError(id, ns, registered))
 	}
 }
 
 // closedError is the error that closes the topics of a namespace whose stores
 // are not open, in the words the API answers a request with.
-func (p *namespaceStreams) closedError(id string, proj namespace.Namespace, registered bool) error {
-	name := proj.Name
+func (p *namespaceStreams) closedError(id string, ns namespace.Namespace, registered bool) error {
+	name := ns.Name
 	if name == "" {
 		name = id
 	}
-	if !registered || proj.Deleting {
+	if !registered || ns.Deleting {
 		return fmt.Errorf("project %q not found", name)
 	}
 	return fmt.Errorf("project %q is unavailable: its stores are not open yet; retry in a few seconds, and see the server log if this persists", name)
@@ -621,9 +621,9 @@ func (p *namespaceStreams) namespace(id string) (namespace.Namespace, bool) {
 }
 
 func findNamespace(namespaces []namespace.Namespace, id string) (namespace.Namespace, bool) {
-	for _, proj := range namespaces {
-		if strings.EqualFold(proj.ID, id) {
-			return proj, true
+	for _, ns := range namespaces {
+		if strings.EqualFold(ns.ID, id) {
+			return ns, true
 		}
 	}
 	return namespace.Namespace{}, false
