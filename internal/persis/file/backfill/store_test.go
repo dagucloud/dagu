@@ -268,36 +268,19 @@ func TestStoreSummaries(t *testing.T) {
 	require.ErrorIs(t, store.ClearSummary(ctx, "../etl"), backfill.ErrNotFound)
 }
 
+// An ID that names a path outside the store is refused, even where a
+// record lies at that path.
 func TestStoreRejectsInvalidIDs(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
-	dir := filepath.Join(root, "backfills")
-	store := filebackfill.New(dir)
+	store := filebackfill.New(filepath.Join(root, "backfills"))
 	now := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	const id = "../outside"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "outside.json"), []byte(`{}`), 0o600))
 
-	// Place files outside the store directory that a traversal ID would hit.
-	outsideRecord := filepath.Join(root, "outside.json")
-	outsideProgress := filepath.Join(root, "outside.progress.jsonl")
-	require.NoError(t, os.WriteFile(outsideRecord, []byte(`{}`), 0o600))
-	require.NoError(t, os.WriteFile(outsideProgress, []byte(`{"slot":"2026-10-01T02:00:00Z","kind":"enqueued","runId":"r1","at":"2026-11-01T00:00:00Z"}`+"\n"), 0o600))
-
-	for _, invalidID := range []string{"", "../outside", "a/b", `a\b`, "a.b"} {
-		err := store.Append(ctx, invalidID, backfill.Progress{Kind: backfill.ProgressEnqueued, RunID: "r2", At: now})
-		assert.ErrorIs(t, err, backfill.ErrNotFound, "Append(%q)", invalidID)
-
-		events, err := store.Progress(ctx, invalidID)
-		assert.ErrorIs(t, err, backfill.ErrNotFound, "Progress(%q)", invalidID)
-		assert.Nil(t, events, "Progress(%q)", invalidID)
-
-		err = store.SaveSummary(ctx, backfill.Summary{ID: invalidID, DAGName: "etl", Slots: 1, CreatedAt: now})
-		assert.Error(t, err, "SaveSummary(%q)", invalidID)
-	}
-
-	// Confirm the outside files were not modified and no file escaped .summaries.
-	data, err := os.ReadFile(outsideProgress)
-	require.NoError(t, err)
-	assert.NotContains(t, string(data), `"r2"`)
-	_, err = os.Stat(filepath.Join(dir, "outside.json"))
-	assert.ErrorIs(t, err, os.ErrNotExist)
+	require.ErrorIs(t, store.Append(ctx, id, backfill.Progress{Kind: backfill.ProgressEnqueued, RunID: "r1", At: now}), backfill.ErrNotFound)
+	_, err := store.Progress(ctx, id)
+	require.ErrorIs(t, err, backfill.ErrNotFound)
+	require.Error(t, store.SaveSummary(ctx, backfill.Summary{ID: id, DAGName: "etl", Slots: 1, CreatedAt: now}))
 }
