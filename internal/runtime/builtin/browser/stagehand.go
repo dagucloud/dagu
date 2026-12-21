@@ -1590,11 +1590,32 @@ func (e *stagehandEngine) Handle() browserHandle {
 	return e.handle
 }
 
+// A navigation replaces the watched document. Start observing its
+// replacement before trusting any quiet period on the new page.
+func (e *stagehandEngine) downloadPageQuiet(ctx context.Context) bool {
+	if e.loads == nil || e.loads.Loading() || len(e.heldWindows()) != 0 {
+		return false
+	}
+	page, err := e.page(ctx)
+	if err != nil {
+		return false
+	}
+	quiet, err := page.Evaluate(ctx, quietExpression)
+	if err != nil {
+		return false
+	}
+	if string(quiet) == "null" {
+		_, _ = page.Evaluate(ctx, watchExpression)
+		return false
+	}
+	return string(quiet) == "true" && e.loads.Sync(ctx) == nil && !e.loads.Loading()
+}
+
 func (e *stagehandEngine) WaitForDownloads(ctx context.Context, grace, timeout time.Duration) ([]string, error) {
 	if e.downloads == nil {
 		return nil, nil
 	}
-	downloads, err := e.downloads.Wait(ctx, grace, timeout)
+	downloads, err := e.downloads.WaitUntilQuiet(ctx, grace, timeout, e.downloadPageQuiet)
 	names := make([]string, 0, len(downloads))
 	for _, download := range downloads {
 		names = append(names, download.Name)

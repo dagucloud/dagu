@@ -141,3 +141,34 @@ func TestDownloadWatcherAwaitsADownloadToBegin(t *testing.T) {
 	defer cancel()
 	assert.ErrorIs(t, watcher.AwaitBegun(ctx, 1), context.DeadlineExceeded)
 }
+
+func TestDownloadGrace(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	watcher, err := browserhost.WatchDownloads(ctx, serveDownloads(t, nil), t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = watcher.Close() })
+	checks := 0
+	_, err = watcher.WaitUntilQuiet(ctx, time.Minute, time.Minute, func(context.Context) bool {
+		checks++
+		return checks == 2
+	})
+	require.NoError(t, err)
+	require.Equal(t, 2, checks)
+}
+
+func TestDownloadBeginsDuringQuietCheck(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	watcher, err := browserhost.WatchDownloads(ctx, serveDownloads(t, []downloadEvent{
+		begin("one", "report.pdf"), progress("one", "canceled"),
+	}), t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = watcher.Close() })
+	_, err = watcher.WaitUntilQuiet(ctx, time.Minute, time.Minute, func(context.Context) bool {
+		return watcher.AwaitBegun(ctx, 0) == nil
+	})
+	require.ErrorContains(t, err, "report.pdf")
+}
