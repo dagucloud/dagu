@@ -25,7 +25,7 @@ func StepMessages(
 	node *ir.Node,
 	attempt dagrun.Attempt,
 ) ([]ir.LLMMessage, error) {
-	if !node.Step.TalksWithPerson() || node.Step.ExecutorConfig.Type == ir.ExecutorTypeChat {
+	if !node.Step.HoldsConversation() || node.Step.ExecutorConfig.Type == ir.ExecutorTypeChat {
 		return attempt.ReadStepMessages(ctx, node.Step.Name)
 	}
 	runConversations, err := conversations.Of(dagrun.AttemptDir(attempt))

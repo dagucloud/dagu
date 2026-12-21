@@ -389,10 +389,15 @@ func (s Step) HasDeclaredOutputs() bool {
 	return len(s.Outputs) > 0
 }
 
-// TalksWithPerson reports whether the step holds a conversation that a
-// person takes part in between its turns: a chat step or a step with
-// ask_user.
+// TalksWithPerson reports whether the step can wait for a person between
+// its turns: a chat step or a step with ask_user.
 func (s Step) TalksWithPerson() bool {
+	return s.Chat || s.AskUser
+}
+
+// HoldsConversation reports whether Dagu keeps the conversation of the step
+// across its turns, which runs it on the server's host.
+func (s Step) HoldsConversation() bool {
 	return s.Chat || s.AskUser
 }
 

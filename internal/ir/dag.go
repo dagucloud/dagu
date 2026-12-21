@@ -558,10 +558,10 @@ func (d *DAG) HasApprovalSteps() bool {
 	return false
 }
 
-// HasChatSteps reports whether any step of the DAG talks with a person
-// between its turns: a chat step or a step with ask_user.
+// HasChatSteps reports whether Dagu keeps the conversation of any step of
+// the DAG, which runs the DAG on the server's host.
 func (d *DAG) HasChatSteps() bool {
-	return slices.ContainsFunc(d.Steps, Step.TalksWithPerson)
+	return slices.ContainsFunc(d.Steps, Step.HoldsConversation)
 }
 
 // ErrWorkerSelectorApproval is returned when a worker selector is set on a DAG

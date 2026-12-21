@@ -169,7 +169,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !a.step.TalksWithPerson() || a.chatMessage == nil {
+	if !a.step.HoldsConversation() || a.chatMessage == nil {
 		// A message goes as written. The first turn of its conversation
 		// holds the list of the skills.
 		prompt = withSkills
@@ -236,9 +236,9 @@ func (a *agentHarness) resolveText(ctx context.Context, secrets []string) (promp
 		return "", "", fmt.Errorf("agent.run: resolve the prompt: %w", err)
 	}
 	switch {
-	case a.step.TalksWithPerson() && a.chatMessage != nil:
+	case a.step.HoldsConversation() && a.chatMessage != nil:
 		prompt = a.chatMessage.Content
-	case a.step.TalksWithPerson():
+	case a.step.HoldsConversation():
 		prompt = a.withPushBack(prompt)
 	}
 	if system, err = runtime.ResolveString(ctx, run.System, cmnvalue.WorkflowField("system")); err != nil {

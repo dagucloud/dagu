@@ -353,7 +353,7 @@ func (e *harnessExecutor) pushBackPrompt() string {
 
 // withPushBack returns prompt with the context of the push-back of the
 // step, when it has one. The context names the stdout log of the earlier
-// run, except in a step that talks with a person, whose conversation holds
+// run, except in a step whose conversation Dagu keeps, which holds
 // that run.
 func (e *harnessExecutor) withPushBack(prompt string) string {
 	if e.pushBackIteration == 0 {
@@ -364,7 +364,7 @@ func (e *harnessExecutor) withPushBack(prompt string) string {
 	sb.WriteString(prompt)
 	sb.WriteString("\n\n## Push-back Context\n\n")
 	fmt.Fprintf(&sb, "Push-back iteration: %d\n", e.pushBackIteration)
-	if e.pushBackPreviousStdout != "" && !e.step.TalksWithPerson() {
+	if e.pushBackPreviousStdout != "" && !e.step.HoldsConversation() {
 		fmt.Fprintf(&sb, "Previous stdout log: %s\n", e.pushBackPreviousStdout)
 	}
 
