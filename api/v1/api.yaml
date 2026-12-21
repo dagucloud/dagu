@@ -26451,6 +26451,20 @@ components:
         - namespace
         - role
 
+    LegacyNamespaceGrant:
+      type: object
+      deprecated: true
+      description: "A namespace grant as releases with projects named it."
+      properties:
+        project:
+          type: string
+          description: "Namespace name"
+        role:
+          $ref: "#/components/schemas/UserRole"
+      required:
+        - project
+        - role
+
     NamespaceGrants:
       type: array
       description: "Roles in single namespaces, read and written only while namespaces are on. A user or key whose workspaceAccess has all=false and no grants has no role outside these grants."
@@ -26796,6 +26810,12 @@ components:
           $ref: "#/components/schemas/WorkspaceAccess"
         namespaceGrants:
           $ref: "#/components/schemas/NamespaceGrants"
+        projectGrants:
+          type: array
+          deprecated: true
+          description: "namespaceGrants under its name in releases with projects. A request that gives both must give the same grants."
+          items:
+            $ref: "#/components/schemas/LegacyNamespaceGrant"
       required:
         - username
         - password
@@ -26816,6 +26836,12 @@ components:
           $ref: "#/components/schemas/WorkspaceAccess"
         namespaceGrants:
           $ref: "#/components/schemas/NamespaceGrants"
+        projectGrants:
+          type: array
+          deprecated: true
+          description: "namespaceGrants under its name in releases with projects. A request that gives both must give the same grants."
+          items:
+            $ref: "#/components/schemas/LegacyNamespaceGrant"
         isDisabled:
           type: boolean
           description: "Whether to disable the user account"
@@ -27035,6 +27061,12 @@ components:
           $ref: "#/components/schemas/WorkspaceAccess"
         namespaceGrants:
           $ref: "#/components/schemas/NamespaceGrants"
+        projectGrants:
+          type: array
+          deprecated: true
+          description: "namespaceGrants under its name in releases with projects. A request that gives both must give the same grants."
+          items:
+            $ref: "#/components/schemas/LegacyNamespaceGrant"
         allowedSurfaces:
           type: array
           minItems: 1
@@ -27095,6 +27127,12 @@ components:
           $ref: "#/components/schemas/WorkspaceAccess"
         namespaceGrants:
           $ref: "#/components/schemas/NamespaceGrants"
+        projectGrants:
+          type: array
+          deprecated: true
+          description: "namespaceGrants under its name in releases with projects. A request that gives both must give the same grants."
+          items:
+            $ref: "#/components/schemas/LegacyNamespaceGrant"
         allowedSurfaces:
           type: array
           minItems: 1
@@ -27231,6 +27269,12 @@ components:
           $ref: "#/components/schemas/WorkspaceAccess"
         namespaceGrants:
           $ref: "#/components/schemas/NamespaceGrants"
+        projectGrants:
+          type: array
+          deprecated: true
+          description: "namespaceGrants under its name in releases with projects. A request that gives both must give the same grants."
+          items:
+            $ref: "#/components/schemas/LegacyNamespaceGrant"
       required:
         - name
         - role
@@ -27252,6 +27296,12 @@ components:
           $ref: "#/components/schemas/WorkspaceAccess"
         namespaceGrants:
           $ref: "#/components/schemas/NamespaceGrants"
+        projectGrants:
+          type: array
+          deprecated: true
+          description: "namespaceGrants under its name in releases with projects. A request that gives both must give the same grants."
+          items:
+            $ref: "#/components/schemas/LegacyNamespaceGrant"
         disabled:
           type: boolean
           description: "True stops every key of the account; false restores them"

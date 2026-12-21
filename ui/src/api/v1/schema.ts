@@ -10945,6 +10945,15 @@ export interface components {
             namespace: string;
             role: components["schemas"]["UserRole"];
         };
+        /**
+         * @deprecated
+         * @description A namespace grant as releases with projects named it.
+         */
+        LegacyNamespaceGrant: {
+            /** @description Namespace name */
+            project: string;
+            role: components["schemas"]["UserRole"];
+        };
         /** @description Roles in single namespaces, read and written only while namespaces are on. A user or key whose workspaceAccess has all=false and no grants has no role outside these grants. */
         NamespaceGrants: components["schemas"]["NamespaceGrant"][];
         /** @description Request body for initial admin account setup */
@@ -11141,6 +11150,11 @@ export interface components {
             role: components["schemas"]["UserRole"];
             workspaceAccess?: components["schemas"]["WorkspaceAccess"];
             namespaceGrants?: components["schemas"]["NamespaceGrants"];
+            /**
+             * @deprecated
+             * @description namespaceGrants under its name in releases with projects. A request that gives both must give the same grants.
+             */
+            projectGrants?: components["schemas"]["LegacyNamespaceGrant"][];
         };
         /** @description Request body for updating a user */
         UpdateUserRequest: {
@@ -11149,6 +11163,11 @@ export interface components {
             role?: components["schemas"]["UserRole"];
             workspaceAccess?: components["schemas"]["WorkspaceAccess"];
             namespaceGrants?: components["schemas"]["NamespaceGrants"];
+            /**
+             * @deprecated
+             * @description namespaceGrants under its name in releases with projects. A request that gives both must give the same grants.
+             */
+            projectGrants?: components["schemas"]["LegacyNamespaceGrant"][];
             /** @description Whether to disable the user account */
             isDisabled?: boolean;
         };
@@ -11269,6 +11288,11 @@ export interface components {
             role: components["schemas"]["UserRole"];
             workspaceAccess?: components["schemas"]["WorkspaceAccess"];
             namespaceGrants?: components["schemas"]["NamespaceGrants"];
+            /**
+             * @deprecated
+             * @description namespaceGrants under its name in releases with projects. A request that gives both must give the same grants.
+             */
+            projectGrants?: components["schemas"]["LegacyNamespaceGrant"][];
             /** @description Interfaces where this API key may be accepted */
             allowedSurfaces: CreateAPIKeyRequestAllowedSurfaces[];
             /**
@@ -11301,6 +11325,11 @@ export interface components {
             role?: components["schemas"]["UserRole"];
             workspaceAccess?: components["schemas"]["WorkspaceAccess"];
             namespaceGrants?: components["schemas"]["NamespaceGrants"];
+            /**
+             * @deprecated
+             * @description namespaceGrants under its name in releases with projects. A request that gives both must give the same grants.
+             */
+            projectGrants?: components["schemas"]["LegacyNamespaceGrant"][];
             /** @description Interfaces where this API key may be accepted */
             allowedSurfaces?: UpdateAPIKeyRequestAllowedSurfaces[];
             /**
@@ -11380,6 +11409,11 @@ export interface components {
             role: components["schemas"]["UserRole"];
             workspaceAccess?: components["schemas"]["WorkspaceAccess"];
             namespaceGrants?: components["schemas"]["NamespaceGrants"];
+            /**
+             * @deprecated
+             * @description namespaceGrants under its name in releases with projects. A request that gives both must give the same grants.
+             */
+            projectGrants?: components["schemas"]["LegacyNamespaceGrant"][];
         };
         /** @description Update service account request. Fields left out stay as they are. */
         UpdateServiceAccountRequest: {
@@ -11390,6 +11424,11 @@ export interface components {
             role?: components["schemas"]["UserRole"];
             workspaceAccess?: components["schemas"]["WorkspaceAccess"];
             namespaceGrants?: components["schemas"]["NamespaceGrants"];
+            /**
+             * @deprecated
+             * @description namespaceGrants under its name in releases with projects. A request that gives both must give the same grants.
+             */
+            projectGrants?: components["schemas"]["LegacyNamespaceGrant"][];
             /** @description True stops every key of the account; false restores them */
             disabled?: boolean;
         };

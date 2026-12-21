@@ -166,6 +166,9 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 			HTTPStatus: http.StatusBadRequest,
 		}
 	}
+	if err := readLegacyGrants(request.Body.ProjectGrants, &request.Body.NamespaceGrants); err != nil {
+		return nil, err
+	}
 	if err := a.requireLicensedAccess(&request.Body.Role, request.Body.WorkspaceAccess, request.Body.NamespaceGrants); err != nil {
 		return nil, err
 	}
@@ -299,6 +302,9 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 			Message:    "Invalid request body",
 			HTTPStatus: http.StatusBadRequest,
 		}
+	}
+	if err := readLegacyGrants(request.Body.ProjectGrants, &request.Body.NamespaceGrants); err != nil {
+		return nil, err
 	}
 	if err := a.requireLicensedAccess(request.Body.Role, request.Body.WorkspaceAccess, request.Body.NamespaceGrants); err != nil {
 		return nil, err

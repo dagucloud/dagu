@@ -288,6 +288,34 @@ func TestAPIKeys_NamespaceRolesBelowManagerNeedAdmin(t *testing.T) {
 		Send(t)
 }
 
+// Clients of releases with projects send grants as projectGrants. A key's
+// grants change by them, and a request that also gives namespaceGrants must
+// give the same grants.
+func TestAPIKeys_ProjectGrants(t *testing.T) {
+	t.Parallel()
+	server := setupNamespacesAuthServer(t, "payments", "infra")
+	adminToken := getAdminToken(t, server)
+	key := createAPIKey(t, server, adminToken,
+		newNamespaceAPIKeyRequest("runner", api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleOperator}))
+	path := "/api/v1/api-keys/" + key.ApiKey.Id
+
+	legacy := []api.LegacyNamespaceGrant{{Project: "infra", Role: api.UserRoleViewer}}
+	resp := server.Client().Patch(path, api.UpdateAPIKeyRequest{ProjectGrants: &legacy}).
+		WithBearerToken(adminToken).
+		ExpectStatus(http.StatusOK).
+		Send(t)
+	var updated api.APIKeyResponse
+	resp.Unmarshal(t, &updated)
+	require.NotNil(t, updated.ApiKey.NamespaceGrants)
+	assert.Equal(t, api.NamespaceGrants{{Namespace: "infra", Role: api.UserRoleViewer}}, *updated.ApiKey.NamespaceGrants)
+
+	payments := api.NamespaceGrants{{Namespace: "payments", Role: api.UserRoleViewer}}
+	server.Client().Patch(path, api.UpdateAPIKeyRequest{NamespaceGrants: &payments, ProjectGrants: &legacy}).
+		WithBearerToken(adminToken).
+		ExpectStatus(http.StatusBadRequest).
+		Send(t)
+}
+
 // While namespaces are off, the API neither reads nor returns namespace grants.
 func TestAPIKeys_NamespaceGrantsIgnoredWhileNamespacesOff(t *testing.T) {
 	t.Parallel()

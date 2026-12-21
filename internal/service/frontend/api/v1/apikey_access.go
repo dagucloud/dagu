@@ -150,6 +150,23 @@ func (m *apiKeyManager) namespaceGrants(grants []api.NamespaceGrant) ([]auth.Nam
 	return resolved, nil
 }
 
+// readLegacyGrants reads the projectGrants of a client of a release with
+// projects into grants. A request that gives both must give the same grants.
+func readLegacyGrants(legacy *[]api.LegacyNamespaceGrant, grants **api.NamespaceGrants) error {
+	if legacy == nil {
+		return nil
+	}
+	converted := make(api.NamespaceGrants, len(*legacy))
+	for i, grant := range *legacy {
+		converted[i] = api.NamespaceGrant{Namespace: grant.Project, Role: grant.Role}
+	}
+	if *grants != nil && !slices.Equal(**grants, converted) {
+		return badNamespaceGrantError("Grants take namespaceGrants or its old name projectGrants, not two different lists")
+	}
+	*grants = &converted
+	return nil
+}
+
 // keepFallback marks each of grants that current holds unchanged as a
 // Fallback grant as one still, since the API shows no such mark and an
 // update resends the grants it leaves as they are.

@@ -59,6 +59,9 @@ func (a *API) CreateAPIKey(ctx context.Context, request api.CreateAPIKeyRequestO
 			HTTPStatus: http.StatusBadRequest,
 		}
 	}
+	if err := readLegacyGrants(request.Body.ProjectGrants, &request.Body.NamespaceGrants); err != nil {
+		return nil, err
+	}
 
 	role, err := auth.ParseRole(string(request.Body.Role))
 	if err != nil {
@@ -190,6 +193,9 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 			Message:    "Invalid request body",
 			HTTPStatus: http.StatusBadRequest,
 		}
+	}
+	if err := readLegacyGrants(request.Body.ProjectGrants, &request.Body.NamespaceGrants); err != nil {
+		return nil, err
 	}
 
 	// While namespaces are on, the key's current grants decide who may change

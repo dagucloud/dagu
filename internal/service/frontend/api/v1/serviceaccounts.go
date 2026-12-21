@@ -53,6 +53,9 @@ func (a *API) CreateServiceAccount(ctx context.Context, request api.CreateServic
 	if request.Body == nil {
 		return nil, invalidRequestBodyError()
 	}
+	if err := readLegacyGrants(request.Body.ProjectGrants, &request.Body.NamespaceGrants); err != nil {
+		return nil, err
+	}
 
 	role, err := auth.ParseRole(string(request.Body.Role))
 	if err != nil {
@@ -147,6 +150,9 @@ func (a *API) UpdateServiceAccount(ctx context.Context, request api.UpdateServic
 	}
 	if request.Body == nil {
 		return nil, invalidRequestBodyError()
+	}
+	if err := readLegacyGrants(request.Body.ProjectGrants, &request.Body.NamespaceGrants); err != nil {
+		return nil, err
 	}
 	body := request.Body
 
