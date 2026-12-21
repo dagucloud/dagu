@@ -331,8 +331,9 @@ describe('SSEManager', () => {
   });
 
   // A server that rejects a topic change as invalid rejects it again: the
-  // topic falls back to polling and is not asked for again, even when a proxy
-  // returns a non-JSON error body.
+  // topic falls back to polling and is not asked for again. A 403 without a
+  // mutation body, or an error body that is not JSON as a proxy can send, is
+  // such a rejection too.
   it.each([
     {
       name: 'JSON error body',
@@ -353,6 +354,18 @@ describe('SSEManager', () => {
         },
       },
       expectedError: 'Failed to update SSE topics',
+    },
+    {
+      name: 'JSON 403 error body',
+      response: {
+        ok: false,
+        status: 403,
+        json: async () => ({
+          code: 'auth.forbidden',
+          message: 'Insufficient permissions',
+        }),
+      },
+      expectedError: 'Insufficient permissions',
     },
     {
       name: 'non-JSON 403 body',

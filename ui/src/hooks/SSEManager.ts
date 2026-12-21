@@ -104,6 +104,11 @@ interface TopicMutationResponse {
   errors?: Array<{ topic: string; code: string; message: string }>;
 }
 
+/** The body of a topic change response: its result, or why it failed. */
+type TopicMutationBody =
+  | TopicMutationResponse
+  | { error?: string; message?: string };
+
 let subscriberIdCounter = 0;
 
 // A stream reads the topics of one project, so each project gets its own.
@@ -1040,14 +1045,11 @@ export class SSEManager {
         return;
       }
 
-      let body:
-        | TopicMutationResponse
-        | { error?: string; message?: string }
-        | null = null;
+      // An error response that is not JSON, as a proxy in front of the server
+      // can send, reads as an empty body.
+      let body: TopicMutationBody = {};
       try {
-        body = (await response.json()) as
-          | TopicMutationResponse
-          | { error?: string; message?: string };
+        body = await response.json();
       } catch (parseError) {
         if (response.ok) {
           throw parseError;
@@ -1058,14 +1060,12 @@ export class SSEManager {
         return;
       }
 
-      // The server answers a partial success with 403 and a mutation body. A
-      // 403 without a readable body, as a proxy can send, is a rejection.
-      if (!response.ok && (response.status !== 403 || body === null)) {
+      // The server answers a partial success with 403 and a mutation body.
+      // Any other 403, such as an auth or proxy denial, is a rejection.
+      const isPartialSuccess = response.status === 403 && 'subscribed' in body;
+      if (!response.ok && !isPartialSuccess) {
         const message =
-          body &&
-          typeof body === 'object' &&
-          'message' in body &&
-          typeof body.message === 'string'
+          'message' in body && typeof body.message === 'string'
             ? body.message
             : 'Failed to update SSE topics';
         if (rejectsTopicChange(response.status)) {
@@ -1091,7 +1091,7 @@ export class SSEManager {
       }
       conn.mutationFailures = 0;
 
-      if (body && typeof body === 'object' && 'subscribed' in body) {
+      if ('subscribed' in body) {
         const nextSubscribed = new Set(body.subscribed ?? []);
         // Exclude topics that already received topic_error while this POST was
         // in flight so the older subscription snapshot cannot re-enable them.
@@ -1125,13 +1125,7 @@ export class SSEManager {
         }
       }
 
-      if (
-        body &&
-        typeof body === 'object' &&
-        'errors' in body &&
-        body.errors &&
-        body.errors.length > 0
-      ) {
+      if ('errors' in body && body.errors && body.errors.length > 0) {
         console.warn('SSE topic mutation errors:', body.errors);
       }
       this.notifyAllTopicStates(conn);
