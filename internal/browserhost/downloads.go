@@ -112,8 +112,10 @@ func (w *DownloadWatcher) Wait(ctx context.Context, grace, timeout time.Duration
 }
 
 // WaitUntilQuiet is Wait with an optional page check that can end the
-// grace period early. An active download still has to finish.
-func (w *DownloadWatcher) WaitUntilQuiet(ctx context.Context, grace, timeout time.Duration, quiet func(context.Context) bool) ([]Download, error) {
+// grace period early. The check is asked only before the grace and timeout
+// end, which it is given as end, and should answer by then. An active
+// download still has to finish.
+func (w *DownloadWatcher) WaitUntilQuiet(ctx context.Context, grace, timeout time.Duration, quiet func(ctx context.Context, end time.Time) bool) ([]Download, error) {
 	graceEnds := time.Now().Add(grace)
 	deadline := time.Now().Add(timeout)
 	for {
@@ -143,10 +145,7 @@ func (w *DownloadWatcher) WaitUntilQuiet(ctx context.Context, grace, timeout tim
 				if deadline.Before(end) {
 					end = deadline
 				}
-				check, cancel := context.WithDeadline(ctx, end)
-				settled := quiet(check)
-				cancel()
-				if settled {
+				if quiet(ctx, end) {
 					// Recheck downloads that began while querying the page.
 					graceEnds = time.Now()
 					continue

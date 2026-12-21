@@ -150,10 +150,8 @@ func TestDownloadGrace(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = watcher.Close() })
 	checks := 0
-	_, err = watcher.WaitUntilQuiet(ctx, time.Minute, 5*time.Second, func(check context.Context) bool {
-		deadline, ok := check.Deadline()
-		require.True(t, ok)
-		require.LessOrEqual(t, time.Until(deadline), 5*time.Second)
+	_, err = watcher.WaitUntilQuiet(ctx, time.Minute, 5*time.Second, func(_ context.Context, end time.Time) bool {
+		require.LessOrEqual(t, time.Until(end), 5*time.Second)
 		checks++
 		return checks == 2
 	})
@@ -170,7 +168,7 @@ func TestDownloadBeginsDuringQuietCheck(t *testing.T) {
 	}), t.TempDir())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = watcher.Close() })
-	_, err = watcher.WaitUntilQuiet(ctx, time.Minute, time.Minute, func(context.Context) bool {
+	_, err = watcher.WaitUntilQuiet(ctx, time.Minute, time.Minute, func(context.Context, time.Time) bool {
 		return watcher.AwaitBegun(ctx, 0) == nil
 	})
 	require.ErrorContains(t, err, "report.pdf")

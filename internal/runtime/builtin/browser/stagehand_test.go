@@ -1770,6 +1770,23 @@ func TestStagehandWaitsForDownloads(t *testing.T) {
 	assert.Equal(t, reportBody, string(data))
 }
 
+// A download wait's quiet check asked as the wait ends leaves the browser
+// answering. A page read whose context ends as it is sent closes the
+// browser runtime's connection.
+func TestStagehandQuietCheckAtWaitEnd(t *testing.T) {
+	t.Parallel()
+
+	eng := borrowBrowser(t, borrowOptions{DownloadsDir: t.TempDir(), Generate: reportModel})
+	require.NoError(t, eng.Goto(t.Context(), serveReport(t), time.Minute))
+	// A read sent on an ended context closes the connection about half the
+	// time, so the check is asked repeatedly.
+	for range 10 {
+		eng.(*stagehandEngine).downloadPageQuiet(t.Context(), time.Now())
+	}
+	_, err := eng.CurrentURL(t.Context())
+	require.NoError(t, err)
+}
+
 // serveLoads serves a page that names its path, the report as a download,
 // an answer with no content, and an answer that closes the connection
 // unanswered, for which the browser shows its error page.
