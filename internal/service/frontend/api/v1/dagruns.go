@@ -4884,15 +4884,10 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 	}
 	retrySpec := a.subCmdBuilder.Retry(prepared, opts)
 	retrySpec.Env = append(retrySpec.Env, a.managedOpenCodeEnv(ctx, prepared)...)
-	started, err := launcher.StartProcess(ctx, retrySpec)
-	if err != nil {
-		return err
-	}
 	if admission != nil {
 		// A subprocess can fail before claiming the admitted checkpoint.
 		// Once it claims the run, rollback cannot change its newer state.
-		go func() {
-			exitErr := <-started.Done
+		retrySpec.OnExit = func(exitErr error) {
 			if err := admission.Rollback(ctx); err != nil {
 				if !errors.Is(err, queue.ErrRetryStaleLatest) {
 					logger.Error(ctx, "Failed to restore manual resume checkpoint", tag.Error(err))
@@ -4905,9 +4900,10 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 					logger.Error(ctx, "Failed to undo the action of an unclaimed resume", tag.Error(err))
 				}
 			}
-		}()
+		}
 	}
-	return nil
+	_, err = launcher.StartProcess(ctx, retrySpec)
+	return err
 }
 
 // unclaimedRetryUndoKey carries a function that undoes the action behind a

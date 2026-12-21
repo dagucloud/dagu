@@ -49,7 +49,14 @@ func (r Refusal) Args(args []string) []string {
 // refuses reports whether key, a key of an attempt or a long option in its
 // args, names a refused option, or no option at all.
 func (r Refusal) refuses(key string) bool {
-	name, _, _ := strings.Cut(strings.TrimLeft(strings.TrimSpace(key), "-"), "=")
-	name = strings.NewReplacer("-", "", "_", "").Replace(strings.ToLower(name))
+	name := optionKey(key)
 	return name == "" || slices.Contains(r, name)
+}
+
+// optionKey returns the name of the option that key, a key of an attempt
+// or a long option in its args, names: without leading dashes, an "=" and
+// what follows it, letter case, "-", and "_".
+func optionKey(key string) string {
+	name, _, _ := strings.Cut(strings.TrimLeft(strings.TrimSpace(key), "-"), "=")
+	return strings.NewReplacer("-", "", "_", "").Replace(strings.ToLower(name))
 }

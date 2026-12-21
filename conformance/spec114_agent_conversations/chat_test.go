@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -318,7 +319,8 @@ func user(content string) chatMessage      { return chatMessage{Role: "user", Co
 func assistant(content string) chatMessage { return chatMessage{Role: "assistant", Content: content} }
 
 // fakeModel is a local OpenAI-compatible endpoint. Its n-th request gets the
-// reply "reply n".
+// reply "reply n", or, when its last message is the user message
+// "ask:<question>", a call of ask_user with the question.
 type fakeModel struct {
 	url      string
 	mu       sync.Mutex
@@ -346,6 +348,14 @@ func newFakeModel(t *testing.T) *fakeModel {
 			<-hold
 		}
 		w.Header().Set("Content-Type", "application/json")
+		last := req.Messages[len(req.Messages)-1]
+		if question, ok := strings.CutPrefix(last.Content, "ask:"); ok && last.Role == "user" {
+			args, _ := json.Marshal(map[string]string{"question": question})
+			call, _ := json.Marshal(map[string]any{"id": fmt.Sprintf("call-%d", n), "type": "function",
+				"function": map[string]string{"name": "ask_user", "arguments": string(args)}})
+			_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[%s]},"finish_reason":"tool_calls"}]}`, call)
+			return
+		}
 		_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":"reply %d"},"finish_reason":"stop"}]}`, n)
 	}))
 	t.Cleanup(func() {

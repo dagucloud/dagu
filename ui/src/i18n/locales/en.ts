@@ -1877,6 +1877,8 @@ export const baseEnglish = {
   'Resize step details': 'Resize step details',
   'Maximize panel': 'Maximize panel',
   'Restore panel': 'Restore panel',
+  'Full screen': 'Full screen',
+  'Exit full screen': 'Exit full screen',
   'Resize sub-run view': 'Resize sub-run view',
   'Resize workflow view': 'Resize workflow view',
   'Cmd/Ctrl+Click for new tab': 'Cmd/Ctrl+Click for new tab',

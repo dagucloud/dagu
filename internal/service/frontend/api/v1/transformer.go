@@ -283,6 +283,7 @@ func toStep(obj ir.Step) api.Step {
 		step.HumanTask = humanTask
 	}
 	step.Chat = ptrOf(obj.Chat)
+	step.AskUser = ptrOf(obj.AskUser)
 
 	if obj.Router != nil {
 		routes := make([]struct {

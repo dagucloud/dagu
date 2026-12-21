@@ -1906,6 +1906,8 @@ export const baseGerman = {
   'Resize step details': 'Größe der Schrittdetails ändern',
   'Maximize panel': 'Bereich maximieren',
   'Restore panel': 'Bereich wiederherstellen',
+  'Full screen': 'Vollbild',
+  'Exit full screen': 'Vollbild beenden',
   'Resize sub-run view': 'Größe der Unterlauf-Ansicht ändern',
   'Resize workflow view': 'Größe der Ablauf-Ansicht ändern',
   'Cmd/Ctrl+Click for new tab': 'Cmd/Strg+Klick für neuen Tab',

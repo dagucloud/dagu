@@ -24,7 +24,7 @@ import (
 func init() {
 	define(CLI{
 		Name:       "claude",
-		Harness:    Invocation{Binary: "claude", Prompt: Prompt{Mode: ir.HarnessPromptModeFlag, Flag: "-p"}},
+		Harness:    claudeHarness,
 		SkillAgent: &SkillAgent{ID: "claude-code", Root: ".claude"},
 		Model: &ModelAdapter{
 			Protocols: []connection.Protocol{connection.ProtocolAnthropicMessages},
@@ -75,7 +75,61 @@ func init() {
 	})
 }
 
+// claudeHarness is how harness.run runs claude. The prompt goes on stdin,
+// where claude -p reads it to its end, so a prompt is never read as an
+// option or a subcommand.
+var claudeHarness = Invocation{
+	Binary:   "claude",
+	Prompt:   claudeStdinPrompt,
+	promptOf: claudePrompt,
+}
+
+// claudeStdinPrompt is the prompt of claude on stdin, after -p.
+var claudeStdinPrompt = Prompt{Mode: ir.HarnessPromptModeStdin, Flag: "-p"}
+
+// claudePrompt is where claude, which inv runs, takes the prompt of
+// attempt a. With --input-format other than text among the flags of the
+// attempt, claude reads stdin as stream-json messages and ignores the
+// prompt, so the prompt follows -p and the script of the step is the stdin,
+// as the messages.
+func claudePrompt(inv Invocation, a Attempt) Prompt {
+	option := claudeInputOption(inv.Flags(a.Options))
+	if option == "" {
+		return claudeStdinPrompt
+	}
+	return Prompt{Mode: ir.HarnessPromptModeFlag, Flag: "-p", NotText: option}
+}
+
+// claudeInputOption returns the option among flags, the arguments of the
+// options of an attempt, whose last value sets --input-format to other than
+// text, or "".
+func claudeInputOption(flags []string) string {
+	var option, format string
+	for i, arg := range flags {
+		name, ok := argOption(arg)
+		if !ok || isShortOption(name) || optionKey(name) != claudeInputFormatOption {
+			continue
+		}
+		option, format = name, ""
+		if _, value, joined := strings.Cut(arg, "="); joined {
+			format = value
+		} else if i+1 < len(flags) {
+			format = flags[i+1]
+		}
+	}
+	if option == "" || format == claudeTextInput {
+		return ""
+	}
+	return option
+}
+
 const (
+	// claudeInputFormatOption is the option that sets the format of the
+	// stdin of claude -p, as optionKey names it.
+	claudeInputFormatOption = "inputformat"
+	// claudeTextInput is the input format in which claude reads its stdin
+	// as the text of the prompt.
+	claudeTextInput = "text"
 	// claudeConfigDirEnv names the config directory of Claude Code, which
 	// holds its settings, its login, and its state.
 	claudeConfigDirEnv = "CLAUDE_CONFIG_DIR"
@@ -260,11 +314,12 @@ const claudeSkillsDir = "skills"
 // absent when its key is absent, and no key of the step becomes a free
 // flag. The CLI gets only the built-in tools of the step, and loads only the
 // settings of the empty config directory of its attempt (Spec 093, "CLIs"),
-// or of the agent directory when a skill is mounted. It needs no stdin. An
-// attempt of a conversation keeps its session, with the arguments of its
-// turn in place of --no-session-persistence.
+// or of the agent directory when a skill is mounted. The prompt is the whole
+// stdin, so a prompt is never read as an option or a subcommand. An attempt
+// of a conversation keeps its session, with the arguments of its turn in
+// place of --no-session-persistence.
 func claudeCommand(in Input) (Command, error) {
-	args := []string{"-p", in.Prompt, "--output-format", "stream-json", "--verbose"}
+	args := []string{"-p", "--output-format", "stream-json", "--verbose"}
 	if in.Turn != nil {
 		args = append(args, claudeTurnArgs(*in.Turn)...)
 	} else {
@@ -288,7 +343,7 @@ func claudeCommand(in Input) (Command, error) {
 	if in.SchemaJSON != "" {
 		args = append(args, "--json-schema", in.SchemaJSON)
 	}
-	command := Command{Args: append(args, "--"+claudeSettingSourcesFlag, "user")}
+	command := Command{Args: append(args, "--"+claudeSettingSourcesFlag, "user"), Stdin: []byte(in.Prompt)}
 	if in.AgentDir != "" {
 		command.Env = []string{claudeConfigDirEnv + "=" + in.AgentDir}
 	}

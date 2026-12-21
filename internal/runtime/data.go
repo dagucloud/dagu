@@ -972,6 +972,14 @@ func (d *Data) finishChatTurn() {
 	d.inner.State.Chat = nil
 }
 
+// endConversation records that the agent of an ask_user step ended its
+// conversation at at, with a turn that asked nothing.
+func (d *Data) endConversation(at time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inner.State.Chat = &ir.NodeChat{EndedAt: stringutil.FormatTime(at)}
+}
+
 func (d *Data) MarkError(err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

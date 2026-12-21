@@ -86,6 +86,9 @@ type Node struct {
 	// readsRepeatCheck reports whether the executor of the latest execution
 	// reads a failed check, so that only such a step keeps the check's output.
 	readsRepeatCheck atomic.Bool
+	// askedQuestion reports whether the latest turn of an ask_user step put
+	// a question to the person.
+	askedQuestion atomic.Bool
 }
 
 func NewNode(step ir.Step, state NodeState) *Node {

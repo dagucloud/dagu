@@ -431,6 +431,11 @@ type CmdSpec struct {
 	RuntimeResolved bool
 	Stdout          io.Writer
 	Stderr          io.Writer
+	// OnExit, when set, runs once after the command exits, with the result
+	// of waiting for it. The command counts as running, for the Idle of its
+	// ProcessRegistry and for StopRuns, until OnExit returns. It does not run
+	// for a command that fails to start.
+	OnExit func(error)
 }
 
 // StartOptions contains options for initiating a dag-run.
@@ -542,12 +547,11 @@ func Run(ctx context.Context, spec CmdSpec) error {
 	cmd.Stdout = io.MultiWriter(stdout, fileOrDefault(spec.Stdout, os.Stdout))
 	cmd.Stderr = io.MultiWriter(stderr, fileOrDefault(spec.Stderr, os.Stderr))
 
-	untrack, err := startTracked(ctx, cmd)
+	wait, err := startTracked(ctx, cmd)
 	if err != nil {
 		return buildCommandError(markMissingExecutable(cmd, err), stdout, stderr)
 	}
-	defer untrack()
-	if err := cmd.Wait(); err != nil {
+	if err := wait(spec.OnExit); err != nil {
 		return buildCommandError(err, stdout, stderr)
 	}
 	return nil
@@ -621,7 +625,7 @@ func StartProcess(ctx context.Context, spec CmdSpec) (*StartResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	untrack, err := startTracked(ctx, cmd)
+	wait, err := startTracked(ctx, cmd)
 	if err != nil {
 		cleanupTransport(cleanup)
 		return nil, fmt.Errorf("failed to start command: %w", markMissingExecutable(cmd, err))
@@ -633,8 +637,7 @@ func StartProcess(ctx context.Context, spec CmdSpec) (*StartResult, error) {
 	go execWithRecovery(ctx, func() {
 		defer close(done)
 		defer cleanupTransport(cleanup)
-		defer untrack()
-		done <- cmd.Wait()
+		done <- wait(spec.OnExit)
 	})
 
 	return &StartResult{

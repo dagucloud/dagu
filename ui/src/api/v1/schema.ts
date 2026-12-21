@@ -9636,13 +9636,13 @@ export interface components {
             /** @description Calls of the step's latest attempt that the MCP gateway did not send to a server */
             mcpRefused?: number;
         };
-        /** @description The state of a chat step after a person acted on it (RFC 040). It never holds the text of a message. */
+        /** @description The state of a chat step or an ask_user step after a person or its agent acted on it (RFC 040). It never holds the text of a message. */
         NodeChat: {
             /** @description A person's message waits for the turn that answers it */
             messagePending?: boolean;
-            /** @description When a person ended the chat */
+            /** @description When the chat ended: a person ended it, or the agent of an ask_user step ended a turn without a question */
             endedAt?: string;
-            /** @description Username of who ended the chat */
+            /** @description Username of who ended the chat; absent when the agent of an ask_user step ended it */
             endedBy?: string;
         };
         /** @description Durable state for a managed coding-agent session */
@@ -9949,6 +9949,8 @@ export interface components {
             humanTask?: components["schemas"]["HumanTaskConfig"];
             /** @description The step is a chat step: after each turn it waits for a person's message (RFC 040) */
             chat?: boolean;
+            /** @description The agent of the step has the tool ask_user: the step waits for a person's answer after a turn that asks, and after a turn that asks nothing it succeeds or, with an approval gate, waits for its approval (RFC 040) */
+            askUser?: boolean;
         };
         /** @description Individual search result item for a DAG */
         SearchResultItem: {

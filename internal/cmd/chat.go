@@ -147,7 +147,9 @@ func runChatSend(ctx *Context, args []string, deps chatDeps) error {
 	if err != nil {
 		return errors.Join(runErr, err)
 	}
-	if conversation.Waiting && len(conversation.Messages) > 0 {
+	// A turn of an ask_user step that asks nothing ends the conversation;
+	// its reply is still the answer to the message.
+	if (conversation.Waiting || conversation.Ended) && len(conversation.Messages) > 0 {
 		if err := printChatMessage(out, conversation.Messages[len(conversation.Messages)-1]); err != nil {
 			return errors.Join(runErr, err)
 		}
