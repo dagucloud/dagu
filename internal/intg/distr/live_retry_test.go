@@ -172,9 +172,16 @@ steps:
 		wg.Go(func() { request.Send(t) })
 	}
 	wg.Wait()
+	// The first duplicate can race the coordinator replacing the failed attempt.
+	target := failed[0]
+	submit(target.DAGRunID).ExpectStatus(http.StatusConflict).Send(t)
+	require.Eventually(t, func() bool {
+		current := read(target.DAGRunID)
+		return current != nil && current.AttemptID != target.AttemptID && current.Status == ir.Running
+	}, executionStatusTimeout(), 50*time.Millisecond)
 	var conflict api.Error
-	submit(failed[0].DAGRunID).ExpectStatus(http.StatusConflict).Send(t).Unmarshal(t, &conflict)
-	require.Regexp(t, "running|pending|finished", conflict.Message)
+	submit(target.DAGRunID).ExpectStatus(http.StatusConflict).Send(t).Unmarshal(t, &conflict)
+	require.Contains(t, conflict.Message, "running")
 	require.EqualValues(t, 2, client.acceptReplies.Load())
 	require.EqualValues(t, 2, client.confirmReplies.Load())
 	var audit api.AuditLogsResponse
