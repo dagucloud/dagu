@@ -491,7 +491,11 @@ func (n *Node) captureOutput(ctx context.Context) error {
 	}
 
 	// Failed attempts retain legacy variables but do not decode or publish named outputs.
+	// Drain and close any stdout capture pipe so a subsequent retry starts with a fresh buffer.
 	if n.Error() != nil {
+		if step.HasOutputSchema() || step.UsesStructuredOutputSource("stdout") || step.HasStdoutOutputs() {
+			_, _ = captureStdout()
+		}
 		return nil
 	}
 
