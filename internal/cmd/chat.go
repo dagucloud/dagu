@@ -58,7 +58,7 @@ func Chat() *cobra.Command {
 
 func chatShowCommand() *cobra.Command {
 	return NewCommand(&cobra.Command{
-		Use:   "show [flags] <DAG name>",
+		Use:   "show [flags] <DAG name or file>",
 		Short: "Print the conversation of a chat step",
 		Args:  cobra.ExactArgs(1),
 	}, chatFlags, func(ctx *Context, args []string) error {
@@ -68,7 +68,7 @@ func chatShowCommand() *cobra.Command {
 
 func chatSendCommand() *cobra.Command {
 	return NewCommand(&cobra.Command{
-		Use:   "send [flags] <DAG name> <message>",
+		Use:   "send [flags] <DAG name or file> <message>",
 		Short: "Send a message to a waiting chat step and run its next turn",
 		Long: `Send a message to a waiting chat step. The DAG-run resumes in the
 foreground, and the command prints the reply once the step waits again.
@@ -81,7 +81,7 @@ A DAG-run whose queue is configured is queued for resume instead.`,
 
 func chatEndCommand() *cobra.Command {
 	return NewCommand(&cobra.Command{
-		Use:   "end [flags] <DAG name>",
+		Use:   "end [flags] <DAG name or file>",
 		Short: "End the chat of a waiting chat step",
 		Long: `End the chat of a waiting chat step. The step succeeds with the
 outputs of its last turn, or waits for its approval gate. A DAG-run that
