@@ -234,6 +234,7 @@ function setup({
     waiting: {
       approvals: 0,
       humanTasks: 0,
+      chats: 0,
       agent: 0,
       firstWaitingStep: null,
     },
