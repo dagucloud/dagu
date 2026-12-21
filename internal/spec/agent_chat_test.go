@@ -221,6 +221,16 @@ handler_on:
 steps:
   - run: "true"
 `, "conversation steps cannot be used in handler_on.exit"},
+		{"foreach", `
+steps:
+  - id: each
+    foreach:
+      items: [a, b]
+      steps:
+        - id: review
+          action: agent.run
+          with: { provider: claude, prompt: Hi., conversation: main }
+`, "conversation steps cannot be used inside foreach.steps"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

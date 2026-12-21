@@ -171,11 +171,9 @@ func harnessChatAdapter(dag *ir.DAG, attempts []map[string]any, kind string, add
 // step; one walk of the steps and their edges per conversation computes
 // the depths.
 func validateConversationSteps(dag *ir.DAG, errs *ir.ErrorList) {
-	index := make(map[string]int, len(dag.Steps))
 	var names []string
 	first := map[string]ir.Step{}
-	for i, step := range dag.Steps {
-		index[step.Name] = i
+	for _, step := range dag.Steps {
 		if step.Conversation == "" {
 			continue
 		}
@@ -190,6 +188,13 @@ func validateConversationSteps(dag *ir.DAG, errs *ir.ErrorList) {
 				"steps %q and %q name the conversation %q with the providers %q and %q; the steps of a conversation use one provider",
 				earlier.Name, step.Name, step.Conversation, a, b)))
 		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	index := make(map[string]int, len(dag.Steps))
+	for i, step := range dag.Steps {
+		index[step.Name] = i
 	}
 	for _, name := range names {
 		depths := conversationDepths(dag, index, name)

@@ -135,6 +135,7 @@ func (e *harnessExecutor) startChatTurn(ctx context.Context, cli *agentcli.CLI, 
 				return true, nil
 			}
 			if rCtx.Attempts == nil {
+				// Without a way to tell, the turn counts as running.
 				return false, nil
 			}
 			alive, err := rCtx.Attempts.AttemptAlive(ctx, root, active.DAGRun, active.AttemptID)
