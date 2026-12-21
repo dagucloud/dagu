@@ -350,8 +350,7 @@ func TestRemoteConversationTurnOwner(t *testing.T) {
 // A step on a worker that names a conversation continues the one of the
 // root DAG-run that steps of the root and of its sub DAG-runs share, in the
 // root's workspace alone. An active turn of another DAG-run blocks a start
-// while a worker holds a fresh lease of that run: the lease of a sub DAG-run
-// in the worker's process is that of the nearest DAG-run above it with one.
+// while a worker holds a fresh lease of the claim that run's status names.
 func TestRemoteNamedConversation(t *testing.T) {
 	t.Parallel()
 
@@ -405,7 +404,8 @@ func TestRemoteNamedConversation(t *testing.T) {
 	_, err = start(lab, labAttempt, "review", false)
 	assert.ErrorContains(t, err, `the conversation "main" belongs to the workspace ""`)
 
-	// sub-2 runs on worker-2 under its own lease, and sub-3 in its process.
+	// sub-2 runs on worker-2 under its own lease, and sub-3 in its process
+	// under the claim of sub-2.
 	dispatched, dispatchedAttempt := subRun("sub-2", "worker-2", ir.DAGRunStatus{})
 	key := ir.GenerateAttemptKey(root.Name, root.ID, dispatched.Name, dispatched.ID, dispatchedAttempt)
 	sub2, err := coord.repo.FindSubAttempt(t.Context(), root, dispatched.ID)
@@ -419,7 +419,7 @@ func TestRemoteNamedConversation(t *testing.T) {
 		ClaimToken: "claim-sub-2", ClaimedAt: time.Now().UnixMilli(), LastHeartbeatAt: time.Now().UnixMilli(),
 	}
 	require.NoError(t, coord.leases.Upsert(t.Context(), lease))
-	inProcess, inProcessAttempt := subRun("sub-3", "worker-2", ir.DAGRunStatus{Parent: dispatched})
+	inProcess, inProcessAttempt := subRun("sub-3", "worker-2", ir.DAGRunStatus{Parent: dispatched, ClaimKey: key})
 	stored, err := coord.repo.Conversations().Open(t.Context(), root, "main")
 	require.NoError(t, err)
 	_, err = stored.StartTurn(t.Context(), dagrun.StartTurnRequest{DAGRun: inProcess, AttemptID: inProcessAttempt, Step: "review"})

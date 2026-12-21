@@ -158,13 +158,14 @@ type coordinatorAttempts struct{ h *Handler }
 
 // AttemptAlive reports whether attemptID is the latest attempt of dagRun,
 // whose status is running and, when a worker runs it, whose worker holds a
-// fresh lease of it. A sub DAG-run in a worker's process has no lease of
-// its own: the lease of the nearest DAG-run above it that has one tells.
-// The server's host judges a run on itself, so such a run counts as
-// running while its status says so.
+// fresh lease of the claim the status names. The server's host judges a
+// run on itself, so such a run counts as running while its status says so.
 func (a coordinatorAttempts) AttemptAlive(ctx context.Context, root, dagRun ir.DAGRunRef, attemptID string) (bool, error) {
 	h := a.h
-	runStatus, err := a.status(ctx, root, dagRun)
+	_, runStatus, err := h.rootRunStatus(ctx, root, dagRun)
+	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
+		return false, nil
+	}
 	if err != nil || runStatus == nil || runStatus.AttemptID != attemptID || runStatus.Status != ir.Running {
 		return false, err
 	}
@@ -172,32 +173,18 @@ func (a coordinatorAttempts) AttemptAlive(ctx context.Context, root, dagRun ir.D
 	if !dispatch.IsRemoteWorkerID(workerID) || h.dagRunLeaseStore == nil {
 		return true, nil
 	}
-	for {
-		lease, err := h.dagRunLeaseStore.Get(ctx, dispatch.AttemptKeyForStatus(runStatus, ""))
-		if err == nil {
-			return lease.WorkerID == workerID && lease.IsFresh(h.clock().UTC(), h.staleLeaseThreshold), nil
-		}
-		if !errors.Is(err, dispatch.ErrDAGRunLeaseNotFound) {
-			return false, err
-		}
-		// No DAG-run above holds a lease: the worker no longer runs it.
-		if runStatus.Parent.Zero() {
-			return false, nil
-		}
-		if runStatus, err = a.status(ctx, root, runStatus.Parent); err != nil || runStatus == nil {
-			return false, err
-		}
+	claimKey := runStatus.EffectiveClaimKey()
+	if claimKey == "" {
+		return false, nil
 	}
-}
-
-// status returns the latest status of dagRun, root or a sub DAG-run under
-// root, or nil when it has none.
-func (a coordinatorAttempts) status(ctx context.Context, root, dagRun ir.DAGRunRef) (*ir.DAGRunStatus, error) {
-	_, runStatus, err := a.h.rootRunStatus(ctx, root, dagRun)
-	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
-		return nil, nil
+	lease, err := h.dagRunLeaseStore.Get(ctx, claimKey)
+	if errors.Is(err, dispatch.ErrDAGRunLeaseNotFound) {
+		return false, nil
 	}
-	return runStatus, err
+	if err != nil {
+		return false, err
+	}
+	return lease.MatchesClaim(claimKey, workerID) && lease.IsFresh(h.clock().UTC(), h.staleLeaseThreshold), nil
 }
 
 // checkTurnOwner refuses a turn of dagRun and its attempt attemptID that

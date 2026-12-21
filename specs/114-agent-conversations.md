@@ -348,9 +348,9 @@ Rules:
   runs. The server's host runs it while that attempt is the latest of its
   DAG-run and its status, with a stale local run repaired, is `running`.
   The coordinator, for a turn on a worker, runs it while that holds and,
-  when a worker runs the attempt, the lease of the worker's attempt is
-  fresh. A sub DAG-run in a worker's process has no lease of its own; the
-  lease of the nearest DAG-run above it that has one tells.
+  when a worker runs the attempt, the worker holds a fresh lease of the
+  claim the attempt's status names. A sub DAG-run in a worker's process
+  names the claim of the DAG-run the worker was dispatched.
 - A turn of a child DAG-run continues a named conversation only when the
   child DAG-run is in the workspace of the root DAG-run. Otherwise it fails,
   naming the conversation and both workspaces, since its reply could carry
