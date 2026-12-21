@@ -6,7 +6,6 @@
 package mailauth
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailbox"
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 )
@@ -31,9 +31,6 @@ const (
 
 // smtpsPort is the SMTP port that takes TLS from the first byte.
 const smtpsPort = "465"
-
-// redacted takes the place of a token in an error.
-const redacted = "***"
 
 // Token is the token of a connection for the sign-ins of one step or
 // notification. It goes only to servers on the connection's bound hosts,
@@ -186,26 +183,10 @@ func (t *Token) redact(err error) error {
 		return nil
 	}
 	t.mu.Lock()
-	tokens := slices.Clone(t.seen)
+	masker := masking.NewValueMasker(t.seen)
 	t.mu.Unlock()
-	if len(tokens) == 0 {
-		return err
-	}
-	slices.SortFunc(tokens, func(a, b string) int {
-		return cmp.Compare(len(b), len(a))
-	})
-	pairs := make([]string, 0, len(tokens)*2)
-	for _, token := range tokens {
-		if token != "" {
-			pairs = append(pairs, token, redacted)
-		}
-	}
-	if len(pairs) == 0 {
-		return err
-	}
-	orig := err.Error()
-	message := strings.NewReplacer(pairs...).Replace(orig)
-	if message == orig {
+	message := masker.MaskString(err.Error())
+	if message == err.Error() {
 		return err
 	}
 	return &redactedError{message: message, err: err}

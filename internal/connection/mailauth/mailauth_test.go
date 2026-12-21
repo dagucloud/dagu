@@ -17,14 +17,19 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailbox"
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
 )
 
-// fakeSource hands out at-1 until a token is reported, and at-2 after,
-// recording each report.
+// fakeSource hands out at-1 until a token is reported, and at-10 after,
+// recording each report. at-1 is a prefix of at-10, so masking at-1 alone
+// would leave part of at-10 in an error.
 type fakeSource struct {
 	conn *connection.Connection
+	// fail, when set, fails the refresh after a report and each call after
+	// it, with an error that shows the reported token.
+	fail error
 
 	mu       sync.Mutex
 	rejected []string
@@ -37,17 +42,25 @@ func (s *fakeSource) Connection(context.Context, string) (*connection.Connection
 func (s *fakeSource) Token(context.Context, *connection.Connection, string, time.Duration) (string, time.Duration, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.rejected) > 0 {
-		return "at-2", time.Hour, nil
-	}
-	return "at-1", time.Hour, nil
+	return s.current()
 }
 
 func (s *fakeSource) Rejected(_ context.Context, _ *connection.Connection, _, token string, _ time.Duration) (string, time.Duration, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.rejected = append(s.rejected, token)
-	return "at-2", time.Hour, nil
+	return s.current()
+}
+
+// current returns the token handed out now. s.mu must be held.
+func (s *fakeSource) current() (string, time.Duration, error) {
+	if len(s.rejected) == 0 {
+		return "at-1", time.Hour, nil
+	}
+	if s.fail != nil {
+		return "", 0, fmt.Errorf("refresh of %s: %w", s.rejected[len(s.rejected)-1], s.fail)
+	}
+	return "at-10", time.Hour, nil
 }
 
 func (s *fakeSource) reports() []string {
@@ -82,13 +95,13 @@ func TestDo(t *testing.T) {
 		{
 			name:        "Refreshed",
 			failures:    map[string]error{"at-1": mailer.ErrTokenRejected},
-			wantTokens:  []string{"at-1", "at-2"},
+			wantTokens:  []string{"at-1", "at-10"},
 			wantReports: []string{"at-1"},
 		},
 		{
 			name:        "RejectedAgain",
-			failures:    map[string]error{"at-1": mailer.ErrTokenRejected, "at-2": mailer.ErrTokenRejected},
-			wantTokens:  []string{"at-1", "at-2"},
+			failures:    map[string]error{"at-1": mailer.ErrTokenRejected, "at-10": mailer.ErrTokenRejected},
+			wantTokens:  []string{"at-1", "at-10"},
 			wantReports: []string{"at-1"},
 			wantErr:     mailer.ErrTokenRejected,
 		},
@@ -114,7 +127,7 @@ func TestDo(t *testing.T) {
 			})
 			if tt.wantErr != nil {
 				require.ErrorIs(t, err, tt.wantErr)
-				assert.Equal(t, "authentication failed for ***: "+tt.wantErr.Error(), err.Error())
+				assert.Equal(t, "authentication failed for "+masking.DefaultMaskString+": "+tt.wantErr.Error(), err.Error())
 			} else {
 				require.NoError(t, err)
 			}
@@ -182,144 +195,25 @@ func TestAccepts(t *testing.T) {
 	}
 }
 
-type scriptedSource struct {
-	conn *connection.Connection
-
-	tokenFn    func() (string, error)
-	rejectedFn func(rejected string) (string, error)
-}
-
-func (s *scriptedSource) Connection(context.Context, string) (*connection.Connection, error) {
-	return s.conn, nil
-}
-
-func (s *scriptedSource) Token(context.Context, *connection.Connection, string, time.Duration) (string, time.Duration, error) {
-	tok, err := s.tokenFn()
-	return tok, time.Hour, err
-}
-
-func (s *scriptedSource) Rejected(_ context.Context, _ *connection.Connection, _, token string, _ time.Duration) (string, time.Duration, error) {
-	tok, err := s.rejectedFn(token)
-	return tok, time.Hour, err
-}
-
-func TestDo_RedactsOverlappingTokensLongestFirst(t *testing.T) {
+// A failed refresh or fetch shows no token, even when the source's error
+// does.
+func TestSourceError(t *testing.T) {
 	t.Parallel()
-
 	ctx := context.Background()
-	t.Run("LongerTokenSharingEarlierPrefix", func(t *testing.T) {
-		t.Parallel()
+	errRefused := errors.New("refresh refused")
+	auth, source := resolve(t)
+	source.fail = errRefused
+	want := `connection "work": refresh of ` + masking.DefaultMaskString + ": " + errRefused.Error()
 
-		tokens := []string{"at-1", "at-1-secret-tail"}
-		var idx int
-		src := &scriptedSource{
-			conn: &connection.Connection{Name: "work", Provider: connection.ProviderOAuth2},
-			tokenFn: func() (string, error) {
-				tok := tokens[idx]
-				idx++
-				return tok, nil
-			},
-			rejectedFn: func(string) (string, error) {
-				return "at-1-secret-tail", nil
-			},
-		}
-		auth, err := mailauth.Resolve(ctx, src, "work")
-		require.NoError(t, err)
-
-		err = auth.Do(ctx, func() error {
-			token, err := auth.Fetch(ctx)
-			require.NoError(t, err)
-			return fmt.Errorf("authentication failed for %s: %w", token.AccessToken, mailer.ErrTokenRejected)
-		})
-		require.ErrorIs(t, err, mailer.ErrTokenRejected)
-		assert.NotContains(t, err.Error(), "secret-tail")
-		assert.NotContains(t, err.Error(), "at-1")
-		assert.Equal(t, "authentication failed for ***: "+mailer.ErrTokenRejected.Error(), err.Error())
-	})
-
-	t.Run("SinglePassDoesNotRematchRedactionMarker", func(t *testing.T) {
-		t.Parallel()
-
-		tokens := []string{"abc", "*"}
-		var idx int
-		src := &scriptedSource{
-			conn: &connection.Connection{Name: "work", Provider: connection.ProviderOAuth2},
-			tokenFn: func() (string, error) {
-				tok := tokens[idx]
-				idx++
-				return tok, nil
-			},
-			rejectedFn: func(string) (string, error) {
-				return "*", nil
-			},
-		}
-		auth, err := mailauth.Resolve(ctx, src, "work")
-		require.NoError(t, err)
-
-		err = auth.Do(ctx, func() error {
-			token, err := auth.Fetch(ctx)
-			require.NoError(t, err)
-			if token.AccessToken == "abc" {
-				return mailer.ErrTokenRejected
-			}
-			return fmt.Errorf("failed abc and %s: %w", token.AccessToken, mailer.ErrTokenRejected)
-		})
-		require.ErrorIs(t, err, mailer.ErrTokenRejected)
-		assert.Equal(t, "failed *** and ***: "+mailer.ErrTokenRejected.Error(), err.Error())
-	})
-}
-
-func TestDo_RedactsRefreshError(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	errRefresh := errors.New("oauth refresh failed")
-	src := &scriptedSource{
-		conn: &connection.Connection{Name: "work", Provider: connection.ProviderOAuth2},
-		tokenFn: func() (string, error) {
-			return "secret-token-1", nil
-		},
-		rejectedFn: func(rejected string) (string, error) {
-			return "", fmt.Errorf("provider rejected %s: %w", rejected, errRefresh)
-		},
-	}
-	auth, err := mailauth.Resolve(ctx, src, "work")
-	require.NoError(t, err)
-
-	err = auth.Do(ctx, func() error {
+	err := auth.Do(ctx, func() error {
 		_, err := auth.Fetch(ctx)
 		require.NoError(t, err)
 		return mailer.ErrTokenRejected
 	})
-	require.ErrorIs(t, err, errRefresh)
-	assert.NotContains(t, err.Error(), "secret-token-1")
-	assert.Contains(t, err.Error(), "provider rejected ***")
-}
-
-func TestFetch_RedactsSourceError(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	errFetch := errors.New("broker unavailable")
-	var calls int
-	src := &scriptedSource{
-		conn: &connection.Connection{Name: "work", Provider: connection.ProviderOAuth2},
-		tokenFn: func() (string, error) {
-			calls++
-			if calls == 1 {
-				return "secret-token-1", nil
-			}
-			return "", fmt.Errorf("stale secret-token-1: %w", errFetch)
-		},
-	}
-	auth, err := mailauth.Resolve(ctx, src, "work")
-	require.NoError(t, err)
+	require.ErrorIs(t, err, errRefused)
+	assert.Equal(t, want, err.Error())
 
 	_, err = auth.Fetch(ctx)
-	require.NoError(t, err)
-
-	_, err = auth.Fetch(ctx)
-	require.ErrorIs(t, err, errFetch)
-	assert.NotContains(t, err.Error(), "secret-token-1")
-	assert.Contains(t, err.Error(), "stale ***")
+	require.ErrorIs(t, err, errRefused)
+	assert.Equal(t, want, err.Error())
 }
