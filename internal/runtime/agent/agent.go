@@ -1491,6 +1491,11 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		defer close(progressDone)
 		for update := range progressCh {
 			node := update.Node
+			// A live retry can reset the failed node as soon as we acknowledge
+			// this snapshot. Keep the original failure for mail and display.
+			if node.Status() == ir.NodeFailed {
+				node = runtime.NodeWithData(node.NodeData())
+			}
 			if ackBeforeWrite {
 				update.Ack(nil)
 			}
@@ -2528,6 +2533,17 @@ var (
 	stopRe   = regexp.MustCompile(`^/stop[/]?$`)
 )
 
+func (a *Agent) liveRunner(run ir.DAGRunRef, attempt string) *runtime.Runner {
+	a.lock.RLock()
+	defer a.lock.RUnlock()
+	if a.stopRequest != nil || !a.parentDAGRun.Zero() || dispatch.IsRemoteWorkerID(a.workerID) ||
+		attempt == "" || attempt != a.dagRunAttemptID || run.Name != a.dag.Name || run.ID != a.dagRunID ||
+		(a.retryTarget != nil && (a.retryTarget.RetryDisabled || a.retryTarget.Ephemeral)) {
+		return nil
+	}
+	return a.runner
+}
+
 // HandleHTTP handles HTTP requests via unix socket.
 func (a *Agent) HandleHTTP(ctx context.Context) sock.HTTPHandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -2536,6 +2552,17 @@ func (a *Agent) HandleHTTP(ctx context.Context) sock.HTTPHandlerFunc {
 		case r.Method == http.MethodGet && statusRe.MatchString(r.URL.Path):
 			// Return the current status of the dag-run.
 			dagStatus := a.Status(ctx)
+			if dagStatus.Status == ir.Running && !dagStatus.RetryDisabled && !dagStatus.Ephemeral {
+				if runner := a.liveRunner(dagStatus.DAGRun(), dagStatus.AttemptID); runner != nil {
+					if ids := runner.LiveRetries(); len(ids) != 0 {
+						for _, node := range dagStatus.Nodes {
+							if node.Status == ir.NodeFailed {
+								node.LiveRetry = ids[node.Step.Name]
+							}
+						}
+					}
+				}
+			}
 			dagStatus.Status = ir.Running
 			statusJSON, err := json.Marshal(dagStatus)
 			if err != nil {
@@ -2547,6 +2574,20 @@ func (a *Agent) HandleHTTP(ctx context.Context) sock.HTTPHandlerFunc {
 			// read the socket, so no field of the response holds a secret of
 			// the run (Spec 103).
 			_, _ = w.Write([]byte(a.maskSecrets(string(statusJSON))))
+		case r.Method == http.MethodPost && r.URL.Path == "/retry-step-live":
+			var req runtime.LiveStepRetry
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil {
+				http.Error(w, "Invalid retry request", http.StatusBadRequest)
+				return
+			}
+			runner := a.liveRunner(req.Run, req.AttemptID)
+			requestCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			defer cancel()
+			if runner == nil || !runner.RetryFailedStep(requestCtx, req.StepName, req.FailureID) {
+				http.Error(w, "Step retry unavailable", http.StatusConflict)
+				return
+			}
+			w.WriteHeader(http.StatusAccepted)
 		case r.Method == http.MethodPost && stopRe.MatchString(r.URL.Path):
 			// Handle Stop request for the dag-run. The stop is recorded
 			// before the reply, so a run still starting up when the caller

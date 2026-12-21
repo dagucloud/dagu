@@ -103,6 +103,8 @@ A DAG with `restart_policy: always` or `unless-stopped` is refused: the schedule
 
 ### dagu retry
 
+While another branch is still running, the UI can **Retry step** for a failed local command in the same root attempt. Fix the external cause first: the command runs again and earlier side effects remain. Only steps blocked by the failure can resume, after their dependencies are satisfied. A step whose result was already used is unavailable. This action requires the local runner, ends with the attempt, and never falls back to `dagu retry`.
+
 Retry a previous DAG run using the same run ID.
 
 ```sh

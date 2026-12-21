@@ -100,6 +100,70 @@ describe('StepRetryDialog', () => {
     postMock.mockReset();
   });
 
+  it('pins a live retry to the failure even if the run ends or the step fails again', async () => {
+    const live = { ...rootRun, status: Status.Running, attemptId: 'a' };
+    const dialog = (dagRun: DAGRunDetails, failureId?: string) => (
+      <ToastProvider>
+        <RemoteNodeProvider remoteNode="node-a">
+          <StepRetryDialog
+            open
+            onOpenChange={vi.fn()}
+            dagRun={dagRun}
+            stepName="build"
+            failureId={failureId}
+            onRetried={vi.fn()}
+          />
+        </RemoteNodeProvider>
+      </ToastProvider>
+    );
+    const { rerender } = render(dialog(live, 'one'));
+    const retry = screen.getByRole('button', { name: 'Retry' });
+    expect(screen.queryByRole('radio')).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      'External side effects'
+    );
+    rerender(dialog(live, 'two'));
+    expect(retry).toBeDisabled();
+    rerender(dialog({ ...live, status: Status.Failed }));
+    expect(retry).toBeDisabled();
+    expect(screen.getByRole('alert')).toHaveTextContent('no longer available');
+    expect(postMock).not.toHaveBeenCalled();
+  });
+
+  it('sends one live request without terminal retry options', async () => {
+    const user = userEvent.setup();
+    const refresh = vi.fn();
+    postMock.mockResolvedValueOnce({});
+    render(
+      <ToastProvider>
+        <RemoteNodeProvider remoteNode="node-a">
+          <StepRetryDialog
+            open
+            onOpenChange={vi.fn()}
+            dagRun={{ ...rootRun, status: Status.Running, attemptId: 'a' }}
+            stepName="build"
+            failureId="one"
+            onRetried={refresh}
+          />
+        </RemoteNodeProvider>
+      </ToastProvider>
+    );
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(postMock).toHaveBeenCalledTimes(1);
+    expect(postMock).toHaveBeenCalledWith(
+      '/dag-runs/{name}/{dagRunId}/retry-step-live',
+      {
+        params: {
+          path: { name: 'example', dagRunId: 'run-1' },
+          query: { remoteNode: 'node-a' },
+        },
+        body: { stepName: 'build', attemptId: 'a', failureId: 'one' },
+      }
+    );
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
   // parity:crit-retry-downstream-hint
   it('asks to re-execute the step and explains both scopes', async () => {
     const { user } = renderDialog();

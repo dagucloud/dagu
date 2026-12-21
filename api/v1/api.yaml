@@ -5054,6 +5054,47 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /dag-runs/{name}/{dagRunId}/retry-step-live:
+    post:
+      summary: "Retry a failed command in its running local root attempt"
+      description: "Only blocked dependents can resume. Never starts a new attempt or falls back to a queued retry. Refresh run details if the response is lost."
+      operationId: "retryStepLive"
+      tags: ["dag-runs"]
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
+        - $ref: "#/components/parameters/DAGName"
+        - $ref: "#/components/parameters/DAGRunId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [stepName, attemptId, failureId]
+              properties:
+                stepName:
+                  type: string
+                  minLength: 1
+                attemptId:
+                  type: string
+                  minLength: 1
+                failureId:
+                  type: string
+                  minLength: 1
+                  description: "The failed node's current liveRetry value."
+      responses:
+        "202":
+          description: "Accepted by the running attempt. Execution follows normal scheduling."
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /dag-runs/{name}/{dagRunId}/retry:
     post:
       summary: "Retry DAG-run execution"
@@ -23865,6 +23906,9 @@ components:
         retryCount:
           type: integer
           description: "Number of retry attempts made for this step"
+        liveRetry:
+          type: string
+          description: "One-time failure ID for retry-step-live, available only while the local root attempt can retry this command."
         doneCount:
           type: integer
           description: "Number of successful completions for repeating steps"

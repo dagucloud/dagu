@@ -63,7 +63,7 @@ export function canChangeStepStatus(
  * cannot retry its steps while its root run is running.
  */
 export function canRetryStep(
-  run: { status: Status; retryDisabled?: boolean } | null,
+  run: { status: Status; retryDisabled?: boolean; attemptId?: string } | null,
   node: Node,
   p: { runDags: boolean; rootRunning: boolean }
 ): StepRetryGate {
@@ -112,6 +112,9 @@ export function canRetryStep(
     };
   }
   if (run.status === Status.Running) {
+    if (run.attemptId && node.status === NodeStatus.Failed && node.liveRetry) {
+      return { ok: true, disabled: false };
+    }
     return {
       ok: true,
       disabled: true,

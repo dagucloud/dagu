@@ -4,7 +4,9 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -650,6 +652,26 @@ func (m *Manager) stopSocketCandidates(dagRun ir.DAGRunRef, dag *ir.DAG) []strin
 		return []string{own}
 	}
 	return m.dagSocketCandidates(dagRun, dag)
+}
+
+// LiveStepRetry addresses one failure of one local root attempt.
+type LiveStepRetry struct {
+	Run       ir.DAGRunRef
+	AttemptID string
+	StepName  string
+	FailureID string
+}
+
+// RetryStepLive contacts only this install's owner. A lost reply may mean
+// the retry was accepted, so never resend or fall back to a new attempt.
+func (m *Manager) RetryStepLive(ctx context.Context, req LiveStepRetry) error {
+	data, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	client := sock.NewClient(m.SocketAddr(req.Run))
+	_, err = client.RequestContext(ctx, "POST", "/retry-step-live", bytes.NewReader(data))
+	return err
 }
 
 func isLocalWorkerID(workerID string) bool {

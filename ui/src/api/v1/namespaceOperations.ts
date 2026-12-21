@@ -83,6 +83,7 @@ const operations = [
   'POST /dag-runs/{name}/{dagRunId}/reschedule',
   'POST /dag-runs/{name}/{dagRunId}/resume',
   'POST /dag-runs/{name}/{dagRunId}/retry',
+  'POST /dag-runs/{name}/{dagRunId}/retry-step-live',
   'GET /dag-runs/{name}/{dagRunId}/spec',
   'GET /dag-runs/{name}/{dagRunId}/steps/log/download',
   'POST /dag-runs/{name}/{dagRunId}/steps/log/download',

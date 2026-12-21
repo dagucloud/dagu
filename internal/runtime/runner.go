@@ -106,6 +106,9 @@ type Runner struct {
 	failed        int32
 	mu            sync.RWMutex
 	lastError     error
+	lastErrorNode *Node
+	liveRetries   map[string]string
+	retryRequests chan liveRetryRequest
 	preconditions []ir.ConditionResult
 	// preconditionCancel interrupts the running DAG-level precondition check.
 	preconditionCancel context.CancelFunc
@@ -494,6 +497,28 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	// Buffer size = total nodes to avoid blocking
 	readyCh := make(chan *Node, len(nodes))
 	doneCh := make(chan *Node, len(nodes))
+	// Two parents can finish before either completion is processed. Keep
+	// one slot per node, including when a failed node re-enters the queue.
+	queued := make(map[*Node]bool)
+	enqueue := func(node *Node) {
+		if !queued[node] {
+			queued[node] = true
+			readyCh <- node
+		}
+	}
+	var requests chan liveRetryRequest
+	if r.dagRunIsRoot && !r.dry && plan.stepRetry == nil {
+		requests = make(chan liveRetryRequest)
+		r.mu.Lock()
+		r.retryRequests = requests
+		r.mu.Unlock()
+		defer func() {
+			r.mu.Lock()
+			r.retryRequests = nil
+			r.liveRetries = nil
+			r.mu.Unlock()
+		}()
+	}
 
 	settleBlockedNodes(ctx, plan, nodes)
 
@@ -501,7 +526,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	for _, node := range nodes {
 		if node.State().Status == ir.NodeNotStarted && isReady(ctx, plan, node) {
 			logger.Debug(ctx, "Initial node ready", tag.Step(node.Name()))
-			readyCh <- node
+			enqueue(node)
 		}
 	}
 
@@ -545,6 +570,10 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 
 		select {
 		case node := <-activeReadyCh:
+			delete(queued, node)
+			if r.isCanceled() {
+				continue
+			}
 			logger.Debug(ctx, "Processing ready node", tag.Step(node.Name()))
 			// Double check status - must be NotStarted to proceed
 			if node.State().Status != ir.NodeNotStarted {
@@ -626,7 +655,18 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 		case node := <-doneCh:
 			logger.Debug(ctx, "Node execution finished", tag.Step(node.Name()))
 			running--
-			r.processCompletedNode(ctx, plan, node, readyCh)
+			r.processCompletedNode(ctx, plan, node, enqueue)
+			if requests != nil && node.Status() == ir.NodeFailed && (running > 0 || len(queued) > 0) {
+				r.offerLiveRetry(ctx, plan, node, queued)
+			}
+
+		case req := <-requests:
+			node, blocked := r.acceptLiveRetry(ctx, plan, req, queued)
+			req.accepted <- node != nil
+			if node != nil {
+				settleBlockedNodes(ctx, plan, blocked)
+				enqueue(node)
+			}
 
 		case <-ctxDoneCh:
 			r.recordDeadline(ctx)
@@ -720,7 +760,7 @@ func isUnsettledFailureState(state NodeState) bool {
 		(state.Unsettled || executor.IsUnsettled(state.Error))
 }
 
-func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Node, readyCh chan *Node) {
+func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Node, enqueue func(*Node)) {
 	if r.isCanceled() {
 		return
 	}
@@ -740,7 +780,7 @@ func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Nod
 						tag.Step(child.Name()),
 						tag.Parent(curr.Name()),
 					)
-					readyCh <- child
+					enqueue(child)
 				} else if child.State().Status != ir.NodeNotStarted {
 					// Child was marked as Aborted/Skipped/Failed by isReady
 					// Add to queue to propagate to its children
@@ -1116,6 +1156,7 @@ func (r *Runner) setLastError(err error) {
 	defer r.mu.Unlock()
 
 	r.lastError = err
+	r.lastErrorNode = nil
 }
 
 func (r *Runner) setPreconditionResults(results []ir.ConditionResult) {
@@ -2122,6 +2163,7 @@ func (r *Runner) resetRunState(plan *Plan) {
 	}
 	r.failed = 0
 	r.lastError = nil
+	r.lastErrorNode = nil
 	r.preconditions = nil
 }
 
@@ -2576,7 +2618,9 @@ func (r *Runner) finalizeFailedNode(ctx context.Context, node *Node, execErr err
 		return
 	}
 	node.MarkError(execErr)
-	r.setLastError(execErr)
+	r.mu.Lock()
+	r.lastError, r.lastErrorNode = execErr, node
+	r.mu.Unlock()
 }
 
 // shouldRepeatNode determines if a node should be repeated based on its repeat policy
@@ -2771,9 +2815,11 @@ func (r *Runner) prepareNodeForRepeat(ctx context.Context, node *Node, progressC
 	}
 
 	node.SetStatus(ir.NodeRunning) // reset status to running for the repeat
-	if r.lastError == node.Error() {
-		r.setLastError(nil) // clear last error if we are repeating
+	r.mu.Lock()
+	if r.lastErrorNode == node {
+		r.lastError, r.lastErrorNode = nil, nil
 	}
+	r.mu.Unlock()
 	logRepeat(ctx, "Step will be repeated",
 		slog.Duration("interval", step.RepeatPolicy.Interval),
 	)

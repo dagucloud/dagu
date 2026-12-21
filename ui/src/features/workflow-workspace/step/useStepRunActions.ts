@@ -53,6 +53,7 @@ import type { StepRunTarget } from './StepRunView';
 
 export interface StepRunGates {
   retry: boolean;
+  retryDisabled?: boolean;
   setStatus: boolean;
   runStep: boolean;
   subRuns: boolean;
@@ -300,9 +301,10 @@ export function useStepRunActions(
       const setStatus = statusGate.ok && permissions.canRunDags;
       const reason =
         (retryGate.disabled ? retryGate.reason : undefined) ??
-        (setStatus ? undefined : statusGate.reason);
+        (setStatus || retry ? undefined : statusGate.reason);
       return {
         retry,
+        ...(retry && retryGate.disabled ? { retryDisabled: true } : {}),
         setStatus,
         runStep,
         subRuns: allSubRunsOf(node).length > 0,
@@ -314,7 +316,8 @@ export function useStepRunActions(
 
   const retryStep = useCallback(
     (step: string) => {
-      if (can(step).retry) setRetryStepName(step);
+      const gate = can(step);
+      if (gate.retry && !gate.retryDisabled) setRetryStepName(step);
     },
     [can]
   );
@@ -608,6 +611,7 @@ export function useStepRunActions(
           },
           dagRun: details,
           stepName: retryNode.step.name,
+          failureId: retryNode.liveRetry,
           disabled: retryGateOf(retryNode).disabled,
           onRetried: () => void refreshHolder(),
         })

@@ -3319,6 +3319,58 @@ func (a *API) SubmitRetry(ctx context.Context, request api.RetryDAGRunRequestObj
 	return result.runID, err
 }
 
+// RetryStepLive never enters the run launch or enqueue paths.
+func (a *API) RetryStepLive(ctx context.Context, request api.RetryStepLiveRequestObject) (api.RetryStepLiveResponseObject, error) {
+	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
+		return nil, err
+	}
+	if err := a.requireAdmission(); err != nil {
+		return nil, err
+	}
+	body := request.Body
+	if body == nil || body.AttemptId == "" || body.FailureId == "" || body.StepName == "" || request.DagRunId == "latest" {
+		return nil, &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeBadRequest, Message: "A specific run, attempt, step and failure are required"}
+	}
+	attempt, _, err := a.resolveAttemptForDAGRun(ctx, request.Name, request.DagRunId)
+	if err != nil {
+		return nil, err
+	}
+	dag, err := attempt.ReadDAG(ctx)
+	if err != nil {
+		return nil, err
+	}
+	st, err := attempt.ReadStatus(ctx)
+	if err != nil {
+		return nil, err
+	}
+	workspaceName := statusWorkspaceName(st)
+	if workspaceName == "" {
+		workspaceName = dagWorkspaceName(dag)
+	}
+	if err := a.requireExecuteForWorkspace(ctx, workspaceName); err != nil {
+		return nil, err
+	}
+	if err := rejectEphemeralRun(st, "retried"); err != nil {
+		return nil, err
+	}
+	if st.RetryDisabled {
+		return nil, retryDisabledError(queue.ErrRetryDisabled)
+	}
+	ref := ir.NewDAGRunRef(request.Name, request.DagRunId)
+	if st.Status != ir.Running || !st.Parent.Zero() || dispatch.IsRemoteWorkerID(st.WorkerID) || st.DAGRun() != ref || st.AttemptID != body.AttemptId || attempt.ID() != body.AttemptId {
+		return nil, &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "This local attempt is no longer running"}
+	}
+	if err := a.checkNewRunAfter(ctx, dag, dag, ref.ID); err != nil {
+		return nil, err
+	}
+	req := runtime.LiveStepRetry{Run: ref, AttemptID: body.AttemptId, StepName: body.StepName, FailureID: body.FailureId}
+	if err := a.dagRunMgr.RetryStepLive(ctx, req); err != nil {
+		return nil, &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "The failure expired or the local runner did not confirm the retry. Refresh the run before trying again."}
+	}
+	a.logAudit(ctx, audit.CategoryDAG, "dag_retry", map[string]any{"dag_name": ref.Name, "dag_run_id": ref.ID, "attempt_id": req.AttemptID, "step_name": req.StepName, "live": true})
+	return api.RetryStepLive202Response{}, nil
+}
+
 func (a *API) RetryDAGRun(ctx context.Context, request api.RetryDAGRunRequestObject) (api.RetryDAGRunResponseObject, error) {
 	if _, err := a.SubmitRetry(ctx, request); err != nil {
 		return nil, err

@@ -102,6 +102,7 @@ type Node struct {
 	Status              NodeStatus        `json:"status"`
 	RetriedAt           string            `json:"retriedAt,omitempty"`
 	RetryCount          int               `json:"retryCount,omitempty"`
+	LiveRetry           string            `json:"liveRetry,omitempty"` // socket status only
 	DoneCount           int               `json:"doneCount,omitempty"`
 	Repeated            bool              `json:"repeated,omitempty"`   // indicates if the node has been repeated
 	Continuous          bool              `json:"continuous,omitempty"` // the step repeats without a limit (spec 083)
@@ -405,6 +406,7 @@ func storedNode(n *Node) *Node {
 		return nil
 	}
 	stored := *n
+	stored.LiveRetry = ""
 	if sameOutput(n.OutputsValue, n.OutputValue) {
 		stored.OutputsValue, stored.outputsValueFrom = nil, outputValueField
 	}

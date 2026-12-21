@@ -136,6 +136,25 @@ describe('canRetryStep', () => {
     }
   });
 
+  it('requires a failed step, an attempt and a current offer for a running root', () => {
+    const run = { status: Status.Running, attemptId: 'first' };
+    const failed = { ...node(NodeStatus.Failed), liveRetry: 'one' };
+    const p = { runDags: true, rootRunning: false };
+    expect(canRetryStep(run, failed, p).disabled).toBe(false);
+    expect(
+      canRetryStep(run, { ...failed, liveRetry: undefined }, p).disabled
+    ).toBe(true);
+    expect(
+      canRetryStep(run, { ...failed, status: NodeStatus.Success }, p).disabled
+    ).toBe(true);
+    expect(
+      canRetryStep(run, failed, { ...p, rootRunning: true }).disabled
+    ).toBe(true);
+    expect(
+      canRetryStep({ ...run, retryDisabled: true }, failed, p).disabled
+    ).toBe(true);
+  });
+
   it('disables the step retry of a run that cannot be retried', () => {
     const gate = canRetryStep(
       { status: Status.Failed, retryDisabled: true },

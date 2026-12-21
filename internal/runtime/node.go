@@ -57,6 +57,8 @@ type Node struct {
 	// continueOnDecision caches ShouldContinue's answer for the current attempt,
 	// because matching continue_on.output reads the step's log. Guarded by mu.
 	continueOnDecision *bool
+	// retryLog keeps the original log files for a live manual retry.
+	retryLog string
 	// bypassPreconditions skips step precondition evaluation for this node.
 	// Step-retry plans set it when the retry asks to bypass preconditions.
 	bypassPreconditions bool
@@ -1500,6 +1502,10 @@ func (n *Node) Prepare(ctx context.Context, logDir string, dagRunID string) erro
 	}
 
 	logFile := filepath.Join(logDir, logFilename)
+	if n.retryLog != "" {
+		logFile = n.retryLog
+		n.retryLog = ""
+	}
 	if err := n.Setup(ctx, logFile, startedAt); err != nil {
 		return fmt.Errorf("failed to setup node data: %w", err)
 	}
