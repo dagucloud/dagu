@@ -5,6 +5,7 @@ package runtime_test
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
@@ -1722,9 +1723,65 @@ func TestManagerStopPersistence(t *testing.T) {
 	}
 }
 
-// While the named attempt is the run's latest, StopAttempt reaches the run's
-// socket on a fresh record of the run whose attempt ID does not match, as one
-// an earlier version wrote, as Stop does.
+func writeLegacyProc(t *testing.T, th test.Helper, dag *ir.DAG, id string, now time.Time) {
+	t.Helper()
+	dir := filepath.Join(th.Config.Paths.ProcDir, fileutil.EscapeName(dag.ProcGroup()), dag.Name)
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	path := filepath.Join(dir, "proc_"+now.UTC().Format("20060102_150405Z")+"_"+id+".proc")
+	require.NoError(t, os.WriteFile(path, binary.BigEndian.AppendUint64(nil, uint64(now.Unix())), 0o600)) //nolint:gosec // current heartbeat
+}
+
+func TestManagerStopLegacy(t *testing.T) {
+	for _, mode := range []string{"Running", "OtherAttempt", "TwoOwners", "Successor", "Terminal", "UnknownModern"} {
+		t.Run(mode, func(t *testing.T) {
+			th := test.Setup(t)
+			ctx := th.Context
+			dag := th.DAG(t, "name: legacy-stop\nsteps:\n  - run: echo hold\n")
+			const id = "legacy-run"
+			now := time.Now()
+			att, err := th.DAGRunRepository.CreateAttempt(ctx, dag.DAG, now.Add(-time.Minute), id, persis.DAGRunCreateAttemptOptions{})
+			require.NoError(t, err)
+			require.NoError(t, att.Open(ctx))
+			status := testNewStatus(dag.DAG, id, ir.Running, ir.NodeRunning)
+			status.AttemptID = att.ID()
+			if mode == "Terminal" {
+				status.Status = ir.Aborted
+			}
+			require.NoError(t, att.Write(ctx, status))
+			require.NoError(t, att.Close(ctx))
+			if mode == "UnknownModern" {
+				handle, err := th.ProcRepository.Acquire(ctx, dag.ProcGroup(), procctrl.ProcMeta{
+					Name: dag.Name, DAGRunID: id, AttemptID: "legacy_unknown", RootName: dag.Name, RootDAGRunID: id,
+				})
+				require.NoError(t, err)
+				defer func() { _ = handle.Stop(ctx) }()
+			} else {
+				writeLegacyProc(t, th, dag.DAG, id, now)
+			}
+			switch mode {
+			case "TwoOwners":
+				writeLegacyProc(t, th, dag.DAG, id, now.Add(-time.Second))
+			case "Successor":
+				_, err := th.DAGRunRepository.CreateAttempt(ctx, dag.DAG, now, id, persis.DAGRunCreateAttemptOptions{Retry: true})
+				require.NoError(t, err)
+			}
+			switch mode {
+			case "Running":
+				require.NoError(t, th.DAGRunMgr.Stop(ctx, dag.DAG, id))
+			case "OtherAttempt":
+				require.NoError(t, th.DAGRunMgr.StopAttempt(ctx, dag.DAG, id, "other"))
+			case "UnknownModern":
+				require.ErrorIs(t, th.DAGRunMgr.StopAttempt(ctx, dag.DAG, id, att.ID()), dagrun.ErrNoStatusData)
+			default:
+				require.ErrorIs(t, th.DAGRunMgr.Stop(ctx, dag.DAG, id), dagrun.ErrNoStatusData)
+			}
+			stopped, err := att.IsAborting(ctx)
+			require.NoError(t, err)
+			require.Equal(t, mode == "Running", stopped)
+		})
+	}
+}
+
 func TestManagerStopAttemptLatestReachesSocket(t *testing.T) {
 	t.Parallel()
 
@@ -1739,15 +1796,7 @@ func TestManagerStopAttemptLatestReachesSocket(t *testing.T) {
 	running.AttemptID = attempt.ID()
 	require.NoError(t, attempt.Write(ctx, running))
 	require.NoError(t, attempt.Close(ctx))
-	handle, err := th.ProcRepository.Acquire(ctx, dag.ProcGroup(), procctrl.ProcMeta{
-		Name:         dag.Name,
-		DAGRunID:     dagRunID,
-		AttemptID:    "legacy",
-		RootName:     dag.Name,
-		RootDAGRunID: dagRunID,
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = handle.Stop(context.Background()) })
+	writeLegacyProc(t, th, dag.DAG, dagRunID, time.Now())
 
 	stopped := make(chan struct{}, 1)
 	stopServer := startSocketServer(t, ctx, th.DAGRunMgr.SocketAddr(ir.NewDAGRunRef(dag.Name, dagRunID)), func(w http.ResponseWriter, r *http.Request) {

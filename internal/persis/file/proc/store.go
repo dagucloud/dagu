@@ -652,6 +652,7 @@ func readProcEntryObserved(path, groupName string, staleTime time.Duration, now 
 		Meta:            meta,
 		LastHeartbeatAt: lastHeartbeatAt,
 		Fresh:           fresh,
+		Legacy:          parsedName.format == procFileFormatLegacy,
 	}
 	return observedProcEntry{entry: entry, observedAt: info.ModTime()}, nil
 }

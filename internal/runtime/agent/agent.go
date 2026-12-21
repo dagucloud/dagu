@@ -1308,6 +1308,18 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		}
 	}
 
+	// The proc record precedes the socket. A stop in that gap left only
+	// this attempt's marker, and a short step could beat the first poll.
+	cancelled, err := attempt.CancelRequested(initializationCtx)
+	if err != nil {
+		initErr = fmt.Errorf("check startup cancellation: %w", err)
+		return initErr
+	}
+	if cancelled {
+		a.requestStop(ctx, syscall.SIGTERM, true)
+		return context.Canceled
+	}
+
 	// Update the initial persisted status. A failed write is logged, and
 	// later status writes record the run again.
 	st := a.Status(ctx)

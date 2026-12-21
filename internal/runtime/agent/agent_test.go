@@ -454,6 +454,74 @@ func (s startupSocketServer) Serve(ctx context.Context, listen chan error) error
 
 func (startupSocketServer) Shutdown(context.Context) error { return nil }
 
+type unreadableCancelAttempt struct{ dagrun.Attempt }
+
+func (unreadableCancelAttempt) IsAborting(context.Context) (bool, error) {
+	return false, os.ErrPermission
+}
+
+func TestStopBeforeSocket(t *testing.T) {
+	for name, want := range map[string]ir.Status{"Stop": ir.Aborted, "ReadError": ir.Failed, "Normal": ir.Succeeded} {
+		t.Run(name, func(t *testing.T) {
+			th := test.Setup(t)
+			ctx := th.Context
+			marker := filepath.Join(t.TempDir(), "executed")
+			dag := th.DAG(t, fmt.Sprintf("steps:\n  - script: %q\n", writeFileCommand(marker, "started")))
+			const id = "before-socket"
+			attempt, err := th.DAGRunRepository.CreateAttempt(ctx, dag.DAG, time.Now(), id, persis.DAGRunCreateAttemptOptions{})
+			require.NoError(t, err)
+			handle, err := th.ProcRepository.Acquire(ctx, dag.ProcGroup(), proc.ProcMeta{
+				Name: dag.Name, DAGRunID: id, AttemptID: attempt.ID(), RootName: dag.Name, RootDAGRunID: id,
+			})
+			require.NoError(t, err)
+			defer func() { _ = handle.Stop(ctx) }()
+			if want == ir.Failed {
+				attempt = unreadableCancelAttempt{attempt}
+			}
+			barrier := &startupBarrier{started: make(chan struct{}), release: make(chan struct{}), returned: make(chan struct{})}
+			defer barrier.unblock()
+			a := dag.Agent(test.WithDAGRunID(id), test.WithAgentOptions(agent.Options{
+				RunStateStore: persis.NewRunStateStore(th.DAGRunRepository, attempt),
+				SocketServerFactory: func(addr string, handler sock.HTTPHandlerFunc) (agent.SocketServer, error) {
+					barrier.wait()
+					return sock.NewServer(addr, handler)
+				},
+			}))
+			agent.SetCancelRequestPollForTest(a.Agent, time.Hour)
+			done := make(chan error, 1)
+			go func() { done <- a.Run(ctx) }()
+			waitForCancel(t, barrier.started, agentRunStartTimeout())
+			if want == ir.Aborted {
+				stops := make(chan error, 2)
+				for range 2 {
+					go func() { stops <- th.DAGRunMgr.Stop(ctx, dag.DAG, id) }()
+				}
+				require.NoError(t, <-stops)
+				require.NoError(t, <-stops)
+				stopped, err := attempt.IsAborting(ctx)
+				require.NoError(t, err)
+				require.True(t, stopped)
+			}
+			barrier.unblock()
+			err = <-done
+			if want == ir.Failed {
+				require.ErrorIs(t, err, os.ErrPermission)
+			} else {
+				require.NoError(t, err)
+			}
+			if want == ir.Succeeded {
+				require.FileExists(t, marker)
+			} else {
+				require.NoFileExists(t, marker)
+			}
+			status, err := attempt.ReadStatus(ctx)
+			require.NoError(t, err)
+			require.Equal(t, want, status.Status)
+			require.Equal(t, attempt.ID(), status.AttemptID)
+		})
+	}
+}
+
 // Startup termination cannot wait for a provider that ignores cancellation.
 func TestStopStartup(t *testing.T) {
 	t.Parallel()

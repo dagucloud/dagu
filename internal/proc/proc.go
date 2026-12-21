@@ -80,6 +80,7 @@ type ProcEntry struct {
 	Meta            ProcMeta
 	LastHeartbeatAt int64
 	Fresh           bool
+	Legacy          bool // The recorded attempt ID is synthetic.
 }
 
 // ProcEntryID is an opaque identity used for exact stale-entry removal.

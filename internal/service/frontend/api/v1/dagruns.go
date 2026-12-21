@@ -3927,8 +3927,8 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 	}
 
 	terminateMode := "running_stop"
-	switch savedStatus.Status {
-	case ir.Failed:
+	switch {
+	case savedStatus.Status.IsTerminal():
 		if !dispatch.IsRemoteWorkerID(savedStatus.WorkerID) {
 			dag, err := attempt.ReadDAG(ctx)
 			if err != nil {
@@ -3942,6 +3942,9 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 				break
 			}
 		}
+		if savedStatus.Status != ir.Failed {
+			return nil, dagNotRunningError()
+		}
 		if !dagrun.CanCancelFailedAutoRetryPendingRun(savedStatus) {
 			return nil, failedAutoRetryCancelError(savedStatus)
 		}
@@ -3952,7 +3955,7 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 			return nil, err
 		}
 		terminateMode = "failed_auto_retry_cancel"
-	case ir.Waiting:
+	case savedStatus.Status == ir.Waiting:
 		// A waiting run holds no process or worker, so it ends in the run
 		// store whether it ran locally or on a worker.
 		dag, err := attempt.ReadDAG(ctx)
@@ -3963,7 +3966,7 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 			return nil, stopDAGRunError(err)
 		}
 		terminateMode = "waiting_stop"
-	case ir.NotStarted, ir.Queued, ir.Running, ir.Succeeded, ir.PartiallySucceeded, ir.Aborted, ir.Rejected:
+	default:
 		dag, err := attempt.ReadDAG(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("error reading DAG: %w", err)
@@ -3974,11 +3977,7 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 			// queued run that no worker took, as one held for a worker, ends
 			// at the coordinator too, which drops its hold.
 			if savedStatus.Status != ir.Running && !queuedForWorker(savedStatus) {
-				return nil, &Error{
-					HTTPStatus: http.StatusBadRequest,
-					Code:       api.ErrorCodeNotRunning,
-					Message:    "DAG is not running",
-				}
+				return nil, dagNotRunningError()
 			}
 			// Send cancel request via coordinator
 			if a.coordinatorCli == nil {
@@ -4003,11 +4002,7 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 			}
 
 			if dagStatus.Status != ir.Running {
-				return nil, &Error{
-					HTTPStatus: http.StatusBadRequest,
-					Code:       api.ErrorCodeNotRunning,
-					Message:    "DAG is not running",
-				}
+				return nil, dagNotRunningError()
 			}
 
 			if err := a.dagRunMgr.Stop(ctx, dag, dagStatus.DAGRunID); err != nil {
@@ -4023,6 +4018,14 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 	})
 
 	return api.TerminateDAGRun200Response{}, nil
+}
+
+func dagNotRunningError() *Error {
+	return &Error{
+		HTTPStatus: http.StatusBadRequest,
+		Code:       api.ErrorCodeNotRunning,
+		Message:    "DAG is not running",
+	}
 }
 
 // queuedForWorker reports whether status is of a queued run that no worker

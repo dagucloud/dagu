@@ -302,24 +302,40 @@ func (m *Manager) localStopTarget(ctx context.Context, dag *ir.DAG, ref ir.DAGRu
 		return nil, fmt.Errorf("find live attempt of %s: %w", ref, err)
 	}
 	var id string
+	var legacy bool
 	for _, entry := range entries {
 		if entry.Meta.DAGRunID != ref.ID {
 			continue
 		}
-		if id != "" && id != entry.Meta.AttemptID {
+		if id != "" && (legacy || entry.Legacy || id != entry.Meta.AttemptID) {
 			return nil, fmt.Errorf("multiple live attempts of %s: %w", ref, dagrun.ErrNoStatusData)
 		}
-		id = entry.Meta.AttemptID
+		id, legacy = entry.Meta.AttemptID, entry.Legacy
 	}
 	if id == "" {
 		return nil, nil
 	}
-	if saved != nil && saved.ID() == id {
+	if !legacy && saved != nil && saved.ID() == id {
 		return saved, nil
 	}
 	attempts, err := m.dagRunRepository.ListAttempts(ctx, ref)
 	if err != nil {
 		return nil, fmt.Errorf("list attempts of %s: %w", ref, err)
+	}
+	// A legacy heartbeat names only the run. Never infer its owner across
+	// an attempt without status, or from a terminal predecessor.
+	if legacy {
+		if saved != nil && len(attempts) > 0 && attempts[0].ID() == saved.ID() {
+			status, err := saved.ReadStatus(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if status.Status == ir.Running && !dispatch.IsRemoteWorkerID(status.WorkerID) &&
+				(status.AttemptID == "" || status.AttemptID == saved.ID()) {
+				return saved, nil
+			}
+		}
+		return nil, fmt.Errorf("ambiguous legacy owner of %s: %w", ref, dagrun.ErrNoStatusData)
 	}
 	for i, attempt := range attempts {
 		if attempt.ID() == id {
@@ -329,16 +345,11 @@ func (m *Manager) localStopTarget(ctx context.Context, dag *ir.DAG, ref ir.DAGRu
 			return attempt, nil
 		}
 	}
-	// Legacy process records can carry an unrelated ID. A named stop
-	// still reaches the latest attempt if no successor has appeared.
-	if named != "" && len(attempts) > 0 && attempts[0].ID() == named {
-		return attempts[0], nil
-	}
 	return nil, fmt.Errorf("live attempt %s of %s is not listed: %w", id, ref, dagrun.ErrNoStatusData)
 }
 
-// StopLocalRetry stops a local successor before the caller acts on a failed
-// predecessor's retry budget. It reports whether a successor was found.
+// StopLocalRetry reports whether a live local successor was found and
+// requests its cancellation before the caller acts on the terminal status.
 func (m *Manager) StopLocalRetry(ctx context.Context, dag *ir.DAG, saved *ir.DAGRunStatus, attempt dagrun.Attempt) (bool, error) {
 	ref := saved.DAGRun()
 	live, err := m.localStopTarget(ctx, dag, ref, attempt, "")
