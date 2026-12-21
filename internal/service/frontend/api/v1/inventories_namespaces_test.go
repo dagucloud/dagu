@@ -36,7 +36,7 @@ func setupNamespaceNodesServer(t *testing.T) (test.Server, string, *harness.SSHS
 	}, "weather")
 	token := getAdminToken(t, server)
 	require.Eventually(t, func() bool {
-		return namespaceGet(t, server, token, "/api/v1/nodes?project=weather").Response.StatusCode() == http.StatusOK
+		return namespaceGet(t, server, token, "/api/v1/nodes?namespace=weather").Response.StatusCode() == http.StatusOK
 	}, 15*time.Second, 100*time.Millisecond)
 
 	sshServer := harness.StartSSHServer(t, harness.SSHServerOptions{User: fleetUser, Password: fleetPassword})
@@ -49,7 +49,7 @@ func setupNamespaceNodesServer(t *testing.T) (test.Server, string, *harness.SSHS
 
 func importNamespaceInventory(t *testing.T, server test.Server, token, namespaceName, body string) {
 	t.Helper()
-	server.Client().Post("/api/v1/inventory-imports?project="+namespaceName, json.RawMessage(body)).
+	server.Client().Post("/api/v1/inventory-imports?namespace="+namespaceName, json.RawMessage(body)).
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 }
 
@@ -87,11 +87,11 @@ func TestInventoryAPI_NodesInNamespace(t *testing.T) {
 	t.Parallel()
 	server, token, sshServer := setupNamespaceNodesServer(t)
 
-	assert.Equal(t, []string{"web01@weather"}, namespaceNodeNames(t, server, token, "/api/v1/nodes?project=weather"))
+	assert.Equal(t, []string{"web01@weather"}, namespaceNodeNames(t, server, token, "/api/v1/nodes?namespace=weather"))
 	assert.Equal(t, []string{"default-only@main", "web01@main"}, namespaceNodeNames(t, server, token, "/api/v1/nodes"))
 
 	fingerprint := ssh.FingerprintSHA256(sshServer.HostKey)
-	resp := server.Client().Post("/api/v1/node-host-keys?project=weather", apigen.InventoryHostKeyTrustRequest{
+	resp := server.Client().Post("/api/v1/node-host-keys?namespace=weather", apigen.InventoryHostKeyTrustRequest{
 		Keys: []apigen.InventoryHostKeyTrustEntry{{Node: "web01", Fingerprint: fingerprint}},
 	}).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	trusts, summary := trustResults(t, resp.Body)
@@ -117,7 +117,7 @@ func TestInventoryAPI_TargetNodesInNamespace(t *testing.T) {
 		filepath.Join(out, "${node.name}")))
 
 	start := func(node string) *test.Request {
-		return server.Client().Post("/api/v1/dags/bound/start?project=weather",
+		return server.Client().Post("/api/v1/dags/bound/start?namespace=weather",
 			apigen.ExecuteDAGJSONRequestBody{TargetNodes: &apigen.TargetNodes{node}}).WithBearerToken(token)
 	}
 	resp := start("default-only").ExpectStatus(http.StatusBadRequest).Send(t)
@@ -143,18 +143,18 @@ func TestInventoryAPI_WorkerNodesShared(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, workers.Record(server.Context, inventory.WorkerNode{Name: "gpu-1", Host: "gpu", LastSeenAt: time.Now().Add(-time.Hour)}))
 	manager := createAPIKey(t, server, adminToken, newNamespaceAPIKeyRequest("weather-manager",
-		apigen.ProjectGrant{Project: "weather", Role: apigen.UserRoleManager})).Key
+		apigen.NamespaceGrant{Namespace: "weather", Role: apigen.UserRoleManager})).Key
 
-	assert.Equal(t, []string{"gpu-1@", "web01@weather"}, namespaceNodeNames(t, server, manager, "/api/v1/nodes?project=weather"))
+	assert.Equal(t, []string{"gpu-1@", "web01@weather"}, namespaceNodeNames(t, server, manager, "/api/v1/nodes?namespace=weather"))
 	assert.Equal(t, []string{"default-only@main", "gpu-1@", "web01@main"}, namespaceNodeNames(t, server, adminToken, "/api/v1/nodes"))
 
 	importNamespaceInventory(t, server, manager, "weather", `[{"name": "edge", "nodes": [{"name": "edge01", "host": "10.0.0.2"}]}]`)
 	server.Client().Post("/api/v1/inventory-imports", json.RawMessage(`[]`)).
 		WithBearerToken(manager).ExpectStatus(http.StatusNotFound).Send(t)
 
-	server.Client().Delete("/api/v1/nodes/gpu-1?project=weather").
+	server.Client().Delete("/api/v1/nodes/gpu-1?namespace=weather").
 		WithBearerToken(manager).ExpectStatus(http.StatusForbidden).Send(t)
-	server.Client().Delete("/api/v1/nodes/gpu-1?project=weather").
+	server.Client().Delete("/api/v1/nodes/gpu-1?namespace=weather").
 		WithBearerToken(adminToken).ExpectStatus(http.StatusNoContent).Send(t)
 	assert.Equal(t, []string{"default-only@main", "web01@main"}, namespaceNodeNames(t, server, adminToken, "/api/v1/nodes"))
 
@@ -183,13 +183,13 @@ func TestInventoryAPI_WritesTakeNamespaceRole(t *testing.T) {
 	server, adminToken, sshServer := setupNamespaceNodesServer(t)
 	keyFor := func(role apigen.UserRole) string {
 		return createAPIKey(t, server, adminToken, newNamespaceAPIKeyRequest("weather-"+string(role),
-			apigen.ProjectGrant{Project: "weather", Role: role})).Key
+			apigen.NamespaceGrant{Namespace: "weather", Role: role})).Key
 	}
 	operator, developer := keyFor(apigen.UserRoleOperator), keyFor(apigen.UserRoleDeveloper)
 	// inventory returns the path of weather's inventory called name, and
 	// its version.
 	inventory := func(name string) (string, int64) {
-		resp := namespaceGet(t, server, adminToken, "/api/v1/inventories?project=weather")
+		resp := namespaceGet(t, server, adminToken, "/api/v1/inventories?namespace=weather")
 		var list apigen.ListInventories200JSONResponse
 		resp.Unmarshal(t, &list)
 		for _, inv := range list.Inventories {
@@ -202,7 +202,7 @@ func TestInventoryAPI_WritesTakeNamespaceRole(t *testing.T) {
 	}
 	versioned := func(name, suffix string) string {
 		path, version := inventory(name)
-		return fmt.Sprintf("%s%s?project=weather&version=%d", path, suffix, version)
+		return fmt.Sprintf("%s%s?namespace=weather&version=%d", path, suffix, version)
 	}
 	web02 := json.RawMessage(fmt.Sprintf(`{"node": {"name": "web02", "host": "127.0.0.1", "port": %s}}`, sshServer.Port))
 	trust := apigen.InventoryHostKeyTrustRequest{Keys: []apigen.InventoryHostKeyTrustEntry{
@@ -218,7 +218,7 @@ func TestInventoryAPI_WritesTakeNamespaceRole(t *testing.T) {
 		want        int
 	}{
 		{"CreateInventory", false, func() *test.Request {
-			return server.Client().Post("/api/v1/inventories?project=weather", json.RawMessage(`{"name": "edge"}`))
+			return server.Client().Post("/api/v1/inventories?namespace=weather", json.RawMessage(`{"name": "edge"}`))
 		}, http.StatusCreated},
 		{"ReplaceInventory", false, func() *test.Request {
 			return server.Client().Put(versioned("edge", ""), json.RawMessage(`{"name": "edge", "description": "edge sites"}`))
@@ -234,16 +234,16 @@ func TestInventoryAPI_WritesTakeNamespaceRole(t *testing.T) {
 		}, http.StatusNoContent},
 		{"TestNewInventoryNode", false, func() *test.Request {
 			path, _ := inventory("weather")
-			return server.Client().Post(path+"/node-tests?project=weather", web02)
+			return server.Client().Post(path+"/node-tests?namespace=weather", web02)
 		}, http.StatusOK},
 		{"AddInventoryNode", false, func() *test.Request {
 			return server.Client().Post(versioned("weather", "/nodes"), web02)
 		}, http.StatusCreated},
 		{"TrustInventoryNodeHostKeys", false, func() *test.Request {
-			return server.Client().Post("/api/v1/node-host-keys?project=weather", trust)
+			return server.Client().Post("/api/v1/node-host-keys?namespace=weather", trust)
 		}, http.StatusOK},
 		{"TestInventoryNodeConnections", true, func() *test.Request {
-			return server.Client().Post("/api/v1/node-connection-tests?project=weather",
+			return server.Client().Post("/api/v1/node-connection-tests?namespace=weather",
 				apigen.InventoryNodeConnectionTestRequest{Nodes: &[]string{"web01"}})
 		}, http.StatusOK},
 	} {

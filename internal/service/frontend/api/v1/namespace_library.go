@@ -47,7 +47,7 @@ func (a *API) checkLibraryStart(ctx context.Context, name string, dag *ir.DAG, t
 			return &Error{
 				HTTPStatus: http.StatusConflict,
 				Code:       api.ErrorCodeBadRequest,
-				Message: fmt.Sprintf("library DAG %s cannot start in project %s until its DAG named %s can be read (%v): "+
+				Message: fmt.Sprintf("library DAG %s cannot start in namespace %s until its DAG named %s can be read (%v): "+
 					"fix or rename that DAG", name, scope.Namespace.Name, name, err),
 			}
 		}
@@ -55,8 +55,8 @@ func (a *API) checkLibraryStart(ctx context.Context, name string, dag *ir.DAG, t
 			return &Error{
 				HTTPStatus: http.StatusConflict,
 				Code:       api.ErrorCodeBadRequest,
-				Message: fmt.Sprintf("library DAG %s cannot start in project %s, which has a DAG named %s: "+
-					"rename one of the two, or start it in a project without a DAG of that name",
+				Message: fmt.Sprintf("library DAG %s cannot start in namespace %s, which has a DAG named %s: "+
+					"rename one of the two, or start it in a namespace without a DAG of that name",
 					name, scope.Namespace.Name, name),
 			}
 		}
@@ -81,8 +81,8 @@ func (a *API) checkLibraryRetry(ctx context.Context, name string, queued, toWork
 		return &Error{
 			HTTPStatus: http.StatusBadRequest,
 			Code:       api.ErrorCodeBadRequest,
-			Message: fmt.Sprintf("library DAG %s uses a queue defined in config.yaml, and no scheduler reads a project's library queues: "+
-				"retry from one step with stepName, which skips the queue, or move the DAG into the project to run it through its queue", name),
+			Message: fmt.Sprintf("library DAG %s uses a queue defined in config.yaml, and no scheduler reads a namespace's library queues: "+
+				"retry from one step with stepName, which skips the queue, or move the DAG into the namespace to run it through its queue", name),
 		}
 	}
 	if toWorker {
@@ -175,7 +175,7 @@ func (a *API) checkNamespaceDAGRun(ctx context.Context, name string, dag *ir.DAG
 	return &Error{
 		HTTPStatus: http.StatusBadRequest,
 		Code:       api.ErrorCodeBadRequest,
-		Message: fmt.Sprintf("%s is a library DAG, not a DAG of project %s: start it with library=true; library runs cannot be queued",
+		Message: fmt.Sprintf("%s is a library DAG, not a DAG of namespace %s: start it with library=true; library runs cannot be queued",
 			name, namespaceName),
 	}
 }
@@ -222,8 +222,8 @@ func (a *API) requireLibraryWrite(ctx context.Context, name string, dag *ir.DAG)
 		return &Error{
 			HTTPStatus: http.StatusForbidden,
 			Code:       api.ErrorCodeForbidden,
-			Message: fmt.Sprintf("%s is a library DAG, shared by every project: only an admin changes it; "+
-				"to change it for this project alone, create a DAG of that name in the project", name),
+			Message: fmt.Sprintf("%s is a library DAG, shared by every namespace: only an admin changes it; "+
+				"to change it for this namespace alone, create a DAG of that name in the namespace", name),
 		}
 	}
 	return a.requireExternalLibraryWrite(ctx, name)
@@ -247,7 +247,7 @@ func errLibraryOnWorker(name string) *Error {
 		HTTPStatus: http.StatusBadRequest,
 		Code:       api.ErrorCodeBadRequest,
 		Message: fmt.Sprintf("library DAG %s would run on a worker, and library runs run only on this server: "+
-			"remove workerSelector and targetNodes from the request and the DAG, or move the DAG into the project to run it on workers", name),
+			"remove workerSelector and targetNodes from the request and the DAG, or move the DAG into the namespace to run it on workers", name),
 	}
 }
 

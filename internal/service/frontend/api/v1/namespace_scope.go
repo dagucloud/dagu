@@ -29,7 +29,11 @@ import (
 const (
 	// namespaceParam is the query parameter that names the namespace of a
 	// request.
-	namespaceParam = "project"
+	namespaceParam = "namespace"
+	// legacyNamespaceParam named the namespace of a request in releases with
+	// projects. The server reads it as namespace, and sends it with namespace
+	// to remote nodes, which may run such a release.
+	legacyNamespaceParam = "project"
 	// libraryParam is the query parameter that, set to true, addresses the
 	// library DAGs that run in the namespace of a request.
 	libraryParam = "library"
@@ -145,7 +149,7 @@ func (ops namespaceOperations) refusal(routes http.Handler, r *http.Request, par
 	if !ok || takes[id] {
 		return nil
 	}
-	hint := "this path serves no single project; remove project"
+	hint := "this path serves no single namespace; remove namespace"
 	if param == libraryParam {
 		hint = "library applies to reading library DAGs and their runs, to starting, retrying, and stopping those runs, and to saving a library DAG's spec; remove library"
 	}
@@ -364,7 +368,7 @@ func namespaceUnserved(p namespace.Namespace, name string) *Error {
 	return &Error{
 		HTTPStatus: http.StatusServiceUnavailable,
 		Code:       api.ErrorCodeInternalError,
-		Message:    fmt.Sprintf("project %q is unavailable: its stores are not open yet; retry in a few seconds, and see the server log if this persists", name),
+		Message:    fmt.Sprintf("namespace %q is unavailable: its stores are not open yet; retry in a few seconds, and see the server log if this persists", name),
 	}
 }
 
@@ -372,7 +376,7 @@ func namespaceNotFound(name string) *Error {
 	return &Error{
 		HTTPStatus: http.StatusNotFound,
 		Code:       api.ErrorCodeNotFound,
-		Message:    fmt.Sprintf("project %q not found", name),
+		Message:    fmt.Sprintf("namespace %q not found", name),
 	}
 }
 
@@ -419,14 +423,14 @@ func (a *API) dagNotFoundInNamespaceBy(ctx context.Context, name string, err err
 		Message:    namespace.DAGNotFoundMessage(name, scope.Namespace.Name, others),
 	}
 	if len(others) > 0 {
-		notFound.Details = map[string]any{"projects": others}
+		notFound.Details = map[string]any{"namespaces": others}
 	}
 	return notFound
 }
 
 // errNamespaceSettingsUnreadable is what a check of checkNamespaces returns when
 // a namespace's settings it needs did not open.
-var errNamespaceSettingsUnreadable = errors.New("the project's settings cannot be read")
+var errNamespaceSettingsUnreadable = errors.New("the namespace's settings cannot be read")
 
 // checkNamespaces calls check with the API of each registered namespace while
 // namespaces are on, the default namespace's included, under strict reads. It
@@ -458,13 +462,13 @@ func (a *API) checkNamespaces(ctx context.Context, inUse error, check func(conte
 		switch {
 		case err == nil:
 		case errors.Is(err, inUse):
-			return fmt.Errorf("project %s: %w", p.Name, err)
+			return fmt.Errorf("namespace %s: %w", p.Name, err)
 		default:
-			logger.Warn(ctx, "Failed to check a project's settings", tag.Name(p.Name), tag.Error(err))
+			logger.Warn(ctx, "Failed to check a namespace's settings", tag.Name(p.Name), tag.Error(err))
 			return &Error{
 				HTTPStatus: http.StatusServiceUnavailable,
 				Code:       api.ErrorCodeInternalError,
-				Message:    fmt.Sprintf("project %s: its settings cannot be read", p.Name),
+				Message:    fmt.Sprintf("namespace %s: its settings cannot be read", p.Name),
 			}
 		}
 	}
@@ -508,7 +512,7 @@ func (a *API) dagWebhooks(ctx context.Context) (dagWebhookStore, error) {
 	}
 	target, err := a.webhookNamespaces.Get(ctx, a.dagRunMgr.Namespace())
 	if err != nil {
-		return nil, fmt.Errorf("open the webhooks of project %s: %w", a.dagRunMgr.Namespace(), err)
+		return nil, fmt.Errorf("open the webhooks of namespace %s: %w", a.dagRunMgr.Namespace(), err)
 	}
 	if target.Webhooks == nil {
 		return nil, nil

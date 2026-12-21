@@ -128,7 +128,7 @@ steps:
 		}
 	})
 
-	t.Run("a worker node is a node of the project", func(t *testing.T) {
+	t.Run("a worker node is a node of the namespace", func(t *testing.T) {
 		var enqueued api.EnqueueDAGDAGRun200JSONResponse
 		server.Client().Post("/api/v1/dags/narrowed/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{
 			TargetNodes: nodes("Tokyo-GW", "web01"),

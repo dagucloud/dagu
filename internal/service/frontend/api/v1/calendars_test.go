@@ -233,7 +233,7 @@ func TestCalendarUsageAcrossNamespaces(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(infra.DAGsDir, "nightly.yaml"),
 		[]byte("calendar: ops\nschedule: \"0 9 * * *\"\n"+namespaceTestDAG), 0o600))
 	paymentsViewer := createAPIKey(t, server, adminToken, newNamespaceAPIKeyRequest("payments-viewer",
-		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer}))
 
 	usedBy := func(token string) []api.CalendarUser {
 		var details api.GetCalendar200JSONResponse
@@ -241,7 +241,7 @@ func TestCalendarUsageAcrossNamespaces(t *testing.T) {
 			ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &details)
 		return details.UsedBy
 	}
-	assert.Equal(t, []api.CalendarUser{{FileName: "nightly", Name: "nightly", Project: new("infra")}}, usedBy(adminToken))
+	assert.Equal(t, []api.CalendarUser{{FileName: "nightly", Name: "nightly", Namespace: new("infra")}}, usedBy(adminToken))
 	assert.Empty(t, usedBy(paymentsViewer.Key))
 
 	var list api.ListCalendars200JSONResponse
@@ -256,7 +256,7 @@ func TestCalendarUsageAcrossNamespaces(t *testing.T) {
 
 	resp := server.Client().Delete("/api/v1/calendars/ops").WithBearerToken(adminToken).Send(t)
 	require.Equal(t, http.StatusConflict, resp.Response.StatusCode())
-	assert.Equal(t, `calendar "ops" is in use: used by DAG nightly (project infra)`, errorMessage(t, resp))
+	assert.Equal(t, `calendar "ops" is in use: used by DAG nightly (namespace infra)`, errorMessage(t, resp))
 
 	// A missing namespace, whose DAG directory is gone, has no DAG to use the
 	// calendar.

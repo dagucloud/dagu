@@ -127,7 +127,7 @@ func topicMessage(topic, text string) func(sseFrame) bool {
 func streamQuery(namespace string, topics ...string) url.Values {
 	query := url.Values{"topic": topics}
 	if namespace != "" {
-		query.Set("project", namespace)
+		query.Set("namespace", namespace)
 	}
 	return query
 }
@@ -140,15 +140,15 @@ func TestNamespaceParam_SSEDAGDetailsNeedNamespaceAccess(t *testing.T) {
 	t.Parallel()
 	server, token := setupNamespaceDAGsServer(t)
 	viewer := createAPIKey(t, server, token, newNamespaceAPIKeyRequest("payments-viewer",
-		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer}))
 	require.Equal(t, http.StatusNotFound, namespaceGet(t, server, viewer.Key, "/api/v1/dags/cleanup").Response.StatusCode())
 
 	control, frames := openStream(t, server, viewer.Key, streamQuery("", "dag:cleanup", "dagslist:"))
 	assert.Empty(t, control.Subscribed)
 	require.Len(t, control.Errors, 2)
 	for _, topicErr := range control.Errors {
-		assert.Equal(t, "invalid_project", topicErr.Code)
-		assert.Equal(t, `project "default" not found`, topicErr.Message)
+		assert.Equal(t, "invalid_namespace", topicErr.Code)
+		assert.Equal(t, `namespace "default" not found`, topicErr.Message)
 	}
 	select {
 	case frame := <-frames:
@@ -158,7 +158,7 @@ func TestNamespaceParam_SSEDAGDetailsNeedNamespaceAccess(t *testing.T) {
 
 	control, _ = openStream(t, server, viewer.Key, streamQuery("infra", "dag:report"))
 	require.Len(t, control.Errors, 1)
-	assert.Equal(t, `project "infra" not found`, control.Errors[0].Message)
+	assert.Equal(t, `namespace "infra" not found`, control.Errors[0].Message)
 
 	control, frames = openStream(t, server, viewer.Key, streamQuery("Payments", "dag:etl"))
 	assert.Equal(t, []string{"dag:etl"}, control.Subscribed)
@@ -187,7 +187,7 @@ func TestNamespaceParam_SSETopicsByNamespace(t *testing.T) {
 	nextFrame(t, payments, topicMessage("dag:etl", "payments etl v2"))
 
 	// A run in infra wakes its history, which refetches only on a wake.
-	server.Client().Post("/api/v1/dags/etl/start?project=infra", api.ExecuteDAGJSONRequestBody{}).
+	server.Client().Post("/api/v1/dags/etl/start?namespace=infra", api.ExecuteDAGJSONRequestBody{}).
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	nextFrame(t, infra, topicMessage("daghistory:etl", "dagRunId"))
 }
@@ -200,7 +200,7 @@ func TestNamespaceParam_SSENamespaceDeleteEndsTopics(t *testing.T) {
 	_, frames := openStream(t, server, token, streamQuery("payments", "dag:etl"))
 	nextFrame(t, frames, topicMessage("dag:etl", "echo hello"))
 
-	server.Client().Delete("/api/v1/projects/payments").WithBearerToken(token).
+	server.Client().Delete("/api/v1/namespaces/payments").WithBearerToken(token).
 		ExpectStatus(http.StatusNoContent).Send(t)
 	frame := nextFrame(t, frames, func(f sseFrame) bool { return f.event == "topic_error" })
 	var topicErr struct {
@@ -210,8 +210,8 @@ func TestNamespaceParam_SSENamespaceDeleteEndsTopics(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(frame.data), &topicErr))
 	assert.Equal(t, "dag:etl", topicErr.Topic)
-	assert.Equal(t, "invalid_project", topicErr.Code)
-	assert.Equal(t, `project "payments" not found`, topicErr.Message)
+	assert.Equal(t, "invalid_namespace", topicErr.Code)
+	assert.Equal(t, `namespace "payments" not found`, topicErr.Message)
 }
 
 // A namespace whose files cannot be watched, or whose run events cannot be
@@ -227,11 +227,11 @@ func TestNamespaceParam_SSEUnwatchedFilesEndTopics(t *testing.T) {
 	}{
 		"files": {
 			blocked: func(paths config.NamespacePaths) string { return filepath.Join(paths.OtherStateDir, "scheduler") },
-			want:    `live updates of project "infra" stopped: its files cannot be watched`,
+			want:    `live updates of namespace "infra" stopped: its files cannot be watched`,
 		},
 		"run events": {
 			blocked: func(paths config.NamespacePaths) string { return paths.EventStoreDir },
-			want:    `live updates of project "infra" stopped: its run events cannot be read`,
+			want:    `live updates of namespace "infra" stopped: its run events cannot be read`,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -253,7 +253,7 @@ func TestNamespaceParam_SSEUnwatchedFilesEndTopics(t *testing.T) {
 			}
 			require.NoError(t, json.Unmarshal([]byte(frame.data), &topicErr))
 			assert.Equal(t, "dag:etl", topicErr.Topic)
-			assert.Equal(t, "invalid_project", topicErr.Code)
+			assert.Equal(t, "invalid_namespace", topicErr.Code)
 			assert.Contains(t, topicErr.Message, tc.want)
 		})
 	}
@@ -302,7 +302,7 @@ func TestNamespaceParam_SSERereadsRunsMissedUnwatched(t *testing.T) {
 func namespaceActivity(t *testing.T, server test.Server, token, namespaceName, fileName string) api.DAGListActivityPage {
 	t.Helper()
 	var page api.DAGListActivityPage
-	server.Client().Get("/api/v1/dag-list-activity?project="+namespaceName+"&"+activityQuery("3600", fileName)).
+	server.Client().Get("/api/v1/dag-list-activity?namespace="+namespaceName+"&"+activityQuery("3600", fileName)).
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &page)
 	return page
 }
@@ -316,16 +316,16 @@ func TestNamespaceParam_SSERevokedCallerLosesTopics(t *testing.T) {
 		cfg.Server.SSE.HeartbeatInterval = 100 * time.Millisecond
 	})
 	key := createAPIKey(t, server, token, newNamespaceAPIKeyRequest("viewer",
-		api.ProjectGrant{Project: "infra", Role: api.UserRoleViewer},
-		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
+		api.NamespaceGrant{Namespace: "infra", Role: api.UserRoleViewer},
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer}))
 	keyPath := "/api/v1/api-keys/" + key.ApiKey.Id
 	_, infra := openStream(t, server, key.Key, streamQuery("infra", "dag:etl"))
 	_, payments := openStream(t, server, key.Key, streamQuery("payments", "dag:etl"))
 	nextFrame(t, infra, topicMessage("dag:etl", "echo hello"))
 	nextFrame(t, payments, topicMessage("dag:etl", "echo hello"))
 
-	paymentsOnly := api.ProjectGrants{{Project: "payments", Role: api.UserRoleViewer}}
-	server.Client().Patch(keyPath, api.UpdateAPIKeyRequest{ProjectGrants: &paymentsOnly}).
+	paymentsOnly := api.NamespaceGrants{{Namespace: "payments", Role: api.UserRoleViewer}}
+	server.Client().Patch(keyPath, api.UpdateAPIKeyRequest{NamespaceGrants: &paymentsOnly}).
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	frame := nextFrame(t, infra, func(f sseFrame) bool { return f.event == "topic_error" })
 	var topicErr struct {
@@ -335,8 +335,8 @@ func TestNamespaceParam_SSERevokedCallerLosesTopics(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(frame.data), &topicErr))
 	assert.Equal(t, "dag:etl", topicErr.Topic)
-	assert.Equal(t, "invalid_project", topicErr.Code)
-	assert.Equal(t, `access to project "infra" ended: it was revoked, or the project was deleted; ask an administrator for a grant, or sign in with an account that has one`, topicErr.Message)
+	assert.Equal(t, "invalid_namespace", topicErr.Code)
+	assert.Equal(t, `access to namespace "infra" ended: it was revoked, or the namespace was deleted; ask an administrator for a grant, or sign in with an account that has one`, topicErr.Message)
 
 	server.Client().Delete(keyPath).WithBearerToken(token).ExpectStatus(http.StatusNoContent).Send(t)
 	timeout := time.After(15 * time.Second)

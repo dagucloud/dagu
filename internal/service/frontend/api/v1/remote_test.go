@@ -239,7 +239,7 @@ func TestRemoteNodeAuthorization(t *testing.T) {
 		{name: "unknown endpoints need an admin", method: http.MethodGet, path: "/api/v1/not-an-endpoint", user: developer},
 		{name: "scoped user cannot read", method: http.MethodGet, path: "/api/v1/dags", user: scoped},
 		{name: "webhooks are never forwarded", method: http.MethodPost, path: "/api/v1/webhooks/deploy", user: admin},
-		{name: "project webhooks are never forwarded", method: http.MethodPost, path: "/api/v1/webhooks/ops/deploy", user: admin},
+		{name: "namespace webhooks are never forwarded", method: http.MethodPost, path: "/api/v1/webhooks/ops/deploy", user: admin},
 		{name: "password changes are never forwarded", method: http.MethodPost, path: "/api/v1/auth/change-password", user: admin},
 	}
 
@@ -360,10 +360,10 @@ func TestRemoteNodeNamespaceListNeedsAdmin(t *testing.T) {
 		remote := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			called.Store(true)
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"projects":[]}`))
+			_, _ = w.Write([]byte(`{"namespaces":[]}`))
 		})
 		status := serveRemoteNodeRequestWith(t, remote, &config.Config{NamespacesEnabled: true}, tc.user,
-			http.MethodGet, "/api/v1/projects", "", nil)
+			http.MethodGet, "/api/v1/namespaces", "", nil)
 		assert.Equal(t, tc.wantCall, called.Load(), tc.user.Role)
 		if !tc.wantCall {
 			assert.Equal(t, http.StatusForbidden, status)
@@ -383,7 +383,7 @@ func TestRemoteNodeNamespaceDeleteNeedsDAGWrites(t *testing.T) {
 		})
 		cfg := &config.Config{NamespacesEnabled: true}
 		cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: writes}
-		status := serveRemoteNodeRequestWith(t, remote, cfg, admin, http.MethodDelete, "/api/v1/projects/ops", "", nil)
+		status := serveRemoteNodeRequestWith(t, remote, cfg, admin, http.MethodDelete, "/api/v1/namespaces/ops", "", nil)
 		assert.Equal(t, writes, called.Load(), "DAG writes %t", writes)
 		if !writes {
 			assert.Equal(t, http.StatusForbidden, status)
@@ -855,7 +855,7 @@ func TestLegacyWikiProxyPath(t *testing.T) {
 	}
 	for requestPath, expected := range tests {
 		t.Run(requestPath, func(t *testing.T) {
-			actual, ok := legacyWikiProxyPath(requestPath, "/api/v1")
+			actual, ok := legacyProxyPath(requestPath, "/api/v1")
 			require.True(t, ok)
 			assert.Equal(t, expected, actual)
 		})
@@ -1151,11 +1151,11 @@ func TestIsLogDownload(t *testing.T) {
 // A proxied namespace delete gets a timeout that covers its wait for every
 // process to release the namespace.
 func TestIsNamespaceDelete(t *testing.T) {
-	assert.True(t, isNamespaceDelete(httptest.NewRequest(http.MethodDelete, "/api/v1/projects/ops", nil), "/api/v1"))
+	assert.True(t, isNamespaceDelete(httptest.NewRequest(http.MethodDelete, "/api/v1/namespaces/ops", nil), "/api/v1"))
 	for _, request := range []*http.Request{
-		httptest.NewRequest(http.MethodPatch, "/api/v1/projects/ops", nil),
-		httptest.NewRequest(http.MethodDelete, "/api/v1/projects/", nil),
-		httptest.NewRequest(http.MethodDelete, "/api/v1/projects/ops/other", nil),
+		httptest.NewRequest(http.MethodPatch, "/api/v1/namespaces/ops", nil),
+		httptest.NewRequest(http.MethodDelete, "/api/v1/namespaces/", nil),
+		httptest.NewRequest(http.MethodDelete, "/api/v1/namespaces/ops/other", nil),
 		httptest.NewRequest(http.MethodDelete, "/api/v1/workspaces/ops", nil),
 	} {
 		assert.False(t, isNamespaceDelete(request, "/api/v1"), request.Method+" "+request.URL.Path)

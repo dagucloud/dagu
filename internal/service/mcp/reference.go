@@ -401,7 +401,7 @@ Errors:
 - invalid_tool_input for malformed or unknown fields, a dagRunId of latest, library, or a waitTimeoutSeconds outside 1 to 300.
 - unsupported_read_target for a target other than run, dag, and dag_spec, and unsupported_resource for a URI other than that of a run, a child run, or a DAG spec.
 - resource_not_found and the other dagu_read errors when the read fails.
-- resource_unavailable when live updates cannot follow the target, as while the server shuts down or after the project became unavailable.`,
+- resource_unavailable when live updates cannot follow the target, as while the server shuts down or after the namespace became unavailable.`,
 		},
 		{
 			topic:       "notifications",
@@ -478,11 +478,15 @@ func promptNamespace(req *mcpsdk.GetPromptRequest, namespaces bool) (namespaceRe
 	if !namespaces {
 		return namespaceRef{}, ""
 	}
-	ref := namespaceRef{name: strings.TrimSpace(req.Params.Arguments[fieldNamespace])}
+	name := req.Params.Arguments[fieldNamespace]
+	if name == "" {
+		name = req.Params.Arguments[legacyFieldNamespace]
+	}
+	ref := namespaceRef{name: strings.TrimSpace(name)}
 	if ref.name == "" {
 		return ref, ""
 	}
-	return ref, ", project=" + ref.name
+	return ref, ", namespace=" + ref.name
 }
 
 func promptCreateDAG(req *mcpsdk.GetPromptRequest, namespaces bool) *mcpsdk.GetPromptResult {

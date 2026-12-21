@@ -648,7 +648,7 @@ func (a *API) backfillDAG(ctx context.Context, fileName string) (*ir.DAG, backfi
 			HTTPStatus: http.StatusBadRequest,
 			Code:       api.ErrorCodeBadRequest,
 			Message: fmt.Sprintf("%s is a library DAG, and a backfill queues its runs, which library runs never are: "+
-				"start one slot of it with library=true and scheduleTime, or move it into the project to backfill it", fileName),
+				"start one slot of it with library=true and scheduleTime, or move it into the namespace to backfill it", fileName),
 		}
 	}
 	if err := buildErrorsToAPIError(dag.BuildErrors); err != nil {

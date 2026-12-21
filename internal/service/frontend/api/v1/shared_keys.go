@@ -130,10 +130,10 @@ func (a *API) ShareOAuthApp(ctx context.Context, request api.ShareOAuthAppReques
 	var names []string
 	var all bool
 	if body := request.Body; body != nil {
-		names, all = valueOf(body.Projects), valueOf(body.All)
+		names, all = valueOf(body.Namespaces), valueOf(body.All)
 	}
 	if all == (len(names) > 0) {
-		return nil, badConnectionRequest("Share takes either projects or all")
+		return nil, badConnectionRequest("Share takes either namespaces or all")
 	}
 	app, err := a.sharedKey(ctx, request.AppId)
 	if err != nil {
@@ -177,12 +177,12 @@ func (a *API) ShareOAuthApp(ctx context.Context, request api.ShareOAuthAppReques
 	if err != nil {
 		return nil, connectionWriteError("share the shared key", err)
 	}
-	resp := api.ShareOAuthApp200JSONResponse{Projects: make([]string, len(created))}
+	resp := api.ShareOAuthApp200JSONResponse{Namespaces: make([]string, len(created))}
 	for i, conn := range created {
-		resp.Projects[i] = a.ownerToAPI(conn.Workspace)
+		resp.Namespaces[i] = a.ownerToAPI(conn.Workspace)
 	}
 	details := sharedKeyAuditDetails(app)
-	details["projects"] = resp.Projects
+	details["namespaces"] = resp.Namespaces
 	details["all"] = all
 	a.logAudit(ctx, audit.CategoryConnection, "oauth_app_share", details)
 	return resp, nil
@@ -213,7 +213,7 @@ func (a *API) ListOAuthAppShares(ctx context.Context, request api.ListOAuthAppSh
 		namespaces = append(namespaces, a.ownerToAPI(owner))
 	}
 	slices.Sort(namespaces)
-	return api.ListOAuthAppShares200JSONResponse{All: all, Projects: namespaces}, nil
+	return api.ListOAuthAppShares200JSONResponse{All: all, Namespaces: namespaces}, nil
 }
 
 // sharedKey returns the shared key with id.
@@ -244,7 +244,7 @@ func (a *API) shareOwners(names []string) ([]string, error) {
 				return nil, err
 			}
 		} else if owner == "" {
-			return nil, badConnectionRequest("a project name is empty")
+			return nil, badConnectionRequest("a namespace name is empty")
 		}
 		if !slices.Contains(owners, owner) {
 			owners = append(owners, owner)

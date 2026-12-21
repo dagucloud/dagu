@@ -146,7 +146,7 @@ func sharedStoresConfig(t *testing.T, namespacesOn bool) *config.Config {
 	cfg.Server.Auth.Mode = config.AuthModeNone
 	cfg.Paths = config.PathsConfig{
 		DAGsDir:            filepath.Join(root, "dags"),
-		NamespacesDir:      filepath.Join(root, "projects"),
+		NamespacesDir:      filepath.Join(root, "namespaces"),
 		DataDir:            data,
 		BaseConfig:         filepath.Join(root, "base.yaml"),
 		LogDir:             filepath.Join(root, "logs"),

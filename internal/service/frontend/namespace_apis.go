@@ -153,7 +153,7 @@ func (p *namespaceAPIs) lookup(ns namespace.Namespace, library bool) (*apiv1.API
 		return api, nil
 	})
 	if err != nil {
-		logger.Warn(p.ctx, "Failed to open the API of a project", tag.Name(ns.Name), tag.Error(err))
+		logger.Warn(p.ctx, "Failed to open the API of a namespace", tag.Name(ns.Name), tag.Error(err))
 		return nil, false
 	}
 	api, _ := built.(*apiv1.API)
@@ -303,7 +303,7 @@ func (l followingLifecycle) follow(ctx context.Context) {
 	go func() {
 		defer close(done)
 		if err := l.stores.Refresh(ctx); err != nil {
-			logger.Warn(ctx, "Failed to read the project registry after changing it; the server follows it at its next check",
+			logger.Warn(ctx, "Failed to read the namespace registry after changing it; the server follows it at its next check",
 				tag.Error(err))
 		}
 	}()
@@ -340,7 +340,7 @@ func namespaceGitSyncMode(ctx context.Context, p namespace.Namespace, stores *pe
 	}
 	if settings == nil {
 		if err != nil {
-			logger.Warn(ctx, "Failed to read the git sync settings of a project; its DAG files stay editable",
+			logger.Warn(ctx, "Failed to read the git sync settings of a namespace; its DAG files stay editable",
 				tag.Name(p.Name), tag.Error(err))
 		}
 		return config.GitSyncConfig{}
@@ -353,7 +353,7 @@ func namespaceGitSyncMode(ctx context.Context, p namespace.Namespace, stores *pe
 func libraryStores(stores *persisfile.NamespaceStores) (*persis.DAGRepository, *persisfile.NamespaceStores, error) {
 	runs := stores.Library()
 	if runs == nil {
-		return nil, nil, errors.New("the project keeps no library runs")
+		return nil, nil, errors.New("the namespace keeps no library runs")
 	}
 	dags, err := stores.LibraryDAGRepository()
 	if err != nil {
@@ -455,7 +455,7 @@ func (s namespaceSettingServices) options(ctx context.Context, p namespace.Names
 	if s.notifications != nil {
 		var notifications apiv1.NotificationService
 		if store, err := stores.NotificationStore(); err != nil {
-			logger.Warn(ctx, "Failed to open a project's notification store", tag.Name(p.Name), tag.Error(err))
+			logger.Warn(ctx, "Failed to open a namespace's notification store", tag.Name(p.Name), tag.Error(err))
 		} else {
 			svc := s.notifications(store, stores.DAGRepository, stores.DAGRunRepository, p.Name)
 			svc.SetPublicURLResolver(s.publicURL)
@@ -466,7 +466,7 @@ func (s namespaceSettingServices) options(ctx context.Context, p namespace.Names
 	if s.incidents != nil {
 		var incidents apiv1.IncidentService
 		if store, err := stores.IncidentStore(); err != nil {
-			logger.Warn(ctx, "Failed to open a project's incident store", tag.Name(p.Name), tag.Error(err))
+			logger.Warn(ctx, "Failed to open a namespace's incident store", tag.Name(p.Name), tag.Error(err))
 		} else {
 			svc := s.incidents(store, p.ID, p.Name)
 			svc.SetPublicURLResolver(s.publicURL)
@@ -512,7 +512,7 @@ func namespaceMissing(lifecycle apiv1.NamespaceLifecycle) func(context.Context, 
 			return false, nil
 		}
 		state, err := lifecycle.State(ctx, p)
-		return state == api.ProjectStateMissing, err
+		return state == api.NamespaceStateMissing, err
 	}
 }
 
@@ -561,7 +561,7 @@ func (b *namespaceBaseConfig) UpdateSpec(ctx context.Context, spec []byte) error
 			return &apiv1.Error{
 				HTTPStatus: http.StatusConflict,
 				Code:       api.ErrorCodeBadRequest,
-				Message:    fmt.Sprintf("project %s is missing: its DAG directory does not exist", b.namespace.Name),
+				Message:    fmt.Sprintf("namespace %s is missing: its DAG directory does not exist", b.namespace.Name),
 			}
 		}
 		if err := os.MkdirAll(dir, 0o750); err != nil {

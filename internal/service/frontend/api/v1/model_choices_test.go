@@ -33,7 +33,7 @@ import (
 func modelChoicesPath(namespace, dag, consumer string) string {
 	query := url.Values{"dag": {dag}, "consumer": {consumer}}
 	if namespace != "" {
-		query.Set("project", namespace)
+		query.Set("namespace", namespace)
 	}
 	return "/api/v1/model-choices?" + query.Encode()
 }
@@ -176,13 +176,13 @@ func TestModelChoicesInNamespaces(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(cfg.Paths.AltDAGsDir, "shared.yaml"), []byte(libraryTestDAG), 0o600))
 	})
 	// The deepseek preset has no models URL, so the create reads no models.
-	server.Client().Post("/api/v1/connections?project=infra", api.CreateConnectionRequest{
+	server.Client().Post("/api/v1/connections?namespace=infra", api.CreateConnectionRequest{
 		Name: "deepseek", Provider: new(api.CreateConnectionRequestProviderModel), Preset: new("deepseek"),
 		Key: new("sk-test"), Services: []api.ConnectionServiceRequest{},
 	}).WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
 	userToken := func(name string, role api.UserRole) string {
 		t.Helper()
-		createUser(t, server, token, newNamespaceUserRequest(name, api.ProjectGrant{Project: "infra", Role: role}))
+		createUser(t, server, token, newNamespaceUserRequest(name, api.NamespaceGrant{Namespace: "infra", Role: role}))
 		return loginAndGetToken(t, server, name, "testpass123")
 	}
 	developer, viewer := userToken("dev", api.UserRoleDeveloper), userToken("view", api.UserRoleViewer)

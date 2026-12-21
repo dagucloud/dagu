@@ -53,7 +53,7 @@ func TestRestoreMigratedNamespaceSMTP(t *testing.T) {
 	accounts := workspace.BaseConfigPath(filepath.Join(dir, "dags"), "accounts")
 	require.NoError(t, os.MkdirAll(filepath.Dir(accounts), 0750))
 	require.NoError(t, os.WriteFile(accounts, []byte("smtp:\n  host: accounts.example\n"), 0600))
-	ownBase := filepath.Join(dir, "projects", "billing", "base.yaml")
+	ownBase := filepath.Join(dir, "namespaces", "billing", "base.yaml")
 	a := &API{config: &config.Config{Paths: config.PathsConfig{BaseConfig: ownBase}}}
 	WithBaseConfigFallback(global, accounts)(a)
 	dag := &ir.DAG{

@@ -100,7 +100,7 @@ func (a *API) GetWorkers(ctx context.Context, _ api.GetWorkersRequestObject) (ap
 			worker.Removing = &w.Removing
 		}
 		if w.DefaultNamespaceOnly {
-			worker.DefaultProjectOnly = &w.DefaultNamespaceOnly
+			worker.DefaultNamespaceOnly = &w.DefaultNamespaceOnly
 		}
 		if environment, ok := hostEnvironments[w.Environment]; ok {
 			worker.Environment = &environment
@@ -157,7 +157,7 @@ func transformRunningTasks(tasks []*coordinatorv1.RunningTask, namespaces map[st
 			if !ok {
 				continue
 			}
-			item.Project = &name
+			item.Namespace = &name
 		}
 		result = append(result, item)
 	}

@@ -116,9 +116,9 @@ func (l *namespaceLifecycle) Delete(
 	return deleted, accounts, err
 }
 
-func (l *namespaceLifecycle) State(ctx context.Context, p namespace.Namespace) (api.ProjectState, error) {
+func (l *namespaceLifecycle) State(ctx context.Context, p namespace.Namespace) (api.NamespaceState, error) {
 	state, err := l.server.NamespaceState(ctx, p)
-	return api.ProjectState(state), err
+	return api.NamespaceState(state), err
 }
 
 func (l *namespaceLifecycle) Unattached(ctx context.Context) ([]api.UnattachedStateDir, error) {
@@ -307,7 +307,7 @@ func (w *namespaceWikis) SettleHistory(ctx context.Context, p namespace.Namespac
 func (w *namespaceWikis) revealedDirs(ctx context.Context, p namespace.Namespace) (func(dir string) bool, error) {
 	namespaces, err := w.registry.List(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read the project registry: %w", err)
+		return nil, fmt.Errorf("read the namespace registry: %w", err)
 	}
 	for _, other := range namespaces {
 		if other.ID != p.ID && strings.EqualFold(other.MigratedFrom, p.MigratedFrom) {

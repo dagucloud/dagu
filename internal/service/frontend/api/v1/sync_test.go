@@ -1114,7 +1114,7 @@ func TestSyncConfigUpdateWarnings(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, resp.(apigen.UpdateSyncConfig200JSONResponse).Warnings)
 
-	const warning = "the settings are saved, but these files that git_sync synced to the default project could not be removed: ops/etl.yaml (permission denied); delete them, or retry: the next git_sync pull removes them"
+	const warning = "the settings are saved, but these files that git_sync synced to the default namespace could not be removed: ops/etl.yaml (permission denied); delete them, or retry: the next git_sync pull removes them"
 	svc.warnings = []string{warning}
 	resp, err = a.UpdateSyncConfig(t.Context(), update)
 	require.NoError(t, err)

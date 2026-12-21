@@ -67,9 +67,9 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 
 	var mu sync.Mutex
 	allowed := map[string]bool{
-		"alice server.read server:dagu":     true,
-		"carol stream.read project:default": true,
-		"carol mcp.use server:dagu":         true,
+		"alice server.read server:dagu":       true,
+		"carol stream.read namespace:default": true,
+		"carol mcp.use server:dagu":           true,
 	}
 	pdp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -176,7 +176,7 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 	defer func() { _ = stream.Body.Close() }()
 	require.Equal(t, http.StatusOK, stream.StatusCode)
 	mu.Lock()
-	delete(allowed, "carol stream.read project:default")
+	delete(allowed, "carol stream.read namespace:default")
 	mu.Unlock()
 	closed := make(chan error, 1)
 	go func() {

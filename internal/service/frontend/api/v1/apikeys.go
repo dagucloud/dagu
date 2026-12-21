@@ -69,8 +69,8 @@ func (a *API) CreateAPIKey(ctx context.Context, request api.CreateAPIKeyRequestO
 		}
 	}
 	var namespaceGrants []auth.NamespaceGrant
-	if manager.namespacesOn && request.Body.ProjectGrants != nil {
-		if namespaceGrants, err = manager.namespaceGrants(*request.Body.ProjectGrants); err != nil {
+	if manager.namespacesOn && request.Body.NamespaceGrants != nil {
+		if namespaceGrants, err = manager.namespaceGrants(*request.Body.NamespaceGrants); err != nil {
 			return nil, err
 		}
 	}
@@ -139,7 +139,7 @@ func (a *API) CreateAPIKey(ctx context.Context, request api.CreateAPIKeyRequestO
 	createDetails["allowed_surfaces"] = auth.APIKeySurfaceStrings(result.APIKey.AllowedSurfaces)
 	createDetails["attribution_class"] = string(result.APIKey.AttributionClass)
 	if len(namespaceGrants) > 0 {
-		createDetails["project_grants"] = namespaceGrants
+		createDetails["namespace_grants"] = namespaceGrants
 	}
 	if result.APIKey.ExpiresAt != nil {
 		createDetails["expires_at"] = result.APIKey.ExpiresAt
@@ -222,8 +222,8 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 		}
 		input.Role = &role
 	}
-	if manager.namespacesOn && request.Body.ProjectGrants != nil {
-		namespaceGrants, err := manager.namespaceGrants(*request.Body.ProjectGrants)
+	if manager.namespacesOn && request.Body.NamespaceGrants != nil {
+		namespaceGrants, err := manager.namespaceGrants(*request.Body.NamespaceGrants)
 		if err != nil {
 			return nil, err
 		}
@@ -326,7 +326,7 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 		updateDetails["owner_user_id"] = *input.OwnerUserID
 	}
 	if input.NamespaceGrants != nil {
-		updateDetails["project_grants"] = *input.NamespaceGrants
+		updateDetails["namespace_grants"] = *input.NamespaceGrants
 	}
 	auditExpiryChange(updateDetails, input, key)
 	a.logAudit(ctx, audit.CategoryAPIKey, "api_key_update", updateDetails)

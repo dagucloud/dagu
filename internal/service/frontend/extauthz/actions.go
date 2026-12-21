@@ -170,9 +170,9 @@ const (
 	// ActionWorkspacesWrite changes workspaces.
 	ActionWorkspacesWrite Action = "workspaces.write"
 	// ActionNamespacesRead reads namespaces and the namespaces migration report.
-	ActionNamespacesRead Action = "projects.read"
+	ActionNamespacesRead Action = "namespaces.read"
 	// ActionNamespacesWrite creates, changes, deletes or restores namespaces.
-	ActionNamespacesWrite Action = "projects.write"
+	ActionNamespacesWrite Action = "namespaces.write"
 	// ActionLicenseRead reads the license and its connections.
 	ActionLicenseRead Action = "license.read"
 	// ActionLicenseWrite activates, refreshes, connects or deactivates the
@@ -199,7 +199,7 @@ const (
 	// ResourceTypeServer identifies the Dagu server itself.
 	ResourceTypeServer = "server"
 	// ResourceTypeNamespace identifies one namespace by name.
-	ResourceTypeNamespace = "project"
+	ResourceTypeNamespace = "namespace"
 	// ResourceTypeWorkflow identifies one workflow of a namespace. Its id is
 	// "<namespace>/<name>".
 	ResourceTypeWorkflow = "workflow"
@@ -235,7 +235,7 @@ type Workflow struct {
 // and its properties repeat the namespace and name, flag a library workflow
 // with "library", and carry a run ID as "run_id".
 func WorkflowResource(w Workflow) Resource {
-	props := map[string]any{"project": w.Namespace, "name": w.Name}
+	props := map[string]any{"namespace": w.Namespace, "name": w.Name}
 	if w.Library {
 		props["library"] = true
 	}

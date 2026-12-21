@@ -64,33 +64,33 @@ func TestNamespaceParam_LibraryRuns(t *testing.T) {
 		namespaceGet(t, server, token, path).Unmarshal(t, &body)
 		return body.Spec
 	}
-	assert.Contains(t, spec("/api/v1/dags/etl/spec?project=infra&library=true"), "from_library")
-	assert.NotContains(t, spec("/api/v1/dags/etl/spec?project=infra"), "from_library")
-	assert.Equal(t, []string{"etl"}, listedDAGNames(t, server, token, "/api/v1/dags?project=payments&library=true"))
+	assert.Contains(t, spec("/api/v1/dags/etl/spec?namespace=infra&library=true"), "from_library")
+	assert.NotContains(t, spec("/api/v1/dags/etl/spec?namespace=infra"), "from_library")
+	assert.Equal(t, []string{"etl"}, listedDAGNames(t, server, token, "/api/v1/dags?namespace=payments&library=true"))
 
 	// A search with library=true covers the library alone, and marks its
 	// results.
 	var found api.DAGSearchFeedResponse
-	server.Client().Get("/api/v1/search/dags?q=from_library&project=infra&library=true").WithBearerToken(token).
+	server.Client().Get("/api/v1/search/dags?q=from_library&namespace=infra&library=true").WithBearerToken(token).
 		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &found)
 	require.Len(t, found.Results, 1)
 	assert.Equal(t, "etl", found.Results[0].FileName)
 	require.NotNil(t, found.Results[0].Library)
 	assert.True(t, *found.Results[0].Library)
-	server.Client().Get("/api/v1/search/dags?q=from_library&project=infra").WithBearerToken(token).
+	server.Client().Get("/api/v1/search/dags?q=from_library&namespace=infra").WithBearerToken(token).
 		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &found)
 	assert.Empty(t, found.Results)
 
-	server.Client().Get("/api/v1/dag-runs/etl/lib-1?project=infra&library=true").WithBearerToken(token).
+	server.Client().Get("/api/v1/dag-runs/etl/lib-1?namespace=infra&library=true").WithBearerToken(token).
 		ExpectStatus(http.StatusOK).Send(t)
 	for _, path := range []string{
-		"/api/v1/dag-runs/etl/lib-1?project=infra",
-		"/api/v1/dag-runs/etl/lib-1?project=payments&library=true",
+		"/api/v1/dag-runs/etl/lib-1?namespace=infra",
+		"/api/v1/dag-runs/etl/lib-1?namespace=payments&library=true",
 	} {
 		assert.Equal(t, http.StatusNotFound, namespaceGet(t, server, token, path).Response.StatusCode(), path)
 	}
 	var history api.GetDAGDAGRunHistory200JSONResponse
-	server.Client().Get("/api/v1/dags/etl/dag-runs?project=infra&library=true").WithBearerToken(token).
+	server.Client().Get("/api/v1/dags/etl/dag-runs?namespace=infra&library=true").WithBearerToken(token).
 		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &history)
 	require.Len(t, history.DagRuns, 1)
 	assert.Equal(t, "lib-1", history.DagRuns[0].DagRunId)
@@ -181,16 +181,16 @@ func TestNamespaceParam_LibraryRefusals(t *testing.T) {
 	writeLibraryRun(t, server, "infra", "lib-1")
 
 	for _, value := range []string{"true", "false"} {
-		resp := server.Client().Post("/api/v1/dags/etl/enqueue?project=infra&library="+value, api.EnqueueDAGDAGRunJSONRequestBody{}).
+		resp := server.Client().Post("/api/v1/dags/etl/enqueue?namespace=infra&library="+value, api.EnqueueDAGDAGRunJSONRequestBody{}).
 			WithBearerToken(adminToken).Send(t)
 		require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode(), value)
 		assert.Contains(t, errorMessage(t, resp), "does not take the library parameter")
 	}
 
 	for path, message := range map[string]string{
-		"/api/v1/dags/etl?project=infra&library=maybe":             "must be true or false",
-		"/api/v1/dags/etl?project=infra&library=true&library=true": "given 2 times",
-		"/api/v1/dags/etl?project=infra&project=payments":          "given 2 times",
+		"/api/v1/dags/etl?namespace=infra&library=maybe":             "must be true or false",
+		"/api/v1/dags/etl?namespace=infra&library=true&library=true": "given 2 times",
+		"/api/v1/dags/etl?namespace=infra&namespace=payments":        "given 2 times",
 	} {
 		resp := namespaceGet(t, server, adminToken, path)
 		require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode(), path)
@@ -199,7 +199,7 @@ func TestNamespaceParam_LibraryRefusals(t *testing.T) {
 
 	// An explicit start of a library DAG is refused in a namespace that has a
 	// DAG of the same name (Spec 102 "Runs of Library DAGs").
-	resp := server.Client().Post("/api/v1/dags/etl/start?project=infra&library=true", api.ExecuteDAGJSONRequestBody{}).
+	resp := server.Client().Post("/api/v1/dags/etl/start?namespace=infra&library=true", api.ExecuteDAGJSONRequestBody{}).
 		WithBearerToken(adminToken).Send(t)
 	require.Equal(t, http.StatusConflict, resp.Response.StatusCode(), errorMessage(t, resp))
 	assert.Contains(t, errorMessage(t, resp), "which has a DAG named etl")
@@ -233,7 +233,7 @@ func TestNamespaceParam_LibraryRefusals(t *testing.T) {
 	resp = server.Client().Post("/api/v1/dags/etl/start", api.ExecuteDAGJSONRequestBody{}).
 		WithBearerToken(adminToken).Send(t)
 	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode(), errorMessage(t, resp))
-	assert.Contains(t, errorMessage(t, resp), "etl is a library DAG, not a DAG of project default: start it with library=true")
+	assert.Contains(t, errorMessage(t, resp), "etl is a library DAG, not a DAG of namespace default: start it with library=true")
 
 	// A library run keeps its file's name, which its retries read.
 	rename := "renamed"
@@ -244,15 +244,15 @@ func TestNamespaceParam_LibraryRefusals(t *testing.T) {
 
 	// A remote node may not keep library runs apart, so library never
 	// reaches one.
-	resp = namespaceGet(t, server, adminToken, "/api/v1/dag-runs/etl/lib-1?project=infra&library=true&remoteNode=other")
+	resp = namespaceGet(t, server, adminToken, "/api/v1/dag-runs/etl/lib-1?namespace=infra&library=true&remoteNode=other")
 	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
 	assert.Contains(t, errorMessage(t, resp), "not served through remote nodes")
 
 	viewer := createAPIKey(t, server, adminToken, newNamespaceAPIKeyRequest("payments-viewer",
-		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
-	resp = namespaceGet(t, server, viewer.Key, "/api/v1/dag-runs/etl/lib-1?project=infra&library=true")
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer}))
+	resp = namespaceGet(t, server, viewer.Key, "/api/v1/dag-runs/etl/lib-1?namespace=infra&library=true")
 	require.Equal(t, http.StatusNotFound, resp.Response.StatusCode())
-	assert.Contains(t, errorMessage(t, resp), `project "infra" not found`)
+	assert.Contains(t, errorMessage(t, resp), `namespace "infra" not found`)
 }
 
 // With library=true, a save reaches the library DAG of the name, also in a
@@ -265,7 +265,7 @@ func TestNamespaceParam_LibrarySave(t *testing.T) {
 		return server.Client().Put(path, api.UpdateDAGSpecJSONRequestBody{Spec: saved}).WithBearerToken(token).Send(t)
 	}
 
-	resp := put(adminToken, "/api/v1/dags/etl/spec?project=infra&library=true")
+	resp := put(adminToken, "/api/v1/dags/etl/spec?namespace=infra&library=true")
 	require.Equal(t, http.StatusOK, resp.Response.StatusCode(), errorMessage(t, resp))
 	library, err := os.ReadFile(filepath.Join(server.Config.Paths.AltDAGsDir, "etl.yaml"))
 	require.NoError(t, err)
@@ -277,12 +277,12 @@ func TestNamespaceParam_LibrarySave(t *testing.T) {
 	assert.Equal(t, namespaceTestDAG, string(own))
 
 	// A name the library lacks is not found, though the namespace has it.
-	resp = put(adminToken, "/api/v1/dags/report/spec?project=infra&library=true")
+	resp = put(adminToken, "/api/v1/dags/report/spec?namespace=infra&library=true")
 	assert.Equal(t, http.StatusNotFound, resp.Response.StatusCode(), errorMessage(t, resp))
 
 	developer := createAPIKey(t, server, adminToken, newNamespaceAPIKeyRequest("infra-developer",
-		api.ProjectGrant{Project: "infra", Role: api.UserRoleDeveloper}))
-	resp = put(developer.Key, "/api/v1/dags/etl/spec?project=infra&library=true")
+		api.NamespaceGrant{Namespace: "infra", Role: api.UserRoleDeveloper}))
+	resp = put(developer.Key, "/api/v1/dags/etl/spec?namespace=infra&library=true")
 	require.Equal(t, http.StatusForbidden, resp.Response.StatusCode())
 	assert.Contains(t, errorMessage(t, resp), "only an admin changes it")
 }
@@ -292,7 +292,7 @@ func TestNamespaceParam_LibrarySave(t *testing.T) {
 func TestNamespaceParam_NoLibrary(t *testing.T) {
 	t.Parallel()
 	server, token := setupNamespaceDAGsServer(t)
-	resp := namespaceGet(t, server, token, "/api/v1/dags?project=infra&library=true")
+	resp := namespaceGet(t, server, token, "/api/v1/dags?namespace=infra&library=true")
 	require.Equal(t, http.StatusNotFound, resp.Response.StatusCode())
 	assert.Contains(t, errorMessage(t, resp), "set paths.alt_dags_dir")
 }

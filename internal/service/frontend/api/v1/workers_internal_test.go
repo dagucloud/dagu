@@ -217,8 +217,8 @@ func TestAPIGetWorkers_NamesTaskNamespaces(t *testing.T) {
 		require.Len(t, okResp.Workers, 1)
 		namespaces := map[string]string{}
 		for _, task := range okResp.Workers[0].RunningTasks {
-			require.NotNil(t, task.Project, task.DagRunId)
-			namespaces[task.DagRunId] = *task.Project
+			require.NotNil(t, task.Namespace, task.DagRunId)
+			namespaces[task.DagRunId] = *task.Namespace
 		}
 		return namespaces
 	}

@@ -569,6 +569,11 @@ func parseExecuteToolInput(raw json.RawMessage, namespaces bool) (executeInput, 
 			Message: "Tool input must be a JSON object.",
 		}
 	}
+	if namespaces {
+		if msg := aliasLegacyNamespace(fields); msg != "" {
+			return executeInput{}, &executeToolError{Code: executeErrorInvalidToolInput, Message: msg}
+		}
+	}
 
 	var input executeInput
 	provided := make(map[string]bool, len(fields))

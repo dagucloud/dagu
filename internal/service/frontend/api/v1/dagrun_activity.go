@@ -382,8 +382,8 @@ func (a *API) serviceDAGRunCheck(ctx context.Context, query activityQuery) func(
 	excluded := map[string]map[string]struct{}{own: query.excludedDAGs}
 	return func(summary api.DAGRunSummary) bool {
 		name := own
-		if summary.Project != nil {
-			name = *summary.Project
+		if summary.Namespace != nil {
+			name = *summary.Namespace
 		}
 		dags, ok := excluded[name]
 		if !ok {

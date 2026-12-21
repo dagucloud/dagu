@@ -187,7 +187,7 @@ func (a *API) sharedRunningSummary(ctx context.Context, access namespaceaccess.A
 	}
 	summary, ok := slotHolderSummary(status)
 	if ok {
-		summary.Project = new(access.Namespace.Name)
+		summary.Namespace = new(access.Namespace.Name)
 	}
 	return summary, ok
 }
@@ -257,7 +257,7 @@ func (s *sharedQueued) summary(ctx context.Context, item queue.QueuedItemData, r
 	if err != nil {
 		return summary, err
 	}
-	summary.Project = new(access.Namespace.Name)
+	summary.Namespace = new(access.Namespace.Name)
 	return summary, nil
 }
 

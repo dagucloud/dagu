@@ -158,9 +158,9 @@ func (s *namespaceWebhookServer) requireRunIn(t *testing.T, owner string, run ap
 		require.NoError(t, err)
 		_, err = stores.DAGRunRepository.FindAttempt(context.Background(), ref)
 		if name == owner {
-			assert.NoError(t, err, "run in project %s", name)
+			assert.NoError(t, err, "run in namespace %s", name)
 		} else {
-			assert.Error(t, err, "run in project %s", name)
+			assert.Error(t, err, "run in namespace %s", name)
 		}
 	}
 }
@@ -209,11 +209,11 @@ func TestNamespaceWebhookDefaultNamespace(t *testing.T) {
 type unopenedNamespaces struct{}
 
 func (unopenedNamespaces) Get(_ context.Context, name string) (*apiimpl.WebhookNamespace, error) {
-	return nil, errors.New("the stores of project " + name + " are not open")
+	return nil, errors.New("the stores of namespace " + name + " are not open")
 }
 
 func (unopenedNamespaces) Migrated(context.Context, string) (*apiimpl.WebhookNamespace, error) {
-	return nil, errors.New("the stores of project weather are not open")
+	return nil, errors.New("the stores of namespace weather are not open")
 }
 
 func (unopenedNamespaces) Library(context.Context, string) (bool, error) {

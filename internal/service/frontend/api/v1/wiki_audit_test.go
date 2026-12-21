@@ -31,8 +31,8 @@ func TestWikiAuditRecordsNamespace(t *testing.T) {
 		wantID        string
 		wantNamespace string
 	}{
-		{name: "projects on", namespacesOn: true, wantID: defaultNamespace.ID, wantNamespace: "default"},
-		{name: "projects off"},
+		{name: "namespaces on", namespacesOn: true, wantID: defaultNamespace.ID, wantNamespace: "default"},
+		{name: "namespaces off"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

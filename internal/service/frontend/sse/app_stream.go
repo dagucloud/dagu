@@ -991,7 +991,7 @@ func (s *AppStreamService) watchSharedQueues(ctx context.Context, dir string) {
 	}
 	watcher := newOneLevelDirectoryWatcher(s.mux, dir, false, s.handleSharedQueueEvent, reset)
 	if err := watcher.Start(ctx); err != nil {
-		logger.Warn(ctx, "Failed to watch the queues every project shares; open queue pages miss their changes until other changes refresh them",
+		logger.Warn(ctx, "Failed to watch the queues every namespace shares; open queue pages miss their changes until other changes refresh them",
 			tag.Dir(dir), tag.Error(err))
 		return
 	}

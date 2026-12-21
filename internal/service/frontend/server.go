@@ -632,7 +632,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	}
 
 	if cfg.NamespacesEnabled && stores.Namespaces == nil {
-		return nil, errors.New("project registry is not configured")
+		return nil, errors.New("namespace registry is not configured")
 	}
 	if stores.Namespaces != nil {
 		apiOpts = append(apiOpts, apiv1.WithNamespaceAccess(namespaceaccess.New(stores.Namespaces)))
@@ -1045,7 +1045,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	allAPIOptions := append(apiOpts, srv.tunnelAPIOpts...)
 	if stores.Namespaces != nil {
 		if setup.NamespaceStores == nil {
-			return nil, errors.New("project stores are not configured")
+			return nil, errors.New("namespace stores are not configured")
 		}
 		apis := &namespaceAPIs{
 			ctx:     ctx,
@@ -1426,6 +1426,9 @@ func (srv *Server) Serve(ctx context.Context) error {
 	}
 	r.Use(tcpOnly(crossOriginPolicy.middleware))
 	r.Use(middleware.RedirectSlashes)
+	if srv.config.NamespacesEnabled {
+		r.Use(namespaceAliases(apiV1BasePath))
+	}
 
 	if err := srv.setupRoutes(ctx, r); err != nil {
 		return err

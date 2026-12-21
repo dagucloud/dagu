@@ -39,7 +39,7 @@ func (a *API) createModel(ctx context.Context, ws string, body *api.CreateConnec
 
 // errSharedKeyConnection refuses a connection request that names a shared
 // key: only the key's Share attaches it to a namespace.
-var errSharedKeyConnection = badConnectionRequest("A connection request names no shared key: an admin attaches a shared key to a project with its Share, POST /oauth-apps/{appId}/shares")
+var errSharedKeyConnection = badConnectionRequest("A connection request names no shared key: an admin attaches a shared key to a namespace with its Share, POST /oauth-apps/{appId}/shares")
 
 // createModelConnection creates the model connection that body describes in
 // ws, connected with its key, or with no key for the none grant. A

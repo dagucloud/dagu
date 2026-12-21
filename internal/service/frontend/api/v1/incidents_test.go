@@ -60,7 +60,7 @@ func TestIncidentManagement_NamespacesAdminOnlyProviders(t *testing.T) {
 	t.Parallel()
 
 	for _, namespacesOn := range []bool{true, false} {
-		t.Run(fmt.Sprintf("ProjectsOn=%t", namespacesOn), func(t *testing.T) {
+		t.Run(fmt.Sprintf("NamespacesOn=%t", namespacesOn), func(t *testing.T) {
 			t.Parallel()
 
 			server := setupWebhookTestServer(t, func(cfg *config.Config) { cfg.NamespacesEnabled = namespacesOn })

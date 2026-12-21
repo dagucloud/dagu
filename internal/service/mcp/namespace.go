@@ -4,10 +4,12 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -28,8 +30,12 @@ import (
 //	            link reads back the same namespace
 
 const (
-	fieldNamespace = "project"
-	fieldLibrary   = "library"
+	fieldNamespace = "namespace"
+	// legacyFieldNamespace named the namespace of a call, a prompt, and a DAG
+	// or run URI in releases with projects. Clients still send it, so it
+	// stands for namespace.
+	legacyFieldNamespace = "project"
+	fieldLibrary         = "library"
 	// childRunLogTail is how many last lines of a child run's log a read
 	// gives without tail, as for a root run.
 	childRunLogTail = 500
@@ -141,17 +147,24 @@ func splitNamespaceQuery(rawQuery string) (namespaceRef, string, string) {
 	if err != nil {
 		return namespaceRef{}, "", "The query contains malformed URL encoding: encode it with URL query encoding."
 	}
+	if legacy, ok := values[legacyFieldNamespace]; ok {
+		if current, named := values[fieldNamespace]; named && !slices.Equal(current, legacy) {
+			return namespaceRef{}, "", "The project and namespace query parameters name different namespaces: give namespace alone."
+		}
+		values[fieldNamespace] = legacy
+		values.Del(legacyFieldNamespace)
+	}
 	_, hasNamespace := values[fieldNamespace]
 	_, hasLibrary := values[fieldLibrary]
 	if !hasNamespace && !hasLibrary {
 		return namespaceRef{}, rawQuery, ""
 	}
 	if len(values[fieldNamespace]) > 1 || len(values[fieldLibrary]) > 1 {
-		return namespaceRef{}, "", "The project and library query parameters may each be given once."
+		return namespaceRef{}, "", "The namespace and library query parameters may each be given once."
 	}
 	ref := namespaceRef{name: strings.TrimSpace(values.Get(fieldNamespace))}
 	if hasNamespace && ref.name == "" {
-		return namespaceRef{}, "", "The project query parameter must name a project."
+		return namespaceRef{}, "", "The namespace query parameter must name a namespace."
 	}
 	if hasLibrary {
 		library, err := strconv.ParseBool(values.Get(fieldLibrary))
@@ -329,26 +342,26 @@ func namespaceFieldHint(field, what string) string {
 	if field == fieldLibrary {
 		return "The library field applies to reading library DAGs and their runs, and to starting, retrying, and stopping those runs; " + what + " takes none: remove library."
 	}
-	return "The project field does not apply here: " + what + " serves no single project; remove project."
+	return "The namespace field does not apply here: " + what + " serves no single namespace; remove namespace."
 }
 
-const namespaceFieldDescription = "Project, by name, matched without regard to case. Defaults to default. A project you cannot see is not found."
+const namespaceFieldDescription = "Namespace, by name, matched without regard to case. Defaults to default. A namespace you cannot see is not found."
 
 // readNamespaceFields are the read tool's schema changes while namespaces are
 // on.
 var readNamespaceFields = map[string]any{
 	fieldNamespace: map[string]any{
 		"type": "string",
-		"description": namespaceFieldDescription + " dag_search and wiki_search without project search every project you can see, and each result names its project. " +
+		"description": namespaceFieldDescription + " dag_search and wiki_search without namespace search every namespace you can see, and each result names its namespace. " +
 			"Not taken by references, reference, workbook, and upgrade.",
 	},
 	fieldLibrary: map[string]any{
 		"type":        "boolean",
-		"description": "true reads the library DAGs that run in project, and their runs there, apart from the project's own DAGs of the same names. For dags, dag, dag_spec, dag_search, runs, run, diagnose, run_logs, step_log, foreach_items, and foreach_item.",
+		"description": "true reads the library DAGs that run in namespace, and their runs there, apart from the namespace's own DAGs of the same names. For dags, dag, dag_spec, dag_search, runs, run, diagnose, run_logs, step_log, foreach_items, and foreach_item.",
 	},
 	readFieldWorkspace: map[string]any{
 		"type":        "string",
-		"description": "Not used while projects are on: Wiki, DAG search, and connection targets take project instead.",
+		"description": "Not used while namespaces are on: Wiki, DAG search, and connection targets take namespace instead.",
 	},
 }
 
@@ -372,7 +385,7 @@ var changeNamespaceFields = map[string]any{
 	changeFieldType: map[string]any{
 		"type":        "string",
 		"enum":        []string{changeTypeUpsertDAG, changeTypeRenameDAG, changeTypeDeleteDAG, changeTypeSetDAGProfile, changeTypeClearDAGProfile, changeTypeUpsertWikiPage, changeTypeRenameWikiPage, changeTypeDeleteWikiPage, changeTypeUpsertSkill, changeTypeDeleteSkill, changeTypeUpsertSkillFile, changeTypeDeleteSkillFile},
-		"description": "Change type. Defaults to upsert_dag. mode, type, and project are accepted for every change type; mode defaults to preview, so send mode=apply to write. Required fields per type: upsert_dag: name, spec. rename_dag: type, name, newName. delete_dag: type, name. set_dag_profile: type, name, profile. clear_dag_profile: type, name. upsert_wiki_page: type, path, content. rename_wiki_page: type, path, newPath. delete_wiki_page: type, path. upsert_skill: type, name, content. delete_skill: type, name. upsert_skill_file: type, name, path, content. delete_skill_file: type, name, path. Any other field is rejected for that change type.",
+		"description": "Change type. Defaults to upsert_dag. mode, type, and namespace are accepted for every change type; mode defaults to preview, so send mode=apply to write. Required fields per type: upsert_dag: name, spec. rename_dag: type, name, newName. delete_dag: type, name. set_dag_profile: type, name, profile. clear_dag_profile: type, name. upsert_wiki_page: type, path, content. rename_wiki_page: type, path, newPath. delete_wiki_page: type, path. upsert_skill: type, name, content. delete_skill: type, name. upsert_skill_file: type, name, path, content. delete_skill_file: type, name, path. Any other field is rejected for that change type.",
 	},
 }
 
@@ -385,7 +398,7 @@ var executeNamespaceFields = map[string]any{
 	},
 	fieldLibrary: map[string]any{
 		"type":        "boolean",
-		"description": "true starts a library DAG in project, or retries or stops a run of one there, apart from the project's own DAG of the same name. Only for start with targetType dag, retry, and stop. A library run runs on this server and is not queued.",
+		"description": "true starts a library DAG in namespace, or retries or stops a run of one there, apart from the namespace's own DAG of the same name. Only for start with targetType dag, retry, and stop. A library run runs on this server and is not queued.",
 	},
 }
 
@@ -422,14 +435,14 @@ func namespacesToolDescription(namespaces bool, tool string) string {
 	}
 	switch tool {
 	case toolRead:
-		return " Projects are on: DAGs, runs, Wiki pages, and skills belong to a project. Pass project to read one; it defaults to default. " +
-			"dag_search and wiki_search without project search every project you can see. Wiki URIs are dagu://wiki/{project}/{path}, and DAG and run URIs take ?project=<name>."
+		return " Namespaces are on: DAGs, runs, Wiki pages, and skills belong to a namespace. Pass namespace to read one; it defaults to default. " +
+			"dag_search and wiki_search without namespace search every namespace you can see. Wiki URIs are dagu://wiki/{namespace}/{path}, and DAG and run URIs take ?namespace=<name>."
 	case toolChange:
-		return " Projects are on: each change addresses the DAGs, Wiki, or skills of project, which defaults to default."
+		return " Namespaces are on: each change addresses the DAGs, Wiki, or skills of namespace, which defaults to default."
 	case toolWatch:
-		return " Projects are on: DAGs and runs belong to a project. Pass project to watch one; it defaults to default. DAG and run URIs take ?project=<name>."
+		return " Namespaces are on: DAGs and runs belong to a namespace. Pass namespace to watch one; it defaults to default. DAG and run URIs take ?namespace=<name>."
 	default:
-		return " Projects are on: each action addresses the DAGs and runs of project, which defaults to default."
+		return " Namespaces are on: each action addresses the DAGs and runs of namespace, which defaults to default."
 	}
 }
 
@@ -447,16 +460,16 @@ func referencesTools(topic string) bool {
 // namespacesReferenceText ends the tool references while namespaces are on.
 const namespacesReferenceText = `
 
-Projects:
+Namespaces:
 
-Projects are on. DAGs, runs, Wiki pages, and skills belong to a project, and the fields below override what this reference says about workspace for them.
+Namespaces are on. DAGs, runs, Wiki pages, and skills belong to a namespace, and the fields below override what this reference says about workspace for them.
 
-- project: a project name, matched without regard to case. Defaults to default. A project you cannot see is not found, as one that does not exist. dagu_read takes it for every target except references, reference, workbook, and upgrade; dagu_change for every change type; dagu_execute for every action except add_worker and upgrade.
-- library: true addresses the library DAGs that run in project, and their runs there, apart from the project's own DAGs of the same names. dagu_read takes it for dags, dag, dag_spec, dag_search, runs, run, diagnose, run_logs, step_log, foreach_items, and foreach_item; dagu_execute for start with targetType dag, retry, and stop. A library run runs on this server and is not queued.
-- dag_search and wiki_search without project search every project you can see, a few at a time, in project name order; each result names its project. With project, they search that project alone. A cursor continues only the search that made it.
-- workspace does not apply to Wiki targets, Wiki changes, dag_search, connections, or connection. A project owns its connections. A page of a v2 workspace in the default project is addressed by its path, such as ops/runbook.
-- Wiki URIs are dagu://wiki/{project} and dagu://wiki/{project}/{path}; dagu://wiki lists the default project's Wiki. DAG and run URIs name their project with ?project=<name>, and library=true for library DAGs. Every URI a result returns carries them, so it reads back the same project.
-- A DAG the project lacks is not found, and the error names the projects you can see that have a DAG of that name.
+- namespace: a namespace name, matched without regard to case. Defaults to default. A namespace you cannot see is not found, as one that does not exist. dagu_read takes it for every target except references, reference, workbook, and upgrade; dagu_change for every change type; dagu_execute for every action except add_worker and upgrade.
+- library: true addresses the library DAGs that run in namespace, and their runs there, apart from the namespace's own DAGs of the same names. dagu_read takes it for dags, dag, dag_spec, dag_search, runs, run, diagnose, run_logs, step_log, foreach_items, and foreach_item; dagu_execute for start with targetType dag, retry, and stop. A library run runs on this server and is not queued.
+- dag_search and wiki_search without namespace search every namespace you can see, a few at a time, in namespace name order; each result names its namespace. With namespace, they search that namespace alone. A cursor continues only the search that made it.
+- workspace does not apply to Wiki targets, Wiki changes, dag_search, connections, or connection. A namespace owns its connections. A page of a v2 workspace in the default namespace is addressed by its path, such as ops/runbook.
+- Wiki URIs are dagu://wiki/{namespace} and dagu://wiki/{namespace}/{path}; dagu://wiki lists the default namespace's Wiki. DAG and run URIs name their namespace with ?namespace=<name>, and library=true for library DAGs. Every URI a result returns carries them, so it reads back the same namespace.
+- A DAG the namespace lacks is not found, and the error names the namespaces you can see that have a DAG of that name.
 `
 
 // namespaceName returns the name a wiki URI uses for the namespace ref names.
@@ -465,4 +478,20 @@ func (r namespaceRef) namespaceName() string {
 		return namespace.DefaultName
 	}
 	return r.name
+}
+
+// aliasLegacyNamespace moves the legacy namespace field of a call's fields to
+// namespace. It returns a message when both fields name different
+// namespaces.
+func aliasLegacyNamespace(fields map[string]json.RawMessage) string {
+	legacy, ok := fields[legacyFieldNamespace]
+	if !ok {
+		return ""
+	}
+	if current, named := fields[fieldNamespace]; named && !bytes.Equal(bytes.TrimSpace(current), bytes.TrimSpace(legacy)) {
+		return "The project and namespace fields name different namespaces: give namespace alone."
+	}
+	fields[fieldNamespace] = legacy
+	delete(fields, legacyFieldNamespace)
+	return ""
 }

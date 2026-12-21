@@ -36,11 +36,11 @@ func (f *connectionsFixture) createSharedKey(ctx context.Context, body *apigen.C
 }
 
 func (f *connectionsFixture) share(ctx context.Context, appID string, namespaces ...string) ([]string, error) {
-	resp, err := f.api.ShareOAuthApp(ctx, apigen.ShareOAuthAppRequestObject{AppId: appID, Body: &apigen.ShareOAuthAppRequest{Projects: &namespaces}})
+	resp, err := f.api.ShareOAuthApp(ctx, apigen.ShareOAuthAppRequestObject{AppId: appID, Body: &apigen.ShareOAuthAppRequest{Namespaces: &namespaces}})
 	if err := expectResponse[apigen.ShareOAuthApp200JSONResponse](resp, err); err != nil {
 		return nil, err
 	}
-	return resp.(apigen.ShareOAuthApp200JSONResponse).Projects, nil
+	return resp.(apigen.ShareOAuthApp200JSONResponse).Namespaces, nil
 }
 
 func (f *connectionsFixture) getConnection(ctx context.Context, ws, name string) (apigen.Connection, error) {
@@ -92,7 +92,7 @@ func TestShareSharedKey(t *testing.T) {
 
 	listed, err := f.api.ListOAuthAppShares(admin, apigen.ListOAuthAppSharesRequestObject{AppId: app.Id})
 	require.NoError(t, err)
-	assert.Equal(t, apigen.ListOAuthAppShares200JSONResponse{All: false, Projects: []string{"global", "ops"}}, listed)
+	assert.Equal(t, apigen.ListOAuthAppShares200JSONResponse{All: false, Namespaces: []string{"global", "ops"}}, listed)
 
 	_, err = f.share(admin, app.Id, "ops")
 	requireStatus(t, http.StatusConflict, err)
@@ -275,14 +275,14 @@ func TestSharedKeyInNamespaces(t *testing.T) {
 	connectionStatus := func(namespace, name string) apigen.ConnectionStatus {
 		t.Helper()
 		var conn apigen.Connection
-		server.Client().Get("/api/v1/connections/"+name+"?project="+namespace).WithBearerToken(token).
+		server.Client().Get("/api/v1/connections/"+name+"?namespace="+namespace).WithBearerToken(token).
 			ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &conn)
 		return conn.Status
 	}
 	catalog := func(name string) apigen.ModelCatalog {
 		t.Helper()
 		var models apigen.ModelCatalog
-		server.Client().Get("/api/v1/connections/"+name+"/models?project=infra").WithBearerToken(token).
+		server.Client().Get("/api/v1/connections/"+name+"/models?namespace=infra").WithBearerToken(token).
 			ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &models)
 		return models
 	}
@@ -297,12 +297,12 @@ func TestSharedKeyInNamespaces(t *testing.T) {
 	post("/api/v1/oauth-apps", keyRequest("local-team"), http.StatusCreated, &app)
 	assert.Nil(t, app.ClientId)
 	var shared apigen.ShareOAuthAppResponse
-	post("/api/v1/oauth-apps/"+app.Id+"/shares", apigen.ShareOAuthAppRequest{Projects: &[]string{"default", "infra"}}, http.StatusOK, &shared)
-	assert.Equal(t, []string{"default", "infra"}, shared.Projects)
-	post("/api/v1/oauth-apps/"+app.Id+"/shares", apigen.ShareOAuthAppRequest{Projects: &[]string{"payments", "missing"}}, http.StatusBadRequest, nil)
+	post("/api/v1/oauth-apps/"+app.Id+"/shares", apigen.ShareOAuthAppRequest{Namespaces: &[]string{"default", "infra"}}, http.StatusOK, &shared)
+	assert.Equal(t, []string{"default", "infra"}, shared.Namespaces)
+	post("/api/v1/oauth-apps/"+app.Id+"/shares", apigen.ShareOAuthAppRequest{Namespaces: &[]string{"payments", "missing"}}, http.StatusBadRequest, nil)
 
 	var reloaded apigen.ModelCatalog
-	post("/api/v1/connections/local-team/models/reload?project=infra", nil, http.StatusOK, &reloaded)
+	post("/api/v1/connections/local-team/models/reload?namespace=infra", nil, http.StatusOK, &reloaded)
 	require.Len(t, reloaded.Models, 1)
 	assert.Equal(t, "llama-4", reloaded.Models[0].Id)
 	var choices apigen.ModelChoiceListResponse
@@ -358,16 +358,16 @@ func TestSharedKeyInNamespaces(t *testing.T) {
 	var everyone apigen.OAuthApp
 	post("/api/v1/oauth-apps", keyRequest("everyone"), http.StatusCreated, &everyone)
 	post("/api/v1/oauth-apps/"+everyone.Id+"/shares", apigen.ShareOAuthAppRequest{All: new(true)}, http.StatusOK, &shared)
-	assert.ElementsMatch(t, []string{"default", "payments", "infra"}, shared.Projects)
+	assert.ElementsMatch(t, []string{"default", "payments", "infra"}, shared.Namespaces)
 	post("/api/v1/oauth-apps/"+app.Id+"/shares", apigen.ShareOAuthAppRequest{All: new(true)}, http.StatusConflict, nil)
-	post("/api/v1/projects", apigen.CreateProjectRequest{Name: "ops"}, http.StatusCreated, nil)
+	post("/api/v1/namespaces", apigen.CreateNamespaceRequest{Name: "ops"}, http.StatusCreated, nil)
 	require.Eventually(t, func() bool {
-		return server.Client().Get("/api/v1/connections/everyone?project=ops").WithBearerToken(token).Send(t).Response.StatusCode() == http.StatusOK
+		return server.Client().Get("/api/v1/connections/everyone?namespace=ops").WithBearerToken(token).Send(t).Response.StatusCode() == http.StatusOK
 	}, 15*time.Second, 100*time.Millisecond)
 	var shares apigen.OAuthAppShares
 	server.Client().Get("/api/v1/oauth-apps/"+everyone.Id+"/shares").WithBearerToken(token).
 		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &shares)
-	assert.Equal(t, apigen.OAuthAppShares{All: true, Projects: []string{"default", "infra", "ops", "payments"}}, shares)
+	assert.Equal(t, apigen.OAuthAppShares{All: true, Namespaces: []string{"default", "infra", "ops", "payments"}}, shares)
 
 	server.Client().Delete("/api/v1/oauth-apps/" + app.Id).WithBearerToken(token).ExpectStatus(http.StatusConflict).Send(t)
 	// The provider refuses the key of everyone.

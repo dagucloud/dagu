@@ -231,7 +231,7 @@ type changeInput struct {
 	Path      string `json:"path,omitempty" jsonschema:"Wiki page or directory path for Wiki changes, or the path of a file of a skill for upsert_skill_file and delete_skill_file."`
 	Content   string `json:"content,omitempty" jsonschema:"Markdown content for upsert_wiki_page, SKILL.md for upsert_skill, or the text of a skill file for upsert_skill_file."`
 	NewPath   string `json:"newPath,omitempty" jsonschema:"Destination Wiki page or directory path for rename_wiki_page."`
-	Namespace string `json:"project,omitempty" jsonschema:"Project of the change while projects are on. Defaults to default."`
+	Namespace string `json:"namespace,omitempty" jsonschema:"Namespace of the change while namespaces are on. Defaults to default."`
 	// space is the part of the wiki a Wiki change addresses.
 	space wikiSpace
 }
@@ -392,23 +392,23 @@ func registerNamespaceResources(server *mcpsdk.Server, svc *Service) {
 		URI:         readResourceWikiCollectionURI,
 		Name:        "wiki",
 		Title:       "Wiki",
-		Description: "Wiki page tree of the default project.",
+		Description: "Wiki page tree of the default namespace.",
 		MIMEType:    resourceMIMEJSON,
 	}, svc.readResource)
 
 	server.AddResourceTemplate(&mcpsdk.ResourceTemplate{
-		URITemplate: "dagu://wiki/{project}",
-		Name:        "project_wiki",
-		Title:       "Project Wiki",
-		Description: "Wiki page tree of one project.",
+		URITemplate: "dagu://wiki/{namespace}",
+		Name:        "namespace_wiki",
+		Title:       "Namespace Wiki",
+		Description: "Wiki page tree of one namespace.",
 		MIMEType:    resourceMIMEJSON,
 	}, svc.readResource)
 
 	server.AddResourceTemplate(&mcpsdk.ResourceTemplate{
-		URITemplate: "dagu://wiki/{project}/{path}",
+		URITemplate: "dagu://wiki/{namespace}/{path}",
 		Name:        "wiki_page",
 		Title:       "Wiki page",
-		Description: "Current Markdown content for a Wiki page of one project. Nested paths are encoded as one URI segment.",
+		Description: "Current Markdown content for a Wiki page of one namespace. Nested paths are encoded as one URI segment.",
 		MIMEType:    resourceMIMEText,
 	}, svc.readResource)
 
@@ -418,15 +418,15 @@ func registerNamespaceResources(server *mcpsdk.Server, svc *Service) {
 		URITemplate: "dagu://wiki?{+query}",
 		Name:        "wiki_filtered",
 		Title:       "Filtered Wiki",
-		Description: "Wiki pages of the default project. query is a URL query string accepted by dagu_read target=wiki.",
+		Description: "Wiki pages of the default namespace. query is a URL query string accepted by dagu_read target=wiki.",
 		MIMEType:    resourceMIMEJSON,
 	}, svc.readResource)
 
 	server.AddResourceTemplate(&mcpsdk.ResourceTemplate{
-		URITemplate: "dagu://wiki/{project}?{+query}",
-		Name:        "project_wiki_filtered",
-		Title:       "Filtered project Wiki",
-		Description: "Wiki pages of one project. query is a URL query string accepted by dagu_read target=wiki.",
+		URITemplate: "dagu://wiki/{namespace}?{+query}",
+		Name:        "namespace_wiki_filtered",
+		Title:       "Filtered namespace Wiki",
+		Description: "Wiki pages of one namespace. query is a URL query string accepted by dagu_read target=wiki.",
 		MIMEType:    resourceMIMEJSON,
 	}, svc.readResource)
 
@@ -434,17 +434,17 @@ func registerNamespaceResources(server *mcpsdk.Server, svc *Service) {
 	// its namespace with ?namespace= reaches the handler.
 	server.AddResourceTemplate(&mcpsdk.ResourceTemplate{
 		URITemplate: "dagu://dags/{+resource}",
-		Name:        "project_dag_resource",
-		Title:       "DAG resource of a project",
-		Description: "Any DAG resource URI, such as dagu://dags/{name}/spec, with ?project=<name> for a project other than default, and library=true for a library DAG that runs in it.",
+		Name:        "namespace_dag_resource",
+		Title:       "DAG resource of a namespace",
+		Description: "Any DAG resource URI, such as dagu://dags/{name}/spec, with ?namespace=<name> for a namespace other than default, and library=true for a library DAG that runs in it.",
 		MIMEType:    resourceMIMEYAML,
 	}, svc.readResource)
 
 	server.AddResourceTemplate(&mcpsdk.ResourceTemplate{
 		URITemplate: "dagu://runs/{+resource}",
-		Name:        "project_run_resource",
-		Title:       "DAG-run resource of a project",
-		Description: "Any DAG-run resource URI, such as dagu://runs/{name}/{dagRunId}, with ?project=<name> for a project other than default, and library=true for a run of a library DAG.",
+		Name:        "namespace_run_resource",
+		Title:       "DAG-run resource of a namespace",
+		Description: "Any DAG-run resource URI, such as dagu://runs/{name}/{dagRunId}, with ?namespace=<name> for a namespace other than default, and library=true for a run of a library DAG.",
 		MIMEType:    resourceMIMEJSON,
 	}, svc.readResource)
 }
@@ -578,7 +578,7 @@ func registerRunResources(server *mcpsdk.Server, svc *Service) {
 // registerPrompts registers the prompts. While namespaces are on, each takes
 // the namespace it addresses, and the Wiki prompts take no workspace.
 func registerPrompts(server *mcpsdk.Server, namespaces bool) {
-	namespace := &mcpsdk.PromptArgument{Name: fieldNamespace, Description: "Project name. Defaults to default."}
+	namespace := &mcpsdk.PromptArgument{Name: fieldNamespace, Description: "Namespace name. Defaults to default."}
 	space := &mcpsdk.PromptArgument{Name: "workspace", Description: "default or a workspace name.", Required: true}
 	if namespaces {
 		space = namespace
@@ -616,7 +616,7 @@ func registerPrompts(server *mcpsdk.Server, namespaces bool) {
 
 	wikiDescription := "Draft, preview, and create a workspace-aware Wiki page."
 	if namespaces {
-		wikiDescription = "Draft, preview, and create a Wiki page of a project."
+		wikiDescription = "Draft, preview, and create a Wiki page of a namespace."
 	}
 	server.AddPrompt(&mcpsdk.Prompt{
 		Name:        "dagu_create_wiki_page",
@@ -730,10 +730,10 @@ func (svc *Service) searchDAGs(ctx context.Context, input readInput) (map[string
 		if item.Workspace != nil && *item.Workspace != "" {
 			entry["workspace"] = *item.Workspace
 		}
-		if item.Project != nil && *item.Project != "" {
-			entry[fieldNamespace] = *item.Project
+		if item.Namespace != nil && *item.Namespace != "" {
+			entry[fieldNamespace] = *item.Namespace
 			if input.acrossNamespaces {
-				entry["uri"] = namespaceRef{name: *item.Project}.scopeURI(dagSpecURI(name))
+				entry["uri"] = namespaceRef{name: *item.Namespace}.scopeURI(dagSpecURI(name))
 			}
 		}
 		if item.Library != nil && *item.Library {

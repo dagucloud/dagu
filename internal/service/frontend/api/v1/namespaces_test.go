@@ -21,20 +21,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func listNamespaces(t *testing.T, server test.Server, token string) api.ProjectListResponse {
+func listNamespaces(t *testing.T, server test.Server, token string) api.NamespaceListResponse {
 	t.Helper()
-	resp := server.Client().Get("/api/v1/projects").
+	resp := server.Client().Get("/api/v1/namespaces").
 		WithBearerToken(token).
 		ExpectStatus(http.StatusOK).
 		Send(t)
-	var result api.ProjectListResponse
+	var result api.NamespaceListResponse
 	resp.Unmarshal(t, &result)
 	return result
 }
 
-func namespaceNames(list api.ProjectListResponse) []string {
-	names := make([]string, 0, len(list.Projects))
-	for _, p := range list.Projects {
+func namespaceNames(list api.NamespaceListResponse) []string {
+	names := make([]string, 0, len(list.Namespaces))
+	for _, p := range list.Namespaces {
 		names = append(names, p.Name)
 	}
 	return names
@@ -50,15 +50,15 @@ func TestNamespaces(t *testing.T) {
 	require.NoError(t, err)
 	adminToken := getAdminToken(t, server)
 
-	resp := server.Client().Post("/api/v1/projects", api.CreateProjectRequest{Name: "ops", DisplayName: new("Operations")}).
+	resp := server.Client().Post("/api/v1/namespaces", api.CreateNamespaceRequest{Name: "ops", DisplayName: new("Operations")}).
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusCreated).
 		Send(t)
-	var created api.Project
+	var created api.Namespace
 	resp.Unmarshal(t, &created)
 	assert.Equal(t, "ops", created.Name)
 	assert.Equal(t, "Operations", created.DisplayName)
-	assert.Equal(t, api.ProjectStateActive, created.State)
+	assert.Equal(t, api.NamespaceStateActive, created.State)
 	assert.Equal(t, api.UserRoleAdmin, created.Role)
 	assert.DirExists(t, filepath.Join(server.Config.Paths.NamespacesDir, "ops"))
 
@@ -66,21 +66,21 @@ func TestNamespaces(t *testing.T) {
 		name   string
 		status int
 	}{{"OPS", http.StatusConflict}, {"-ops", http.StatusBadRequest}, {"default", http.StatusBadRequest}} {
-		server.Client().Post("/api/v1/projects", api.CreateProjectRequest{Name: tc.name}).
+		server.Client().Post("/api/v1/namespaces", api.CreateNamespaceRequest{Name: tc.name}).
 			WithBearerToken(adminToken).
 			ExpectStatus(tc.status).
 			Send(t)
 	}
 
-	server.Client().Patch("/api/v1/projects/ops", api.UpdateProjectRequest{}).
+	server.Client().Patch("/api/v1/namespaces/ops", api.UpdateNamespaceRequest{}).
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusBadRequest).
 		Send(t)
-	resp = server.Client().Patch("/api/v1/projects/OPS", api.UpdateProjectRequest{DisplayName: new("Ops team")}).
+	resp = server.Client().Patch("/api/v1/namespaces/OPS", api.UpdateNamespaceRequest{DisplayName: new("Ops team")}).
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusOK).
 		Send(t)
-	var updated api.Project
+	var updated api.Namespace
 	resp.Unmarshal(t, &updated)
 	assert.Equal(t, "Ops team", updated.DisplayName)
 
@@ -90,17 +90,17 @@ func TestNamespaces(t *testing.T) {
 	assert.Empty(t, *list.UnattachedStateDirs)
 
 	viewer := createAPIKey(t, server, adminToken,
-		newNamespaceAPIKeyRequest("payments-viewer", api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
+		newNamespaceAPIKeyRequest("payments-viewer", api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer}))
 	list = listNamespaces(t, server, viewer.Key)
-	require.Len(t, list.Projects, 1)
-	assert.Equal(t, "payments", list.Projects[0].Name)
-	assert.Equal(t, api.UserRoleViewer, list.Projects[0].Role)
+	require.Len(t, list.Namespaces, 1)
+	assert.Equal(t, "payments", list.Namespaces[0].Name)
+	assert.Equal(t, api.UserRoleViewer, list.Namespaces[0].Role)
 	assert.Nil(t, list.UnattachedStateDirs, "only admins see unattached state directories")
-	server.Client().Post("/api/v1/projects", api.CreateProjectRequest{Name: "mine"}).
+	server.Client().Post("/api/v1/namespaces", api.CreateNamespaceRequest{Name: "mine"}).
 		WithBearerToken(viewer.Key).
 		ExpectStatus(http.StatusForbidden).
 		Send(t)
-	server.Client().Delete("/api/v1/projects/payments").
+	server.Client().Delete("/api/v1/namespaces/payments").
 		WithBearerToken(viewer.Key).
 		ExpectStatus(http.StatusForbidden).
 		Send(t)
@@ -108,29 +108,29 @@ func TestNamespaces(t *testing.T) {
 	// A git checkout owns the files in it, so the delete is refused.
 	gitDir := filepath.Join(server.Config.Paths.NamespacesDir, "ops", ".git")
 	require.NoError(t, os.MkdirAll(gitDir, 0o750))
-	server.Client().Delete("/api/v1/projects/ops").
+	server.Client().Delete("/api/v1/namespaces/ops").
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusConflict).
 		Send(t)
 	require.NoError(t, os.RemoveAll(gitDir))
 
-	server.Client().Delete("/api/v1/projects/ops").
+	server.Client().Delete("/api/v1/namespaces/ops").
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusNoContent).
 		Send(t)
 	assert.Equal(t, []string{"default", "payments"}, namespaceNames(listNamespaces(t, server, adminToken)))
 	assert.NoDirExists(t, filepath.Join(server.Config.Paths.NamespacesDir, "ops"))
-	server.Client().Delete("/api/v1/projects/ops").
+	server.Client().Delete("/api/v1/namespaces/ops").
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusNotFound).
 		Send(t)
-	server.Client().Delete("/api/v1/projects/default").
+	server.Client().Delete("/api/v1/namespaces/default").
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusConflict).
 		Send(t)
 
 	// The payments key had a role only through its grant.
-	server.Client().Delete("/api/v1/projects/payments").
+	server.Client().Delete("/api/v1/namespaces/payments").
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusNoContent).
 		Send(t)
@@ -144,22 +144,22 @@ func TestNamespaceServedOnceCreated(t *testing.T) {
 	server := setupNamespacesAuthServer(t)
 	adminToken := getAdminToken(t, server)
 
-	server.Client().Post("/api/v1/projects", api.CreateProjectRequest{Name: "ops"}).
+	server.Client().Post("/api/v1/namespaces", api.CreateNamespaceRequest{Name: "ops"}).
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusCreated).
 		Send(t)
-	server.Client().Get("/api/v1/dags?project=ops").
+	server.Client().Get("/api/v1/dags?namespace=ops").
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusOK).
 		Send(t)
 
 	stateDir := filepath.Join(server.Config.Paths.DataDir, "namespaces", "intraday")
 	require.NoError(t, namespacerecord.Write(stateDir, namespacerecord.Record{ID: "an-intraday-id", Name: "intraday"}))
-	server.Client().Post("/api/v1/projects/unattached/intraday/restore", nil).
+	server.Client().Post("/api/v1/namespaces/unattached/intraday/restore", nil).
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusOK).
 		Send(t)
-	server.Client().Get("/api/v1/dags?project=intraday").
+	server.Client().Get("/api/v1/dags?namespace=intraday").
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusOK).
 		Send(t)
@@ -176,7 +176,7 @@ func TestDeleteNamespaceNeedsDAGWrites(t *testing.T) {
 	}, "payments")
 	adminToken := getAdminToken(t, server)
 
-	server.Client().Delete("/api/v1/projects/payments").
+	server.Client().Delete("/api/v1/namespaces/payments").
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusForbidden).
 		Send(t)
@@ -192,12 +192,12 @@ func TestNamespacesOff(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, absent.Response.StatusCode())
 
 	for _, request := range []*test.Request{
-		server.Client().Get("/api/v1/projects"),
-		server.Client().Post("/api/v1/projects", api.CreateProjectRequest{Name: "ops"}),
-		server.Client().Post("/api/v1/projects", "not an object"),
-		server.Client().Patch("/api/v1/projects/ops", api.UpdateProjectRequest{DisplayName: new("Ops")}),
-		server.Client().Delete("/api/v1/projects/ops"),
-		server.Client().Get("/api/v1/projects/migration-report"),
+		server.Client().Get("/api/v1/namespaces"),
+		server.Client().Post("/api/v1/namespaces", api.CreateNamespaceRequest{Name: "ops"}),
+		server.Client().Post("/api/v1/namespaces", "not an object"),
+		server.Client().Patch("/api/v1/namespaces/ops", api.UpdateNamespaceRequest{DisplayName: new("Ops")}),
+		server.Client().Delete("/api/v1/namespaces/ops"),
+		server.Client().Get("/api/v1/namespaces/migration-report"),
 	} {
 		resp := request.WithBearerToken(adminToken).Send(t)
 		assert.Equal(t, absent.Response.StatusCode(), resp.Response.StatusCode())
@@ -217,19 +217,19 @@ func TestNamespacesMigrationReport(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found, "the first start records a report")
 
-	resp := server.Client().Get("/api/v1/projects/migration-report").
+	resp := server.Client().Get("/api/v1/namespaces/migration-report").
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusOK).
 		Send(t)
 	var report api.MigrationReport
 	resp.Unmarshal(t, &report)
-	assert.Len(t, report.Projects, len(recorded.Namespaces))
+	assert.Len(t, report.Namespaces, len(recorded.Namespaces))
 	assert.Len(t, report.Moves, len(recorded.Moves))
 	assert.Len(t, report.Attention, len(recorded.Attention))
 
 	viewer := createAPIKey(t, server, adminToken,
-		newNamespaceAPIKeyRequest("payments-viewer", api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
-	server.Client().Get("/api/v1/projects/migration-report").
+		newNamespaceAPIKeyRequest("payments-viewer", api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer}))
+	server.Client().Get("/api/v1/namespaces/migration-report").
 		WithBearerToken(viewer.Key).
 		ExpectStatus(http.StatusForbidden).
 		Send(t)
@@ -259,28 +259,28 @@ func TestUnattachedNamespaces(t *testing.T) {
 	}, *list.UnattachedStateDirs)
 
 	viewer := createAPIKey(t, server, adminToken,
-		newNamespaceAPIKeyRequest("payments-viewer", api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
-	server.Client().Post("/api/v1/projects/unattached/intraday/restore", nil).
+		newNamespaceAPIKeyRequest("payments-viewer", api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer}))
+	server.Client().Post("/api/v1/namespaces/unattached/intraday/restore", nil).
 		WithBearerToken(viewer.Key).
 		ExpectStatus(http.StatusForbidden).
 		Send(t)
-	server.Client().Delete("/api/v1/projects/unattached/billing").
+	server.Client().Delete("/api/v1/namespaces/unattached/billing").
 		WithBearerToken(viewer.Key).
 		ExpectStatus(http.StatusForbidden).
 		Send(t)
 
-	resp := server.Client().Post("/api/v1/projects/unattached/intraday/restore", nil).
+	resp := server.Client().Post("/api/v1/namespaces/unattached/intraday/restore", nil).
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusOK).
 		Send(t)
-	var restored api.Project
+	var restored api.Namespace
 	resp.Unmarshal(t, &restored)
 	assert.Equal(t, "intraday", restored.Name)
 	registered, err := namespaceregistry.New(server.Config.Paths.DataDir).Get(context.Background(), "intraday")
 	require.NoError(t, err)
 	assert.Equal(t, "an-intraday-id", registered.ID)
 
-	server.Client().Delete("/api/v1/projects/unattached/billing").
+	server.Client().Delete("/api/v1/namespaces/unattached/billing").
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusNoContent).
 		Send(t)
@@ -289,11 +289,11 @@ func TestUnattachedNamespaces(t *testing.T) {
 	list = listNamespaces(t, server, adminToken)
 	assert.Contains(t, namespaceNames(list), "intraday")
 	assert.Empty(t, *list.UnattachedStateDirs)
-	server.Client().Post("/api/v1/projects/unattached/intraday/restore", nil).
+	server.Client().Post("/api/v1/namespaces/unattached/intraday/restore", nil).
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusNotFound).
 		Send(t)
-	server.Client().Delete("/api/v1/projects/unattached/billing").
+	server.Client().Delete("/api/v1/namespaces/unattached/billing").
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusNotFound).
 		Send(t)
@@ -315,16 +315,16 @@ func TestNamespacesInPlaceFilesAndWarnings(t *testing.T) {
 
 	list := listNamespaces(t, server, adminToken)
 	require.Equal(t, []string{"default", "legacy"}, namespaceNames(list))
-	assert.Nil(t, list.Projects[0].InPlaceFiles)
-	require.NotNil(t, list.Projects[1].InPlaceFiles)
-	assert.Equal(t, []string{inPlace}, *list.Projects[1].InPlaceFiles)
+	assert.Nil(t, list.Namespaces[0].InPlaceFiles)
+	require.NotNil(t, list.Namespaces[1].InPlaceFiles)
+	assert.Equal(t, []string{inPlace}, *list.Namespaces[1].InPlaceFiles)
 	assert.NotNil(t, list.Warnings)
 
 	viewer := createAPIKey(t, server, adminToken,
-		newNamespaceAPIKeyRequest("legacy-viewer", api.ProjectGrant{Project: "legacy", Role: api.UserRoleViewer}))
+		newNamespaceAPIKeyRequest("legacy-viewer", api.NamespaceGrant{Namespace: "legacy", Role: api.UserRoleViewer}))
 	list = listNamespaces(t, server, viewer.Key)
-	require.Len(t, list.Projects, 1)
-	assert.Nil(t, list.Projects[0].InPlaceFiles)
+	require.Len(t, list.Namespaces, 1)
+	assert.Nil(t, list.Namespaces[0].InPlaceFiles)
 	assert.Nil(t, list.Warnings)
 }
 
@@ -342,7 +342,7 @@ func TestAPIKeyGrantOnDeletingNamespace(t *testing.T) {
 	require.NoError(t, err)
 
 	server.Client().Post("/api/v1/api-keys",
-		newNamespaceAPIKeyRequest("payments-viewer", api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer})).
+		newNamespaceAPIKeyRequest("payments-viewer", api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer})).
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusBadRequest).
 		Send(t)

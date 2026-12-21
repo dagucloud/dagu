@@ -47,7 +47,7 @@ func (s namespaceSyncService) use(fn func(gitsync.Service) error) error {
 		return &apiv1.Error{
 			HTTPStatus: http.StatusServiceUnavailable,
 			Code:       api.ErrorCodeInternalError,
-			Message: fmt.Sprintf("git sync is off for project %s: an admin sets its repository and turns it on in the project's git sync settings",
+			Message: fmt.Sprintf("git sync is off for namespace %s: an admin sets its repository and turns it on in the namespace's git sync settings",
 				s.namespace.Name),
 		}
 	}
@@ -63,7 +63,7 @@ func (s namespaceSyncService) notRunning(err error) *apiv1.Error {
 	return &apiv1.Error{
 		HTTPStatus: http.StatusServiceUnavailable,
 		Code:       api.ErrorCodeInternalError,
-		Message:    fmt.Sprintf("git sync of project %s does not run: %v", s.namespace.Name, err),
+		Message:    fmt.Sprintf("git sync of namespace %s does not run: %v", s.namespace.Name, err),
 	}
 }
 
@@ -130,7 +130,7 @@ func storedUpdate(update func(*gitsync.Config) error) func(*gitsync.Config) erro
 		}
 		if cfg.Auth.SSHKeyPath != "" {
 			return &gitsync.ValidationError{Field: "auth.sshKeyPath",
-				Message: "a project's git sync takes its SSH key as auth.sshKey, kept encrypted with its settings; only git_sync in config.yaml reads a key file on the server"}
+				Message: "a namespace's git sync takes its SSH key as auth.sshKey, kept encrypted with its settings; only git_sync in config.yaml reads a key file on the server"}
 		}
 		if cfg.Enabled {
 			switch {

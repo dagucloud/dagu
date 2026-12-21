@@ -632,7 +632,7 @@ func (a *API) connectionWorkspace(ctx context.Context, raw *string, allowed func
 	}
 	if namespace := a.connectionNamespace(); namespace != "" {
 		if ws != secretpkg.GlobalWorkspace {
-			return "", badConnectionRequest("a project's connection takes no workspace")
+			return "", badConnectionRequest("a namespace's connection takes no workspace")
 		}
 		ws = namespace
 	}

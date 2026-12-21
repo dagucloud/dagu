@@ -45,13 +45,13 @@ type Server struct {
 
 // entry finds the agent of the request and its namespace, or answers 404.
 func (s *Server) entry(w http.ResponseWriter, r *http.Request) (Namespace, a2apub.Entry, bool) {
-	namespace, err := s.Namespaces.Get(r.Context(), chi.URLParam(r, "project"))
+	namespace, err := s.Namespaces.Get(r.Context(), chi.URLParam(r, "namespace"))
 	switch {
 	case errors.Is(err, ErrAgentNotFound):
 		http.NotFound(w, r)
 		return Namespace{}, a2apub.Entry{}, false
 	case err != nil:
-		logger.Warn(r.Context(), "Failed to open the A2A agents of a project", tag.Error(err))
+		logger.Warn(r.Context(), "Failed to open the A2A agents of a namespace", tag.Error(err))
 		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return Namespace{}, a2apub.Entry{}, false
 	}

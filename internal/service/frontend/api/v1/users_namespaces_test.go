@@ -15,13 +15,13 @@ import (
 
 // newNamespaceUserRequest returns a request for a user whose only roles are
 // grants on namespaces: viewer limited to no workspace, plus the grants.
-func newNamespaceUserRequest(username string, grants ...api.ProjectGrant) api.CreateUserRequest {
+func newNamespaceUserRequest(username string, grants ...api.NamespaceGrant) api.CreateUserRequest {
 	return api.CreateUserRequest{
 		Username:        username,
 		Password:        "testpass123",
 		Role:            api.UserRoleViewer,
 		WorkspaceAccess: &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}},
-		ProjectGrants:   &grants,
+		NamespaceGrants: &grants,
 	}
 }
 
@@ -38,14 +38,14 @@ func createUser(t *testing.T, server test.Server, token string, request api.Crea
 
 func namespaceRoles(t *testing.T, server test.Server, token string) map[string]api.UserRole {
 	t.Helper()
-	resp := server.Client().Get("/api/v1/projects").
+	resp := server.Client().Get("/api/v1/namespaces").
 		WithBearerToken(token).
 		ExpectStatus(http.StatusOK).
 		Send(t)
-	var result api.ProjectListResponse
+	var result api.NamespaceListResponse
 	resp.Unmarshal(t, &result)
-	roles := make(map[string]api.UserRole, len(result.Projects))
-	for _, namespace := range result.Projects {
+	roles := make(map[string]api.UserRole, len(result.Namespaces))
+	for _, namespace := range result.Namespaces {
 		roles[namespace.Name] = namespace.Role
 	}
 	return roles
@@ -59,22 +59,22 @@ func TestUsers_NamespaceGrants(t *testing.T) {
 	adminToken := getAdminToken(t, server)
 
 	created := createUser(t, server, adminToken, newNamespaceUserRequest("alice",
-		api.ProjectGrant{Project: "Payments", Role: api.UserRoleDeveloper}))
-	require.NotNil(t, created.ProjectGrants)
-	assert.Equal(t, api.ProjectGrants{{Project: "payments", Role: api.UserRoleDeveloper}}, *created.ProjectGrants)
+		api.NamespaceGrant{Namespace: "Payments", Role: api.UserRoleDeveloper}))
+	require.NotNil(t, created.NamespaceGrants)
+	assert.Equal(t, api.NamespaceGrants{{Namespace: "payments", Role: api.UserRoleDeveloper}}, *created.NamespaceGrants)
 
 	userToken := loginAndGetToken(t, server, "alice", "testpass123")
 	assert.Equal(t, map[string]api.UserRole{"payments": api.UserRoleDeveloper}, namespaceRoles(t, server, userToken))
 
-	grants := api.ProjectGrants{{Project: "infra", Role: api.UserRoleOperator}}
-	resp := server.Client().Patch("/api/v1/users/"+created.Id, api.UpdateUserRequest{ProjectGrants: &grants}).
+	grants := api.NamespaceGrants{{Namespace: "infra", Role: api.UserRoleOperator}}
+	resp := server.Client().Patch("/api/v1/users/"+created.Id, api.UpdateUserRequest{NamespaceGrants: &grants}).
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusOK).
 		Send(t)
 	var updated api.UserResponse
 	resp.Unmarshal(t, &updated)
-	require.NotNil(t, updated.User.ProjectGrants)
-	assert.Equal(t, grants, *updated.User.ProjectGrants)
+	require.NotNil(t, updated.User.NamespaceGrants)
+	assert.Equal(t, grants, *updated.User.NamespaceGrants)
 
 	resp = server.Client().Get("/api/v1/users/" + created.Id).
 		WithBearerToken(adminToken).
@@ -82,8 +82,8 @@ func TestUsers_NamespaceGrants(t *testing.T) {
 		Send(t)
 	var read api.UserResponse
 	resp.Unmarshal(t, &read)
-	require.NotNil(t, read.User.ProjectGrants)
-	assert.Equal(t, grants, *read.User.ProjectGrants)
+	require.NotNil(t, read.User.NamespaceGrants)
+	assert.Equal(t, grants, *read.User.NamespaceGrants)
 	assert.Equal(t, map[string]api.UserRole{"infra": api.UserRoleOperator}, namespaceRoles(t, server, userToken))
 
 	// A change of role and workspace access that leaves the grants out keeps
@@ -98,8 +98,8 @@ func TestUsers_NamespaceGrants(t *testing.T) {
 		name    string
 		request api.CreateUserRequest
 	}{
-		{"MissingProject", newNamespaceUserRequest("bob", api.ProjectGrant{Project: "missing", Role: api.UserRoleViewer})},
-		{"AdminGrant", newNamespaceUserRequest("carol", api.ProjectGrant{Project: "payments", Role: api.UserRoleAdmin})},
+		{"MissingNamespace", newNamespaceUserRequest("bob", api.NamespaceGrant{Namespace: "missing", Role: api.UserRoleViewer})},
+		{"AdminGrant", newNamespaceUserRequest("carol", api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleAdmin})},
 	}
 	for _, tc := range refused {
 		t.Run(tc.name, func(t *testing.T) {
@@ -118,23 +118,23 @@ func TestUsers_NamespaceGrantsWhileOff(t *testing.T) {
 	server := setupBuiltinAuthServer(t)
 	adminToken := getAdminToken(t, server)
 
-	grants := api.ProjectGrants{{Project: "payments", Role: api.UserRoleDeveloper}}
+	grants := api.NamespaceGrants{{Namespace: "payments", Role: api.UserRoleDeveloper}}
 	created := createUser(t, server, adminToken, api.CreateUserRequest{
-		Username:      "dave",
-		Password:      "testpass123",
-		Role:          api.UserRoleDeveloper,
-		ProjectGrants: &grants,
+		Username:        "dave",
+		Password:        "testpass123",
+		Role:            api.UserRoleDeveloper,
+		NamespaceGrants: &grants,
 	})
-	assert.Nil(t, created.ProjectGrants)
+	assert.Nil(t, created.NamespaceGrants)
 	assert.Equal(t, api.UserRoleDeveloper, created.Role)
 
-	resp := server.Client().Patch("/api/v1/users/"+created.Id, api.UpdateUserRequest{ProjectGrants: &grants}).
+	resp := server.Client().Patch("/api/v1/users/"+created.Id, api.UpdateUserRequest{NamespaceGrants: &grants}).
 		WithBearerToken(adminToken).
 		ExpectStatus(http.StatusOK).
 		Send(t)
 	var updated api.UserResponse
 	resp.Unmarshal(t, &updated)
-	assert.Nil(t, updated.User.ProjectGrants)
+	assert.Nil(t, updated.User.NamespaceGrants)
 
 	resp = server.Client().Get("/api/v1/users").
 		WithBearerToken(adminToken).
@@ -143,6 +143,6 @@ func TestUsers_NamespaceGrantsWhileOff(t *testing.T) {
 	var list api.UsersListResponse
 	resp.Unmarshal(t, &list)
 	for _, user := range list.Users {
-		assert.Nil(t, user.ProjectGrants, user.Username)
+		assert.Nil(t, user.NamespaceGrants, user.Username)
 	}
 }

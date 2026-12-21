@@ -29,7 +29,7 @@ func connectMCP(t *testing.T, server test.Server, token string) *mcpsdk.ClientSe
 // client's latest when version is empty.
 func connectMCPOn(t *testing.T, server test.Server, token, version string) *mcpsdk.ClientSession {
 	t.Helper()
-	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "project-test", Version: "v0.0.0"}, nil)
+	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "namespace-test", Version: "v0.0.0"}, nil)
 	transport := &mcpsdk.StreamableClientTransport{
 		Endpoint:             fmt.Sprintf("http://%s:%d/mcp", server.Config.Server.Host, server.Config.Server.Port),
 		DisableStandaloneSSE: true,
@@ -96,11 +96,16 @@ func TestNamespaceParam_MCPReads(t *testing.T) {
 	session := connectMCP(t, server, token)
 
 	assert.ElementsMatch(t, []string{"cleanup"}, mcpDAGNames(t, readMCP(t, session, map[string]any{"target": "dags"})))
-	assert.ElementsMatch(t, []string{"etl", "report"}, mcpDAGNames(t, readMCP(t, session, map[string]any{"target": "dags", "project": "Infra"})))
+	assert.ElementsMatch(t, []string{"etl", "report"}, mcpDAGNames(t, readMCP(t, session, map[string]any{"target": "dags", "namespace": "Infra"})))
+	// Clients made for releases with projects name the namespace project.
+	assert.ElementsMatch(t, []string{"etl", "report"}, mcpDAGNames(t, readMCP(t, session, map[string]any{"target": "dags", "project": "infra"})))
+	output, failed := callMCP(t, session, "dagu_read", map[string]any{"target": "dags", "project": "infra", "namespace": "payments"})
+	require.True(t, failed)
+	assert.Equal(t, "invalid_tool_input", output["code"])
 
-	spec := readMCP(t, session, map[string]any{"target": "dag_spec", "name": "report", "project": "infra"})
+	spec := readMCP(t, session, map[string]any{"target": "dag_spec", "name": "report", "namespace": "infra"})
 	uri := fmt.Sprint(spec["uri"])
-	assert.Equal(t, "dagu://dags/report/spec?project=infra", uri)
+	assert.Equal(t, "dagu://dags/report/spec?namespace=infra", uri)
 	again := readMCP(t, session, map[string]any{"uri": uri})
 	assert.Equal(t, spec["data"], again["data"])
 	resource, err := session.ReadResource(t.Context(), &mcpsdk.ReadResourceParams{URI: uri})
@@ -109,42 +114,43 @@ func TestNamespaceParam_MCPReads(t *testing.T) {
 	assert.Contains(t, resource.Contents[0].Text, "echo hello")
 	// A query whose namespace cannot be read is refused, not read in the
 	// default namespace.
-	_, err = session.ReadResource(t.Context(), &mcpsdk.ReadResourceParams{URI: "dagu://dags/report/spec?project=infra&x=%zz"})
+	_, err = session.ReadResource(t.Context(), &mcpsdk.ReadResourceParams{URI: "dagu://dags/report/spec?namespace=infra&x=%zz"})
 	require.Error(t, err)
-	// A query key is read decoded, as a URL query is.
+	// A query key is read decoded, as a URL query is, and project stands for
+	// namespace.
 	resource, err = session.ReadResource(t.Context(), &mcpsdk.ReadResourceParams{URI: "dagu://dags/report/spec?%70roject=infra"})
 	require.NoError(t, err)
 	assert.Contains(t, resource.Contents[0].Text, "echo hello")
 
-	output, failed := callMCP(t, session, "dagu_read", map[string]any{"target": "dag", "name": "report"})
+	output, failed = callMCP(t, session, "dagu_read", map[string]any{"target": "dag", "name": "report"})
 	require.True(t, failed)
 	assert.Equal(t, "resource_not_found", output["code"])
 	assert.Equal(t, "DAG report not found in namespace default; namespaces with a DAG of that name: infra", output["message"])
 
-	output, failed = callMCP(t, session, "dagu_read", map[string]any{"target": "dags", "project": "nowhere"})
+	output, failed = callMCP(t, session, "dagu_read", map[string]any{"target": "dags", "namespace": "nowhere"})
 	require.True(t, failed)
-	assert.Equal(t, `project "nowhere" not found`, output["message"])
+	assert.Equal(t, `namespace "nowhere" not found`, output["message"])
 
-	output, failed = callMCP(t, session, "dagu_read", map[string]any{"target": "references", "project": "infra"})
+	output, failed = callMCP(t, session, "dagu_read", map[string]any{"target": "references", "namespace": "infra"})
 	require.True(t, failed)
 	assert.Equal(t, "invalid_tool_input", output["code"])
-	assert.Equal(t, "project", output["field"])
+	assert.Equal(t, "namespace", output["field"])
 
 	viewer := createAPIKey(t, server, token, newNamespaceAPIKeyRequest("payments-viewer",
-		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer}))
 	limited := connectMCP(t, server, viewer.Key)
-	assert.ElementsMatch(t, []string{"etl"}, mcpDAGNames(t, readMCP(t, limited, map[string]any{"target": "dags", "project": "payments"})))
-	output, failed = callMCP(t, limited, "dagu_read", map[string]any{"target": "dags", "project": "infra"})
+	assert.ElementsMatch(t, []string{"etl"}, mcpDAGNames(t, readMCP(t, limited, map[string]any{"target": "dags", "namespace": "payments"})))
+	output, failed = callMCP(t, limited, "dagu_read", map[string]any{"target": "dags", "namespace": "infra"})
 	require.True(t, failed)
-	assert.Equal(t, `project "infra" not found`, output["message"])
+	assert.Equal(t, `namespace "infra" not found`, output["message"])
 	// A subscription to a run of a namespace the caller cannot see is refused,
 	// since its watcher notifies every subscriber of the URI. Clients
 	// subscribe on the revisions that keep a session.
 	limited = connectMCPOn(t, server, viewer.Key, "2025-11-25")
 	session = connectMCPOn(t, server, token, "2025-11-25")
-	err = limited.Subscribe(t.Context(), &mcpsdk.SubscribeParams{URI: "dagu://runs/report/r1?project=infra"})
+	err = limited.Subscribe(t.Context(), &mcpsdk.SubscribeParams{URI: "dagu://runs/report/r1?namespace=infra"})
 	require.Error(t, err)
-	require.NoError(t, session.Subscribe(t.Context(), &mcpsdk.SubscribeParams{URI: "dagu://runs/report/r1?project=infra"}))
+	require.NoError(t, session.Subscribe(t.Context(), &mcpsdk.SubscribeParams{URI: "dagu://runs/report/r1?namespace=infra"}))
 }
 
 // A DAG search that names no namespace covers every namespace the caller can
@@ -168,15 +174,15 @@ func TestNamespaceParam_MCPSearchAcrossNamespaces(t *testing.T) {
 		return uris
 	}
 	assert.Equal(t, []string{
-		"dagu://dags/cleanup/spec?project=default",
-		"dagu://dags/etl/spec?project=infra",
-		"dagu://dags/report/spec?project=infra",
-		"dagu://dags/etl/spec?project=payments",
+		"dagu://dags/cleanup/spec?namespace=default",
+		"dagu://dags/etl/spec?namespace=infra",
+		"dagu://dags/report/spec?namespace=infra",
+		"dagu://dags/etl/spec?namespace=payments",
 	}, hits(map[string]any{"target": "dag_search", "search": "hello"}))
 	assert.Equal(t, []string{
-		"dagu://dags/etl/spec?project=infra",
-		"dagu://dags/report/spec?project=infra",
-	}, hits(map[string]any{"target": "dag_search", "search": "hello", "project": "infra"}))
+		"dagu://dags/etl/spec?namespace=infra",
+		"dagu://dags/report/spec?namespace=infra",
+	}, hits(map[string]any{"target": "dag_search", "search": "hello", "namespace": "infra"}))
 
 	output, failed := callMCP(t, session, "dagu_read", map[string]any{"target": "dag_search", "search": "hello", "workspace": "ops"})
 	require.True(t, failed)
@@ -191,7 +197,7 @@ func TestNamespaceParam_MCPWiki(t *testing.T) {
 	session := connectMCP(t, server, token)
 
 	output, failed := callMCP(t, session, "dagu_change", map[string]any{
-		"mode": "apply", "type": "upsert_wiki_page", "project": "infra", "path": "runbook", "content": "# Runbook\nrestart steps\n",
+		"mode": "apply", "type": "upsert_wiki_page", "namespace": "infra", "path": "runbook", "content": "# Runbook\nrestart steps\n",
 	})
 	require.False(t, failed, output)
 	assert.Equal(t, "dagu://wiki/infra/runbook", output["wikiPageUri"])
@@ -230,16 +236,16 @@ func TestNamespaceParam_MCPSkills(t *testing.T) {
 	session := connectMCP(t, server, token)
 
 	output, failed := callMCP(t, session, "dagu_change", map[string]any{
-		"mode": "apply", "type": "upsert_skill", "project": "infra", "name": "restart",
+		"mode": "apply", "type": "upsert_skill", "namespace": "infra", "name": "restart",
 		"content": "---\nname: restart\ndescription: Restart a service safely.\n---\nDrain first.\n",
 	})
 	require.False(t, failed, output)
-	assert.Equal(t, "infra", output["project"])
+	assert.Equal(t, "infra", output["namespace"])
 	paths, err := server.Config.NamespacePaths("infra")
 	require.NoError(t, err)
 	require.FileExists(t, filepath.Join(paths.DAGsDir, "skills", "restart", "SKILL.md"))
 
-	read := readMCP(t, session, map[string]any{"target": "skill", "project": "infra", "name": "restart"})
+	read := readMCP(t, session, map[string]any{"target": "skill", "namespace": "infra", "name": "restart"})
 	assert.Contains(t, read["data"].(map[string]any)["content"], "Drain first.")
 	output, failed = callMCP(t, session, "dagu_read", map[string]any{"target": "skill", "name": "restart"})
 	require.True(t, failed)
@@ -274,12 +280,12 @@ func TestNamespaceParam_MCPStartsRunInNamespace(t *testing.T) {
 	session := connectMCP(t, server, token)
 
 	output, failed := callMCP(t, session, "dagu_execute", map[string]any{
-		"action": "start", "name": "report", "project": "infra", "wait": true, "waitTimeoutSeconds": 60,
+		"action": "start", "name": "report", "namespace": "infra", "wait": true, "waitTimeoutSeconds": 60,
 	})
 	require.False(t, failed, output)
 	assert.Equal(t, true, output["completed"], output)
 	runURI := fmt.Sprint(output["runUri"])
-	assert.True(t, strings.HasSuffix(runURI, "?project=infra"), runURI)
+	assert.True(t, strings.HasSuffix(runURI, "?namespace=infra"), runURI)
 
 	run := readMCP(t, session, map[string]any{"uri": runURI})
 	assert.Equal(t, "report", run["data"].(map[string]any)["name"])
@@ -290,7 +296,7 @@ func TestNamespaceParam_MCPStartsRunInNamespace(t *testing.T) {
 	assert.Equal(t, "resource_not_found", output["code"])
 
 	output, failed = callMCP(t, session, "dagu_execute", map[string]any{
-		"action": "enqueue", "name": "report", "project": "infra", "library": true,
+		"action": "enqueue", "name": "report", "namespace": "infra", "library": true,
 	})
 	require.True(t, failed)
 	assert.Equal(t, "library", output["field"])
@@ -349,12 +355,12 @@ func TestNamespaceParam_MCPLibraryWriteNeedsAdmin(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(server.Config.Paths.AltDAGsDir, "shared.yaml"),
 		[]byte(libraryTestDAG), 0o600))
 	developer := createAPIKey(t, server, token, newNamespaceAPIKeyRequest("infra-developer",
-		api.ProjectGrant{Project: "infra", Role: api.UserRoleDeveloper}))
+		api.NamespaceGrant{Namespace: "infra", Role: api.UserRoleDeveloper}))
 	session := connectMCP(t, server, developer.Key)
 
 	for _, arguments := range []map[string]any{
-		{"mode": "apply", "name": "shared", "project": "infra", "spec": namespaceTestDAG},
-		{"mode": "apply", "type": "delete_dag", "name": "shared", "project": "infra"},
+		{"mode": "apply", "name": "shared", "namespace": "infra", "spec": namespaceTestDAG},
+		{"mode": "apply", "type": "delete_dag", "name": "shared", "namespace": "infra"},
 	} {
 		output, failed := callMCP(t, session, "dagu_change", arguments)
 		require.True(t, failed, output)
@@ -374,7 +380,7 @@ func TestNamespaceParam_MCPIgnoredWhileNamespacesOff(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dags, "cleanup.yaml"), []byte(namespaceTestDAG), 0o600))
 	session := connectMCP(t, server, "")
 
-	output, failed := callMCP(t, session, "dagu_read", map[string]any{"target": "dags", "project": "infra"})
+	output, failed := callMCP(t, session, "dagu_read", map[string]any{"target": "dags", "namespace": "infra"})
 	require.True(t, failed)
-	assert.Equal(t, "Unknown field project.", output["message"])
+	assert.Equal(t, "Unknown field namespace.", output["message"])
 }
