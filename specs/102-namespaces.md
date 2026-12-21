@@ -1421,7 +1421,8 @@ from the same kind of source are an error.
 - `paths.projects_dir`, `DAGU_PROJECTS_DIR`, and `--projects-dir` are read
   as `paths.namespaces_dir`. While `paths.namespaces_dir` is not set and its
   default folder does not exist, an existing `projects` folder beside it is
-  `<namespaces_dir>`, with a warning.
+  `<namespaces_dir>`, with a warning, unless it is the `projects` state
+  folder of `paths.data_dir`.
 - `project_mappings` and `default_project_access` of OIDC and proxy
   authentication are read as `namespace_mappings` and
   `default_namespace_access`, and the `project` field of a grant as
