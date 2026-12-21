@@ -364,3 +364,34 @@ func TestNewKubernetesKubeconfigPath(t *testing.T) {
 		})
 	}
 }
+
+func TestKubernetesExecutorKillBeforeRun(t *testing.T) {
+	originalFactory := newJobClient
+	t.Cleanup(func() {
+		newJobClient = originalFactory
+	})
+
+	jobCreated := false
+	newJobClient = func(_ *Config) (jobClient, error) {
+		return &stubJobClient{
+			jobName: "job-1",
+			createJob: func(context.Context, string, []string) error {
+				jobCreated = true
+				return nil
+			},
+		}, nil
+	}
+
+	exec, err := newKubernetes(context.Background(), ir.Step{
+		Name: "run-in-k8s",
+		ExecutorConfig: ir.ExecutorConfig{
+			Type:   "kubernetes",
+			Config: map[string]any{"image": "busybox"},
+		},
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, exec.Kill(os.Interrupt))
+	require.ErrorIs(t, exec.Run(context.Background()), context.Canceled)
+	assert.False(t, jobCreated)
+}
