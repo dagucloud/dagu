@@ -20,7 +20,7 @@ type ServiceDAG = components['schemas']['ServiceDAG'];
 const mocks = vi.hoisted(() => ({
   canManageWebhooks: true,
   runDags: true,
-  // Whether the user may run DAGs in the project.
+  // Whether the user may run DAGs in the namespace.
   canExecute: true,
   webhooks: [] as Array<{ dagName: string; enabled: boolean }>,
   post: vi.fn(),
@@ -224,7 +224,7 @@ describe('GroupScheduleCell', () => {
     expect(refresh).toHaveBeenCalledOnce();
   });
 
-  // Suspending takes the operator role in the project, so the switch is
+  // Suspending takes the operator role in the namespace, so the switch is
   // read-only for a user who may not run its workflows.
   it('is read-only unless the user may run the workflows', () => {
     mocks.canExecute = false;

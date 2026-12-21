@@ -112,7 +112,7 @@ describe('WikiPageTabProvider', () => {
   });
 
   // Tabs and drafts saved under v2 workspace selections survive the
-  // upgrade to the project key. Each tab goes to the project made from the
+  // upgrade to the namespace key. Each tab goes to the namespace made from the
   // workspace it names, whichever selection stored it.
   it('restores tabs and drafts of its workspace from the previous storage keys', () => {
     const allKey = 'dagu_wiki_tabs:v2-all';
@@ -178,6 +178,43 @@ describe('WikiPageTabProvider', () => {
     expect(ops.current.activeTabId).toBe('ops-own');
     expect(ops.current.getDraft('ops-all')).toBe('ops draft');
     expect(ops.current.isTabUnsaved('ops-all')).toBe(true);
+  });
+
+  // A release with namespaces as an option kept a namespace's tabs under a
+  // key that names it project; its unsaved drafts open under the new key.
+  it('restores tabs and drafts kept under a previous namespace key', () => {
+    const previousKey = 'dagu_wiki_tabs:{"project":"ops"}';
+    const storageKey = 'dagu_wiki_tabs:{"namespace":"ops"}';
+    localStorage.setItem(
+      previousKey,
+      JSON.stringify({
+        tabs: [
+          { id: 'ops-tab', wikiPagePath: 'runbooks/deploy', title: 'Deploy' },
+        ],
+        activeTabId: 'ops-tab',
+        drafts: [['ops-tab', 'unsaved draft']],
+        unsavedTabIds: ['ops-tab'],
+      })
+    );
+
+    const { result } = renderHook(() => useWikiPageTabContext(), {
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <WikiPageTabProvider
+          storageKey={storageKey}
+          previous={{
+            namespaceKeys: ['dagu_wiki_tabs:missing', previousKey],
+            keys: [],
+            workspace: 'ops',
+          }}
+        >
+          {children}
+        </WikiPageTabProvider>
+      ),
+    });
+
+    expect(result.current.activeTabId).toBe('ops-tab');
+    expect(result.current.drafts.get('ops-tab')).toBe('unsaved draft');
+    expect(localStorage.getItem(storageKey)).not.toBeNull();
   });
 
   it('does not restore another user storage scope', () => {

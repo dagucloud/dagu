@@ -35,9 +35,9 @@ type SourceContext struct {
 	CloudWorkspace            string
 	MCPTool                   string
 	MCPAction                 string
-	// ProjectID and ProjectName identify the project the request acts in.
-	ProjectID   string
-	ProjectName string
+	// NamespaceID and NamespaceName identify the namespace the request acts in.
+	NamespaceID   string
+	NamespaceName string
 }
 
 // WithSourceContext stores a copy of source context on ctx.
@@ -75,8 +75,8 @@ func ApplySourceContext(entry *Entry, source *SourceContext) {
 	if entry.CorrelationID == "" {
 		entry.CorrelationID = source.CorrelationID
 	}
-	if entry.ProjectID == "" {
-		entry.ProjectID, entry.Project = source.ProjectID, source.ProjectName
+	if entry.NamespaceID == "" {
+		entry.NamespaceID, entry.Namespace = source.NamespaceID, source.NamespaceName
 	}
 	if entry.CredentialID == "" {
 		entry.CredentialID = source.CredentialID

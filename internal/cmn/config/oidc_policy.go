@@ -61,13 +61,20 @@ func (l *OIDCPolicyLoader) Load() (OIDCPolicy, error) {
 	if err := configLoader.loadOIDCWorkspaceMappingsEnv(); err != nil {
 		return OIDCPolicy{}, err
 	}
-	if err := configLoader.loadOIDCProjectMappingsEnv(); err != nil {
+	if err := configLoader.loadOIDCNamespaceMappingsEnv(); err != nil {
+		return OIDCPolicy{}, err
+	}
+	if err := configLoader.readRenamedKeys(oidcRenamedKeys()); err != nil {
 		return OIDCPolicy{}, err
 	}
 
 	var def Definition
 	if err := v.Unmarshal(&def); err != nil {
 		return OIDCPolicy{}, fmt.Errorf("unmarshal OIDC policy config: %w", err)
+	}
+	// Startup already warned about each old key and grant field.
+	if err := configLoader.readLegacyGrants(&def); err != nil {
+		return OIDCPolicy{}, err
 	}
 
 	cfg := Config{Server: Server{Auth: Auth{OIDC: AuthOIDC{AutoSignup: true}}}}
@@ -77,7 +84,7 @@ func (l *OIDCPolicyLoader) Load() (OIDCPolicy, error) {
 	configLoader.setAuthDefaults(&cfg)
 	roleMapping := &cfg.Server.Auth.OIDC.RoleMapping
 	// Startup already warned about each workspace key read in place.
-	if _, err := configLoader.readOIDCProjectAccess(roleMapping); err != nil {
+	if _, err := configLoader.readOIDCNamespaceAccess(roleMapping); err != nil {
 		return OIDCPolicy{}, err
 	}
 
@@ -85,7 +92,7 @@ func (l *OIDCPolicyLoader) Load() (OIDCPolicy, error) {
 	if _, err := auth.ParseRole(policy.RoleMapping.DefaultRole); err != nil {
 		return OIDCPolicy{}, fmt.Errorf("OIDC roleMapping.defaultRole: %w", err)
 	}
-	if err := validateOIDCProjectMappings(policy.RoleMapping); err != nil {
+	if err := validateOIDCNamespaceMappings(policy.RoleMapping); err != nil {
 		return OIDCPolicy{}, err
 	}
 	return policy, nil

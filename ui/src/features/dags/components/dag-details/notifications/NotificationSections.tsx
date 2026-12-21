@@ -890,7 +890,7 @@ export function NotificationOverviewCard({
             <div className="text-xs text-muted-foreground">
               <I18nText
                 text={
-                  "This workflow override replaces the project's rules for future runs. Send test verifies delivery now."
+                  "This workflow override replaces the namespace's rules for future runs. Send test verifies delivery now."
                 }
               />
             </div>
@@ -924,7 +924,7 @@ export function NotificationOverviewCard({
             <div className="mt-1 text-sm text-muted-foreground">
               <I18nText
                 text={
-                  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.'
+                  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then namespace.'
                 }
               />
             </div>

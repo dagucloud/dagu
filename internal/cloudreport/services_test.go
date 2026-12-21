@@ -118,7 +118,7 @@ func startServiceReporter(t *testing.T, console *fakeConsole, dir *eventDir, ser
 	events := dir.events()
 	events.Services = services
 	r := newReporter(console.credentials, nil, fixedLevel(level))
-	r.events = newEventFeed(events, dir.projects)
+	r.events = newEventFeed(events, dir.namespaces)
 	clock := startReporterAt(t.Context(), t, r, noJitter, start)
 	clock.wait()
 	return r, clock

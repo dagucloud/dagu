@@ -129,7 +129,7 @@ func TestModelConnectionRefusals(t *testing.T) {
 		body.Name = name
 		_, err := f.createModel(manager, body)
 		requireStatus(t, http.StatusBadRequest, err)
-		_, err = f.store.Get(t.Context(), connection.Key{Project: "ops", Name: name})
+		_, err = f.store.Get(t.Context(), connection.Key{Namespace: "ops", Name: name})
 		require.ErrorIs(t, err, connection.ErrNotFound, "%s: a refused create stores nothing", name)
 	}
 	// A key belongs to a model connection alone.
@@ -232,7 +232,7 @@ func TestCreateModelConnectionRollsBack(t *testing.T) {
 	_, err := f.createModel(opsManager(), &apigen.CreateConnectionRequest{Name: "main", Preset: new("anthropic"), Key: new(testModelKey)})
 	require.ErrorContains(t, err, "disk full")
 	assert.NotContains(t, err.Error(), testModelKey)
-	_, err = f.store.Get(t.Context(), connection.Key{Project: "ops", Name: "main"})
+	_, err = f.store.Get(t.Context(), connection.Key{Namespace: "ops", Name: "main"})
 	require.ErrorIs(t, err, connection.ErrNotFound)
 	assert.Empty(t, auditActionsOf(f.audit, "connection_create"))
 }
@@ -358,7 +358,7 @@ func TestModelPatchRefresh(t *testing.T) {
 		connection.ProtocolOpenAIChat: {BaseURL: provider.URL + "/v1", Auth: connection.AuthBearer},
 	}
 	conn, err := f.store.Create(t.Context(), &connection.Connection{
-		Project: "ops", Name: "local", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Namespace: "ops", Name: "local", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "vllm", Protocols: connection.ModelProtocols(endpoints)},
 	})
 	require.NoError(t, err)

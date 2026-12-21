@@ -13,7 +13,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Status, StatusLabel } from '@/api/v1/schema';
 import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
 import { copyText } from '@/lib/clipboard';
-import { WithProjectsOn } from '@/test/projects';
+import { WithNamespacesOn } from '@/test/namespaces';
 import DAGRunHeader from '../DAGRunHeader';
 
 vi.mock('@/lib/clipboard', () => ({
@@ -129,31 +129,31 @@ describe('DAGRunHeader', () => {
     expect(screen.getByText('Succeeded')).toBeVisible();
   });
 
-  // A new tab or a copied link opens the run in the project of the page.
-  it('names the project on the links out of the page', async () => {
+  // A new tab or a copied link opens the run in the namespace of the page.
+  it('names the namespace on the links out of the page', async () => {
     render(
       <MemoryRouter>
-        <WithProjectsOn>
+        <WithNamespacesOn>
           <RemoteNodeProvider remoteNode="edge">
             <DAGRunHeader
               dagRun={{ ...dagRun, sourceFileName: 'nightly.yaml' } as never}
               refreshFn={vi.fn()}
             />
           </RemoteNodeProvider>
-        </WithProjectsOn>
+        </WithNamespacesOn>
       </MemoryRouter>
     );
     expect(
       screen.getByRole('link', { name: 'Show in workflow' })
     ).toHaveAttribute(
       'href',
-      '/dags/nightly.yaml?remoteNode=edge&run=run-42&project=payments'
+      '/dags/nightly.yaml?remoteNode=edge&run=run-42&namespace=payments'
     );
     expect(
       screen.getByRole('link', { name: 'View workflow definition' })
     ).toHaveAttribute(
       'href',
-      '/dags/nightly.yaml?remoteNode=edge&project=payments'
+      '/dags/nightly.yaml?remoteNode=edge&namespace=payments'
     );
 
     await act(async () => {
@@ -162,7 +162,7 @@ describe('DAGRunHeader', () => {
       );
     });
     expect(vi.mocked(copyText)).toHaveBeenLastCalledWith(
-      `${window.location.origin}/dags/nightly.yaml?remoteNode=edge&run=run-42&project=payments`
+      `${window.location.origin}/dags/nightly.yaml?remoteNode=edge&run=run-42&namespace=payments`
     );
   });
 

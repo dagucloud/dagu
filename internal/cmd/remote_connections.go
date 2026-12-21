@@ -22,14 +22,16 @@ func connectionPath(name string, suffix string) string {
 	return "/connections/" + url.PathEscape(name) + suffix
 }
 
-// connectionOwner names the project whose connections a request
-// addresses. An empty project names the server's default project.
+// connectionOwner names the namespace whose connections a request
+// addresses. An empty namespace names the server's default namespace.
 type connectionOwner struct {
-	project string
+	namespace string
 }
 
+// query names the namespace under project too, which a server of a release
+// with projects reads.
 func (o connectionOwner) query() map[string]string {
-	return map[string]string{"project": o.project}
+	return map[string]string{"namespace": o.namespace, "project": o.namespace}
 }
 
 func (c *remoteClient) connectionProviders(ctx context.Context) (*api.ConnectionProviderListResponse, error) {

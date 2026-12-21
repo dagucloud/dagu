@@ -334,7 +334,7 @@ export async function waitForSchedulerDAGRegistered(
   const stack = await loadStack();
   const schedulerStatePath = path.join(
     stack.stateDir,
-    'local/runtime/data/projects/default/state/scheduler/state.json'
+    'local/runtime/data/namespaces/default/state/scheduler/state.json'
   );
 
   await expect
@@ -679,7 +679,7 @@ export async function getLatestLocalRunStatusRecord(
   const stack = await loadStack();
   const dagRunsDir = path.join(
     stack.stateDir,
-    'local/runtime/data/projects/default/runs',
+    'local/runtime/data/namespaces/default/runs',
     dagName
   );
 

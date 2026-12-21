@@ -5,7 +5,7 @@ import { useContext } from 'react';
 import { Link } from 'react-router-dom';
 import { Stream } from '@/api/v1/schema';
 import { PageLoading } from '@/components/PageStates';
-import { useRequestProject } from '@/contexts/ProjectContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { buildDAGPageURL } from '@/features/dag-runs/lib/dagRunUrls';
 import ExecutionLog from '@/features/dags/components/dag-execution/ExecutionLog';
@@ -13,7 +13,7 @@ import StepLog from '@/features/dags/components/dag-execution/StepLog';
 import { DAGContext } from '@/features/dags/contexts/DAGContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import { isServiceDAG } from '@/lib/dagSchedule';
-import { projectLink } from '@/lib/project';
+import { namespaceLink } from '@/lib/namespace';
 import type { ApiDAGRunDetails, DAGPageData } from '../contracts';
 import { useWorkspaceUrl } from '../state/workspaceUrl';
 import { PopoutBar } from './PopoutBar';
@@ -48,7 +48,7 @@ export function LogPopoutPage({
 }: LogPopoutPageProps) {
   const { ts } = useI18n();
   const remoteNode = useRemoteNode();
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   const dagContext = useContext(DAGContext);
   const [url] = useWorkspaceUrl();
   const kind: 'step' | 'run' = tab === 'dagRun-log' ? 'run' : 'step';
@@ -79,14 +79,14 @@ export function LogPopoutPage({
           {ts('This link names no step. Open a step log from the workflow.')}
         </p>
         <Link
-          to={projectLink(
+          to={namespaceLink(
             buildDAGPageURL({
               fileName,
               remoteNode,
               run: run.rootDAGRunId || run.dagRunId,
               runName: run.rootDAGRunName || run.name,
             }),
-            project
+            namespace
           )}
           className="font-medium text-primary hover:underline"
         >

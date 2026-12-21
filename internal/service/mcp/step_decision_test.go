@@ -103,7 +103,7 @@ func newDecisionFixture(t *testing.T, opts ...frontendapi.APIOption) *decisionFi
 	procs := persisfile.NewProcRepository(cfg)
 	queueStore := persiststore.NewQueueStore(persisfile.NewBackend(cfg.Paths).Collection(persis.CollectionQueue))
 	dags := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
-	opts = append(opts, withDefaultProject(t))
+	opts = append(opts, withDefaultNamespace(t))
 	api := frontendapi.New(dags, runs, queueStore, procs, runtime.NewManager(runs, procs, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil, opts...)
 
 	dag, err := spec.LoadYAML(ctx, []byte(decisionDAGSpec))
@@ -205,7 +205,7 @@ func TestSessionlessClientRejectsApprovalGate(t *testing.T) {
 	t.Parallel()
 
 	fixture := newDecisionFixture(t)
-	httpServer := httptest.NewServer(NewHTTPHandler(fixture.svc.api))
+	httpServer := httptest.NewServer(NewHTTPHandler(fixture.svc.api, nil))
 	t.Cleanup(httpServer.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), testConnectTimeout)
 	defer cancel()

@@ -356,7 +356,7 @@ func newMCPFixture(t *testing.T, tools ...MCPTool) *mcpFixture {
 	clock := &fakeClock{at: time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)}
 	gateway := &fakeGateway{}
 	log := &bytes.Buffer{}
-	conn := &connection.Connection{Project: "ops", Name: "docs", Provider: connection.ProviderMCP}
+	conn := &connection.Connection{Namespace: "ops", Name: "docs", Provider: connection.ProviderMCP}
 	session := newMCPSession(context.Background(), gateway, []MCPServer{{
 		Connection: conn, Catalog: catalogWith(clock.now()), Tools: tools,
 	}}, log, clock.now)
@@ -490,4 +490,29 @@ func (g *fakeGateway) checks() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.checked
+}
+
+// Concurrent tool calls write their lines to stepLog without a data race.
+func TestMCPConcurrentStepLogNoRace(t *testing.T) {
+	t.Parallel()
+	f := newMCPFixture(t, unattended("search"))
+
+	const workers = 8
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := range workers {
+		go func(i int) {
+			defer wg.Done()
+			if i%2 == 0 {
+				f.session.CallTool(context.Background(), "docs__search", json.RawMessage(`{"q":"test"}`), 0)
+			} else {
+				f.session.CallTool(context.Background(), "unknown__tool", json.RawMessage(`{}`), 0)
+			}
+		}(i)
+	}
+	wg.Wait()
+	f.session.Close(context.Background())
+
+	lines := strings.Split(strings.TrimSpace(f.log.String()), "\n")
+	assert.Len(t, lines, workers)
 }

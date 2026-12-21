@@ -24,11 +24,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/proc"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
@@ -487,8 +487,8 @@ func TestRestartStopRetryBeingAdmitted(t *testing.T) {
 	const runID = "retry-admitted"
 	// The run that admits the retry is another process, with a lock of its
 	// own on the same process group.
-	stores, err := file.NewProjectStores(th.Context, th.Config, file.NewServerStores(th.Config),
-		project.Project{Name: project.DefaultName}, file.ProjectStoreOptions{})
+	stores, err := file.NewNamespaceStores(th.Context, th.Config, file.NewServerStores(th.Config),
+		namespace.Namespace{Name: namespace.DefaultName}, file.NamespaceStoreOptions{})
 	require.NoError(t, err)
 	admitter := stores.ProcRepository
 	// A run that started a minute ago is past the startup grace of a repair.

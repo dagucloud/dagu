@@ -55,6 +55,29 @@ func TestEnqueueRunWritesQueuedStatusBeforeQueuePublish(t *testing.T) {
 	assert.Equal(t, f.attempt.status.ArchiveDir, queued.ArtifactDir)
 }
 
+// A queued run may run on a worker, which keeps its logs elsewhere, so intake
+// leaves the log directory to the run that writes the log.
+func TestEnqueueRunLeavesLogDirToRun(t *testing.T) {
+	t.Parallel()
+
+	f := newQueueFixture(t)
+	f.dag.LogDir = f.logDir
+
+	queued, err := EnqueueRun(f.ctx, QueueRequest{
+		DAGRunRepository: f.dagRunRepository,
+		QueueStore:       f.queueStore,
+		DAG:              f.dag,
+		DAGRunID:         "run-1",
+		LogBaseDir:       f.logDir,
+		ArtifactBaseDir:  f.artifactDir,
+		Now:              fixedQueueNow,
+	})
+
+	require.NoError(t, err)
+	require.NotEmpty(t, queued.LogFile)
+	assert.NoDirExists(t, filepath.Dir(queued.LogFile))
+}
+
 func TestEnqueueRunAllowsDefaultQueueWithConsecutiveDotsInDAGName(t *testing.T) {
 	t.Parallel()
 

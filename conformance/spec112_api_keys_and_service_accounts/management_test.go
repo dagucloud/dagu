@@ -40,12 +40,12 @@ func (in *instance) createKey(t *testing.T, body string) (secret, accountID stri
 // TestManageServiceAccounts proves Spec 112 "Management API" for accounts.
 // An admin creates and changes an account, and a taken name answers 409.
 // Disabling an account fails its key with 401, enabling restores it, and
-// deleting the account deletes the key. A project manager gets 404 for an
+// deleting the account deletes the key. A namespace manager gets 404 for an
 // account with a server-wide role.
 func TestManageServiceAccounts(t *testing.T) {
 	t.Parallel()
-	in := start(t, "DAGU_EXPERIMENTAL_PROJECTS=true")
-	code, body := in.do(t, http.MethodPost, "/api/v1/projects", in.admin, `{"name":"payments"}`)
+	in := start(t, "DAGU_EXPERIMENTAL_NAMESPACES=true")
+	code, body := in.do(t, http.MethodPost, "/api/v1/namespaces", in.admin, `{"name":"payments"}`)
 	require.Equal(t, http.StatusCreated, code, body)
 
 	code, body = in.do(t, http.MethodPost, "/api/v1/service-accounts", in.admin, `{"name":"deploy-bot","role":"operator"}`)
@@ -86,10 +86,8 @@ func TestManageServiceAccounts(t *testing.T) {
 	requireStatus(http.StatusUnauthorized, http.MethodGet, "/api/v1/dag-runs", secret, "")
 	requireStatus(http.StatusNotFound, http.MethodGet, ciPath, in.admin, "")
 
-	// The key limit of a server without a license counts the deleted key no
-	// more, so the manager's key fits.
 	manager, _ := in.createKey(t, `{"name":"payments-manager",`+
-		`"projectGrants":[{"project":"payments","role":"manager"}],`+
+		`"namespaceGrants":[{"namespace":"payments","role":"manager"}],`+
 		`"allowedSurfaces":["rest_api"],"attributionClass":"service_account"}`)
 	requireStatus(http.StatusNotFound, http.MethodGet, deployPath, manager, "")
 	requireStatus(http.StatusNotFound, http.MethodPatch, deployPath, manager, `{"disabled":true}`)
@@ -102,8 +100,7 @@ func TestManageServiceAccounts(t *testing.T) {
 // TestServiceAccountKeys proves Spec 112 "Management API" for keys. Two keys
 // of one account run as the account, deleting one leaves the other working,
 // and the 11th key of an account answers 409. The account's 10 keys are
-// stored before the start, since a server without a license creates no more
-// than 2 keys in all.
+// stored before the start.
 func TestServiceAccountKeys(t *testing.T) {
 	t.Parallel()
 	const accountID = "0d6c3f5e-8a41-4b7e-9c2d-5e1f7a3b9c60"

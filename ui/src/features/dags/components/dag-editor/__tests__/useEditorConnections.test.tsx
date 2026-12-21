@@ -69,7 +69,7 @@ beforeEach(() => {
 describe('useEditorConnections', () => {
   // The model choices depend on the saved DAG and on the connections: a
   // change of either gives a new revision, in the render that shows it, and
-  // a text edit does not. The server reads them from the DAG's project.
+  // a text edit does not. The server reads them from the DAG's namespace.
   it('names the saved DAG with a revision of its model choices', () => {
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <ConfigContext.Provider value={{ connectionsEnabled: true } as Config}>

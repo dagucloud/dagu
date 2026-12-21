@@ -703,8 +703,8 @@ func loadBackfillDAG(ctx *Context, name string) (*ir.DAG, error) {
 	if err != nil {
 		return nil, err
 	}
-	if ctx.projectStores != nil {
-		if err := ctx.projectStores.CheckStart(ctx, dag.Location); err != nil {
+	if ctx.namespaceStores != nil {
+		if err := ctx.namespaceStores.CheckStart(ctx, dag.Location); err != nil {
 			return nil, err
 		}
 	}

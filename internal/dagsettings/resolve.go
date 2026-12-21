@@ -29,7 +29,7 @@ func (e *ProfileReferenceError) Unwrap() error {
 
 // ResolveProfile returns the profile that a run of the DAG called dagName
 // uses when the run selects none: the DAG's default profile, else its
-// project's. It returns "" when neither is set.
+// namespace's. It returns "" when neither is set.
 func ResolveProfile(
 	ctx context.Context,
 	settingsStore Store,
@@ -41,7 +41,7 @@ func ResolveProfile(
 		return "", err
 	}
 	if profileName == "" {
-		profileName, err = projectDefaultProfile(ctx, profileStore)
+		profileName, err = namespaceDefaultProfile(ctx, profileStore)
 		if err != nil {
 			return "", err
 		}
@@ -63,9 +63,9 @@ func dagDefaultProfile(ctx context.Context, settingsStore Store, dagName string)
 	return strings.TrimSpace(settings.Profile), nil
 }
 
-// projectDefaultProfile returns the default profile that the project's
+// namespaceDefaultProfile returns the default profile that the namespace's
 // profile defaults in profileStore select.
-func projectDefaultProfile(ctx context.Context, profileStore profile.Store) (string, error) {
+func namespaceDefaultProfile(ctx context.Context, profileStore profile.Store) (string, error) {
 	if profileStore == nil {
 		return "", nil
 	}

@@ -127,36 +127,36 @@ dismisses the error.
   shows only while the service keeps failing. On macOS, the main actions
   have icons in the colors of the menu.
 - While Dagu runs, the tray menu lists the runs that need the user in
-  every project the desktop user can see, each list with its count in the
-  tooltip: Waiting for Approval, and Failed Runs with the latest run of
-  each DAG whose latest run in the last 24 hours failed. While there is
-  more than one project, each run names its project by its display name.
-  Clicking a run opens its page in the window, in its project. Show All in
-  Dagu under a list opens the dashboard of the project that the window
-  last showed.
-- A notification tells of each run, in every project the desktop user can
-  see, that fails, waits for an approval, is rejected, is aborted,
+  every namespace the desktop user can see, each list with its count in
+  the tooltip: Waiting for Approval, and Failed Runs with the latest run
+  of each DAG whose latest run in the last 24 hours failed. While there
+  is more than one namespace, each run names its namespace by its
+  display name. Clicking a run opens its page in the window, in its
+  namespace. Show All in Dagu under a list opens the dashboard of the
+  namespace that the window last showed.
+- A notification tells of each run, in every namespace the desktop user
+  can see, that fails, waits for an approval, is rejected, is aborted,
   partially succeeds or succeeds, and clicking it opens the run in its
-  project. A notification names the project of its run while there is
-  more than one. Settings → Notifications has a switch for each of these
-  statuses, all on at first. More than three new runs of one status share
-  one notification, which opens Dagu. The first notification, or Turn On
-  in the welcome panel or Settings → Notifications, asks the OS for
-  permission. Once the user answered, the same button opens the OS
-  settings of the app's notifications.
+  namespace. A notification names the namespace of its run while there
+  is more than one. Settings → Notifications has a switch for each of
+  these statuses, all on at first. More than three new runs of one
+  status share one notification, which opens Dagu. The first
+  notification, or Turn On in the welcome panel or Settings →
+  Notifications, asks the OS for permission. Once the user answered, the
+  same button opens the OS settings of the app's notifications.
 - The notification of a run has the buttons Mute Workflow and Mute
-  Project. A muted workflow or project tells of no run, nor counts in a
-  shared notification; the tray lists its runs still. A mute says so in a
-  notification, which names a project by its display name: its Unmute
-  button undoes the mute at once, and a click on it opens Settings →
-  Notifications. There, the muted workflows and projects each have an
-  Unmute button. A workflow is muted in its project alone, as a DAG name
-  is unique only there. Each profile has its own mutes, and a button
-  mutes in the profile of its notification, also after a switch. The
-  switches of the statuses hold for every profile. A workflow that an
-  earlier version muted stays muted as one of the default project, and a
-  workspace stays muted as the project that migration made of it, which
-  has its name.
+  Namespace. A muted workflow or namespace tells of no run, nor counts
+  in a shared notification; the tray lists its runs still. A mute says
+  so in a notification, which names a namespace by its display name: its
+  Unmute button undoes the mute at once, and a click on it opens
+  Settings → Notifications. There, the muted workflows and namespaces
+  each have an Unmute button. A workflow is muted in its namespace
+  alone, as a DAG name is unique only there. Each profile has its own
+  mutes, and a button mutes in the profile of its notification, also
+  after a switch. The switches of the statuses hold for every profile. A
+  workflow that an earlier version muted stays muted as one of the
+  default namespace, and a workspace stays muted as the namespace that
+  migration made of it, which has its name.
 - Pause Schedules and Resume Schedules in Settings and the tray share
   one scheduler state. A pause keeps the service running and allows
   manual and webhook runs. The web UI shows "Paused from Dagu Desktop".
@@ -249,6 +249,11 @@ that the app sets up run the same copy.
   daily, downloads in the background, and offers "Restart to Update". Apt
   and yum installs update with the system; the app only says "Update with
   apt" or "Update with dnf".
+- An update downloaded in the background posts a notification. Its
+  Restart to Update button restarts with the update at once; a click on
+  it asks first, as Check for Updates does when it finds one. Settings →
+  Notifications has an Updates switch for it, on at first, where the app
+  updates itself.
 - The new app hands the service over to the new Dagu: scheduling pauses for
   a few seconds and admitted runs keep running. Until the handoff, the
   service keeps running the previous Dagu, also across restarts, since it
@@ -607,7 +612,8 @@ token to a server it has not identified through the OS.
   Security Policy limits every fetch to the window's own origin on that
   platform; external links
   open in the default browser after a native confirmation that names the
-  destination; DevTools are off in release builds. WebRTC and speculative
+  destination, which the user can turn off with Always Open or in
+  Settings; DevTools are off in release builds. WebRTC and speculative
   networking are turned off where the runtime has a supported setting, as
   defense in depth.
 - **Browser-only mode:** where the window cannot be used, such as an old
@@ -856,20 +862,20 @@ instruction.
   scheduler pause state, one more local GET. It reads no run or DAG
   folders.
 - For the notifications, the app follows one event stream topic of the
-  latest changes of the runs of every project it can see, which the
-  server keeps in memory from the run events of each project. While the
-  topic has a subscriber, the server reads the run events of every
-  project each second, as it does for a project whose page is open. A
-  read of the topic reads no runs: it merges the latest changes that each
-  project keeps in memory, at most 100, and only a change of a run's
-  state sends it, at most once a second. The tray reads the list of
-  projects once the stream opens, and the run activity of each project
-  then and again only after a change of a run that it lists, that newly
-  waits or failed, or that is of a project it lacks, at most every 5
-  seconds. While no run changes, neither costs more than the reads of
-  the run events. A stream that ends is opened again after 10 seconds. A
-  change names the project of its run; the app reads its mutes from the
-  settings file only for changes it tells of.
+  latest changes of the runs of every namespace it can see, which the
+  server keeps in memory from the run events of each namespace. While
+  the topic has a subscriber, the server reads the run events of every
+  namespace each second, as it does for a namespace whose page is open.
+  A read of the topic reads no runs: it merges the latest changes that
+  each namespace keeps in memory, at most 100, and only a change of a
+  run's state sends it, at most once a second. The tray reads the list
+  of namespaces once the stream opens, and the run activity of each
+  namespace then and again only after a change of a run that it lists,
+  that newly waits or failed, or that is of a namespace it lacks, at
+  most every 5 seconds. While no run changes, neither costs more than
+  the reads of the run events. A stream that ends is opened again after
+  10 seconds. A change names the namespace of its run; the app reads its
+  mutes from the settings file only for changes it tells of.
 - On Linux, lingering keeps the user's systemd manager running with no
   session, a few megabytes of memory and no CPU while idle. The host and
   `start-all` keep running after logout as they do while the user is

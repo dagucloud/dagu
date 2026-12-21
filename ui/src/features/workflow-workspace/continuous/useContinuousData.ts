@@ -3,7 +3,7 @@
 
 import { useEffect, useRef } from 'react';
 import useSWR, { unstable_serialize, type Middleware } from 'swr';
-import { useRequestProject } from '@/contexts/ProjectContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { isAbortLikeError, shouldRetryQueryError } from '@/lib/requestTimeout';
@@ -170,7 +170,7 @@ export function useSamples(
   poll: boolean
 ) {
   const remoteNode = useRemoteNode();
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   const client = useClient();
   const path =
     source.kind === 'step' ? stepPathOf(source) : { fileName: source.fileName };
@@ -185,7 +185,7 @@ export function useSamples(
     [
       'continuous-samples',
       source.kind === 'step' ? SAMPLES_PATH : HISTORY_SAMPLES_PATH,
-      { path, remoteNode, project, points, at },
+      { path, remoteNode, namespace, points, at },
     ] as const,
     async () => {
       const { from, to } = windowAt(window, Date.now());

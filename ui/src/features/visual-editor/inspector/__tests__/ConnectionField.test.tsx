@@ -184,7 +184,7 @@ function renderField(
     schema?: JSONSchema;
     connections?: EditorConnections;
     disabled?: boolean;
-    project?: string;
+    namespace?: string;
   } = {}
 ) {
   const schema = options.schema ?? httpSchema;
@@ -192,11 +192,11 @@ function renderField(
     uiSchema: buildUiSchema(schema, PATTERN),
     connections: options.connections ?? ready([github, drive, tracker, claude]),
     disabled: options.disabled,
-    project: options.project,
+    namespace: options.namespace,
   });
 }
 
-/** The connections of the project, as the server lists them. */
+/** The connections of the namespace, as the server lists them. */
 interface Server {
   list: EditorConnectionHint[];
   /** Whether a read fails, which keeps the list that was read last. */
@@ -207,7 +207,7 @@ interface Server {
 
 /**
  * Renders the field over the connections of server, which the editor's
- * refresh reads again, as it reads the list of the project.
+ * refresh reads again, as it reads the list of the namespace.
  */
 function renderLive(
   formData: Record<string, unknown>,
@@ -604,13 +604,13 @@ describe('ConnectionField', () => {
     ).toBeTruthy();
   });
 
-  // A new tab takes the project that the link names, not the one that
+  // A new tab takes the namespace that the link names, not the one that
   // another tab selected last.
-  it("links to the connection pages of the editor's project", () => {
-    renderField({ connection: 'drive' }, { project: 'alpha' });
+  it("links to the connection pages of the editor's namespace", () => {
+    renderField({ connection: 'drive' }, { namespace: 'alpha' });
     expect(
       screen.getByRole('link', { name: 'Open connection drive' })
-    ).toHaveAttribute('href', '/connections/drive?project=alpha');
+    ).toHaveAttribute('href', '/connections/drive?namespace=alpha');
   });
 
   // Connecting needs a manager: a developer reads the list but cannot fix
@@ -625,7 +625,7 @@ describe('ConnectionField', () => {
     expect(screen.queryByRole('link')).toBeNull();
     expect(
       screen.getByText(
-        'Only a manager of this project adds or reconnects connections.'
+        'Only a manager of this namespace adds or reconnects connections.'
       )
     ).toBeInTheDocument();
 
@@ -635,7 +635,7 @@ describe('ConnectionField', () => {
     expect(
       screen.getByText(/No connection that this field can use yet\./)
     ).toHaveTextContent(
-      'Only a manager of this project adds or reconnects connections.'
+      'Only a manager of this namespace adds or reconnects connections.'
     );
     expect(screen.queryByRole('button', { name: 'New connection' })).toBeNull();
   });

@@ -122,18 +122,19 @@ type DispatchTask struct {
 	Owner      CoordinatorEndpoint
 	ClaimToken string
 
-	// Project is the project whose run the task starts or retries.
-	Project ProjectScope `json:",omitzero"`
+	// Namespace is the namespace whose run the task starts or retries. Its
+	// key keeps its old name, which stored tasks and older releases use.
+	Namespace NamespaceScope `json:"Project,omitzero"`
 }
 
-// ProjectScope addresses the runs of one project: those of its own DAGs, or
+// NamespaceScope addresses the runs of one namespace: those of its own DAGs, or
 // those of the library DAGs that run in it. The zero value addresses the
-// runs of the default project's own DAGs.
-type ProjectScope struct {
-	// ID is the project's ID. It is empty for the default project.
+// runs of the default namespace's own DAGs.
+type NamespaceScope struct {
+	// ID is the namespace's ID. It is empty for the default namespace.
 	ID string `json:"id,omitempty"`
 	// Library addresses the runs of the library DAGs that run in the
-	// project.
+	// namespace.
 	Library bool `json:"library,omitempty"`
 }
 

@@ -14,16 +14,16 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 )
 
 // runNoticeLimit bounds the changes kept, and so the size of one read: about
-// 25 KB. A read of every project keeps as many.
+// 25 KB. A read of every namespace keeps as many.
 const runNoticeLimit = 100
 
-// everyProjectNotices is the identifier of the topic of the latest changes
-// of the runs of every project the caller can see.
-const everyProjectNotices = "allprojects"
+// everyNamespaceNotices is the identifier of the topic of the latest changes
+// of the runs of every namespace the caller can see.
+const everyNamespaceNotices = "allnamespaces"
 
 // noticedStatuses are the states that a change of a root run reaches to be
 // kept: queued, started, waiting for approval, or ended.
@@ -53,37 +53,37 @@ func (a *API) GetDAGRunNotices(ctx context.Context, _ api.GetDAGRunNoticesReques
 }
 
 // GetDAGRunNoticesData returns the latest changes of runs for SSE: those of
-// the project that ctx addresses, or of every project the caller can see.
+// the namespace that ctx addresses, or of every namespace the caller can see.
 // The topic parser checks the identifier.
 func (a *API) GetDAGRunNoticesData(ctx context.Context, identifier string) (any, error) {
-	if identifier == everyProjectNotices {
-		return a.everyProjectRunNotices(ctx)
+	if identifier == everyNamespaceNotices {
+		return a.everyNamespaceRunNotices(ctx)
 	}
 	return a.dagRunNotices(ctx), nil
 }
 
-// everyProjectRunNotices returns the latest changes of the runs of every
-// project the caller can see, the newest first. A project whose stores are
+// everyNamespaceRunNotices returns the latest changes of the runs of every
+// namespace the caller can see, the newest first. A namespace whose stores are
 // not open yet tells of no run until they are.
-func (a *API) everyProjectRunNotices(ctx context.Context) (api.DAGRunNotices, error) {
-	user, err := a.projectCaller(ctx)
+func (a *API) everyNamespaceRunNotices(ctx context.Context) (api.DAGRunNotices, error) {
+	user, err := a.namespaceCaller(ctx)
 	if err != nil {
 		return api.DAGRunNotices{}, err
 	}
-	visible, err := a.projectRequests.List(ctx, user)
+	visible, err := a.namespaceRequests.List(ctx, user)
 	if err != nil {
 		return api.DAGRunNotices{}, err
 	}
 	changes := make([]api.DAGRunNotice, 0)
 	for _, access := range visible {
-		if access.Project.Deleting {
+		if access.Namespace.Deleting {
 			continue
 		}
-		target, ok := a.projectAPIs(access.Project)
+		target, ok := a.namespaceAPIs(access.Namespace)
 		if !ok {
 			continue
 		}
-		changes = append(changes, target.dagRunNotices(withProjectScope(ctx, access)).Changes...)
+		changes = append(changes, target.dagRunNotices(withNamespaceScope(ctx, access)).Changes...)
 	}
 	slices.SortStableFunc(changes, func(x, y api.DAGRunNotice) int { return cmp.Compare(y.ChangedAt, x.ChangedAt) })
 	return api.DAGRunNotices{Changes: changes[:min(len(changes), runNoticeLimit)]}, nil
@@ -101,14 +101,14 @@ func (a *API) dagRunNotices(ctx context.Context) api.DAGRunNotices {
 		_, isService := service[name]
 		return !isService && filter.MatchesLabels(labels)
 	})
-	// The notices are those of the project that ctx addresses.
-	own := project.Project{Name: project.DefaultName, DisplayName: project.DefaultName}
-	if access, ok := projectScopeFrom(ctx); ok {
-		own = access.Project
+	// The notices are those of the namespace that ctx addresses.
+	own := namespace.Namespace{Name: namespace.DefaultName, DisplayName: namespace.DefaultName}
+	if access, ok := namespaceScopeFrom(ctx); ok {
+		own = access.Namespace
 	}
 	for i := range notices.Changes {
-		notices.Changes[i].Project = own.Name
-		notices.Changes[i].ProjectDisplayName = own.DisplayName
+		notices.Changes[i].Namespace = own.Name
+		notices.Changes[i].NamespaceDisplayName = own.DisplayName
 	}
 	return notices
 }

@@ -21,8 +21,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 // A refused callback shows a fixed message, never the code or the state
@@ -213,13 +213,13 @@ func newCallbackConnection(t *testing.T, connections connection.Store, callback 
 	})
 	require.NoError(t, err)
 	conn, err := connections.Create(ctx, &connection.Connection{
-		Project:  project.DefaultName,
-		Name:     "work",
-		Provider: connection.ProviderOAuth2,
-		App:      app.ID,
-		Grant:    connection.GrantAuthorizationCode,
-		Scopes:   []string{"scope-a"},
-		Services: []connection.Service{{Name: "svc", Access: connection.AccessRead}},
+		Namespace: namespace.DefaultName,
+		Name:      "work",
+		Provider:  connection.ProviderOAuth2,
+		App:       app.ID,
+		Grant:     connection.GrantAuthorizationCode,
+		Scopes:    []string{"scope-a"},
+		Services:  []connection.Service{{Name: "svc", Access: connection.AccessRead}},
 	})
 	require.NoError(t, err)
 	return conn

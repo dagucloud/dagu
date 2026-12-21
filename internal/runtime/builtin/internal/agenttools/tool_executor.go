@@ -183,7 +183,8 @@ func (e *ToolExecutor) executeToolCall(ctx context.Context, tc llmpkg.ToolCall) 
 	// Parse the arguments from JSON string
 	var args map[string]any
 	if tc.Function.Arguments != "" {
-		if err := json.Unmarshal([]byte(tc.Function.Arguments), &args); err != nil {
+		decoded, err := cmnvalue.DecodeJSONObject([]byte(tc.Function.Arguments))
+		if err != nil {
 			logger.Error(ctx, "Failed to parse tool arguments", tag.Error(err))
 			return ir.ToolResult{
 				ToolCallID: tc.ID,
@@ -191,6 +192,7 @@ func (e *ToolExecutor) executeToolCall(ctx context.Context, tc llmpkg.ToolCall) 
 				Error:      fmt.Sprintf("failed to parse arguments: %v", err),
 			}, ir.SubDAGRun{}, false
 		}
+		args = decoded
 	}
 
 	logger.Debug(ctx, "Parsed tool arguments", slog.Any("args", args))
@@ -409,8 +411,9 @@ func formatArgValue(value any) string {
 	switch v := value.(type) {
 	case string:
 		return v
-	case float64:
-		// JSON numbers decode as float64 and insert in decimal form.
+	case float64, json.Number:
+		// Numbers insert in decimal form; an integer beyond float64 precision
+		// stays a json.Number and keeps every digit.
 		return cmnvalue.FormatScalar(v)
 	case bool:
 		return fmt.Sprintf("%t", v)

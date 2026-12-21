@@ -11,10 +11,10 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/authmapping"
 	"github.com/stretchr/testify/assert"
@@ -44,7 +44,7 @@ func newTestService(t *testing.T, userStore auth.UserStore, mutate func(*Config)
 		SkipOrgRoleSync: false,
 		RoleMapping: authmapping.Config{
 			DefaultRole: auth.RoleViewer,
-			Projects:    projectregistry.New(t.TempDir()),
+			Namespaces:  namespaceregistry.New(t.TempDir()),
 		},
 	}
 	if mutate != nil {
@@ -140,7 +140,7 @@ func TestProcessLoginUsesZeroGrantFallback(t *testing.T) {
 	userStore := newTestUserStore(t)
 	seedUser(t, userStore, "admin")
 	service := newTestService(t, userStore, func(config *Config) {
-		config.RoleMapping.DefaultProjectAccess = authmapping.DefaultWorkspaceAccessNone
+		config.RoleMapping.DefaultNamespaceAccess = authmapping.DefaultWorkspaceAccessNone
 	})
 
 	user, _, err := service.ProcessLogin(context.Background(), "scoped-user", nil)
@@ -181,7 +181,7 @@ func TestProcessLoginSynchronizesFullAuthorization(t *testing.T) {
 	require.NoError(t, userStore.Create(ctx, existing))
 
 	service := newTestService(t, userStore, func(config *Config) {
-		config.RoleMapping.DefaultProjectAccess = authmapping.DefaultWorkspaceAccessNone
+		config.RoleMapping.DefaultNamespaceAccess = authmapping.DefaultWorkspaceAccessNone
 	})
 	user, created, err := service.ProcessLogin(ctx, "opaque-user", nil)
 	require.NoError(t, err)
@@ -228,15 +228,15 @@ func TestProcessLoginWithOrgRoleSyncSkippedMapsNewUser(t *testing.T) {
 	ctx := context.Background()
 	userStore := newTestUserStore(t)
 	seedUser(t, userStore, "admin")
-	registry := projectregistry.New(t.TempDir())
-	infrastructure, err := registry.Create(ctx, project.CreateInput{Name: "infrastructure"})
+	registry := namespaceregistry.New(t.TempDir())
+	infrastructure, err := registry.Create(ctx, namespace.CreateInput{Name: "infrastructure"})
 	require.NoError(t, err)
 	service := newTestService(t, userStore, func(config *Config) {
 		config.SkipOrgRoleSync = true
 		config.RoleMapping.Strict = true
-		config.RoleMapping.Projects = registry
-		config.RoleMapping.ProjectMappings = map[string][]authmapping.ProjectGrantConfig{
-			"platform": {{Project: "infrastructure", Role: auth.RoleDeveloper}},
+		config.RoleMapping.Namespaces = registry
+		config.RoleMapping.NamespaceMappings = map[string][]authmapping.NamespaceGrantConfig{
+			"platform": {{Namespace: "infrastructure", Role: auth.RoleDeveloper}},
 		}
 	})
 
@@ -245,7 +245,7 @@ func TestProcessLoginWithOrgRoleSyncSkippedMapsNewUser(t *testing.T) {
 	assert.True(t, created)
 	assert.Equal(t, auth.RoleViewer, user.Role)
 	assert.Equal(t, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}, user.WorkspaceAccess)
-	assert.Equal(t, []auth.ProjectGrant{{ProjectID: infrastructure.ID, Role: auth.RoleDeveloper}}, user.ProjectGrants)
+	assert.Equal(t, []auth.NamespaceGrant{{NamespaceID: infrastructure.ID, Role: auth.RoleDeveloper}}, user.NamespaceGrants)
 }
 
 func TestProcessLoginWithOrgRoleSyncSkippedStillRequiresMapping(t *testing.T) {
@@ -377,7 +377,7 @@ func TestProcessLoginSynchronizesAgainstLatestStoredAuthorization(t *testing.T) 
 	require.NoError(t, userStore.Create(ctx, existing))
 	concurrentStore := &authorizationChangedAfterLookupStore{AuthorizationSyncUserStore: userStore}
 	service := newTestService(t, concurrentStore, func(config *Config) {
-		config.RoleMapping.DefaultProjectAccess = authmapping.DefaultWorkspaceAccessNone
+		config.RoleMapping.DefaultNamespaceAccess = authmapping.DefaultWorkspaceAccessNone
 	})
 
 	user, created, err := service.ProcessLogin(ctx, "opaque-user", nil)
@@ -401,7 +401,7 @@ func (f failingAuthorizationSyncStore) SyncAuthorization(
 	string,
 	auth.Role,
 	*auth.WorkspaceAccess,
-	*[]auth.ProjectGrant,
+	*[]auth.NamespaceGrant,
 ) (auth.AuthorizationSyncResult, error) {
 	return auth.AuthorizationSyncResult{}, errors.New("write failed")
 }
@@ -434,7 +434,7 @@ func (s *disableBeforeAuthorizationSyncStore) SyncAuthorization(
 	id string,
 	role auth.Role,
 	workspaceAccess *auth.WorkspaceAccess,
-	projectGrants *[]auth.ProjectGrant,
+	namespaceGrants *[]auth.NamespaceGrant,
 ) (auth.AuthorizationSyncResult, error) {
 	var disableErr error
 	s.once.Do(func() {
@@ -449,7 +449,7 @@ func (s *disableBeforeAuthorizationSyncStore) SyncAuthorization(
 	if disableErr != nil {
 		return auth.AuthorizationSyncResult{}, disableErr
 	}
-	return s.AuthorizationSyncUserStore.SyncAuthorization(ctx, id, role, workspaceAccess, projectGrants)
+	return s.AuthorizationSyncUserStore.SyncAuthorization(ctx, id, role, workspaceAccess, namespaceGrants)
 }
 
 func TestProcessLoginPreservesConcurrentDisable(t *testing.T) {

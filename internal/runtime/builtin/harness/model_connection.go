@@ -4,6 +4,7 @@
 package harness
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
@@ -18,7 +20,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 )
 
 // The lifecycle of the adapters of Spec 093 "Adapters", which every CLI
@@ -62,6 +66,13 @@ func checkModelConnections(ctx context.Context, step ir.Step, dag *ir.DAG) ([]ag
 		if keys := use.ConflictingOptions(attempts[use.Attempt]); len(keys) > 0 {
 			return nil, fmt.Errorf("step %q: %w", step.Name, use.OptionConflict(keys[0]))
 		}
+		args, err := ir.HarnessArgs(attempts[use.Attempt])
+		if err != nil {
+			return nil, fmt.Errorf("step %q: %w", step.Name, err)
+		}
+		if options := use.ConflictingArgs(args); len(options) > 0 {
+			return nil, fmt.Errorf("step %q: %w", step.Name, use.ArgConflict(options[0]))
+		}
 		if inContainer {
 			return nil, fmt.Errorf("step %q: %w", step.Name, use.ContainerConflict())
 		}
@@ -102,6 +113,8 @@ type modelConnection struct {
 	// config holds the variables of the CLI's config, from the adapter's
 	// config.
 	config []string
+	// metered counts the answers whose usage the relay read.
+	metered *atomic.Int64
 }
 
 // startModelConnection starts the relay of cfg, an attempt on a model
@@ -125,9 +138,15 @@ func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg provider
 	if err != nil {
 		return nil, fmt.Errorf("connection %q: %w", name, err)
 	}
+	// The relay meters each answer under the connection's preset: a model
+	// connection, unlike the CLI, knows what serves the calls.
+	meter, metered := modelusage.FromContext(ctx), new(atomic.Int64)
 	relay, err := aigateway.StartRelay(ctx, protocol, func() aigateway.RelayTransport {
 		return rCtx.ModelGateway.Transport(e.step.Name, conn, protocol, stepLog)
-	}, stepLog, turns)
+	}, stepLog, turns, func(model string, usage llm.Usage) {
+		metered.Add(1)
+		meter.RecordLLMUsage(llm.UsageRecord{Provider: conn.Model.Preset, Model: cmp.Or(model, cfg.model), Usage: usage})
+	})
 	if err != nil {
 		return nil, fmt.Errorf("connection %q: %w", name, err)
 	}
@@ -154,7 +173,7 @@ func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg provider
 		config = append(config, adapter.Config(route)...)
 	}
 	return &modelConnection{
-		name: name, adapter: adapter, relay: relay, route: route, configDir: configDir, config: config,
+		name: name, adapter: adapter, relay: relay, route: route, configDir: configDir, config: config, metered: metered,
 	}, nil
 }
 
@@ -184,6 +203,12 @@ func (c *modelConnection) environ(env []string) []string {
 func (c *modelConnection) settle() error {
 	_ = c.relay.Close()
 	return c.relay.Failure()
+}
+
+// meteredUsage reports whether the relay of c read the usage of an answer.
+// An attempt without a connection, a nil c, has no relay.
+func (c *modelConnection) meteredUsage() bool {
+	return c != nil && c.metered.Load() > 0
 }
 
 // failed returns err, the error of the attempt, with the connection and

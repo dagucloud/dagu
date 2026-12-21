@@ -47,7 +47,7 @@ import {
   useIsAdmin,
 } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useProjectRole } from '@/contexts/ProjectContext';
+import { useNamespaceRole } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import { roleAtLeast } from '@/lib/roles';
@@ -86,19 +86,19 @@ export function useNavigationSections(): {
   const config = useConfig();
   const isAdmin = useIsAdmin();
   const { user } = useAuth();
-  const projectRole = useProjectRole();
+  const namespaceRole = useNamespaceRole();
   const remoteNode = useRemoteNode();
-  // These pages work on the selected project.
-  const projectScopedRole =
-    projectRole !== undefined ? projectRole : (user?.role ?? null);
+  // These pages work on the selected namespace.
+  const namespaceScopedRole =
+    namespaceRole !== undefined ? namespaceRole : (user?.role ?? null);
   const canWrite =
     config.authMode !== 'builtin'
       ? config.permissions.writeDags
-      : roleAtLeast(projectScopedRole, UserRole.developer);
+      : roleAtLeast(namespaceScopedRole, UserRole.developer);
   const canManageNotifications =
     config.authMode !== 'builtin'
       ? config.permissions.writeDags
-      : roleAtLeast(projectScopedRole, UserRole.developer);
+      : roleAtLeast(namespaceScopedRole, UserRole.developer);
   const canAccessSystemStatus = useCanAccessSystemStatus();
   const canAccessGitSync = useCanAccessGitSync();
   const canManageWebhooks = useCanManageWebhooks();
@@ -280,8 +280,8 @@ export function useNavigationSections(): {
           },
           [
             {
-              to: '/projects',
-              text: t('navigation.projects'),
+              to: '/namespaces',
+              text: t('navigation.namespaces'),
               icon: <Folders size={16} />,
             },
             config.authMode === 'builtin' && {

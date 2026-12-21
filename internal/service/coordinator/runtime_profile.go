@@ -32,8 +32,8 @@ type RuntimeProfileRun struct {
 	AttemptKey string
 	AttemptID  string
 	DAGName    string
-	// Project is the project whose run the attempt runs.
-	Project dispatch.ProjectScope
+	// Namespace is the namespace whose run the attempt runs.
+	Namespace dispatch.NamespaceScope
 }
 
 const runtimeProfileAccessDenied = "runtime profile access denied"
@@ -132,7 +132,7 @@ func runtimeProfileRequest(req profilepkg.RuntimeRequest, run RuntimeProfileRun)
 		ProfileName: req.ProfileName,
 		Workspace:   req.Workspace,
 		DagName:     run.DAGName,
-		Project:     convert.ProjectScopeToProto(run.Project),
+		Namespace:   convert.NamespaceScopeToProto(run.Namespace),
 	}
 }
 
@@ -140,7 +140,7 @@ func (h *Handler) ResolveRuntimeProfile(
 	ctx context.Context,
 	req *coordinatorv1.ResolveRuntimeProfileRequest,
 ) (*coordinatorv1.ResolveRuntimeProfileResponse, error) {
-	ctx, err := h.inProjectOf(ctx, req.GetProject())
+	ctx, err := h.inNamespaceOf(ctx, req.GetNamespace())
 	if err != nil {
 		return nil, err
 	}
@@ -162,9 +162,9 @@ func (h *Handler) ResolveRuntimeProfile(
 }
 
 // runtimeProfileResolver returns the resolver for workers' requests: the
-// profiles of the task's project alone, whatever workspace a request names.
+// profiles of the task's namespace alone, whatever workspace a request names.
 func (h *Handler) runtimeProfileResolver(ctx context.Context) profilepkg.RuntimeResolver {
-	return profilepkg.NewProjectResolver(h.stores(ctx).ProfileStore, h.stores(ctx).SecretStore)
+	return profilepkg.NewNamespaceResolver(h.stores(ctx).ProfileStore, h.stores(ctx).SecretStore)
 }
 
 func (h *Handler) authorizeRuntimeProfile(ctx context.Context, req *coordinatorv1.ResolveRuntimeProfileRequest) error {

@@ -331,8 +331,8 @@ func checkAnswer(ctx context.Context, config *Config, plan connectionPlan, host,
 		}
 		return fmt.Errorf("serving, but %w", callError(config, err))
 	}
-	if config.Projects && !workers.GetProjects() {
-		return errors.New("serving, but the worker takes no task from it: it " + withoutProjects)
+	if config.Namespaces && !workers.GetNamespaces() {
+		return errors.New("serving, but the worker takes no task from it: it " + withoutNamespaces)
 	}
 	return nil
 }

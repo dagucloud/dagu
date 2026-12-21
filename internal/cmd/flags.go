@@ -79,11 +79,21 @@ var (
 		bindViper: true,
 	}
 
-	projectsDirFlag = commandLineFlag{
+	namespacesDirFlag = commandLineFlag{
+		name:      "namespaces-dir",
+		usage:     "Directory containing the DAG directories of namespaces (default: $HOME/.config/dagu/namespaces)",
+		bindViper: true,
+		viperKey:  "paths.namespaces_dir",
+	}
+
+	// legacyNamespacesDirFlag is the old name of --namespaces-dir, read in
+	// its place until v3.1.
+	legacyNamespacesDirFlag = commandLineFlag{
 		name:      "projects-dir",
-		usage:     "Directory containing the DAG directories of projects (default: $HOME/.config/dagu/projects)",
+		usage:     "Deprecated: use --namespaces-dir",
 		bindViper: true,
 		viperKey:  "paths.projects_dir",
+		hidden:    true,
 	}
 
 	hostFlag = commandLineFlag{
@@ -602,10 +612,10 @@ var (
 )
 
 // baseFlags are included in every command.
-var baseFlags = []commandLineFlag{configFlag, daguHomeFlag, quietFlag, cpuProfileFlag, projectFlag}
+var baseFlags = []commandLineFlag{configFlag, daguHomeFlag, quietFlag, cpuProfileFlag, namespaceFlag, legacyNamespaceFlag}
 
 // initFlags registers CLI flags on the provided Cobra command.
-// Base flags (config, dagu-home, quiet, cpu-profile, project) are always
+// Base flags (config, dagu-home, quiet, cpu-profile, namespace) are always
 // included.
 func initFlags(cmd *cobra.Command, additionalFlags ...commandLineFlag) {
 	allFlags := append(baseFlags, additionalFlags...)
@@ -613,8 +623,8 @@ func initFlags(cmd *cobra.Command, additionalFlags ...commandLineFlag) {
 	for _, flag := range allFlags {
 		registerFlag(cmd, flag)
 	}
-	if refusesProjectFlag(cmd.Name()) {
-		_ = cmd.Flags().MarkHidden(projectFlag.name)
+	if refusesNamespaceFlag(cmd.Name()) {
+		_ = cmd.Flags().MarkHidden(namespaceFlag.name)
 	}
 }
 

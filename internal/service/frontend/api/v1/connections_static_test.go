@@ -215,7 +215,7 @@ func TestStaticConnectionRefusals(t *testing.T) {
 		_, err := f.createStatic(manager, body)
 		requireStatus(t, http.StatusBadRequest, err)
 		assertNoStaticSecret(t, err.Error())
-		_, err = f.store.Get(t.Context(), connection.Key{Project: "ops", Name: "docs"})
+		_, err = f.store.Get(t.Context(), connection.Key{Namespace: "ops", Name: "docs"})
 		require.ErrorIs(t, err, connection.ErrNotFound, name)
 	}
 
@@ -494,7 +494,7 @@ func TestIncompleteStaticConnection(t *testing.T) {
 	f := newConnectionsFixture(t)
 	manager := opsManager()
 	_, err := f.store.Create(t.Context(), &connection.Connection{
-		Project: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Namespace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
 		Resource: srv.srv.URL,
 	})
 	require.NoError(t, err)

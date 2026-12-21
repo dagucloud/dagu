@@ -131,7 +131,7 @@ func printModelPresets(out io.Writer, presets []api.ModelPreset) {
 func connectionListCommand() *cobra.Command {
 	return connectionCommand(&cobra.Command{
 		Use:   "list",
-		Short: "List the connections of a project with their account and status",
+		Short: "List the connections of a namespace with their account and status",
 		Args:  cobra.NoArgs,
 	}, nil, func(ctx *Context, c *connectionCLI, _ []string) error {
 		return c.list(ctx)
@@ -254,7 +254,7 @@ func (c *connectionCLI) show(ctx context.Context, name string) error {
 	}
 	printLabeled(c.term.out, "", []labeledValue{
 		{"Name", conn.Name},
-		{"Project", conn.Project},
+		{"Namespace", conn.Namespace},
 		{"Provider", string(conn.Provider)},
 		{"App", app},
 		{"Status", status},
@@ -281,7 +281,7 @@ func (c *connectionCLI) show(ctx context.Context, name string) error {
 func (c *connectionCLI) showModel(conn *api.Connection, status string) {
 	printLabeled(c.term.out, "", append([]labeledValue{
 		{"Name", conn.Name},
-		{"Project", conn.Project},
+		{"Namespace", conn.Namespace},
 		{"Provider", string(conn.Provider)},
 		{"Status", status},
 	}, modelRows(conn)...))
@@ -459,10 +459,10 @@ func printable(s string) string {
 
 // label names o in a message.
 func (o connectionOwner) label() string {
-	if o.project == "" {
-		return "the default project"
+	if o.namespace == "" {
+		return "the default namespace"
 	}
-	return "project " + o.project
+	return "namespace " + o.namespace
 }
 
 // serviceList prints services as --services takes them.

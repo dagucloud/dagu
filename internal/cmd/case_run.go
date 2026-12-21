@@ -161,7 +161,7 @@ func (c *testCase) run(dag *ir.DAG) (*ir.DAGRunStatus, error) {
 	c.dag = dag
 
 	ctx := c.ctx
-	if err := ctx.DAGRunMgr.CheckServiceRun(ctx, dag, dagRunID); err != nil {
+	if err := ctx.DAGRunMgr.CheckNewRun(ctx, dag, dagRunID); err != nil {
 		return nil, err
 	}
 	scripts := c.newScripts()
@@ -560,12 +560,12 @@ func (c *Context) inCaseDir(dir string) (*Context, error) {
 	cfg := *c.Config
 	cfg.Paths = casePaths(c.Config.Paths, dir)
 	server := file.NewServerStores(&cfg)
-	stores, err := openProject(c.Context, &cfg, server, c.project, file.ProjectStoreOptions{})
+	stores, err := openNamespace(c.Context, &cfg, server, c.namespace, file.NamespaceStoreOptions{})
 	if err != nil {
 		return nil, err
 	}
 	persistence := newPersistence(server, stores)
-	managerOpts, err := projectManagerOptions(&cfg, c.project)
+	managerOpts, err := namespaceManagerOptions(&cfg, c.namespace)
 	if err != nil {
 		return nil, err
 	}
@@ -579,8 +579,8 @@ func (c *Context) inCaseDir(dir string) (*Context, error) {
 	clone.Persistence = persistence
 	clone.DAGRunMgr = runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, &cfg, managerOpts...)
 	clone.serverStores = server
-	clone.projectStores = stores
-	clone.settings = stores.ProjectSettings
+	clone.namespaceStores = stores
+	clone.settings = stores.NamespaceSettings
 	clone.Caches = nil
 	clone.Proc = nil
 	if c.event == nil {
@@ -624,9 +624,11 @@ func casePaths(paths config.PathsConfig, dir string) config.PathsConfig {
 }
 
 // caseDAG returns a copy of dag whose logs and artifacts go to the case
-// directory instead of a DAG-level directory.
+// directory instead of a DAG-level directory. A test case runs a DAG that
+// sets disabled: true too, since its run is not one of the DAG's runs.
 func caseDAG(dag *ir.DAG) *ir.DAG {
 	clone := dag.Clone()
+	clone.Disabled = false
 	clone.LogDir = ""
 	if clone.Artifacts != nil {
 		clone.Artifacts.Dir = ""

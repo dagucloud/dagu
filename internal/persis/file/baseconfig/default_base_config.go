@@ -8,8 +8,8 @@ package baseconfig
 // This serves as a discoverable reference for all inheritable DAG settings.
 const defaultBaseConfig = `# Base DAG Configuration
 # =====================
-# Values defined here are inherited by the default project's DAGs.
-# Every other project reads base.yaml in its own DAG directory instead.
+# Values defined here are inherited by the default namespace's DAGs.
+# Every other namespace reads base.yaml in its own DAG directory instead.
 # Individual DAGs can override any setting.
 # Precedence: base config -> DAG.
 # Set skip_if_successful: false in a DAG to override an inherited true.

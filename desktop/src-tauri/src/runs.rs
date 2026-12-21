@@ -7,13 +7,13 @@
 //! not turn off, and the tray lists the runs (RFC 033 §Everyday use).
 //!
 //! ```text
-//! server --- events/stream, topic dagrunnotices:allprojects, as the
+//! server --- events/stream, topic dagrunnotices:allnamespaces, as the
 //!   |        desktop user (the latest changes of the runs of every
-//!   |        project, from the run events: it reads no runs, and only a
+//!   |        namespace, from the run events: it reads no runs, and only a
 //!   |        change of a run sends it)
 //!   v
 //! watcher --> notifications of the changes after the last one seen
-//!        \--> refresher: GET projects once, then GET dag-run-activity of
+//!        \--> refresher: GET namespaces once, then GET dag-run-activity of
 //!               |        each, once a change may change the lists, at
 //!               |        most every 5 seconds
 //!               v
@@ -34,13 +34,13 @@ use tauri::{AppHandle, Manager};
 use crate::i18n::{t, tf};
 use crate::notify::{self, Action, Notice, Target};
 use crate::service;
-use crate::service::settings::{DEFAULT_PROJECT, Notifications};
+use crate::service::settings::{DEFAULT_NAMESPACE, Notifications};
 use crate::tray;
 use crate::window::Locator;
 
-/// The topic of the latest changes of the runs of every project, without
+/// The topic of the latest changes of the runs of every namespace, without
 /// the runs of service DAGs.
-const TOPIC: &str = "dagrunnotices:allprojects";
+const TOPIC: &str = "dagrunnotices:allnamespaces";
 /// How long the watcher waits to follow the topic again after the stream
 /// ended or failed, as when Dagu stops.
 const RETRY: Duration = Duration::from_secs(10);
@@ -72,12 +72,12 @@ pub(crate) const TOLD_STATUSES: [(u8, &str); 6] = [
 /// A run that the tray lists.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Run {
-    /// The project of its DAG, by name.
-    pub(crate) project: String,
+    /// The namespace of its DAG, by name.
+    pub(crate) namespace: String,
     /// The name of its DAG.
     pub(crate) name: String,
     /// What the tray calls the run: the name of its DAG, with the display
-    /// name of its project while the user sees more than one.
+    /// name of its namespace while the user sees more than one.
     pub(crate) label: String,
     pub(crate) dag_run_id: String,
     /// The first step that failed, when known.
@@ -107,38 +107,38 @@ struct Change {
     /// When the server read the change, later for each change.
     changed_at: i64,
     run: ActivityRun,
-    /// The name of the run's project.
-    project: Option<String>,
-    /// The display name of the run's project, which text shows.
-    project_display_name: Option<String>,
+    /// The name of the run's namespace.
+    namespace: Option<String>,
+    /// The display name of the run's namespace, which text shows.
+    namespace_display_name: Option<String>,
 }
 
 impl Change {
-    /// Returns the name and the display name of the run's project. A change
-    /// that names none is of the default project.
-    fn project(&self) -> (&str, &str) {
-        let name = self.project.as_deref().unwrap_or(DEFAULT_PROJECT);
-        (name, self.project_display_name.as_deref().unwrap_or(name))
+    /// Returns the name and the display name of the run's namespace. A change
+    /// that names none is of the default namespace.
+    fn namespace(&self) -> (&str, &str) {
+        let name = self.namespace.as_deref().unwrap_or(DEFAULT_NAMESPACE);
+        (name, self.namespace_display_name.as_deref().unwrap_or(name))
     }
 }
 
-/// The projects that the desktop user can see (ProjectListResponse of the
+/// The namespaces that the desktop user can see (NamespaceListResponse of the
 /// REST API).
 #[derive(Deserialize)]
-struct Projects {
-    projects: Vec<Project>,
+struct Namespaces {
+    namespaces: Vec<Namespace>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Project {
+struct Namespace {
     name: String,
     display_name: String,
     #[serde(default)]
     state: String,
 }
 
-/// The state of a project that is being deleted, whose runs no longer
+/// The state of a namespace that is being deleted, whose runs no longer
 /// count.
 const DELETING: &str = "deleting";
 
@@ -174,41 +174,41 @@ struct Lists {
     /// Set while the stream of changes is open, outside which the tray
     /// lists no runs.
     following: AtomicBool,
-    /// The projects whose runs the tray lists, which the refresher reads
+    /// The namespaces whose runs the tray lists, which the refresher reads
     /// again when it holds none: once the stream opens, and after a change
-    /// of a project that it lacks or a project's activity that it could
+    /// of a namespace that it lacks or a namespace's activity that it could
     /// not read.
-    projects: Mutex<Option<Vec<Project>>>,
+    namespaces: Mutex<Option<Vec<Namespace>>>,
 }
 
 impl Lists {
-    /// Reports whether the project is one of those whose runs the tray
+    /// Reports whether the namespace is one of those whose runs the tray
     /// lists, or that the refresher reads at its next read.
-    fn knows(&self, project: &str) -> bool {
-        self.projects
+    fn knows(&self, namespace: &str) -> bool {
+        self.namespaces
             .lock()
             .unwrap()
             .as_ref()
-            .is_none_or(|projects| projects.iter().any(|known| known.name == project))
+            .is_none_or(|namespaces| namespaces.iter().any(|known| known.name == namespace))
     }
 
-    /// Reports whether text names the run of the project with its project,
-    /// as while the user sees more than one. Before the projects are read,
-    /// only the runs of the default project go without.
-    fn names_project(&self, project: &str) -> bool {
-        match self.projects.lock().unwrap().as_ref() {
-            Some(projects) => projects.len() > 1,
-            None => project != DEFAULT_PROJECT,
+    /// Reports whether text names the run of the namespace with its namespace,
+    /// as while the user sees more than one. Before the namespaces are read,
+    /// only the runs of the default namespace go without.
+    fn names_namespace(&self, namespace: &str) -> bool {
+        match self.namespaces.lock().unwrap().as_ref() {
+            Some(namespaces) => namespaces.len() > 1,
+            None => namespace != DEFAULT_NAMESPACE,
         }
     }
 }
 
 /// Where the user was told up to: the time of the latest change seen of
-/// each project, which the server orders apart.
+/// each namespace, which the server orders apart.
 #[derive(Default)]
 struct Tracker {
     /// The time of the latest change of the first notices, before which
-    /// a project that shows up later told the user of nothing. None before
+    /// a namespace that shows up later told the user of nothing. None before
     /// the first notices.
     start: Option<i64>,
     last: HashMap<String, i64>,
@@ -243,10 +243,10 @@ pub(crate) fn watch(app: &AppHandle) {
                 let _ = locator.follow(TOPIC, profile, |notices: Notices| {
                     let first = !lists.following.swap(true, Ordering::SeqCst);
                     let new = tracker.update(&notices);
-                    // A project that the tray lacks is read with the others.
-                    let unknown = new.iter().any(|change| !lists.knows(change.project().0));
+                    // A namespace that the tray lacks is read with the others.
+                    let unknown = new.iter().any(|change| !lists.knows(change.namespace().0));
                     if unknown {
-                        *lists.projects.lock().unwrap() = None;
+                        *lists.namespaces.lock().unwrap() = None;
                     }
                     let changed = !new.is_empty()
                         && (unknown
@@ -258,7 +258,7 @@ pub(crate) fn watch(app: &AppHandle) {
                         let _ = refresh.send(());
                     }
                     if !new.is_empty() {
-                        let named = |project: &str| lists.names_project(project);
+                        let named = |namespace: &str| lists.names_namespace(namespace);
                         for notice in notices_of(&new, &muted(), profile, named) {
                             notify::post(&notice);
                         }
@@ -267,11 +267,11 @@ pub(crate) fn watch(app: &AppHandle) {
                 });
             }
             // Until the stream gives the runs again, the tray lists none
-            // rather than ones that may have changed, and reads the projects
+            // rather than ones that may have changed, and reads the namespaces
             // again, as another profile or a restart may have changed them.
             lists.following.store(false, Ordering::SeqCst);
             *lists.runs.lock().unwrap() = Attention::default();
-            *lists.projects.lock().unwrap() = None;
+            *lists.namespaces.lock().unwrap() = None;
             tray::show_runs(&app, Attention::default());
             thread::sleep(RETRY);
         }
@@ -305,31 +305,31 @@ fn refresh_lists(app: &AppHandle, locator: &Locator, lists: &Lists, wanted: &Rec
     }
 }
 
-/// Reads the runs that need the user in each project, and the projects
-/// first when the lists hold none. A project whose activity cannot be read,
+/// Reads the runs that need the user in each namespace, and the namespaces
+/// first when the lists hold none. A namespace whose activity cannot be read,
 /// as one deleted since, lists no runs, and has the next read list the
-/// projects again. The read fails only when no project's activity reads.
+/// namespaces again. The read fails only when no namespace's activity reads.
 fn read_attention(locator: &Locator, lists: &Lists) -> Result<Attention, String> {
-    let known = lists.projects.lock().unwrap().clone();
-    let projects = match known {
-        Some(projects) => projects,
+    let known = lists.namespaces.lock().unwrap().clone();
+    let namespaces = match known {
+        Some(namespaces) => namespaces,
         None => {
-            let mut listed = locator.projects::<Projects>()?.projects;
-            listed.retain(|project| project.state != DELETING);
-            *lists.projects.lock().unwrap() = Some(listed.clone());
+            let mut listed = locator.namespaces::<Namespaces>()?.namespaces;
+            listed.retain(|namespace| namespace.state != DELETING);
+            *lists.namespaces.lock().unwrap() = Some(listed.clone());
             listed
         }
     };
-    let mut activities = Vec::with_capacity(projects.len());
+    let mut activities = Vec::with_capacity(namespaces.len());
     let mut failure = None;
-    for project in &projects {
-        match locator.run_activity::<Activity>(&project.name) {
-            Ok(activity) => activities.push((project, activity)),
+    for namespace in &namespaces {
+        match locator.run_activity::<Activity>(&namespace.name) {
+            Ok(activity) => activities.push((namespace, activity)),
             Err(err) => failure = Some(err),
         }
     }
     if let Some(err) = failure {
-        *lists.projects.lock().unwrap() = None;
+        *lists.namespaces.lock().unwrap() = None;
         if activities.is_empty() {
             return Err(err);
         }
@@ -338,30 +338,30 @@ fn read_attention(locator: &Locator, lists: &Lists) -> Result<Attention, String>
 }
 
 impl Attention {
-    /// Returns the runs that need the user in the activity of each project:
+    /// Returns the runs that need the user in the activity of each namespace:
     /// those that wait, the longest waiting first, and those that failed,
     /// the newest first.
-    fn of(activities: &[(&Project, Activity)]) -> Self {
+    fn of(activities: &[(&Namespace, Activity)]) -> Self {
         let named = activities.len() > 1;
-        let listed = |project: &Project, run: &ActivityRun| Run {
-            project: project.name.clone(),
+        let listed = |namespace: &Namespace, run: &ActivityRun| Run {
+            namespace: namespace.name.clone(),
             name: run.name.clone(),
-            label: label(&run.name, named.then_some(project.display_name.as_str())),
+            label: label(&run.name, named.then_some(namespace.display_name.as_str())),
             dag_run_id: run.dag_run_id.clone(),
             failed_step: run.failed_step.clone(),
         };
         let mut waiting = Vec::new();
         let mut failed = Vec::new();
-        for (project, activity) in activities {
+        for (namespace, activity) in activities {
             for run in activity.active.iter().filter(|run| run.status == WAITING) {
-                waiting.push((run.started_at, listed(project, run)));
+                waiting.push((run.started_at, listed(namespace, run)));
             }
             for run in activity.attention.iter().filter(|run| run.status == FAILED) {
-                failed.push((run.finished_at.or(run.started_at), listed(project, run)));
+                failed.push((run.finished_at.or(run.started_at), listed(namespace, run)));
             }
         }
-        // Each project's runs come in order; the sorts, which keep it,
-        // merge the projects.
+        // Each namespace's runs come in order; the sorts, which keep it,
+        // merge the namespaces.
         waiting.sort_by_key(|(started_at, _)| *started_at);
         failed.sort_by_key(|(finished_at, _)| Reverse(*finished_at));
         Self {
@@ -372,10 +372,10 @@ impl Attention {
 }
 
 /// Returns what text calls the run of the DAG name: the name, with the
-/// display name of its project when one is given.
-fn label(name: &str, project: Option<&str>) -> String {
-    match project {
-        Some(project) => format!("{name} ({project})"),
+/// display name of its namespace when one is given.
+fn label(name: &str, namespace: Option<&str>) -> String {
+    match namespace {
+        Some(namespace) => format!("{name} ({namespace})"),
         None => name.to_owned(),
     }
 }
@@ -384,8 +384,8 @@ fn label(name: &str, project: Option<&str>) -> String {
 /// or failed, a listed run that changes, or a new run of a DAG listed as
 /// failed.
 fn changes_lists(change: &Change, lists: &Attention) -> bool {
-    let (project, run) = (change.project().0, &change.run);
-    let listed = |listed: &Run| listed.project == project && listed.name == run.name;
+    let (namespace, run) = (change.namespace().0, &change.run);
+    let listed = |listed: &Run| listed.namespace == namespace && listed.name == run.name;
     matches!(run.status, WAITING | FAILED)
         || lists
             .waiting
@@ -396,7 +396,7 @@ fn changes_lists(change: &Change, lists: &Attention) -> bool {
 
 impl Tracker {
     /// Takes the next notices, and returns the changes after the latest one
-    /// seen of their project, the oldest first. The first notices tell of
+    /// seen of their namespace, the oldest first. The first notices tell of
     /// nothing: they show what happened before.
     fn update<'a>(&mut self, notices: &'a Notices) -> Vec<&'a Change> {
         let first = self.start.is_none();
@@ -411,17 +411,17 @@ impl Tracker {
         let mut new = Vec::new();
         let mut latest: HashMap<&str, i64> = HashMap::new();
         for change in notices.changes.iter().rev() {
-            let project = change.project().0;
-            if !first && change.changed_at > self.last.get(project).copied().unwrap_or(start) {
+            let namespace = change.namespace().0;
+            if !first && change.changed_at > self.last.get(namespace).copied().unwrap_or(start) {
                 new.push(change);
             }
-            let seen = latest.entry(project).or_insert(change.changed_at);
+            let seen = latest.entry(namespace).or_insert(change.changed_at);
             *seen = (*seen).max(change.changed_at);
         }
-        for (project, seen) in latest {
+        for (namespace, seen) in latest {
             let last =
                 self.last
-                    .entry(project.to_owned())
+                    .entry(namespace.to_owned())
                     .or_insert(if first { seen } else { start });
             *last = (*last).max(seen);
         }
@@ -438,10 +438,10 @@ fn muted() -> Notifications {
 }
 
 /// Returns the notices of changes of the runs of the profile with the ID
-/// profile, but those of muted statuses, workflows, and projects: for each
-/// status, one for each run, which offers to mute its workflow and project,
+/// profile, but those of muted statuses, workflows, and namespaces: for each
+/// status, one for each run, which offers to mute its workflow and namespace,
 /// or one for all when there are more than MAX_NOTICES. A notice names the
-/// project of its run where named reports true for it.
+/// namespace of its run where named reports true for it.
 fn notices_of(
     changes: &[&Change],
     muted: &Notifications,
@@ -457,7 +457,7 @@ fn notices_of(
             .iter()
             .copied()
             .filter(|change| {
-                change.run.status == status && !muted.mutes(change.project().0, &change.run.name)
+                change.run.status == status && !muted.mutes(change.namespace().0, &change.run.name)
             })
             .collect();
         if changes.len() > MAX_NOTICES {
@@ -472,20 +472,20 @@ fn notices_of(
         }
         notices.extend(changes.into_iter().map(|change| {
             let run = &change.run;
-            let (project, display_name) = change.project();
-            let name = label(&run.name, named(project).then_some(display_name));
+            let (namespace, display_name) = change.namespace();
+            let name = label(&run.name, named(namespace).then_some(display_name));
             let (title, body) = one(status, &name, run);
             Notice {
                 kind,
                 title,
                 body,
                 target: Target::Run {
-                    project: project.to_owned(),
+                    namespace: namespace.to_owned(),
                     name: run.name.clone(),
                     dag_run_id: run.dag_run_id.clone(),
                     approval: status == WAITING,
                 },
-                actions: Action::mutes(profile, change.project(), &run.name),
+                actions: Action::mutes(profile, change.namespace(), &run.name),
             }
         }));
     }
@@ -564,17 +564,17 @@ mod tests {
         })
     }
 
-    /// change of a run of the project, whose display name is display.
+    /// change of a run of the namespace, whose display name is display.
     fn change_in(
-        project: &str,
+        namespace: &str,
         display: &str,
         at: i64,
         name: &str,
         status: u8,
     ) -> serde_json::Value {
         let mut change = change(at, name, &at.to_string(), status);
-        change["project"] = project.into();
-        change["projectDisplayName"] = display.into();
+        change["namespace"] = namespace.into();
+        change["namespaceDisplayName"] = display.into();
         change
     }
 
@@ -587,14 +587,14 @@ mod tests {
         notices.iter().map(|notice| notice.title.as_str()).collect()
     }
 
-    /// Names no project in a notice.
+    /// Names no namespace in a notice.
     fn unnamed(_: &str) -> bool {
         false
     }
 
     // The first notices only show where the user starts; each later change
     // is told once, also when the stream gives it again after a restart. A
-    // change that names no project is one of the default project.
+    // change that names no namespace is one of the default namespace.
     #[test]
     fn each_change_after_the_first_notices_is_told_once() {
         let mut tracker = Tracker::default();
@@ -615,7 +615,7 @@ mod tests {
         assert_eq!(
             told[1].target,
             Target::Run {
-                project: DEFAULT_PROJECT.to_owned(),
+                namespace: DEFAULT_NAMESPACE.to_owned(),
                 name: "deploy".to_owned(),
                 dag_run_id: "3".to_owned(),
                 approval: true,
@@ -624,13 +624,13 @@ mod tests {
         assert!(tracker.update(&later).is_empty());
     }
 
-    // The changes of each project are told after the latest one seen of
-    // that project, as the server orders each project's changes apart; a
-    // project that shows up later tells of what changed after the start.
-    // A notice names the project of its run where asked, and opens the run
+    // The changes of each namespace are told after the latest one seen of
+    // that namespace, as the server orders each namespace's changes apart; a
+    // namespace that shows up later tells of what changed after the start.
+    // A notice names the namespace of its run where asked, and opens the run
     // there.
     #[test]
-    fn the_changes_of_each_project_are_told() {
+    fn the_changes_of_each_namespace_are_told() {
         let mut tracker = Tracker::default();
         let before = [
             change_in("ops", "Operations", 5, "sync", FAILED),
@@ -646,14 +646,14 @@ mod tests {
             before[1].clone(),
         ]);
         let new = tracker.update(&later);
-        let told = notices_of(&new, &Notifications::default(), PROFILE, |project| {
-            project != "data"
+        let told = notices_of(&new, &Notifications::default(), PROFILE, |namespace| {
+            namespace != "data"
         });
         assert_eq!(titles(&told), ["etl failed", "train (ML) failed"]);
         assert_eq!(
             told[1].target,
             Target::Run {
-                project: "ml".to_owned(),
+                namespace: "ml".to_owned(),
                 name: "train".to_owned(),
                 dag_run_id: "7".to_owned(),
                 approval: false,
@@ -684,12 +684,12 @@ mod tests {
         assert_eq!(titles(&told), ["etl was aborted"]);
     }
 
-    // The runs of a muted workflow or project tell nothing, nor count
-    // towards the notice of many runs. A workflow is muted in its project
+    // The runs of a muted workflow or namespace tell nothing, nor count
+    // towards the notice of many runs. A workflow is muted in its namespace
     // alone. The notice of one run offers to mute its workflow and its
-    // project, which it names by its display name.
+    // namespace, which it names by its display name.
     #[test]
-    fn muted_workflows_and_projects_tell_nothing() {
+    fn muted_workflows_and_namespaces_tell_nothing() {
         let mut tracker = Tracker::default();
         tracker.update(&notices(&[]));
         let later = notices(&[
@@ -706,13 +706,13 @@ mod tests {
         assert_eq!(titles(&told), ["6 runs failed"]);
         assert!(told[0].actions.is_empty());
 
-        let workflow = |project: &str, name: &str| MutedWorkflow {
-            project: project.to_owned(),
+        let workflow = |namespace: &str, name: &str| MutedWorkflow {
+            namespace: namespace.to_owned(),
             name: name.to_owned(),
         };
         let muted = Notifications {
-            muted_workflows: vec![workflow(DEFAULT_PROJECT, "etl")],
-            muted_projects: vec!["ops".to_owned()],
+            muted_workflows: vec![workflow(DEFAULT_NAMESPACE, "etl")],
+            muted_namespaces: vec!["ops".to_owned()],
             ..Notifications::default()
         };
         let told = notices_of(&new, &muted, PROFILE, unnamed);
@@ -723,14 +723,14 @@ mod tests {
                 Action::Mute {
                     profile: PROFILE.to_owned(),
                     source: Source::Workflow {
-                        project: "data".to_owned(),
+                        namespace: "data".to_owned(),
                         name: "etl".to_owned(),
                     },
                     label: "etl".to_owned(),
                 },
                 Action::Mute {
                     profile: PROFILE.to_owned(),
-                    source: Source::Project {
+                    source: Source::Namespace {
                         name: "data".to_owned(),
                     },
                     label: "Data".to_owned(),
@@ -756,11 +756,11 @@ mod tests {
     }
 
     // The tray reads the activity again for a run that newly waits or
-    // failed, and for a change of a run or DAG of a project that it lists.
+    // failed, and for a change of a run or DAG of a namespace that it lists.
     #[test]
     fn changes_of_listed_runs_change_the_lists() {
-        let run = |project: &str, name: &str, id: &str| Run {
-            project: project.to_owned(),
+        let run = |namespace: &str, name: &str, id: &str| Run {
+            namespace: namespace.to_owned(),
             name: name.to_owned(),
             label: name.to_owned(),
             dag_run_id: id.to_owned(),
@@ -768,22 +768,22 @@ mod tests {
         };
         let lists = Attention {
             waiting: vec![run("ops", "deploy", "1")],
-            failed: vec![run(DEFAULT_PROJECT, "etl", "2")],
+            failed: vec![run(DEFAULT_NAMESPACE, "etl", "2")],
         };
-        let change = |project: &str, name: &str, id: &str, status: u8| -> Change {
+        let change = |namespace: &str, name: &str, id: &str, status: u8| -> Change {
             let mut change = change(1, name, id, status);
-            change["project"] = project.into();
+            change["namespace"] = namespace.into();
             serde_json::from_value(change).unwrap()
         };
 
         assert!(changes_lists(&change("ops", "report", "3", FAILED), &lists));
         assert!(changes_lists(&change("ops", "deploy", "1", 1), &lists));
         assert!(!changes_lists(
-            &change(DEFAULT_PROJECT, "deploy", "1", 1),
+            &change(DEFAULT_NAMESPACE, "deploy", "1", 1),
             &lists
         ));
         assert!(changes_lists(
-            &change(DEFAULT_PROJECT, "etl", "4", 5),
+            &change(DEFAULT_NAMESPACE, "etl", "4", 5),
             &lists
         ));
         assert!(!changes_lists(&change("ops", "etl", "4", 5), &lists));
@@ -793,21 +793,21 @@ mod tests {
         ));
     }
 
-    // The tray lists the runs of every project, each project's in its
-    // order, and names the project of each while there is more than one.
+    // The tray lists the runs of every namespace, each namespace's in its
+    // order, and names the namespace of each while there is more than one.
     #[test]
-    fn the_runs_of_every_project_are_listed() {
+    fn the_runs_of_every_namespace_are_listed() {
         let activity = |active: serde_json::Value, attention: serde_json::Value| -> Activity {
             serde_json::from_value(serde_json::json!({"active": active, "attention": attention}))
                 .unwrap()
         };
         let run = |name: &str, status: u8, started: i64, finished: i64| serde_json::json!({"name": name, "dagRunId": name, "status": status, "startedAt": started, "finishedAt": finished});
-        let project = |name: &str, display_name: &str| Project {
+        let namespace = |name: &str, display_name: &str| Namespace {
             name: name.to_owned(),
             display_name: display_name.to_owned(),
             state: "active".to_owned(),
         };
-        let (ops, data) = (project("ops", "Operations"), project("data", "Data"));
+        let (ops, data) = (namespace("ops", "Operations"), namespace("data", "Data"));
         let activities = [
             (
                 &ops,
@@ -835,7 +835,7 @@ mod tests {
             labels(&runs.failed),
             ["sync (Operations)", "etl (Data)", "backup (Operations)"]
         );
-        assert_eq!(runs.failed[1].project, "data");
+        assert_eq!(runs.failed[1].namespace, "data");
 
         let runs = Attention::of(&activities[..1]);
         assert_eq!(labels(&runs.failed), ["sync", "backup"]);

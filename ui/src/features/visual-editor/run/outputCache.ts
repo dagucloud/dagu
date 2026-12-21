@@ -29,17 +29,19 @@ export type CacheEntries = Readonly<Record<string, CacheEntry>>;
 /** The remote node and the workflow file that own a set of entries. */
 export interface CacheScope {
   remoteNode: string;
-  /** The project of the workflow; absent when requests name none. */
-  project?: string;
+  /** The namespace of the workflow; absent when requests name none. */
+  namespace?: string;
   fileName: string;
 }
 
 /**
  * The workflow of scope in the keys of its stores: workflows of the same
- * file name in two projects keep apart. A project name holds no slash.
+ * file name in two namespaces keep apart. A namespace name holds no slash.
  */
 export function scopedFileName(scope: CacheScope): string {
-  return scope.project ? `${scope.project}/${scope.fileName}` : scope.fileName;
+  return scope.namespace
+    ? `${scope.namespace}/${scope.fileName}`
+    : scope.fileName;
 }
 
 /** The most bytes of one value. A larger value is not cached. */

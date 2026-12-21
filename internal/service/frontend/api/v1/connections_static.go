@@ -19,10 +19,10 @@ import (
 )
 
 // createStatic creates the static mcp connection that body describes in
-// project, with its credential, and probes its server. A create whose
+// namespace, with its credential, and probes its server. A create whose
 // credential was stored is audited, also when it then fails.
-func (a *API) createStatic(ctx context.Context, project string, body *api.CreateConnectionRequest) (api.CreateConnectionResponseObject, error) {
-	created, err := a.createStaticConnection(ctx, project, body)
+func (a *API) createStatic(ctx context.Context, namespace string, body *api.CreateConnectionRequest) (api.CreateConnectionResponseObject, error) {
+	created, err := a.createStaticConnection(ctx, namespace, body)
 	if created != nil {
 		a.logAudit(ctx, audit.CategoryConnection, "connection_create", a.staticAuditDetails(ctx, created))
 	}
@@ -37,12 +37,12 @@ func (a *API) createStatic(ctx context.Context, project string, body *api.Create
 }
 
 // createStaticConnection stores the record of the static mcp connection
-// that body describes in project, then its credential. A credential write that
+// that body describes in namespace, then its credential. A credential write that
 // fails removes the record again, so no connection is left without the
 // values it was created with. A failure after the credential is stored,
 // such as a status write, keeps the connection, which a concurrent change
 // may already have changed, and returns it with the error.
-func (a *API) createStaticConnection(ctx context.Context, project string, body *api.CreateConnectionRequest) (*connection.Connection, error) {
+func (a *API) createStaticConnection(ctx context.Context, namespace string, body *api.CreateConnectionRequest) (*connection.Connection, error) {
 	switch {
 	case body.Provider != nil && *body.Provider != api.CreateConnectionRequestProviderMcp:
 		return nil, badConnectionRequest("The static grant is only for provider mcp")
@@ -62,11 +62,11 @@ func (a *API) createStaticConnection(ctx context.Context, project string, body *
 		return nil, badConnectionRequest(err.Error())
 	}
 	conn := &connection.Connection{
-		Project:  project,
-		Name:     body.Name,
-		Provider: connection.ProviderMCP,
-		Grant:    connection.GrantStatic,
-		Resource: connection.ResourceOrigin(resource),
+		Namespace: namespace,
+		Name:      body.Name,
+		Provider:  connection.ProviderMCP,
+		Grant:     connection.GrantStatic,
+		Resource:  connection.ResourceOrigin(resource),
 		// The record refuses these fields, naming them.
 		Services:         connectionServices(body.Services),
 		Scopes:           valueOf(body.Scopes),

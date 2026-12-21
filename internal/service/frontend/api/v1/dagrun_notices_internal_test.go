@@ -13,9 +13,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/project"
-	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
+	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -59,24 +59,24 @@ func TestRunNoticesKeepChangesNewestFirst(t *testing.T) {
 	assert.Greater(t, read.Changes[1].ChangedAt, read.Changes[2].ChangedAt)
 }
 
-// A change names the project that the request addresses, by its name and
+// A change names the namespace that the request addresses, by its name and
 // by the display name that text shows, so a client can tell the runs of a
-// project apart; a request that names none addresses the default project.
-func TestRunNoticesNameTheProject(t *testing.T) {
+// namespace apart; a request that names none addresses the default namespace.
+func TestRunNoticesNameTheNamespace(t *testing.T) {
 	t.Parallel()
 	a := &API{dagRepository: persis.NewDAGRepository(noServiceDAGs{}, persis.DAGRepositoryOptions{})}
 	a.runNotices.record([]*eventstore.DAGRunStatusSnapshot{runEvent("etl", "etl-1", ir.Failed, noticesStart)})
 
-	weather := projectaccess.Access{Project: project.Project{Name: "weather", DisplayName: "Weather Team"}, Role: auth.RoleViewer}
-	read := a.dagRunNotices(withProjectScope(t.Context(), weather))
+	weather := namespaceaccess.Access{Namespace: namespace.Namespace{Name: "weather", DisplayName: "Weather Team"}, Role: auth.RoleViewer}
+	read := a.dagRunNotices(withNamespaceScope(t.Context(), weather))
 	require.Len(t, read.Changes, 1)
-	assert.Equal(t, "weather", read.Changes[0].Project)
-	assert.Equal(t, "Weather Team", read.Changes[0].ProjectDisplayName)
+	assert.Equal(t, "weather", read.Changes[0].Namespace)
+	assert.Equal(t, "Weather Team", read.Changes[0].NamespaceDisplayName)
 
 	read = a.dagRunNotices(t.Context())
 	require.Len(t, read.Changes, 1)
-	assert.Equal(t, project.DefaultName, read.Changes[0].Project)
-	assert.Equal(t, project.DefaultName, read.Changes[0].ProjectDisplayName)
+	assert.Equal(t, namespace.DefaultName, read.Changes[0].Namespace)
+	assert.Equal(t, namespace.DefaultName, read.Changes[0].NamespaceDisplayName)
 }
 
 // noServiceDAGs is a DAG store that holds no service DAG.

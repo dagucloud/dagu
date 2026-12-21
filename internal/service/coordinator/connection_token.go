@@ -18,7 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
@@ -83,7 +83,7 @@ func (cli *clientImpl) ResolveConnectionToken(ctx context.Context, owner service
 
 // ResolveConnectionToken answers a connection that the DAG of an attempt
 // dispatched to the calling worker declares, resolved in the attempt's
-// project. The notification connection, which belongs to no project, never
+// namespace. The notification connection, which belongs to no namespace, never
 // resolves.
 func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1.ResolveConnectionTokenRequest) (*coordinatorv1.ResolveConnectionTokenResponse, error) {
 	// Only the coordinator's switch counts for a run on a worker, so the
@@ -119,11 +119,11 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 		}
 		return nil, status.Error(codes.PermissionDenied, connectionAccessDenied)
 	}
-	project := h.connectionProject(ctx)
-	key := connection.Key{Project: project, Name: ref.Name}
+	namespace := h.connectionNamespace(ctx)
+	key := connection.Key{Namespace: namespace, Name: ref.Name}
 
 	if req.GetCheckOnly() {
-		err := connection.Admit(ctx, h.connectionStore, project, ref.Name, spec.RefConsumers(ref.Consumers), ref.Servers, ref.Origins)
+		err := connection.Admit(ctx, h.connectionStore, namespace, ref.Name, spec.RefConsumers(ref.Consumers), ref.Servers, ref.Origins)
 		if err != nil {
 			return nil, connectionRPCError(err, codes.InvalidArgument)
 		}
@@ -195,7 +195,7 @@ func (h *Handler) inheritedConnectionBinding(ctx context.Context, dag *ir.DAG, r
 	if !req.GetCheckOnly() || !inheritsConnection(dag, req.GetConnection()) {
 		return nil, status.Error(codes.PermissionDenied, connectionAccessDenied)
 	}
-	conn, err := h.connectionStore.Get(ctx, connection.Key{Project: h.connectionProject(ctx), Name: req.GetConnection()})
+	conn, err := h.connectionStore.Get(ctx, connection.Key{Namespace: h.connectionNamespace(ctx), Name: req.GetConnection()})
 	if err != nil {
 		return nil, connectionRPCError(fmt.Errorf("connection %q: %w", req.GetConnection(), err), codes.Internal)
 	}
@@ -209,11 +209,11 @@ func (h *Handler) inheritedConnectionBinding(ctx context.Context, dag *ir.DAG, r
 	return &coordinatorv1.ResolveConnectionTokenResponse{Binding: binding}, nil
 }
 
-// connectionProject returns the project whose connections a run in the
-// project ctx addresses uses: that project.
-func (h *Handler) connectionProject(ctx context.Context) string {
-	if scopeOf(ctx) == (dispatch.ProjectScope{}) {
-		return project.DefaultName
+// connectionNamespace returns the namespace whose connections a run in the
+// namespace ctx addresses uses: that namespace.
+func (h *Handler) connectionNamespace(ctx context.Context) string {
+	if scopeOf(ctx) == (dispatch.NamespaceScope{}) {
+		return namespace.DefaultName
 	}
 	return h.stores(ctx).Name
 }
@@ -231,7 +231,7 @@ func (h *Handler) connectionAccount(ctx context.Context, conn *connection.Connec
 
 // connectionDAG returns the DAG that req acts for, of an attempt whose lease
 // the calling worker holds and that was dispatched to it, with ctx
-// addressing the attempt's project. A coordinator that cannot check leases
+// addressing the attempt's namespace. A coordinator that cannot check leases
 // fails as Internal, since FailedPrecondition tells the worker that the
 // connection needs reconnecting. A child the run reaches only by a
 // reference is denied with the reason.
@@ -249,8 +249,8 @@ func (h *Handler) connectionDAG(ctx context.Context, req *coordinatorv1.ResolveC
 	if !h.dispatchedToCaller(ctx, lease, req.GetClaimToken()) {
 		return ctx, nil, status.Error(codes.PermissionDenied, connectionAccessDenied)
 	}
-	// The request names no project: the attempt's lease tells it.
-	ctx, err = h.inProject(ctx, lease.Project)
+	// The request names no namespace: the attempt's lease tells it.
+	ctx, err = h.inNamespace(ctx, lease.Namespace)
 	if err != nil {
 		return ctx, nil, notReconnect(err)
 	}

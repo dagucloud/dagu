@@ -50,7 +50,7 @@ func (s *Service) SyncServiceAccounts(ctx context.Context) error {
 		if _, ok := accounts[key.ServiceAccountID]; ok {
 			continue
 		}
-		if err := auth.ValidateAccess(key.Role, key.WorkspaceAccess, key.ProjectGrants); err != nil {
+		if err := auth.ValidateAccess(key.Role, key.WorkspaceAccess, key.NamespaceGrants); err != nil {
 			slog.Error("API key has invalid access and gets no service account, so it fails as an unknown key",
 				"key", key.Name, "keyID", key.ID, "error", err)
 			continue
@@ -140,9 +140,9 @@ type CreateServiceAccountInput struct {
 	Description     string
 	Role            auth.Role
 	WorkspaceAccess *auth.WorkspaceAccess
-	// ProjectGrants give roles in single projects. With them, workspace
+	// NamespaceGrants give roles in single namespaces. With them, workspace
 	// access limited to no workspace leaves the account no server-wide role.
-	ProjectGrants []auth.ProjectGrant
+	NamespaceGrants []auth.NamespaceGrant
 	// Admit, when set, runs once the account is stored. An error from it
 	// removes the account, and is returned.
 	Admit func(ctx context.Context) error
@@ -167,7 +167,7 @@ func (s *Service) CreateServiceAccount(
 		Description:     input.Description,
 		Role:            input.Role,
 		WorkspaceAccess: auth.CloneWorkspaceAccess(input.WorkspaceAccess),
-		ProjectGrants:   slices.Clone(input.ProjectGrants),
+		NamespaceGrants: slices.Clone(input.NamespaceGrants),
 		CreatedAt:       now,
 		CreatedBy:       creatorID,
 		UpdatedAt:       now,
@@ -190,9 +190,9 @@ type UpdateServiceAccountInput struct {
 	Description     *string
 	Role            *auth.Role
 	WorkspaceAccess *auth.WorkspaceAccess
-	// ProjectGrants, when non-nil, replaces the account's project grants.
-	ProjectGrants *[]auth.ProjectGrant
-	Disabled      *bool
+	// NamespaceGrants, when non-nil, replaces the account's namespace grants.
+	NamespaceGrants *[]auth.NamespaceGrant
+	Disabled        *bool
 	// Check, when set, is given the account as stored and as it would be
 	// stored, and an error from it refuses the change. It may run more than
 	// once; the last run decides.
@@ -202,8 +202,10 @@ type UpdateServiceAccountInput struct {
 // UpdateServiceAccount changes the service account with the given ID,
 // applying input to the account as stored when the change is written. A
 // new name or access applies to the next request with any of its keys.
-// Returns auth.ErrServiceAccountNotFound if the account does not exist, and
-// auth.ErrServiceAccountNameTaken if another account has the new name.
+// Returns auth.ErrServiceAccountNotFound if the account does not exist,
+// auth.ErrServiceAccountNameTaken if another account has the new name, and
+// auth.ErrServiceAccountManaged for a change to a managed account other
+// than disabling or enabling it.
 func (s *Service) UpdateServiceAccount(
 	ctx context.Context, id string, input UpdateServiceAccountInput,
 ) (*auth.ServiceAccount, error) {
@@ -226,22 +228,24 @@ func (s *Service) UpdateServiceAccount(
 		if input.WorkspaceAccess != nil {
 			account.WorkspaceAccess = auth.CloneWorkspaceAccess(input.WorkspaceAccess)
 		}
-		if input.ProjectGrants != nil {
-			account.ProjectGrants = slices.Clone(*input.ProjectGrants)
+		if input.NamespaceGrants != nil {
+			account.NamespaceGrants = slices.Clone(*input.NamespaceGrants)
 		}
 		if input.Disabled != nil {
 			account.Disabled = *input.Disabled
 		}
 		account.UpdatedAt = time.Now().UTC()
 		if input.Check != nil {
-			return input.Check(&before, account)
+			if err := input.Check(&before, account); err != nil {
+				return err
+			}
 		}
-		return nil
+		return refuseManagedChange(&before, account)
 	})
 	if err != nil {
 		return nil, err
 	}
-	if input.Name == nil && input.Role == nil && input.WorkspaceAccess == nil && input.ProjectGrants == nil {
+	if input.Name == nil && input.Role == nil && input.WorkspaceAccess == nil && input.NamespaceGrants == nil {
 		return account, nil
 	}
 	// The account write is the change: the copies only serve older releases,
@@ -254,10 +258,18 @@ func (s *Service) UpdateServiceAccount(
 
 // DeleteServiceAccount deletes the service account with the given ID and its
 // keys. A delete stopped part way can be repeated. Returns
-// auth.ErrServiceAccountNotFound if the account does not exist.
+// auth.ErrServiceAccountNotFound if the account does not exist, and
+// auth.ErrServiceAccountManaged if it is managed.
 func (s *Service) DeleteServiceAccount(ctx context.Context, id string) error {
 	if s.apiKeyStore == nil {
 		return ErrAPIKeyNotConfigured
+	}
+	account, err := s.serviceAccountStore.GetByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if isManagedByConfig(account) {
+		return auth.ErrServiceAccountManaged
 	}
 	// The keys go first. A start gives a key whose account is missing a new
 	// account, so the account is deleted only once no key names it.
@@ -295,10 +307,32 @@ type CreateServiceAccountKeyInput struct {
 
 // CreateServiceAccountKey creates a key of the service account with the
 // given ID. The key runs as the account. Returns
-// auth.ErrServiceAccountNotFound if the account does not exist, and
-// auth.ErrServiceAccountKeyLimit if it holds auth.MaxServiceAccountKeys keys.
+// auth.ErrServiceAccountNotFound if the account does not exist,
+// auth.ErrServiceAccountKeyLimit if it holds auth.MaxServiceAccountKeys keys,
+// and auth.ErrServiceAccountManaged if it is managed.
 func (s *Service) CreateServiceAccountKey(
 	ctx context.Context, accountID string, input CreateServiceAccountKeyInput, creatorID string,
+) (*CreateAPIKeyResult, error) {
+	check := input.Check
+	input.Check = func(ctx context.Context, account *auth.ServiceAccount) error {
+		if check != nil {
+			if err := check(ctx, account); err != nil {
+				return err
+			}
+		}
+		if isManagedByConfig(account) {
+			return auth.ErrServiceAccountManaged
+		}
+		return nil
+	}
+	return s.createServiceAccountKey(ctx, accountID, input, creatorID, generateAPIKey)
+}
+
+// createServiceAccountKey is CreateServiceAccountKey with the secret that
+// newKey returns for the bcrypt cost.
+func (s *Service) createServiceAccountKey(
+	ctx context.Context, accountID string, input CreateServiceAccountKeyInput, creatorID string,
+	newKey func(bcryptCost int) (*apiKeyParts, error),
 ) (*CreateAPIKeyResult, error) {
 	if s.apiKeyStore == nil {
 		return nil, ErrAPIKeyNotConfigured
@@ -318,7 +352,7 @@ func (s *Service) CreateServiceAccountKey(
 	}
 	// The secret is hashed before the account is held, so a slow hash does
 	// not hold back other writes of the account.
-	keyParts, err := generateAPIKey(s.config.BcryptCost)
+	keyParts, err := newKey(s.config.BcryptCost)
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate API key: %w", err)
 	}
@@ -469,7 +503,7 @@ func (s *Service) serviceAccountsByID(ctx context.Context) (map[string]*auth.Ser
 	return byID, nil
 }
 
-// updateServiceAccount gives account the role, workspace access, and project
+// updateServiceAccount gives account the role, workspace access, and namespace
 // grants that input sets and, when input sets a service account name that is
 // not the account's, a name by the naming rule. A taken name gets a number,
 // since /api-keys never refuses a request for a name. Only those fields are
@@ -495,8 +529,8 @@ func (s *Service) updateServiceAccount(
 			if input.WorkspaceAccess != nil {
 				stored.WorkspaceAccess = auth.CloneWorkspaceAccess(input.WorkspaceAccess)
 			}
-			if input.ProjectGrants != nil {
-				stored.ProjectGrants = slices.Clone(*input.ProjectGrants)
+			if input.NamespaceGrants != nil {
+				stored.NamespaceGrants = slices.Clone(*input.NamespaceGrants)
 			}
 			stored.UpdatedAt = key.UpdatedAt
 			if base != "" {
@@ -529,7 +563,7 @@ func (s *Service) restoreServiceAccount(ctx context.Context, previous, written *
 		stored.Name = previous.Name
 		stored.Role = previous.Role
 		stored.WorkspaceAccess = auth.CloneWorkspaceAccess(previous.WorkspaceAccess)
-		stored.ProjectGrants = slices.Clone(previous.ProjectGrants)
+		stored.NamespaceGrants = slices.Clone(previous.NamespaceGrants)
 		stored.UpdatedAt = previous.UpdatedAt
 		return nil
 	})
@@ -557,7 +591,7 @@ func (s *Service) refuseSharedAccountChange(
 		}
 		if before.Name == after.Name && before.Role == after.Role &&
 			auth.WorkspaceAccessEqual(before.WorkspaceAccess, after.WorkspaceAccess) &&
-			auth.ProjectGrantsEqual(before.ProjectGrants, after.ProjectGrants) {
+			auth.NamespaceGrantsEqual(before.NamespaceGrants, after.NamespaceGrants) {
 			return nil
 		}
 		keys, err := s.keysByServiceAccount(ctx)
@@ -580,8 +614,23 @@ var errServiceAccountChanged = errors.New("service account changed")
 func sameServiceAccount(a, b *auth.ServiceAccount) bool {
 	return a.Name == b.Name && a.Description == b.Description && a.Role == b.Role &&
 		auth.WorkspaceAccessEqual(a.WorkspaceAccess, b.WorkspaceAccess) &&
-		slices.Equal(a.ProjectGrants, b.ProjectGrants) &&
+		slices.Equal(a.NamespaceGrants, b.NamespaceGrants) &&
 		a.Disabled == b.Disabled
+}
+
+// refuseManagedChange returns auth.ErrServiceAccountManaged when the
+// configuration manages before and after changes more of it than whether it
+// is disabled.
+func refuseManagedChange(before, after *auth.ServiceAccount) error {
+	if !isManagedByConfig(before) {
+		return nil
+	}
+	toggled := cloneServiceAccount(before)
+	toggled.Disabled = after.Disabled
+	if !sameServiceAccount(&toggled, after) {
+		return auth.ErrServiceAccountManaged
+	}
+	return nil
 }
 
 // cloneServiceAccount returns a copy of account that shares no slice or
@@ -589,7 +638,7 @@ func sameServiceAccount(a, b *auth.ServiceAccount) bool {
 func cloneServiceAccount(account *auth.ServiceAccount) auth.ServiceAccount {
 	clone := *account
 	clone.WorkspaceAccess = auth.CloneWorkspaceAccess(account.WorkspaceAccess)
-	clone.ProjectGrants = slices.Clone(account.ProjectGrants)
+	clone.NamespaceGrants = slices.Clone(account.NamespaceGrants)
 	return clone
 }
 
@@ -602,7 +651,7 @@ func serviceAccountForKey(key *auth.APIKey, id string) *auth.ServiceAccount {
 		Name:            serviceAccountName(key.ServiceAccountName, key.Name, key.ID),
 		Role:            key.Role,
 		WorkspaceAccess: auth.CloneWorkspaceAccess(key.WorkspaceAccess),
-		ProjectGrants:   slices.Clone(key.ProjectGrants),
+		NamespaceGrants: slices.Clone(key.NamespaceGrants),
 		CreatedAt:       key.CreatedAt,
 		CreatedBy:       key.CreatedBy,
 		UpdatedAt:       key.UpdatedAt,
@@ -626,8 +675,9 @@ func serviceAccountName(names ...string) string {
 func applyServiceAccount(key *auth.APIKey, account *auth.ServiceAccount) {
 	key.Role = account.Role
 	key.WorkspaceAccess = auth.CloneWorkspaceAccess(account.WorkspaceAccess)
-	key.ProjectGrants = slices.Clone(account.ProjectGrants)
+	key.NamespaceGrants = slices.Clone(account.NamespaceGrants)
 	key.ServiceAccountName = account.Name
+	key.ServiceAccountManagedBy = account.ManagedBy
 }
 
 // copiesServiceAccount reports whether key holds its account's access and
@@ -635,6 +685,6 @@ func applyServiceAccount(key *auth.APIKey, account *auth.ServiceAccount) {
 func copiesServiceAccount(key *auth.APIKey, account *auth.ServiceAccount) bool {
 	return key.Role == account.Role &&
 		auth.WorkspaceAccessEqual(key.WorkspaceAccess, account.WorkspaceAccess) &&
-		slices.Equal(key.ProjectGrants, account.ProjectGrants) &&
+		slices.Equal(key.NamespaceGrants, account.NamespaceGrants) &&
 		key.ServiceAccountName == account.Name
 }

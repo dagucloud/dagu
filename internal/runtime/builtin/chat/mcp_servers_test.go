@@ -323,7 +323,7 @@ func mcpContext(t *testing.T, gateway runtime.MCPGateway) context.Context {
 type mcpConnections struct{ runtime.Connections }
 
 func (mcpConnections) Connection(_ context.Context, name string) (*connection.Connection, error) {
-	return &connection.Connection{Project: "ops", Name: name, Provider: connection.ProviderMCP}, nil
+	return &connection.Connection{Namespace: "ops", Name: name, Provider: connection.ProviderMCP}, nil
 }
 
 // fakeMCPGateway serves a catalog of each connection it holds, and fails

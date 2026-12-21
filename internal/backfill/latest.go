@@ -16,9 +16,9 @@ import (
 type RunReader func(context.Context, ir.DAGRunRef) (*ir.DAGRunStatus, error)
 
 // Latest reports the backfill of a DAG an operator should see: its newest
-// open backfill, or else its newest backfill that ended failed while a slot
-// it failed has not succeeded since. It returns nil when there is none. The
-// slots of a failed backfill are read under the profile it ran with.
+// open backfill or its newest undismissed failure with a slot that has not
+// succeeded since. It returns nil when there is none. The slots of a failed
+// backfill are read under the profile it ran with.
 func Latest(ctx context.Context, store Store, readRun RunReader, history HistoryReader, dag *ir.DAG, sched SlotSchedule) (*Report, error) {
 	records, err := store.List(ctx, dag.Name)
 	if err != nil {
@@ -30,7 +30,7 @@ func Latest(ctx context.Context, store Store, readRun RunReader, history History
 		}
 	}
 	for _, record := range slices.Backward(records) {
-		if record.Status != StatusFailed {
+		if record.Status != StatusFailed || record.Dismissed() {
 			continue
 		}
 		report, err := describe(ctx, store, readRun, record)

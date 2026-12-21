@@ -3,7 +3,7 @@
 
 import { useEffect, useMemo, useRef } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { PROJECT_PARAM, projectLink } from '@/lib/project';
+import { NAMESPACE_PARAM, namespaceLink } from '@/lib/namespace';
 import type { ApiDAGRunDetails } from '../contracts';
 import { buildWorkspaceUrl, parseWorkspaceUrl } from './workspaceUrl';
 
@@ -27,7 +27,7 @@ export function runIdAtHistoryIndex(
 
 /**
  * The workflow URL of a legacy history link, with ?run; remoteNode and
- * project stay. A run opens the Run panel on its History tab (?dock), the
+ * namespace stay. A run opens the Run panel on its History tab (?dock), the
  * grid that the old History page was: the panel reads ?run at mount only,
  * and this link adds it after the mount.
  */
@@ -46,7 +46,7 @@ export function legacyHistoryTarget(
     run: runId,
     dock: runId ? 'history' : null,
   });
-  return projectLink(url, search.get(PROJECT_PARAM)?.trim() || '');
+  return namespaceLink(url, search.get(NAMESPACE_PARAM)?.trim() || '');
 }
 
 /**

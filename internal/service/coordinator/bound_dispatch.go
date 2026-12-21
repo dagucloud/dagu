@@ -120,14 +120,14 @@ func (h *Handler) boundWorkerGone(ctx context.Context, node string, lastSeen, no
 
 // boundWorkerCannotServe reports whether the last heartbeat record of the
 // worker node the task is bound to says that it cannot take the task, and
-// the run error that says why: it has no projects, for a task of another
-// project, or it does not run a connection consumer that the task uses.
+// the run error that says why: it has no namespaces, for a task of another
+// namespace, or it does not run a connection consumer that the task uses.
 func boundWorkerCannotServe(task *dispatch.DispatchTask, record dispatch.WorkerHeartbeatRecord) (string, bool) {
 	node := task.BoundNode
 	record = withLegacyConsumers(record)
 	switch {
-	case task.Project != (dispatch.ProjectScope{}) && !record.Projects:
-		return fmt.Sprintf("worker node %q runs %s without projects, so it cannot take a run of another project; upgrade it to %s",
+	case task.Namespace != (dispatch.NamespaceScope{}) && !record.Namespaces:
+		return fmt.Sprintf("worker node %q runs %s without namespaces, so it cannot take a run of another namespace; upgrade it to %s",
 			node, daguVersion(record.Version), daguVersion(config.Version)), true
 	case !dispatch.RunsConnectionConsumers(record.ConnectionConsumers, task.ConnectionConsumers):
 		shortfall := connectionShortfall([]dispatch.WorkerHeartbeatRecord{record}, nil, "", task.ConnectionConsumers)
@@ -148,7 +148,7 @@ func (h *Handler) lastHeartbeat(ctx context.Context, workerID string) (*dispatch
 			return nil, time.Time{}, nil
 		}
 		return &dispatch.WorkerHeartbeatRecord{
-			WorkerID: workerID, Projects: info.projects, Version: info.version,
+			WorkerID: workerID, Namespaces: info.namespaces, Version: info.version,
 			ConnectionConsumers: info.connectionConsumers,
 		}, info.lastHeartbeatAt, nil
 	}

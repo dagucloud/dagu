@@ -37,7 +37,7 @@ import { AppBarContext } from './contexts/AppBarContext';
 import { useViews } from '@/hooks/useViews';
 import { useUserPreferences } from './contexts/UserPreference';
 import { ThemeSelector } from './components/ThemeSelector';
-import { ProjectSelector } from './components/project/ProjectSelector';
+import { NamespaceSelector } from './components/namespace/NamespaceSelector';
 import { LanguageSelector } from './components/LanguageSelector';
 import { useI18n } from './i18n/I18nProvider';
 import {
@@ -691,7 +691,7 @@ export const mainListItems = React.forwardRef<
           },
         }
       : {};
-  // The notification connection belongs to no project, so the
+  // The notification connection belongs to no namespace, so the
   // Notifications item carries its badge and opens the page that manages it.
   const notificationTitle =
     attention.notificationConnection ===
@@ -728,7 +728,7 @@ export const mainListItems = React.forwardRef<
       })
     ),
   }));
-  // Pin only links visible in the current project, role and node.
+  // Pin only links visible in the current namespace, role and node.
   const pinnedItems = navSections
     .flatMap((section) => section.items)
     .filter((item) => pinnedPages.includes(item.navKey))
@@ -824,7 +824,7 @@ export const mainListItems = React.forwardRef<
 
             return (
               <div className="space-y-2 empty:hidden">
-                <ProjectSelector
+                <NamespaceSelector
                   collapsed={!isOpen}
                   onNavigate={onNavItemClick}
                 />

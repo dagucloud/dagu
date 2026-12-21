@@ -164,7 +164,7 @@ func (s *Server) ImportInventories(t *testing.T, inventories []map[string]any) {
 }
 
 // CreateConnection registers an OAuth app with clientSecret and creates the
-// pending connection name on it, in the default project, as the
+// pending connection name on it, in the default namespace, as the
 // administrator of a server from NewAuthServer.
 func (s *Server) CreateConnection(t *testing.T, name, clientSecret string) {
 	t.Helper()

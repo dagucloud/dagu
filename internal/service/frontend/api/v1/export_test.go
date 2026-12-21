@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/stretchr/testify/require"
 )
 
@@ -67,34 +67,34 @@ func WithLocalhostOrigin(ctx context.Context, origin string) context.Context {
 	return context.WithValue(context.WithValue(ctx, localhostOriginKey{}, origin), sameHostKey{}, true)
 }
 
-// WithProjectsForTest gives an API the project collaborators that a server
-// always wires: a registry that holds the default project alone, served by
-// the API itself, and webhook projects that hold no other project.
-func WithProjectsForTest(t *testing.T) APIOption {
+// WithNamespacesForTest gives an API the namespace collaborators that a server
+// always wires: a registry that holds the default namespace alone, served by
+// the API itself, and webhook namespaces that hold no other namespace.
+func WithNamespacesForTest(t *testing.T) APIOption {
 	t.Helper()
-	registry := projectregistry.New(t.TempDir())
+	registry := namespaceregistry.New(t.TempDir())
 	_, err := registry.EnsureDefault(t.Context())
 	require.NoError(t, err)
 	return func(a *API) {
-		self := func(project.Project) (*API, bool) { return a, true }
-		dags := func(project.Project) (*persis.DAGRepository, bool) { return a.dagRepository, true }
-		noLibrary := func(project.Project) (*API, bool) { return nil, false }
-		WithProjectAPIs(registry, self, dags, noLibrary)(a)
-		WithWebhookProjects(noWebhookProjects{})(a)
+		self := func(namespace.Namespace) (*API, bool) { return a, true }
+		dags := func(namespace.Namespace) (*persis.DAGRepository, bool) { return a.dagRepository, true }
+		noLibrary := func(namespace.Namespace) (*API, bool) { return nil, false }
+		WithNamespaceAPIs(registry, self, dags, noLibrary)(a)
+		WithWebhookNamespaces(noWebhookNamespaces{})(a)
 	}
 }
 
-// noWebhookProjects holds no project other than the default one.
-type noWebhookProjects struct{}
+// noWebhookNamespaces holds no namespace other than the default one.
+type noWebhookNamespaces struct{}
 
-func (noWebhookProjects) Get(_ context.Context, name string) (*WebhookProject, error) {
-	return nil, fmt.Errorf("%w: %q", project.ErrNotFound, name)
+func (noWebhookNamespaces) Get(_ context.Context, name string) (*WebhookNamespace, error) {
+	return nil, fmt.Errorf("%w: %q", namespace.ErrNotFound, name)
 }
 
-func (noWebhookProjects) Migrated(context.Context, string) (*WebhookProject, error) {
+func (noWebhookNamespaces) Migrated(context.Context, string) (*WebhookNamespace, error) {
 	return nil, nil
 }
 
-func (noWebhookProjects) Library(context.Context, string) (bool, error) {
+func (noWebhookNamespaces) Library(context.Context, string) (bool, error) {
 	return false, nil
 }

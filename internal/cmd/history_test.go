@@ -5,14 +5,19 @@ package cmd
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -794,4 +799,66 @@ func TestCSVEscaping(t *testing.T) {
 			assert.Equal(t, tt.expected, result)
 		})
 	}
+}
+
+func TestHistoryJSONShowsIndexedRunError(t *testing.T) {
+	// Note: not parallel - manipulates os.Stdout
+	repo := persis.NewDAGRunRepository(filedagrun.NewStore(t.TempDir()), nil, persis.DAGRunRepositoryOptions{})
+	dag := &ir.DAG{Name: "sync", Steps: []ir.Step{{Name: "upload"}}}
+	day := time.Now().UTC().Truncate(24 * time.Hour).Add(-24 * time.Hour)
+
+	for i := range 10 {
+		runID := fmt.Sprintf("run-%02d", i)
+		attempt, err := repo.CreateAttempt(t.Context(), dag, day.Add(time.Duration(i)*time.Minute), runID, persis.DAGRunCreateAttemptOptions{})
+		require.NoError(t, err)
+		require.NoError(t, attempt.Open(t.Context()))
+
+		status := ir.InitialStatus(dag)
+		status.DAGRunID = runID
+		status.AttemptID = attempt.ID()
+		status.Status = ir.Failed
+		if i == 0 {
+			status.Error = "run-level failure"
+		} else {
+			status.Nodes[0].Status = ir.NodeFailed
+			status.Nodes[0].Error = "destination is full"
+		}
+		require.NoError(t, attempt.Write(t.Context(), status))
+		require.NoError(t, attempt.Close(t.Context()))
+	}
+
+	command := History()
+	require.NoError(t, command.Flags().Set("format", "json"))
+	ctx := &Context{
+		Context:     t.Context(),
+		Command:     command,
+		Persistence: Persistence{DAGRunRepository: repo},
+	}
+
+	out, err := os.Create(filepath.Join(t.TempDir(), "history.json"))
+	require.NoError(t, err)
+	defer func() { _ = out.Close() }()
+
+	oldStdout := os.Stdout
+	os.Stdout = out
+	defer func() { os.Stdout = oldStdout }()
+
+	require.NoError(t, runHistory(ctx, []string{"sync"}))
+
+	_, err = out.Seek(0, 0)
+	require.NoError(t, err)
+
+	var rows []struct {
+		DAGRunID string `json:"dagRunId"`
+		Error    string `json:"error"`
+	}
+	require.NoError(t, json.NewDecoder(out).Decode(&rows))
+	require.Len(t, rows, 10)
+
+	errorsByRun := make(map[string]string, len(rows))
+	for _, row := range rows {
+		errorsByRun[row.DAGRunID] = row.Error
+	}
+	assert.Equal(t, "run-level failure", errorsByRun["run-00"])
+	assert.Equal(t, "upload: destination is full", errorsByRun["run-09"])
 }

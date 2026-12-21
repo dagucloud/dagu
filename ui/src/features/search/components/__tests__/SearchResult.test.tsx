@@ -73,7 +73,7 @@ describe('SearchResult', () => {
     });
   });
 
-  it('links DAG results to the result project', () => {
+  it('links DAG results to the result namespace', () => {
     render(
       <MemoryRouter>
         <SearchResult
@@ -83,7 +83,7 @@ describe('SearchResult', () => {
             {
               fileName: 'build',
               name: 'build',
-              project: 'team-a',
+              namespace: 'team-a',
               matches: [
                 {
                   line: 'needle',
@@ -99,7 +99,7 @@ describe('SearchResult', () => {
     );
 
     const link = screen.getByRole('link', { name: /build/i });
-    expect(link.getAttribute('href')).toBe('/dags/build/spec?project=team-a');
+    expect(link.getAttribute('href')).toBe('/dags/build/spec?namespace=team-a');
   });
 
   // A page under a directory loads more matches by its full path.

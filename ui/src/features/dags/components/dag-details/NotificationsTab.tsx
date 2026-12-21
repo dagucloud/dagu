@@ -25,7 +25,7 @@ import {
 } from '../../../../api/v1/schema';
 import { useCanChangeNotificationChannels } from '../../../../contexts/AuthContext';
 import { useConfig } from '../../../../contexts/ConfigContext';
-import { useRequestProject } from '../../../../contexts/ProjectContext';
+import { useRequestNamespace } from '../../../../contexts/NamespaceContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
 import {
   DAGLocalTargetsSection,
@@ -49,7 +49,8 @@ import {
   testEventForTarget,
 } from './notifications/notificationDrafts';
 import { useNotificationSettings } from './notifications/useNotificationSettings';
-import { useProjectLabel } from '@/contexts/ProjectContext';
+import { useNamespaceLabel } from '@/contexts/NamespaceContext';
+import { NAMESPACE_PARAM } from '@/lib/namespace';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
@@ -199,12 +200,12 @@ function NotificationsTab({ fileName, onDirtyChange }: NotificationsTabProps) {
   const config = useConfig();
   const remoteNode = useRemoteNode();
   const canChangeChannels = useCanChangeNotificationChannels();
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   const query = useMemo(() => {
     const params = new URLSearchParams({ remoteNode });
-    if (project) params.set('project', project);
+    if (namespace) params.set(NAMESPACE_PARAM, namespace);
     return `?${params.toString()}`;
-  }, [project, remoteNode]);
+  }, [namespace, remoteNode]);
   const {
     draft,
     setDraft,
@@ -232,9 +233,9 @@ function NotificationsTab({ fileName, onDirtyChange }: NotificationsTabProps) {
   useEffect(() => {
     onDirtyChangeRef.current?.(hasUnsavedChanges);
   }, [hasUnsavedChanges]);
-  const projectLabel = useProjectLabel();
-  const localizedRouteSourceLabel = ts('{project} project rules', {
-    project: projectLabel,
+  const namespaceLabel = useNamespaceLabel();
+  const localizedRouteSourceLabel = ts('{namespace} namespace rules', {
+    namespace: namespaceLabel,
   });
   const [testingTargetId, setTestingTargetId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -586,7 +587,7 @@ function NotificationsTab({ fileName, onDirtyChange }: NotificationsTabProps) {
         >
           <I18nText
             text={
-              'Remove this workflow override and inherit the project notification rules?'
+              'Remove this workflow override and inherit the namespace notification rules?'
             }
           />
         </ConfirmDialog>

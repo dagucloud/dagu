@@ -47,10 +47,10 @@ import { Textarea } from '@/components/ui/textarea';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useCanManageProfiles, useIsAdmin } from '@/contexts/AuthContext';
 import {
-  useProjectLabel,
-  useProjectRole,
-  useRequestProject,
-} from '@/contexts/ProjectContext';
+  useNamespaceLabel,
+  useNamespaceRole,
+  useRequestNamespace,
+} from '@/contexts/NamespaceContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import dayjs from '@/lib/dayjs';
@@ -59,6 +59,7 @@ import { SecretRefsSection } from '@/pages/secrets';
 import {
   Globe2,
   KeyRound,
+  Copy,
   Loader2,
   MoreHorizontal,
   Pencil,
@@ -276,7 +277,7 @@ function targetFromGlobalDefaults(
   return {
     kind: 'global',
     name: '_defaults',
-    title: 'Project defaults',
+    title: 'Namespace defaults',
     description: defaults?.description,
     protected: true,
     entries: defaults?.entries || [],
@@ -297,18 +298,19 @@ export default function ProfilesPage(): React.ReactNode {
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
   const canManageProfiles = useCanManageProfiles();
   const canManageProtectedProfiles = useIsAdmin();
-  const projectRole = useProjectRole();
-  const projectLabel = useProjectLabel();
-  const project = useRequestProject();
-  // The defaults of a project other than the default one take its developer
+  const namespaceRole = useNamespaceRole();
+  const namespaceLabel = useNamespaceLabel();
+  const namespace = useRequestNamespace();
+  // The defaults of a namespace other than the default one take its developer
   // role; otherwise those of the server take an admin.
   const canManageDefaults =
-    projectRole !== undefined && project !== 'default'
-      ? roleAtLeast(projectRole, UserRole.developer)
+    namespaceRole !== undefined && namespace !== 'default'
+      ? roleAtLeast(namespaceRole, UserRole.developer)
       : canManageProtectedProfiles;
 
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [copyingProfile, setCopyingProfile] = useState(false);
   const [profileFormOpen, setProfileFormOpen] = useState(false);
   const [editingProfile, setEditingProfile] =
     useState<RuntimeProfileResponse | null>(null);
@@ -566,8 +568,8 @@ export default function ProfilesPage(): React.ReactNode {
         </h1>
         <p className="text-sm text-muted-foreground">
           <I18nText
-            text="Manage the environment profiles and secret references that runs in the {project} project use."
-            values={{ project: projectLabel }}
+            text="Manage the environment profiles and secret references that runs in the {namespace} namespace use."
+            values={{ namespace: namespaceLabel }}
           />
         </p>
       </div>
@@ -696,7 +698,7 @@ export default function ProfilesPage(): React.ReactNode {
                       </TableCell>
                       <TableCell>
                         <Badge variant="outline">
-                          <I18nText text={'Project'} />
+                          <I18nText text={'Namespace'} />
                         </Badge>
                       </TableCell>
                       <TableCell>
@@ -739,7 +741,7 @@ export default function ProfilesPage(): React.ReactNode {
                       </TableCell>
                       <TableCell>
                         <Badge variant="outline">
-                          <I18nText text={'Project'} />
+                          <I18nText text={'Namespace'} />
                         </Badge>
                       </TableCell>
                       <TableCell>
@@ -928,6 +930,16 @@ export default function ProfilesPage(): React.ReactNode {
                                   <I18nText text={'Edit'} />
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
+                                  onClick={() => {
+                                    setEditingProfile(profile);
+                                    setCopyingProfile(true);
+                                    setProfileFormOpen(true);
+                                  }}
+                                >
+                                  <Copy className="mr-2 h-4 w-4" />
+                                  <I18nText text={'Copy profile'} />
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
                                   onClick={() => toggleStatus(profile)}
                                 >
                                   <Power className="mr-2 h-4 w-4" />
@@ -972,16 +984,19 @@ export default function ProfilesPage(): React.ReactNode {
       <ProfileFormDialog
         open={profileFormOpen}
         profile={editingProfile}
+        copying={copyingProfile}
         remoteNode={remoteNode}
         canSetProtected={canManageProtectedProfiles}
         onClose={() => {
           setProfileFormOpen(false);
+          setCopyingProfile(false);
           setEditingProfile(null);
         }}
         onSaved={(message) => {
           setSuccess(message);
           setError(null);
           setProfileFormOpen(false);
+          setCopyingProfile(false);
           setEditingProfile(null);
           reload();
         }}
@@ -1217,6 +1232,7 @@ function ProfileEntriesCell({
 function ProfileFormDialog({
   open,
   profile,
+  copying,
   remoteNode,
   canSetProtected,
   onClose,
@@ -1224,13 +1240,14 @@ function ProfileFormDialog({
 }: {
   open: boolean;
   profile: RuntimeProfileResponse | null;
+  copying: boolean;
   remoteNode: string;
   canSetProtected: boolean;
   onClose: () => void;
   onSaved: (message: string) => void;
 }): React.ReactElement {
   const client = useClient();
-  const isEditing = !!profile;
+  const isEditing = !!profile && !copying;
   const [form, setForm] = useState<ProfileFormState>(() =>
     initialProfileForm()
   );
@@ -1243,9 +1260,10 @@ function ProfileFormDialog({
       setError(null);
       return;
     }
-    setForm(profile ? formFromProfile(profile) : initialProfileForm());
+    const initial = profile ? formFromProfile(profile) : initialProfileForm();
+    setForm(copying ? { ...initial, name: '' } : initial);
     setError(null);
-  }, [open, profile]);
+  }, [open, profile, copying]);
 
   async function handleSubmit(event: React.FormEvent): Promise<void> {
     event.preventDefault();
@@ -1275,6 +1293,34 @@ function ProfileFormDialog({
           throw new Error(apiError.message || 'Failed to update profile');
         }
         onSaved(`${profile.name} updated`);
+      } else if (copying && profile) {
+        const {
+          data,
+          error: apiError,
+          response,
+        } = await client.POST('/profiles/{profileName}/copies', {
+          params: {
+            path: { profileName: profile.name },
+            query: { remoteNode },
+          },
+          body: {
+            name: form.name.trim(),
+            description: form.description,
+            protected: form.protected,
+          },
+        });
+        if (
+          remoteNode !== 'local' &&
+          [404, 405, 501].includes(response.status)
+        ) {
+          throw new Error(
+            'The selected node may not support profile copying, or the source profile no longer exists.'
+          );
+        }
+        if (!data || response.status !== 201) {
+          throw new Error(apiError?.message || 'Failed to copy profile');
+        }
+        onSaved(`${data.name} created`);
       } else {
         const { error: apiError } = await client.POST('/profiles', {
           params: { query: { remoteNode } },
@@ -1302,16 +1348,24 @@ function ProfileFormDialog({
         <form onSubmit={(event) => void handleSubmit(event)}>
           <DialogHeader>
             <DialogTitle>
-              {isEditing ? (
+              {copying ? (
+                <I18nText text={'Copy profile'} />
+              ) : isEditing ? (
                 <I18nText text={'Edit profile'} />
               ) : (
                 <I18nText text={'Add profile'} />
               )}
             </DialogTitle>
-            <DialogDescription className="sr-only">
-              <I18nText
-                text={'Configure runtime profile metadata and protection.'}
-              />
+            <DialogDescription className={copying ? undefined : 'sr-only'}>
+              {copying ? (
+                <I18nText
+                  text={'Add your secrets to the new profile after copying.'}
+                />
+              ) : (
+                <I18nText
+                  text={'Configure runtime profile metadata and protection.'}
+                />
+              )}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
@@ -1358,7 +1412,11 @@ function ProfileFormDialog({
               <Checkbox
                 id="profile-protected"
                 checked={form.protected}
-                disabled={isSaving || !canSetProtected}
+                disabled={
+                  isSaving ||
+                  !canSetProtected ||
+                  (copying && !!profile?.protected)
+                }
                 onCheckedChange={(checked) =>
                   setForm((prev) => ({ ...prev, protected: checked === true }))
                 }

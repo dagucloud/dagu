@@ -252,7 +252,7 @@ admins:
 | `bound_hosts` | Hosts added beyond the services' presets that may receive the token. Required for `oauth2` |
 | `resource` | MCP connections: the canonical server URL (RFC 8707) |
 | `allow_token_export` | Admin opt-in for the `connection` secret provider. Off by default |
-| `holder` | Who keeps the tokens: `local`, this server. `cloud` is reserved for a connection Dagu Cloud keeps, which this server reads but does not change. The app's `kind` says who owns the client; `holder` says who keeps the tokens |
+| `holder` | Who keeps the tokens: `local`, this server. `cloud`, a connection Dagu Cloud keeps, which this server reads but does not change ([RFC 034](034-cloud-held-connections.md)); only `github` uses it so far ([RFC 037](037-github-connections.md)). The app's `kind` says who owns the client; `holder` says who keeps the tokens |
 
 The token state record (`<data_dir>/connection-tokens/`) is written only by
 the `connection` package: the connect flow and the token broker.
@@ -345,7 +345,7 @@ no other workspace.
 
 This follows Spec 102: a project owns its connections as it owns its
 secrets, and the notification connection is server-wide infrastructure, as
-notification settings are (`specs/102-projects.md:408`).
+notification settings are (`specs/102-namespaces.md:408`).
 
 ### Providers and services
 
@@ -696,7 +696,7 @@ many runs then fail on it.
 The notification connection belongs to no project, so its events go
 through the global routes. From v3.0 they go through the default project's
 routes, where RFC 003 moves the global routes
-(`specs/102-projects.md:885`). Email cannot report this connection's own
+(`specs/102-namespaces.md:885`). Email cannot report this connection's own
 failure, so the message reaches only the routes' other channels, such as
 chat. The navigation badge and the notification settings page also show
 its status.
@@ -981,7 +981,7 @@ Dagu Cloud's part has two layers. This RFC reserves room for both.
 | Layer | Client owned by | Tokens kept by | In this RFC |
 | --- | --- | --- | --- |
 | Hosted app | Dagu | Each server | Reserved: app `kind: hosted` |
-| Cloud-held connection | The user or Dagu | Dagu Cloud | Reserved: connection `holder: cloud` |
+| Cloud-held connection | The user or Dagu | Dagu Cloud | Specified by [RFC 034](034-cloud-held-connections.md), and for GitHub by [RFC 037](037-github-connections.md): connection `holder: cloud` |
 
 **Cloud-held connections** suit a team that runs several servers. Today each
 server connects on its own, so a team with five servers consents five times,
@@ -1643,9 +1643,9 @@ All:
 
 ## Future enhancements
 
-- **Cloud-held connections and a Dagu-hosted OAuth app,** as [Dagu
-  Cloud](#dagu-cloud) describes. Both need their own RFC, and cloud-held
-  connections amend RFC 002.
+- **A Dagu-hosted OAuth app,** as [Dagu Cloud](#dagu-cloud) describes. It
+  needs its own RFC. Cloud-held connections are specified by [RFC
+  034](034-cloud-held-connections.md).
 - **Personal connections,** with a run-as-user model.
 - **Sharing a connection across projects,** by reference, with a project
   list that admins keep, if separate consents prove costly. It adds to

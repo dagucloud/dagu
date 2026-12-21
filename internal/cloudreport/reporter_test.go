@@ -25,7 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -68,7 +68,7 @@ func TestReportPayload(t *testing.T) {
 	assert.Equal(t, "Bearer hb-secret", report.header.Get("Authorization"))
 	assert.Equal(t, "dagu-oss/"+config.Version, report.header.Get("User-Agent"))
 	assert.JSONEq(t, fmt.Sprintf(`{
-		"protocol": 3,
+		"protocol": 4,
 		"license_id": "lic-1",
 		"server_id": "srv-1",
 		"level": "runs",
@@ -342,7 +342,7 @@ func TestReportCarriesQueuesAtRuns(t *testing.T) {
 			queues := &fakeQueueStore{queues: []queue.Summary{etlQueue}}
 			r := newReporter(console.credentials, nil, fixedLevel(tc.level))
 			r.queues = Queues{Store: queues}
-			r.projects = listedProjects()
+			r.namespaces = listedNamespaces()
 			clock := startReporter(t.Context(), t, r, noJitter)
 
 			clock.wait()
@@ -370,7 +370,7 @@ func TestReportLeavesQueuesOutWhenRunsInProgressAreUnread(t *testing.T) {
 	console := newFakeConsole(t)
 	r := newReporter(console.credentials, nil, fixedLevel(config.ReportRuns))
 	r.queues = Queues{Store: &fakeQueueStore{queues: []queue.Summary{etlQueue}}}
-	r.projects = listedProjects(Project{ID: "id-default", Name: project.DefaultName, Procs: failingProcs{}})
+	r.namespaces = listedNamespaces(Namespace{ID: "id-default", Name: namespace.DefaultName, Procs: failingProcs{}})
 	clock := startReporter(t.Context(), t, r, noJitter)
 
 	clock.wait()
@@ -391,7 +391,7 @@ func TestReportReadsQueuesAtMostEveryMinute(t *testing.T) {
 	queues := &fakeQueueStore{queues: []queue.Summary{etlQueue}}
 	r := newReporter(nil, nil, fixedLevel(config.ReportRuns))
 	r.queues = Queues{Store: queues}
-	r.projects = listedProjects()
+	r.namespaces = listedNamespaces()
 
 	_, first := r.readQueues(t.Context(), testClockStart)
 	r.readQueues(t.Context(), testClockStart.Add(queuesEvery/2))
@@ -768,10 +768,10 @@ func startReporterSpawning(
 	if r.events != nil {
 		r.events.now = clock.now
 		r.events.spawn = spawn
-		// As Start does, reports list the projects whose events the feed
+		// As Start does, reports list the namespaces whose events the feed
 		// reads.
-		if r.projects == nil {
-			r.projects = r.events.projects
+		if r.namespaces == nil {
+			r.namespaces = r.events.namespaces
 		}
 	}
 	r.start(ctx)

@@ -12,9 +12,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
-	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
+	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -52,7 +52,7 @@ func newOIDCWorkspaceSyncConfig() *config.Config {
 	}}
 }
 
-func TestOIDCProjectAccessSyncEnabled(t *testing.T) {
+func TestOIDCNamespaceAccessSyncEnabled(t *testing.T) {
 	t.Parallel()
 
 	configuredPolicy := newOIDCWorkspaceSyncConfig()
@@ -88,18 +88,18 @@ func TestOIDCProjectAccessSyncEnabled(t *testing.T) {
 			t.Parallel()
 			a := &API{config: tt.config, licenseManager: tt.licenseManager}
 			mapping := a.currentOIDCMapping()
-			assert.Equal(t, tt.want, a.oidcProjectAccessSync(mapping))
+			assert.Equal(t, tt.want, a.oidcNamespaceAccessSync(mapping))
 		})
 	}
 }
 
-func TestListUsersReportsOIDCProjectAccessSyncState(t *testing.T) {
+func TestListUsersReportsOIDCNamespaceAccessSyncState(t *testing.T) {
 	t.Parallel()
 
 	a := &API{
-		config:        newOIDCWorkspaceSyncConfig(),
-		authService:   listUsersAuthService{},
-		projectAccess: projectaccess.New(projectregistry.New(t.TempDir())),
+		config:          newOIDCWorkspaceSyncConfig(),
+		authService:     listUsersAuthService{},
+		namespaceAccess: namespaceaccess.New(namespaceregistry.New(t.TempDir())),
 	}
 	ctx := auth.WithUser(context.Background(), &auth.User{Role: auth.RoleAdmin})
 
@@ -107,10 +107,10 @@ func TestListUsersReportsOIDCProjectAccessSyncState(t *testing.T) {
 	require.NoError(t, err)
 	response, ok := result.(generatedapi.ListUsers200JSONResponse)
 	require.True(t, ok)
-	require.NotNil(t, response.OidcProjectAccessSyncEnabled)
-	assert.True(t, *response.OidcProjectAccessSyncEnabled)
+	require.NotNil(t, response.OidcNamespaceAccessSyncEnabled)
+	assert.True(t, *response.OidcNamespaceAccessSyncEnabled)
 	assert.Equal(t, []generatedapi.UserAuthProvider{generatedapi.UserAuthProviderOidc}, response.ManagedRoleProviders)
-	assert.Equal(t, []generatedapi.UserAuthProvider{generatedapi.UserAuthProviderOidc}, response.ManagedProjectAccessProviders)
+	assert.Equal(t, []generatedapi.UserAuthProvider{generatedapi.UserAuthProviderOidc}, response.ManagedNamespaceAccessProviders)
 }
 
 func TestListUsersReportsCurrentOIDCPolicy(t *testing.T) {
@@ -119,9 +119,9 @@ func TestListUsersReportsCurrentOIDCPolicy(t *testing.T) {
 	cfg := newOIDCWorkspaceSyncConfig()
 	cfg.Server.Auth.OIDC.RoleMapping.DefaultWorkspaceAccess = config.OIDCDefaultWorkspaceAccessAll
 	a := &API{
-		config:        cfg,
-		authService:   listUsersAuthService{},
-		projectAccess: projectaccess.New(projectregistry.New(t.TempDir())),
+		config:          cfg,
+		authService:     listUsersAuthService{},
+		namespaceAccess: namespaceaccess.New(namespaceregistry.New(t.TempDir())),
 		oidcRoleMapping: func() config.OIDCRoleMapping {
 			return config.OIDCRoleMapping{
 				DefaultWorkspaceAccess: config.OIDCDefaultWorkspaceAccessNone,
@@ -134,10 +134,10 @@ func TestListUsersReportsCurrentOIDCPolicy(t *testing.T) {
 	require.NoError(t, err)
 	response, ok := result.(generatedapi.ListUsers200JSONResponse)
 	require.True(t, ok)
-	require.NotNil(t, response.OidcProjectAccessSyncEnabled)
-	assert.True(t, *response.OidcProjectAccessSyncEnabled)
+	require.NotNil(t, response.OidcNamespaceAccessSyncEnabled)
+	assert.True(t, *response.OidcNamespaceAccessSyncEnabled)
 	assert.Equal(t, []generatedapi.UserAuthProvider{generatedapi.UserAuthProviderOidc}, response.ManagedRoleProviders)
-	assert.Equal(t, []generatedapi.UserAuthProvider{generatedapi.UserAuthProviderOidc}, response.ManagedProjectAccessProviders)
+	assert.Equal(t, []generatedapi.UserAuthProvider{generatedapi.UserAuthProviderOidc}, response.ManagedNamespaceAccessProviders)
 }
 
 func TestListUsersReportsOIDCRoleOnlySyncAsManaged(t *testing.T) {
@@ -181,9 +181,9 @@ func TestListUsersReportsOIDCRoleOnlySyncAsManaged(t *testing.T) {
 			mapping.DefaultWorkspaceAccess = config.OIDCDefaultWorkspaceAccessAll
 			tt.configure(mapping)
 			a := &API{
-				config:        cfg,
-				authService:   listUsersAuthService{},
-				projectAccess: projectaccess.New(projectregistry.New(t.TempDir())),
+				config:          cfg,
+				authService:     listUsersAuthService{},
+				namespaceAccess: namespaceaccess.New(namespaceregistry.New(t.TempDir())),
 			}
 			ctx := auth.WithUser(context.Background(), &auth.User{Role: auth.RoleAdmin})
 
@@ -191,10 +191,10 @@ func TestListUsersReportsOIDCRoleOnlySyncAsManaged(t *testing.T) {
 			require.NoError(t, err)
 			response, ok := result.(generatedapi.ListUsers200JSONResponse)
 			require.True(t, ok)
-			require.NotNil(t, response.OidcProjectAccessSyncEnabled)
-			assert.False(t, *response.OidcProjectAccessSyncEnabled)
+			require.NotNil(t, response.OidcNamespaceAccessSyncEnabled)
+			assert.False(t, *response.OidcNamespaceAccessSyncEnabled)
 			assert.Equal(t, tt.want, response.ManagedRoleProviders)
-			assert.Empty(t, response.ManagedProjectAccessProviders)
+			assert.Empty(t, response.ManagedNamespaceAccessProviders)
 		})
 	}
 }

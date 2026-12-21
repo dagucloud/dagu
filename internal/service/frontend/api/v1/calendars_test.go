@@ -41,7 +41,7 @@ func newCalendarAPI(t *testing.T, helper test.Helper, opts ...localapi.APIOption
 		helper.ServiceRegistry,
 		nil,
 		nil,
-		append([]localapi.APIOption{localapi.WithCalendarStore(store), localapi.WithProjectsForTest(t)}, opts...)...,
+		append([]localapi.APIOption{localapi.WithCalendarStore(store), localapi.WithNamespacesForTest(t)}, opts...)...,
 	)
 }
 
@@ -153,8 +153,8 @@ func TestCalendarUsage(t *testing.T) {
 	details := getCalendar(t, admin, apiImpl, "ops")
 	assert.Equal(t, []string{"broken", "wrapper"}, details.IncludedBy)
 	assert.Equal(t, []api.CalendarUser{
-		{FileName: "direct", Name: "direct", Project: new("default")},
-		{FileName: "nested", Name: "nested", Project: new("default"), Via: new("wrapper")},
+		{FileName: "direct", Name: "direct", Namespace: new("default")},
+		{FileName: "nested", Name: "nested", Namespace: new("default"), Via: new("wrapper")},
 	}, details.UsedBy)
 
 	resp, err := apiImpl.ListCalendars(admin, api.ListCalendarsRequestObject{
@@ -170,7 +170,7 @@ func TestCalendarUsage(t *testing.T) {
 
 	_, err = apiImpl.DeleteCalendar(admin, api.DeleteCalendarRequestObject{Name: "ops"})
 	requireAPIErrorStatus(t, err, http.StatusConflict)
-	assert.ErrorContains(t, err, `calendar "ops" is in use: included by calendar broken, wrapper; used by DAG direct (project default), nested (project default)`)
+	assert.ErrorContains(t, err, `calendar "ops" is in use: included by calendar broken, wrapper; used by DAG direct (namespace default), nested (namespace default)`)
 
 	_, err = apiImpl.DeleteCalendar(admin, api.DeleteCalendarRequestObject{Name: "spare"})
 	require.NoError(t, err)
@@ -197,28 +197,28 @@ func TestCalendarUsageIncludesSearchPaths(t *testing.T) {
 	store, err := filecalendar.New(calendarsDir)
 	require.NoError(t, err)
 	apiImpl := localapi.New(repo, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil,
-		localapi.WithCalendarStore(store), localapi.WithProjectsForTest(t))
+		localapi.WithCalendarStore(store), localapi.WithNamespacesForTest(t))
 
 	_, err = apiImpl.DeleteCalendar(context.Background(), api.DeleteCalendarRequestObject{Name: "ops"})
 	requireAPIErrorStatus(t, err, http.StatusConflict)
 	assert.ErrorContains(t, err, "used by DAG alt-dag")
 }
 
-// Calendars are server-wide: a DAG of any project
+// Calendars are server-wide: a DAG of any namespace
 // that uses one keeps it from being deleted, and a caller sees by name only
-// the DAGs of the projects it has a role in (Spec 102 "Server-Wide and
-// Project State").
-func TestCalendarUsageAcrossProjects(t *testing.T) {
+// the DAGs of the namespaces it has a role in (Spec 102 "Server-Wide and
+// Namespace State").
+func TestCalendarUsageAcrossNamespaces(t *testing.T) {
 	t.Parallel()
-	server, adminToken := setupProjectDAGsServer(t)
+	server, adminToken := setupNamespaceDAGsServer(t)
 	require.NoError(t, os.MkdirAll(server.Config.Paths.CalendarsDir, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(server.Config.Paths.CalendarsDir, "ops.yaml"), []byte("holidays: []\n"), 0o600))
-	infra, err := server.Config.ProjectPaths("infra")
+	infra, err := server.Config.NamespacePaths("infra")
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(infra.DAGsDir, "nightly.yaml"),
-		[]byte("calendar: ops\nschedule: \"0 9 * * *\"\n"+projectTestDAG), 0o600))
-	paymentsViewer := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("payments-viewer",
-		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
+		[]byte("calendar: ops\nschedule: \"0 9 * * *\"\n"+namespaceTestDAG), 0o600))
+	paymentsViewer := createAPIKey(t, server, adminToken, newNamespaceAPIKeyRequest("payments-viewer",
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer}))
 
 	usedBy := func(token string) []api.CalendarUser {
 		var details api.GetCalendar200JSONResponse
@@ -226,7 +226,7 @@ func TestCalendarUsageAcrossProjects(t *testing.T) {
 			ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &details)
 		return details.UsedBy
 	}
-	assert.Equal(t, []api.CalendarUser{{FileName: "nightly", Name: "nightly", Project: new("infra")}}, usedBy(adminToken))
+	assert.Equal(t, []api.CalendarUser{{FileName: "nightly", Name: "nightly", Namespace: new("infra")}}, usedBy(adminToken))
 	assert.Empty(t, usedBy(paymentsViewer.Key))
 
 	var list api.ListCalendars200JSONResponse
@@ -241,9 +241,9 @@ func TestCalendarUsageAcrossProjects(t *testing.T) {
 
 	resp := server.Client().Delete("/api/v1/calendars/ops").WithBearerToken(adminToken).Send(t)
 	require.Equal(t, http.StatusConflict, resp.Response.StatusCode())
-	assert.Equal(t, `calendar "ops" is in use: used by DAG nightly (project infra)`, errorMessage(t, resp))
+	assert.Equal(t, `calendar "ops" is in use: used by DAG nightly (namespace infra)`, errorMessage(t, resp))
 
-	// A missing project, whose DAG directory is gone, has no DAG to use the
+	// A missing namespace, whose DAG directory is gone, has no DAG to use the
 	// calendar.
 	require.NoError(t, os.RemoveAll(infra.DAGsDir))
 	assert.Empty(t, usedBy(adminToken))

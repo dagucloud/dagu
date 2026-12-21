@@ -401,7 +401,7 @@ func parseEntry(line []byte) (*audit.Entry, bool) {
 		return nil, false
 	}
 	var entry audit.Entry
-	if json.Unmarshal(line, &entry) != nil || entry.ID == "" || entry.Timestamp.IsZero() {
+	if decodeEntry(line, &entry) != nil || entry.ID == "" || entry.Timestamp.IsZero() {
 		return nil, false
 	}
 	return &entry, true

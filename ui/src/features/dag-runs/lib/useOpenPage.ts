@@ -4,8 +4,8 @@
 import { useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useRequestProject } from '@/contexts/ProjectContext';
-import { PROJECT_PARAM, projectLink } from '@/lib/project';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
+import { linkedNamespace, namespaceLink } from '@/lib/namespace';
 
 type ClickModifiers = { ctrlKey?: boolean; metaKey?: boolean };
 
@@ -16,15 +16,16 @@ type ClickModifiers = { ctrlKey?: boolean; metaKey?: boolean };
 export function useOpenPage(): (to: string, event?: ClickModifiers) => void {
   const navigate = useNavigate();
   const config = useConfig();
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   return useCallback(
     (to, event) => {
       if (event?.ctrlKey || event?.metaKey) {
-        // A new tab selects the project of the link, not the one kept last:
-        // the project the link names, else the page's.
-        const named = new URLSearchParams(to.split('?')[1]).has(PROJECT_PARAM);
+        // A new tab selects the namespace of the link, not the one kept last:
+        // the namespace the link names, else the page's.
+        const named =
+          linkedNamespace(new URLSearchParams(to.split('?')[1])) !== null;
         window.open(
-          `${config.basePath || ''}${named ? to : projectLink(to, project)}`,
+          `${config.basePath || ''}${named ? to : namespaceLink(to, namespace)}`,
           '_blank',
           'noopener'
         );
@@ -32,6 +33,6 @@ export function useOpenPage(): (to: string, event?: ClickModifiers) => void {
       }
       navigate(to);
     },
-    [config, navigate, project]
+    [config, navigate, namespace]
   );
 }

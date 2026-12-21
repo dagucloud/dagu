@@ -51,6 +51,10 @@ var (
 
 const suspendedQueueDropReason = "dag schedule suspended before dispatch"
 
+// disabledQueueDropReason is the error of a queued run aborted because its DAG
+// set disabled: true before the run started.
+const disabledQueueDropReason = "dag disabled before dispatch"
+
 // BackoffConfig holds configuration for exponential backoff retry logic.
 type BackoffConfig struct {
 	InitialInterval    time.Duration
@@ -114,12 +118,13 @@ type QueueProcessor struct {
 	dagRunLeaseStore       dispatch.DAGRunLeaseStore
 	dispatchTaskStore      dispatch.DispatchTaskStore
 	dispatchAdmissionStore dispatch.DispatchAdmissionStore
-	dispatchScope          dispatch.ProjectScope // Project whose queues it serves
+	dispatchScope          dispatch.NamespaceScope // Namespace whose queues it serves
 	workerHeartbeatStore   dispatch.WorkerHeartbeatStore
 	workerStaleAfter       time.Duration
 	dagExecutor            *DAGExecutor
 	isSuspended            IsSuspendedFunc
 	isPaused               IsPausedFunc
+	isDisabled             IsDisabledFunc
 	queues                 sync.Map // map[string]*queue
 	wakeUpCh               chan struct{}
 	runEndCh               chan struct{} // wakes a pass the minimum interval does not hold back
@@ -141,7 +146,7 @@ type QueueProcessor struct {
 	// queues defined in config.yaml, so this processor leaves them alone.
 	sharedElsewhere bool
 	// server, set on the supervisor's processor, admits the runs of every
-	// project to the queues defined in config.yaml.
+	// namespace to the queues defined in config.yaml.
 	server *serverAdmission
 }
 
@@ -189,8 +194,8 @@ type queueScanGeneration struct {
 	queueRevision int64
 	workers       workerEligibilityGeneration
 	capacity      queueCapacityGeneration
-	// units counts the project units started, so the supervisor scans
-	// again for the runs of a project whose unit just started.
+	// units counts the namespace units started, so the supervisor scans
+	// again for the runs of a namespace whose unit just started.
 	units uint64
 }
 
@@ -387,6 +392,14 @@ func dispatchAdmissionStoreFromTaskStore(store dispatch.DispatchTaskStore) dispa
 func WithIsPaused(isPaused IsPausedFunc) QueueProcessorOption {
 	return func(p *QueueProcessor) {
 		p.isPaused = isPaused
+	}
+}
+
+// WithIsDisabled sets the checker of a disabled DAG, whose queued runs are
+// aborted instead of started.
+func WithIsDisabled(isDisabled IsDisabledFunc) QueueProcessorOption {
+	return func(p *QueueProcessor) {
+		p.isDisabled = isDisabled
 	}
 }
 
@@ -688,6 +701,7 @@ func (p *QueueProcessor) newQueueDispatcher() *queueDispatcher {
 		dagExecutor:            p.dagExecutor,
 		isSuspended:            p.isSuspended,
 		isPaused:               p.isPaused,
+		isDisabled:             p.isDisabled,
 		backoffConfig:          p.backoffConfig,
 		leaseStaleThreshold:    p.leaseStaleThreshold,
 		isClosed:               p.isClosed,
@@ -978,8 +992,8 @@ func (p *QueueProcessor) awaitMinInterval(ctx context.Context, minInterval time.
 	}
 }
 
-// ownQueueLister lists a project's own queues, leaving out those every
-// project shares.
+// ownQueueLister lists a namespace's own queues, leaving out those every
+// namespace shares.
 type ownQueueLister interface {
 	OwnQueueList(ctx context.Context) ([]string, error)
 }

@@ -31,7 +31,7 @@ import { Switch } from '@/components/ui/switch';
 import Title from '@/components/ui/title';
 import { useSimpleToast } from '@/components/ui/simple-toast';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { useProjectLabel } from '@/contexts/ProjectContext';
+import { useNamespaceLabel } from '@/contexts/NamespaceContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { IncidentPolicyScope, IncidentProviderType } from '@/api/v1/schema';
 import { IncidentPolicyEditor } from '@/features/incidents/IncidentPolicyEditor';
@@ -117,7 +117,7 @@ export default function IncidentsPage(): ReactElement {
           {
             to: '/incident-policies',
             label: 'Routing',
-            description: 'Choose where incidents of the selected project go.',
+            description: 'Choose where incidents of the selected namespace go.',
           },
         ]}
       />
@@ -176,7 +176,7 @@ function ProvidersHeader({ onAdd }: { onAdd: () => void }): ReactElement {
           <p className="text-sm text-muted-foreground">
             <I18nText
               text={
-                'Connections are configured once, then selected by project or workflow incident routing.'
+                'Connections are configured once, then selected by namespace or workflow incident routing.'
               }
             />
           </p>
@@ -623,7 +623,7 @@ function PoliciesHeader({
             <I18nText text={'Incident Routing'} />
           </h1>
           <p className="text-sm text-muted-foreground">
-            <I18nText text={'Effective order is workflow, then project.'} />
+            <I18nText text={'Effective order is workflow, then namespace.'} />
           </p>
         </div>
         <Button size="sm" onClick={onSave} disabled={saving}>
@@ -646,7 +646,7 @@ export function IncidentPoliciesPage(): ReactElement {
   const client = useClient();
   const { showToast } = useSimpleToast();
   const { ts } = useI18n();
-  const projectLabel = useProjectLabel();
+  const namespaceLabel = useNamespaceLabel();
   const [draft, setDraft] = useState<DraftIncidentPolicySet>(() =>
     policySetDraftFromAPI(undefined, IncidentPolicyScope.global)
   );
@@ -671,7 +671,7 @@ export function IncidentPoliciesPage(): ReactElement {
     isLoading: policiesLoading,
     mutate: mutatePolicies,
   } = useQuery(
-    '/incident-policies/project',
+    '/incident-policies/namespace',
     { params: { query: { remoteNode } } },
     {
       revalidateOnFocus: false,
@@ -702,7 +702,7 @@ export function IncidentPoliciesPage(): ReactElement {
     setSaving(true);
     setError(null);
     try {
-      const response = await client.PUT('/incident-policies/project', {
+      const response = await client.PUT('/incident-policies/namespace', {
         params: { query: { remoteNode } },
         body: policySetInput(draft),
       });
@@ -756,7 +756,9 @@ export function IncidentPoliciesPage(): ReactElement {
         draft={draft}
         providers={providers}
         allowInherit={false}
-        inheritTitle={ts('{project} project', { project: projectLabel })}
+        inheritTitle={ts('{namespace} namespace', {
+          namespace: namespaceLabel,
+        })}
         inheritDescription={'Default routing for DAGs without a DAG override.'}
         onChange={setDraft}
       />

@@ -5,12 +5,12 @@ import { useContext } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { APIKeyAllowedSurfaces, components, UserRole } from '@/api/v1/schema';
 import {
-  hasProjectAccess,
-  ProjectAccessEditor,
-  projectAccessOf,
-  projectAccessPayload,
-  type ProjectAccess,
-} from '@/components/project/ProjectAccessEditor';
+  hasNamespaceAccess,
+  NamespaceAccessEditor,
+  namespaceAccessOf,
+  namespaceAccessPayload,
+  type NamespaceAccess,
+} from '@/components/namespace/NamespaceAccessEditor';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
@@ -24,7 +24,7 @@ import { Label } from '@/components/ui/label';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useIsAdmin } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useProjects } from '@/contexts/ProjectContext';
+import { useNamespaces } from '@/contexts/NamespaceContext';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -33,17 +33,17 @@ import {
   buildMCPSetupPrompt,
 } from '@/features/mcp-clients/mcpSetupPrompt';
 
-type ProjectGrant = components['schemas']['ProjectGrant'];
+type NamespaceGrant = components['schemas']['NamespaceGrant'];
 
 /** Access as the API returns it for a key or a service account. */
 type SavedAccess = {
   role?: UserRole;
-  projectGrants?: ProjectGrant[];
+  namespaceGrants?: NamespaceGrant[];
 };
 
-/** The access a form edits: a server-wide role and a role per project. */
+/** The access a form edits: a server-wide role and a role per namespace. */
 export type AccessDraft = {
-  projectAccess: ProjectAccess;
+  namespaceAccess: NamespaceAccess;
 };
 
 export const DEFAULT_SURFACES: APIKeyAllowedSurfaces[] = [
@@ -53,7 +53,7 @@ export const DEFAULT_SURFACES: APIKeyAllowedSurfaces[] = [
 
 /**
  * The draft of saved access, or of new access. A manager who is not an admin
- * gives roles only in the projects they manage, and no server-wide role, as
+ * gives roles only in the namespaces they manage, and no server-wide role, as
  * the server allows.
  */
 export function accessDraftOf(
@@ -61,10 +61,12 @@ export function accessDraftOf(
   isAdmin: boolean
 ): AccessDraft {
   if (saved) {
-    return { projectAccess: projectAccessOf(saved.role, saved.projectGrants) };
+    return {
+      namespaceAccess: namespaceAccessOf(saved.role, saved.namespaceGrants),
+    };
   }
   return {
-    projectAccess: { role: isAdmin ? UserRole.viewer : null, grants: [] },
+    namespaceAccess: { role: isAdmin ? UserRole.viewer : null, grants: [] },
   };
 }
 
@@ -73,7 +75,7 @@ export function accessDraftOf(
  * leaves out what the edit left as saved.
  */
 export function accessPayload(draft: AccessDraft, saved?: SavedAccess) {
-  return projectAccessPayload(draft.projectAccess, saved);
+  return namespaceAccessPayload(draft.namespaceAccess, saved);
 }
 
 /** Why the draft cannot be sent, or null when it can. */
@@ -84,10 +86,12 @@ export function accessError(
 ): string | null {
   // An edit that leaves access as saved sends none, so needs no check.
   const changed = Object.keys(accessPayload(draft, saved)).length > 0;
-  return changed && !hasProjectAccess(draft.projectAccess) ? needRole : null;
+  return changed && !hasNamespaceAccess(draft.namespaceAccess)
+    ? needRole
+    : null;
 }
 
-/** Edits a server-wide role and a role per project. */
+/** Edits a server-wide role and a role per namespace. */
 export function AccessFields({
   value,
   onChange,
@@ -95,17 +99,19 @@ export function AccessFields({
   value: AccessDraft;
   onChange: (next: AccessDraft) => void;
 }) {
-  const projects = useProjects();
+  const namespaces = useNamespaces();
   const isAdmin = useIsAdmin();
   const grantable = isAdmin
-    ? projects.projects
-    : projects.projects.filter((project) => project.role === UserRole.manager);
+    ? namespaces.namespaces
+    : namespaces.namespaces.filter(
+        (namespace) => namespace.role === UserRole.manager
+      );
 
   return (
-    <ProjectAccessEditor
-      value={value.projectAccess}
-      onChange={(projectAccess) => onChange({ ...value, projectAccess })}
-      projects={grantable}
+    <NamespaceAccessEditor
+      value={value.namespaceAccess}
+      onChange={(namespaceAccess) => onChange({ ...value, namespaceAccess })}
+      namespaces={grantable}
       roleDisabled={!isAdmin}
     />
   );

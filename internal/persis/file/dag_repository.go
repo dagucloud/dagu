@@ -10,9 +10,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
@@ -64,23 +64,23 @@ func WithDAGSkipDirectoryCreation(skip bool) DAGRepositoryOption {
 }
 
 // NewDAGRepository opens the DAG files of paths.dags_dir with their state in
-// the directories the paths settings name, as v2 lays them out. Project
-// stores open their DAGs with NewProjectStores.
+// the directories the paths settings name, as v2 lays them out. Namespace
+// stores open their DAGs with NewNamespaceStores.
 func NewDAGRepository(cfg *config.Config, opts ...DAGRepositoryOption) (*persis.DAGRepository, error) {
 	return newDAGRepository(cfg, dagSource{
-		paths:      v2ProjectPaths(cfg.Paths),
+		paths:      v2NamespacePaths(cfg.Paths),
 		baseConfig: cfg.Paths.BaseConfig,
 		calendars:  spec.NewCalendarSource(cfg.Paths.CalendarsDir),
 		records:    dagRecords(cfg.Paths),
 	}, opts...)
 }
 
-// dagSource places the DAG files of one project and what goes with them.
+// dagSource places the DAG files of one namespace and what goes with them.
 type dagSource struct {
-	paths      config.ProjectPaths
+	paths      config.NamespacePaths
 	baseConfig string
 	// baseConfigFallback is the base config while baseConfig does not
-	// exist, as v2 read it for a migrated project.
+	// exist, as v2 read it for a migrated namespace.
 	baseConfigFallback []string
 	// calendars serves the store and the repository, so every load shares
 	// the parsed calendars.
@@ -90,15 +90,15 @@ type dagSource struct {
 	records persis.Collection
 	// library is searched after the search paths of the options.
 	library string
-	// project names the project whose lookups the repository resolves,
+	// namespace names the namespace whose lookups the repository resolves,
 	// by owners. Both are empty in a repository of v2's directories.
-	project string
-	owners  *filedag.Owners
+	namespace string
+	owners    *filedag.Owners
 	// loadDir is the DAG directory that loaded DAGs resolve skills against,
 	// when it is not paths.DAGsDir.
 	loadDir string
 	// confined makes the repository follow no file symlink out of its DAG
-	// directory, as a project's does.
+	// directory, as a namespace's does.
 	confined bool
 	// unseeded keeps every repository from making the DAG directory or
 	// seeding it with example DAGs, whatever its options say.
@@ -123,10 +123,10 @@ func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOp
 	if src.unseeded {
 		skipExamples, options.SkipDirectoryCreation = true, true
 	}
-	// A project's Git sync writes publishing files to <dir>/a2a; the library
+	// A namespace's Git sync writes publishing files to <dir>/a2a; the library
 	// has no such sync, so its DAGs may live in a folder of that name.
 	skipRoots := cfg.DiscoverySkipRoots()
-	if src.project != "" {
+	if src.namespace != "" {
 		skipRoots = cfg.DiscoverySkipRootsFor(src.paths.DAGsDir)
 	}
 	storeOpts := []filedag.Option{
@@ -145,7 +145,7 @@ func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOp
 		filedag.WithSkipRoots(skipRoots),
 		filedag.WithSkipDirectoryCreation(options.SkipDirectoryCreation),
 		filedag.WithDAGRecords(src.records),
-		filedag.WithProject(src.project, src.owners),
+		filedag.WithNamespace(src.namespace, src.owners),
 	}
 	specLockDir, err := dagSpecLockDir(cfg)
 	if err != nil {
@@ -190,13 +190,13 @@ func dagIndexDir(stateDir string) string {
 }
 
 // dagSpecLockDir returns the directory of the locks that order the writes of
-// DAG files. Every project's DAG store uses the default project's: the
-// stores of two projects reach the same file in the library, and git_sync
-// reaches the files of another project that run in place in the default
-// project's DAG directory. Without a state directory it is "", and the
+// DAG files. Every namespace's DAG store uses the default namespace's: the
+// stores of two namespaces reach the same file in the library, and git_sync
+// reaches the files of another namespace that run in place in the default
+// namespace's DAG directory. Without a state directory it is "", and the
 // store's default applies.
 func dagSpecLockDir(cfg *config.Config) (string, error) {
-	paths, err := cfg.ProjectPaths(project.DefaultName)
+	paths, err := cfg.NamespacePaths(namespace.DefaultName)
 	if err != nil {
 		return "", err
 	}
@@ -207,11 +207,11 @@ func dagSpecLockDir(cfg *config.Config) (string, error) {
 	return filedag.SpecLockDir(indexDir), nil
 }
 
-// v2ProjectPaths returns the directories where v2 keeps the stores of its one
-// project: the paths settings themselves, with paths.data_dir as its state
+// v2NamespacePaths returns the directories where v2 keeps the stores of its one
+// namespace: the paths settings themselves, with paths.data_dir as its state
 // directory.
-func v2ProjectPaths(paths config.PathsConfig) config.ProjectPaths {
-	return config.ProjectPaths{
+func v2NamespacePaths(paths config.PathsConfig) config.NamespacePaths {
+	return config.NamespacePaths{
 		DAGsDir:               paths.DAGsDir,
 		StateDir:              paths.DataDir,
 		LogDir:                paths.LogDir,

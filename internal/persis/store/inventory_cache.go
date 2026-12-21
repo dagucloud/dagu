@@ -22,7 +22,7 @@ import (
 // process could otherwise go unseen until a later one.
 const maxInventorySnapshotAge = 10 * time.Second
 
-// NewCachedInventoryStore creates an InventoryStore that keeps the project's
+// NewCachedInventoryStore creates an InventoryStore that keeps the namespace's
 // resolved nodes in memory, for a long-running service. A read that finds no
 // inventory changed since the last one lists the collection's records and
 // their versions, and reads none of them. A change made through this store

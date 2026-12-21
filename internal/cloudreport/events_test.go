@@ -24,10 +24,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/llm"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
 	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sync/errgroup"
@@ -93,7 +93,7 @@ func TestReportRuns(t *testing.T) {
 	finished := decodeFinished(t, report)
 	assert.JSONEq(t, `[
 		{
-			"project": {"id": "id-default", "name": "default", "display_name": "Default"},
+			"namespace": {"id": "id-default", "name": "default", "display_name": "Default"},
 			"workflow": "etl", "dag_run_id": "run-1", "attempt_id": "attempt-1", "status": "failed",
 			"trigger_type": "webhook", "queued_at": "2026-10-10T08:59:00Z", "started_at": "2026-10-10T09:00:00Z",
 			"finished_at": "2026-10-10T09:05:00Z", "failed_steps": ["load", "notify", "on_failure"],
@@ -112,12 +112,12 @@ func TestReportRuns(t *testing.T) {
 	wantActive := `{
 		"active": [
 			{
-				"project": {"id": "id-default", "name": "default", "display_name": "Default"},
+				"namespace": {"id": "id-default", "name": "default", "display_name": "Default"},
 				"workflow": "report", "dag_run_id": "run-3", "attempt_id": "attempt-3", "status": "running",
 				"trigger_type": "scheduler", "queued_at": null, "started_at": "2026-10-10T09:10:00Z"
 			},
 			{
-				"project": {"id": "id-default", "name": "default", "display_name": "Default"},
+				"namespace": {"id": "id-default", "name": "default", "display_name": "Default"},
 				"workflow": "etl", "dag_run_id": "run-2", "attempt_id": "attempt-2", "status": "queued",
 				"trigger_type": "", "queued_at": "2026-10-10T09:08:00Z", "started_at": null
 			}
@@ -565,7 +565,7 @@ func TestReportRunsSizeCap(t *testing.T) {
 		return failed
 	}
 	// More runs than two reports carry, so a third follows.
-	runs := 2*maxFinishedBytes/encodedSize(newFinishedRun(failedRun("run-0"), testRecordedAt)) + 1
+	runs := 2*maxFinishedBytes/encodedSize(newFinishedRun(failedRun("run-0"), nil, testRecordedAt)) + 1
 	var ids []string
 	for i := range runs {
 		failed := failedRun(fmt.Sprintf("run-%d", i))
@@ -595,6 +595,100 @@ func TestReportRunsSizeCap(t *testing.T) {
 		}
 	}
 	assert.ElementsMatch(t, ids, delivered, "each run is reported once")
+}
+
+// A finished run carries what it used on models, by model, over its steps,
+// their sub-runs, and its handlers, and each step and handler what it used
+// itself and the tool whose usage Dagu could not read. It leaves out a
+// model whose name is longer than Dagu Console keeps, and a run that used
+// no model carries none.
+func TestReportRunsModelUsage(t *testing.T) {
+	t.Parallel()
+
+	dir := newEventDir(t)
+	console := newFakeConsole(t)
+	clock := startEventReporter(t, console, dir, testClockStart)
+
+	used := etlRun(ir.Succeeded)
+	used.Nodes = []*ir.Node{
+		{Step: ir.Step{Name: "ask"}, Status: ir.NodeSucceeded, ModelUsage: &ir.StepModelUsage{
+			Models: []ir.ModelUsage{{Provider: "anthropic", Model: "claude-sonnet-5-5", Calls: 2,
+				InputTokens: 1000, CachedInputTokens: 800, OutputTokens: 300, ReasoningTokens: 100}},
+			Reported: []ir.ReportedModelUsage{{Source: "sub-run", Models: []ir.ModelUsage{
+				{Provider: "openai", Model: "gpt-5", Calls: 1, InputTokens: 50, OutputTokens: 5}}}},
+		}},
+		{Step: ir.Step{Name: "local"}, Status: ir.NodeSucceeded, ModelUsage: &ir.StepModelUsage{
+			Models: []ir.ModelUsage{{Provider: "custom", Model: strings.Repeat("m", maxModelBytes+1), Calls: 1, InputTokens: 1}}}},
+		{Step: ir.Step{Name: "review"}, Status: ir.NodeSucceeded, ModelUsage: &ir.StepModelUsage{NotReported: "gemini"}},
+	}
+	used.OnExit = &ir.Node{Step: ir.Step{Name: "on_exit"}, Status: ir.NodeSucceeded, ModelUsage: &ir.StepModelUsage{
+		Models: []ir.ModelUsage{{Provider: "anthropic", Model: "claude-sonnet-5-5", Calls: 1,
+			InputTokens: 10, CacheWriteTokens: 10, OutputTokens: 1}}}}
+	dir.emit(eventstore.TypeDAGRunSucceeded, used)
+	dir.emit(eventstore.TypeDAGRunSucceeded, run("etl", "run-2", ir.Succeeded))
+
+	report, _ := clock.nextReport(console)
+	type usage struct {
+		Models      json.RawMessage `json:"models"`
+		NotReported string          `json:"not_reported"`
+	}
+	var runs []struct {
+		ModelUsage json.RawMessage `json:"model_usage"`
+		Steps      []struct {
+			Name string `json:"name"`
+			usage
+		} `json:"steps"`
+		Handlers map[string]usage `json:"handlers"`
+	}
+	require.NoError(t, json.Unmarshal(decodeFinished(t, report).Finished, &runs))
+	require.Len(t, runs, 2)
+	assert.JSONEq(t, `[
+		{"provider": "anthropic", "model": "claude-sonnet-5-5", "calls": 3, "input_tokens": 1010,
+			"cached_input_tokens": 800, "cache_write_tokens": 10, "output_tokens": 301, "reasoning_tokens": 100},
+		{"provider": "openai", "model": "gpt-5", "calls": 1, "input_tokens": 50, "output_tokens": 5}
+	]`, string(runs[0].ModelUsage))
+	assert.Nil(t, runs[1].ModelUsage)
+
+	steps := runs[0].Steps
+	require.Len(t, steps, 3)
+	assert.JSONEq(t, `[
+		{"provider": "anthropic", "model": "claude-sonnet-5-5", "calls": 2, "input_tokens": 1000,
+			"cached_input_tokens": 800, "output_tokens": 300, "reasoning_tokens": 100},
+		{"provider": "openai", "model": "gpt-5", "calls": 1, "input_tokens": 50, "output_tokens": 5}
+	]`, string(steps[0].Models), "a step's usage counts its sub-runs")
+	assert.Equal(t, usage{}, steps[1].usage)
+	assert.Equal(t, usage{NotReported: "gemini"}, steps[2].usage)
+	assert.JSONEq(t, `[{"provider": "anthropic", "model": "claude-sonnet-5-5", "calls": 1, "input_tokens": 10,
+		"cache_write_tokens": 10, "output_tokens": 1}]`, string(runs[0].Handlers["onExit"].Models))
+}
+
+// A finished run and each of its steps carry the models that used the most
+// tokens when they used more models than a report carries.
+func TestFinishedRunCarriesItsMostUsedModels(t *testing.T) {
+	t.Parallel()
+
+	// The model that sorts first by name used the fewest tokens.
+	var models []ir.ModelUsage
+	var byTokens []string
+	for i := range maxRunModels + 1 {
+		model := fmt.Sprintf("m%02d", i)
+		models = append(models, ir.ModelUsage{Provider: "openai", Model: model, Calls: 1, InputTokens: int64(i)})
+		byTokens = append([]string{model}, byTokens...)
+	}
+	status := run("etl", "run-1", ir.Succeeded)
+	status.Nodes = []*ir.Node{{Step: ir.Step{Name: "ask"}, Status: ir.NodeSucceeded, ModelUsage: &ir.StepModelUsage{Models: models}}}
+	names := func(usage []reportedModelUsage) []string {
+		var names []string
+		for _, u := range usage {
+			names = append(names, u.Model)
+		}
+		return names
+	}
+
+	finished := newFinishedRun(status, status.ModelUsageTotal(), testClockStart)
+
+	assert.Equal(t, byTokens[:maxRunModels], names(finished.ModelUsage))
+	assert.Equal(t, byTokens[:maxStepModels], names(finished.Steps[0].Models))
 }
 
 // A run carries its first steps in run order, as many as fit 32 KiB encoded
@@ -664,12 +758,12 @@ func TestReportRunsInProgressCarryTheirSteps(t *testing.T) {
 	want := `{
 		"active": [
 			{
-				"project": {"id": "id-default", "name": "default", "display_name": "Default"},
+				"namespace": {"id": "id-default", "name": "default", "display_name": "Default"},
 				"workflow": "report", "dag_run_id": "run-3", "attempt_id": "attempt-1", "status": "running",
 				"trigger_type": "", "queued_at": "2026-10-10T08:59:00Z", "started_at": "2026-10-10T09:10:00Z"
 			},
 			{
-				"project": {"id": "id-default", "name": "default", "display_name": "Default"},
+				"namespace": {"id": "id-default", "name": "default", "display_name": "Default"},
 				"workflow": "etl", "dag_run_id": "run-1", "attempt_id": "attempt-1", "status": "running",
 				"trigger_type": "", "queued_at": "2026-10-10T08:59:00Z", "started_at": "2026-10-10T09:00:00Z",
 				"steps": [
@@ -764,7 +858,7 @@ func TestReportRunsWarnOfARunKey(t *testing.T) {
 		events := dir.events()
 		events.RunKeySet = runKey
 		r := newReporter(console.credentials, nil, fixedLevel(config.ReportRuns))
-		r.events = newEventFeed(events, dir.projects)
+		r.events = newEventFeed(events, dir.namespaces)
 		clock := startReporterAt(ctx, t, r, noJitter, testClockStart)
 		clock.wait()
 		return clock, console, logs
@@ -1011,14 +1105,14 @@ func (d *eventDir) events() Events {
 	}
 }
 
-// projects lists the default project, whose events and runs d holds.
-func (d *eventDir) projects() ([]Project, bool) {
-	return []Project{testProject(project.DefaultName, d)}, true
+// namespaces lists the default namespace, whose events and runs d holds.
+func (d *eventDir) namespaces() ([]Namespace, bool) {
+	return []Namespace{testNamespace(namespace.DefaultName, d)}, true
 }
 
-// feed is a feed of the default project's events in d.
+// feed is a feed of the default namespace's events in d.
 func (d *eventDir) feed() *eventFeed {
-	return newEventFeed(d.events(), d.projects)
+	return newEventFeed(d.events(), d.namespaces)
 }
 
 // emit stores the event of a status change.

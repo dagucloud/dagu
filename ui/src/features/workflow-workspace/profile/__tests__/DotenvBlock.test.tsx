@@ -29,7 +29,7 @@ function renderBlock(entries: EffectiveEntry[]) {
       title="prod"
       testId="block"
       entries={entries}
-      layerName={(layer) => (layer === 'global' ? 'Project defaults' : layer)}
+      layerName={(layer) => (layer === 'global' ? 'Namespace defaults' : layer)}
     />
   );
 }
@@ -76,7 +76,7 @@ describe('DotenvBlock', () => {
   it('ends a line with the layers that it overrides', () => {
     renderBlock([variable('TZ', 'JST', ['global'])]);
     expect(screen.getByTestId('ww-rp-row-TZ')).toHaveTextContent(
-      'TZ=JST # overrides Project defaults'
+      'TZ=JST # overrides Namespace defaults'
     );
   });
 

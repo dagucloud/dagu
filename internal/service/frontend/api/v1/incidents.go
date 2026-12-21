@@ -122,9 +122,9 @@ func (a *API) DeleteIncidentProvider(ctx context.Context, request api.DeleteInci
 	if err := a.requireProviderManagement(ctx); err != nil {
 		return nil, err
 	}
-	err := a.checkProjects(ctx, incidentmodel.ErrProviderInUse, func(ctx context.Context, target *API) error {
+	err := a.checkNamespaces(ctx, incidentmodel.ErrProviderInUse, func(ctx context.Context, target *API) error {
 		if target.incidentService == nil {
-			return errProjectSettingsUnreadable
+			return errNamespaceSettingsUnreadable
 		}
 		return target.incidentService.CheckProviderUnused(ctx, request.ProviderId)
 	})
@@ -192,7 +192,7 @@ func (a *API) ListIncidentPolicies(ctx context.Context, _ api.ListIncidentPolici
 	}, nil
 }
 
-func (a *API) GetProjectIncidentPolicies(ctx context.Context, _ api.GetProjectIncidentPoliciesRequestObject) (api.GetProjectIncidentPoliciesResponseObject, error) {
+func (a *API) GetNamespaceIncidentPolicies(ctx context.Context, _ api.GetNamespaceIncidentPoliciesRequestObject) (api.GetNamespaceIncidentPoliciesResponseObject, error) {
 	if err := a.requireIncidentManagement(ctx); err != nil {
 		return nil, err
 	}
@@ -200,10 +200,10 @@ func (a *API) GetProjectIncidentPolicies(ctx context.Context, _ api.GetProjectIn
 	if err != nil {
 		return nil, err
 	}
-	return api.GetProjectIncidentPolicies200JSONResponse(toAPIIncidentPolicySet(policySet)), nil
+	return api.GetNamespaceIncidentPolicies200JSONResponse(toAPIIncidentPolicySet(policySet)), nil
 }
 
-func (a *API) UpdateProjectIncidentPolicies(ctx context.Context, request api.UpdateProjectIncidentPoliciesRequestObject) (api.UpdateProjectIncidentPoliciesResponseObject, error) {
+func (a *API) UpdateNamespaceIncidentPolicies(ctx context.Context, request api.UpdateNamespaceIncidentPoliciesRequestObject) (api.UpdateNamespaceIncidentPoliciesResponseObject, error) {
 	if err := a.requireIncidentManagement(ctx); err != nil {
 		return nil, err
 	}
@@ -223,7 +223,7 @@ func (a *API) UpdateProjectIncidentPolicies(ctx context.Context, request api.Upd
 		"policies": len(saved.Policies),
 		"enabled":  saved.Enabled,
 	})
-	return api.UpdateProjectIncidentPolicies200JSONResponse(toAPIIncidentPolicySet(saved)), nil
+	return api.UpdateNamespaceIncidentPolicies200JSONResponse(toAPIIncidentPolicySet(saved)), nil
 }
 
 func (a *API) GetDAGIncidents(ctx context.Context, request api.GetDAGIncidentsRequestObject) (api.GetDAGIncidentsResponseObject, error) {
@@ -484,7 +484,7 @@ func toAPIIncidentPolicySet(policySet *incidentmodel.PolicySet) api.IncidentPoli
 	if policySet.ID != "" {
 		result.Id = ptrOf(policySet.ID)
 	}
-	// Only a DAG's routing has a parent, its project's.
+	// Only a DAG's routing has a parent, its namespace's.
 	if policySet.Scope == incidentmodel.PolicyScopeDAG {
 		result.DagName = ptrOf(policySet.DAGName)
 		result.InheritParent = new(policySet.InheritParent)

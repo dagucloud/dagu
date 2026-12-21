@@ -31,7 +31,7 @@ const (
 	copiedPolicies
 )
 
-// copiedSetting is a global setting that projects get a copy of.
+// copiedSetting is a global setting that namespaces get a copy of.
 type copiedSetting struct {
 	kind int
 	name string
@@ -53,10 +53,10 @@ func (s copiedSetting) String() string {
 }
 
 // copiedSettings returns each global setting of v2 that the migration
-// copies into one of projects, with the projects that get it, by the rules
+// copies into one of namespaces, with the namespaces that get it, by the rules
 // that the migration of the workspaces' settings follows.
-func copiedSettings(ctx context.Context, cfg *config.Config, projects []ReportProject) ([]string, error) {
-	if len(projects) == 0 {
+func copiedSettings(ctx context.Context, cfg *config.Config, namespaces []ReportNamespace) ([]string, error) {
+	if len(namespaces) == 0 {
 		return nil, nil
 	}
 	v2, err := openV2Settings(cfg)
@@ -92,7 +92,7 @@ func copiedSettings(ctx context.Context, cfg *config.Config, projects []ReportPr
 	}
 
 	copies := make(map[copiedSetting][]string)
-	for _, p := range projects {
+	for _, p := range namespaces {
 		ws := p.DisplayName
 		got := func(setting copiedSetting) { copies[setting] = append(copies[setting], p.Name) }
 
@@ -158,18 +158,18 @@ func copiedSettings(ctx context.Context, cfg *config.Config, projects []ReportPr
 	})
 	items := make([]string, 0, len(settings))
 	for _, setting := range settings {
-		items = append(items, fmt.Sprintf("%s (projects %s)", setting, strings.Join(copies[setting], ", ")))
+		items = append(items, fmt.Sprintf("%s (namespaces %s)", setting, strings.Join(copies[setting], ", ")))
 	}
 	return items, nil
 }
 
-// countOwnSettings counts, in each of projects, the settings and saved views
+// countOwnSettings counts, in each of namespaces, the settings and saved views
 // of its workspace that move into it, by the rules that the migration of the
 // workspaces' settings follows: its secrets, its profile defaults, the
 // routes and policies of its own sets that did not inherit the global ones,
 // and the views saved for it.
-func countOwnSettings(ctx context.Context, cfg *config.Config, projects []ReportProject) error {
-	if len(projects) == 0 {
+func countOwnSettings(ctx context.Context, cfg *config.Config, namespaces []ReportNamespace) error {
+	if len(namespaces) == 0 {
 		return nil
 	}
 	v2, err := openV2Settings(cfg)
@@ -188,8 +188,8 @@ func countOwnSettings(ctx context.Context, cfg *config.Config, projects []Report
 	if err != nil {
 		return err
 	}
-	for i := range projects {
-		p := &projects[i]
+	for i := range namespaces {
+		p := &namespaces[i]
 		ws := p.DisplayName
 		for _, rec := range records {
 			s, err := decodeSecret(rec)
@@ -243,7 +243,7 @@ func viewWorkspace(rec *persis.Record) (string, bool) {
 // openV2Settings opens the stores of the settings v2 keeps for the whole
 // install, in the directories where v2 keeps them, without writing to them
 // or creating their directories.
-func openV2Settings(cfg *config.Config) (*projectSettings, error) {
+func openV2Settings(cfg *config.Config) (*namespaceSettings, error) {
 	backend := persisfile.NewBackend(cfg.Paths)
 	profiles := backend.Collection(persis.CollectionProfiles)
 	profileStore, err := store.NewProfileStore(profiles)
@@ -268,7 +268,7 @@ func openV2Settings(cfg *config.Config) (*projectSettings, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &projectSettings{
+	return &namespaceSettings{
 		secrets:       backend.Collection(persis.CollectionSecrets),
 		profiles:      profiles,
 		profileStore:  profileStore,

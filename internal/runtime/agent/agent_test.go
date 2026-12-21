@@ -2805,7 +2805,7 @@ func TestAgent_RuntimeConfigVarsUseRuntimeProfilePrecedence(t *testing.T) {
 	require.Equal(t, "dag-secret", vars["DAG_SECRET"])
 }
 
-// A run layers the project's profile defaults under the selected profile. A
+// A run layers the namespace's profile defaults under the selected profile. A
 // DAG's workspace label adds no layer, as in a run that a command starts.
 func TestAgent_LayeredRuntimeProfiles(t *testing.T) {
 	t.Parallel()
@@ -3238,12 +3238,12 @@ func TestAgent_DAGEnqueueQueuedChildRunsFromQueue(t *testing.T) {
 		}),
 	)
 
-	// The queued child runs in a process that reads the default project's
+	// The queued child runs in a process that reads the default namespace's
 	// profiles.
 	profileStore := file.NewProfileStore(
 		th.Context,
 		th.Config,
-		file.NewProjectBackend(th.ProjectPaths).Collection(persis.CollectionProfiles),
+		file.NewNamespaceBackend(th.NamespacePaths).Collection(persis.CollectionProfiles),
 	)
 	prof, err := profilepkg.New(profilepkg.CreateInput{
 		Name:      "prod",

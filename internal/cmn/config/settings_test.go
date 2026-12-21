@@ -85,10 +85,10 @@ func TestSettingsAutomaticEnv(t *testing.T) {
 	assert.Equal(t, Setting{Key: "metrics", Value: "public", Source: "env:DAGU_METRICS"}, settings["metrics"])
 }
 
-// The report lists the keys for projects with their sources.
-func TestSettingsProjectKeys(t *testing.T) {
-	settings := loadSettings(t, "paths:\n  projects_dir: /srv/projects\n")
-	assert.Equal(t, Setting{Key: "paths.projects_dir", Value: "/srv/projects", Source: SourceFile}, settings["paths.projects_dir"])
+// The report lists the keys for namespaces with their sources.
+func TestSettingsNamespaceKeys(t *testing.T) {
+	settings := loadSettings(t, "paths:\n  namespaces_dir: /srv/namespaces\n")
+	assert.Equal(t, Setting{Key: "paths.namespaces_dir", Value: "/srv/namespaces", Source: SourceFile}, settings["paths.namespaces_dir"])
 }
 
 // A deprecated key that Load applies in place of a listed setting is

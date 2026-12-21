@@ -30,7 +30,7 @@ const modelsPath = "/secret-path-value"
 // and a key source whose base URL of protocol is srv's under modelsPath.
 func modelsConnection(srv *httptest.Server, preset string, protocol connection.Protocol, auth connection.Auth) (*connection.Connection, *fakeSource) {
 	conn := &connection.Connection{
-		Project: "ops", Name: "models", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Namespace: "ops", Name: "models", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: preset, Protocols: map[connection.Protocol]connection.ModelProtocol{protocol: {Origin: srv.URL, Auth: auth}}},
 	}
 	return conn, sourceFor(srv.URL+modelsPath, protocol, auth)
@@ -367,7 +367,7 @@ func TestReadModelsClosesConnection(t *testing.T) {
 		closed <- err
 	}()
 	conn := &connection.Connection{
-		Project: "ops", Name: "models", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Namespace: "ops", Name: "models", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "mistral", Protocols: map[connection.Protocol]connection.ModelProtocol{
 			connection.ProtocolOpenAIChat: {Origin: "http://" + ln.Addr().String(), Auth: connection.AuthBearer},
 		}},

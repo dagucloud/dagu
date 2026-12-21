@@ -125,7 +125,7 @@ func TestResolveSecretReference(t *testing.T) {
 	require.NoError(t, err)
 
 	now := time.Now().UTC()
-	// The workspace the DAG names adds no layer: a worker gets the project's
+	// The workspace the DAG names adds no layer: a worker gets the namespace's
 	// own secret of the ref, never the workspace's.
 	for workspace, value := range map[string]string{"": "secret-value", "payments": "workspace-value"} {
 		sec, err := secretpkg.New(secretpkg.CreateInput{

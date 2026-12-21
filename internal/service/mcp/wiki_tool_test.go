@@ -29,17 +29,17 @@ func TestWikiPageResourceSupportsCanonicalAndLegacyURIs(t *testing.T) {
 	templates, err := session.ListResourceTemplates(ctx, nil)
 	require.NoError(t, err)
 	templateURIs := resourceTemplateURIs(templates.ResourceTemplates)
-	require.Contains(t, templateURIs, "dagu://wiki/{project}/{path}")
+	require.Contains(t, templateURIs, "dagu://wiki/{namespace}/{path}")
 
 	const uri = "dagu://wiki/default/operations%2Fguides%2Fdeploy"
 	input, readErr := parseReadResourceURI(uri)
 	require.Nil(t, readErr)
 	require.Equal(t, readInput{
-		Target:  readTargetWikiPage,
-		Project: "default",
-		space:   wikiSpace{name: "default"},
-		Path:    "operations/guides/deploy",
-		URI:     uri,
+		Target:    readTargetWikiPage,
+		Namespace: "default",
+		space:     wikiSpace{name: "default"},
+		Path:      "operations/guides/deploy",
+		URI:       uri,
 	}, input)
 
 	resource, err := session.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: uri})
@@ -294,7 +294,7 @@ func newWikiMCPTestAPIWithWritePermission(t *testing.T, writeWiki bool) (*fronte
 		prometheus.NewRegistry(),
 		nil,
 		frontendapi.WithWikiStore(store),
-		withDefaultProject(t),
+		withDefaultNamespace(t),
 	)
 	return api, store
 }

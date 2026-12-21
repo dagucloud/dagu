@@ -490,7 +490,7 @@ describe('HumanTasksTab', () => {
     expect(screen.queryByText(/is not waiting/)).not.toBeInTheDocument();
   });
 
-  it('disables mutations without project execute permission', () => {
+  it('disables mutations without namespace execute permission', () => {
     vi.mocked(useCanExecute).mockReturnValue(false);
     render(<HumanTasksTab dagRun={humanTaskRun()} onChanged={vi.fn()} />);
 
@@ -609,7 +609,7 @@ describe('HumanTasksTab choice form', () => {
     ).toEqual(['Merge', 'Skip']);
   });
 
-  it('disables the choices without project execute permission', () => {
+  it('disables the choices without namespace execute permission', () => {
     vi.mocked(useCanExecute).mockReturnValue(false);
     render(
       <HumanTasksTab dagRun={humanTaskRun(decisionForm)} onChanged={vi.fn()} />

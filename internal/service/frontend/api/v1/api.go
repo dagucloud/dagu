@@ -47,12 +47,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	notificationmodel "github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/pagination"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	profilepkg "github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/remotenode"
@@ -66,8 +66,8 @@ import (
 	frontendauth "github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
 	incidentservice "github.com/dagucloud/dagu/v2/internal/service/incident"
+	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
-	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/dagucloud/dagu/v2/internal/tunnel"
@@ -142,24 +142,24 @@ type API struct {
 	workerNodeStore      inventory.WorkerNodeStore
 	licenseManager       *license.Manager
 	publicWebhookStore   publicwebhook.Store
-	webhookProjects      WebhookProjects
+	webhookNamespaces    WebhookNamespaces
 	cloudReport          CloudReportService
 	cloudAccess          CloudAccessService
 	apiKeyWriteMu        sync.Mutex // Serializes API key writes, so each checks the state it changes
 	workspaceStore       workspace.Store
-	projectAccess        *projectaccess.Checker
-	projectLifecycle     ProjectLifecycle
-	runLogDir            string                 // Logs of the runs that the API queues
-	runArtifactDir       string                 // Artifacts of the runs that the API queues
-	baseConfigFallback   []string               // The base config while paths.base_config does not exist
-	projectRequests      *projectaccess.Checker // Decides the projects a request may name
-	projectAPIs          func(project.Project) (*API, bool)
-	libraryAPIs          func(project.Project) (*API, bool)
-	projectDAGs          func(project.Project) (*persis.DAGRepository, bool)
+	namespaceAccess      *namespaceaccess.Checker
+	namespaceLifecycle   NamespaceLifecycle
+	runLogDir            string                   // Logs of the runs that the API queues
+	runArtifactDir       string                   // Artifacts of the runs that the API queues
+	baseConfigFallback   []string                 // The base config while paths.base_config does not exist
+	namespaceRequests    *namespaceaccess.Checker // Decides the namespaces a request may name
+	namespaceAPIs        func(namespace.Namespace) (*API, bool)
+	libraryAPIs          func(namespace.Namespace) (*API, bool)
+	namespaceDAGs        func(namespace.Namespace) (*persis.DAGRepository, bool)
 	routesOnce           sync.Once // Builds routes, which serve the requests dispatched to the API
 	routes               http.Handler
 	a2aOnce              sync.Once        // Builds a2aAgents on first use
-	a2aAgents            *a2apub.Registry // The A2A publishing files of the API's project
+	a2aAgents            *a2apub.Registry // The A2A publishing files of the API's namespace
 	a2aErr               error            // Why a2aAgents could not be built
 	leaseStaleThreshold  time.Duration
 	runSortDAGLimit      int
@@ -558,7 +558,7 @@ func WithBaseConfigFallback(files ...string) APIOption {
 }
 
 // WithRunDirs sets the directories of the logs and artifacts of the runs
-// that the API queues, which are the default project's. Without it, they
+// that the API queues, which are the default namespace's. Without it, they
 // are paths.log_dir and paths.artifact_dir.
 func WithRunDirs(logDir, artifactDir string) APIOption {
 	return func(a *API) {
@@ -566,10 +566,10 @@ func WithRunDirs(logDir, artifactDir string) APIOption {
 	}
 }
 
-// WithProjectAccess sets the project access checker.
-func WithProjectAccess(c *projectaccess.Checker) APIOption {
+// WithNamespaceAccess sets the namespace access checker.
+func WithNamespaceAccess(c *namespaceaccess.Checker) APIOption {
 	return func(a *API) {
-		a.projectAccess = c
+		a.namespaceAccess = c
 	}
 }
 
@@ -641,8 +641,8 @@ func WithDAGRunLeaseStore(store dispatch.DAGRunLeaseStore) APIOption {
 }
 
 // WithSharedQueues sets the store of the queues defined in config.yaml,
-// which every project shares. The queue paths read those queues' runs of
-// every project the caller can see from it.
+// which every namespace shares. The queue paths read those queues' runs of
+// every namespace the caller can see from it.
 func WithSharedQueues(store queue.SharedQueues) APIOption {
 	return func(a *API) {
 		a.sharedQueues = store
@@ -705,9 +705,9 @@ func New(
 		leaseStaleThreshold: dagrun.DefaultStaleLeaseThreshold,
 		runSortDAGLimit:     maxRunSortDAGs,
 	}
-	// Child commands address the project whose runs drm handles.
-	if name := drm.Project(); name != "" {
-		a.subCmdBuilder = a.subCmdBuilder.ForProject(name)
+	// Child commands address the namespace whose runs drm handles.
+	if name := drm.Namespace(); name != "" {
+		a.subCmdBuilder = a.subCmdBuilder.ForNamespace(name)
 	}
 	// A nil service must leave the field nil, not a typed nil.
 	if rs != nil {
@@ -810,13 +810,13 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		r.Use(WebhookRequestContextMiddleware(a.webhookMaxPayloadSize()))
 
 		// The last middleware runs first, so the external check runs before
-		// name validation and the handler, and after the project scope that
-		// dispatchProjects adds, so it sees the request's project.
+		// name validation and the handler, and after the namespace scope that
+		// dispatchNamespaces adds, so it sees the request's namespace.
 		middlewares := []api.StrictMiddlewareFunc{
 			validateDAGFileNameMiddleware,
 			resetSyncWriteDeadline(writeTimeout),
 			localhostOrigin(a.evaluateBasePath(ctx)),
-			a.externalAuthorizationMiddleware(newProjectOperations(swagger).takes, derivedExternalChecks(swagger)),
+			a.externalAuthorizationMiddleware(newNamespaceOperations(swagger).takes, derivedExternalChecks(swagger)),
 		}
 		options := api.StrictHTTPServerOptions{
 			RequestErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, _ error) {
@@ -824,7 +824,7 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 			},
 			ResponseErrorHandlerFunc: a.handleError,
 		}
-		r.Mount("/", a.dispatchProjects(swagger, middlewares, options))
+		r.Mount("/", a.dispatchNamespaces(swagger, middlewares, options))
 	})
 
 	return nil
@@ -1386,12 +1386,12 @@ var (
 	errRBACNotLicensed = &Error{
 		HTTPStatus: http.StatusForbidden,
 		Code:       api.ErrorCodeForbidden,
-		Message:    "User management requires a Dagu Pro license",
+		Message:    "Roles and access other than admin require an active Dagu license or trial",
 	}
 	errAuditNotLicensed = &Error{
 		HTTPStatus: http.StatusForbidden,
 		Code:       api.ErrorCodeForbidden,
-		Message:    "Audit logs require a Dagu Pro license",
+		Message:    "Audit logs require an active Dagu license or trial",
 	}
 	errIncidentManagementNotLicensed = &Error{
 		HTTPStatus: http.StatusForbidden,
@@ -1436,17 +1436,6 @@ func (a *API) RequireDAGAuthoring(ctx context.Context) error {
 func (a *API) requireUserManagement() error {
 	if a.authService == nil {
 		return errUserManagementDisabled
-	}
-	return nil
-}
-
-// requireLicensedRBAC checks if the RBAC feature is licensed.
-func (a *API) requireLicensedRBAC() error {
-	if a.licenseManager == nil {
-		return errRBACNotLicensed
-	}
-	if !a.licenseManager.Checker().IsFeatureEnabled(license.FeatureRBAC) {
-		return errRBACNotLicensed
 	}
 	return nil
 }

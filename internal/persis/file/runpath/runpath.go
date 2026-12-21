@@ -7,10 +7,10 @@
 //
 // A stored path takes one of three forms:
 //
-//	./etl/dag-run_.../dag-run_....log   relative to the project's log or
+//	./etl/dag-run_.../dag-run_....log   relative to the namespace's log or
 //	                                    artifact directory; written only
-//	                                    in a project's run records
-//	/srv/dagu/logs/etl/...              absolute; read under the project's
+//	                                    in a namespace's run records
+//	/srv/dagu/logs/etl/...              absolute; read under the namespace's
 //	                                    directory when it lies under a v2
 //	                                    directory
 //	logs/etl/...                        relative to the working directory,
@@ -22,12 +22,12 @@ import (
 	"strings"
 )
 
-// relativePrefix starts a stored path that is relative to its project's
+// relativePrefix starts a stored path that is relative to its namespace's
 // directory. A path built by joining directories never starts with it,
 // since joining cleans it away, so it never marks a path a DAG set.
 const relativePrefix = "./"
 
-// Mapper converts the paths of one project's run records. The zero Mapper
+// Mapper converts the paths of one namespace's run records. The zero Mapper
 // stores and reads every path unchanged.
 type Mapper struct {
 	logs      root
@@ -41,7 +41,7 @@ type Dirs struct {
 	Artifact string
 }
 
-// root is a project's directory and the v2 directory it replaces.
+// root is a namespace's directory and the v2 directory it replaces.
 type root struct {
 	dir string
 	// legacy is the v2 directory whose absolute paths read as paths under
@@ -49,15 +49,15 @@ type root struct {
 	legacy string
 }
 
-// New returns the Mapper of the project whose directories are project. An
-// absolute path under one of legacy, the v2 directories of the project's
-// runs, reads as the same path under the project's directory. When relative
-// is set, a path under the project's directory is stored relative to it;
+// New returns the Mapper of the namespace whose directories are namespace. An
+// absolute path under one of legacy, the v2 directories of the namespace's
+// runs, reads as the same path under the namespace's directory. When relative
+// is set, a path under the namespace's directory is stored relative to it;
 // otherwise every path is stored as given.
-func New(project, legacy Dirs, relative bool) Mapper {
+func New(namespace, legacy Dirs, relative bool) Mapper {
 	return Mapper{
-		logs:      newRoot(project.Log, legacy.Log),
-		artifacts: newRoot(project.Artifact, legacy.Artifact),
+		logs:      newRoot(namespace.Log, legacy.Log),
+		artifacts: newRoot(namespace.Artifact, legacy.Artifact),
 		relative:  relative,
 	}
 }
@@ -123,8 +123,8 @@ func (r root) resolve(path string) string {
 	if r.legacy == "" {
 		return path
 	}
-	// A project directory may lie inside its v2 directory, as
-	// <log_dir>/.projects/<name> does in <log_dir>.
+	// A namespace directory may lie inside its v2 directory, as
+	// <log_dir>/.namespaces/<name> does in <log_dir>.
 	if _, ok := within(r.dir, path); ok {
 		return path
 	}

@@ -9,8 +9,8 @@ export const skillMessages = defineMessages({
     'This server does not support skill imports. Update the server and try again.':
       'This server does not support skill imports. Update the server and try again.',
     'Sign in again to import skills.': 'Sign in again to import skills.',
-    'You do not have permission to import skills in this project.':
-      'You do not have permission to import skills in this project.',
+    'You do not have permission to import skills in this namespace.':
+      'You do not have permission to import skills in this namespace.',
     'Add skill': 'Add skill',
     'Choose folder…': 'Choose folder…',
     'Choose SKILL.md or ZIP…': 'Choose SKILL.md or ZIP…',
@@ -70,8 +70,8 @@ export const skillMessages = defineMessages({
     'Multiple skills have this name.': 'Multiple skills have this name.',
     'The skill changed. Reload the list and try again.':
       'The skill changed. Reload the list and try again.',
-    'Instructions in the Agent Skills format that the chat and agent steps of this project can load.':
-      'Instructions in the Agent Skills format that the chat and agent steps of this project can load.',
+    'Instructions in the Agent Skills format that the chat and agent steps of this namespace can load.':
+      'Instructions in the Agent Skills format that the chat and agent steps of this namespace can load.',
     "Couldn't load the skills": "Couldn't load the skills",
     'No skills yet': 'No skills yet',
     'Only the first {count} skills are listed.':
@@ -94,8 +94,8 @@ export const skillMessages = defineMessages({
     'A skill named {name} exists.': 'A skill named {name} exists.',
     'The skill was not created.': 'The skill was not created.',
     'Skill not found': 'Skill not found',
-    'This project has no skill named {name}.':
-      'This project has no skill named {name}.',
+    'This namespace has no skill named {name}.':
+      'This namespace has no skill named {name}.',
     'Back to skills': 'Back to skills',
     "Couldn't load the skill": "Couldn't load the skill",
     'Read-only: your role cannot change skills.':
@@ -135,8 +135,8 @@ export const skillMessages = defineMessages({
     'This server does not support skill imports. Update the server and try again.':
       '此服务器不支持导入技能。请更新服务器后重试。',
     'Sign in again to import skills.': '请重新登录以导入技能。',
-    'You do not have permission to import skills in this project.':
-      '你无权在此项目中导入技能。',
+    'You do not have permission to import skills in this namespace.':
+      '你无权在此命名空间中导入技能。',
     'Add skill': '添加技能',
     'Choose folder…': '选择文件夹…',
     'Choose SKILL.md or ZIP…': '选择 SKILL.md 或 ZIP…',
@@ -195,8 +195,8 @@ export const skillMessages = defineMessages({
     'Multiple skills have this name.': '多个技能使用此名称。',
     'The skill changed. Reload the list and try again.':
       '技能已改变。请刷新列表后重试。',
-    'Instructions in the Agent Skills format that the chat and agent steps of this project can load.':
-      '采用 Agent Skills 格式的说明，本项目的聊天步骤和智能体步骤可以加载它们。',
+    'Instructions in the Agent Skills format that the chat and agent steps of this namespace can load.':
+      '采用 Agent Skills 格式的说明，本命名空间的聊天步骤和智能体步骤可以加载它们。',
     "Couldn't load the skills": '无法加载技能',
     'No skills yet': '还没有技能',
     'Only the first {count} skills are listed.': '只列出前 {count} 个技能。',
@@ -218,8 +218,8 @@ export const skillMessages = defineMessages({
     'A skill named {name} exists.': '已存在名为 {name} 的技能。',
     'The skill was not created.': '技能未创建。',
     'Skill not found': '未找到技能',
-    'This project has no skill named {name}.':
-      '此项目中没有名为 {name} 的技能。',
+    'This namespace has no skill named {name}.':
+      '此命名空间中没有名为 {name} 的技能。',
     'Back to skills': '返回技能',
     "Couldn't load the skill": '无法加载技能',
     'Read-only: your role cannot change skills.':
@@ -260,8 +260,8 @@ export const skillMessages = defineMessages({
       'このサーバーはスキルのインポートに対応していません。サーバーを更新してから再試行してください。',
     'Sign in again to import skills.':
       'スキルをインポートするには、再度ログインしてください。',
-    'You do not have permission to import skills in this project.':
-      'このプロジェクトにスキルをインポートする権限がありません。',
+    'You do not have permission to import skills in this namespace.':
+      'この名前空間にスキルをインポートする権限がありません。',
     'Add skill': 'スキルを追加',
     'Choose folder…': 'フォルダーを選択…',
     'Choose SKILL.md or ZIP…': 'SKILL.md または ZIP を選択…',
@@ -321,8 +321,8 @@ export const skillMessages = defineMessages({
     'Multiple skills have this name.': '同名のスキルが複数あります。',
     'The skill changed. Reload the list and try again.':
       'スキルが変更されました。一覧を再読み込みしてやり直してください。',
-    'Instructions in the Agent Skills format that the chat and agent steps of this project can load.':
-      'このプロジェクトのチャットステップとエージェントステップが読み込める、Agent Skills 形式の指示です。',
+    'Instructions in the Agent Skills format that the chat and agent steps of this namespace can load.':
+      'この名前空間のチャットステップとエージェントステップが読み込める、Agent Skills 形式の指示です。',
     "Couldn't load the skills": 'スキルを読み込めませんでした',
     'No skills yet': 'スキルはまだありません',
     'Only the first {count} skills are listed.':
@@ -345,8 +345,8 @@ export const skillMessages = defineMessages({
     'A skill named {name} exists.': '{name} という名前のスキルは既にあります。',
     'The skill was not created.': 'スキルは作成されませんでした。',
     'Skill not found': 'スキルが見つかりません',
-    'This project has no skill named {name}.':
-      'このプロジェクトに {name} という名前のスキルはありません。',
+    'This namespace has no skill named {name}.':
+      'この名前空間に {name} という名前のスキルはありません。',
     'Back to skills': 'スキルに戻る',
     "Couldn't load the skill": 'スキルを読み込めませんでした',
     'Read-only: your role cannot change skills.':
@@ -387,8 +387,8 @@ export const skillMessages = defineMessages({
       'Dieser Server unterstützt keinen Skill-Import. Aktualisieren Sie den Server und versuchen Sie es erneut.',
     'Sign in again to import skills.':
       'Melden Sie sich erneut an, um Skills zu importieren.',
-    'You do not have permission to import skills in this project.':
-      'Sie dürfen in diesem Projekt keine Skills importieren.',
+    'You do not have permission to import skills in this namespace.':
+      'Sie dürfen in diesem Namespace keine Skills importieren.',
     'Add skill': 'Skill hinzufügen',
     'Choose folder…': 'Ordner auswählen…',
     'Choose SKILL.md or ZIP…': 'SKILL.md oder ZIP auswählen…',
@@ -450,8 +450,8 @@ export const skillMessages = defineMessages({
     'Multiple skills have this name.': 'Mehrere Skills haben diesen Namen.',
     'The skill changed. Reload the list and try again.':
       'Der Skill wurde geändert. Laden Sie die Liste neu und versuchen Sie es erneut.',
-    'Instructions in the Agent Skills format that the chat and agent steps of this project can load.':
-      'Anweisungen im Agent-Skills-Format, die die Chat- und Agent-Schritte dieses Projekts laden können.',
+    'Instructions in the Agent Skills format that the chat and agent steps of this namespace can load.':
+      'Anweisungen im Agent-Skills-Format, die die Chat- und Agent-Schritte dieses Namespaces laden können.',
     "Couldn't load the skills": 'Die Skills konnten nicht geladen werden',
     'No skills yet': 'Noch keine Skills',
     'Only the first {count} skills are listed.':
@@ -476,8 +476,8 @@ export const skillMessages = defineMessages({
       'Ein Skill namens {name} existiert bereits.',
     'The skill was not created.': 'Der Skill wurde nicht angelegt.',
     'Skill not found': 'Skill nicht gefunden',
-    'This project has no skill named {name}.':
-      'Dieses Projekt hat keinen Skill namens {name}.',
+    'This namespace has no skill named {name}.':
+      'Dieser Namespace hat keinen Skill namens {name}.',
     'Back to skills': 'Zurück zu den Skills',
     "Couldn't load the skill": 'Der Skill konnte nicht geladen werden',
     'Read-only: your role cannot change skills.':
@@ -518,8 +518,8 @@ export const skillMessages = defineMessages({
       'Ce serveur ne prend pas en charge l’import de compétences. Mettez-le à jour et réessayez.',
     'Sign in again to import skills.':
       'Reconnectez-vous pour importer des compétences.',
-    'You do not have permission to import skills in this project.':
-      'Vous n’avez pas le droit d’importer des compétences dans ce projet.',
+    'You do not have permission to import skills in this namespace.':
+      'Vous n’avez pas le droit d’importer des compétences dans cet espace de noms.',
     'Add skill': 'Ajouter une compétence',
     'Choose folder…': 'Choisir un dossier…',
     'Choose SKILL.md or ZIP…': 'Choisir un fichier SKILL.md ou ZIP…',
@@ -580,8 +580,8 @@ export const skillMessages = defineMessages({
     'Multiple skills have this name.': 'Plusieurs compétences portent ce nom.',
     'The skill changed. Reload the list and try again.':
       'La compétence a changé. Rechargez la liste et réessayez.',
-    'Instructions in the Agent Skills format that the chat and agent steps of this project can load.':
-      'Des instructions au format Agent Skills que les étapes de chat et d’agent de ce projet peuvent charger.',
+    'Instructions in the Agent Skills format that the chat and agent steps of this namespace can load.':
+      'Des instructions au format Agent Skills que les étapes de chat et d’agent de cet espace de noms peuvent charger.',
     "Couldn't load the skills": 'Impossible de charger les compétences',
     'No skills yet': 'Aucune compétence pour l’instant',
     'Only the first {count} skills are listed.':
@@ -604,8 +604,8 @@ export const skillMessages = defineMessages({
     'A skill named {name} exists.': 'Une compétence nommée {name} existe déjà.',
     'The skill was not created.': 'La compétence n’a pas été créée.',
     'Skill not found': 'Compétence introuvable',
-    'This project has no skill named {name}.':
-      'Ce projet n’a aucune compétence nommée {name}.',
+    'This namespace has no skill named {name}.':
+      'Cet espace de noms n’a aucune compétence nommée {name}.',
     'Back to skills': 'Retour aux compétences',
     "Couldn't load the skill": 'Impossible de charger la compétence',
     'Read-only: your role cannot change skills.':

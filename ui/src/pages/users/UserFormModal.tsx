@@ -4,16 +4,18 @@
 import { useState, useEffect, useContext } from 'react';
 import { useConfig } from '@/contexts/ConfigContext';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { useProjects } from '@/contexts/ProjectContext';
+import { useNamespaces } from '@/contexts/NamespaceContext';
+import { useHasFeature, useLicenseState } from '@/hooks/useLicense';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { components, UserAuthProvider, UserRole } from '@/api/v1/schema';
 import {
-  hasProjectAccess,
-  ProjectAccessEditor,
-  projectAccessOf,
-  projectAccessPayload,
-  type ProjectAccess,
-} from '@/components/project/ProjectAccessEditor';
+  hasNamespaceAccess,
+  NamespaceAccessEditor,
+  namespaceAccessOf,
+  namespaceAccessPayload,
+  type NamespaceAccess,
+} from '@/components/namespace/NamespaceAccessEditor';
+import { RoleBadge } from '@/components/namespace/RoleBadge';
 import { Badge } from '@/components/ui/badge';
 import {
   Dialog,
@@ -35,7 +37,7 @@ type UserFormModalProps = {
   open: boolean;
   user?: User;
   managedRoleProviders?: UserAuthProvider[];
-  managedProjectAccessProviders?: UserAuthProvider[];
+  managedNamespaceAccessProviders?: UserAuthProvider[];
   onClose: () => void;
   onSuccess: () => void;
 };
@@ -53,31 +55,35 @@ export function UserFormModal({
   open,
   user,
   managedRoleProviders = [],
-  managedProjectAccessProviders = [],
+  managedNamespaceAccessProviders = [],
   onClose,
   onSuccess,
 }: UserFormModalProps) {
   const { t, ts } = useI18n();
   const config = useConfig();
   const appBarContext = useContext(AppBarContext);
-  const projects = useProjects();
+  const namespaces = useNamespaces();
+  const hasRbac = useHasFeature('rbac');
+  const { loading: licenseLoading, error: licenseError } = useLicenseState();
+  // Until the license is known, the form cannot tell which access it may set.
+  const licenseUnknown = licenseLoading || !!licenseError;
   const isEditing = !!user;
   const roleManaged =
     isEditing &&
     !!user.authProvider &&
     managedRoleProviders.includes(user.authProvider);
-  const projectAccessManaged =
+  const namespaceAccessManaged =
     isEditing &&
     !!user.authProvider &&
-    managedProjectAccessProviders.includes(user.authProvider);
-  const authorizationManaged = roleManaged || projectAccessManaged;
+    managedNamespaceAccessProviders.includes(user.authProvider);
+  const authorizationManaged = roleManaged || namespaceAccessManaged;
   const managedProviderLabel =
     user?.authProvider === UserAuthProvider.proxy ? 'Proxy' : 'SSO';
-  let managedBadgeLabel = ts('Project access managed by {provider}', {
+  let managedBadgeLabel = ts('Namespace access managed by {provider}', {
     provider: managedProviderLabel,
   });
   if (roleManaged) {
-    managedBadgeLabel = projectAccessManaged
+    managedBadgeLabel = namespaceAccessManaged
       ? ts('Managed by {provider}', { provider: managedProviderLabel })
       : ts('Role managed by {provider}', { provider: managedProviderLabel });
   }
@@ -87,7 +93,7 @@ export function UserFormModal({
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [projectAccess, setProjectAccess] = useState<ProjectAccess>({
+  const [namespaceAccess, setNamespaceAccess] = useState<NamespaceAccess>({
     role: null,
     grants: [],
   });
@@ -97,12 +103,12 @@ export function UserFormModal({
   useEffect(() => {
     if (user) {
       setUsername(user.username);
-      setProjectAccess(projectAccessOf(user.role, user.projectGrants));
+      setNamespaceAccess(namespaceAccessOf(user.role, user.namespaceGrants));
       setPassword('');
     } else {
       setUsername('');
       setPassword('');
-      setProjectAccess({ role: null, grants: [] });
+      setNamespaceAccess({ role: null, grants: [] });
     }
     setError(null);
   }, [user, open]);
@@ -115,10 +121,16 @@ export function UserFormModal({
       setError('Password must be at least 8 characters');
       return;
     }
-    // An edit that leaves access as saved sends none, so needs no check.
+    // Only a licensed form sets access, so only it checks access. An edit
+    // that leaves access as saved sends none, so needs no check.
     const changed =
-      Object.keys(projectAccessPayload(projectAccess, user)).length > 0;
-    if (!projectAccessManaged && changed && !hasProjectAccess(projectAccess)) {
+      Object.keys(namespaceAccessPayload(namespaceAccess, user)).length > 0;
+    if (
+      hasRbac &&
+      !namespaceAccessManaged &&
+      changed &&
+      !hasNamespaceAccess(namespaceAccess)
+    ) {
       setError(t('common.needRole'));
       return;
     }
@@ -129,12 +141,16 @@ export function UserFormModal({
       const remoteNode = encodeURIComponent(
         appBarContext.selectedRemoteNode || 'local'
       );
-      // Whether the user has a server-wide role is part of its project
-      // access, which a provider that manages only roles leaves to admins.
-      const payload = {
-        username,
-        ...(!projectAccessManaged && projectAccessPayload(projectAccess, user)),
-      };
+      // Without a license a new user is an admin, and an edit keeps the
+      // user's access as it is. Whether the user has a server-wide role is
+      // part of its namespace access, which a provider that manages only
+      // roles leaves to admins.
+      const access = !hasRbac
+        ? { role: user ? undefined : UserRole.admin }
+        : namespaceAccessManaged
+          ? {}
+          : namespaceAccessPayload(namespaceAccess, user);
+      const payload = { username, ...access };
       const endpoint = user
         ? `${config.apiURL}/users/${user.id}?remoteNode=${remoteNode}`
         : `${config.apiURL}/users?remoteNode=${remoteNode}`;
@@ -223,24 +239,47 @@ export function UserFormModal({
             </div>
           )}
 
-          <ProjectAccessEditor
-            value={projectAccess}
-            onChange={setProjectAccess}
-            projects={projects.projects}
-            managedRole={roleManaged ? managedRole : undefined}
-            roleDisabled={
-              roleManaged &&
-              (projectAccessManaged || managedRole !== UserRole.viewer)
-            }
-            grantsDisabled={projectAccessManaged}
-          />
+          {licenseUnknown ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              {ts(
+                licenseLoading
+                  ? 'Checking license…'
+                  : 'License status unavailable'
+              )}
+            </p>
+          ) : !hasRbac ? (
+            <div className="space-y-1.5">
+              <Label className="text-sm">
+                <I18nText text={'Role'} />
+              </Label>
+              <div>
+                <RoleBadge role={user ? user.role : UserRole.admin} />
+              </div>
+            </div>
+          ) : (
+            <NamespaceAccessEditor
+              value={namespaceAccess}
+              onChange={setNamespaceAccess}
+              namespaces={namespaces.namespaces}
+              managedRole={roleManaged ? managedRole : undefined}
+              roleDisabled={
+                roleManaged &&
+                (namespaceAccessManaged || managedRole !== UserRole.viewer)
+              }
+              grantsDisabled={namespaceAccessManaged}
+            />
+          )}
 
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="ghost" onClick={onClose}>
               <X className="h-4 w-4" />
               <I18nText text={'Cancel'} />
             </Button>
-            <Button type="submit" variant="primary" disabled={isLoading}>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={isLoading || licenseUnknown}
+            >
               {isEditing ? (
                 <Check className="h-4 w-4" />
               ) : (

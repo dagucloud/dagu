@@ -23,7 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 )
 
-// connectionFixture is the store of project payments. It exposes the
+// connectionFixture is the store of namespace payments. It exposes the
 // collections so tests can leave records behind as an interrupted write
 // would.
 type connectionFixture struct {
@@ -52,7 +52,7 @@ func newConnectionFixtureWith(
 	apps := backend.Collection(persis.CollectionOAuthApps)
 	conns := backend.Collection(persis.CollectionConnections)
 	catalogs := backend.Collection(persis.CollectionConnectionCatalogs)
-	s, err := store.NewProjectConnectionStore(
+	s, err := store.NewNamespaceConnectionStore(
 		"payments",
 		apps,
 		conns,
@@ -76,14 +76,14 @@ func newTestApp() *connection.App {
 	}
 }
 
-func newTestConnection(project, name string) *connection.Connection {
+func newTestConnection(namespace, name string) *connection.Connection {
 	return &connection.Connection{
-		Project:  project,
-		Name:     name,
-		Provider: connection.ProviderGoogle,
-		App:      "app-1",
-		Grant:    connection.GrantAuthorizationCode,
-		Services: []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
+		Namespace: namespace,
+		Name:      name,
+		Provider:  connection.ProviderGoogle,
+		App:       "app-1",
+		Grant:     connection.GrantAuthorizationCode,
+		Services:  []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
 	}
 }
 
@@ -214,7 +214,7 @@ func TestModelCatalog(t *testing.T) {
 	f := newConnectionFixture(t)
 	newConn := func() *connection.Connection {
 		conn, err := f.store.Create(ctx, &connection.Connection{
-			Project: "payments", Name: "main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+			Namespace: "payments", Name: "main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 			Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
 				connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
 			}},
@@ -329,7 +329,7 @@ func TestDeleteWaitsForCreate(t *testing.T) {
 	finishedEarly := false
 	tokens.during = func() {
 		lock.armed.Store(true)
-		go func() { deleted <- f.store.Delete(ctx, connection.Key{Project: "payments", Name: "mail"}) }()
+		go func() { deleted <- f.store.Delete(ctx, connection.Key{Namespace: "payments", Name: "mail"}) }()
 		// Create holds the lock here, so a Delete that asks for it cannot
 		// finish until Create does.
 		select {
@@ -443,7 +443,7 @@ func TestModelConnectionRoundTrip(t *testing.T) {
 		baseURL = "https://openrouter.ai/api/v1/path-marker"
 	)
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Project: "payments", Name: "router", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Namespace: "payments", Name: "router", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{
 			Preset: "openrouter",
 			Protocols: map[connection.Protocol]connection.ModelProtocol{
@@ -486,7 +486,7 @@ func TestStaticConnectionRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	f := newConnectionFixture(t)
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Project: "payments", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Namespace: "payments", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
 		Resource: "https://docs.example.com",
 	})
 	require.NoError(t, err)
@@ -665,11 +665,11 @@ func TestSaveCatalogHashesTools(t *testing.T) {
 	assert.NotEqual(t, original, hashOf("Search and delete mail", `{"type":"object","required":["q"]}`))
 }
 
-// A project's store names each record by the connection's name and owns
+// A namespace's store names each record by the connection's name and owns
 // every connection it holds, whatever owner its record names, so moved
 // records keep working, tokens and catalogs included. A key of another
-// project is not found there.
-func TestProjectConnectionStore(t *testing.T) {
+// namespace is not found there.
+func TestNamespaceConnectionStore(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	from := newConnectionFixture(t)
@@ -686,7 +686,7 @@ func TestProjectConnectionStore(t *testing.T) {
 	conns := backend.Collection(persis.CollectionConnections)
 	tokens := backend.Collection(persis.CollectionConnectionTokens)
 	catalogs := backend.Collection(persis.CollectionConnectionCatalogs)
-	project, err := store.NewProjectConnectionStore("Ops", backend.Collection(persis.CollectionOAuthApps),
+	namespace, err := store.NewNamespaceConnectionStore("Ops", backend.Collection(persis.CollectionOAuthApps),
 		conns, tokens, catalogs, backend.Lock(persis.CollectionConnections), enc)
 	require.NoError(t, err)
 	for _, m := range []struct {
@@ -698,29 +698,29 @@ func TestProjectConnectionStore(t *testing.T) {
 		require.NoError(t, m.to.Put(ctx, &persis.Record{ID: m.id, Data: rec.Data, CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt}))
 	}
 
-	got, err := project.Get(ctx, connection.Key{Project: "Ops", Name: "mail"})
+	got, err := namespace.Get(ctx, connection.Key{Namespace: "Ops", Name: "mail"})
 	require.NoError(t, err)
 	assert.Equal(t, moved.ID, got.ID)
-	assert.Equal(t, "Ops", got.Project)
-	state, err := project.TokenState(ctx, got)
+	assert.Equal(t, "Ops", got.Namespace)
+	state, err := namespace.TokenState(ctx, got)
 	require.NoError(t, err)
 	assert.Equal(t, "rt-1", state.RefreshToken)
-	_, err = project.Catalog(ctx, got, "gmail")
+	_, err = namespace.Catalog(ctx, got, "gmail")
 	require.NoError(t, err)
-	list, err := project.List(ctx, "Ops")
+	list, err := namespace.List(ctx, "Ops")
 	require.NoError(t, err)
 	assert.Len(t, list, 1)
 
-	_, err = project.Get(ctx, connection.Key{Project: "ops", Name: "mail"})
+	_, err = namespace.Get(ctx, connection.Key{Namespace: "ops", Name: "mail"})
 	require.ErrorIs(t, err, connection.ErrNotFound)
-	_, err = project.Create(ctx, newTestConnection("billing", "calendar"))
+	_, err = namespace.Create(ctx, newTestConnection("billing", "calendar"))
 	require.ErrorIs(t, err, connection.ErrInvalid)
 
-	created, err := project.Create(ctx, newTestConnection("Ops", "calendar"))
+	created, err := namespace.Create(ctx, newTestConnection("Ops", "calendar"))
 	require.NoError(t, err)
 	_, err = conns.Get(ctx, "calendar")
 	require.NoError(t, err, "the record is named by the connection's name")
-	require.NoError(t, project.Delete(ctx, created.Key()))
+	require.NoError(t, namespace.Delete(ctx, created.Key()))
 }
 
 func newSharedKey(key string, at time.Time) *connection.App {
@@ -754,7 +754,7 @@ func TestSharedKeyConnection(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, app, got)
 
-	conn := &connection.Connection{Project: "payments", Name: app.Name, Provider: connection.ProviderModel, App: app.ID, Grant: connection.GrantAPIKey}
+	conn := &connection.Connection{Namespace: "payments", Name: app.Name, Provider: connection.ProviderModel, App: app.ID, Grant: connection.GrantAPIKey}
 	conn.UseSharedKey(app)
 	conn.Model.AllowedModels = []string{"gpt-5"}
 	created, err := f.store.Create(ctx, conn)
@@ -815,7 +815,7 @@ func TestSharedKeyCatalog(t *testing.T) {
 	f := newConnectionFixture(t)
 	app, err := f.store.CreateApp(ctx, newSharedKey("sk-key", time.Now().UTC()))
 	require.NoError(t, err)
-	onKey := &connection.Connection{Project: "payments", Name: app.Name, Provider: connection.ProviderModel, App: app.ID, Grant: connection.GrantAPIKey}
+	onKey := &connection.Connection{Namespace: "payments", Name: app.Name, Provider: connection.ProviderModel, App: app.ID, Grant: connection.GrantAPIKey}
 	onKey.UseSharedKey(app)
 	conn, err := f.store.Create(ctx, onKey)
 	require.NoError(t, err)
@@ -845,7 +845,7 @@ func TestSharedKeyCatalog(t *testing.T) {
 }
 
 // A share creates a connected connection on the key in the store's
-// project, and refuses all projects and a project with a connection of the
+// namespace, and refuses all namespaces and a namespace with a connection of the
 // key's name. A key in use cannot be deleted, and the delete of an unused
 // one takes its catalog.
 func TestShareApp(t *testing.T) {
@@ -883,7 +883,7 @@ func TestShareApp(t *testing.T) {
 	require.ErrorIs(t, err, connection.ErrAppNotFound)
 }
 
-// Each project gets one connection per key shared with all projects, named
+// Each namespace gets one connection per key shared with all namespaces, named
 // after the key, so two such keys never share a name.
 func TestSharedWithAllName(t *testing.T) {
 	t.Parallel()

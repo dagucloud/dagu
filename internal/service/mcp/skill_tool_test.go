@@ -232,7 +232,7 @@ func newSkillMCPTest(t *testing.T, writeDAGs bool) (*mcpsdk.ClientSession, strin
 	cfg := &config.Config{}
 	cfg.Paths.DAGsDir = t.TempDir()
 	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: writeDAGs}
-	api := frontendapi.New(nil, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil, withDefaultProject(t))
+	api := frontendapi.New(nil, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil, withDefaultNamespace(t))
 	session := connectTestClient(t, context.Background(), NewServer(api))
 	return session, filepath.Join(cfg.Paths.DAGsDir, "skills")
 }

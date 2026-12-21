@@ -75,7 +75,7 @@ vi.mock('../../../../../hooks/api', () => ({
   }),
 }));
 
-// Whether the user may run DAGs in the project.
+// Whether the user may run DAGs in the namespace.
 const execute = vi.hoisted(() => ({ allowed: true }));
 
 vi.mock('../../../../../contexts/AuthContext', () => ({
@@ -138,7 +138,7 @@ describe('DAGActions', () => {
           fileName: 'example-file',
           dagRunId: 'created-run',
           remoteNode: 'edge',
-          project: '',
+          namespace: '',
         })
       );
       expect(screen.getByLabelText('Location')).toHaveTextContent('/dags');
@@ -174,7 +174,7 @@ describe('DAGActions', () => {
         fileName: 'example-file',
         dagRunId: 'created-run',
         remoteNode: 'local',
-        project: '',
+        namespace: '',
       })
     );
     expect(screen.getByLabelText('Location')).toHaveTextContent('/dags');
@@ -400,6 +400,32 @@ describe('DAGActions', () => {
     expect(
       within(view.container).getByRole('button', { name: 'Retry' })
     ).toBeDisabled();
+  });
+
+  // A DAG list row gets the list's DAG, which marks a disabled DAG too.
+  it('disables Start and Retry of a disabled DAG', () => {
+    const view = render(
+      <DAGActions
+        status={{
+          name: 'off-dag',
+          dagRunId: 'run-1',
+          status: Status.Failed,
+          statusLabel: StatusLabel.failed,
+          artifactsAvailable: false,
+          autoRetryCount: 0,
+          startedAt: '',
+          finishedAt: '',
+        }}
+        fileName="off-dag.yaml"
+        dag={{ name: 'off-dag', disabled: true }}
+        displayMode="full"
+      />,
+      { wrapper: MemoryRouter }
+    );
+
+    const queries = within(view.container);
+    expect(queries.getByRole('button', { name: 'Start' })).toBeDisabled();
+    expect(queries.getByRole('button', { name: 'Retry' })).toBeDisabled();
   });
 
   it('hides whole-run retry for child DAG runs', () => {

@@ -9,7 +9,7 @@ import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
-import { projectMessages } from '@/pages/projects/messages';
+import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
 import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
 import { workerAdminMessages } from '@/features/workers/messages';
@@ -49,8 +49,8 @@ export const baseEnglish = {
     'This license is configured via an environment variable (DAGU_LICENSE or DAGU_LICENSE_KEY). To deactivate, remove the environment variable and restart Dagu.',
   'This will deactivate the license on this server. Paid features will become unavailable. Existing API keys remain active.':
     'This will deactivate the license on this server. Paid features will become unavailable. Existing API keys remain active.',
-  'Password reset remains available to administrators.':
-    'Password reset remains available to administrators.',
+  'Without a license, every user you add is an admin.':
+    'Without a license, every user you add is an admin.',
   'contact your administrator': 'contact your administrator',
   'Artifact preview': 'Artifact preview',
   'Task artifacts': 'Task artifacts',
@@ -75,8 +75,8 @@ export const baseEnglish = {
     'Only admins can change or test local command channels.',
   'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.':
     'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.',
-  'Set the rules of the selected project.':
-    'Set the rules of the selected project.',
+  'Set the rules of the selected namespace.':
+    'Set the rules of the selected namespace.',
   'Manage Slack, email, webhook, Telegram, and local command destinations.':
     'Manage Slack, email, webhook, Telegram, and local command destinations.',
   'Channel actions for {channel}': 'Channel actions for {channel}',
@@ -144,7 +144,7 @@ export const baseEnglish = {
     'One rule per channel. Select multiple events for each destination.',
   'All changes saved': 'All changes saved',
   'Rules take effect after saving.': 'Rules take effect after saving.',
-  'Project rules saved': 'Project rules saved',
+  'Namespace rules saved': 'Namespace rules saved',
   'Global rules saved': 'Global rules saved',
   'Failed to resume the scheduler': 'Failed to resume the scheduler',
   'Failed to update the scheduler pause state':
@@ -458,8 +458,8 @@ export const baseEnglish = {
   Connection: 'Connection',
   'Connection disabled': 'Connection disabled',
   Connections: 'Connections',
-  'Connections are configured once, then selected by project or workflow incident routing.':
-    'Connections are configured once, then selected by project or workflow incident routing.',
+  'Connections are configured once, then selected by namespace or workflow incident routing.':
+    'Connections are configured once, then selected by namespace or workflow incident routing.',
   'console.dagu.sh': 'console.dagu.sh',
   'Continue scanning': 'Continue scanning',
   'Coordinator Service': 'Coordinator Service',
@@ -478,8 +478,8 @@ export const baseEnglish = {
   Create: 'Create',
   'Create a channel before adding notification routes.':
     'Create a channel before adding notification routes.',
-  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.':
-    'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.',
+  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then namespace.':
+    'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then namespace.',
   'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.':
     'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.',
   'Create and test notification channels before using them in routes.':
@@ -515,7 +515,7 @@ export const baseEnglish = {
   'Workflow name': 'Workflow name',
   'DAG name filter': 'DAG name filter',
   'DAG Name Override (optional)': 'DAG Name Override (optional)',
-  'DAG not found in this project.': 'DAG not found in this project.',
+  'DAG not found in this namespace.': 'DAG not found in this namespace.',
   'Workflow notifications': 'Workflow notifications',
   'Workflow override': 'Workflow override',
   'DAG Properties': 'DAG Properties',
@@ -556,8 +556,8 @@ export const baseEnglish = {
   'Default Layer': 'Default Layer',
   'Default only': 'Default only',
   'Default profile': 'Default profile',
-  'Project defaults': 'Project defaults',
-  Project: 'Project',
+  'Namespace defaults': 'Namespace defaults',
+  Namespace: 'Namespace',
   'Default route for workflows without workflow overrides.':
     'Default route for workflows without workflow overrides.',
   'Default sender': 'Default sender',
@@ -574,6 +574,9 @@ export const baseEnglish = {
   'Delete entry': 'Delete entry',
   'Delete incident connection': 'Delete incident connection',
   'Delete incident connection?': 'Delete incident connection?',
+  'Add your secrets to the new profile after copying.':
+    'Add your secrets to the new profile after copying.',
+  'Copy profile': 'Copy profile',
   'Delete profile': 'Delete profile',
   'Delete remote node': 'Delete remote node',
   'Delete request accepted': 'Delete request accepted',
@@ -657,8 +660,8 @@ export const baseEnglish = {
   'Edit workflow': 'Edit workflow',
   Edited: 'Edited',
   'Effective Inherited Routes': 'Effective Inherited Routes',
-  'Effective order is workflow, then project.':
-    'Effective order is workflow, then project.',
+  'Effective order is workflow, then namespace.':
+    'Effective order is workflow, then namespace.',
   'Eligible steps execute and replace their materializations only after success.':
     'Eligible steps execute and replace their materializations only after success.',
   'Email body template': 'Email body template',
@@ -671,6 +674,8 @@ export const baseEnglish = {
   'End of queued items': 'End of queued items',
   'End of results': 'End of results',
   Endpoint: 'Endpoint',
+  'Adds this run to the queue so it starts when capacity is available. Uncheck to start it immediately.':
+    'Adds this run to the queue so it starts when capacity is available. Uncheck to start it immediately.',
   Enqueue: 'Enqueue',
   'Enqueue workflow': 'Enqueue workflow',
   'Enqueuing...': 'Enqueuing...',
@@ -787,14 +792,14 @@ export const baseEnglish = {
   'Generate HMAC': 'Generate HMAC',
   'Git Sync': 'Git Sync',
   Global: 'Global',
-  '{project} project defaults inherited by its workflows':
-    '{project} project defaults inherited by its workflows',
-  'Choose where the {project} project sends workflow updates, and when.':
-    'Choose where the {project} project sends workflow updates, and when.',
-  'Manage the environment profiles and secret references that runs in the {project} project use.':
-    'Manage the environment profiles and secret references that runs in the {project} project use.',
-  'The secret ref belongs to project {project}.':
-    'The secret ref belongs to project {project}.',
+  '{namespace} namespace defaults inherited by its workflows':
+    '{namespace} namespace defaults inherited by its workflows',
+  'Choose where the {namespace} namespace sends workflow updates, and when.':
+    'Choose where the {namespace} namespace sends workflow updates, and when.',
+  'Manage the environment profiles and secret references that runs in the {namespace} namespace use.':
+    'Manage the environment profiles and secret references that runs in the {namespace} namespace use.',
+  'The secret ref belongs to namespace {namespace}.':
+    'The secret ref belongs to namespace {namespace}.',
   'Global defaults inherited by all workflows':
     'Global defaults inherited by all workflows',
   Go: 'Go',
@@ -1094,7 +1099,7 @@ export const baseEnglish = {
   'No path information available': 'No path information available',
   'No profile': 'No profile',
   'No profiles found.': 'No profiles found.',
-  'No project roles': 'No project roles',
+  'No namespace roles': 'No namespace roles',
   'No queued items in this queue.': 'No queued items in this queue.',
   'No remote nodes configured': 'No remote nodes configured',
   'No running, retrying, or failed steps at the moment.':
@@ -1164,7 +1169,7 @@ export const baseEnglish = {
   'No workers connected': 'No workers connected',
   'Version not reported': 'Version not reported',
   'older than the server': 'older than the server',
-  'gets only default-project runs': 'gets only default-project runs',
+  'gets only default-namespace runs': 'gets only default-namespace runs',
   'newer than the server': 'newer than the server',
   '{count} worker runs an older Dagu version than the server.':
     '{count} worker runs an older Dagu version than the server.',
@@ -1487,15 +1492,15 @@ export const baseEnglish = {
     '{name} was added but is not listed yet.',
   '{name} was added but is not connected yet.':
     '{name} was added but is not connected yet.',
-  'Only a manager of this project adds or reconnects connections.':
-    'Only a manager of this project adds or reconnects connections.',
+  'Only a manager of this namespace adds or reconnects connections.':
+    'Only a manager of this namespace adds or reconnects connections.',
   "Couldn't load the connections.": "Couldn't load the connections.",
   'Edit the other fields in YAML': 'Edit the other fields in YAML',
-  'Project default ({name})': 'Project default ({name})',
+  'Namespace default ({name})': 'Namespace default ({name})',
   "The CLI's own sign-in": "The CLI's own sign-in",
   "No connection: the step's provider settings":
     "No connection: the step's provider settings",
-  'Project default model ({model})': 'Project default model ({model})',
+  'Namespace default model ({model})': 'Namespace default model ({model})',
   'Choose a model': 'Choose a model',
   'Search models': 'Search models',
   'No matching models': 'No matching models',
@@ -1600,6 +1605,7 @@ export const baseEnglish = {
   'Continue on failure': 'Continue on failure',
   'Continue when skipped': 'Continue when skipped',
   'Mark as success': 'Mark as success',
+  'Fail when the command succeeds': 'Fail when the command succeeds',
   'No dependencies': 'No dependencies',
   'Edit dependencies on the canvas': 'Edit dependencies on the canvas',
   Environment: 'Environment',
@@ -1656,8 +1662,8 @@ export const baseEnglish = {
   'No error recorded': 'No error recorded',
   'Run of {time}': 'Run of {time}',
   'Backfill {id}': 'Backfill {id}',
-  'This run belongs to project {project}':
-    'This run belongs to project {project}',
+  'This run belongs to namespace {namespace}':
+    'This run belongs to namespace {namespace}',
   Slot: 'Slot',
   'the latest fire': 'the latest fire',
   'from the clock': 'from the clock',
@@ -1797,8 +1803,8 @@ export const baseEnglish = {
   'Remove incident connection': 'Remove incident connection',
   'Remove the license from this machine and return to community mode.':
     'Remove the license from this machine and return to community mode.',
-  'Remove this workflow override and inherit the project notification rules?':
-    'Remove this workflow override and inherit the project notification rules?',
+  'Remove this workflow override and inherit the namespace notification rules?':
+    'Remove this workflow override and inherit the namespace notification rules?',
   Rename: 'Rename',
   'Rename Wiki page': 'Rename Wiki page',
   'Rename workflow': 'Rename workflow',
@@ -1937,12 +1943,12 @@ export const baseEnglish = {
   'Save routing': 'Save routing',
   'Save source DAG': 'Save source DAG',
   'Save Source DAG:': 'Save Source DAG:',
-  'Save the current name and label filters, plus the sort order, for this remote and project.':
-    'Save the current name and label filters, plus the sort order, for this remote and project.',
-  'Save the current DAG name, file name, and date filters for this remote and project.':
-    'Save the current DAG name, file name, and date filters for this remote and project.',
-  'Save the current name, run ID, status, label, and date filters for this remote and project.':
-    'Save the current name, run ID, status, label, and date filters for this remote and project.',
+  'Save the current name and label filters, plus the sort order, for this remote and namespace.':
+    'Save the current name and label filters, plus the sort order, for this remote and namespace.',
+  'Save the current DAG name, file name, and date filters for this remote and namespace.':
+    'Save the current DAG name, file name, and date filters for this remote and namespace.',
+  'Save the current name, run ID, status, label, and date filters for this remote and namespace.':
+    'Save the current name, run ID, status, label, and date filters for this remote and namespace.',
   'Save view': 'Save view',
   'Save artifact view': 'Save artifact view',
   'Save run view': 'Save run view',
@@ -2056,8 +2062,8 @@ export const baseEnglish = {
   'Standard Output Log': 'Standard Output Log',
   'Star and add to the sidebar for everyone':
     'Star and add to the sidebar for everyone',
-  'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and project.':
-    'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and project.',
+  'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and namespace.':
+    'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and namespace.',
   Start: 'Start',
   'Start a clean OpenCode session?': 'Start a clean OpenCode session?',
   'Start a workflow from the ': 'Start a workflow from the ',
@@ -2178,10 +2184,10 @@ export const baseEnglish = {
     'This workflow inherits rules by default. Configure a workflow override only when it needs different events or destinations.',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'This workflow override has no destinations. Inherited rules are not used while the override exists.',
-  "This workflow override replaces the project's rules for future runs. Send test verifies delivery now.":
-    "This workflow override replaces the project's rules for future runs. Send test verifies delivery now.",
-  'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
-    'This workflow override replaces the project rules for future runs. Send test verifies delivery now.',
+  "This workflow override replaces the namespace's rules for future runs. Send test verifies delivery now.":
+    "This workflow override replaces the namespace's rules for future runs. Send test verifies delivery now.",
+  'This workflow override replaces the namespace rules for future runs. Send test verifies delivery now.':
+    'This workflow override replaces the namespace rules for future runs. Send test verifies delivery now.',
   'This DAG uses': 'This DAG uses',
   'This feature requires an active Dagu license or trial. Visit the':
     'This feature requires an active Dagu license or trial. Visit the',
@@ -2276,8 +2282,6 @@ export const baseEnglish = {
   'Used for CI/CD pipeline': 'Used for CI/CD pipeline',
   User: 'User',
   'User ID': 'User ID',
-  'User management features (create, edit, delete) require a':
-    'User management features (create, edit, delete) require a',
   'User owned': 'User owned',
   Username: 'Username',
   Users: 'Users',
@@ -2340,7 +2344,7 @@ export const baseEnglish = {
   Workflows: 'Workflows',
   'Workflows page': 'Workflows page',
   Workspace: 'Workspace',
-  'Project access': 'Project access',
+  'Namespace access': 'Namespace access',
   Wrap: 'Wrap',
   YAML: 'YAML',
   Year: 'Year',
@@ -2514,7 +2518,7 @@ export const baseEnglish = {
   '{count} {type}': '{count} {type}',
   '{settled} of {total} tasks settled': '{settled} of {total} tasks settled',
   '{title} column': '{title} column',
-  '{project} project': '{project} project',
+  '{namespace} namespace': '{namespace} namespace',
   'Actions for {name}': 'Actions for {name}',
   'after {steps}': 'after {steps}',
   Attachments: 'Attachments',
@@ -2607,24 +2611,22 @@ export const baseEnglish = {
   'Update “{name}”': 'Update “{name}”',
   'Update available: v{current} → {latest} {guideLink} · Run {command} to update':
     'Update available: v{current} → {latest} {guideLink} · Run {command} to update',
-  'User management features (create, edit, delete) require a {licenseLink}. Password reset is available for all admins.':
-    'User management features (create, edit, delete) require a {licenseLink}. Password reset is available for all admins.',
   'Value is unavailable in this context':
     'Value is unavailable in this context',
   Viewer: 'Viewer',
   'View artifacts for {name} {runId}': 'View artifacts for {name} {runId}',
   'View {label}': 'View {label}',
   'Wiki pages': 'Wiki pages',
-  'Project access managed by {provider}':
-    'Project access managed by {provider}',
+  'Namespace access managed by {provider}':
+    'Namespace access managed by {provider}',
   'You have unsaved changes in {page}. Discard changes?':
     'You have unsaved changes in {page}. Discard changes?',
-  '“{name}” will be removed for everyone with access to this project. Workflows are not affected.':
-    '“{name}” will be removed for everyone with access to this project. Workflows are not affected.',
-  '“{name}” will be removed for everyone with access to this project. Artifacts are not affected.':
-    '“{name}” will be removed for everyone with access to this project. Artifacts are not affected.',
-  '“{name}” will be removed for everyone with access to this project. Runs are not affected.':
-    '“{name}” will be removed for everyone with access to this project. Runs are not affected.',
+  '“{name}” will be removed for everyone with access to this namespace. Workflows are not affected.':
+    '“{name}” will be removed for everyone with access to this namespace. Workflows are not affected.',
+  '“{name}” will be removed for everyone with access to this namespace. Artifacts are not affected.':
+    '“{name}” will be removed for everyone with access to this namespace. Artifacts are not affected.',
+  '“{name}” will be removed for everyone with access to this namespace. Runs are not affected.':
+    '“{name}” will be removed for everyone with access to this namespace. Runs are not affected.',
   attachment: 'attachment',
   calendar: 'calendar',
   calendars: 'calendars',
@@ -2660,8 +2662,8 @@ export const baseEnglish = {
   "{header} is accepted only for profiles approved in this webhook's profile-selection policy.":
     "{header} is accepted only for profiles approved in this webhook's profile-selection policy.",
   'DAG not found: {name}': 'DAG not found: {name}',
-  'Requires operator access in this project':
-    'Requires operator access in this project',
+  'Requires operator access in this namespace':
+    'Requires operator access in this namespace',
   'Name copied': 'Name copied',
   'Copy name: {name}': 'Copy name: {name}',
   'URL configured ({preview})': 'URL configured ({preview})',
@@ -2750,7 +2752,7 @@ export const baseEnglish = {
   'Retrying steps': 'Retrying steps',
   'Failed steps': 'Failed steps',
   'Partial Success': 'Partial Success',
-  '{project} project rules': '{project} project rules',
+  '{namespace} namespace rules': '{namespace} namespace rules',
   'Global rules': 'Global rules',
   'No events': 'No events',
   'Same as workflow events': 'Same as workflow events',
@@ -3146,6 +3148,17 @@ export const baseEnglish = {
   '{count} more sub-runs are waiting': '{count} more sub-runs are waiting',
   'Action required': 'Action required',
   'An agent is waiting for an answer.': 'An agent is waiting for an answer.',
+  Send: 'Send',
+  'End chat': 'End chat',
+  'Write a message': 'Write a message',
+  'Waiting for the reply': 'Waiting for the reply',
+  'Message to {step}': 'Message to {step}',
+  'The agent is answering.': 'The agent is answering.',
+  'The chat has ended.': 'The chat has ended.',
+  'Failed to send the message': 'Failed to send the message',
+  'Failed to end the chat': 'Failed to end the chat',
+  'Execute permission is required to chat with this step.':
+    'Execute permission is required to chat with this step.',
   'Queue wait': 'Queue wait',
   Manual: 'Manual',
   'Sub-DAG': 'Sub-DAG',
@@ -3309,6 +3322,10 @@ export const baseEnglish = {
   'business day {n} of the month': 'business day {n} of the month',
   'extra business day': 'extra business day',
   'skips {day}': 'skips {day}',
+  'This DAG is disabled, so it gets no new run.':
+    'This DAG is disabled, so it gets no new run.',
+  'This DAG is disabled. None of these runs will start.':
+    'This DAG is disabled. None of these runs will start.',
   'This DAG is suspended. None of these runs will start until it is resumed.':
     'This DAG is suspended. None of these runs will start until it is resumed.',
   'A calendar named {name} already exists.':
@@ -3469,8 +3486,8 @@ export const baseEnglish = {
     'A service account holds at most 10 keys. Delete one of its keys to create another.',
   'An API key with this name already exists.':
     'An API key with this name already exists.',
-  'Only an admin can give a service account a server-wide role, or a grant on a project you do not manage.':
-    'Only an admin can give a service account a server-wide role, or a grant on a project you do not manage.',
+  'Only an admin can give a service account a server-wide role, or a grant on a namespace you do not manage.':
+    'Only an admin can give a service account a server-wide role, or a grant on a namespace you do not manage.',
   'The request failed.': 'The request failed.',
   'Edit service account': 'Edit service account',
   'Create service account': 'Create service account',
@@ -3510,6 +3527,8 @@ export const baseEnglish = {
   'No expiry': 'No expiry',
   "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.":
     "No answer came when setting the old key's expiry, so it may or may not expire. Check the old key, and delete it once the new key is in use.",
+  'auth.builtin.service_accounts in the server configuration decides this account and its key. Here it can only be disabled and enabled.':
+    'auth.builtin.service_accounts in the server configuration decides this account and its key. Here it can only be disabled and enabled.',
 } as const;
 
 export type BaseStaticMessage = keyof typeof baseEnglish;
@@ -3526,7 +3545,7 @@ export const english = {
   ...workerAdminMessages.en,
   ...inventoryMessages.en,
   ...connectionMessages.en,
-  ...projectMessages.en,
+  ...namespaceMessages.en,
   ...libraryMessages.en,
   ...skillMessages.en,
   ...gitSyncMessages.en,

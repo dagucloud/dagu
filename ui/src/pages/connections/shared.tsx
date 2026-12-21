@@ -18,14 +18,14 @@ import { Label } from '@/components/ui/label';
 import { useAuth } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import {
-  useProjectRole,
-  useProjects,
-  useRequestProject,
-} from '@/contexts/ProjectContext';
+  useNamespaceRole,
+  useNamespaces,
+  useRequestNamespace,
+} from '@/contexts/NamespaceContext';
 import { useClient } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
-import { projectLink } from '@/lib/project';
+import { namespaceLink } from '@/lib/namespace';
 import { cn } from '@/lib/utils';
 import { roleAtLeast } from '@/lib/roles';
 import { Plug } from 'lucide-react';
@@ -70,7 +70,7 @@ const STATUS_BADGES: Record<
   [ConnectionStatus.broken]: { label: 'Broken', variant: 'error' },
 };
 
-/** The page that lists the connections of the current project. */
+/** The page that lists the connections of the current namespace. */
 export const CONNECTIONS_PATH = '/connections';
 
 /**
@@ -105,7 +105,7 @@ export function clientToRegister(providers: {
     : { clientType: OAuthClientType.desktop, redirectUri: undefined };
 }
 
-/** The page of one connection of the current project. */
+/** The page of one connection of the current namespace. */
 export function connectionPath(name: string): string {
   return `${CONNECTIONS_PATH}/${encodeURIComponent(name)}`;
 }
@@ -162,9 +162,9 @@ export function useFetchToken(): (
 }
 
 /**
- * What the current user may do with the connections of the page's project:
+ * What the current user may do with the connections of the page's namespace:
  * test them and list their tools as developer, and change, connect, and
- * remove them as manager. While requests name no project, the server-wide
+ * remove them as manager. While requests name no namespace, the server-wide
  * role decides.
  */
 export function useConnectionAccess(): {
@@ -173,11 +173,12 @@ export function useConnectionAccess(): {
 } {
   const { user } = useAuth();
   const config = useConfig();
-  const projectRole = useProjectRole();
+  const namespaceRole = useNamespaceRole();
   if (config.authMode !== 'builtin') {
     return { canTest: true, canManage: true };
   }
-  const role = projectRole !== undefined ? projectRole : (user?.role ?? null);
+  const role =
+    namespaceRole !== undefined ? namespaceRole : (user?.role ?? null);
   return {
     canTest: roleAtLeast(role, UserRole.developer),
     canManage: roleAtLeast(role, UserRole.manager),
@@ -186,16 +187,16 @@ export function useConnectionAccess(): {
 
 /**
  * Whether the current user may read OAuth apps: developer or above, or
- * manager in some project (Spec 107, Permissions).
+ * manager in some namespace (Spec 107, Permissions).
  */
 export function useCanReadOAuthApps(): boolean {
   const { user } = useAuth();
   const config = useConfig();
-  const { projects } = useProjects();
+  const { namespaces } = useNamespaces();
   if (config.authMode !== 'builtin') return true;
   if (roleAtLeast(user?.role ?? null, UserRole.developer)) return true;
-  return projects.some((project) =>
-    roleAtLeast(project.role, UserRole.manager)
+  return namespaces.some((namespace) =>
+    roleAtLeast(namespace.role, UserRole.manager)
   );
 }
 
@@ -312,7 +313,7 @@ export function SignInEnds({
 }
 
 /**
- * The name of a new connection, with why the project cannot take it. The
+ * The name of a new connection, with why the namespace cannot take it. The
  * link to a connection that has the name opens in a new tab, so that the
  * wizard and the page that hosts it, such as a DAG's editor, stay.
  */
@@ -330,7 +331,7 @@ export function NameField({
   placeholder: string;
 }): React.ReactElement {
   const { ts } = useI18n();
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   const invalid = name !== '' && !nameValid;
   return (
     <div className="space-y-1.5">
@@ -358,11 +359,11 @@ export function NameField({
       )}
       {taken && (
         <p id="connection-name-error" className="text-xs text-destructive">
-          {ts('This project already has a connection named {name}.', {
+          {ts('This namespace already has a connection named {name}.', {
             name,
           })}{' '}
           <Link
-            to={projectLink(connectionPath(name), project)}
+            to={namespaceLink(connectionPath(name), namespace)}
             target="_blank"
             rel="noreferrer"
             className="font-medium underline"

@@ -22,12 +22,12 @@ const maxAccessWriteBodyBytes int64 = 1 << 20
 
 // workspaceAccessRefusal tells a client that sends the v2 field what
 // replaced it.
-const workspaceAccessRefusal = "workspaceAccess was removed in v3.0; send role and projectGrants"
+const workspaceAccessRefusal = "workspaceAccess was removed in v3.0; send role and namespaceGrants"
 
 // refuseWorkspaceAccess refuses with 400 a create or change of a user, an
 // API key, or a service account whose body has workspaceAccess. The request schemas no longer
 // have the field, so the handler would drop it, and a v2 client that limits
-// an account to some workspaces would give it its role in every project.
+// an account to some workspaces would give it its role in every namespace.
 func refuseWorkspaceAccess(mountedAPIPath string) func(http.Handler) http.Handler {
 	base := strings.TrimSuffix(mountedAPIPath, "/")
 	return func(next http.Handler) http.Handler {

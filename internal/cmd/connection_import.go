@@ -153,7 +153,7 @@ func (c *connectionCLI) importConnection(ctx context.Context, req importRequest)
 		c.term.printf("Imported connection %s. The server names no account; ask for the openid scope to see it.\n", conn.Name)
 	}
 	if len(imported.Duplicates) > 0 {
-		c.term.printf("Warning: %s in this project hold the same account through the same client.\n", strings.Join(imported.Duplicates, ", "))
+		c.term.printf("Warning: %s in this namespace hold the same account through the same client.\n", strings.Join(imported.Duplicates, ", "))
 	}
 	c.term.printf(`Replace every oauth block that holds this refresh token with:
   connection: %s

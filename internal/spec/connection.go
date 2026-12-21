@@ -550,7 +550,7 @@ func missingConnectionModel(name string) error {
 // provider with an adapter, never beside a provider that is a reference,
 // and has a model; the effort is a level that the CLI accepts; and no option
 // or container of the step changes what the connection decides. A custom
-// harness passes connection to its CLI as a flag.
+// harness passes connection to its CLI as a flag in an attempt without args.
 func checkHarnessConnections(ctx stepBuildContext, step *ir.Step) ir.ErrorList {
 	if step.ExecutorConfig.Type != "harness" || step.AgentRun != nil {
 		return nil
@@ -612,6 +612,11 @@ func checkHarnessConnections(ctx stepBuildContext, step *ir.Step) ir.ErrorList {
 		}
 		for _, key := range use.ConflictingOptions(attempt) {
 			add(prefix+key, use.OptionConflict(key))
+		}
+		// A malformed args fails the load elsewhere.
+		args, _ := ir.HarnessArgs(attempt)
+		for _, option := range use.ConflictingArgs(args) {
+			add(prefix+ir.HarnessArgsKey, use.ArgConflict(option))
 		}
 		if inContainer && !containerConflict {
 			containerConflict = true

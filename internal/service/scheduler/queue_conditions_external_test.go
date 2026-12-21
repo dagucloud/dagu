@@ -1722,7 +1722,7 @@ func (s *queueConditionDispatchTaskStore) ListBundleDigests(context.Context) ([]
 	return nil, nil
 }
 
-func (s *queueConditionDispatchTaskStore) CountOutstandingByQueue(_ context.Context, _ dispatch.ProjectScope, queueName string, _ time.Duration) (int, error) {
+func (s *queueConditionDispatchTaskStore) CountOutstandingByQueue(_ context.Context, _ dispatch.NamespaceScope, queueName string, _ time.Duration) (int, error) {
 	if s.queueName == queueName && s.attemptKey != "" {
 		return 1, nil
 	}
@@ -1737,7 +1737,7 @@ func (s *queueConditionDispatchTaskStore) HasOutstandingAttemptUncached(ctx cont
 	return s.HasOutstandingAttempt(ctx, attemptKey, 0)
 }
 
-func (*queueConditionDispatchTaskStore) ProjectTask(context.Context, string) (*dispatch.DispatchTask, error) {
+func (*queueConditionDispatchTaskStore) NamespaceTask(context.Context, string) (*dispatch.DispatchTask, error) {
 	return nil, nil
 }
 

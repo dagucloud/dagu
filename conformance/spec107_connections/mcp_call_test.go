@@ -31,14 +31,14 @@ const (
 	secondToken = "conformance-access-token-2"
 )
 
-// apiConnection stores work-api in project ops: an oauth2 connection bound
+// apiConnection stores work-api in namespace ops: an oauth2 connection bound
 // to host, on an app that refreshes at tokenURL. A connected one holds
 // firstToken, valid for an hour; any other is pending.
 func apiConnection(t *testing.T, host, tokenURL string, connected bool) apiHome {
 	t.Helper()
 
 	ctx := context.Background()
-	home, env, store := newHome(t, opsProject)
+	home, env, store := newHome(t, opsNamespace)
 	app, err := store.CreateApp(ctx, &connection.App{
 		Name: "api", Provider: connection.ProviderOAuth2, Kind: connection.AppKindBYO,
 		ClientID: "client", ClientSecret: "secret", ClientType: connection.ClientTypeWeb,
@@ -46,7 +46,7 @@ func apiConnection(t *testing.T, host, tokenURL string, connected bool) apiHome 
 	})
 	require.NoError(t, err)
 	conn, err := store.Create(ctx, &connection.Connection{
-		Project: opsProject, Name: "work-api", Provider: connection.ProviderOAuth2,
+		Namespace: opsNamespace, Name: "work-api", Provider: connection.ProviderOAuth2,
 		App: app.ID, Grant: connection.GrantAuthorizationCode, BoundHosts: []string{host},
 	})
 	require.NoError(t, err)

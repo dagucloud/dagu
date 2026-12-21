@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/service/authmapping"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -173,7 +173,7 @@ func TestRoleMapper_GroupMappings(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.config.Projects = newRegistry(t)
+			tc.config.Namespaces = newRegistry(t)
 			rm, err := NewRoleMapper(tc.config)
 			require.NoError(t, err)
 
@@ -272,7 +272,7 @@ func TestRoleMapper_JqExpression(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.config.Projects = newRegistry(t)
+			tc.config.Namespaces = newRegistry(t)
 			rm, err := NewRoleMapper(tc.config)
 			require.NoError(t, err)
 
@@ -297,7 +297,7 @@ func TestRoleMapper_JqTakesPrecedence(t *testing.T) {
 			"admins": "admin", // group mapping would return admin
 		},
 		DefaultRole: auth.RoleViewer,
-		Projects:    newRegistry(t),
+		Namespaces:  newRegistry(t),
 	})
 	require.NoError(t, err)
 
@@ -311,7 +311,7 @@ func TestRoleMapper_JqTakesPrecedence(t *testing.T) {
 func TestRoleMapper_InvalidJqExpression(t *testing.T) {
 	_, err := NewRoleMapper(RoleMapperConfig{
 		RoleAttributePath: `invalid jq {{{{ syntax`,
-		Projects:          newRegistry(t),
+		Namespaces:        newRegistry(t),
 	})
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid roleAttributePath")
@@ -354,7 +354,7 @@ func TestRoleMapper_IsConfigured(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.config.Projects = newRegistry(t)
+			tc.config.Namespaces = newRegistry(t)
 			rm, err := NewRoleMapper(tc.config)
 			require.NoError(t, err)
 			assert.Equal(t, tc.expected, rm.IsConfigured())
@@ -394,15 +394,15 @@ func TestGetNestedClaim(t *testing.T) {
 	}
 }
 
-// The configuration loader reads workspace_mappings as project mappings on
-// the projects migrated from those workspaces, and keeps the workspace
+// The configuration loader reads workspace_mappings as namespace mappings on
+// the namespaces migrated from those workspaces, and keeps the workspace
 // mappings beside them.
 func TestRoleMapper_MapAccess(t *testing.T) {
 	ctx := context.Background()
 	registry := newRegistry(t)
-	payments, err := registry.RegisterMigrated(ctx, project.CreateInput{Name: "payments", MigratedFrom: "payments"})
+	payments, err := registry.RegisterMigrated(ctx, namespace.CreateInput{Name: "payments", MigratedFrom: "payments"})
 	require.NoError(t, err)
-	infra, err := registry.RegisterMigrated(ctx, project.CreateInput{Name: "infra", MigratedFrom: "infra"})
+	infra, err := registry.RegisterMigrated(ctx, namespace.CreateInput{Name: "infra", MigratedFrom: "infra"})
 	require.NoError(t, err)
 	workspaceMappings := map[string][]WorkspaceGrantConfig{
 		"sre-team": {
@@ -410,15 +410,15 @@ func TestRoleMapper_MapAccess(t *testing.T) {
 			{Workspace: "infra", Role: "developer"},
 		},
 	}
-	projectMappings := map[string][]authmapping.ProjectGrantConfig{
+	namespaceMappings := map[string][]authmapping.NamespaceGrantConfig{
 		"sre-team": {
-			{Project: "payments", Role: auth.RoleOperator},
-			{Project: "infra", Role: auth.RoleDeveloper},
+			{Namespace: "payments", Role: auth.RoleOperator},
+			{Namespace: "infra", Role: auth.RoleDeveloper},
 		},
 	}
 	sreGrants := sortedGrants(
-		auth.ProjectGrant{ProjectID: payments.ID, Role: auth.RoleOperator},
-		auth.ProjectGrant{ProjectID: infra.ID, Role: auth.RoleDeveloper},
+		auth.NamespaceGrant{NamespaceID: payments.ID, Role: auth.RoleOperator},
+		auth.NamespaceGrant{NamespaceID: infra.ID, Role: auth.RoleDeveloper},
 	)
 	noServerWideRole := &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}
 
@@ -428,17 +428,17 @@ func TestRoleMapper_MapAccess(t *testing.T) {
 		claims         map[string]any
 		expectedRole   auth.Role
 		expectedAccess *auth.WorkspaceAccess
-		expectedGrants []auth.ProjectGrant
+		expectedGrants []auth.NamespaceGrant
 		expectedError  error
 	}{
 		{
 			name: "explicit jq viewer is global",
 			config: RoleMapperConfig{
-				RoleAttributePath:    `"viewer"`,
-				WorkspaceMappings:    workspaceMappings,
-				ProjectMappings:      projectMappings,
-				DefaultRole:          auth.RoleManager,
-				DefaultProjectAccess: "none",
+				RoleAttributePath:      `"viewer"`,
+				WorkspaceMappings:      workspaceMappings,
+				NamespaceMappings:      namespaceMappings,
+				DefaultRole:            auth.RoleManager,
+				DefaultNamespaceAccess: "none",
 			},
 			claims:         map[string]any{"groups": []any{"sre-team"}},
 			expectedRole:   auth.RoleViewer,
@@ -447,11 +447,11 @@ func TestRoleMapper_MapAccess(t *testing.T) {
 		{
 			name: "global group mapping replaces workspace mapping",
 			config: RoleMapperConfig{
-				GroupMappings:        map[string]string{"staff": "operator"},
-				WorkspaceMappings:    workspaceMappings,
-				ProjectMappings:      projectMappings,
-				DefaultRole:          auth.RoleViewer,
-				DefaultProjectAccess: "none",
+				GroupMappings:          map[string]string{"staff": "operator"},
+				WorkspaceMappings:      workspaceMappings,
+				NamespaceMappings:      namespaceMappings,
+				DefaultRole:            auth.RoleViewer,
+				DefaultNamespaceAccess: "none",
 			},
 			claims:         map[string]any{"groups": []any{"staff", "sre-team"}},
 			expectedRole:   auth.RoleOperator,
@@ -460,11 +460,11 @@ func TestRoleMapper_MapAccess(t *testing.T) {
 		{
 			name: "global viewer mapping replaces higher workspace role",
 			config: RoleMapperConfig{
-				GroupMappings:        map[string]string{"auditors": "viewer"},
-				WorkspaceMappings:    workspaceMappings,
-				ProjectMappings:      projectMappings,
-				DefaultRole:          auth.RoleViewer,
-				DefaultProjectAccess: "none",
+				GroupMappings:          map[string]string{"auditors": "viewer"},
+				WorkspaceMappings:      workspaceMappings,
+				NamespaceMappings:      namespaceMappings,
+				DefaultRole:            auth.RoleViewer,
+				DefaultNamespaceAccess: "none",
 			},
 			claims:         map[string]any{"groups": []any{"auditors", "sre-team"}},
 			expectedRole:   auth.RoleViewer,
@@ -474,7 +474,7 @@ func TestRoleMapper_MapAccess(t *testing.T) {
 			name: "workspace-only match",
 			config: RoleMapperConfig{
 				WorkspaceMappings: workspaceMappings,
-				ProjectMappings:   projectMappings,
+				NamespaceMappings: namespaceMappings,
 				DefaultRole:       auth.RoleManager,
 			},
 			claims:         map[string]any{"groups": []any{"sre-team"}},
@@ -486,7 +486,7 @@ func TestRoleMapper_MapAccess(t *testing.T) {
 			name: "unmatched all fallback",
 			config: RoleMapperConfig{
 				WorkspaceMappings: workspaceMappings,
-				ProjectMappings:   projectMappings,
+				NamespaceMappings: namespaceMappings,
 				DefaultRole:       auth.RoleManager,
 			},
 			claims:         map[string]any{"groups": []any{"other"}},
@@ -496,8 +496,8 @@ func TestRoleMapper_MapAccess(t *testing.T) {
 		{
 			name: "unmatched none fallback uses viewer",
 			config: RoleMapperConfig{
-				DefaultRole:          auth.RoleManager,
-				DefaultProjectAccess: "none",
+				DefaultRole:            auth.RoleManager,
+				DefaultNamespaceAccess: "none",
 			},
 			claims:         map[string]any{"groups": []any{"other"}},
 			expectedRole:   auth.RoleViewer,
@@ -507,7 +507,7 @@ func TestRoleMapper_MapAccess(t *testing.T) {
 			name: "strict workspace-only match succeeds",
 			config: RoleMapperConfig{
 				WorkspaceMappings:   workspaceMappings,
-				ProjectMappings:     projectMappings,
+				NamespaceMappings:   namespaceMappings,
 				RoleAttributeStrict: true,
 				DefaultRole:         auth.RoleViewer,
 			},
@@ -520,7 +520,7 @@ func TestRoleMapper_MapAccess(t *testing.T) {
 			name: "strict total miss fails",
 			config: RoleMapperConfig{
 				WorkspaceMappings:   workspaceMappings,
-				ProjectMappings:     projectMappings,
+				NamespaceMappings:   namespaceMappings,
 				RoleAttributeStrict: true,
 				DefaultRole:         auth.RoleViewer,
 			},
@@ -530,10 +530,10 @@ func TestRoleMapper_MapAccess(t *testing.T) {
 		{
 			name: "group matching is case sensitive",
 			config: RoleMapperConfig{
-				WorkspaceMappings:    workspaceMappings,
-				ProjectMappings:      projectMappings,
-				DefaultRole:          auth.RoleViewer,
-				DefaultProjectAccess: "none",
+				WorkspaceMappings:      workspaceMappings,
+				NamespaceMappings:      namespaceMappings,
+				DefaultRole:            auth.RoleViewer,
+				DefaultNamespaceAccess: "none",
 			},
 			claims:         map[string]any{"groups": []any{"SRE-TEAM"}},
 			expectedRole:   auth.RoleViewer,
@@ -543,7 +543,7 @@ func TestRoleMapper_MapAccess(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.config.Projects = registry
+			tc.config.Namespaces = registry
 			mapper, err := NewRoleMapper(tc.config)
 			require.NoError(t, err)
 
@@ -557,7 +557,7 @@ func TestRoleMapper_MapAccess(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.expectedRole, result.Role)
 			assert.Equal(t, tc.expectedAccess, result.WorkspaceAccess)
-			assert.Equal(t, tc.expectedGrants, result.ProjectGrants)
+			assert.Equal(t, tc.expectedGrants, result.NamespaceGrants)
 		})
 	}
 }
@@ -567,21 +567,21 @@ func TestRoleMapper_MapAccessMergesHighestRoleDeterministically(t *testing.T) {
 	registry := newRegistry(t)
 	ids := make(map[string]string)
 	for _, name := range []string{"alpha", "payments", "zeta"} {
-		p, err := registry.Create(ctx, project.CreateInput{Name: name})
+		p, err := registry.Create(ctx, namespace.CreateInput{Name: name})
 		require.NoError(t, err)
 		ids[name] = p.ID
 	}
 	mapper, err := NewRoleMapper(RoleMapperConfig{
 		GroupsClaim: "realm_access.roles",
-		Projects:    registry,
-		ProjectMappings: map[string][]authmapping.ProjectGrantConfig{
+		Namespaces:  registry,
+		NamespaceMappings: map[string][]authmapping.NamespaceGrantConfig{
 			"operators": {
-				{Project: "payments", Role: auth.RoleOperator},
-				{Project: "zeta", Role: auth.RoleViewer},
+				{Namespace: "payments", Role: auth.RoleOperator},
+				{Namespace: "zeta", Role: auth.RoleViewer},
 			},
 			"developers": {
-				{Project: "payments", Role: auth.RoleDeveloper},
-				{Project: "alpha", Role: auth.RoleManager},
+				{Namespace: "payments", Role: auth.RoleDeveloper},
+				{Namespace: "alpha", Role: auth.RoleManager},
 			},
 		},
 		DefaultRole: auth.RoleViewer,
@@ -595,14 +595,14 @@ func TestRoleMapper_MapAccessMergesHighestRoleDeterministically(t *testing.T) {
 	assert.Equal(t, auth.RoleViewer, result.Role)
 	assert.Equal(t, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}, result.WorkspaceAccess)
 	assert.Equal(t, sortedGrants(
-		auth.ProjectGrant{ProjectID: ids["alpha"], Role: auth.RoleManager},
-		auth.ProjectGrant{ProjectID: ids["payments"], Role: auth.RoleDeveloper},
-		auth.ProjectGrant{ProjectID: ids["zeta"], Role: auth.RoleViewer},
-	), result.ProjectGrants)
+		auth.NamespaceGrant{NamespaceID: ids["alpha"], Role: auth.RoleManager},
+		auth.NamespaceGrant{NamespaceID: ids["payments"], Role: auth.RoleDeveloper},
+		auth.NamespaceGrant{NamespaceID: ids["zeta"], Role: auth.RoleViewer},
+	), result.NamespaceGrants)
 }
 
-func sortedGrants(grants ...auth.ProjectGrant) []auth.ProjectGrant {
-	slices.SortFunc(grants, func(a, b auth.ProjectGrant) int { return strings.Compare(a.ProjectID, b.ProjectID) })
+func sortedGrants(grants ...auth.NamespaceGrant) []auth.NamespaceGrant {
+	slices.SortFunc(grants, func(a, b auth.NamespaceGrant) int { return strings.Compare(a.NamespaceID, b.NamespaceID) })
 	return grants
 }
 
@@ -614,19 +614,19 @@ func TestNewRoleMapper_ValidatesMappings(t *testing.T) {
 	}{
 		{
 			name:          "invalid default access",
-			config:        RoleMapperConfig{DefaultProjectAccess: "selected"},
+			config:        RoleMapperConfig{DefaultNamespaceAccess: "selected"},
 			errorContains: "must be all or none",
 		},
 		{
 			name: "blank group",
-			config: RoleMapperConfig{ProjectMappings: map[string][]authmapping.ProjectGrantConfig{
-				"  ": {{Project: "payments", Role: auth.RoleViewer}},
+			config: RoleMapperConfig{NamespaceMappings: map[string][]authmapping.NamespaceGrantConfig{
+				"  ": {{Namespace: "payments", Role: auth.RoleViewer}},
 			}},
 			errorContains: "must not be blank",
 		},
 		{
 			name: "empty grant list",
-			config: RoleMapperConfig{ProjectMappings: map[string][]authmapping.ProjectGrantConfig{
+			config: RoleMapperConfig{NamespaceMappings: map[string][]authmapping.NamespaceGrantConfig{
 				"team": {},
 			}},
 			errorContains: "at least one grant",
@@ -640,26 +640,26 @@ func TestNewRoleMapper_ValidatesMappings(t *testing.T) {
 		},
 		{
 			name: "admin role",
-			config: RoleMapperConfig{ProjectMappings: map[string][]authmapping.ProjectGrantConfig{
-				"team": {{Project: "payments", Role: auth.RoleAdmin}},
+			config: RoleMapperConfig{NamespaceMappings: map[string][]authmapping.NamespaceGrantConfig{
+				"team": {{Namespace: "payments", Role: auth.RoleAdmin}},
 			}},
 			errorContains: "not a role below admin",
 		},
 		{
-			name: "duplicate project in group",
-			config: RoleMapperConfig{ProjectMappings: map[string][]authmapping.ProjectGrantConfig{
+			name: "duplicate namespace in group",
+			config: RoleMapperConfig{NamespaceMappings: map[string][]authmapping.NamespaceGrantConfig{
 				"team": {
-					{Project: "payments", Role: auth.RoleViewer},
-					{Project: "payments", Role: auth.RoleOperator},
+					{Namespace: "payments", Role: auth.RoleViewer},
+					{Namespace: "payments", Role: auth.RoleOperator},
 				},
 			}},
-			errorContains: "duplicate project",
+			errorContains: "duplicate namespace",
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.config.Projects = newRegistry(t)
+			tc.config.Namespaces = newRegistry(t)
 			_, err := NewRoleMapper(tc.config)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.errorContains)
@@ -669,8 +669,8 @@ func TestNewRoleMapper_ValidatesMappings(t *testing.T) {
 
 func TestRoleMapper_WorkspaceAccessPolicyActive(t *testing.T) {
 	mappingConfig := RoleMapperConfig{
-		ProjectMappings: map[string][]authmapping.ProjectGrantConfig{
-			"team": {{Project: "payments", Role: auth.RoleViewer}},
+		NamespaceMappings: map[string][]authmapping.NamespaceGrantConfig{
+			"team": {{Namespace: "payments", Role: auth.RoleViewer}},
 		},
 	}
 
@@ -680,14 +680,14 @@ func TestRoleMapper_WorkspaceAccessPolicyActive(t *testing.T) {
 		expected bool
 	}{
 		{name: "absent", config: RoleMapperConfig{}, expected: false},
-		{name: "explicit all", config: RoleMapperConfig{DefaultProjectAccess: "all"}, expected: false},
-		{name: "explicit none", config: RoleMapperConfig{DefaultProjectAccess: "none"}, expected: true},
-		{name: "project mappings", config: mappingConfig, expected: true},
+		{name: "explicit all", config: RoleMapperConfig{DefaultNamespaceAccess: "all"}, expected: false},
+		{name: "explicit none", config: RoleMapperConfig{DefaultNamespaceAccess: "none"}, expected: true},
+		{name: "namespace mappings", config: mappingConfig, expected: true},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.config.Projects = newRegistry(t)
+			tc.config.Namespaces = newRegistry(t)
 			mapper, err := NewRoleMapper(tc.config)
 			require.NoError(t, err)
 			assert.Equal(t, tc.expected, mapper.WorkspaceAccessPolicyActive())

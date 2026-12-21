@@ -6,7 +6,10 @@ import { Link, useNavigate } from 'react-router-dom';
 import { RuntimeProfileStatus, UserRole } from '@/api/v1/schema';
 import { Badge } from '@/components/ui/badge';
 import { useCanManageProfiles, useIsAdmin } from '@/contexts/AuthContext';
-import { useProjectRole, useRequestProject } from '@/contexts/ProjectContext';
+import {
+  useNamespaceRole,
+  useRequestNamespace,
+} from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import DAGSettingsTab from '@/features/dags/components/dag-details/DAGSettingsTab';
 import { useProfiles } from '@/features/dags/hooks/useProfiles';
@@ -14,7 +17,7 @@ import { useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
 import { formatAbsoluteTime } from '@/lib/dagRunTiming';
-import { DEFAULT_PROJECT_NAME } from '@/lib/project';
+import { DEFAULT_NAMESPACE_NAME } from '@/lib/namespace';
 import { roleAtLeast } from '@/lib/roles';
 import { useSettingsLeaveGuard } from '../settings/useSettingsLeaveGuard';
 import { DotenvBlock } from './DotenvBlock';
@@ -25,7 +28,7 @@ import {
 } from './runtimeProfile';
 
 const LAYER_LABEL: Record<ProfileLayerKind, string> = {
-  global: 'Project defaults',
+  global: 'Namespace defaults',
   profile: 'Profile',
 };
 
@@ -54,7 +57,7 @@ function Fact({
  * variables that it sets as one .env block for each layer (secret values
  * masked, the first lines shown, the rest behind a button),
  * and the control that changes the default profile. An unsaved choice
- * counts as a draft of the leave guard. The defaults of the project show
+ * counts as a draft of the leave guard. The defaults of the namespace show
  * when the role can read them.
  */
 export function RuntimeProfileSection({ fileName }: { fileName: string }) {
@@ -63,13 +66,13 @@ export function RuntimeProfileSection({ fileName }: { fileName: string }) {
   const remoteNode = useRemoteNode();
   const canManage = useCanManageProfiles();
   const isAdmin = useIsAdmin();
-  const projectRole = useProjectRole();
-  const project = useRequestProject();
-  // The defaults of a project other than the default one take its developer
+  const namespaceRole = useNamespaceRole();
+  const namespace = useRequestNamespace();
+  // The defaults of a namespace other than the default one take its developer
   // role; otherwise those of the server take an admin.
   const canReadDefaults =
-    projectRole !== undefined && project !== DEFAULT_PROJECT_NAME
-      ? roleAtLeast(projectRole, UserRole.developer)
+    namespaceRole !== undefined && namespace !== DEFAULT_NAMESPACE_NAME
+      ? roleAtLeast(namespaceRole, UserRole.developer)
       : isAdmin;
   const { setDirty, guardLeave } = useSettingsLeaveGuard();
 
@@ -99,7 +102,7 @@ export function RuntimeProfileSection({ fileName }: { fileName: string }) {
     whenEnabled(canReadDefaults, { params: { query: { remoteNode } } })
   );
 
-  // The default profile of the project applies when the workflow has none.
+  // The default profile of the namespace applies when the workflow has none.
   const selection = selectProfile(
     settings?.profile,
     globalLayer?.defaultProfile
@@ -141,8 +144,8 @@ export function RuntimeProfileSection({ fileName }: { fileName: string }) {
   let appliesText: string;
   if (selection.source === 'workflow') {
     appliesText = ts('Yes: the default profile of this workflow');
-  } else if (selection.source === 'project') {
-    appliesText = ts('Yes: the default profile of the project');
+  } else if (selection.source === 'namespace') {
+    appliesText = ts('Yes: the default profile of the namespace');
   } else {
     appliesText = ts('No profile applies to this workflow');
   }
@@ -246,7 +249,7 @@ export function RuntimeProfileSection({ fileName }: { fileName: string }) {
       )}
       {(!canReadDefaults || !!globalError) && (
         <p className="text-xs text-muted-foreground">
-          {ts('Project defaults are hidden from your role.')}
+          {ts('Namespace defaults are hidden from your role.')}
         </p>
       )}
 

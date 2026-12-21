@@ -5,14 +5,14 @@ import { ExternalLink } from 'lucide-react';
 import { Stream } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useRequestProject } from '@/contexts/ProjectContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { buildDAGPageURL } from '@/features/dag-runs/lib/dagRunUrls';
 import ForeachBodyStepLog from '@/features/dags/components/dag-execution/ForeachBodyStepLog';
 import StepLog from '@/features/dags/components/dag-execution/StepLog';
 import { isSubDAGRun } from '@/features/dags/hooks/useStepLogQuery';
 import { useI18n } from '@/i18n/I18nProvider';
-import { projectLink } from '@/lib/project';
+import { namespaceLink } from '@/lib/namespace';
 import type { ApiDAGRunDetails, ApiNode } from '../contracts';
 import { useWorkspaceData } from '../data/context';
 import { useWorkspaceUrl } from '../state/workspaceUrl';
@@ -81,18 +81,18 @@ export function runLogPageURL({
 
 /**
  * A toolbar button of a log that opens its full page in a new tab, in the
- * project that the page shows.
+ * namespace that the page shows.
  */
 export function LogPageLink({ to }: { to: string }) {
   const { ts } = useI18n();
   const { basePath } = useConfig();
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   // A server at the root has the base path '/': the link starts with the path.
   const prefix = basePath === '/' ? '' : (basePath ?? '');
   return (
     <Button asChild size="icon-sm" variant="outline">
       <a
-        href={`${prefix}${projectLink(to, project)}`}
+        href={`${prefix}${namespaceLink(to, namespace)}`}
         target="_blank"
         rel="noopener noreferrer"
         title={ts('Open in new tab')}

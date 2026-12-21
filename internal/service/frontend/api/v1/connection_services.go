@@ -68,7 +68,7 @@ func (a *API) ListConnectionTemplates(_ context.Context, request api.ListConnect
 // StoredConnectionTools returns the tools that each MCP service of the
 // named connection listed when its catalog was last saved, without
 // listing any server. A service without a saved catalog has an error and
-// no tools. It needs developer or above in the connection's project.
+// no tools. It needs developer or above in the connection's namespace.
 func (a *API) StoredConnectionTools(ctx context.Context, name string) ([]api.ConnectionToolServer, error) {
 	if a.connectionStore == nil || a.toolCatalog == nil {
 		return nil, errConnectionsUnavailable

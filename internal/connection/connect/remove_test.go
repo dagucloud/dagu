@@ -56,22 +56,22 @@ func TestRemoveKeepsSharedGrant(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name      string
-		project   string
+		namespace string
 		clientID  string
 		accountID string
 		want      []string
 	}{
-		{name: "OtherProject", project: "dev", clientID: "client", accountID: "sub-1"},
+		{name: "OtherNamespace", namespace: "dev", clientID: "client", accountID: "sub-1"},
 		{name: "Notification", clientID: "client", accountID: "sub-1"},
-		{name: "OtherAccount", project: "dev", clientID: "client", accountID: "sub-2", want: []string{"rt-0"}},
-		{name: "OtherClient", project: "dev", clientID: "other", accountID: "sub-1", want: []string{"rt-0"}},
+		{name: "OtherAccount", namespace: "dev", clientID: "client", accountID: "sub-2", want: []string{"rt-0"}},
+		{name: "OtherClient", namespace: "dev", clientID: "other", accountID: "sub-1", want: []string{"rt-0"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			f.connect(t, "sub-1")
-			f.addConnection(t, tt.project, tt.clientID, tt.accountID)
+			f.addConnection(t, tt.namespace, tt.clientID, tt.accountID)
 
 			require.NoError(t, f.engine.Remove(context.Background(), f.conn))
 			assert.Equal(t, tt.want, f.provider.revokedTokens())
@@ -528,14 +528,14 @@ func (f *fixture) consented(t *testing.T) *connect.Authorization {
 	return auth
 }
 
-// addConnection adds a connection in project, or the notification
-// connection when project is empty, on a new app with clientID, whose live
+// addConnection adds a connection in namespace, or the notification
+// connection when namespace is empty, on a new app with clientID, whose live
 // tokens are of accountID.
-func (f *fixture) addConnection(t *testing.T, project, clientID, accountID string) *connection.Connection {
+func (f *fixture) addConnection(t *testing.T, namespace, clientID, accountID string) *connection.Connection {
 	t.Helper()
 	ctx := context.Background()
 	name := "work"
-	if project == "" {
+	if namespace == "" {
 		name = connection.NotificationName
 	}
 	app, err := f.store.CreateApp(ctx, &connection.App{
@@ -551,11 +551,11 @@ func (f *fixture) addConnection(t *testing.T, project, clientID, accountID strin
 	})
 	require.NoError(t, err)
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Project:  project,
-		Name:     name,
-		Provider: connection.ProviderOAuth2,
-		App:      app.ID,
-		Grant:    connection.GrantAuthorizationCode,
+		Namespace: namespace,
+		Name:      name,
+		Provider:  connection.ProviderOAuth2,
+		App:       app.ID,
+		Grant:     connection.GrantAuthorizationCode,
 	})
 	require.NoError(t, err)
 	_, err = f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
@@ -575,10 +575,10 @@ func (f *fixture) assertRemoved(t *testing.T) {
 }
 
 // files returns the record files of the collection in dir of the fixture's
-// project.
+// namespace.
 func (f *fixture) files(t *testing.T, dir string) []string {
 	t.Helper()
-	paths, err := (&config.Config{Paths: config.PathsConfig{DataDir: f.dataDir}}).ProjectPaths(f.conn.Project)
+	paths, err := (&config.Config{Paths: config.PathsConfig{DataDir: f.dataDir}}).NamespacePaths(f.conn.Namespace)
 	require.NoError(t, err)
 	var files []string
 	err = filepath.WalkDir(filepath.Join(paths.SettingsDir, dir), func(path string, d fs.DirEntry, err error) error {

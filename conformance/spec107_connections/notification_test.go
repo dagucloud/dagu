@@ -13,7 +13,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/test/oauth2test"
 )
 
-// The notification settings own one connection, outside every project,
+// The notification settings own one connection, outside every namespace,
 // which connects through its own REST paths in paste mode. The settings'
 // SMTP block then signs in through it and takes no password beside it, and
 // no DAG can name it. Removing it leaves none.
@@ -32,12 +32,12 @@ func TestNotificationConnection(t *testing.T) {
 		"clientType": "desktop",
 		"endpoints":  map[string]string{"authorizeUrl": provider.AuthorizeURL(), "tokenUrl": provider.TokenURL()},
 	}, &app)
-	var created struct{ Name, Project, Status string }
+	var created struct{ Name, Namespace, Status string }
 	api.call(t, http.MethodPost, "/notification-settings/connection", map[string]any{
 		"app": app.ID, "scopes": []string{"openid", "mail"}, "boundHosts": []string{"smtp.example.com"},
 	}, &created)
 	require.Equal(t, "notifications", created.Name)
-	require.Empty(t, created.Project)
+	require.Empty(t, created.Namespace)
 	require.Equal(t, "pending", created.Status)
 
 	var start struct {

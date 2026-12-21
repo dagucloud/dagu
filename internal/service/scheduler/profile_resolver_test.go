@@ -17,7 +17,7 @@ import (
 )
 
 // The default profile that workspace ops names applies to no DAG, whatever
-// workspace its label names: a project's DAGs take the project's default.
+// workspace its label names: a namespace's DAGs take the namespace's default.
 func TestDAGProfileResolverWorkspaceDefault(t *testing.T) {
 	t.Parallel()
 

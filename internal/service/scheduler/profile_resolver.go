@@ -16,7 +16,7 @@ type dagProfileResolver struct {
 }
 
 // NewDAGProfileResolver returns a resolver of the profile a DAG's runs use
-// by default: the DAG's own default, else its project's.
+// by default: the DAG's own default, else its namespace's.
 func NewDAGProfileResolver(settingsStore dagsettings.Store, profileStore profile.Store) DAGProfileResolver {
 	return &dagProfileResolver{
 		settingsStore: settingsStore,

@@ -248,7 +248,7 @@ func decodeNodeRecord(record map[string]any) (inventory.Node, error) {
 	return inventory.DecodeNode(raw)
 }
 
-// withNewNode returns inventory id, and every node of the project resolved
+// withNewNode returns inventory id, and every node of the namespace resolved
 // as it would be with node added to that inventory. It fails with
 // inventory.ErrNotFound for an unknown inventory, inventory.ErrNodeExists
 // for a name the inventory holds, and inventory.ErrInvalid for a broken

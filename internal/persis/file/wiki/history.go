@@ -232,7 +232,7 @@ func (s *Store) moveAttachmentTree(ctx context.Context, src, dstBase string, dst
 			return err
 		}
 		if kept {
-			logger.Warn(ctx, "Kept a wiki attachment in place, since the project's wiki has another file of that name",
+			logger.Warn(ctx, "Kept a wiki attachment in place, since the namespace's wiki has another file of that name",
 				tag.File(path), tag.Path(target))
 		}
 		return nil

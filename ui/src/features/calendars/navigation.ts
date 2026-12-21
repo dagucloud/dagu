@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { PROJECT_PARAM } from '@/lib/project';
+import { NAMESPACE_PARAM } from '@/lib/namespace';
 import { useContext, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
@@ -53,26 +53,26 @@ export function calendarsPath(remoteNode: string): string {
   return withQuery('/calendars', { remoteNode });
 }
 
-/** The page of a DAG on remoteNode, opened in the DAG's project. */
+/** The page of a DAG on remoteNode, opened in the DAG's namespace. */
 export function dagPath(
   fileName: string,
   remoteNode: string,
-  { project }: { project?: string } = {}
+  { namespace }: { namespace?: string } = {}
 ): string {
   return withQuery(`/dags/${encodeURIComponent(fileName)}`, {
     remoteNode,
-    project,
+    namespace,
   });
 }
 
 function withQuery(
   path: string,
-  { remoteNode, project }: { remoteNode: string; project?: string }
+  { remoteNode, namespace }: { remoteNode: string; namespace?: string }
 ): string {
   // The node is named even when local, as the app bar may pick another.
   const params = new URLSearchParams({ remoteNode });
-  if (project) {
-    params.set(PROJECT_PARAM, project);
+  if (namespace) {
+    params.set(NAMESPACE_PARAM, namespace);
   }
   const query = params.toString();
   return query ? `${path}?${query}` : path;

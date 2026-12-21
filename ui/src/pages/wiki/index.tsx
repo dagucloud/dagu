@@ -12,7 +12,7 @@ import SplitLayout from '@/components/SplitLayout';
 import { useSimpleToast } from '@/components/ui/simple-toast';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useAuth, useCanWrite } from '@/contexts/AuthContext';
-import { useRequestProject } from '@/contexts/ProjectContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import {
   WikiPageTabProvider,
   useWikiPageTabContext,
@@ -590,26 +590,39 @@ function WikiPage() {
   const appBarContext = useContext(AppBarContext);
   const { user } = useAuth();
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
-  // Each project keeps the tabs of its own wiki.
-  const project = useRequestProject();
-  const wikiTabStorageKey = `dagu_wiki_tabs:${JSON.stringify({
+  // Each namespace keeps the tabs of its own wiki.
+  const namespace = useRequestNamespace();
+  const tabScope = {
     userId: user?.id ?? 'anonymous',
     remoteNode,
-    project: project || undefined,
+  };
+  const wikiTabStorageKey = `dagu_wiki_tabs:${JSON.stringify({
+    ...tabScope,
+    namespace: namespace || undefined,
   })}`;
+  // Releases with namespaces as an option kept a namespace's tabs, unsaved
+  // drafts included, under a key that also names the workspace view all.
+  // Those before the rename name the namespace project.
+  const optInScope = { ...tabScope, workspace: 'workspace:all' };
+  const namespaceKeys = namespace
+    ? [
+        `dagu_wiki_tabs:${JSON.stringify({ ...optInScope, namespace })}`,
+        `dagu_wiki_tabs:${JSON.stringify({ ...optInScope, project: namespace })}`,
+      ]
+    : [];
   // Tabs saved by v2 are keyed by its workspace selection, and each names
-  // the workspace of its page. A project made from a workspace holds the
+  // the workspace of its page. A namespace made from a workspace holds the
   // pages v2 showed in that workspace's view and in the all view. The
-  // default project holds the pages of no workspace, shown in the all and
+  // default namespace holds the pages of no workspace, shown in the all and
   // default views.
-  const v2Workspace = !project || project === 'default' ? null : project;
+  const v2Workspace = !namespace || namespace === 'default' ? null : namespace;
   const v2TabStorageKey = (selection: string) =>
     `dagu_wiki_tabs:${JSON.stringify({
-      userId: user?.id ?? 'anonymous',
-      remoteNode,
+      ...tabScope,
       workspace: `workspace:${selection}`,
     })}`;
-  const v2TabStorage = {
+  const previousTabStorage = {
+    namespaceKeys,
     keys: [v2TabStorageKey(v2Workspace ?? 'default'), v2TabStorageKey('all')],
     workspace: v2Workspace,
   };
@@ -619,7 +632,7 @@ function WikiPage() {
       <WikiPageTabProvider
         key={wikiTabStorageKey}
         storageKey={wikiTabStorageKey}
-        previous={v2TabStorage}
+        previous={previousTabStorage}
       >
         <h1 className="sr-only">
           <I18nText text={'Wiki'} />

@@ -19,11 +19,11 @@ import (
 	"github.com/dagucloud/dagu/v2"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/migration"
 	"github.com/dagucloud/dagu/v2/internal/profile"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/stretchr/testify/require"
 )
@@ -247,7 +247,7 @@ func seedEngineConnection(t *testing.T, dataDir, workspace, name string) {
 	})
 	require.NoError(t, err)
 	_, err = store.Create(ctx, &connection.Connection{
-		Project: project.DefaultName, Name: name, Provider: connection.ProviderGoogle, App: app.ID,
+		Namespace: namespace.DefaultName, Name: name, Provider: connection.ProviderGoogle, App: app.ID,
 		Grant: connection.GrantAuthorizationCode, Services: []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
 	})
 	require.NoError(t, err)
@@ -274,7 +274,7 @@ func TestEngineRunModelConnection(t *testing.T) {
 		connection.ProtocolOpenAIChat: {BaseURL: model.URL, Auth: connection.AuthBearer},
 	}
 	conn, err := store.Create(ctx, &connection.Connection{
-		Project: project.DefaultName, Name: "llm", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Namespace: namespace.DefaultName, Name: "llm", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "custom", Protocols: connection.ModelProtocols(endpoints)},
 	})
 	require.NoError(t, err)
@@ -306,9 +306,9 @@ steps:
 }
 
 // An embedded run reads the secret and profile default of the engine's own
-// settings, as a run of a project does, never those of the workspace its
+// settings, as a run of a namespace does, never those of the workspace its
 // DAG's label names.
-func TestEngineRunProjectSettings(t *testing.T) {
+func TestEngineRunNamespaceSettings(t *testing.T) {
 	testBinary, err := os.Executable()
 	require.NoError(t, err, "Executable()")
 	ctx, cancel := context.WithTimeout(context.Background(), engineTestTimeout(20*time.Second))
@@ -334,9 +334,9 @@ steps:
     exec:
       command: %q
       args:
-        - -test.run=TestEngineRunProjectSettingsHelper
+        - -test.run=TestEngineRunNamespaceSettingsHelper
     env:
-      DAGU_ENGINE_SETTINGS_HELPER: project
+      DAGU_ENGINE_SETTINGS_HELPER: namespace
 `, testBinary))
 	require.NoError(t, err, "RunYAML()")
 	status, err := run.Wait(ctx)
@@ -345,9 +345,9 @@ steps:
 }
 
 // An engine refuses a data directory that a Dagu server migrated to
-// projects, since a server would not see the runs it records there, and
+// namespaces, since a server would not see the runs it records there, and
 // names the option that gives it a directory of its own.
-func TestEngineRefusesProjectsDataDir(t *testing.T) {
+func TestEngineRefusesNamespacesDataDir(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), engineTestTimeout(20*time.Second))
 	defer cancel()
 
@@ -366,10 +366,10 @@ func TestEngineRefusesProjectsDataDir(t *testing.T) {
 	require.NoError(t, engine.Close(context.Background()))
 }
 
-// TestEngineRunProjectSettingsHelper is the step of
-// TestEngineRunProjectSettings. It fails unless the secret and the profile
+// TestEngineRunNamespaceSettingsHelper is the step of
+// TestEngineRunNamespaceSettings. It fails unless the secret and the profile
 // default come from the scope the test names.
-func TestEngineRunProjectSettingsHelper(t *testing.T) {
+func TestEngineRunNamespaceSettingsHelper(t *testing.T) {
 	scope := os.Getenv("DAGU_ENGINE_SETTINGS_HELPER")
 	if scope == "" {
 		return
@@ -398,7 +398,7 @@ func seedEngineSettings(t *testing.T, dataDir string) {
 		defaults  profile.InheritedRef
 		scope     string
 	}{
-		{workspace: secret.GlobalWorkspace, defaults: profile.GlobalInheritedRef(), scope: "project"},
+		{workspace: secret.GlobalWorkspace, defaults: profile.GlobalInheritedRef(), scope: "namespace"},
 		{workspace: "ops", defaults: opsRef, scope: "workspace"},
 	} {
 		sec, err := secret.New(secret.CreateInput{Workspace: layer.workspace, Ref: "api/token", ProviderType: secret.ProviderDaguManaged}, time.Now())

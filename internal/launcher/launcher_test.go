@@ -158,7 +158,7 @@ steps:
 	attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, dagFile.DAG, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
 
-	logPath := filepath.Join(th.ProjectPaths.LogDir, "built-exec-retry.log")
+	logPath := filepath.Join(th.NamespacePaths.LogDir, "built-exec-retry.log")
 	require.NoError(t, os.MkdirAll(filepath.Dir(logPath), 0o750))
 
 	status := ir.NewStatusBuilder(dagFile.DAG).Create(
@@ -194,7 +194,7 @@ steps:
 	attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, dagFile.DAG, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
 
-	logPath := filepath.Join(th.ProjectPaths.LogDir, dagFile.Name, runID+".log")
+	logPath := filepath.Join(th.NamespacePaths.LogDir, dagFile.Name, runID+".log")
 	require.NoError(t, os.MkdirAll(filepath.Dir(logPath), 0o750))
 
 	status := ir.NewStatusBuilder(dagFile.DAG).Create(
@@ -229,7 +229,7 @@ steps:
 	attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, dagFile.DAG, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
 
-	logPath := filepath.Join(th.ProjectPaths.LogDir, dagFile.Name, runID+".log")
+	logPath := filepath.Join(th.NamespacePaths.LogDir, dagFile.Name, runID+".log")
 	require.NoError(t, os.MkdirAll(filepath.Dir(logPath), 0o750))
 
 	status := ir.NewStatusBuilder(dagFile.DAG).Create(
@@ -264,7 +264,7 @@ steps:
 	attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, dagFile.DAG, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
 
-	logPath := filepath.Join(th.ProjectPaths.LogDir, dagFile.Name, runID+".log")
+	logPath := filepath.Join(th.NamespacePaths.LogDir, dagFile.Name, runID+".log")
 	require.NoError(t, os.MkdirAll(filepath.Dir(logPath), 0o750))
 
 	status := ir.NewStatusBuilder(dagFile.DAG).Create(
@@ -396,10 +396,10 @@ steps:
 	require.Equal(t, masking.DefaultMaskString+"|", test.StatusOutputValue(t, &status, "RESULT"))
 }
 
-// TestSubCmdBuilderProject pins the arguments of every command. Each
-// command addresses a project with --project, so a child never addresses one
+// TestSubCmdBuilderNamespace pins the arguments of every command. Each
+// command addresses a namespace with --namespace, so a child never addresses one
 // by its working directory.
-func TestSubCmdBuilderProject(t *testing.T) {
+func TestSubCmdBuilderNamespace(t *testing.T) {
 	t.Parallel()
 	newBuilder := func() *launcher.SubCmdBuilder {
 		return launcher.NewSubCmdBuilder(&config.Config{
@@ -412,8 +412,8 @@ func TestSubCmdBuilderProject(t *testing.T) {
 		builder *launcher.SubCmdBuilder
 		flags   []string
 	}{
-		{name: "Default", builder: newBuilder(), flags: []string{"--project=default"}},
-		{name: "ForProject", builder: newBuilder().ForProject("weather"), flags: []string{"--project=weather"}},
+		{name: "Default", builder: newBuilder(), flags: []string{"--namespace=default"}},
+		{name: "ForNamespace", builder: newBuilder().ForNamespace("weather"), flags: []string{"--namespace=weather"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -33,12 +33,12 @@ import (
 	cmnschema "github.com/dagucloud/dagu/v2/internal/cmn/schema"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
 	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/remotenode"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
@@ -143,7 +143,7 @@ func TestRegisterDedicatedSSEFetchersUsesEventStoreInvalidationForRunTopics(t *t
 			t.Cleanup(mux.Shutdown)
 
 			srv := &Server{
-				apiV1:        projectsAPI(t),
+				apiV1:        namespacesAPI(t),
 				eventService: eventstore.New(nil),
 				appStream:    testAppStream(t),
 			}
@@ -383,7 +383,7 @@ func TestSSERejectsInvalidDAGRunsTopic(t *testing.T) {
 	mux := sse.NewMultiplexer(sse.StreamConfig{HeartbeatInterval: time.Hour}, nil)
 	t.Cleanup(mux.Shutdown)
 
-	srv := &Server{apiV1: projectsAPI(t)}
+	srv := &Server{apiV1: namespacesAPI(t)}
 	srv.registerDedicatedSSEFetchers(mux)
 
 	var fetches atomic.Int64
@@ -425,7 +425,7 @@ func TestDAGFileChangeWakesDAGsListSSETopic(t *testing.T) {
 		apiV1:        &apiv1.API{},
 		eventService: eventstore.New(nil),
 	}
-	srv.projectStreams = newProjectStreams(srv, &persisfile.ProjectStoreCache{}, nil)
+	srv.namespaceStreams = newNamespaceStreams(srv, &persisfile.NamespaceStoreCache{}, nil)
 
 	router := chi.NewMux()
 	srv.setupSSERoute(testContext(t), router, "/api/v1")
@@ -504,7 +504,7 @@ func TestSchedulerStateWake(t *testing.T) {
 		apiV1:        &apiv1.API{},
 		eventService: eventstore.New(nil),
 	}
-	srv.projectStreams = newProjectStreams(srv, &persisfile.ProjectStoreCache{}, nil)
+	srv.namespaceStreams = newNamespaceStreams(srv, &persisfile.NamespaceStoreCache{}, nil)
 
 	router := chi.NewMux()
 	srv.setupSSERoute(testContext(t), router, "/api/v1")
@@ -636,7 +636,7 @@ func TestSetupSSERouteDoesNotExposeAppStreamEndpoint(t *testing.T) {
 		config: &config.Config{},
 		apiV1:  &apiv1.API{},
 	}
-	srv.projectStreams = newProjectStreams(srv, &persisfile.ProjectStoreCache{}, nil)
+	srv.namespaceStreams = newNamespaceStreams(srv, &persisfile.NamespaceStoreCache{}, nil)
 
 	router := chi.NewMux()
 	srv.setupSSERoute(testContext(t), router, "/api/v1")
@@ -869,7 +869,7 @@ func startServeTestServer(t *testing.T, cfg *config.Config, configure func(*Serv
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
-	srv, err := NewServer(projectSetup(t, ctx, cfg, Stores{}), WithListener(listener))
+	srv, err := NewServer(namespaceSetup(t, ctx, cfg, Stores{}), WithListener(listener))
 	require.NoError(t, err)
 	if configure != nil {
 		configure(srv)
@@ -911,53 +911,53 @@ func startServeTestServer(t *testing.T, cfg *config.Config, configure func(*Serv
 	return baseURL, client
 }
 
-// projectSetup places cfg's state in a test directory and returns the setup
-// of a server with cfg and stores, given the project registry, with the
-// default project registered as the first start registers it, and the
-// project stores that NewServer requires.
-func projectSetup(t *testing.T, ctx context.Context, cfg *config.Config, stores Stores) ServerConfig {
+// namespaceSetup places cfg's state in a test directory and returns the setup
+// of a server with cfg and stores, given the namespace registry, with the
+// default namespace registered as the first start registers it, and the
+// namespace stores that NewServer requires.
+func namespaceSetup(t *testing.T, ctx context.Context, cfg *config.Config, stores Stores) ServerConfig {
 	t.Helper()
 	root := t.TempDir()
 	cfg.Paths.DataDir = filepath.Join(root, "data")
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
 	cfg.Core.SkipExamples = true
 	server := persisfile.NewServerStores(cfg)
-	open := func(ctx context.Context, p project.Project) (*persisfile.ProjectStores, error) {
-		return persisfile.NewProjectStores(ctx, cfg, server, p, persisfile.ProjectStoreOptions{})
+	open := func(ctx context.Context, p namespace.Namespace) (*persisfile.NamespaceStores, error) {
+		return persisfile.NewNamespaceStores(ctx, cfg, server, p, persisfile.NamespaceStoreOptions{})
 	}
-	defaults, err := open(ctx, project.Project{Name: project.DefaultName})
+	defaults, err := open(ctx, namespace.Namespace{Name: namespace.DefaultName})
 	require.NoError(t, err)
-	registry := projectregistry.New(cfg.Paths.DataDir)
+	registry := namespaceregistry.New(cfg.Paths.DataDir)
 	_, err = registry.EnsureDefault(ctx)
 	require.NoError(t, err)
-	stores.Projects = registry
+	stores.Namespaces = registry
 	return ServerConfig{
-		Context:       ctx,
-		Config:        cfg,
-		Stores:        stores,
-		ProjectStores: persisfile.NewProjectStoreCache(stores.Projects, defaults, open, server.ProjectReleases),
+		Context:         ctx,
+		Config:          cfg,
+		Stores:          stores,
+		NamespaceStores: persisfile.NewNamespaceStoreCache(stores.Namespaces, defaults, open, server.NamespaceReleases),
 	}
 }
 
-// projectsAPI returns an API that serves the default project of a registry
+// namespacesAPI returns an API that serves the default namespace of a registry
 // of its own, as the API of every server does.
-func projectsAPI(t *testing.T) *apiv1.API {
+func namespacesAPI(t *testing.T) *apiv1.API {
 	t.Helper()
-	registry := projectregistry.New(t.TempDir())
+	registry := namespaceregistry.New(t.TempDir())
 	_, err := registry.EnsureDefault(t.Context())
 	require.NoError(t, err)
 	var a *apiv1.API
-	serve := func(project.Project) (*apiv1.API, bool) { return a, true }
+	serve := func(namespace.Namespace) (*apiv1.API, bool) { return a, true }
 	a = apiv1.New(nil, nil, nil, nil, runtime.Manager{}, &config.Config{}, nil, nil, nil, nil,
-		apiv1.WithProjectAPIs(registry, serve, nil, nil))
+		apiv1.WithNamespaceAPIs(registry, serve, nil, nil))
 	return a
 }
 
-// idleProjectSyncs returns project git syncs that follow no project, which
+// idleNamespaceSyncs returns namespace git syncs that follow no namespace, which
 // a server built without NewServer stops when it shuts down.
-func idleProjectSyncs(t *testing.T) *projectSyncs {
+func idleNamespaceSyncs(t *testing.T) *namespaceSyncs {
 	t.Helper()
-	return newProjectSyncs(t.Context(), &config.Config{}, &persisfile.ProjectStoreCache{}, &gitsync.Config{}, nil)
+	return newNamespaceSyncs(t.Context(), &config.Config{}, &persisfile.NamespaceStoreCache{}, &gitsync.Config{}, nil)
 }
 
 // newServeConfig returns the smallest configuration Serve runs with on the
@@ -987,7 +987,7 @@ func newServeConfig() *config.Config {
 func serveError(t *testing.T, cfg *config.Config, opts ...ServerOption) error {
 	t.Helper()
 	ctx := testContext(t)
-	srv, err := NewServer(projectSetup(t, ctx, cfg, Stores{}), opts...)
+	srv, err := NewServer(namespaceSetup(t, ctx, cfg, Stores{}), opts...)
 	require.NoError(t, err)
 	parseSharedSpec(t, srv)
 	done := make(chan error, 1)
@@ -1105,7 +1105,7 @@ func TestServeWithoutNotificationMonitors(t *testing.T) {
 			}, tt.opts...)
 
 			ctx, cancel := context.WithCancel(context.Background())
-			srv, err := NewServer(projectSetup(t, ctx, newServeConfig(), stores), opts...)
+			srv, err := NewServer(namespaceSetup(t, ctx, newServeConfig(), stores), opts...)
 			require.NoError(t, err)
 			parseSharedSpec(t, srv)
 			serveDone := make(chan error, 1)
@@ -1436,8 +1436,8 @@ func TestRunChangesTopicNeedsTheEventService(t *testing.T) {
 		return firstTopicEvent(t, srv, "dagrunchanges:all")
 	}
 
-	assert.Contains(t, stream(&Server{apiV1: projectsAPI(t)}), `"code":"unsupported_topic"`)
-	body := stream(&Server{apiV1: projectsAPI(t), eventService: eventstore.New(nil)})
+	assert.Contains(t, stream(&Server{apiV1: namespacesAPI(t)}), `"code":"unsupported_topic"`)
+	body := stream(&Server{apiV1: namespacesAPI(t), eventService: eventstore.New(nil)})
 	assert.NotContains(t, body, "unsupported_topic")
 	assert.Contains(t, body, topicEvent("dagrunchanges:all"))
 }
@@ -1457,7 +1457,7 @@ func TestConnectionAttentionTopicNeedsConnections(t *testing.T) {
 	stream := func(connectionsOn bool, topic string) string {
 		return firstTopicEvent(t, &Server{
 			config:       &config.Config{ConnectionsEnabled: connectionsOn},
-			apiV1:        projectsAPI(t),
+			apiV1:        namespacesAPI(t),
 			eventService: eventstore.New(nil),
 		}, topic)
 	}

@@ -496,7 +496,7 @@ func TestReportOffStopsReportInFlight(t *testing.T) {
 	clock.next()
 	select {
 	case body := <-later:
-		assert.JSONEq(t, `{"protocol":3,"license_id":"","server_id":"srv-1","level":"off"}`, body)
+		assert.JSONEq(t, `{"protocol":4,"license_id":"","server_id":"srv-1","level":"off"}`, body)
 	case <-time.After(testTimeout):
 		t.Fatal("the console was not told that reporting stopped")
 	}
@@ -535,7 +535,7 @@ func TestReportUnreadableLevel(t *testing.T) {
 
 // offReport is the report that tells the fake console that the server no
 // longer reports.
-const offReport = `{"protocol":3,"license_id":"lic-1","server_id":"srv-1","level":"off"}`
+const offReport = `{"protocol":4,"license_id":"lic-1","server_id":"srv-1","level":"off"}`
 
 // chosenLevel is monitoring whose level an administrator chooses, starting
 // with none.

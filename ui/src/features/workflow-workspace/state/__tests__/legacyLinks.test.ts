@@ -19,7 +19,7 @@ type Row = {
     | {
         kind: 'redirect' | 'runPage';
         path: string;
-        /** Query of the result, without remoteNode and project. */
+        /** Query of the result, without remoteNode and namespace. */
         query: Record<string, string>;
       };
 };
@@ -293,7 +293,10 @@ function sorted(params: URLSearchParams): [string, string][] {
 }
 
 const CARRIES: [string, Record<string, string>][] = [
-  ['with remoteNode and project', { remoteNode: 'edge', project: 'payments' }],
+  [
+    'with remoteNode and namespace',
+    { remoteNode: 'edge', namespace: 'payments' },
+  ],
 ];
 
 describe('legacyToWorkspaceUrl', () => {
@@ -374,8 +377,8 @@ describe('legacyToWorkspaceUrl', () => {
     ['run=X&step=s', '/dags/flow.yaml?run=X&step=s'],
     ['view=grid', '/dags/flow.yaml?view=grid'],
     [
-      'run=X&remoteNode=edge&project=payments',
-      '/dags/flow.yaml?run=X&remoteNode=edge&project=payments',
+      'run=X&remoteNode=edge&namespace=payments',
+      '/dags/flow.yaml?run=X&remoteNode=edge&namespace=payments',
     ],
   ] as const)('redirects /executions?%s to %s', (query, to) => {
     expect(
@@ -427,8 +430,9 @@ describe('legacyToWorkspaceUrl', () => {
   });
 
   // An old link still opens; its ?workspace scopes nothing and goes.
-  it('keeps remoteNode and project on R7 and R9', () => {
-    const carry = 'remoteNode=edge&project=payments&workspace=ops&ui=workspace';
+  it('keeps remoteNode and namespace on R7 and R9', () => {
+    const carry =
+      'remoteNode=edge&namespace=payments&workspace=ops&ui=workspace';
     expect(
       legacyToWorkspaceUrl(
         FILE,
@@ -438,7 +442,7 @@ describe('legacyToWorkspaceUrl', () => {
       )
     ).toEqual({
       kind: 'redirect',
-      to: '/dags/flow.yaml?run=X&dock=history&remoteNode=edge&project=payments',
+      to: '/dags/flow.yaml?run=X&dock=history&remoteNode=edge&namespace=payments',
     });
     expect(
       legacyToWorkspaceUrl(FILE, 'history', new URLSearchParams(carry), {
@@ -446,7 +450,7 @@ describe('legacyToWorkspaceUrl', () => {
       })
     ).toEqual({
       kind: 'redirect',
-      to: '/dags/flow.yaml?dock=history&remoteNode=edge&project=payments',
+      to: '/dags/flow.yaml?dock=history&remoteNode=edge&namespace=payments',
     });
   });
 

@@ -12,8 +12,8 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/authmapping"
 	"github.com/stretchr/testify/assert"
@@ -41,10 +41,10 @@ func newMockUserStore() *mockUserStore {
 	}
 }
 
-// newRegistry returns an empty project registry for role mappings.
-func newRegistry(t *testing.T) *projectregistry.Registry {
+// newRegistry returns an empty namespace registry for role mappings.
+func newRegistry(t *testing.T) *namespaceregistry.Registry {
 	t.Helper()
-	return projectregistry.New(t.TempDir())
+	return namespaceregistry.New(t.TempDir())
 }
 
 func (m *mockUserStore) Create(_ context.Context, user *auth.User) error {
@@ -156,7 +156,7 @@ func (m *mockUserStore) SyncAuthorization(
 	id string,
 	role auth.Role,
 	workspaceAccess *auth.WorkspaceAccess,
-	projectGrants *[]auth.ProjectGrant,
+	namespaceGrants *[]auth.NamespaceGrant,
 ) (auth.AuthorizationSyncResult, error) {
 	user, exists := m.users[id]
 	if !exists {
@@ -172,7 +172,7 @@ func (m *mockUserStore) SyncAuthorization(
 	}
 	if user.Role == role &&
 		(workspaceAccess == nil || auth.WorkspaceAccessEqual(user.WorkspaceAccess, workspaceAccess)) &&
-		(projectGrants == nil || slices.Equal(user.ProjectGrants, *projectGrants)) {
+		(namespaceGrants == nil || slices.Equal(user.NamespaceGrants, *namespaceGrants)) {
 		return result, nil
 	}
 	m.updateCalls++
@@ -183,8 +183,8 @@ func (m *mockUserStore) SyncAuthorization(
 	if workspaceAccess != nil {
 		user.WorkspaceAccess = auth.CloneWorkspaceAccess(workspaceAccess)
 	}
-	if projectGrants != nil {
-		user.ProjectGrants = slices.Clone(*projectGrants)
+	if namespaceGrants != nil {
+		user.NamespaceGrants = slices.Clone(*namespaceGrants)
 	}
 	result.Changed = true
 	return result, nil
@@ -208,7 +208,7 @@ func (m *mockUserStore) Count(_ context.Context) (int64, error) {
 	return int64(len(m.users)), nil
 }
 
-func (*mockUserStore) RemoveProjectGrants(context.Context, string) error {
+func (*mockUserStore) RemoveNamespaceGrants(context.Context, string) error {
 	return nil
 }
 
@@ -218,7 +218,7 @@ func TestProcessLogin_NewUser(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		AutoSignup:  true,
 		DefaultRole: auth.RoleViewer,
-		RoleMapping: RoleMapperConfig{Projects: newRegistry(t)},
+		RoleMapping: RoleMapperConfig{Namespaces: newRegistry(t)},
 	})
 	require.NoError(t, err)
 
@@ -255,7 +255,7 @@ func TestProcessLogin_ExistingUser(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		AutoSignup:  true,
 		DefaultRole: auth.RoleViewer,
-		RoleMapping: RoleMapperConfig{Projects: newRegistry(t)},
+		RoleMapping: RoleMapperConfig{Namespaces: newRegistry(t)},
 	})
 	require.NoError(t, err)
 
@@ -291,7 +291,7 @@ func TestProcessLogin_DisabledUser(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		AutoSignup:  true,
 		DefaultRole: auth.RoleViewer,
-		RoleMapping: RoleMapperConfig{Projects: newRegistry(t)},
+		RoleMapping: RoleMapperConfig{Namespaces: newRegistry(t)},
 	})
 	require.NoError(t, err)
 
@@ -362,7 +362,7 @@ func TestProcessLogin_ErrorCases(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newMockUserStore()
-			tc.config.RoleMapping.Projects = newRegistry(t)
+			tc.config.RoleMapping.Namespaces = newRegistry(t)
 			svc, err := New(store, tc.config)
 			require.NoError(t, err)
 
@@ -448,7 +448,7 @@ func TestGenerateUniqueUsername(t *testing.T) {
 				Issuer:      "https://issuer.example.com",
 				AutoSignup:  true,
 				DefaultRole: auth.RoleViewer,
-				RoleMapping: RoleMapperConfig{Projects: newRegistry(t)},
+				RoleMapping: RoleMapperConfig{Namespaces: newRegistry(t)},
 			})
 			require.NoError(t, err)
 
@@ -493,7 +493,7 @@ func TestGenerateUniqueUsername_FallbackToSubject(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		AutoSignup:  true,
 		DefaultRole: auth.RoleViewer,
-		RoleMapping: RoleMapperConfig{Projects: newRegistry(t)},
+		RoleMapping: RoleMapperConfig{Namespaces: newRegistry(t)},
 	})
 	require.NoError(t, err)
 
@@ -620,7 +620,7 @@ func TestProcessLogin_OIDCIdentityLookupError(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		AutoSignup:  true,
 		DefaultRole: auth.RoleViewer,
-		RoleMapping: RoleMapperConfig{Projects: newRegistry(t)},
+		RoleMapping: RoleMapperConfig{Namespaces: newRegistry(t)},
 	})
 	require.NoError(t, err)
 
@@ -645,7 +645,7 @@ func TestProcessLogin_UserCreationError(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		AutoSignup:  true,
 		DefaultRole: auth.RoleViewer,
-		RoleMapping: RoleMapperConfig{Projects: newRegistry(t)},
+		RoleMapping: RoleMapperConfig{Namespaces: newRegistry(t)},
 	})
 	require.NoError(t, err)
 
@@ -690,7 +690,7 @@ func TestGenerateUniqueUsername_SanitizedToEmpty(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		AutoSignup:  true,
 		DefaultRole: auth.RoleViewer,
-		RoleMapping: RoleMapperConfig{Projects: newRegistry(t)},
+		RoleMapping: RoleMapperConfig{Namespaces: newRegistry(t)},
 	})
 	require.NoError(t, err)
 
@@ -711,7 +711,7 @@ func TestGenerateUniqueUsername_ShortSubject(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		AutoSignup:  true,
 		DefaultRole: auth.RoleViewer,
-		RoleMapping: RoleMapperConfig{Projects: newRegistry(t)},
+		RoleMapping: RoleMapperConfig{Namespaces: newRegistry(t)},
 	})
 	require.NoError(t, err)
 
@@ -745,7 +745,7 @@ func TestGenerateUniqueUsername_SSONumberedFallback(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		AutoSignup:  true,
 		DefaultRole: auth.RoleViewer,
-		RoleMapping: RoleMapperConfig{Projects: newRegistry(t)},
+		RoleMapping: RoleMapperConfig{Namespaces: newRegistry(t)},
 	})
 	require.NoError(t, err)
 
@@ -766,9 +766,9 @@ func TestProcessLogin_DefaultNoneWithoutMappings(t *testing.T) {
 		AutoSignup:  true,
 		DefaultRole: auth.RoleManager,
 		RoleMapping: RoleMapperConfig{
-			DefaultRole:          auth.RoleManager,
-			Projects:             newRegistry(t),
-			DefaultProjectAccess: "none",
+			DefaultRole:            auth.RoleManager,
+			Namespaces:             newRegistry(t),
+			DefaultNamespaceAccess: "none",
 		},
 	})
 	require.NoError(t, err)
@@ -797,16 +797,16 @@ func TestProcessLogin_SyncsAuthorizationOnce(t *testing.T) {
 	}
 	require.NoError(t, store.Create(context.Background(), existing))
 	registry := newRegistry(t)
-	payments, err := registry.Create(context.Background(), project.CreateInput{Name: "payments"})
+	payments, err := registry.Create(context.Background(), namespace.CreateInput{Name: "payments"})
 	require.NoError(t, err)
 
 	svc, err := New(store, Config{
 		Issuer:      "https://issuer.example.com",
 		DefaultRole: auth.RoleViewer,
 		RoleMapping: RoleMapperConfig{
-			Projects: registry,
-			ProjectMappings: map[string][]authmapping.ProjectGrantConfig{
-				"team": {{Project: "payments", Role: auth.RoleOperator}},
+			Namespaces: registry,
+			NamespaceMappings: map[string][]authmapping.NamespaceGrantConfig{
+				"team": {{Namespace: "payments", Role: auth.RoleOperator}},
 			},
 			DefaultRole: auth.RoleViewer,
 		},
@@ -823,7 +823,7 @@ func TestProcessLogin_SyncsAuthorizationOnce(t *testing.T) {
 	assert.False(t, isNew)
 	assert.Equal(t, auth.RoleViewer, user.Role)
 	assert.Equal(t, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}, user.WorkspaceAccess)
-	assert.Equal(t, []auth.ProjectGrant{{ProjectID: payments.ID, Role: auth.RoleOperator}}, user.ProjectGrants)
+	assert.Equal(t, []auth.NamespaceGrant{{NamespaceID: payments.ID, Role: auth.RoleOperator}}, user.NamespaceGrants)
 	assert.Equal(t, 1, store.updateCalls)
 
 	_, _, err = svc.ProcessLogin(context.Background(), claims)
@@ -839,7 +839,7 @@ func TestProcessLoginLoadsCurrentPolicy(t *testing.T) {
 		RoleMapping: RoleMapperConfig{
 			GroupMappings: map[string]string{"team": "manager"},
 			DefaultRole:   auth.RoleViewer,
-			Projects:      registry,
+			Namespaces:    registry,
 		},
 	}
 	loadCalls := 0
@@ -847,7 +847,7 @@ func TestProcessLoginLoadsCurrentPolicy(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		AutoSignup:  true,
 		DefaultRole: auth.RoleViewer,
-		RoleMapping: RoleMapperConfig{Projects: registry},
+		RoleMapping: RoleMapperConfig{Namespaces: registry},
 		LoadPolicy: func(context.Context) (Policy, error) {
 			loadCalls++
 			return currentPolicy, nil
@@ -882,7 +882,7 @@ func TestProcessLoginKeepsLastValidPolicyWhenReloadFails(t *testing.T) {
 		RoleMapping: RoleMapperConfig{
 			GroupMappings: map[string]string{"team": "manager"},
 			DefaultRole:   auth.RoleViewer,
-			Projects:      registry,
+			Namespaces:    registry,
 		},
 	}
 	loadCalls := 0
@@ -891,7 +891,7 @@ func TestProcessLoginKeepsLastValidPolicyWhenReloadFails(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		AutoSignup:  true,
 		DefaultRole: auth.RoleViewer,
-		RoleMapping: RoleMapperConfig{Projects: registry},
+		RoleMapping: RoleMapperConfig{Namespaces: registry},
 		LoadPolicy: func(context.Context) (Policy, error) {
 			loadCalls++
 			if loadCalls == 1 {
@@ -971,9 +971,9 @@ func TestProcessLogin_SynchronizesAgainstLatestStoredAuthorization(t *testing.T)
 		Issuer:      existing.OIDCIssuer,
 		DefaultRole: auth.RoleViewer,
 		RoleMapping: RoleMapperConfig{
-			DefaultRole:          auth.RoleViewer,
-			Projects:             newRegistry(t),
-			DefaultProjectAccess: "none",
+			DefaultRole:            auth.RoleViewer,
+			Namespaces:             newRegistry(t),
+			DefaultNamespaceAccess: "none",
 		},
 	})
 	require.NoError(t, err)
@@ -1002,10 +1002,10 @@ func TestProcessLogin_SyncRevokesAllWorkspaceGrants(t *testing.T) {
 		WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{
 			{Workspace: "payments", Role: auth.RoleDeveloper},
 		}},
-		ProjectGrants: []auth.ProjectGrant{{ProjectID: "payments-id", Role: auth.RoleDeveloper}},
-		AuthProvider:  "oidc",
-		OIDCIssuer:    "https://issuer.example.com",
-		OIDCSubject:   "subject",
+		NamespaceGrants: []auth.NamespaceGrant{{NamespaceID: "payments-id", Role: auth.RoleDeveloper}},
+		AuthProvider:    "oidc",
+		OIDCIssuer:      "https://issuer.example.com",
+		OIDCSubject:     "subject",
 	}
 	require.NoError(t, store.Create(context.Background(), existing))
 
@@ -1013,12 +1013,12 @@ func TestProcessLogin_SyncRevokesAllWorkspaceGrants(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		DefaultRole: auth.RoleManager,
 		RoleMapping: RoleMapperConfig{
-			Projects: newRegistry(t),
-			ProjectMappings: map[string][]authmapping.ProjectGrantConfig{
-				"team": {{Project: "payments", Role: auth.RoleDeveloper}},
+			Namespaces: newRegistry(t),
+			NamespaceMappings: map[string][]authmapping.NamespaceGrantConfig{
+				"team": {{Namespace: "payments", Role: auth.RoleDeveloper}},
 			},
-			DefaultProjectAccess: "none",
-			DefaultRole:          auth.RoleManager,
+			DefaultNamespaceAccess: "none",
+			DefaultRole:            auth.RoleManager,
 		},
 	})
 	require.NoError(t, err)
@@ -1031,7 +1031,7 @@ func TestProcessLogin_SyncRevokesAllWorkspaceGrants(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, auth.RoleViewer, user.Role)
 	assert.Equal(t, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}, user.WorkspaceAccess)
-	assert.Empty(t, user.ProjectGrants)
+	assert.Empty(t, user.NamespaceGrants)
 	assert.Equal(t, 1, store.updateCalls)
 }
 
@@ -1050,7 +1050,7 @@ func TestProcessLogin_GlobalMappingReplacesScopedAccess(t *testing.T) {
 	}
 	require.NoError(t, store.Create(context.Background(), existing))
 	registry := newRegistry(t)
-	payments, err := registry.Create(context.Background(), project.CreateInput{Name: "payments"})
+	payments, err := registry.Create(context.Background(), namespace.CreateInput{Name: "payments"})
 	require.NoError(t, err)
 
 	svc, err := New(store, Config{
@@ -1058,9 +1058,9 @@ func TestProcessLogin_GlobalMappingReplacesScopedAccess(t *testing.T) {
 		DefaultRole: auth.RoleViewer,
 		RoleMapping: RoleMapperConfig{
 			GroupMappings: map[string]string{"staff": "developer"},
-			Projects:      registry,
-			ProjectMappings: map[string][]authmapping.ProjectGrantConfig{
-				"team": {{Project: "payments", Role: auth.RoleOperator}},
+			Namespaces:    registry,
+			NamespaceMappings: map[string][]authmapping.NamespaceGrantConfig{
+				"team": {{Namespace: "payments", Role: auth.RoleOperator}},
 			},
 			DefaultRole: auth.RoleViewer,
 		},
@@ -1076,7 +1076,7 @@ func TestProcessLogin_GlobalMappingReplacesScopedAccess(t *testing.T) {
 	assert.Equal(t, auth.RoleDeveloper, user.Role)
 	assert.True(t, user.WorkspaceAccess.All)
 	assert.Empty(t, user.WorkspaceAccess.Grants)
-	assert.Equal(t, []auth.ProjectGrant{{ProjectID: payments.ID, Role: auth.RoleOperator}}, user.ProjectGrants)
+	assert.Equal(t, []auth.NamespaceGrant{{NamespaceID: payments.ID, Role: auth.RoleOperator}}, user.NamespaceGrants)
 	assert.Equal(t, 1, store.updateCalls)
 }
 
@@ -1102,7 +1102,7 @@ func TestProcessLogin_RoleOnlySyncPreservesWorkspaceAccess(t *testing.T) {
 		RoleMapping: RoleMapperConfig{
 			GroupMappings: map[string]string{"staff": "operator"},
 			DefaultRole:   auth.RoleViewer,
-			Projects:      newRegistry(t),
+			Namespaces:    newRegistry(t),
 		},
 	})
 	require.NoError(t, err)
@@ -1140,7 +1140,7 @@ func TestProcessLogin_SkipSyncFreezesRoleAndAccess(t *testing.T) {
 			RoleAttributeStrict: true,
 			SkipOrgRoleSync:     true,
 			DefaultRole:         auth.RoleViewer,
-			Projects:            newRegistry(t),
+			Namespaces:          newRegistry(t),
 		},
 	})
 	require.NoError(t, err)
@@ -1177,7 +1177,7 @@ func TestProcessLogin_SkipSyncStrictMissRejectsExistingUser(t *testing.T) {
 			RoleAttributeStrict: true,
 			SkipOrgRoleSync:     true,
 			DefaultRole:         auth.RoleViewer,
-			Projects:            newRegistry(t),
+			Namespaces:          newRegistry(t),
 		},
 	})
 	require.NoError(t, err)
@@ -1212,9 +1212,9 @@ func TestProcessLogin_StrictMissRejectsExistingUser(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		DefaultRole: auth.RoleViewer,
 		RoleMapping: RoleMapperConfig{
-			Projects: newRegistry(t),
-			ProjectMappings: map[string][]authmapping.ProjectGrantConfig{
-				"team": {{Project: "payments", Role: auth.RoleOperator}},
+			Namespaces: newRegistry(t),
+			NamespaceMappings: map[string][]authmapping.NamespaceGrantConfig{
+				"team": {{Namespace: "payments", Role: auth.RoleOperator}},
 			},
 			RoleAttributeStrict: true,
 			DefaultRole:         auth.RoleViewer,
@@ -1253,9 +1253,9 @@ func TestProcessLogin_WorkspaceAccessUpdateFailureRejectsLogin(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		DefaultRole: auth.RoleViewer,
 		RoleMapping: RoleMapperConfig{
-			Projects: newRegistry(t),
-			ProjectMappings: map[string][]authmapping.ProjectGrantConfig{
-				"team": {{Project: "payments", Role: auth.RoleDeveloper}},
+			Namespaces: newRegistry(t),
+			NamespaceMappings: map[string][]authmapping.NamespaceGrantConfig{
+				"team": {{Namespace: "payments", Role: auth.RoleDeveloper}},
 			},
 			DefaultRole: auth.RoleViewer,
 		},
@@ -1300,7 +1300,7 @@ func TestProcessLogin_RoleOnlyUpdateFailurePreservesLegacyLoginBehavior(t *testi
 		RoleMapping: RoleMapperConfig{
 			GroupMappings: map[string]string{"staff": "operator"},
 			DefaultRole:   auth.RoleViewer,
-			Projects:      newRegistry(t),
+			Namespaces:    newRegistry(t),
 		},
 	})
 	require.NoError(t, err)
@@ -1340,7 +1340,7 @@ func TestProcessLogin_RoleOnlySyncRejectsConcurrentDisable(t *testing.T) {
 		RoleMapping: RoleMapperConfig{
 			GroupMappings: map[string]string{"staff": "operator"},
 			DefaultRole:   auth.RoleViewer,
-			Projects:      newRegistry(t),
+			Namespaces:    newRegistry(t),
 		},
 	})
 	require.NoError(t, err)

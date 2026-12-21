@@ -206,7 +206,7 @@ func ProjectedNextRun(dag *ir.DAG, state *schedulerstate.State) (time.Time, bool
 	return *dagState.NextRun, true
 }
 
-// NextPlannedRun projects the next scheduler-aware run time for DAG listing/sorting.
+// NextPlannedRun namespaces the next scheduler-aware run time for DAG listing/sorting.
 func NextPlannedRun(dag *ir.DAG, now time.Time, state *schedulerstate.State) time.Time {
 	if dag == nil {
 		return time.Time{}
@@ -218,12 +218,16 @@ func NextPlannedRun(dag *ir.DAG, now time.Time, state *schedulerstate.State) tim
 	return nextPlannedRunFromSchedules(dag.Schedule, now, dagState)
 }
 
-// NewNextRunProjection returns a scheduler-aware next-run projection for DAG listings.
+// NewNextRunProjection returns a scheduler-aware next-run projection for DAG
+// listings. A disabled DAG has no next run.
 func NewNextRunProjection(location *time.Location, state *schedulerstate.State) func(*ir.DAG, time.Time) time.Time {
 	if location == nil {
 		location = time.Local
 	}
 	return func(dag *ir.DAG, now time.Time) time.Time {
+		if dag != nil && dag.Disabled {
+			return time.Time{}
+		}
 		if state != nil {
 			if nextRun, ok := ProjectedNextRun(dag, state); ok {
 				return nextRun

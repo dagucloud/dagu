@@ -28,7 +28,7 @@ const MAX_HEALTH_SIZE: u64 = 64 << 10;
 /// The longest error reply that the app reads for its own requests.
 pub(super) const MAX_ERROR_SIZE: u64 = 64 << 10;
 /// The most bytes that the run activity takes, which lists a few hundred
-/// runs at most, or the list of projects.
+/// runs at most, or the list of namespaces.
 const MAX_ACTIVITY_SIZE: u64 = 1 << 20;
 /// A profile ID is the hexadecimal SHA-256 of the profile.
 const PROFILE_ID_LENGTH: usize = 64;
@@ -55,8 +55,8 @@ const PAUSE_REASON: &str = "Paused from Dagu Desktop";
 /// The route of the run activity of the last 24 hours without the runs of
 /// service DAGs, as the web UI reads it.
 const RUN_ACTIVITY: &str = "dag-run-activity?excludeServiceDAGRuns=true&hours=24";
-/// The route of the projects that the caller can see.
-const PROJECTS: &str = "projects";
+/// The route of the namespaces that the caller can see.
+const NAMESPACES: &str = "namespaces";
 /// The route of the server's event stream, which carries the topics that
 /// a request names.
 const EVENT_STREAM: &str = "events/stream";
@@ -457,16 +457,16 @@ impl Locator {
         Ok(pause.paused)
     }
 
-    /// Reads the run activity of the last 24 hours of the project as the
+    /// Reads the run activity of the last 24 hours of the namespace as the
     /// desktop user, without the runs of service DAGs.
-    pub(crate) fn run_activity<T: DeserializeOwned>(&self, project: &str) -> Result<T, String> {
-        let project = utf8_percent_encode(project, NON_ALPHANUMERIC);
-        self.read_api(&format!("{RUN_ACTIVITY}&project={project}"))
+    pub(crate) fn run_activity<T: DeserializeOwned>(&self, namespace: &str) -> Result<T, String> {
+        let namespace = utf8_percent_encode(namespace, NON_ALPHANUMERIC);
+        self.read_api(&format!("{RUN_ACTIVITY}&namespace={namespace}"))
     }
 
-    /// Reads the projects that the desktop user can see.
-    pub(crate) fn projects<T: DeserializeOwned>(&self) -> Result<T, String> {
-        self.read_api(PROJECTS)
+    /// Reads the namespaces that the desktop user can see.
+    pub(crate) fn namespaces<T: DeserializeOwned>(&self) -> Result<T, String> {
+        self.read_api(NAMESPACES)
     }
 
     /// Reads the route of the REST API as the desktop user.
@@ -1198,7 +1198,7 @@ mod tests {
 
     fn refused_topic(_: &testing::Received) -> Vec<u8> {
         b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n\
-        event: control\ndata: {\"sessionID\": \"s\", \"subscribed\": [], \"errors\": [{\"topic\": \"t:1\", \"code\": \"invalid_project\", \"message\": \"Projects are unavailable\"}]}\n\n\
+        event: control\ndata: {\"sessionID\": \"s\", \"subscribed\": [], \"errors\": [{\"topic\": \"t:1\", \"code\": \"invalid_namespace\", \"message\": \"Namespaces are unavailable\"}]}\n\n\
         : heartbeat\n\n"
             .to_vec()
     }
@@ -1253,7 +1253,7 @@ mod tests {
             .locator()
             .follow("t:1", PROFILE, |_: u32| true)
             .unwrap_err();
-        assert_eq!(err, "Projects are unavailable");
+        assert_eq!(err, "Namespaces are unavailable");
     }
 
     #[test]

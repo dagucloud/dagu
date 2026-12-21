@@ -126,8 +126,8 @@ func runCoordinator(ctx *Context, _ []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to initialize coordinator: %w", err)
 	}
-	projects := coordCtx.newProjectStoreCache()
-	svc, _, err := newCoordinator(coordCtx, peerCA, stores.SecretStore, stores.ProfileStore, coordCtx.serviceInventoryStore(), stores.HostKeys, projects)
+	namespaces := coordCtx.newNamespaceStoreCache()
+	svc, _, err := newCoordinator(coordCtx, peerCA, stores.SecretStore, stores.ProfileStore, coordCtx.serviceInventoryStore(), stores.HostKeys, namespaces)
 	if err != nil {
 		peerCA.unpublish()
 		return fmt.Errorf("failed to initialize coordinator: %w", err)
@@ -137,10 +137,10 @@ func runCoordinator(ctx *Context, _ []string) error {
 		peerCA.unpublish()
 		return fmt.Errorf("failed to start coordinator: %w", err)
 	}
-	// The project stores open once the coordinator is listed in the
+	// The namespace stores open once the coordinator is listed in the
 	// service registry, so a delete that reads it never misses one in use.
-	// Until then, calls for a project answer that its stores are not open.
-	runProjectStores(coordCtx, projects)
+	// Until then, calls for a namespace answer that its stores are not open.
+	runNamespaceStores(coordCtx, namespaces)
 
 	// Wait for context cancellation
 	<-coordCtx.Done()
@@ -157,8 +157,8 @@ func runCoordinator(ctx *Context, _ []string) error {
 }
 
 // newCoordinator constructs the coordinator service and handler with peerCA,
-// from prepareCoordinatorPeerCA. The given stores are the default project's;
-// projects holds the others'.
+// from prepareCoordinatorPeerCA. The given stores are the default namespace's;
+// namespaces holds the others'.
 func newCoordinator(
 	ctx *Context,
 	peerCA preparedPeerCA,
@@ -166,7 +166,7 @@ func newCoordinator(
 	profileStore profile.Store,
 	nodeInventory inventory.Store,
 	hostKeys inventory.HostKeyStore,
-	projects *file.ProjectStoreCache,
+	namespaces *file.NamespaceStoreCache,
 ) (*coordinator.Service, *coordinator.Handler, error) {
 	cfg := ctx.Config
 	persistence := ctx.Persistence
@@ -298,8 +298,8 @@ func newCoordinator(
 	handler := coordinator.NewHandler(coordinator.HandlerConfig{
 		DAGRunRepository:          persistence.DAGRunRepository,
 		StateStore:                persistence.StateStore,
-		LogDir:                    ctx.projectPaths().LogDir,
-		ArtifactDir:               ctx.projectPaths().ArtifactDir,
+		LogDir:                    ctx.namespacePaths().LogDir,
+		ArtifactDir:               ctx.namespacePaths().ArtifactDir,
 		WorkspaceBundleDir:        workspacebundle.StoreDir(cfg.Paths.DataDir),
 		Owner:                     dispatch.CoordinatorEndpoint{ID: instanceID, Host: advertiseAddr, Port: port},
 		DispatchTaskStore:         persistence.DispatchTaskStore,
@@ -314,8 +314,8 @@ func newCoordinator(
 		ConnectionsEnabled:        cfg.ConnectionsEnabled,
 		ModelGateway:              models,
 		MCPGateway:                mcp,
-		SkillsDir:                 ctx.projectSkillsDir(),
-		Projects:                  coordinatorProjectSource(cfg, projects),
+		SkillsDir:                 ctx.namespaceSkillsDir(),
+		Namespaces:                coordinatorNamespaceSource(cfg, namespaces),
 		NodeInventory:             nodeInventory,
 		TrustedHostKeys:           hostKeys,
 		AgentSessionCleanupQueue:  persistence.AgentSessionCleanupQueue,

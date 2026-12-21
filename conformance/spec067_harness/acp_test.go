@@ -28,6 +28,13 @@ func TestACPFixture(_ *testing.T) {
 	if !slices.Contains(os.Args, "--acp-fixture") {
 		return
 	}
+	// --acp-close=<file> advertises session/close and records the closed session in file.
+	closeFile := ""
+	for _, arg := range os.Args {
+		if path, ok := strings.CutPrefix(arg, "--acp-close="); ok {
+			closeFile = path
+		}
+	}
 	scanner := bufio.NewScanner(os.Stdin)
 	send := func(v any) { _ = json.NewEncoder(os.Stdout).Encode(v) }
 	for scanner.Scan() {
@@ -45,7 +52,13 @@ func TestACPFixture(_ *testing.T) {
 		result := map[string]any{}
 		switch msg.Method {
 		case "initialize":
-			result = map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{}}
+			caps := map[string]any{}
+			if closeFile != "" {
+				caps["sessionCapabilities"] = map[string]any{"close": map[string]any{}}
+			}
+			result = map[string]any{"protocolVersion": 1, "agentCapabilities": caps}
+		case "session/close":
+			_ = os.WriteFile(closeFile, []byte("fixture"), 0o600)
 		case "session/new":
 			if !filepath.IsAbs(msg.Params.Cwd) {
 				os.Exit(3)
@@ -97,6 +110,33 @@ steps:
 	result.ExpectExitCode(0)
 	require.Equal(t, "ACP:hello\n\ncontext", stepStdout(t, result.Stdout(), 0))
 	require.Equal(t, "ACP:ACP:hello\n\ncontext", stepStdout(t, result.Stdout(), 1))
+}
+
+// TestHarnessACPClose verifies that an advertised session/close is sent for the
+// opened session without changing the step output.
+func TestHarnessACPClose(t *testing.T) {
+	dagu := harness.NewRunner(t)
+	binary, err := os.Executable()
+	require.NoError(t, err)
+	closed := filepath.Join(t.TempDir(), "closed")
+	dagu.WriteFile("close.yaml", fmt.Sprintf(`harnesses:
+  adapter:
+    protocol: acp
+    binary: %q
+    prefix_args: ["-test.run=^TestACPFixture$", "--", "--acp-fixture", %q]
+steps:
+  - id: ask
+    action: harness.run
+    with:
+      provider: adapter
+      prompt: hello
+`, binary, "--acp-close="+closed))
+	result := dagu.Run("start", "close.yaml")
+	result.ExpectExitCode(0)
+	require.Equal(t, "ACP:hello", stepStdout(t, result.Stdout(), 0))
+	data, err := os.ReadFile(closed)
+	require.NoError(t, err)
+	require.Equal(t, "fixture", string(data))
 }
 
 // An empty prompt must produce an explicit fixture failure instead of a panic.

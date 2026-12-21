@@ -60,7 +60,7 @@ type Options struct {
 	indexDir              string
 	specLockDir           string
 	dagRecords            persis.Collection
-	project               *projectScope
+	namespace             *namespaceScope
 	confineSymlinks       bool
 }
 
@@ -94,24 +94,24 @@ func WithSkipRoots(dirs []string) Option {
 	}
 }
 
-// WithProject makes lookups resolve as the project called name does: in
+// WithNamespace makes lookups resolve as the namespace called name does: in
 // its DAG directory and the other search paths, then in its files that run
 // in place, then in the library. A file that owners place in another
-// project, or in no project and not in the library, is not found, and the
-// error names the projects. Discovery and lookups follow no file symlink
+// namespace, or in no namespace and not in the library, is not found, and the
+// error names the namespaces. Discovery and lookups follow no file symlink
 // out of the directory that holds it, whatever WithSymlinks says. Nil
 // owners leave lookups as they are.
-func WithProject(name string, owners *Owners) Option {
+func WithNamespace(name string, owners *Owners) Option {
 	return func(o *Options) {
 		if owners != nil {
-			o.project = &projectScope{name: name, owners: owners}
+			o.namespace = &namespaceScope{name: name, owners: owners}
 		}
 	}
 }
 
 // WithConfinedSymlinks makes discovery and lookups follow no file symlink
 // out of the directory that holds it, whatever WithSymlinks says, as
-// WithProject does. Discovery reports each link it does not follow.
+// WithNamespace does. Discovery reports each link it does not follow.
 func WithConfinedSymlinks() Option {
 	return func(o *Options) {
 		o.confineSymlinks = true
@@ -254,8 +254,8 @@ func NewStore(baseDir string, opts ...Option) *Store {
 		skipDirs:              options.SkipDirs,
 		skipRoots:             options.SkipRoots,
 		skipDirectoryCreation: options.SkipDirectoryCreation,
-		project:               options.project,
-		confineSymlinks:       options.confineSymlinks || options.project != nil,
+		namespace:             options.namespace,
+		confineSymlinks:       options.confineSymlinks || options.namespace != nil,
 	}
 }
 
@@ -282,7 +282,7 @@ type Store struct {
 	skipDirs              []string                 // Root-level directories recursive discovery omits
 	skipRoots             []string                 // Directories discovery and lookups omit wherever they lie
 	skipDirectoryCreation bool                     // Skip creating base directory for execution-scoped stores
-	project               *projectScope            // Project whose lookups the store resolves, or nil
+	namespace             *namespaceScope          // Namespace whose lookups the store resolves, or nil
 	confineSymlinks       bool                     // Follow no file symlink out of the directory that holds it
 	baseConfigMu          sync.Mutex               // Protects base config state refresh and invalidation
 	indexMu               sync.Mutex               // Protects index load/rebuild/invalidate and indexCopy
@@ -293,7 +293,7 @@ type Store struct {
 func (store *Store) Get(ctx context.Context, id string) (persis.DAGDefinition, error) {
 	resolved, err := store.locateDAG(ctx, id)
 	if err != nil {
-		if store.project != nil && errors.Is(err, persis.ErrDAGNotFound) {
+		if store.namespace != nil && errors.Is(err, persis.ErrDAGNotFound) {
 			return persis.DAGDefinition{}, err
 		}
 		if errors.Is(err, os.ErrNotExist) {
@@ -1231,8 +1231,8 @@ func (store *Store) generateFilePath(name string) string {
 
 // locateDAG resolves a DAG beneath the configured DAG directories.
 func (store *Store) locateDAG(ctx context.Context, nameOrPath string) (ResolvedFile, error) {
-	if store.project != nil {
-		return store.locateInProject(ctx, nameOrPath)
+	if store.namespace != nil {
+		return store.locateInNamespace(ctx, nameOrPath)
 	}
 	return store.locateInDirs(ctx, nameOrPath, store.searchPaths)
 }
@@ -1359,7 +1359,7 @@ func locateDAGInDirectories(
 func externalSymlinkLookupError(nameOrPath string, confined bool) error {
 	hint := "enable dag_discovery.symlinks"
 	if confined {
-		hint = "a project never follows a symbolic link out of its DAG directory"
+		hint = "a namespace never follows a symbolic link out of its DAG directory"
 	}
 	return fmt.Errorf(
 		"DAG %s uses an external file symlink; %s: %w",

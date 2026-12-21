@@ -26,7 +26,7 @@ func init() {
 			Protocols: []connection.Protocol{
 				connection.ProtocolAnthropicMessages, connection.ProtocolOpenAIResponses, connection.ProtocolOpenAIChat,
 			},
-			Conflicts: []string{"api-key", "approve", "extension", "agent-dir"},
+			Conflicts: []string{"provider", "api-key", "approve", "extension", "agent-dir"},
 			Use:       usePiConnection,
 			Environ:   piEnvironment,
 			Files:     piConfig,

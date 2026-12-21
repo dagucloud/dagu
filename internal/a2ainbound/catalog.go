@@ -38,25 +38,25 @@ type catalog struct {
 	Entries     []catalogEntry `json:"entries"`
 }
 
-// catalogReads is how many projects' publishing folders the AI Catalog
+// catalogReads is how many namespaces' publishing folders the AI Catalog
 // reads at once.
 const catalogReads = 4
 
 // Catalog serves the AI Catalog of the agents the caller may run, ordered by
-// project, then ID. Retired and invalid agents are left out; invalid files
-// are logged once per change and never reported to the client. A project
+// namespace, then ID. Retired and invalid agents are left out; invalid files
+// are logged once per change and never reported to the client. A namespace
 // whose publishing folder cannot be read is left out and logged.
 func (s *Server) Catalog(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	projects, err := s.Projects.List(ctx)
-	loads := make([]a2apub.Result, len(projects))
-	failed := make([]error, len(projects))
+	namespaces, err := s.Namespaces.List(ctx)
+	loads := make([]a2apub.Result, len(namespaces))
+	failed := make([]error, len(namespaces))
 	if err == nil {
 		var reads errgroup.Group
 		reads.SetLimit(catalogReads)
-		for i, project := range projects {
+		for i, namespace := range namespaces {
 			reads.Go(func() error {
-				loads[i], failed[i] = project.Registry.Load(ctx)
+				loads[i], failed[i] = namespace.Registry.Load(ctx)
 				return nil
 			})
 		}
@@ -68,10 +68,10 @@ func (s *Server) Catalog(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	for i, project := range projects {
+	for i, namespace := range namespaces {
 		if failed[i] != nil {
-			logger.Error(ctx, "Left a project out of the A2A AI Catalog: its publishing folder cannot be read",
-				tag.Name(project.Name), tag.Error(failed[i]))
+			logger.Error(ctx, "Left a namespace out of the A2A AI Catalog: its publishing folder cannot be read",
+				tag.Name(namespace.Name), tag.Error(failed[i]))
 		}
 	}
 	if err != nil {
@@ -80,16 +80,16 @@ func (s *Server) Catalog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	doc := catalog{SpecVersion: catalogSpecVersion, Host: catalogHost{DisplayName: "Dagu"}, Entries: []catalogEntry{}}
-	for i, project := range projects {
+	for i, namespace := range namespaces {
 		if failed[i] != nil {
 			continue
 		}
-		s.reportProblems(r, project.Registry.Dir(), loads[i].Problems)
+		s.reportProblems(r, namespace.Registry.Dir(), loads[i].Problems)
 		for _, entry := range loads[i].Entries {
-			if entry.Retired || !project.Backend.MayRun(ctx, entry) {
+			if entry.Retired || !namespace.Backend.MayRun(ctx, entry) {
 				continue
 			}
-			url := s.AgentURL(project.Name, entry.ID) + cardPath
+			url := s.AgentURL(namespace.Name, entry.ID) + cardPath
 			doc.Entries = append(doc.Entries, catalogEntry{
 				Identifier:  url,
 				Type:        cardMediaType,

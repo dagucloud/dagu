@@ -12,7 +12,7 @@ import { type Connection, LOCAL_NODE, useConnectionAccess } from './shared';
 
 /**
  * The starter DAGs that name a connection, each created as a DAG of the
- * connection's project, whose editor then opens. Shown to users who may
+ * connection's namespace, whose editor then opens. Shown to users who may
  * write DAGs there.
  */
 export function StarterDAGs({

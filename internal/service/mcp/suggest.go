@@ -37,7 +37,7 @@ func (svc *Service) dagNameSuggestions(ctx context.Context, name string) []strin
 	if svc.api == nil || strings.TrimSpace(name) == "" {
 		return nil
 	}
-	// The names a call in the project can reach, as its DAG list.
+	// The names a call in the namespace can reach, as its DAG list.
 	raw, err := svc.apiIn(ctx).GetDAGsListData(ctx, "perPage="+strconv.Itoa(dagNameSuggestionScan))
 	if err != nil {
 		return nil

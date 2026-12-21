@@ -228,6 +228,7 @@ func runStart(ctx *Context, args []string) error {
 		params          string
 		historicNoReuse bool
 		historicSlot    runSlot
+		historicDAG     *ir.DAG
 		nodeNames       []string
 	)
 
@@ -268,6 +269,7 @@ func runStart(ctx *Context, args []string) error {
 			return fmt.Errorf("failed to read DAG snapshot for dag-run %s: %w", fromRunID, err)
 		}
 
+		historicDAG = snapshot
 		params = status.Params
 		dag, err = ctx.restoreRunDAG(snapshot, status)
 		if err != nil {
@@ -393,9 +395,9 @@ func runStart(ctx *Context, args []string) error {
 	if workerID == "local" {
 		definition := dag
 		if fromRunID != "" {
-			definition = serviceDefinition(ctx, dag)
+			definition = runDefinition(ctx, historicDAG)
 		}
-		if err := ctx.DAGRunMgr.CheckServiceRun(ctx, definition, dagRunID); err != nil {
+		if err := ctx.DAGRunMgr.CheckNewRun(ctx, definition, dagRunID); err != nil {
 			return err
 		}
 	}
@@ -577,7 +579,7 @@ func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool, extraOpts 
 	if !isSubDAGRun {
 		meta, err := ctx.loadDAGArg(args[0], spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
 		if err == nil {
-			if err := ctx.projectStores.CheckStart(ctx, meta.Location); err != nil {
+			if err := ctx.namespaceStores.CheckStart(ctx, meta.Location); err != nil {
 				return nil, "", err
 			}
 			checked = true
@@ -589,7 +591,7 @@ func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool, extraOpts 
 	}
 	// A child that dag.run started was resolved by its caller.
 	if !isSubDAGRun && !checked {
-		if err := ctx.projectStores.CheckStart(ctx, dag.Location); err != nil {
+		if err := ctx.namespaceStores.CheckStart(ctx, dag.Location); err != nil {
 			return nil, "", err
 		}
 	}
@@ -794,6 +796,7 @@ func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, 
 			QueuedRun:                queuedRun,
 			RunStateStore:            runState,
 			StateStore:               ctx.Persistence.StateStore,
+			Conversations:            ctx.Persistence.DAGRunRepository.Conversations(),
 			MaterializationStore:     as.MaterializationStore,
 			NoReuse:                  opts.noReuse,
 			SecretStore:              as.SecretStore,
@@ -819,9 +822,9 @@ func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, 
 			Dates:                    opts.dates,
 			DefaultSlot:              opts.defaultSlot,
 			ArtifactDir:              artifactDir,
-			SkillsDir:                ctx.projectSkillsDir(),
-			DAGRunLogDir:             ctx.projectPaths().LogDir,
-			DAGRunArtifactDir:        ctx.projectPaths().ArtifactDir,
+			SkillsDir:                ctx.namespaceSkillsDir(),
+			DAGRunLogDir:             ctx.namespacePaths().LogDir,
+			DAGRunArtifactDir:        ctx.namespacePaths().ArtifactDir,
 			ExpandSubRuns:            opts.recursiveOutput,
 		}),
 	)
@@ -911,7 +914,7 @@ func dispatchToCoordinatorAndWait(ctx *Context, d *ir.DAG, dagRunID string, opts
 	)
 
 	taskOpts := []executor.TaskOption{
-		executor.WithBaseConfig(executor.ResolveBaseConfig(d.BaseConfigData, ctx.projectBaseConfigFile())),
+		executor.WithBaseConfig(executor.ResolveBaseConfig(d.BaseConfigData, ctx.namespaceBaseConfigFile())),
 	}
 	if len(d.WorkerSelector) > 0 {
 		taskOpts = append(taskOpts, executor.WithWorkerSelector(d.WorkerSelector))

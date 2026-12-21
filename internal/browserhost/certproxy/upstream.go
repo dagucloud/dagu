@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"time"
 
@@ -171,7 +172,7 @@ func connectTunnel(ctx context.Context, conn net.Conn, proxyAddr, target string)
 // dialSOCKS4 connects to target through the SOCKS4 proxy at proxyAddr. As
 // Chrome does, it resolves target's host itself, to an IPv4 address. Every
 // failure is the proxy's, after which Chrome tries the next route.
-func dialSOCKS4(ctx context.Context, dialer *net.Dialer, proxyAddr, target string) (conn net.Conn, err error) {
+func dialSOCKS4(ctx context.Context, dialer *net.Dialer, proxyAddr, target string) (_ net.Conn, err error) {
 	defer func() {
 		if err != nil {
 			err = &net.OpError{Op: socksConnectOp, Net: "tcp", Err: err}
@@ -189,7 +190,17 @@ func dialSOCKS4(ctx context.Context, dialer *net.Dialer, proxyAddr, target strin
 	if err != nil {
 		return nil, err
 	}
-	conn, err = dialer.DialContext(ctx, "tcp", proxyAddr)
+	var ip4 netip.Addr
+	for _, addr := range addrs {
+		if unmapped := addr.Unmap(); unmapped.Is4() {
+			ip4 = unmapped
+			break
+		}
+	}
+	if !ip4.IsValid() {
+		return nil, fmt.Errorf("no IPv4 address for %s", host)
+	}
+	conn, err := dialer.DialContext(ctx, "tcp", proxyAddr)
 	if err != nil {
 		return nil, err
 	}
@@ -198,13 +209,17 @@ func dialSOCKS4(ctx context.Context, dialer *net.Dialer, proxyAddr, target strin
 		deadline = time.Now().Add(dialTimeout)
 	}
 	_ = conn.SetDeadline(deadline)
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
 	// Version 4, CONNECT, the port, the address, and an empty user ID.
-	ip := addrs[0].Unmap().As4()
+	ip := ip4.As4()
 	request := binary.BigEndian.AppendUint16([]byte{4, 1}, uint16(portNumber)) //nolint:gosec // ParseUint bounds it to 16 bits
 	request = append(request, ip[:]...)
 	reply := make([]byte, 8)
 	if _, err = conn.Write(append(request, 0)); err == nil {
 		_, err = io.ReadFull(conn, reply)
+	}
+	if !stop() {
+		err = ctx.Err()
 	}
 	if err == nil && reply[1] != socks4Granted {
 		err = fmt.Errorf("the SOCKS proxy %s refused the connection to %s (code %d)", proxyAddr, target, reply[1])

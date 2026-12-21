@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   APIKeyAllowedSurfaces,
   APIKeyAttributionClass,
+  ServiceAccountManager,
   UserRole,
   type components,
 } from '@/api/v1/schema';
@@ -478,6 +479,25 @@ describe('Service accounts', () => {
     );
     expect(await screen.findByText('Disabled')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Enable' })).toBeVisible();
+  });
+
+  // The server configuration decides a managed account and its key, so the
+  // page offers only Disable.
+  it('offers only Disable for an account the configuration manages', async () => {
+    await openAccount({ ...ciBot, managedBy: ServiceAccountManager.config }, [
+      { ...ciKey, serviceAccountManagedBy: ServiceAccountManager.config },
+    ]);
+
+    expect(screen.getByText('Managed by Config')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Disable' })).toBeVisible();
+    for (const name of [
+      'Edit',
+      'Delete',
+      'Create key',
+      'Actions for ci-bot-1',
+    ]) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
   });
 
   // Rotate creates a key with the old key's surfaces, then sets the old key

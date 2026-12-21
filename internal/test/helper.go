@@ -34,6 +34,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	filebaseconfig "github.com/dagucloud/dagu/v2/internal/persis/file/baseconfig"
@@ -41,7 +42,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file/migration"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/proc"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
@@ -324,7 +324,7 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 	}
 	shellPath := testShellPath(t)
 
-	root := getProjectRoot(t)
+	root := getNamespaceRoot(t)
 	executablePath := filepath.Join(root, ".local", "bin", "dagu")
 	if runtime.GOOS == "windows" {
 		executablePath += ".exe"
@@ -395,8 +395,8 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 	cfg.Core.BaseEnv = config.NewBaseEnv(childEnv)
 	writeHelperConfigFile(t, cfg, configFile)
 	// A child loads each path the file writes as set, which places the
-	// state of a project other than the default one; see
-	// config.Config.ProjectPaths.
+	// state of a namespace other than the default one; see
+	// config.Config.NamespacePaths.
 	cfg.Paths.Explicit = config.ExplicitPaths{
 		LogDir: true, ArtifactDir: true, DAGRunsDir: true, DAGRunWorkDir: true,
 		QueueDir: true, SuspendFlagsDir: true, ProcDir: true,
@@ -418,16 +418,16 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 		require.NoError(t, err)
 		require.NoError(t, baseConfigStore.Initialize())
 	}
-	// The default project's stores add no example DAGs to the test's DAG
+	// The default namespace's stores add no example DAGs to the test's DAG
 	// directory, as its run processes do not.
 	cfg.Core.SkipExamples = true
 
 	backend := file.NewBackend(cfg.Paths)
 	serviceMonitor := file.NewServiceRegistry(cfg)
-	// The default project's stores open on its own paths, as in the
+	// The default namespace's stores open on its own paths, as in the
 	// subprocesses.
-	stores, err := file.NewProjectStores(ctx, cfg, file.NewServerStores(cfg),
-		project.Project{Name: project.DefaultName}, file.ProjectStoreOptions{})
+	stores, err := file.NewNamespaceStores(ctx, cfg, file.NewServerStores(cfg),
+		namespace.Namespace{Name: namespace.DefaultName}, file.NamespaceStoreOptions{})
 	require.NoError(t, err)
 	dagRepository, err := stores.OpenDAGRepository(file.WithDAGSkipExamples(true))
 	require.NoError(t, err)
@@ -474,7 +474,7 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 		StaleHeartbeatThreshold:   options.StaleHeartbeatThreshold,
 		StaleLeaseThreshold:       options.StaleLeaseThreshold,
 		WorkerWaitTimeout:         options.WorkerWaitTimeout,
-		ProjectPaths:              stores.Paths,
+		NamespacePaths:            stores.Paths,
 
 		tmpDir: tmpDir,
 	}
@@ -538,7 +538,7 @@ func writeHelperConfigFile(t *testing.T, cfg *config.Config, configPath string) 
 		"executable":           cfg.Paths.Executable,
 	}
 	configData["paths"] = paths
-	paths["projects_dir"] = cfg.Paths.ProjectsDir
+	paths["namespaces_dir"] = cfg.Paths.NamespacesDir
 	if cfg.Paths.AltDAGsDir != "" {
 		// A subprocess finds the library DAGs its parent finds.
 		paths["alt_dags_dir"] = cfg.Paths.AltDAGsDir
@@ -703,9 +703,9 @@ type Helper struct {
 	StaleHeartbeatThreshold   time.Duration
 	StaleLeaseThreshold       time.Duration
 	WorkerWaitTimeout         time.Duration
-	// ProjectPaths are the directories of the default project, where the
+	// NamespacePaths are the directories of the default namespace, where the
 	// helper's stores keep its runs, logs, and artifacts.
-	ProjectPaths config.ProjectPaths
+	NamespacePaths config.NamespacePaths
 
 	beforeServe []func(Helper)
 	tmpDir      string
@@ -892,7 +892,7 @@ func normalizeTestOutput(s string) string {
 func (d *DAG) ReadOutputs(t *testing.T) map[string]string {
 	t.Helper()
 
-	dagRunDir := filepath.Join(d.ProjectPaths.DAGRunsDir, d.Name, "dag-runs")
+	dagRunDir := filepath.Join(d.NamespacePaths.DAGRunsDir, d.Name, "dag-runs")
 
 	var outputsPath string
 	_ = filepath.Walk(dagRunDir, func(path string, info os.FileInfo, err error) error {
@@ -954,7 +954,7 @@ func (d *DAG) Agent(opts ...AgentOption) *Agent {
 	}
 	helper.dagRunID = dagRunID
 
-	logDir := d.ProjectPaths.LogDir
+	logDir := d.NamespacePaths.LogDir
 	logFile := filepath.Join(logDir, dagRunID+".log")
 	root := ir.NewDAGRunRef(d.Name, dagRunID)
 
@@ -966,7 +966,7 @@ func (d *DAG) Agent(opts ...AgentOption) *Agent {
 	helper.opts.PeerConfig = d.Config.Core.Peer
 	helper.opts.DefaultExecMode = d.Config.DefaultExecMode
 	helper.opts.DAGRunLogDir = logDir
-	helper.opts.DAGRunArtifactDir = d.ProjectPaths.ArtifactDir
+	helper.opts.DAGRunArtifactDir = d.NamespacePaths.ArtifactDir
 	if helper.opts.SubWorkflowRunnerFactory == nil {
 		helper.opts.SubWorkflowRunnerFactory = coordinator.NewSubWorkflowRunnerFactory(coordinator.SubWorkflowRunnerConfig{
 			DAGRunMgr:          d.DAGRunMgr,
@@ -983,7 +983,7 @@ func (d *DAG) Agent(opts ...AgentOption) *Agent {
 			DefaultExecMode:    d.Config.DefaultExecMode,
 			WorkerID:           "local",
 			DAGRunLogDir:       logDir,
-			DAGRunArtifactDir:  d.ProjectPaths.ArtifactDir,
+			DAGRunArtifactDir:  d.NamespacePaths.ArtifactDir,
 		})
 	}
 
@@ -1281,7 +1281,7 @@ func genDAGRunID() string {
 func TestdataPath(t *testing.T, filename string) string {
 	t.Helper()
 
-	rootDir := getProjectRoot(t)
+	rootDir := getNamespaceRoot(t)
 
 	return filepath.Join(rootDir, "internal", "testdata", filepath.Clean(filename))
 }
@@ -1297,9 +1297,9 @@ func ReadTestdata(t *testing.T, filename string) []byte {
 	return data
 }
 
-// getProjectRoot returns the root directory of the project.
+// getNamespaceRoot returns the root directory of the namespace.
 // This allows to read testdata files from the testdata directory.
-func getProjectRoot(t *testing.T) string {
+func getNamespaceRoot(t *testing.T) string {
 	t.Helper()
 
 	_, filename, _, ok := runtime.Caller(1)

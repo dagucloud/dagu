@@ -20,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend/sse"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -27,6 +28,7 @@ const (
 	toolRead    = "dagu_read"
 	toolChange  = "dagu_change"
 	toolExecute = "dagu_execute"
+	toolWatch   = "dagu_watch"
 
 	resourceMIMEJSON = "application/json"
 	resourceMIMEText = "text/markdown"
@@ -55,7 +57,14 @@ type Service struct {
 
 	// remote is set on the server that takes calls from Dagu Cloud.
 	remote *remoteCalls
+	// watchTopic opens the live-update topics that dagu_watch waits on. A
+	// server without it offers no dagu_watch.
+	watchTopic topicWatcher
 }
+
+// topicWatcher opens a watch of topic among the live-update topics of the
+// namespace whose API is api.
+type topicWatcher func(api *frontendapi.API, topic string) (*sse.TopicWatch, error)
 
 // remoteCalls is what the server that takes calls from Dagu Cloud checks.
 type remoteCalls struct {
@@ -76,8 +85,9 @@ type resourceWatcher struct {
 // session; clients on earlier revisions initialize one. A session ends after
 // an hour with no request in flight; an open event stream counts as one. Open
 // event streams carry periodic SSE comments so proxies keep them open.
-func NewHTTPHandler(api *frontendapi.API) http.Handler {
-	return newHTTPHandler(NewServer(api), sseHeartbeatInterval, sessionIdleTimeout)
+// watchTopic opens the live-update topics that dagu_watch waits on.
+func NewHTTPHandler(api *frontendapi.API, watchTopic func(*frontendapi.API, string) (*sse.TopicWatch, error)) http.Handler {
+	return newHTTPHandler(newServer(api, nil, watchTopic), sseHeartbeatInterval, sessionIdleTimeout)
 }
 
 // newHTTPHandler serves server to clients of every protocol revision, writes
@@ -120,9 +130,10 @@ func newSessionlessHandler(server *mcpsdk.Server) http.Handler {
 // NewCloudHandler returns the stateless MCP handler for the calls Dagu Cloud
 // carries to this server. It offers no resource subscriptions. It decides a
 // step waiting for a person only while approvals reports true, and only for
-// the attempt the call names.
-func NewCloudHandler(api *frontendapi.API, approvals func(context.Context) bool) http.Handler {
-	return newCloudHandler(newServer(api, &remoteCalls{approvals: approvals}))
+// the attempt the call names. watchTopic opens the live-update topics that
+// dagu_watch waits on.
+func NewCloudHandler(api *frontendapi.API, approvals func(context.Context) bool, watchTopic func(*frontendapi.API, string) (*sse.TopicWatch, error)) http.Handler {
+	return newCloudHandler(newServer(api, &remoteCalls{approvals: approvals}, watchTopic))
 }
 
 // newCloudHandler serves server to calls from Dagu Cloud, each in a session
@@ -158,18 +169,20 @@ func endWithRequest(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
 	}
 }
 
-// NewServer builds the MCP server used by the Streamable HTTP transport.
+// NewServer builds the MCP server used by the Streamable HTTP transport,
+// without dagu_watch.
 func NewServer(api *frontendapi.API) *mcpsdk.Server {
-	return newServer(api, nil)
+	return newServer(api, nil, nil)
 }
 
-func newServer(api *frontendapi.API, remote *remoteCalls) *mcpsdk.Server {
+func newServer(api *frontendapi.API, remote *remoteCalls, watchTopic topicWatcher) *mcpsdk.Server {
 	svc := &Service{
 		api:               api,
 		watchers:          make(map[string]*resourceWatcher),
 		watchPollInterval: defaultRunWatchPollInterval,
 		watchMaxErrors:    defaultRunWatchMaxErrors,
 		remote:            remote,
+		watchTopic:        watchTopic,
 	}
 	options := &mcpsdk.ServerOptions{
 		Capabilities: &mcpsdk.ServerCapabilities{
@@ -208,16 +221,16 @@ func newServer(api *frontendapi.API, remote *remoteCalls) *mcpsdk.Server {
 }
 
 type changeInput struct {
-	Mode    string `json:"mode,omitempty" jsonschema:"preview or apply. Defaults to preview."`
-	Type    string `json:"type,omitempty" jsonschema:"DAG definition, DAG profile, Wiki, or skill change type."`
-	Name    string `json:"name,omitempty" jsonschema:"DAG name for DAG changes, or skill name for skill changes."`
-	NewName string `json:"newName,omitempty" jsonschema:"Destination DAG name for rename_dag."`
-	Spec    string `json:"spec,omitempty" jsonschema:"DAG YAML specification for upsert_dag."`
-	Profile string `json:"profile,omitempty" jsonschema:"Runtime profile name for set_dag_profile."`
-	Path    string `json:"path,omitempty" jsonschema:"Wiki page or directory path for Wiki changes, or the path of a file of a skill for upsert_skill_file and delete_skill_file."`
-	Content string `json:"content,omitempty" jsonschema:"Markdown content for upsert_wiki_page, SKILL.md for upsert_skill, or the text of a skill file for upsert_skill_file."`
-	NewPath string `json:"newPath,omitempty" jsonschema:"Destination Wiki page or directory path for rename_wiki_page."`
-	Project string `json:"project,omitempty" jsonschema:"Project of the change. Defaults to default."`
+	Mode      string `json:"mode,omitempty" jsonschema:"preview or apply. Defaults to preview."`
+	Type      string `json:"type,omitempty" jsonschema:"DAG definition, DAG profile, Wiki, or skill change type."`
+	Name      string `json:"name,omitempty" jsonschema:"DAG name for DAG changes, or skill name for skill changes."`
+	NewName   string `json:"newName,omitempty" jsonschema:"Destination DAG name for rename_dag."`
+	Spec      string `json:"spec,omitempty" jsonschema:"DAG YAML specification for upsert_dag."`
+	Profile   string `json:"profile,omitempty" jsonschema:"Runtime profile name for set_dag_profile."`
+	Path      string `json:"path,omitempty" jsonschema:"Wiki page or directory path for Wiki changes, or the path of a file of a skill for upsert_skill_file and delete_skill_file."`
+	Content   string `json:"content,omitempty" jsonschema:"Markdown content for upsert_wiki_page, SKILL.md for upsert_skill, or the text of a skill file for upsert_skill_file."`
+	NewPath   string `json:"newPath,omitempty" jsonschema:"Destination Wiki page or directory path for rename_wiki_page."`
+	Namespace string `json:"namespace,omitempty" jsonschema:"Namespace of the change. Defaults to default."`
 	// space is the part of the wiki a Wiki change addresses.
 	space wikiSpace
 }
@@ -230,8 +243,8 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 		Meta:        runInspectorToolMeta(),
 		Name:        toolRead,
 		Title:       "Read Dagu state",
-		Description: readToolDescription(svc.connectionsEnabled()) + projectsToolDescription(toolRead),
-		InputSchema: withProjectFields(readToolInputSchema(svc.connectionsEnabled()), readProjectFields),
+		Description: readToolDescription(svc.connectionsEnabled()) + namespacesToolDescription(toolRead),
+		InputSchema: withNamespaceFields(readToolInputSchema(svc.connectionsEnabled()), readNamespaceFields),
 		Annotations: &mcpsdk.ToolAnnotations{
 			OpenWorldHint: falsePtr,
 			ReadOnlyHint:  true,
@@ -243,7 +256,7 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 		Name:        toolChange,
 		Title:       "Preview or apply Dagu changes",
 		Description: changeToolDescription(),
-		InputSchema: withProjectFields(changeToolInputSchema(), changeProjectFields),
+		InputSchema: withNamespaceFields(changeToolInputSchema(), changeNamespaceFields),
 		Annotations: &mcpsdk.ToolAnnotations{
 			DestructiveHint: truePtr,
 			OpenWorldHint:   falsePtr,
@@ -255,29 +268,56 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 		Meta:        runInspectorToolMeta(),
 		Name:        toolExecute,
 		Title:       "Execute DAG-runs and decide waiting steps",
-		Description: "Run control entry point. action=start or enqueue launches a DAG or inline spec; action=retry retries a DAG-run; action=stop terminates a DAG-run. action=add_worker, admin only, walks through Add worker: it reports what to change until the coordinators accept workers from other hosts, and with address creates a worker invite and the commands that join a worker. When dagu_read target=run shows a step waiting for a person (approval or humanTask), action=approve, reject, or push_back decides that step; pass the run's attemptId from that read so a decision based on a stale read is refused. Set wait=true to wait for the run result." + projectsToolDescription(toolExecute),
-		InputSchema: withProjectFields(executeToolInputSchema(), executeProjectFields),
+		Description: "Run control entry point. action=start or enqueue launches a DAG or inline spec; action=retry retries a DAG-run or a step in it or one of its child runs; use dryRun=true with stepName to preview the retry scope; action=stop terminates a DAG-run. action=add_worker, admin only, walks through Add worker: it reports what to change until the coordinators accept workers from other hosts, and with address creates a worker invite and the commands that join a worker. action=upgrade, admin only, upgrades Dagu to the latest release and restarts it; dagu_read target=upgrade first shows the versions, and why this install cannot upgrade itself when it cannot. When dagu_read target=run shows a step waiting for a person (approval or humanTask), action=approve, reject, or push_back decides that step; pass the run's attemptId from that read so a decision based on a stale read is refused. Set wait=true to wait for the run result." + namespacesToolDescription(toolExecute),
+		InputSchema: withNamespaceFields(executeToolInputSchema(), executeNamespaceFields),
 		Annotations: &mcpsdk.ToolAnnotations{
 			DestructiveHint: truePtr,
 			OpenWorldHint:   falsePtr,
 			Title:           "Execute DAG-runs and decide waiting steps",
 		},
 	}, svc.executeTool)
+
+	server.AddTool(&mcpsdk.Tool{
+		Name:        toolSync,
+		Title:       "Publish, pull, or discard git sync changes",
+		Description: syncToolDescription(),
+		InputSchema: withNamespaceFields(syncToolInputSchema(), syncNamespaceFields),
+		Annotations: &mcpsdk.ToolAnnotations{
+			DestructiveHint: truePtr,
+			OpenWorldHint:   truePtr,
+			Title:           "Publish, pull, or discard git sync changes",
+		},
+	}, svc.syncTool)
+
+	if svc.watchTopic != nil {
+		server.AddTool(&mcpsdk.Tool{
+			Name:        toolWatch,
+			Title:       "Wait for a change in Dagu",
+			Description: watchToolDescription + namespacesToolDescription(toolWatch),
+			InputSchema: withNamespaceFields(watchToolInputSchema(), watchNamespaceFields),
+			Annotations: &mcpsdk.ToolAnnotations{
+				IdempotentHint: true,
+				OpenWorldHint:  falsePtr,
+				ReadOnlyHint:   true,
+				Title:          "Wait for a change in Dagu",
+			},
+		}, svc.watchTool)
+	}
 }
 
 // changeToolDescription describes the change tool.
 func changeToolDescription() string {
 	return "Validate and optionally apply DAG definitions, DAG default profiles, or Markdown Wiki changes. Use mode=preview before mode=apply unless the user explicitly asked to write immediately." +
-		projectsToolDescription(toolChange)
+		namespacesToolDescription(toolChange)
 }
 
 // readToolDescription describes the read tool, naming connections only
 // while they are on.
 func readToolDescription(connections bool) string {
 	if connections {
-		return "Read DAG specs and default profiles, Wiki pages, DAG-run details, logs, list views, node inventories, connections, and Dagu MCP reference resources."
+		return "Read DAG specs and default profiles, Wiki pages, DAG-run details, failure diagnosis (target=diagnose), logs, list views, node inventories, the state of a Dagu upgrade, connections, and Dagu MCP reference resources."
 	}
-	return "Read DAG specs and default profiles, Wiki pages, DAG-run details, logs, list views, node inventories, and Dagu MCP reference resources."
+	return "Read DAG specs and default profiles, Wiki pages, DAG-run details, failure diagnosis (target=diagnose), logs, list views, node inventories, the state of a Dagu upgrade, and Dagu MCP reference resources."
 }
 
 func registerResources(server *mcpsdk.Server, svc *Service) {
@@ -335,7 +375,7 @@ func registerResources(server *mcpsdk.Server, svc *Service) {
 	}, svc.readResource)
 
 	registerWikiResources(server, svc)
-	registerProjectResources(server, svc)
+	registerNamespaceResources(server, svc)
 
 	server.AddResource(&mcpsdk.Resource{
 		URI:         readResourceRunsCollectionURI,
@@ -349,29 +389,29 @@ func registerResources(server *mcpsdk.Server, svc *Service) {
 }
 
 // registerWikiResources registers the wiki resources, whose URIs name a
-// project.
+// namespace.
 func registerWikiResources(server *mcpsdk.Server, svc *Service) {
 	server.AddResource(&mcpsdk.Resource{
 		URI:         readResourceWikiCollectionURI,
 		Name:        "wiki",
 		Title:       "Wiki",
-		Description: "Wiki page tree of the default project.",
+		Description: "Wiki page tree of the default namespace.",
 		MIMEType:    resourceMIMEJSON,
 	}, svc.readResource)
 
 	server.AddResourceTemplate(&mcpsdk.ResourceTemplate{
-		URITemplate: "dagu://wiki/{project}",
-		Name:        "project_wiki",
-		Title:       "Project Wiki",
-		Description: "Wiki page tree of one project.",
+		URITemplate: "dagu://wiki/{namespace}",
+		Name:        "namespace_wiki",
+		Title:       "Namespace Wiki",
+		Description: "Wiki page tree of one namespace.",
 		MIMEType:    resourceMIMEJSON,
 	}, svc.readResource)
 
 	server.AddResourceTemplate(&mcpsdk.ResourceTemplate{
-		URITemplate: "dagu://wiki/{project}/{path}",
+		URITemplate: "dagu://wiki/{namespace}/{path}",
 		Name:        "wiki_page",
 		Title:       "Wiki page",
-		Description: "Current Markdown content for a Wiki page of one project. Nested paths are encoded as one URI segment.",
+		Description: "Current Markdown content for a Wiki page of one namespace. Nested paths are encoded as one URI segment.",
 		MIMEType:    resourceMIMEText,
 	}, svc.readResource)
 
@@ -381,37 +421,37 @@ func registerWikiResources(server *mcpsdk.Server, svc *Service) {
 		URITemplate: "dagu://wiki?{+query}",
 		Name:        "wiki_filtered",
 		Title:       "Filtered Wiki",
-		Description: "Wiki pages of the default project. query is a URL query string accepted by dagu_read target=wiki.",
+		Description: "Wiki pages of the default namespace. query is a URL query string accepted by dagu_read target=wiki.",
 		MIMEType:    resourceMIMEJSON,
 	}, svc.readResource)
 
 	server.AddResourceTemplate(&mcpsdk.ResourceTemplate{
-		URITemplate: "dagu://wiki/{project}?{+query}",
-		Name:        "project_wiki_filtered",
-		Title:       "Filtered project Wiki",
-		Description: "Wiki pages of one project. query is a URL query string accepted by dagu_read target=wiki.",
+		URITemplate: "dagu://wiki/{namespace}?{+query}",
+		Name:        "namespace_wiki_filtered",
+		Title:       "Filtered namespace Wiki",
+		Description: "Wiki pages of one namespace. query is a URL query string accepted by dagu_read target=wiki.",
 		MIMEType:    resourceMIMEJSON,
 	}, svc.readResource)
 }
 
-// registerProjectResources registers the DAG and run resources whose URIs
-// name a project.
-func registerProjectResources(server *mcpsdk.Server, svc *Service) {
+// registerNamespaceResources registers the DAG and run resources whose URIs
+// name a namespace.
+func registerNamespaceResources(server *mcpsdk.Server, svc *Service) {
 	// Reserved expansion matches the query, so a DAG or run URI that names
-	// its project with ?project= reaches the handler.
+	// its namespace with ?namespace= reaches the handler.
 	server.AddResourceTemplate(&mcpsdk.ResourceTemplate{
 		URITemplate: "dagu://dags/{+resource}",
-		Name:        "project_dag_resource",
-		Title:       "DAG resource of a project",
-		Description: "Any DAG resource URI, such as dagu://dags/{name}/spec, with ?project=<name> for a project other than default, and library=true for a library DAG that runs in it.",
+		Name:        "namespace_dag_resource",
+		Title:       "DAG resource of a namespace",
+		Description: "Any DAG resource URI, such as dagu://dags/{name}/spec, with ?namespace=<name> for a namespace other than default, and library=true for a library DAG that runs in it.",
 		MIMEType:    resourceMIMEYAML,
 	}, svc.readResource)
 
 	server.AddResourceTemplate(&mcpsdk.ResourceTemplate{
 		URITemplate: "dagu://runs/{+resource}",
-		Name:        "project_run_resource",
-		Title:       "DAG-run resource of a project",
-		Description: "Any DAG-run resource URI, such as dagu://runs/{name}/{dagRunId}, with ?project=<name> for a project other than default, and library=true for a run of a library DAG.",
+		Name:        "namespace_run_resource",
+		Title:       "DAG-run resource of a namespace",
+		Description: "Any DAG-run resource URI, such as dagu://runs/{name}/{dagRunId}, with ?namespace=<name> for a namespace other than default, and library=true for a run of a library DAG.",
 		MIMEType:    resourceMIMEJSON,
 	}, svc.readResource)
 }
@@ -514,12 +554,12 @@ func registerRunResources(server *mcpsdk.Server, svc *Service) {
 	}
 }
 
-// registerPrompts registers the prompts, each of which takes the project it
+// registerPrompts registers the prompts, each of which takes the namespace it
 // addresses.
 func registerPrompts(server *mcpsdk.Server) {
-	project := &mcpsdk.PromptArgument{Name: fieldProject, Description: "Project name. Defaults to default."}
-	withProject := func(args ...*mcpsdk.PromptArgument) []*mcpsdk.PromptArgument {
-		return append(args, project)
+	namespace := &mcpsdk.PromptArgument{Name: fieldNamespace, Description: "Namespace name. Defaults to default."}
+	withNamespace := func(args ...*mcpsdk.PromptArgument) []*mcpsdk.PromptArgument {
+		return append(args, namespace)
 	}
 	handler := func(prompt func(*mcpsdk.GetPromptRequest) *mcpsdk.GetPromptResult) mcpsdk.PromptHandler {
 		return func(_ context.Context, req *mcpsdk.GetPromptRequest) (*mcpsdk.GetPromptResult, error) {
@@ -531,7 +571,7 @@ func registerPrompts(server *mcpsdk.Server) {
 		Name:        "dagu_create_dag",
 		Title:       "Create a Dagu DAG",
 		Description: "Draft, validate, and apply a new DAG using Dagu's compact MCP tool surface.",
-		Arguments: withProject(
+		Arguments: withNamespace(
 			&mcpsdk.PromptArgument{Name: "goal", Description: "What the DAG should do.", Required: true},
 		),
 	}, handler(promptCreateDAG))
@@ -540,7 +580,7 @@ func registerPrompts(server *mcpsdk.Server) {
 		Name:        "dagu_edit_dag",
 		Title:       "Edit a Dagu DAG",
 		Description: "Read an existing DAG spec, make a scoped edit, preview validation, then apply.",
-		Arguments: withProject(
+		Arguments: withNamespace(
 			&mcpsdk.PromptArgument{Name: "name", Description: "DAG name.", Required: true},
 			&mcpsdk.PromptArgument{Name: "change", Description: "Requested change.", Required: true},
 		),
@@ -549,8 +589,8 @@ func registerPrompts(server *mcpsdk.Server) {
 	server.AddPrompt(&mcpsdk.Prompt{
 		Name:        "dagu_create_wiki_page",
 		Title:       "Create a Dagu Wiki page",
-		Description: "Draft, preview, and create a Wiki page of a project.",
-		Arguments: withProject(
+		Description: "Draft, preview, and create a Wiki page of a namespace.",
+		Arguments: withNamespace(
 			&mcpsdk.PromptArgument{Name: "path", Description: "Wiki page path without .md.", Required: true},
 			&mcpsdk.PromptArgument{Name: "goal", Description: "What the Wiki page should contain.", Required: true},
 		),
@@ -560,7 +600,7 @@ func registerPrompts(server *mcpsdk.Server) {
 		Name:        "dagu_edit_wiki_page",
 		Title:       "Edit a Dagu Wiki page",
 		Description: "Read an existing Wiki page, make a scoped edit, preview, then apply.",
-		Arguments: withProject(
+		Arguments: withNamespace(
 			&mcpsdk.PromptArgument{Name: "path", Description: "Wiki page path without .md.", Required: true},
 			&mcpsdk.PromptArgument{Name: "change", Description: "Requested change.", Required: true},
 		),
@@ -570,7 +610,7 @@ func registerPrompts(server *mcpsdk.Server) {
 		Name:        "dagu_debug_failed_run",
 		Title:       "Debug a failed Dagu run",
 		Description: "Read a run and logs, explain the likely failure, then offer retry or stop as appropriate.",
-		Arguments: withProject(
+		Arguments: withNamespace(
 			&mcpsdk.PromptArgument{Name: "name", Description: "DAG name.", Required: true},
 			&mcpsdk.PromptArgument{Name: "dagRunId", Description: "DAG-run ID.", Required: true},
 		),
@@ -578,7 +618,7 @@ func registerPrompts(server *mcpsdk.Server) {
 }
 
 // listDAGs returns the normalized DAG collection model: the DAGs of the
-// project ctx addresses, and the library DAGs only when ctx addresses the
+// namespace ctx addresses, and the library DAGs only when ctx addresses the
 // library, as the REST list does.
 func (svc *Service) listDAGs(ctx context.Context, query string) (map[string]any, error) {
 	raw, err := svc.apiIn(ctx).GetDAGsListData(ctx, query)
@@ -643,10 +683,10 @@ func (svc *Service) searchDAGs(ctx context.Context, input readInput) (map[string
 			"matches":        item.Matches,
 			"hasMoreMatches": item.HasMoreMatches,
 		}
-		if item.Project != nil && *item.Project != "" {
-			entry[fieldProject] = *item.Project
-			if input.acrossProjects {
-				entry["uri"] = projectRef{name: *item.Project}.scopeURI(dagSpecURI(name))
+		if item.Namespace != nil && *item.Namespace != "" {
+			entry[fieldNamespace] = *item.Namespace
+			if input.acrossNamespaces {
+				entry["uri"] = namespaceRef{name: *item.Namespace}.scopeURI(dagSpecURI(name))
 			}
 		}
 		if item.Library != nil && *item.Library {
@@ -865,30 +905,23 @@ func derefWarnings(warnings *[]string) []string {
 	return *warnings
 }
 
-func (svc *Service) retryDAGRun(ctx context.Context, input executeInput) error {
+func (svc *Service) retryDAGRun(ctx context.Context, input executeInput) (string, error) {
 	if err := requireIncludeDownstreamStep(input); err != nil {
-		return err
+		return "", err
 	}
-	body := &daguapi.RetryDAGRunJSONRequestBody{DagRunId: input.DAGRunID}
-	if input.StepName != "" {
-		body.StepName = &input.StepName
-	}
-	if input.IncludeDownstream {
-		body.IncludeDownstream = &input.IncludeDownstream
-	}
-	resp, err := svc.apiIn(ctx).RetryDAGRun(ctx, daguapi.RetryDAGRunRequestObject{
+	return svc.apiIn(ctx).SubmitRetry(ctx, retryDAGRunRequest(input))
+}
+
+func retryDAGRunRequest(input executeInput) daguapi.RetryDAGRunRequestObject {
+	return daguapi.RetryDAGRunRequestObject{
 		Name:     daguapi.DAGName(input.Name),
 		DagRunId: daguapi.DAGRunId(input.DAGRunID),
-		Body:     body,
-	})
-	if err != nil {
-		return err
-	}
-	switch resp.(type) {
-	case daguapi.RetryDAGRun200Response, *daguapi.RetryDAGRun200Response:
-		return nil
-	default:
-		return fmt.Errorf("unexpected retry DAG-run response %T", resp)
+		Body: &daguapi.RetryDAGRunJSONRequestBody{
+			DagRunId:          input.DAGRunID,
+			StepName:          optionalString(input.StepName),
+			SubDAGRunId:       optionalString(input.SubDAGRunID),
+			IncludeDownstream: new(input.IncludeDownstream),
+		},
 	}
 }
 
@@ -1237,8 +1270,8 @@ func (svc *Service) subscribe(ctx context.Context, req *mcpsdk.SubscribeRequest)
 	ctx = withMCPSubscriptionSourceContext(ctx, req, "subscribe_resource")
 	details := resourceAuditDetails(req.Params.URI)
 	// One watcher notifies every session subscribed to a URI, so each
-	// subscriber must see the run's project itself.
-	ctx, err := svc.checkResourceProject(ctx, req.Params.URI)
+	// subscriber must see the run's namespace itself.
+	ctx, err := svc.checkResourceNamespace(ctx, req.Params.URI)
 	if err != nil {
 		logMCPAudit(ctx, svc.api, "mcp.resource.subscribe.denied", withAuditResult(details, "denied"))
 		return err

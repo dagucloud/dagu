@@ -311,8 +311,11 @@ func changeAuditMetadata(input changeInput) toolAuditMetadata {
 
 func executeAuditMetadata(input executeInput) toolAuditMetadata {
 	action := strings.TrimSpace(input.Action)
-	if action == executeActionAddWorker {
+	switch action {
+	case executeActionAddWorker:
 		return addWorkerAuditMetadata(input)
+	case executeActionUpgrade:
+		return toolAuditMetadata{Action: action, ResourceType: "system", Attributes: map[string]any{"action": action}}
 	}
 	targetType := strings.TrimSpace(input.TargetType)
 	if targetType == "" {
@@ -345,6 +348,12 @@ func executeAuditMetadata(input executeInput) toolAuditMetadata {
 	}
 	if input.StepName != "" {
 		attrs["step_name"] = input.StepName
+	}
+	if input.Action == executeActionRetry && input.SubDAGRunID != "" {
+		attrs["sub_dag_run_id"] = input.SubDAGRunID
+	}
+	if input.DryRun {
+		attrs["dry_run"] = true
 	}
 	if input.IncludeDownstream {
 		attrs["include_downstream"] = true

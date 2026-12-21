@@ -22,21 +22,21 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 )
 
 // An admin lists the GitHub accounts that Dagu Cloud holds, adds one as a
-// connection of the default project, and raises it to write for pushing.
+// connection of the default namespace, and raises it to write for pushing.
 // The listing then names the connection.
 func TestSyncGitHubAccounts(t *testing.T) {
 	t.Parallel()
 	forEachSyncOwner(t, checkSyncGitHubAccounts)
 }
 
-func checkSyncGitHubAccounts(t *testing.T, projects bool, owner string) {
-	a, store := newGitHubSyncAPI(t, projects)
+func checkSyncGitHubAccounts(t *testing.T, namespaces bool, owner string) {
+	a, store := newGitHubSyncAPI(t, namespaces)
 	ctx := asSyncUser(auth.RoleAdmin)
 
 	listed, err := a.ListSyncGitHubAccounts(ctx, apigen.ListSyncGitHubAccountsRequestObject{})
@@ -60,7 +60,7 @@ func checkSyncGitHubAccounts(t *testing.T, projects bool, owner string) {
 		return resp.(apigen.ConnectSyncGitHubAccount200JSONResponse).Connection
 	}
 	assert.Equal(t, "github-acme", connect(false))
-	conn, err := store.Get(ctx, connection.Key{Project: owner, Name: "github-acme"})
+	conn, err := store.Get(ctx, connection.Key{Namespace: owner, Name: "github-acme"})
 	require.NoError(t, err)
 	assert.Equal(t, connection.HolderCloud, conn.Holder)
 	assert.Equal(t, "42", conn.CloudAccount)
@@ -105,11 +105,11 @@ func TestSyncConfigConnection(t *testing.T) {
 	forEachSyncOwner(t, checkSyncConfigConnection)
 }
 
-func checkSyncConfigConnection(t *testing.T, projects bool, owner string) {
-	a, store := newGitHubSyncAPI(t, projects)
+func checkSyncConfigConnection(t *testing.T, namespaces bool, owner string) {
+	a, store := newGitHubSyncAPI(t, namespaces)
 	ctx := asSyncUser(auth.RoleAdmin)
 	_, err := store.Create(ctx, &connection.Connection{
-		Project: owner, Name: "github-acme", Provider: connection.ProviderGitHub,
+		Namespace: owner, Name: "github-acme", Provider: connection.ProviderGitHub,
 		Holder: connection.HolderCloud, CloudAccount: "42",
 		Services: []connection.Service{{Name: githubReposService, Access: connection.AccessRead}},
 	})
@@ -157,7 +157,7 @@ func TestUpdateGitHubConnectionAccess(t *testing.T) {
 	a, store := newGitHubSyncAPI(t, true)
 	ctx := asSyncUser(auth.RoleAdmin)
 	conn, err := store.Create(ctx, &connection.Connection{
-		Project: project.DefaultName, Name: "github-acme", Provider: connection.ProviderGitHub,
+		Namespace: namespace.DefaultName, Name: "github-acme", Provider: connection.ProviderGitHub,
 		Holder: connection.HolderCloud, CloudAccount: "42",
 		Services: []connection.Service{{Name: githubReposService, Access: connection.AccessRead}},
 	})
@@ -187,7 +187,7 @@ func TestSyncGitHubConnectionName(t *testing.T) {
 	a, store := newGitHubSyncAPI(t, true)
 	ctx := asSyncUser(auth.RoleAdmin)
 	_, err := store.Create(ctx, &connection.Connection{
-		Project: project.DefaultName, Name: "github-acme", Provider: connection.ProviderMCP,
+		Namespace: namespace.DefaultName, Name: "github-acme", Provider: connection.ProviderMCP,
 		Grant: connection.GrantStatic, Resource: "https://mcp.example.com",
 	})
 	require.NoError(t, err)
@@ -198,23 +198,23 @@ func TestSyncGitHubConnectionName(t *testing.T) {
 	assert.Equal(t, "github-acme-2", resp.(apigen.ConnectSyncGitHubAccount200JSONResponse).Connection)
 }
 
-// forEachSyncOwner runs check with an API bound to the default project and
+// forEachSyncOwner runs check with an API bound to the default namespace and
 // with one bound to none, and the owner of the connections of the default
-// project's git sync, which is the default project in both.
-func forEachSyncOwner(t *testing.T, check func(t *testing.T, projects bool, owner string)) {
-	for _, projects := range []bool{true, false} {
-		owner := project.DefaultName
-		t.Run(fmt.Sprintf("projects=%t", projects), func(t *testing.T) {
+// namespace's git sync, which is the default namespace in both.
+func forEachSyncOwner(t *testing.T, check func(t *testing.T, namespaces bool, owner string)) {
+	for _, namespaces := range []bool{true, false} {
+		owner := namespace.DefaultName
+		t.Run(fmt.Sprintf("namespaces=%t", namespaces), func(t *testing.T) {
 			t.Parallel()
-			check(t, projects, owner)
+			check(t, namespaces, owner)
 		})
 	}
 }
 
-// newGitHubSyncAPI returns an API that serves the default project, bound to
-// it when projects is set, with a connection store and a Dagu Cloud that
+// newGitHubSyncAPI returns an API that serves the default namespace, bound to
+// it when namespaces is set, with a connection store and a Dagu Cloud that
 // holds a GitHub account, Acme with ID 42, and a Google account.
-func newGitHubSyncAPI(t *testing.T, projects bool) (*API, connection.Store) {
+func newGitHubSyncAPI(t *testing.T, namespaces bool) (*API, connection.Store) {
 	t.Helper()
 	cloud := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/api/v1/servers/connections/list", r.URL.Path)
@@ -239,8 +239,8 @@ func newGitHubSyncAPI(t *testing.T, projects bool) (*API, connection.Store) {
 	a.connectionStore = store
 	a.connectEngine = engine
 	var opts []runtime.ManagerOption
-	if projects {
-		opts = append(opts, runtime.WithManagerProject(project.DefaultName))
+	if namespaces {
+		opts = append(opts, runtime.WithManagerNamespace(namespace.DefaultName))
 	}
 	a.dagRunMgr = runtime.NewManager(nil, nil, cfg, opts...)
 	a.cloud = cloudconn.New(func() (license.CloudCredentials, bool) {

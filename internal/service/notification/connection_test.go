@@ -22,9 +22,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
 )
 
-// An app's event reaches each channel that the project's routes send
+// An app's event reaches each channel that the namespace's routes send
 // connection events to as one plain-text message, whatever template the
-// channel sets, listing the app's connections in every project. A route
+// channel sets, listing the app's connections in every namespace. A route
 // saved without events receives no connection event.
 func TestConnectionEventOneMessagePerChannel(t *testing.T) {
 	t.Parallel()
@@ -91,9 +91,9 @@ func TestConnectionEventOneMessagePerChannel(t *testing.T) {
 			AppID:   "app-1",
 			AppName: "Google",
 			Connections: []eventstore.ConnectionName{
-				{Project: "ops", Name: "work-google"},
-				{Project: "dev", Name: "calendar"},
-				{Project: "qa", Name: "tests"},
+				{Namespace: "ops", Name: "work-google"},
+				{Namespace: "dev", Name: "calendar"},
+				{Namespace: "qa", Name: "tests"},
 			},
 			Status: "invalid",
 			Reason: "invalid_client",
@@ -193,10 +193,10 @@ func TestConnectionEventsOldestFirst(t *testing.T) {
 	assert.Equal(t, "Connection work is connected again.\n", texts[1])
 }
 
-// The notification connection's events go through the default project's
+// The notification connection's events go through the default namespace's
 // routes to every channel but email, which signs in through that
 // connection, and point at the notification settings. A connection of the
-// default project still reaches email.
+// default namespace still reaches email.
 func TestNotificationConnectionEvent(t *testing.T) {
 	t.Parallel()
 
@@ -243,7 +243,7 @@ func TestNotificationConnectionEvent(t *testing.T) {
 	slack := routeDestinationID(notificationmodel.RouteScopeGlobal, "", "slack")
 	email := routeDestinationID(notificationmodel.RouteScopeGlobal, "", "email")
 	assert.Equal(t, []string{slack}, svc.NotificationDestinationsForEvent(notification))
-	assert.ElementsMatch(t, []string{slack, email}, svc.NotificationDestinationsForEvent(event(eventstore.ConnectionName{Project: "default", Name: "shared"})))
+	assert.ElementsMatch(t, []string{slack, email}, svc.NotificationDestinationsForEvent(event(eventstore.ConnectionName{Namespace: "default", Name: "shared"})))
 
 	batch := chatbridge.NotificationBatch{Class: chatbridge.NotificationClassUrgent, Events: []chatbridge.NotificationEvent{notification}}
 	require.True(t, svc.FlushNotificationBatch(context.Background(), slack, batch, false))
@@ -364,7 +364,7 @@ func TestRunFailureSkippedForBrokenConnection(t *testing.T) {
 func TestConnectionText(t *testing.T) {
 	t.Parallel()
 
-	ops := []eventstore.ConnectionName{{Project: "ops", Name: "work-google"}}
+	ops := []eventstore.ConnectionName{{Namespace: "ops", Name: "work-google"}}
 	tests := []struct {
 		name      string
 		eventType eventstore.EventType
@@ -378,14 +378,14 @@ func TestConnectionText(t *testing.T) {
 		publicURL: "https://dagu.example.com/base/",
 		want: `Connection work-google (ops) needs to be reconnected.
 Reason: invalid_grant: Token has been expired or revoked.
-Reconnect: https://dagu.example.com/base/connections/work-google?project=ops`,
+Reconnect: https://dagu.example.com/base/connections/work-google?namespace=ops`,
 	}, {
 		name:      "NoPublicURL",
 		eventType: eventstore.TypeConnectionNeedsAttention,
 		change:    eventstore.ConnectionChange{Connections: ops, Status: "needs_reconnect", Reason: "invalid_grant"},
 		want: `Connection work-google (ops) needs to be reconnected.
 Reason: invalid_grant
-Reconnect it on the Connections page, or run: dagu connection reconnect work-google --project ops`,
+Reconnect it on the Connections page, or run: dagu connection reconnect work-google --namespace ops`,
 	}, {
 		name:      "KeyRejected",
 		eventType: eventstore.TypeConnectionNeedsAttention,
@@ -393,7 +393,7 @@ Reconnect it on the Connections page, or run: dagu connection reconnect work-goo
 		publicURL: "https://dagu.example.com",
 		want: `Connection work-google (ops): Key rejected. Its model steps fail until a manager rotates the key.
 Reason: the provider rejected the key (401)
-Rotate the key: https://dagu.example.com/connections/work-google?project=ops`,
+Rotate the key: https://dagu.example.com/connections/work-google?namespace=ops`,
 	}, {
 		name:      "KeyRejectedNoPublicURL",
 		eventType: eventstore.TypeConnectionNeedsAttention,
@@ -407,7 +407,7 @@ Rotate the key on the Connections page.`,
 		publicURL: "https://dagu.example.com",
 		want: `Connection work-google (ops): Credential rejected. Its MCP steps fail until a manager rotates the credentials.
 Reason: the server rejected the credential (401)
-Rotate the credentials: https://dagu.example.com/connections/work-google?project=ops`,
+Rotate the credentials: https://dagu.example.com/connections/work-google?namespace=ops`,
 	}, {
 		name:      "CredentialRejectedNoPublicURL",
 		eventType: eventstore.TypeConnectionNeedsAttention,

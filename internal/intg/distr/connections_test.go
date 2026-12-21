@@ -18,12 +18,12 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 // connectionDAG runs, on a worker, a child in process that calls Gmail
-// through the connection work-google of the default project. Only the
+// through the connection work-google of the default namespace. Only the
 // child declares the connection, so the child's own check decides.
 const connectionDAG = `
 worker_selector:
@@ -42,8 +42,8 @@ steps:
 `
 
 // An in-process child of a run on a worker checks its connections through
-// the coordinator before its first step. A connection its project lacks
-// fails the child with no step started. Once the project has it, the step
+// the coordinator before its first step. A connection its namespace lacks
+// fails the child with no step started. Once the namespace has it, the step
 // starts, and fails without a token: the connection was never connected.
 // While connections are off, the coordinator refuses the check, and the
 // child fails with no step started and says why.
@@ -58,7 +58,7 @@ func TestConnections_CheckedOnWorker(t *testing.T) {
 		// error when no step started.
 		wantError string
 	}{
-		{name: "Missing", wantError: `connection not found: "work-google" in project "default"`},
+		{name: "Missing", wantError: `connection not found: "work-google" in namespace "default"`},
 		{name: "Present", create: true, wantStarted: true, wantError: `connection "work-google": the connection was never connected`},
 		{name: "Off", off: true, create: true, wantError: `connection "work-google": connections are not enabled on the coordinator`},
 	}
@@ -127,7 +127,7 @@ steps:
 	store, err := persisfile.NewServerStores(f.coord.Config).ConnectionStore()
 	require.NoError(t, err)
 	_, err = store.Create(f.coord.Context, &connection.Connection{
-		Project: project.DefaultName, Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Namespace: namespace.DefaultName, Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
 		Resource: "https://docs.example.com",
 	})
 	require.NoError(t, err)
@@ -244,7 +244,7 @@ func TestConnections_ExportOnWorker(t *testing.T) {
 	}
 }
 
-// createWorkGoogle adds work-google to the default project on the
+// createWorkGoogle adds work-google to the default namespace on the
 // coordinator, with an app set up for Google's MCP servers, and returns
 // the coordinator's store and the connection.
 func createWorkGoogle(t *testing.T, f *testFixture) (connection.Store, *connection.Connection) {
@@ -258,7 +258,7 @@ func createWorkGoogle(t *testing.T, f *testFixture) (connection.Store, *connecti
 	})
 	require.NoError(t, err)
 	conn, err := store.Create(ctx, &connection.Connection{
-		Project: project.DefaultName, Name: "work-google", Provider: connection.ProviderGoogle, App: app.ID,
+		Namespace: namespace.DefaultName, Name: "work-google", Provider: connection.ProviderGoogle, App: app.ID,
 		Grant:    connection.GrantAuthorizationCode,
 		Services: []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
 	})

@@ -207,10 +207,10 @@ pub(crate) fn on_run_event(app: &AppHandle, event: RunEvent) {
         } if shown(app) => {
             api.prevent_exit();
             #[cfg(target_os = "macos")]
-            if let Err(err) = app.set_activation_policy(tauri::ActivationPolicy::Accessory) {
-                eprintln!("Dagu Desktop: cannot hide the Dock icon: {err}");
-            }
+            window::activation::accessory();
         }
+        #[cfg(target_os = "macos")]
+        RunEvent::MainEventsCleared => window::activation::keep(),
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => {
             let app = app.clone();
@@ -449,7 +449,7 @@ fn runs_menu(
 /// approval.
 fn run_item(run: &Run, approval: bool) -> String {
     let target = Target::Run {
-        project: run.project.clone(),
+        namespace: run.namespace.clone(),
         name: run.name.clone(),
         dag_run_id: run.dag_run_id.clone(),
         approval,
@@ -683,9 +683,13 @@ fn show_view(app: &AppHandle, view: View) {
             }
             icon.set_icon_templated(Some(icons::tray(paused)?))
         };
-        menu(app, &view, false)
-            .and_then(|menu| icon.set_menu(Some(menu)))
-            .and_then(|()| icon.set_tooltip(Some(tooltip(&view))))
+        let replaced = replace_menu(app, &view);
+        // An open menu keeps what it shows, and a later poll shows view.
+        if let Ok(false) = replaced {
+            return;
+        }
+        replaced
+            .and_then(|_| icon.set_tooltip(Some(tooltip(&view))))
             .and_then(|()| badge(view.paused == Some(true)))
     } else {
         menu(app, &view, true).and_then(|menu| app.set_menu(menu).map(drop))
@@ -695,6 +699,45 @@ fn show_view(app: &AppHandle, view: View) {
         Ok(()) => *tray.view.lock().unwrap() = view,
         Err(err) => eprintln!("Dagu Desktop: cannot update the menu: {err}"),
     }
+}
+
+/// Gives the tray icon the menu that shows view, and returns whether it
+/// did. It does not while a menu is open: the menu that it replaces closes
+/// as it goes, also when that is the open one.
+fn replace_menu(app: &AppHandle, view: &View) -> tauri::Result<bool> {
+    let (handle, view) = (app.clone(), view.clone());
+    let (sender, replaced) = mpsc::channel();
+    // The main thread handles the clicks that open a menu, so none opens
+    // between the check and the swap.
+    app.run_on_main_thread(move || {
+        let result = match handle.tray_by_id(TRAY) {
+            Some(icon) if !menu_open() => menu(&handle, &view, false)
+                .and_then(|menu| icon.set_menu(Some(menu)))
+                .map(|()| true),
+            _ => Ok(false),
+        };
+        let _ = sender.send(result);
+    })?;
+    replaced
+        .recv()
+        .map_err(|_| tauri::Error::FailedToReceiveMessage)?
+}
+
+/// Reports, on the main thread, whether a menu of the app is open: AppKit
+/// tracks one in the event tracking mode of the run loop, as it does a
+/// drag.
+#[cfg(target_os = "macos")]
+fn menu_open() -> bool {
+    // SAFETY: AppKit, which the app links, defines the constant.
+    let tracking = unsafe { objc2_app_kit::NSEventTrackingRunLoopMode };
+    objc2_foundation::NSRunLoop::currentRunLoop()
+        .currentMode()
+        .is_some_and(|mode| mode.isEqualToString(tracking))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn menu_open() -> bool {
+    false
 }
 
 fn on_menu_event(app: &AppHandle, event: MenuEvent) {
@@ -950,7 +993,7 @@ mod tests {
     #[test]
     fn a_run_item_opens_its_run() {
         let run = Run {
-            project: "ops".to_owned(),
+            namespace: "ops".to_owned(),
             name: "etl-daily".to_owned(),
             label: "etl-daily (Operations)".to_owned(),
             dag_run_id: "019b1f6e-8a2c-7d41".to_owned(),
@@ -960,7 +1003,7 @@ mod tests {
         assert_eq!(
             item_target(&run_item(&run, true)),
             Some(Target::Run {
-                project: "ops".to_owned(),
+                namespace: "ops".to_owned(),
                 name: "etl-daily".to_owned(),
                 dag_run_id: "019b1f6e-8a2c-7d41".to_owned(),
                 approval: true,

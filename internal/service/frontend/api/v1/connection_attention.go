@@ -31,7 +31,7 @@ const connectionAttentionMaxAge = 5 * time.Minute
 // ui/src/pages/connections/shared.tsx marks the same span on the page.
 const refreshTokenExpiryWarning = 48 * time.Hour
 
-// GetConnectionAttention counts the connections of the API's project that
+// GetConnectionAttention counts the connections of the API's namespace that
 // need reconnecting, those whose refresh token expires soon, and those
 // whose account signed in.
 func (a *API) GetConnectionAttention(ctx context.Context, _ api.GetConnectionAttentionRequestObject) (api.GetConnectionAttentionResponseObject, error) {
@@ -55,7 +55,7 @@ func (a *API) ConnectionsChanged() {
 }
 
 // connectionAttention returns, for a caller with a role in the API's
-// project, what one shared read of its connections found. An expiry counts
+// namespace, what one shared read of its connections found. An expiry counts
 // by the time of this call, so it crosses the two-day mark without another
 // read.
 func (a *API) connectionAttention(ctx context.Context) (api.ConnectionAttention, error) {
@@ -66,18 +66,18 @@ func (a *API) connectionAttention(ctx context.Context) (api.ConnectionAttention,
 	// The read serves other callers too, so one caller's cancel must not
 	// end it.
 	readCtx := context.WithoutCancel(ctx)
-	counts, err := a.attention.get(func() (map[string]projectAttention, error) { return a.readAttention(readCtx) })
+	counts, err := a.attention.get(func() (map[string]namespaceAttention, error) { return a.readAttention(readCtx) })
 	if err != nil {
 		return attention, err
 	}
 	warnAt := a.attention.clock().Add(refreshTokenExpiryWarning)
-	if project := a.connectionProject(); project != "" {
-		role, ok, err := a.effectiveRoleForWorkspace(ctx, project)
+	if namespace := a.connectionNamespace(); namespace != "" {
+		role, ok, err := a.effectiveRoleForWorkspace(ctx, namespace)
 		if err != nil {
 			return attention, err
 		}
 		if ok && role.IsSet() {
-			found := counts[project]
+			found := counts[namespace]
 			attention.NeedsReconnect = found.needsReconnect
 			for _, expiry := range found.refreshTokenExpiries {
 				if !expiry.After(warnAt) {
@@ -93,7 +93,7 @@ func (a *API) connectionAttention(ctx context.Context) (api.ConnectionAttention,
 
 // notificationAttention returns what the notification connection needs,
 // from what one read found of it, for a caller who may manage it, or nil.
-func (a *API) notificationAttention(ctx context.Context, found projectAttention, warnAt time.Time) *api.ConnectionAttentionNotificationConnection {
+func (a *API) notificationAttention(ctx context.Context, found namespaceAttention, warnAt time.Time) *api.ConnectionAttentionNotificationConnection {
 	var need api.ConnectionAttentionNotificationConnection
 	switch {
 	case found.needsReconnect > 0:
@@ -109,8 +109,8 @@ func (a *API) notificationAttention(ctx context.Context, found projectAttention,
 	return &need
 }
 
-// projectAttention is what one read found in a project.
-type projectAttention struct {
+// namespaceAttention is what one read found in a namespace.
+type namespaceAttention struct {
 	// needsReconnect counts the connections in needs_reconnect.
 	needsReconnect int
 	// refreshTokenExpiries holds the reported refresh token expiry of each
@@ -121,21 +121,21 @@ type projectAttention struct {
 	signedIn int
 }
 
-// readAttention reads, for the API's project and for the notification
-// connection, which belongs to the empty project, the connections whose
+// readAttention reads, for the API's namespace and for the notification
+// connection, which belongs to the empty namespace, the connections whose
 // account signed in, the ones in needs_reconnect, and the refresh token
-// expiries of the connected ones. It lists each project with the store's
+// expiries of the connected ones. It lists each namespace with the store's
 // tolerant List, so an unreadable record hides only itself, and reads each
 // status with the plain token state read: a missing or undecodable state
 // is not one that needs reconnecting.
-func (a *API) readAttention(ctx context.Context) (map[string]projectAttention, error) {
-	projects := []string{""}
-	if project := a.connectionProject(); project != "" {
-		projects = append(projects, project)
+func (a *API) readAttention(ctx context.Context) (map[string]namespaceAttention, error) {
+	namespaces := []string{""}
+	if namespace := a.connectionNamespace(); namespace != "" {
+		namespaces = append(namespaces, namespace)
 	}
-	counts := make(map[string]projectAttention)
-	for _, project := range projects {
-		conns, err := a.connectionStore.List(ctx, project)
+	counts := make(map[string]namespaceAttention)
+	for _, namespace := range namespaces {
+		conns, err := a.connectionStore.List(ctx, namespace)
 		if err != nil {
 			return nil, fmt.Errorf("failed to list connections: %w", err)
 		}
@@ -152,7 +152,7 @@ func (a *API) readAttention(ctx context.Context) (map[string]projectAttention, e
 			if state.Status == connection.TokenStatusPending {
 				continue
 			}
-			found := counts[project]
+			found := counts[namespace]
 			found.signedIn++
 			switch {
 			case state.Status == connection.TokenStatusNeedsReconnect, sharedKeyRejected(conn):
@@ -160,7 +160,7 @@ func (a *API) readAttention(ctx context.Context) (map[string]projectAttention, e
 			case state.Status == connection.TokenStatusConnected && !state.RefreshTokenExpiresAt.IsZero():
 				found.refreshTokenExpiries = append(found.refreshTokenExpiries, state.RefreshTokenExpiresAt)
 			}
-			counts[project] = found
+			counts[namespace] = found
 		}
 	}
 	return counts, nil
@@ -182,7 +182,7 @@ type attentionCounts struct {
 	now func() time.Time
 
 	mu      sync.Mutex
-	counts  map[string]projectAttention
+	counts  map[string]namespaceAttention
 	readGen uint64
 	readAt  time.Time
 }
@@ -198,7 +198,7 @@ func (c *attentionCounts) invalidate() {
 	c.generation.Add(1)
 }
 
-func (c *attentionCounts) get(read func() (map[string]projectAttention, error)) (map[string]projectAttention, error) {
+func (c *attentionCounts) get(read func() (map[string]namespaceAttention, error)) (map[string]namespaceAttention, error) {
 	if counts, ok := c.current(); ok {
 		return counts, nil
 	}
@@ -219,7 +219,7 @@ func (c *attentionCounts) get(read func() (map[string]projectAttention, error)) 
 	return counts, nil
 }
 
-func (c *attentionCounts) current() (map[string]projectAttention, bool) {
+func (c *attentionCounts) current() (map[string]namespaceAttention, bool) {
 
 	c.mu.Lock()
 	defer c.mu.Unlock()

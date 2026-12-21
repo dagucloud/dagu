@@ -31,7 +31,7 @@ import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
-import { useProjectLabel } from '@/contexts/ProjectContext';
+import { useNamespaceLabel } from '@/contexts/NamespaceContext';
 
 type IncidentsTabProps = {
   fileName: string;
@@ -52,7 +52,7 @@ export default function IncidentsTab({
   fileName,
   onDirtyChange,
 }: IncidentsTabProps): ReactElement {
-  const projectLabel = useProjectLabel();
+  const namespaceLabel = useNamespaceLabel();
   const license = useLicense();
   const licensed = hasActiveLicense(license);
   const remoteNode = useRemoteNode();
@@ -207,8 +207,8 @@ export default function IncidentsTab({
                 values={{
                   source: (
                     <I18nText
-                      text="{project} project"
-                      values={{ project: projectLabel }}
+                      text="{namespace} namespace"
+                      values={{ namespace: namespaceLabel }}
                     />
                   ),
                 }}

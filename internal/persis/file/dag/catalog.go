@@ -20,9 +20,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/dag/dagindex"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	indexv1 "github.com/dagucloud/dagu/v2/proto/index/v1"
 )
 
@@ -59,11 +59,11 @@ func (store *Store) scanCatalog(ctx context.Context, includeSearchPaths bool) (*
 	}
 	inPlace, inPlaceErrors := store.filesInPlace(recorded)
 	scan, err := Discover(store.baseDir, store.discoveryOptions(store.recursive))
-	// A project's DAG directory may not exist: migration leaves a project
-	// whose files run in place without one, and a missing project has lost
-	// its own. Such a project has only its files that run in place, and no
+	// A namespace's DAG directory may not exist: migration leaves a namespace
+	// whose files run in place without one, and a missing namespace has lost
+	// its own. Such a namespace has only its files that run in place, and no
 	// DAG while those are absent.
-	if errors.Is(err, fs.ErrNotExist) && store.project != nil {
+	if errors.Is(err, fs.ErrNotExist) && store.namespace != nil {
 		scan, err = DiscoveryResult{}, nil
 	}
 	if err != nil {
@@ -119,10 +119,10 @@ func (store *Store) scanCatalog(ctx context.Context, includeSearchPaths bool) (*
 }
 
 // recordedInPlace returns the paths of the files that run in place as the
-// store's project. The default project has no such file.
+// store's namespace. The default namespace has no such file.
 func (store *Store) recordedInPlace(ctx context.Context) ([]string, error) {
-	scope := store.project
-	if scope == nil || scope.owners.inPlace == nil || strings.EqualFold(scope.name, project.DefaultName) {
+	scope := store.namespace
+	if scope == nil || scope.owners.inPlace == nil || strings.EqualFold(scope.name, namespace.DefaultName) {
 		return nil, nil
 	}
 	return scope.owners.inPlace.InPlaceFiles(ctx, scope.name)
@@ -162,22 +162,22 @@ func (store *Store) filesInPlace(paths []string) ([]DiscoveredFile, []error) {
 	return files, errs
 }
 
-// withoutOthersInPlace drops from files, found in the default project's DAG
-// directory, those that run in place as another project's, which discovery
-// there skips. Other projects' directories hold no such file.
+// withoutOthersInPlace drops from files, found in the default namespace's DAG
+// directory, those that run in place as another namespace's, which discovery
+// there skips. Other namespaces' directories hold no such file.
 func (store *Store) withoutOthersInPlace(ctx context.Context, files []DiscoveredFile) ([]DiscoveredFile, error) {
-	scope := store.project
+	scope := store.namespace
 	if scope == nil || scope.owners.inPlace == nil || scope.owners.registry == nil ||
-		!strings.EqualFold(scope.name, project.DefaultName) || len(files) == 0 {
+		!strings.EqualFold(scope.name, namespace.DefaultName) || len(files) == 0 {
 		return files, nil
 	}
-	projects, err := scope.owners.registry.List(ctx)
+	namespaces, err := scope.owners.registry.List(ctx)
 	if err != nil {
 		return nil, err
 	}
-	names := make([]string, 0, len(projects))
-	for _, p := range projects {
-		if !strings.EqualFold(p.Name, project.DefaultName) {
+	names := make([]string, 0, len(namespaces))
+	for _, p := range namespaces {
+		if !strings.EqualFold(p.Name, namespace.DefaultName) {
 			names = append(names, p.Name)
 		}
 	}
@@ -206,7 +206,7 @@ func (store *Store) withoutOthersInPlace(ctx context.Context, files []Discovered
 
 // loadIndexInPlace is loadIndex of files, found in the store's DAG
 // directory, and of inPlace, those of recorded that exist. recorded holds
-// the paths of the files that run in place as the store's project's. A
+// the paths of the files that run in place as the store's namespace's. A
 // record ends, and its file is left out, when a file of the directory has
 // the recorded file's name or its DAG's name, as that file wins.
 func (store *Store) loadIndexInPlace(
@@ -220,7 +220,7 @@ func (store *Store) loadIndexInPlace(
 	if len(ended) == 0 {
 		return entries, nil
 	}
-	scope := store.project
+	scope := store.namespace
 	// A listing that fails to store the end still leaves the files out,
 	// and the next listing tries again.
 	if err := scope.owners.inPlace.EndInPlace(ctx, scope.name, ended); err != nil {

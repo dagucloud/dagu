@@ -12,13 +12,13 @@ import userEvent from '@/test/userEvent';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ProjectState, UserRole, ViewSpecType } from '@/api/v1/schema';
+import { NamespaceState, UserRole, ViewSpecType } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import {
-  ProjectContext,
-  type ProjectContextValue,
-} from '@/contexts/ProjectContext';
+  NamespaceContext,
+  type NamespaceContextValue,
+} from '@/contexts/NamespaceContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import { mainListItems as MainListItems } from '../menu';
@@ -139,7 +139,7 @@ function renderMenu(
   appBarOverride: Partial<React.ContextType<typeof AppBarContext>> = {},
   isOpen = true,
   hideHeader = false,
-  projectState?: ProjectContextValue
+  namespaceState?: NamespaceContextValue
 ): void {
   render(
     <UserPreferencesProvider>
@@ -157,10 +157,10 @@ function renderMenu(
                 ...appBarOverride,
               }}
             >
-              {projectState ? (
-                <ProjectContext.Provider value={projectState}>
+              {namespaceState ? (
+                <NamespaceContext.Provider value={namespaceState}>
                   <MainListItems isOpen={isOpen} hideHeader={hideHeader} />
-                </ProjectContext.Provider>
+                </NamespaceContext.Provider>
               ) : (
                 <MainListItems isOpen={isOpen} hideHeader={hideHeader} />
               )}
@@ -266,27 +266,27 @@ describe('sidebar menu', () => {
     );
   });
 
-  // An admin always has the picker, so the single project is a non-admin's.
+  // An admin always has the picker, so the single namespace is a non-admin's.
   it.each([
     { names: ['default', 'ops'], admin: true },
     { names: ['default'], admin: false },
   ])(
-    'renders the project picker independently of remote nodes for $names',
+    'renders the namespace picker independently of remote nodes for $names',
     async ({ names, admin }) => {
       useIsAdminMock.mockReturnValue(admin);
-      const selectProject = vi.fn();
+      const selectNamespace = vi.fn();
       renderMenu('/cockpit', {}, { remoteNodes: [] }, true, false, {
-        project: 'default',
-        projects: names.map((name) => ({
+        namespace: 'default',
+        namespaces: names.map((name) => ({
           name,
           displayName: name,
           createdAt: '2026-01-01T00:00:00Z',
-          state: ProjectState.active,
+          state: NamespaceState.active,
           role: UserRole.admin,
         })),
         loaded: true,
         error: null,
-        selectProject,
+        selectNamespace,
         refresh: vi.fn(),
       });
       expect(
@@ -294,14 +294,14 @@ describe('sidebar menu', () => {
       ).not.toBeInTheDocument();
       if (names.length === 1) {
         expect(
-          screen.queryByRole('combobox', { name: 'Project' })
+          screen.queryByRole('combobox', { name: 'Namespace' })
         ).not.toBeInTheDocument();
         return;
       }
       const user = userEvent.setup();
-      await user.click(screen.getByRole('combobox', { name: 'Project' }));
+      await user.click(screen.getByRole('combobox', { name: 'Namespace' }));
       await user.click(screen.getByRole('option', { name: 'ops' }));
-      expect(selectProject).toHaveBeenCalledWith('ops');
+      expect(selectNamespace).toHaveBeenCalledWith('ops');
     }
   );
 
@@ -543,7 +543,7 @@ describe('sidebar menu', () => {
     expect(link.querySelector('.bg-error')).toBeNull();
   });
 
-  // The notification connection belongs to no project, so Notifications
+  // The notification connection belongs to no namespace, so Notifications
   // carries its badge and Integrations does not count it.
   it('marks Notifications while the notification connection needs reconnecting', () => {
     useConnectionAttentionMock.mockReturnValue({
@@ -623,7 +623,7 @@ describe('sidebar menu', () => {
     ).not.toBeInTheDocument();
   });
 
-  // A manager of a project manages the API keys limited to the projects
+  // A manager of a namespace manages the API keys limited to the namespaces
   // they manage, without the admin-only Administration page.
   it.each([
     { canManage: true, shown: true },

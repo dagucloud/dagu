@@ -19,9 +19,9 @@ import {
 } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import {
-  ProjectContext,
-  type ProjectContextValue,
-} from '@/contexts/ProjectContext';
+  NamespaceContext,
+  type NamespaceContextValue,
+} from '@/contexts/NamespaceContext';
 import { CLI_PROVIDERS } from '@/test/cliProviders';
 import ConnectionsPage from '..';
 import ConnectionPage from '../ConnectionPage';
@@ -164,7 +164,7 @@ const PROVIDERS = {
 function connection(overrides: Partial<Connection> = {}): Connection {
   return {
     name: 'openai-team',
-    project: 'default',
+    namespace: 'default',
     provider: ConnectionProviderName.model,
     app: '',
     grant: ConnectionGrant.api_key,
@@ -206,20 +206,23 @@ function catalog(count: number, overrides: Partial<ModelCatalog> = {}) {
   };
 }
 
-/** The projects of the user: Main, the page's project, and Research. */
-const PROJECTS = {
-  projects: [
+/** The namespaces of the user: Main, the page's namespace, and Research. */
+const NAMESPACES = {
+  namespaces: [
     { name: 'default', displayName: 'Main', role: UserRole.admin },
     { name: 'research', displayName: 'Research', role: UserRole.admin },
   ],
   loaded: true,
   error: null,
-  project: 'default',
-  selectProject: vi.fn(),
+  namespace: 'default',
+  selectNamespace: vi.fn(),
   refresh: vi.fn(),
-} as unknown as ProjectContextValue;
+} as unknown as NamespaceContextValue;
 
-function renderAt(path: string, projects: ProjectContextValue = PROJECTS) {
+function renderAt(
+  path: string,
+  namespaces: NamespaceContextValue = NAMESPACES
+) {
   const routes = (
     <MemoryRouter initialEntries={[path]}>
       <Routes>
@@ -238,9 +241,9 @@ function renderAt(path: string, projects: ProjectContextValue = PROJECTS) {
           } as never
         }
       >
-        <ProjectContext.Provider value={projects}>
+        <NamespaceContext.Provider value={namespaces}>
           {routes}
-        </ProjectContext.Provider>
+        </NamespaceContext.Provider>
       </AppBarContext.Provider>
     </SWRConfig>
   );
@@ -278,10 +281,10 @@ function expectModelReadTimeout(route: string) {
 async function startWizard(
   user: ReturnType<typeof userEvent.setup>,
   preset: string,
-  projects?: ProjectContextValue,
+  namespaces?: NamespaceContextValue,
   path = '/connections'
 ) {
-  renderAt(path, projects);
+  renderAt(path, namespaces);
   await user.click(
     await screen.findByRole('button', { name: 'New connection' })
   );
@@ -494,11 +497,11 @@ describe('model connection page', () => {
       services: [{ service: '', ok: false, error: 'Rotate the key.' }],
     });
 
-    // The role of the page's project decides the actions.
+    // The role of the page's namespace decides the actions.
     renderAt('/connections/openai-team', {
-      ...PROJECTS,
-      projects: [{ name: 'default', displayName: 'Main', role }],
-    } as ProjectContextValue);
+      ...NAMESPACES,
+      namespaces: [{ name: 'default', displayName: 'Main', role }],
+    } as NamespaceContextValue);
     await screen.findByText('Key rejected');
     await waitFor(() =>
       expect(screen.queryAllByRole('button', { name: 'Test' })).toHaveLength(
@@ -697,7 +700,7 @@ function recipients(dialog: HTMLElement): (string | null)[] {
 }
 
 describe('shared keys', () => {
-  // A share refused for a project that has a connection of the name keeps
+  // A share refused for a namespace that has a connection of the name keeps
   // the created key, so the next pick shares it without creating it again.
   // The key field is cleared after the request and shows nowhere.
   it('creates a shared key and shares it', async () => {
@@ -716,7 +719,7 @@ describe('shared keys', () => {
 
     const dialog = await startWizard(user, 'openai');
     await user.click(within(dialog).getByRole('radio', { name: /Shared key/ }));
-    // The page's project is picked until the admin picks otherwise.
+    // The page's namespace is picked until the admin picks otherwise.
     expect(within(dialog).getByLabelText('Main (default)')).toBeChecked();
     expect(
       within(dialog).getByLabelText('Research (research)')
@@ -737,7 +740,7 @@ describe('shared keys', () => {
     expect(document.body.textContent).not.toContain(KEY);
 
     mocks.routes['POST /oauth-apps/{appId}/shares'] = () => ({
-      projects: ['research'],
+      namespaces: ['research'],
     });
     await user.click(within(dialog).getByLabelText('Main (default)'));
     await user.click(within(dialog).getByLabelText('Research (research)'));
@@ -763,22 +766,22 @@ describe('shared keys', () => {
       },
     ]);
     expect(mocks.bodies['POST /oauth-apps/{appId}/shares']).toEqual([
-      { projects: ['default'] },
-      { projects: ['research'] },
+      { namespaces: ['default'] },
+      { namespaces: ['research'] },
     ]);
-    // The project got no connection, so the page lists the new key.
+    // The namespace got no connection, so the page lists the new key.
     expect(await screen.findByRole('button', { name: 'llm' })).toBeVisible();
   });
 
-  // All projects includes those created later, and a share that reaches
-  // this project opens its connection.
-  it('shares a key with all projects', async () => {
+  // All namespaces includes those created later, and a share that reaches
+  // this namespace opens its connection.
+  it('shares a key with all namespaces', async () => {
     const user = userEvent.setup();
     mocks.role = UserRole.admin;
     mocks.routes['GET /oauth-apps'] = () => ({ apps: [] });
     mocks.routes['POST /oauth-apps'] = () => sharedKey();
     mocks.routes['POST /oauth-apps/{appId}/shares'] = () => ({
-      projects: ['default', 'research'],
+      namespaces: ['default', 'research'],
     });
     mocks.routes['GET /connections/{name}'] = () =>
       connection({ name: 'llm', app: 'app-1', sharedKey: 'llm' });
@@ -788,7 +791,7 @@ describe('shared keys', () => {
     await user.click(within(dialog).getByRole('radio', { name: /Shared key/ }));
     await user.click(
       within(dialog).getByLabelText(
-        'All projects, and each project created later'
+        'All namespaces, and each namespace created later'
       )
     );
     expect(within(dialog).getByLabelText('Research (research)')).toBeChecked();
@@ -820,7 +823,7 @@ describe('shared keys', () => {
     mocks.routes['POST /oauth-apps/{appId}/shares'] = () => {
       keyAtShare = (document.getElementById('model-key') as HTMLInputElement)
         .value;
-      return { projects: ['default'] };
+      return { namespaces: ['default'] };
     };
 
     const dialog = await startWizard(user, 'openai');
@@ -838,23 +841,23 @@ describe('shared keys', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(keyAtShare).toBe('');
     expect(mocks.bodies['POST /oauth-apps/{appId}/shares']).toEqual([
-      { projects: ['default'] },
+      { namespaces: ['default'] },
     ]);
   });
 
-  // A project of uppercase letters, such as Ops, is the default target of
+  // A namespace of uppercase letters, such as Ops, is the default target of
   // its own page.
-  it('shares with a project of uppercase letters', async () => {
+  it('shares with a namespace of uppercase letters', async () => {
     const user = userEvent.setup();
     mocks.role = UserRole.admin;
     mocks.routes['GET /oauth-apps'] = () => ({ apps: [] });
-    const projects = {
-      ...PROJECTS,
-      projects: [{ name: 'Ops', displayName: 'Ops', role: UserRole.admin }],
-      project: 'Ops',
-    } as ProjectContextValue;
+    const namespaces = {
+      ...NAMESPACES,
+      namespaces: [{ name: 'Ops', displayName: 'Ops', role: UserRole.admin }],
+      namespace: 'Ops',
+    } as NamespaceContextValue;
 
-    const dialog = await startWizard(user, 'openai', projects);
+    const dialog = await startWizard(user, 'openai', namespaces);
     await user.click(within(dialog).getByRole('radio', { name: /Shared key/ }));
 
     const ops = within(dialog).getByLabelText('Ops');
@@ -864,20 +867,20 @@ describe('shared keys', () => {
   });
 
   // The answer of a Share names its recipients at once, so while the
-  // refresh is pending, Share neither offers them again nor all projects,
+  // refresh is pending, Share neither offers them again nor all namespaces,
   // which they would refuse.
-  it('shares an unused key with one project, then offers all no more', async () => {
+  it('shares an unused key with one namespace, then offers all no more', async () => {
     const user = userEvent.setup();
     mocks.role = UserRole.admin;
     mocks.routes['GET /oauth-apps'] = () => ({ apps: [sharedKey()] });
     mocks.routes['GET /oauth-apps/{appId}/shares'] = () => ({
       all: false,
-      projects: [],
+      namespaces: [],
     });
     mocks.routes['POST /oauth-apps/{appId}/shares'] = () => {
       mocks.routes['GET /oauth-apps/{appId}/shares'] = () =>
         new Promise(() => undefined);
-      return { projects: ['research'] };
+      return { namespaces: ['research'] };
     };
 
     renderAt('/connections');
@@ -895,11 +898,11 @@ describe('shared keys', () => {
     expect(within(dialog).getByLabelText('Research (research)')).toBeDisabled();
     expect(
       within(dialog).getByLabelText(
-        'All projects, and each project created later'
+        'All namespaces, and each namespace created later'
       )
     ).toBeDisabled();
     expect(mocks.bodies['POST /oauth-apps/{appId}/shares']).toEqual([
-      { projects: ['research'] },
+      { namespaces: ['research'] },
     ]);
   });
 
@@ -933,7 +936,7 @@ describe('shared keys', () => {
     });
     mocks.routes['GET /oauth-apps/{appId}/shares'] = () => ({
       all: false,
-      projects: ['default', 'research'],
+      namespaces: ['default', 'research'],
     });
     mocks.routes['PATCH /oauth-apps/{appId}'] = () => sharedKey();
     mocks.routes['DELETE /oauth-apps/{appId}'] = () =>
@@ -989,35 +992,35 @@ describe('shared keys', () => {
     expect(document.body.textContent).not.toContain(KEY);
   });
 
-  // A key shared with all projects shares again with a project whose
+  // A key shared with all namespaces shares again with a namespace whose
   // connection was removed, which the shares no longer list.
-  it('shares a key with all projects again with one project', async () => {
+  it('shares a key with all namespaces again with one namespace', async () => {
     const user = userEvent.setup();
     mocks.role = UserRole.admin;
     mocks.routes['GET /oauth-apps'] = () => ({ apps: [sharedKey()] });
     mocks.routes['GET /oauth-apps/{appId}/shares'] = () => ({
       all: true,
-      projects: ['default'],
+      namespaces: ['default'],
     });
     mocks.routes['POST /oauth-apps/{appId}/shares'] = () => ({
-      projects: ['research'],
+      namespaces: ['research'],
     });
 
     renderAt('/connections');
     await user.click(await screen.findByRole('button', { name: 'llm' }));
     const dialog = await screen.findByRole('dialog');
-    // The recipients are the projects that hold a connection; the flag
-    // only adds the projects created later.
+    // The recipients are the namespaces that hold a connection; the flag
+    // only adds the namespaces created later.
     expect(await within(dialog).findByText('Main (default)')).toBeVisible();
     expect(
-      within(dialog).getByText('Each project created later')
+      within(dialog).getByText('Each namespace created later')
     ).toBeVisible();
     await user.click(within(dialog).getByRole('button', { name: 'Share' }));
     expect(within(dialog).getByLabelText('Main (default)')).toBeDisabled();
-    // A project on the key already would refuse all projects.
+    // A namespace on the key already would refuse all namespaces.
     expect(
       within(dialog).getByLabelText(
-        'All projects, and each project created later'
+        'All namespaces, and each namespace created later'
       )
     ).toBeDisabled();
     expect(
@@ -1028,13 +1031,13 @@ describe('shared keys', () => {
 
     await waitFor(() =>
       expect(mocks.bodies['POST /oauth-apps/{appId}/shares']).toEqual([
-        { projects: ['research'] },
+        { namespaces: ['research'] },
       ])
     );
   });
 
   // An admin rotates a shared key, not the connections on it; a manager
-  // still removes the connection from its project.
+  // still removes the connection from its namespace.
   it('shows a connection on a shared key', async () => {
     const user = userEvent.setup();
     const onKey = connection({ app: 'app-1', sharedKey: 'team-openai' });

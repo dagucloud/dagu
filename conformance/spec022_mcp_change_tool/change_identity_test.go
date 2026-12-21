@@ -41,8 +41,8 @@ func TestChangeToolIdentityAndInputSchema(t *testing.T) {
 
 	properties, ok := schema["properties"].(map[string]any)
 	require.True(t, ok)
-	// Projects are always on, so Wiki changes name a project, not a workspace.
-	for _, field := range []string{"mode", "type", "name", "spec", "newName", "profile", "project", "path", "content", "newPath"} {
+	// Namespaces are always on, so Wiki changes name a namespace, not a workspace.
+	for _, field := range []string{"mode", "type", "name", "spec", "newName", "profile", "namespace", "path", "content", "newPath"} {
 		property, ok := properties[field].(map[string]any)
 		require.True(t, ok)
 		require.Equal(t, "string", property["type"])

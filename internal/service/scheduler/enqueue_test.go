@@ -12,9 +12,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -41,7 +41,7 @@ steps:
 		Next:     time.Date(2026, 2, 7, 13, 0, 0, 0, time.UTC),
 		Timezone: "Asia/Tokyo",
 	}
-	paths, err := th.Config.ProjectPaths(project.DefaultName)
+	paths, err := th.Config.NamespacePaths(namespace.DefaultName)
 	require.NoError(t, err)
 
 	err = scheduler.EnqueueCatchupRun(
@@ -121,7 +121,7 @@ restart_wait_sec: 1
 steps:
   - run: echo ok
 `)
-			paths, err := th.Config.ProjectPaths(project.DefaultName)
+			paths, err := th.Config.NamespacePaths(namespace.DefaultName)
 			require.NoError(t, err)
 			runID := scheduler.GenerateRestartRunID(dag.Name, "", time.Time{})
 			incomplete, err := th.DAGRunRepository.CreateAttempt(th.Context, dag.DAG, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})

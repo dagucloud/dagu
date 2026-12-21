@@ -32,11 +32,11 @@ var errNoConnectionTokens = errors.New("connection tokens are not available in t
 // the run's first step, and hands the declared connections to the run.
 type ConnectionChecker interface {
 	// CheckConnection returns an error that names the connection when a run
-	// in project cannot use ref. A run in no project has no connection.
-	CheckConnection(ctx context.Context, project string, ref ir.ConnectionRef) error
-	// Connections returns where a run in project gets the connections it
+	// in namespace cannot use ref. A run in no namespace has no connection.
+	CheckConnection(ctx context.Context, namespace string, ref ir.ConnectionRef) error
+	// Connections returns where a run in namespace gets the connections it
 	// declares and their tokens.
-	Connections(project string) runtime.Connections
+	Connections(namespace string) runtime.Connections
 }
 
 // NewStoreConnectionChecker returns a checker that admits connections
@@ -140,32 +140,32 @@ func (c *storeConnectionChecker) load() error {
 	return c.err
 }
 
-func (c *storeConnectionChecker) CheckConnection(ctx context.Context, project string, ref ir.ConnectionRef) error {
+func (c *storeConnectionChecker) CheckConnection(ctx context.Context, namespace string, ref ir.ConnectionRef) error {
 	if err := c.load(); err != nil {
 		return fmt.Errorf("connection %q: %w", ref.Name, err)
 	}
-	return connection.Admit(ctx, c.store, project, ref.Name, spec.RefConsumers(ref.Consumers), ref.Servers, ref.Origins)
+	return connection.Admit(ctx, c.store, namespace, ref.Name, spec.RefConsumers(ref.Consumers), ref.Servers, ref.Origins)
 }
 
-func (c *storeConnectionChecker) Connections(project string) runtime.Connections {
-	// The empty project is the notification connection's, which no run uses.
-	if project == "" {
+func (c *storeConnectionChecker) Connections(namespace string) runtime.Connections {
+	// The empty namespace is the notification connection's, which no run uses.
+	if namespace == "" {
 		return refusedConnections{err: connection.ErrNotFound}
 	}
 	return &storeConnections{
-		checker:  c,
-		project:  project,
-		conns:    make(map[string]*connection.Connection),
-		accounts: make(map[string]string),
+		checker:   c,
+		namespace: namespace,
+		conns:     make(map[string]*connection.Connection),
+		accounts:  make(map[string]string),
 	}
 }
 
-// storeConnections are the connections of one project. It keeps each
+// storeConnections are the connections of one namespace. It keeps each
 // connection it reads, so it reads each record once; a run names only the
 // connections its DAG declares.
 type storeConnections struct {
-	checker *storeConnectionChecker
-	project string
+	checker   *storeConnectionChecker
+	namespace string
 
 	mu       sync.Mutex
 	conns    map[string]*connection.Connection
@@ -183,7 +183,7 @@ func (s *storeConnections) Connection(ctx context.Context, name string) (*connec
 	if err := s.checker.load(); err != nil {
 		return nil, fmt.Errorf("connection %q: %w", name, err)
 	}
-	conn, err := s.checker.store.Get(ctx, connection.Key{Project: s.project, Name: name})
+	conn, err := s.checker.store.Get(ctx, connection.Key{Namespace: s.namespace, Name: name})
 	if err != nil {
 		return nil, fmt.Errorf("connection %q: %w", name, err)
 	}
@@ -330,7 +330,7 @@ func (a *Agent) newModelGateway() runtime.ModelGateway {
 
 // runConnections returns where the run gets its connections, or nil when
 // the run checks none or is a workflow test case, which reads no
-// connection record. A run gets its project's connections. Every call
+// connection record. A run gets its namespace's connections. Every call
 // returns the same value, so the run's steps and its notifications read
 // each connection record once.
 func (a *Agent) runConnections() runtime.Connections {
@@ -346,7 +346,7 @@ func (a *Agent) newRunConnections() runtime.Connections {
 		!slices.Contains(spec.ConnectionConsumers(a.dag), spec.ConnectionConsumerModel) {
 		return nil
 	}
-	return a.connectionChecker.Connections(a.dagRunMgr.Project())
+	return a.connectionChecker.Connections(a.dagRunMgr.Namespace())
 }
 
 // checkConnections checks every connection the DAG declares, except those
@@ -382,10 +382,10 @@ func (a *Agent) checkConnections(ctx context.Context) error {
 			return err
 		})...)
 	}
-	project := a.dagRunMgr.Project()
+	namespace := a.dagRunMgr.Namespace()
 	for _, ref := range slices.Concat(a.dag.Connections, a.dag.MCPConnections) {
 		if !ref.CheckAtUse {
-			errs = append(errs, a.checkProjectConnection(ctx, project, ref))
+			errs = append(errs, a.checkNamespaceConnection(ctx, namespace, ref))
 		}
 	}
 	if err := errors.Join(errs...); err != nil {
@@ -418,13 +418,13 @@ type inheritedConnectionSource interface {
 	InheritedConnection(ctx context.Context, name string) (*connection.Connection, error)
 }
 
-// checkProjectConnection checks ref among the connections of project, the
-// run's project. A missing connection's error names the project, also when
+// checkNamespaceConnection checks ref among the connections of namespace, the
+// run's namespace. A missing connection's error names the namespace, also when
 // the coordinator of a worker checks it.
-func (a *Agent) checkProjectConnection(ctx context.Context, project string, ref ir.ConnectionRef) error {
-	err := a.connectionChecker.CheckConnection(ctx, project, ref)
-	if project != "" && errors.Is(err, connection.ErrNotFound) {
-		return fmt.Errorf("%w: %q in project %q", connection.ErrNotFound, ref.Name, project)
+func (a *Agent) checkNamespaceConnection(ctx context.Context, namespace string, ref ir.ConnectionRef) error {
+	err := a.connectionChecker.CheckConnection(ctx, namespace, ref)
+	if namespace != "" && errors.Is(err, connection.ErrNotFound) {
+		return fmt.Errorf("%w: %q in namespace %q", connection.ErrNotFound, ref.Name, namespace)
 	}
 	return err
 }

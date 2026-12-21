@@ -10,7 +10,7 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { PREFETCH_OPTIONS, whenEnabled } from '@/hooks/queryUtils';
 import { useConnectionAttentionChange } from '@/hooks/useConnectionAttention';
-import { useRequestProject } from '@/contexts/ProjectContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { LOCAL_NODE } from '@/pages/connections/shared';
 import React from 'react';
 import {
@@ -79,7 +79,7 @@ function useChoicesRevision(
 }
 
 /**
- * Returns the connections of the DAG's project for the editor, with the
+ * Returns the connections of the DAG's namespace for the editor, with the
  * tools of each one that spec names, other than a static mcp connection,
  * or that a field asks for with `readTools`. The list is read once, and the
  * tools of each connection once for each state of it that the list shows:
@@ -91,7 +91,7 @@ function useChoicesRevision(
  * unavailable while connections are off, or for a DAG of a remote node,
  * whose connections this server does not serve. With saved, the list names
  * the saved DAG, whose model choices the server reads from the DAG's
- * project, and a revision that changes with the list and the saved text.
+ * namespace, and a revision that changes with the list and the saved text.
  */
 export function useEditorConnections(
   remoteNode: string,
@@ -101,8 +101,8 @@ export function useEditorConnections(
   const enabled =
     useConfig().connectionsEnabled === true && remoteNode === LOCAL_NODE;
   const client = useClient();
-  // Requests name the page's project, which owns the connections.
-  const project = useRequestProject();
+  // Requests name the page's namespace, which owns the connections.
+  const namespace = useRequestNamespace();
   const dag = saved?.name;
   const { data, error, mutate } = useQuery(
     '/connections',
@@ -114,8 +114,8 @@ export function useEditorConnections(
   const connections = enabled ? data?.connections : undefined;
   const choicesRevision = useChoicesRevision(saved?.spec, connections);
 
-  // Tools by project, name, status, and credential generation: another
-  // project has its own connections, and a connection whose credential
+  // Tools by namespace, name, status, and credential generation: another
+  // namespace has its own connections, and a connection whose credential
   // changes, as by a rotation or a reconnect, lists anew. A key without an
   // entry is not asked yet.
   const [tools, setTools] = React.useState<
@@ -130,13 +130,13 @@ export function useEditorConnections(
     (name: string) => {
       const listed = connections?.find((c) => c.name === name);
       return JSON.stringify([
-        project,
+        namespace,
         name,
         listed?.status,
         listed?.generation,
       ]);
     },
-    [connections, project]
+    [connections, namespace]
   );
 
   // The names, each once, of the connections with tools that spec names or

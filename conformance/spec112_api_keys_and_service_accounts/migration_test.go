@@ -118,7 +118,7 @@ func serve(t *testing.T, dagu *harness.Runner, env []string, command string) *in
 			require.FailNowf(t, "the server exited", "%s", server.FailureOutput())
 		default:
 		}
-		// A fresh home first migrates state to projects, and health answers
+		// A fresh home first migrates state to namespaces, and health answers
 		// "migrating" until it is done.
 		if code, body := in.do(t, http.MethodGet, "/api/v1/health", "", ""); code == http.StatusOK && strings.Contains(body, `"status":"healthy"`) {
 			break
@@ -126,7 +126,7 @@ func serve(t *testing.T, dagu *harness.Runner, env []string, command string) *in
 		require.True(t, time.Now().Before(deadline), "the server did not become healthy")
 		time.Sleep(100 * time.Millisecond)
 	}
-	// A server with projects on answers 503 until it has moved its state.
+	// A server with namespaces on answers 503 until it has moved its state.
 	var body string
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		var code int

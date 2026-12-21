@@ -111,7 +111,7 @@ func TestStaticConnectionValidate(t *testing.T) {
 	t.Parallel()
 	valid := func() *connection.Connection {
 		return &connection.Connection{
-			Project: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+			Namespace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
 			Resource: "https://docs.example.com", Holder: connection.HolderLocal,
 		}
 	}

@@ -58,8 +58,8 @@ type workerInfo struct {
 	connectedAt time.Time
 
 	connectionConsumers []string
-	// projects is set for a poller that runs every project's tasks.
-	projects bool
+	// namespaces is set for a poller that runs every namespace's tasks.
+	namespaces bool
 }
 
 type heartbeatInfo struct {
@@ -72,8 +72,8 @@ type heartbeatInfo struct {
 	connectionConsumers []string
 	connection          peerConnection
 	environment         coordinatorv1.HostEnvironment
-	// projects is the heartbeat's projects flag.
-	projects bool
+	// namespaces is the heartbeat's namespaces flag.
+	namespaces bool
 
 	host string
 	// certificateID is the worker certificate the heartbeat arrived with,
@@ -132,7 +132,7 @@ var (
 	errNoAvailableWorkers           = errors.New("no available workers")
 	errNoMatchingWorkers            = errors.New("no workers match the required selector")
 	errNoConnectionWorkers          = fmt.Errorf("%w: the DAG declares connections, which no matching worker supports; upgrade the matching workers", errNoMatchingWorkers)
-	errNoProjectWorkers             = fmt.Errorf("%w: the run belongs to another project than the default one, and no matching worker supports projects", errNoMatchingWorkers)
+	errNoNamespaceWorkers           = fmt.Errorf("%w: the run belongs to another namespace than the default one, and no matching worker supports namespaces", errNoMatchingWorkers)
 	errNoAgentRunWorkers            = noMatchError("no worker runs agent.run: upgrade the matching workers")
 	errRunHeartbeatRepairSkipped    = errors.New("run heartbeat repair skipped")
 	errManualActionCheckpointChange = errors.New("completed manual action checkpoint changed")
@@ -223,8 +223,8 @@ type Handler struct {
 	dispatchPollMaxWait     time.Duration
 
 	// Optional worker runtime services.
-	defaults                  ProjectStores                      // Stores of the default project's own DAGs' runs
-	projects                  ProjectSource                      // Stores of the other projects' runs
+	defaults                  NamespaceStores                    // Stores of the default namespace's own DAGs' runs
+	namespaces                NamespaceSource                    // Stores of the other namespaces' runs
 	workspaceBundleDir        string                             // Root for immutable task workspace bundles and staging
 	workspaceBundleStore      *workspacebundle.Store             // For immutable task workspace bundles
 	dispatchTaskStore         dispatch.DispatchTaskStore         // Shared distributed dispatch queue
@@ -294,8 +294,8 @@ type Handler struct {
 	zombieDetectorStarted bool
 	zombieDetectorDone    chan struct{}
 
-	// cleanupCursors pick, for each worker, the project whose agent session
-	// cleanups its claim checks besides the default project's.
+	// cleanupCursors pick, for each worker, the namespace whose agent session
+	// cleanups its claim checks besides the default namespace's.
 	cleanupCursors cleanupCursors
 
 	// admission, while closed, gives pollers no task; nil admits.
@@ -371,15 +371,15 @@ type HandlerConfig struct {
 	// on workers (Spec 095). Optional - when nil, ListMCPTools and
 	// CallMCPTool refuse each request with gateway_unavailable.
 	MCPGateway runctx.MCPGateway
-	// SkillsDir is the skills directory of the default project, from which
+	// SkillsDir is the skills directory of the default namespace, from which
 	// FetchSkillFiles serves the skills of its steps on workers. Optional -
-	// when empty, FetchSkillFiles refuses each request of the project.
+	// when empty, FetchSkillFiles refuses each request of the namespace.
 	SkillsDir string
-	// Projects finds the stores of the runs of the projects other than the
-	// default project's own DAGs, which the fields above hold.
-	Projects ProjectSource
+	// Namespaces finds the stores of the runs of the namespaces other than the
+	// default namespace's own DAGs, which the fields above hold.
+	Namespaces NamespaceSource
 
-	// NodeInventory finds the project's inventory nodes for runs on workers.
+	// NodeInventory finds the namespace's inventory nodes for runs on workers.
 	// Optional - when nil, ResolveNodes and node secret refs return
 	// FailedPrecondition.
 	NodeInventory inventory.Store
@@ -464,7 +464,7 @@ func NewHandler(cfg HandlerConfig) *Handler {
 		dispatchPollMaxWait:       defaultDispatchPollMaxWait,
 		openAttempts:              make(map[string]dagrun.Attempt),
 		owner:                     cfg.Owner,
-		projects:                  cfg.Projects,
+		namespaces:                cfg.Namespaces,
 		workspaceBundleDir:        cfg.WorkspaceBundleDir,
 		workspaceBundleStore:      bundleStore,
 		dispatchTaskStore:         cfg.DispatchTaskStore,
@@ -492,7 +492,7 @@ func NewHandler(cfg HandlerConfig) *Handler {
 		staleLeaseThreshold:       cfg.StaleLeaseThreshold,
 		workerWaitTimeout:         cfg.WorkerWaitTimeout,
 		eventSourceInstance:       cfg.EventSourceInstance,
-		defaults: ProjectStores{
+		defaults: NamespaceStores{
 			DAGRunRepository:         cfg.DAGRunRepository,
 			LogDir:                   cfg.LogDir,
 			ArtifactDir:              cfg.ArtifactDir,
@@ -513,7 +513,7 @@ func NewHandler(cfg HandlerConfig) *Handler {
 }
 
 // eventContext returns ctx recording run events in the event store of the
-// project ctx addresses.
+// namespace ctx addresses.
 func (h *Handler) eventContext(ctx context.Context) context.Context {
 	return eventstore.WithContext(ctx, h.stores(ctx).EventService, eventstore.Source{
 		Service:  eventstore.SourceServiceCoordinator,
@@ -628,7 +628,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 			connectedAt: time.Now(),
 
 			connectionConsumers: h.workerConnectionConsumers(ctx, req.ConnectionConsumers, req.ConnectionTokens),
-			projects:            req.Projects,
+			namespaces:          req.Namespaces,
 		}
 		h.mu.Unlock()
 
@@ -642,7 +642,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 				task.AgentRun = true
 				task.McpGateway = true
 			}
-			return &coordinatorv1.PollResponse{Task: task, Projects: true}, nil
+			return &coordinatorv1.PollResponse{Task: task, Namespaces: true}, nil
 		case <-ctx.Done():
 			h.mu.Lock()
 			delete(h.waitingPollers, req.PollerId)
@@ -688,7 +688,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 			ClaimTimeout: h.staleLeaseThreshold,
 
 			ConnectionConsumers: consumers,
-			Projects:            req.Projects,
+			Namespaces:          req.Namespaces,
 		})
 		if err != nil {
 			return nil, status.Error(codes.Internal, "failed to claim task: "+err.Error())
@@ -725,7 +725,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 			}
 			task.AgentRun = true
 			task.McpGateway = true
-			return &coordinatorv1.PollResponse{Task: task, Projects: true}, nil
+			return &coordinatorv1.PollResponse{Task: task, Namespaces: true}, nil
 		}
 
 		woke, err := h.waitForDispatchPollRetry(ctx, req.PollerId, observedGeneration, pollWait)
@@ -747,7 +747,7 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 	if req.Task == nil {
 		return nil, status.Error(codes.InvalidArgument, "task is required")
 	}
-	ctx, err := h.inProjectOf(ctx, req.Task.GetProject())
+	ctx, err := h.inNamespaceOf(ctx, req.Task.GetNamespace())
 	if err != nil {
 		return nil, err
 	}
@@ -856,7 +856,7 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 	}
 	if shortfall != nil && req.Task.BoundNode != "" {
 		if errors.Is(shortfall, errNoConnectionWorkers) || errors.Is(shortfall, errNoAgentRunWorkers) ||
-			errors.Is(shortfall, errNoProjectWorkers) {
+			errors.Is(shortfall, errNoNamespaceWorkers) {
 			return nil, status.Errorf(codes.FailedPrecondition, "worker node %q: %v", req.Task.BoundNode, shortfall)
 		}
 		return nil, status.Errorf(codes.FailedPrecondition, "worker node %q is offline", req.Task.BoundNode)
@@ -1871,7 +1871,7 @@ func (h *Handler) dispatchToWaitingPoller(ctx context.Context, task *coordinator
 		if !needs.metByPoller(worker) {
 			continue
 		}
-		if !worker.projects && convert.ProtoToProjectScope(task.GetProject()) != (dispatch.ProjectScope{}) {
+		if !worker.namespaces && convert.ProtoToNamespaceScope(task.GetNamespace()) != (dispatch.NamespaceScope{}) {
 			continue
 		}
 		matched = true
@@ -1979,7 +1979,7 @@ func (h *Handler) markPreparedAttemptDispatchFailed(ctx context.Context, task *c
 // none carries the task's selector or target, errNoConnectionWorkers when
 // none of those runs every connection consumer that needs reports the task
 // uses, errNoAgentRunWorkers when agent.run is the only consumer they lack,
-// errNoProjectWorkers when none of those runs another project's task
+// errNoNamespaceWorkers when none of those runs another namespace's task
 // and the task is one, nil when one can take it. needs is called only once
 // the first two pass, so a dispatch they refuse loads no definition.
 func workerShortfall(healthyWorkers []dispatch.WorkerHeartbeatRecord, task *coordinatorv1.Task, needs func() taskNeeds) error {
@@ -1993,8 +1993,8 @@ func workerShortfall(healthyWorkers []dispatch.WorkerHeartbeatRecord, task *coor
 	if !anyWorkerMatches(healthyWorkers, task.WorkerSelector, task.TargetWorkerId, connections) {
 		return connectionShortfall(healthyWorkers, task.WorkerSelector, task.TargetWorkerId, connections.connectionConsumers)
 	}
-	if convert.ProtoToProjectScope(task.GetProject()) != (dispatch.ProjectScope{}) {
-		return projectWorkerShortfall(healthyWorkers, task, connections)
+	if convert.ProtoToNamespaceScope(task.GetNamespace()) != (dispatch.NamespaceScope{}) {
+		return namespaceWorkerShortfall(healthyWorkers, task, connections)
 	}
 	return nil
 }
@@ -2053,8 +2053,8 @@ func (h *Handler) markPreparedAttemptHeld(ctx context.Context, task *coordinator
 	}
 	var conditions []ir.DAGRunCondition
 	switch {
-	case errors.Is(shortfall, errNoProjectWorkers):
-		conditions = ir.NoProjectWorkerConditions(now)
+	case errors.Is(shortfall, errNoNamespaceWorkers):
+		conditions = ir.NoNamespaceWorkerConditions(now)
 	case errors.Is(shortfall, errNoConnectionWorkers):
 		conditions = ir.NoConnectionWorkerConditions(now)
 	case errors.Is(shortfall, errNoAgentRunWorkers):
@@ -2103,9 +2103,9 @@ func (h *Handler) failHeldDispatch(ctx context.Context, task *dispatch.DispatchT
 	if task == nil {
 		return
 	}
-	ctx, err := h.inProject(ctx, task.Project)
+	ctx, err := h.inNamespace(ctx, task.Namespace)
 	if err != nil {
-		logger.Warn(ctx, "Failed to open the project of a held dispatch past its wait",
+		logger.Warn(ctx, "Failed to open the namespace of a held dispatch past its wait",
 			tag.RunID(task.DAGRunID), tag.Error(err))
 		return
 	}
@@ -2183,9 +2183,9 @@ func (h *Handler) dropOrphanedDispatches(ctx context.Context, now time.Time) {
 // longer waits for the attempt the task starts. A run that cannot be read
 // keeps its task, so the next pass checks it again.
 func (h *Handler) dispatchOrphaned(ctx context.Context, task *dispatch.DispatchTask) bool {
-	ctx, err := h.inProject(ctx, task.Project)
+	ctx, err := h.inNamespace(ctx, task.Namespace)
 	if err != nil {
-		logger.Warn(ctx, "Failed to open the project of a long-pending dispatch",
+		logger.Warn(ctx, "Failed to open the namespace of a long-pending dispatch",
 			tag.RunID(task.DAGRunID), tag.Error(err))
 		return false
 	}
@@ -2213,7 +2213,7 @@ func (h *Handler) dispatchOrphaned(ctx context.Context, task *dispatch.DispatchT
 // ends it, since no claim of it remains. A run that cannot be read for
 // another reason does not count as moved on.
 func (h *Handler) claimedAttemptMovedOn(ctx context.Context, task *coordinatorv1.Task, held bool) bool {
-	ctx, err := h.inProjectOf(ctx, task.GetProject())
+	ctx, err := h.inNamespaceOf(ctx, task.GetNamespace())
 	if err != nil {
 		return false
 	}
@@ -2272,22 +2272,22 @@ func (h *Handler) writeHeldAttemptStatus(ctx context.Context, dagRunID string, a
 
 // heldDispatchError is the run error for a held dispatch no worker took. A
 // run with an agent.run step whose matching workers lack only agent.run gets
-// the error of Spec 091. A run outside the default project's own DAGs whose
-// matching workers all lack projects is told so.
+// the error of Spec 091. A run outside the default namespace's own DAGs whose
+// matching workers all lack namespaces is told so.
 // None names a worker, since the run's readers need not see the worker list.
 func (h *Handler) heldDispatchError(ctx context.Context, task *dispatch.DispatchTask) string {
-	if task.Project != (dispatch.ProjectScope{}) ||
+	if task.Namespace != (dispatch.NamespaceScope{}) ||
 		slices.ContainsFunc(task.ConnectionConsumers, spec.IsAgentRunConsumer) {
 		workers, err := h.listHealthyWorkers(ctx)
-		current := &coordinatorv1.Task{WorkerSelector: task.WorkerSelector, TargetWorkerId: task.TargetWorkerID, Project: convert.ProjectScopeToProto(task.Project)}
+		current := &coordinatorv1.Task{WorkerSelector: task.WorkerSelector, TargetWorkerId: task.TargetWorkerID, Namespace: convert.NamespaceScopeToProto(task.Namespace)}
 		needs := func() taskNeeds { return taskNeeds{connectionConsumers: task.ConnectionConsumers} }
 		if err == nil {
 			switch shortfall := workerShortfall(workers, current, needs); {
 			case errors.Is(shortfall, errNoAgentRunWorkers):
 				return errNoAgentRunWorkers.Error()
-			case errors.Is(shortfall, errNoProjectWorkers):
+			case errors.Is(shortfall, errNoNamespaceWorkers):
 				return heldDispatchFailure(task, h.workerWaitTimeout) +
-					"; the run needs a worker that supports projects, and the matching workers do not: upgrade them"
+					"; the run needs a worker that supports namespaces, and the matching workers do not: upgrade them"
 			}
 		}
 	}
@@ -2356,7 +2356,7 @@ func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersReq
 				PlaintextReason: hb.connection.plaintextReason,
 				Environment:     hb.environment,
 
-				DefaultProjectOnly: !hb.projects,
+				DefaultNamespaceOnly: !hb.namespaces,
 			}
 			if !h.addCertificate(workerInfo, hb.certificateID, hb.inviteID) {
 				continue
@@ -2368,7 +2368,7 @@ func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersReq
 			}
 			workers = append(workers, workerInfo)
 		}
-		return &coordinatorv1.GetWorkersResponse{Workers: workers, Projects: true}, nil
+		return &coordinatorv1.GetWorkersResponse{Workers: workers, Namespaces: true}, nil
 	}
 
 	records, err := h.workerHeartbeatStore.List(context.Background())
@@ -2393,7 +2393,7 @@ func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersReq
 			PlaintextReason: hb.PlaintextReason,
 			Environment:     convert.HostEnvironmentToProto(hb.Environment),
 
-			DefaultProjectOnly: !hb.Projects,
+			DefaultNamespaceOnly: !hb.Namespaces,
 		}
 		if !h.addCertificate(workerInfo, hb.CertificateID, hb.InviteID) {
 			continue
@@ -2408,7 +2408,7 @@ func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersReq
 		workers = append(workers, workerInfo)
 	}
 
-	return &coordinatorv1.GetWorkersResponse{Workers: workers, Projects: true}, nil
+	return &coordinatorv1.GetWorkersResponse{Workers: workers, Namespaces: true}, nil
 }
 
 // addCertificate sets, on the listed worker, the certificate certID it
@@ -2476,16 +2476,16 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 		connectionConsumers: h.workerConnectionConsumers(ctx, req.ConnectionConsumers, req.ConnectionTokens),
 		connection:          connection,
 		environment:         req.Environment,
-		projects:            req.Projects,
+		namespaces:          req.Namespaces,
 
 		host: req.Host,
 	}
 	var pass *certificatePass
 	h.mu.Lock()
-	// A worker is logged as getting only default-project tasks when it is
-	// first heard from, or stops saying it has projects.
+	// A worker is logged as getting only default-namespace tasks when it is
+	// first heard from, or stops saying it has namespaces.
 	prev := h.heartbeats[req.WorkerId]
-	newlyDefaultOnly := !req.Projects && (prev == nil || prev.projects)
+	newlyDefaultOnly := !req.Namespaces && (prev == nil || prev.namespaces)
 	if cert != nil {
 		info.certificateID = cert.Subject.CommonName
 		info.inviteID = certificateInviteID(cert)
@@ -2517,7 +2517,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 			Environment:         convert.ProtoToHostEnvironment(req.Environment),
 			CertificateID:       info.certificateID,
 			InviteID:            info.inviteID,
-			Projects:            req.Projects,
+			Namespaces:          req.Namespaces,
 		}); err != nil {
 			if pass != nil {
 				// The pass this heartbeat reserved did not happen, so the
@@ -2544,7 +2544,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 
 	return &coordinatorv1.HeartbeatResponse{
 		CancelledRuns: cancelledRuns,
-		Projects:      true,
+		Namespaces:    true,
 	}, nil
 }
 
@@ -2686,29 +2686,29 @@ func (h *Handler) ClaimAgentSessionCleanup(
 		return resp, err
 	}
 	if err != nil {
-		logger.Warn(ctx, "Failed to claim an agent session cleanup of the default project", tag.Error(err))
+		logger.Warn(ctx, "Failed to claim an agent session cleanup of the default namespace", tag.Error(err))
 	}
-	// Each project queues the cleanups of its own removed runs. A call
-	// checks the default project and one other, in turn for each worker, so
+	// Each namespace queues the cleanups of its own removed runs. A call
+	// checks the default namespace and one other, in turn for each worker, so
 	// an idle claim reads at most two queues and each worker checks every
-	// project within as many claims as there are projects.
-	scopes := h.projects.Projects()
+	// namespace within as many claims as there are namespaces.
+	scopes := h.namespaces.Namespaces()
 	if len(scopes) == 0 {
 		return &coordinatorv1.ClaimAgentSessionCleanupResponse{}, nil
 	}
 	scope := scopes[h.cleanupCursors.next(req.WorkerId, time.Now())%uint64(len(scopes))]
-	scoped, err := h.inProject(ctx, scope)
+	scoped, err := h.inNamespace(ctx, scope)
 	if err == nil {
 		if resp, err = h.claimAgentSessionCleanup(scoped, req.WorkerId); err == nil {
 			return resp, nil
 		}
 	}
-	logger.Warn(ctx, "Skipping the agent session cleanups of a project",
-		slog.String("project", scope.ID), tag.Error(err))
+	logger.Warn(ctx, "Skipping the agent session cleanups of a namespace",
+		slog.String("namespace", scope.ID), tag.Error(err))
 	return &coordinatorv1.ClaimAgentSessionCleanupResponse{}, nil
 }
 
-// claimAgentSessionCleanup reserves a cleanup that the project ctx
+// claimAgentSessionCleanup reserves a cleanup that the namespace ctx
 // addresses queued for workerID.
 func (h *Handler) claimAgentSessionCleanup(
 	ctx context.Context,
@@ -2746,7 +2746,7 @@ func (h *Handler) claimAgentSessionCleanup(
 		OwnerCoordinatorId:   h.owner.ID,
 		OwnerCoordinatorHost: h.owner.Host,
 		OwnerCoordinatorPort: int32(h.owner.Port), //nolint:gosec // Configured network ports fit in int32.
-		Project:              convert.ProjectScopeToProto(scopeOf(ctx)),
+		Namespace:            convert.NamespaceScopeToProto(scopeOf(ctx)),
 	}, nil
 }
 
@@ -2758,7 +2758,7 @@ func (h *Handler) CompleteAgentSessionCleanup(
 	if req.WorkerId == "" || req.JobId == "" || req.ClaimToken == "" {
 		return nil, status.Error(codes.InvalidArgument, "worker_id, job_id, and claim_token are required")
 	}
-	ctx, err := h.inProjectOf(ctx, req.GetProject())
+	ctx, err := h.inNamespaceOf(ctx, req.GetNamespace())
 	if err != nil {
 		return nil, err
 	}
@@ -2793,7 +2793,7 @@ func (h *Handler) RunHeartbeat(ctx context.Context, req *coordinatorv1.RunHeartb
 		}
 		taskCtx, err := h.runningTaskContext(ctx, task)
 		if err != nil {
-			logger.Warn(ctx, "Skipping run heartbeat for a project this coordinator cannot open",
+			logger.Warn(ctx, "Skipping run heartbeat for a namespace this coordinator cannot open",
 				tag.AttemptKey(task.AttemptKey), tag.Error(err))
 			continue
 		}
@@ -2838,7 +2838,7 @@ func (h *Handler) refreshRunningTaskLease(
 		}
 		if status.Code(err) == codes.PermissionDenied {
 			// None of the task's calls can reach its run, so the worker stops it.
-			return cancelReasonOtherProject, nil
+			return cancelReasonOtherNamespace, nil
 		}
 		return "", err
 	}
@@ -3047,7 +3047,7 @@ func (h *Handler) listHealthyWorkers(ctx context.Context) ([]dispatch.WorkerHear
 				LastHeartbeatAt: hb.lastHeartbeatAt.UnixMilli(),
 
 				ConnectionConsumers: hb.connectionConsumers,
-				Projects:            hb.projects,
+				Namespaces:          hb.namespaces,
 			})
 		}
 		h.mu.Unlock()
@@ -3266,7 +3266,7 @@ func (h *Handler) runCancelReason(ctx context.Context, task *coordinatorv1.Runni
 	}
 	ctx, err := h.runningTaskContext(ctx, task)
 	if err != nil {
-		logger.Warn(ctx, "Failed to open the project of a running task while checking cancellation",
+		logger.Warn(ctx, "Failed to open the namespace of a running task while checking cancellation",
 			tag.AttemptKey(task.AttemptKey), tag.Error(err))
 		return ""
 	}
@@ -3310,7 +3310,7 @@ func (h *Handler) runCancelReason(ctx context.Context, task *coordinatorv1.Runni
 
 // ReportStatus receives status updates from workers and persists them.
 func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportStatusRequest) (*coordinatorv1.ReportStatusResponse, error) {
-	ctx, err := h.inProjectOf(h.eventContext(ctx), req.GetProject())
+	ctx, err := h.inNamespaceOf(h.eventContext(ctx), req.GetNamespace())
 	if err != nil {
 		return nil, err
 	}
@@ -3445,6 +3445,8 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	if dagRunStatus.A2AContextID == "" {
 		dagRunStatus.A2AContextID = latestStatus.A2AContextID
 	}
+	// The authenticated context key belongs to admission, not the worker report.
+	dagRunStatus.A2AContextKey = latestStatus.A2AContextKey
 	if dagRunStatus.TriggerSubject == nil {
 		dagRunStatus.TriggerSubject = latestStatus.TriggerSubject
 	}
@@ -4123,7 +4125,7 @@ func (h *Handler) StreamArtifacts(stream coordinatorv1.CoordinatorService_Stream
 // GetDAGRunStatus retrieves the status of a DAG run.
 // Parent DAGs use this to poll remote sub-DAG status through the coordinator.
 func (h *Handler) GetDAGRunStatus(ctx context.Context, req *coordinatorv1.GetDAGRunStatusRequest) (*coordinatorv1.GetDAGRunStatusResponse, error) {
-	ctx, err := h.inProjectOf(ctx, req.GetProject())
+	ctx, err := h.inNamespaceOf(ctx, req.GetNamespace())
 	if err != nil {
 		return nil, err
 	}
@@ -4186,7 +4188,7 @@ func (h *Handler) GetDAGRunStatus(ctx context.Context, req *coordinatorv1.GetDAG
 // GetDAG retrieves the raw specification of a DAG by name.
 // Workers use this to obtain DAG definitions that may not be available locally.
 func (h *Handler) GetDAG(ctx context.Context, req *coordinatorv1.GetDAGRequest) (*coordinatorv1.GetDAGResponse, error) {
-	ctx, err := h.inProjectOf(ctx, req.GetProject())
+	ctx, err := h.inNamespaceOf(ctx, req.GetNamespace())
 	if err != nil {
 		return nil, err
 	}
@@ -4444,9 +4446,9 @@ func (h *Handler) reconcileLease(ctx context.Context, lease dispatch.DAGRunLease
 		)
 		return
 	}
-	ctx, err := h.inProject(ctx, lease.Project)
+	ctx, err := h.inNamespace(ctx, lease.Namespace)
 	if err != nil {
-		logger.Warn(ctx, "Skipping distributed lease reconciliation for a project this coordinator cannot open",
+		logger.Warn(ctx, "Skipping distributed lease reconciliation for a namespace this coordinator cannot open",
 			tag.RunID(lease.DAGRun.ID), tag.AttemptKey(lease.AttemptKey), tag.Error(err))
 		return
 	}
@@ -4680,9 +4682,9 @@ func (h *Handler) reconcileActiveRuns(ctx context.Context, now time.Time) {
 		if record.AttemptKey == "" {
 			continue
 		}
-		ctx, err := h.inProject(ctx, record.Project)
+		ctx, err := h.inNamespace(ctx, record.Namespace)
 		if err != nil {
-			logger.Warn(ctx, "Skipping active distributed run of a project this coordinator cannot open",
+			logger.Warn(ctx, "Skipping active distributed run of a namespace this coordinator cannot open",
 				tag.RunID(record.DAGRun.ID), tag.AttemptKey(record.AttemptKey), tag.Error(err))
 			continue
 		}
@@ -5107,7 +5109,7 @@ func (h *Handler) markWorkerTasksFailed(ctx context.Context, info *heartbeatInfo
 // RequestCancel handles requests to cancel a DAG run.
 // Parent workers use this for sub-DAG cancellation through the coordinator.
 func (h *Handler) RequestCancel(ctx context.Context, req *coordinatorv1.RequestCancelRequest) (*coordinatorv1.RequestCancelResponse, error) {
-	ctx, err := h.inProjectOf(ctx, req.GetProject())
+	ctx, err := h.inNamespaceOf(ctx, req.GetNamespace())
 	if err != nil {
 		return nil, err
 	}

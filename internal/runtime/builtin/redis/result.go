@@ -4,12 +4,15 @@
 package redis
 
 import (
+	"bytes"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	goredis "github.com/redis/go-redis/v9"
 )
@@ -37,6 +40,10 @@ func NewResultWriter(w io.Writer, format, nullValue string) *ResultWriter {
 
 // Write writes a result value to the output.
 func (rw *ResultWriter) Write(value any) error {
+	if rw.format == "csv" {
+		return rw.writeCSV(value)
+	}
+
 	normalized := rw.normalize(value)
 
 	switch rw.format {
@@ -46,8 +53,6 @@ func (rw *ResultWriter) Write(value any) error {
 		return rw.writeJSONL(normalized)
 	case "raw":
 		return rw.writeRaw(normalized)
-	case "csv":
-		return rw.writeCSV(normalized)
 	default:
 		return rw.writeJSON(normalized)
 	}
@@ -55,10 +60,15 @@ func (rw *ResultWriter) Write(value any) error {
 
 // writeJSON writes the value as formatted JSON.
 func (rw *ResultWriter) writeJSON(value any) error {
-	data, err := json.MarshalIndent(value, "", "  ")
+	data, err := jsonutil.MarshalUnescaped(value)
 	if err != nil {
 		return fmt.Errorf("failed to marshal json: %w", err)
 	}
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, data, "", "  "); err != nil {
+		return fmt.Errorf("failed to marshal json: %w", err)
+	}
+	data = indented.Bytes()
 	_, err = rw.w.Write(data)
 	if err != nil {
 		return err
@@ -85,6 +95,13 @@ func (rw *ResultWriter) writeJSONL(value any) error {
 			}
 		}
 		return nil
+	case []map[string]any:
+		for _, item := range v {
+			if err := rw.writeSingleJSONL(item); err != nil {
+				return err
+			}
+		}
+		return nil
 	case map[string]string:
 		// For hash results, write each field-value pair
 		for k, val := range v {
@@ -100,7 +117,7 @@ func (rw *ResultWriter) writeJSONL(value any) error {
 
 // writeSingleJSONL writes a single value as a JSON line.
 func (rw *ResultWriter) writeSingleJSONL(value any) error {
-	data, err := json.Marshal(value)
+	data, err := jsonutil.MarshalUnescaped(value)
 	if err != nil {
 		return fmt.Errorf("failed to marshal jsonl: %w", err)
 	}
@@ -142,6 +159,25 @@ func (rw *ResultWriter) writeRaw(value any) error {
 			}
 		}
 		return nil
+	case []map[string]any:
+		for _, item := range v {
+			if err := rw.writeRaw(item); err != nil {
+				return err
+			}
+		}
+		return nil
+	case map[string]any:
+		if member, hasMember := v["member"]; hasMember && len(v) == 2 {
+			if score, ok := v["score"].(float64); ok {
+				text := rw.formatValue(member)
+				if strings.ContainsAny(text, "\r\n") {
+					text = strconv.Quote(text)
+				}
+				_, err := fmt.Fprintf(rw.w, "%s %s\n", text, rw.formatValue(score))
+				return err
+			}
+		}
+		return rw.writeSingleJSONL(v)
 	case map[string]string:
 		for k, val := range v {
 			if _, err := fmt.Fprintf(rw.w, "%s: %s\n", k, val); err != nil {
@@ -149,6 +185,9 @@ func (rw *ResultWriter) writeRaw(value any) error {
 			}
 		}
 		return nil
+	case float64:
+		_, err := fmt.Fprintln(rw.w, rw.formatValue(v))
+		return err
 	default:
 		_, err := fmt.Fprintf(rw.w, "%v\n", v)
 		return err
@@ -183,7 +222,7 @@ func (rw *ResultWriter) writeCSV(value any) error {
 		for _, z := range v {
 			if err := rw.csvWriter.Write([]string{
 				rw.formatValue(z.Member),
-				fmt.Sprintf("%g", z.Score),
+				rw.formatValue(z.Score),
 			}); err != nil {
 				return err
 			}
@@ -257,7 +296,8 @@ func (rw *ResultWriter) normalize(value any) any {
 	}
 }
 
-// formatValue formats a value as a string for CSV output.
+// formatValue formats a value as a string for CSV and raw output. Floats such
+// as sorted-set scores print in plain decimal form.
 func (rw *ResultWriter) formatValue(v any) string {
 	if v == nil {
 		return rw.nullValue
@@ -267,6 +307,8 @@ func (rw *ResultWriter) formatValue(v any) string {
 		return val
 	case []byte:
 		return string(val)
+	case float64:
+		return strconv.FormatFloat(val, 'f', -1, 64)
 	case fmt.Stringer:
 		return val.String()
 	default:

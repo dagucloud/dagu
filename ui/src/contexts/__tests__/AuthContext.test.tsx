@@ -5,7 +5,7 @@ import { waitFor } from '@testing-library/react';
 import { renderHook } from '@/test/renderHook';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ProjectState, UserRole } from '@/api/v1/schema';
+import { NamespaceState, UserRole } from '@/api/v1/schema';
 import {
   AuthProvider,
   TOKEN_KEY,
@@ -20,7 +20,10 @@ import {
   useCanWriteGitSync,
 } from '../AuthContext';
 import { type Config, ConfigContext } from '../ConfigContext';
-import { ProjectContext, type ProjectContextValue } from '../ProjectContext';
+import {
+  NamespaceContext,
+  type NamespaceContextValue,
+} from '../NamespaceContext';
 
 function renderExecuteChecks(runDags: boolean) {
   const config = {
@@ -78,8 +81,8 @@ describe('execute permission hooks', () => {
   );
 });
 
-// Nodes and webhooks are kept per project, so the server checks the role in
-// the project, which a grant may raise above the server-wide one.
+// Nodes and webhooks are kept per namespace, so the server checks the role in
+// the namespace, which a grant may raise above the server-wide one.
 describe('write permission hooks', () => {
   afterEach(() => {
     localStorage.clear();
@@ -134,8 +137,8 @@ describe('write permission hooks', () => {
     }
   );
 
-  // Outside a project the server-wide role decides, and /auth/me leaves the
-  // role out for a user whose only roles are project grants.
+  // Outside a namespace the server-wide role decides, and /auth/me leaves the
+  // role out for a user whose only roles are namespace grants.
   it.each([
     { role: UserRole.developer, expected: true },
     { role: undefined, expected: false },
@@ -182,16 +185,16 @@ describe('write permission hooks', () => {
   );
 });
 
-describe('project-scoped permission hooks', () => {
+describe('namespace-scoped permission hooks', () => {
   afterEach(() => {
     localStorage.clear();
     vi.unstubAllGlobals();
   });
 
-  /** Renders hooks for a user whose role in the selected project, ops, is projectRole. */
-  function renderInProject<T>(
+  /** Renders hooks for a user whose role in the selected namespace, ops, is namespaceRole. */
+  function renderInNamespace<T>(
     user: Record<string, unknown>,
-    projectRole: UserRole,
+    namespaceRole: UserRole,
     hooks: () => T
   ) {
     localStorage.setItem(TOKEN_KEY, 'token');
@@ -209,27 +212,27 @@ describe('project-scoped permission hooks', () => {
       setupRequired: false,
       permissions: { writeDags: true, runDags: true },
     } as unknown as Config;
-    const projects: ProjectContextValue = {
-      projects: [
+    const namespaces: NamespaceContextValue = {
+      namespaces: [
         {
           name: 'ops',
           displayName: 'ops',
           createdAt: '2026-01-01T00:00:00Z',
-          state: ProjectState.active,
-          role: projectRole,
+          state: NamespaceState.active,
+          role: namespaceRole,
         },
       ],
       loaded: true,
       error: null,
-      project: 'ops',
-      selectProject: vi.fn(),
+      namespace: 'ops',
+      selectNamespace: vi.fn(),
       refresh: vi.fn(),
     };
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <ConfigContext.Provider value={config}>
-        <ProjectContext.Provider value={projects}>
+        <NamespaceContext.Provider value={namespaces}>
           <AuthProvider>{children}</AuthProvider>
-        </ProjectContext.Provider>
+        </NamespaceContext.Provider>
       </ConfigContext.Provider>
     );
     return renderHook(() => ({ user: useAuth().user, ...hooks() }), {
@@ -237,8 +240,8 @@ describe('project-scoped permission hooks', () => {
     });
   }
 
-  it('read the role in the selected project', async () => {
-    const { result } = renderInProject(
+  it('read the role in the selected namespace', async () => {
+    const { result } = renderInNamespace(
       { id: 'user-1', username: 'v', role: UserRole.viewer },
       UserRole.developer,
       () => ({ webhooks: useCanManageWebhooks(), nodes: useCanTestNodes() })
@@ -250,16 +253,16 @@ describe('project-scoped permission hooks', () => {
   });
 
   // A user without a server-wide role has only grants: the selected
-  // project's role decides git sync, as the server checks it.
+  // namespace's role decides git sync, as the server checks it.
   it.each([
-    { projectRole: UserRole.developer, write: true },
-    { projectRole: UserRole.viewer, write: false },
+    { namespaceRole: UserRole.developer, write: true },
+    { namespaceRole: UserRole.viewer, write: false },
   ])(
-    'let a $projectRole grant read git sync, and pull and push: $write',
-    async ({ projectRole, write }) => {
-      const { result } = renderInProject(
+    'let a $namespaceRole grant read git sync, and pull and push: $write',
+    async ({ namespaceRole, write }) => {
+      const { result } = renderInNamespace(
         { id: 'user-1', username: 'grantee' },
-        projectRole,
+        namespaceRole,
         () => ({
           read: useCanAccessGitSync(),
           write: useCanWriteGitSync(),
@@ -272,17 +275,17 @@ describe('project-scoped permission hooks', () => {
     }
   );
 
-  // A manager of a project manages the API keys limited to the projects
+  // A manager of a namespace manages the API keys limited to the namespaces
   // they manage, as the server allows.
   it.each([
-    { projectRole: UserRole.manager, manage: true },
-    { projectRole: UserRole.developer, manage: false },
+    { namespaceRole: UserRole.manager, manage: true },
+    { namespaceRole: UserRole.developer, manage: false },
   ])(
-    'let a $projectRole grant manage API keys: $manage',
-    async ({ projectRole, manage }) => {
-      const { result } = renderInProject(
+    'let a $namespaceRole grant manage API keys: $manage',
+    async ({ namespaceRole, manage }) => {
+      const { result } = renderInNamespace(
         { id: 'user-1', username: 'grantee' },
-        projectRole,
+        namespaceRole,
         () => ({ manage: useCanManageAPIKeys() })
       );
 
@@ -291,16 +294,16 @@ describe('project-scoped permission hooks', () => {
     }
   );
 
-  // Saved views belong to the project, so its developers change them.
+  // Saved views belong to the namespace, so its developers change them.
   it.each([
-    { projectRole: UserRole.developer, manage: true },
-    { projectRole: UserRole.operator, manage: false },
+    { namespaceRole: UserRole.developer, manage: true },
+    { namespaceRole: UserRole.operator, manage: false },
   ])(
-    'let a $projectRole grant manage saved views: $manage',
-    async ({ projectRole, manage }) => {
-      const { result } = renderInProject(
+    'let a $namespaceRole grant manage saved views: $manage',
+    async ({ namespaceRole, manage }) => {
+      const { result } = renderInNamespace(
         { id: 'user-1', username: 'grantee' },
-        projectRole,
+        namespaceRole,
         () => ({ manage: useCanManageViews() })
       );
 

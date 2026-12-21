@@ -21,9 +21,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/google"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 )
@@ -34,20 +34,20 @@ const (
 	testConnectionAccessToken  = "access-token-value"
 )
 
-// The connection targets show a project's connections to its viewers,
+// The connection targets show a namespace's connections to its viewers,
 // tools from the saved catalog only to developers, and no secret to
-// anyone. A user without the project sees none of it.
+// anyone. A user without the namespace sees none of it.
 func TestReadConnections(t *testing.T) {
 	svc, store, opsID := newConnectionReadFixture(t)
 	opsRole := func(role auth.Role) context.Context {
 		return auth.WithUser(context.Background(), &auth.User{
 			ID: "cloud:" + string(role), Username: string(role), Role: auth.RoleNone, AuthProvider: auth.AuthProviderCloud,
-			ProjectGrants: []auth.ProjectGrant{{ProjectID: opsID, Role: role}},
+			NamespaceGrants: []auth.NamespaceGrant{{NamespaceID: opsID, Role: role}},
 		})
 	}
 	viewer, developer := opsRole(auth.RoleViewer), opsRole(auth.RoleDeveloper)
 
-	conn, err := store.Get(t.Context(), connection.Key{Project: "ops", Name: "work"})
+	conn, err := store.Get(t.Context(), connection.Key{Namespace: "ops", Name: "work"})
 	require.NoError(t, err)
 	_, err = store.UpdateTokenState(t.Context(), conn, func(st *connection.TokenState) error {
 		st.Status = connection.TokenStatusConnected
@@ -65,21 +65,21 @@ func TestReadConnections(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	failed, listed := readConnectionTarget(t, viewer, svc, map[string]any{"target": readTargetConnections, "project": "ops", "query": "perPage=10"})
+	failed, listed := readConnectionTarget(t, viewer, svc, map[string]any{"target": readTargetConnections, "namespace": "ops", "query": "perPage=10"})
 	require.False(t, failed, listed)
 	items := listed["data"].(map[string]any)["items"].([]any)
 	require.Len(t, items, 1)
 	assert.EqualValues(t, 1, listed["data"].(map[string]any)["pagination"].(map[string]any)["totalRecords"])
 	item := items[0].(map[string]any)
 	assert.Equal(t, "work", item["name"])
-	assert.Equal(t, "ops", item["project"])
+	assert.Equal(t, "ops", item["namespace"])
 	assert.Equal(t, "google", item["provider"])
 	assert.Equal(t, "connected", item["status"])
 	assert.Equal(t, "ops@example.com", item["account"])
 	assert.Equal(t, []any{}, item["boundHosts"])
 	assert.NotContains(t, item, "tools")
 
-	failed, developerRead := readConnectionTarget(t, developer, svc, map[string]any{"target": readTargetConnection, "project": "ops", "name": "work"})
+	failed, developerRead := readConnectionTarget(t, developer, svc, map[string]any{"target": readTargetConnection, "namespace": "ops", "name": "work"})
 	require.False(t, failed, developerRead)
 	data := developerRead["data"].(map[string]any)
 	servers := data["tools"].([]any)
@@ -88,7 +88,7 @@ func TestReadConnections(t *testing.T) {
 	assert.Equal(t, "gmail", gmail["server"])
 	assert.Equal(t, "search_threads", gmail["tools"].([]any)[0].(map[string]any)["name"])
 
-	failed, read := readConnectionTarget(t, viewer, svc, map[string]any{"target": readTargetConnection, "project": "ops", "name": "work"})
+	failed, read := readConnectionTarget(t, viewer, svc, map[string]any{"target": readTargetConnection, "namespace": "ops", "name": "work"})
 	require.False(t, failed, read)
 	data = read["data"].(map[string]any)
 	assert.NotContains(t, data, "tools")
@@ -105,10 +105,10 @@ func TestReadConnections(t *testing.T) {
 	outsider := auth.WithUser(context.Background(), &auth.User{
 		ID: "cloud:outsider", Username: "outsider", Role: auth.RoleNone, AuthProvider: auth.AuthProviderCloud,
 	})
-	// A hidden project reads as not found, so it is not revealed.
+	// A hidden namespace reads as not found, so it is not revealed.
 	for _, args := range []map[string]any{
-		{"target": readTargetConnections, "project": "ops"},
-		{"target": readTargetConnection, "project": "ops", "name": "work"},
+		{"target": readTargetConnections, "namespace": "ops"},
+		{"target": readTargetConnection, "namespace": "ops", "name": "work"},
 	} {
 		failed, output := callReadTool(t, outsider, svc, args)
 		assert.True(t, failed)
@@ -171,9 +171,9 @@ func readConnectionTarget(t *testing.T, ctx context.Context, svc *Service, args 
 	return failed, decoded
 }
 
-// newConnectionReadFixture returns a service over an API of project ops
+// newConnectionReadFixture returns a service over an API of namespace ops
 // that holds the connection work, created on a Google app, and the ID of
-// project ops.
+// namespace ops.
 func newConnectionReadFixture(t *testing.T) (*Service, connection.Store, string) {
 	t.Helper()
 	dataDir := t.TempDir()
@@ -181,8 +181,8 @@ func newConnectionReadFixture(t *testing.T) (*Service, connection.Store, string)
 		Paths:              config.PathsConfig{DataDir: dataDir},
 		ConnectionsEnabled: true,
 	}
-	registry := projectregistry.New(dataDir)
-	ops, err := registry.Create(t.Context(), project.CreateInput{Name: "ops"})
+	registry := namespaceregistry.New(dataDir)
+	ops, err := registry.Create(t.Context(), namespace.CreateInput{Name: "ops"})
 	require.NoError(t, err)
 	stores := persisfile.NewServerStores(cfg)
 	store, err := stores.ConnectionStore()
@@ -200,11 +200,11 @@ func newConnectionReadFixture(t *testing.T) (*Service, connection.Store, string)
 		Providers: map[connection.Provider]connect.Provider{connection.ProviderGoogle: googleProvider},
 	})
 	require.NoError(t, err)
-	runs := runtime.NewManager(nil, nil, cfg, runtime.WithManagerProject("ops"))
+	runs := runtime.NewManager(nil, nil, cfg, runtime.WithManagerNamespace("ops"))
 	var api *frontendapi.API
-	serve := func(project.Project) (*frontendapi.API, bool) { return api, true }
+	serve := func(namespace.Namespace) (*frontendapi.API, bool) { return api, true }
 	api = frontendapi.New(nil, nil, nil, nil, runs, cfg, nil, nil, prometheus.NewRegistry(), nil,
-		frontendapi.WithConnections(store, engine, catalog, nil), frontendapi.WithProjectAPIs(registry, serve, nil, nil))
+		frontendapi.WithConnections(store, engine, catalog, nil), frontendapi.WithNamespaceAPIs(registry, serve, nil, nil))
 
 	admin := auth.WithUser(context.Background(), &auth.User{
 		ID: "cloud:admin", Username: "admin", Role: auth.RoleAdmin, AuthProvider: auth.AuthProviderCloud,

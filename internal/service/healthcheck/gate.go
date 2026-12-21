@@ -26,14 +26,14 @@ const (
 	gateReadTimeout = 10 * time.Second
 	gateStopTimeout = 5 * time.Second
 	// gateRefusal is the message of a request the gate refuses.
-	gateRefusal = "Dagu is migrating state to projects; retry later"
+	gateRefusal = "Dagu is migrating state to namespaces; retry later"
 	// admissionClosed is the admission that the health body reports with
 	// WithAdmission.
 	admissionClosed = "closed"
 )
 
 // MigrationGate answers HTTP requests while a process waits for, or runs,
-// the migration of state to projects. A health path gets 200 with the
+// the migration of state to namespaces. A health path gets 200 with the
 // migration's progress, so an orchestrator neither restarts the process nor
 // holds a rolling update; every other request gets 503.
 type MigrationGate struct {

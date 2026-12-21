@@ -19,12 +19,12 @@ export default defineMessages({
       '{variables} variables, {secrets} secrets',
     'Secret value hidden': 'Secret value hidden',
     'overrides {layers}': 'overrides {layers}',
-    'Project defaults are hidden from your role.':
-      'Project defaults are hidden from your role.',
+    'Namespace defaults are hidden from your role.':
+      'Namespace defaults are hidden from your role.',
     'Yes: the default profile of this workflow':
       'Yes: the default profile of this workflow',
-    'Yes: the default profile of the project':
-      'Yes: the default profile of the project',
+    'Yes: the default profile of the namespace':
+      'Yes: the default profile of the namespace',
     'No profile applies to this workflow':
       'No profile applies to this workflow',
   },
@@ -42,10 +42,10 @@ export default defineMessages({
       '{variables} 个变量，{secrets} 个密钥',
     'Secret value hidden': '密钥值已隐藏',
     'overrides {layers}': '覆盖 {layers}',
-    'Project defaults are hidden from your role.':
-      '项目默认值对您的角色不可见。',
+    'Namespace defaults are hidden from your role.':
+      '命名空间默认值对您的角色不可见。',
     'Yes: the default profile of this workflow': '是：此工作流的默认配置档案',
-    'Yes: the default profile of the project': '是：项目的默认配置档案',
+    'Yes: the default profile of the namespace': '是：命名空间的默认配置档案',
     'No profile applies to this workflow': '此工作流没有生效的配置档案',
   },
   ja: {
@@ -62,12 +62,12 @@ export default defineMessages({
       '変数 {variables} 件、シークレット {secrets} 件',
     'Secret value hidden': 'シークレットの値は非表示です',
     'overrides {layers}': '{layers} を上書き',
-    'Project defaults are hidden from your role.':
-      'プロジェクトの既定値はあなたのロールでは表示されません。',
+    'Namespace defaults are hidden from your role.':
+      '名前空間の既定値はあなたのロールでは表示されません。',
     'Yes: the default profile of this workflow':
       'はい：このワークフローの既定プロファイル',
-    'Yes: the default profile of the project':
-      'はい：プロジェクトの既定プロファイル',
+    'Yes: the default profile of the namespace':
+      'はい：名前空間の既定プロファイル',
     'No profile applies to this workflow':
       'このワークフローに適用されるプロファイルはありません',
   },
@@ -85,12 +85,12 @@ export default defineMessages({
       '{variables} Variablen, {secrets} Geheimnisse',
     'Secret value hidden': 'Geheimer Wert verborgen',
     'overrides {layers}': 'überschreibt {layers}',
-    'Project defaults are hidden from your role.':
-      'Die Projektvorgaben sind für Ihre Rolle nicht sichtbar.',
+    'Namespace defaults are hidden from your role.':
+      'Die Namespace-Vorgaben sind für Ihre Rolle nicht sichtbar.',
     'Yes: the default profile of this workflow':
       'Ja: das Standardprofil dieses Ablaufs',
-    'Yes: the default profile of the project':
-      'Ja: das Standardprofil des Projekts',
+    'Yes: the default profile of the namespace':
+      'Ja: das Standardprofil des Namespaces',
     'No profile applies to this workflow': 'Für diesen Ablauf gilt kein Profil',
   },
   fr: {
@@ -107,12 +107,12 @@ export default defineMessages({
       'Variables\u00a0: {variables}, secrets\u00a0: {secrets}',
     'Secret value hidden': 'Valeur secrète masquée',
     'overrides {layers}': 'remplace {layers}',
-    'Project defaults are hidden from your role.':
-      'Les valeurs par défaut du projet ne sont pas visibles pour votre rôle.',
+    'Namespace defaults are hidden from your role.':
+      'Les valeurs par défaut de l’espace de noms ne sont pas visibles pour votre rôle.',
     'Yes: the default profile of this workflow':
       'Oui\u00a0: le profil par défaut de ce workflow',
-    'Yes: the default profile of the project':
-      'Oui\u00a0: le profil par défaut du projet',
+    'Yes: the default profile of the namespace':
+      'Oui\u00a0: le profil par défaut de l’espace de noms',
     'No profile applies to this workflow':
       'Aucun profil ne s’applique à ce workflow',
   },

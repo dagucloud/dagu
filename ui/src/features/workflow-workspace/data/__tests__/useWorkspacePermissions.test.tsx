@@ -85,9 +85,9 @@ describe('useWorkspacePermissions', () => {
     }
   );
 
-  // The server lets the operator role in the project start, stop, and retry
+  // The server lets the operator role in the namespace start, stop, and retry
   // the runs of the workflow; the server setting alone does not.
-  it('runs the workflow with the execute role in the project', async () => {
+  it('runs the workflow with the execute role in the namespace', async () => {
     h.gates.canExecute = true;
     const view = renderWorkspace(() => useWorkspacePermissions());
     await waitFor(() => expect(view.result.current?.value).toBeDefined());

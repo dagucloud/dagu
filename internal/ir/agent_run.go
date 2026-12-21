@@ -33,6 +33,8 @@ type AgentRun struct {
 	Model string `json:"model,omitempty"`
 	// Effort is the effort level of the step. It is empty when no key sets it.
 	Effort string `json:"effort,omitempty"`
+	// Session is the ACP session to continue, or empty to start a new one.
+	Session string `json:"session,omitempty"`
 	// Prompt is the prompt template. A value reference in it resolves when the
 	// step runs.
 	Prompt string `json:"prompt,omitempty"`

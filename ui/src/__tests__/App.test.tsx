@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Config } from '@/contexts/ConfigContext';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { ProjectState, UserRole } from '@/api/v1/schema';
-import { ProjectSelector } from '@/components/project/ProjectSelector';
+import { NamespaceState, UserRole } from '@/api/v1/schema';
+import { NamespaceSelector } from '@/components/namespace/NamespaceSelector';
 import App from '../App';
 import { useLicense } from '@/hooks/useLicense';
 import { useWorkflowOverlay } from '@/features/peek/WorkflowOverlay';
@@ -61,7 +61,7 @@ vi.mock('../layouts/Layout', () => ({
     const overlay = useWorkflowOverlay();
     return (
       <main>
-        <ProjectSelector />
+        <NamespaceSelector />
         <output aria-label="Current license">
           {license.valid ? license.plan : 'unavailable'}
         </output>
@@ -276,7 +276,7 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   clientGetMock.mockReset();
-  clientGetMock.mockResolvedValue({ data: { projects: [] } });
+  clientGetMock.mockResolvedValue({ data: { namespaces: [] } });
   useQueryMock.mockReset();
   useQueryMock.mockImplementation((_path, _params, options) => ({
     data: options?.fallbackData,
@@ -294,15 +294,15 @@ beforeEach(() => {
   );
 });
 
-it('loads the project picker on the first external login return', async () => {
+it('loads the namespace picker on the first external login return', async () => {
   clientGetMock.mockResolvedValue({
     response: { status: 200 },
     data: {
-      projects: ['default', 'ops'].map((name) => ({
+      namespaces: ['default', 'ops'].map((name) => ({
         name,
         displayName: name,
         createdAt: '2026-01-01T00:00:00Z',
-        state: ProjectState.active,
+        state: NamespaceState.active,
         role: UserRole.admin,
       })),
     },
@@ -329,7 +329,7 @@ it('loads the project picker on the first external login return', async () => {
     />
   );
 
-  const picker = await screen.findByRole('combobox', { name: 'Project' });
+  const picker = await screen.findByRole('combobox', { name: 'Namespace' });
   await userEvent.click(picker);
   expect(screen.getByRole('option', { name: 'ops' })).toBeVisible();
   expect(window.location.hash).toBe('');
@@ -446,6 +446,19 @@ describe('legacy Wiki routing', () => {
       expect(window.location.pathname).toBe('/wiki/runbooks/deploy');
       expect(window.location.search).toBe('?workspace=ops');
       expect(window.location.hash).toBe('#rollback');
+    });
+  });
+});
+
+// Releases with projects served the namespaces pages under /projects.
+describe('legacy namespaces routing', () => {
+  it('keeps the path, query, and hash when redirecting from projects', async () => {
+    renderAt('/projects/migration-report?remoteNode=local#groups');
+
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/namespaces/migration-report');
+      expect(window.location.search).toBe('?remoteNode=local');
+      expect(window.location.hash).toBe('#groups');
     });
   });
 });

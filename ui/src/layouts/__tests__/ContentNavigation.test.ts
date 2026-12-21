@@ -74,24 +74,24 @@ describe('getBreadcrumbItems', () => {
     ]);
   });
 
-  it('places the projects page under administration', () => {
-    expect(getBreadcrumbItems('/projects')).toEqual([
+  it('places the namespaces page under administration', () => {
+    expect(getBreadcrumbItems('/namespaces')).toEqual([
       { label: 'Home', to: '/home' },
       { label: 'Administration', to: '/administration' },
-      { label: 'Projects', to: '/projects' },
+      { label: 'Namespaces', to: '/namespaces' },
     ]);
   });
 
-  it('places the migration report under the projects page', () => {
-    expect(getBreadcrumbItems('/projects/migration-report')).toEqual([
+  it('places the migration report under the namespaces page', () => {
+    expect(getBreadcrumbItems('/namespaces/migration-report')).toEqual([
       { label: 'Home', to: '/home' },
       { label: 'Administration', to: '/administration' },
-      { label: 'Projects', to: '/projects' },
-      { label: 'Migration report', to: '/projects/migration-report' },
+      { label: 'Namespaces', to: '/namespaces' },
+      { label: 'Migration report', to: '/namespaces/migration-report' },
     ]);
   });
 
-  // Administration is an admin page, so a project manager on API Keys gets
+  // Administration is an admin page, so a namespace manager on API Keys gets
   // no link to it.
   it('leaves administration out for a user who is not an admin', () => {
     expect(
@@ -125,14 +125,14 @@ describe('getBreadcrumbItems', () => {
     ]);
   });
 
-  // A skill of the same name in another project is another skill.
-  it('keeps the project of a skill in its crumbs', () => {
+  // A skill of the same name in another namespace is another skill.
+  it('keeps the namespace of a skill in its crumbs', () => {
     expect(
-      getBreadcrumbItems('/skills/pdf', undefined, '?project=team')
+      getBreadcrumbItems('/skills/pdf', undefined, '?namespace=team')
     ).toEqual([
       { label: 'Home', to: '/home' },
-      { label: 'Skills', to: '/skills?project=team' },
-      { label: 'pdf', to: '/skills/pdf?project=team' },
+      { label: 'Skills', to: '/skills?namespace=team' },
+      { label: 'pdf', to: '/skills/pdf?namespace=team' },
     ]);
   });
   it('keeps an unknown segment as its path name', () => {

@@ -133,3 +133,23 @@ func TestCommitPointsListLongSteps(t *testing.T) {
 	assert.Equal(t, []string{step}, steps)
 	assert.Len(t, mustLoad(t, store, "billing", steps[0]), 1)
 }
+
+func TestCommitStoreNotePreservesIncomingApprovedAt(t *testing.T) {
+	t.Parallel()
+
+	store := writegate.NewCommitStore(t.TempDir())
+	initial := writegate.CommitPoint{Key: "k1", Signature: "POST https://x/deals? {amount}"}
+	require.NoError(t, store.Note(t.Context(), "books", "enter", initial))
+
+	approvedAt := time.Date(2026, time.May, 1, 12, 0, 0, 0, time.UTC)
+	updated := initial
+	updated.Approved = true
+	updated.ApprovedAt = &approvedAt
+	require.NoError(t, store.Note(t.Context(), "books", "enter", updated))
+
+	points := mustLoad(t, store, "books", "enter")
+	require.Len(t, points, 1)
+	assert.True(t, points[0].Approved)
+	require.NotNil(t, points[0].ApprovedAt)
+	assert.True(t, approvedAt.Equal(*points[0].ApprovedAt))
+}

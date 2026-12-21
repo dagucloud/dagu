@@ -39,12 +39,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	runtestutil "github.com/dagucloud/dagu/v2/internal/testutil"
@@ -59,10 +59,10 @@ const (
 )
 
 // relayRun is an attempt that worker-1 runs of chat-dag in the default
-// project, served by a coordinator over gRPC. Its step ask, and the step
+// namespace, served by a coordinator over gRPC. Its step ask, and the step
 // ask of its local DAG child, use the model connection anthropic-main,
 // whose provider is fake; its step plain uses no connection, its step other
-// uses the model connection elsewhere of project eng, and its step oauth
+// uses the model connection elsewhere of namespace eng, and its step oauth
 // uses work, an OAuth2 connection. Its harness.run steps use anthropic-main and
 // openai-team, which serves openai-chat and openai-responses at the same
 // provider: review with claude, and pi in its fallback; draft with opencode;
@@ -86,7 +86,7 @@ type relayRun struct {
 // relayOptions change the run of a test.
 type relayOptions struct {
 	limits         aigateway.Limits
-	project        dispatch.ProjectScope
+	namespace      dispatch.NamespaceScope
 	runStatus      ir.Status
 	stepStatus     ir.NodeStatus
 	connectionsOff bool
@@ -176,7 +176,7 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 	t.Cleanup(provider.server.Close)
 
 	dataDir := t.TempDir()
-	_, err := projectregistry.New(dataDir).Create(ctx, project.CreateInput{Name: "eng"})
+	_, err := namespaceregistry.New(dataDir).Create(ctx, namespace.CreateInput{Name: "eng"})
 	require.NoError(t, err)
 	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: dataDir}})
 	conns, err := stores.ConnectionStore()
@@ -189,16 +189,16 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 		connection.ProtocolOpenAIResponses: {BaseURL: provider.server.URL, Auth: connection.AuthXAPIKey},
 	}
 	for key, endpoints := range map[connection.Key]map[connection.Protocol]connection.ModelEndpoint{
-		{Project: project.DefaultName, Name: "anthropic-main"}: anthropic,
-		{Project: "eng", Name: "elsewhere"}:                    anthropic,
-		{Project: project.DefaultName, Name: "openai-team"}:    openAI,
-		{Project: project.DefaultName, Name: "mixed"}: {
+		{Namespace: namespace.DefaultName, Name: "anthropic-main"}: anthropic,
+		{Namespace: "eng", Name: "elsewhere"}:                      anthropic,
+		{Namespace: namespace.DefaultName, Name: "openai-team"}:    openAI,
+		{Namespace: namespace.DefaultName, Name: "mixed"}: {
 			connection.ProtocolAnthropicMessages: anthropic[connection.ProtocolAnthropicMessages],
 			connection.ProtocolOpenAIChat:        openAI[connection.ProtocolOpenAIChat],
 		},
 	} {
 		conn, err := conns.Create(ctx, &connection.Connection{
-			Project: key.Project, Name: key.Name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+			Namespace: key.Namespace, Name: key.Name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 			Model: &connection.ModelSettings{Preset: "custom", Protocols: connection.ModelProtocols(endpoints)},
 		})
 		require.NoError(t, err)
@@ -216,7 +216,7 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 	})
 	require.NoError(t, err)
 	_, err = conns.Create(ctx, &connection.Connection{
-		Project: project.DefaultName, Name: "work", Provider: connection.ProviderOAuth2, App: app.ID,
+		Namespace: namespace.DefaultName, Name: "work", Provider: connection.ProviderOAuth2, App: app.ID,
 		Grant: connection.GrantAuthorizationCode, BoundHosts: []string{"api.example.com"},
 	})
 	require.NoError(t, err)
@@ -302,7 +302,7 @@ steps:
 		AttemptKey: attemptKey, AttemptID: attempt.ID(), WorkerID: "worker-1",
 		DAGRun:     ir.DAGRunRef{Name: dag.Name, ID: "run-1"},
 		Root:       ir.DAGRunRef{Name: dag.Name, ID: "run-1"},
-		ClaimToken: "claim-1", CertificateID: "cert-a", Project: opts.project,
+		ClaimToken: "claim-1", CertificateID: "cert-a", Namespace: opts.namespace,
 		ClaimedAt: now.UnixMilli(), LastHeartbeatAt: now.UnixMilli(),
 	}))
 	handlerLeases := leases
@@ -587,10 +587,10 @@ func TestModelRelayIdentity(t *testing.T) {
 			reason:  aigateway.ReasonConnectionForbidden,
 			message: `the step "ask" has the final status`,
 		},
-		"non-default project": {
-			opts:    relayOptions{project: dispatch.ProjectScope{ID: "team"}},
+		"non-default namespace": {
+			opts:    relayOptions{namespace: dispatch.NamespaceScope{ID: "team"}},
 			reason:  aigateway.ReasonConnectionForbidden,
-			message: "a project other than the default one",
+			message: "a namespace other than the default one",
 		},
 		"connections off": {
 			opts:    relayOptions{connectionsOff: true},
@@ -612,10 +612,10 @@ func TestModelRelayIdentity(t *testing.T) {
 			reason:  aigateway.ReasonConnectionForbidden,
 			message: `the step "plain" does not name the connection "anthropic-main"`,
 		},
-		"connection of another project": {
+		"connection of another namespace": {
 			change:  func(c *relayCall) { c.step, c.connection = "other", "elsewhere" },
 			reason:  aigateway.ReasonConnectionUnknown,
-			message: `connection "elsewhere" does not resolve in the run's project`,
+			message: `connection "elsewhere" does not resolve in the run's namespace`,
 		},
 		"connection that is not a model connection": {
 			change:  func(c *relayCall) { c.step, c.connection = "oauth", "work" },
@@ -770,10 +770,10 @@ func TestModelRelayInheritedConnection(t *testing.T) {
 func TestModelRelayRefusalAudit(t *testing.T) {
 	t.Parallel()
 	tests := map[string]struct {
-		change  func(*relayCall)
-		reason  aigateway.Reason
-		runID   bool
-		project bool
+		change    func(*relayCall)
+		reason    aigateway.Reason
+		runID     bool
+		namespace bool
 	}{
 		"wrong claim token": {
 			change: func(c *relayCall) { c.claimToken = "claim-2" },
@@ -783,14 +783,14 @@ func TestModelRelayRefusalAudit(t *testing.T) {
 			change: func(c *relayCall) { c.step = "missing" },
 			reason: aigateway.ReasonConnectionForbidden, runID: true,
 		},
-		// The connection has resolved, so the line names its project.
+		// The connection has resolved, so the line names its namespace.
 		"connection that is not a model connection": {
 			change: func(c *relayCall) { c.step, c.connection = "oauth", "work" },
-			reason: aigateway.ReasonConnectionUnknown, runID: true, project: true,
+			reason: aigateway.ReasonConnectionUnknown, runID: true, namespace: true,
 		},
 		"protocol mismatch": {
 			change: func(c *relayCall) { c.protocol = connection.ProtocolOpenAIChat },
-			reason: aigateway.ReasonProtocolMismatch, runID: true, project: true,
+			reason: aigateway.ReasonProtocolMismatch, runID: true, namespace: true,
 		},
 	}
 	for name, tt := range tests {
@@ -805,7 +805,7 @@ func TestModelRelayRefusalAudit(t *testing.T) {
 			line := run.log.String()
 			require.Contains(t, line, "reason="+string(tt.reason))
 			assert.Equal(t, tt.runID, strings.Contains(line, "run_id=run-1"), line)
-			assert.Equal(t, tt.project, strings.Contains(line, "project="), line)
+			assert.Equal(t, tt.namespace, strings.Contains(line, "project="), line)
 		})
 	}
 }

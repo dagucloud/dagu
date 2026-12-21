@@ -96,7 +96,7 @@ func changeToolInputSchema() json.RawMessage {
 			"type": {
 				"type": "string",
 				"enum": ["upsert_dag", "rename_dag", "delete_dag", "set_dag_profile", "clear_dag_profile", "upsert_wiki_page", "rename_wiki_page", "delete_wiki_page", "upsert_skill", "delete_skill", "upsert_skill_file", "delete_skill_file"],
-				"description": "Change type. Defaults to upsert_dag. mode, type, and project are accepted for every change type; mode defaults to preview, so send mode=apply to write. Required fields per type: upsert_dag: name, spec. rename_dag: type, name, newName. delete_dag: type, name. set_dag_profile: type, name, profile. clear_dag_profile: type, name. upsert_wiki_page: type, path, content. rename_wiki_page: type, path, newPath. delete_wiki_page: type, path. upsert_skill: type, name, content. delete_skill: type, name. upsert_skill_file: type, name, path, content. delete_skill_file: type, name, path. Any other field is rejected for that change type."
+				"description": "Change type. Defaults to upsert_dag. mode, type, and namespace are accepted for every change type; mode defaults to preview, so send mode=apply to write. Required fields per type: upsert_dag: name, spec. rename_dag: type, name, newName. delete_dag: type, name. set_dag_profile: type, name, profile. clear_dag_profile: type, name. upsert_wiki_page: type, path, content. rename_wiki_page: type, path, newPath. delete_wiki_page: type, path. upsert_skill: type, name, content. delete_skill: type, name. upsert_skill_file: type, name, path, content. delete_skill_file: type, name, path. Any other field is rejected for that change type."
 			},
 			"name": {
 				"type": "string",
@@ -142,7 +142,7 @@ func (svc *Service) changeTool(ctx context.Context, req *mcpsdk.CallToolRequest)
 		return changeErrorResult(changeErr), nil
 	}
 
-	scoped, scopeErr := svc.inProject(ctx, input.ref())
+	scoped, scopeErr := svc.inNamespace(ctx, input.ref())
 	result, output, err := auditToolCall(scoped, svc.api, req, toolChange, changeAuditMetadata(input), func(ctx context.Context) (*mcpsdk.CallToolResult, map[string]any, error) {
 		if scopeErr != nil {
 			return nil, nil, scopeErr
@@ -237,7 +237,8 @@ func (svc *Service) changeDAG(ctx context.Context, input changeInput) (*mcpsdk.C
 	output["created"] = created
 	output["updated"] = !created
 
-	return resultWithLinks("DAG change applied.", linkForDAGSpec(input.Name)), output, nil
+	text := withGitData(output, "DAG change applied.", svc.changeGitData(ctx, nil, dagSyncItem(input.Name)))
+	return resultWithLinks(text, linkForDAGSpec(input.Name)), output, nil
 }
 
 func (svc *Service) changeDAGProfile(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
@@ -352,7 +353,8 @@ func (svc *Service) changeRenameDAG(ctx context.Context, input changeInput) (*mc
 	}
 	output["applied"] = true
 	delete(output, "dagUri")
-	return resultWithLinks("DAG rename applied.", linkForDAGSpec(input.NewName)), output, nil
+	text := withGitData(output, "DAG rename applied.", svc.changeGitData(ctx, nil, dagSyncItem(input.Name), dagSyncItem(input.NewName)))
+	return resultWithLinks(text, linkForDAGSpec(input.NewName)), output, nil
 }
 
 func (svc *Service) changeDeleteDAG(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
@@ -377,7 +379,8 @@ func (svc *Service) changeDeleteDAG(ctx context.Context, input changeInput) (*mc
 	}
 	output["applied"] = true
 	delete(output, "dagUri")
-	return resultWithLinks("DAG deletion applied."), output, nil
+	text := withGitData(output, "DAG deletion applied.", svc.changeGitData(ctx, nil, dagSyncItem(input.Name)))
+	return resultWithLinks(text), output, nil
 }
 
 func (svc *Service) changeUpsertWikiPage(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
@@ -416,7 +419,8 @@ func (svc *Service) changeUpsertWikiPage(ctx context.Context, input changeInput)
 		return nil, nil, err
 	}
 	output["applied"] = true
-	return resultWithLinks("Wiki page change applied.", linkForWikiPage(input.space, input.Path)), output, nil
+	text := withGitData(output, "Wiki page change applied.", svc.changeGitData(ctx, nil, input.space.syncItem(input.Path, false)))
+	return resultWithLinks(text, linkForWikiPage(input.space, input.Path)), output, nil
 }
 
 func (svc *Service) changeRenameWikiPage(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
@@ -447,11 +451,15 @@ func (svc *Service) changeRenameWikiPage(ctx context.Context, input changeInput)
 	if input.Mode == changeModePreview {
 		return resultWithLinks("Wiki page rename is valid. Re-run with mode=apply to write it.", links...), output, nil
 	}
+	tree := node.Type != "file"
+	refs := append(input.space.syncItems(input.Path, tree), input.space.syncItems(input.NewPath, tree)...)
+	missing := svc.missingSyncItems(ctx, refs...)
 	if err := svc.renameWikiPage(ctx, input.Path, input.NewPath); err != nil {
 		return nil, nil, err
 	}
 	output["applied"] = true
-	return resultWithLinks("Wiki page rename applied.", links...), output, nil
+	git := svc.changeGitData(ctx, missing, refs...)
+	return resultWithLinks(withGitData(output, "Wiki page rename applied.", git), links...), output, nil
 }
 
 func (svc *Service) changeDeleteWikiPage(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {
@@ -475,27 +483,30 @@ func (svc *Service) changeDeleteWikiPage(ctx context.Context, input changeInput)
 	if input.Mode == changeModePreview {
 		return resultWithLinks("Wiki page deletion is valid. Re-run with mode=apply to delete it.", links...), output, nil
 	}
+	refs := input.space.syncItems(input.Path, node.Type != "file")
+	missing := svc.missingSyncItems(ctx, refs...)
 	if err := svc.deleteWikiPage(ctx, input.Path); err != nil {
 		return nil, nil, err
 	}
 	output["applied"] = true
 	delete(output, "wikiPageUri")
 	delete(output, "docUri")
-	return resultWithLinks("Wiki page deletion applied."), output, nil
+	git := svc.changeGitData(ctx, missing, refs...)
+	return resultWithLinks(withGitData(output, "Wiki page deletion applied.", git)), output, nil
 }
 
 func wikiPageChangeOutput(input changeInput) map[string]any {
 	uri := input.space.pageURI(input.space.name, input.Path)
 	output := map[string]any{
-		"mode":        input.Mode,
-		"type":        input.Type,
-		"path":        input.Path,
-		"wikiPageUri": uri,
-		"docUri":      uri,
-		"valid":       true,
-		"applied":     false,
-		"references":  defaultReferenceURIs(),
-		fieldProject:  input.space.name,
+		"mode":         input.Mode,
+		"type":         input.Type,
+		"path":         input.Path,
+		"wikiPageUri":  uri,
+		"docUri":       uri,
+		"valid":        true,
+		"applied":      false,
+		"references":   defaultReferenceURIs(),
+		fieldNamespace: input.space.name,
 	}
 	return output
 }
@@ -512,6 +523,9 @@ func parseChangeToolInput(raw json.RawMessage) (changeInput, *changeToolError) {
 			Code:    changeErrorInvalidToolInput,
 			Message: "Tool input must be a JSON object.",
 		}
+	}
+	if msg := aliasLegacyNamespace(fields); msg != "" {
+		return changeInput{}, &changeToolError{Code: changeErrorInvalidToolInput, Message: msg}
 	}
 
 	var input changeInput
@@ -562,8 +576,8 @@ func parseChangeToolInput(raw json.RawMessage) (changeInput, *changeToolError) {
 			input.Content = text
 		case changeFieldNewPath:
 			input.NewPath = strings.TrimSpace(text)
-		case fieldProject:
-			input.Project = strings.TrimSpace(text)
+		case fieldNamespace:
+			input.Namespace = strings.TrimSpace(text)
 		}
 	}
 
@@ -586,7 +600,7 @@ func parseChangeToolInput(raw json.RawMessage) (changeInput, *changeToolError) {
 	if err := validateChangeInput(input, fields); err != nil {
 		return input, err
 	}
-	input.space = wikiSpace{name: input.ref().projectName()}
+	input.space = wikiSpace{name: input.ref().namespaceName()}
 	return input, nil
 }
 
@@ -601,7 +615,7 @@ func isChangeInputField(field string) bool {
 		changeFieldPath,
 		changeFieldContent,
 		changeFieldNewPath,
-		fieldProject:
+		fieldNamespace:
 		return true
 	default:
 		return false
@@ -645,7 +659,7 @@ func validateChangeInput(input changeInput, fields map[string]json.RawMessage) *
 	allowed := map[string]bool{
 		changeFieldMode: true,
 		changeFieldType: true,
-		fieldProject:    true,
+		fieldNamespace:  true,
 	}
 	required := []string{}
 	changeType := canonicalChangeType(input.Type)
@@ -815,13 +829,13 @@ func isWikiChangeType(changeType string) bool {
 	}
 }
 
-// ref returns the project a change addresses.
-func (input changeInput) ref() projectRef {
-	return projectRef{name: input.Project}
+// ref returns the namespace a change addresses.
+func (input changeInput) ref() namespaceRef {
+	return namespaceRef{name: input.Namespace}
 }
 
 // wikiPageURIOf returns the URI of the Wiki page a change names, or "" when
-// it names none or has not been parsed into a project wiki.
+// it names none or has not been parsed into a namespace wiki.
 func (input changeInput) wikiPageURIOf() string {
 	if input.Path == "" || input.space.name == "" || isSkillChangeType(input.Type) {
 		return ""

@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/service/authmapping"
 	"github.com/itchyny/gojq"
 )
@@ -39,15 +39,15 @@ type RoleMapperConfig struct {
 	SkipOrgRoleSync bool
 	// DefaultRole is the fallback role when no mapping matches
 	DefaultRole auth.Role
-	// Projects resolves the project names of ProjectMappings. It is
-	// required. ProjectMappings and DefaultProjectAccess decide access in
+	// Namespaces resolves the namespace names of NamespaceMappings. It is
+	// required. NamespaceMappings and DefaultNamespaceAccess decide access in
 	// place of WorkspaceMappings and DefaultWorkspaceAccess.
-	Projects             project.Registry
-	ProjectMappings      map[string][]authmapping.ProjectGrantConfig
-	DefaultProjectAccess string
-	// DefaultAccessFromWorkspaceKey reports that DefaultProjectAccess was
+	Namespaces             namespace.Registry
+	NamespaceMappings      map[string][]authmapping.NamespaceGrantConfig
+	DefaultNamespaceAccess string
+	// DefaultAccessFromWorkspaceKey reports that DefaultNamespaceAccess was
 	// read from default_workspace_access, whose "none" kept v2's meaning:
-	// viewer on the default project for a user no mapping matches.
+	// viewer on the default namespace for a user no mapping matches.
 	DefaultAccessFromWorkspaceKey bool
 }
 
@@ -60,7 +60,7 @@ type RoleMapper struct {
 	// RoleAttributePath: groupMapper without the default access.
 	claimMapper             *authmapping.Mapper
 	groupMappingsConfigured bool
-	// workspaceNames reports that the project mappings were read from
+	// workspaceNames reports that the namespace mappings were read from
 	// workspace_mappings. v2 applied a role from RoleAttributePath in
 	// every workspace in place of their grants.
 	workspaceNames bool
@@ -102,13 +102,13 @@ func NewRoleMapper(config RoleMapperConfig) (*RoleMapper, error) {
 	}
 
 	mapping := authmapping.Config{
-		DefaultRole:          defaultRole,
-		GroupMappings:        groupMappings,
-		WorkspaceMappings:    workspaceMappings,
-		Strict:               config.RoleAttributeStrict,
-		Projects:             config.Projects,
-		ProjectMappings:      config.ProjectMappings,
-		DefaultProjectAccess: config.DefaultProjectAccess,
+		DefaultRole:            defaultRole,
+		GroupMappings:          groupMappings,
+		WorkspaceMappings:      workspaceMappings,
+		Strict:                 config.RoleAttributeStrict,
+		Namespaces:             config.Namespaces,
+		NamespaceMappings:      config.NamespaceMappings,
+		DefaultNamespaceAccess: config.DefaultNamespaceAccess,
 
 		DefaultAccessFromWorkspaceKey: config.DefaultAccessFromWorkspaceKey,
 	}
@@ -167,9 +167,9 @@ func (rm *RoleMapper) MapRole(rawClaims map[string]any) (auth.Role, error) {
 	return role, err
 }
 
-// MapAccess determines the global role, workspace access, and project grants
+// MapAccess determines the global role, workspace access, and namespace grants
 // from OIDC claims. A role from RoleAttributePath is the server-wide role and
-// keeps the project grants.
+// keeps the namespace grants.
 func (rm *RoleMapper) MapAccess(ctx context.Context, rawClaims map[string]any) (authmapping.Result, error) {
 	if rm.jqQuery != nil {
 		if role, found := rm.evaluateJqExpression(rawClaims); found {
@@ -181,7 +181,7 @@ func (rm *RoleMapper) MapAccess(ctx context.Context, rawClaims map[string]any) (
 			if err != nil && !errors.Is(err, authmapping.ErrNoMatch) {
 				return authmapping.Result{}, err
 			}
-			access.ProjectGrants, access.UnknownProjects = mapped.ProjectGrants, mapped.UnknownProjects
+			access.NamespaceGrants, access.UnknownNamespaces = mapped.NamespaceGrants, mapped.UnknownNamespaces
 			return access, nil
 		}
 	}

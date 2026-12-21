@@ -516,8 +516,8 @@ func (g relayGateway) Transport(step string, conn *connection.Connection, protoc
 	}, conn, protocol, stepLog)
 }
 
-// CheckConnection asks the coordinator to check ref in the project of the
-// run's attempt, which the project given here also names. Under a
+// CheckConnection asks the coordinator to check ref in the namespace of the
+// run's attempt, which the namespace given here also names. Under a
 // coordinator that cannot check connections, the check is skipped, and a
 // step that uses ref fails when it asks for a token.
 func (c *remoteConnections) CheckConnection(ctx context.Context, _ string, ref ir.ConnectionRef) error {
@@ -538,7 +538,7 @@ func (c *remoteConnections) CheckConnection(ctx context.Context, _ string, ref i
 }
 
 // Connections returns c: the coordinator resolves each name in the run's
-// project.
+// namespace.
 func (c *remoteConnections) Connections(string) runtime.Connections {
 	return c
 }
@@ -650,8 +650,8 @@ func (c *remoteConnections) send(ctx context.Context, req *coordinatorv1.Resolve
 }
 
 // bindingConnection returns the connection named name that binding
-// describes. Its project is left empty: the coordinator resolves the name
-// in the run's project.
+// describes. Its namespace is left empty: the coordinator resolves the name
+// in the run's namespace.
 func bindingConnection(name string, binding *coordinatorv1.ConnectionBinding) *connection.Connection {
 	conn := &connection.Connection{
 		Name:             name,

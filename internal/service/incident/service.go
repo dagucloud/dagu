@@ -30,7 +30,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	incidentmodel "github.com/dagucloud/dagu/v2/internal/incident"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
@@ -42,10 +42,10 @@ type Service struct {
 	incidentsEnabled func() bool
 	publicURL        func() string
 	retry            DeliveryRetryConfig
-	// project names the project whose runs the service reports.
-	project string
-	// projectID is the ID of that project.
-	projectID string
+	// namespace names the namespace whose runs the service reports.
+	namespace string
+	// namespaceID is the ID of that namespace.
+	namespaceID string
 }
 
 type DeliveryRetryConfig struct {
@@ -114,14 +114,14 @@ func WithDeliveryRetry(cfg DeliveryRetryConfig) Option {
 	}
 }
 
-// WithProject names the project whose runs the service reports, by its ID
+// WithNamespace names the namespace whose runs the service reports, by its ID
 // and name. Links to a run's page name it, so that they open there, and the
-// incidents of a project other than the default one are kept apart from
-// other projects' by its ID.
-func WithProject(id, name string) Option {
+// incidents of a namespace other than the default one are kept apart from
+// other namespaces' by its ID.
+func WithNamespace(id, name string) Option {
 	return func(s *Service) {
-		s.projectID = id
-		s.project = name
+		s.namespaceID = id
+		s.namespace = name
 	}
 }
 
@@ -795,7 +795,7 @@ func eventWorkspace(event chatbridge.NotificationEvent) (string, workspace.Works
 }
 
 // stateMatchesEvent reports whether event is a run of the DAG whose
-// incident state is state. A DAG name is unique in its project, and the
+// incident state is state. A DAG name is unique in its namespace, and the
 // workspace label takes no part.
 func (s *Service) stateMatchesEvent(state *incidentmodel.IncidentState, event chatbridge.NotificationEvent) bool {
 	return state != nil && event.Status != nil && state.DAGName == event.Status.Name
@@ -884,24 +884,26 @@ func parseStateDestinationID(value string) parsedStateDestination {
 }
 
 // dedupKey returns the key that identifies the incident of event's DAG at
-// the provider of providerID. DAG names repeat across projects, so the key
-// of a project other than the default one names the project's ID. The
-// default project's keys name no project, so they equal the keys v2 sent.
+// the provider of providerID. DAG names repeat across namespaces, so the key
+// of a namespace other than the default one names the namespace's ID. The
+// default namespace's keys name no namespace, so they equal the keys v2 sent.
 func (s *Service) dedupKey(providerID string, event chatbridge.NotificationEvent) string {
-	var projectID string
-	if !strings.EqualFold(s.project, project.DefaultName) {
-		projectID = s.projectID
+	var namespaceID string
+	if !strings.EqualFold(s.namespace, namespace.DefaultName) {
+		namespaceID = s.namespaceID
 	}
-	return systemDedupKey(providerID, projectID, event)
+	return systemDedupKey(providerID, namespaceID, event)
 }
 
-func systemDedupKey(providerID, projectID string, event chatbridge.NotificationEvent) string {
+func systemDedupKey(providerID, namespaceID string, event chatbridge.NotificationEvent) string {
 	if providerID == "" || event.Status == nil || event.Status.Name == "" {
 		return ""
 	}
 	parts := []string{"provider", providerID}
-	if projectID != "" {
-		parts = append(parts, "project", projectID)
+	if namespaceID != "" {
+		// The key keeps the word earlier releases hashed, so open incidents
+		// keep deduplicating.
+		parts = append(parts, "project", namespaceID)
 	}
 	parts = append(parts, "workspace", eventWorkspaceName(event), "dag", event.Status.Name)
 	canonical := strings.Join(parts, "\x00")
@@ -1326,28 +1328,33 @@ func incidentRunPath(status *ir.DAGRunStatus) string {
 // runLinks builds the links that an incident gives to the pages of runs.
 type runLinks struct {
 	publicURL string
-	// project names the project of the runs, or is empty to name none.
-	project string
+	// namespace names the namespace of the runs, or is empty to name none.
+	namespace string
 }
 
 // runLinks returns the links of the service's runs, which name their
-// project.
+// namespace.
 func (s *Service) runLinks() runLinks {
-	return runLinks{publicURL: s.publicURL(), project: s.project}
+	return runLinks{publicURL: s.publicURL(), namespace: s.namespace}
 }
 
-// run returns the path of the page of the run status reports, with
-// ?project= naming the project of the runs, or "" when status names no run.
+// namespacePageParam is the query parameter that names the namespace of a
+// page of the UI.
+const namespacePageParam = "namespace"
+
+// run returns the path of the page of the run status reports, with the query
+// parameter that names the namespace of the runs, or "" when status names no
+// run.
 func (l runLinks) run(status *ir.DAGRunStatus) string {
 	path := incidentRunPath(status)
-	if path == "" || l.project == "" {
+	if path == "" || l.namespace == "" {
 		return path
 	}
 	separator := "?"
 	if strings.Contains(path, "?") {
 		separator = "&"
 	}
-	return path + separator + "project=" + url.QueryEscape(l.project)
+	return path + separator + namespacePageParam + "=" + url.QueryEscape(l.namespace)
 }
 
 // url returns the link to path, or "" without a public URL.

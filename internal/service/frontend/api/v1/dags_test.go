@@ -1485,6 +1485,29 @@ steps:
 	require.Equal(t, "test_name", body.Dags[0].Dag.Name)
 }
 
+// The DAG list marks a DAG that sets disabled: true, so the UI turns off its
+// Start and Retry, and leaves the field out for any other DAG.
+func TestListDAGsMarksADisabledDAG(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+
+	steps := "steps:\n  - run: echo ok\n"
+	require.NoError(t, os.WriteFile(filepath.Join(server.Config.Paths.DAGsDir, "list_off.yaml"), []byte("disabled: true\n"+steps), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(server.Config.Paths.DAGsDir, "list_on.yaml"), []byte(steps), 0o600))
+
+	var body api.ListDAGs200JSONResponse
+	server.Client().Get("/api/v1/dags").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
+
+	disabled := map[string]*bool{}
+	for _, item := range body.Dags {
+		disabled[item.FileName] = item.Dag.Disabled
+	}
+	on := true
+	assert.Equal(t, &on, disabled["list_off"])
+	require.Contains(t, disabled, "list_on")
+	assert.Nil(t, disabled["list_on"])
+}
+
 func TestRecursiveDAGDiscoveryUsesFileNameAPI(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {

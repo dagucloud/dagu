@@ -64,7 +64,7 @@ export function useGettingStarted(): GettingStarted {
   const remoteNode = selectedRemoteNode || 'local';
   const { authMode, connectionsEnabled } = useConfig();
   // Connections are kept on each server, so the step counts only the local
-  // server's, in the selected project. It shows only while the experimental
+  // server's, in the selected namespace. It shows only while the experimental
   // connections are on.
   const { canManage: canManageConnections } = useConnectionAccess();
   const hasAccountStep =

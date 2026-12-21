@@ -32,29 +32,30 @@ const DESKTOP_USER: &str = "desktopUser";
 const OTHER_PROFILES: &str = "otherProfiles";
 const NOTIFICATIONS: &str = "notifications";
 const LOCALE: &str = "locale";
+const OPEN_LINKS_WITHOUT_ASKING: &str = "openLinksWithoutAsking";
 const MUTED: &str = "muted";
-/// The member that lists the muted workflows of each project, by project
+/// The member that lists the muted workflows of each namespace, by namespace
 /// name.
-const MUTED_PROJECT_WORKFLOWS: &str = "mutedProjectWorkflows";
-const MUTED_PROJECTS: &str = "mutedProjects";
+const MUTED_NAMESPACE_WORKFLOWS: &str = "mutedNamespaceWorkflows";
+const MUTED_NAMESPACES: &str = "mutedNamespaces";
 /// The member in which an earlier version kept the muted workflows, which
-/// were those of the default project.
+/// were those of the default namespace.
 const MUTED_WORKFLOWS: &str = "mutedWorkflows";
 /// The member in which an earlier version kept the workspaces whose runs
-/// had no notices. Migration names the project of each workspace after it,
-/// so each name is that of a muted project.
+/// had no notices. Migration names the namespace of each workspace after it,
+/// so each name is that of a muted namespace.
 const MUTED_WORKSPACES: &str = "mutedWorkspaces";
 /// The members of the notifications that belong to the profile, as the
 /// names that they hold are the profile's.
 const PROFILE_MUTES: [&str; 4] = [
-    MUTED_PROJECT_WORKFLOWS,
-    MUTED_PROJECTS,
+    MUTED_NAMESPACE_WORKFLOWS,
+    MUTED_NAMESPACES,
     MUTED_WORKFLOWS,
     MUTED_WORKSPACES,
 ];
-/// The project of Dagu that each install has, which holds what an earlier
-/// version knew of no project.
-pub(crate) const DEFAULT_PROJECT: &str = "default";
+/// The namespace of Dagu that each install has, which holds what an earlier
+/// version knew of no namespace.
+pub(crate) const DEFAULT_NAMESPACE: &str = "default";
 
 /// Orders the updates of this process, which share a temporary file name.
 static UPDATES: Mutex<()> = Mutex::new(());
@@ -81,6 +82,10 @@ pub(crate) struct Settings {
     /// The language that the user chose in the web UI of the window, for
     /// the app's own text.
     pub(crate) locale: Option<String>,
+    /// Whether the window opens links to other sites in the browser without
+    /// asking first.
+    #[serde(default)]
+    pub(crate) open_links_without_asking: bool,
     /// What each profile that ran before keeps, which only the app reads.
     #[serde(default)]
     pub(super) other_profiles: Value,
@@ -101,20 +106,20 @@ impl Settings {
 #[derive(Debug, Default, Deserialize)]
 #[serde(from = "StoredNotifications")]
 pub(crate) struct Notifications {
-    /// The keys of the statuses of the runs whose notices are off. A status
-    /// that the app tells of later starts on.
+    /// The keys of the kinds of notices that are off: the statuses of runs,
+    /// and updates. A kind that the app tells of later starts on.
     pub(crate) muted: Vec<String>,
     /// The workflows of the profile whose runs have no notices.
     pub(crate) muted_workflows: Vec<MutedWorkflow>,
-    /// The projects of the profile whose runs have no notices, by name.
-    pub(crate) muted_projects: Vec<String>,
+    /// The namespaces of the profile whose runs have no notices, by name.
+    pub(crate) muted_namespaces: Vec<String>,
 }
 
 /// A workflow whose runs have no notices. A name is unique only in its
-/// project.
+/// namespace.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct MutedWorkflow {
-    pub(crate) project: String,
+    pub(crate) namespace: String,
     pub(crate) name: String,
 }
 
@@ -123,36 +128,36 @@ pub(crate) struct MutedWorkflow {
 #[serde(default, rename_all = "camelCase")]
 struct StoredNotifications {
     muted: Vec<String>,
-    muted_project_workflows: BTreeMap<String, Vec<String>>,
-    muted_projects: Vec<String>,
+    muted_namespace_workflows: BTreeMap<String, Vec<String>>,
+    muted_namespaces: Vec<String>,
     /// The workflows that an earlier version muted, each of the default
-    /// project.
+    /// namespace.
     muted_workflows: Vec<String>,
-    /// The workspaces that an earlier version muted, each a muted project.
+    /// The workspaces that an earlier version muted, each a muted namespace.
     muted_workspaces: Vec<String>,
 }
 
 impl From<StoredNotifications> for Notifications {
     fn from(stored: StoredNotifications) -> Self {
-        let mut muted_projects = stored.muted_projects;
+        let mut muted_namespaces = stored.muted_namespaces;
         for name in stored.muted_workspaces {
-            if !muted_projects.contains(&name) {
-                muted_projects.push(name);
+            if !muted_namespaces.contains(&name) {
+                muted_namespaces.push(name);
             }
         }
         let earlier = stored
             .muted_workflows
             .into_iter()
-            .map(|name| (DEFAULT_PROJECT.to_owned(), name));
+            .map(|name| (DEFAULT_NAMESPACE.to_owned(), name));
         let listed = stored
-            .muted_project_workflows
+            .muted_namespace_workflows
             .into_iter()
-            .flat_map(|(project, names)| {
-                names.into_iter().map(move |name| (project.clone(), name))
+            .flat_map(|(namespace, names)| {
+                names.into_iter().map(move |name| (namespace.clone(), name))
             });
         let mut muted_workflows: Vec<MutedWorkflow> = Vec::new();
-        for (project, name) in earlier.chain(listed) {
-            let workflow = MutedWorkflow { project, name };
+        for (namespace, name) in earlier.chain(listed) {
+            let workflow = MutedWorkflow { namespace, name };
             if !muted_workflows.contains(&workflow) {
                 muted_workflows.push(workflow);
             }
@@ -160,7 +165,7 @@ impl From<StoredNotifications> for Notifications {
         Self {
             muted: stored.muted,
             muted_workflows,
-            muted_projects,
+            muted_namespaces,
         }
     }
 }
@@ -169,20 +174,20 @@ impl From<StoredNotifications> for Notifications {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Source {
-    /// The runs of the workflow name of the project.
-    Workflow { project: String, name: String },
-    /// The runs of the workflows of the project with the name.
-    Project { name: String },
+    /// The runs of the workflow name of the namespace.
+    Workflow { namespace: String, name: String },
+    /// The runs of the workflows of the namespace with the name.
+    Namespace { name: String },
 }
 
 impl Notifications {
     /// Reports whether the user muted the notices of the runs of the
-    /// workflow name of the project.
-    pub(crate) fn mutes(&self, project: &str, name: &str) -> bool {
+    /// workflow name of the namespace.
+    pub(crate) fn mutes(&self, namespace: &str, name: &str) -> bool {
         self.muted_workflows
             .iter()
-            .any(|muted| muted.project == project && muted.name == name)
-            || self.muted_projects.iter().any(|muted| muted == project)
+            .any(|muted| muted.namespace == namespace && muted.name == name)
+            || self.muted_namespaces.iter().any(|muted| muted == namespace)
     }
 }
 
@@ -330,7 +335,12 @@ pub(crate) fn set_locale(settings: &mut Map<String, Value>, locale: &str) {
     settings.insert(LOCALE.to_owned(), locale.into());
 }
 
-/// Turns the notifications of the status with key on or off.
+/// Records whether the window opens links to other sites without asking.
+pub(crate) fn set_open_links_without_asking(settings: &mut Map<String, Value>, on: bool) {
+    settings.insert(OPEN_LINKS_WITHOUT_ASKING.to_owned(), on.into());
+}
+
+/// Turns the notifications of the kind with key on or off.
 pub(crate) fn set_notified(settings: &mut Map<String, Value>, key: &str, on: bool) {
     set_listed(object_in(settings, NOTIFICATIONS), MUTED, key, !on);
 }
@@ -352,30 +362,30 @@ pub(crate) fn set_muted(
         Some(id) => object_in(object_in(settings, OTHER_PROFILES), &id),
         None => object_in(settings, NOTIFICATIONS),
     };
-    // What an earlier version muted moves to the members of projects, so
+    // What an earlier version muted moves to the members of namespaces, so
     // that an unmute leaves no mute of it behind: a workspace becomes the
-    // project of its name, and a workflow one of the default project.
+    // namespace of its name, and a workflow one of the default namespace.
     if let Some(Value::Array(workspaces)) = mutes.remove(MUTED_WORKSPACES) {
         for workspace in workspaces.iter().filter_map(Value::as_str) {
-            set_listed(mutes, MUTED_PROJECTS, workspace, true);
+            set_listed(mutes, MUTED_NAMESPACES, workspace, true);
         }
     }
     if let Some(Value::Array(workflows)) = mutes.remove(MUTED_WORKFLOWS) {
-        let listed = object_in(mutes, MUTED_PROJECT_WORKFLOWS);
+        let listed = object_in(mutes, MUTED_NAMESPACE_WORKFLOWS);
         for workflow in workflows.iter().filter_map(Value::as_str) {
-            set_listed(listed, DEFAULT_PROJECT, workflow, true);
+            set_listed(listed, DEFAULT_NAMESPACE, workflow, true);
         }
     }
     match source {
-        Source::Workflow { project, name } => {
-            let listed = object_in(mutes, MUTED_PROJECT_WORKFLOWS);
-            set_listed(listed, project, name, muted);
-            let names = listed.get(project.as_str()).and_then(Value::as_array);
+        Source::Workflow { namespace, name } => {
+            let listed = object_in(mutes, MUTED_NAMESPACE_WORKFLOWS);
+            set_listed(listed, namespace, name, muted);
+            let names = listed.get(namespace.as_str()).and_then(Value::as_array);
             if names.is_some_and(Vec::is_empty) {
-                listed.remove(project.as_str());
+                listed.remove(namespace.as_str());
             }
         }
-        Source::Project { name } => set_listed(mutes, MUTED_PROJECTS, name, muted),
+        Source::Namespace { name } => set_listed(mutes, MUTED_NAMESPACES, name, muted),
     }
 }
 
@@ -452,7 +462,7 @@ pub(crate) fn start_after_quit(settings: &mut Map<String, Value>) -> bool {
 
 /// Records profile as the desktop profile. The binding of the desktop user
 /// names the users folder of a profile, the kept credentials come from its
-/// environment, and the muted workflows and projects are its own, so they
+/// environment, and the muted workflows and namespaces are its own, so they
 /// stay with their profile: when the profile ID changes, the profile before
 /// keeps them in `otherProfiles` under its ID, and profile takes back those
 /// that it kept there. It returns the profile before, as it was recorded.
@@ -639,6 +649,27 @@ mod tests {
     }
 
     #[test]
+    fn links_ask_until_the_user_opts_out() {
+        let dir = TestDir::new();
+        let path = dir.0.join("settings.json");
+        assert!(!read(&path).unwrap().open_links_without_asking);
+
+        fs::write(&path, r#"{"port":8080}"#).unwrap();
+        assert!(!read(&path).unwrap().open_links_without_asking);
+
+        for on in [true, false] {
+            update(&path, |settings| {
+                set_open_links_without_asking(settings, on);
+                true
+            })
+            .unwrap();
+            let saved = read(&path).unwrap();
+            assert_eq!(saved.open_links_without_asking, on);
+            assert_eq!(saved.port, Some(8080));
+        }
+    }
+
+    #[test]
     fn notifications_turn_off_and_on_by_status() {
         let dir = TestDir::new();
         let path = dir.0.join("settings.json");
@@ -665,15 +696,15 @@ mod tests {
             .notifications
     }
 
-    fn workflow(project: &str, name: &str) -> Source {
+    fn workflow(namespace: &str, name: &str) -> Source {
         Source::Workflow {
-            project: project.to_owned(),
+            namespace: namespace.to_owned(),
             name: name.to_owned(),
         }
     }
 
-    fn project(name: &str) -> Source {
-        Source::Project {
+    fn namespace(name: &str) -> Source {
+        Source::Namespace {
             name: name.to_owned(),
         }
     }
@@ -682,25 +713,25 @@ mod tests {
         value.as_object().unwrap().clone()
     }
 
-    // A run is muted by its workflow or its project, until the user
-    // unmutes that one. A workflow's name holds only in its project.
+    // A run is muted by its workflow or its namespace, until the user
+    // unmutes that one. A workflow's name holds only in its namespace.
     #[test]
-    fn mutes_silence_a_workflow_or_a_project() {
+    fn mutes_silence_a_workflow_or_a_namespace() {
         let mut settings = Map::new();
         set_muted(&mut settings, None, &workflow("data", "etl"), true);
-        set_muted(&mut settings, None, &project("ops"), true);
+        set_muted(&mut settings, None, &namespace("ops"), true);
         set_muted(&mut settings, None, &workflow("data", "etl"), true);
 
         let muted = notifications_of(&settings);
         assert_eq!(
             muted.muted_workflows,
             [MutedWorkflow {
-                project: "data".to_owned(),
+                namespace: "data".to_owned(),
                 name: "etl".to_owned()
             }]
         );
         assert!(muted.mutes("data", "etl"));
-        assert!(!muted.mutes(DEFAULT_PROJECT, "etl"));
+        assert!(!muted.mutes(DEFAULT_NAMESPACE, "etl"));
         assert!(muted.mutes("ops", "report"));
         assert!(!muted.mutes("data", "report"));
 
@@ -711,57 +742,57 @@ mod tests {
         assert!(muted.mutes("ops", "etl"));
         assert_eq!(
             settings[NOTIFICATIONS],
-            serde_json::json!({"mutedProjectWorkflows": {}, "mutedProjects": ["ops"]})
+            serde_json::json!({"mutedNamespaceWorkflows": {}, "mutedNamespaces": ["ops"]})
         );
     }
 
     // A workflow that an earlier version muted is one of the default
-    // project, which held every workflow then, until the user unmutes it.
+    // namespace, which held every workflow then, until the user unmutes it.
     #[test]
-    fn a_workflow_muted_earlier_is_of_the_default_project() {
+    fn a_workflow_muted_earlier_is_of_the_default_namespace() {
         let mut settings = settings_of(serde_json::json!({"notifications": {
             "mutedWorkflows": ["etl", "report"],
         }}));
 
         let muted = notifications_of(&settings);
-        assert!(muted.mutes(DEFAULT_PROJECT, "etl"));
+        assert!(muted.mutes(DEFAULT_NAMESPACE, "etl"));
         assert!(!muted.mutes("ops", "etl"));
 
         set_muted(
             &mut settings,
             None,
-            &workflow(DEFAULT_PROJECT, "etl"),
+            &workflow(DEFAULT_NAMESPACE, "etl"),
             false,
         );
 
         assert_eq!(
             settings[NOTIFICATIONS],
-            serde_json::json!({"mutedProjectWorkflows": {"default": ["report"]}})
+            serde_json::json!({"mutedNamespaceWorkflows": {"default": ["report"]}})
         );
         let muted = notifications_of(&settings);
-        assert!(!muted.mutes(DEFAULT_PROJECT, "etl"));
-        assert!(muted.mutes(DEFAULT_PROJECT, "report"));
+        assert!(!muted.mutes(DEFAULT_NAMESPACE, "etl"));
+        assert!(muted.mutes(DEFAULT_NAMESPACE, "report"));
     }
 
-    // A workspace that an earlier version muted mutes the project that
+    // A workspace that an earlier version muted mutes the namespace that
     // migration made of it, which has its name, until the user unmutes that
-    // project.
+    // namespace.
     #[test]
-    fn a_muted_workspace_mutes_its_project() {
+    fn a_muted_workspace_mutes_its_namespace() {
         let mut settings = settings_of(serde_json::json!({"notifications": {
-            "mutedProjects": ["data"],
+            "mutedNamespaces": ["data"],
             "mutedWorkspaces": ["ops", "data"],
         }}));
 
         let muted = notifications_of(&settings);
-        assert_eq!(muted.muted_projects, ["data", "ops"]);
+        assert_eq!(muted.muted_namespaces, ["data", "ops"]);
         assert!(muted.mutes("ops", "etl"));
 
-        set_muted(&mut settings, None, &project("ops"), false);
+        set_muted(&mut settings, None, &namespace("ops"), false);
 
         assert_eq!(
             settings[NOTIFICATIONS],
-            serde_json::json!({"mutedProjects": ["data"]})
+            serde_json::json!({"mutedNamespaces": ["data"]})
         );
         assert!(!notifications_of(&settings).mutes("ops", "etl"));
     }
@@ -838,7 +869,7 @@ mod tests {
         set_desktop_user(&mut settings, "store-2", "user-2", true);
         // A notice of the shell profile mutes its runs, also after the
         // switch.
-        set_muted(&mut settings, Some("shell"), &project("ops"), true);
+        set_muted(&mut settings, Some("shell"), &namespace("ops"), true);
         assert_eq!(settings[NOTIFICATIONS], json!({"muted": ["succeeded"]}));
 
         set_profile(&mut settings, shell);
@@ -850,8 +881,8 @@ mod tests {
             settings[NOTIFICATIONS],
             json!({
                 "muted": ["succeeded"],
-                "mutedProjectWorkflows": {"data": ["etl"]},
-                "mutedProjects": ["ops"],
+                "mutedNamespaceWorkflows": {"data": ["etl"]},
+                "mutedNamespaces": ["ops"],
             })
         );
         assert_eq!(
@@ -870,8 +901,8 @@ mod tests {
             json!({"shell": {
                 "desktopUser": shell_user,
                 "credentials": ["DAGU_A"],
-                "mutedProjectWorkflows": {"data": ["etl"]},
-                "mutedProjects": ["ops"],
+                "mutedNamespaceWorkflows": {"data": ["etl"]},
+                "mutedNamespaces": ["ops"],
             }})
         );
     }

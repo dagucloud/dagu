@@ -53,7 +53,7 @@ func TestResolveProfileMissingSettingsReturnsEmpty(t *testing.T) {
 	assert.Empty(t, resolved)
 }
 
-func TestResolveProfileProjectDefaultWithoutProfileStoreReturnsEmpty(t *testing.T) {
+func TestResolveProfileNamespaceDefaultWithoutProfileStoreReturnsEmpty(t *testing.T) {
 	ctx := context.Background()
 	backend := testutil.NewMemoryBackend()
 	settingsStore, err := store.NewDAGSettingsStore(backend.Collection("dag-settings"))
@@ -104,7 +104,7 @@ func TestResolveProfileReturnsDisabledProfileError(t *testing.T) {
 	require.ErrorIs(t, err, profile.ErrDisabled)
 }
 
-func TestResolveProfileDAGDefaultWinsOverProjectDefault(t *testing.T) {
+func TestResolveProfileDAGDefaultWinsOverNamespaceDefault(t *testing.T) {
 	ctx := context.Background()
 	backend := testutil.NewMemoryBackend()
 	settingsStore, err := store.NewDAGSettingsStore(backend.Collection("dag-settings"))
@@ -136,7 +136,7 @@ func TestResolveProfileDAGDefaultWinsOverProjectDefault(t *testing.T) {
 	assert.Equal(t, "local", resolved)
 }
 
-func TestResolveProfileUsesProjectDefault(t *testing.T) {
+func TestResolveProfileUsesNamespaceDefault(t *testing.T) {
 	ctx := context.Background()
 	backend := testutil.NewMemoryBackend()
 	settingsStore, err := store.NewDAGSettingsStore(backend.Collection("dag-settings"))
@@ -157,7 +157,7 @@ func TestResolveProfileUsesProjectDefault(t *testing.T) {
 	assert.Equal(t, "prod", resolved)
 }
 
-func TestResolveProfileEmptyProjectDefaultReturnsEmpty(t *testing.T) {
+func TestResolveProfileEmptyNamespaceDefaultReturnsEmpty(t *testing.T) {
 	ctx := context.Background()
 	backend := testutil.NewMemoryBackend()
 	settingsStore, err := store.NewDAGSettingsStore(backend.Collection("dag-settings"))
@@ -174,7 +174,7 @@ func TestResolveProfileEmptyProjectDefaultReturnsEmpty(t *testing.T) {
 	assert.Empty(t, resolved)
 }
 
-func TestResolveProfileReturnsStaleProjectDefaultProfileError(t *testing.T) {
+func TestResolveProfileReturnsStaleNamespaceDefaultProfileError(t *testing.T) {
 	ctx := context.Background()
 	backend := testutil.NewMemoryBackend()
 	settingsStore, err := store.NewDAGSettingsStore(backend.Collection("dag-settings"))

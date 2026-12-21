@@ -31,22 +31,22 @@ func (srv *Server) setupA2ARoute(r *chi.Mux) {
 		return
 	}
 	agents := &a2ainbound.Server{
-		Projects: srv.apiV1.A2AProjects(),
-		MaxWait:  srv.config.Server.A2A.MaxWait,
+		Namespaces: srv.apiV1.A2ANamespaces(),
+		MaxWait:    srv.config.Server.A2A.MaxWait,
 		// The public URL already includes the base path.
-		AgentURL: func(project, id string) string {
-			return strings.TrimRight(srv.publicURL(), "/") + "/a2a/agents/" + project + "/" + id
+		AgentURL: func(namespace, id string) string {
+			return strings.TrimRight(srv.publicURL(), "/") + "/a2a/agents/" + namespace + "/" + id
 		},
 	}
 	r.Group(func(r chi.Router) {
 		r.Use(auth.ClientIPMiddleware())
 		r.Use(srv.a2aAuthMiddleware)
 		r.Get(catalog, agents.Catalog)
-		// A path that names no project reaches the default project's agents.
+		// A path that names no namespace reaches the default namespace's agents.
 		r.Get(base+"/agents/{id}/.well-known/agent-card.json", agents.Card)
 		r.Post(base+"/agents/{id}", agents.Message)
-		r.Get(base+"/agents/{project}/{id}/.well-known/agent-card.json", agents.Card)
-		r.Post(base+"/agents/{project}/{id}", agents.Message)
+		r.Get(base+"/agents/{namespace}/{id}/.well-known/agent-card.json", agents.Card)
+		r.Post(base+"/agents/{namespace}/{id}", agents.Message)
 	})
 	r.Handle(base, http.NotFoundHandler())
 	r.Handle(base+"/*", http.NotFoundHandler())

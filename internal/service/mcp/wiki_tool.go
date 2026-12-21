@@ -144,7 +144,7 @@ func (svc *Service) searchWikiPages(
 
 	items := make([]map[string]any, 0, len(data.Results))
 	for _, item := range data.Results {
-		itemSpace, path := space.address(item.Project, item.Id)
+		itemSpace, path := space.address(item.Namespace, item.Id)
 		entry := map[string]any{
 			"id":             item.Id,
 			"title":          item.Title,
@@ -175,9 +175,9 @@ func (svc *Service) searchWikiPages(
 	return output, nil
 }
 
-// wikiSpace is the project wiki a call addresses, whose name is the first
-// segment of the wiki URIs. The call's context addresses the project. A
-// search of every project has no name.
+// wikiSpace is the namespace wiki a call addresses, whose name is the first
+// segment of the wiki URIs. The call's context addresses the namespace. A
+// search of every namespace has no name.
 type wikiSpace struct {
 	name string
 }
@@ -187,26 +187,26 @@ func (s wikiSpace) collectionURI() string {
 	return readResourceWikiCollectionURI + "/" + pathEscape(s.name)
 }
 
-// pageURI returns the URI of the page at path in the project wiki called
+// pageURI returns the URI of the page at path in the namespace wiki called
 // name.
 func (wikiSpace) pageURI(name, path string) string {
 	return readResourceWikiCollectionURI + "/" + pathEscape(name) + "/" + pathEscape(path)
 }
 
 // address returns the URI segment and page path of a page the API reports
-// with project and id. A search of every project names each page's
-// project.
-func (s wikiSpace) address(project *string, id string) (string, string) {
-	if s.name == "" && project != nil && *project != "" {
-		return *project, id
+// with namespace and id. A search of every namespace names each page's
+// namespace.
+func (s wikiSpace) address(namespace *string, id string) (string, string) {
+	if s.name == "" && namespace != nil && *namespace != "" {
+		return *namespace, id
 	}
 	return s.name, id
 }
 
-// annotate records in entry the project of a page addressed in the project
+// annotate records in entry the namespace of a page addressed in the namespace
 // wiki called name.
 func (wikiSpace) annotate(entry map[string]any, name string) {
-	entry[fieldProject] = name
+	entry[fieldNamespace] = name
 }
 
 func normalizeWikiPageList(resp daguapi.ListWikiPages200JSONResponse, space wikiSpace) map[string]any {

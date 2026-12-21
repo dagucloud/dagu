@@ -220,7 +220,7 @@ func (f *fixture) enqueueWithPriority(priority queue.QueuePriority) string {
 	id := uuid.New().String()
 	att, err := f.th.DAGRunRepository.CreateAttempt(f.th.Context, f.dag, time.Now(), id, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(f.t, err)
-	logFile := filepath.Join(f.th.ProjectPaths.LogDir, f.dag.Name, id+".log")
+	logFile := filepath.Join(f.th.NamespacePaths.LogDir, f.dag.Name, id+".log")
 	require.NoError(f.t, os.MkdirAll(filepath.Dir(logFile), 0755))
 	st := ir.NewStatusBuilder(f.dag).Create(id, ir.Queued, 0, time.Time{},
 		ir.WithLogFilePath(logFile),
@@ -246,8 +246,8 @@ func (f *fixture) enqueueByScheduler(triggerType ir.TriggerType, scheduleTime ti
 		f.th.Context,
 		f.th.DAGRunRepository,
 		f.th.QueueStore,
-		f.th.ProjectPaths.LogDir,
-		f.th.ProjectPaths.ArtifactDir,
+		f.th.NamespacePaths.LogDir,
+		f.th.NamespacePaths.ArtifactDir,
 		f.th.Config.Paths.BaseConfig,
 		f.th.Config.Paths.DAGsDir,
 		f.dag.FileName(),
@@ -508,7 +508,7 @@ func (f *fixture) writeRunStatus(status ir.Status, opts runStatusOptions) string
 
 	att, err := f.th.DAGRunRepository.CreateAttempt(f.th.Context, f.dag, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(f.t, err)
-	logFile := filepath.Join(f.th.ProjectPaths.LogDir, f.dag.Name, runID+".log")
+	logFile := filepath.Join(f.th.NamespacePaths.LogDir, f.dag.Name, runID+".log")
 	require.NoError(f.t, os.MkdirAll(filepath.Dir(logFile), 0755))
 
 	startedAt := opts.StartedAt
@@ -590,7 +590,7 @@ func (f *fixture) seedWatermark(lastTick, lastScheduledTime time.Time) {
 	f.t.Helper()
 
 	stateStore := persiststore.NewSchedulerStateStore(
-		file.NewProjectBackend(f.th.ProjectPaths).Collection(persis.CollectionSchedulerState),
+		file.NewNamespaceBackend(f.th.NamespacePaths).Collection(persis.CollectionSchedulerState),
 	)
 	state := &schedulerstate.State{
 		LastTick: lastTick,

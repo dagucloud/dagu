@@ -297,9 +297,9 @@ func TestDAGPeriodsFollowRenameAndDelete(t *testing.T) {
 	ctx := context.Background()
 	helper := test.Setup(t, test.WithStatusPersistence())
 	writePinTestDAGs(t, helper, "alpha")
-	// The default project's DAG store moves the records in its own state.
+	// The default namespace's DAG store moves the records in its own state.
 	periods := store.NewPeriodStore(
-		persisfile.NewProjectBackend(helper.ProjectPaths).Collection(persis.CollectionSchedulerState),
+		persisfile.NewNamespaceBackend(helper.NamespacePaths).Collection(persis.CollectionSchedulerState),
 		helper.Backend.Collection(persis.CollectionSchedulerProcess),
 		nil,
 	)
@@ -325,5 +325,5 @@ func TestDAGPeriodsFollowRenameAndDelete(t *testing.T) {
 	_, err = apiImpl.DeleteDAG(ctx, api.DeleteDAGRequestObject{FileName: "omega"})
 	require.NoError(t, err)
 	assert.Empty(t, ended("omega"))
-	assert.NoDirExists(t, filepath.Join(persisfile.ProjectSchedulerStateDir(helper.ProjectPaths), "dags"), "no period file is left")
+	assert.NoDirExists(t, filepath.Join(persisfile.NamespaceSchedulerStateDir(helper.NamespacePaths), "dags"), "no period file is left")
 }

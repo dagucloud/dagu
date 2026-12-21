@@ -18,8 +18,8 @@ import (
 )
 
 // paths.dag_state_dir only names where v2 kept DAG state, so the store
-// opens in the default project's directory.
-func TestNewContext_InitializesProjectDAGStateStore(t *testing.T) {
+// opens in the default namespace's directory.
+func TestNewContext_InitializesNamespaceDAGStateStore(t *testing.T) {
 	t.Parallel()
 
 	home := t.TempDir()
@@ -35,14 +35,14 @@ func TestNewContext_InitializesProjectDAGStateStore(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, ctx.Persistence.StateStore)
 
-	ref := dagrun.StateRef{Scope: dagrun.StateScopeDAG, Namespace: "daily-agent", Key: "cursor"}
+	ref := dagrun.StateRef{Scope: dagrun.StateScopeDAG, Store: "daily-agent", Key: "cursor"}
 	value, err := dagrun.NormalizeStateValue([]byte(`{"last_id":123}`))
 	require.NoError(t, err)
 	_, err = ctx.Persistence.StateStore.Put(ctx.Context, ref, value, dagrun.StatePutOptions{})
 	require.NoError(t, err)
 
 	var stateFiles []string
-	require.NoError(t, filepath.Walk(ctx.projectPaths().DAGStateDir, func(path string, info os.FileInfo, err error) error {
+	require.NoError(t, filepath.Walk(ctx.namespacePaths().DAGStateDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
@@ -92,9 +92,9 @@ steps:
 	require.NoError(t, runStart(ctx, []string{dagFile}))
 
 	got, err := ctx.Persistence.StateStore.Get(ctx.Context, dagrun.StateRef{
-		Scope:     dagrun.StateScopeDAG,
-		Namespace: "state-action-start-test",
-		Key:       "cursor",
+		Scope: dagrun.StateScopeDAG,
+		Store: "state-action-start-test",
+		Key:   "cursor",
 	})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"last_id":123}`, string(got.Value))

@@ -16,6 +16,9 @@ OpenAI-compatible endpoint. No external model service is required.
 Provider-specific parameters, timeout, abort, and UI-facing tool sub-DAG
 drill-down tracking belong to executor and lifecycle coverage.
 
+A step with `with.chat: true` is a chat step, which waits for a person
+after each turn. [Spec 114](114-agent-conversations.md) defines it.
+
 ## Goal
 
 Workflow authors can send a prompt or message history to a model and use

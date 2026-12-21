@@ -18,22 +18,22 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/incident"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/notification"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
 	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	schedulerfile "github.com/dagucloud/dagu/v2/internal/service/scheduler/file"
 )
 
 const sharedDAG = "etl"
 
-// Each process opens the default project's stores on its own, and they
+// Each process opens the default namespace's stores on its own, and they
 // agree: what the server writes, the scheduler, runs, and workers read, and
-// the server reads the run events that runs write. The default project's
-// state is in the project's state directory.
-func TestStoresShareDefaultProject(t *testing.T) {
+// the server reads the run events that runs write. The default namespace's
+// state is in the namespace's state directory.
+func TestStoresShareDefaultNamespace(t *testing.T) {
 	// Without a key in the environment, each process reads the key file
 	// in paths.data_dir, so decrypting what another wrote shows they share
 	// it.
@@ -41,7 +41,7 @@ func TestStoresShareDefaultProject(t *testing.T) {
 	cfg := sharedStoresConfig(t)
 	assertProcessesAgree(t, cfg)
 
-	state := filepath.Join(cfg.Paths.DataDir, "projects", project.DefaultName, "state")
+	state := filepath.Join(cfg.Paths.DataDir, "namespaces", namespace.DefaultName, "state")
 	assertState(t, filemonitor.NewStateStore(filepath.Join(state, "notifications", "monitor-state.json")).Load, `"notified"`)
 	assertState(t, filemonitor.NewStateStore(filepath.Join(state, "incidents", "monitor-state.json")).Load, `"opened"`)
 	stored, err := fileeventstore.New(filepath.Join(state, "events"))
@@ -51,7 +51,7 @@ func TestStoresShareDefaultProject(t *testing.T) {
 	assert.Len(t, result.Entries, 1)
 }
 
-// assertProcessesAgree writes the default project's settings and state
+// assertProcessesAgree writes the default namespace's settings and state
 // through the server's stores and reads them back through the scheduler's,
 // a command's, and a worker's.
 func assertProcessesAgree(t *testing.T, cfg *config.Config) {
@@ -65,8 +65,8 @@ func assertProcessesAgree(t *testing.T, cfg *config.Config) {
 	require.NoError(t, err)
 	// A command or the coordinator opens every store; a worker opens only
 	// settings.
-	runs, err := persisfile.NewProjectStores(ctx, cfg, persisfile.NewServerStores(cfg),
-		project.Project{Name: project.DefaultName}, persisfile.ProjectStoreOptions{})
+	runs, err := persisfile.NewNamespaceStores(ctx, cfg, persisfile.NewServerStores(cfg),
+		namespace.Namespace{Name: namespace.DefaultName}, persisfile.NamespaceStoreOptions{})
 	require.NoError(t, err)
 	worker := defaultSettings(t, cfg, persisfile.NewServerStores(cfg))
 
@@ -100,7 +100,7 @@ func assertProcessesAgree(t *testing.T, cfg *config.Config) {
 	assertState(t, scheduler.NotificationState.Load, `"notified"`)
 	assertState(t, scheduler.IncidentState.Load, `"opened"`)
 
-	// A command writes run events in the default project's event directory.
+	// A command writes run events in the default namespace's event directory.
 	cliEvents, err := fileeventstore.New(runs.Paths.EventStoreDir)
 	require.NoError(t, err)
 	event := eventstore.NewDAGRunEvent(eventstore.Source{Service: eventstore.SourceServiceCLI}, eventstore.TypeDAGRunSucceeded,
@@ -125,7 +125,7 @@ func assertProcessesAgree(t *testing.T, cfg *config.Config) {
 }
 
 // sharedStoresConfig sets apart every path that places a store of the
-// default project, as an operator may, so a process that ignores the
+// default namespace, as an operator may, so a process that ignores the
 // bundle's paths shows.
 func sharedStoresConfig(t *testing.T) *config.Config {
 	t.Helper()
@@ -137,7 +137,7 @@ func sharedStoresConfig(t *testing.T) *config.Config {
 	cfg.Server.Auth.Mode = config.AuthModeNone
 	cfg.Paths = config.PathsConfig{
 		DAGsDir:            filepath.Join(root, "dags"),
-		ProjectsDir:        filepath.Join(root, "projects"),
+		NamespacesDir:      filepath.Join(root, "namespaces"),
 		DataDir:            data,
 		BaseConfig:         filepath.Join(root, "base.yaml"),
 		LogDir:             filepath.Join(root, "logs"),

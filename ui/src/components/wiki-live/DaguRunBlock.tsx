@@ -147,7 +147,7 @@ export function DaguRunBlock({ source }: Props) {
   const { ts } = useI18n();
   const parsed = useMemo(() => parseBlock(source), [source]);
   const dagRef = typeof parsed === 'string' ? null : parsed.dag;
-  const canExecuteProject = useCanExecute();
+  const canExecuteNamespace = useCanExecute();
   const [runState, setRunState] = useState<RunState>({ phase: 'idle' });
 
   useEffect(() => {
@@ -177,7 +177,7 @@ export function DaguRunBlock({ source }: Props) {
 
   const lookup = live.lookup(parsed.dag);
   const runEnabled = config.permissions.runDags;
-  const canExecute = canExecuteProject && lookup.state === 'found';
+  const canExecute = canExecuteNamespace && lookup.state === 'found';
   const posting = runState.phase === 'posting';
 
   const execute = async () => {
@@ -231,8 +231,8 @@ export function DaguRunBlock({ source }: Props) {
             title={
               lookup.state === 'not-found'
                 ? ts('DAG not found: {name}', { name: parsed.dag })
-                : !canExecuteProject
-                  ? ts('Requires operator access in this project')
+                : !canExecuteNamespace
+                  ? ts('Requires operator access in this namespace')
                   : undefined
             }
             className="flex items-center gap-1 px-2 py-0.5 text-xs rounded-md border border-border bg-primary-fill text-primary-foreground disabled:opacity-50 disabled:cursor-not-allowed hover:opacity-90"

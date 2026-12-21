@@ -1,0 +1,13 @@
+harnesses:
+  agent:
+    protocol: acp
+    binary: ./scripts/fake_ok.sh
+harness:
+  provider: agent
+  session_config:
+    - model: big
+steps:
+  - id: dag_session_config
+    action: harness.run
+    with:
+      prompt: hi

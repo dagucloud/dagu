@@ -38,7 +38,7 @@ func setupSchedulerWithoutDAGs(t *testing.T) *test.Scheduler {
 }
 
 // useV2SuspendFlags gives th a DAG repository on the v2 suspend-flag
-// directories. The default project's repository has no legacy suspend flags,
+// directories. The default namespace's repository has no legacy suspend flags,
 // so only a v2 one gives the scheduler's migration of them work to do.
 func useV2SuspendFlags(t *testing.T, th *test.Scheduler) {
 	t.Helper()
@@ -171,7 +171,7 @@ func TestScheduler(t *testing.T) {
 
 		select {
 		case runID := <-runIDCh:
-			// The default project's slot seed is paths.data_dir, so the
+			// The default namespace's slot seed is paths.data_dir, so the
 			// slot's run ID hashes it as v2 does.
 			require.Equal(t, scheduler.GenerateSlotRunID(th.Config.Paths.DataDir, "start-dag", now), runID)
 		case <-time.After(5 * time.Second):

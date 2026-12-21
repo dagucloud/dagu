@@ -16,6 +16,7 @@ const humanTaskAction = "human.task"
 var humanTaskIncompatibleStepFields = []string{
 	"approval",
 	"container",
+	"fail_on",
 	"foreach",
 	"log_output",
 	"mail_on_error",

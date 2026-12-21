@@ -56,10 +56,10 @@ import { CloudAlerts } from '@/components/CloudAlerts';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useCanChangeNotificationChannels } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useProjectLabel } from '@/contexts/ProjectContext';
+import { useNamespaceLabel } from '@/contexts/NamespaceContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
-import { useProjectSwitchGuard } from '@/components/project/useProjectSwitchGuard';
+import { useNamespaceSwitchGuard } from '@/components/namespace/useNamespaceSwitchGuard';
 import { cn } from '@/lib/utils';
 import {
   NotificationChannelsSection,
@@ -410,7 +410,7 @@ export default function NotificationsPage(): ReactElement {
         {
           to: '/notification-rules',
           label: 'Rules',
-          description: 'Set the rules of the selected project.',
+          description: 'Set the rules of the selected namespace.',
         },
         ...(canChangeChannels
           ? [
@@ -471,8 +471,8 @@ function NotificationHeader({
   activeTab?: 'rules' | 'channels';
 }) {
   const canChangeChannels = useCanChangeNotificationChannels();
-  // Rules belong to the selected project; channels serve every project.
-  const projectLabel = useProjectLabel();
+  // Rules belong to the selected namespace; channels serve every namespace.
+  const namespaceLabel = useNamespaceLabel();
   return (
     <header className="flex flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -483,8 +483,8 @@ function NotificationHeader({
           <p className="text-sm text-muted-foreground">
             {activeTab === 'rules' ? (
               <I18nText
-                text="Choose where the {project} project sends workflow updates, and when."
-                values={{ project: projectLabel }}
+                text="Choose where the {namespace} namespace sends workflow updates, and when."
+                values={{ namespace: namespaceLabel }}
               />
             ) : (
               <I18nText
@@ -1042,7 +1042,7 @@ function NotificationRulesContent() {
     isLoading: routesLoading,
     mutate: mutateRoutes,
   } = useQuery(
-    '/notification-routes/project',
+    '/notification-routes/namespace',
     {
       params: {
         query: { remoteNode },
@@ -1078,7 +1078,7 @@ function NotificationRulesContent() {
   const savedDraft = routeSetDraftFromAPI(routesData);
   const hasUnsavedChanges = !sameRouteSet(draft, savedDraft);
   useHoldUnsavedEdits(hasUnsavedChanges);
-  const switchGuard = useProjectSwitchGuard(hasUnsavedChanges);
+  const switchGuard = useNamespaceSwitchGuard(hasUnsavedChanges);
   // The save bar appears with the first edit and then keeps reporting state.
   const [hasEdited, setHasEdited] = useState(false);
   useEffect(() => {
@@ -1102,7 +1102,7 @@ function NotificationRulesContent() {
     setNotice(null);
     try {
       const { data: routeSet, error: apiError } = await client.PUT(
-        '/notification-routes/project',
+        '/notification-routes/namespace',
         {
           params: {
             query: { remoteNode },
@@ -1117,7 +1117,7 @@ function NotificationRulesContent() {
         setDraft(routeSetDraftFromAPI(routeSet));
         mutateRoutes(routeSet, { revalidate: false });
       }
-      setNotice('Project rules saved');
+      setNotice('Namespace rules saved');
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Failed to save Global rules'

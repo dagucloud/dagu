@@ -17,9 +17,9 @@ import (
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 )
 
-// setApartDefaultDir is where the default project keeps its state in a path
+// setApartDefaultDir is where the default namespace keeps its state in a path
 // set apart, relative to that path.
-var setApartDefaultDir = filepath.Join(".projects", "default")
+var setApartDefaultDir = filepath.Join(".namespaces", "default")
 
 // versionPlanner returns the planner of the moves of each plan version.
 // sameFileSystem reports whether two paths lie on one file system, and held
@@ -43,11 +43,11 @@ func versionPlanner(
 	}
 }
 
-// stateMovePlanner returns the planner of the moves of the default project's
+// stateMovePlanner returns the planner of the moves of the default namespace's
 // state out of the directories where v2 keeps it.
 func stateMovePlanner(cfg *config.Config) func(context.Context) ([]move, error) {
 	return func(context.Context) ([]move, error) {
-		dirs := persisfile.DefaultProjectV2StateDirs(cfg)
+		dirs := persisfile.DefaultNamespaceV2StateDirs(cfg)
 		var moves []move
 		for i, dir := range dirs {
 			planned, err := planDir(dir, keptPaths(cfg, dirs, i))
@@ -117,7 +117,7 @@ func stays(dir persisfile.V2StateDir, kept []string, path string, entry fs.DirEn
 
 // linkBeside keeps the entries that move out of dir.V2, a link that may
 // lead to another file system, on the file system it leads to. It makes
-// dir.Dir a link to a directory in the link's target, the one a project's
+// dir.Dir a link to a directory in the link's target, the one a namespace's
 // state set apart in a path takes, so each entry moves by rename. found
 // reports that dir.Dir exists: an earlier attempt made the link, or it is
 // not this migration's and the entries move into it. It returns the
@@ -141,7 +141,7 @@ func linkBeside(dir persisfile.V2StateDir, found bool) (string, error) {
 		return "", err
 	}
 	if err := os.Symlink(store, dir.Dir); err != nil {
-		// A path set apart puts the project's directory inside dir.V2,
+		// A path set apart puts the namespace's directory inside dir.V2,
 		// where entries move by rename without a link.
 		return "", fmt.Errorf("keep the state in %s on its disk with the link %s: %w; "+
 			"making a link needs the privilege to create symbolic links (on Windows, Developer Mode or "+
@@ -159,7 +159,7 @@ func linkBeside(dir persisfile.V2StateDir, found bool) (string, error) {
 func keptPaths(cfg *config.Config, dirs []persisfile.V2StateDir, index int) []string {
 	p := cfg.Paths
 	kept := []string{
-		p.DataDir, p.AdminLogsDir, p.DAGsDir, p.ProjectsDir, p.AltDAGsDir, p.WikiDir, p.CalendarsDir,
+		p.DataDir, p.AdminLogsDir, p.DAGsDir, p.NamespacesDir, p.AltDAGsDir, p.WikiDir, p.CalendarsDir,
 		p.BaseConfig, p.ServiceRegistryDir, p.UsersDir, p.APIKeysDir, p.ContextsDir,
 		p.RemoteNodesDir, p.WorkspacesDir, p.ToolsDir,
 	}

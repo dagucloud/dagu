@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { useProjectLabel } from '@/contexts/ProjectContext';
+import { useNamespaceLabel } from '@/contexts/NamespaceContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -97,7 +97,7 @@ function ConnectionDetails(): React.ReactElement {
       return (
         <NotFoundState
           title={ts('Connection not found')}
-          description={ts('No connection {name} in this project.', { name })}
+          description={ts('No connection {name} in this namespace.', { name })}
           action={{
             to: CONNECTIONS_PATH,
             label: ts('Back to connections'),
@@ -118,7 +118,7 @@ function ConnectionDetails(): React.ReactElement {
     <ConnectionView
       // Another connection's page starts afresh, so no dialog, field, or
       // result of the last one carries over.
-      key={`${data.project}/${data.name}`}
+      key={`${data.namespace}/${data.name}`}
       connection={data}
       onChanged={() => void mutate()}
       // A failed read keeps the last data, so a removed connection is
@@ -141,7 +141,7 @@ function ConnectionView({
   const navigate = useNavigate();
   const { ts } = useI18n();
   const { canTest, canManage } = useConnectionAccess();
-  const projectLabel = useProjectLabel();
+  const namespaceLabel = useNamespaceLabel();
   const location = useLocation();
   // The wizard opens a new connection's page to sign in at once.
   const [connecting, setConnecting] = useState(
@@ -394,7 +394,7 @@ function ConnectionView({
               <span className="text-muted-foreground">{ts('None')}</span>
             )}
           </Detail>
-          <Detail label={ts('Project')}>{projectLabel}</Detail>
+          <Detail label={ts('Namespace')}>{namespaceLabel}</Detail>
           {connection.refreshedAt && (
             <Detail label={ts('Last refreshed')}>
               {dayjs(connection.refreshedAt).format('MMM D, YYYY HH:mm')}

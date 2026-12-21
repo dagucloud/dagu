@@ -6,10 +6,13 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import type { LeaveGuard } from '@/contexts/LeaveGuardHostContext';
-import { ProjectProvider, usePageLeaveGuard } from '@/contexts/ProjectContext';
+import {
+  NamespaceProvider,
+  usePageLeaveGuard,
+} from '@/contexts/NamespaceContext';
 import { useQuery } from '@/hooks/api';
 import { hasUnsavedEdits } from '@/lib/unsavedEdits';
-import { projectsOn, WithProjectsOn } from '@/test/projects';
+import { namespacesOn, WithNamespacesOn } from '@/test/namespaces';
 import BaseConfigPage from '..';
 
 vi.mock('@/hooks/api', () => ({
@@ -91,18 +94,18 @@ describe('BaseConfigPage', () => {
     expect(screen.queryByTestId('base-config-editor')).toBeNull();
   });
 
-  // The page edits the selected project's base config.
-  it('names the selected project', () => {
+  // The page edits the selected namespace's base config.
+  it('names the selected namespace', () => {
     useQueryMock.mockReturnValue({
       data: { spec: '' },
       error: undefined,
       mutate: vi.fn(),
     } as never);
 
-    renderPage(WithProjectsOn);
+    renderPage(WithNamespacesOn);
 
     expect(
-      screen.getByText('Payments project defaults inherited by its workflows')
+      screen.getByText('Payments namespace defaults inherited by its workflows')
     ).toBeVisible();
   });
 
@@ -152,9 +155,9 @@ describe('BaseConfigPage', () => {
     expect(hasUnsavedEdits()).toBe(false);
   });
 
-  // A project switch shows another project's base config, so it asks before
+  // A namespace switch shows another namespace's base config, so it asks before
   // it drops an unsaved edit.
-  it('asks before a project switch drops an unsaved edit', () => {
+  it('asks before a namespace switch drops an unsaved edit', () => {
     useQueryMock.mockReturnValue({
       data: { spec: 'env: []\n' },
       error: undefined,
@@ -166,10 +169,10 @@ describe('BaseConfigPage', () => {
       return null;
     }
     renderPage(({ children }) => (
-      <ProjectProvider value={projectsOn}>
+      <NamespaceProvider value={namespacesOn}>
         {children}
         <Switcher />
-      </ProjectProvider>
+      </NamespaceProvider>
     ));
     const leave = vi.fn();
 

@@ -33,19 +33,19 @@ export function CalendarDependents({
         ) : (
           <ul className="flex flex-wrap gap-x-4 gap-y-1">
             {calendar.usedBy.map((user) => (
-              <li key={`${user.project ?? ''}/${user.fileName}`}>
+              <li key={`${user.namespace ?? ''}/${user.fileName}`}>
                 <Link
                   to={dagPath(user.fileName, remoteNode, {
-                    project: user.project,
+                    namespace: user.namespace,
                   })}
                   className="text-primary hover:underline"
                 >
                   {user.name}
                 </Link>
-                {user.project && (
+                {user.namespace && (
                   <span className="text-muted-foreground">
                     {' '}
-                    · {user.project}
+                    · {user.namespace}
                   </span>
                 )}
                 {user.via && (

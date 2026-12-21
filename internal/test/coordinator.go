@@ -14,10 +14,10 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
@@ -73,7 +73,7 @@ func SetupCoordinator(t *testing.T, opts ...HelperOption) *Coordinator {
 	if options.WithStatusPersistence {
 		cfg.DAGRunRepository = helper.DAGRunRepository
 	}
-	paths, err := file.ProjectStorePaths(helper.Config, project.DefaultName)
+	paths, err := file.NamespaceStorePaths(helper.Config, namespace.DefaultName)
 	require.NoError(t, err)
 	if options.WithLogPersistence {
 		cfg.LogDir = paths.LogDir
@@ -111,9 +111,9 @@ func SetupCoordinator(t *testing.T, opts ...HelperOption) *Coordinator {
 	cfg.WorkerHeartbeatStore = helper.WorkerHeartbeatStore
 	cfg.DAGRunLeaseStore = helper.DAGRunLeaseStore
 	cfg.ActiveDistributedRunStore = helper.ActiveDistributedRunStore
-	// A coordinator serves every project, as the command's does; this one
-	// has no project other than the default.
-	cfg.Projects = defaultProjectOnly{}
+	// A coordinator serves every namespace, as the command's does; this one
+	// has no namespace other than the default.
+	cfg.Namespaces = defaultNamespaceOnly{}
 
 	coord := &Coordinator{
 		Helper:        helper,
@@ -284,9 +284,9 @@ func (c *Coordinator) Handler() *coordinator.Handler {
 }
 
 // LogDir returns the log directory path for verifying log persistence: the
-// default project's, where the coordinator writes the logs of its runs.
+// default namespace's, where the coordinator writes the logs of its runs.
 func (c *Coordinator) LogDir() string {
-	return c.ProjectPaths.LogDir
+	return c.NamespacePaths.LogDir
 }
 
 // WithCoordinatorConfig creates a coordinator configuration option
@@ -327,12 +327,12 @@ func waitForCoordinatorStart(t *testing.T, addr string) {
 	t.Fatalf("coordinator failed to start within %v", maxRetries*retryDelay)
 }
 
-// defaultProjectOnly is the project source of a coordinator whose registry
-// holds no project other than the default one.
-type defaultProjectOnly struct{}
+// defaultNamespaceOnly is the namespace source of a coordinator whose registry
+// holds no namespace other than the default one.
+type defaultNamespaceOnly struct{}
 
-func (defaultProjectOnly) Stores(context.Context, dispatch.ProjectScope) (*coordinator.ProjectStores, error) {
-	return nil, errors.New("no project other than the default one is registered")
+func (defaultNamespaceOnly) Stores(context.Context, dispatch.NamespaceScope) (*coordinator.NamespaceStores, error) {
+	return nil, errors.New("no namespace other than the default one is registered")
 }
 
-func (defaultProjectOnly) Projects() []dispatch.ProjectScope { return nil }
+func (defaultNamespaceOnly) Namespaces() []dispatch.NamespaceScope { return nil }
