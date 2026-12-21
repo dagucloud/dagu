@@ -104,6 +104,11 @@ interface TopicMutationResponse {
   errors?: Array<{ topic: string; code: string; message: string }>;
 }
 
+/** The body of a topic change response: its result, or why it failed. */
+type TopicMutationBody =
+  | TopicMutationResponse
+  | { error?: string; message?: string };
+
 let subscriberIdCounter = 0;
 
 // A stream reads the topics of one project, so each project gets its own.
@@ -1040,15 +1045,25 @@ export class SSEManager {
         return;
       }
 
-      const body = (await response.json()) as
-        | TopicMutationResponse
-        | { error?: string; message?: string };
+      // An error response that is not JSON, as a proxy in front of the server
+      // can send, reads as an empty body.
+      let body: TopicMutationBody = {};
+      try {
+        body = await response.json();
+      } catch (parseError) {
+        if (response.ok) {
+          throw parseError;
+        }
+      }
 
       if (isStaleMutation()) {
         return;
       }
 
-      if (!response.ok && response.status !== 403) {
+      // The server answers a partial success with 403 and a mutation body.
+      // Any other 403, such as an auth or proxy denial, is a rejection.
+      const isPartialSuccess = response.status === 403 && 'subscribed' in body;
+      if (!response.ok && !isPartialSuccess) {
         const message =
           'message' in body && typeof body.message === 'string'
             ? body.message
