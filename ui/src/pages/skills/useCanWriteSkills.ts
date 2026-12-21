@@ -4,21 +4,22 @@
 import { UserRole } from '@/api/v1/schema';
 import { useAuth } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useProjectRole } from '@/contexts/ProjectContext';
+import { useNamespaceRole } from '@/contexts/NamespaceContext';
 import { roleAtLeast } from '@/lib/workspaceAccess';
 
 /**
- * Whether the user may change the skills of the project that requests here
+ * Whether the user may change the skills of the namespace that requests here
  * address, as the server decides: the DAG write permission and the developer
- * role in that project, or the global role while projects are off. A
- * workspace grant does not count: skills belong to a project.
+ * role in that namespace, or the global role while namespaces are off. A
+ * workspace grant does not count: skills belong to a namespace.
  */
 export function useCanWriteSkills(): boolean {
   const config = useConfig();
   const { user } = useAuth();
-  const projectRole = useProjectRole();
+  const namespaceRole = useNamespaceRole();
   if (!config.permissions.writeDags) return false;
   if (config.authMode !== 'builtin') return true;
-  const role = projectRole !== undefined ? projectRole : (user?.role ?? null);
+  const role =
+    namespaceRole !== undefined ? namespaceRole : (user?.role ?? null);
   return roleAtLeast(role, UserRole.developer);
 }

@@ -16,10 +16,10 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import {
-  ProjectContext,
-  type ProjectContextValue,
-} from '@/contexts/ProjectContext';
-import type { Project } from '@/lib/project';
+  NamespaceContext,
+  type NamespaceContextValue,
+} from '@/contexts/NamespaceContext';
+import type { Namespace } from '@/lib/namespace';
 import { NotificationEventType } from '@/api/v1/schema';
 import { hasUnsavedEdits } from '@/lib/unsavedEdits';
 
@@ -35,7 +35,7 @@ const mocks = vi.hoisted(() => ({
   commandChannelsEnabled: true,
   connectionsEnabled: false,
   isAdmin: false,
-  projectsEnabled: false,
+  namespacesEnabled: false,
   useQuery: vi.fn(),
   client: {
     PUT: vi.fn(),
@@ -53,7 +53,7 @@ vi.mock('@/contexts/AuthContext', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/contexts/AuthContext')>()),
   useCanManageCommandChannels: () => mocks.canManageCommandChannels,
   useCanChangeNotificationChannels: () =>
-    !mocks.projectsEnabled || mocks.isAdmin,
+    !mocks.namespacesEnabled || mocks.isAdmin,
   useCommandChannelsEnabled: () => mocks.commandChannelsEnabled,
   useIsAdmin: () => mocks.isAdmin,
 }));
@@ -205,9 +205,9 @@ function renderRulesPage(
             } as never
           }
         >
-          <ProjectContext.Provider value={projectContext()}>
+          <NamespaceContext.Provider value={namespaceContext()}>
             <NotificationRulesPage />
-          </ProjectContext.Provider>
+          </NamespaceContext.Provider>
         </AppBarContext.Provider>
       </ConfigContext.Provider>
     </MemoryRouter>
@@ -219,16 +219,16 @@ function renderRulesPage(
   };
 }
 
-// The project state of the selected node: projects on, with payments
-// selected, when mocks.projectsEnabled is set.
-function projectContext(): ProjectContextValue {
+// The namespace state of the selected node: namespaces on, with payments
+// selected, when mocks.namespacesEnabled is set.
+function namespaceContext(): NamespaceContextValue {
   return {
-    enabled: mocks.projectsEnabled,
-    projects: [{ name: 'payments', displayName: 'Payments' } as Project],
+    enabled: mocks.namespacesEnabled,
+    namespaces: [{ name: 'payments', displayName: 'Payments' } as Namespace],
     loaded: true,
     error: null,
-    project: mocks.projectsEnabled ? 'payments' : '',
-    selectProject: () => undefined,
+    namespace: mocks.namespacesEnabled ? 'payments' : '',
+    selectNamespace: () => undefined,
     refresh: () => undefined,
   };
 }
@@ -238,7 +238,7 @@ beforeEach(() => {
   mocks.canManageCommandChannels = true;
   mocks.commandChannelsEnabled = true;
   mocks.connectionsEnabled = false;
-  mocks.projectsEnabled = false;
+  mocks.namespacesEnabled = false;
   mocks.client.PUT.mockImplementation(
     async (_path: string, { body }: { body: object }) => ({ data: body })
   );
@@ -1197,10 +1197,10 @@ describe('NotificationRulesPage', () => {
     );
   });
 
-  // While projects are on, only admins change channels, which serve every
-  // project, so a project developer edits rules without channel controls.
-  it('leaves channel controls to admins while projects are on', async () => {
-    mocks.projectsEnabled = true;
+  // While namespaces are on, only admins change channels, which serve every
+  // namespace, so a namespace developer edits rules without channel controls.
+  it('leaves channel controls to admins while namespaces are on', async () => {
+    mocks.namespacesEnabled = true;
     mocks.isAdmin = false;
     const user = userEvent.setup();
     renderRulesPage();
@@ -1223,27 +1223,27 @@ describe('NotificationRulesPage', () => {
     ).not.toBeInTheDocument();
   });
 
-  // While projects are on, the selected project's rules stand in for Global
+  // While namespaces are on, the selected namespace's rules stand in for Global
   // ones, and no workspace layer exists.
-  it('names the selected project while projects are on', async () => {
-    mocks.projectsEnabled = true;
+  it('names the selected namespace while namespaces are on', async () => {
+    mocks.namespacesEnabled = true;
     const user = userEvent.setup();
     renderRulesPage();
 
     expect(
       screen.getByText(
-        'Choose where the Payments project sends workflow updates, and when.'
+        'Choose where the Payments namespace sends workflow updates, and when.'
       )
     ).toBeVisible();
     expect(screen.getByLabelText('Applies to')).toHaveTextContent(
-      'Payments project'
+      'Payments namespace'
     );
     expect(
       screen.getByText('Used unless a workflow has its own rules.')
     ).toBeVisible();
     await user.click(screen.getByRole('checkbox', { name: 'Failed' }));
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
-    expect(await screen.findByText('Project rules saved')).toBeVisible();
+    expect(await screen.findByText('Namespace rules saved')).toBeVisible();
   });
 
   it('adds a route for an unused channel', async () => {

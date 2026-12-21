@@ -5,7 +5,7 @@ import { useCallback, useMemo } from 'react';
 import { useHref, useNavigate } from 'react-router-dom';
 import { useSWRConfig } from 'swr';
 import { useErrorModal } from '@/components/ui/error-modal';
-import { useRequestProject } from '@/contexts/ProjectContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useClient } from '@/hooks/api';
 import { BackfillSlotState, BackfillStatus } from '@/api/v1/schema';
 import type { WorkspaceNotice } from '@/features/dags/components/dag-editor/hostTypes';
@@ -27,7 +27,7 @@ type DAGCache = {
 /** Dismiss a failure for everyone and refresh both views of the DAG. */
 export function useDismissBackfill(remoteNode: string) {
   const client = useClient();
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   const { mutate } = useSWRConfig();
   const { showError } = useErrorModal();
   const { ts } = useI18n();
@@ -60,7 +60,7 @@ export function useDismissBackfill(remoteNode: string) {
           return (
             (path === '/dags/{fileName}' || path === '/dags') &&
             query?.remoteNode === remoteNode &&
-            (query?.namespace ?? '') === project
+            (query?.namespace ?? '') === namespace
           );
         },
         (data) => {
@@ -81,7 +81,7 @@ export function useDismissBackfill(remoteNode: string) {
       );
       return true;
     },
-    [client, mutate, project, remoteNode, showError, ts]
+    [client, mutate, namespace, remoteNode, showError, ts]
   );
 }
 

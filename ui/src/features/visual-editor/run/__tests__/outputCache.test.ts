@@ -159,19 +159,19 @@ describe('createOutputCache', () => {
     expect(cache.entries({ ...scope, fileName: 'other' })).toEqual({});
   });
 
-  // Two projects may each have a workflow of the same file name.
-  it('keeps the entries of a workflow per project, also after a reload', () => {
+  // Two namespaces may each have a workflow of the same file name.
+  it('keeps the entries of a workflow per namespace, also after a reload', () => {
     const storage = memoryStorage();
     createOutputCache(() => storage).put(
-      { ...scope, project: 'ops' },
+      { ...scope, namespace: 'ops' },
       'a',
       entry()
     );
     const again = createOutputCache(() => storage);
-    expect(Object.keys(again.entries({ ...scope, project: 'ops' }))).toEqual([
+    expect(Object.keys(again.entries({ ...scope, namespace: 'ops' }))).toEqual([
       'a',
     ]);
-    expect(again.entries({ ...scope, project: 'infra' })).toEqual({});
+    expect(again.entries({ ...scope, namespace: 'infra' })).toEqual({});
     expect(again.entries(scope)).toEqual({});
   });
 

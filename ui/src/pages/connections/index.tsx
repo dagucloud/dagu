@@ -26,7 +26,7 @@ import {
 import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useIsAdmin } from '@/contexts/AuthContext';
-import { useProjects } from '@/contexts/ProjectContext';
+import { useNamespaces } from '@/contexts/NamespaceContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useCliProviders } from '@/hooks/useCliProviders';
 import type { CliProvider } from '@/lib/cliProviders';
@@ -61,7 +61,7 @@ const COLUMN_COUNT = 4;
 /**
  * Lists the connections of one workspace with their provider, account, and
  * status. The workspace comes from the address, else the app bar. While
- * projects are on, it lists the connections of the page's project.
+ * namespaces are on, it lists the connections of the page's namespace.
  */
 export default function ConnectionsPage(): React.ReactElement {
   const appBarContext = useContext(AppBarContext);
@@ -84,7 +84,7 @@ function ConnectionList(): React.ReactElement {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const client = useClient();
-  const { enabled: projectsEnabled } = useProjects();
+  const { enabled: namespacesEnabled } = useNamespaces();
   const workspace = useConnectionWorkspace(
     searchParams.get('workspace'),
     workspaceForSelection(appBarContext.workspaceSelection)
@@ -151,9 +151,9 @@ function ConnectionList(): React.ReactElement {
         <div className="min-w-0 flex-1 basis-64">
           <Title>{t('navigation.connections')}</Title>
           <p className="text-sm text-muted-foreground">
-            {projectsEnabled
+            {namespacesEnabled
               ? ts(
-                  'Accounts that DAGs in this project use by name. Dagu keeps and refreshes their tokens.'
+                  'Accounts that DAGs in this namespace use by name. Dagu keeps and refreshes their tokens.'
                 )
               : ts(
                   'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.'
@@ -161,7 +161,7 @@ function ConnectionList(): React.ReactElement {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {!projectsEnabled && (
+          {!namespacesEnabled && (
             <Select
               value={workspace}
               onValueChange={(value) => setSearchParams({ workspace: value })}
@@ -245,8 +245,8 @@ function ConnectionList(): React.ReactElement {
               </TableRow>
             ) : connections.length === 0 ? (
               message(
-                projectsEnabled
-                  ? ts('No connections in this project.')
+                namespacesEnabled
+                  ? ts('No connections in this namespace.')
                   : ts('No connections in this workspace.')
               )
             ) : (

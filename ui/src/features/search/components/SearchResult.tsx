@@ -223,14 +223,14 @@ function SearchResultItem({
 }
 
 // resultLinkSearch returns the query string of a result's link, naming the
-// workspace and the project the result belongs to.
-function resultLinkSearch(workspace?: string, project?: string): string {
+// workspace and the namespace the result belongs to.
+function resultLinkSearch(workspace?: string, namespace?: string): string {
   const params = new URLSearchParams();
   if (workspace) {
     params.set('workspace', workspace);
   }
-  if (project) {
-    params.set('project', project);
+  if (namespace) {
+    params.set('namespace', namespace);
   }
   const search = params.toString();
   return search ? `?${search}` : '';
@@ -247,7 +247,7 @@ function SearchResult(props: Props) {
     type === 'dag'
       ? results.map((result) => {
           const linkSearch = resultLinkSearch(result.workspace, result.namespace);
-          const projectQuery = result.namespace
+          const namespaceQuery = result.namespace
             ? { namespace: result.namespace }
             : {};
           return {
@@ -268,7 +268,7 @@ function SearchResult(props: Props) {
                       q: query,
                       cursor,
                       ...dagWorkspaceQuery,
-                      ...projectQuery,
+                      ...namespaceQuery,
                     },
                   },
                 })
@@ -284,7 +284,7 @@ function SearchResult(props: Props) {
             result.workspace
           );
           const linkSearch = resultLinkSearch(result.workspace, result.namespace);
-          const projectQuery = result.namespace
+          const namespaceQuery = result.namespace
             ? { namespace: result.namespace }
             : {};
           return {
@@ -305,7 +305,7 @@ function SearchResult(props: Props) {
                       q: query,
                       cursor,
                       ...wikiWorkspaceQuery,
-                      ...projectQuery,
+                      ...namespaceQuery,
                     },
                   },
                 })

@@ -23,9 +23,9 @@ import {
 } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import {
-  ProjectContext,
-  type ProjectContextValue,
-} from '@/contexts/ProjectContext';
+  NamespaceContext,
+  type NamespaceContextValue,
+} from '@/contexts/NamespaceContext';
 import ConnectionsPage from '..';
 import ConnectionPage from '../ConnectionPage';
 
@@ -128,7 +128,7 @@ function connection(overrides: Partial<Connection> = {}): Connection {
   };
 }
 
-function renderAt(path: string, projects?: ProjectContextValue) {
+function renderAt(path: string, namespaces?: NamespaceContextValue) {
   const routes = (
     <MemoryRouter initialEntries={[path]}>
       <Routes>
@@ -148,10 +148,10 @@ function renderAt(path: string, projects?: ProjectContextValue) {
           } as never
         }
       >
-        {projects ? (
-          <ProjectContext.Provider value={projects}>
+        {namespaces ? (
+          <NamespaceContext.Provider value={namespaces}>
             {routes}
-          </ProjectContext.Provider>
+          </NamespaceContext.Provider>
         ) : (
           routes
         )}
@@ -307,28 +307,30 @@ describe('ConnectionsPage', () => {
   });
 });
 
-/** Projects on, with the user a manager of the selected project. */
-const PROJECTS_ON = {
+/** Namespaces on, with the user a manager of the selected namespace. */
+const NAMESPACES_ON = {
   enabled: true,
-  projects: [{ name: 'default', displayName: 'Main', role: UserRole.manager }],
+  namespaces: [
+    { name: 'default', displayName: 'Main', role: UserRole.manager },
+  ],
   loaded: true,
   error: null,
-  project: 'default',
-  selectProject: vi.fn(),
+  namespace: 'default',
+  selectNamespace: vi.fn(),
   refresh: vi.fn(),
-} as unknown as ProjectContextValue;
+} as unknown as NamespaceContextValue;
 
-// While projects are on, the page's project owns its connections: the
+// While namespaces are on, the page's namespace owns its connections: the
 // workspace an older link names is ignored rather than refused by the API.
-describe('Connections in a project', () => {
-  it('lists the project connections from an older link', async () => {
+describe('Connections in a namespace', () => {
+  it('lists the namespace connections from an older link', async () => {
     const queries: unknown[] = [];
     mocks.routes['GET /connections'] = ({ params }) => {
       queries.push((params as { query: unknown }).query);
       return { connections: [connection({ workspace: 'global' })] };
     };
 
-    renderAt('/connections?workspace=ops', PROJECTS_ON);
+    renderAt('/connections?workspace=ops', NAMESPACES_ON);
 
     expect(await screen.findByRole('link', { name: 'work' })).toBeVisible();
     expect(queries).toEqual([{ workspace: 'global', remoteNode: 'local' }]);
@@ -338,11 +340,11 @@ describe('Connections in a project', () => {
       .setup()
       .click(screen.getByRole('button', { name: 'New connection' }));
     expect(
-      await screen.findByText('The connection belongs to project Main.')
+      await screen.findByText('The connection belongs to namespace Main.')
     ).toBeVisible();
   });
 
-  it('opens a project connection from an older link', async () => {
+  it('opens a namespace connection from an older link', async () => {
     const queries: unknown[] = [];
     mocks.routes['GET /connections/{name}'] = ({ params }) => {
       queries.push((params as { query: unknown }).query);
@@ -350,13 +352,13 @@ describe('Connections in a project', () => {
     };
     mocks.routes['GET /connections/{name}/tools'] = () => ({ servers: [] });
 
-    renderAt('/connections/work?workspace=ops', PROJECTS_ON);
+    renderAt('/connections/work?workspace=ops', NAMESPACES_ON);
 
     expect(await screen.findByText('ops@example.com')).toBeVisible();
     expect(queries[0]).toEqual({ workspace: 'global', remoteNode: 'local' });
     expect(screen.queryByText('Workspace')).toBeNull();
-    // The details name the project by its display name.
-    expect(screen.getByText('Project').nextElementSibling).toHaveTextContent(
+    // The details name the namespace by its display name.
+    expect(screen.getByText('Namespace').nextElementSibling).toHaveTextContent(
       'Main'
     );
   });

@@ -15,7 +15,7 @@ import {
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import { LicenseContext } from '@/contexts/LicenseContext';
-import { ProjectContext } from '@/contexts/ProjectContext';
+import { NamespaceContext } from '@/contexts/NamespaceContext';
 import UsersPage from '..';
 import { UserFormModal } from '../UserFormModal';
 
@@ -115,9 +115,9 @@ const appBarValue = {
 function renderPage(
   response: components['schemas']['UsersListResponse'],
   {
-    projectsOn = false,
+    namespacesOn = false,
     features,
-  }: { projectsOn?: boolean; features?: string[] } = {}
+  }: { namespacesOn?: boolean; features?: string[] } = {}
 ) {
   const fetchMock = vi.fn().mockResolvedValue({
     ok: true,
@@ -129,19 +129,19 @@ function renderPage(
     <MemoryRouter>
       <ConfigContext.Provider value={makeConfig(features)}>
         <AppBarContext.Provider value={appBarValue}>
-          <ProjectContext.Provider
+          <NamespaceContext.Provider
             value={{
-              enabled: projectsOn,
-              projects: [],
+              enabled: namespacesOn,
+              namespaces: [],
               loaded: true,
               error: null,
-              project: projectsOn ? 'default' : '',
-              selectProject: () => undefined,
+              namespace: namespacesOn ? 'default' : '',
+              selectNamespace: () => undefined,
               refresh: () => undefined,
             }}
           >
             <UsersPage />
-          </ProjectContext.Provider>
+          </NamespaceContext.Provider>
         </AppBarContext.Provider>
       </ConfigContext.Provider>
     </MemoryRouter>
@@ -255,10 +255,10 @@ describe('UsersPage', () => {
     ).not.toBeInTheDocument();
   });
 
-  // While projects are on, a user limited to no workspace has roles in
-  // single projects only, though the API reports the role viewer.
-  it('shows the role of a user with project roles only', async () => {
-    const projectOnly = {
+  // While namespaces are on, a user limited to no workspace has roles in
+  // single namespaces only, though the API reports the role viewer.
+  it('shows the role of a user with namespace roles only', async () => {
+    const namespaceOnly = {
       authProvider: UserAuthProvider.builtin,
       workspaceAccess: { all: false, grants: [] },
       namespaceGrants: [{ namespace: 'weather', role: UserRole.manager }],
@@ -266,7 +266,7 @@ describe('UsersPage', () => {
     renderPage(
       {
         users: [
-          makeUser({ id: 'mgr1', username: 'mgr1', ...projectOnly }),
+          makeUser({ id: 'mgr1', username: 'mgr1', ...namespaceOnly }),
           makeUser({
             id: 'ops',
             username: 'ops',
@@ -278,10 +278,10 @@ describe('UsersPage', () => {
         managedRoleProviders: [],
         managedWorkspaceAccessProviders: [],
       },
-      { projectsOn: true }
+      { namespacesOn: true }
     );
 
-    expect(await screen.findByText('Project roles only')).toBeVisible();
+    expect(await screen.findByText('Namespace roles only')).toBeVisible();
     expect(screen.getByText('operator')).toBeVisible();
     expect(screen.queryByText('viewer')).not.toBeInTheDocument();
   });
@@ -563,12 +563,12 @@ describe('UsersPage', () => {
     expect(onSuccess).toHaveBeenCalledOnce();
   });
 
-  // While projects are on, a user may have roles in single projects only.
-  it('creates a user with a role in one project and no server-wide role', async () => {
+  // While namespaces are on, a user may have roles in single namespaces only.
+  it('creates a user with a role in one namespace and no server-wide role', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true });
     vi.stubGlobal('fetch', fetchMock);
     const user = userEvent.setup();
-    const project = (name: string, displayName: string) => ({
+    const namespace = (name: string, displayName: string) => ({
       name,
       displayName,
       createdAt: '2026-01-01T00:00:00Z',
@@ -579,17 +579,17 @@ describe('UsersPage', () => {
     render(
       <ConfigContext.Provider value={makeConfig()}>
         <AppBarContext.Provider value={appBarValue}>
-          <ProjectContext.Provider
+          <NamespaceContext.Provider
             value={{
               enabled: true,
-              projects: [
-                project('payments', 'Payments'),
-                project('infra', 'Infrastructure'),
+              namespaces: [
+                namespace('payments', 'Payments'),
+                namespace('infra', 'Infrastructure'),
               ],
               loaded: true,
               error: null,
-              project: 'payments',
-              selectProject: () => undefined,
+              namespace: 'payments',
+              selectNamespace: () => undefined,
               refresh: () => undefined,
             }}
           >
@@ -598,7 +598,7 @@ describe('UsersPage', () => {
               onClose={() => undefined}
               onSuccess={() => undefined}
             />
-          </ProjectContext.Provider>
+          </NamespaceContext.Provider>
         </AppBarContext.Provider>
       </ConfigContext.Provider>
     );
@@ -608,14 +608,14 @@ describe('UsersPage', () => {
     await user.click(screen.getByRole('button', { name: 'Create' }));
     expect(
       screen.getByText(
-        'Choose a server-wide role or a role in at least one project.'
+        'Choose a server-wide role or a role in at least one namespace.'
       )
     ).toBeVisible();
     expect(fetchMock).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole('checkbox', { name: 'Payments' }));
     await user.click(
-      screen.getByRole('combobox', { name: 'Payments Project roles' })
+      screen.getByRole('combobox', { name: 'Payments Namespace roles' })
     );
     await user.click(screen.getByRole('option', { name: 'Developer' }));
     await user.click(screen.getByRole('button', { name: 'Create' }));
@@ -641,14 +641,14 @@ describe('UsersPage', () => {
     render(
       <ConfigContext.Provider value={makeConfig()}>
         <AppBarContext.Provider value={appBarValue}>
-          <ProjectContext.Provider
+          <NamespaceContext.Provider
             value={{
               enabled: true,
-              projects: [],
+              namespaces: [],
               loaded: true,
               error: null,
-              project: 'payments',
-              selectProject: () => undefined,
+              namespace: 'payments',
+              selectNamespace: () => undefined,
               refresh: () => undefined,
             }}
           >
@@ -663,7 +663,7 @@ describe('UsersPage', () => {
               onClose={() => undefined}
               onSuccess={() => undefined}
             />
-          </ProjectContext.Provider>
+          </NamespaceContext.Provider>
         </AppBarContext.Provider>
       </ConfigContext.Provider>
     );
@@ -687,14 +687,14 @@ describe('UsersPage', () => {
     render(
       <ConfigContext.Provider value={makeConfig()}>
         <AppBarContext.Provider value={appBarValue}>
-          <ProjectContext.Provider
+          <NamespaceContext.Provider
             value={{
               enabled: true,
-              projects: [],
+              namespaces: [],
               loaded: true,
               error: null,
-              project: 'payments',
-              selectProject: () => undefined,
+              namespace: 'payments',
+              selectNamespace: () => undefined,
               refresh: () => undefined,
             }}
           >
@@ -704,7 +704,7 @@ describe('UsersPage', () => {
               onClose={() => undefined}
               onSuccess={() => undefined}
             />
-          </ProjectContext.Provider>
+          </NamespaceContext.Provider>
         </AppBarContext.Provider>
       </ConfigContext.Provider>
     );
@@ -720,7 +720,7 @@ describe('UsersPage', () => {
   });
 
   // A role set by SSO stays, but local access may still drop it server-wide.
-  it('lets an SSO role apply to granted projects only', async () => {
+  it('lets an SSO role apply to granted namespaces only', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true });
     vi.stubGlobal('fetch', fetchMock);
     const user = userEvent.setup();
@@ -728,14 +728,14 @@ describe('UsersPage', () => {
     render(
       <ConfigContext.Provider value={makeConfig()}>
         <AppBarContext.Provider value={appBarValue}>
-          <ProjectContext.Provider
+          <NamespaceContext.Provider
             value={{
               enabled: true,
-              projects: [],
+              namespaces: [],
               loaded: true,
               error: null,
-              project: 'payments',
-              selectProject: () => undefined,
+              namespace: 'payments',
+              selectNamespace: () => undefined,
               refresh: () => undefined,
             }}
           >
@@ -752,7 +752,7 @@ describe('UsersPage', () => {
               onClose={() => undefined}
               onSuccess={() => undefined}
             />
-          </ProjectContext.Provider>
+          </NamespaceContext.Provider>
         </AppBarContext.Provider>
       </ConfigContext.Provider>
     );
@@ -762,9 +762,9 @@ describe('UsersPage', () => {
     );
     expect(
       screen.getAllByRole('option').map((option) => option.textContent)
-    ).toEqual(['None, project roles only', 'Viewer']);
+    ).toEqual(['None, namespace roles only', 'Viewer']);
     await user.click(
-      screen.getByRole('option', { name: 'None, project roles only' })
+      screen.getByRole('option', { name: 'None, namespace roles only' })
     );
     await user.click(screen.getByRole('button', { name: 'Update' }));
 

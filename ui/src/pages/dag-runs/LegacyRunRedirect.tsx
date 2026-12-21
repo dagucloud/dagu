@@ -8,7 +8,7 @@ import { AppBarContext } from '../../contexts/AppBarContext';
 import { legacyRunPageRedirectURL } from '../../features/dag-runs/lib/dagRunUrls';
 import { useQuery } from '../../hooks/api';
 import { whenEnabled } from '../../hooks/queryUtils';
-import { PROJECT_PARAM } from '../../lib/project';
+import { linkedNamespace } from '../../lib/namespace';
 
 /**
  * The route /dag-runs/:name/:dagRunId. The run page is the workflow page
@@ -29,7 +29,7 @@ export default function LegacyRunRedirect(): React.ReactElement {
         path: { name, dagRunId },
         query: {
           remoteNode: search.get('remoteNode')?.trim() || fallbackRemoteNode,
-          namespace: search.get(PROJECT_PARAM)?.trim() || undefined,
+          namespace: linkedNamespace(search)?.trim() || undefined,
         },
       },
     })

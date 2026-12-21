@@ -9,7 +9,7 @@ import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
-import { projectMessages } from '@/pages/projects/messages';
+import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
 import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
 import { workerAdminMessages } from '@/features/workers/messages';
@@ -79,8 +79,8 @@ export const baseGerman = {
     'Nur Admins können Kanäle für lokale Befehle ändern oder testen.',
   'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.':
     'Dieser Server führt keine lokalen Befehle aus. Für diesen Kanal permissions.write_dags und permissions.run_dags einschalten.',
-  'Set the rules of the selected project.':
-    'Regeln des ausgewählten Projekts festlegen.',
+  'Set the rules of the selected namespace.':
+    'Regeln des ausgewählten Namespaces festlegen.',
   'Set Global defaults and workspace overrides.':
     'Globale Vorgaben und Abweichungen für Arbeitsbereiche festlegen.',
   'Manage Slack, email, webhook, Telegram, and local command destinations.':
@@ -164,7 +164,7 @@ export const baseGerman = {
     'Eine Regel je Kanal. Für jedes Ziel mehrere Ereignisse wählbar.',
   'All changes saved': 'Alle Änderungen gespeichert',
   'Rules take effect after saving.': 'Regeln gelten nach dem Speichern.',
-  'Project rules saved': 'Regeln des Projekts gespeichert',
+  'Namespace rules saved': 'Regeln des Namespaces gespeichert',
   'Global rules saved': 'Globale Regeln gespeichert',
   'Workspace rules saved': 'Regeln des Arbeitsbereichs gespeichert',
   'Workspace now inherits Global rules':
@@ -493,8 +493,8 @@ export const baseGerman = {
   Connection: 'Verbindung',
   'Connection disabled': 'Verbindung aus',
   Connections: 'Verbindungen',
-  'Connections are configured once, then selected by project or workflow incident routing.':
-    'Verbindungen werden einmal eingerichtet und dann von der Störungsweiterleitung des Projekts oder Ablaufs gewählt.',
+  'Connections are configured once, then selected by namespace or workflow incident routing.':
+    'Verbindungen werden einmal eingerichtet und dann von der Störungsweiterleitung des Namespaces oder Ablaufs gewählt.',
   'Connections are configured once, then selected by Global, workspace, or workflow incident routing.':
     'Verbindungen werden einmal eingerichtet und dann von der globalen, Arbeitsbereichs- oder Ablauf-Störungsweiterleitung gewählt.',
   'console.dagu.sh': 'console.dagu.sh',
@@ -515,8 +515,8 @@ export const baseGerman = {
   Create: 'Anlegen',
   'Create a channel before adding notification routes.':
     'Vor dem Hinzufügen von Benachrichtigungswegen einen Kanal anlegen.',
-  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.':
-    'Eine Abweichung für den Ablauf nur anlegen, wenn er andere Ereignisse oder Ziele braucht. Reihenfolge: Ablauf, dann Projekt.',
+  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then namespace.':
+    'Eine Abweichung für den Ablauf nur anlegen, wenn er andere Ereignisse oder Ziele braucht. Reihenfolge: Ablauf, dann Namespace.',
   'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.':
     'Eine Abweichung für den Ablauf nur anlegen, wenn er andere Ereignisse oder Ziele braucht. Reihenfolge: Ablauf, dann Arbeitsbereich, dann Global.',
   'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.':
@@ -704,8 +704,8 @@ export const baseGerman = {
   'Edit workflow': 'Ablauf bearbeiten',
   Edited: 'Bearbeitet',
   'Effective Inherited Routes': 'Wirksame geerbte Wege',
-  'Effective order is workflow, then project.':
-    'Reihenfolge: Ablauf, dann Projekt.',
+  'Effective order is workflow, then namespace.':
+    'Reihenfolge: Ablauf, dann Namespace.',
   'Effective order is workflow, workspace, then Global.':
     'Reihenfolge: Ablauf, Arbeitsbereich, dann Global.',
   'Eligible steps execute and replace their materializations only after success.':
@@ -843,14 +843,14 @@ export const baseGerman = {
   'Generate HMAC': 'HMAC erzeugen',
   'Git Sync': 'Git-Abgleich',
   Global: 'Global',
-  '{project} project defaults inherited by its workflows':
-    'Vorgaben des Projekts {project}, die seine Abläufe erben',
-  'Choose where the {project} project sends workflow updates, and when.':
-    'Wählen, wohin das Projekt {project} Ablauf-Meldungen sendet und wann.',
-  'Manage the environment profiles and secret references that runs in the {project} project use.':
-    'Umgebungsprofile und Geheimnis-Verweise der Läufe im Projekt {project} verwalten.',
-  'The secret ref belongs to project {project}.':
-    'Der Geheimnis-Verweis gehört zum Projekt {project}.',
+  '{namespace} namespace defaults inherited by its workflows':
+    'Vorgaben des Namespaces {namespace}, die seine Abläufe erben',
+  'Choose where the {namespace} namespace sends workflow updates, and when.':
+    'Wählen, wohin der Namespace {namespace} Ablauf-Meldungen sendet und wann.',
+  'Manage the environment profiles and secret references that runs in the {namespace} namespace use.':
+    'Umgebungsprofile und Geheimnis-Verweise der Läufe im Namespace {namespace} verwalten.',
+  'The secret ref belongs to namespace {namespace}.':
+    'Der Geheimnis-Verweis gehört zum Namespace {namespace}.',
   'Global defaults inherited by all workflows':
     'Globale Vorgaben, die alle Abläufe erben',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
@@ -1159,7 +1159,7 @@ export const baseGerman = {
   'No path information available': 'Keine Pfadangaben vorhanden',
   'No profile': 'Kein Profil',
   'No profiles found.': 'Keine Profile gefunden.',
-  'No project roles': 'Keine Projektrollen',
+  'No namespace roles': 'Keine Namespace-Rollen',
   'No workspace roles': 'Keine Arbeitsbereichsrollen',
   'No queued items in this queue.':
     'Keine wartenden Einträge in dieser Warteschlange.',
@@ -1236,7 +1236,8 @@ export const baseGerman = {
   'No workers connected': 'Keine Worker verbunden',
   'Version not reported': 'Version nicht gemeldet',
   'older than the server': 'älter als der Server',
-  'gets only default-project runs': 'erhält nur Läufe des Standardprojekts',
+  'gets only default-namespace runs':
+    'erhält nur Läufe des Standard-Namespaces',
   'newer than the server': 'neuer als der Server',
   '{count} worker runs an older Dagu version than the server.':
     '{count} Worker hat eine ältere Dagu-Version als der Server.',
@@ -1563,16 +1564,17 @@ export const baseGerman = {
     '{name} wurde hinzugefügt, ist aber noch nicht verbunden.',
   'Only a manager of this workspace adds or reconnects connections.':
     'Nur ein Manager dieses Arbeitsbereichs fügt Verbindungen hinzu oder verbindet sie neu.',
-  'Only a manager of this project adds or reconnects connections.':
-    'Nur ein Manager dieses Projekts fügt Verbindungen hinzu oder verbindet sie neu.',
+  'Only a manager of this namespace adds or reconnects connections.':
+    'Nur ein Manager dieses Namespaces fügt Verbindungen hinzu oder verbindet sie neu.',
   "Couldn't load the connections.":
     'Die Verbindungen konnten nicht geladen werden.',
   'Edit the other fields in YAML': 'Übrige Felder im YAML bearbeiten',
-  'Project default ({name})': 'Projektstandard ({name})',
+  'Namespace default ({name})': 'Namespace-Standard ({name})',
   "The CLI's own sign-in": 'Eigene Anmeldung der CLI',
   "No connection: the step's provider settings":
     'Keine Verbindung: Anbietereinstellungen des Schritts',
-  'Project default model ({model})': 'Standardmodell des Projekts ({model})',
+  'Namespace default model ({model})':
+    'Standardmodell des Namespaces ({model})',
   'Choose a model': 'Modell wählen',
   'Search models': 'Modelle durchsuchen',
   'No matching models': 'Keine passenden Modelle',
@@ -1735,8 +1737,8 @@ export const baseGerman = {
   'No error recorded': 'Kein Fehler aufgezeichnet',
   'Run of {time}': 'Lauf von {time}',
   'Backfill {id}': 'Nachholen {id}',
-  'This run belongs to project {project}':
-    'Dieser Lauf gehört zum Projekt {project}',
+  'This run belongs to namespace {namespace}':
+    'Dieser Lauf gehört zum Namespace {namespace}',
   Slot: 'Termin',
   'the latest fire': 'der letzte Start',
   'from the clock': 'von der Uhr',
@@ -1872,8 +1874,8 @@ export const baseGerman = {
   'Remove incident connection': 'Störungs-Verbindung entfernen',
   'Remove the license from this machine and return to community mode.':
     'Lizenz von diesem Rechner entfernen und zum Community-Modus zurückkehren.',
-  'Remove this workflow override and inherit the project notification rules?':
-    'Diese Abweichung für den Ablauf entfernen und die Benachrichtigungsregeln des Projekts erben?',
+  'Remove this workflow override and inherit the namespace notification rules?':
+    'Diese Abweichung für den Ablauf entfernen und die Benachrichtigungsregeln des Namespaces erben?',
   'Remove this workflow override and inherit workspace or Global notification rules?':
     'Diese Abweichung für den Ablauf entfernen und Benachrichtigungsregeln von Arbeitsbereich oder Global erben?',
   Rename: 'Umbenennen',
@@ -2267,8 +2269,8 @@ export const baseGerman = {
     'Dieser Ablauf ist nicht im gewählten Arbeitsbereich.',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'Diese Ablauf-Abweichung hat keine Ziele. Solange sie besteht, gelten geerbte Regeln nicht.',
-  'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
-    'Diese Ablauf-Abweichung ersetzt die Regeln des Projekts für künftige Läufe. Test senden prüft die Zustellung jetzt.',
+  'This workflow override replaces the namespace rules for future runs. Send test verifies delivery now.':
+    'Diese Ablauf-Abweichung ersetzt die Regeln des Namespaces für künftige Läufe. Test senden prüft die Zustellung jetzt.',
   'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
     'Diese Ablauf-Abweichung ersetzt die Regeln von Arbeitsbereich und Global für künftige Läufe. Test senden prüft die Zustellung jetzt.',
   'This DAG uses': 'Dieser DAG verwendet',
@@ -2619,7 +2621,7 @@ export const baseGerman = {
   '{title} column': 'Spalte {title}',
   '{workspace} overrides layered on top of global defaults':
     'Abweichungen von {workspace} über den globalen Vorgaben',
-  '{project} project': 'Projekt {project}',
+  '{namespace} namespace': 'Namespace {namespace}',
   '{workspace} workspace': 'Arbeitsbereich {workspace}',
   '{workspace} override': 'Abweichung {workspace}',
   'Actions for {name}': 'Aktionen für {name}',
@@ -2859,7 +2861,7 @@ export const baseGerman = {
   'Retrying steps': 'Schritte werden wiederholt',
   'Failed steps': 'Fehlgeschlagene Schritte',
   'Partial Success': 'Teilweise erfolgreich',
-  '{project} project rules': 'Regeln des Projekts {project}',
+  '{namespace} namespace rules': 'Regeln des Namespaces {namespace}',
   'Global rules': 'Globale Regeln',
   '{workspace} workspace rules': 'Regeln des Arbeitsbereichs {workspace}',
   'No events': 'Keine Ereignisse',
@@ -3611,8 +3613,8 @@ export const baseGerman = {
     'Ein Dienstkonto hat höchstens 10 Schlüssel. Löschen Sie einen seiner Schlüssel, um einen weiteren anzulegen.',
   'An API key with this name already exists.':
     'Ein API-Schlüssel mit diesem Namen existiert bereits.',
-  'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a project you do not manage.':
-    'Nur ein Admin kann einem Dienstkonto eine serverweite Rolle, eine Arbeitsbereichsberechtigung oder eine Berechtigung für ein Projekt geben, das Sie nicht verwalten.',
+  'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a namespace you do not manage.':
+    'Nur ein Admin kann einem Dienstkonto eine serverweite Rolle, eine Arbeitsbereichsberechtigung oder eine Berechtigung für einen Namespace geben, den Sie nicht verwalten.',
   'The request failed.': 'Die Anfrage ist fehlgeschlagen.',
   'Edit service account': 'Dienstkonto bearbeiten',
   'Create service account': 'Dienstkonto anlegen',
@@ -3671,7 +3673,7 @@ export const german = {
   ...workerAdminMessages.de,
   ...inventoryMessages.de,
   ...connectionMessages.de,
-  ...projectMessages.de,
+  ...namespaceMessages.de,
   ...libraryMessages.de,
   ...skillMessages.de,
   ...gitSyncMessages.de,

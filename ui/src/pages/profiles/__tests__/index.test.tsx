@@ -13,7 +13,7 @@ import {
   UserRole,
 } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { ProjectContext } from '@/contexts/ProjectContext';
+import { NamespaceContext } from '@/contexts/NamespaceContext';
 import { useQuery } from '@/hooks/api';
 import ProfilesPage from '..';
 
@@ -59,14 +59,14 @@ function renderPage(initialEntry = '/profiles', remoteNode = 'local') {
   );
 }
 
-// A developer of a project that is not the default one, with no server role.
-function renderInProject() {
+// A developer of a namespace that is not the default one, with no server role.
+function renderInNamespace() {
   render(
     <MemoryRouter initialEntries={['/profiles']}>
-      <ProjectContext.Provider
+      <NamespaceContext.Provider
         value={{
           enabled: true,
-          projects: [
+          namespaces: [
             {
               name: 'payments',
               displayName: 'Payments',
@@ -77,8 +77,8 @@ function renderInProject() {
           ],
           loaded: true,
           error: null,
-          project: 'payments',
-          selectProject: () => undefined,
+          namespace: 'payments',
+          selectNamespace: () => undefined,
           refresh: () => undefined,
         }}
       >
@@ -92,7 +92,7 @@ function renderInProject() {
         >
           <ProfilesPage />
         </AppBarContext.Provider>
-      </ProjectContext.Provider>
+      </NamespaceContext.Provider>
     </MemoryRouter>
   );
 }
@@ -189,19 +189,19 @@ describe('ProfilesPage', () => {
     ).toBeVisible();
   });
 
-  it('names the selected project while projects are on', () => {
-    renderInProject();
+  it('names the selected namespace while namespaces are on', () => {
+    renderInNamespace();
 
     expect(
       screen.getByText(
-        'Manage the environment profiles and secret references that runs in the Payments project use.'
+        'Manage the environment profiles and secret references that runs in the Payments namespace use.'
       )
     ).toBeVisible();
   });
 
-  // The server lets a project developer change the defaults of the project.
-  it('reads the defaults of a project for its developer', () => {
-    renderInProject();
+  // The server lets a namespace developer change the defaults of the namespace.
+  it('reads the defaults of a namespace for its developer', () => {
+    renderInNamespace();
 
     const calls = (useQuery as unknown as { mock: { calls: unknown[][] } }).mock
       .calls;

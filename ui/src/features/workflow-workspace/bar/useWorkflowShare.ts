@@ -3,7 +3,7 @@
 
 import { useCallback } from 'react';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useRequestProject } from '@/contexts/ProjectContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { sanitizeWorkspaceName } from '@/lib/workspace';
 import { useWorkspaceUrl } from '../state/workspaceUrl';
@@ -14,12 +14,12 @@ import { useWorkspaceUrl } from '../state/workspaceUrl';
  * and a sub-run of that run that the link opens on the sub-run stack.
  * A run link names the run by its DAG name, as the run links of the server
  * do, and always names its node: it opens the same run for anyone, also
- * after the file is renamed. While projects are on, it names the project.
+ * after the file is renamed. While namespaces are on, it names the namespace.
  */
 export function useWorkflowShare(fileName: string) {
   const config = useConfig();
   const remoteNode = useRemoteNode();
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   const [url] = useWorkspaceUrl();
 
   const scopedRemote = !!url.carry.remoteNode || remoteNode !== 'local';
@@ -32,7 +32,7 @@ export function useWorkflowShare(fileName: string) {
       const query = new URLSearchParams();
       if (scopedRemote || run) query.set('remoteNode', remoteNode);
       if (scopedWorkspace) query.set('workspace', scopedWorkspace);
-      if (project) query.set('project', project);
+      if (namespace) query.set('namespace', namespace);
       if (run) query.set('run', run.dagRunId);
       if (run && subRunId) query.set('subRun', subRunId);
       const search = query.toString();
@@ -42,7 +42,7 @@ export function useWorkflowShare(fileName: string) {
     [
       config.basePath,
       fileName,
-      project,
+      namespace,
       remoteNode,
       scopedRemote,
       scopedWorkspace,

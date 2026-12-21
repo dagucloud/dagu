@@ -51,7 +51,7 @@ const STORED: SyncConfig = {
   source: SyncConfigResponseSource.settings,
 };
 
-// Settings of a project never set up.
+// Settings of a namespace never set up.
 const UNSET: SyncConfig = {
   enabled: false,
   branch: '',
@@ -68,7 +68,7 @@ function renderDialog(config: SyncConfig = STORED) {
       configError={undefined}
       onRetry={vi.fn()}
       remoteNode="local"
-      projectName="Weather"
+      namespaceName="Weather"
       onClose={onClose}
       onSaved={onSaved}
     />
@@ -272,7 +272,7 @@ describe('SyncSettingsDialog', () => {
 
   it("keeps the dialog open with the server's reason", async () => {
     client.PUT.mockResolvedValue({
-      error: { message: 'path weather is already synced by project ops' },
+      error: { message: 'path weather is already synced by namespace ops' },
     });
     const user = userEvent.setup();
     const { onSaved, onClose } = renderDialog();
@@ -280,7 +280,7 @@ describe('SyncSettingsDialog', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'path weather is already synced by project ops'
+      'path weather is already synced by namespace ops'
     );
     expect(onSaved).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
@@ -291,7 +291,7 @@ describe('SyncSettingsDialog', () => {
 
   // A first setup on a server connected to Dagu Cloud starts from GitHub
   // and publishes edits: the admin picks a repository of the account, the
-  // branch follows it, and connecting adds the account to the project, able
+  // branch follows it, and connecting adds the account to the namespace, able
   // to push, before saving the sync.
   it('sets up a sync with a GitHub account of Dagu Cloud', async () => {
     queries[ACCOUNTS_PATH] = {
@@ -647,7 +647,7 @@ describe('SyncSettingsDialog', () => {
   });
 
   // A sync that leaves its GitHub account for a token stops naming the
-  // project's connection.
+  // namespace's connection.
   it('drops the connection of a sync that moves to a token', async () => {
     queries[ACCOUNTS_PATH] = {
       data: {

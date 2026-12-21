@@ -162,7 +162,7 @@ export const MCP_CLIENTS: MCPClient[] = [
     name: 'Gemini CLI',
     group: 'agent',
     restart: true,
-    // The default scope is the project, so the user scope is named.
+    // The default scope is the namespace, so the user scope is named.
     setup: (endpoint) => [
       commands(
         false,

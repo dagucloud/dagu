@@ -150,7 +150,7 @@ export function WorkflowOverlayProvider({
   // still shows: a question after the navigation would show the page below
   // for a moment.
   // The guard is registered with the host above too, which asks before a
-  // project switch takes the overlay away.
+  // namespace switch takes the overlay away.
   const leaveGuard = useRef<LeaveGuard | null>(null);
   const outerHost = useLeaveGuardHost();
   const guardHost = useMemo<LeaveGuardHost>(

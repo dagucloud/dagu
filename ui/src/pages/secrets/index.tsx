@@ -44,7 +44,7 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useCanManageSecrets } from '@/contexts/AuthContext';
-import { useProjectLabel } from '@/contexts/ProjectContext';
+import { useNamespaceLabel } from '@/contexts/NamespaceContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import dayjs from '@/lib/dayjs';
@@ -180,9 +180,9 @@ function isProfileBackingSecret(secret: SecretResponse): boolean {
 }
 
 export function SecretRefsSection(): React.ReactNode {
-  // While projects are on, the selected project's secrets stand in for
+  // While namespaces are on, the selected namespace's secrets stand in for
   // Global ones.
-  const projectLabel = useProjectLabel();
+  const namespaceLabel = useNamespaceLabel();
   const client = useClient();
   const appBarContext = useContext(AppBarContext);
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
@@ -331,10 +331,10 @@ export function SecretRefsSection(): React.ReactNode {
             </I18nProps>
             <SelectContent>
               <SelectItem value={SECRET_GLOBAL_SCOPE}>
-                {projectLabel ? (
+                {namespaceLabel ? (
                   <I18nText
-                    text={'{project} project'}
-                    values={{ project: projectLabel }}
+                    text={'{namespace} namespace'}
+                    values={{ namespace: namespaceLabel }}
                   />
                 ) : (
                   <I18nText text={'Global'} />
@@ -616,7 +616,7 @@ function SecretFormDialog({
   onSaved: (message: string) => void;
 }): React.ReactElement {
   const client = useClient();
-  const projectLabel = useProjectLabel();
+  const namespaceLabel = useNamespaceLabel();
   const isEditing = !!secret;
   const [form, setForm] = useState<SecretFormState>(() => initialFormState());
   const [error, setError] = useState<string | null>(null);
@@ -707,11 +707,11 @@ function SecretFormDialog({
               <I18nText text={'Add secret ref'} />
             )}
           </DialogTitle>
-          {projectLabel && (
+          {namespaceLabel && (
             <DialogDescription>
               <I18nText
-                text="The secret ref belongs to project {project}."
-                values={{ project: projectLabel }}
+                text="The secret ref belongs to namespace {namespace}."
+                values={{ namespace: namespaceLabel }}
               />
             </DialogDescription>
           )}

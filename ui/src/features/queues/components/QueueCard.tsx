@@ -113,7 +113,7 @@ function QueueCard({ queue, dag }: QueueCardProps) {
       )}
       {hidden > 0 && (
         <p className="text-xs text-muted-foreground">
-          {t('common.runsInOtherProjects', { count: hidden })}
+          {t('common.runsInOtherNamespaces', { count: hidden })}
         </p>
       )}
 

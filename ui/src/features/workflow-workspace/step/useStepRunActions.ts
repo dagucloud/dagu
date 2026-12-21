@@ -13,7 +13,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { Status, type components, type NodeStatus } from '@/api/v1/schema';
 import { useErrorModal } from '@/components/ui/error-modal';
-import { useRequestProject } from '@/contexts/ProjectContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { buildDAGRunPageURL } from '@/features/dag-runs/lib/dagRunUrls';
 import { StepRetryDialog } from '@/features/dags/components/common/StepRetryDialog';
@@ -35,7 +35,7 @@ import {
 } from '@/features/visual-editor/run/upstreamSteps';
 import { useClient } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
-import { projectLink } from '@/lib/project';
+import { namespaceLink } from '@/lib/namespace';
 import { useWorkspaceEditor } from '../canvas/WorkspaceEditorContext';
 import type { ApiDAGDetails, ApiDAGRunDetails, ApiNode } from '../contracts';
 import { useWorkspaceData } from '../data/context';
@@ -119,7 +119,7 @@ export interface OpenSubRunArgs {
 export function useSubRunOpener(): (args: OpenSubRunArgs) => void {
   const openOnStack = useOpenSubRun();
   const remoteNode = useRemoteNode();
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   const navigate = useNavigate();
   return useCallback(
     ({ node, index, holder, newTab }: OpenSubRunArgs) => {
@@ -139,12 +139,12 @@ export function useSubRunOpener(): (args: OpenSubRunArgs) => void {
         remoteNode,
       });
       if (newTab) {
-        window.open(projectLink(url, project), '_blank');
+        window.open(namespaceLink(url, namespace), '_blank');
       } else {
         navigate(url);
       }
     },
-    [navigate, openOnStack, project, remoteNode]
+    [navigate, openOnStack, namespace, remoteNode]
   );
 }
 
