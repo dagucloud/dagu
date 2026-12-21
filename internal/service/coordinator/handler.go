@@ -4027,15 +4027,14 @@ func (h *Handler) persistChatMessages(ctx context.Context, attempt dagrun.Attemp
 	persistNode(status.OnWait, "on_wait")
 }
 
-// takeChatStepMessages removes from status the messages of each step whose
-// conversation Dagu keeps, a chat or ask_user step, and returns them by
-// step. A worker sends them once a turn changed them;
-// the run's messages store keeps them, and a status record leaves them out,
-// as on the server's host.
+// takeChatStepMessages removes from status the messages of each step that
+// talks with a person, a chat or ask_user step, and returns them by step.
+// A worker sends them once a turn changed them; the run's messages store
+// keeps them, and a status record leaves them out, as on the server's host.
 func takeChatStepMessages(status *ir.DAGRunStatus) map[string][]ir.LLMMessage {
 	var taken map[string][]ir.LLMMessage
 	for _, node := range status.Nodes {
-		if node == nil || !node.Step.HoldsConversation() || len(node.ChatMessages) == 0 {
+		if node == nil || !node.Step.TalksWithPerson() || len(node.ChatMessages) == 0 {
 			continue
 		}
 		if taken == nil {
@@ -4074,7 +4073,7 @@ func withChatStepMessages(ctx context.Context, attempt dagrun.Attempt, task *coo
 		return err
 	}
 	for _, node := range previous.Nodes {
-		if node == nil || !node.Step.HoldsConversation() {
+		if node == nil || !node.Step.TalksWithPerson() {
 			continue
 		}
 		if node.ChatMessages, err = attempt.ReadStepMessages(ctx, node.Step.Name); err != nil {

@@ -361,9 +361,9 @@ func (e *Executor) executionMessages(ctx context.Context) ([]ir.LLMMessage, erro
 	}
 
 	pushBackMessages := systemMessages(evaluatedMessages)
-	// A step whose conversation Dagu keeps takes its prompt again after a
+	// A step that talks with a person takes its prompt again after a
 	// push-back, with the feedback, in the same messages.
-	if e.step.HoldsConversation() {
+	if e.step.TalksWithPerson() {
 		pushBackMessages = evaluatedMessages
 	}
 	pushBackMessages = append(pushBackMessages, ir.LLMMessage{
