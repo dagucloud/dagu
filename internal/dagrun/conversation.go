@@ -114,6 +114,12 @@ type AttemptLiveness interface {
 	AttemptAlive(ctx context.Context, root, dagRun ir.DAGRunRef, attemptID string) (bool, error)
 }
 
+// RunStatuses reads the latest status of a DAG-run, from which a turn of a
+// child DAG-run learns the workspace of its root DAG-run.
+type RunStatuses interface {
+	GetSavedStatus(ctx context.Context, dagRun ir.DAGRunRef) (*ir.DAGRunStatus, error)
+}
+
 // KeepTurnRequest describes the turn to keep.
 type KeepTurnRequest struct {
 	// TurnID is the ID of the active turn.

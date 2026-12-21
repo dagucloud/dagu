@@ -245,8 +245,12 @@ Rules:
   [Turns of `agent.run` and `harness.run`](#turns-of-agentrun-and-harnessrun)
   states, and ends as an agent step does: the turn continues the
   conversation from its last kept turn, is kept when its CLI exits on its
-  own, and keeps nothing on a timeout, a stop, or a kill. A retry runs the
-  step's prompt again from the last kept turn.
+  own, and keeps nothing on a timeout, a stop, or a kill. A turn that
+  cannot be kept, such as one whose CLI wrote no file of the conversation
+  or one past the conversation's size limit, fails the step. A retry runs
+  the step's prompt again from the last kept turn, so the agent repeats
+  what the failed turn did; a step whose agent changes things outside Dagu
+  must be safe to repeat.
 - A push-back of its approval gate runs a turn on the step's prompt and the
   push-back's feedback in the same conversation. The prompt does not name
   the stdout log of the earlier turn.
@@ -268,6 +272,10 @@ Rules:
   conversation is active fails, naming the conversation, while the attempt
   of that turn runs. Once that attempt no longer runs, the new turn
   replaces the active one.
+- A turn of a child DAG-run continues a named conversation only when the
+  child DAG-run is in the workspace of the root DAG-run. Otherwise it fails,
+  naming the conversation and both workspaces, since its reply could carry
+  what earlier turns saw into another workspace.
 - `GET …/messages` of a conversation step, and `dagu chat show` with it,
   serve the kept turns of the whole conversation, each with the step that
   ran it. `GET …/messages` leaves out a turn whose DAG-run is in a
@@ -408,6 +416,12 @@ Rules:
 | Two steps of one conversation that no `depends` orders | `steps "<a>" and "<b>" name the conversation "<name>" and could run at once ...` |
 | A conversation step in `handler_on` | `conversation steps cannot be used in handler_on.<handler>` |
 | A conversation step in `foreach.steps` | `conversation steps cannot be used inside foreach.steps ...` |
+
+A turn fails at run time:
+
+| Case | Error |
+| --- | --- |
+| A child DAG-run in another workspace than its root DAG-run names a conversation | `chat: the conversation "<name>" belongs to the workspace "<root's>" of the root DAG-run, and this DAG-run is in the workspace "<its own>"` |
 
 ## Examples
 

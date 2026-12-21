@@ -543,6 +543,39 @@ func TestConversationStepBusy(t *testing.T) {
 	}
 }
 
+// A turn of a child DAG-run continues a conversation of its root DAG-run
+// only when both are in one workspace. It is refused when the workspace of
+// the root DAG-run cannot be read.
+func TestConversationStepWorkspace(t *testing.T) {
+	t.Parallel()
+	child := func(statuses dagrun.RunStatuses) *cliRun {
+		opts := []runtime.ContextOption{runtime.WithRootDAGRun(ir.NewDAGRunRef("deploy", "root-1"))}
+		if statuses != nil {
+			opts = append(opts, runtime.WithRunStatuses(statuses))
+		}
+		return implementRun(t, &memoryConversations{}, opts...)
+	}
+	for _, statuses := range []dagrun.RunStatuses{nil, rootLabels{"workspace=ops"}} {
+		run := child(statuses)
+		require.ErrorContains(t, run.exec.Run(run.ctx), `the conversation "main"`)
+	}
+
+	// The child DAG-run, like its root DAG-run, is in no workspace.
+	run := child(rootLabels{})
+	env, done := run.start(t, run.ctx)
+	id := argAfter(argsOf(t, run), "--session-id")
+	require.NoError(t, os.WriteFile(filepath.Join(conversationDir(t, run, env), id+".jsonl"), []byte("turn 1\n"), 0o600))
+	run.finish(t, claudeResult, "0")
+	require.NoError(t, <-done)
+}
+
+// rootLabels reads every DAG-run as a status with these labels.
+type rootLabels []string
+
+func (l rootLabels) GetSavedStatus(context.Context, ir.DAGRunRef) (*ir.DAGRunStatus, error) {
+	return &ir.DAGRunStatus{Labels: l}, nil
+}
+
 // A push-back of the approval gate of a step that names a conversation runs
 // a turn in the conversation on the step's prompt and the feedback, which
 // names no stdout log.

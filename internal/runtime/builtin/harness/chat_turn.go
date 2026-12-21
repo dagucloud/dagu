@@ -25,6 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 // A turn of a chat step on this host (RFC 040 "Turns"):
@@ -119,6 +120,12 @@ func (e *harnessExecutor) startChatTurn(ctx context.Context, cli *agentcli.CLI, 
 	label := fmt.Sprintf("the conversation of step %q", e.step.Name)
 	if e.step.Conversation != "" {
 		label = fmt.Sprintf("the conversation %q", e.step.Conversation)
+	}
+	// The own conversation of a chat step holds turns of its DAG-run alone.
+	if e.step.Conversation != "" && dagRun != root {
+		if err := checkRootWorkspace(ctx, rCtx, root, label); err != nil {
+			return nil, err
+		}
 	}
 	conv, err := rCtx.RunConversations.Open(ctx, name)
 	if err != nil {
@@ -280,6 +287,27 @@ func (t *chatTurn) place(ctx context.Context, env []string, workDir string) (str
 		return "", fmt.Errorf("chat: place the conversation: %w", err)
 	}
 	return placement.WorkDir, nil
+}
+
+// checkRootWorkspace refuses a turn of a child DAG-run whose workspace is
+// not that of its root DAG-run root. The turn resumes what every earlier
+// turn of the conversation saw, and its reply is readable wherever the child
+// DAG-run is. Without a way to read the root DAG-run, the turn is refused.
+func checkRootWorkspace(ctx context.Context, rCtx runtime.Context, root ir.DAGRunRef, label string) error {
+	if rCtx.RunStatuses == nil {
+		return fmt.Errorf("chat: %s cannot continue in a child DAG-run where the workspace of the root DAG-run is unknown", label)
+	}
+	status, err := rCtx.RunStatuses.GetSavedStatus(ctx, root)
+	if err != nil {
+		return fmt.Errorf("chat: read the root DAG-run of %s: %w", label, err)
+	}
+	rootWorkspace, rootState := workspace.WorkspaceLabelFromLabels(ir.NewLabels(status.Labels))
+	runWorkspace, runState := workspace.WorkspaceLabelFromLabels(rCtx.DAG.Labels)
+	if rootState != runState || rootWorkspace != runWorkspace {
+		return fmt.Errorf("chat: %s belongs to the workspace %q of the root DAG-run, and this DAG-run is in the workspace %q",
+			label, rootWorkspace, runWorkspace)
+	}
+	return nil
 }
 
 // writeConversationFile writes data to the new file name, a slash path in
