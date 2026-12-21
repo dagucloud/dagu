@@ -378,10 +378,11 @@ func TestAgentChatCodex(t *testing.T) {
 }
 
 // A harness.run chat step runs its turn with the arguments of the adapter
-// after its own, and leaves neither a file of the conversation nor the
-// session state in the user's config directory of the CLI, which outlives
-// the turn. Removing the state follows no link. A message turn gets no
-// stdin, which the step's prompt alone has.
+// after its own, and leaves neither a file of the conversation, the session
+// state, nor a folder that it made in the user's config directory of the
+// CLI, which outlives the turn. A folder that was there before the turn
+// stays. Removing the state follows no link. A message turn gets no stdin,
+// which the step's prompt alone has.
 func TestHarnessChatTurn(t *testing.T) {
 	t.Parallel()
 	store := &memoryConversations{}
@@ -422,9 +423,7 @@ func TestHarnessChatTurn(t *testing.T) {
 	require.Len(t, turns, 1)
 	assert.Equal(t, "Looks good.\n", turns[0].Reply)
 	assert.Equal(t, id, turns[0].SessionID)
-	entries, err := os.ReadDir(filepath.Join(configDir, "projects"))
-	require.NoError(t, err)
-	assert.Empty(t, entries, "no file of the conversation stays in the config directory")
+	assert.NoDirExists(t, filepath.Join(configDir, "projects"), "the folders that the turn made go with its files")
 	for _, state := range []string{"session-env", "file-history", "tasks"} {
 		_, err := os.Lstat(filepath.Join(configDir, state, id))
 		assert.ErrorIs(t, err, fs.ErrNotExist, state)
@@ -438,6 +437,8 @@ func TestHarnessChatTurn(t *testing.T) {
 	require.NoError(t, os.WriteFile(shared, nil, 0o600))
 	require.NoError(t, os.RemoveAll(filepath.Join(configDir, "session-env")))
 	require.NoError(t, os.Symlink("shared", filepath.Join(configDir, "session-env")))
+	projects := filepath.Join(configDir, "projects")
+	require.NoError(t, os.Mkdir(projects, 0o700))
 
 	message := chatRun(t, store, "claude", step, &ir.ChatMessage{Content: "Shorter."}, opts...)
 	_, done = message.start(t, message.ctx)
@@ -445,4 +446,7 @@ func TestHarnessChatTurn(t *testing.T) {
 	message.exit(t, "0")
 	require.NoError(t, <-done)
 	assert.FileExists(t, shared)
+	entries, err := os.ReadDir(projects)
+	require.NoError(t, err, "a folder from before the turn stays")
+	assert.Empty(t, entries)
 }

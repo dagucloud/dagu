@@ -61,10 +61,11 @@ type chatTurn struct {
 	turn   agentcli.Turn
 	record dagrun.ConversationTurn
 	// dir is the folder of the placed files, or "" before they are placed.
-	// madeDir tells that the turn made it. stateDir is the folder of the
-	// session state that no turn keeps, or "" for none.
+	// made is the topmost folder of dir, dir included, that the turn made,
+	// or "" when dir was there. stateDir is the folder of the session state
+	// that no turn keeps, or "" for none.
 	dir      string
-	madeDir  bool
+	made     string
 	stateDir string
 	// exited tells that the CLI exited on its own, with success or failure,
 	// and reply is the stdout of a harness.run CLI that did, up to the
@@ -256,9 +257,7 @@ func (t *chatTurn) place(ctx context.Context, env []string, workDir string) (str
 	if err != nil {
 		return "", fmt.Errorf("chat: place the conversation: %w", err)
 	}
-	if _, err := os.Lstat(placement.Dir); errors.Is(err, fs.ErrNotExist) {
-		t.madeDir = true
-	}
+	t.made = missingFolder(placement.Dir)
 	if err := os.MkdirAll(placement.Dir, 0o700); err != nil {
 		return "", fmt.Errorf("chat: make the folder of the conversation: %w", err)
 	}
@@ -469,8 +468,9 @@ func (t *chatTurn) release(ctx context.Context) {
 }
 
 // close releases a turn that was not kept and removes the files of the
-// conversation and the session state from the CLI's folders. What it
-// cannot remove, the next turn of the step on this host removes.
+// conversation, the session state, and the folders that the turn made from
+// the CLI's folders. What it cannot remove, the next turn of the step on
+// this host removes.
 func (t *chatTurn) close(ctx context.Context) {
 	if t == nil {
 		return
@@ -482,9 +482,47 @@ func (t *chatTurn) close(ctx context.Context) {
 	if err := errors.Join(t.removeFiles(), t.removeState()); err != nil {
 		_, _ = fmt.Fprintf(t.log, "chat: %v\n", err)
 	}
-	if t.madeDir {
-		// A folder that holds files of the CLI stays.
-		_ = os.Remove(t.dir)
+	t.removeMadeFolders()
+}
+
+// missingFolder returns the topmost folder of the path dir, dir included,
+// that does not exist, or "" when dir exists.
+func missingFolder(dir string) string {
+	missing := ""
+	for {
+		if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+			return missing
+		}
+		missing = dir
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return missing
+		}
+		dir = parent
+	}
+}
+
+// removeMadeFolders removes the folders that the turn made for its files,
+// the deepest first. It stops at the first one that is not empty, which
+// the CLI or a turn of another step still uses.
+func (t *chatTurn) removeMadeFolders() {
+	if t.made == "" {
+		return
+	}
+	base := filepath.Dir(t.made)
+	rel, err := filepath.Rel(base, t.dir)
+	if err != nil {
+		return
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return
+	}
+	defer func() { _ = root.Close() }()
+	for ; rel != "."; rel = filepath.Dir(rel) {
+		if fileutil.RemoveInRoot(root, rel) != nil {
+			return
+		}
 	}
 }
 

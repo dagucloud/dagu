@@ -170,15 +170,18 @@ Rules:
 - A turn whose CLI wrote no file of its session, or whose files would pass
   `conversations.max_size` (256 MiB by default), keeps nothing and fails.
 - After every turn, Dagu removes the files of the session from the folder
-  of the CLI, and each folder that this leaves empty. It also removes the
-  state that the CLI keeps of the session outside those files, which no
-  turn keeps: for `claude`, the folders `session-env/<id>`,
-  `file-history/<id>`, and `tasks/<id>` of its config directory. The
-  transcript holds what a resumed session needs; `file-history` holds
-  copies of the files that the agent edited, for an interactive rewind
-  only. Dagu never follows a link. What a turn cannot remove, the next turn
-  of the step on the host removes before its CLI starts. A state folder
-  that a link holds is not removed.
+  of the CLI, and each folder that this leaves empty. A folder that the
+  turn made for the files, such as `projects/` of a new config directory,
+  goes too when it is empty at the end of the turn; one that was there
+  before the turn stays.
+  Dagu also removes the state that the CLI keeps of the session outside
+  those files, which no turn keeps: for `claude`, the folders
+  `session-env/<id>`, `file-history/<id>`, and `tasks/<id>` of its config
+  directory. The transcript holds what a resumed session needs;
+  `file-history` holds copies of the files that the agent edited, for an
+  interactive rewind only. Dagu never follows a link. What a turn cannot
+  remove, the next turn of the step on the host removes before its CLI
+  starts. A state folder that a link holds is not removed.
 - The record of a turn holds its prompt and its reply, masked with the
   run's secrets: the result text of `agent.run`, or the stdout of
   `harness.run` up to the step's output limit. It also holds the person
