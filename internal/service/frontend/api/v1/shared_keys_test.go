@@ -121,8 +121,7 @@ func TestShareSharedKey(t *testing.T) {
 	}
 }
 
-// Clients of releases with projects, which also share with workspaces
-// while namespaces are off, name the list projects.
+// Clients of releases with projects name the list projects.
 func TestShareSharedKeyUnderProjects(t *testing.T) {
 	t.Parallel()
 	f := newConnectionsFixture(t)
@@ -139,10 +138,9 @@ func TestShareSharedKeyUnderProjects(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, apigen.ShareOAuthApp200JSONResponse{Namespaces: []string{"ops"}, Projects: []string{"ops"}}, resp)
 
-	// The audit entry keeps the key that earlier releases wrote.
 	shared := f.audit.entries[len(f.audit.entries)-1]
 	require.Equal(t, "oauth_app_share", shared.Action)
-	assert.Contains(t, shared.Details, `"projects":["ops"]`)
+	assert.Contains(t, shared.Details, `"namespaces":["ops"]`)
 }
 
 // A connection request never names a shared key. A connection on one takes

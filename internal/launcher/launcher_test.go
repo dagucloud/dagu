@@ -920,6 +920,17 @@ func TestRetry(t *testing.T) {
 		assert.Contains(t, spec.Args, "test-dag")
 	})
 
+	t.Run("RetryWithTarget", func(t *testing.T) {
+		t.Parallel()
+		spec := builder.Retry(dag, launcher.RetryOptions{
+			DAGRunID: "retry-run-id",
+			Target:   "/path/to/library/dag.yaml",
+		})
+
+		assert.Equal(t, "/path/to/library/dag.yaml", spec.Args[len(spec.Args)-1])
+		assert.NotContains(t, spec.Args, "test-dag")
+	})
+
 	t.Run("RetryDoesNotMarkQueueDispatch", func(t *testing.T) {
 		t.Parallel()
 		spec := builder.Retry(dag, launcher.RetryOptions{DAGRunID: "retry-run-id"})

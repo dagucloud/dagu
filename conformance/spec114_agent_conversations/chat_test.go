@@ -10,9 +10,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -29,6 +29,8 @@ const (
 	gatedDAG  = "spec114_gated"
 	subFile   = "parent.yaml"
 	subDAG    = "spec114_parent"
+	cliFile   = "cli.yaml"
+	cliDAG    = "spec114_cli"
 )
 
 // A chat step runs a turn on its prompt and waits with no process. A message
@@ -164,6 +166,94 @@ steps:
 	dagu.ExpectTextFileContent("after.txt", "reply 2\n")
 	dagu.ExpectTextFileContent("done.txt", "done\n")
 	step.post(t, "messages", map[string]string{"message": "Too late."}).expect(t, http.StatusConflict)
+}
+
+// dagu chat talks with a chat step of a local run, with no server: send runs
+// the next turn and prints its reply, show prints the conversation, and end
+// lets the run go on. A message after the end is refused.
+func TestChatCommand(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	model := newFakeModel(t)
+	dagu.WriteFile(cliFile, chatWorkflow(cliDAG, model.url, ""))
+	env := sharedEnv(t)
+	const runID = "spec114-cli"
+	chat := func(args ...string) *harness.Result {
+		return dagu.RunWithEnv(env, append([]string{"chat"}, args...)...)
+	}
+
+	dagu.RunWithEnv(env, "start", "--run-id="+runID, cliFile).ExpectExitCode(0)
+	dagu.WaitForStatus(env, runID, cliFile, "Waiting")
+
+	send := chat("send", "--run-id="+runID, "--step=plan", cliDAG, "Take plan B.")
+	send.ExpectExitCode(0)
+	send.ExpectStdout("assistant:\nreply 2\n\nStep plan waits for a message.\n")
+	require.Equal(t, []chatMessage{user("Propose a plan."), assistant("reply 1"), user("Take plan B.")}, model.received()[1])
+
+	show := chat("show", "--run-id="+runID, "--step=plan", cliFile)
+	show.ExpectExitCode(0)
+	show.ExpectStdout("user:\nPropose a plan.\n\nassistant:\nreply 1\n\nuser:\nTake plan B.\n\n" +
+		"assistant:\nreply 2\n\nStep plan waits for a message.\n")
+
+	end := chat("end", "--run-id="+runID, "--step=plan", cliDAG)
+	end.ExpectExitCode(0)
+	end.ExpectStdout("Ended the chat of step plan; DAG-run resumed.\n")
+	dagu.WaitForStatus(env, runID, cliFile, "Succeeded")
+	dagu.ExpectTextFileContent("after.txt", "reply 2\n")
+
+	late := chat("send", "--run-id="+runID, "--step=plan", cliDAG, "Too late.")
+	late.ExpectNonZeroExitCode()
+	late.ExpectStderrContains("not waiting")
+	require.Len(t, model.received(), 2)
+}
+
+// dagu chat acts on the run of a library DAG, which the path of its file
+// names, in the library's stores. A resume that its queue would hold is
+// refused, as no scheduler reads the queues of library DAGs.
+func TestChatCommandLibraryRun(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	model := newFakeModel(t)
+	home := filepath.Join(t.TempDir(), "dagu")
+	library := filepath.Join(home, "library")
+	require.NoError(t, os.MkdirAll(library, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.yaml"),
+		[]byte("queues:\n  enabled: true\n  config:\n    - name: shared\n      max_active_runs: 1\n"), 0o600))
+	direct := filepath.Join(library, "direct.yaml")
+	require.NoError(t, os.WriteFile(direct, []byte(chatWorkflow("spec114_library", model.url, "")), 0o600))
+	queued := filepath.Join(library, "queued.yaml")
+	require.NoError(t, os.WriteFile(queued,
+		[]byte("queue: shared\n"+chatWorkflow("spec114_library_queued", model.url, "")), 0o600))
+	env := []string{
+		"DAGU_HOME=" + home,
+		"DAGU_EXPERIMENTAL_NAMESPACES=true",
+		"DAGU_ALT_DAGS_DIR=" + library,
+	}
+	chat := func(args ...string) *harness.Result {
+		return dagu.RunWithEnv(env, append([]string{"chat"}, args...)...)
+	}
+
+	dagu.RunWithEnv(env, "start", "--run-id=lib-direct", direct).ExpectExitCode(0)
+	dagu.WaitForStatus(env, "lib-direct", direct, "Waiting")
+	send := chat("send", "--run-id=lib-direct", "--step=plan", direct, "Take plan B.")
+	send.ExpectExitCode(0)
+	send.ExpectStdout("assistant:\nreply 2\n\nStep plan waits for a message.\n")
+	end := chat("end", "--run-id=lib-direct", "--step=plan", direct)
+	end.ExpectExitCode(0)
+	end.ExpectStdout("Ended the chat of step plan; DAG-run resumed.\n")
+	dagu.WaitForStatus(env, "lib-direct", direct, "Succeeded")
+
+	dagu.RunWithEnv(env, "start", "--run-id=lib-queued", queued).ExpectExitCode(0)
+	dagu.WaitForStatus(env, "lib-queued", queued, "Waiting")
+	refused := chat("send", "--run-id=lib-queued", "--step=plan", queued, "Take plan B.")
+	refused.ExpectNonZeroExitCode()
+	refused.ExpectStderrContains("library DAGs cannot be queued")
+	show := chat("show", "--run-id=lib-queued", "--step=plan", queued)
+	show.ExpectExitCode(0)
+	show.ExpectStdout("user:\nPropose a plan.\n\nassistant:\nreply 3\n\nStep plan waits for a message.\n")
+	require.Len(t, model.received(), 3)
 }
 
 // A chat step's keys are refused where they cannot apply.
@@ -322,12 +412,16 @@ func startServer(t *testing.T, dagu *harness.Runner, env []string) apiServer {
 			t.Fatalf("server exited during startup: %s", server.FailureOutput())
 		default:
 		}
-		if conn, err := net.DialTimeout("tcp", address, 100*time.Millisecond); err == nil {
-			require.NoError(t, conn.Close())
-			return apiServer{base: "http://" + address + "/api/v1"}
+		// The server answers once it has migrated the fresh home.
+		if resp, err := http.Get("http://" + address + "/api/v1/health"); err == nil {
+			body, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK && bytes.Contains(body, []byte(`"status":"healthy"`)) {
+				return apiServer{base: "http://" + address + "/api/v1"}
+			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("server did not listen on %s", address)
+			t.Fatalf("server on %s did not become healthy", address)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

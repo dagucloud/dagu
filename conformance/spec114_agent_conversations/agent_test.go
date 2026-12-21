@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 )
 
@@ -44,7 +45,6 @@ func TestAgentChatStep(t *testing.T) {
 	marks := t.TempDir()
 	dagu.WriteFile(agentFile, fmt.Sprintf(`name: %s
 working_dir: .
-labels: [workspace=ops]
 llm: { connection: anthropic-main, model: claude-sonnet-4-6 }
 env:
   - MARK_DIR=%s
@@ -100,6 +100,41 @@ steps:
 	}
 }
 
+// dagu chat talks with an agent.run chat step with no server: send prints
+// the reply of the turn it ran, and show prints the kept turns.
+func TestAgentChatCommand(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	env := agentEnv(t, dagu)
+	dagu.WriteFile(agentFile, fmt.Sprintf(`name: %s
+working_dir: .
+llm: { connection: anthropic-main, model: claude-sonnet-4-6 }
+steps:
+  - id: plan
+    action: agent.run
+    with:
+      provider: claude
+      prompt: Propose a plan.
+      chat: true
+`, agentDAG))
+	const runID = "spec114-agent-cli"
+	chat := func(args ...string) *harness.Result {
+		return dagu.RunWithEnv(env, append([]string{"chat"}, args...)...)
+	}
+
+	dagu.RunWithEnv(env, "start", "--run-id="+runID, agentFile).ExpectExitCode(0)
+	dagu.WaitForStatus(env, runID, agentFile, "Waiting")
+
+	send := chat("send", "--run-id="+runID, "--step=plan", agentFile, "Ship it.")
+	send.ExpectExitCode(0)
+	send.ExpectStdout("assistant:\nreply 2\n\nStep plan waits for a message.\n")
+	show := chat("show", "--run-id="+runID, "--step=plan", agentFile)
+	show.ExpectExitCode(0)
+	show.ExpectStdout("user:\nPropose a plan.\n\nassistant:\nreply 1\n\n" +
+		"user:\nShip it.\n\nassistant:\nreply 2\n\nStep plan waits for a message.\n")
+}
+
 // agentEnv returns the environment of dagu for a project with the fake
 // claude first in PATH and the model connection anthropic-main, which the
 // fake never calls. HOME and the temporary folder are the test's own.
@@ -114,7 +149,7 @@ func agentEnv(t *testing.T, dagu *harness.Runner) []string {
 		connection.ProtocolAnthropicMessages: {BaseURL: "http://127.0.0.1:9", Auth: connection.AuthXAPIKey},
 	}
 	conn, err := store.Create(ctx, &connection.Connection{
-		Namespace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Namespace: namespace.DefaultName, Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "custom", Protocols: connection.ModelProtocols(endpoints)},
 	})
 	require.NoError(t, err)
