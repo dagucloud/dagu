@@ -251,13 +251,13 @@ func TestConnectionCallNoTerminal(t *testing.T) {
 	c, _ := testConnectionCLI(client, strings.NewReader(""), nil)
 
 	require.ErrorContains(t, c.call(context.Background(), "work", "gmail", "send_message", "", false), "pass --yes")
-	assert.NotContains(t, fake.sent(), callPath+"?namespace=ops")
+	assert.NotContains(t, fake.sent(), callPath+"?namespace=ops&project=ops")
 
 	err := c.call(context.Background(), "work", "gmail", "send_message", "", true)
 	require.ErrorContains(t, err, "confirmation_required")
 	answers := 0
 	for _, sent := range fake.sent() {
-		if sent == answerPath+"?namespace=ops" {
+		if sent == answerPath+"?namespace=ops&project=ops" {
 			answers++
 		}
 	}

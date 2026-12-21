@@ -171,7 +171,7 @@ describe('useNamespaceState', () => {
       data: { projects: [namespace('default'), namespace('infra')] },
       response: { status: 200 },
     });
-    const { result } = renderState(true, 'edge');
+    const { result } = renderState('edge');
 
     await waitFor(() => expect(result.current.namespaces).toHaveLength(2));
     expect(result.current.error).toBeNull();

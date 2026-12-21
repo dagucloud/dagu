@@ -417,11 +417,7 @@ function DAGCard({
 
       {dag.backfill && (
         <div className="mb-1.5">
-          <DAGBackfillChip
-            backfill={dag.backfill}
-            workspace={dag.dag.workspace}
-            refresh={refreshFn}
-          />
+          <DAGBackfillChip backfill={dag.backfill} refresh={refreshFn} />
         </div>
       )}
 
@@ -975,7 +971,6 @@ const defaultColumns = [
             {data.dag.backfill && (
               <DAGBackfillChip
                 backfill={data.dag.backfill}
-                workspace={data.dag.dag.workspace}
                 refresh={table.options.meta?.refreshFn}
               />
             )}
