@@ -2109,7 +2109,7 @@ export interface paths {
         };
         /**
          * Retrieve chat messages for a step
-         * @description Fetches the LLM chat message history for a chat step. Returns empty array for non-chat steps.
+         * @description Fetches the LLM chat message history for a chat step. For an agent.run or harness.run chat step, returns each kept turn of its agent conversation as its prompt and its reply, masked, with the step that ran it. Returns empty array for non-chat steps.
          */
         get: operations["getDAGRunStepMessages"];
         put?: never;
@@ -2634,7 +2634,7 @@ export interface paths {
         };
         /**
          * Retrieve chat messages for a step in a sub DAG-run
-         * @description Fetches the LLM chat message history for a chat step in a sub DAG-run. Returns empty array for non-chat steps.
+         * @description Fetches the LLM chat message history for a chat step in a sub DAG-run. For an agent.run or harness.run chat step, returns each kept turn of its agent conversation as its prompt and its reply, masked, with the step that ran it. Returns empty array for non-chat steps.
          */
         get: operations["getSubDAGRunStepMessages"];
         put?: never;
@@ -6786,6 +6786,8 @@ export interface components {
             totalTokens?: number;
             /** @description The person who sent a user message to a chat step */
             sentBy?: string;
+            /** @description The step that ran the turn of an agent conversation that holds the message */
+            step?: string;
         };
         /** @description Response containing chat messages for a step */
         ChatMessagesResponse: {

@@ -197,6 +197,15 @@ func TestClaudeProjectFolder(t *testing.T) {
 	}
 }
 
+// Claude Code keeps state of a session outside its transcript, in folders
+// of the config directory named by the session ID, which no turn keeps.
+func TestClaudeSessionState(t *testing.T) {
+	t.Parallel()
+	const id = "6f1d3c2a-8b4e-5f60-9a7b-1c2d3e4f5a6b"
+	assert.Equal(t, []string{"session-env/" + id, "file-history/" + id, "tasks/" + id},
+		registry["claude"].Conversation.Discard(id))
+}
+
 // The sessions of a working directory are under projects/ of the config
 // directory that the environment of the CLI names, or of .claude in its
 // home directory, in the folder that CLAUDE_CODE_PROJECT_DIR_NAME names or
@@ -207,7 +216,7 @@ func TestClaudeConversationPlace(t *testing.T) {
 	conv := registry["claude"].Conversation
 	work, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	want := Placement{Dir: filepath.Join("/config", "projects", claudeProjectFolder(work)), WorkDir: work}
+	want := Placement{Dir: filepath.Join("/config", "projects", claudeProjectFolder(work)), WorkDir: work, StateDir: "/config"}
 
 	place, err := conv.Place([]string{"CLAUDE_CONFIG_DIR=/old", "CLAUDE_CONFIG_DIR=/config"}, work)
 	require.NoError(t, err)

@@ -91,6 +91,10 @@ process's stdin as a separate script body. A built-in CLI provider that does not
 beside its prompt gets `with.stdin` after the prompt and a blank line instead. `with.provider` selects either
 a built-in CLI provider name or a name defined under the DAG's top-level
 `harnesses:` block; an unknown name fails with `unknown provider`.
+`with.chat: true` makes the step a chat step of
+[Spec 114](114-agent-conversations.md); it passes to the CLI as no flag, and
+a turn that answers a message gets neither the prompt nor `with.stdin` of
+the step.
 
 The file form accepts one or more literal paths relative to the authored DAG
 directory (not the agent's working directory). Files are read as UTF-8 text
@@ -170,8 +174,8 @@ A config with `args`, which is the step's `with`, a `fallback` entry, or
 the DAG-level `harness:` defaults, holds no option of the CLI beside it.
 Its other keys are keys of `harness.run`: `prompt_files`, `provider`,
 `fallback`, `skills`, `mcp_servers`, `managed`, `acp_permission`,
-`connection`, `model`, `effort`, `session`, and `session_config`, and in
-the step's `with` its inputs `prompt` and `stdin`. In a `fallback` entry or
+`connection`, `model`, `effort`, `session`, `session_config`, and `chat`,
+and in the step's `with` its inputs `prompt` and `stdin`. In a `fallback` entry or
 the defaults, `prompt` and `stdin` pass to the CLI as flags, so a config
 with `args` there cannot hold them. The rule applies to each config as
 written: a step without `args` of its own that takes `args` from the

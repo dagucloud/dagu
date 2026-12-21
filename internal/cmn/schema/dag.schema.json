@@ -6049,7 +6049,7 @@
     "harnessKey": {
       "enum": [
         "prompt_files", "provider", "fallback", "skills", "mcp_servers", "managed", "acp_permission",
-        "connection", "model", "effort", "session", "session_config", "args"
+        "connection", "model", "effort", "session", "session_config", "chat", "args"
       ],
       "description": "A key of harness.run that a config with args can hold. The inputs prompt and stdin are keys only of the with of a harness.run step; elsewhere they pass to the CLI as flags."
     },
@@ -7541,6 +7541,7 @@
         "max_tool_iterations": { "type": "integer", "minimum": 1, "description": "Limit of turns of the CLI. An attempt that reaches it before an answer fails. This differs from chat.completion, where reaching the limit does not fail the step." },
         "max_tool_calls": { "type": "integer", "minimum": 1, "default": 100, "description": "Limit of the calls of the tool bridge in one attempt." },
         "session": { "type": "string", "description": "ACP session to continue with session/load. Only an ACP agent takes it. Declare the output session_id to get the session ID." },
+        "chat": { "type": "boolean", "description": "Makes the step a chat step (RFC 040): it holds an agent conversation on the server's host, and each message sent to the waiting step runs a turn in it. The provider needs a conversation adapter (claude or codex). A chat step takes no session, fallback, or output_schema." },
         "mcp_servers": {
           "$ref": "#/definitions/mcpServers",
           "description": "MCP servers that the CLI reaches through the MCP gateway of the step, each an mcp connection (Spec 095). The provider needs an MCP gateway (Spec 091 \"Capabilities\")."
@@ -8246,6 +8247,10 @@
             "stdin": {
               "type": "string",
               "description": "Optional stdin content passed to the harness command."
+            },
+            "chat": {
+              "type": "boolean",
+              "description": "Makes the step a chat step (RFC 040): it holds an agent conversation on the server's host, and each message sent to the waiting step runs a turn in it. It never passes to the CLI. The provider needs a conversation adapter that runs a turn from arguments (claude). A chat step takes no session, fallback, or output_schema, and no option that the adapter refuses."
             }
           }
         }

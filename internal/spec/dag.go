@@ -1388,6 +1388,7 @@ func (s *dagBuildState) validateResult() {
 				s.errs = append(s.errs, err)
 			}
 			s.errs = append(s.errs, validateHarnessMCPServers(s.result)...)
+			s.errs = append(s.errs, validateChatSteps(s.result)...)
 			s.errs = append(s.errs, validateAgentRunConnections(s.result)...)
 		}
 		if err := ValidateSteps(s.result); err != nil {
@@ -3806,6 +3807,9 @@ func buildHarness(ctx buildContext, d *dag) (*ir.HarnessConfig, error) {
 	config := cloneMap(d.Harness)
 	if _, ok := config["skills"]; ok {
 		return nil, ir.NewValidationError("harness.skills", nil, fmt.Errorf("declare skills on each harness.run step with with.skills"))
+	}
+	if _, ok := config[ir.HarnessChatKey]; ok {
+		return nil, ir.NewValidationError("harness."+ir.HarnessChatKey, nil, fmt.Errorf("chat is not valid in DAG-level harness defaults; set it on each chat step"))
 	}
 	// ACP config option IDs belong to one agent, so no DAG-wide value fits every step.
 	if _, ok := config["session_config"]; ok {
