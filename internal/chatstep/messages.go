@@ -26,7 +26,8 @@ func StepMessages(
 	node *ir.Node,
 	attempt dagrun.Attempt,
 ) ([]ir.LLMMessage, error) {
-	if !holdsAgentConversation(node.Step) {
+	// A chat.completion chat step keeps its messages in the attempt.
+	if !node.Step.HoldsConversation() || node.Step.ExecutorConfig.Type == ir.ExecutorTypeChat {
 		return attempt.ReadStepMessages(ctx, node.Step.Name)
 	}
 	runConversations, err := conversations.Of(dagrun.AttemptDir(attempt))
@@ -42,14 +43,6 @@ func StepMessages(
 		return nil, fmt.Errorf("read the conversation: %w", err)
 	}
 	return turnMessages(turns), nil
-}
-
-// holdsAgentConversation reports whether step continues an agent
-// conversation that Dagu keeps: an agent.run or harness.run step that is a
-// chat step or names a conversation. A chat.completion chat step keeps its
-// messages instead.
-func holdsAgentConversation(step ir.Step) bool {
-	return step.HoldsConversation() && step.ExecutorConfig.Type != ir.ExecutorTypeChat
 }
 
 // turnMessages returns each turn as a user message, its prompt from the
