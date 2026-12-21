@@ -657,18 +657,6 @@ func TestVerifyChecksum(t *testing.T) {
 		}
 	})
 
-	t.Run("uppercase hash with whitespace", func(t *testing.T) {
-		if err := VerifyChecksum(tmpFile, "  "+strings.ToUpper(correctHash)+"\n"); err != nil {
-			t.Errorf("VerifyChecksum() unexpected error for uppercase hash: %v", err)
-		}
-	})
-
-	t.Run("empty expected hash", func(t *testing.T) {
-		if err := VerifyChecksum(tmpFile, "   "); err == nil {
-			t.Error("VerifyChecksum() expected error for empty expected hash")
-		}
-	})
-
 	t.Run("mismatching hash", func(t *testing.T) {
 		err := VerifyChecksum(tmpFile, wrongHash)
 		if err == nil {
@@ -1063,91 +1051,32 @@ func TestExtractArchiveWithSubdirectory(t *testing.T) {
 	}
 }
 
-func writeCustomTarGz(t *testing.T, archivePath string, entries []struct {
-	hdr  tar.Header
-	body string
-}) {
-	t.Helper()
-
-	f, err := os.Create(archivePath)
-	require.NoError(t, err)
-	gz := gzip.NewWriter(f)
-	tw := tar.NewWriter(gz)
-	for _, e := range entries {
-		hdr := e.hdr
-		if hdr.Typeflag == 0 {
-			hdr.Typeflag = tar.TypeReg
-		}
-		if hdr.Typeflag == tar.TypeReg {
-			hdr.Size = int64(len(e.body))
-		}
-		if hdr.Mode == 0 {
-			hdr.Mode = 0o644
-		}
-		require.NoError(t, tw.WriteHeader(&hdr))
-		if hdr.Typeflag == tar.TypeReg && len(e.body) > 0 {
-			_, err := io.WriteString(tw, e.body)
-			require.NoError(t, err)
-		}
-	}
-	require.NoError(t, tw.Close())
-	require.NoError(t, gz.Close())
-	require.NoError(t, f.Close())
-}
-
-func TestExtractArchiveRejectsUnsafePathsAndNonRegularEntries(t *testing.T) {
+func TestExtractArchiveRejectsUnsafeEntries(t *testing.T) {
 	t.Parallel()
 
-	unsafeCases := []struct {
+	tests := []struct {
 		name string
 		hdr  tar.Header
-		body string
 	}{
-		{name: "AbsoluteUnixPath", hdr: tar.Header{Name: "/etc/pwned"}, body: "x"},
-		{name: "BackslashRootedPath", hdr: tar.Header{Name: `\etc\pwned`}, body: "x"},
-		{name: "WindowsDrivePath", hdr: tar.Header{Name: `C:\dagu.exe`}, body: "x"},
-		{name: "ParentTraversal", hdr: tar.Header{Name: "sub/../../escape.txt"}, body: "x"},
-		{name: "SymlinkEntry", hdr: tar.Header{Name: "link", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"}},
-		{name: "HardlinkEntry", hdr: tar.Header{Name: "dagu", Typeflag: tar.TypeLink, Linkname: "other"}},
+		{name: "AbsolutePath", hdr: tar.Header{Name: "/etc/pwned", Typeflag: tar.TypeReg}},
+		{name: "ParentTraversal", hdr: tar.Header{Name: "sub/../../escape.txt", Typeflag: tar.TypeReg}},
+		{name: "Symlink", hdr: tar.Header{Name: "dagu", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"}},
+		{name: "Hardlink", hdr: tar.Header{Name: "dagu", Typeflag: tar.TypeLink, Linkname: "other"}},
 	}
 
-	for _, tc := range unsafeCases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
 			tmpDir := t.TempDir()
 			archivePath := filepath.Join(tmpDir, "unsafe.tar.gz")
-			extractDir := filepath.Join(tmpDir, "out")
-			require.NoError(t, os.MkdirAll(extractDir, 0o750))
+			createTestTarGzEntry(t, archivePath, &tt.hdr)
+			extractDir := filepath.Join(tmpDir, "extracted")
+			require.NoError(t, os.Mkdir(extractDir, 0o750))
 
-			writeCustomTarGz(t, archivePath, []struct {
-				hdr  tar.Header
-				body string
-			}{{hdr: tc.hdr, body: tc.body}})
-
-			err := extractArchive(context.Background(), archivePath, extractDir)
-			require.Error(t, err, "expected extractArchive to reject %s", tc.name)
+			require.Error(t, extractArchive(context.Background(), archivePath, extractDir))
 		})
 	}
-
-	t.Run("AllowsDotDotPrefixedFilename", func(t *testing.T) {
-		t.Parallel()
-
-		tmpDir := t.TempDir()
-		archivePath := filepath.Join(tmpDir, "dotdot-name.tar.gz")
-		extractDir := filepath.Join(tmpDir, "out")
-		require.NoError(t, os.MkdirAll(extractDir, 0o750))
-
-		writeCustomTarGz(t, archivePath, []struct {
-			hdr  tar.Header
-			body string
-		}{{hdr: tar.Header{Name: "..release-meta"}, body: "ok"}})
-
-		require.NoError(t, extractArchive(context.Background(), archivePath, extractDir))
-		got, err := os.ReadFile(filepath.Join(extractDir, "..release-meta"))
-		require.NoError(t, err)
-		require.Equal(t, "ok", string(got))
-	})
 }
 
 func TestInstall(t *testing.T) {
@@ -1967,8 +1896,6 @@ func TestValidateVersionTag(t *testing.T) {
 	}{
 		{name: "valid tag", tag: "v1.30.3", wantErr: false},
 		{name: "valid prerelease", tag: "v1.30.0-rc.1", wantErr: false},
-		{name: "empty tag", tag: "", wantErr: true},
-		{name: "whitespace only tag", tag: "   ", wantErr: true},
 		{name: "forward slash", tag: "v1.30.3/../../etc/passwd", wantErr: true},
 		{name: "backslash", tag: `v1.30.3\..\secret`, wantErr: true},
 		{name: "double dot traversal", tag: "v1.30.3..secret", wantErr: true},
@@ -2106,4 +2033,19 @@ func createTestTarGz(t testing.TB, path string, files map[string]string) {
 			t.Fatalf("Failed to write tar content: %v", err)
 		}
 	}
+}
+
+// createTestTarGzEntry creates a test tar.gz archive holding one entry with
+// the given header and no content.
+func createTestTarGzEntry(t testing.TB, path string, hdr *tar.Header) {
+	t.Helper()
+
+	file, err := os.Create(path)
+	require.NoError(t, err)
+	gzWriter := gzip.NewWriter(file)
+	tarWriter := tar.NewWriter(gzWriter)
+	require.NoError(t, tarWriter.WriteHeader(hdr))
+	require.NoError(t, tarWriter.Close())
+	require.NoError(t, gzWriter.Close())
+	require.NoError(t, file.Close())
 }

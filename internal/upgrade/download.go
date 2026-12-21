@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
 	"github.com/go-resty/resty/v2"
@@ -129,11 +128,6 @@ func Download(ctx context.Context, opts DownloadOptions) error {
 
 // VerifyChecksum computes SHA256 and compares with expected hash.
 func VerifyChecksum(filePath, expectedHash string) error {
-	expected := strings.TrimSpace(expectedHash)
-	if expected == "" {
-		return fmt.Errorf("expected checksum is empty")
-	}
-
 	f, err := os.Open(filePath) //nolint:gosec // filePath is from controlled internal source
 	if err != nil {
 		return fmt.Errorf("failed to open file for checksum verification: %w", err)
@@ -146,8 +140,8 @@ func VerifyChecksum(filePath, expectedHash string) error {
 	}
 
 	actualHash := hex.EncodeToString(h.Sum(nil))
-	if !strings.EqualFold(actualHash, expected) {
-		return fmt.Errorf("checksum mismatch: expected %s, got %s", expected, actualHash)
+	if actualHash != expectedHash {
+		return fmt.Errorf("checksum mismatch: expected %s, got %s", expectedHash, actualHash)
 	}
 
 	return nil

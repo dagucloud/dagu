@@ -4,14 +4,12 @@
 package upgrade
 
 import (
-	"archive/tar"
 	"context"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -103,6 +101,8 @@ func extractArchive(ctx context.Context, archivePath, destDir string) error {
 		return fmt.Errorf("archive format does not support extraction")
 	}
 
+	// Writing through root rejects entry names that are absolute or escape
+	// destDir.
 	root, err := os.OpenRoot(destDir)
 	if err != nil {
 		return fmt.Errorf("failed to open destination directory: %w", err)
@@ -114,19 +114,13 @@ func extractArchive(ctx context.Context, archivePath, destDir string) error {
 			return nil
 		}
 
-		if !f.Mode().IsRegular() {
+		// A release archive holds only directories and regular files. Any
+		// other entry would otherwise be written as an empty regular file.
+		if !f.Mode().IsRegular() || f.LinkTarget != "" {
 			return fmt.Errorf("unsupported non-regular entry in archive: %s", f.NameInArchive)
 		}
-		if hdr, ok := f.Header.(*tar.Header); ok && hdr.Typeflag != tar.TypeReg {
-			return fmt.Errorf("unsupported non-regular tar entry in archive: %s", f.NameInArchive)
-		}
 
-		rel, err := cleanArchiveEntryPath(f.NameInArchive)
-		if err != nil {
-			return err
-		}
-
-		if parent := filepath.Dir(rel); parent != "." {
+		if parent := filepath.Dir(f.NameInArchive); parent != "." {
 			if err := root.MkdirAll(parent, 0o750); err != nil {
 				return err
 			}
@@ -137,11 +131,7 @@ func extractArchive(ctx context.Context, archivePath, destDir string) error {
 			return err
 		}
 
-		perm := f.Mode().Perm()
-		if perm == 0 {
-			perm = 0o644
-		}
-		dst, err := root.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
+		dst, err := root.OpenFile(f.NameInArchive, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, f.Mode().Perm())
 		if err != nil {
 			_ = src.Close()
 			return err
@@ -157,33 +147,6 @@ func extractArchive(ctx context.Context, archivePath, destDir string) error {
 	})
 
 	return err
-}
-
-func cleanArchiveEntryPath(raw string) (string, error) {
-	if raw == "" || filepath.IsAbs(raw) || filepath.VolumeName(raw) != "" {
-		return "", fmt.Errorf("invalid path in archive: %s", raw)
-	}
-	normalized := strings.ReplaceAll(raw, `\`, "/")
-	if path.IsAbs(normalized) || hasWindowsDrivePrefix(normalized) {
-		return "", fmt.Errorf("invalid path in archive: %s", raw)
-	}
-	cleaned := path.Clean(normalized)
-	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-		return "", fmt.Errorf("invalid path in archive: %s", raw)
-	}
-	local := filepath.FromSlash(cleaned)
-	if !filepath.IsLocal(local) {
-		return "", fmt.Errorf("invalid path in archive: %s", raw)
-	}
-	return local, nil
-}
-
-func hasWindowsDrivePrefix(p string) bool {
-	if len(p) < 2 || p[1] != ':' {
-		return false
-	}
-	c := p[0]
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
 // findBinary searches for the binary in the extracted directory.

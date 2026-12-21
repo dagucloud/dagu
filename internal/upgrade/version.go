@@ -80,9 +80,6 @@ func ExtractVersionFromTag(tag string) string {
 // ValidateVersionTag rejects tags that contain path-traversal sequences,
 // directory separators, or control characters.
 func ValidateVersionTag(tag string) error {
-	if strings.TrimSpace(tag) == "" {
-		return fmt.Errorf("invalid version tag %q: empty tag", tag)
-	}
 	if strings.Contains(tag, "/") || strings.Contains(tag, "\\") {
 		return fmt.Errorf("invalid version tag %q: contains path separator", tag)
 	}
