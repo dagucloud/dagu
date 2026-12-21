@@ -255,15 +255,17 @@ func (e *executorImpl) secureJoin(base, rel string) (string, error) {
 }
 
 func sanitizeArchivePath(name string, strip int, preserve bool) (string, error) {
-	if name == "" {
+	// An absolute name extracts beneath the destination, as tar extracts it.
+	rel := strings.TrimLeft(filepath.ToSlash(name), "/")
+	if rel == "" {
 		return "", nil
 	}
-	// A name that leaves the destination fails before path options apply,
+	// A name that climbs out through ".." fails before path options apply,
 	// since stripping or flattening would turn it into a local path.
-	if !filepath.IsLocal(name) {
+	if !filepath.IsLocal(rel) {
 		return "", fmt.Errorf("%w: target %q escapes destination", ErrCorrupted, name)
 	}
-	clean := filepath.ToSlash(filepath.Clean(name))
+	clean := filepath.ToSlash(filepath.Clean(rel))
 	if clean == "." {
 		return "", nil
 	}

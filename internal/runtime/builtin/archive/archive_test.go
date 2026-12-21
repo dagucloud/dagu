@@ -437,7 +437,7 @@ func TestRunCancel(t *testing.T) {
 	}
 }
 
-// A name that leaves the destination fails even when strip_components or
+// A name that climbs out through ".." fails even when strip_components or
 // preserve_paths would turn it into a local path.
 func TestExtractRejectsEscapingNames(t *testing.T) {
 	t.Parallel()
@@ -449,7 +449,6 @@ func TestExtractRejectsEscapingNames(t *testing.T) {
 	}{
 		{name: "Stripped", entry: "../outside.txt", opts: map[string]any{"strip_components": 1}},
 		{name: "Flattened", entry: "../outside.txt", opts: map[string]any{"preserve_paths": false}},
-		{name: "Absolute", entry: "/outside.txt"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -466,8 +465,9 @@ func TestExtractRejectsEscapingNames(t *testing.T) {
 	}
 }
 
-// strip_components counts the components of the cleaned name, so "." and
-// empty components are not stripped in place of directories.
+// strip_components counts the components of the cleaned name, so ".", empty
+// components, and the leading "/" of an absolute name are not stripped in
+// place of directories.
 func TestExtractStripCleansNames(t *testing.T) {
 	t.Parallel()
 
@@ -477,6 +477,7 @@ func TestExtractStripCleansNames(t *testing.T) {
 	writeTestArchive(t, source, "tar", []archiveEntry{
 		{name: "././a/b/one.txt", body: "one"},
 		{name: "a//b/two.txt", body: "two"},
+		{name: "/a/b/three.txt", body: "three"},
 	})
 
 	if _, err := extractTestArchiveWith(t, source, dest, map[string]any{"strip_components": 2}); err != nil {
@@ -484,4 +485,5 @@ func TestExtractStripCleansNames(t *testing.T) {
 	}
 	requireContent(t, filepath.Join(dest, "one.txt"), "one")
 	requireContent(t, filepath.Join(dest, "two.txt"), "two")
+	requireContent(t, filepath.Join(dest, "three.txt"), "three")
 }
