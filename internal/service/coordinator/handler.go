@@ -4027,14 +4027,15 @@ func (h *Handler) persistChatMessages(ctx context.Context, attempt dagrun.Attemp
 	persistNode(status.OnWait, "on_wait")
 }
 
-// takeChatStepMessages removes from status the messages of each chat step
-// and returns them by step. A worker sends them once a turn changed them;
+// takeChatStepMessages removes from status the messages of each step whose
+// conversation Dagu keeps, a chat or ask_user step, and returns them by
+// step. A worker sends them once a turn changed them;
 // the run's messages store keeps them, and a status record leaves them out,
 // as on the server's host.
 func takeChatStepMessages(status *ir.DAGRunStatus) map[string][]ir.LLMMessage {
 	var taken map[string][]ir.LLMMessage
 	for _, node := range status.Nodes {
-		if node == nil || !node.Step.Chat || len(node.ChatMessages) == 0 {
+		if node == nil || !node.Step.HoldsConversation() || len(node.ChatMessages) == 0 {
 			continue
 		}
 		if taken == nil {
@@ -4060,9 +4061,9 @@ func writeChatStepMessages(ctx context.Context, attempt dagrun.Attempt, chatStep
 }
 
 // withChatStepMessages puts in the status of the run that task retries the
-// messages of each of its chat steps from the run's messages store, which
-// attempt reads. A worker keeps no messages between turns, and a status
-// record leaves them out, so the next turn gets them this way.
+// messages of each of its chat and ask_user steps from the run's messages
+// store, which attempt reads. A worker keeps no messages between turns, and
+// a status record leaves them out, so the next turn gets them this way.
 func withChatStepMessages(ctx context.Context, attempt dagrun.Attempt, task *coordinatorv1.Task) error {
 	if attempt == nil || task.Operation != coordinatorv1.Operation_OPERATION_RETRY || task.PreviousStatus == nil ||
 		!slices.Contains(task.ConnectionConsumers, spec.ConnectionConsumerChat) {
@@ -4073,7 +4074,7 @@ func withChatStepMessages(ctx context.Context, attempt dagrun.Attempt, task *coo
 		return err
 	}
 	for _, node := range previous.Nodes {
-		if node == nil || !node.Step.Chat {
+		if node == nil || !node.Step.HoldsConversation() {
 			continue
 		}
 		if node.ChatMessages, err = attempt.ReadStepMessages(ctx, node.Step.Name); err != nil {

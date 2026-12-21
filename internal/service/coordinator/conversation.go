@@ -70,9 +70,9 @@ func (h *Handler) FetchConversation(req *coordinatorv1.FetchConversationRequest,
 }
 
 // startTurn starts a turn of the conversation of call as start names it,
-// once the conversation is the one of the turn's step, the step is a chat
-// step of the turn's DAG-run, and that DAG-run and attempt belong to the
-// caller. The coordinator, not the worker, decides by dagrun.StaleTurn
+// once the conversation is the one of the turn's step, the step holds a
+// conversation in the turn's DAG-run, and that DAG-run and attempt belong
+// to the caller. The coordinator, not the worker, decides by dagrun.StaleTurn
 // whether an active turn is stale, with the liveness that the runs'
 // statuses and leases tell.
 func (h *Handler) startTurn(call *conversationCall, start *coordinatorv1.ConversationTurnStart) (dagrun.ConversationHead, error) {
@@ -88,7 +88,7 @@ func (h *Handler) startTurn(call *conversationCall, start *coordinatorv1.Convers
 	if err != nil {
 		return dagrun.ConversationHead{}, err
 	}
-	if err := checkChatStep(call.ctx, attempt, runStatus, step); err != nil {
+	if err := checkConversationStep(call.ctx, attempt, runStatus, step); err != nil {
 		return dagrun.ConversationHead{}, err
 	}
 	stale := dagrun.StaleTurn(dagRun, step, h.turnAlive(call))
@@ -107,12 +107,13 @@ func (h *Handler) startTurn(call *conversationCall, start *coordinatorv1.Convers
 	})
 }
 
-// checkChatStep refuses a turn of step unless step is a chat step of the
-// DAG-run of attempt: a node of its latest status, or, before the run
-// reports its nodes, a step of the DAG of the attempt.
-func checkChatStep(ctx context.Context, attempt dagrun.Attempt, runStatus *ir.DAGRunStatus, step string) error {
+// checkConversationStep refuses a turn of step unless step holds a
+// conversation, as a chat or ask_user step does, in the DAG-run of attempt:
+// a node of its latest status, or, before the run reports its nodes, a step
+// of the DAG of the attempt.
+func checkConversationStep(ctx context.Context, attempt dagrun.Attempt, runStatus *ir.DAGRunStatus, step string) error {
 	if slices.ContainsFunc(runStatus.Nodes, func(node *ir.Node) bool {
-		return node != nil && node.Step.Name == step && node.Step.Chat
+		return node != nil && node.Step.Name == step && node.Step.HoldsConversation()
 	}) {
 		return nil
 	}
@@ -121,11 +122,11 @@ func checkChatStep(ctx context.Context, attempt dagrun.Attempt, runStatus *ir.DA
 		if err != nil {
 			return status.Error(codes.Unavailable, err.Error())
 		}
-		if dag != nil && slices.ContainsFunc(dag.Steps, func(s ir.Step) bool { return s.Name == step && s.Chat }) {
+		if dag != nil && slices.ContainsFunc(dag.Steps, func(s ir.Step) bool { return s.Name == step && s.HoldsConversation() }) {
 			return nil
 		}
 	}
-	return status.Errorf(codes.PermissionDenied, "%s: the DAG-run has no chat step %q", conversationDenied, step)
+	return status.Errorf(codes.PermissionDenied, "%s: the DAG-run has no step %q that holds a conversation", conversationDenied, step)
 }
 
 // checkTurnOwner refuses a turn of dagRun and its attempt attemptID that

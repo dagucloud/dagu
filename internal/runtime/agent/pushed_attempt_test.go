@@ -14,37 +14,47 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
 )
 
-// A chat step's messages go to the coordinator once after each change: a
-// push that the coordinator did not accept sends them again, and an accepted
-// one does not. The messages of the retried run count as sent, and those of
-// a step that is no chat step stay with its status records.
+// The messages of a chat or ask_user step go to the coordinator once after
+// each change: a push that the coordinator did not accept sends them again,
+// and an accepted one does not. The messages of the retried run count as
+// sent, and those of a step that holds no conversation stay with its status
+// records.
 func TestPushedAttemptSendsChatMessagesOnce(t *testing.T) {
 	t.Parallel()
 
-	earlier := []ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "Propose a plan."}}
-	retried := &ir.DAGRunStatus{Nodes: []*ir.Node{{Step: ir.Step{Name: "plan", Chat: true}, ChatMessages: earlier}}}
-	attempt := newPushedAttempt(runstate.NewNoopAttempt(runstate.BeginAttemptRequest{}), retried)
-	status := ir.DAGRunStatus{Nodes: []*ir.Node{
-		{Step: ir.Step{Name: "plan", Chat: true}},
-		{Step: ir.Step{Name: "summary"}},
-	}}
-	messagesOf := func(status ir.DAGRunStatus) []ir.LLMMessage { return status.Nodes[0].ChatMessages }
+	for name, plan := range map[string]ir.Step{
+		"chat":     {Name: "plan", Chat: true},
+		"ask_user": {Name: "plan", AskUser: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	pushed, sent := attempt.withChatMessages(status)
-	assert.Empty(t, messagesOf(pushed), "the retried run's messages are with the coordinator")
-	assert.Empty(t, sent)
+			earlier := []ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "Propose a plan."}}
+			retried := &ir.DAGRunStatus{Nodes: []*ir.Node{{Step: plan, ChatMessages: earlier}}}
+			attempt := newPushedAttempt(runstate.NewNoopAttempt(runstate.BeginAttemptRequest{}), retried)
+			status := ir.DAGRunStatus{Nodes: []*ir.Node{
+				{Step: plan},
+				{Step: ir.Step{Name: "summary"}},
+			}}
+			messagesOf := func(status ir.DAGRunStatus) []ir.LLMMessage { return status.Nodes[0].ChatMessages }
 
-	turn := append(slices.Clone(earlier), ir.LLMMessage{Role: ir.LLMRoleAssistant, Content: "Plan A."})
-	require.NoError(t, attempt.WriteStepMessages(t.Context(), "plan", turn))
-	require.NoError(t, attempt.WriteStepMessages(t.Context(), "summary", turn))
-	pushed, _ = attempt.withChatMessages(status)
-	assert.Equal(t, turn, messagesOf(pushed))
-	assert.Empty(t, pushed.Nodes[1].ChatMessages)
-	assert.Empty(t, messagesOf(status), "the caller's status stays as it was")
+			pushed, sent := attempt.withChatMessages(status)
+			assert.Empty(t, messagesOf(pushed), "the retried run's messages are with the coordinator")
+			assert.Empty(t, sent)
 
-	pushed, sent = attempt.withChatMessages(status)
-	assert.Equal(t, turn, messagesOf(pushed), "a push that was not accepted sends them again")
-	attempt.markPushed(sent)
-	pushed, _ = attempt.withChatMessages(status)
-	assert.Empty(t, messagesOf(pushed))
+			turn := append(slices.Clone(earlier), ir.LLMMessage{Role: ir.LLMRoleAssistant, Content: "Plan A."})
+			require.NoError(t, attempt.WriteStepMessages(t.Context(), "plan", turn))
+			require.NoError(t, attempt.WriteStepMessages(t.Context(), "summary", turn))
+			pushed, _ = attempt.withChatMessages(status)
+			assert.Equal(t, turn, messagesOf(pushed))
+			assert.Empty(t, pushed.Nodes[1].ChatMessages)
+			assert.Empty(t, messagesOf(status), "the caller's status stays as it was")
+
+			pushed, sent = attempt.withChatMessages(status)
+			assert.Equal(t, turn, messagesOf(pushed), "a push that was not accepted sends them again")
+			attempt.markPushed(sent)
+			pushed, _ = attempt.withChatMessages(status)
+			assert.Empty(t, messagesOf(pushed))
+		})
+	}
 }

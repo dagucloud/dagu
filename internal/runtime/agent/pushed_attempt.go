@@ -17,9 +17,9 @@ import (
 // the messages of the steps for the run's process, from those that the
 // status of the retried run holds, so that a step reads the messages of its
 // earlier turns and of the steps it depends on as on the server's host. The
-// status that goes to the coordinator carries the messages of a chat step
-// once after each change (withChatMessages), and those of every other step
-// as its status records hold them.
+// status that goes to the coordinator carries the messages of a chat or
+// ask_user step once after each change (withChatMessages), and those of
+// every other step as its status records hold them.
 type pushedAttempt struct {
 	runstate.Attempt
 
@@ -57,11 +57,11 @@ func (a *pushedAttempt) WriteStepMessages(_ context.Context, stepName string, me
 	return nil
 }
 
-// withChatMessages returns status with the messages of each chat step that
-// changed since the coordinator last accepted them, which the coordinator
-// writes to the run's messages store, and the changes that it carries. A
-// status record of a chat step leaves them out, as on the server's host. A
-// nil attempt returns status as it is.
+// withChatMessages returns status with the messages of each chat or
+// ask_user step that changed since the coordinator last accepted them, which
+// the coordinator writes to the run's messages store, and the changes that
+// it carries. A status record of such a step leaves them out, as on the
+// server's host. A nil attempt returns status as it is.
 func (a *pushedAttempt) withChatMessages(status ir.DAGRunStatus) (ir.DAGRunStatus, map[string]int) {
 	if a == nil {
 		return status, nil
@@ -70,7 +70,7 @@ func (a *pushedAttempt) withChatMessages(status ir.DAGRunStatus) (ir.DAGRunStatu
 	defer a.mu.Unlock()
 	var sent map[string]int
 	for i, node := range status.Nodes {
-		if node == nil || !node.Step.Chat || a.changes[node.Step.Name] == a.pushed[node.Step.Name] {
+		if node == nil || !node.Step.HoldsConversation() || a.changes[node.Step.Name] == a.pushed[node.Step.Name] {
 			continue
 		}
 		if sent == nil {

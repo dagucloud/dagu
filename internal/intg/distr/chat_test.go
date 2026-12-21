@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -59,7 +60,8 @@ steps:
 	waiting := f.firstChatTurn()
 	assertNoConversationFiles(t, configDir)
 
-	f.nextChatTurnOnWorker2(waiting, "Ship it.")
+	resumed := f.nextChatTurnOnWorker2(waiting, "Ship it.", ir.Waiting)
+	require.Equal(t, ir.NodeWaiting, resumed.Nodes[0].Status)
 	// The reply of harness.run is what the CLI prints; the fake claude
 	// counts the turns of the transcript that it resumed.
 	reply := func(n int) string {
@@ -94,11 +96,45 @@ steps:
 	defer f.cleanup()
 
 	waiting := f.firstChatTurn()
-	f.nextChatTurnOnWorker2(waiting, "Ship it.")
+	resumed := f.nextChatTurnOnWorker2(waiting, "Ship it.", ir.Waiting)
+	require.Equal(t, ir.NodeWaiting, resumed.Nodes[0].Status)
 	require.Equal(t, [][]chatMessage{
 		{{Role: "user", Content: "Propose a plan."}},
 		{{Role: "user", Content: "Propose a plan."}, {Role: "assistant", Content: "reply 1"}, {Role: "user", Content: "Ship it."}},
 	}, model.received())
+}
+
+// The answer to the question of a chat.completion ask_user step goes to the
+// model on another worker after the question of the first turn, which the
+// coordinator keeps from the status that the first worker pushed.
+func TestAskUserStep_NextTurnOnAnotherWorker(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	model := newChatModel(t)
+	f := newTestFixture(t, fmt.Sprintf(`
+worker_selector:
+  type: chat-worker
+steps:
+  - id: plan
+    action: chat.completion
+    with:
+      provider: local
+      model: test-model
+      base_url: %s
+      prompt: "ask:Which database?"
+      stream: false
+      ask_user: true
+`, model.url), withLabels(chatWorkerLabels), withCoordinatorEnabled())
+	defer f.cleanup()
+
+	waiting := f.firstChatTurn()
+	f.nextChatTurnOnWorker2(waiting, "Postgres.", ir.Succeeded)
+	requests := model.received()
+	require.Len(t, requests, 2)
+	second := requests[1]
+	require.Equal(t, []chatMessage{
+		{Role: "assistant", Content: "Which database?"}, {Role: "user", Content: "Postgres."},
+	}, second[len(second)-2:])
 }
 
 // firstChatTurn runs the run of the fixture until its chat step waits
@@ -118,17 +154,17 @@ func (f *testFixture) firstChatTurn() ir.DAGRunStatus {
 }
 
 // nextChatTurnOnWorker2 sends message to the waiting chat step with dagu
-// chat, which queues the run for a worker, and runs its next turn on
-// worker-2.
-func (f *testFixture) nextChatTurnOnWorker2(waiting ir.DAGRunStatus, message string) {
+// chat, which queues the run for a worker, runs its next turn on worker-2,
+// and returns the status of the run once it is want.
+func (f *testFixture) nextChatTurnOnWorker2(waiting ir.DAGRunStatus, message string, want ir.Status) ir.DAGRunStatus {
 	f.t.Helper()
 	assert.Equal(f.t, "Sent the message to step plan; DAG-run queued for resume.\n",
 		f.runChatCommand("send", waiting.DAGRunID, message))
 	f.setupWorker("worker-2", chatWorkerLabels, "")
 
-	resumed := f.waitForStatus(ir.Waiting, 20*time.Second)
+	resumed := f.waitForStatus(want, 20*time.Second)
 	require.Equal(f.t, "worker-2", resumed.WorkerID)
-	require.Equal(f.t, ir.NodeWaiting, resumed.Nodes[0].Status)
+	return resumed
 }
 
 // runChatCommand runs dagu chat with args for the step plan of the run
@@ -177,7 +213,8 @@ type chatMessage struct {
 }
 
 // chatModel is a local OpenAI-compatible endpoint whose n-th request gets
-// the reply "reply n".
+// the reply "reply n", or, when its last message is the user message
+// "ask:<question>", a call of ask_user with the question.
 type chatModel struct {
 	url      string
 	mu       sync.Mutex
@@ -200,6 +237,14 @@ func newChatModel(t *testing.T) *chatModel {
 		n := len(m.requests)
 		m.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
+		last := req.Messages[len(req.Messages)-1]
+		if question, ok := strings.CutPrefix(last.Content, "ask:"); ok && last.Role == "user" {
+			args, _ := json.Marshal(map[string]string{"question": question})
+			call, _ := json.Marshal(map[string]any{"id": fmt.Sprintf("call-%d", n), "type": "function",
+				"function": map[string]string{"name": "ask_user", "arguments": string(args)}})
+			_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[%s]},"finish_reason":"tool_calls"}]}`, call)
+			return
+		}
 		_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":"reply %d"},"finish_reason":"stop"}]}`, n)
 	}))
 	t.Cleanup(srv.Close)

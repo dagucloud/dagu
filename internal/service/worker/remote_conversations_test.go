@@ -56,7 +56,7 @@ func newConversationCoordinator(t *testing.T, runIDs ...string) *conversationCoo
 	repo := persis.NewDAGRunRepository(runStore, filedagrun.NewWorkDirStore(filepath.Join(baseDir, ".dag-run-work"), baseDir),
 		persis.DAGRunRepositoryOptions{Conversations: filedagrun.NewConversationStore(runStore, conversationMaxSize)})
 	leases := store.NewDAGRunLeaseStore(testutil.NewMemoryBackend().Collection(persis.CollectionDAGRunLeases))
-	dag := &ir.DAG{Name: "chat-dag", Steps: []ir.Step{{Name: "plan", Chat: true}}}
+	dag := &ir.DAG{Name: "chat-dag", Steps: []ir.Step{{Name: "plan", Chat: true}, {Name: "ask", AskUser: true}}}
 	now := time.Now()
 	runs := make(map[string]coordinator.WorkerAttempt)
 	for _, runID := range runIDs {
@@ -133,7 +133,7 @@ func (c *conversationCoordinator) conversation(t *testing.T, runID, claimToken, 
 // planNodes are the nodes of a run whose step plan is its one chat step,
 // beside the command step deploy.
 func planNodes() []*ir.Node {
-	return []*ir.Node{{Step: ir.Step{Name: "plan", Chat: true}}, {Step: ir.Step{Name: "deploy"}}}
+	return []*ir.Node{{Step: ir.Step{Name: "plan", Chat: true}}, {Step: ir.Step{Name: "ask", AskUser: true}}, {Step: ir.Step{Name: "deploy"}}}
 }
 
 // planConversation is the conversation of the step plan of the run runID.
@@ -264,10 +264,10 @@ func TestRemoteConversationOfAnotherRun(t *testing.T) {
 
 // A turn on a worker belongs to the attempt of the worker's lease or to a
 // sub DAG-run of the same root that the worker runs, and starts in the
-// conversation of its step. A start that names another attempt, another
-// root DAG-run, a sub DAG-run of another worker, the conversation of
-// another step, a step that is no chat step, or an attempt that a retry
-// replaced is refused.
+// conversation of its step, a chat or ask_user step. A start that names
+// another attempt, another root DAG-run, a sub DAG-run of another worker,
+// the conversation of another step, a step that holds no conversation, or
+// an attempt that a retry replaced is refused.
 func TestRemoteConversationTurnOwner(t *testing.T) {
 	t.Parallel()
 
@@ -298,13 +298,14 @@ func TestRemoteConversationTurnOwner(t *testing.T) {
 
 	require.NoError(t, start(root, coord.runs["run-1"].AttemptID))
 	require.NoError(t, start(ir.NewDAGRunRef("child-dag", "sub-1"), subAttempts["sub-1"]))
+	require.NoError(t, startStep(root, coord.runs["run-1"].AttemptID, "ask", "ask"), "an ask_user step")
 	for name, denied := range map[string]error{
 		"another attempt":             start(root, "attempt-0"),
 		"another root DAG-run":        start(ir.NewDAGRunRef("chat-dag", "run-2"), coord.runs["run-2"].AttemptID),
 		"a sub DAG-run of worker-2":   start(ir.NewDAGRunRef("child-dag", "sub-2"), subAttempts["sub-2"]),
 		"another attempt of a child":  start(ir.NewDAGRunRef("child-dag", "sub-1"), "attempt-0"),
 		"another step":                startStep(root, coord.runs["run-1"].AttemptID, "plan", "review"),
-		"a step that is no chat step": startStep(root, coord.runs["run-1"].AttemptID, "deploy", "deploy"),
+		"a step with no conversation": startStep(root, coord.runs["run-1"].AttemptID, "deploy", "deploy"),
 	} {
 		assert.ErrorContains(t, denied, "conversation access denied", name)
 	}
@@ -330,13 +331,14 @@ func TestRemoteConversationTurnOwner(t *testing.T) {
 	assert.ErrorContains(t, err, "conversation access denied", "a sub DAG-run's lease")
 
 	// A run that has not reported its nodes yet starts the turns of the
-	// chat steps of its DAG.
+	// chat and ask_user steps of its DAG.
 	attempt, err := coord.repo.FindAttempt(t.Context(), root)
 	require.NoError(t, err)
 	writeRunStatus(t, attempt, ir.DAGRunStatus{
 		Name: root.Name, DAGRunID: root.ID, AttemptID: coord.runs["run-1"].AttemptID, WorkerID: "worker-1", Status: ir.NotStarted,
 	})
 	require.NoError(t, start(root, coord.runs["run-1"].AttemptID))
+	require.NoError(t, startStep(root, coord.runs["run-1"].AttemptID, "ask", "ask"))
 
 	// A retry that replaced the lease's attempt ends its turns.
 	writeRunStatus(t, attempt, ir.DAGRunStatus{
