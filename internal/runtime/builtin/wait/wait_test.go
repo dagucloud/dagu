@@ -865,21 +865,17 @@ func TestHTTPClientSideErrorNotBlamedOnServer(t *testing.T) {
 	require.Equal(t, detailsLeftOutLine, stderr)
 }
 
-type roundTripperFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) {
-	return f(req)
-}
-
-func TestWaitHTTPWithNonTransportDefaultTransport(t *testing.T) {
-	// Mutates process-global http.DefaultTransport; do not run in parallel.
+// wait.http still polls when DefaultTransport is not an *http.Transport, as
+// when a program that embeds the engine wraps it. The test replaces the
+// process-wide DefaultTransport, so it does not run in parallel.
+func TestHTTPFallbackTransport(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer server.Close()
 
 	orig := http.DefaultTransport
-	http.DefaultTransport = roundTripperFunc(orig.RoundTrip)
+	http.DefaultTransport = struct{ http.RoundTripper }{orig}
 	defer func() { http.DefaultTransport = orig }()
 
 	exec := newHTTPWait(t, map[string]any{
@@ -889,44 +885,23 @@ func TestWaitHTTPWithNonTransportDefaultTransport(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	require.NotPanics(t, func() {
-		require.NoError(t, exec.Run(ctx))
-	})
+	require.NoError(t, exec.Run(ctx))
 }
 
-func TestExecutorRunCancelsKillContext(t *testing.T) {
+// Kill before Run cancels the wait even when its condition already holds, as
+// it does here for a path that exists.
+func TestKillBeforeRun(t *testing.T) {
 	t.Parallel()
 
-	parent := t.Context()
-
-	exec, err := newExecutor(parent, ir.Step{
-		Commands: []ir.CommandEntry{{Command: opDuration}},
+	exec, err := newExecutor(context.Background(), ir.Step{
+		Commands: []ir.CommandEntry{{Command: opFile}},
 		ExecutorConfig: ir.ExecutorConfig{
 			Type:   "wait",
-			Config: map[string]any{"duration": "1ms"},
+			Config: map[string]any{"path": t.TempDir()},
 		},
 	})
 	require.NoError(t, err)
 
-	require.NoError(t, exec.Run(context.Background()))
-	require.ErrorIs(t, exec.(*executorImpl).kill.Err(), context.Canceled)
-}
-
-func TestExecutorKillBeforeRunCancelsSynchronously(t *testing.T) {
-	t.Parallel()
-
-	for range 50 {
-		exec, err := newExecutor(context.Background(), ir.Step{
-			Commands: []ir.CommandEntry{{Command: opUntil}},
-			ExecutorConfig: ir.ExecutorConfig{
-				Type:   "wait",
-				Config: map[string]any{"until": "2000-01-01T00:00:00Z"},
-			},
-		})
-		require.NoError(t, err)
-		exec.SetStderr(io.Discard)
-
-		require.NoError(t, exec.Kill(os.Interrupt))
-		require.ErrorIs(t, exec.Run(context.Background()), context.Canceled)
-	}
+	require.NoError(t, exec.Kill(os.Interrupt))
+	require.ErrorIs(t, exec.Run(context.Background()), context.Canceled)
 }

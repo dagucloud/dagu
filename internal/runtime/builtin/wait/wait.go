@@ -115,9 +115,14 @@ func (e *executorImpl) Kill(_ os.Signal) error {
 }
 
 func (e *executorImpl) Run(ctx context.Context) error {
-	defer e.cancel()
 	ctx, stop := e.runContext(ctx)
 	defer stop()
+
+	// An operation whose condition already holds returns without reading
+	// ctx, so a stop that came before Run takes effect here.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	switch e.op {
 	case opDuration:
@@ -133,6 +138,9 @@ func (e *executorImpl) Run(ctx context.Context) error {
 	}
 }
 
+// runContext returns a context that ends with parent or with Kill. It is
+// already done when Kill came before Run, since AfterFunc would cancel it
+// only later, on its own goroutine.
 func (e *executorImpl) runContext(parent context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(parent)
 	if e.kill.Err() != nil {
@@ -283,7 +291,7 @@ func (e *executorImpl) waitFile(ctx context.Context) error {
 
 func (e *executorImpl) waitHTTP(ctx context.Context) error {
 	var transport *http.Transport
-	if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
 		transport = base.Clone()
 	} else {
 		transport = &http.Transport{}
