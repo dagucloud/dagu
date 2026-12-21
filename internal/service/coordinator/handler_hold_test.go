@@ -536,6 +536,57 @@ func TestDispatchAgentRunTaskWaitsForAgentRunWorker(t *testing.T) {
 	assert.Equal(t, `worker node "worker-gpu": no worker runs agent.run: upgrade the matching workers`, status.Convert(err).Message())
 }
 
+// A run with a chat step goes only to a worker that runs chat steps. A
+// worker of an older release reports every other consumer but not chat, so
+// it gets no such run: the run waits under the chat conditions, or is
+// refused with the hold off.
+func TestDispatchChatTaskWaitsForChatWorker(t *testing.T) {
+	t.Parallel()
+
+	cpu := map[string]string{"type": "cpu"}
+	older := slices.DeleteFunc(spec.SupportedConnectionConsumers(), func(consumer string) bool {
+		return consumer == spec.ConnectionConsumerChat
+	})
+	chatTask := func(runID string) *coordinatorv1.Task {
+		task := cpuTask(runID)
+		task.Definition = "steps:\n  - name: plan\n    action: chat.completion\n" +
+			"    with: {provider: local, model: m, base_url: 'http://localhost:1', prompt: hi, chat: true}\n"
+		return task
+	}
+	heartbeatOlder := func(f *holdFixture) {
+		require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+			WorkerID: "worker-old", Labels: cpu, LastHeartbeatAt: time.Now().UnixMilli(),
+			ConnectionTokens: true, ConnectionConsumers: older,
+		}))
+	}
+
+	f := newHoldFixture(t, time.Hour)
+	ctx := t.Context()
+	heartbeatOlder(f)
+	_, err := f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: chatTask("run-chat")})
+	require.NoError(t, err)
+	workerReady, ok := conditionOf(f.status(t, "run-chat").Conditions, ir.DAGRunConditionWorkerReady)
+	require.True(t, ok)
+	assert.Equal(t, ir.NoChatWorkerReadyMessage, workerReady.Message)
+	f.pollNoneWith(t, &coordinatorv1.PollRequest{
+		WorkerId: "worker-old", PollerId: "p-old", Labels: cpu, ConnectionTokens: true, ConnectionConsumers: older,
+	})
+
+	polled, err := f.h.Poll(ctx, &coordinatorv1.PollRequest{
+		WorkerId: "worker-new", PollerId: "p1", Labels: cpu, ConnectionTokens: true,
+		ConnectionConsumers: spec.SupportedConnectionConsumers(),
+	})
+	require.NoError(t, err)
+	require.NotNil(t, polled.Task)
+	assert.Equal(t, "run-chat", polled.Task.DagRunId)
+
+	refused := newHoldFixture(t, 0)
+	heartbeatOlder(refused)
+	_, err = refused.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: chatTask("run-refused")})
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+	assert.Equal(t, "no worker runs chat steps: upgrade the matching workers", status.Convert(err).Message())
+}
+
 // A run whose claude CLI has mcp_servers goes only to a worker that reports
 // the consumer mcp_servers.claude, and not to one that serves the MCP gateway
 // of chat.completion steps alone (Spec 095 "On a Worker").
@@ -581,6 +632,29 @@ func TestDispatchNodeStepOfAgentRunDAGToOlderWorker(t *testing.T) {
 	task.ParentDagRunName, task.ParentDagRunId = "rollout", "run-parent"
 	task.Target, task.NodeStep = "rollout", "deploy"
 	task.Definition = "name: rollout\nsteps:\n  - name: review\n    action: agent.run\n    with: {prompt: hello, provider: claude, connection: anthropic-main, model: claude-sonnet-4-6}\n" +
+		"  - name: deploy\n    run: echo deploy\n    nodes: web\n"
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+	require.NoError(t, err)
+}
+
+// A command step with nodes of a DAG that also has a chat step goes to its
+// bound worker node though that worker does not run chat steps.
+func TestDispatchNodeStepOfChatDAGToOlderWorker(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, 0)
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().UnixMilli(), ConnectionTokens: true,
+		ConnectionConsumers: slices.DeleteFunc(spec.SupportedConnectionConsumers(), func(consumer string) bool {
+			return consumer == spec.ConnectionConsumerChat
+		}),
+	}))
+	task := boundTask("run-deploy")
+	task.RootDagRunName, task.RootDagRunId = "rollout", "run-parent"
+	task.ParentDagRunName, task.ParentDagRunId = "rollout", "run-parent"
+	task.Target, task.NodeStep = "rollout", "deploy"
+	task.Definition = "name: rollout\nsteps:\n  - name: plan\n    action: chat.completion\n" +
+		"    with: {provider: local, model: m, base_url: 'http://localhost:1', prompt: hi, chat: true}\n" +
 		"  - name: deploy\n    run: echo deploy\n    nodes: web\n"
 	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
 	require.NoError(t, err)

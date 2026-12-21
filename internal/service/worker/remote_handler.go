@@ -981,6 +981,14 @@ func (h *remoteTaskHandler) executeDAGRun(
 		}
 	}()
 
+	root := run.root
+	if root.Zero() {
+		root = ir.NewDAGRunRef(dag.Name, dagRunID)
+	}
+	conversations := newRemoteConversations(h.coordinatorClient, run.owner, coordinator.WorkerAttempt{
+		WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID,
+	}, task.ClaimToken, root)
+
 	// Build agent options
 	opts := rtagent.Options{
 		ParentDAGRun:             run.parent,
@@ -996,6 +1004,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		SecretReferenceResolver:  secretResolver(dag),
 		ConnectionChecker:        connections(dag, false),
 		SkillFiles:               skillFiles,
+		Conversations:            conversations,
 		AgentRunOnWorker:         task.AgentRun,
 		NodeSelector:             nodeSelector,
 		HostKeys:                 hostKeys,

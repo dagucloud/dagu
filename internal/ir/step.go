@@ -396,7 +396,7 @@ func (s Step) TalksWithPerson() bool {
 }
 
 // HoldsConversation reports whether Dagu keeps the conversation of the step
-// across its turns, which runs it on the server's host.
+// across its turns.
 func (s Step) HoldsConversation() bool {
 	return s.Chat || s.AskUser
 }

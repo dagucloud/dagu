@@ -258,12 +258,6 @@ step_types:
 steps:
   - type: triage
 `, "output_schema is not valid in an ask_user step"},
-		{"worker_selector", `
-worker_selector: { gpu: "true" }
-steps:
-  - action: chat.completion
-    with: { provider: openai, model: gpt-4o, prompt: Hi., ask_user: true }
-`, "DAG with chat steps cannot be dispatched to workers"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

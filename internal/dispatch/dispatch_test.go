@@ -49,13 +49,6 @@ func TestShouldDispatchToCoordinator(t *testing.T) {
 			want:           true,
 		},
 		{
-			name:           "chat steps, defaultMode distributed, local",
-			dag:            &ir.DAG{Steps: []ir.Step{{Name: "plan", Chat: true}}},
-			hasCoordinator: true,
-			defaultMode:    config.ExecutionModeDistributed,
-			want:           false,
-		},
-		{
 			name:           "defaultMode local, no workerSelector, local",
 			dag:            &ir.DAG{},
 			hasCoordinator: true,

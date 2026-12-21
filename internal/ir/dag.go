@@ -559,7 +559,7 @@ func (d *DAG) HasApprovalSteps() bool {
 }
 
 // HasChatSteps reports whether Dagu keeps the conversation of any step of
-// the DAG, which runs the DAG on the server's host.
+// the DAG.
 func (d *DAG) HasChatSteps() bool {
 	return slices.ContainsFunc(d.Steps, Step.HoldsConversation)
 }
@@ -567,10 +567,6 @@ func (d *DAG) HasChatSteps() bool {
 // ErrWorkerSelectorApproval is returned when a worker selector is set on a DAG
 // with approval steps, which must run locally.
 var ErrWorkerSelectorApproval = errors.New("DAG with approval steps cannot be dispatched to workers")
-
-// ErrWorkerSelectorChat is returned when a worker selector is set on a DAG
-// with chat steps, which run on the server's host.
-var ErrWorkerSelectorChat = errors.New("DAG with chat steps cannot be dispatched to workers")
 
 // errWorkerSelectorNodeRequired is returned when a worker selector is set on
 // a node: required DAG, whose bound node decides where it runs.
@@ -595,7 +591,7 @@ func ValidateWorkerSelector(selector map[string]string) error {
 
 // ApplyWorkerSelector replaces the DAG's worker selector for one run, also
 // clearing worker_selector: local, under the same rule as the YAML key: a DAG
-// with approval or chat steps keeps running locally.
+// with approval steps keeps running locally.
 func (d *DAG) ApplyWorkerSelector(selector map[string]string) error {
 	if len(selector) == 0 {
 		return nil
@@ -605,9 +601,6 @@ func (d *DAG) ApplyWorkerSelector(selector map[string]string) error {
 	}
 	if d.HasApprovalSteps() {
 		return NewValidationError("worker_selector", selector, ErrWorkerSelectorApproval)
-	}
-	if d.HasChatSteps() {
-		return NewValidationError("worker_selector", selector, ErrWorkerSelectorChat)
 	}
 	if d.NodeRequired {
 		return NewValidationError("worker_selector", selector, errWorkerSelectorNodeRequired)

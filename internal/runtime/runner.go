@@ -29,7 +29,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/samples"
@@ -48,9 +47,6 @@ var (
 	// ErrNoListedNode fails a narrowed run whose node list left every step
 	// with nodes that matched nodes without a node (RFC 013).
 	ErrNoListedNode = errors.New("no listed node was selected")
-	// errChatStepOnWorker fails a chat step that a worker runs: its turns and
-	// messages stay on the server's host.
-	errChatStepOnWorker = errors.New("chat steps run only on the server's host, not on a worker")
 	// errChatTurnMessages fails an attempt of a chat step's turn whose stored
 	// messages could not be read or saved. continue_on.mark_success never
 	// promotes it, since the turn's messages are not stored.
@@ -1239,16 +1235,13 @@ func (r *Runner) teardownPreparedNode(node *Node) {
 
 // setupChatContext loads the messages that a step's execution continues. A
 // step whose conversation Dagu keeps loads them on each attempt instead
-// (loadChatTurn), and fails when a worker runs it.
+// (loadChatTurn).
 func (r *Runner) setupChatContext(ctx context.Context, node *Node) error {
-	if !node.Step().HoldsConversation() {
-		r.setupChatMessages(ctx, node)
-		return r.setupPushBackConversation(ctx, node)
+	if node.Step().HoldsConversation() {
+		return nil
 	}
-	if dispatch.IsRemoteWorkerID(GetDAGContext(ctx).WorkerID) {
-		return errChatStepOnWorker
-	}
-	return nil
+	r.setupChatMessages(ctx, node)
+	return r.setupPushBackConversation(ctx, node)
 }
 
 // loadChatTurn loads the messages that an attempt of a chat step's turn

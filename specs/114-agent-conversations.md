@@ -3,15 +3,17 @@
 ## Status
 
 Partially implemented. Chat steps of `chat.completion`, `agent.run`, and
-`harness.run` run on the server's host, as [Chat steps](#chat-steps),
+`harness.run` run on the server's host and on workers, as
+[Chat steps](#chat-steps),
 [States of a chat step](#states-of-a-chat-step),
 [Turns of `chat.completion`](#turns-of-chatcompletion),
 [Turns of `agent.run` and `harness.run`](#turns-of-agentrun-and-harnessrun),
 [Steps that ask the person](#steps-that-ask-the-person),
+[Chat steps on workers](#chat-steps-on-workers),
 [The approval gate](#the-approval-gate), [Endpoints](#endpoints), and
 [`dagu chat`](#dagu-chat) state.
-Named conversations, chat steps on workers, and `harness.run` chat steps of
-`codex` are not implemented; each adds its section here.
+Named conversations and `harness.run` chat steps of `codex` are not
+implemented; each adds its section here.
 
 ## Scope
 
@@ -80,13 +82,9 @@ Rules:
 - In `agent.run` and `harness.run`, `chat` is a key of Dagu, never an
   option of the CLI. It is not valid in DAG-level `harness` defaults or in a
   `fallback` entry.
-- A chat step runs on the server's host, in every execution mode. A DAG with
-  a chat step is not dispatched to a worker, even when the default execution
-  mode is `distributed`. A DAG with a chat step and a `worker_selector` fails
-  validation, as a DAG with an approval gate does. A call of such a DAG
-  fails when it would run on a worker: with a `worker_selector`, bound to a
-  worker node, or from a run on a worker. A chat step that a worker runs
-  fails.
+- A DAG with a chat step runs where any DAG runs: on the server's host, or
+  on a worker as the execution mode, its `worker_selector`, or its worker
+  node places it ([Chat steps on workers](#chat-steps-on-workers)).
 
 ### States of a chat step
 
@@ -233,8 +231,8 @@ Rules:
 - `ask_user` is a boolean. A step cannot set both `chat` and `ask_user`.
   Every rule of a chat step in [Chat steps](#chat-steps), and its errors,
   holds for an ask_user step: its keys, the actions and providers that hold
-  a conversation, the server's host, and the refused options, variables,
-  and defaults.
+  a conversation, where it runs, and the refused options, variables, and
+  defaults.
 - The tool is named and shaped as in agent DAGs (Spec 032): `ask_user`,
   with one string argument, `question`. A call records the question and
   answers that the person will see it and that the agent ends its turn. A
@@ -272,6 +270,85 @@ Rules:
 - A turn that asked nothing ends the conversation: the step succeeds with
   the outputs of that turn, and its node has `chat.endedAt` with no
   `endedBy`. A step with an approval gate waits for its approval instead.
+
+### Chat steps on workers
+
+A DAG-run with a chat step or an ask_user step runs on a worker that runs
+chat steps, and every rule of this section holds for an ask_user step as
+for a chat step. The conversation stays with the root DAG-run on the
+coordinator's host, as on the server's host. A worker keeps no file of it
+after a turn that ends; a worker that stops during a turn leaves the files
+in the folder of the CLI, and only a later turn of the step on that worker
+removes them.
+
+```text
+worker                         coordinator
+turn ── FetchConversation ───▶ start the turn, send the files of the head
+CLI runs
+     ── KeepConversationTurn ─▶ keep the appended bytes and the turn's record
+waiting: the run ends on the worker and holds no slot of it
+message ─▶ queued ─▶ any worker that runs chat steps runs the next turn
+```
+
+Rules:
+
+- A worker reports in `Poll` and `Heartbeat`, among the connection
+  consumers it runs, `chat`. A DAG-run with a chat step goes only to a
+  worker that reports it. While the matching workers run every other
+  consumer of the run but not chat steps, as workers of an older release
+  do, the run waits with the conditions `Runnable` and `WorkerReady` false
+  and the reason `NoMatchingWorker`, or the dispatch fails with
+  `no worker runs chat steps: upgrade the matching workers`.
+- A turn of an `agent.run` or `harness.run` chat step on a worker reads and
+  keeps its conversation through two coordinator calls. `FetchConversation`
+  starts the turn or reads the head, and streams the files of the head in
+  chunks of 64 KiB; the worker checks each file against its size and
+  SHA-256. `KeepConversationTurn` streams the turn's masked record and the
+  bytes that the turn appended to each file, or releases the turn. The
+  coordinator applies both to the store of the root DAG-run, and enforces
+  `conversations.max_size` there.
+- The coordinator decides whether the active turn that blocks a start is
+  stale, by the rule of a turn on the server's host: a turn that the same
+  step of the same DAG-run left active is stale.
+- The coordinator accepts a call only from the worker of a DAG-run's
+  attempt, with the claim token of its dispatch or the worker's certificate,
+  while the attempt's lease is fresh. A call reaches the conversations of
+  the root DAG-run of that lease alone. A turn that a call starts, keeps,
+  or releases belongs to the attempt of the lease, or to a sub DAG-run
+  under the lease's root, never the root itself of a sub DAG-run's lease,
+  whose latest status names the caller's worker. Its attempt is the one
+  that the latest status of its DAG-run names, checked again when a start
+  meets an active turn, so an attempt that a retry replaced cannot
+  displace the turn of its successor. It starts only in the conversation
+  of its step, and only for a chat step of its DAG-run: a node of the
+  latest status, or a step of the attempt's DAG before the run reports its
+  nodes. Any other turn is refused with `PermissionDenied`.
+- Before a turn starts, a run on a worker, a sub DAG-run in the worker's
+  process included, makes sure that the coordinator holds a status of its
+  attempt: until the coordinator accepted one, it pushes the run's status
+  first, and the turn fails when that push fails.
+- While a kept turn streams its files, the coordinator checks the lease
+  again every 10 seconds and once more when the stream ends. A lease that
+  is no longer fresh ends the call and keeps nothing.
+- Keeping a turn twice keeps it once: a keep of the last kept turn returns
+  the head. When the answer to a keep is lost, the worker reads the head,
+  which names the last kept turn.
+- Each call reads the lease and the conversation's head, and finds the
+  root DAG-run's folder as a status report does: it lists the DAG's date
+  folders, newest first, until one holds the run. A turn makes three or
+  four calls. A start, and a keep or release of the active turn, also
+  reads the status of the turn's DAG-run.
+- A turn on another worker starts from the files of the last kept turn
+  alone: edits that an earlier turn made to the workspace of the run do
+  not carry over.
+- A `chat.completion` chat step on a worker sends the coordinator its
+  messages once after each turn changes them, with the status of the
+  step. The coordinator writes them to the run's messages before it
+  accepts the status, and fails the report when it cannot. A resumed run
+  on a worker gets them with the status that it retries.
+- A waiting run on a worker ends its process, as on the server's host, and
+  releases its lease and slot. The next turn runs on whichever worker that
+  runs chat steps claims the resumed run.
 
 ### The approval gate
 
@@ -397,7 +474,6 @@ names a chat step names an ask_user step.
 | `repeat_policy` on a chat step | `repeat_policy is not valid in a chat step` |
 | A chat or ask_user step in `handler_on` | `chat and ask_user steps cannot be used in handler_on.<handler>` |
 | A chat or ask_user step in `foreach.steps` | `chat and ask_user steps cannot be used inside foreach.steps` |
-| A DAG with a chat step and a `worker_selector` | `DAG with chat steps cannot be dispatched to workers` |
 | `chat` in DAG-level `harness` defaults | `chat is not valid in DAG-level harness defaults` |
 | `ask_user` in DAG-level `harness` defaults | `ask_user is not valid in DAG-level harness defaults` |
 | `chat` or `ask_user` in a `fallback` entry | `declare <key> on the step itself` |
