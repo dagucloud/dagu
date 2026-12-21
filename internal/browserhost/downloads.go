@@ -138,8 +138,12 @@ func (w *DownloadWatcher) WaitUntilQuiet(ctx context.Context, grace, timeout tim
 		wake := deadline
 		if len(inProgress) == 0 {
 			wake = graceEnds
-			if quiet != nil {
-				check, cancel := context.WithDeadline(ctx, graceEnds)
+			if quiet != nil && now.Before(deadline) {
+				end := graceEnds
+				if deadline.Before(end) {
+					end = deadline
+				}
+				check, cancel := context.WithDeadline(ctx, end)
 				settled := quiet(check)
 				cancel()
 				if settled {

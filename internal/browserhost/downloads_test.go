@@ -150,7 +150,10 @@ func TestDownloadGrace(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = watcher.Close() })
 	checks := 0
-	_, err = watcher.WaitUntilQuiet(ctx, time.Minute, time.Minute, func(context.Context) bool {
+	_, err = watcher.WaitUntilQuiet(ctx, time.Minute, 5*time.Second, func(check context.Context) bool {
+		deadline, ok := check.Deadline()
+		require.True(t, ok)
+		require.LessOrEqual(t, time.Until(deadline), 5*time.Second)
 		checks++
 		return checks == 2
 	})

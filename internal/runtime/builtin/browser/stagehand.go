@@ -1590,8 +1590,8 @@ func (e *stagehandEngine) Handle() browserHandle {
 	return e.handle
 }
 
-// A navigation replaces the watched document. Start observing its
-// replacement before trusting any quiet period on the new page.
+// A navigation replaces the watched document. Keep the full grace for
+// an unwatched page: a late observer cannot count requests already in flight.
 func (e *stagehandEngine) downloadPageQuiet(ctx context.Context) bool {
 	if e.loads == nil || e.loads.Loading() || len(e.heldWindows()) != 0 {
 		return false
@@ -1602,10 +1602,6 @@ func (e *stagehandEngine) downloadPageQuiet(ctx context.Context) bool {
 	}
 	quiet, err := page.Evaluate(ctx, quietExpression)
 	if err != nil {
-		return false
-	}
-	if string(quiet) == "null" {
-		_, _ = page.Evaluate(ctx, watchExpression)
 		return false
 	}
 	return string(quiet) == "true" && e.loads.Sync(ctx) == nil && !e.loads.Loading()
