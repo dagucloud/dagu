@@ -46,7 +46,7 @@ func (w *Worker) processLiveRetries(ctx context.Context, offers []*coordinatorv1
 		}
 		bound := proto.CloneOf(offer)
 		bound.AttemptKey = carrier
-		go w.deliverLiveRetry(ctx, client, task.owner, bound, task.task.GetLiveRetryClaimToken())
+		go w.deliverLiveRetry(ctx, client, task.owner, bound, task.claimToken)
 	}
 }
 

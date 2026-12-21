@@ -53,13 +53,13 @@ type liveRetryRecipient struct {
 	root   ir.DAGRunRef
 }
 
-func (h *Handler) liveRetryOffers(ctx context.Context, worker string, supportsRetry bool, tasks []*coordinatorv1.RunningTask) []*coordinatorv1.LiveRetryOffer {
+func (h *Handler) liveRetryOffers(ctx context.Context, worker string, supportsRetry bool, tasks []*coordinatorv1.RunningTask, claimTokens []string) []*coordinatorv1.LiveRetryOffer {
 	if h.dagRunLeaseStore == nil {
 		return nil
 	}
 	var offers []*coordinatorv1.LiveRetryOffer
 	seen := make(map[string]bool)
-	for _, task := range tasks {
+	for i, task := range tasks {
 		identity, err := runningTaskIdentity(worker, task)
 		if err != nil {
 			continue
@@ -68,7 +68,8 @@ func (h *Handler) liveRetryOffers(ctx context.Context, worker string, supportsRe
 		if err != nil {
 			continue
 		}
-		inbox := h.stores(taskCtx).DAGRunRepository.LiveRetryInbox()
+		repo := h.stores(taskCtx).DAGRunRepository
+		inbox := repo.LiveRetryInbox()
 		if inbox == nil {
 			continue
 		}
@@ -78,13 +79,17 @@ func (h *Handler) liveRetryOffers(ctx context.Context, worker string, supportsRe
 		}
 		// Heartbeats include cancelled tasks. Check ownership after the scan
 		// and before either disclosing an offer or rejecting it for a legacy worker.
+		var token string
+		if i < len(claimTokens) {
+			token = claimTokens[i]
+		}
 		lease, err := h.attemptLease(taskCtx, identity)
 		if err != nil || !lease.IsFresh(time.Now(), h.staleLeaseThreshold) ||
-			!h.dispatchedToCaller(taskCtx, lease, task.GetLiveRetryClaimToken()) {
+			!h.dispatchedToCaller(taskCtx, lease, token) {
 			continue
 		}
 		for _, req := range pending {
-			if seen[req.ID] || !time.Now().Before(req.PickupDeadline) {
+			if seen[req.ID] || !time.Now().Before(req.PickupDeadline) || checkLiveRetryCarrier(taskCtx, repo, req, lease) != nil {
 				continue
 			}
 			seen[req.ID] = true

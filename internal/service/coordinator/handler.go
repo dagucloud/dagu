@@ -2574,7 +2574,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 	return &coordinatorv1.HeartbeatResponse{
 		CancelledRuns: cancelledRuns,
 		Namespaces:    h.servesNamespaces(),
-		LiveRetries:   h.liveRetryOffers(ctx, req.WorkerId, req.GetLiveRetryWithLeaf(), req.GetStats().GetRunningTasks()),
+		LiveRetries:   h.liveRetryOffers(ctx, req.WorkerId, req.GetLiveRetryWithLeaf(), req.GetStats().GetRunningTasks(), req.GetLiveRetryClaimTokens()),
 	}, nil
 }
 
@@ -2841,7 +2841,7 @@ func (h *Handler) RunHeartbeat(ctx context.Context, req *coordinatorv1.RunHeartb
 	}))
 	return &coordinatorv1.RunHeartbeatResponse{
 		CancelledRuns: cancelledRuns,
-		LiveRetries:   h.liveRetryOffers(ctx, req.WorkerId, req.GetLiveRetryWithLeaf(), req.RunningTasks),
+		LiveRetries:   h.liveRetryOffers(ctx, req.WorkerId, req.GetLiveRetryWithLeaf(), req.RunningTasks, req.GetLiveRetryClaimTokens()),
 	}, nil
 }
 

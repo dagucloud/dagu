@@ -422,6 +422,9 @@ message HeartbeatRequest {
   reserved 13;
   reserved "confirmed_live_retry";
   bool live_retry_with_leaf = 14;
+  // Claim tokens in stats.running_tasks order. Keep secrets out of the task
+  // statistics returned by GetWorkers, including on older coordinators.
+  repeated string live_retry_claim_tokens = 15;
 }
 
 // A reading of the resources of the machine a worker runs on, or of its
@@ -513,6 +516,7 @@ message RunHeartbeatRequest {
   reserved 5;
   reserved "confirmed_live_retry";
   bool live_retry_with_leaf = 6;
+  repeated string live_retry_claim_tokens = 7; // In running_tasks order
 }
 
 message RunHeartbeatResponse {
@@ -576,7 +580,8 @@ message RunningTask {
   string parent_dag_run_id = 7;
   string attempt_key = 8;       // Globally unique attempt identifier
   NamespaceScope namespace = 9; // Unset for the default namespace's own DAGs
-  string live_retry_claim_token = 10; // Proof of the lease for live retry offers; never persisted in worker stats
+  reserved 10;
+  reserved "live_retry_claim_token";
 }
 
 // Request message for reporting DAG run status.

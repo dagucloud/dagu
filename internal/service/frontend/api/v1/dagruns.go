@@ -3505,15 +3505,13 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts re
 		auditStepName = target.node.Step.Name
 		stepName = steps[0].node.Step.Name
 	}
-	if !liveChildRetry {
-		if opts.preview {
-			err = a.checkNewRunPreview(ctx, dag, sourceDagRunID)
-		} else {
-			err = a.checkNewRunAfter(ctx, dag, dag, sourceDagRunID)
-		}
-		if err != nil {
-			return retryDAGRunResult{}, err
-		}
+	if opts.preview {
+		err = a.checkNewRunPreview(ctx, dag, sourceDagRunID)
+	} else {
+		err = a.checkNewRunAfter(ctx, dag, dag, sourceDagRunID)
+	}
+	if err != nil {
+		return retryDAGRunResult{}, err
 	}
 	if err := humantask.ValidateRetry(retryValidationStatus, auditStepName); err != nil {
 		return retryDAGRunResult{}, &Error{
@@ -3541,9 +3539,6 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts re
 			return retryDAGRunResult{}, retryDisabledError(err)
 		}
 		if err := a.checkLiveRetryTarget(ctx, updated.DAGRun(), subDAGRunID, retryValidationStatus.AttemptID); err != nil {
-			return retryDAGRunResult{}, err
-		}
-		if err := a.checkNewRunAfter(ctx, dag, dag, sourceDagRunID); err != nil {
 			return retryDAGRunResult{}, err
 		}
 		prevStatus = updated

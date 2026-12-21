@@ -101,6 +101,7 @@ type Worker struct {
 
 type runningTaskState struct {
 	task                 *coordinatorv1.RunningTask
+	claimToken           string
 	owner                serviceregistry.HostInfo
 	lastOwnerHeartbeatAt time.Time
 	// stop ends the run's context with a cause.
@@ -802,16 +803,15 @@ func (t *trackingHandler) Handle(ctx context.Context, task *coordinatorv1.Task) 
 	taskCtx = context.WithValue(taskCtx, runSignalKey{}, signal)
 
 	runningTask := &coordinatorv1.RunningTask{
-		DagRunId:            task.DagRunId,
-		DagName:             task.Target,
-		StartedAt:           time.Now().Unix(),
-		RootDagRunName:      task.RootDagRunName,
-		RootDagRunId:        task.RootDagRunId,
-		ParentDagRunName:    task.ParentDagRunName,
-		ParentDagRunId:      task.ParentDagRunId,
-		AttemptKey:          attemptKey,
-		Namespace:           task.GetNamespace(),
-		LiveRetryClaimToken: task.GetClaimToken(),
+		DagRunId:         task.DagRunId,
+		DagName:          task.Target,
+		StartedAt:        time.Now().Unix(),
+		RootDagRunName:   task.RootDagRunName,
+		RootDagRunId:     task.RootDagRunId,
+		ParentDagRunName: task.ParentDagRunName,
+		ParentDagRunId:   task.ParentDagRunId,
+		AttemptKey:       attemptKey,
+		Namespace:        task.GetNamespace(),
 	}
 
 	if task.AttemptKey != "" && owner.Host != "" {
@@ -845,6 +845,7 @@ func (t *trackingHandler) Handle(ctx context.Context, task *coordinatorv1.Task) 
 	}
 	t.worker.runningTasks[attemptKey] = &runningTaskState{
 		task:                 runningTask,
+		claimToken:           task.GetClaimToken(),
 		owner:                owner,
 		lastOwnerHeartbeatAt: time.Now().UTC(),
 		stop:                 stop,
@@ -991,8 +992,9 @@ func (w *Worker) sendRunHeartbeats(ctx context.Context) {
 
 func (w *Worker) sendOwnerRunHeartbeats(ctx context.Context) {
 	type ownerGroup struct {
-		owner serviceregistry.HostInfo
-		tasks []*coordinatorv1.RunningTask
+		owner  serviceregistry.HostInfo
+		tasks  []*coordinatorv1.RunningTask
+		tokens []string
 	}
 
 	w.pollersMu.Lock()
@@ -1009,6 +1011,7 @@ func (w *Worker) sendOwnerRunHeartbeats(ctx context.Context) {
 			groups[key] = group
 		}
 		group.tasks = append(group.tasks, state.task)
+		group.tokens = append(group.tokens, state.claimToken)
 		lastSeen[attemptKey] = state.lastOwnerHeartbeatAt
 	}
 	w.pollersMu.Unlock()
@@ -1016,10 +1019,11 @@ func (w *Worker) sendOwnerRunHeartbeats(ctx context.Context) {
 	for _, group := range groups {
 		callCtx, cancel := context.WithTimeout(ctx, ownerRunHeartbeatCallTimeout)
 		resp, err := w.coordinatorCli.RunHeartbeatTo(callCtx, group.owner, &coordinatorv1.RunHeartbeatRequest{
-			WorkerId:           w.id,
-			OwnerCoordinatorId: group.owner.ID,
-			RunningTasks:       group.tasks,
-			LiveRetryWithLeaf:  true,
+			WorkerId:             w.id,
+			OwnerCoordinatorId:   group.owner.ID,
+			RunningTasks:         group.tasks,
+			LiveRetryWithLeaf:    true,
+			LiveRetryClaimTokens: group.tokens,
 		})
 		cancel()
 
@@ -1081,8 +1085,10 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 	// Calculate stats
 	busyCount := len(w.runningTasks)
 	runningTasks := make([]*coordinatorv1.RunningTask, 0, busyCount)
+	claimTokens := make([]string, 0, busyCount)
 	for _, task := range w.runningTasks {
 		runningTasks = append(runningTasks, task.task)
+		claimTokens = append(claimTokens, task.claimToken)
 	}
 
 	w.pollersMu.Unlock()
@@ -1104,11 +1110,12 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 		Version: config.Version,
 		// The remote task handler asks the coordinator for connection
 		// tokens, so the worker may run a DAG that declares connections.
-		ConnectionTokens:    true,
-		ConnectionConsumers: spec.SupportedConnectionConsumers(),
-		Environment:         coordinator.ProcessEnvironment(),
-		Namespaces:          w.namespacesEnabled(),
-		LiveRetryWithLeaf:   true,
+		ConnectionTokens:     true,
+		ConnectionConsumers:  spec.SupportedConnectionConsumers(),
+		Environment:          coordinator.ProcessEnvironment(),
+		Namespaces:           w.namespacesEnabled(),
+		LiveRetryWithLeaf:    true,
+		LiveRetryClaimTokens: claimTokens,
 	}
 
 	resp, err := w.coordinatorCli.Heartbeat(ctx, req)

@@ -193,7 +193,6 @@ func testLiveRetryCarrierAndStop(t *testing.T, stopped string) {
 	running := func(ref ir.DAGRunRef, key string) *coordinatorv1.RunningTask {
 		return &coordinatorv1.RunningTask{
 			DagName: ref.Name, DagRunId: ref.ID, RootDagRunName: root.Name, RootDagRunId: root.ID, AttemptKey: key,
-			LiveRetryClaimToken: key + "-token",
 		}
 	}
 	stale := time.Now().Add(-time.Hour).UnixMilli()
@@ -206,16 +205,17 @@ func testLiveRetryCarrierAndStop(t *testing.T, stopped string) {
 	}
 	invalid := []*coordinatorv1.RunningTask{
 		running(sibling, "carrier-lease"), running(carrier, "missing-lease"),
-		running(carrier, "stale-lease"), running(carrier, "foreign-lease"),
+		running(carrier, "stale-lease"), running(carrier, "foreign-lease"), running(sibling, "sibling-lease"),
 	}
 	for _, token := range []string{"", "sibling-lease-token"} {
-		task := running(carrier, "carrier-lease")
-		task.LiveRetryClaimToken = token
-		invalid = append(invalid, task)
+		tasks := []*coordinatorv1.RunningTask{running(carrier, "carrier-lease")}
+		require.Empty(t, h.liveRetryOffers(ctx, "worker", true, tasks, []string{token}))
+		require.Empty(t, h.liveRetryOffers(ctx, "worker", false, tasks, []string{token}))
 		require.Equal(t, codes.PermissionDenied, status.Code(transitionWithToken(ctx, local.ID, "carrier-lease", token, claim)))
 	}
-	require.Empty(t, h.liveRetryOffers(ctx, "worker", true, invalid))
-	h.liveRetryOffers(ctx, "worker", false, invalid)
+	tokens := []string{"carrier-lease-token", "", "", "", "sibling-lease-token"}
+	require.Empty(t, h.liveRetryOffers(ctx, "worker", true, invalid, tokens))
+	h.liveRetryOffers(ctx, "worker", false, invalid, tokens)
 	untouched, err := inbox.Get(ctx, root, local.ID)
 	require.NoError(t, err)
 	require.Equal(t, dagrun.LiveRetryPending, untouched.State)
@@ -224,7 +224,7 @@ func testLiveRetryCarrierAndStop(t *testing.T, stopped string) {
 		{running(sibling, "sibling-lease"), running(carrier, "carrier-lease")},
 		{running(carrier, "carrier-lease"), running(sibling, "sibling-lease")},
 	} {
-		offers := h.liveRetryOffers(ctx, "worker", true, tasks)
+		offers := h.liveRetryOffers(ctx, "worker", true, tasks, []string{tasks[0].AttemptKey + "-token", tasks[1].AttemptKey + "-token"})
 		require.Len(t, offers, 1)
 		require.Equal(t, local.ID, offers[0].Id)
 		require.Equal(t, nestedID, offers[0].OwnerAttemptId)

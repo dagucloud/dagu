@@ -303,9 +303,10 @@ an ended owner attempt.
   (about 32 bytes of data) and one request read per scan while deliverable.
   Claiming or rejecting removes the offer. Retained decisions are not
   scanned. A heartbeat response grows only while a request for that worker
-  is pending. Heartbeats carry the existing lease claim token (about 38
-  bytes on the wire per running worker task); the coordinator does not
-  save it in worker stats.
+  is pending. For an outstanding offer, the coordinator verifies the
+  owner's path to the reporting task before delivery; this reads at most
+  one status per ancestor. Heartbeats carry the existing lease claim token
+  (about 38 bytes on the wire per running worker task) outside worker stats.
 - **API.** Per click, reads the statuses on the path. Admission and release
   each read and conditionally update one shared record per root (under
   2 KiB). On contention, admission checks at most eight request IDs per

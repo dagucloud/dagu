@@ -2697,8 +2697,11 @@ type HeartbeatRequest struct {
 	ConnectionConsumers []string               `protobuf:"bytes,9,rep,name=connection_consumers,json=connectionConsumers,proto3" json:"connection_consumers,omitempty"` // As PollRequest.connection_consumers
 	Namespaces          bool                   `protobuf:"varint,10,opt,name=namespaces,proto3" json:"namespaces,omitempty"`                                            // As PollRequest.namespaces
 	LiveRetryWithLeaf   bool                   `protobuf:"varint,14,opt,name=live_retry_with_leaf,json=liveRetryWithLeaf,proto3" json:"live_retry_with_leaf,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Claim tokens in stats.running_tasks order. Keep secrets out of the task
+	// statistics returned by GetWorkers, including on older coordinators.
+	LiveRetryClaimTokens []string `protobuf:"bytes,15,rep,name=live_retry_claim_tokens,json=liveRetryClaimTokens,proto3" json:"live_retry_claim_tokens,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *HeartbeatRequest) Reset() {
@@ -2803,6 +2806,13 @@ func (x *HeartbeatRequest) GetLiveRetryWithLeaf() bool {
 	return false
 }
 
+func (x *HeartbeatRequest) GetLiveRetryClaimTokens() []string {
+	if x != nil {
+		return x.LiveRetryClaimTokens
+	}
+	return nil
+}
+
 func (x *HeartbeatRequest) SetWorkerId(v string) {
 	x.WorkerId = v
 }
@@ -2847,6 +2857,10 @@ func (x *HeartbeatRequest) SetLiveRetryWithLeaf(v bool) {
 	x.LiveRetryWithLeaf = v
 }
 
+func (x *HeartbeatRequest) SetLiveRetryClaimTokens(v []string) {
+	x.LiveRetryClaimTokens = v
+}
+
 func (x *HeartbeatRequest) HasStats() bool {
 	if x == nil {
 		return false
@@ -2883,6 +2897,9 @@ type HeartbeatRequest_builder struct {
 	ConnectionConsumers []string
 	Namespaces          bool
 	LiveRetryWithLeaf   bool
+	// Claim tokens in stats.running_tasks order. Keep secrets out of the task
+	// statistics returned by GetWorkers, including on older coordinators.
+	LiveRetryClaimTokens []string
 }
 
 func (b0 HeartbeatRequest_builder) Build() *HeartbeatRequest {
@@ -2900,6 +2917,7 @@ func (b0 HeartbeatRequest_builder) Build() *HeartbeatRequest {
 	x.ConnectionConsumers = b.ConnectionConsumers
 	x.Namespaces = b.Namespaces
 	x.LiveRetryWithLeaf = b.LiveRetryWithLeaf
+	x.LiveRetryClaimTokens = b.LiveRetryClaimTokens
 	return m0
 }
 
@@ -4006,13 +4024,14 @@ func (b0 CompleteAgentSessionCleanupResponse_builder) Build() *CompleteAgentSess
 }
 
 type RunHeartbeatRequest struct {
-	state              protoimpl.MessageState `protogen:"hybrid.v1"`
-	WorkerId           string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
-	OwnerCoordinatorId string                 `protobuf:"bytes,2,opt,name=owner_coordinator_id,json=ownerCoordinatorId,proto3" json:"owner_coordinator_id,omitempty"`
-	RunningTasks       []*RunningTask         `protobuf:"bytes,3,rep,name=running_tasks,json=runningTasks,proto3" json:"running_tasks,omitempty"`
-	LiveRetryWithLeaf  bool                   `protobuf:"varint,6,opt,name=live_retry_with_leaf,json=liveRetryWithLeaf,proto3" json:"live_retry_with_leaf,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	state                protoimpl.MessageState `protogen:"hybrid.v1"`
+	WorkerId             string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
+	OwnerCoordinatorId   string                 `protobuf:"bytes,2,opt,name=owner_coordinator_id,json=ownerCoordinatorId,proto3" json:"owner_coordinator_id,omitempty"`
+	RunningTasks         []*RunningTask         `protobuf:"bytes,3,rep,name=running_tasks,json=runningTasks,proto3" json:"running_tasks,omitempty"`
+	LiveRetryWithLeaf    bool                   `protobuf:"varint,6,opt,name=live_retry_with_leaf,json=liveRetryWithLeaf,proto3" json:"live_retry_with_leaf,omitempty"`
+	LiveRetryClaimTokens []string               `protobuf:"bytes,7,rep,name=live_retry_claim_tokens,json=liveRetryClaimTokens,proto3" json:"live_retry_claim_tokens,omitempty"` // In running_tasks order
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *RunHeartbeatRequest) Reset() {
@@ -4068,6 +4087,13 @@ func (x *RunHeartbeatRequest) GetLiveRetryWithLeaf() bool {
 	return false
 }
 
+func (x *RunHeartbeatRequest) GetLiveRetryClaimTokens() []string {
+	if x != nil {
+		return x.LiveRetryClaimTokens
+	}
+	return nil
+}
+
 func (x *RunHeartbeatRequest) SetWorkerId(v string) {
 	x.WorkerId = v
 }
@@ -4084,13 +4110,18 @@ func (x *RunHeartbeatRequest) SetLiveRetryWithLeaf(v bool) {
 	x.LiveRetryWithLeaf = v
 }
 
+func (x *RunHeartbeatRequest) SetLiveRetryClaimTokens(v []string) {
+	x.LiveRetryClaimTokens = v
+}
+
 type RunHeartbeatRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	WorkerId           string
-	OwnerCoordinatorId string
-	RunningTasks       []*RunningTask
-	LiveRetryWithLeaf  bool
+	WorkerId             string
+	OwnerCoordinatorId   string
+	RunningTasks         []*RunningTask
+	LiveRetryWithLeaf    bool
+	LiveRetryClaimTokens []string
 }
 
 func (b0 RunHeartbeatRequest_builder) Build() *RunHeartbeatRequest {
@@ -4101,6 +4132,7 @@ func (b0 RunHeartbeatRequest_builder) Build() *RunHeartbeatRequest {
 	x.OwnerCoordinatorId = b.OwnerCoordinatorId
 	x.RunningTasks = b.RunningTasks
 	x.LiveRetryWithLeaf = b.LiveRetryWithLeaf
+	x.LiveRetryClaimTokens = b.LiveRetryClaimTokens
 	return m0
 }
 
@@ -4651,19 +4683,18 @@ func (b0 WorkerStats_builder) Build() *WorkerStats {
 
 // Information about a running task.
 type RunningTask struct {
-	state               protoimpl.MessageState `protogen:"hybrid.v1"`
-	DagRunId            string                 `protobuf:"bytes,1,opt,name=dag_run_id,json=dagRunId,proto3" json:"dag_run_id,omitempty"`
-	DagName             string                 `protobuf:"bytes,2,opt,name=dag_name,json=dagName,proto3" json:"dag_name,omitempty"`
-	StartedAt           int64                  `protobuf:"varint,3,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"` // Unix timestamp in seconds
-	RootDagRunName      string                 `protobuf:"bytes,4,opt,name=root_dag_run_name,json=rootDagRunName,proto3" json:"root_dag_run_name,omitempty"`
-	RootDagRunId        string                 `protobuf:"bytes,5,opt,name=root_dag_run_id,json=rootDagRunId,proto3" json:"root_dag_run_id,omitempty"`
-	ParentDagRunName    string                 `protobuf:"bytes,6,opt,name=parent_dag_run_name,json=parentDagRunName,proto3" json:"parent_dag_run_name,omitempty"`
-	ParentDagRunId      string                 `protobuf:"bytes,7,opt,name=parent_dag_run_id,json=parentDagRunId,proto3" json:"parent_dag_run_id,omitempty"`
-	AttemptKey          string                 `protobuf:"bytes,8,opt,name=attempt_key,json=attemptKey,proto3" json:"attempt_key,omitempty"`                                 // Globally unique attempt identifier
-	Namespace           *NamespaceScope        `protobuf:"bytes,9,opt,name=namespace,proto3" json:"namespace,omitempty"`                                                     // Unset for the default namespace's own DAGs
-	LiveRetryClaimToken string                 `protobuf:"bytes,10,opt,name=live_retry_claim_token,json=liveRetryClaimToken,proto3" json:"live_retry_claim_token,omitempty"` // Proof of the lease for live retry offers; never persisted in worker stats
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	state            protoimpl.MessageState `protogen:"hybrid.v1"`
+	DagRunId         string                 `protobuf:"bytes,1,opt,name=dag_run_id,json=dagRunId,proto3" json:"dag_run_id,omitempty"`
+	DagName          string                 `protobuf:"bytes,2,opt,name=dag_name,json=dagName,proto3" json:"dag_name,omitempty"`
+	StartedAt        int64                  `protobuf:"varint,3,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"` // Unix timestamp in seconds
+	RootDagRunName   string                 `protobuf:"bytes,4,opt,name=root_dag_run_name,json=rootDagRunName,proto3" json:"root_dag_run_name,omitempty"`
+	RootDagRunId     string                 `protobuf:"bytes,5,opt,name=root_dag_run_id,json=rootDagRunId,proto3" json:"root_dag_run_id,omitempty"`
+	ParentDagRunName string                 `protobuf:"bytes,6,opt,name=parent_dag_run_name,json=parentDagRunName,proto3" json:"parent_dag_run_name,omitempty"`
+	ParentDagRunId   string                 `protobuf:"bytes,7,opt,name=parent_dag_run_id,json=parentDagRunId,proto3" json:"parent_dag_run_id,omitempty"`
+	AttemptKey       string                 `protobuf:"bytes,8,opt,name=attempt_key,json=attemptKey,proto3" json:"attempt_key,omitempty"` // Globally unique attempt identifier
+	Namespace        *NamespaceScope        `protobuf:"bytes,9,opt,name=namespace,proto3" json:"namespace,omitempty"`                     // Unset for the default namespace's own DAGs
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *RunningTask) Reset() {
@@ -4754,13 +4785,6 @@ func (x *RunningTask) GetNamespace() *NamespaceScope {
 	return nil
 }
 
-func (x *RunningTask) GetLiveRetryClaimToken() string {
-	if x != nil {
-		return x.LiveRetryClaimToken
-	}
-	return ""
-}
-
 func (x *RunningTask) SetDagRunId(v string) {
 	x.DagRunId = v
 }
@@ -4797,10 +4821,6 @@ func (x *RunningTask) SetNamespace(v *NamespaceScope) {
 	x.Namespace = v
 }
 
-func (x *RunningTask) SetLiveRetryClaimToken(v string) {
-	x.LiveRetryClaimToken = v
-}
-
 func (x *RunningTask) HasNamespace() bool {
 	if x == nil {
 		return false
@@ -4815,16 +4835,15 @@ func (x *RunningTask) ClearNamespace() {
 type RunningTask_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	DagRunId            string
-	DagName             string
-	StartedAt           int64
-	RootDagRunName      string
-	RootDagRunId        string
-	ParentDagRunName    string
-	ParentDagRunId      string
-	AttemptKey          string
-	Namespace           *NamespaceScope
-	LiveRetryClaimToken string
+	DagRunId         string
+	DagName          string
+	StartedAt        int64
+	RootDagRunName   string
+	RootDagRunId     string
+	ParentDagRunName string
+	ParentDagRunId   string
+	AttemptKey       string
+	Namespace        *NamespaceScope
 }
 
 func (b0 RunningTask_builder) Build() *RunningTask {
@@ -4840,7 +4859,6 @@ func (b0 RunningTask_builder) Build() *RunningTask {
 	x.ParentDagRunId = b.ParentDagRunId
 	x.AttemptKey = b.AttemptKey
 	x.Namespace = b.Namespace
-	x.LiveRetryClaimToken = b.LiveRetryClaimToken
 	return m0
 }
 
@@ -14027,7 +14045,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12 \n" +
 	"\flast_call_at\x18\x03 \x01(\x03R\n" +
-	"lastCallAt\"\x86\x05\n" +
+	"lastCallAt\"\xbd\x05\n" +
 	"\x10HeartbeatRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12D\n" +
 	"\x06labels\x18\x02 \x03(\v2,.coordinator.v1.HeartbeatRequest.LabelsEntryR\x06labels\x121\n" +
@@ -14042,7 +14060,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"namespaces\x18\n" +
 	" \x01(\bR\n" +
 	"namespaces\x12/\n" +
-	"\x14live_retry_with_leaf\x18\x0e \x01(\bR\x11liveRetryWithLeaf\x1a9\n" +
+	"\x14live_retry_with_leaf\x18\x0e \x01(\bR\x11liveRetryWithLeaf\x125\n" +
+	"\x17live_retry_claim_tokens\x18\x0f \x03(\tR\x14liveRetryClaimTokens\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01J\x04\b\v\x10\fJ\x04\b\f\x10\rJ\x04\b\r\x10\x0eR\fsandbox_modeR\x10live_child_retryR\x14confirmed_live_retry\"\x8c\x03\n" +
@@ -14109,12 +14128,13 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"claimToken\x12\x14\n" +
 	"\x05error\x18\x04 \x01(\tR\x05error\x12<\n" +
 	"\tnamespace\x18\x05 \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\"%\n" +
-	"#CompleteAgentSessionCleanupResponse\"\x8b\x02\n" +
+	"#CompleteAgentSessionCleanupResponse\"\xc2\x02\n" +
 	"\x13RunHeartbeatRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x120\n" +
 	"\x14owner_coordinator_id\x18\x02 \x01(\tR\x12ownerCoordinatorId\x12@\n" +
 	"\rrunning_tasks\x18\x03 \x03(\v2\x1b.coordinator.v1.RunningTaskR\frunningTasks\x12/\n" +
-	"\x14live_retry_with_leaf\x18\x06 \x01(\bR\x11liveRetryWithLeafJ\x04\b\x04\x10\x05J\x04\b\x05\x10\x06R\x10live_child_retryR\x14confirmed_live_retry\"\x9e\x01\n" +
+	"\x14live_retry_with_leaf\x18\x06 \x01(\bR\x11liveRetryWithLeaf\x125\n" +
+	"\x17live_retry_claim_tokens\x18\a \x03(\tR\x14liveRetryClaimTokensJ\x04\b\x04\x10\x05J\x04\b\x05\x10\x06R\x10live_child_retryR\x14confirmed_live_retry\"\x9e\x01\n" +
 	"\x14RunHeartbeatResponse\x12C\n" +
 	"\x0ecancelled_runs\x18\x01 \x03(\v2\x1c.coordinator.v1.CancelledRunR\rcancelledRuns\x12A\n" +
 	"\flive_retries\x18\x02 \x03(\v2\x1e.coordinator.v1.LiveRetryOfferR\vliveRetries\"\xe9\x01\n" +
@@ -14144,7 +14164,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\vWorkerStats\x12#\n" +
 	"\rtotal_pollers\x18\x01 \x01(\x05R\ftotalPollers\x12!\n" +
 	"\fbusy_pollers\x18\x02 \x01(\x05R\vbusyPollers\x12@\n" +
-	"\rrunning_tasks\x18\x03 \x03(\v2\x1b.coordinator.v1.RunningTaskR\frunningTasks\"\xa5\x03\n" +
+	"\rrunning_tasks\x18\x03 \x03(\v2\x1b.coordinator.v1.RunningTaskR\frunningTasks\"\x8e\x03\n" +
 	"\vRunningTask\x12\x1c\n" +
 	"\n" +
 	"dag_run_id\x18\x01 \x01(\tR\bdagRunId\x12\x19\n" +
@@ -14157,9 +14177,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x11parent_dag_run_id\x18\a \x01(\tR\x0eparentDagRunId\x12\x1f\n" +
 	"\vattempt_key\x18\b \x01(\tR\n" +
 	"attemptKey\x12<\n" +
-	"\tnamespace\x18\t \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\x123\n" +
-	"\x16live_retry_claim_token\x18\n" +
-	" \x01(\tR\x13liveRetryClaimToken\"\x96\x02\n" +
+	"\tnamespace\x18\t \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespaceJ\x04\b\n" +
+	"\x10\vR\x16live_retry_claim_token\"\x96\x02\n" +
 	"\x13ReportStatusRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x129\n" +
 	"\x06status\x18\x02 \x01(\v2!.coordinator.v1.DAGRunStatusProtoR\x06status\x120\n" +
