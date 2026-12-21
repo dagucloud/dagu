@@ -28,6 +28,8 @@ type DAGRunRepository struct {
 	retentionDays     int
 	removalEnqueuer   DAGRunRemovalEnqueuer
 	ephemeral         DAGRunStore
+	conversations     dagrun.ConversationStore
+	ephemeralConvs    dagrun.ConversationStore
 	slotIndex         SlotIndex
 	calendars         *spec.CalendarSource
 	onRetry           func(context.Context, *ir.DAGRunStatus) error
@@ -55,6 +57,8 @@ func NewDAGRunRepository(store DAGRunStore, workDirs dagrun.WorkDirStore, option
 		retentionDays:     options.RetentionDays,
 		removalEnqueuer:   options.RemovalEnqueuer,
 		ephemeral:         options.EphemeralStore,
+		conversations:     options.Conversations,
+		ephemeralConvs:    options.EphemeralConversations,
 		slotIndex:         options.SlotIndex,
 		calendars:         calendarSource(options.CalendarsDir),
 		onRetry:           options.OnRetry,

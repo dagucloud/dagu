@@ -163,6 +163,10 @@ const HarnessConnectionKey = "connection"
 // servers (Spec 067 "MCP servers"). It never becomes a CLI flag.
 const HarnessMCPServersKey = "mcp_servers"
 
+// HarnessChatKey is the key of a harness.run or agent.run step that makes it
+// a chat step (RFC 040). It never becomes a CLI flag.
+const HarnessChatKey = "chat"
+
 // HarnessArgsKey is the key of a harness attempt whose list of strings the
 // CLI gets as arguments, each as written (Spec 067 "Arguments").
 const HarnessArgsKey = "args"

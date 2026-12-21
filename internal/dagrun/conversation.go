@@ -33,6 +33,30 @@ type ConversationStore interface {
 	// The conversation need not hold a turn yet. Open fails with
 	// ErrDAGRunIDNotFound when the run does not exist.
 	Open(ctx context.Context, root ir.DAGRunRef, name string) (Conversation, error)
+	// Of returns the conversations of the root DAG-run of the attempt
+	// whose directory, as AttemptDir reports it, is attemptDir: an attempt
+	// of the root DAG-run or of one of its child DAG-runs. It finds the
+	// root DAG-run from the directory, without a lookup of the run.
+	Of(attemptDir string) (RunConversations, error)
+}
+
+// AttemptDir returns the local directory of attempt, which may wrap the
+// attempt of a store, or "" for an attempt that keeps none.
+func AttemptDir(attempt any) string {
+	switch a := attempt.(type) {
+	case interface{ Dir() string }:
+		return a.Dir()
+	case interface{ AttemptDir() string }:
+		return a.AttemptDir()
+	}
+	return ""
+}
+
+// RunConversations are the conversations of one root DAG-run.
+type RunConversations interface {
+	// Open returns the conversation called name. The conversation need not
+	// hold a turn yet.
+	Open(ctx context.Context, name string) (Conversation, error)
 }
 
 // Conversation is one conversation of a root DAG-run. Its head names the
@@ -177,3 +201,15 @@ const (
 	// TurnPromptMessage is a message that a person sent.
 	TurnPromptMessage TurnPromptSource = "message"
 )
+
+// stepConversationPrefix starts the name of the conversation of a chat step
+// that names none.
+const stepConversationPrefix = "step/"
+
+// StepConversation returns the name of the conversation of the chat step
+// step of the DAG-run dagRun, a step that names no conversation. No two
+// steps of a root DAG-run share it, and every turn and retry of the step
+// continues it.
+func StepConversation(dagRun ir.DAGRunRef, step string) string {
+	return stepConversationPrefix + dagRun.ID + "/" + step
+}

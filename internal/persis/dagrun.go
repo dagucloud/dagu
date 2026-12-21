@@ -289,6 +289,11 @@ type DAGRunRepositoryOptions struct {
 	// EphemeralStore holds ephemeral runs apart from the history. Without it
 	// the repository cannot create an ephemeral run.
 	EphemeralStore DAGRunStore
+	// Conversations and EphemeralConversations keep the agent conversations
+	// of the root runs of the store and of the ephemeral store. Without
+	// them the repository keeps no conversation.
+	Conversations          dagrun.ConversationStore
+	EphemeralConversations dagrun.ConversationStore
 	// SlotIndex records the runs of each schedule slot. Without it no slot
 	// is recorded.
 	SlotIndex SlotIndex

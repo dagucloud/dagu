@@ -19,6 +19,8 @@
 //! This module also runs the app: the window, the tray and Settings of
 //! [`crate::tray`], and the startup of [`crate::startup`].
 
+#[cfg(target_os = "macos")]
+pub(crate) mod activation;
 mod downloads;
 mod http;
 #[cfg_attr(unix, path = "os_unix.rs")]
@@ -371,9 +373,7 @@ pub(crate) fn present(
     };
     // Restore the Dock, app switcher and menu before requesting focus.
     #[cfg(target_os = "macos")]
-    window
-        .app_handle()
-        .set_activation_policy(tauri::ActivationPolicy::Regular)?;
+    window.run_on_main_thread(activation::regular)?;
     let _ = window.unminimize();
     let _ = window.show();
     let _ = window.set_focus();

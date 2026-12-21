@@ -290,6 +290,7 @@ func executeDAGWithRunID(
 			AttemptID:                agentAttemptID("", preparedAttempt),
 			RunStateStore:            runState,
 			StateStore:               ctx.Persistence.StateStore,
+			Conversations:            ctx.Persistence.DAGRunRepository.Conversations(),
 			MaterializationStore:     as.MaterializationStore,
 			NoReuse:                  opts.noReuse,
 			DAGDefinitionID:          opts.definitionID,

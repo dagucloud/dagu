@@ -1806,13 +1806,13 @@ func (a *API) GetDAGRunStepMessages(ctx context.Context, request api.GetDAGRunSt
 		}, nil
 	}
 
-	messages, err := attempt.ReadStepMessages(ctx, request.StepName)
+	messages, err := a.stepChatMessages(ctx, dagStatus, node, attempt)
 	if err != nil {
-		return nil, fmt.Errorf("error reading messages: %w", err)
+		return nil, err
 	}
 
 	return api.GetDAGRunStepMessages200JSONResponse{
-		Messages:         toChatMessages(messages),
+		Messages:         messages,
 		ToolDefinitions:  toToolDefinitions(node.ToolDefinitions),
 		SkillDefinitions: toSkillDefinitions(node.SkillDefinitions),
 		StepStatus:       api.NodeStatus(node.Status),
@@ -1856,13 +1856,13 @@ func (a *API) GetSubDAGRunStepMessages(ctx context.Context, request api.GetSubDA
 		}, nil
 	}
 
-	messages, err := attempt.ReadStepMessages(ctx, request.StepName)
+	messages, err := a.stepChatMessages(ctx, dagStatus, node, attempt)
 	if err != nil {
-		return nil, fmt.Errorf("error reading messages: %w", err)
+		return nil, err
 	}
 
 	return api.GetSubDAGRunStepMessages200JSONResponse{
-		Messages:         toChatMessages(messages),
+		Messages:         messages,
 		ToolDefinitions:  toToolDefinitions(node.ToolDefinitions),
 		SkillDefinitions: toSkillDefinitions(node.SkillDefinitions),
 		StepStatus:       api.NodeStatus(node.Status),
