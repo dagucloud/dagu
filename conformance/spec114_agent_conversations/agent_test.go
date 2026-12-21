@@ -94,8 +94,8 @@ steps:
 // Steps that name a conversation continue it: a harness.run step after the
 // agent.run chat step plan, and an agent.run step of a child DAG-run, resume
 // the session of claude with the transcript of the turns before, so the
-// fake counts them. The messages of any of the steps are the turns of the
-// whole conversation, each with the step that ran it.
+// fake counts them. The messages of any of the steps, and dagu chat show,
+// are the turns of the whole conversation, each with the step that ran it.
 func TestConversationAcrossSteps(t *testing.T) {
 	t.Parallel()
 
@@ -152,9 +152,16 @@ steps:
 		"plan user", "plan assistant", "implement user", "implement assistant", "review user", "review assistant",
 	}, turns)
 	require.Equal(t, "Implement the plan.", read.Messages[2].Content)
-	// The stdout of harness.run is the reply, with the result of the fake.
-	require.Contains(t, read.Messages[3].Content, `"result":"reply 2"`)
+	// The reply of harness.run is the stdout of the fake.
+	const implemented = `{"type":"system","subtype":"init","model":"sonnet","mcp_servers":[]}
+{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"reply 2"}
+`
+	require.Equal(t, implemented, read.Messages[3].Content)
 	require.Equal(t, "reply 3", read.Messages[5].Content)
+	show := dagu.RunWithEnv(env, "chat", "show", "--run-id="+runID, "--step=implement", agentFile)
+	show.ExpectExitCode(0)
+	show.ExpectStdout("user:\nPropose a plan.\n\nassistant:\nreply 1\n\nuser:\nImplement the plan.\n\nassistant:\n" +
+		implemented + "\nuser:\nReview the change.\n\nassistant:\nreply 3\n\nStep implement is succeeded.\n")
 	expectNoConversationState(t, env)
 }
 
