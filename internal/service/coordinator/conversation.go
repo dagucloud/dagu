@@ -93,11 +93,19 @@ func (h *Handler) startTurn(call *conversationCall, start *coordinatorv1.Convers
 	}) {
 		return dagrun.ConversationHead{}, status.Errorf(codes.PermissionDenied, "%s: the DAG-run has no chat step %q", conversationDenied, step)
 	}
+	stale := dagrun.StaleTurn(dagRun, step, h.turnAlive(call))
 	return call.conv.StartTurn(call.ctx, dagrun.StartTurnRequest{
 		DAGRun:    dagRun,
 		AttemptID: start.GetAttemptId(),
 		Step:      step,
-		Stale:     dagrun.StaleTurn(dagRun, step, h.turnAlive(call)),
+		Stale: func(ctx context.Context, active dagrun.ActiveTurn) (bool, error) {
+			// A retry may have replaced the attempt since the check above;
+			// its turn must not be displaced by the replaced attempt.
+			if _, err := h.checkTurnOwner(call, dagRun, start.GetAttemptId()); err != nil {
+				return false, err
+			}
+			return stale(ctx, active)
+		},
 	})
 }
 

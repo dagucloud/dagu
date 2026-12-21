@@ -244,8 +244,8 @@ Rules:
   or releases belongs to the attempt of the lease, or to a sub DAG-run of
   the same root whose latest status names the turn's attempt and the
   caller's worker. Its attempt is the one that the latest status of its
-  DAG-run names, so an attempt that a retry replaced cannot displace the
-  turn of its successor. It starts only in the conversation of its step,
+  DAG-run names, checked again when a start meets an active turn, so an
+  attempt that a retry replaced cannot displace the turn of its successor. It starts only in the conversation of its step,
   and only for a step that the latest status of its DAG-run holds as a
   chat step.
   Any other turn is refused with `PermissionDenied`.
