@@ -11,6 +11,7 @@ import type {
 } from '@playwright/test';
 import {
   enqueueDAG,
+  getDAGRun,
   getStepStdout,
   listDAGRuns,
   loadStack,
@@ -832,7 +833,11 @@ steps:
       labels: ['dagu.source=editor'],
     });
     // Separate a stalled run from a panel that missed the final update.
-    await waitForRunStatus(request, token, dagName, upstreamRun, ['succeeded']);
+    // A run may not be readable on the first request after the POST.
+    await expect(async () => {
+      const run = await getDAGRun(request, token, dagName, upstreamRun);
+      expect(run.status).toBe('succeeded');
+    }).toPass({ timeout: 60_000 });
     await expect(input.getByTestId('upstream-state-first')).toHaveAttribute(
       'data-state',
       'success',
