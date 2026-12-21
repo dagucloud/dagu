@@ -22,6 +22,7 @@ type ValueReferenceNotice struct {
 type ValueReferenceNoticeReason string
 
 const (
+	ValueReferenceReasonUnknownStepProperty  ValueReferenceNoticeReason = "unknown_step_property"
 	ValueReferenceReasonUnknownStepID        ValueReferenceNoticeReason = "unknown_step_id"
 	ValueReferenceReasonUnknownOutputName    ValueReferenceNoticeReason = "unknown_output_name"
 	ValueReferenceReasonSelfReference        ValueReferenceNoticeReason = "self_reference"
@@ -59,7 +60,7 @@ func (r ValueReferenceNoticeReason) Class() ValueReferenceNoticeClass {
 		ValueReferenceReasonUnknownConstName,
 		ValueReferenceReasonUnknownDateName:
 		return NoticeClassDefect
-	case ValueReferenceReasonNamespaceUnavailable,
+	case ValueReferenceReasonUnknownStepProperty, ValueReferenceReasonNamespaceUnavailable,
 		ValueReferenceReasonUnknownEnvBinding:
 		return NoticeClassRuntimeOnly
 	}

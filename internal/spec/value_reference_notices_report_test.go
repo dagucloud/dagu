@@ -89,3 +89,18 @@ func TestJQArgNotices(t *testing.T) {
 	assert.Equal(t, "${consts.argument}", notices[0].Token)
 	assert.Equal(t, "steps[0].with.args.name", notices[0].FieldPath)
 }
+
+func TestUnknownStepPropertyInRun(t *testing.T) {
+	t.Parallel()
+	dag := &ir.DAG{Steps: []ir.Step{
+		{Name: "collect", ID: "get_pvc", Output: "PVC"},
+		{Name: "read", Script: `echo ${get_pvc.summary.succeeded} ${get_pvc.output.summary.succeeded} ${get_pvc.outputs} ${get_pvc.exit_code} ${other.field} ${PVC.summary.succeeded}`},
+	}}
+	var collector cmnvalue.ValueReferenceNoticeCollector
+	spec.ReportValueReferenceNotices(dag, &collector)
+	notices := collector.Notices()
+	require.Len(t, notices, 1)
+	assert.Equal(t, cmnvalue.NoticeClassRuntimeOnly, notices[0].Class)
+	assert.Equal(t, "${get_pvc.summary.succeeded}", notices[0].Token)
+	assert.Contains(t, notices[0].Message, "${PVC.summary.succeeded}")
+}

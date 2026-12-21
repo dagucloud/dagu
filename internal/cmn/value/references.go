@@ -551,3 +551,17 @@ func validItemFieldSegment(segment string) bool {
 	}
 	return true
 }
+
+// PossibleStepProperties returns dotted tokens that might name a step but do
+// not match a supported runtime property. A JSON environment binding may
+// still supply their value at runtime.
+func (f Field) PossibleStepProperties(raw string) []StepOutputReference {
+	var out []StepOutputReference
+	for _, ref := range scanReferences(raw, f.escapesDollar()) {
+		if !ref.Braced || ref.Kind != referenceEval || len(ref.Segments) < 2 || !validOutputPathSegment(ref.Segments[1]) || isStepRuntimeOutputPath("."+ref.Segments[1]) {
+			continue
+		}
+		out = append(out, StepOutputReference{Expression: ref.Raw, StepName: ref.Namespace, Path: ref.Segments[1:]})
+	}
+	return out
+}

@@ -127,7 +127,7 @@ ${steps.step_id.outputs.name}
 
 - Braced text that does not match a supported reference form is not interpreted by Dagu.
 - Dagu preserves unsupported braced text as ordinary string content.
-- Unsupported braced text does not produce a passive notice.
+- During inspection of a `run` field, a braced dotted path rooted at a declared step ID with an unknown first property produces a runtime-only notice. An environment binding might still supply it. A step capturing output under its own ID is exempt. For parallel steps, `${id.output}` and the capture variable hold the aggregate, while `${id.outputs}` holds child outputs.
 
 - Escaped supported-looking text is not a Dagu-owned reference.
 - Escape behavior is defined by "Escaped Dagu References" below.
@@ -138,7 +138,7 @@ ${steps.step_id.outputs.name}
 
 - `$consts.name`, `$params.name`, `$env.NAME`, and `$steps.step_id.outputs.name` are ordinary string content.
 
-- Unsupported reference-looking text is preserved silently.
+- Unsupported reference-looking text is preserved silently at runtime.
 
 ### Namespace Registry
 

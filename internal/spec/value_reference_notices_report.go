@@ -321,6 +321,23 @@ func (c *stepOutputNoticeContext) report(
 	if c == nil || sink == nil {
 		return
 	}
+	if strings.HasSuffix(fieldPath, ".run") {
+		for _, ref := range field.PossibleStepProperties(value) {
+			producer, ok := c.stepsByID[ref.StepName]
+			if !ok || producer.Output == ref.StepName {
+				continue
+			}
+			root := producer.ID + ".output"
+			if producer.Output != "" {
+				root = producer.Output
+			}
+			reason := cmnvalue.ValueReferenceReasonUnknownStepProperty
+			sink.Report(cmnvalue.ValueReferenceNotice{
+				FieldPath: fieldPath, Token: ref.Expression, Reason: reason, Class: reason.Class(),
+				Message: fmt.Sprintf("%s: step %q has no property %q. To read its output, try ${%s.%s}", ref.Expression, producer.ID, ref.Path[0], root, strings.Join(ref.Path, ".")),
+			})
+		}
+	}
 	for _, ref := range field.StepOutputReferences(value) {
 		reason, ok := c.reason(fieldPath, ownerStepName, ownerStepID, ref)
 		if !ok {
