@@ -246,7 +246,7 @@ func (e *harnessExecutor) startAttemptGateway(ctx context.Context, cfg providerC
 		secrets = append(secrets, listener.Secret())
 	}
 	if e.questions != nil {
-		registry, err := (*agenttools.ToolRegistry)(nil).WithAskUser(e.questions)
+		registry, err := (*agenttools.ToolRegistry)(nil).WithAskUser(ctx, nil, e.questions)
 		if err != nil {
 			return nil, noFallbackError{fmt.Errorf("harness: %w", err)}
 		}

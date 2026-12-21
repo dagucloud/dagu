@@ -71,7 +71,7 @@ func (a *agentHarness) bridgeCatalog(ctx context.Context, secrets []string) (*ag
 		}
 	}
 	if a.questions != nil {
-		if registry, err = registry.WithAskUser(a.questions); err != nil {
+		if registry, err = registry.WithAskUser(ctx, nil, a.questions); err != nil {
 			return nil, fmt.Errorf("agent.run: %w", err)
 		}
 	}

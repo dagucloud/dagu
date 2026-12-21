@@ -4,6 +4,7 @@
 package agenttools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -69,8 +70,9 @@ func (q *Questions) add(question string) {
 
 // WithAskUser returns a catalog that adds the tool ask_user to r, which may
 // be nil. A call of the tool records its question in questions. It fails
-// when a tool of r takes the name.
-func (r *ToolRegistry) WithAskUser(questions *Questions) (*ToolRegistry, error) {
+// when a tool of r takes the name, or when the catalog would pass the
+// max_tools of cfg, which may be nil for the limit of the configuration.
+func (r *ToolRegistry) WithAskUser(ctx context.Context, cfg *ir.LLMConfig, questions *Questions) (*ToolRegistry, error) {
 	out := &ToolRegistry{tools: make(map[string]*toolInfo), dagNames: make(map[string]string)}
 	if r != nil {
 		if other, taken := r.tools[agentloop.AskUserTool]; taken {
@@ -97,6 +99,9 @@ func (r *ToolRegistry) WithAskUser(questions *Questions) (*ToolRegistry, error) 
 		Question: questions,
 	}
 	out.order = append(out.order, agentloop.AskUserTool)
+	if count, limit := len(out.tools), MaxTools(ctx, cfg); count > limit {
+		return nil, fmt.Errorf("the effective tool catalog has %d tools, above max_tools %d", count, limit)
+	}
 	return out, nil
 }
 

@@ -220,7 +220,7 @@ func newChatExecutor(ctx context.Context, step ir.Step) (executor.Executor, erro
 	}
 	if step.AskUser {
 		e.questions = &agenttools.Questions{}
-		registry, err := e.toolRegistry.WithAskUser(e.questions)
+		registry, err := e.toolRegistry.WithAskUser(ctx, cfg, e.questions)
 		if err != nil {
 			return nil, err
 		}
@@ -361,9 +361,9 @@ func (e *Executor) executionMessages(ctx context.Context) ([]ir.LLMMessage, erro
 	}
 
 	pushBackMessages := systemMessages(evaluatedMessages)
-	// A step that talks with a person takes its prompt again after a
+	// A step whose conversation Dagu keeps takes its prompt again after a
 	// push-back, with the feedback, in the same messages.
-	if e.step.TalksWithPerson() {
+	if e.step.HoldsConversation() {
 		pushBackMessages = evaluatedMessages
 	}
 	pushBackMessages = append(pushBackMessages, ir.LLMMessage{
