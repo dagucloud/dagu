@@ -104,8 +104,8 @@ func (h *Handler) startTurn(call *conversationCall, start *coordinatorv1.Convers
 // checkTurnOwner refuses a turn of dagRun and its attempt attemptID that
 // the caller does not run, and returns the latest status of dagRun. The
 // turn belongs to the attempt of the caller's lease, or to a sub DAG-run
-// under the lease's root whose latest status names that attempt and the
-// caller's worker.
+// under the lease's root whose latest status names the caller's worker,
+// and its attempt is the one that the latest status of dagRun names.
 func (h *Handler) checkTurnOwner(call *conversationCall, dagRun ir.DAGRunRef, attemptID string) (*ir.DAGRunStatus, error) {
 	lease := call.lease
 	own := dagRun == lease.DAGRun
@@ -125,7 +125,12 @@ func (h *Handler) checkTurnOwner(call *conversationCall, dagRun ir.DAGRunRef, at
 	if runStatus == nil || runStatus.Name != dagRun.Name {
 		return nil, status.Errorf(codes.PermissionDenied, "%s: the root DAG-run holds no status of DAG-run %s", conversationDenied, dagRun)
 	}
-	if !own && (runStatus.AttemptID != attemptID || runStatus.WorkerID != lease.WorkerID) {
+	// Only the latest attempt runs turns, so a call of an attempt that a
+	// retry replaced cannot displace the turn of its successor.
+	if runStatus.AttemptID != attemptID {
+		return nil, status.Errorf(codes.PermissionDenied, "%s: the turn's attempt is not the latest one of its DAG-run", conversationDenied)
+	}
+	if !own && runStatus.WorkerID != lease.WorkerID {
 		return nil, status.Errorf(codes.PermissionDenied, "%s: the caller's worker does not run the DAG-run of the turn", conversationDenied)
 	}
 	return runStatus, nil

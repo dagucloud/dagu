@@ -265,7 +265,8 @@ func TestRemoteConversationOfAnotherRun(t *testing.T) {
 // sub DAG-run of the same root that the worker runs, and starts in the
 // conversation of its step. A start that names another attempt, another
 // root DAG-run, a sub DAG-run of another worker, the conversation of
-// another step, or a step that is no chat step is refused.
+// another step, a step that is no chat step, or an attempt that a retry
+// replaced is refused.
 func TestRemoteConversationTurnOwner(t *testing.T) {
 	t.Parallel()
 
@@ -306,6 +307,14 @@ func TestRemoteConversationTurnOwner(t *testing.T) {
 	} {
 		assert.ErrorContains(t, denied, "conversation access denied", name)
 	}
+
+	// A retry that replaced the lease's attempt ends its turns.
+	attempt, err := coord.repo.FindAttempt(t.Context(), root)
+	require.NoError(t, err)
+	writeRunStatus(t, attempt, ir.DAGRunStatus{
+		Name: root.Name, DAGRunID: root.ID, AttemptID: "attempt-retry", WorkerID: "worker-2", Status: ir.Running, Nodes: planNodes(),
+	})
+	assert.ErrorContains(t, start(root, coord.runs["run-1"].AttemptID), "conversation access denied")
 }
 
 // A keep whose answer is lost after the coordinator kept the turn reports
