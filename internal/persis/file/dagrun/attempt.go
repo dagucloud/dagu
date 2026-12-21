@@ -30,6 +30,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/artifact"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/dagrun/statusfile"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
@@ -803,7 +804,9 @@ func (att *Attempt) Abort(ctx context.Context) error {
 	if _, err := os.Stat(cancelFile); err == nil {
 		return nil
 	}
-	if err := fileutil.WriteFileAtomic(cancelFile, []byte{}, 0600); err != nil {
+	if err := persis.WithAttemptCancelLock(ctx, att.Dir(), func() error {
+		return fileutil.WriteFileAtomic(cancelFile, []byte{}, 0600)
+	}); err != nil {
 		return fmt.Errorf("failed to create cancel request file: %w", err)
 	}
 	logger.Info(ctx, "Cancel request created for attempt",

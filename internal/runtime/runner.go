@@ -109,6 +109,7 @@ type Runner struct {
 	nodeErrors    map[*Node]error
 	liveRetries   map[string]string
 	retryRequests chan liveRetryRequest
+	checkLiveStop func(context.Context) (bool, error)
 	preconditions []ir.ConditionResult
 	// preconditionCancel interrupts the running DAG-level precondition check.
 	preconditionCancel context.CancelFunc
@@ -170,6 +171,7 @@ func New(cfg *Config) *Runner {
 		dagRunAutoRetryLimit: cfg.DAGRunAutoRetryLimit,
 		dagRunIsRoot:         cfg.DAGRunIsRoot,
 		checkNodeList:        cfg.CheckNodeList,
+		checkLiveStop:        cfg.CheckLiveStop,
 	}
 }
 
@@ -221,6 +223,8 @@ type Config struct {
 	DAGRunAutoRetryCount int
 	DAGRunAutoRetryLimit int
 	DAGRunIsRoot         bool
+	// CheckLiveStop observes this attempt's durable stop and initiates cleanup.
+	CheckLiveStop func(context.Context) (bool, error)
 }
 
 // Run runs the plan of steps.
@@ -498,10 +502,12 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	doneCh := make(chan *Node, len(nodes))
 	// Two parents can finish before either completion is processed. Keep
 	// one slot per node, including when a failed node re-enters the queue.
+	// Membership prevents duplicates. The value marks a live retry that
+	// must recheck the durable stop after waiting for a concurrency slot.
 	queued := make(map[*Node]bool)
 	enqueue := func(node *Node) {
-		if !queued[node] {
-			queued[node] = true
+		if _, ok := queued[node]; !ok {
+			queued[node] = false
 			readyCh <- node
 		}
 	}
@@ -569,15 +575,19 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 
 		select {
 		case node := <-activeReadyCh:
+			live := queued[node]
 			delete(queued, node)
-			// Commit dispatch under the same lock as stop and live retry.
-			r.mu.RLock()
-			if r.canceled != 0 || node.Status() != ir.NodeNotStarted {
-				r.mu.RUnlock()
+			started, err := r.dispatchNode(ctx, node, live)
+			if err != nil {
+				r.setLastError(err)
+				node.MarkError(err)
+				r.report(ctx, progressCh, node)
+				r.processCompletedNode(ctx, plan, node, enqueue)
 				continue
 			}
-			node.SetStatus(ir.NodeRunning)
-			r.mu.RUnlock()
+			if !started {
+				continue
+			}
 
 			running++
 			wg.Add(1)
@@ -656,11 +666,19 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			}
 
 		case req := <-requests:
-			node, blocked := r.acceptLiveRetry(ctx, plan, req, queued)
+			var node *Node
+			var blocked []*Node
+			err := r.guardLiveRetry(req.ctx, func() {
+				node, blocked = r.acceptLiveRetry(ctx, plan, req, queued)
+			})
 			req.accepted <- node != nil
+			if err != nil {
+				logger.Warn(ctx, "Could not check stop before step retry", tag.Error(err))
+			}
 			if node != nil {
 				settleBlockedNodes(ctx, plan, blocked)
 				enqueue(node)
+				queued[node] = true
 			}
 
 		case <-ctxDoneCh:
@@ -670,6 +688,13 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	}
 
 	wg.Wait()
+	// The last sibling may finish before the graph receives an in-flight
+	// retry or the agent polls the stop marker. Settle before choosing handlers.
+	if len(r.liveRetries) != 0 && r.checkLiveStop != nil && !r.isCanceled() {
+		if _, err := r.checkLiveStop(ctx); err != nil {
+			logger.Warn(ctx, "Could not check stop at graph completion", tag.Error(err))
+		}
+	}
 	r.settleNodeErrors(ctx, nodes)
 	// When the deadline and the end of the last node are ready together, the
 	// select above may take the node and end the loop without the deadline.

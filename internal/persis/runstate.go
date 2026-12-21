@@ -6,6 +6,7 @@ package persis
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -13,7 +14,27 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
+	"github.com/gofrs/flock"
 )
+
+// WithAttemptCancelLock serializes publication of a durable stop with the
+// local owner's live retry decisions. The lock file stays in the attempt
+// directory so concurrent openers always lock the same inode.
+func WithAttemptCancelLock(ctx context.Context, dir string, fn func() error) error {
+	if dir == "" {
+		return fn() // in-memory attempt
+	}
+	lock := flock.New(filepath.Join(dir, ".cancel.lock"))
+	locked, err := lock.TryLockContext(ctx, 10*time.Millisecond)
+	if err != nil {
+		return err
+	}
+	if !locked {
+		return fmt.Errorf("attempt cancellation lock unavailable")
+	}
+	defer func() { _ = lock.Unlock() }()
+	return fn()
+}
 
 // NewRunStateStore adapts a DAG-run repository to runtime execution state.
 func NewRunStateStore(repository *DAGRunRepository, prepared dagrun.Attempt) runstate.Store {

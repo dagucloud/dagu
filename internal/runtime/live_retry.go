@@ -6,12 +6,14 @@ package runtime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/google/uuid"
 )
 
@@ -114,7 +116,7 @@ func blockedDependents(plan *Plan, target *Node, queued map[*Node]bool) ([]*Node
 			seen[id] = true
 			child := plan.GetNode(id)
 			s := child.State()
-			if queued[child] || !s.StartedAt.IsZero() || s.DoneCount != 0 {
+			if _, ok := queued[child]; ok || !s.StartedAt.IsZero() || s.DoneCount != 0 {
 				return nil, false
 			}
 			if s.Status == ir.NodeAborted && (s.Error == ErrUpstreamFailed || s.Error == ErrUpstreamAborted) {
@@ -126,6 +128,44 @@ func blockedDependents(plan *Plan, target *Node, queued map[*Node]bool) ([]*Node
 		}
 	}
 	return blocked, true
+}
+
+// The file lock orders each decision against Abort in another process.
+// Take it before the runner lock so no filesystem I/O holds the latter.
+func (r *Runner) guardLiveRetry(ctx context.Context, commit func()) error {
+	if r.checkLiveStop == nil {
+		commit()
+		return nil
+	}
+	return persis.WithAttemptCancelLock(ctx, r.attemptDir, func() error {
+		stopped, err := r.checkLiveStop(ctx)
+		if err != nil {
+			return fmt.Errorf("check stop before live retry: %w", err)
+		}
+		if !stopped {
+			commit()
+		}
+		return nil
+	})
+}
+
+// NodeRunning commits dispatch. A later stop signals the running step.
+func (r *Runner) dispatchNode(ctx context.Context, node *Node, live bool) (bool, error) {
+	started := false
+	start := func() {
+		r.mu.RLock()
+		defer r.mu.RUnlock()
+		if r.canceled == 0 && node.Status() == ir.NodeNotStarted {
+			node.SetStatus(ir.NodeRunning)
+			started = true
+		}
+	}
+	if live {
+		err := r.guardLiveRetry(ctx, start)
+		return started, err
+	}
+	start()
+	return started, nil
 }
 
 func (r *Runner) acceptLiveRetry(ctx context.Context, plan *Plan, req liveRetryRequest, queued map[*Node]bool) (*Node, []*Node) {

@@ -2735,6 +2735,16 @@ func (a *Agent) newRunner(attempt runstate.Attempt) *runtime.Runner {
 		SkipWaits:            a.skipWaits,
 		KeepWaits:            a.keepWaits,
 	}
+	if attempt != nil && cfg.DAGRunIsRoot {
+		cfg.CheckLiveStop = func(ctx context.Context) (bool, error) {
+			stopped, err := attempt.CancelRequested(ctx)
+			if stopped {
+				// Do not wait for cleanup: the graph loop has to finish first.
+				a.requestStop(ctx, syscall.SIGTERM, true)
+			}
+			return stopped, err
+		}
+	}
 	return runtime.New(cfg)
 }
 
