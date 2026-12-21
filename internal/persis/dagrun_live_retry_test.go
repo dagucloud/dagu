@@ -484,9 +484,16 @@ func TestLiveRetryDeadlines(t *testing.T) {
 
 	t.Run("stop before durable replay", func(t *testing.T) {
 		req := req
-		req.ID = "stop-after-sync-error"
+		req.ID = "authorized-before-stop"
 		require.NoError(t, writer.Create(ctx, req))
 		_, err := reader.Claim(ctx, root, req.ID, "worker", "carrier")
+		require.NoError(t, err)
+		require.NoError(t, reader.Accept(ctx, root, req.ID, "worker", "carrier", task))
+		authorized := req.ID
+
+		req.ID = "stop-after-sync-error"
+		require.NoError(t, writer.Create(ctx, req))
+		_, err = reader.Claim(ctx, root, req.ID, "worker", "carrier")
 		require.NoError(t, err)
 		records := &failedRetrySync{
 			Collection: file.NewCollection(filepath.Join(dir, ".live-retries")),
@@ -496,6 +503,8 @@ func TestLiveRetryDeadlines(t *testing.T) {
 		require.ErrorIs(t, inbox.Accept(ctx, root, req.ID, "worker", "carrier", task), records.err)
 		require.NoError(t, rootAttempt.Abort(ctx))
 		require.ErrorContains(t, reader.Accept(ctx, root, req.ID, "worker", "carrier", task), "stopping")
+		require.NoError(t, reader.Accept(ctx, root, authorized, "worker", "carrier", task))
+		require.NoError(t, reader.Confirm(ctx, root, authorized, "worker", "carrier"))
 		_, err = writer.RejectClaim(ctx, root, req.ID, "worker", "carrier", "stopped")
 		require.NoError(t, err)
 	})

@@ -240,7 +240,9 @@ even if the available workers change after admission.
 
 **The answer.** The API reads the record every 250 ms.
 
-- `accepted`: 200 after the owner confirms scheduling.
+- `accepted`: 200 after the owner queues the retry for its current attempt.
+  If the owner exits before launching it, inspect the child's attempts and
+  retry from the root's final status.
 - `rejected`: 409 with the reason.
 - Still `pending` at 10 seconds: the API rejects the record and returns 409:
   `the DAG-run did not pick up the retry; it may run an older version`.
@@ -296,12 +298,14 @@ an ended owner attempt.
 - **Local runs.** One listing of the inbox every 5 seconds per running root
   whose DAG has a `dag.run` step, on the existing stop-check tick. No new
   ticker. Other runs read nothing new. The check stops when the run ends.
-- **Coordinator.** At most one listing of pending offers per project per
+- **Coordinator.** At most one listing of pending offers per namespace per
   second, shared by worker heartbeats. Each offer adds one timestamp file
   (about 32 bytes of data) and one request read per scan while deliverable.
   Claiming or rejecting removes the offer. Retained decisions are not
   scanned. A heartbeat response grows only while a request for that worker
-  is pending.
+  is pending. Heartbeats carry the existing lease claim token (about 38
+  bytes on the wire per running worker task); the coordinator does not
+  save it in worker stats.
 - **API.** Per click, reads the statuses on the path. Admission and release
   each read and conditionally update one shared record per root (under
   2 KiB). On contention, admission checks at most eight request IDs per
@@ -322,9 +326,11 @@ an ended owner attempt.
 
 ## Security
 
-The API checks the same permission as today's retry: execute on the root's
-workspace. The record carries the actor. Owners trust the store as they
-trust the abort flag. Nothing new is exposed.
+The API checks execute permission on the root's workspace and on each
+child on the retry path. The record carries the actor. Owners trust the
+store as they trust the abort flag. Worker RPCs require the carrier lease's
+certificate or claim token for offers and decisions. A shared peer
+credential or attempt key alone does not authorize either operation.
 
 ## Compatibility and rollout
 
@@ -336,8 +342,9 @@ API rejects the retry: `parent step "fan_out" is no longer running this child`.
 
 - An older root process never lists the inbox. Its requests are rejected
   after 10 seconds.
-- An older worker is rejected at once. An older coordinator never relays
-  requests, so they time out.
+- An older worker with a matching certificate rejects the offer at once.
+  Without a certificate or claim token the offer expires. An older
+  coordinator never relays requests, so they time out.
 - Worker polling and heartbeat requests advertise live retry support
   through the target step. The internal selector and inbox namespace
   distinguish this protocol from preview builds.
@@ -375,8 +382,7 @@ API rejects the retry: `parent step "fan_out" is no longer running this child`.
    the retry is rejected and names that step.
 9. A retry that makes the root succeed runs its `success` handler and not
    its `failure` handler.
-10. A root from an older binary is rejected within 10 seconds. An owner on
-    an older worker is rejected at once.
+10. A root or worker from an older binary is rejected within 10 seconds.
 11. A retry in a child run that is still running is rejected, as today.
 12. After the root finishes, retry behaves as today.
 13. The audit log and the child's new attempt record the actor.
