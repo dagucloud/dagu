@@ -1828,7 +1828,7 @@ Turns and waiting:
 
 - The first turn runs on the step's prompt. A successful turn leaves the step `waiting`; its reply is the step's stdout and its outputs are the turn's. Dependents do not start. Once no other step runs, the run waits as for an approval gate and its process exits: no process and no worker slot while it waits.
 - A person sends a message (UI **Chat** tab, `POST …/steps/{step}/messages` with `{"message": "..."}`, or `dagu chat send`). It is stored, the run resumes, and the message is the next turn's prompt as written: no `${...}` evaluation, no `with.stdin`, no skills list. Up to 65,536 bytes.
-- Ending the chat (`POST …/end-chat`, `dagu chat end`, **End chat**) succeeds the step with its last turn's outputs. Stopping the run ends the wait; a retry of the run continues the conversation.
+- Ending the chat (`POST …/end-chat`, `dagu chat end`, **End chat**) succeeds the step with its last turn's outputs, or, with `approval:`, leaves it waiting for its approval. Stopping the run ends the wait; a retry of the run continues the conversation.
 - `POST` answers `409` while the step does not wait for a message (run not `waiting`, a turn pending or running, the chat ended), `400` for a step that is not a chat step or an empty or oversized message, and `404` for a missing run or step. Both `POST`s need permission to run the DAG and are audited.
 - `timeout_sec` limits each turn. A failed turn fails the step and `retry_policy` applies; a retry answers the same message.
 - A chat step cannot be in `handler_on` or `foreach.steps`, and cannot set `repeat_policy` or `output_schema`. `chat` is invalid in the DAG-level `llm` block and `harness:` defaults, and in a `fallback` entry.
@@ -1838,7 +1838,7 @@ Approval gate: a chat step may set `approval:`. The gate opens when the chat end
 Agent chat steps:
 
 - Providers: `claude` and `codex` in `agent.run`; `claude` only in `harness.run`. Another provider fails validation and names the supported ones.
-- Dagu keeps the CLI's session with the root DAG-run in `conversations/` of its run directory. Before a turn it places the files where the CLI reads them; the first turn starts a session and later turns resume it. After every turn it removes them from the CLI's folders, `~/.claude` included.
+- Dagu keeps the CLI's session with the root DAG-run in `conversations/` of its run directory. Before a turn it places the files where the CLI reads them; the first turn starts a session and later turns resume it. After every turn it removes them from the CLI's folders, `~/.claude` included; files that a failed removal or a host stopped mid-turn leaves stay until a later turn of the step on that host removes them, and retention does not remove them.
 - A turn whose CLI exits on its own, with success or failure, is kept. A timeout, stop, or kill keeps nothing, and a retry runs from the last kept turn. A turn that wrote no session file, or that would pass the server's `conversations.max_size` (default 256 MiB), keeps nothing and fails.
 - Refused in a chat step: `session`, `fallback`; in `harness.run` a session option such as `--resume`, `--continue`, `--session-id`, `--fork-session`, `--no-session-persistence`, or `--worktree`, a short option in `args`, an option value that starts with `-`, `--input-format` other than `text`, and a container; and a variable in `env` such as `CLAUDE_CODE_RESUME_FROM_SESSION`.
 - `GET …/messages` and `dagu chat show` serve each kept turn as a user prompt and an assistant reply, masked, with `metadata.step`; never the session files.

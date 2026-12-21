@@ -34,7 +34,7 @@ pi attaches the file that a prompt starting with `@` names and runs the command 
 
 The `deepseek` adapter targets the official DeepSeek Harness `dsh` CLI and its headless profile. It does not select DeepSeek as the model backend for another harness.
 
-Claude reads the prompt to the end of stdin, so a prompt that starts with `-` or names a subcommand is never read as one. With `--input-format` other than `text`, Claude reads stdin as messages, so the prompt follows `-p` and `with.stdin` alone is the stdin.
+With the default `--input-format text`, Claude reads the prompt to the end of stdin, so a prompt that starts with `-` or names a subcommand is never read as one. With `--input-format` other than `text`, Claude reads stdin as messages and ignores the prompt: Dagu passes the prompt after `-p` and `with.stdin` alone on stdin, so the instructions must be in the messages of `with.stdin`.
 
 Claude's `bare` flag skips keychain reads among other things, so a subscription login is invisible to the step and the run fails with `Not logged in`. Set it only when the credential comes from `ANTHROPIC_API_KEY` in the step environment.
 
