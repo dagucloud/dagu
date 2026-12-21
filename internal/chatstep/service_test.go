@@ -303,6 +303,43 @@ func TestNamedConversation(t *testing.T) {
 	}, conversation.Messages)
 }
 
+// A turn of a shared conversation that another DAG-run ran is read only
+// when that run is visible, which is asked once per run.
+func TestNamedConversationVisibility(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	named := func() []*ir.Node {
+		nodes := chatNodes(nil)
+		for _, node := range nodes {
+			node.Step.ExecutorConfig.Type, node.Step.Conversation = "harness", "main"
+		}
+		return nodes
+	}
+	root := f.writeRun(t, rootRef, ir.DAGRunRef{}, named())
+	child := f.writeRun(t, childRef, rootRef, named())
+	f.keepTurn(t, root, root.Nodes[0].Step, "Propose a plan.", "", "Plan A.")
+	f.keepTurn(t, child, child.Nodes[0].Step, "Review it.", "", "Looks good.")
+	f.keepTurn(t, root, root.Nodes[1].Step, "Implement it.", "", "Done.")
+	attempt, err := f.repo.FindAttempt(t.Context(), rootRef)
+	require.NoError(t, err)
+	var asked []ir.DAGRunRef
+	hideChild := func(_ context.Context, dagRun ir.DAGRunRef) (bool, error) {
+		asked = append(asked, dagRun)
+		return dagRun != childRef, nil
+	}
+
+	messages, err := chatstep.StepMessages(t.Context(), f.repo.Conversations(), rootRef, root.Nodes[1], attempt, hideChild)
+	require.NoError(t, err)
+
+	assert.Equal(t, []ir.LLMMessage{
+		{Role: ir.LLMRoleUser, Content: "Propose a plan.", Metadata: &ir.LLMMessageMetadata{Step: planStep}},
+		{Role: ir.LLMRoleAssistant, Content: "Plan A.", Metadata: &ir.LLMMessageMetadata{Step: planStep}},
+		{Role: ir.LLMRoleUser, Content: "Implement it.", Metadata: &ir.LLMMessageMetadata{Step: nextStep}},
+		{Role: ir.LLMRoleAssistant, Content: "Done.", Metadata: &ir.LLMMessageMetadata{Step: nextStep}},
+	}, messages)
+	assert.Equal(t, []ir.DAGRunRef{childRef}, asked)
+}
+
 type fixture struct {
 	repo    *persis.DAGRunRepository
 	resumer *fakeResumer
@@ -358,7 +395,11 @@ func (f *fixture) writeRun(t *testing.T, ref, root ir.DAGRunRef, nodes []*ir.Nod
 // status, as a turn of an agent CLI keeps it.
 func (f *fixture) keepTurn(t *testing.T, status *ir.DAGRunStatus, step ir.Step, prompt, sender, reply string) {
 	t.Helper()
-	conversation, err := f.repo.Conversations().Open(t.Context(), status.DAGRun(), dagrun.StepConversation(status.DAGRun(), step))
+	root := status.Root
+	if root.Zero() {
+		root = status.DAGRun()
+	}
+	conversation, err := f.repo.Conversations().Open(t.Context(), root, dagrun.StepConversation(status.DAGRun(), step))
 	require.NoError(t, err)
 	head, err := conversation.StartTurn(t.Context(), dagrun.StartTurnRequest{DAGRun: status.DAGRun(), AttemptID: status.AttemptID, Step: step.Name})
 	require.NoError(t, err)

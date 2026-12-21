@@ -270,7 +270,8 @@ Rules:
   replaces the active one.
 - `GET …/messages` of a conversation step, and `dagu chat show` with it,
   serve the kept turns of the whole conversation, each with the step that
-  ran it.
+  ran it. `GET …/messages` leaves out a turn whose DAG-run is in a
+  workspace the caller cannot see.
 
 ### The approval gate
 
@@ -322,8 +323,9 @@ Rules:
   any `chat.completion` step. For an `agent.run` or `harness.run` chat step
   or conversation step, it serves each kept turn of its conversation as a
   user message, its prompt, and an assistant message, its reply, each with
-  `metadata.step`, the step that ran the turn. It never serves the files of
-  a conversation.
+  `metadata.step`, the step that ran the turn. It leaves out a turn whose
+  DAG-run is in a workspace the caller cannot see. It never serves the
+  files of a conversation.
 
 In the run details, a chat step's `step` has `chat: true`. Its node has
 `chat` once a person acted on it: `messagePending` while a message waits
