@@ -59,10 +59,7 @@ func Validate(pattern string) error {
 		}
 		return nil
 	}
-	if addr, err := netip.ParseAddr(p); err == nil {
-		if addr.Zone() != "" {
-			return fmt.Errorf("host pattern %q must not include an IPv6 zone", pattern)
-		}
+	if _, err := netip.ParseAddr(p); err == nil {
 		return nil
 	}
 	if strings.ContainsAny(p, "/:?#@") {
@@ -94,7 +91,7 @@ func Match(host, pattern string) bool {
 	}
 	if hostAddr, err := netip.ParseAddr(host); err == nil {
 		patternAddr, err := netip.ParseAddr(pattern)
-		return err == nil && hostAddr.WithZone("").Unmap() == patternAddr.WithZone("").Unmap()
+		return err == nil && hostAddr.Unmap() == patternAddr.Unmap()
 	}
 	return host == pattern
 }

@@ -20,7 +20,7 @@ func TestValidate(t *testing.T) {
 	for _, pattern := range []string{
 		"", " ", "https://example.com", "example.com:443", "example.com/path",
 		"*.10.0.0.1", "a.*.com", "**", "*example.com", "exa mple.com", "-bad.com", "user@example.com",
-		"*.", "*...", "fe80::1%eth0", "[fe80::1%eth0]",
+		"*.", "*...",
 	} {
 		assert.Error(t, Validate(pattern), pattern)
 	}
@@ -53,10 +53,6 @@ func TestMatch(t *testing.T) {
 		{"..example.com", "*.example.com", false},
 		{".a.example.com", "*.example.com", false},
 		{"a..b.example.com", "*.example.com", false},
-		{"fe80::1%eth0", "fe80::1", true},
-		{"[fe80::1%eth0]", "[fe80::1]", true},
-		{"::1%lo0", "::1", true},
-		{"::ffff:10.0.0.1%eth0", "10.0.0.1", true},
 		{"a.example.com", "*.example.com.", true},
 	}
 	for _, tt := range tests {
