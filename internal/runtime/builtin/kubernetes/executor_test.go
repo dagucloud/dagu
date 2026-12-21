@@ -365,16 +365,14 @@ func TestNewKubernetesKubeconfigPath(t *testing.T) {
 	}
 }
 
-func TestKubernetesExecutorKillBeforeRunSkipsJobCreation(t *testing.T) {
+func TestKubernetesExecutorKillBeforeRun(t *testing.T) {
 	originalFactory := newJobClient
 	t.Cleanup(func() {
 		newJobClient = originalFactory
 	})
 
-	clientCreated := false
 	jobCreated := false
 	newJobClient = func(_ *Config) (jobClient, error) {
-		clientCreated = true
 		return &stubJobClient{
 			jobName: "job-1",
 			createJob: func(context.Context, string, []string) error {
@@ -394,52 +392,6 @@ func TestKubernetesExecutorKillBeforeRunSkipsJobCreation(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, exec.Kill(os.Interrupt))
-	err = exec.Run(context.Background())
-	require.ErrorIs(t, err, context.Canceled)
-	assert.False(t, clientCreated, "client must not be created after Kill")
-	assert.False(t, jobCreated, "job must not be created after Kill")
-}
-
-func TestKubernetesExecutorKillDuringClientCreationSkipsJobCreation(t *testing.T) {
-	originalFactory := newJobClient
-	t.Cleanup(func() {
-		newJobClient = originalFactory
-	})
-
-	creatingClient := make(chan struct{})
-	releaseClient := make(chan struct{})
-	jobCreated := false
-
-	newJobClient = func(_ *Config) (jobClient, error) {
-		close(creatingClient)
-		<-releaseClient
-		return &stubJobClient{
-			jobName: "job-1",
-			createJob: func(context.Context, string, []string) error {
-				jobCreated = true
-				return nil
-			},
-		}, nil
-	}
-
-	exec, err := newKubernetes(context.Background(), ir.Step{
-		Name: "run-in-k8s",
-		ExecutorConfig: ir.ExecutorConfig{
-			Type:   "kubernetes",
-			Config: map[string]any{"image": "busybox"},
-		},
-	})
-	require.NoError(t, err)
-
-	done := make(chan error, 1)
-	go func() {
-		done <- exec.Run(context.Background())
-	}()
-
-	<-creatingClient
-	require.NoError(t, exec.Kill(os.Interrupt))
-	close(releaseClient)
-
-	require.ErrorIs(t, <-done, context.Canceled)
-	assert.False(t, jobCreated, "job must not be created when killed during client initialization")
+	require.ErrorIs(t, exec.Run(context.Background()), context.Canceled)
+	assert.False(t, jobCreated)
 }

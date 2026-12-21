@@ -76,14 +76,10 @@ type kubernetesExecutor struct {
 }
 
 func (e *kubernetesExecutor) SetStdout(out io.Writer) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
 	e.stdout = out
 }
 
 func (e *kubernetesExecutor) SetStderr(out io.Writer) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
 	e.stderr = out
 }
 
@@ -114,8 +110,8 @@ func (e *kubernetesExecutor) Run(ctx context.Context) error {
 
 	// Wrap stderr with a tail writer for error messages
 	env := runtime.GetEnv(ctx)
-	stdout, stderr := e.ioWriters()
-	tw := executor.NewTailWriterWithEncoding(stderr, 0, env.LogEncodingCharset)
+	tw := executor.NewTailWriterWithEncoding(e.stderr, 0, env.LogEncodingCharset)
+	e.stderr = tw
 
 	// Initialize Kubernetes client
 	client, err := newJobClient(e.cfg)
@@ -159,7 +155,7 @@ func (e *kubernetesExecutor) Run(ctx context.Context) error {
 
 	// Stream logs from the pod to stdout
 	// Kubernetes merges stdout/stderr into a single stream
-	if err := client.StreamLogs(ctx, podName, stdout); err != nil {
+	if err := client.StreamLogs(ctx, podName, e.stdout); err != nil {
 		logger.Warn(ctx, "Kubernetes executor: log streaming ended", slog.Any("error", err))
 	}
 
@@ -228,12 +224,6 @@ func (e *kubernetesExecutor) setExitCode(code int) {
 	e.mu.Lock()
 	e.exitCode = code
 	e.mu.Unlock()
-}
-
-func (e *kubernetesExecutor) ioWriters() (io.Writer, io.Writer) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.stdout, e.stderr
 }
 
 func (e *kubernetesExecutor) startExecution(cancel func()) bool {

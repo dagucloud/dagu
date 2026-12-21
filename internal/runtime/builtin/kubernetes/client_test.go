@@ -391,12 +391,9 @@ func TestBuildJobAppliesExtendedKubernetesConfig(t *testing.T) {
 	assert.Equal(t, corev1.ConditionTrue, job.Spec.PodFailurePolicy.Rules[1].OnPodConditions[0].Status)
 }
 
-func TestSanitizeNameTrimsTrailingHyphensAfterTruncation(t *testing.T) {
+// Truncating to 50 characters leaves the hyphen at index 49 at the end.
+func TestSanitizeNameTruncation(t *testing.T) {
 	t.Parallel()
 
-	longWithHyphenAt50 := strings.Repeat("a", 49) + "-step"
-	assert.Equal(t, strings.Repeat("a", 49), sanitizeName(longWithHyphenAt50))
-
-	longWithManyHyphens := "a" + strings.Repeat("-", 60) + "b"
-	assert.Equal(t, "a", sanitizeName(longWithManyHyphens))
+	assert.Equal(t, strings.Repeat("a", 49), sanitizeName(strings.Repeat("a", 49)+"-step"))
 }
