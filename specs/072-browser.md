@@ -499,10 +499,11 @@ the site suggests, made unique within the directory. Only `act` and
 downloads after every operation, and before it ends or pauses for an `ask` it
 allows up to three seconds for a download to begin. That wait ends early when
 the page still shows a document an `act` ran on and the document has gone
-500 ms with no request in flight and no change. A script that starts a
-download on a later timer can miss this window. A download may run for the
-longest timeout of the acts and gotos run so far. A canceled download, or one
-still running at that timeout, fails the step.
+500 ms with no request in flight and no change. The request of a clicked
+link with a `download` attribute is in flight until its download begins. A
+script that starts a download on a later timer can miss this window. A
+download may run for the longest timeout of the acts and gotos run so far. A
+canceled download, or one still running at that timeout, fails the step.
 
 The step publishes the absolute path of every file it saved in its
 `downloads` output ([Outputs](#outputs)).

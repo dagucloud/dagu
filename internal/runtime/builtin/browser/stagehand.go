@@ -97,10 +97,28 @@ const (
 // watchExpression counts the page's requests in flight, including reads of
 // their answers, and notes when its document last changed, once per document,
 // so the end of what an action starts on the page, such as a list the page
-// fetches and draws, can be told.
+// fetches and draws, can be told. It also keeps the clicks on download links,
+// whose requests the page cannot see, and %[2]d, the downloads begun before
+// them. An engine counts only the downloads it saw begin, so one with another
+// %[1]q starts both afresh. A link outside the document, as scripts create to
+// save a file, is listened to itself, since its events reach no other node.
 const watchExpression = `(() => {
-  if (window.__daguSettle) return true;
-  const s = window.__daguSettle = {pending: 0, changed: Date.now()};
+  const watched = window.__daguSettle;
+  if (watched && watched.engine === %[1]q) return true;
+  const downloads = {engine: %[1]q, begun: %[2]d, clicks: new Set()};
+  if (watched) return Object.assign(watched, downloads), true;
+  const s = window.__daguSettle = {pending: 0, changed: Date.now(), ...downloads};
+  const clicked = (event) => {
+    if (event.composedPath().some((node) => node.href && node.hasAttribute?.('download'))) s.clicks.add(event);
+  };
+  window.addEventListener('click', clicked, true);
+  for (const name of ['click', 'dispatchEvent']) {
+    const call = HTMLAnchorElement.prototype[name];
+    HTMLAnchorElement.prototype[name] = function (...args) {
+      if (!this.isConnected) this.addEventListener('click', clicked, {once: true});
+      return call.apply(this, args);
+    };
+  }
   const start = () => { s.pending++; s.changed = Date.now(); };
   const done = () => { s.pending--; s.changed = Date.now(); };
   const fetch = window.fetch;
@@ -123,6 +141,19 @@ const watchExpression = `(() => {
 // request in flight or a change to its document, or null when the document
 // was never watched, as one an action navigated to is not.
 var quietExpression = fmt.Sprintf(`(() => { const s = window.__daguSettle; return s ? s.pending <= 0 && Date.now() - s.changed >= %d : null; })()`, settleQuiet.Milliseconds())
+
+// downloadsBegunExpression reports whether the browser has begun a download
+// for every click on a download link the page did not cancel, given %[2]d,
+// the downloads the engine %[1]q saw begin. An engine that has not watched
+// the page itself, as after a goto to a fragment, finds what another engine
+// kept there, and counts only the clicks of its own %[3]d milliseconds.
+const downloadsBegunExpression = `(() => {
+  const s = window.__daguSettle;
+  if (!s) return true;
+  const own = s.engine === %[1]q;
+  const clicks = [...s.clicks].filter((event) => !event.defaultPrevented && (own || performance.now() - event.timeStamp <= %[3]d));
+  return clicks.length <= %[2]d - (own ? s.begun : 0);
+})()`
 
 // shownDocumentsFunction declares shownDocuments, which returns a document
 // and the documents of the frames it shows, nested ones too, each with the
@@ -578,6 +609,8 @@ func startEngine(ctx context.Context, browser *stagehand.Browser, cdpURL string,
 		return nil, fmt.Errorf("start browser runtime: %w", err)
 	}
 	eng := &stagehandEngine{
+		id:              rand.Text(),
+		attached:        time.Now(),
 		browser:         browser,
 		client:          client,
 		endCalls:        endCalls,
@@ -645,8 +678,12 @@ func createClient(ctx context.Context, options stagehand.CreateOptions) (*stageh
 
 // stagehandEngine is an engine backed by one Stagehand client.
 type stagehandEngine struct {
-	browser *stagehand.Browser
-	client  *stagehand.Stagehand
+	// id tells the engine from others that drove the same page.
+	id string
+	// attached is when the engine took over the browser.
+	attached time.Time
+	browser  *stagehand.Browser
+	client   *stagehand.Stagehand
 	// endCalls ends the model calls the runtime is waiting on.
 	endCalls context.CancelFunc
 	sink     *telemetrySink
@@ -957,7 +994,7 @@ func (e *stagehandEngine) watch(ctx context.Context) {
 		if err != nil {
 			return nil, err
 		}
-		return page.Evaluate(ctx, watchExpression)
+		return page.Evaluate(ctx, fmt.Sprintf(watchExpression, e.id, e.downloadsBegun()))
 	})
 }
 
@@ -1592,6 +1629,8 @@ func (e *stagehandEngine) Handle() browserHandle {
 
 // A navigation replaces the watched document. Keep the full grace for
 // an unwatched page: a late observer cannot count requests already in flight.
+// Keep it for a clicked download link too: the browser tells of its request
+// only once the site answers.
 // The page is read only before end, as waitContext explains.
 func (e *stagehandEngine) downloadPageQuiet(ctx context.Context, end time.Time) bool {
 	if e.loads == nil || e.loads.Loading() || len(e.heldWindows()) != 0 || !time.Now().Before(end) {
@@ -1604,10 +1643,23 @@ func (e *stagehandEngine) downloadPageQuiet(ctx context.Context, end time.Time) 
 		return false
 	}
 	quiet, err := page.Evaluate(ctx, quietExpression)
+	if err != nil || string(quiet) != "true" {
+		return false
+	}
+	begun, err := page.Evaluate(ctx, fmt.Sprintf(downloadsBegunExpression, e.id, e.downloadsBegun(), time.Since(e.attached).Milliseconds()))
 	if err != nil {
 		return false
 	}
-	return string(quiet) == "true" && e.loads.Sync(ctx) == nil && !e.loads.Loading()
+	return string(begun) == "true" && e.loads.Sync(ctx) == nil && !e.loads.Loading()
+}
+
+// downloadsBegun returns how many downloads the browser has begun since the
+// engine attached.
+func (e *stagehandEngine) downloadsBegun() int {
+	if e.downloads == nil {
+		return 0
+	}
+	return e.downloads.Begun()
 }
 
 func (e *stagehandEngine) WaitForDownloads(ctx context.Context, grace, timeout time.Duration) ([]string, error) {
