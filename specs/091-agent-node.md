@@ -671,8 +671,9 @@ absent.
 Dagu does not pass `--bare`: the mount of [Skills of `claude`](#skills-of-claude) is measured with
 the bare mode off. A `with` key of an `agent.run` step never becomes a free CLI flag.
 
-The prompt, the system text and the schema are arguments of the CLI process, and any local user can
-read them ([Spec 103](103-step-secrets.md#limits)). They must hold no secret. [Prompt
+The system text and the schema are arguments of the CLI process, and any local user can read them
+([Spec 103](103-step-secrets.md#limits)). They must hold no secret. The prompt is the stdin of the
+CLI; it holds no secret either, since it reaches the model and the logs of the CLI. [Prompt
 template](#prompt-template) refuses a secret reference in the prompt and the system text.
 
 The MCP config has the server `dagu` of the tool bridge, with its URL and the header
