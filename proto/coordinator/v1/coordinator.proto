@@ -148,6 +148,17 @@ service CoordinatorService {
   // server and answers the result, with every stored value removed, or
   // only checks the connection. No message carries a credential.
   rpc CallMCPTool (CallMCPToolRequest) returns (CallMCPToolResponse);
+
+  // FetchConversation starts a turn of a conversation of the root DAG-run
+  // of the caller's attempt, or reads the conversation at its head (RFC 040
+  // "Turns"). With files, the chunks hold the files of the head before the
+  // head.
+  rpc FetchConversation (FetchConversationRequest) returns (stream ConversationChunk);
+
+  // KeepConversationTurn keeps the active turn of a conversation of the
+  // root DAG-run of the caller's attempt, with the bytes that the turn
+  // wrote and its record, or releases the turn and keeps nothing.
+  rpc KeepConversationTurn (stream KeepConversationTurnChunk) returns (KeepConversationTurnResponse);
 }
 
 // Request message for polling a task.
@@ -1288,4 +1299,96 @@ message CallMCPToolResponse {
   string text = 2;              // Text content, and a line for each other item
   bytes structured_content = 3; // JSON; empty for none
   bool is_error = 4;            // The server answered with a tool error
+}
+
+// ConversationCaller names a conversation of the root DAG-run of an attempt
+// dispatched to the calling worker. The coordinator accepts the call only
+// while the worker holds the attempt's fresh lease, and reaches only the
+// conversations of the lease's root DAG-run.
+message ConversationCaller {
+  string worker_id = 1;
+  string attempt_key = 2;
+  string attempt_id = 3;
+  string claim_token = 4;   // Empty when the worker certificate proves the dispatch
+  string conversation = 5;  // The conversation's name within the root DAG-run
+}
+
+message FetchConversationRequest {
+  ConversationCaller caller = 1;
+  // Set to start a turn, which the head names as active.
+  ConversationTurnStart start = 2;
+  // Send the files of the head. Not with start.
+  bool files = 3;
+}
+
+// ConversationTurnStart describes a turn to start. The coordinator decides
+// whether the active turn that blocks the start is stale, so that the rule
+// is the same wherever a turn runs.
+message ConversationTurnStart {
+  // The DAG-run of the step that runs the turn: the root DAG-run of the
+  // attempt or one of its child DAG-runs, and its attempt.
+  string dag_run_name = 1;
+  string dag_run_id = 2;
+  string attempt_id = 3;
+  string step = 4;
+}
+
+// One part of a conversation. A chunk with file starts that file of the
+// head; its data and that of the chunks without file that follow are the
+// file's bytes, until the file has its size. The last chunk holds the head
+// alone, the head whose files the chunks before it held.
+message ConversationChunk {
+  ConversationFileInfo file = 1;
+  bytes data = 2;  // At most 65536 bytes
+  ConversationHead head = 3;
+}
+
+// The state of a conversation that readers see.
+message ConversationHead {
+  int32 turns = 1;                       // The number of kept turns
+  ConversationActiveTurn active = 2;     // Unset when no turn is active
+  repeated ConversationFileInfo files = 3;  // Ordered by name
+}
+
+message ConversationActiveTurn {
+  string id = 1;
+  string dag_run_name = 2;
+  string dag_run_id = 3;
+  string attempt_id = 4;
+  string step = 5;
+  int64 started_at = 6;  // Unix nanoseconds
+}
+
+message ConversationFileInfo {
+  string name = 1;    // Slash-separated path within the conversation's files
+  int64 size = 2;
+  string sha256 = 3;  // Hex-encoded hash of the file's bytes
+}
+
+// One part of a kept turn. The first chunk holds the caller, the turn, and
+// either release or the turn's record and the files that it kept. The
+// chunks that follow hold the bytes of the files in their order: a chunk's
+// data belongs to the file at index file. A file with no chunk is empty.
+message KeepConversationTurnChunk {
+  ConversationCaller caller = 1;
+  string turn_id = 2;
+  bool release = 3;  // End the turn and keep nothing; no file follows
+  // The turn's record as JSON, as turns.jsonl holds it, with its prompt and
+  // reply masked.
+  bytes turn = 4;
+  repeated ConversationFileUpdate files = 5;
+  int32 file = 6;
+  bytes data = 7;  // At most 65536 bytes
+}
+
+// A file that a turn wrote.
+message ConversationFileUpdate {
+  string name = 1;
+  // The bytes follow the file's bytes at the head. Otherwise they are the
+  // whole file.
+  bool append = 2;
+}
+
+message KeepConversationTurnResponse {
+  ConversationHead head = 1;  // The head after the turn; unset for a release
 }

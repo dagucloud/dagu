@@ -13413,6 +13413,1073 @@ func (b0 CallMCPToolResponse_builder) Build() *CallMCPToolResponse {
 	return m0
 }
 
+// ConversationCaller names a conversation of the root DAG-run of an attempt
+// dispatched to the calling worker. The coordinator accepts the call only
+// while the worker holds the attempt's fresh lease, and reaches only the
+// conversations of the lease's root DAG-run.
+type ConversationCaller struct {
+	state         protoimpl.MessageState `protogen:"hybrid.v1"`
+	WorkerId      string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
+	AttemptKey    string                 `protobuf:"bytes,2,opt,name=attempt_key,json=attemptKey,proto3" json:"attempt_key,omitempty"`
+	AttemptId     string                 `protobuf:"bytes,3,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
+	ClaimToken    string                 `protobuf:"bytes,4,opt,name=claim_token,json=claimToken,proto3" json:"claim_token,omitempty"` // Empty when the worker certificate proves the dispatch
+	Conversation  string                 `protobuf:"bytes,5,opt,name=conversation,proto3" json:"conversation,omitempty"`               // The conversation's name within the root DAG-run
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConversationCaller) Reset() {
+	*x = ConversationCaller{}
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[108]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConversationCaller) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConversationCaller) ProtoMessage() {}
+
+func (x *ConversationCaller) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[108]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *ConversationCaller) GetWorkerId() string {
+	if x != nil {
+		return x.WorkerId
+	}
+	return ""
+}
+
+func (x *ConversationCaller) GetAttemptKey() string {
+	if x != nil {
+		return x.AttemptKey
+	}
+	return ""
+}
+
+func (x *ConversationCaller) GetAttemptId() string {
+	if x != nil {
+		return x.AttemptId
+	}
+	return ""
+}
+
+func (x *ConversationCaller) GetClaimToken() string {
+	if x != nil {
+		return x.ClaimToken
+	}
+	return ""
+}
+
+func (x *ConversationCaller) GetConversation() string {
+	if x != nil {
+		return x.Conversation
+	}
+	return ""
+}
+
+func (x *ConversationCaller) SetWorkerId(v string) {
+	x.WorkerId = v
+}
+
+func (x *ConversationCaller) SetAttemptKey(v string) {
+	x.AttemptKey = v
+}
+
+func (x *ConversationCaller) SetAttemptId(v string) {
+	x.AttemptId = v
+}
+
+func (x *ConversationCaller) SetClaimToken(v string) {
+	x.ClaimToken = v
+}
+
+func (x *ConversationCaller) SetConversation(v string) {
+	x.Conversation = v
+}
+
+type ConversationCaller_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	WorkerId     string
+	AttemptKey   string
+	AttemptId    string
+	ClaimToken   string
+	Conversation string
+}
+
+func (b0 ConversationCaller_builder) Build() *ConversationCaller {
+	m0 := &ConversationCaller{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.WorkerId = b.WorkerId
+	x.AttemptKey = b.AttemptKey
+	x.AttemptId = b.AttemptId
+	x.ClaimToken = b.ClaimToken
+	x.Conversation = b.Conversation
+	return m0
+}
+
+type FetchConversationRequest struct {
+	state  protoimpl.MessageState `protogen:"hybrid.v1"`
+	Caller *ConversationCaller    `protobuf:"bytes,1,opt,name=caller,proto3" json:"caller,omitempty"`
+	// Set to start a turn, which the head names as active.
+	Start *ConversationTurnStart `protobuf:"bytes,2,opt,name=start,proto3" json:"start,omitempty"`
+	// Send the files of the head. Not with start.
+	Files         bool `protobuf:"varint,3,opt,name=files,proto3" json:"files,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FetchConversationRequest) Reset() {
+	*x = FetchConversationRequest{}
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[109]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FetchConversationRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FetchConversationRequest) ProtoMessage() {}
+
+func (x *FetchConversationRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[109]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *FetchConversationRequest) GetCaller() *ConversationCaller {
+	if x != nil {
+		return x.Caller
+	}
+	return nil
+}
+
+func (x *FetchConversationRequest) GetStart() *ConversationTurnStart {
+	if x != nil {
+		return x.Start
+	}
+	return nil
+}
+
+func (x *FetchConversationRequest) GetFiles() bool {
+	if x != nil {
+		return x.Files
+	}
+	return false
+}
+
+func (x *FetchConversationRequest) SetCaller(v *ConversationCaller) {
+	x.Caller = v
+}
+
+func (x *FetchConversationRequest) SetStart(v *ConversationTurnStart) {
+	x.Start = v
+}
+
+func (x *FetchConversationRequest) SetFiles(v bool) {
+	x.Files = v
+}
+
+func (x *FetchConversationRequest) HasCaller() bool {
+	if x == nil {
+		return false
+	}
+	return x.Caller != nil
+}
+
+func (x *FetchConversationRequest) HasStart() bool {
+	if x == nil {
+		return false
+	}
+	return x.Start != nil
+}
+
+func (x *FetchConversationRequest) ClearCaller() {
+	x.Caller = nil
+}
+
+func (x *FetchConversationRequest) ClearStart() {
+	x.Start = nil
+}
+
+type FetchConversationRequest_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Caller *ConversationCaller
+	// Set to start a turn, which the head names as active.
+	Start *ConversationTurnStart
+	// Send the files of the head. Not with start.
+	Files bool
+}
+
+func (b0 FetchConversationRequest_builder) Build() *FetchConversationRequest {
+	m0 := &FetchConversationRequest{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.Caller = b.Caller
+	x.Start = b.Start
+	x.Files = b.Files
+	return m0
+}
+
+// ConversationTurnStart describes a turn to start. The coordinator decides
+// whether the active turn that blocks the start is stale, so that the rule
+// is the same wherever a turn runs.
+type ConversationTurnStart struct {
+	state protoimpl.MessageState `protogen:"hybrid.v1"`
+	// The DAG-run of the step that runs the turn: the root DAG-run of the
+	// attempt or one of its child DAG-runs, and its attempt.
+	DagRunName    string `protobuf:"bytes,1,opt,name=dag_run_name,json=dagRunName,proto3" json:"dag_run_name,omitempty"`
+	DagRunId      string `protobuf:"bytes,2,opt,name=dag_run_id,json=dagRunId,proto3" json:"dag_run_id,omitempty"`
+	AttemptId     string `protobuf:"bytes,3,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
+	Step          string `protobuf:"bytes,4,opt,name=step,proto3" json:"step,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConversationTurnStart) Reset() {
+	*x = ConversationTurnStart{}
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[110]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConversationTurnStart) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConversationTurnStart) ProtoMessage() {}
+
+func (x *ConversationTurnStart) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[110]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *ConversationTurnStart) GetDagRunName() string {
+	if x != nil {
+		return x.DagRunName
+	}
+	return ""
+}
+
+func (x *ConversationTurnStart) GetDagRunId() string {
+	if x != nil {
+		return x.DagRunId
+	}
+	return ""
+}
+
+func (x *ConversationTurnStart) GetAttemptId() string {
+	if x != nil {
+		return x.AttemptId
+	}
+	return ""
+}
+
+func (x *ConversationTurnStart) GetStep() string {
+	if x != nil {
+		return x.Step
+	}
+	return ""
+}
+
+func (x *ConversationTurnStart) SetDagRunName(v string) {
+	x.DagRunName = v
+}
+
+func (x *ConversationTurnStart) SetDagRunId(v string) {
+	x.DagRunId = v
+}
+
+func (x *ConversationTurnStart) SetAttemptId(v string) {
+	x.AttemptId = v
+}
+
+func (x *ConversationTurnStart) SetStep(v string) {
+	x.Step = v
+}
+
+type ConversationTurnStart_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// The DAG-run of the step that runs the turn: the root DAG-run of the
+	// attempt or one of its child DAG-runs, and its attempt.
+	DagRunName string
+	DagRunId   string
+	AttemptId  string
+	Step       string
+}
+
+func (b0 ConversationTurnStart_builder) Build() *ConversationTurnStart {
+	m0 := &ConversationTurnStart{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.DagRunName = b.DagRunName
+	x.DagRunId = b.DagRunId
+	x.AttemptId = b.AttemptId
+	x.Step = b.Step
+	return m0
+}
+
+// One part of a conversation. A chunk with file starts that file of the
+// head; its data and that of the chunks without file that follow are the
+// file's bytes, until the file has its size. The last chunk holds the head
+// alone, the head whose files the chunks before it held.
+type ConversationChunk struct {
+	state         protoimpl.MessageState `protogen:"hybrid.v1"`
+	File          *ConversationFileInfo  `protobuf:"bytes,1,opt,name=file,proto3" json:"file,omitempty"`
+	Data          []byte                 `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"` // At most 65536 bytes
+	Head          *ConversationHead      `protobuf:"bytes,3,opt,name=head,proto3" json:"head,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConversationChunk) Reset() {
+	*x = ConversationChunk{}
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[111]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConversationChunk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConversationChunk) ProtoMessage() {}
+
+func (x *ConversationChunk) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[111]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *ConversationChunk) GetFile() *ConversationFileInfo {
+	if x != nil {
+		return x.File
+	}
+	return nil
+}
+
+func (x *ConversationChunk) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *ConversationChunk) GetHead() *ConversationHead {
+	if x != nil {
+		return x.Head
+	}
+	return nil
+}
+
+func (x *ConversationChunk) SetFile(v *ConversationFileInfo) {
+	x.File = v
+}
+
+func (x *ConversationChunk) SetData(v []byte) {
+	if v == nil {
+		v = []byte{}
+	}
+	x.Data = v
+}
+
+func (x *ConversationChunk) SetHead(v *ConversationHead) {
+	x.Head = v
+}
+
+func (x *ConversationChunk) HasFile() bool {
+	if x == nil {
+		return false
+	}
+	return x.File != nil
+}
+
+func (x *ConversationChunk) HasHead() bool {
+	if x == nil {
+		return false
+	}
+	return x.Head != nil
+}
+
+func (x *ConversationChunk) ClearFile() {
+	x.File = nil
+}
+
+func (x *ConversationChunk) ClearHead() {
+	x.Head = nil
+}
+
+type ConversationChunk_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	File *ConversationFileInfo
+	Data []byte
+	Head *ConversationHead
+}
+
+func (b0 ConversationChunk_builder) Build() *ConversationChunk {
+	m0 := &ConversationChunk{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.File = b.File
+	x.Data = b.Data
+	x.Head = b.Head
+	return m0
+}
+
+// The state of a conversation that readers see.
+type ConversationHead struct {
+	state         protoimpl.MessageState  `protogen:"hybrid.v1"`
+	Turns         int32                   `protobuf:"varint,1,opt,name=turns,proto3" json:"turns,omitempty"`  // The number of kept turns
+	Active        *ConversationActiveTurn `protobuf:"bytes,2,opt,name=active,proto3" json:"active,omitempty"` // Unset when no turn is active
+	Files         []*ConversationFileInfo `protobuf:"bytes,3,rep,name=files,proto3" json:"files,omitempty"`   // Ordered by name
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConversationHead) Reset() {
+	*x = ConversationHead{}
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[112]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConversationHead) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConversationHead) ProtoMessage() {}
+
+func (x *ConversationHead) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[112]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *ConversationHead) GetTurns() int32 {
+	if x != nil {
+		return x.Turns
+	}
+	return 0
+}
+
+func (x *ConversationHead) GetActive() *ConversationActiveTurn {
+	if x != nil {
+		return x.Active
+	}
+	return nil
+}
+
+func (x *ConversationHead) GetFiles() []*ConversationFileInfo {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
+func (x *ConversationHead) SetTurns(v int32) {
+	x.Turns = v
+}
+
+func (x *ConversationHead) SetActive(v *ConversationActiveTurn) {
+	x.Active = v
+}
+
+func (x *ConversationHead) SetFiles(v []*ConversationFileInfo) {
+	x.Files = v
+}
+
+func (x *ConversationHead) HasActive() bool {
+	if x == nil {
+		return false
+	}
+	return x.Active != nil
+}
+
+func (x *ConversationHead) ClearActive() {
+	x.Active = nil
+}
+
+type ConversationHead_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Turns  int32
+	Active *ConversationActiveTurn
+	Files  []*ConversationFileInfo
+}
+
+func (b0 ConversationHead_builder) Build() *ConversationHead {
+	m0 := &ConversationHead{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.Turns = b.Turns
+	x.Active = b.Active
+	x.Files = b.Files
+	return m0
+}
+
+type ConversationActiveTurn struct {
+	state         protoimpl.MessageState `protogen:"hybrid.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	DagRunName    string                 `protobuf:"bytes,2,opt,name=dag_run_name,json=dagRunName,proto3" json:"dag_run_name,omitempty"`
+	DagRunId      string                 `protobuf:"bytes,3,opt,name=dag_run_id,json=dagRunId,proto3" json:"dag_run_id,omitempty"`
+	AttemptId     string                 `protobuf:"bytes,4,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
+	Step          string                 `protobuf:"bytes,5,opt,name=step,proto3" json:"step,omitempty"`
+	StartedAt     int64                  `protobuf:"varint,6,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"` // Unix nanoseconds
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConversationActiveTurn) Reset() {
+	*x = ConversationActiveTurn{}
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[113]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConversationActiveTurn) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConversationActiveTurn) ProtoMessage() {}
+
+func (x *ConversationActiveTurn) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[113]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *ConversationActiveTurn) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ConversationActiveTurn) GetDagRunName() string {
+	if x != nil {
+		return x.DagRunName
+	}
+	return ""
+}
+
+func (x *ConversationActiveTurn) GetDagRunId() string {
+	if x != nil {
+		return x.DagRunId
+	}
+	return ""
+}
+
+func (x *ConversationActiveTurn) GetAttemptId() string {
+	if x != nil {
+		return x.AttemptId
+	}
+	return ""
+}
+
+func (x *ConversationActiveTurn) GetStep() string {
+	if x != nil {
+		return x.Step
+	}
+	return ""
+}
+
+func (x *ConversationActiveTurn) GetStartedAt() int64 {
+	if x != nil {
+		return x.StartedAt
+	}
+	return 0
+}
+
+func (x *ConversationActiveTurn) SetId(v string) {
+	x.Id = v
+}
+
+func (x *ConversationActiveTurn) SetDagRunName(v string) {
+	x.DagRunName = v
+}
+
+func (x *ConversationActiveTurn) SetDagRunId(v string) {
+	x.DagRunId = v
+}
+
+func (x *ConversationActiveTurn) SetAttemptId(v string) {
+	x.AttemptId = v
+}
+
+func (x *ConversationActiveTurn) SetStep(v string) {
+	x.Step = v
+}
+
+func (x *ConversationActiveTurn) SetStartedAt(v int64) {
+	x.StartedAt = v
+}
+
+type ConversationActiveTurn_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Id         string
+	DagRunName string
+	DagRunId   string
+	AttemptId  string
+	Step       string
+	StartedAt  int64
+}
+
+func (b0 ConversationActiveTurn_builder) Build() *ConversationActiveTurn {
+	m0 := &ConversationActiveTurn{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.Id = b.Id
+	x.DagRunName = b.DagRunName
+	x.DagRunId = b.DagRunId
+	x.AttemptId = b.AttemptId
+	x.Step = b.Step
+	x.StartedAt = b.StartedAt
+	return m0
+}
+
+type ConversationFileInfo struct {
+	state         protoimpl.MessageState `protogen:"hybrid.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"` // Slash-separated path within the conversation's files
+	Size          int64                  `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
+	Sha256        string                 `protobuf:"bytes,3,opt,name=sha256,proto3" json:"sha256,omitempty"` // Hex-encoded hash of the file's bytes
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConversationFileInfo) Reset() {
+	*x = ConversationFileInfo{}
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[114]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConversationFileInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConversationFileInfo) ProtoMessage() {}
+
+func (x *ConversationFileInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[114]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *ConversationFileInfo) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ConversationFileInfo) GetSize() int64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *ConversationFileInfo) GetSha256() string {
+	if x != nil {
+		return x.Sha256
+	}
+	return ""
+}
+
+func (x *ConversationFileInfo) SetName(v string) {
+	x.Name = v
+}
+
+func (x *ConversationFileInfo) SetSize(v int64) {
+	x.Size = v
+}
+
+func (x *ConversationFileInfo) SetSha256(v string) {
+	x.Sha256 = v
+}
+
+type ConversationFileInfo_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Name   string
+	Size   int64
+	Sha256 string
+}
+
+func (b0 ConversationFileInfo_builder) Build() *ConversationFileInfo {
+	m0 := &ConversationFileInfo{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.Name = b.Name
+	x.Size = b.Size
+	x.Sha256 = b.Sha256
+	return m0
+}
+
+// One part of a kept turn. The first chunk holds the caller, the turn, and
+// either release or the turn's record and the files that it kept. The
+// chunks that follow hold the bytes of the files in their order: a chunk's
+// data belongs to the file at index file. A file with no chunk is empty.
+type KeepConversationTurnChunk struct {
+	state   protoimpl.MessageState `protogen:"hybrid.v1"`
+	Caller  *ConversationCaller    `protobuf:"bytes,1,opt,name=caller,proto3" json:"caller,omitempty"`
+	TurnId  string                 `protobuf:"bytes,2,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
+	Release bool                   `protobuf:"varint,3,opt,name=release,proto3" json:"release,omitempty"` // End the turn and keep nothing; no file follows
+	// The turn's record as JSON, as turns.jsonl holds it, with its prompt and
+	// reply masked.
+	Turn          []byte                    `protobuf:"bytes,4,opt,name=turn,proto3" json:"turn,omitempty"`
+	Files         []*ConversationFileUpdate `protobuf:"bytes,5,rep,name=files,proto3" json:"files,omitempty"`
+	File          int32                     `protobuf:"varint,6,opt,name=file,proto3" json:"file,omitempty"`
+	Data          []byte                    `protobuf:"bytes,7,opt,name=data,proto3" json:"data,omitempty"` // At most 65536 bytes
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KeepConversationTurnChunk) Reset() {
+	*x = KeepConversationTurnChunk{}
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[115]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KeepConversationTurnChunk) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KeepConversationTurnChunk) ProtoMessage() {}
+
+func (x *KeepConversationTurnChunk) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[115]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *KeepConversationTurnChunk) GetCaller() *ConversationCaller {
+	if x != nil {
+		return x.Caller
+	}
+	return nil
+}
+
+func (x *KeepConversationTurnChunk) GetTurnId() string {
+	if x != nil {
+		return x.TurnId
+	}
+	return ""
+}
+
+func (x *KeepConversationTurnChunk) GetRelease() bool {
+	if x != nil {
+		return x.Release
+	}
+	return false
+}
+
+func (x *KeepConversationTurnChunk) GetTurn() []byte {
+	if x != nil {
+		return x.Turn
+	}
+	return nil
+}
+
+func (x *KeepConversationTurnChunk) GetFiles() []*ConversationFileUpdate {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
+func (x *KeepConversationTurnChunk) GetFile() int32 {
+	if x != nil {
+		return x.File
+	}
+	return 0
+}
+
+func (x *KeepConversationTurnChunk) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *KeepConversationTurnChunk) SetCaller(v *ConversationCaller) {
+	x.Caller = v
+}
+
+func (x *KeepConversationTurnChunk) SetTurnId(v string) {
+	x.TurnId = v
+}
+
+func (x *KeepConversationTurnChunk) SetRelease(v bool) {
+	x.Release = v
+}
+
+func (x *KeepConversationTurnChunk) SetTurn(v []byte) {
+	if v == nil {
+		v = []byte{}
+	}
+	x.Turn = v
+}
+
+func (x *KeepConversationTurnChunk) SetFiles(v []*ConversationFileUpdate) {
+	x.Files = v
+}
+
+func (x *KeepConversationTurnChunk) SetFile(v int32) {
+	x.File = v
+}
+
+func (x *KeepConversationTurnChunk) SetData(v []byte) {
+	if v == nil {
+		v = []byte{}
+	}
+	x.Data = v
+}
+
+func (x *KeepConversationTurnChunk) HasCaller() bool {
+	if x == nil {
+		return false
+	}
+	return x.Caller != nil
+}
+
+func (x *KeepConversationTurnChunk) ClearCaller() {
+	x.Caller = nil
+}
+
+type KeepConversationTurnChunk_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Caller  *ConversationCaller
+	TurnId  string
+	Release bool
+	// The turn's record as JSON, as turns.jsonl holds it, with its prompt and
+	// reply masked.
+	Turn  []byte
+	Files []*ConversationFileUpdate
+	File  int32
+	Data  []byte
+}
+
+func (b0 KeepConversationTurnChunk_builder) Build() *KeepConversationTurnChunk {
+	m0 := &KeepConversationTurnChunk{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.Caller = b.Caller
+	x.TurnId = b.TurnId
+	x.Release = b.Release
+	x.Turn = b.Turn
+	x.Files = b.Files
+	x.File = b.File
+	x.Data = b.Data
+	return m0
+}
+
+// A file that a turn wrote.
+type ConversationFileUpdate struct {
+	state protoimpl.MessageState `protogen:"hybrid.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// The bytes follow the file's bytes at the head. Otherwise they are the
+	// whole file.
+	Append        bool `protobuf:"varint,2,opt,name=append,proto3" json:"append,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConversationFileUpdate) Reset() {
+	*x = ConversationFileUpdate{}
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[116]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConversationFileUpdate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConversationFileUpdate) ProtoMessage() {}
+
+func (x *ConversationFileUpdate) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[116]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *ConversationFileUpdate) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ConversationFileUpdate) GetAppend() bool {
+	if x != nil {
+		return x.Append
+	}
+	return false
+}
+
+func (x *ConversationFileUpdate) SetName(v string) {
+	x.Name = v
+}
+
+func (x *ConversationFileUpdate) SetAppend(v bool) {
+	x.Append = v
+}
+
+type ConversationFileUpdate_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Name string
+	// The bytes follow the file's bytes at the head. Otherwise they are the
+	// whole file.
+	Append bool
+}
+
+func (b0 ConversationFileUpdate_builder) Build() *ConversationFileUpdate {
+	m0 := &ConversationFileUpdate{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.Name = b.Name
+	x.Append = b.Append
+	return m0
+}
+
+type KeepConversationTurnResponse struct {
+	state         protoimpl.MessageState `protogen:"hybrid.v1"`
+	Head          *ConversationHead      `protobuf:"bytes,1,opt,name=head,proto3" json:"head,omitempty"` // The head after the turn; unset for a release
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KeepConversationTurnResponse) Reset() {
+	*x = KeepConversationTurnResponse{}
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[117]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KeepConversationTurnResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KeepConversationTurnResponse) ProtoMessage() {}
+
+func (x *KeepConversationTurnResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[117]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *KeepConversationTurnResponse) GetHead() *ConversationHead {
+	if x != nil {
+		return x.Head
+	}
+	return nil
+}
+
+func (x *KeepConversationTurnResponse) SetHead(v *ConversationHead) {
+	x.Head = v
+}
+
+func (x *KeepConversationTurnResponse) HasHead() bool {
+	if x == nil {
+		return false
+	}
+	return x.Head != nil
+}
+
+func (x *KeepConversationTurnResponse) ClearHead() {
+	x.Head = nil
+}
+
+type KeepConversationTurnResponse_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Head *ConversationHead
+}
+
+func (b0 KeepConversationTurnResponse_builder) Build() *KeepConversationTurnResponse {
+	m0 := &KeepConversationTurnResponse{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.Head = b.Head
+	return m0
+}
+
 var File_proto_coordinator_v1_coordinator_proto protoreflect.FileDescriptor
 
 const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
@@ -14160,7 +15227,64 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x05error\x18\x01 \x01(\v2\x1f.coordinator.v1.MCPGatewayErrorR\x05error\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12-\n" +
 	"\x12structured_content\x18\x03 \x01(\fR\x11structuredContent\x12\x19\n" +
-	"\bis_error\x18\x04 \x01(\bR\aisError*P\n" +
+	"\bis_error\x18\x04 \x01(\bR\aisError\"\xb6\x01\n" +
+	"\x12ConversationCaller\x12\x1b\n" +
+	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1f\n" +
+	"\vattempt_key\x18\x02 \x01(\tR\n" +
+	"attemptKey\x12\x1d\n" +
+	"\n" +
+	"attempt_id\x18\x03 \x01(\tR\tattemptId\x12\x1f\n" +
+	"\vclaim_token\x18\x04 \x01(\tR\n" +
+	"claimToken\x12\"\n" +
+	"\fconversation\x18\x05 \x01(\tR\fconversation\"\xa9\x01\n" +
+	"\x18FetchConversationRequest\x12:\n" +
+	"\x06caller\x18\x01 \x01(\v2\".coordinator.v1.ConversationCallerR\x06caller\x12;\n" +
+	"\x05start\x18\x02 \x01(\v2%.coordinator.v1.ConversationTurnStartR\x05start\x12\x14\n" +
+	"\x05files\x18\x03 \x01(\bR\x05files\"\x8a\x01\n" +
+	"\x15ConversationTurnStart\x12 \n" +
+	"\fdag_run_name\x18\x01 \x01(\tR\n" +
+	"dagRunName\x12\x1c\n" +
+	"\n" +
+	"dag_run_id\x18\x02 \x01(\tR\bdagRunId\x12\x1d\n" +
+	"\n" +
+	"attempt_id\x18\x03 \x01(\tR\tattemptId\x12\x12\n" +
+	"\x04step\x18\x04 \x01(\tR\x04step\"\x97\x01\n" +
+	"\x11ConversationChunk\x128\n" +
+	"\x04file\x18\x01 \x01(\v2$.coordinator.v1.ConversationFileInfoR\x04file\x12\x12\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\x124\n" +
+	"\x04head\x18\x03 \x01(\v2 .coordinator.v1.ConversationHeadR\x04head\"\xa4\x01\n" +
+	"\x10ConversationHead\x12\x14\n" +
+	"\x05turns\x18\x01 \x01(\x05R\x05turns\x12>\n" +
+	"\x06active\x18\x02 \x01(\v2&.coordinator.v1.ConversationActiveTurnR\x06active\x12:\n" +
+	"\x05files\x18\x03 \x03(\v2$.coordinator.v1.ConversationFileInfoR\x05files\"\xba\x01\n" +
+	"\x16ConversationActiveTurn\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12 \n" +
+	"\fdag_run_name\x18\x02 \x01(\tR\n" +
+	"dagRunName\x12\x1c\n" +
+	"\n" +
+	"dag_run_id\x18\x03 \x01(\tR\bdagRunId\x12\x1d\n" +
+	"\n" +
+	"attempt_id\x18\x04 \x01(\tR\tattemptId\x12\x12\n" +
+	"\x04step\x18\x05 \x01(\tR\x04step\x12\x1d\n" +
+	"\n" +
+	"started_at\x18\x06 \x01(\x03R\tstartedAt\"V\n" +
+	"\x14ConversationFileInfo\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
+	"\x04size\x18\x02 \x01(\x03R\x04size\x12\x16\n" +
+	"\x06sha256\x18\x03 \x01(\tR\x06sha256\"\x84\x02\n" +
+	"\x19KeepConversationTurnChunk\x12:\n" +
+	"\x06caller\x18\x01 \x01(\v2\".coordinator.v1.ConversationCallerR\x06caller\x12\x17\n" +
+	"\aturn_id\x18\x02 \x01(\tR\x06turnId\x12\x18\n" +
+	"\arelease\x18\x03 \x01(\bR\arelease\x12\x12\n" +
+	"\x04turn\x18\x04 \x01(\fR\x04turn\x12<\n" +
+	"\x05files\x18\x05 \x03(\v2&.coordinator.v1.ConversationFileUpdateR\x05files\x12\x12\n" +
+	"\x04file\x18\x06 \x01(\x05R\x04file\x12\x12\n" +
+	"\x04data\x18\a \x01(\fR\x04data\"D\n" +
+	"\x16ConversationFileUpdate\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
+	"\x06append\x18\x02 \x01(\bR\x06append\"T\n" +
+	"\x1cKeepConversationTurnResponse\x124\n" +
+	"\x04head\x18\x01 \x01(\v2 .coordinator.v1.ConversationHeadR\x04head*P\n" +
 	"\tOperation\x12\x19\n" +
 	"\x15OPERATION_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fOPERATION_START\x10\x01\x12\x13\n" +
@@ -14212,7 +15336,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x12WorkerRemovalState\x12$\n" +
 	" WORKER_REMOVAL_STATE_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dWORKER_REMOVAL_STATE_REMOVING\x10\x01\x12 \n" +
-	"\x1cWORKER_REMOVAL_STATE_REMOVED\x10\x022\xb6\x1b\n" +
+	"\x1cWORKER_REMOVAL_STATE_REMOVED\x10\x022\x8d\x1d\n" +
 	"\x12CoordinatorService\x12A\n" +
 	"\x04Poll\x12\x1b.coordinator.v1.PollRequest\x1a\x1c.coordinator.v1.PollResponse\x12M\n" +
 	"\bDispatch\x12\x1f.coordinator.v1.DispatchRequest\x1a .coordinator.v1.DispatchResponse\x12S\n" +
@@ -14252,10 +15376,12 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\fRemoveWorker\x12#.coordinator.v1.RemoveWorkerRequest\x1a$.coordinator.v1.RemoveWorkerResponse\x12[\n" +
 	"\x0fFetchSkillFiles\x12&.coordinator.v1.FetchSkillFilesRequest\x1a\x1e.coordinator.v1.SkillFileChunk0\x01\x12Y\n" +
 	"\fListMCPTools\x12#.coordinator.v1.ListMCPToolsRequest\x1a$.coordinator.v1.ListMCPToolsResponse\x12V\n" +
-	"\vCallMCPTool\x12\".coordinator.v1.CallMCPToolRequest\x1a#.coordinator.v1.CallMCPToolResponseBAZ?github.com/dagucloud/dagu/v2/proto/coordinator/v1;coordinatorv1b\x06proto3"
+	"\vCallMCPTool\x12\".coordinator.v1.CallMCPToolRequest\x1a#.coordinator.v1.CallMCPToolResponse\x12b\n" +
+	"\x11FetchConversation\x12(.coordinator.v1.FetchConversationRequest\x1a!.coordinator.v1.ConversationChunk0\x01\x12q\n" +
+	"\x14KeepConversationTurn\x12).coordinator.v1.KeepConversationTurnChunk\x1a,.coordinator.v1.KeepConversationTurnResponse(\x01BAZ?github.com/dagucloud/dagu/v2/proto/coordinator/v1;coordinatorv1b\x06proto3"
 
 var file_proto_coordinator_v1_coordinator_proto_enumTypes = make([]protoimpl.EnumInfo, 11)
-var file_proto_coordinator_v1_coordinator_proto_msgTypes = make([]protoimpl.MessageInfo, 112)
+var file_proto_coordinator_v1_coordinator_proto_msgTypes = make([]protoimpl.MessageInfo, 122)
 var file_proto_coordinator_v1_coordinator_proto_goTypes = []any{
 	(Operation)(0),                              // 0: coordinator.v1.Operation
 	(WorkerHealthStatus)(0),                     // 1: coordinator.v1.WorkerHealthStatus
@@ -14376,27 +15502,37 @@ var file_proto_coordinator_v1_coordinator_proto_goTypes = []any{
 	(*MCPTool)(nil),                             // 116: coordinator.v1.MCPTool
 	(*CallMCPToolRequest)(nil),                  // 117: coordinator.v1.CallMCPToolRequest
 	(*CallMCPToolResponse)(nil),                 // 118: coordinator.v1.CallMCPToolResponse
-	nil,                                         // 119: coordinator.v1.PollRequest.LabelsEntry
-	nil,                                         // 120: coordinator.v1.Task.WorkerSelectorEntry
-	nil,                                         // 121: coordinator.v1.WorkerInfo.LabelsEntry
-	nil,                                         // 122: coordinator.v1.HeartbeatRequest.LabelsEntry
+	(*ConversationCaller)(nil),                  // 119: coordinator.v1.ConversationCaller
+	(*FetchConversationRequest)(nil),            // 120: coordinator.v1.FetchConversationRequest
+	(*ConversationTurnStart)(nil),               // 121: coordinator.v1.ConversationTurnStart
+	(*ConversationChunk)(nil),                   // 122: coordinator.v1.ConversationChunk
+	(*ConversationHead)(nil),                    // 123: coordinator.v1.ConversationHead
+	(*ConversationActiveTurn)(nil),              // 124: coordinator.v1.ConversationActiveTurn
+	(*ConversationFileInfo)(nil),                // 125: coordinator.v1.ConversationFileInfo
+	(*KeepConversationTurnChunk)(nil),           // 126: coordinator.v1.KeepConversationTurnChunk
+	(*ConversationFileUpdate)(nil),              // 127: coordinator.v1.ConversationFileUpdate
+	(*KeepConversationTurnResponse)(nil),        // 128: coordinator.v1.KeepConversationTurnResponse
+	nil,                                         // 129: coordinator.v1.PollRequest.LabelsEntry
+	nil,                                         // 130: coordinator.v1.Task.WorkerSelectorEntry
+	nil,                                         // 131: coordinator.v1.WorkerInfo.LabelsEntry
+	nil,                                         // 132: coordinator.v1.HeartbeatRequest.LabelsEntry
 }
 var file_proto_coordinator_v1_coordinator_proto_depIdxs = []int32{
-	119, // 0: coordinator.v1.PollRequest.labels:type_name -> coordinator.v1.PollRequest.LabelsEntry
+	129, // 0: coordinator.v1.PollRequest.labels:type_name -> coordinator.v1.PollRequest.LabelsEntry
 	15,  // 1: coordinator.v1.PollResponse.task:type_name -> coordinator.v1.Task
 	15,  // 2: coordinator.v1.DispatchRequest.task:type_name -> coordinator.v1.Task
 	0,   // 3: coordinator.v1.Task.operation:type_name -> coordinator.v1.Operation
-	120, // 4: coordinator.v1.Task.worker_selector:type_name -> coordinator.v1.Task.WorkerSelectorEntry
+	130, // 4: coordinator.v1.Task.worker_selector:type_name -> coordinator.v1.Task.WorkerSelectorEntry
 	42,  // 5: coordinator.v1.Task.previous_status:type_name -> coordinator.v1.DAGRunStatusProto
 	16,  // 6: coordinator.v1.Task.namespace:type_name -> coordinator.v1.NamespaceScope
 	20,  // 7: coordinator.v1.GetWorkersResponse.workers:type_name -> coordinator.v1.WorkerInfo
-	121, // 8: coordinator.v1.WorkerInfo.labels:type_name -> coordinator.v1.WorkerInfo.LabelsEntry
+	131, // 8: coordinator.v1.WorkerInfo.labels:type_name -> coordinator.v1.WorkerInfo.LabelsEntry
 	39,  // 9: coordinator.v1.WorkerInfo.running_tasks:type_name -> coordinator.v1.RunningTask
 	1,   // 10: coordinator.v1.WorkerInfo.health_status:type_name -> coordinator.v1.WorkerHealthStatus
 	2,   // 11: coordinator.v1.WorkerInfo.connection:type_name -> coordinator.v1.WorkerConnection
 	7,   // 12: coordinator.v1.WorkerInfo.environment:type_name -> coordinator.v1.HostEnvironment
 	23,  // 13: coordinator.v1.GetH2CCallersResponse.callers:type_name -> coordinator.v1.H2CCaller
-	122, // 14: coordinator.v1.HeartbeatRequest.labels:type_name -> coordinator.v1.HeartbeatRequest.LabelsEntry
+	132, // 14: coordinator.v1.HeartbeatRequest.labels:type_name -> coordinator.v1.HeartbeatRequest.LabelsEntry
 	38,  // 15: coordinator.v1.HeartbeatRequest.stats:type_name -> coordinator.v1.WorkerStats
 	25,  // 16: coordinator.v1.HeartbeatRequest.machine:type_name -> coordinator.v1.MachineSample
 	7,   // 17: coordinator.v1.HeartbeatRequest.environment:type_name -> coordinator.v1.HostEnvironment
@@ -14476,85 +15612,98 @@ var file_proto_coordinator_v1_coordinator_proto_depIdxs = []int32{
 	116, // 91: coordinator.v1.ListMCPToolsResponse.tools:type_name -> coordinator.v1.MCPTool
 	112, // 92: coordinator.v1.CallMCPToolRequest.caller:type_name -> coordinator.v1.MCPCaller
 	113, // 93: coordinator.v1.CallMCPToolResponse.error:type_name -> coordinator.v1.MCPGatewayError
-	11,  // 94: coordinator.v1.CoordinatorService.Poll:input_type -> coordinator.v1.PollRequest
-	13,  // 95: coordinator.v1.CoordinatorService.Dispatch:input_type -> coordinator.v1.DispatchRequest
-	18,  // 96: coordinator.v1.CoordinatorService.GetWorkers:input_type -> coordinator.v1.GetWorkersRequest
-	21,  // 97: coordinator.v1.CoordinatorService.GetH2CCallers:input_type -> coordinator.v1.GetH2CCallersRequest
-	24,  // 98: coordinator.v1.CoordinatorService.Heartbeat:input_type -> coordinator.v1.HeartbeatRequest
-	29,  // 99: coordinator.v1.CoordinatorService.AckTaskClaim:input_type -> coordinator.v1.AckTaskClaimRequest
-	31,  // 100: coordinator.v1.CoordinatorService.ClaimAgentSessionCleanup:input_type -> coordinator.v1.ClaimAgentSessionCleanupRequest
-	33,  // 101: coordinator.v1.CoordinatorService.CompleteAgentSessionCleanup:input_type -> coordinator.v1.CompleteAgentSessionCleanupRequest
-	35,  // 102: coordinator.v1.CoordinatorService.RunHeartbeat:input_type -> coordinator.v1.RunHeartbeatRequest
-	40,  // 103: coordinator.v1.CoordinatorService.ReportStatus:input_type -> coordinator.v1.ReportStatusRequest
-	43,  // 104: coordinator.v1.CoordinatorService.StreamLogs:input_type -> coordinator.v1.LogChunk
-	45,  // 105: coordinator.v1.CoordinatorService.StreamArtifacts:input_type -> coordinator.v1.ArtifactChunk
-	48,  // 106: coordinator.v1.CoordinatorService.PutWorkspaceBundle:input_type -> coordinator.v1.WorkspaceBundleChunk
-	50,  // 107: coordinator.v1.CoordinatorService.HasWorkspaceBundle:input_type -> coordinator.v1.HasWorkspaceBundleRequest
-	52,  // 108: coordinator.v1.CoordinatorService.GetWorkspaceBundle:input_type -> coordinator.v1.GetWorkspaceBundleRequest
-	53,  // 109: coordinator.v1.CoordinatorService.GetDAGRunStatus:input_type -> coordinator.v1.GetDAGRunStatusRequest
-	55,  // 110: coordinator.v1.CoordinatorService.RequestCancel:input_type -> coordinator.v1.RequestCancelRequest
-	60,  // 111: coordinator.v1.CoordinatorService.GetState:input_type -> coordinator.v1.GetStateRequest
-	62,  // 112: coordinator.v1.CoordinatorService.PutState:input_type -> coordinator.v1.PutStateRequest
-	64,  // 113: coordinator.v1.CoordinatorService.DeleteState:input_type -> coordinator.v1.DeleteStateRequest
-	66,  // 114: coordinator.v1.CoordinatorService.ListState:input_type -> coordinator.v1.ListStateRequest
-	68,  // 115: coordinator.v1.CoordinatorService.GetDAG:input_type -> coordinator.v1.GetDAGRequest
-	70,  // 116: coordinator.v1.CoordinatorService.ResolveSecretReference:input_type -> coordinator.v1.ResolveSecretReferenceRequest
-	72,  // 117: coordinator.v1.CoordinatorService.ResolveRuntimeProfile:input_type -> coordinator.v1.ResolveRuntimeProfileRequest
-	90,  // 118: coordinator.v1.CoordinatorService.ResolveNodes:input_type -> coordinator.v1.ResolveNodesRequest
-	76,  // 119: coordinator.v1.CoordinatorService.ResolveConnectionToken:input_type -> coordinator.v1.ResolveConnectionTokenRequest
-	79,  // 120: coordinator.v1.CoordinatorService.RelayModelRequest:input_type -> coordinator.v1.RelayClientMessage
-	94,  // 121: coordinator.v1.CoordinatorService.GetJoinReadiness:input_type -> coordinator.v1.GetJoinReadinessRequest
-	97,  // 122: coordinator.v1.CoordinatorService.CreateInvite:input_type -> coordinator.v1.CreateInviteRequest
-	99,  // 123: coordinator.v1.CoordinatorService.ListInvites:input_type -> coordinator.v1.ListInvitesRequest
-	101, // 124: coordinator.v1.CoordinatorService.DeleteInvite:input_type -> coordinator.v1.DeleteInviteRequest
-	104, // 125: coordinator.v1.CoordinatorService.Enroll:input_type -> coordinator.v1.EnrollRequest
-	106, // 126: coordinator.v1.CoordinatorService.RenewCertificate:input_type -> coordinator.v1.RenewCertificateRequest
-	108, // 127: coordinator.v1.CoordinatorService.RemoveWorker:input_type -> coordinator.v1.RemoveWorkerRequest
-	110, // 128: coordinator.v1.CoordinatorService.FetchSkillFiles:input_type -> coordinator.v1.FetchSkillFilesRequest
-	114, // 129: coordinator.v1.CoordinatorService.ListMCPTools:input_type -> coordinator.v1.ListMCPToolsRequest
-	117, // 130: coordinator.v1.CoordinatorService.CallMCPTool:input_type -> coordinator.v1.CallMCPToolRequest
-	12,  // 131: coordinator.v1.CoordinatorService.Poll:output_type -> coordinator.v1.PollResponse
-	14,  // 132: coordinator.v1.CoordinatorService.Dispatch:output_type -> coordinator.v1.DispatchResponse
-	19,  // 133: coordinator.v1.CoordinatorService.GetWorkers:output_type -> coordinator.v1.GetWorkersResponse
-	22,  // 134: coordinator.v1.CoordinatorService.GetH2CCallers:output_type -> coordinator.v1.GetH2CCallersResponse
-	28,  // 135: coordinator.v1.CoordinatorService.Heartbeat:output_type -> coordinator.v1.HeartbeatResponse
-	30,  // 136: coordinator.v1.CoordinatorService.AckTaskClaim:output_type -> coordinator.v1.AckTaskClaimResponse
-	32,  // 137: coordinator.v1.CoordinatorService.ClaimAgentSessionCleanup:output_type -> coordinator.v1.ClaimAgentSessionCleanupResponse
-	34,  // 138: coordinator.v1.CoordinatorService.CompleteAgentSessionCleanup:output_type -> coordinator.v1.CompleteAgentSessionCleanupResponse
-	36,  // 139: coordinator.v1.CoordinatorService.RunHeartbeat:output_type -> coordinator.v1.RunHeartbeatResponse
-	41,  // 140: coordinator.v1.CoordinatorService.ReportStatus:output_type -> coordinator.v1.ReportStatusResponse
-	44,  // 141: coordinator.v1.CoordinatorService.StreamLogs:output_type -> coordinator.v1.StreamLogsResponse
-	46,  // 142: coordinator.v1.CoordinatorService.StreamArtifacts:output_type -> coordinator.v1.StreamArtifactsResponse
-	49,  // 143: coordinator.v1.CoordinatorService.PutWorkspaceBundle:output_type -> coordinator.v1.PutWorkspaceBundleResponse
-	51,  // 144: coordinator.v1.CoordinatorService.HasWorkspaceBundle:output_type -> coordinator.v1.HasWorkspaceBundleResponse
-	48,  // 145: coordinator.v1.CoordinatorService.GetWorkspaceBundle:output_type -> coordinator.v1.WorkspaceBundleChunk
-	54,  // 146: coordinator.v1.CoordinatorService.GetDAGRunStatus:output_type -> coordinator.v1.GetDAGRunStatusResponse
-	56,  // 147: coordinator.v1.CoordinatorService.RequestCancel:output_type -> coordinator.v1.RequestCancelResponse
-	61,  // 148: coordinator.v1.CoordinatorService.GetState:output_type -> coordinator.v1.GetStateResponse
-	63,  // 149: coordinator.v1.CoordinatorService.PutState:output_type -> coordinator.v1.PutStateResponse
-	65,  // 150: coordinator.v1.CoordinatorService.DeleteState:output_type -> coordinator.v1.DeleteStateResponse
-	67,  // 151: coordinator.v1.CoordinatorService.ListState:output_type -> coordinator.v1.ListStateResponse
-	69,  // 152: coordinator.v1.CoordinatorService.GetDAG:output_type -> coordinator.v1.GetDAGResponse
-	71,  // 153: coordinator.v1.CoordinatorService.ResolveSecretReference:output_type -> coordinator.v1.ResolveSecretReferenceResponse
-	75,  // 154: coordinator.v1.CoordinatorService.ResolveRuntimeProfile:output_type -> coordinator.v1.ResolveRuntimeProfileResponse
-	91,  // 155: coordinator.v1.CoordinatorService.ResolveNodes:output_type -> coordinator.v1.ResolveNodesResponse
-	77,  // 156: coordinator.v1.CoordinatorService.ResolveConnectionToken:output_type -> coordinator.v1.ResolveConnectionTokenResponse
-	84,  // 157: coordinator.v1.CoordinatorService.RelayModelRequest:output_type -> coordinator.v1.RelayServerMessage
-	95,  // 158: coordinator.v1.CoordinatorService.GetJoinReadiness:output_type -> coordinator.v1.GetJoinReadinessResponse
-	98,  // 159: coordinator.v1.CoordinatorService.CreateInvite:output_type -> coordinator.v1.CreateInviteResponse
-	100, // 160: coordinator.v1.CoordinatorService.ListInvites:output_type -> coordinator.v1.ListInvitesResponse
-	102, // 161: coordinator.v1.CoordinatorService.DeleteInvite:output_type -> coordinator.v1.DeleteInviteResponse
-	105, // 162: coordinator.v1.CoordinatorService.Enroll:output_type -> coordinator.v1.EnrollResponse
-	107, // 163: coordinator.v1.CoordinatorService.RenewCertificate:output_type -> coordinator.v1.RenewCertificateResponse
-	109, // 164: coordinator.v1.CoordinatorService.RemoveWorker:output_type -> coordinator.v1.RemoveWorkerResponse
-	111, // 165: coordinator.v1.CoordinatorService.FetchSkillFiles:output_type -> coordinator.v1.SkillFileChunk
-	115, // 166: coordinator.v1.CoordinatorService.ListMCPTools:output_type -> coordinator.v1.ListMCPToolsResponse
-	118, // 167: coordinator.v1.CoordinatorService.CallMCPTool:output_type -> coordinator.v1.CallMCPToolResponse
-	131, // [131:168] is the sub-list for method output_type
-	94,  // [94:131] is the sub-list for method input_type
-	94,  // [94:94] is the sub-list for extension type_name
-	94,  // [94:94] is the sub-list for extension extendee
-	0,   // [0:94] is the sub-list for field type_name
+	119, // 94: coordinator.v1.FetchConversationRequest.caller:type_name -> coordinator.v1.ConversationCaller
+	121, // 95: coordinator.v1.FetchConversationRequest.start:type_name -> coordinator.v1.ConversationTurnStart
+	125, // 96: coordinator.v1.ConversationChunk.file:type_name -> coordinator.v1.ConversationFileInfo
+	123, // 97: coordinator.v1.ConversationChunk.head:type_name -> coordinator.v1.ConversationHead
+	124, // 98: coordinator.v1.ConversationHead.active:type_name -> coordinator.v1.ConversationActiveTurn
+	125, // 99: coordinator.v1.ConversationHead.files:type_name -> coordinator.v1.ConversationFileInfo
+	119, // 100: coordinator.v1.KeepConversationTurnChunk.caller:type_name -> coordinator.v1.ConversationCaller
+	127, // 101: coordinator.v1.KeepConversationTurnChunk.files:type_name -> coordinator.v1.ConversationFileUpdate
+	123, // 102: coordinator.v1.KeepConversationTurnResponse.head:type_name -> coordinator.v1.ConversationHead
+	11,  // 103: coordinator.v1.CoordinatorService.Poll:input_type -> coordinator.v1.PollRequest
+	13,  // 104: coordinator.v1.CoordinatorService.Dispatch:input_type -> coordinator.v1.DispatchRequest
+	18,  // 105: coordinator.v1.CoordinatorService.GetWorkers:input_type -> coordinator.v1.GetWorkersRequest
+	21,  // 106: coordinator.v1.CoordinatorService.GetH2CCallers:input_type -> coordinator.v1.GetH2CCallersRequest
+	24,  // 107: coordinator.v1.CoordinatorService.Heartbeat:input_type -> coordinator.v1.HeartbeatRequest
+	29,  // 108: coordinator.v1.CoordinatorService.AckTaskClaim:input_type -> coordinator.v1.AckTaskClaimRequest
+	31,  // 109: coordinator.v1.CoordinatorService.ClaimAgentSessionCleanup:input_type -> coordinator.v1.ClaimAgentSessionCleanupRequest
+	33,  // 110: coordinator.v1.CoordinatorService.CompleteAgentSessionCleanup:input_type -> coordinator.v1.CompleteAgentSessionCleanupRequest
+	35,  // 111: coordinator.v1.CoordinatorService.RunHeartbeat:input_type -> coordinator.v1.RunHeartbeatRequest
+	40,  // 112: coordinator.v1.CoordinatorService.ReportStatus:input_type -> coordinator.v1.ReportStatusRequest
+	43,  // 113: coordinator.v1.CoordinatorService.StreamLogs:input_type -> coordinator.v1.LogChunk
+	45,  // 114: coordinator.v1.CoordinatorService.StreamArtifacts:input_type -> coordinator.v1.ArtifactChunk
+	48,  // 115: coordinator.v1.CoordinatorService.PutWorkspaceBundle:input_type -> coordinator.v1.WorkspaceBundleChunk
+	50,  // 116: coordinator.v1.CoordinatorService.HasWorkspaceBundle:input_type -> coordinator.v1.HasWorkspaceBundleRequest
+	52,  // 117: coordinator.v1.CoordinatorService.GetWorkspaceBundle:input_type -> coordinator.v1.GetWorkspaceBundleRequest
+	53,  // 118: coordinator.v1.CoordinatorService.GetDAGRunStatus:input_type -> coordinator.v1.GetDAGRunStatusRequest
+	55,  // 119: coordinator.v1.CoordinatorService.RequestCancel:input_type -> coordinator.v1.RequestCancelRequest
+	60,  // 120: coordinator.v1.CoordinatorService.GetState:input_type -> coordinator.v1.GetStateRequest
+	62,  // 121: coordinator.v1.CoordinatorService.PutState:input_type -> coordinator.v1.PutStateRequest
+	64,  // 122: coordinator.v1.CoordinatorService.DeleteState:input_type -> coordinator.v1.DeleteStateRequest
+	66,  // 123: coordinator.v1.CoordinatorService.ListState:input_type -> coordinator.v1.ListStateRequest
+	68,  // 124: coordinator.v1.CoordinatorService.GetDAG:input_type -> coordinator.v1.GetDAGRequest
+	70,  // 125: coordinator.v1.CoordinatorService.ResolveSecretReference:input_type -> coordinator.v1.ResolveSecretReferenceRequest
+	72,  // 126: coordinator.v1.CoordinatorService.ResolveRuntimeProfile:input_type -> coordinator.v1.ResolveRuntimeProfileRequest
+	90,  // 127: coordinator.v1.CoordinatorService.ResolveNodes:input_type -> coordinator.v1.ResolveNodesRequest
+	76,  // 128: coordinator.v1.CoordinatorService.ResolveConnectionToken:input_type -> coordinator.v1.ResolveConnectionTokenRequest
+	79,  // 129: coordinator.v1.CoordinatorService.RelayModelRequest:input_type -> coordinator.v1.RelayClientMessage
+	94,  // 130: coordinator.v1.CoordinatorService.GetJoinReadiness:input_type -> coordinator.v1.GetJoinReadinessRequest
+	97,  // 131: coordinator.v1.CoordinatorService.CreateInvite:input_type -> coordinator.v1.CreateInviteRequest
+	99,  // 132: coordinator.v1.CoordinatorService.ListInvites:input_type -> coordinator.v1.ListInvitesRequest
+	101, // 133: coordinator.v1.CoordinatorService.DeleteInvite:input_type -> coordinator.v1.DeleteInviteRequest
+	104, // 134: coordinator.v1.CoordinatorService.Enroll:input_type -> coordinator.v1.EnrollRequest
+	106, // 135: coordinator.v1.CoordinatorService.RenewCertificate:input_type -> coordinator.v1.RenewCertificateRequest
+	108, // 136: coordinator.v1.CoordinatorService.RemoveWorker:input_type -> coordinator.v1.RemoveWorkerRequest
+	110, // 137: coordinator.v1.CoordinatorService.FetchSkillFiles:input_type -> coordinator.v1.FetchSkillFilesRequest
+	114, // 138: coordinator.v1.CoordinatorService.ListMCPTools:input_type -> coordinator.v1.ListMCPToolsRequest
+	117, // 139: coordinator.v1.CoordinatorService.CallMCPTool:input_type -> coordinator.v1.CallMCPToolRequest
+	120, // 140: coordinator.v1.CoordinatorService.FetchConversation:input_type -> coordinator.v1.FetchConversationRequest
+	126, // 141: coordinator.v1.CoordinatorService.KeepConversationTurn:input_type -> coordinator.v1.KeepConversationTurnChunk
+	12,  // 142: coordinator.v1.CoordinatorService.Poll:output_type -> coordinator.v1.PollResponse
+	14,  // 143: coordinator.v1.CoordinatorService.Dispatch:output_type -> coordinator.v1.DispatchResponse
+	19,  // 144: coordinator.v1.CoordinatorService.GetWorkers:output_type -> coordinator.v1.GetWorkersResponse
+	22,  // 145: coordinator.v1.CoordinatorService.GetH2CCallers:output_type -> coordinator.v1.GetH2CCallersResponse
+	28,  // 146: coordinator.v1.CoordinatorService.Heartbeat:output_type -> coordinator.v1.HeartbeatResponse
+	30,  // 147: coordinator.v1.CoordinatorService.AckTaskClaim:output_type -> coordinator.v1.AckTaskClaimResponse
+	32,  // 148: coordinator.v1.CoordinatorService.ClaimAgentSessionCleanup:output_type -> coordinator.v1.ClaimAgentSessionCleanupResponse
+	34,  // 149: coordinator.v1.CoordinatorService.CompleteAgentSessionCleanup:output_type -> coordinator.v1.CompleteAgentSessionCleanupResponse
+	36,  // 150: coordinator.v1.CoordinatorService.RunHeartbeat:output_type -> coordinator.v1.RunHeartbeatResponse
+	41,  // 151: coordinator.v1.CoordinatorService.ReportStatus:output_type -> coordinator.v1.ReportStatusResponse
+	44,  // 152: coordinator.v1.CoordinatorService.StreamLogs:output_type -> coordinator.v1.StreamLogsResponse
+	46,  // 153: coordinator.v1.CoordinatorService.StreamArtifacts:output_type -> coordinator.v1.StreamArtifactsResponse
+	49,  // 154: coordinator.v1.CoordinatorService.PutWorkspaceBundle:output_type -> coordinator.v1.PutWorkspaceBundleResponse
+	51,  // 155: coordinator.v1.CoordinatorService.HasWorkspaceBundle:output_type -> coordinator.v1.HasWorkspaceBundleResponse
+	48,  // 156: coordinator.v1.CoordinatorService.GetWorkspaceBundle:output_type -> coordinator.v1.WorkspaceBundleChunk
+	54,  // 157: coordinator.v1.CoordinatorService.GetDAGRunStatus:output_type -> coordinator.v1.GetDAGRunStatusResponse
+	56,  // 158: coordinator.v1.CoordinatorService.RequestCancel:output_type -> coordinator.v1.RequestCancelResponse
+	61,  // 159: coordinator.v1.CoordinatorService.GetState:output_type -> coordinator.v1.GetStateResponse
+	63,  // 160: coordinator.v1.CoordinatorService.PutState:output_type -> coordinator.v1.PutStateResponse
+	65,  // 161: coordinator.v1.CoordinatorService.DeleteState:output_type -> coordinator.v1.DeleteStateResponse
+	67,  // 162: coordinator.v1.CoordinatorService.ListState:output_type -> coordinator.v1.ListStateResponse
+	69,  // 163: coordinator.v1.CoordinatorService.GetDAG:output_type -> coordinator.v1.GetDAGResponse
+	71,  // 164: coordinator.v1.CoordinatorService.ResolveSecretReference:output_type -> coordinator.v1.ResolveSecretReferenceResponse
+	75,  // 165: coordinator.v1.CoordinatorService.ResolveRuntimeProfile:output_type -> coordinator.v1.ResolveRuntimeProfileResponse
+	91,  // 166: coordinator.v1.CoordinatorService.ResolveNodes:output_type -> coordinator.v1.ResolveNodesResponse
+	77,  // 167: coordinator.v1.CoordinatorService.ResolveConnectionToken:output_type -> coordinator.v1.ResolveConnectionTokenResponse
+	84,  // 168: coordinator.v1.CoordinatorService.RelayModelRequest:output_type -> coordinator.v1.RelayServerMessage
+	95,  // 169: coordinator.v1.CoordinatorService.GetJoinReadiness:output_type -> coordinator.v1.GetJoinReadinessResponse
+	98,  // 170: coordinator.v1.CoordinatorService.CreateInvite:output_type -> coordinator.v1.CreateInviteResponse
+	100, // 171: coordinator.v1.CoordinatorService.ListInvites:output_type -> coordinator.v1.ListInvitesResponse
+	102, // 172: coordinator.v1.CoordinatorService.DeleteInvite:output_type -> coordinator.v1.DeleteInviteResponse
+	105, // 173: coordinator.v1.CoordinatorService.Enroll:output_type -> coordinator.v1.EnrollResponse
+	107, // 174: coordinator.v1.CoordinatorService.RenewCertificate:output_type -> coordinator.v1.RenewCertificateResponse
+	109, // 175: coordinator.v1.CoordinatorService.RemoveWorker:output_type -> coordinator.v1.RemoveWorkerResponse
+	111, // 176: coordinator.v1.CoordinatorService.FetchSkillFiles:output_type -> coordinator.v1.SkillFileChunk
+	115, // 177: coordinator.v1.CoordinatorService.ListMCPTools:output_type -> coordinator.v1.ListMCPToolsResponse
+	118, // 178: coordinator.v1.CoordinatorService.CallMCPTool:output_type -> coordinator.v1.CallMCPToolResponse
+	122, // 179: coordinator.v1.CoordinatorService.FetchConversation:output_type -> coordinator.v1.ConversationChunk
+	128, // 180: coordinator.v1.CoordinatorService.KeepConversationTurn:output_type -> coordinator.v1.KeepConversationTurnResponse
+	142, // [142:181] is the sub-list for method output_type
+	103, // [103:142] is the sub-list for method input_type
+	103, // [103:103] is the sub-list for extension type_name
+	103, // [103:103] is the sub-list for extension extendee
+	0,   // [0:103] is the sub-list for field type_name
 }
 
 func init() { file_proto_coordinator_v1_coordinator_proto_init() }
@@ -14584,7 +15733,7 @@ func file_proto_coordinator_v1_coordinator_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_coordinator_v1_coordinator_proto_rawDesc), len(file_proto_coordinator_v1_coordinator_proto_rawDesc)),
 			NumEnums:      11,
-			NumMessages:   112,
+			NumMessages:   122,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
