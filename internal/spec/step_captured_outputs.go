@@ -88,6 +88,7 @@ func capturedOutputsOf(step *ir.Step) capturedOutputContract {
 			return capturedOutputContract{dynamic: true}
 		}
 		decls := capturedNames(names)
+		// A single field with decode omitted or text publishes stdout as a string.
 		if cfg.Field != "" && len(decls) == 1 && (cfg.Decode == "" || cfg.Decode == ir.StepOutputDecodeText) {
 			decls[0].Type = ir.StepDeclaredOutputTypeString
 		}

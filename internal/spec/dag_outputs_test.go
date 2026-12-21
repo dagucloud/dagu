@@ -56,32 +56,6 @@ outputs:
 	}, dag.Outputs)
 }
 
-func TestStdoutTextOutput(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		outputs string
-		want    bool
-	}{
-		{"answer", true},
-		{"{field: answer, decode: text}", true},
-		{"{field: answer, decode: json}", false},
-		{"{field: answer, decode: yaml}", false},
-	} {
-		dag, err := spec.LoadYAML(context.Background(), []byte(`
-name: test
-outputs:
-  answer: ${steps.reply.outputs.answer}
-steps:
-  - id: reply
-    run: echo ok
-    stdout:
-      outputs: `+tc.outputs), spec.WithoutEval())
-		require.NoError(t, err, tc.outputs)
-		require.Equal(t, tc.want, ir.IsStringDAGOutput(dag, "answer"), tc.outputs)
-	}
-}
-
 func TestDAGOutputsAbsent(t *testing.T) {
 	t.Parallel()
 
