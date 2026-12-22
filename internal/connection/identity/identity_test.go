@@ -209,8 +209,8 @@ func TestChooseIssuer(t *testing.T) {
 		"ConfiguredURL":       {server: identity.Server{IssuerSetting: staticIssuer + "/", Licensed: licensed(true)}, want: staticIssuer},
 		"ConfiguredAsPinned":  {server: identity.Server{IssuerSetting: "cloud"}, pinned: cloudIssuer, want: cloudIssuer},
 		"ConfiguredElse":      {server: identity.Server{IssuerSetting: staticIssuer}, pinned: serverIssuer, err: identity.ErrIssuerMismatch, errMsg: serverIssuer},
-		"CloudWithoutLicense": {server: identity.Server{IssuerSetting: "cloud", Licensed: licensed(false)}, errMsg: "has no license"},
-		"ServerWithoutURL":    {server: identity.Server{IssuerSetting: "server"}, errMsg: "public_url is not set"},
+		"CloudWithoutLicense": {server: identity.Server{IssuerSetting: "cloud", Licensed: licensed(false)}, err: identity.ErrNoIssuer, errMsg: "has no license"},
+		"ServerWithoutURL":    {server: identity.Server{IssuerSetting: "server"}, err: identity.ErrNoIssuer, errMsg: "public_url is not set"},
 		// Clouds refuse an issuer without HTTPS, and every token shows its
 		// issuer.
 		"PublicURLWithoutTLS": {
@@ -223,7 +223,11 @@ func TestChooseIssuer(t *testing.T) {
 		},
 		"ConfiguredServerWithoutTLS": {
 			server: identity.Server{IssuerSetting: "server", PublicURL: "http://dagu.example.com"},
-			errMsg: "public_url must be an HTTPS URL",
+			err:    identity.ErrNoIssuer, errMsg: "public_url must be an HTTPS URL",
+		},
+		"PublicURLWithoutHost": {
+			server: identity.Server{PublicURL: "https://:8443", Licensed: licensed(false)},
+			err:    identity.ErrNoIssuer, errMsg: "public_url must be an HTTPS URL",
 		},
 		// A wrong issuer would stay pinned, so an unknown license is no
 		// missing license.
