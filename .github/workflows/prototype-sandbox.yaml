@@ -42,6 +42,7 @@ jobs:
           cd ../prototype/sandbox
           CGO_ENABLED=0 go build -ldflags='-s -w' -o "$BUILD/init" ./cmd/init
           go run ./cmd/initrd "$BUILD/init" "$BUILD/initrd"
+          CGO_ENABLED=0 go build -o "$BUILD/jail" ./cmd/jail
           go build -o "$BUILD/supervisor" ./cmd/supervisor
           go build -o "$BUILD/image" ./cmd/image
           for i in alpine:3.22 node:22; do "$BUILD/image" "$i" amd64 "$BUILD/cache" "$BUILD/$(echo $i | tr : -).ext4"; done
@@ -56,10 +57,10 @@ jobs:
       - name: AppArmor profile (Ubuntu 24.04, once)
         if: steps.plain.outcome == 'failure' && matrix.os == 'ubuntu-24.04'
         run: |
-          sudo tee /etc/apparmor.d/dagu-sandbox >/dev/null <<'P'
+          sudo tee /etc/apparmor.d/dagu-sandbox >/dev/null <<P
           abi <abi/4.0>,
           include <tunables/global>
-          profile dagu-sandbox /usr/bin/unshare flags=(unconfined) {
+          profile dagu-sandbox $BUILD/jail flags=(unconfined) {
             userns,
           }
           P
@@ -70,15 +71,17 @@ jobs:
           ./run-linux.sh "$BUILD/alpine-3.22.ext4" -timeout 30s -env PATH=/bin:/sbin -- uname -a
           ./run-linux.sh "$BUILD/node-22.ext4" -timeout 60s -env PATH=/usr/local/bin:/usr/bin:/bin:/sbin -env HOME=/root \
             -allow registry.npmjs.org -allow deb.debian.org:80 -allow localtest.me:8080 -in net.sh -- bash net.sh
+          truncate -s 20G "$BUILD/empty.ext4"; mkfs.ext4 -q -E lazy_itable_init=1,lazy_journal_init=1 "$BUILD/empty.ext4"; du -h "$BUILD/empty.ext4"
+          SCRATCH="$BUILD/empty.ext4" ./run-linux.sh "$BUILD/node-22.ext4" -timeout 60s -env PATH=/usr/bin:/bin -- df -h /
       - name: How Firecracker is confined
         run: |
           cd prototype/sandbox
           ./run-linux.sh "$BUILD/alpine-3.22.ext4" -timeout 40s -env PATH=/bin -- sleep 8 &
           sleep 5
-          p=$(pgrep -x fc || pgrep -f '^/fc')
+          p=$(pgrep -x fc)
           echo "pid $p, uid on the host: $(stat -c %u /proc/$p)"
           grep -E 'Seccomp:|NoNewPrivs|CapEff' /proc/$p/status
           for t in /proc/$p/task/*; do echo "$(cat $t/comm) $(grep Seccomp: $t/status)"; done
           for n in user mnt pid net ipc; do echo "$n: $(readlink /proc/$p/ns/$n) host $(readlink /proc/self/ns/$n)"; done
           sudo ls -l /proc/$p/root/ /proc/$p/root/dev
-          kill -9 $(pgrep -x supervisor); sleep 1; pgrep -f '^/fc' && echo "VM outlived the supervisor" || echo "VM ended with the supervisor"
+          kill -9 $(pgrep -x supervisor); sleep 1; pgrep -x fc && echo "VM outlived the supervisor" || echo "VM ended with the supervisor"
