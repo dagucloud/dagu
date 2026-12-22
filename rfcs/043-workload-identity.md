@@ -214,12 +214,12 @@ The issuer is in every trust policy, so Dagu picks it once and pins it.
 | Issuer | When | Who publishes the keys |
 | --- | --- | --- |
 | Dagu Cloud: `<license.cloud_url>/oidc/servers/<server-id>` | The server has a license | Dagu Cloud, from the server's uploads |
-| The server: `<public_url>/oidc` | No license, `public_url` set | The server, to verifiers that reach it |
+| The server: `<public_url>/oidc` | No license, an HTTPS `public_url` | The server, to verifiers that reach it |
 | A static copy, such as an S3 URL | Neither; set by `dagu identity export --issuer <url>` | The admin, who copies the exported files there |
 
 - **Default and pin.** `identity.issuer` may set `cloud`, `server`, or a
   URL. Without it, the first mint picks by the order above and writes the
-  issuer to `<data_dir>/identity/issuer`. Without a license or
+  issuer to `<data_dir>/identity/issuer`. Without a license or an HTTPS
   `public_url`, minting fails until the admin runs `dagu identity export
   --issuer <url>`, which pins that URL.
 - **Change.** Only `dagu identity issuer set <value>` changes a pinned
@@ -637,7 +637,7 @@ steps:
 
 | Situation | Behavior |
 | --- | --- |
-| No license, no `public_url`, nothing exported | The step fails before its command, naming `dagu identity export --issuer` |
+| No license, no HTTPS `public_url`, nothing exported | The step fails before its command, naming `dagu identity export --issuer` |
 | `identity.issuer` differs from the pinned issuer | Every mint fails, naming both; the server logs it at start |
 | Unknown connection, or one of another provider | The run fails admission, naming the connection |
 | `gcp` with a `sub` over 127 bytes | The run fails admission, naming the limit |

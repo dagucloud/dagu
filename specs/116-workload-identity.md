@@ -138,16 +138,16 @@ A server has one issuer, which every trust policy names.
 | --- | --- |
 | Dagu Cloud | `<license.cloud_url>/oidc/servers/<server-id>` |
 | The server | `<public_url>/oidc` |
-| A static copy of the documents | Any HTTPS URL without user, query, and fragment |
+| A static copy of the documents | Any other URL |
 
 - `identity.issuer` is `cloud`, `server`, or a URL. A trailing `/` of a URL
   is dropped.
 - The first mint chooses the issuer and pins it, in `identity/issuer` of the
   data directory. The first of these that applies wins:
-  1. `identity.issuer`. `cloud` needs a license, and `server` needs
-     `public_url`.
+  1. `identity.issuer`. `cloud` needs a license, and `server` needs a
+     `public_url` that gives an issuer.
   2. Dagu Cloud, when the server has a license.
-  3. The server, when `public_url` is set.
+  3. The server, when `public_url` gives an issuer.
 - When none applies, the mint fails and names
   `dagu identity export --issuer <url>`, which pins a URL.
 - When Dagu cannot tell whether the server has a license, the mint fails and

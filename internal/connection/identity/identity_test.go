@@ -53,7 +53,7 @@ func TestMint(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		store := &identitytest.KeyStore{}
-		minter := identity.NewMinter(store, identity.Server{ID: serverID, PublicURL: publicURL})
+		minter := identity.NewMinter(store, identity.Server{ID: serverID, PublicURL: publicURL, Licensed: licensed(false)})
 		time.Sleep(300 * time.Millisecond)
 		issuedAt := time.Now().Truncate(time.Second)
 
@@ -107,7 +107,7 @@ func TestMintWithoutStep(t *testing.T) {
 	store := &identitytest.KeyStore{}
 	req := stepRequest()
 	req.Namespace, req.Step, req.StepRetry, req.Scope = "", "", 0, identity.ScopeServer
-	token, err := identity.NewMinter(store, identity.Server{ID: serverID, PublicURL: publicURL}).Mint(t.Context(), req)
+	token, err := identity.NewMinter(store, identity.Server{ID: serverID, PublicURL: publicURL, Licensed: licensed(false)}).Mint(t.Context(), req)
 	require.NoError(t, err)
 	assert.Equal(t, "server:"+serverID, token.Subject)
 
@@ -123,7 +123,7 @@ func TestMintWithoutStep(t *testing.T) {
 // A request that gets no token leaves the server without keys and pin.
 func TestMintRefused(t *testing.T) {
 	t.Parallel()
-	server := identity.Server{ID: serverID, PublicURL: publicURL}
+	server := identity.Server{ID: serverID, PublicURL: publicURL, Licensed: licensed(false)}
 	for name, test := range map[string]struct {
 		change func(*identity.Server, *identity.MintRequest)
 		want   string
@@ -165,7 +165,7 @@ func TestMintPinsIssuer(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	store := &identitytest.KeyStore{}
-	server := identity.Server{ID: serverID, PublicURL: publicURL}
+	server := identity.Server{ID: serverID, PublicURL: publicURL, Licensed: licensed(false)}
 	issuer, err := identity.NewMinter(store, server).Issuer(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, serverIssuer, issuer)
@@ -180,7 +180,7 @@ func TestMintPinsIssuer(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, serverIssuer, token.Issuer)
 
-	server.Issuer = identity.IssuerCloud
+	server.IssuerSetting = identity.IssuerCloud
 	_, err = identity.NewMinter(store, server).Mint(ctx, stepRequest())
 	require.ErrorIs(t, err, identity.ErrIssuerMismatch)
 	assert.ErrorContains(t, err, serverIssuer)
@@ -202,21 +202,36 @@ func TestChooseIssuer(t *testing.T) {
 	}{
 		"License":             {server: identity.Server{Licensed: licensed(true), PublicURL: publicURL}, want: cloudIssuer},
 		"PublicURL":           {server: identity.Server{Licensed: licensed(false), PublicURL: publicURL}, want: serverIssuer},
-		"Nothing":             {err: identity.ErrNoIssuer, errMsg: "dagu identity export --issuer"},
+		"Nothing":             {server: identity.Server{Licensed: licensed(false)}, err: identity.ErrNoIssuer, errMsg: "dagu identity export --issuer"},
 		"Pinned":              {server: identity.Server{Licensed: licensed(true)}, pinned: staticIssuer, want: staticIssuer},
-		"ConfiguredCloud":     {server: identity.Server{Issuer: "cloud", Licensed: licensed(true)}, want: cloudIssuer},
-		"ConfiguredServer":    {server: identity.Server{Issuer: "server", Licensed: licensed(true), PublicURL: publicURL}, want: serverIssuer},
-		"ConfiguredURL":       {server: identity.Server{Issuer: staticIssuer + "/", Licensed: licensed(true)}, want: staticIssuer},
-		"ConfiguredAsPinned":  {server: identity.Server{Issuer: "cloud"}, pinned: cloudIssuer, want: cloudIssuer},
-		"ConfiguredElse":      {server: identity.Server{Issuer: staticIssuer}, pinned: serverIssuer, err: identity.ErrIssuerMismatch, errMsg: serverIssuer},
-		"CloudWithoutLicense": {server: identity.Server{Issuer: "cloud"}, errMsg: "has no license"},
-		"ServerWithoutURL":    {server: identity.Server{Issuer: "server"}, errMsg: "needs public_url"},
+		"ConfiguredCloud":     {server: identity.Server{IssuerSetting: "cloud", Licensed: licensed(true)}, want: cloudIssuer},
+		"ConfiguredServer":    {server: identity.Server{IssuerSetting: "server", Licensed: licensed(true), PublicURL: publicURL}, want: serverIssuer},
+		"ConfiguredURL":       {server: identity.Server{IssuerSetting: staticIssuer + "/", Licensed: licensed(true)}, want: staticIssuer},
+		"ConfiguredAsPinned":  {server: identity.Server{IssuerSetting: "cloud"}, pinned: cloudIssuer, want: cloudIssuer},
+		"ConfiguredElse":      {server: identity.Server{IssuerSetting: staticIssuer}, pinned: serverIssuer, err: identity.ErrIssuerMismatch, errMsg: serverIssuer},
+		"CloudWithoutLicense": {server: identity.Server{IssuerSetting: "cloud", Licensed: licensed(false)}, errMsg: "has no license"},
+		"ServerWithoutURL":    {server: identity.Server{IssuerSetting: "server"}, errMsg: "public_url is not set"},
+		// Clouds refuse an issuer without HTTPS, and every token shows its
+		// issuer.
+		"PublicURLWithoutTLS": {
+			server: identity.Server{PublicURL: "http://dagu.example.com", Licensed: licensed(false)},
+			err:    identity.ErrNoIssuer, errMsg: "public_url must be an HTTPS URL",
+		},
+		"PublicURLWithPassword": {
+			server: identity.Server{PublicURL: "https://admin:s3cret@dagu.example.com", Licensed: licensed(false)},
+			err:    identity.ErrNoIssuer, errMsg: "public_url must be an HTTPS URL",
+		},
+		"ConfiguredServerWithoutTLS": {
+			server: identity.Server{IssuerSetting: "server", PublicURL: "http://dagu.example.com"},
+			errMsg: "public_url must be an HTTPS URL",
+		},
 		// A wrong issuer would stay pinned, so an unknown license is no
 		// missing license.
 		"UnknownLicense": {
 			server: identity.Server{PublicURL: publicURL, Licensed: func(context.Context) (bool, error) { return false, unknown }},
 			err:    unknown,
 		},
+		"MissingLicenseCheck": {server: identity.Server{PublicURL: publicURL}, errMsg: "whether the server has a license"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -234,6 +249,9 @@ func TestChooseIssuer(t *testing.T) {
 				require.ErrorContains(t, err, test.errMsg)
 			}
 			assert.Equal(t, test.want, issuer)
+			if err != nil {
+				assert.NotContains(t, err.Error(), "s3cret")
+			}
 		})
 	}
 }
