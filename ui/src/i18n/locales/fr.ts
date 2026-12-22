@@ -1979,6 +1979,8 @@ export const baseFrench = {
   'Retry loading more': 'Réessayer de charger la suite',
   'Retry queue': 'Réessayer la mise en file d’attente',
   'Retry request accepted': 'Demande de nouvelle tentative acceptée',
+  'Keep running': 'Poursuivent leur exécution',
+  'Recheck dependencies': 'Revérifier les dépendances',
   'Retry scope': 'Portée de la nouvelle tentative',
   'Retry selected': 'Réessayer la sélection',
   'Retry step': 'Réessayer l’étape',

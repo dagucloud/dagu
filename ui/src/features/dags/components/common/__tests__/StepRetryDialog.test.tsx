@@ -6,7 +6,7 @@ import userEvent from '@/test/userEvent';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { components } from '@/api/v1/schema';
-import { Status, StatusLabel } from '@/api/v1/schema';
+import { NodeStatus, Status, StatusLabel } from '@/api/v1/schema';
 import { ToastProvider } from '@/components/ui/simple-toast';
 import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
 import { DAGContext } from '../../../contexts/DAGContext';
@@ -33,7 +33,12 @@ const rootRun = {
   startedAt: '',
   finishedAt: '',
   autoRetryCount: 0,
-} as DAGRunDetails;
+  nodes: [],
+  artifactsAvailable: false,
+  rootDAGRunName: 'example',
+  rootDAGRunId: 'run-1',
+  log: '',
+} satisfies DAGRunDetails;
 
 const childRun = {
   ...rootRun,
@@ -101,7 +106,19 @@ describe('StepRetryDialog', () => {
   });
 
   it('pins Retry to the failure even if the attempt changes or ends', async () => {
-    const live = { ...rootRun, status: Status.Running, attemptId: 'a' };
+    const live = {
+      ...rootRun,
+      status: Status.Running,
+      attemptId: 'a',
+      nodes: [
+        { step: { name: 'ship', inferredDepends: ['test', 'lint'] } },
+        { step: { name: 'test', depends: ['build'] } },
+        { step: { name: 'lint', depends: ['build'] } },
+        { step: { name: 'build' }, status: NodeStatus.Failed },
+        { step: { name: 'watch' }, status: NodeStatus.Running },
+        { step: { name: 'unrelated', depends: ['watch'] } },
+      ] as DAGRunDetails['nodes'],
+    };
     const dialog = (dagRun: DAGRunDetails, failureId?: string) => (
       <ToastProvider>
         <RemoteNodeProvider remoteNode="node-a">
@@ -123,8 +140,12 @@ describe('StepRetryDialog', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent(
       'External side effects'
     );
+    expect(screen.getByText('test, lint, ship')).toBeVisible();
+    expect(screen.getByText('watch')).toBeVisible();
+    expect(screen.queryByText(/unrelated/)).toBeNull();
     rerender(dialog({ ...live, attemptId: 'b' }, 'one'));
     expect(retry).toBeDisabled();
+    expect(screen.queryByText('test, lint, ship')).toBeNull();
     rerender(dialog(live, 'two'));
     expect(retry).toBeDisabled();
     rerender(dialog({ ...live, status: Status.Failed }));

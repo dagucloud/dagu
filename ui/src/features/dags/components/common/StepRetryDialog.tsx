@@ -18,7 +18,7 @@ import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { I18nText } from '@/i18n/I18nText';
 import { Play, X } from 'lucide-react';
 import { useContext, useRef, useState } from 'react';
-import { components, Status } from '../../../../api/v1/schema';
+import { components, NodeStatus, Status } from '../../../../api/v1/schema';
 import { DAGContext } from '../../contexts/DAGContext';
 
 type Props = {
@@ -33,6 +33,62 @@ type Props = {
   /** Called after the retry starts. Without it, the DAG context refreshes. */
   onRetried?: () => void;
 };
+
+// The running attempt owns the graph, including edges inferred from outputs.
+// The owner still checks eligibility when the operator confirms.
+function LiveRetryScope({
+  nodes,
+  stepName,
+}: {
+  nodes: Props['dagRun']['nodes'];
+  stepName: string;
+}) {
+  const children = new Map<string, string[]>();
+  const running: string[] = [];
+  for (const { step, status } of nodes) {
+    if (status === NodeStatus.Running) running.push(step.name);
+    for (const parent of [
+      ...(step.depends ?? []),
+      ...(step.inferredDepends ?? []),
+    ]) {
+      const list = children.get(parent);
+      if (list) list.push(step.name);
+      else children.set(parent, [step.name]);
+    }
+  }
+  const recheck = new Set([stepName]);
+  for (const parent of recheck) {
+    for (const child of children.get(parent) ?? []) recheck.add(child);
+  }
+  recheck.delete(stepName);
+
+  return (
+    <dl className="max-h-[30vh] space-y-2 overflow-y-auto break-words">
+      <div>
+        <dt className="text-xs text-muted-foreground">
+          <I18nText text="Retry step" />
+        </dt>
+        <dd className="font-mono">{stepName}</dd>
+      </div>
+      {recheck.size > 0 && (
+        <div>
+          <dt className="text-xs text-muted-foreground">
+            <I18nText text="Recheck dependencies" />
+          </dt>
+          <dd className="font-mono">{[...recheck].join(', ')}</dd>
+        </div>
+      )}
+      {running.length > 0 && (
+        <div>
+          <dt className="text-xs text-muted-foreground">
+            <I18nText text="Keep running" />
+          </dt>
+          <dd className="font-mono">{running.join(', ')}</dd>
+        </div>
+      )}
+    </dl>
+  );
+}
 
 /**
  * Asks to retry one step, with the retry scope and the precondition bypass.
@@ -191,12 +247,17 @@ export function StepRetryDialog({
           </DialogTitle>
         </DialogHeader>
         <div className="py-2 text-sm space-y-3">
-          <p>
-            <I18nTemplate
-              text="This will re-execute {step}. Are you sure?"
-              values={{ step: <b>{target.stepName}</b> }}
-            />
-          </p>
+          {open && target.running && !stale && (
+            <LiveRetryScope nodes={dagRun.nodes} stepName={target.stepName} />
+          )}
+          {!target.running && (
+            <p>
+              <I18nTemplate
+                text="This will re-execute {step}. Are you sure?"
+                values={{ step: <b>{target.stepName}</b> }}
+              />
+            </p>
+          )}
           <p className="text-xs text-muted-foreground">
             <I18nTemplate
               text="Retries with the definition of run {id}"

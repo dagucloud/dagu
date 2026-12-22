@@ -1877,6 +1877,8 @@ export const baseChinese = {
   'Retry loading more': '重试加载更多',
   'Retry queue': '重试队列',
   'Retry request accepted': '已接受重试请求',
+  'Keep running': '继续运行',
+  'Recheck dependencies': '重新检查依赖',
   'Retry scope': '重试范围',
   'Retry selected': '重试所选',
   'Retry step': '重试步骤',

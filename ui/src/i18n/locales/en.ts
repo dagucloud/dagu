@@ -1926,6 +1926,8 @@ export const baseEnglish = {
   'Retry loading more': 'Retry loading more',
   'Retry queue': 'Retry queue',
   'Retry request accepted': 'Retry request accepted',
+  'Keep running': 'Keep running',
+  'Recheck dependencies': 'Recheck dependencies',
   'Retry scope': 'Retry scope',
   'Retry selected': 'Retry selected',
   'Retry step': 'Retry step',
