@@ -15,6 +15,7 @@ import (
 	"strings"
 	gotemplate "text/template"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/templatefuncs"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -557,7 +558,7 @@ func suggestInputKey(err error, schema *jsonschema.Schema, input map[string]any)
 	}
 	known := sortedKeys(schema.Properties)
 	for _, key := range sortedKeys(input) {
-		if !slices.Contains(known, key) && closestKey(key, known) != "" {
+		if !slices.Contains(known, key) && stringutil.Closest(key, known) != "" {
 			return suggest(err, key, known)
 		}
 	}

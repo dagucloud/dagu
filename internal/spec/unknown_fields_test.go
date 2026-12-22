@@ -8,7 +8,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -285,21 +284,4 @@ func TestMistypedNameErrors(t *testing.T) {
 			assert.Equal(t, []string{tc.want}, loadErrors(t, "type: graph\n"+tc.yaml))
 		})
 	}
-}
-
-// A suggestion is the closest known key within two edits and a third of
-// the length of the key, the first in lexicographic order on a tie.
-func TestClosestKey(t *testing.T) {
-	t.Parallel()
-
-	known := []string{"depends", "deps", "description", "dir_name"}
-	assert.Equal(t, "depends", closestKey("depnds", known))
-	assert.Equal(t, "depends", closestKey("dpeends", known), "an adjacent transposition is one edit")
-	assert.Equal(t, "deps", closestKey("dep", known), "one edit is a third of three letters")
-	assert.Empty(t, closestKey("de", known), "two edits are more than a third of two letters")
-	assert.Empty(t, closestKey("zzzzzz", known))
-	long := strings.Repeat("a", maxSuggestLen)
-	assert.Equal(t, long+"b", closestKey(long, []string{long + "b"}))
-	assert.Empty(t, closestKey(long+"b", []string{long}), "a longer name gets no suggestion")
-	assert.Equal(t, "ab", closestKey("abc", []string{"ac", "ab"}), "a tie goes to the first key in order")
 }

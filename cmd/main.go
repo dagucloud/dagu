@@ -92,6 +92,7 @@ func init() {
 	rootCmd.AddCommand(cmd.Computer())
 	rootCmd.AddCommand(cmd.Xlsx())
 	rootCmd.AddCommand(cmd.EgressProxy())
+	cmd.AddUsageHints(rootCmd)
 
 	config.Version = version
 }

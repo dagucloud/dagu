@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -413,7 +414,7 @@ func unknownStepRef(field, ref string, steps []ir.Step, fits func(name string) b
 	var known []string
 	for i := range steps {
 		names := slices.Compact([]string{steps[i].Name, steps[i].ID})
-		if closestKey(ref, names) != "" && fits(steps[i].Name) {
+		if stringutil.Closest(ref, names) != "" && fits(steps[i].Name) {
 			known = append(known, names...)
 		}
 	}

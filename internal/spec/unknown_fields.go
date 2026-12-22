@@ -9,8 +9,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/go-viper/mapstructure/v2"
 )
@@ -176,7 +176,7 @@ func keyHint(key string, known []string) string {
 // nameHint returns the sentence that suggests the known name that name may
 // mean, or "" when none is close or name is known itself.
 func nameHint(name string, known []string) string {
-	if match := closestKey(name, known); match != "" && match != name {
+	if match := stringutil.Closest(name, known); match != "" && match != name {
 		return fmt.Sprintf("Did you mean %q?", match)
 	}
 	return ""
@@ -271,66 +271,11 @@ func locateWithKey(err error, location string, raw map[string]any) error {
 	}
 	with, _ := raw["with"].(map[string]any)
 	for _, key := range sortedKeys(with) {
-		if !slices.Contains(keyErr.known, key) && closestKey(key, keyErr.known) != "" {
+		if !slices.Contains(keyErr.known, key) && stringutil.Closest(key, keyErr.known) != "" {
 			return unknownStepKey(within(location)("with"), "with."+key, key, raw, keyErr.known)
 		}
 	}
 	return err
-}
-
-// maxSuggestLen is the longest name that gets a suggestion, in bytes. It
-// bounds the work of closestKey, whose names come from the DAG.
-const maxSuggestLen = 255
-
-// closestKey returns the known key that key may mean: the one at the least
-// Damerau-Levenshtein distance, at most 2 and at most a third of the length
-// of key, and the first in lexicographic order on a tie. It returns "" when
-// no key is that close, or key is longer than maxSuggestLen.
-func closestKey(key string, known []string) string {
-	if len(key) > maxSuggestLen {
-		return ""
-	}
-	best, bestDistance := "", 3
-	length := utf8.RuneCountInString(key)
-	for _, candidate := range slices.Sorted(slices.Values(known)) {
-		// The distance is at least the difference of the lengths.
-		if diff := utf8.RuneCountInString(candidate) - length; diff >= bestDistance || -diff >= bestDistance {
-			continue
-		}
-		d := editDistance(key, candidate)
-		if d < bestDistance && d*3 <= len(key) {
-			best, bestDistance = candidate, d
-		}
-	}
-	return best
-}
-
-// editDistance returns the Damerau-Levenshtein distance between a and b,
-// counting an adjacent transposition as one edit (the optimal string
-// alignment distance).
-func editDistance(a, b string) int {
-	ra, rb := []rune(a), []rune(b)
-	d := make([][]int, len(ra)+1)
-	for i := range d {
-		d[i] = make([]int, len(rb)+1)
-		d[i][0] = i
-	}
-	for j := range d[0] {
-		d[0][j] = j
-	}
-	for i := 1; i <= len(ra); i++ {
-		for j := 1; j <= len(rb); j++ {
-			cost := 1
-			if ra[i-1] == rb[j-1] {
-				cost = 0
-			}
-			d[i][j] = min(d[i-1][j]+1, d[i][j-1]+1, d[i-1][j-1]+cost)
-			if i > 1 && j > 1 && ra[i-1] == rb[j-2] && ra[i-2] == rb[j-1] {
-				d[i][j] = min(d[i][j], d[i-2][j-2]+1)
-			}
-		}
-	}
-	return d[len(ra)][len(rb)]
 }
 
 // stepLocation names a step in an error: by its id, else its name, else
