@@ -178,8 +178,8 @@ func (t IdentityTarget) defaultAudience() string {
 
 // Validate reports whether t is complete: it has the settings of its
 // provider and of no other, each of them well-formed and literal, and an
-// audience when the provider has no default. An error names the setting as
-// the key identity spells it, such as role_arn.
+// audience when the provider has no default. A setting that is missing or
+// malformed fails with an *IdentitySettingError.
 func (t IdentityTarget) Validate() error {
 	if err := t.validateProvider(); err != nil {
 		return err
@@ -192,10 +192,21 @@ func (t IdentityTarget) Validate() error {
 	switch t.Scope {
 	case "", IdentityScopeServer, IdentityScopeNamespace, IdentityScopeDAG:
 	default:
-		return fmt.Errorf("scope %q must be %s, %s, or %s", t.Scope, IdentityScopeDAG, IdentityScopeNamespace, IdentityScopeServer)
+		return &IdentitySettingError{"scope", fmt.Sprintf("%q must be %s, %s, or %s", t.Scope, IdentityScopeDAG, IdentityScopeNamespace, IdentityScopeServer)}
 	}
 	return nil
 }
+
+// IdentitySettingError says what is wrong with one setting of an
+// IdentityTarget.
+type IdentitySettingError struct {
+	// Setting is the setting as the key identity spells it, such as role_arn.
+	Setting string
+	// Problem follows the setting's name in the error's text.
+	Problem string
+}
+
+func (e *IdentitySettingError) Error() string { return e.Setting + " " + e.Problem }
 
 // validateProvider reports whether t names a known provider and holds the
 // settings of that provider alone.
@@ -276,18 +287,18 @@ func (t IdentityTarget) settings() []identitySetting {
 func (s identitySetting) validate() error {
 	switch {
 	case s.value == "" && s.required:
-		return fmt.Errorf("%s is required", s.name)
+		return &IdentitySettingError{s.name, "is required"}
 	case s.value == "":
 		return nil
 	case cmnvalue.HasAnyReference(s.value):
-		return fmt.Errorf("%s must be a literal value, not a reference", s.name)
+		return &IdentitySettingError{s.name, "must be a literal value, not a reference"}
 	case strings.TrimSpace(s.value) != s.value, strings.ContainsFunc(s.value, unicode.IsControl):
-		return fmt.Errorf("%s must not start or end with a space or hold a control character", s.name)
+		return &IdentitySettingError{s.name, "must not start or end with a space or hold a control character"}
 	case s.check == nil:
 		return nil
 	}
 	if err := s.check(s.value); err != nil {
-		return fmt.Errorf("%s %w", s.name, err)
+		return &IdentitySettingError{s.name, err.Error()}
 	}
 	return nil
 }

@@ -116,16 +116,29 @@ export function connectionFieldUse(
   return MODEL_MARKERS.some((key) => properties[key]) ? 'model' : 'token';
 }
 
+// The providers of identity connections, which hold no token.
+const IDENTITY_PROVIDERS: ReadonlySet<ConnectionProviderName> = new Set([
+  ConnectionProviderName.aws,
+  ConnectionProviderName.gcp,
+  ConnectionProviderName.azure,
+  ConnectionProviderName.vault,
+  ConnectionProviderName.oidc,
+]);
+
 /**
  * Whether a field of use can name a connection of provider, as the server
  * admits it. A model connection holds a model key, which only model steps
  * use, and a model step takes no token. An mcp connection's token is
- * issued for its MCP server alone, so only mcp.call takes it.
+ * issued for its MCP server alone, so only mcp.call takes it. An identity
+ * connection serves only the key `identity`, which is no such field.
  */
 export function connectionFits(
   use: ConnectionUse,
   provider: ConnectionProviderName
 ): boolean {
+  if (IDENTITY_PROVIDERS.has(provider)) {
+    return false;
+  }
   switch (use) {
     case 'model':
       return provider === ConnectionProviderName.model;
