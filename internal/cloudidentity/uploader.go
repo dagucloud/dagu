@@ -61,7 +61,7 @@ type Cloud interface {
 	PublishIdentityKeys(ctx context.Context, keys identity.JWKS) (cloudconn.IdentityIssuer, error)
 }
 
-// StateStore keeps one record across restarts.
+// StateStore keeps one record, which the processes of a server share.
 type StateStore interface {
 	Load(ctx context.Context) (data []byte, found bool, err error)
 	Save(ctx context.Context, data []byte) error
@@ -106,7 +106,7 @@ type finalError struct{ message string }
 
 func (e *finalError) Error() string { return e.message }
 
-// New returns an Uploader. It uploads nothing until Run is called.
+// New returns an Uploader. It sends nothing until Run or Upload is called.
 func New(cfg Config) *Uploader {
 	return &Uploader{cfg: cfg, changed: make(chan struct{}, 1)}
 }
@@ -154,6 +154,13 @@ func (u *Uploader) Run(ctx context.Context) {
 		case <-wake:
 		}
 	}
+}
+
+// Upload sends the keys once, unless Dagu Cloud has them or is not the server's
+// issuer. It is for a command, which does not run long enough for Run.
+func (u *Uploader) Upload(ctx context.Context) error {
+	_, err := u.sync(ctx)
+	return err
 }
 
 // Status returns how the server's keys stand at Dagu Cloud. When it finds keys

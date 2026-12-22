@@ -100,14 +100,16 @@ func newServer(t *testing.T) *server {
 	return s
 }
 
+func (s *server) config() cloudidentity.Config {
+	return cloudidentity.Config{Keys: s.keys, Issuer: issuer, Cloud: s.cloud, State: s.state, Audit: s.audit}
+}
+
 // start runs an uploader, as a start of the server does, and waits until it
 // has nothing left to do for now.
 func (s *server) start() (uploader *cloudidentity.Uploader, stop func()) {
 	ctx, cancel := context.WithCancel(logger.WithLogger(s.t.Context(),
 		logger.NewLogger(logger.WithQuiet(), logger.WithFormat("text"), logger.WithWriter(s.log))))
-	uploader = cloudidentity.New(cloudidentity.Config{
-		Keys: s.keys, Issuer: issuer, Cloud: s.cloud, State: s.state, Audit: s.audit,
-	})
+	uploader = cloudidentity.New(s.config())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -212,6 +214,27 @@ func TestStatusFindsNewKeys(t *testing.T) {
 		require.Len(t, s.cloud.uploads, 1)
 		assert.Equal(t, []string{keys[0].ID}, s.cloud.uploads[0].keys)
 		assert.False(t, uploader.Status(t.Context()).AcknowledgedAt.IsZero())
+	})
+}
+
+// A command that makes Dagu Cloud the issuer sends the keys itself. The server
+// then has nothing left to send.
+func TestUploadOnce(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := newServer(t)
+		command := cloudidentity.New(s.config())
+		require.NoError(t, command.Upload(t.Context()))
+		require.NoError(t, command.Upload(t.Context()))
+		_, stop := s.start()
+		stop()
+		assert.Len(t, s.cloud.uploads, 1)
+
+		s.rotate(addNext)
+		s.cloud.answer = func(identity.JWKS) (cloudconn.IdentityIssuer, error) {
+			return cloudconn.IdentityIssuer{}, errors.New("cloud is down")
+		}
+		require.ErrorContains(t, command.Upload(t.Context()), "cloud is down")
 	})
 }
 
