@@ -50,10 +50,12 @@ func addUsageLines(command *cobra.Command) {
 }
 
 // withUsageLine returns err, an error about the arguments of command, followed
-// by the command's usage line, or nil when err is nil.
+// by the command's usage line, or nil when err is nil. The line stands in for
+// the usage text that cobra prints after an error.
 func withUsageLine(command *cobra.Command, err error) error {
 	if err == nil {
 		return nil
 	}
+	command.SilenceUsage = true
 	return fmt.Errorf("%w\nUsage: %s", err, command.UseLine())
 }

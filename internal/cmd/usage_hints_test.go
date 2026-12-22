@@ -22,7 +22,7 @@ func runWithHints(t *testing.T, args ...string) (string, error) {
 	root.AddCommand(
 		cmd.Start(), cmd.Enqueue(), cmd.Dequeue(), cmd.Stop(), cmd.Restart(), cmd.Retry(), cmd.Dry(),
 		cmd.Test(), cmd.Validate(), cmd.Status(), cmd.Ls(), cmd.Rm(), cmd.Ps(), cmd.Cleanup(),
-		cmd.Example(), cmd.Chat(),
+		cmd.Example(), cmd.Chat(), cmd.Schema(),
 	)
 	cmd.AddUsageHints(root)
 	var stdout, stderr bytes.Buffer
@@ -64,8 +64,9 @@ func TestUnknownCommandSuggestions(t *testing.T) {
 	}
 }
 
-// An error about the arguments of a command ends with its usage line, for a
-// subcommand too, and keeps the exit status the command chose.
+// An error about the arguments of a command ends with its usage line and no
+// other usage text, for a subcommand too, and keeps the exit status the command
+// chose.
 func TestArgumentErrorUsageLine(t *testing.T) {
 	t.Parallel()
 
@@ -78,6 +79,8 @@ func TestArgumentErrorUsageLine(t *testing.T) {
 		{[]string{"chat", "send"}, "accepts 2 arg(s), received 0\nUsage: dagu chat send [flags] <DAG name or file> <message>"},
 		{[]string{"ps", "extra"}, "unknown command \"extra\" for \"dagu ps\"\nUsage: dagu ps [flags]"},
 		{[]string{"validate"}, "requires at least 1 arg(s), only received 0\nUsage: dagu validate [flags] <DAG file, DAG name, or directory>..."},
+		{[]string{"example", "a", "b"}, "accepts at most 1 arg(s), received 2\nUsage: dagu example [number|name] [flags]"},
+		{[]string{"schema"}, "accepts between 1 and 2 arg(s), received 0\nUsage: dagu schema <dag|config|calendar|test> [path] [flags]"},
 	} {
 		stderr, err := runWithHints(t, tc.args...)
 		require.EqualError(t, err, tc.want, tc.args)
