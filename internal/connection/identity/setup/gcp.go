@@ -79,9 +79,6 @@ func newGCPData(trust Trust, target GCPTarget, jwks []byte) (*gcpData, error) {
 	if err := trust.validate(); err != nil {
 		return nil, err
 	}
-	if err := trust.requireHTTPS("Google Cloud"); err != nil {
-		return nil, err
-	}
 	if n := len(trust.Subject); n > maxGoogleSubjectBytes {
 		return nil, fmt.Errorf("sub %q has %d bytes, and Google Cloud accepts at most %d",
 			trust.Subject, n, maxGoogleSubjectBytes)

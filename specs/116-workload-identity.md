@@ -93,9 +93,8 @@ command, an expression, or a claim.
 
 The setup fails, and writes no document, when:
 
-- the issuer is not an `http` or `https` URL, or has user information, a
-  query, a fragment, or a trailing `/`
-- the issuer is `http`, for a provider other than Vault
+- the issuer is not an `https` URL, or has user information, a query, a
+  fragment, or a trailing `/`
 - the issuer has a port, for AWS, which registers none
 - the `sub` is not one that Dagu signs
 - the `sub` has more than 127 bytes, for Google Cloud

@@ -11,7 +11,7 @@ resource "vault_jwt_auth_backend" "dagu" {
   namespace          = "admin/plant"
   path               = "dagu/osaka"
   type               = "jwt"
-  bound_issuer       = "http://dagu.plant.internal:8080/oidc"
+  bound_issuer       = "https://dagu.osaka.example.com:8443/oidc"
   jwt_supported_algs = ["RS256"]
   jwt_validation_pubkeys = [
     "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAs65LLk4fVkBgtNC8AKFC\njxL/nywPd5W9rHGypKSxQaDFPbW9/Zmv1dt8Fu5iSRcJYBS2RWB2+oGZ8bVOi4fR\ng/bLhF6UJn68zzwDo+rsOiQjjbAeXrMzhAU7q4M7/DWdolFb9gm6pNGrpdbP/839\nbLX9r54RPM+P75OhBST+Z/fNZeq94ipZw8W4Fp3ULw/gZBftuf9ux8SMjH8YqZ8G\nB2MxrIqLmuS6x7P9XQ/GJjdUQZSK3lLt9+EsPR6elpn0LLqER5QJTMeloYuxrTUI\nrqgojEVWaNW1o4E+H/X77k+8RYgA6o18oaEAQ2AOC7CZjvx7SmAT1tj0DLSDg6V/\nsQIDAQAB\n-----END PUBLIC KEY-----",
@@ -27,7 +27,7 @@ resource "vault_jwt_auth_backend_role" "dagu" {
   bound_audiences = ["vault"]
   bound_subject   = "server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:namespace:ops:dag:etl/nightly-backup"
   bound_claims = {
-    iss = "http://dagu.plant.internal:8080/oidc"
+    iss = "https://dagu.osaka.example.com:8443/oidc"
   }
   user_claim = "sub"
 }

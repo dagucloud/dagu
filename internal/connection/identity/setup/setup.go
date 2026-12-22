@@ -13,7 +13,6 @@ package setup
 import (
 	"fmt"
 	"regexp"
-	"strings"
 )
 
 // TrustBoundary states what a trust on a sub is worth while steps run where
@@ -53,11 +52,12 @@ type Setup struct {
 	CLI string
 }
 
+// urlAfterScheme leaves out what an iss or an address never holds: user info,
+// a query, a fragment, and a trailing slash.
+const urlAfterScheme = `://(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]+)?(?:/[A-Za-z0-9._~%-]+)*$`
+
 var (
-	// urlPattern leaves out what an iss or an address never holds: user
-	// info, a query, a fragment, and a trailing slash.
-	urlPattern = regexp.MustCompile(
-		`^https?://(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]+)?(?:/[A-Za-z0-9._~%-]+)*$`)
+	issuerPattern = regexp.MustCompile(`^https` + urlAfterScheme)
 	// subjectPattern captures the subject's server part.
 	subjectPattern = regexp.MustCompile(
 		`^(server:[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})` +
@@ -69,8 +69,8 @@ var (
 )
 
 func (t Trust) validate() error {
-	if err := checkSetting("issuer", t.Issuer, urlPattern,
-		"an http or https URL whose path holds only letters, digits, and ._~%-, without a trailing slash"); err != nil {
+	if err := checkSetting("issuer", t.Issuer, issuerPattern,
+		"an https URL whose path holds only letters, digits, and ._~%-, without a trailing slash"); err != nil {
 		return err
 	}
 	if err := checkSetting("sub", t.Subject, subjectPattern,
@@ -79,14 +79,6 @@ func (t Trust) validate() error {
 	}
 	return checkSetting("audience", t.Audience, audiencePattern,
 		"letters, digits, and any of ._~:/@+-, starting with a letter or digit")
-}
-
-// requireHTTPS refuses an issuer that cloud does not register.
-func (t Trust) requireHTTPS(cloud string) error {
-	if !strings.HasPrefix(t.Issuer, "https://") {
-		return fmt.Errorf("issuer %q: %s accepts only an https issuer", t.Issuer, cloud)
-	}
-	return nil
 }
 
 // serverSubject returns the server:<id> that every subject of the server

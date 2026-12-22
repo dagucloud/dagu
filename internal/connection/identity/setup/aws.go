@@ -101,9 +101,6 @@ func newAWSData(trust Trust, target AWSTarget) (*awsData, error) {
 
 // checkAWSTrust refuses what IAM or the AWS CLI does not take as it is.
 func checkAWSTrust(trust Trust) error {
-	if err := trust.requireHTTPS("AWS"); err != nil {
-		return err
-	}
 	issuer, err := url.Parse(trust.Issuer)
 	if err != nil {
 		return fmt.Errorf("issuer: %w", err)
