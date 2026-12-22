@@ -4,6 +4,7 @@
 package providers
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,9 +15,12 @@ import (
 	"sync"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/cloud"
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 	"github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azsecrets"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 )
 
@@ -44,6 +48,9 @@ type azureKeyVaultResolver struct {
 	credentialFactory func() (azcore.TokenCredential, error)
 	clientFactory     func(string, azcore.TokenCredential) (azureSecretClient, error)
 	clients           map[string]azureSecretClient
+	// identityTransport replaces the transport of a trade of an identity
+	// token in tests.
+	identityTransport policy.Transporter
 }
 
 type azureSecretReference struct {
@@ -66,6 +73,26 @@ func (r *azureKeyVaultResolver) CheckCapability(secretref.Ref) CheckCapability {
 }
 
 func (r *azureKeyVaultResolver) Resolve(ctx context.Context, ref secretref.Ref) (string, error) {
+	return r.resolve(ctx, ref, r.getClient)
+}
+
+func (r *azureKeyVaultResolver) resolveAs(ctx context.Context, token *identity.Token, ref secretref.Ref) (string, error) {
+	value, err := r.resolve(ctx, ref, func(vaultURL string) (azureSecretClient, error) {
+		credential, err := newAzureIdentityCredential(token, r.identityTransport)
+		if err != nil {
+			return nil, err
+		}
+		return r.newClient(vaultURL, credential)
+	})
+	if _, refused := errors.AsType[*azidentity.AuthenticationFailedError](err); refused {
+		err = refusal(token, err)
+	}
+	return value, err
+}
+
+// resolve returns the value of ref, read with the client that newClient returns
+// for its vault.
+func (r *azureKeyVaultResolver) resolve(ctx context.Context, ref secretref.Ref, newClient func(vaultURL string) (azureSecretClient, error)) (string, error) {
 	defaultVaultURL := config.GetConfig(ctx).Secrets.Azure.VaultURL
 	parsed, err := parseAzureSecretReference(ref, defaultVaultURL)
 	if err != nil {
@@ -75,7 +102,7 @@ func (r *azureKeyVaultResolver) Resolve(ctx context.Context, ref secretref.Ref) 
 		return "", fmt.Errorf("vault URL is required for Azure Key Vault secret %q", parsed.name)
 	}
 
-	client, err := r.getClient(parsed.vaultURL)
+	client, err := newClient(parsed.vaultURL)
 	if err != nil {
 		return "", err
 	}
@@ -111,13 +138,9 @@ func (r *azureKeyVaultResolver) getClient(vaultURL string) (azureSecretClient, e
 		return nil, err
 	}
 
-	clientFactory := r.clientFactory
-	if clientFactory == nil {
-		clientFactory = newAzureSecretClient
-	}
-	client, err := clientFactory(vaultURL, credential)
+	client, err := r.newClient(vaultURL, credential)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create Azure Key Vault client: %w", err)
+		return nil, err
 	}
 
 	r.mu.Lock()
@@ -129,6 +152,20 @@ func (r *azureKeyVaultResolver) getClient(vaultURL string) (azureSecretClient, e
 		return existing, nil
 	}
 	r.clients[vaultURL] = client
+	return client, nil
+}
+
+// newClient returns a new client of the vault that authenticates with
+// credential.
+func (r *azureKeyVaultResolver) newClient(vaultURL string, credential azcore.TokenCredential) (azureSecretClient, error) {
+	clientFactory := r.clientFactory
+	if clientFactory == nil {
+		clientFactory = newAzureSecretClient
+	}
+	client, err := clientFactory(vaultURL, credential)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create Azure Key Vault client: %w", err)
+	}
 	return client, nil
 }
 
@@ -277,6 +314,27 @@ func isValidAzureSecretName(name string) bool {
 
 func isSafeAzureSecretVersion(version string) bool {
 	return version != "" && version != "." && version != ".." && !strings.Contains(version, "/")
+}
+
+// newAzureIdentityCredential returns the credential of the target of token,
+// which Microsoft Entra ID gives for the token.
+func newAzureIdentityCredential(token *identity.Token, transport policy.Transporter) (azcore.TokenCredential, error) {
+	target := token.Target.Azure
+	assertion := func(context.Context) (string, error) { return token.Value, nil }
+	credential, err := azidentity.NewClientAssertionCredential(target.TenantID, target.ClientID, assertion, &azidentity.ClientAssertionCredentialOptions{
+		ClientOptions: azcore.ClientOptions{
+			// AZURE_AUTHORITY_HOST of the process applies to a cloud that names
+			// no host, and would get the token.
+			Cloud: cloud.Configuration{
+				ActiveDirectoryAuthorityHost: cmp.Or(target.AuthorityHost, cloud.AzurePublic.ActiveDirectoryAuthorityHost),
+			},
+			Transport: transport,
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to create Azure credential: %w", err)
+	}
+	return credential, nil
 }
 
 type azureSecretClient interface {
