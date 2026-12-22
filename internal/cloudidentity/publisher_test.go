@@ -199,6 +199,29 @@ func TestUploadBeforeFirstToken(t *testing.T) {
 	})
 }
 
+// A run's process mints the first token, which makes the key and pins the
+// issuer. The server learns of both when it is asked for the status.
+func TestStatusFindsNewKeys(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := newServer(t)
+		s.keys = &identitytest.KeyStore{}
+		publisher, stop := s.start()
+		defer stop()
+
+		keys, err := identity.EnsureKeys(t.Context(), s.keys, time.Now())
+		require.NoError(t, err)
+		_, err = s.keys.PinIssuer(t.Context(), issuer)
+		require.NoError(t, err)
+		require.Empty(t, s.cloud.uploads)
+		assert.Equal(t, cloudidentity.Status{Hosted: true}, status(t, publisher))
+		synctest.Wait()
+		require.Len(t, s.cloud.uploads, 1)
+		assert.Equal(t, []string{keys[0].ID}, s.cloud.uploads[0].keys)
+		assert.False(t, status(t, publisher).AcknowledgedAt.IsZero())
+	})
+}
+
 func TestNoUploadForAnotherIssuer(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -299,10 +322,11 @@ func TestIssuerElsewhere(t *testing.T) {
 		defer stop()
 		time.Sleep(24 * time.Hour)
 		synctest.Wait()
-		assert.Len(t, s.cloud.uploads, 1)
 		got := status(t, publisher)
 		assert.Zero(t, got.AcknowledgedAt)
 		assert.Contains(t, got.Error, "another Dagu Cloud workspace")
+		synctest.Wait()
+		assert.Len(t, s.cloud.uploads, 1)
 		assert.Contains(t, s.log.String(), "level=ERROR")
 
 		s.rotate(addNext)

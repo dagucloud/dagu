@@ -155,7 +155,9 @@ func (p *Publisher) Run(ctx context.Context) {
 	}
 }
 
-// Status returns how the server's keys stand at Dagu Cloud.
+// Status returns how the server's keys stand at Dagu Cloud. When it finds keys
+// that Run does not know of, as after the first token, which another process of
+// the server may mint, Run uploads them.
 func (p *Publisher) Status(ctx context.Context) (Status, error) {
 	hosted, err := p.hosted(ctx)
 	if err != nil || !hosted {
@@ -175,10 +177,13 @@ func (p *Publisher) Status(ctx context.Context) (Status, error) {
 		return status, nil
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.failure != nil {
-		status.Error = p.failure.Error()
+	failure := p.failure
+	p.mu.Unlock()
+	if failure == nil {
+		p.KeysChanged()
+		return status, nil
 	}
+	status.Error = failure.Error()
 	return status, nil
 }
 
