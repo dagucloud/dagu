@@ -662,18 +662,19 @@ jobs:
       # Windows runs two conformance packages at a time, as more of them at
       # once starve the slow process starts there.
       - name: Conformance (Windows)
-        # Stop a stalled test lane before the job itself is cancelled.
-        # A step timeout keeps the preceding runner output available.
-        timeout-minutes: 25
+        # A job stopped at its time limit can lose its log, so a step that
+        # hangs fails here first. The step takes about 10 minutes and starts
+        # up to 24 minutes into the job.
+        timeout-minutes: 15
         if: ${{ !cancelled() && (needs.changes.outputs.heavy == 'true' || contains(github.event.pull_request.labels.*.name, 'windows-ci')) }}
         shell: bash
         env:
           DAGU_BIN: ${{ github.workspace }}/.local/bin/dagu.exe
           ON_FAILURE: pwsh -NoProfile -NonInteractive -File scripts/ci/windows-socket-report.ps1
-        run: |
           # The log of a step that times out shows the plan lines still
           # running and the packages they test.
           TRACE_TEST_PLAN: "1"
+        run: |
           # As in the test step, go keeps its build directories and does not
           # vet.
           status=0
