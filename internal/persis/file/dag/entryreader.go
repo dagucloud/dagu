@@ -95,7 +95,8 @@ func withResyncInterval(interval time.Duration) EntryReaderOption {
 }
 
 // withSymlinkPollInterval sets how often the reader checks what its symlinked
-// DAG files resolve to. A non-positive value disables the check.
+// DAG files resolve to, and its base config and calendar files. A
+// non-positive value disables the check.
 func withSymlinkPollInterval(interval time.Duration) EntryReaderOption {
 	return func(er *entryReaderImpl) {
 		er.symlinkPollInterval = interval
@@ -210,9 +211,10 @@ const (
 	// network file system.
 	defaultResyncInterval = 5 * time.Minute
 	// defaultSymlinkPollInterval is how often symlinked DAG files are checked
-	// for a new target. Directory watches miss such changes: the target can be
-	// outside the watched directories, and kqueue reports nothing when a link
-	// is re-pointed under the same name.
+	// for a new target, and base config and calendar files for a change.
+	// Directory watches can miss both: a target can be outside the watched
+	// directories, kqueue reports nothing when a link is re-pointed under the
+	// same name, and a busy kqueue can miss a link's target being created.
 	defaultSymlinkPollInterval = 5 * time.Second
 	// watchStallTime is how long a failed Add must have waited for a
 	// refresh to add no more watches until the next one.
@@ -470,11 +472,9 @@ func (er *entryReaderImpl) watch(ctx context.Context) {
 		case <-resync:
 			scheduleRefresh()
 		case <-symlinkPoll:
-			// A pending refresh observes the links itself, and rescheduling it
-			// would postpone it.
-			// A recreated base symlink target can lose its create event.
-			// It may be outside every directory of DAG files.
-			if refresh == nil && ((er.baseConfigPath != "" && er.describeInputState() != er.baseConfigState) ||
+			// A pending refresh observes the inputs and links itself, and
+			// rescheduling it would postpone it.
+			if refresh == nil && (er.describeInputState() != er.baseConfigState ||
 				!maps.Equal(er.observeSymlinkTargets(), er.symlinkTargets)) {
 				scheduleRefresh()
 			}
