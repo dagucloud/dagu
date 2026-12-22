@@ -5,9 +5,22 @@ package dagrun
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
+
+// NewAttemptID returns a random ID for a new attempt of a dag-run.
+func NewAttemptID() (string, error) {
+	// 3 bytes → 6 hex characters
+	b := make([]byte, 3)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("failed to read random bytes: %w", err)
+	}
+	return hex.EncodeToString(b), nil
+}
 
 // Attempt represents a single execution of a dag-run to record the status and execution details.
 type Attempt interface {

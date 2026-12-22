@@ -838,6 +838,7 @@ func (c *Context) SubWorkflowRunnerFactory(stores executionStores, workerID stri
 		SecretStore:        stores.SecretStore,
 		SecretResolver:     stores.subDAGSecretResolver(),
 		ConnectionChecker:  stores.subDAGConnections(workerID),
+		NewIdentitySource:  stores.newIdentitySourceFor(workerID),
 		ProfileStore:       stores.ProfileStore,
 		ProfileResolver:    stores.subDAGProfileResolver(),
 		ServiceRegistry:    c.Persistence.ServiceRegistry,
