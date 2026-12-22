@@ -709,8 +709,8 @@ type failingTransformer struct {
 }
 
 func (f failingTransformer) Transform(dst, src []byte, _ bool) (int, int, error) {
-	if i := bytes.IndexByte(src, '!'); i >= 0 {
-		n := copy(dst, src[:i])
+	if before, _, ok := bytes.Cut(src, []byte{'!'}); ok {
+		n := copy(dst, before)
 		return n, n, f.err
 	}
 	n := copy(dst, src)
