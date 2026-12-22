@@ -1,0 +1,51 @@
+{{notes .LocalSteps "The role trusts one sub of one Dagu server. It gets no permission. Attach its policies separately." "AWS fetches the keys from the issuer, which must answer on the internet."}}
+
+data "aws_caller_identity" "dagu" {
+  lifecycle {
+    postcondition {
+      condition     = self.account_id == {{hcl .Account}}
+      error_message = "The AWS provider uses another account than that of the role."
+    }
+  }
+}
+{{- if .ProviderExists}}
+
+data "aws_iam_openid_connect_provider" "dagu" {
+  url = {{hcl .Issuer}}
+
+  lifecycle {
+    postcondition {
+      condition     = contains(self.client_id_list, {{hcl .Audience}})
+      error_message = "The OIDC provider does not list the audience of this trust as a client ID."
+    }
+  }
+}
+{{- else}}
+
+resource "aws_iam_openid_connect_provider" "dagu" {
+  url            = {{hcl .Issuer}}
+  client_id_list = [{{hcl .Audience}}]
+}
+{{- end}}
+
+resource "aws_iam_role" "dagu" {
+  name = {{hcl .RoleName}}
+  path = {{hcl .RolePath}}
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Principal = {
+        Federated = {{if .ProviderExists}}data.{{end}}aws_iam_openid_connect_provider.dagu.arn
+      }
+      Action = "sts:AssumeRoleWithWebIdentity"
+      Condition = {
+        StringEquals = {
+          {{hcl (print .ProviderID ":aud")}} = {{hcl .Audience}}
+          {{hcl (print .ProviderID ":sub")}} = {{hcl .Subject}}
+        }
+      }
+    }]
+  })
+}

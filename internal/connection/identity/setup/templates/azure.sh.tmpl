@@ -1,0 +1,27 @@
+{{notes .LocalSteps "The credential trusts one sub of one Dagu server. It grants no role. Assign the roles separately." "Azure fetches the keys from the issuer, which must answer on the internet." (print "Sign in to the tenant " .TenantID " first.")}}
+{{- if .ManagedIdentity}}
+(
+set -e
+client_id={{sh .ClientID}}
+found=$(az identity show \
+  --name={{sh .ManagedIdentity.Name}} \
+  --resource-group={{sh .ManagedIdentity.ResourceGroup}} \
+  --query=clientId \
+  --output=tsv)
+if [ "$found" != "$client_id" ]; then
+  echo "The identity of the DAG is $client_id, and this managed identity is $found." >&2
+  exit 1
+fi
+az identity federated-credential create \
+  --name={{sh .CredentialName}} \
+  --identity-name={{sh .ManagedIdentity.Name}} \
+  --resource-group={{sh .ManagedIdentity.ResourceGroup}} \
+  --issuer={{sh .Issuer}} \
+  --subject={{sh .Subject}} \
+  --audiences={{sh .Audience}}
+)
+{{- else}}
+az ad app federated-credential create \
+  --id={{sh .ClientID}} \
+  --parameters={{sh (jsonIndent .Credential)}}
+{{- end}}

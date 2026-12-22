@@ -1,0 +1,33 @@
+{{notes .LocalSteps "The role trusts one sub of one Dagu server. It gets no policy but the default one. Add token_policies separately." "The auth mount serves this server alone."}}
+{{- if not .ProviderExists}}
+
+resource "vault_jwt_auth_backend" "dagu" {
+{{- if .Namespace}}
+  namespace          = {{hcl .Namespace}}
+{{- end}}
+  path               = {{hcl .Mount}}
+  type               = "jwt"
+  bound_issuer       = {{hcl .Issuer}}
+  jwt_supported_algs = ["{{index .Config.JWTSupportedAlgs 0}}"]
+  jwt_validation_pubkeys = [
+{{- range .PublicKeys}}
+    {{hcl .}},
+{{- end}}
+  ]
+}
+{{- end}}
+
+resource "vault_jwt_auth_backend_role" "dagu" {
+{{- if .Namespace}}
+  namespace       = {{hcl .Namespace}}
+{{- end}}
+  backend         = {{if .ProviderExists}}{{hcl .Mount}}{{else}}vault_jwt_auth_backend.dagu.path{{end}}
+  role_name       = {{hcl .Role}}
+  role_type       = {{hcl .RoleConfig.RoleType}}
+  bound_audiences = [{{hcl .Audience}}]
+  bound_subject   = {{hcl .Subject}}
+  bound_claims = {
+    iss = {{hcl .Issuer}}
+  }
+  user_claim = {{hcl .RoleConfig.UserClaim}}
+}

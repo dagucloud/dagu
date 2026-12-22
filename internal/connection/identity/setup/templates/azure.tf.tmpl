@@ -1,0 +1,38 @@
+{{notes .LocalSteps "The credential trusts one sub of one Dagu server. It grants no role. Assign the roles separately." "Azure fetches the keys from the issuer, which must answer on the internet." (print "Apply it in the tenant " .TenantID ".")}}
+{{- if .ManagedIdentity}}
+#
+# It needs version 4.65.0 or later of the azurerm provider.
+
+data "azurerm_user_assigned_identity" "dagu" {
+  name                = {{hcl .ManagedIdentity.Name}}
+  resource_group_name = {{hcl .ManagedIdentity.ResourceGroup}}
+
+  lifecycle {
+    postcondition {
+      condition     = self.client_id == {{hcl .ClientID}}
+      error_message = "The managed identity has another client ID than the identity of the DAG."
+    }
+  }
+}
+
+resource "azurerm_federated_identity_credential" "dagu" {
+  name                      = {{hcl .CredentialName}}
+  user_assigned_identity_id = data.azurerm_user_assigned_identity.dagu.id
+  issuer                    = {{hcl .Issuer}}
+  subject                   = {{hcl .Subject}}
+  audience                  = [{{hcl .Audience}}]
+}
+{{- else}}
+
+data "azuread_application" "dagu" {
+  client_id = {{hcl .ClientID}}
+}
+
+resource "azuread_application_federated_identity_credential" "dagu" {
+  application_id = data.azuread_application.dagu.id
+  display_name   = {{hcl .CredentialName}}
+  issuer         = {{hcl .Issuer}}
+  subject        = {{hcl .Subject}}
+  audiences      = [{{hcl .Audience}}]
+}
+{{- end}}

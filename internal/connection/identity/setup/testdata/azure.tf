@@ -1,0 +1,22 @@
+# The credential trusts one sub of one Dagu server. It grants no role. Assign
+# the roles separately.
+#
+# Azure fetches the keys from the issuer, which must answer on the internet.
+#
+# Apply it in the tenant 11111111-2222-4333-8444-555555555555.
+#
+# While steps run on the host of the Dagu server, DAG authors can mint a token
+# with any sub. A condition on one DAG or one namespace binds them only when
+# every run goes to workers.
+
+data "azuread_application" "dagu" {
+  client_id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+}
+
+resource "azuread_application_federated_identity_credential" "dagu" {
+  application_id = data.azuread_application.dagu.id
+  display_name   = "dagu-namespace-plant-334a2ecd"
+  issuer         = "https://console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34"
+  subject        = "server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:namespace:plant"
+  audiences      = ["api://AzureADTokenExchange"]
+}

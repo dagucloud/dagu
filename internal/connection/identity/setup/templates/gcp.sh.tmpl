@@ -1,0 +1,45 @@
+{{notes .LocalSteps "The provider accepts only tokens of one Dagu server, and the binding names one sub." "The project of the pool needs the APIs iam.googleapis.com, cloudresourcemanager.googleapis.com, iamcredentials.googleapis.com, and sts.googleapis.com."}}
+{{- if not .ServiceAccount}}
+#
+{{- if .Project}}
+# Set DAGU_ROLE first to the role that the DAG gets on the project, such as
+# roles/bigquery.dataEditor.
+{{- else}}
+# Set DAGU_PROJECT first to the ID of the project on which the DAG gets a role,
+# and DAGU_ROLE to that role, such as roles/bigquery.dataEditor.
+{{- end}}
+{{- end}}
+(
+set -e
+{{- if not .ServiceAccount}}
+{{- if not .Project}}
+: "${DAGU_PROJECT:?is not set}"
+{{- end}}
+: "${DAGU_ROLE:?is not set}"
+{{- end}}
+keys=$(mktemp)
+trap 'rm -f "$keys"' EXIT
+cat >"$keys" <<'EOF'
+{{jsonIndent .JWKS}}
+EOF
+{{- if not (or .PoolExists .ProviderExists)}}
+gcloud iam workload-identity-pools create {{sh .Pool}}
+{{- end}}
+gcloud iam workload-identity-pools providers {{if .ProviderExists}}update-oidc{{else}}create-oidc{{end}} \
+  {{sh .PoolProvider}} \
+  --issuer-uri={{sh .Issuer}} \
+  --allowed-audiences={{sh .Audience}} \
+  --attribute-mapping=google.subject=assertion.sub \
+  --attribute-condition={{sh .Condition}} \
+  --jwk-json-path="$keys"
+{{- if .ServiceAccount}}
+gcloud iam service-accounts add-iam-policy-binding \
+  {{sh (print "projects/-/serviceAccounts/" .ServiceAccount)}} \
+  --role=roles/iam.workloadIdentityUser \
+{{- else}}
+gcloud projects add-iam-policy-binding {{if .Project}}{{sh .Project}}{{else}}"$DAGU_PROJECT"{{end}} \
+  --role="$DAGU_ROLE" \
+{{- end}}
+  --member={{sh .Principal}} \
+  --condition=None
+)
