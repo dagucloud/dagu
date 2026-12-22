@@ -149,7 +149,9 @@ func TestAgentRunRejectsWhatTheEngineCannotRun(t *testing.T) {
 	}{
 		{"unknown key", "provider: claude\n      bogus: 1", []string{`Step "s" with: unknown field "bogus".`}},
 		{"messages is not a key", "provider: claude\n      messages: []", []string{`unknown field "messages"`}},
-		{"fallback", "provider: claude\n      fallback: [{ provider: codex }]", []string{`unknown field "fallback"`}},
+		{"fallback entry key", "provider: claude\n      fallback: [{ provider: codex, tools: {} }]", []string{`with.fallback[0].tools: unknown field "tools"`}},
+		{"fallback without provider", "provider: claude\n      fallback: [{ model: m }]", []string{"with.fallback[0].provider", "agent.run needs a provider"}},
+		{"fallback not a list", "provider: claude\n      fallback: { provider: codex }", []string{"with.fallback", "fallback must be a list of entries"}},
 		{"max_tools", "provider: claude\n      max_tools: 4", []string{`unknown field "max_tools"`}},
 		{"base_url", "provider: claude\n      base_url: http://localhost:1", []string{`unknown field "base_url"`}},
 		{"max_tool_calls below 1", "provider: claude\n      max_tool_calls: 0", []string{"with.max_tool_calls", "max_tool_calls must be an integer of at least 1"}},
@@ -538,6 +540,13 @@ func TestAgentRunErrorsPrintNoValue(t *testing.T) {
 		"{ provider: claude, prompt: hello, tools: { builtin: { shell: { allow: [{ a: " + secret + " }] } } } }",
 		"{ provider: claude, prompt: hello, dags: [{ name: a, bogus: " + secret + " }] }",
 		"{ provider: claude, prompt: hello, skills: [{ name: " + secret + " }] }",
+		"{ provider: claude, prompt: hello, stdin: [" + secret + "] }",
+		"{ provider: claude, prompt: hello, args: " + secret + " }",
+		"{ provider: claude, prompt: hello, args: [{ a: " + secret + " }] }",
+		"{ provider: claude, prompt_files: [../" + secret + "] }",
+		"{ provider: claude, prompt: hello, fallback: [{ provider: " + secret + " }] }",
+		"{ provider: claude, prompt: hello, fallback: [{ provider: claude, bogus: " + secret + " }] }",
+		"{ provider: claude, prompt: hello, fallback: [{ provider: claude, args: " + secret + " }] }",
 	} {
 		_, err := loadAgentRunStep(t, t.TempDir(), with)
 		require.Error(t, err, with)
@@ -679,14 +688,16 @@ func TestAgentRunNeeds(t *testing.T) {
 	_, err = loadAgentRun(t, t.TempDir(), acpAgent+"steps:\n  - id: s\n    action: agent.run\n    with: { provider: agent, prompt: hello, session_config: [] }\n")
 	require.NoError(t, err)
 
-	// output_schema is a key of the step itself.
-	for _, schema := range []string{"{ type: object, additionalProperties: false, properties: {} }", "null"} {
-		_, err := loadAgentRun(t, t.TempDir(), "steps:\n  - id: s\n    action: agent.run\n    output_schema: "+schema+"\n    with: { provider: aider, prompt: hello }\n")
-		require.ErrorContains(t, err, `output_schema': the provider "aider" lacks a schema input, which output_schema needs`, schema)
-	}
+	// output_schema needs no capability: a provider with no schema input
+	// gets a typed reply.
+	_, err = loadAgentRun(t, t.TempDir(), "steps:\n  - id: s\n    action: agent.run\n    output_schema: { type: object, additionalProperties: false, properties: {} }\n    with: { provider: cursor, prompt: hello }\n")
+	require.NoError(t, err)
 
-	// A remote ACP agent runs on no host where Dagu can put a skill.
+	// A remote ACP agent runs on no host where Dagu can put a skill, and
+	// has no command line for args.
 	const remote = "harnesses:\n  remote: { protocol: acp, transport: websocket, url: wss://agent.example/acp, cwd: /work }\n"
+	_, err = loadAgentRun(t, t.TempDir(), remote+"steps:\n  - id: s\n    action: agent.run\n    with: { provider: remote, prompt: hello, args: [-v] }\n")
+	require.ErrorContains(t, err, `with.args': the provider "remote" lacks a command line, which args needs`)
 	for _, skills := range []string{"[]", "[missing]"} {
 		_, err := loadAgentRun(t, t.TempDir(), remote+"steps:\n  - id: s\n    action: agent.run\n    with: { provider: remote, prompt: hello, skills: "+skills+" }\n")
 		require.ErrorContains(t, err, `with.skills': the provider "remote" lacks a skill delivery, which skills needs`, skills)
@@ -1022,4 +1033,92 @@ func TestAgentRunSchemaOwnsOutputs(t *testing.T) {
 			"\n    with: { provider: claude, prompt: hello }\n")
 		require.ErrorContains(t, err, `field 'steps.s.outputs': an agent.run step with output_schema publishes each property of its result`, outputs)
 	}
+}
+
+// prompt_files, stdin and args are keys of the step as in harness.run (Spec
+// 091, "The action"). The compiled step reads the prompt files when it
+// starts, and the compiled form keeps the stdin and the args as written:
+// Dagu does not read an option in args.
+func TestAgentRunInputs(t *testing.T) {
+	t.Parallel()
+
+	dag, err := loadAgentRunStep(t, t.TempDir(), "provider: claude\n      prompt_files: [prompts/review.md]\n"+
+		"      stdin: ${DIFF}\n      args: [--dangerously-skip-permissions, '${FLAG}']")
+	require.NoError(t, err)
+	step := dag.Steps[0]
+	assert.Equal(t, []string{"prompts/review.md"}, step.HarnessPromptFiles)
+	assert.Empty(t, step.AgentRun.Prompt)
+	assert.Equal(t, "${DIFF}", step.AgentRun.Stdin)
+	assert.Equal(t, []string{"--dangerously-skip-permissions", "${FLAG}"}, step.AgentRun.Args)
+	assert.NotContains(t, step.ExecutorConfig.Config, "args")
+
+	for _, tc := range []struct{ with, want string }{
+		{"provider: claude\n      prompt: hi\n      prompt_files: [a.md]", "with.prompt_files': prompt and prompt_files are mutually exclusive"},
+		{"provider: claude", "with.prompt': agent.run needs a prompt or prompt_files"},
+		{"provider: claude\n      prompt_files: []", "with.prompt_files': prompt_files must be a non-empty list of file paths"},
+		{"provider: claude\n      prompt_files: [../a.md]", "with.prompt_files[0]': parent traversal and .git paths are not allowed"},
+		{"provider: claude\n      prompt: hi\n      stdin: [x]", "with.stdin': stdin must be a string"},
+		{"provider: claude\n      prompt: hi\n      args: --verbose", "with.args': args must be a list of strings"},
+		{"provider: claude\n      prompt: hi\n      args: [1]", "with.args': args[0] must be a string; quote it"},
+	} {
+		_, err := loadAgentRunStep(t, t.TempDir(), tc.with)
+		require.ErrorContains(t, err, tc.want, tc.with)
+	}
+
+	// The agent gets no secret, in the stdin and the args as elsewhere.
+	for _, tc := range []struct{ with, field string }{
+		{"stdin: ${GIT_TOKEN}", "with.stdin'"},
+		{"args: [--key, '${GIT_TOKEN}']", "with.args[1]'"},
+		{"fallback: [{ provider: claude, args: ['${GIT_TOKEN}'] }]", "with.fallback[0].args[0]'"},
+	} {
+		_, err := loadAgentRun(t, t.TempDir(), trustSecrets+"steps:\n  - id: s\n    action: agent.run\n    with:\n"+
+			"      provider: claude\n      prompt: hi\n      "+tc.with+"\n")
+		require.ErrorContains(t, err, tc.field, tc.with)
+		assert.ErrorContains(t, err, "an agent.run step gets no secret", tc.with)
+	}
+}
+
+// Each entry of fallback names its provider, its model and its args, and
+// runs under the other keys of the step, which its provider must take. An
+// error names the entry, and the key for a key of the entry (Spec 091,
+// "Fallback").
+func TestAgentRunFallback(t *testing.T) {
+	t.Parallel()
+
+	dag, err := loadAgentRunStep(t, t.TempDir(), "provider: claude\n      prompt: hi\n      args: [--verbose]\n      fallback:\n"+
+		"        - { provider: codex, connection: openai-team, model: gpt-5, effort: high, args: [-c, x=1] }\n"+
+		"        - { provider: claude, model: haiku }")
+	require.NoError(t, err)
+	run := dag.Steps[0].AgentRun
+	require.Len(t, run.Fallback, 2)
+	assert.Equal(t, []string{"codex", "claude"}, []string{run.Fallback[0].Provider, run.Fallback[1].Provider})
+	assert.Equal(t, []string{"-c", "x=1"}, run.Fallback[0].Args)
+	// An entry takes llm.connection as the step does, and not the args of
+	// the step.
+	assert.Equal(t, "anthropic-main", run.Fallback[1].Connection)
+	assert.Empty(t, run.Fallback[1].Args)
+	assert.Equal(t, []any{
+		map[string]any{"provider": "codex", "connection": "openai-team", "model": "gpt-5", "effort": "high"},
+		map[string]any{"provider": "claude", "connection": "anthropic-main", "model": "haiku"},
+	}, dag.Steps[0].ExecutorConfig.Config["fallback"])
+
+	for _, tc := range []struct{ with, want string }{
+		{"tools: { builtin: { read: true } }\n      fallback: [{ provider: codex, connection: openai-team, model: m }]",
+			`with.fallback[0]': the provider "codex" has no built-in tool "read"`},
+		{"system: be brief\n      fallback: [{ provider: cursor }]",
+			`with.fallback[0]': the provider "cursor" lacks a system channel, which system needs`},
+		{"fallback: [{ provider: cursor, model: m }]",
+			`with.fallback[0].model': the provider "cursor" lacks a model adapter, which model needs`},
+		{"fallback: [{ provider: claude, effort: extreme }]", "with.fallback[0].effort"},
+		{"chat: true\n      fallback: [{ provider: claude }]", "fallback is not valid in a chat step"},
+	} {
+		_, err := loadAgentRunStep(t, t.TempDir(), "provider: claude\n      prompt: hi\n      "+tc.with)
+		require.ErrorContains(t, err, tc.want, tc.with)
+	}
+
+	// An entry on a provider with an adapter runs on a model connection.
+	_, err = spec.LoadYAML(t.Context(), []byte("steps:\n  - id: s\n    action: agent.run\n"+
+		"    with: { provider: claude, connection: cle1, model: m, prompt: hi, fallback: [{ provider: codex }] }\n"), spec.WithDAGsDir(t.TempDir()))
+	require.ErrorIs(t, err, connection.ErrConnectionRequired)
+	require.ErrorContains(t, err, "field 'steps.s.with.fallback[0].connection': connection_required")
 }

@@ -26,10 +26,18 @@ import (
 
 // agentRunWithKeys lists the keys of the with of an agent.run step.
 var agentRunWithKeys = []string{
-	"prompt", "system", "provider", "connection", "model", "effort",
+	"prompt", "prompt_files", "stdin", "system", "provider", "connection", "model", "effort", ir.HarnessArgsKey, fallbackKey,
 	"dags", "tools", "skills", "max_tool_iterations", "max_tool_calls", mcpServersKey, "session", "session_config",
 	ir.HarnessChatKey, ir.HarnessAskUserKey, ir.HarnessConversationKey,
 }
+
+// agentRunFallbackKeys lists the keys of an entry of fallback. The entry runs
+// under every other key of the step.
+var agentRunFallbackKeys = []string{"provider", "connection", "model", "effort", ir.HarnessArgsKey}
+
+// fallbackKey is the key of the with of an agent.run step that lists the
+// providers that run the step after a failed attempt.
+const fallbackKey = "fallback"
 
 // agentRunAction is the name of the action.
 const agentRunAction = "agent.run"
@@ -162,6 +170,13 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 	if raw := src.raw["session_config"]; raw != nil {
 		compiled.With["session_config"] = raw
 	}
+	// The build of the harness.run step reads prompt_files.
+	if raw, present := src.raw["prompt_files"]; present {
+		compiled.With["prompt_files"] = raw
+	}
+	if len(run.Fallback) > 0 {
+		compiled.With[fallbackKey] = compileAgentRunFallback(run.Fallback, compiled.With)
+	}
 	// The build of the harness.run step reads chat, ask_user, and
 	// conversation (takeHarnessChat, takeHarnessConversation).
 	for _, key := range []string{ir.HarnessChatKey, ir.HarnessAskUserKey, ir.HarnessConversationKey} {
@@ -172,33 +187,69 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 	return &compiled, run, nil
 }
 
+// compileAgentRunFallback returns the fallback of the compiled step: an
+// attempt of harness.run for each entry, with the model of the entry and the
+// ACP session keys of the step in with.
+func compileAgentRunFallback(entries []ir.AgentRunFallback, with map[string]any) []any {
+	compiled := make([]any, 0, len(entries))
+	for _, entry := range entries {
+		attempt := map[string]any{"provider": entry.Provider}
+		for key, value := range map[string]string{ir.HarnessConnectionKey: entry.Connection, "model": entry.Model, "effort": entry.Effort} {
+			if value != "" {
+				attempt[key] = value
+			}
+		}
+		for _, key := range []string{"session", "session_config"} {
+			if raw, present := with[key]; present {
+				attempt[key] = raw
+			}
+		}
+		compiled = append(compiled, attempt)
+	}
+	return compiled
+}
+
 // appendAgentRunNeeds appends to errs, the errors of an agent.run step, the
-// errors of the needs of run, its compiled form: the build of the DAG does
-// not check a step that failed.
+// errors of the needs of run, its compiled form, and of each entry of its
+// fallback: the build of the DAG does not check a step that failed.
 func appendAgentRunNeeds(ctx stepBuildContext, errs ir.ErrorList, run *ir.AgentRun) ir.ErrorList {
-	if run == nil || run.Provider == "" {
+	if run == nil {
 		return errs
 	}
-	return append(errs, agentRunNeeds("", run, agentcli.Resolve(run.Provider, agentRunHarnesses(ctx)))...)
+	defs := agentRunHarnesses(ctx)
+	if run.Provider != "" {
+		errs = append(errs, agentRunNeeds(run.Needs, run.CLI, agentcli.Resolve(run.Provider, defs), stepNeedField(""))...)
+	}
+	for i, entry := range run.Fallback {
+		if entry.Provider != "" {
+			errs = append(errs, agentRunNeeds(entry.Needs, run.CLI, agentcli.Resolve(entry.Provider, defs), fallbackNeedField("", i))...)
+		}
+	}
+	return errs
 }
 
 // validateAgentRunSteps checks each agent.run step of the DAG, at any depth,
 // against the whole DAG, after its other checks, so that the errors of its
 // needs come after every other error of the step. A step or a handler of the
 // base config is checked against the harnesses entries of the DAG that
-// inherits it: its provider must select the agent that it selected when the
-// step was checked.
+// inherits it: its provider, and that of each entry of its fallback, must
+// select the agent that it selected when the step was checked.
 func validateAgentRunSteps(dag *ir.DAG) ir.ErrorList {
 	var errs ir.ErrorList
+	resolve := func(field, name string, agent ir.AgentType) (agentcli.Provider, bool) {
+		provider, err := resolveAgentRunProvider(name, dag.Harnesses)
+		if err == nil && provider.Type() != agent {
+			err = fmt.Errorf("the provider %q selects another agent in this DAG than in its base config", name)
+		}
+		if err != nil {
+			errs = append(errs, ir.NewValidationError(field, nil, err))
+			return provider, false
+		}
+		return provider, true
+	}
 	walkSteps(dag, func(step ir.Step, path string) {
 		if run := step.AgentRun; run != nil {
-			provider, err := resolveAgentRunProvider(run.Provider, dag.Harnesses)
-			if err == nil && provider.Type() != run.Agent {
-				err = fmt.Errorf("the provider %q selects another agent in this DAG than in its base config", run.Provider)
-			}
-			if err != nil {
-				errs = append(errs, ir.NewValidationError(path+".with.provider", nil, err))
-			}
+			provider, resolved := resolve(path+".with.provider", run.Provider, run.Agent)
 			if declaresToolCalls(step) {
 				errs = append(errs, ir.NewValidationError(path+".outputs", nil, fmt.Errorf(
 					"the output %q of an agent.run step lists the tool calls of its agent; the step cannot declare it, and its stdout.outputs must name each output", ir.AgentToolCallsOutput)))
@@ -207,8 +258,14 @@ func validateAgentRunSteps(dag *ir.DAG) ir.ErrorList {
 				errs = append(errs, ir.NewValidationError(path+".outputs", nil, fmt.Errorf(
 					"an agent.run step with output_schema publishes each property of its result; it cannot also have stdout.outputs, the object form of output, or an output named as a property")))
 			}
-			if err == nil {
-				errs = append(errs, agentRunNeeds(path+".", run, provider)...)
+			if resolved {
+				errs = append(errs, agentRunNeeds(run.Needs, run.CLI, provider, stepNeedField(path+"."))...)
+			}
+			for i, entry := range run.Fallback {
+				field := fmt.Sprintf("%s.with.%s[%d].provider", path, fallbackKey, i)
+				if provider, resolved := resolve(field, entry.Provider, entry.Agent); resolved {
+					errs = append(errs, agentRunNeeds(entry.Needs, run.CLI, provider, fallbackNeedField(path+".", i))...)
+				}
 			}
 		}
 	})
@@ -217,16 +274,26 @@ func validateAgentRunSteps(dag *ir.DAG) ir.ErrorList {
 
 // validateAgentRunConnections returns connection_required for each agent.run
 // step of the DAG, at any depth, whose provider has a model adapter and that
-// has no model connection: such a step never uses the CLI's own sign-in
-// (Spec 093 "Policy"). A provider with no adapter runs on its own sign-in.
+// has no model connection, and for each such entry of its fallback: such an
+// attempt never uses the CLI's own sign-in (Spec 093 "Policy"). A provider
+// with no adapter runs on its own sign-in.
 func validateAgentRunConnections(dag *ir.DAG) ir.ErrorList {
 	var errs ir.ErrorList
 	walkSteps(dag, func(step ir.Step, path string) {
 		run := step.AgentRun
-		if run != nil && run.Connection == "" && agentcli.Resolve(run.Provider, dag.Harnesses).Model() != nil {
-			errs = append(errs, ir.NewValidationError(path+".with.connection", nil, fmt.Errorf(
-				"%w: an agent.run step runs its CLI on a model connection; set connection, or llm.connection of the DAG",
-				connection.ErrConnectionRequired)))
+		if run == nil {
+			return
+		}
+		check := func(field, provider, conn string) {
+			if conn == "" && agentcli.Resolve(provider, dag.Harnesses).Model() != nil {
+				errs = append(errs, ir.NewValidationError(field, nil, fmt.Errorf(
+					"%w: an agent.run step runs its CLI on a model connection; set connection, or llm.connection of the DAG",
+					connection.ErrConnectionRequired)))
+			}
+		}
+		check(path+".with.connection", run.Provider, run.Connection)
+		for i, entry := range run.Fallback {
+			check(fmt.Sprintf("%s.with.%s[%d].connection", path, fallbackKey, i), entry.Provider, entry.Connection)
 		}
 	})
 	return errs
@@ -285,29 +352,26 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 	add(err)
 	run.Provider = provider.Name
 	run.Agent = provider.Type()
-	run.Needs = authoredNeeds(src, s)
+	run.Needs = authoredNeeds(src)
 
-	prompt, present, err := src.str("prompt")
+	prompt, hasPrompt, err := src.str("prompt")
 	add(err)
-	if !present {
-		add(ir.NewValidationError(src.field("prompt"), nil, fmt.Errorf("agent.run needs a prompt")))
+	hasFiles := src.has("prompt_files")
+	errs = append(errs, readAgentRunPromptFiles(src)...)
+	switch {
+	case hasPrompt && hasFiles:
+		add(ir.NewValidationError(src.field("prompt_files"), nil, fmt.Errorf("prompt and prompt_files are mutually exclusive")))
+	case !hasPrompt && !hasFiles:
+		add(ir.NewValidationError(src.field("prompt"), nil, fmt.Errorf("agent.run needs a prompt or prompt_files")))
 	}
 	run.Prompt = prompt
+	run.Stdin, _, err = src.text("stdin")
+	add(err)
 	run.System, _, err = src.text("system")
 	add(err)
-	run.Connection, err = readAgentRunConnection(src)
+	errs = append(errs, readAgentRunModel(src, provider, &run.Connection, &run.Model, &run.Effort)...)
+	run.Args, err = readAgentRunArgs(src)
 	add(err)
-	run.Model, _, err = src.str("model")
-	add(err)
-	run.Effort, _, err = src.enum("effort", agentcli.EffortLevels()...)
-	add(err)
-	// The protocol of the connection, which can narrow the levels, is known
-	// only at admission.
-	if run.Effort != "" && provider.Model() != nil {
-		if err := provider.CLI.EffortError(run.Effort, ""); err != nil {
-			add(ir.NewValidationError(src.field("effort"), nil, err))
-		}
-	}
 	if number, present, err := src.integer("max_tool_iterations", 1); present {
 		add(err)
 		run.MaxToolIterations = &number
@@ -321,9 +385,12 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 	if raw, present := src.raw["session_config"]; present && raw == nil {
 		add(ir.NewValidationError(src.field("session_config"), nil, fmt.Errorf("session_config must be a list of single-key maps, got null")))
 	}
-	add(inheritAgentRunModel(ctx, src, run))
+	add(inheritAgentRunModel(ctx, src, run.Provider, &run.Connection, &run.Model))
 
 	errs = append(errs, compileAgentRunToolKeys(ctx, src, run, provider)...)
+	var fallbackErrs ir.ErrorList
+	run.Fallback, fallbackErrs = readAgentRunFallback(ctx, src, run)
+	errs = append(errs, fallbackErrs...)
 	if s.OutputSchema != nil {
 		schema, ok := s.OutputSchema.(map[string]any)
 		if !ok {
@@ -353,11 +420,6 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 // of the skills of the step takes.
 func compileAgentRunToolKeys(ctx stepBuildContext, src agentRunSource, run *ir.AgentRun, provider agentcli.Provider) ir.ErrorList {
 	var errs ir.ErrorList
-	driver := provider.Driver()
-	var reserved []string
-	if driver != nil && provider.CLI.MCP != nil {
-		reserved = provider.CLI.MCP.Reserved
-	}
 	cli := &ir.AgentCLIConfig{}
 	if raw, present := src.raw["dags"]; present {
 		dags, err := parseDAGEntries(raw, src.field("dags"))
@@ -368,15 +430,12 @@ func compileAgentRunToolKeys(ctx stepBuildContext, src agentRunSource, run *ir.A
 			errs = append(errs, err)
 		}
 		// The tool ask_user has the name of its key.
-		askUser, _ := src.raw[ir.HarnessAskUserKey].(bool)
-		for i, entry := range cli.Tools {
-			switch name := entry.ToolName(); {
-			case slices.Contains(reserved, name):
-				errs = append(errs, ir.NewValidationError(src.field(fmt.Sprintf("dags[%d]", i)), nil,
-					fmt.Errorf("the tool name %q is reserved for a tool of the provider %q", name, run.Provider)))
-			case askUser && name == ir.HarnessAskUserKey:
-				errs = append(errs, ir.NewValidationError(src.field(fmt.Sprintf("dags[%d]", i)), nil,
-					fmt.Errorf("the tool name %q is reserved for the question of ask_user", name)))
+		if askUser, _ := src.raw[ir.HarnessAskUserKey].(bool); askUser {
+			for i, entry := range cli.Tools {
+				if name := entry.ToolName(); name == ir.HarnessAskUserKey {
+					errs = append(errs, ir.NewValidationError(src.field(fmt.Sprintf("dags[%d]", i)), nil,
+						fmt.Errorf("the tool name %q is reserved for the question of ask_user", name)))
+				}
 			}
 		}
 	}
@@ -391,20 +450,36 @@ func compileAgentRunToolKeys(ctx stepBuildContext, src agentRunSource, run *ir.A
 	if err != nil {
 		errs = append(errs, err)
 	}
-	var skillTools bool
-	if driver != nil {
-		_, skillTools = driver.Skills.(agentcli.SkillTools)
-	}
-	if len(skills) > 0 && skillTools {
-		for i, entry := range cli.Tools {
-			if name := entry.ToolName(); name == ir.LoadSkillToolName || name == ir.ReadSkillFileToolName {
-				errs = append(errs, ir.NewValidationError(src.field(fmt.Sprintf("dags[%d]", i)), nil,
-					fmt.Errorf("the tool name %q is reserved for a tool of the skills of the step", name)))
-			}
-		}
-	}
 	cli.Skills = skills
 	run.CLI = cli
+	return append(errs, reservedToolNames(src, cli, provider)...)
+}
+
+// reservedToolNames returns an error for each tool of dags in cli, the tool
+// keys of a step with src, whose name provider reserves for a tool of its
+// own or for a tool of the skills of the step.
+func reservedToolNames(src agentRunSource, cli *ir.AgentCLIConfig, provider agentcli.Provider) ir.ErrorList {
+	driver := provider.Driver()
+	if driver == nil {
+		return nil
+	}
+	var reserved []string
+	if provider.CLI.MCP != nil {
+		reserved = provider.CLI.MCP.Reserved
+	}
+	_, skillTools := driver.Skills.(agentcli.SkillTools)
+	var errs ir.ErrorList
+	for i, entry := range cli.Tools {
+		field := src.field(fmt.Sprintf("dags[%d]", i))
+		switch name := entry.ToolName(); {
+		case slices.Contains(reserved, name):
+			errs = append(errs, ir.NewValidationError(field, nil,
+				fmt.Errorf("the tool name %q is reserved for a tool of the provider %q", name, provider.Name)))
+		case len(cli.Skills) > 0 && skillTools && (name == ir.LoadSkillToolName || name == ir.ReadSkillFileToolName):
+			errs = append(errs, ir.NewValidationError(field, nil,
+				fmt.Errorf("the tool name %q is reserved for a tool of the skills of the step", name)))
+		}
+	}
 	return errs
 }
 
@@ -430,12 +505,130 @@ func readAgentRunProvider(ctx stepBuildContext, src agentRunSource) (agentcli.Pr
 	return provider, nil
 }
 
-// inheritAgentRunModel gives the step the connection and model of the
-// DAG-level llm block (Spec 093 "Keys"). An agent node never uses the CLI's
-// own sign-in, so a provider with an adapter that names no connection takes
-// llm.connection, and a step on that connection with no model takes
-// llm.model. A step on a connection with no model fails.
-func inheritAgentRunModel(ctx stepBuildContext, src agentRunSource, run *ir.AgentRun) error {
+// readAgentRunPromptFiles checks prompt_files: a non-empty list of literal
+// paths relative to the folder of the DAG, as in harness.run (Spec 067). The
+// build of the compiled step reads them.
+func readAgentRunPromptFiles(src agentRunSource) ir.ErrorList {
+	raw, present := src.raw["prompt_files"]
+	if !present {
+		return nil
+	}
+	files, _ := raw.([]any)
+	if len(files) == 0 {
+		return ir.ErrorList{ir.NewValidationError(src.field("prompt_files"), nil, fmt.Errorf("prompt_files must be a non-empty list of file paths"))}
+	}
+	var errs ir.ErrorList
+	for i, file := range files {
+		field := src.field(fmt.Sprintf("prompt_files[%d]", i))
+		path, ok := file.(string)
+		if !ok {
+			errs = append(errs, ir.NewValidationError(field, nil, fmt.Errorf("a prompt file must be a string")))
+		} else if _, err := ir.NormalizeHarnessPromptFilePath(path); err != nil {
+			errs = append(errs, ir.NewValidationError(field, nil, err))
+		}
+	}
+	return errs
+}
+
+// readAgentRunModel reads connection, model and effort of src into conn,
+// model and effort, the model of an attempt of provider.
+func readAgentRunModel(src agentRunSource, provider agentcli.Provider, conn, model, effort *string) ir.ErrorList {
+	var errs ir.ErrorList
+	add := func(err error) {
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	var err error
+	*conn, err = readAgentRunConnection(src)
+	add(err)
+	*model, _, err = src.str("model")
+	add(err)
+	*effort, _, err = src.enum("effort", agentcli.EffortLevels()...)
+	add(err)
+	// The protocol of the connection, which can narrow the levels, is known
+	// only at admission.
+	if *effort != "" && provider.Model() != nil {
+		if err := provider.CLI.EffortError(*effort, ""); err != nil {
+			add(ir.NewValidationError(src.field("effort"), nil, err))
+		}
+	}
+	return errs
+}
+
+// readAgentRunArgs reads args: a list of strings that the CLI gets as
+// written. Dagu does not check them (Spec 091, "Arguments").
+func readAgentRunArgs(src agentRunSource) ([]string, error) {
+	if !src.has(ir.HarnessArgsKey) {
+		return nil, nil
+	}
+	args, err := ir.HarnessArgs(src.raw)
+	if err != nil {
+		return nil, ir.NewValidationError(src.field(ir.HarnessArgsKey), nil, err)
+	}
+	return args, nil
+}
+
+// readAgentRunFallback reads the fallback of run, the step with step, whose
+// other keys are read. Each entry names its provider, and its model and args,
+// and needs the capabilities that the other keys of the step need.
+func readAgentRunFallback(ctx stepBuildContext, step agentRunSource, run *ir.AgentRun) ([]ir.AgentRunFallback, ir.ErrorList) {
+	raw, present := step.raw[fallbackKey]
+	if !present {
+		return nil, nil
+	}
+	field := step.field(fallbackKey)
+	items, ok := raw.([]any)
+	if !ok {
+		return nil, ir.ErrorList{ir.NewValidationError(field, nil, fmt.Errorf("fallback must be a list of entries"))}
+	}
+	var errs ir.ErrorList
+	add := func(err error) {
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	entries := make([]ir.AgentRunFallback, 0, len(items))
+	for i, item := range items {
+		at := fmt.Sprintf("%s[%d]", field, i)
+		entryRaw, ok := item.(map[string]any)
+		if !ok {
+			add(ir.NewValidationError(at, nil, fmt.Errorf("a fallback entry must be a map with a provider")))
+			continue
+		}
+		src := agentRunSource{label: at, raw: entryRaw}
+		for _, key := range sortedKeys(src.raw) {
+			if !slices.Contains(agentRunFallbackKeys, key) {
+				add(unknownEntryKey(src.field(key), key, agentRunFallbackKeys))
+			}
+		}
+		provider, err := readAgentRunProvider(ctx, src)
+		add(err)
+		entry := ir.AgentRunFallback{Provider: provider.Name, Agent: provider.Type()}
+		errs = append(errs, readAgentRunModel(src, provider, &entry.Connection, &entry.Model, &entry.Effort)...)
+		entry.Args, err = readAgentRunArgs(src)
+		add(err)
+		add(inheritAgentRunModel(ctx, src, entry.Provider, &entry.Connection, &entry.Model))
+		errs = append(errs, reservedToolNames(step, run.CLI, provider)...)
+		// A key of the entry replaces that of the step.
+		for _, need := range agentRunNeedTable {
+			own := slices.Contains(agentRunFallbackKeys, need.key)
+			if own && src.has(need.key) || !own && slices.Contains(run.Needs, need.key) {
+				entry.Needs = append(entry.Needs, need.key)
+			}
+		}
+		entries = append(entries, entry)
+	}
+	return entries, errs
+}
+
+// inheritAgentRunModel gives an attempt of provider, whose keys are in src,
+// the connection and model of the DAG-level llm block, in conn and model
+// (Spec 093 "Keys"). An agent node never uses the CLI's own sign-in, so a
+// provider with an adapter that names no connection takes llm.connection,
+// and an attempt on that connection with no model takes llm.model. An
+// attempt on a connection with no model fails.
+func inheritAgentRunModel(ctx stepBuildContext, src agentRunSource, provider string, conn, model *string) error {
 	var dagLLM *ir.LLMConfig
 	if ctx.dag != nil {
 		dagLLM = ctx.dag.LLM
@@ -443,20 +636,20 @@ func inheritAgentRunModel(ctx stepBuildContext, src agentRunSource, run *ir.Agen
 	if dagLLM == nil || dagLLM.Connection == "" {
 		dagLLM = nil
 	}
-	if run.Connection == "" && !src.has("connection") && dagLLM != nil && agentcli.Resolve(run.Provider, agentRunHarnesses(ctx)).Model() != nil {
-		run.Connection = dagLLM.Connection
+	if *conn == "" && !src.has("connection") && dagLLM != nil && agentcli.Resolve(provider, agentRunHarnesses(ctx)).Model() != nil {
+		*conn = dagLLM.Connection
 	}
-	if run.Connection == "" || src.has("model") {
+	if *conn == "" || src.has("model") {
 		return nil
 	}
-	if dagLLM != nil && dagLLM.Connection == run.Connection {
+	if dagLLM != nil && dagLLM.Connection == *conn {
 		if len(dagLLM.Models) > 0 {
-			return ir.NewValidationError("llm.model", nil, connectionBesideList(run.Connection))
+			return ir.NewValidationError("llm.model", nil, connectionBesideList(*conn))
 		}
-		run.Model = dagLLM.Model
+		*model = dagLLM.Model
 	}
-	if run.Model == "" {
-		return ir.NewValidationError(src.field("model"), nil, missingConnectionModel(run.Connection))
+	if *model == "" {
+		return ir.NewValidationError(src.field("model"), nil, missingConnectionModel(*conn))
 	}
 	return nil
 }
@@ -527,12 +720,11 @@ type agentRunNeed struct {
 	has func(p agentcli.Provider, d *agentcli.Driver) bool
 }
 
-// outputSchemaKey is the step key output_schema, the one key of
-// agentRunNeedTable that is not a key of with.
+// outputSchemaKey is the step key output_schema.
 const outputSchemaKey = "output_schema"
 
-// agentRunNeedTable lists each key of an agent.run step that needs a
-// capability of the provider.
+// agentRunNeedTable lists each key of the with of an agent.run step that
+// needs a capability of the provider.
 var agentRunNeedTable = []agentRunNeed{
 	{"system", "a system channel",
 		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.System }},
@@ -550,62 +742,75 @@ var agentRunNeedTable = []agentRunNeed{
 		}},
 	{"session_config", "an ACP session",
 		func(p agentcli.Provider, _ *agentcli.Driver) bool { return p.Type() == ir.AgentACP }},
-	{outputSchemaKey, "a schema input",
-		func(_ agentcli.Provider, d *agentcli.Driver) bool { return d != nil && d.Schema }},
 	{"session", "an ACP session",
 		func(p agentcli.Provider, _ *agentcli.Driver) bool { return p.Type() == ir.AgentACP }},
 	{"connection", "a model adapter", hasModelAdapter},
 	{"model", "a model adapter", hasModelAdapter},
 	{"effort", "a model adapter", hasModelAdapter},
+	{ir.HarnessArgsKey, "a command line",
+		func(p agentcli.Provider, _ *agentcli.Driver) bool {
+			return p.Type() != ir.AgentACP || !p.Definition.IsRemote()
+		}},
 }
 
 func hasToolBridge(p agentcli.Provider, d *agentcli.Driver) bool { return d != nil && p.CLI.MCP != nil }
 
 func hasModelAdapter(p agentcli.Provider, _ *agentcli.Driver) bool { return p.Model() != nil }
 
-// authoredNeeds returns the keys of agentRunNeedTable that the step s names,
-// whatever their values, null included: the keys of its with src, and
-// output_schema.
-func authoredNeeds(src agentRunSource, s *step) []string {
+// authoredNeeds returns the keys of agentRunNeedTable that src, the with of
+// a step, names, whatever their values, null included.
+func authoredNeeds(src agentRunSource) []string {
 	var keys []string
 	for _, need := range agentRunNeedTable {
-		authored := src.has(need.key)
-		if need.key == outputSchemaKey {
-			authored = s.outputSchemaSet
-		}
-		if authored {
+		if src.has(need.key) {
 			keys = append(keys, need.key)
 		}
 	}
 	return keys
 }
 
-// agentRunNeeds returns an error for each key of run.Needs, the keys of a
-// step of provider, whose capability the provider lacks, for each built-in
-// tool of the step that the provider cannot turn on alone or at all, and for
-// each pair of its built-in tools that the provider cannot turn on together.
-// The field of each error starts with at.
-func agentRunNeeds(at string, run *ir.AgentRun, provider agentcli.Provider) ir.ErrorList {
+// stepNeedField returns the field of the error of a key of the with of a
+// step at.
+func stepNeedField(at string) func(key string) string {
+	return func(key string) string { return at + "with." + key }
+}
+
+// fallbackNeedField returns the field of the error of a key that the entry
+// index of the fallback of a step at needs: the key of the entry, or the
+// entry for a key of the step.
+func fallbackNeedField(at string, index int) func(key string) string {
+	entry := fmt.Sprintf("%swith.%s[%d]", at, fallbackKey, index)
+	return func(key string) string {
+		if slices.Contains(agentRunFallbackKeys, key) {
+			return entry + "." + key
+		}
+		return entry
+	}
+}
+
+// agentRunNeeds returns an error for each key of needs, the keys of an
+// attempt of provider, whose capability the provider lacks, for each
+// built-in tool of cli, the tool keys of the step, that the provider cannot
+// turn on alone or at all, and for each pair of its built-in tools that the
+// provider cannot turn on together. field returns the field of the error of
+// a key.
+func agentRunNeeds(needs []string, cli *ir.AgentCLIConfig, provider agentcli.Provider, field func(key string) string) ir.ErrorList {
 	driver := provider.Driver()
 	var errs ir.ErrorList
 	for _, need := range agentRunNeedTable {
-		if slices.Contains(run.Needs, need.key) && !need.has(provider, driver) {
-			field := at + "with." + need.key
-			if need.key == outputSchemaKey {
-				field = at + need.key
-			}
-			errs = append(errs, ir.NewValidationError(field, nil,
+		if slices.Contains(needs, need.key) && !need.has(provider, driver) {
+			errs = append(errs, ir.NewValidationError(field(need.key), nil,
 				fmt.Errorf("the provider %q lacks %s, which %s needs", provider.Name, need.capability, need.key)))
 		}
 	}
-	if run.CLI == nil || run.CLI.Builtin == nil || driver == nil || driver.Tools == nil {
+	if cli == nil || cli.Builtin == nil || driver == nil || driver.Tools == nil {
 		return errs
 	}
-	names := run.CLI.Builtin.Names()
+	builtin := "tools." + toolCategoryBuiltin + "."
+	names := cli.Builtin.Names()
 	for _, name := range names {
-		field := at + "with.tools." + toolCategoryBuiltin + "." + name
 		if !driver.Tools.Gives(name) {
-			errs = append(errs, ir.NewValidationError(field, nil,
+			errs = append(errs, ir.NewValidationError(field(builtin+name), nil,
 				fmt.Errorf("the provider %q has no built-in tool %q", provider.Name, name)))
 			continue
 		}
@@ -613,12 +818,12 @@ func agentRunNeeds(at string, run *ir.AgentRun, provider agentcli.Provider) ir.E
 		if !slices.ContainsFunc(together, func(other string) bool { return !slices.Contains(names, other) }) {
 			continue
 		}
-		errs = append(errs, ir.NewValidationError(field, nil,
+		errs = append(errs, ir.NewValidationError(field(builtin+name), nil,
 			fmt.Errorf("the provider %q turns on the built-in tool %q only with %s", provider.Name, name, strings.Join(together, ", "))))
 	}
 	for _, pair := range driver.Tools.Conflicts {
 		if slices.Contains(names, pair[0]) && slices.Contains(names, pair[1]) {
-			errs = append(errs, ir.NewValidationError(at+"with.tools."+toolCategoryBuiltin+"."+pair[1], nil,
+			errs = append(errs, ir.NewValidationError(field(builtin+pair[1]), nil,
 				fmt.Errorf("the provider %q cannot turn on the built-in tool %q with %q", provider.Name, pair[1], pair[0])))
 		}
 	}

@@ -36,8 +36,18 @@ type AgentRun struct {
 	// Session is the ACP session to continue, or empty to start a new one.
 	Session string `json:"session,omitempty"`
 	// Prompt is the prompt template. A value reference in it resolves when the
-	// step runs.
+	// step runs. It is empty for a step with prompt_files, whose text fills
+	// it when the step runs.
 	Prompt string `json:"prompt,omitempty"`
+	// Stdin is the template of the text that follows the prompt, or "" for
+	// none. A value reference in it resolves when the step runs.
+	Stdin string `json:"stdin,omitempty"`
+	// Args are the arguments of the key args, which the CLI gets as written
+	// after any subcommand and before the options that Dagu builds. A value
+	// reference in each resolves when the step runs.
+	Args []string `json:"args,omitempty"`
+	// Fallback lists the entries of the key fallback, in the order written.
+	Fallback []AgentRunFallback `json:"fallback,omitempty"`
 	// System is the system text of the step.
 	System string `json:"system,omitempty"`
 	// MaxToolIterations is the limit of turns of the CLI. Nil means that the
@@ -59,6 +69,38 @@ type AgentRun struct {
 	// (Spec 091, "Capabilities"): each such key of with that the step names,
 	// and output_schema when the step has it.
 	Needs []string `json:"needs,omitempty"`
+}
+
+// AgentRunFallback is an entry of the key fallback of an agent.run step: a
+// provider that runs the step, under the keys of the step, after a failed
+// attempt (Spec 091, "Fallback").
+type AgentRunFallback struct {
+	// Provider is the literal provider of the entry.
+	Provider string `json:"provider,omitempty"`
+	// Connection, Model and Effort are the model of the entry, as those of
+	// AgentRun are of the step.
+	Connection string `json:"connection,omitempty"`
+	Model      string `json:"model,omitempty"`
+	Effort     string `json:"effort,omitempty"`
+	// Args are the arguments of the key args of the entry, as those of
+	// AgentRun are of the step.
+	Args []string `json:"args,omitempty"`
+	// Agent is the agent that the provider selected when Dagu loaded the
+	// step.
+	Agent AgentType `json:"agent,omitempty"`
+	// Needs are the keys of the step and of the entry that need a capability
+	// of its provider.
+	Needs []string `json:"needs,omitempty"`
+}
+
+// Providers returns the provider of the step, then that of each entry of
+// its fallback, in order.
+func (r *AgentRun) Providers() []string {
+	providers := []string{r.Provider}
+	for _, entry := range r.Fallback {
+		providers = append(providers, entry.Provider)
+	}
+	return providers
 }
 
 // AgentType is the agent that the provider of an agent.run step selects
