@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
 )
 
@@ -173,7 +174,7 @@ func TestDocuments(t *testing.T) {
 				assert.Contains(t, document, tc.trust.Subject, name)
 				assert.Contains(t, document, tc.trust.Audience, name)
 				assertPasteableComments(t, name, document)
-				assert.Equal(t, tc.trust.LocalSteps, strings.Contains(commentText(document), setup.TrustBoundary), name)
+				assert.Equal(t, tc.trust.LocalSteps, strings.Contains(commentText(document), identity.TrustBoundary), name)
 			}
 		})
 	}
@@ -481,7 +482,7 @@ func TestUnusableTrust(t *testing.T) {
 		{"AWSIssuerEmptyPort", "https://dagu.example.com:", dagSubject, awsAudience, awsRole, "port"},
 		{"AWSIssuerIPv6", "https://[2001:db8::1]/oidc", dagSubject, awsAudience, awsRole, "IPv6"},
 		{"AWSIssuerWildcard", cloudIssuer + "/*", dagSubject, awsAudience, awsRole, "wildcard"},
-		{"GCPLongSubject", ownIssuer, dagSubject + long, gcpAudience, gcpProvider, "at most 127"},
+		{"GCPLongSubject", ownIssuer, dagSubject + long, gcpAudience, gcpProvider, "more than the 127"},
 		{"GCPReservedID", ownIssuer, dagSubject, gcpAudience, gcp(setup.GCPTarget{PoolProvider: pool + "/providers/gcp-x"}), "gcp-"},
 		{"VaultHTTPAddress", ownIssuer, dagSubject, vaultAudience, vault(setup.VaultTarget{Address: "http://127.0.0.1:8200"}), "address"},
 		{"AzureLongIssuer", cloudIssuer + long, dagSubject, azureAudience, azureApplication, "issuer has"},

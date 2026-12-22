@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 )
 
 // GCPTarget is the workload identity pool provider that a DAG goes through,
@@ -26,10 +28,6 @@ type GCPTarget struct {
 	// has a provider in it.
 	PoolExists bool
 }
-
-// maxGoogleSubjectBytes is Google's limit of google.subject. A longer sub
-// passes the setup and fails every token exchange.
-const maxGoogleSubjectBytes = 127
 
 // googleIDPrefix starts the IDs of Google's own pools and providers.
 const googleIDPrefix = "gcp-"
@@ -76,9 +74,9 @@ func newGCPData(trust Trust, target GCPTarget, jwks []byte) (*gcpData, error) {
 	if err := trust.validate(); err != nil {
 		return nil, err
 	}
-	if n := len(trust.Subject); n > maxGoogleSubjectBytes {
-		return nil, fmt.Errorf("sub %q has %d bytes, and Google Cloud accepts at most %d",
-			trust.Subject, n, maxGoogleSubjectBytes)
+	// A longer sub passes the setup and fails every token exchange.
+	if err := identity.CheckGoogleSubject(trust.Subject); err != nil {
+		return nil, err
 	}
 	provider := poolProviderPattern.FindStringSubmatch(target.PoolProvider)
 	if provider == nil {

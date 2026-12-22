@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
 )
 
@@ -176,7 +177,7 @@ func TestTemplateNamesNoServer(t *testing.T) {
 	assert.NotContains(t, template, "111122223333")
 
 	parsed := parseTemplate(t, template)
-	assert.Contains(t, parsed.Description, setup.TrustBoundary)
+	assert.Contains(t, parsed.Description, identity.TrustBoundary)
 	// CloudFormation refuses a longer description.
 	assert.LessOrEqual(t, len(parsed.Description), 1024)
 }
