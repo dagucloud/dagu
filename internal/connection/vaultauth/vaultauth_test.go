@@ -146,6 +146,24 @@ func TestLoginVerifiesServer(t *testing.T) {
 	assert.Empty(t, vault.requests)
 }
 
+// A server reached over HTTPS cannot redirect the token to plain HTTP.
+func TestLoginRefusesDowngrade(t *testing.T) {
+	t.Parallel()
+
+	vault := &fakeVault{answers: map[string]answer{"/v1/auth/jwt/login": {http.StatusOK, loggedIn}}}
+	plain := httptest.NewServer(vault)
+	defer plain.Close()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer server.Close()
+
+	target := vaultauth.Target{Address: server.URL, Mount: "jwt", Role: "etl", CACert: writeCACert(t, server)}
+	_, err := vaultauth.Login(t.Context(), target, testJWT)
+	require.ErrorContains(t, err, "downgrade")
+	assert.Empty(t, vault.requests)
+}
+
 func TestLoginErrors(t *testing.T) {
 	t.Parallel()
 
@@ -168,7 +186,7 @@ func TestLoginErrors(t *testing.T) {
 		{
 			name:  "SeveralLinesWithData",
 			reply: answer{http.StatusOK, `{"errors": ["first\nsecond"], "extra": true}`},
-			want:  `vault login to role "etl" at auth/jwt/login: first second`,
+			want:  `vault login to role "etl" at auth/jwt/login: 200: first second`,
 		},
 		{
 			name:  "NoMessage",
@@ -188,7 +206,18 @@ func TestLoginErrors(t *testing.T) {
 		{
 			name:  "NoToken",
 			reply: answer{http.StatusOK, `{"auth": {"client_token": "", "mfa_requirement": {"mfa_request_id": "1"}}}`},
-			want:  `vault login to role "etl" at auth/jwt/login: the server returned no token`,
+			want:  `vault login to role "etl" at auth/jwt/login: 200: the server returned no token`,
+		},
+		{
+			name:  "RedirectNotFollowed",
+			reply: answer{http.StatusSeeOther, ""},
+			want:  `vault login to role "etl" at auth/jwt/login: 303: the server returned no token`,
+		},
+		{
+			name:  "NotFoundPage",
+			reply: answer{http.StatusNotFound, "<html></html>"},
+			want: `vault login to role "etl" at auth/jwt/login: 404: ` +
+				`invalid character '<' looking for beginning of value`,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
