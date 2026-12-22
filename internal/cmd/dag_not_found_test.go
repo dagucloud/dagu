@@ -65,6 +65,28 @@ func TestDAGNotFound(t *testing.T) {
 	assert.Equal(t, "ERROR  bakcup: no workflow named bakcup exists in "+dags+`. Did you mean "backup"?`+ls+"\n", stderr)
 }
 
+// Listing the DAGs can load every file, so a command that goes on without the
+// definition does not list them.
+func TestRestartWithoutDefinitionListsNoDAGs(t *testing.T) {
+	t.Parallel()
+
+	th := test.SetupCommand(t)
+	backup := th.CreateDAGFile(t, "backup.yaml", "steps:\n  - run: echo ok\n")
+	th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", "backup"}})
+	require.NoError(t, os.Remove(backup))
+	// A listing saves its index here.
+	index := filepath.Join(th.Config.Paths.DataDir, "cache", "dag-index")
+	require.NoError(t, os.RemoveAll(index))
+
+	err := th.RunCommandWithError(t, cmd.Restart(), test.CmdTest{Args: []string{"restart", "backup"}})
+	require.ErrorContains(t, err, "is not running")
+	assert.NoDirExists(t, index)
+
+	err = th.RunCommandWithError(t, cmd.Start(), test.CmdTest{Args: []string{"start", "backup"}})
+	require.ErrorContains(t, err, "no workflow named backup exists")
+	assert.DirExists(t, index, "the hint lists the DAGs")
+}
+
 // A DAG that exists but has no run is told from one that does not exist.
 func TestStatusOfDAGWithoutRun(t *testing.T) {
 	t.Parallel()

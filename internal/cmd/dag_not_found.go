@@ -22,12 +22,16 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
-// dagNotFoundError says that a DAG argument names no DAG file, and which one
-// it may mean.
+// dagNotFoundError says that a DAG argument finds no file. withHint adds what
+// the argument may mean, which lists the DAGs, so only an error that ends the
+// command has a hint.
 type dagNotFoundError struct {
+	// arg is the argument when the loader looks it up in the DAGs directory,
+	// and "" for the path of a file elsewhere, which gets no hint.
+	arg string
 	msg string
-	// definedIn is the file of the DAG that dagu ls lists under the given
-	// name, which finds no file, or "" when there is none.
+	// definedIn is the file of the DAG that dagu ls lists under the name that
+	// arg gives, or "" when there is none. Only withHint sets it.
 	definedIn string
 }
 
@@ -35,19 +39,35 @@ func (e *dagNotFoundError) Error() string { return e.msg }
 
 // dagNotFound returns a dagNotFoundError when the file that the loader reads
 // for arg, a DAG name or the path of a DAG file, does not exist, and nil
-// otherwise. For a name it lists the DAGs of the addressed namespace, so it is
-// only for a load that failed.
-func (c *Context) dagNotFound(arg string) error {
+// otherwise.
+func (c *Context) dagNotFound(arg string) *dagNotFoundError {
 	dagsDir := c.namespaceDAGsDir()
 	path, err := spec.ResolveDAGFile(arg, dagsDir)
-	if err != nil || fileutil.FileExists(path) {
+	switch {
+	case err != nil || fileutil.FileExists(path):
 		return nil
-	}
-	if filepath.IsAbs(arg) || strings.HasPrefix(arg, "~") {
+	case filepath.IsAbs(arg) || strings.HasPrefix(arg, "~"):
 		return &dagNotFoundError{msg: fmt.Sprintf("workflow file %s does not exist", path)}
+	case arg != dagNameOf(arg):
+		return &dagNotFoundError{arg: arg, msg: fmt.Sprintf("workflow file %s exists neither in the current directory nor in %s", arg, dagsDir)}
+	default:
+		return &dagNotFoundError{arg: arg, msg: fmt.Sprintf("no workflow named %s exists in %s", arg, dagsDir)}
 	}
+}
 
-	name := fileutil.TrimYAMLFileExtension(filepath.ToSlash(filepath.Clean(arg)))
+// dagNameOf returns the DAG name that arg, a name or a relative path, looks
+// up in the DAGs directory.
+func dagNameOf(arg string) string {
+	return fileutil.TrimYAMLFileExtension(filepath.ToSlash(filepath.Clean(arg)))
+}
+
+// withHint returns missing with the DAG that its argument may mean and the
+// command that lists the DAGs. It lists the DAGs of the addressed namespace.
+func (c *Context) withHint(missing *dagNotFoundError) *dagNotFoundError {
+	if missing.arg == "" {
+		return missing
+	}
+	dagsDir, name := c.namespaceDAGsDir(), dagNameOf(missing.arg)
 	// The file of each DAG by the names it goes by. The name of a file wins
 	// over the same name given in another file.
 	files := map[string]string{}
@@ -65,10 +85,7 @@ func (c *Context) dagNotFound(arg string) error {
 		files[fileutil.TrimYAMLFileExtension(pathInDAGsDir(dagsDir, item.Location))] = item.Location
 	}
 
-	msg := fmt.Sprintf("no workflow named %s exists in %s.", name, dagsDir)
-	if arg != name {
-		msg = fmt.Sprintf("workflow file %s exists neither in the current directory nor in %s.", arg, dagsDir)
-	}
+	msg := missing.msg + "."
 	if near := stringutil.Closest(name, slices.Collect(maps.Keys(files))); near != "" {
 		argument, defines := dagArgument(dagsDir, files[near]), ""
 		if fileutil.TrimYAMLFileExtension(argument) != near {
@@ -80,6 +97,7 @@ func (c *Context) dagNotFound(arg string) error {
 	if c.Config.NamespacesEnabled && !strings.EqualFold(c.namespace.Name, namespace.DefaultName) {
 		ls += " --" + namespaceFlag.name + " " + c.namespace.Name
 	}
+	// Without an argument, the result gets no second hint.
 	return &dagNotFoundError{msg: msg + fmt.Sprintf(" Run %q to list workflows", ls)}
 }
 
@@ -126,8 +144,12 @@ func dagArgument(dagsDir, location string) string {
 func (c *Context) noLatestRunError(arg, name string) error {
 	opts := []spec.LoadOption{spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation()}
 	dag, err := c.loadDAGArg(arg, opts...)
-	if missing, ok := errors.AsType[*dagNotFoundError](err); ok && missing.definedIn != "" {
-		dag, err = c.loadDAGArg(missing.definedIn, opts...)
+	if missing, ok := errors.AsType[*dagNotFoundError](err); ok {
+		hinted := c.withHint(missing)
+		if hinted.definedIn == "" {
+			return hinted
+		}
+		dag, err = c.loadDAGArg(hinted.definedIn, opts...)
 	}
 	if err != nil {
 		return fmt.Errorf("failed to load DAG from %s: %w", arg, err)
