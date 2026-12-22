@@ -146,12 +146,11 @@ func TestSettleLaterAttempt(t *testing.T) {
 	assert.Empty(t, f.watches())
 }
 
-// A sub-run that got a message or a push-back resumes alone. One whose
-// manual steps are resolved resumes its root along the path to it, also when
-// the dead process had admitted the sub-run or both. A rejected one reports
-// its result to the root.
+// A sub-run resumes with its root along the path to it, after a message or a
+// push-back as after its last manual step is resolved, also when the dead
+// process had admitted the sub-run or both. A rejected one reports its result
+// to the root.
 func TestSettleSubRunResume(t *testing.T) {
-	alone := dagrun.RetryPath{}
 	path := func(leaf dagrun.RetryLeaf) dagrun.RetryPath {
 		return dagrun.RetryPath{Hops: []dagrun.RetryHop{{Step: "call", RunID: watchedChild.ID}}, Leaf: leaf}
 	}
@@ -162,14 +161,13 @@ func TestSettleSubRunResume(t *testing.T) {
 		gate      ir.NodeStatus
 		whenReady bool
 		want      dagrun.RetryPath
-		launched  ir.DAGRunRef
 		kept      bool
 	}{
-		{name: "PushedBack", root: ir.Waiting, child: ir.Waiting, gate: ir.NodeNotStarted, want: alone, launched: watchedChild},
-		{name: "Approved", root: ir.Waiting, child: ir.Waiting, gate: ir.NodeSucceeded, whenReady: true, want: path(dagrun.RetryLeafResume), launched: watchedRoot},
-		{name: "SubRunAdmitted", root: ir.Waiting, child: ir.Queued, gate: ir.NodeSucceeded, whenReady: true, want: path(dagrun.RetryLeafResume), launched: watchedRoot},
-		{name: "BothAdmitted", root: ir.Queued, child: ir.Queued, gate: ir.NodeSucceeded, whenReady: true, want: path(dagrun.RetryLeafResume), launched: watchedRoot},
-		{name: "Rejected", root: ir.Waiting, child: ir.Rejected, gate: ir.NodeRejected, whenReady: true, want: path(dagrun.RetryLeafReuse), launched: watchedRoot},
+		{name: "PushedBack", root: ir.Waiting, child: ir.Waiting, gate: ir.NodeNotStarted, want: path(dagrun.RetryLeafResume)},
+		{name: "Approved", root: ir.Waiting, child: ir.Waiting, gate: ir.NodeSucceeded, whenReady: true, want: path(dagrun.RetryLeafResume)},
+		{name: "SubRunAdmitted", root: ir.Waiting, child: ir.Queued, gate: ir.NodeSucceeded, whenReady: true, want: path(dagrun.RetryLeafResume)},
+		{name: "BothAdmitted", root: ir.Queued, child: ir.Queued, gate: ir.NodeSucceeded, whenReady: true, want: path(dagrun.RetryLeafResume)},
+		{name: "Rejected", root: ir.Waiting, child: ir.Rejected, gate: ir.NodeRejected, whenReady: true, want: path(dagrun.RetryLeafReuse)},
 		{name: "RootRuns", root: ir.Running, child: ir.Queued, gate: ir.NodeSucceeded, whenReady: true, kept: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -186,7 +184,7 @@ func TestSettleSubRunResume(t *testing.T) {
 			require.EqualValues(t, 1, f.dispatcher.callCount.Load())
 			task := f.dispatcher.LastRequest().Task
 			assert.Equal(t, dispatch.DispatchOperationRetry, task.Operation)
-			assert.Equal(t, tc.launched.ID, task.DAGRunID)
+			assert.Equal(t, watchedRoot.ID, task.DAGRunID)
 			assert.Equal(t, watchedRoot.ID, task.RootDAGRunID)
 			got, err := dagrun.ParseRetryPath(task.RetryPath)
 			require.NoError(t, err)
@@ -406,10 +404,6 @@ func (r *deadResumer) ResumeRun(context.Context, ir.DAGRunRef, *ir.DAGRunStatus,
 	return r.die()
 }
 
-func (r *deadResumer) ResumeSubRun(context.Context, ir.DAGRunRef, ir.DAGRunRef, string, chatstep.TakenAction) error {
-	return r.die()
-}
-
-func (r *deadResumer) ResumeResolvedSubRun(context.Context, ir.DAGRunRef, ir.DAGRunRef, string, string, chatstep.TakenAction) error {
+func (r *deadResumer) ResumeSubRun(context.Context, ir.DAGRunRef, ir.DAGRunRef, string, string, chatstep.TakenAction) error {
 	return r.die()
 }

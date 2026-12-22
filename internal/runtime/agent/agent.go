@@ -41,6 +41,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
@@ -339,6 +340,8 @@ type Agent struct {
 	// runConns is where the run gets its connections, made on first use.
 	runConnsOnce sync.Once
 	runConns     runtime.Connections
+	// identitySource mints the run's identity tokens, or is nil.
+	identitySource identity.Source
 	// secretMasker redacts resolved secret values from status/history snapshots.
 	secretMasker *masking.Masker
 	// secretValues, when non-nil, replaces the providers of DAG secrets.
@@ -492,6 +495,10 @@ type Options struct {
 	// ConnectionChecker checks the connections the DAG declares before its
 	// first step. When nil, the run does not check them.
 	ConnectionChecker ConnectionChecker
+	// IdentitySource mints the identity tokens of the run's steps and
+	// secrets (Spec 116). When nil, a step or a secret that uses an identity
+	// fails.
+	IdentitySource identity.Source
 	// SecretValues, when non-nil, holds the value of each DAG secrets entry
 	// by name and of each SSH credential secret ref by ref, and no secret
 	// provider, store, or resolver is called. A secret without a value fails
@@ -647,6 +654,7 @@ func New(
 		secretStore:              opts.SecretStore,
 		secretReferenceResolver:  secretReferenceResolverForDAG(dag, opts),
 		connectionChecker:        opts.ConnectionChecker,
+		identitySource:           opts.IdentitySource,
 		secretValues:             opts.SecretValues,
 		parentSecrets:            slices.Clone(opts.ParentSecrets),
 		redirectRoot:             opts.RedirectRoot,
@@ -2953,9 +2961,13 @@ func (a *Agent) resolveSecrets(ctx context.Context, profileValues resolvedProfil
 
 	envScope := a.buildEnvScopeForSecrets(profileValues)
 	secretCtx := cmnvalue.WithEnvScope(ctx, envScope)
-	if conns := a.runConnections(); conns != nil {
+	conns := a.runConnections()
+	if conns != nil {
 		secretCtx = providers.WithConnections(secretCtx, conns)
 	}
+	secretCtx = providers.WithIdentities(secretCtx, providers.Identities{
+		DAG: a.dag.Identities, Connections: conns, Source: a.identitySource,
+	})
 
 	baseDirs := a.buildSecretBaseDirs(ctx, envScope)
 	secretRegistry := providers.NewRegistryWithReferenceResolver(a.secretReferenceResolver, baseDirs...)

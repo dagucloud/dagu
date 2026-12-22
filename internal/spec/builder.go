@@ -290,7 +290,7 @@ var (
 )
 
 // parseSecretRefs parses secret references from the YAML definition.
-func parseSecretRefs(_ buildContext, d *dag) ([]secretref.Ref, error) {
+func parseSecretRefs(ctx buildContext, d *dag) ([]secretref.Ref, error) {
 	secretRefs := d.Secrets
 
 	// Convert secretRef to secretref.Ref and validate
@@ -335,12 +335,18 @@ func parseSecretRefs(_ buildContext, d *dag) ([]secretref.Ref, error) {
 			return nil, ir.NewValidationError("secrets", def, fmt.Errorf("secret %q: registry ref must be a slash-separated lowercase slug path", def.Name))
 		}
 
+		identity, options, err := parseSecretIdentity(ctx, def)
+		if err != nil {
+			return nil, ir.NewValidationError("secrets", nil, fmt.Errorf("secret %q: options.%s: %w", def.Name, identityKey, err))
+		}
+
 		secrets = append(secrets, secretref.Ref{
 			Name:     def.Name,
 			Ref:      def.Ref,
 			Provider: def.Provider,
 			Key:      def.Key,
-			Options:  def.Options,
+			Options:  options,
+			Identity: identity,
 		})
 	}
 
@@ -466,6 +472,7 @@ func decodeStep(raw map[string]any, location string) (*step, error) {
 	_, st.outputsSet = raw["outputs"]
 	_, st.inputsSet = raw["inputs"]
 	_, st.outputSchemaSet = raw["output_schema"]
+	st.identitySet = hasRawKey(raw, identityKey)
 	return &st, nil
 }
 
@@ -556,6 +563,7 @@ func buildStepFromSpec(
 		_, stCopy.outputsSet = raw["outputs"]
 		_, stCopy.inputsSet = raw["inputs"]
 		_, stCopy.outputSchemaSet = raw["output_schema"]
+		stCopy.identitySet = hasRawKey(raw, identityKey)
 	}
 	if forcedName != "" {
 		stCopy.Name = forcedName

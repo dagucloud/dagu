@@ -95,8 +95,8 @@ func TestChatSendAskUserEnds(t *testing.T) {
 	assert.Equal(t, "assistant:\nDone.\n\nThe chat of step plan has ended.\n", f.output.String())
 }
 
-// A message to a chat step of a sub DAG-run resumes the sub DAG-run.
-// Ending its chat resumes the root through the step that called it.
+// A message to a chat step of a sub DAG-run, and the end of its chat, resume
+// the root through the step that called it.
 func TestChatSubDAGRun(t *testing.T) {
 	t.Parallel()
 	f := newChatFixture(t)
@@ -110,13 +110,19 @@ func TestChatSubDAGRun(t *testing.T) {
 	f.writeMessages(t, chatTestChild, chatTestRoot, "reply 1")
 	f.onRun = func(launcher.CmdSpec) {
 		f.runTurn(t, chatTestChild, chatTestRoot, "Take plan B.", "reply 2")
+		attempt := f.attempt(t, chatTestRoot, ir.DAGRunRef{})
+		root, err := attempt.ReadStatusUncached(t.Context())
+		require.NoError(t, err)
+		root.Status = ir.Waiting
+		writeChatStatus(t, attempt, *root)
 	}
 
 	ctx := f.context(t, chatSendCommand(), chatTestChild.ID)
 	require.NoError(t, runChatSend(ctx, []string{"deploy", "Take plan B."}, f.deps()))
 	require.Len(t, f.specs, 1)
-	assert.Contains(t, f.specs[0].Args, "--run-id=child-1")
-	assert.Contains(t, f.specs[0].Args, "--root="+chatTestRoot.String())
+	assert.Contains(t, f.specs[0].Args, "--run-id=run-1")
+	assert.Contains(t, f.specs[0].Args, "--step=call")
+	assert.Contains(t, f.output.String(), "assistant:\nreply 2\n")
 
 	f.onRun = nil
 	f.output.Reset()

@@ -381,6 +381,10 @@
       },
       "description": "List of external secret references resolved at runtime and exposed as environment variables. Each entry declares the target environment variable name, provider, key, and optional provider-specific options."
     },
+    "identity": {
+      "$ref": "#/definitions/identity",
+      "description": "Workload identities of the steps whose process Dagu starts: run, container.run, docker.run, and s3 actions. A step's own identity replaces it, identity: false on a step opts out, and harness.run and agent.run never inherit it. Replaces the identity of the base config."
+    },
     "tools": {
       "anyOf": [
         {
@@ -1586,6 +1590,118 @@
       "additionalProperties": true,
       "description": "Top-level inline JSON Schema for DAG params. This form is recognized only when `type` is `object` and `properties` is present."
     },
+    "identity": {
+      "oneOf": [
+        { "$ref": "#/definitions/connectionName" },
+        { "$ref": "#/definitions/identityTargets" },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "oneOf": [
+              { "$ref": "#/definitions/connectionName" },
+              { "$ref": "#/definitions/identityTargets" }
+            ]
+          }
+        }
+      ],
+      "description": "Workload identities: a map from provider to target, the name of an identity connection, or a list of either, at most one per provider. Values are literal."
+    },
+    "identityTargets": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "aws": {
+          "oneOf": [
+            { "type": "string", "minLength": 1 },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["role_arn"],
+              "properties": {
+                "role_arn": { "type": "string", "minLength": 1, "description": "ARN of the IAM role to assume." },
+                "region": { "type": "string", "description": "AWS region that tools use." },
+                "scope": { "$ref": "#/definitions/identityScope" },
+                "audience": { "type": "string", "description": "Audience of the token. Defaults to sts.amazonaws.com." }
+              }
+            }
+          ],
+          "examples": ["arn:aws:iam::111122223333:role/deploy"],
+          "description": "IAM role to assume: its ARN, or a map of settings."
+        },
+        "gcp": {
+          "oneOf": [
+            { "type": "string", "minLength": 1 },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["pool_provider"],
+              "properties": {
+                "pool_provider": { "type": "string", "minLength": 1, "description": "Resource name of the pool provider: projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>, with the number of the project." },
+                "service_account": { "type": "string", "description": "Email of the service account to impersonate. Defaults to the principal of the pool itself." },
+                "project": { "type": "string", "description": "ID of the project that tools work in." },
+                "scope": { "$ref": "#/definitions/identityScope" },
+                "audience": { "type": "string", "description": "Audience of the token. Defaults to https://iam.googleapis.com/ and the pool provider." }
+              }
+            }
+          ],
+          "description": "Google Cloud workload identity pool provider: its resource name, or a map of settings."
+        },
+        "azure": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["tenant_id", "client_id"],
+          "properties": {
+            "tenant_id": { "type": "string", "minLength": 1, "description": "ID or domain name of the Microsoft Entra ID tenant." },
+            "client_id": { "type": "string", "minLength": 1, "description": "Client ID of the app registration or the managed identity." },
+            "authority_host": { "type": "string", "description": "HTTPS URL of the sign-in endpoint of a national cloud. Defaults to the public cloud." },
+            "scope": {
+              "$ref": "#/definitions/identityScope",
+              "description": "How much of the server the subject of the token names. Defaults to namespace."
+            },
+            "audience": { "type": "string", "description": "Audience of the token. Defaults to api://AzureADTokenExchange." }
+          },
+          "description": "App registration or managed identity of Microsoft Entra ID."
+        },
+        "vault": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["address", "role", "audience"],
+          "properties": {
+            "address": { "type": "string", "minLength": 1, "description": "HTTPS URL of the Vault server." },
+            "role": { "type": "string", "minLength": 1, "description": "Role of the JWT auth method." },
+            "mount": { "type": "string", "description": "Path of the JWT auth method. Defaults to jwt." },
+            "vault_namespace": { "type": "string", "description": "Vault namespace of the auth method." },
+            "ca_cert": { "type": "string", "description": "Path of the CA certificate file that signed the certificate of the server." },
+            "scope": { "$ref": "#/definitions/identityScope" },
+            "audience": { "type": "string", "minLength": 1, "description": "Audience of the token, one of the bound_audiences of the role." }
+          },
+          "description": "Role of a HashiCorp Vault JWT auth method."
+        },
+        "oidc": {
+          "oneOf": [
+            { "type": "string", "minLength": 1 },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["audience"],
+              "properties": {
+                "scope": { "$ref": "#/definitions/identityScope" },
+                "audience": { "type": "string", "minLength": 1, "description": "Audience of the token." }
+              }
+            }
+          ],
+          "description": "Any other relying party of OpenID Connect tokens: the audience, or a map of settings."
+        }
+      },
+      "description": "Map from provider to target."
+    },
+    "identityScope": {
+      "type": "string",
+      "enum": ["dag", "namespace", "server"],
+      "description": "How much of the server the subject of the token names. Defaults to dag."
+    },
     "secretRef": {
       "type": "object",
       "required": ["name"],
@@ -1633,7 +1749,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Provider-specific configuration options. Values must be strings to support serialization."
+          "description": "Provider-specific configuration options. Values must be strings to support serialization. For aws, gcp, azure, and vault, identity names the identity connection that reads the secret, or is none for the credentials of the Dagu process. Without it, the DAG's identity of the same provider reads the secret."
         }
       },
       "description": "Reference to an external secret that Dagu resolves at runtime. The resolved value is injected as an environment variable and masked in logs/output."
@@ -1840,9 +1956,10 @@
             "properties": { "action": { "const": "agent.run" } },
             "required": ["action"]
           }
-        }
+        },
+        { "not": { "required": ["identity"] } }
       ],
-      "description": "Executable foreach body step. Human tasks require a persistent, uniquely addressable workflow step. The action agent.run is not valid on it."
+      "description": "Executable foreach body step. Human tasks require a persistent, uniquely addressable workflow step. The action agent.run and the key identity are not valid on it."
     },
     "step": {
       "type": "object",
@@ -2525,6 +2642,13 @@
           },
           "description": "Names of the secrets block of the DAG that this step gets. When a step of the DAG has this key, each step gets only the secrets that its list names, and a step with no list gets none. A reference ${NAME} to a secret that the step does not get is a validation error. Not valid in defaults, on a foreach step, or on a step of foreach.steps."
         },
+        "identity": {
+          "oneOf": [
+            { "const": false },
+            { "$ref": "#/definitions/identity" }
+          ],
+          "description": "Workload identities whose credentials the process of this step gets, in place of those of the DAG, or false for none. Only a step whose process Dagu starts can name one: run, container.run, docker.run, harness.run, agent.run, and s3 actions, but not with nodes. Not valid in defaults or on a step of foreach.steps."
+        },
         "env": {
           "oneOf": [
             {
@@ -2673,6 +2797,17 @@
         {
           "if": {
             "anyOf": [
+              { "required": ["foreach"] },
+              { "required": ["nodes"] }
+            ]
+          },
+          "then": {
+            "properties": { "identity": { "const": false } }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
               { "required": ["parallel"] },
               { "required": ["foreach"] }
             ]
@@ -2774,6 +2909,7 @@
                 { "required": ["container"] },
                 { "required": ["fail_on"] },
                 { "required": ["foreach"] },
+                { "required": ["identity"] },
                 { "required": ["log_output"] },
                 { "required": ["mail_on_error"] },
                 { "required": ["output"] },

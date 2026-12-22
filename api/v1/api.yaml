@@ -12967,6 +12967,95 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /identity:
+    get:
+      summary: "Get the server's workload identity"
+      description: "Returns the issuer that the server's identity tokens name and who publishes its keys there, the server ID that every subject holds, and the published keys, never a private one. It changes nothing. Admin only. Not found while workload identity is off."
+      operationId: "getIdentity"
+      tags:
+        - "system"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "200":
+          description: "The server's workload identity"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IdentityStatus"
+        "403":
+          description: "Insufficient permissions"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Workload identity is off. The body is that of a path that does not exist"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /identity/rotate:
+    post:
+      summary: "Rotate the server's identity keys"
+      description: "Without activate, adds a next key, which is published at once and does not sign yet. With activate, the next key signs from now on, once it was published for one hour, and the key it replaces stays published for 20 minutes. With activate and now, for a key that leaked, one new key replaces every key at once, and tokens already signed stop verifying. Admin only, and audited. Not found while workload identity is off."
+      operationId: "rotateIdentityKeys"
+      tags:
+        - "system"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                activate:
+                  type: boolean
+                  default: false
+                  description: "Make the next key sign"
+                now:
+                  type: boolean
+                  default: false
+                  description: "Replace every key with a new one at once. Needs activate"
+      responses:
+        "200":
+          description: "The server's workload identity after the change"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IdentityStatus"
+        "400":
+          description: "now without activate"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Insufficient permissions"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Workload identity is off. The body is that of a path that does not exist"
+        "409":
+          description: "The keys do not allow the change: there is no key yet, a next key exists already, or it is missing or was published for less than one hour"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Unexpected error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /wiki:
     get:
       summary: "List Wiki pages"
@@ -26859,6 +26948,74 @@ components:
           description: "The Dagu Cloud user the call ran as"
       required:
         - at
+
+    IdentityStatus:
+      type: object
+      description: "A server's workload identity: what its tokens name, and the keys that verify them"
+      properties:
+        serverId:
+          type: string
+          description: "The server's ID, a UUID that every subject starts with"
+        issuer:
+          type: string
+          description: "The issuer that the server's tokens name, or that the first one will pin. Absent when the settings give none"
+        issuerSource:
+          $ref: "#/components/schemas/IdentityIssuerSource"
+        issuerPinned:
+          type: boolean
+          description: "Whether the issuer is pinned. While it is not, a license or public_url may still change it"
+        keys:
+          type: array
+          description: "The published keys, oldest first. Empty before the first token"
+          items:
+            $ref: "#/components/schemas/IdentityKey"
+        error:
+          type: string
+          description: "Why the server signs no token now, such as no issuer, an identity.issuer that differs from the pinned one, or keys that cannot be read"
+        trustBoundary:
+          type: string
+          description: "What a trust policy on a subject is worth while steps run on the server's host"
+      required:
+        - serverId
+        - issuerPinned
+        - keys
+        - trustBoundary
+
+    IdentityIssuerSource:
+      type: string
+      enum: ["cloud", "server", "static"]
+      description: "Who publishes the keys at the issuer: cloud is Dagu Cloud, server is the server itself at public_url, and static is the admin, who copies the exported documents there"
+
+    IdentityKey:
+      type: object
+      description: "A public key of the server"
+      properties:
+        kid:
+          type: string
+          description: "The key's ID, its JWK thumbprint"
+        state:
+          $ref: "#/components/schemas/IdentityKeyState"
+        createdAt:
+          type: string
+          format: date-time
+          description: "When the key was created and published"
+        activatableAt:
+          type: string
+          format: date-time
+          description: "From when a next key can be activated. Absent for other keys"
+        retiredAt:
+          type: string
+          format: date-time
+          description: "When a retired key stopped signing. Absent for other keys"
+      required:
+        - kid
+        - state
+        - createdAt
+
+    IdentityKeyState:
+      type: string
+      enum: ["next", "current", "retired"]
+      description: "current signs. next is published and does not sign yet. retired no longer signs and stays published for 20 minutes"
 
     ChangePasswordRequest:
       type: object

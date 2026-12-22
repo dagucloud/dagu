@@ -38,6 +38,7 @@ var (
 func init() {
 	executor.RegisterExecutor(executorType, newExecutor, validateStep, registry.ExecutorCapabilities{
 		Command:    true,
+		Identity:   true,
 		PathInputs: []string{"source", "destination"},
 	})
 }

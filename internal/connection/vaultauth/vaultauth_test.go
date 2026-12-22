@@ -254,6 +254,40 @@ func TestLoginCanceled(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
+func TestRead(t *testing.T) {
+	t.Setenv("VAULT_TOKEN", "inherited")
+	t.Setenv("VAULT_NAMESPACE", "inherited")
+	t.Setenv("VAULT_DISABLE_REDIRECTS", "true")
+	vault := &fakeVault{answers: map[string]answer{
+		"/v1/auth/jwt/login": {http.StatusOK, loggedIn},
+		"/v1/kv/data/db":     {http.StatusOK, `{"data": {"password": "s3cret"}}`},
+		"/v1/kv/data/denied": {http.StatusForbidden, `{"errors": ["permission denied", "bad ` + testVaultToken + `"]}`},
+		"/v1/kv/data/moved":  {http.StatusTemporaryRedirect, ""},
+		"/v1/database/creds": {http.StatusOK, `{"lease_id": "database/creds/1", "data": {"password": "s3cret"}}`},
+	}}
+	server := httptest.NewServer(vault)
+	defer server.Close()
+	session, err := vaultauth.Login(t.Context(), vaultauth.Target{Address: server.URL, Mount: "jwt", Role: "etl", Namespace: "team"}, testJWT)
+	require.NoError(t, err)
+
+	data, err := session.Read(t.Context(), "kv/data/db")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"password": "s3cret"}, data)
+	assert.Equal(t, request{path: "/v1/kv/data/db", token: testVaultToken, namespace: "team"}, vault.requests[1])
+
+	data, err = session.Read(t.Context(), "kv/data/missing")
+	require.NoError(t, err)
+	assert.Nil(t, data)
+
+	_, err = session.Read(t.Context(), "kv/data/denied")
+	require.EqualError(t, err, "vault read of kv/data/denied: 403: permission denied; bad *******")
+	_, err = session.Read(t.Context(), "kv/data/moved")
+	require.EqualError(t, err, "vault read of kv/data/moved: 307: Temporary Redirect")
+	_, err = session.Read(t.Context(), "database/creds")
+	require.ErrorContains(t, err, "vault read of database/creds: 200: the secret is leased")
+	assert.NotContains(t, err.Error(), "s3cret")
+}
+
 func TestRevokeError(t *testing.T) {
 	t.Parallel()
 

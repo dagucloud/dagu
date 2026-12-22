@@ -115,14 +115,8 @@ func (r apiChatResumer) ResumeRun(ctx context.Context, ref ir.DAGRunRef, status 
 	return r.a.resumeWaitingDAGRun(withTakenAction(ctx, action), ref, status)
 }
 
-// ResumeSubRun resumes the sub DAG-run, which resumeSubDAGRun finds under its
-// storage root again.
-func (r apiChatResumer) ResumeSubRun(ctx context.Context, root, _ ir.DAGRunRef, subDAGRunID string, action chatstep.TakenAction) error {
-	return r.a.resumeSubDAGRun(withTakenAction(ctx, action), root, subDAGRunID)
-}
-
-func (r apiChatResumer) ResumeResolvedSubRun(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string, action chatstep.TakenAction) error {
-	return r.a.resumeResolvedSubDAGRun(withTakenAction(ctx, action), root, storageRoot, subDAGRunID, stepName)
+func (r apiChatResumer) ResumeSubRun(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string, action chatstep.TakenAction) error {
+	return r.a.resumeSubDAGRun(withTakenAction(ctx, action), root, storageRoot, subDAGRunID, stepName)
 }
 
 // chatActionError maps an error of a chat action to its response: 404 for a

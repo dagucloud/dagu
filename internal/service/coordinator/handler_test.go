@@ -237,6 +237,7 @@ func registerCommandExecutorCapsForCoordinatorTest() {
 		MultipleCommands: true,
 		Script:           true,
 		Shell:            true,
+		Identity:         true,
 	}
 	registry.RegisterExecutorCapabilities("", caps)
 	registry.RegisterExecutorCapabilities("shell", caps)

@@ -4735,6 +4735,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/identity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the server's workload identity
+         * @description Returns the issuer that the server's identity tokens name and who publishes its keys there, the server ID that every subject holds, and the published keys, never a private one. It changes nothing. Admin only. Not found while workload identity is off.
+         */
+        get: operations["getIdentity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/identity/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate the server's identity keys
+         * @description Without activate, adds a next key, which is published at once and does not sign yet. With activate, the next key signs from now on, once it was published for one hour, and the key it replaces stays published for 20 minutes. With activate and now, for a key that leaked, one new key replaces every key at once, and tokens already signed stop verifying. Admin only, and audited. Not found while workload identity is off.
+         */
+        post: operations["rotateIdentityKeys"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/wiki": {
         parameters: {
             query?: never;
@@ -11176,6 +11216,53 @@ export interface components {
             /** @description The Dagu Cloud user the call ran as */
             user?: string;
         };
+        /** @description A server's workload identity: what its tokens name, and the keys that verify them */
+        IdentityStatus: {
+            /** @description The server's ID, a UUID that every subject starts with */
+            serverId: string;
+            /** @description The issuer that the server's tokens name, or that the first one will pin. Absent when the settings give none */
+            issuer?: string;
+            issuerSource?: components["schemas"]["IdentityIssuerSource"];
+            /** @description Whether the issuer is pinned. While it is not, a license or public_url may still change it */
+            issuerPinned: boolean;
+            /** @description The published keys, oldest first. Empty before the first token */
+            keys: components["schemas"]["IdentityKey"][];
+            /** @description Why the server signs no token now, such as no issuer, an identity.issuer that differs from the pinned one, or keys that cannot be read */
+            error?: string;
+            /** @description What a trust policy on a subject is worth while steps run on the server's host */
+            trustBoundary: string;
+        };
+        /**
+         * @description Who publishes the keys at the issuer: cloud is Dagu Cloud, server is the server itself at public_url, and static is the admin, who copies the exported documents there
+         * @enum {string}
+         */
+        IdentityIssuerSource: IdentityIssuerSource;
+        /** @description A public key of the server */
+        IdentityKey: {
+            /** @description The key's ID, its JWK thumbprint */
+            kid: string;
+            state: components["schemas"]["IdentityKeyState"];
+            /**
+             * Format: date-time
+             * @description When the key was created and published
+             */
+            createdAt: string;
+            /**
+             * Format: date-time
+             * @description From when a next key can be activated. Absent for other keys
+             */
+            activatableAt?: string;
+            /**
+             * Format: date-time
+             * @description When a retired key stopped signing. Absent for other keys
+             */
+            retiredAt?: string;
+        };
+        /**
+         * @description current signs. next is published and does not sign yet. retired no longer signs and stays published for 20 minutes
+         * @enum {string}
+         */
+        IdentityKeyState: IdentityKeyState;
         /** @description Request body for changing password */
         ChangePasswordRequest: {
             /** @description Current password for verification */
@@ -29547,6 +29634,135 @@ export interface operations {
             };
         };
     };
+    getIdentity: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The server's workload identity */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityStatus"];
+                };
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Workload identity is off. The body is that of a path that does not exist */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    rotateIdentityKeys: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * @description Make the next key sign
+                     * @default false
+                     */
+                    activate?: boolean;
+                    /**
+                     * @description Replace every key with a new one at once. Needs activate
+                     * @default false
+                     */
+                    now?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The server's workload identity after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityStatus"];
+                };
+            };
+            /** @description now without activate */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Workload identity is off. The body is that of a path that does not exist */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The keys do not allow the change: there is no key yet, a next key exists already, or it is missing or was published for less than one hour */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     listWikiPages: {
         parameters: {
             query?: {
@@ -36170,6 +36386,16 @@ export enum LicenseRemoteAccessLevel {
     viewer = "viewer",
     operator = "operator",
     developer = "developer"
+}
+export enum IdentityIssuerSource {
+    cloud = "cloud",
+    server = "server",
+    static = "static"
+}
+export enum IdentityKeyState {
+    next = "next",
+    current = "current",
+    retired = "retired"
 }
 export enum APIKeyAllowedSurfaces {
     rest_api = "rest_api",
