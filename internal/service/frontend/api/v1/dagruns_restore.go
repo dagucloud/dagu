@@ -459,7 +459,7 @@ func (a *API) resumeRestoration(ctx context.Context, dag *ir.DAG, root *ir.DAGRu
 			return false, err
 		}
 	}
-	opts := queue.EnqueueRetryOptions{Processes: a.procRepository, Resume: true, Restore: true, BeforePublish: a.requireAdmission}
+	opts := queue.EnqueueRetryOptions{Processes: a.procRepository, Resume: true, Restore: true}
 	if len(path.Hops) != 0 {
 		// A save-only restoration can complete a call after the child save.
 		// Check the entire path again in the CAS that admits the root.
@@ -515,7 +515,7 @@ func (a *API) resumeRestoration(ctx context.Context, dag *ir.DAG, root *ir.DAGRu
 	if err := a.resumeManagedAttempt(ctx, dag, admission.Status, root.DAGRunID, admission, path, ""); err != nil {
 		return false, errors.Join(err, admission.Rollback(ctx))
 	}
-	return true, a.dagRunRepository.FollowRestoration(ctx, admission.Status)
+	return true, nil
 }
 
 func unconfirmedRestoreResume() *Error {

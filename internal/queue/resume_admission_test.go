@@ -22,24 +22,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestResumeAdmissionGate(t *testing.T) {
-	t.Parallel()
-	f := pendingResumeAdmission(t)
-	ctx, st := t.Context(), f.status
-	closed := errors.New("draining")
-	opts := queue.EnqueueRetryOptions{Resume: true, Restore: true, BeforePublish: func() error { return closed }}
-	_, err := queue.EnqueueRetry(ctx, f.repository, f.queueStore, nil, st, opts)
-	require.ErrorIs(t, err, closed)
-	_, err = f.queueStore.EnsureRetryAdmission(ctx, st.Name, queue.PriorityOf(st), st.DAGRun(), admissionIdentity(st))
-	require.NoError(t, err)
-	created, err := queue.EnqueueRetry(ctx, f.repository, f.queueStore, nil, st, opts)
-	require.NoError(t, err)
-	require.False(t, created)
-	require.NoError(t, file.NewCollection(f.queueDir).Delete(ctx, st.Name+"/.queue-index"))
-	_, err = queue.EnqueueRetry(ctx, f.repository, f.queueStore, nil, st, opts)
-	require.ErrorIs(t, err, closed)
-}
-
 func TestResumeAdmissionDispatchRace(t *testing.T) {
 	for _, order := range []string{"dispatch first", "recovery first"} {
 		t.Run(order, func(t *testing.T) {

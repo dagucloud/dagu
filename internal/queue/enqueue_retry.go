@@ -81,9 +81,6 @@ type EnqueueRetryOptions struct {
 	// AdmissionGuard checks related checkpoints under the run tree lock
 	// before this retry is admitted. It must not acquire that lock again.
 	AdmissionGuard func(context.Context, *ir.DAGRunStatus) error
-	// BeforePublish runs immediately before publishing a queue item,
-	// including recovery of an earlier unpublished admission.
-	BeforePublish func() error
 	// Resume preserves partially succeeded nodes and completed manual gates in
 	// a checkpoint resume. Ordinary retries leave this false.
 	Resume bool
@@ -278,7 +275,7 @@ func EnqueueRetry(
 				}
 			}
 		}
-		queued, enqueueErr := ensureResumeAdmission(ctx, dagRunRepository, admissionStore, dag, target, opts)
+		queued, enqueueErr := ensureResumeAdmission(ctx, dagRunRepository, admissionStore, dag, target, opts.RootDAGRun)
 		if enqueueErr == nil {
 			return queued, nil
 		}
@@ -296,17 +293,9 @@ func EnqueueRetry(
 	if procGroup := retryProcGroup(dag, admission.Status); procGroup == "" {
 		enqueueErr = errors.New("proc group is empty")
 	} else {
-		if opts.BeforePublish != nil {
-			enqueueErr = opts.BeforePublish()
-		}
-		if enqueueErr == nil {
-			enqueueErr = queueStore.Enqueue(ctx, procGroup, PriorityOf(admission.Status), admission.Status.DAGRun())
-		}
+		enqueueErr = queueStore.Enqueue(ctx, procGroup, PriorityOf(admission.Status), admission.Status.DAGRun())
 	}
 	if enqueueErr == nil {
-		if opts.Restore {
-			return true, dagRunRepository.FollowRestoration(ctx, admission.Status)
-		}
 		return true, nil
 	}
 	if rollbackErr := admission.Rollback(ctx); rollbackErr != nil {
