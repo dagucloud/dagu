@@ -19,6 +19,13 @@ type IdentityConfig struct {
 	// "server" for the server itself, or the HTTPS URL that publishes the
 	// server's keys. Empty leaves the choice to Dagu.
 	Issuer string
+	// PublicURL and CloudURL are public_url and license.cloud_url, which the
+	// issuer follows from. Every service has them, since the coordinator and
+	// a run's process sign tokens too. They are not validated: a value that
+	// gives no issuer fails the token that needs one, not a service that
+	// signs none.
+	PublicURL string
+	CloudURL  string
 }
 
 // validateIdentity validates the workload identity configuration. Its errors
