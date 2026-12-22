@@ -23,7 +23,7 @@ push-back.
 ## Goal
 
 `dagu_execute` gives MCP clients one way to start, enqueue, retry, and stop
-DAG-runs, to decide steps that wait for a person, to [restore a failed step](step-restoration.md), and optionally to wait for an
+DAG-runs, to decide steps that wait for a person, to [restore a failed step](116-step-restoration.md), and optionally to wait for an
 identified run's result inside the same tool call.
 
 ## Behavior
@@ -121,7 +121,7 @@ Rules:
 | `approve` | Approves a waiting approval gate, or completes a waiting human task. |
 | `reject` | Rejects a waiting approval gate. |
 | `push_back` | Pushes a waiting approval gate or human task back for re-execution. |
-| `restore` | Marks a failed step successful with validated [replacement outputs](step-restoration.md) and optionally resumes the stopped run. |
+| `restore` | Marks a failed step successful with validated [replacement outputs](116-step-restoration.md) and optionally resumes the stopped run. |
 | `backfill` | Plans a backfill of the DAG named by `name` and, unless `dryRun`, submits it. |
 | `backfill_resume` | Runs again the slots of a backfill that have neither succeeded nor been skipped. |
 | `backfill_cancel` | Cancels an open backfill. |
