@@ -31,13 +31,13 @@ func TestMain(m *testing.M) {
 	// Command executors: support command, multiple commands, script, shell, stdin
 	for _, t := range []string{"", "shell", "command"} {
 		registry.RegisterExecutorCapabilities(t, registry.ExecutorCapabilities{
-			Command: true, MultipleCommands: true, Script: true, Shell: true, Stdin: true,
+			Command: true, MultipleCommands: true, Script: true, Shell: true, Stdin: true, Identity: true,
 		})
 	}
 	// Docker: supports command, multiple commands, and container
 	for _, t := range []string{"docker", "container"} {
 		registry.RegisterExecutorCapabilities(t, registry.ExecutorCapabilities{
-			Command: true, MultipleCommands: true, Container: true,
+			Command: true, MultipleCommands: true, Container: true, Identity: true,
 		})
 	}
 	// SSH: supports command, multiple commands, and shell

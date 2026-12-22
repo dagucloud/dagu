@@ -207,6 +207,9 @@ type dag struct {
 	Kubernetes map[string]any `yaml:"kubernetes,omitempty"`
 	// Secrets contains references to external secrets.
 	Secrets []secretRef `yaml:"secrets,omitempty"`
+	// Identity names the workload identities that the steps of the DAG get
+	// (Spec 116).
+	Identity any `yaml:"identity,omitempty"`
 	// Tools contains DAG-level CLI tool dependencies.
 	Tools *toolsConfig `yaml:"tools,omitempty"`
 	// Defaults defines default values for step configuration fields.
@@ -665,6 +668,7 @@ var fullExecutionDefaultsStage = transformStage{
 	dagField("harness", buildHarness, func(out *ir.DAG, v *ir.HarnessConfig) { out.Harness = v }),
 	dagField("kubernetes", buildKubernetes, func(out *ir.DAG, v ir.KubernetesConfig) { out.Kubernetes = v }),
 	dagField("secrets", buildSecrets, func(out *ir.DAG, v []secretref.Ref) { out.Secrets = v }),
+	dagField("identity", buildIdentity, func(out *ir.DAG, v []ir.Identity) { out.Identities = v }),
 	dagField("tools", buildTools, func(out *ir.DAG, v *ir.ToolConfig) { out.Tools = v }),
 	dagField("dotenv", buildDotenv, func(out *ir.DAG, v []string) { out.Dotenv = v }),
 }
@@ -1413,6 +1417,7 @@ func (s *dagBuildState) validateResult() {
 		s.errs = append(s.errs, validateNodeRequired(s.result)...)
 		s.errs = append(s.errs, validateNodeCommandSteps(s.result)...)
 		s.errs = append(s.errs, validateStepTrust(s.result, s.spec.Env)...)
+		s.errs = append(s.errs, resolveStepIdentities(s.result)...)
 		s.errs = append(s.errs, validateToolInputSecrets(s.result)...)
 		s.errs = append(s.errs, validateCLIMCPSecrets(s.result)...)
 		s.errs = append(s.errs, validateWorkspaceNodes(s.result)...)
@@ -4171,6 +4176,9 @@ func composeHandlerOn(inherited, current ir.HandlerOn) (ir.HandlerOn, error) {
 		if authored == nil || effective == nil {
 			continue
 		}
+		// The credentials of an inherited handler never reach the command of
+		// the one that replaces it, which names its own or takes the DAG's.
+		effective.Identities = authored.Identities
 		// A handler of another action, agent.run included, which compiles
 		// to harness, names none of the skills of an inherited harness.run
 		// handler.

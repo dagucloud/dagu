@@ -311,7 +311,7 @@ type DAG struct {
 	// agent DAG. In a DAG with step scope they resolve when the run starts,
 	// also on a worker (Spec 103).
 	RunStartSecrets []string `json:"runStartSecrets,omitempty"`
-	// Connections lists the connections that the DAG's steps and mail
+	// Connections lists the connections that the DAG, its steps, and its mail
 	// accounts name, each once. A run checks each before its first step,
 	// except those marked CheckAtUse.
 	Connections []ConnectionRef `json:"connections,omitempty"`
@@ -326,6 +326,9 @@ type DAG struct {
 	// which they do only under ai.require_connections (Spec 093 "Keys").
 	// Admission and the model relay accept it; no token request does.
 	InheritedConnections []ConnectionRef `json:"inheritedConnections,omitempty"`
+	// Identities are the workload identities of the DAG (Spec 116), which
+	// every step with InheritsIdentity gets. See IdentitiesOf.
+	Identities []Identity `json:"identities,omitempty"`
 	// Tools declares external CLI tools that must be installed before the DAG runs.
 	Tools *ToolConfig `json:"tools,omitempty"`
 }

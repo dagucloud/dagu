@@ -156,6 +156,10 @@ type step struct {
 	// Secrets lists the names of the DAG secrets that the step gets (Spec 103).
 	Secrets []string `yaml:"secrets,omitempty"`
 
+	// Identity names the workload identities that the step gets, or is false
+	// for none (Spec 116).
+	Identity any `yaml:"identity,omitempty"`
+
 	// Router configuration (type: router)
 	// Value is the expression to evaluate for routing
 	Value string `yaml:"value,omitempty"`
@@ -694,6 +698,9 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	// Capabilities-based validators handle all execution type conflicts
 	errs = append(errs, runStepValidationStages(result)...)
 	errs = append(errs, buildStepTrust(s, result)...)
+	if err := buildStepIdentity(ctx, s, result); err != nil {
+		errs = append(errs, err)
+	}
 	errs = append(errs, checkHarnessConnections(ctx, result)...)
 
 	// Validate executor config against registered schema
@@ -2857,7 +2864,7 @@ func parseForeachSteps(ctx stepBuildContext, value any, defs *defaults) ([]ir.St
 			return nil, ir.NewValidationError("foreach.steps", rawStep,
 				fmt.Errorf("foreach.steps[%d] must be an object, got %T", idx, rawStep))
 		}
-		if err := rejectStepTrustKeys(fmt.Sprintf("foreach.steps[%d]", idx), stepMap, "a step of foreach.steps", ""); err != nil {
+		if err := rejectStepTrustKeys(fmt.Sprintf("foreach.steps[%d]", idx), stepMap, "a step of foreach.steps", nil); err != nil {
 			return nil, err
 		}
 		builtStep, err := buildStepFromRaw(ctx, idx, stepMap, names, defs)

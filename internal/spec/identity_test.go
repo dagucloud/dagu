@@ -1,0 +1,382 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package spec_test
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	testRoleARN      = "arn:aws:iam::111122223333:role/etl"
+	testPoolProvider = "projects/123/locations/global/workloadIdentityPools/dagu/providers/osaka"
+)
+
+// identityContext returns a context whose configuration turns workload
+// identity on.
+func identityContext(t *testing.T) context.Context {
+	t.Helper()
+	return config.WithConfig(t.Context(), &config.Config{WorkloadIdentityEnabled: true})
+}
+
+func loadIdentityDAG(t *testing.T, yaml string, opts ...spec.LoadOption) *ir.DAG {
+	t.Helper()
+	dag, err := spec.LoadYAML(identityContext(t), []byte(yaml), opts...)
+	require.NoError(t, err)
+	return dag
+}
+
+func awsIdentity(roleARN string) ir.Identity {
+	target := ir.IdentityTarget{Provider: ir.IdentityProviderAWS, AWS: &ir.AWSIdentity{RoleARN: roleARN}}.WithDefaults()
+	return ir.Identity{Target: &target}
+}
+
+// Each form of the key names the same targets, with the provider's defaults.
+func TestIdentityForms(t *testing.T) {
+	t.Parallel()
+
+	gcp := ir.IdentityTarget{Provider: ir.IdentityProviderGCP, GCP: &ir.GCPIdentity{PoolProvider: testPoolProvider}}.WithDefaults()
+	oidc := ir.IdentityTarget{Provider: ir.IdentityProviderOIDC, Audience: "https://api.example.com"}.WithDefaults()
+
+	for _, tc := range []struct {
+		name  string
+		value string
+		want  []ir.Identity
+	}{
+		{"connection", "backup-s3", []ir.Identity{{Connection: "backup-s3"}}},
+		{"short forms", "{oidc: 'https://api.example.com', aws: '" + testRoleARN + "', gcp: " + testPoolProvider + "}",
+			[]ir.Identity{awsIdentity(testRoleARN), {Target: &gcp}, {Target: &oidc}}},
+		{"long forms", "{aws: {role_arn: '" + testRoleARN + "'}, gcp: {pool_provider: " + testPoolProvider + "}, oidc: {audience: 'https://api.example.com'}}",
+			[]ir.Identity{awsIdentity(testRoleARN), {Target: &gcp}, {Target: &oidc}}},
+		{"list", "[backup-s3, {aws: '" + testRoleARN + "'}]", []ir.Identity{{Connection: "backup-s3"}, awsIdentity(testRoleARN)}},
+		{
+			"every setting",
+			`{aws: {role_arn: '` + testRoleARN + `', region: us-east-1, scope: namespace, audience: sts}}`,
+			[]ir.Identity{{Target: &ir.IdentityTarget{
+				Provider: ir.IdentityProviderAWS, AWS: &ir.AWSIdentity{RoleARN: testRoleARN, Region: "us-east-1"},
+				Scope: ir.IdentityScopeNamespace, Audience: "sts",
+			}}},
+		},
+		{
+			"every setting of gcp",
+			`{gcp: {pool_provider: ` + testPoolProvider + `, service_account: etl@example.iam.gserviceaccount.com, project: example-plant, audience: a}}`,
+			[]ir.Identity{{Target: &ir.IdentityTarget{
+				Provider: ir.IdentityProviderGCP,
+				GCP: &ir.GCPIdentity{
+					PoolProvider: testPoolProvider, ServiceAccount: "etl@example.iam.gserviceaccount.com", Project: "example-plant",
+				},
+				Scope: ir.IdentityScopeDAG, Audience: "a",
+			}}},
+		},
+		{
+			"every setting of azure",
+			`{azure: {tenant_id: contoso.example, client_id: 11111111-2222-3333-4444-555555555555, authority_host: 'https://login.example.com'}}`,
+			[]ir.Identity{{Target: &ir.IdentityTarget{
+				Provider: ir.IdentityProviderAzure,
+				Azure: &ir.AzureIdentity{
+					TenantID: "contoso.example", ClientID: "11111111-2222-3333-4444-555555555555", AuthorityHost: "https://login.example.com",
+				},
+				Scope: ir.IdentityScopeNamespace, Audience: "api://AzureADTokenExchange",
+			}}},
+		},
+		{
+			"every setting of vault",
+			`{vault: {address: 'https://vault.example.com', role: etl, mount: dagu, vault_namespace: ops, ca_cert: /etc/ca.pem, audience: vault}}`,
+			[]ir.Identity{{Target: &ir.IdentityTarget{
+				Provider: ir.IdentityProviderVault,
+				Vault: &ir.VaultIdentity{
+					Address: "https://vault.example.com", Role: "etl", Mount: "dagu", Namespace: "ops", CACert: "/etc/ca.pem",
+				},
+				Scope: ir.IdentityScopeDAG, Audience: "vault",
+			}}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			dag := loadIdentityDAG(t, "identity: "+tc.value+"\nsteps:\n  - id: load\n    identity: "+tc.value+"\n    run: ./load.sh\n")
+			assert.Equal(t, tc.want, dag.Identities)
+			assert.Equal(t, tc.want, dag.Steps[0].Identities)
+		})
+	}
+}
+
+// Every value that names no identity is refused, on a DAG and on a step.
+func TestIdentityValueErrors(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name  string
+		value string
+		want  string
+	}{
+		{"true", "true", "field 'identity': must be a map from a provider to its target, the name of a connection, or a list of either, got bool"},
+		{"empty map", "{}", "field 'identity': the map names no provider"},
+		{"empty list", "[]", "field 'identity': the list names no identity"},
+		{"false in a list", "[false]", "field 'identity[0]': must be a map"},
+		{"unknown provider", "{awss: x}", `field 'identity': unknown provider "awss"; the providers are aws, gcp, azure, vault and oidc`},
+		{"connection name", "Backup_S3", `the connection name "Backup_S3" must be up to 63 lowercase letters`},
+		{"connection reference", "'${CONN}'", `the connection name "${CONN}" must be a literal name, not a reference`},
+		{"unknown setting", "{aws: {role: x}}", `field 'identity.aws': unknown setting "role"; the settings are role_arn, region, scope and audience`},
+		{"missing setting", "{aws: {region: us-east-1}}", "field 'identity.aws': role_arn is required"},
+		{"malformed setting", "{aws: etl}", `field 'identity.aws': role_arn "etl" must be the ARN of an IAM role`},
+		{"setting of another type", "{gcp: {pool_provider: " + testPoolProvider + ", project: 7}}", "field 'identity.gcp': project must be a string"},
+		{"setting reference", "{aws: 'arn:aws:iam::111122223333:role/${ROLE}'}", "field 'identity.aws': role_arn must be a literal value, not a reference"},
+		{"scope", "{oidc: {audience: a, scope: step}}", `field 'identity.oidc': scope "step" must be dag, namespace, or server`},
+		{"azure has no short form", "{azure: contoso.example}", "field 'identity.azure': the target must be a map of the settings tenant_id, client_id, authority_host, scope and audience"},
+		{"vault needs an audience", "{vault: {address: 'https://vault.example.com', role: etl}}", "field 'identity.vault': audience is required"},
+		{"null target", "{aws: null}", "field 'identity.aws': the target must be a map"},
+		{"provider in two entries", "[{aws: '" + testRoleARN + "'}, {aws: '" + testRoleARN + "'}]", "field 'identity[1]': the provider aws occurs two times"},
+		{"connection in two entries", "[backup-s3, backup-s3]", `field 'identity[1]': the connection "backup-s3" occurs two times`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			for _, yaml := range []string{
+				"identity: " + tc.value + "\nsteps:\n  - run: ./load.sh\n",
+				"steps:\n  - id: load\n    identity: " + tc.value + "\n    run: ./load.sh\n",
+				"steps:\n  - run: ./load.sh\nhandler_on:\n  exit:\n    identity: " + tc.value + "\n    run: ./load.sh\n",
+			} {
+				_, err := spec.LoadYAML(identityContext(t), []byte(yaml))
+				require.ErrorContains(t, err, tc.want, yaml)
+			}
+		})
+	}
+}
+
+// The key is refused, with an error that names the step, wherever Dagu cannot
+// hand credentials to the step's process.
+func TestIdentityPlacement(t *testing.T) {
+	t.Parallel()
+
+	const named = "    identity: backup-s3\n"
+	onlySteps := `cannot have the key "identity": only a step whose process Dagu starts gets an identity`
+	for _, tc := range []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{"false on a DAG", "identity: false\nsteps:\n  - run: echo\n", "field 'identity': false is valid only on a step"},
+		{"defaults", "defaults:\n  identity: backup-s3\nsteps:\n  - run: echo\n",
+			`field 'defaults.identity': the key "identity" is not valid in defaults; set it on the DAG`},
+		{"foreach body", "steps:\n  - id: each\n    foreach:\n      items: [a]\n      steps:\n        - id: one\n          identity: false\n          run: echo\n",
+			`the key "identity" is not valid in a step of foreach.steps`},
+		{"foreach", "steps:\n  - id: each\n" + named + "    foreach:\n      items: [a]\n      steps:\n        - id: one\n          run: echo\n",
+			`field 'steps[0].identity': step "each" ` + onlySteps},
+		{"http", "steps:\n  - id: get\n" + named + "    action: http.request\n    with: {method: GET, url: 'https://example.com'}\n",
+			`step "get" ` + onlySteps},
+		{"false on http", "steps:\n  - id: get\n    identity: false\n    action: http.request\n    with: {method: GET, url: 'https://example.com'}\n",
+			`step "get" ` + onlySteps},
+		{"ssh", "steps:\n  - id: remote\n" + named + "    action: ssh.run\n    with: {user: a, host: example.com, command: ls}\n",
+			`step "remote" ` + onlySteps},
+		{"DAG over ssh", "ssh: {user: a, host: example.com}\nsteps:\n  - id: remote\n" + named + "    run: ls\n",
+			`step "remote" ` + onlySteps},
+		{"kubernetes", "steps:\n  - id: pod\n" + named + "    action: kubernetes.run\n    with: {image: alpine, command: ls}\n",
+			`step "pod" ` + onlySteps},
+		{"sub DAG", "steps:\n  - id: child\n" + named + "    action: dag.run\n    with: {dag: other}\n",
+			`step "child" ` + onlySteps},
+		{"human task", "steps:\n  - id: ask\n" + named + "    action: human.task\n    with: {prompt: ok}\n",
+			"action human.task does not support identity"},
+		{"nodes", "steps:\n  - id: clean\n" + named + "    nodes: web\n    run: ls\n",
+			`step "clean" cannot have the key "identity": a step with nodes runs on other hosts`},
+		{"bound node", "node: required\nsteps:\n  - id: clean\n" + named + "    run: ls\n",
+			`step "clean" cannot have the key "identity": it runs on the node that the run is bound to`},
+		{"existing step container", "steps:\n  - id: in\n" + named + "    container: {exec: app}\n    run: ls\n",
+			`step "in" cannot have the key "identity": it runs in a container that Dagu does not start`},
+		{"existing DAG container", "container: {exec: app}\nsteps:\n  - id: in\n" + named + "    run: ls\n",
+			`step "in" cannot have the key "identity": it runs in a container that Dagu does not start`},
+		{"existing container by name", "steps:\n  - id: in\n" + named + "    action: docker.run\n    with: {container_name: app, command: ls}\n",
+			`step "in" cannot have the key "identity": it runs in a container that Dagu does not start`},
+		{"remote agent", "harnesses:\n  far: {protocol: acp, transport: http, url: 'https://agent.example.com', cwd: /work}\nsteps:\n  - id: ask\n" + named +
+			"    action: harness.run\n    with: {provider: far, prompt: hi}\n",
+			`step "ask" cannot have the key "identity": its agent runs on another host`},
+		{"handler", "steps:\n  - run: ls\nhandler_on:\n  exit:\n" + named + "    action: http.request\n    with: {method: GET, url: 'https://example.com'}\n",
+			"field 'handler_on.exit.identity': step \"onExit\" " + onlySteps},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := spec.LoadYAML(identityContext(t), []byte(tc.yaml))
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
+// The identity of a DAG reaches every step whose process Dagu starts, but for
+// agent steps, and a step's own key replaces it.
+func TestIdentityInheritance(t *testing.T) {
+	t.Parallel()
+
+	inherited, own := []ir.Identity{awsIdentity(testRoleARN)}, []ir.Identity{{Connection: "backup-s3"}}
+	dag := loadIdentityDAG(t, "identity: {aws: '"+testRoleARN+`'}
+steps:
+  - id: run
+    run: ls
+  - id: script
+    run: |
+      ls
+      ls
+  - id: container
+    container: {image: alpine}
+    run: ls
+  - id: docker
+    action: docker.run
+    with: {image: alpine, command: ls}
+  - id: s3
+    action: s3.list
+    with: {bucket: example}
+  - id: own
+    identity: backup-s3
+    run: ls
+  - id: none
+    identity: false
+    run: ls
+  - id: agent
+    action: agent.run
+    with: {provider: claude, connection: model, model: opus, prompt: hi}
+  - id: named_agent
+    identity: backup-s3
+    action: agent.run
+    with: {provider: claude, connection: model, model: opus, prompt: hi}
+  - id: harness
+    action: harness.run
+    with: {provider: claude, prompt: hi}
+  - id: named_harness
+    identity: backup-s3
+    action: harness.run
+    with: {provider: claude, prompt: hi}
+  - id: remote
+    action: ssh.run
+    with: {user: a, host: example.com, command: ls}
+  - id: existing
+    container: {exec: app}
+    run: ls
+  - id: nodes
+    nodes: web
+    run: ls
+  - id: each
+    foreach:
+      items: [a]
+      steps:
+        - id: body
+          run: ls
+handler_on:
+  success:
+    run: ls
+  exit:
+    identity: false
+    run: ls
+`)
+	// The snapshot of a run decides what its steps get.
+	data, err := json.Marshal(dag)
+	require.NoError(t, err)
+	var snapshot ir.DAG
+	require.NoError(t, json.Unmarshal(data, &snapshot))
+
+	want := map[string][]ir.Identity{
+		"run": inherited, "script": inherited, "container": inherited, "docker": inherited, "s3": inherited,
+		"own": own, "named_agent": own, "named_harness": own,
+	}
+	for _, d := range []*ir.DAG{dag, &snapshot} {
+		for _, step := range d.Steps {
+			if len(want[step.ID]) == 0 {
+				assert.Empty(t, d.IdentitiesOf(step), step.ID)
+				continue
+			}
+			assert.Equal(t, want[step.ID], d.IdentitiesOf(step), step.ID)
+		}
+		each := d.Steps[len(d.Steps)-1]
+		assert.Empty(t, d.IdentitiesOf(each.Foreach.Steps[0]))
+		assert.Equal(t, inherited, d.IdentitiesOf(*d.HandlerOn.Success))
+		assert.Empty(t, d.IdentitiesOf(*d.HandlerOn.Exit))
+	}
+}
+
+// A DAG without an identity stores nothing about it.
+func TestIdentityAbsent(t *testing.T) {
+	t.Parallel()
+
+	data, err := json.Marshal(loadIdentityDAG(t, "steps:\n  - run: ls\n"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "dentit")
+}
+
+// A DAG takes the identity of its base config unless it has its own, and a
+// handler that replaces an inherited one never takes that one's identity.
+func TestIdentityBaseConfig(t *testing.T) {
+	t.Parallel()
+
+	base := filepath.Join(t.TempDir(), "base.yaml")
+	require.NoError(t, os.WriteFile(base, []byte("identity: [base-aws, base-gcp]\nhandler_on:\n"+
+		"  exit:\n    identity: base-exit\n    run: ./exit.sh\n  failure:\n    run: ./failure.sh\n"), 0o600))
+	load := func(yaml string) *ir.DAG { return loadIdentityDAG(t, yaml, spec.WithBaseConfig(base)) }
+	baseIdentities := []ir.Identity{{Connection: "base-aws"}, {Connection: "base-gcp"}}
+
+	dag := load("steps:\n  - run: ls\n")
+	assert.Equal(t, baseIdentities, dag.IdentitiesOf(dag.Steps[0]))
+	assert.Equal(t, baseIdentities, dag.IdentitiesOf(*dag.HandlerOn.Failure))
+	assert.Equal(t, []ir.Identity{{Connection: "base-exit"}}, dag.IdentitiesOf(*dag.HandlerOn.Exit))
+
+	dag = load("identity: own\nsteps:\n  - run: ls\nhandler_on:\n  exit:\n    run: ./other.sh\n")
+	own := []ir.Identity{{Connection: "own"}}
+	assert.Equal(t, own, dag.IdentitiesOf(dag.Steps[0]))
+	assert.Equal(t, own, dag.IdentitiesOf(*dag.HandlerOn.Failure))
+	assert.Equal(t, own, dag.IdentitiesOf(*dag.HandlerOn.Exit))
+
+	dag = load("steps:\n  - run: ls\nhandler_on:\n  exit:\n    identity: false\n    run: ./other.sh\n")
+	assert.Empty(t, dag.IdentitiesOf(*dag.HandlerOn.Exit))
+
+	dag = load("ssh: {user: a, host: example.com}\nsteps:\n  - run: ls\n")
+	assert.Empty(t, dag.IdentitiesOf(dag.Steps[0]))
+}
+
+// A run declares each connection that an identity names, and needs a worker
+// that serves identities whether it names a connection or a target.
+func TestIdentityConnections(t *testing.T) {
+	t.Parallel()
+
+	dag := loadIdentityDAG(t, "identity: [dag-aws, {oidc: a}]\nsteps:\n  - id: load\n    identity: [step-gcp, dag-aws]\n    run: ls\n"+
+		"handler_on:\n  exit:\n    identity: exit-vault\n    run: ls\n")
+	assert.Equal(t, []ir.ConnectionRef{
+		{Name: "dag-aws", Consumers: []string{connection.ConsumerIdentity}},
+		{Name: "step-gcp", Consumers: []string{connection.ConsumerIdentity}},
+		{Name: "exit-vault", Consumers: []string{connection.ConsumerIdentity}},
+	}, dag.Connections)
+
+	for _, yaml := range []string{
+		"identity: dag-aws\nsteps:\n  - run: ls\n",
+		"steps:\n  - identity: {oidc: a}\n    run: ls\n",
+		"steps:\n  - action: dag.run\n    with: {dag: child}\n---\nname: child\nidentity: {oidc: a}\nsteps:\n  - run: ls\n",
+	} {
+		assert.Contains(t, spec.ConnectionConsumers(loadIdentityDAG(t, yaml)), connection.ConsumerIdentity, yaml)
+	}
+	assert.Empty(t, spec.ConnectionConsumers(loadIdentityDAG(t, "steps:\n  - identity: false\n    run: ls\n")))
+}
+
+// While workload identity is off, the key reads as one that does not exist.
+func TestIdentityOff(t *testing.T) {
+	t.Parallel()
+
+	off := config.WithConfig(t.Context(), &config.Config{})
+	for yaml, want := range map[string]string{
+		"identity: backup-s3\nsteps:\n  - run: ls\n":                                        `DAG: unknown field "identity"`,
+		"steps:\n  - id: load\n    identity: false\n    run: ls\n":                          `Step "load": unknown field "identity"`,
+		"steps:\n  - run: ls\nhandler_on:\n  exit:\n    identity: backup-s3\n    run: ls\n": `unknown field "identity"`,
+	} {
+		for _, ctx := range []context.Context{off, t.Context()} {
+			_, err := spec.LoadYAML(ctx, []byte(yaml))
+			require.ErrorContains(t, err, want)
+		}
+	}
+}

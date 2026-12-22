@@ -650,6 +650,7 @@ func init() {
 		Command:          true,
 		MultipleCommands: true,
 		Container:        true,
+		Identity:         true,
 		CommandContext: func(ctx context.Context, step ir.Step) cmnvalue.CommandContext {
 			return cmnvalue.CommandContext{
 				Target:          cmnvalue.CommandTargetDocker,

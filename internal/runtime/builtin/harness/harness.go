@@ -1873,6 +1873,7 @@ func init() {
 		Command:   true,
 		Script:    true,
 		Container: true,
+		Identity:  true,
 	}
 	executor.RegisterExecutor("harness", newHarness, validateHarnessStep, caps)
 }

@@ -164,6 +164,12 @@ type Step struct {
 	AgentRun *AgentRun `json:"agentRun,omitempty"`
 	// Secrets lists the names of the DAG secrets that the step gets (Spec 103).
 	Secrets []string `json:"secrets,omitempty"`
+	// Identities are the workload identities that the step names (Spec 116):
+	// nil without the key, and empty with identity: false.
+	Identities []Identity `json:"identities,omitzero"`
+	// InheritsIdentity is true when the step has no key identity and gets
+	// the identities of the DAG. DAG.IdentitiesOf applies it.
+	InheritsIdentity bool `json:"inheritsIdentity,omitempty"`
 }
 
 const (
