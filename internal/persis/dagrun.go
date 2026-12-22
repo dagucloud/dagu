@@ -323,6 +323,12 @@ type DAGRunCreateAttemptOptions struct {
 	Ephemeral bool
 }
 
+// newRoot reports whether the options create a new root run, rather than a
+// retry or a child run, which follow a root that already exists.
+func (o DAGRunCreateAttemptOptions) newRoot() bool {
+	return !o.Retry && o.RootDAGRun.Zero()
+}
+
 // DAGRunLatestAttemptOptions configures a latest-attempt lookup.
 type DAGRunLatestAttemptOptions struct {
 	// AllHistory disables the repository's optional today-only lookup window.

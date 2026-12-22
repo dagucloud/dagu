@@ -40,6 +40,9 @@ const LockStaleThreshold = 30 * time.Second
 // lockRetryInterval is how often a waiter tries to take that lock.
 const lockRetryInterval = 50 * time.Millisecond
 
+// lockTimeout is how long a waiter tries to take that lock before it fails.
+const lockTimeout = 10 * time.Second
+
 // DataRoot manages the directory structure for run history data.
 // It handles the organization of run data in a hierarchical structure
 // based on year, month, and day.

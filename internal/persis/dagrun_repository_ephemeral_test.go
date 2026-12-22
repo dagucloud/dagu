@@ -469,6 +469,8 @@ func TestPruneArtifactsKeepsEphemeralRuns(t *testing.T) {
 	require.NoDirExists(t, gone)
 }
 
+// Two repositories on the same directories, as in two processes, create one
+// run ID at once, one in each store: only one of them succeeds.
 func TestConcurrentEphemeralAndHistoryRunID(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -494,12 +496,15 @@ func TestConcurrentEphemeralAndHistoryRunID(t *testing.T) {
 	require.ErrorIs(t, second, dagrun.ErrDAGRunAlreadyExists)
 }
 
+// unavailablePeerStore fails every lookup of a run.
 type unavailablePeerStore struct{ persis.DAGRunStore }
 
 func (unavailablePeerStore) FindAttempt(context.Context, ir.DAGRunRef) (dagrun.Attempt, error) {
 	return nil, context.DeadlineExceeded
 }
 
+// A failed lookup in the peer store fails the creation instead of counting
+// as no run.
 func TestEphemeralPeerLookupFailure(t *testing.T) {
 	t.Parallel()
 	repo := persis.NewDAGRunRepository(filedagrun.NewStore(t.TempDir()), nil, persis.DAGRunRepositoryOptions{EphemeralStore: unavailablePeerStore{}})
