@@ -533,15 +533,15 @@ func TestRunner_StepRetryBlockedByFailedUpstreamFails(t *testing.T) {
 		assert.Equal(t, ir.NodeAborted, plan.GetNodeByName(second.Name).State().Status)
 	})
 
-	t.Run("a canceled run leaves a step behind one failed outside the selection", func(t *testing.T) {
+	t.Run("a step stays failed outside the selection", func(t *testing.T) {
 		t.Parallel()
 		stranded, other := succeeds("stranded", failed.Name), succeeds("other")
 		runner, plan, ctx, err := retry(t, t.TempDir(), other.Name, false,
 			map[string]NodeState{failed.Name: wasFailed, other.Name: wasFailed},
 			failed, stranded, other)
 
-		require.NoError(t, err)
-		assert.Equal(t, ir.Succeeded, runner.Status(ctx, plan))
+		require.EqualError(t, err, `step "failed" failed`)
+		assert.Equal(t, ir.Failed, runner.Status(ctx, plan))
 		assert.Equal(t, ir.NodeSucceeded, plan.GetNodeByName(other.Name).State().Status)
 	})
 
@@ -550,7 +550,7 @@ func TestRunner_StepRetryBlockedByFailedUpstreamFails(t *testing.T) {
 		blocked, other := succeeds("blocked", failed.Name), succeeds("other")
 		restored := NodeState{Status: ir.NodeAborted, Error: errors.New(ErrUpstreamFailed.Error())}
 		runner, plan, ctx, err := run(t, t.TempDir(), other.Name,
-			map[string]NodeState{failed.Name: wasFailed, blocked.Name: restored, other.Name: wasFailed},
+			map[string]NodeState{failed.Name: {Status: ir.NodeSucceeded}, blocked.Name: restored, other.Name: wasFailed},
 			failed, blocked, other)
 
 		require.NoError(t, err)
