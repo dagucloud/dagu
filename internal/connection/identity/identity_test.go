@@ -1,0 +1,541 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package identity_test
+
+import (
+	"context"
+	"crypto"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"io"
+	"maps"
+	"math/big"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/identitytest"
+)
+
+const (
+	serverID     = "01900000-0000-7000-8000-000000000042"
+	cloudIssuer  = "https://console.dagu.sh/oidc/servers/" + serverID
+	publicURL    = "https://dagu.example.com/base"
+	serverIssuer = publicURL + "/oidc"
+	staticIssuer = "https://keys.s3.amazonaws.com/dagu"
+)
+
+func TestKeyStoreFake(t *testing.T) {
+	t.Parallel()
+	identitytest.RunKeyStoreContract(t, func(*testing.T) func() identity.KeyStore {
+		store := &identitytest.KeyStore{}
+		return func() identity.KeyStore { return store }
+	})
+}
+
+// A token carries the claims of its request, and verifies with the published
+// JWKS and with the PEM keys.
+func TestMint(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		store := &identitytest.KeyStore{}
+		minter := identity.NewMinter(store, identity.Server{ID: serverID, PublicURL: publicURL})
+		time.Sleep(300 * time.Millisecond)
+		issuedAt := time.Now().Truncate(time.Second)
+
+		token, err := minter.Mint(t.Context(), stepRequest())
+		require.NoError(t, err)
+		assert.Equal(t, 15*time.Minute-300*time.Millisecond, token.Lifetime)
+		assert.Equal(t, serverIssuer, token.Issuer)
+		assert.Equal(t, "sts.amazonaws.com", token.Audience)
+		subject := "server:" + serverID + ":namespace:ops:dag:etl/daily"
+		assert.Equal(t, subject, token.Subject)
+
+		keys, err := store.Keys(t.Context())
+		require.NoError(t, err)
+		payload := verify(t, keys, token.Value)
+		assert.Equal(t, map[string]any{
+			"iss":         serverIssuer,
+			"sub":         subject,
+			"aud":         "sts.amazonaws.com",
+			"iat":         float64(issuedAt.Unix()),
+			"nbf":         float64(issuedAt.Add(-time.Minute).Unix()),
+			"exp":         float64(issuedAt.Add(15 * time.Minute).Unix()),
+			"jti":         token.ID,
+			"server_id":   serverID,
+			"namespace":   "ops",
+			"dag":         "etl/daily",
+			"dag_source":  "dag",
+			"run_id":      "run-1",
+			"attempt_id":  "attempt-1",
+			"root_dag":    "library:nightly",
+			"root_run_id": "root-1",
+			"step":        "upload",
+			"step_retry":  float64(2),
+			"identity":    "aws",
+		}, payload)
+		assert.ElementsMatch(t, identity.NewDiscovery(serverIssuer).Claims, slices.Collect(maps.Keys(payload)))
+
+		id, err := uuid.Parse(token.ID)
+		require.NoError(t, err)
+		assert.EqualValues(t, 7, id.Version())
+		again, err := minter.Mint(t.Context(), stepRequest())
+		require.NoError(t, err)
+		assert.NotEqual(t, token.ID, again.ID)
+	})
+}
+
+// A secret's token names no step, and a DAG without a namespace is in the
+// default one. Both claims are still present, and so are those of the DAG,
+// which a wider scope leaves out of the subject.
+func TestMintWithoutStep(t *testing.T) {
+	t.Parallel()
+	store := &identitytest.KeyStore{}
+	req := stepRequest()
+	req.Namespace, req.Step, req.StepRetry, req.Scope = "", "", 0, identity.ScopeServer
+	token, err := identity.NewMinter(store, identity.Server{ID: serverID, PublicURL: publicURL}).Mint(t.Context(), req)
+	require.NoError(t, err)
+	assert.Equal(t, "server:"+serverID, token.Subject)
+
+	keys, err := store.Keys(t.Context())
+	require.NoError(t, err)
+	payload := verify(t, keys, token.Value)
+	assert.Equal(t, "default", payload["namespace"])
+	assert.Equal(t, "etl/daily", payload["dag"])
+	assert.Equal(t, "", payload["step"])
+	assert.Equal(t, float64(0), payload["step_retry"])
+}
+
+// A request that gets no token leaves the server without keys and pin.
+func TestMintRefused(t *testing.T) {
+	t.Parallel()
+	server := identity.Server{ID: serverID, PublicURL: publicURL}
+	for name, test := range map[string]struct {
+		change func(*identity.Server, *identity.MintRequest)
+		want   string
+	}{
+		"NoAudience":       {func(_ *identity.Server, r *identity.MintRequest) { r.Audience = "" }, "needs an audience"},
+		"UnknownScope":     {func(_ *identity.Server, r *identity.MintRequest) { r.Scope = "step" }, `the identity scope "step"`},
+		"UnknownSource":    {func(_ *identity.Server, r *identity.MintRequest) { r.DAG.Source = "git" }, `unknown DAG source "git"`},
+		"ColonInDAG":       {func(_ *identity.Server, r *identity.MintRequest) { r.DAG.Path = "a:dag:b" }, `the DAG "a:dag:b"`},
+		"WildcardInDAG":    {func(_ *identity.Server, r *identity.MintRequest) { r.DAG.Path = "etl/*" }, `the DAG "etl/*"`},
+		"EmptyDAG":         {func(_ *identity.Server, r *identity.MintRequest) { r.DAG.Path = "" }, `the DAG ""`},
+		"ColonInNamespace": {func(_ *identity.Server, r *identity.MintRequest) { r.Namespace = "a:b" }, `the namespace name "a:b"`},
+		// The claims name the DAG for every scope.
+		"WiderScope": {func(_ *identity.Server, r *identity.MintRequest) {
+			r.Scope, r.DAG.Path = identity.ScopeServer, "日次"
+		}, `the DAG "日次"`},
+		"NoIssuer": {func(s *identity.Server, _ *identity.MintRequest) { s.PublicURL = "" }, "dagu identity export --issuer"},
+		"ServerID": {func(s *identity.Server, _ *identity.MintRequest) { s.ID = "urn:uuid:" + serverID }, "is not a UUID"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store := &identitytest.KeyStore{}
+			server, req := server, stepRequest()
+			test.change(&server, &req)
+			_, err := identity.NewMinter(store, server).Mint(t.Context(), req)
+			require.ErrorContains(t, err, test.want)
+
+			_, err = store.Keys(t.Context())
+			require.ErrorIs(t, err, identity.ErrNoKeySet)
+			issuer, err := store.Issuer(t.Context())
+			require.NoError(t, err)
+			assert.Empty(t, issuer)
+		})
+	}
+}
+
+// The first token pins the issuer. A license added later does not move the
+// pin, and a configured issuer that differs from it fails every token.
+func TestMintPinsIssuer(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store := &identitytest.KeyStore{}
+	server := identity.Server{ID: serverID, PublicURL: publicURL}
+	issuer, err := identity.NewMinter(store, server).Issuer(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, serverIssuer, issuer)
+	pinned, err := store.Issuer(ctx)
+	require.NoError(t, err)
+	require.Empty(t, pinned, "asking for the issuer pinned it")
+
+	_, err = identity.NewMinter(store, server).Mint(ctx, stepRequest())
+	require.NoError(t, err)
+	server.Licensed = licensed(true)
+	token, err := identity.NewMinter(store, server).Mint(ctx, stepRequest())
+	require.NoError(t, err)
+	assert.Equal(t, serverIssuer, token.Issuer)
+
+	server.Issuer = identity.IssuerCloud
+	_, err = identity.NewMinter(store, server).Mint(ctx, stepRequest())
+	require.ErrorIs(t, err, identity.ErrIssuerMismatch)
+	assert.ErrorContains(t, err, serverIssuer)
+	assert.ErrorContains(t, err, cloudIssuer)
+	pinned, err = store.Issuer(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, serverIssuer, pinned)
+}
+
+func TestChooseIssuer(t *testing.T) {
+	t.Parallel()
+	unknown := errors.New("license unreadable")
+	for name, test := range map[string]struct {
+		server identity.Server
+		pinned string
+		want   string
+		err    error
+		errMsg string
+	}{
+		"License":             {server: identity.Server{Licensed: licensed(true), PublicURL: publicURL}, want: cloudIssuer},
+		"PublicURL":           {server: identity.Server{Licensed: licensed(false), PublicURL: publicURL}, want: serverIssuer},
+		"Nothing":             {err: identity.ErrNoIssuer, errMsg: "dagu identity export --issuer"},
+		"Pinned":              {server: identity.Server{Licensed: licensed(true)}, pinned: staticIssuer, want: staticIssuer},
+		"ConfiguredCloud":     {server: identity.Server{Issuer: "cloud", Licensed: licensed(true)}, want: cloudIssuer},
+		"ConfiguredServer":    {server: identity.Server{Issuer: "server", Licensed: licensed(true), PublicURL: publicURL}, want: serverIssuer},
+		"ConfiguredURL":       {server: identity.Server{Issuer: staticIssuer + "/", Licensed: licensed(true)}, want: staticIssuer},
+		"ConfiguredAsPinned":  {server: identity.Server{Issuer: "cloud"}, pinned: cloudIssuer, want: cloudIssuer},
+		"ConfiguredElse":      {server: identity.Server{Issuer: staticIssuer}, pinned: serverIssuer, err: identity.ErrIssuerMismatch, errMsg: serverIssuer},
+		"CloudWithoutLicense": {server: identity.Server{Issuer: "cloud"}, errMsg: "has no license"},
+		"ServerWithoutURL":    {server: identity.Server{Issuer: "server"}, errMsg: "needs public_url"},
+		// A wrong issuer would stay pinned, so an unknown license is no
+		// missing license.
+		"UnknownLicense": {
+			server: identity.Server{PublicURL: publicURL, Licensed: func(context.Context) (bool, error) { return false, unknown }},
+			err:    unknown,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			test.server.ID = serverID
+			issuer, err := test.server.ChooseIssuer(t.Context(), test.pinned)
+			if test.err == nil && test.errMsg == "" {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
+			}
+			if test.err != nil {
+				require.ErrorIs(t, err, test.err)
+			}
+			if test.errMsg != "" {
+				require.ErrorContains(t, err, test.errMsg)
+			}
+			assert.Equal(t, test.want, issuer)
+		})
+	}
+}
+
+func TestIssuerURL(t *testing.T) {
+	t.Parallel()
+	server := identity.Server{ID: serverID, CloudURL: "https://cloud.example.com/", PublicURL: publicURL + "/"}
+	for value, want := range map[string]string{
+		"cloud":                       "https://cloud.example.com/oidc/servers/" + serverID,
+		"server":                      serverIssuer,
+		"https://keys.example.com/a/": "https://keys.example.com/a",
+	} {
+		issuer, err := server.IssuerURL(value)
+		require.NoError(t, err, value)
+		assert.Equal(t, want, issuer)
+	}
+	for _, value := range []string{
+		"", "Cloud", "keys.example.com", "http://keys.example.com", "https://", "https://u@keys.example.com",
+		"https://keys.example.com?a=b", "https://keys.example.com/?", "https://keys.example.com#a",
+	} {
+		_, err := server.IssuerURL(value)
+		assert.Error(t, err, value)
+	}
+}
+
+// Each scope's subject starts with the subject of the wider one.
+func TestSubject(t *testing.T) {
+	t.Parallel()
+	server := identity.Server{ID: serverID}
+	dag := identity.DAGRef{Source: identity.DAGSourceLibrary, Path: "etl/daily"}
+	for scope, want := range map[identity.Scope]string{
+		identity.ScopeServer:    "server:" + serverID,
+		identity.ScopeNamespace: "server:" + serverID + ":namespace:ops",
+		identity.ScopeDAG:       "server:" + serverID + ":namespace:ops:library:etl/daily",
+	} {
+		subject, err := server.Subject(scope, "ops", dag)
+		require.NoError(t, err)
+		assert.Equal(t, want, subject)
+	}
+
+	// A scope needs only the segments it names.
+	subject, err := server.Subject(identity.ScopeNamespace, "", identity.DAGRef{})
+	require.NoError(t, err)
+	assert.Equal(t, "server:"+serverID+":namespace:default", subject)
+	_, err = server.Subject(identity.ScopeDAG, "ops", identity.DAGRef{})
+	require.Error(t, err)
+}
+
+func TestDAGFileRef(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := func(rel string) string { return filepath.Join(root, filepath.FromSlash(rel)) }
+	for name, test := range map[string]struct {
+		file identity.DAGFile
+		want string
+	}{
+		"Namespace":        {identity.DAGFile{Path: path("dags/etl/daily.yaml"), DAGsDir: path("dags"), LibraryDir: path("library")}, "dag:etl/daily"},
+		"Library":          {identity.DAGFile{Path: path("library/daily.yml"), DAGsDir: path("dags"), LibraryDir: path("library")}, "library:daily"},
+		"InlineSpec":       {identity.DAGFile{DAGsDir: path("dags"), LibraryDir: path("library")}, "inline:deploy-prod"},
+		"OutsideBoth":      {identity.DAGFile{Path: path("tmp/daily.yaml"), DAGsDir: path("dags"), LibraryDir: path("library")}, "inline:deploy-prod"},
+		"SiblingOfDir":     {identity.DAGFile{Path: path("dags-old/daily.yaml"), DAGsDir: path("dags")}, "inline:deploy-prod"},
+		"LibraryInDAGsDir": {identity.DAGFile{Path: path("dags/shared/daily.yaml"), DAGsDir: path("dags"), LibraryDir: path("dags/shared")}, "library:daily"},
+		"DAGsDirInLibrary": {identity.DAGFile{Path: path("library/ops/daily.yaml"), DAGsDir: path("library/ops"), LibraryDir: path("library")}, "dag:daily"},
+		// Only the extension of a DAG file is dropped, so no other file
+		// shares the subject of a DAG.
+		"OtherExtension": {identity.DAGFile{Path: path("dags/daily.v1"), DAGsDir: path("dags")}, "dag:daily.v1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			test.file.Name = "deploy-prod"
+			assert.Equal(t, test.want, test.file.Ref().String())
+		})
+	}
+}
+
+func TestCheckGoogleSubject(t *testing.T) {
+	t.Parallel()
+	require.NoError(t, identity.CheckGoogleSubject(strings.Repeat("a", 127)))
+	require.ErrorContains(t, identity.CheckGoogleSubject(strings.Repeat("a", 128)), "127")
+}
+
+// Rotation publishes the next key before it signs, and keeps the retired one
+// published until the tokens it signed have expired.
+func TestRotation(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, time.December, 22, 9, 0, 0, 0, time.UTC)
+	set, err := identity.NewKeySet(start)
+	require.NoError(t, err)
+	first := set[0].ID
+	_, err = set.ActivateNext(start, 0)
+	require.ErrorIs(t, err, identity.ErrRotationRefused)
+
+	withNext, err := set.AddNext(start)
+	require.NoError(t, err)
+	assert.Equal(t, []identity.KeyState{identity.KeyCurrent}, states(set), "AddNext changed its receiver")
+	assert.Equal(t, []identity.KeyState{identity.KeyCurrent, identity.KeyNext}, states(withNext))
+	second := withNext[1].ID
+	assert.Equal(t, []string{first, second}, publishedIDs(withNext, start))
+	_, err = withNext.AddNext(start)
+	require.ErrorIs(t, err, identity.ErrRotationRefused)
+
+	_, err = withNext.ActivateNext(start.Add(time.Hour-time.Second), time.Hour)
+	require.ErrorIs(t, err, identity.ErrRotationRefused)
+	assert.ErrorContains(t, err, "2026-12-22T10:00:00Z")
+	activated := start.Add(time.Hour)
+	rotated, err := withNext.ActivateNext(activated, time.Hour)
+	require.NoError(t, err)
+	assert.Equal(t, []identity.KeyState{identity.KeyCurrent, identity.KeyNext}, states(withNext), "ActivateNext changed its receiver")
+	assert.Equal(t, []identity.KeyState{identity.KeyRetired, identity.KeyCurrent}, states(rotated))
+
+	gone := activated.Add(20 * time.Minute)
+	assert.Equal(t, []string{first, second}, publishedIDs(rotated, gone.Add(-time.Second)))
+	assert.Equal(t, []string{second}, publishedIDs(rotated, gone))
+	// The next change of the set forgets the private key.
+	pruned, err := rotated.AddNext(gone)
+	require.NoError(t, err)
+	assert.Equal(t, []identity.KeyState{identity.KeyCurrent, identity.KeyNext}, states(pruned))
+	assert.Equal(t, second, pruned[0].ID)
+}
+
+// A leaked key is replaced at once, with a next key that may have leaked too.
+// The set never outgrows the three keys that Dagu Cloud accepts.
+func TestReplaceCurrent(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, time.December, 22, 9, 0, 0, 0, time.UTC)
+	set, err := identity.NewKeySet(now)
+	require.NoError(t, err)
+	set, err = set.AddNext(now)
+	require.NoError(t, err)
+	leaked, next := set[0].ID, set[1].ID
+
+	set, err = set.ReplaceCurrent(now)
+	require.NoError(t, err)
+	assert.Equal(t, []identity.KeyState{identity.KeyRetired, identity.KeyCurrent}, states(set))
+	assert.Equal(t, leaked, set[0].ID)
+	assert.NotContains(t, publishedIDs(set, now), next)
+
+	for range 2 {
+		now = now.Add(time.Minute)
+		set, err = set.ReplaceCurrent(now)
+		require.NoError(t, err)
+	}
+	assert.Equal(t, []identity.KeyState{identity.KeyRetired, identity.KeyRetired, identity.KeyCurrent}, states(set))
+	assert.NotContains(t, publishedIDs(set, now), leaked)
+}
+
+// A token stays valid through a rotation, and the next one names the new key.
+func TestMintAfterRotation(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store := &identitytest.KeyStore{}
+	minter := identity.NewMinter(store, identity.Server{ID: serverID, PublicURL: publicURL})
+	before, err := minter.Mint(ctx, stepRequest())
+	require.NoError(t, err)
+	keys, err := store.UpdateKeys(ctx, func(set identity.KeySet) (identity.KeySet, error) {
+		return set.ReplaceCurrent(time.Now())
+	})
+	require.NoError(t, err)
+	after, err := minter.Mint(ctx, stepRequest())
+	require.NoError(t, err)
+
+	assert.Equal(t, keys[0].ID, keyID(t, before.Value))
+	assert.Equal(t, keys[1].ID, keyID(t, after.Value))
+	verify(t, keys, before.Value)
+	verify(t, keys, after.Value)
+}
+
+// A key's ID is its RFC 7638 thumbprint, here that of the RFC's example, and
+// its public form holds what Entra ID and Dagu Cloud require and nothing of
+// the private key.
+func TestPublicDocuments(t *testing.T) {
+	t.Parallel()
+	const modulus = "0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78LhWx4cbbfAAtVT86zwu1RK7aPFFxuhDR1L6tSoc_BJECPebWKRXjBZCiFV4n3oknjhMstn64tZ_2W" +
+		"-5JsGY4Hc5n9yBXArwl93lqt7_RN5w6Cf0h4QyQ5v-65YGjQR0_FDW2QvzqY368QQMicAtaSqzs8KJZgnYb9c7d0zgdAZHzu6qMQvRL5hajrn1n91CbOpbISD08qNLyrdkt" +
+		"-bFTWhAI4vMQFh6WeZu0fM4lFd2NcRwr3XPksINHaQ-G_xBniIqbw0Ls1jF44-csFCur-kEgU8awapJzKnqDKgw"
+	n, err := base64.RawURLEncoding.DecodeString(modulus)
+	require.NoError(t, err)
+	key, err := identity.NewKey(publicOnly{&rsa.PublicKey{N: new(big.Int).SetBytes(n), E: 65537}})
+	require.NoError(t, err)
+	key.State = identity.KeyCurrent
+
+	now := time.Now()
+	document, err := json.Marshal(identity.KeySet{key}.JWKS(now))
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"keys": [{
+		"kty": "RSA", "use": "sig", "alg": "RS256", "e": "AQAB",
+		"kid": "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs",
+		"n": "`+modulus+`"}]}`, string(document))
+
+	blocks, err := identity.KeySet{key}.PublicKeyPEMs(now)
+	require.NoError(t, err)
+	require.Len(t, blocks, 1)
+	block, rest := pem.Decode([]byte(blocks[0]))
+	require.NotNil(t, block)
+	assert.Empty(t, rest)
+	assert.Equal(t, "PUBLIC KEY", block.Type)
+
+	document, err = json.Marshal(identity.NewDiscovery(staticIssuer))
+	require.NoError(t, err)
+	assert.JSONEq(t, `{
+		"issuer": "https://keys.s3.amazonaws.com/dagu",
+		"jwks_uri": "https://keys.s3.amazonaws.com/dagu/jwks.json",
+		"id_token_signing_alg_values_supported": ["RS256"],
+		"response_types_supported": ["id_token"],
+		"subject_types_supported": ["public"],
+		"claims_supported": ["iss", "sub", "aud", "iat", "nbf", "exp", "jti", "server_id", "namespace", "dag", "dag_source",
+			"run_id", "attempt_id", "root_dag", "root_run_id", "step", "step_retry", "identity"]
+	}`, string(document))
+}
+
+// publicOnly is a signer whose private key is kept elsewhere.
+type publicOnly struct{ public *rsa.PublicKey }
+
+func (s publicOnly) Public() crypto.PublicKey { return s.public }
+
+func (publicOnly) Sign(io.Reader, []byte, crypto.SignerOpts) ([]byte, error) {
+	return nil, errors.New("no private key")
+}
+
+func stepRequest() identity.MintRequest {
+	return identity.MintRequest{
+		Audience:  "sts.amazonaws.com",
+		Scope:     identity.ScopeDAG,
+		Identity:  "aws",
+		Namespace: "ops",
+		DAG:       identity.DAGRef{Source: identity.DAGSourceFile, Path: "etl/daily"},
+		RunID:     "run-1",
+		AttemptID: "attempt-1",
+		RootDAG:   identity.DAGRef{Source: identity.DAGSourceLibrary, Path: "nightly"},
+		RootRunID: "root-1",
+		Step:      "upload",
+		StepRetry: 2,
+	}
+}
+
+func licensed(licensed bool) func(context.Context) (bool, error) {
+	return func(context.Context) (bool, error) { return licensed, nil }
+}
+
+// verify checks token as a verifier does, once with the key that the set's
+// JWKS holds under the token's kid and once with the set's PEM keys, and
+// returns its claims.
+func verify(t *testing.T, set identity.KeySet, token string) map[string]any {
+	t.Helper()
+	now := time.Now()
+	document, err := json.Marshal(set.JWKS(now))
+	require.NoError(t, err)
+	var jwks struct {
+		Keys []struct{ Kid, N, E string }
+	}
+	require.NoError(t, json.Unmarshal(document, &jwks))
+	number := func(encoded string) *big.Int {
+		data, err := base64.RawURLEncoding.DecodeString(encoded)
+		require.NoError(t, err)
+		return new(big.Int).SetBytes(data)
+	}
+	fromJWKS := func(token *jwt.Token) (any, error) {
+		for _, key := range jwks.Keys {
+			if key.Kid == token.Header["kid"] {
+				return &rsa.PublicKey{N: number(key.N), E: int(number(key.E).Int64())}, nil
+			}
+		}
+		return nil, errors.New("no such key")
+	}
+	blocks, err := set.PublicKeyPEMs(now)
+	require.NoError(t, err)
+	var fromPEM jwt.VerificationKeySet
+	for _, text := range blocks {
+		block, _ := pem.Decode([]byte(text))
+		key, err := x509.ParsePKIXPublicKey(block.Bytes)
+		require.NoError(t, err)
+		fromPEM.Keys = append(fromPEM.Keys, key)
+	}
+
+	claims := jwt.MapClaims{}
+	for _, keys := range []jwt.Keyfunc{fromJWKS, func(*jwt.Token) (any, error) { return fromPEM, nil }} {
+		_, err := jwt.ParseWithClaims(token, claims, keys, jwt.WithValidMethods([]string{"RS256"}), jwt.WithExpirationRequired())
+		require.NoError(t, err)
+	}
+	return claims
+}
+
+func keyID(t *testing.T, token string) string {
+	t.Helper()
+	parsed, _, err := jwt.NewParser().ParseUnverified(token, jwt.MapClaims{})
+	require.NoError(t, err)
+	return parsed.Header["kid"].(string)
+}
+
+func states(set identity.KeySet) []identity.KeyState {
+	states := make([]identity.KeyState, len(set))
+	for i, key := range set {
+		states[i] = key.State
+	}
+	return states
+}
+
+func publishedIDs(set identity.KeySet, now time.Time) []string {
+	jwks := set.JWKS(now)
+	ids := make([]string, len(jwks.Keys))
+	for i, key := range jwks.Keys {
+		ids[i] = key.ID
+	}
+	return ids
+}
