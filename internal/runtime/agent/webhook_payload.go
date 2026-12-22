@@ -11,6 +11,8 @@ import (
 	goruntime "runtime"
 	"slices"
 	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 )
 
 const webhookPayloadParam = "WEBHOOK_PAYLOAD"
@@ -31,9 +33,9 @@ type stepPayload struct {
 
 // webhookPayload gives a webhook run's steps the body as a file, since one
 // environment variable holds only so much. When the body would not fit in a
-// variable, the steps' params and params JSON leave it out, since starting a
-// step with it would fail. A run without a webhook body gets its params as
-// they are.
+// variable, or the params JSON that carries it would not, the steps' params
+// and params JSON leave it out, since starting a step with it would fail. A
+// run without a webhook body gets its params as they are.
 func webhookPayload(params []string, paramsJSON string) (stepPayload, error) {
 	i := slices.IndexFunc(params, func(p string) bool { return strings.HasPrefix(p, webhookPayloadParam+"=") })
 	if i < 0 {
@@ -51,11 +53,21 @@ func webhookPayload(params []string, paramsJSON string) (stepPayload, error) {
 		return stepPayload{}, fmt.Errorf("failed to write webhook payload file: %w", err)
 	}
 	result := stepPayload{params: params, file: path, cleanup: cleanup}
-	if len(params[i]) >= maxEnvEntry() {
+	if len(params[i]) >= maxEnvEntry() || paramsJSONEnvEntryLen(paramsJSON) >= maxEnvEntry() {
 		result.params = slices.Delete(slices.Clone(params), i, i+1)
 		result.paramsJSON = withoutParam(paramsJSON, webhookPayloadParam)
 	}
 	return result, nil
+}
+
+// paramsJSONEnvEntryLen is the length the params JSON takes as an environment
+// entry. The run context sets it under both names, so the longer one counts.
+func paramsJSONEnvEntryLen(paramsJSON string) int {
+	key := runenv.EnvKeyDAGParamsJSON
+	if len(runenv.EnvKeyDAGParamsJSONCompat) > len(key) {
+		key = runenv.EnvKeyDAGParamsJSONCompat
+	}
+	return len(key+"=") + len(paramsJSON)
 }
 
 // withoutParam returns params JSON without name, or nil when it is not an
