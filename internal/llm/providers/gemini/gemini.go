@@ -38,7 +38,7 @@ type Provider struct {
 
 // New creates a new Gemini provider.
 func New(cfg llm.Config) (llm.Provider, error) {
-	if cfg.APIKey == "" {
+	if cfg.APIKey == "" && cfg.MissingKey == nil {
 		return nil, llm.ErrNoAPIKey
 	}
 
@@ -514,6 +514,9 @@ func (p *Provider) doRequest(ctx context.Context, endpoint string, body []byte) 
 }
 
 func (p *Provider) authHeaders() map[string]string {
+	if p.config.APIKey == "" {
+		return nil
+	}
 	return map[string]string{
 		"x-goog-api-key": p.config.APIKey,
 	}

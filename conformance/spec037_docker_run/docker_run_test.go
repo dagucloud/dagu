@@ -37,3 +37,30 @@ func TestDockerConfig(t *testing.T) {
 		})
 	}
 }
+
+// A step without a target only warns, since a DAG may never reach it.
+func TestDockerMissingTargetWarning(t *testing.T) {
+	t.Parallel()
+
+	const warning = "with has no image or container_name, and neither the step nor the DAG has a container"
+
+	result := harness.NewRunner(t).Run("validate", "missing_target_bare.yaml")
+	result.ExpectExitCode(0)
+	result.ExpectStderrContains(warning)
+
+	result = harness.NewRunner(t).Run("validate", "dag_container.yaml")
+	result.ExpectExitCode(0)
+	result.ExpectStderrNotContains(warning)
+}
+
+// An unknown field only warns, since a DAG that carries one still runs.
+func TestDockerUnknownField(t *testing.T) {
+	t.Parallel()
+
+	result := harness.NewRunner(t).Run("validate", "unknown_field.yaml")
+	result.ExpectExitCode(0)
+	result.ExpectStderrContains(
+		`step "steps.build": unknown setting "volume" in with is ignored; did you mean "volumes"?`,
+		`step "steps.build": unknown setting "env" in with is ignored`,
+	)
+}

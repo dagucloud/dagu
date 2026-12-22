@@ -394,3 +394,20 @@ var configSchema = &jsonschema.Schema{
 		},
 	},
 }
+
+// configWarnings reports the settings of a step that the decoder ignores.
+func configWarnings(step ir.Step) []string {
+	var warnings []string
+	for _, key := range registry.UnknownConfigKeys(step.ExecutorConfig.Type, step.ExecutorConfig.Config) {
+		// The decoder matches keys in any case.
+		if strings.EqualFold(key.Name, key.Suggestion) {
+			continue
+		}
+		hint := "Docker API options go under container, host, network, or exec"
+		if key.Suggestion != "" {
+			hint = fmt.Sprintf("did you mean %q?", key.Suggestion)
+		}
+		warnings = append(warnings, fmt.Sprintf("unknown setting %q in with is ignored; %s", key.Name, hint))
+	}
+	return warnings
+}

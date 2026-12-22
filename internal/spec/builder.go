@@ -58,6 +58,7 @@ type envScopeState struct {
 	params            cmnvalue.Values
 	paramsJSON        string
 	paramDeclarations cmnvalue.Values
+	acceptedParams    []string
 }
 
 type paramsState struct {
@@ -170,6 +171,12 @@ type buildOpts struct {
 // Has reports whether the flag is enabled on the current buildOpts.
 func (o buildOpts) Has(flag buildFlag) bool {
 	return o.Flags&flag != 0
+}
+
+// namesBaseConfig reports whether the load was told where the base config is.
+// Without it, settings that the base config gives are missing from the DAG.
+func (o buildOpts) namesBaseConfig() bool {
+	return o.Base != "" || len(o.BaseFallback) > 0 || len(o.BaseConfigContent) > 0 || o.WorkspaceBaseConfigDir != ""
 }
 
 // parsePrecondition parses the precondition field.

@@ -127,7 +127,7 @@ ${steps.step_id.outputs.name}
 
 - Braced text that does not match a supported reference form is not interpreted by Dagu.
 - Dagu preserves unsupported braced text as ordinary string content.
-- Unsupported braced text does not produce a passive notice, except as "Unknown Step Properties" below defines.
+- Unsupported braced text does not produce a passive notice, except as "Unknown Step Properties" and "Short Step References" below define.
 
 - Escaped supported-looking text is not a Dagu-owned reference.
 - Escape behavior is defined by "Escaped Dagu References" below.
@@ -138,7 +138,7 @@ ${steps.step_id.outputs.name}
 
 - `$consts.name`, `$params.name`, `$env.NAME`, and `$steps.step_id.outputs.name` are ordinary string content.
 
-- Unsupported reference-looking text is preserved silently, except as "Unknown Step Properties" below defines.
+- Unsupported reference-looking text is preserved silently, except as "Unknown Step Properties" and "Short Step References" below define.
 
 ### Namespace Registry
 
@@ -149,7 +149,7 @@ runtime but produce inspection-only passive notices.
 | Namespace | Owner | Path grammar | Missing behavior | Descendants reserved |
 | --- | --- | --- | --- | --- |
 | `consts` | Spec 004 | `consts.<name>` | Preserve with passive notice. | No |
-| `params` | Spec 005 | `params.<name>` | Preserve with passive notice. | No |
+| `params` | Spec 005 | `params.<name>` | Preserve with passive notice, a defect when no run can pass the name. | No |
 | `env` | Spec 006 | `env.<NAME>` | Preserve with passive notice. | No |
 | `steps` | Spec 007 | `steps.<step_id>.outputs.<name>` | Preserve with reason-specific passive notice. | No |
 | `foreach` | Spec 018 | `foreach.index`, `foreach.key`, `foreach.<as>`, or `foreach.<as>.<field>` | Preserve with passive notice when item scope is unavailable or the item field is missing. | Yes |
@@ -421,15 +421,15 @@ That condition is a passive notice for explicit inspection surfaces.
 It is not a validation or execution error by itself.
 Dagu must keep the original reference text in the field value.
 This rule applies only to unescaped supported reference forms.
-Escaped supported-looking text and unsupported braced text must not produce passive notices, except as "Unknown Step Properties" below defines.
+Escaped supported-looking text and unsupported braced text must not produce passive notices, except as "Unknown Step Properties" and "Short Step References" below define for unescaped braced text.
 
 The notice must identify the owning field and the original reference text.
 
 Each notice must carry a class.
 A notice is a defect when the spec statically cannot resolve the reference. This
 includes a reference that names a step, output, context field, or const the spec
-does not define, and a reference in a field whose owning spec does not provide
-the required lookup scope.
+does not define, a param that no run can pass, and a reference in a field whose
+owning spec does not provide the required lookup scope.
 A notice is runtime-only when the reference is well-formed and its availability
 depends on runtime values or lifecycle scope.
 
@@ -441,7 +441,7 @@ A defect names something no run can resolve, so `dagu validate` must report it
 by default and may present it at warning level.
 Neither class changes the exit code: a notice is still not a validation error.
 Inspection surfaces that render notices must let a reader tell the two apart.
-Current inspection surfaces are `dagu validate`, the DAG spec inspection API response, and the Web UI spec editor.
+Current inspection surfaces are `dagu validate`, the DAG spec inspection API response, the Web UI spec editor, and the `warnings` of `dagu_change` ([Spec 022](022-mcp-change-tool.md)), which hold defects only.
 Normal run execution must stay silent.
 Dagu must not write these notices to run logs, workflow events, status files, history files, artifacts, or DAG-run detail responses.
 Other specs that mention passive notices follow this inspection-only behavior.
@@ -451,6 +451,7 @@ This rule applies to these misses:
 - Unknown const.
 - Unknown date.
 - Missing param value.
+- Undeclared param, as "Undeclared Params" below defines.
 - Unavailable env value.
 - Missing step output.
 - Namespace unavailable in the current phase.
@@ -488,6 +489,82 @@ steps:
 ```
 
 `dagu validate --show-unresolved` reports `${get_pvc.summary.succeeded}` in `steps[1].run` and names `${get_pvc.output.summary.succeeded}`.
+
+### Undeclared Params
+
+A run refuses a param that the DAG does not take, so `${params.NAME}` can be a mistake that validation sees.
+Inspection reports it as a defect with reason `unknown_param_name` when the DAG declares at least one named param, in a params list or map or in an inline schema that allows no other property, and `NAME` is none of these:
+
+- a param the DAG declares
+- a param its base config declares
+- a param Dagu passes itself, such as `WEBHOOK_PAYLOAD`
+
+Otherwise the notice of `${params.NAME}` is runtime-only.
+That includes a DAG that declares no named param, an external schema, and an inline schema with `patternProperties` or that composes its properties.
+A reference in `params[].eval` keeps its runtime-only notice.
+
+The notice names the declared param that is close to `NAME`, if any.
+A `queue` that reads such a param is a load error instead, as the field matrix states.
+
+### Short Step References
+
+`${<id>.<property>}`, alone or followed by a longer path, where `<property>` is a step property, is the short form of a step reference.
+It reads the captured output, the published outputs, the exit code, or a log path of a step that the owning step depends on, directly or transitively.
+A handler other than `init` reads every step.
+Otherwise the text reads the JSON value bound to the name `<id>`, and without one Dagu preserves it.
+
+The short form creates no inferred dependency; [Spec 007](007-value-resolution-steps.md) gives one only to `${steps.<id>.outputs.<name>}`.
+
+Because the text can also belong to a value that only a run supplies, inspection reports it only where a mistake is nearly certain.
+Each of these notices is a defect:
+
+| Reason | Reported when |
+| --- | --- |
+| `unknown_step_id` | No step has the name or id `<id>`, and `<id>` is close to the id of a top-level step other than the owning step. The notice names the reference with that id. |
+| `unknown_output_name` | Step `<id>` exists, and the field after `.output` or `.outputs` is not among the fields it publishes. The notice names the close field, if any. |
+| `missing_dependency` | Step `<id>` exists, and the owning top-level step does not depend on it. The notice says to add the dependency, or that the step runs later. |
+
+When more than one reason applies, inspection reports the first in table order.
+
+The fields that a step publishes are known in these cases only:
+
+- `.output` of object-form `output`, or of `output_schema` that lists `properties`, sets `additionalProperties: false`, and has no `patternProperties`
+- `.outputs` of a step with declared or derived output names, unless only a run reveals its names, as Spec 007 defines
+
+String-form `output` may hold any JSON, so a field of it is never reported.
+
+Inspection reports none of these notices when:
+
+- The field has no owning step, belongs to the `init` handler, or is a `js` or `template` script, which Dagu passes on as written.
+- `<id>` is the owning step.
+- A param, declared secret, `env` entry in the field's scope, `env` entry of the container the step runs in, or string-form step `output` variable is named `<id>`.
+
+It reports no `unknown_step_id` in a field with `foreach` item scope.
+It reports no `missing_dependency` in a handler, in `foreach.key` or `foreach.collect`, in an agent DAG, whose agent picks the order, or in a build DAG, whose matching file paths add dependencies when a run is planned.
+
+A name is close to another when it is within two edits, an adjacent transposition counting as one, and the edits are at most a third of the length of the name as written.
+
+```yaml
+type: graph
+params:
+  - name: env
+    type: string
+steps:
+  - id: build
+    run: ./build.sh
+    output: IMAGE
+  - id: test
+    run: ./test.sh "${build.output}"
+  - id: deploy
+    depends: build
+    run: ./deploy.sh "${params.evn}" "${biuld.output}"
+```
+
+`dagu validate` warns about three references:
+
+- `${build.output}` in `steps[1].run`, because `test` does not depend on `build`
+- `${params.evn}` in `steps[2].run`, naming `${params.env}`
+- `${biuld.output}` in `steps[2].run`, naming `${build.output}`
 
 ### Resolution Timing
 
@@ -601,7 +678,7 @@ steps:
 Dagu passes `${steps.build.outputs.image}` to the later PHP interpreter as code text.
 The PHP single-quoted string then treats it as literal text.
 
-Step output references require an authored dependency and wait for the producing step:
+A step output reference waits for the producing step:
 
 ```yaml
 steps:
@@ -618,8 +695,7 @@ steps:
     run: ./deploy.sh "$IMAGE"
 ```
 
-Dagu does not create the `depends: build` relationship from the value reference.
-Without that dependency, the reference is preserved and inspection surfaces report a passive notice.
+Without `depends: build`, Dagu infers the dependency from the reference, as Spec 007 defines.
 
 Parameter value from dynamic evaluation:
 

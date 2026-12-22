@@ -2711,6 +2711,9 @@ export const baseJapanese = {
   'Sibling Properties ({count})': '同階層のプロパティ（{count}）',
   'Step id does not exist': 'ステップ ID が存在しません',
   'Step property does not exist': 'ステップのプロパティが存在しません',
+  'Param is not declared': 'パラメータが宣言されていません',
+  'Step does not depend on the referenced step':
+    'ステップが参照先のステップに依存していません',
   'Supporting files': '補助ファイル',
   'A2A publishing file': 'A2A公開ファイル',
   'A2A publishing files': 'A2A公開ファイル',

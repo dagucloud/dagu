@@ -22,6 +22,7 @@ var restoredFields = map[string]bool{
 	"Env":                true,
 	"Params":             true,
 	"ParamsJSON":         true,
+	"AcceptedParams":     true,
 	"SMTP":               true,
 	"MailAccounts":       true,
 	"SSH":                true,

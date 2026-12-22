@@ -30,6 +30,8 @@ type HTTPClient struct {
 	maxRetries      int
 	initialInterval time.Duration
 	maxInterval     time.Duration
+	missingKey      error
+	keyOptional     bool
 }
 
 // NewHTTPClient creates a new HTTP client with the given configuration.
@@ -46,6 +48,8 @@ func NewHTTPClient(cfg Config) *HTTPClient {
 		maxRetries:      cfg.MaxRetries,
 		initialInterval: cfg.InitialInterval,
 		maxInterval:     cfg.MaxInterval,
+		missingKey:      cfg.MissingKey,
+		keyOptional:     cfg.KeyOptional,
 	}
 }
 
@@ -72,6 +76,9 @@ func newTransport() *http.Transport {
 // Returns the response body as an io.ReadCloser for streaming support.
 // Retries on network errors, rate limiting, and transient server errors.
 func (c *HTTPClient) Do(ctx context.Context, url string, body []byte, headers map[string]string) (io.ReadCloser, error) {
+	if c.missingKey != nil && !c.keyOptional {
+		return nil, c.missingKey
+	}
 	var lastErr error
 
 	for attempt := range c.maxRetries + 1 {
@@ -117,6 +124,9 @@ func (c *HTTPClient) Do(ctx context.Context, url string, body []byte, headers ma
 		_ = resp.Body.Close()
 
 		lastErr = NewAPIError("llm", resp.StatusCode, string(errBody))
+		if resp.StatusCode == http.StatusUnauthorized && c.missingKey != nil {
+			return nil, fmt.Errorf("%w; %w", lastErr, c.missingKey)
+		}
 
 		if !isRetryableStatusCode(resp.StatusCode) {
 			return nil, lastErr
