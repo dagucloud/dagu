@@ -4,9 +4,12 @@
 package coordinator
 
 import (
+	"context"
 	"slices"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
@@ -42,5 +45,35 @@ func TestTaskNeedsLoadsWhatAdmissionAccepts(t *testing.T) {
 			consumers := loadTaskNeeds(t.Context(), task).connectionConsumers
 			assert.Equal(t, want, slices.Contains(consumers, spec.ConnectionConsumerAgentRun), name)
 		}
+	}
+}
+
+// A definition that names an identity, inline or by connection, goes only to
+// a worker that reports it. The run of one step with nodes needs it only for
+// the identity of the DAG.
+func TestTaskNeedsIdentity(t *testing.T) {
+	registerCommandExecutorCapsForCoordinatorTest()
+
+	const nodeStep = "  - id: clean\n    nodes: web\n    run: ls\n"
+	for name, tc := range map[string]struct {
+		definition, nodeStep string
+		want                 bool
+	}{
+		"inline":                    {"steps:\n  - identity: {oidc: a}\n    run: ls\n", "", true},
+		"connection":                {"identity: backup-s3\nsteps:\n  - run: ls\n", "", true},
+		"none":                      {"steps:\n  - run: ls\n", "", false},
+		"node step":                 {"steps:\n  - identity: {oidc: a}\n    run: ls\n" + nodeStep, "clean", false},
+		"node step, DAG's identity": {"identity: backup-s3\nsteps:\n" + nodeStep, "clean", true},
+	} {
+		_, err := WorkloadIdentityUnaryInterceptor()(t.Context(), nil, nil, func(ctx context.Context, _ any) (any, error) {
+			task := &coordinatorv1.Task{Target: "needs", Definition: tc.definition, NodeStep: tc.nodeStep}
+			_, err := loadNeedsDAG(ctx, task)
+			require.NoError(t, err, name)
+			needs := loadTaskNeeds(ctx, task)
+			assert.True(t, needs.metByRecord(dispatch.WorkerHeartbeatRecord{ConnectionConsumers: []string{connection.ConsumerIdentity}}), name)
+			assert.Equal(t, tc.want, !needs.metByRecord(dispatch.WorkerHeartbeatRecord{}), name)
+			return nil, nil
+		})
+		require.NoError(t, err)
 	}
 }
