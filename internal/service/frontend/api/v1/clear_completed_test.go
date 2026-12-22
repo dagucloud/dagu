@@ -7,11 +7,13 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
@@ -133,6 +135,77 @@ func TestClearCompleted(t *testing.T) {
 	}
 }
 
+func TestClearAfterStepRetry(t *testing.T) {
+	f := completedClearSource(t, ir.Succeeded)
+	f.dag.Steps[1].Depends = []string{"a"}
+	f.dag.Steps[2].Depends = []string{"side"}
+	nodes, err := transform.RetryNodes(f.dag, f.status.Nodes)
+	require.NoError(t, err)
+	p, err := runtime.CreateStepRetryPlan(f.dag, nodes, "a")
+	require.NoError(t, err)
+	previous := f.status.Nodes
+	transform.WithNodes(p.NodeData())(f.status)
+	require.Equal(t, ir.NodeNotStarted, f.status.Nodes[0].Status)
+	for _, i := range []int{1, 2} {
+		require.Equal(t, previous[i].ExecutionID, f.status.Nodes[i].ExecutionID)
+		require.True(t, f.status.Nodes[i].StaleInputs)
+	}
+	dir := t.TempDir()
+	f.status.AttemptID = "retry"
+	a := f.status.Nodes[0]
+	a.Status, a.ExecutionID, a.ExecutionAttemptID = ir.NodeSucceeded, uuid.NewString(), "retry"
+	a.Stdout, a.Stderr = filepath.Join(dir, "a.log"), filepath.Join(dir, "a.log")
+	require.NoError(t, os.WriteFile(a.Stdout, []byte("a2"), 0600))
+	log := execution.Log{Path: a.Stdout, End: 2}
+	history := execution.For(f.attempt)
+	require.NoError(t, history.Save(dir, execution.Record{ID: a.ExecutionID, Step: "a", Stdout: log, Stderr: log}))
+	dirs := map[string]string{f.attempt.ID(): f.attempt.(attemptDirProvider).Dir(), "retry": dir}
+	in := runtime.ClearInput{Run: f.input.Run, AttemptID: "retry", SourceStatus: ir.Succeeded, StepName: "join", ExecutionID: previous[2].ExecutionID}
+	for _, mode := range []string{"marked", "legacy-attempt", "legacy-time"} {
+		if mode != "marked" {
+			f.status.Nodes[1].StaleInputs = false
+			f.status.Nodes[2].StaleInputs = false
+		}
+		if mode == "legacy-time" {
+			f.status.AttemptID, in.AttemptID = "later", "later"
+			a.StartedAt = stringutil.FormatTime(time.Now())
+			f.status.Nodes[1].StartedAt = stringutil.FormatTime(time.Now().Add(-time.Minute))
+		}
+		p, err = transform.RestoreClearPlan(f.dag, f.status)
+		require.NoError(t, err)
+		require.Contains(t, p.PrepareClear(in, dirs, history).Error, "Include downstream", mode)
+	}
+	in.StepName, in.ExecutionID, in.IncludeDownstream = "side", previous[1].ExecutionID, true
+	in.Confirmation = p.PrepareClear(in, dirs, history).Confirmation
+	require.NotEmpty(t, in.Confirmation)
+	require.Empty(t, p.PrepareClear(in, dirs, history).Error)
+	require.Equal(t, ir.NodeSucceeded, p.GetNodeByName("a").Status())
+	require.Equal(t, ir.NodeNotStarted, p.GetNodeByName("side").Status())
+	require.Equal(t, ir.NodeNotStarted, p.GetNodeByName("join").Status())
+}
+
+func TestClearBackfill(t *testing.T) {
+	f := completedClearSource(t, ir.Succeeded)
+	ctx := t.Context()
+	preview, err := f.api.clearCompleted(ctx, f.dag, f.attempt, f.status, f.input)
+	require.NoError(t, err)
+	require.NotEmpty(t, preview.Confirmation)
+	st, ok, err := f.api.dagRunRepository.CompareAndSwapLatestAttemptStatus(ctx, f.input.Run, f.attempt.ID(), ir.Succeeded, func(st *ir.DAGRunStatus) error {
+		st.BackfillID = "backfill"
+		return nil
+	}, persis.DAGRunCompareAndSwapOptions{})
+	require.NoError(t, err)
+	require.True(t, ok)
+	_, err = f.api.clearCompleted(ctx, f.dag, f.attempt, st, f.input)
+	require.Error(t, err)
+	f.input.Confirmation = preview.Confirmation
+	_, err = f.api.clearCompleted(ctx, f.dag, f.attempt, f.status, f.input)
+	require.Error(t, err)
+	attempts, err := f.api.dagRunRepository.ListAttempts(ctx, f.input.Run)
+	require.NoError(t, err)
+	require.Len(t, attempts, 1)
+}
+
 func TestClearInheritedInputs(t *testing.T) {
 	f := completedClearSource(t, ir.Succeeded)
 	f.dag.Steps[1].Depends = []string{"a"}
@@ -211,13 +284,46 @@ func TestClearStartupRecovery(t *testing.T) {
 func TestClearRetryStatuslessTimeout(t *testing.T) {
 	f := completedClearSource(t, ir.Failed)
 	ctx, repo := t.Context(), f.api.dagRunRepository
-	_, err := repo.CreateAttempt(ctx, f.dag, time.Now(), f.input.Run.ID, persis.DAGRunCreateAttemptOptions{Retry: true, Source: &persis.AttemptSource{ID: f.attempt.ID(), Status: ir.Failed}})
+	att, err := repo.CreateAttempt(ctx, f.dag, time.Now(), f.input.Run.ID, persis.DAGRunCreateAttemptOptions{Retry: true, Source: &persis.AttemptSource{ID: f.attempt.ID(), Status: ir.Failed}})
 	require.NoError(t, err)
 	f.api.dagRunMgr = runtime.NewManager(repo, nil, f.api.config)
-	err = f.api.waitForRetryStarted(ctx, f.dag, f.input.Run.ID, f.attempt.ID())
+	done := make(chan error)
+	close(done)
+	wait := func() error { return f.api.waitForRetryStarted(ctx, f.dag, f.input.Run.ID, f.attempt.ID(), done) }
 	var conflict *Error
-	require.ErrorAs(t, err, &conflict)
+	require.ErrorAs(t, wait(), &conflict)
 	require.Equal(t, 409, conflict.HTTPStatus)
+	f.api.procRepository = &manualStepProcRepository{alive: true}
+	require.NoError(t, wait())
+	st := ir.InitialStatus(f.dag)
+	st.DAGRunID, st.AttemptID, st.ClearSource = f.input.Run.ID, att.ID(), f.attempt.ID()
+	require.NoError(t, att.Open(ctx))
+	require.NoError(t, att.Write(ctx, st))
+	require.NoError(t, att.Close(ctx))
+	require.ErrorContains(t, wait(), "Clear already started")
+}
+
+func TestRetryDAGRunSlowStartupAudit(t *testing.T) {
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skip("requires sleep")
+	}
+	f := completedClearSource(t, ir.Failed)
+	ctx, repo := t.Context(), f.api.dagRunRepository
+	_, err = repo.CreateAttempt(ctx, f.dag, time.Now(), f.input.Run.ID, persis.DAGRunCreateAttemptOptions{Retry: true})
+	require.NoError(t, err)
+	store := &restAuditStore{}
+	f.api.auditService = audit.New(store)
+	f.api.dagRunMgr = runtime.NewManager(repo, nil, f.api.config)
+	f.api.config.Paths.Executable = filepath.Join(t.TempDir(), "slow-retry")
+	require.NoError(t, os.WriteFile(f.api.config.Paths.Executable, []byte("#!/bin/sh\nexec "+sleep+" 4\n"), 0700))
+	f.api.subCmdBuilder = launcher.NewSubCmdBuilder(f.api.config)
+	f.api.procRepository = &manualStepProcRepository{alive: true}
+	result, err := f.api.retryDAGRun(ctx, f.dag.Name, f.input.Run.ID, retryDAGRunOptions{})
+	require.NoError(t, err)
+	require.Equal(t, f.input.Run.ID, result.runID)
+	require.Len(t, store.entries, 1)
+	require.Equal(t, "dag_retry", store.entries[0].Action)
 }
 
 func TestClearSourceRaces(t *testing.T) {

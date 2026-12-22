@@ -188,7 +188,7 @@ func (g *clearGraph) scope(p *Plan, in ClearInput) clearSelection {
 			seen[id] = true
 			parent := p.nodeByID[id]
 			s := parent.State()
-			if s.StaleInputs {
+			if s.StaleInputs || p.hasNewerInput(parent, s, in.AttemptID) {
 				selection.Error = fmt.Sprintf("Inputs to %q changed. Clear it or an upstream step with Include downstream.", parent.Name())
 				return selection
 			}
@@ -203,12 +203,36 @@ func (g *clearGraph) scope(p *Plan, in ClearInput) clearSelection {
 	return selection
 }
 
+// Older snapshots lack StaleInputs. A retained command cannot have read an
+// input produced in this attempt or after the command started.
+func (p *Plan) hasNewerInput(n *Node, state NodeState, attemptID string) bool {
+	if state.ExecutionID == "" {
+		return false
+	}
+	for _, id := range p.DependencyMap[n.id] {
+		input := p.nodeByID[id].State()
+		if input.ExecutionID == "" {
+			continue
+		}
+		if attemptID != "" && input.ExecutionAttemptID == attemptID && state.ExecutionAttemptID != attemptID {
+			return true
+		}
+		if !state.StartedAt.IsZero() && (input.StartedAt.After(state.StartedAt) || input.FinishedAt.After(state.StartedAt)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (n *Node) markInputsStale() {
+	n.Data.mu.Lock()
+	n.inner.State.StaleInputs = true
+	n.Data.mu.Unlock()
+}
+
 func (p *Plan) markRetained(sel clearSelection) {
 	for _, name := range sel.Keep {
-		n := p.nodeByName[name]
-		n.Data.mu.Lock()
-		n.inner.State.StaleInputs = true
-		n.Data.mu.Unlock()
+		p.nodeByName[name].markInputsStale()
 	}
 }
 

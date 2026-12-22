@@ -362,6 +362,7 @@ func runRetry(ctx *Context, args []string) error {
 					}
 					return attempt, nil
 				}
+				recoverOrphan := !queueDispatchRetry
 				if queueDispatchRetry {
 					queuedAttempt, queuedStatus, err := queueDispatchRetryTarget(execCtx, ctx.Persistence.DAGRunRepository, ref, rootRun, attempt.ID())
 					if err != nil {
@@ -370,13 +371,14 @@ func runRetry(ctx *Context, args []string) error {
 					if shouldUseQueuedDispatchAttempt(queuedStatus) {
 						return queuedAttempt, nil
 					}
+					recoverOrphan = rootRun == ref && queuedStatus.Parent.Zero() && queuedStatus.AttemptID == queuedAttempt.ID()
 				}
 				opts := persis.DAGRunCreateAttemptOptions{Retry: true}
 				if !rootRun.Zero() && rootRun.ID != dagRunID {
 					opts.RootDAGRun = rootRun
 				} else {
 					opts.Source = &persis.AttemptSource{ID: attempt.ID(), Status: status.Status}
-					if !queueDispatchRetry {
+					if recoverOrphan {
 						opts.Source.CheckOrphan = func() error {
 							alive, err := ctx.Persistence.ProcRepository.IsRunAlive(execCtx, dag.ProcGroup(), ref)
 							if alive {

@@ -19,6 +19,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/dagrun/execution"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
@@ -154,6 +155,10 @@ func (a *jobAttempt) AttemptDir() string {
 		return d.AttemptDir()
 	}
 	return ""
+}
+
+func (a *jobAttempt) ExecutionHistory() execution.History {
+	return execution.For(a.Attempt)
 }
 
 // jobPlace is where a job run ran, as its reports carry it.

@@ -73,6 +73,56 @@ steps:
 	}
 }
 
+func TestQueueRetryStatuslessAttempt(t *testing.T) {
+	for _, mode := range []string{"manual", "auto", "resume", "owned", "wrong-source"} {
+		t.Run(mode, func(t *testing.T) {
+			th := test.SetupCommand(t, test.WithBuiltExecutable())
+			dag := th.DAG(t, `name: queued-orphan
+steps:
+  - name: a
+    run: echo recovered
+`)
+			ctx, repo := th.Context, th.DAGRunRepository
+			att, err := repo.CreateAttempt(ctx, dag.DAG, time.Now(), "run", persis.DAGRunCreateAttemptOptions{})
+			require.NoError(t, err)
+			st := ir.InitialStatus(dag.DAG)
+			st.AttemptID, st.DAGRunID, st.Status = att.ID(), "run", ir.Queued
+			st.TriggerType, st.Resume, st.QueuedAt = ir.TriggerTypeRetry, mode == "resume", stringutil.FormatTime(time.Now())
+			st.Log = filepath.Join(th.Config.Paths.LogDir, "queued.log")
+			st.Nodes[0].Status = ir.NodeFailed
+			if mode == "auto" {
+				st.AutoRetryCount, st.AutoRetryLimit = 1, 2
+			}
+			if mode == "wrong-source" {
+				st.AttemptID = "stale"
+			}
+			writeStatus(t, ctx, att, st)
+			orphan, err := repo.CreateAttempt(ctx, dag.DAG, time.Now().Add(time.Second), "run", persis.DAGRunCreateAttemptOptions{Retry: true})
+			require.NoError(t, err)
+			if mode == "owned" {
+				owner, err := th.ProcRepository.Acquire(ctx, dag.ProcGroup(), proc.ProcMeta{Name: dag.Name, DAGRunID: "run", AttemptID: orphan.ID(), StartedAt: time.Now().Unix(), RootName: dag.Name, RootDAGRunID: "run"})
+				require.NoError(t, err)
+				defer func() { require.NoError(t, owner.Stop(ctx)) }()
+			}
+			out, runErr := test.RunBuiltCLICommand(t, th.Helper, queueDispatchRetryEnv, "retry", "--run-id=run", dag.Location)
+			attempts, err := repo.ListAttempts(ctx, st.DAGRun())
+			require.NoError(t, err)
+			if mode == "owned" || mode == "wrong-source" {
+				require.Error(t, runErr, string(out))
+				require.Len(t, attempts, 2)
+				require.Equal(t, orphan.ID(), attempts[0].ID())
+				return
+			}
+			require.NoError(t, runErr, string(out))
+			require.Len(t, attempts, 3)
+			got, err := attempts[0].ReadStatusUncached(ctx)
+			require.NoError(t, err)
+			require.Equal(t, ir.Succeeded, got.Status)
+			require.Equal(t, orphan.ID(), attempts[1].ID())
+		})
+	}
+}
+
 func TestRetryStatuslessAttempt(t *testing.T) {
 	th := test.SetupCommand(t)
 	dag := th.DAG(t, `name: orphan

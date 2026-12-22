@@ -12,6 +12,8 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,13 +21,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/dagrun/execution"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
+	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
 )
 
 const testRunKey = "drk_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -557,6 +566,56 @@ func TestJobAttemptKeepsItsDirectory(t *testing.T) {
 	dir, ok := attempt.(interface{ AttemptDir() string })
 	require.True(t, ok, "the attempt names its directory")
 	assert.Equal(t, "/data/runs/attempt-1", dir.AttemptDir())
+}
+
+func TestJobAttemptMigratedHistory(t *testing.T) {
+	ctx := t.Context()
+	base := t.TempDir()
+	old, next := filepath.Join(base, "logs"), filepath.Join(base, "moved")
+	repository := func(logRoot string) *persis.DAGRunRepository {
+		paths := runpath.New(runpath.Dirs{Log: logRoot}, runpath.Dirs{}, true)
+		store := filedagrun.NewStore(filepath.Join(base, "runs"), filedagrun.WithRunPaths(paths))
+		return persis.NewDAGRunRepository(store, nil, persis.DAGRunRepositoryOptions{})
+	}
+	dag := &ir.DAG{Name: "demo", Steps: []ir.Step{{Name: "a"}}}
+	reports := &JobReports{RunKey: testRunKey, CloudURL: newFakeJobConsole(t).server.URL}
+	store := reports.Wrap(persis.NewRunStateStore(repository(old), nil))
+	att, err := store.BeginAttempt(ctx, runstate.BeginAttemptRequest{DAG: dag, RunID: "run"})
+	require.NoError(t, err)
+	dir := att.(interface{ AttemptDir() string }).AttemptDir()
+	require.NoError(t, os.MkdirAll(old, 0700))
+	path := filepath.Join(old, "a.log")
+	require.NoError(t, os.WriteFile(path, []byte("original"), 0600))
+	st := ir.InitialStatus(dag)
+	st.DAGRunID, st.AttemptID, st.Status = "run", att.ID(), ir.Succeeded
+	n := st.Nodes[0]
+	n.Status, n.Stdout, n.Stderr = ir.NodeSucceeded, path, path
+	n.ExecutionID, n.ExecutionAttemptID = uuid.NewString(), att.ID()
+	stream := execution.Log{Path: path, End: 8}
+	require.NoError(t, att.Open(ctx))
+	require.NoError(t, execution.For(att).Save(dir, execution.Record{ID: n.ExecutionID, Step: "a", Stdout: stream, Stderr: stream}))
+	require.NoError(t, att.RecordStatus(ctx, st))
+	require.NoError(t, att.Close(ctx))
+	require.NoError(t, os.Rename(old, next))
+
+	moved, err := repository(next).FindAttempt(ctx, st.DAGRun())
+	require.NoError(t, err)
+	history := execution.For(moved)
+	record, err := history.Read(dir, "a", n.ExecutionID)
+	require.NoError(t, err)
+	text, _, err := record.Stdout.Page(0)
+	require.NoError(t, err)
+	require.Equal(t, "original", text)
+	saved, err := moved.ReadStatusUncached(ctx)
+	require.NoError(t, err)
+	p, err := transform.RestoreClearPlan(dag, saved)
+	require.NoError(t, err)
+	in := runtime.ClearInput{Run: st.DAGRun(), AttemptID: att.ID(), StepName: "a", ExecutionID: n.ExecutionID, SourceStatus: ir.Succeeded}
+	dirs := map[string]string{att.ID(): dir}
+	in.Confirmation = p.PrepareClear(in, dirs, history).Confirmation
+	require.NotEmpty(t, in.Confirmation)
+	require.Empty(t, p.PrepareClear(in, dirs, history).Error)
+	require.Equal(t, ir.NodeNotStarted, p.GetNodeByName("a").Status())
 }
 
 // A report always fits what Console takes: what matters least goes first,

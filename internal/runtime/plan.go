@@ -220,6 +220,14 @@ func CreateStepRetryPlanWithOptions(dag *ir.DAG, nodes []*Node, stepName string,
 			steps:               steps,
 		}
 		p.expandStepRetrySelection()
+	} else {
+		// A single-step Retry preserves completed descendants. They still
+		// represent the previous inputs when a later Clear reads through them.
+		for _, n := range p.reachableDescendants(targetNode) {
+			if n.State().ExecutionID != "" {
+				n.markInputsStale()
+			}
+		}
 	}
 
 	return p, nil

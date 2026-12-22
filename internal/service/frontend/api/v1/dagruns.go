@@ -3658,13 +3658,14 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts re
 	}
 	spec.Env = append(spec.Env, runenv.EnvKeyRetrySource+"="+attempt.ID())
 	spec.Env = append(spec.Env, a.managedOpenCodeEnv(ctx, prepared)...)
-	if err := launcher.Start(ctx, spec); err != nil {
+	process, err := launcher.StartProcess(ctx, spec)
+	if err != nil {
 		return retryDAGRunResult{}, fmt.Errorf("error retrying DAG: %w", err)
 	}
 
 	// Wait briefly for the retry process to start, matching the pattern used
 	// by the start endpoint to confirm the subprocess launched successfully.
-	if err := a.waitForRetryStarted(ctx, dag, retryDagRunID, attempt.ID()); err != nil {
+	if err := a.waitForRetryStarted(ctx, dag, retryDagRunID, attempt.ID(), process.Done); err != nil {
 		return retryDAGRunResult{}, err
 	}
 
@@ -3731,44 +3732,63 @@ func (a *API) logRetryAudit(ctx context.Context, dagName, dagRunID, stepName str
 }
 
 // waitForRetryStarted polls briefly to confirm the retry subprocess has started.
-// A statusless successor alone is not evidence of a successful retry.
-func (a *API) waitForRetryStarted(ctx context.Context, dag *ir.DAG, dagRunID, sourceID string) error {
-	const (
-		timeout      = 3 * time.Second
-		pollInterval = 100 * time.Millisecond
-	)
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+// A live subprocess can still publish its first status after the timeout.
+func (a *API) waitForRetryStarted(ctx context.Context, dag *ir.DAG, dagRunID, sourceID string, done <-chan error) error {
+	clearWon := &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "Clear already started a new attempt of this run."}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		exited := false
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-done:
+			exited = true
 		default:
-			status, _ := a.dagRunMgr.GetCurrentStatus(ctx, dag, dagRunID)
-			// A competing Clear can publish its successor before the retry
-			// subprocess claims the source. Its start is not a retry receipt.
-			if status != nil && sourceID != "" && status.ClearSource == sourceID {
-				return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "Clear already started a new attempt of this run."}
+		}
+		status, _ := a.dagRunMgr.GetCurrentStatus(ctx, dag, dagRunID)
+		if status != nil {
+			if status.ClearSource == sourceID && sourceID != "" {
+				return clearWon
 			}
-			if status != nil && (status.Status == ir.Running || status.Status == ir.Queued) {
+			if status.Status == ir.Running || status.Status == ir.Queued || status.AttemptID != sourceID {
 				return nil
 			}
-			time.Sleep(pollInterval)
 		}
-	}
-	if sourceID != "" {
-		ref := ir.NewDAGRunRef(dag.Name, dagRunID)
-		attempt, err := a.dagRunRepository.FindAttempt(ctx, ref)
-		if err == nil && attempt.ID() == sourceID {
-			attempts, err := a.dagRunRepository.ListAttempts(ctx, ref)
-			if err != nil {
-				return err
-			}
-			if len(attempts) > 0 && attempts[0].ID() != sourceID {
-				return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "Retry has not published a new attempt status. Refresh the run."}
-			}
+		if exited {
+			break
 		}
+		if !time.Now().Before(deadline) {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
-	return nil
+
+	// Only an exited process and an unowned, statusless successor establish
+	// an abandoned launch. A concurrent retry may already own that directory.
+	ref := ir.NewDAGRunRef(dag.Name, dagRunID)
+	attempts, err := a.dagRunRepository.ListAttempts(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if len(attempts) == 0 || attempts[0].ID() == sourceID {
+		return nil
+	}
+	latest := attempts[0]
+	st, err := latest.ReadStatusUncached(ctx)
+	if err == nil {
+		if st.ClearSource == sourceID && sourceID != "" {
+			return clearWon
+		}
+		return nil
+	}
+	if !errors.Is(err, dagrun.ErrNoStatusData) && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	alive, err := a.procRepository.IsAttemptAlive(ctx, dag.ProcGroup(), ref, latest.ID())
+	if err != nil || alive {
+		return err
+	}
+	return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "Retry exited before publishing a new attempt status. Refresh the run."}
 }
 
 func failedAutoRetryCancelError(status *ir.DAGRunStatus) *Error {

@@ -50,7 +50,7 @@ func clearLifecycle(dag *ir.DAG) []string {
 
 func clearSourceEligible(st *ir.DAGRunStatus, in runtime.ClearInput) bool {
 	return (st.Status == ir.Succeeded || st.Status == ir.PartiallySucceeded || st.Status == ir.Failed) &&
-		st.Status == in.SourceStatus && st.AttemptID == in.AttemptID && st.DAGRun() == in.Run &&
+		st.Status == in.SourceStatus && st.AttemptID == in.AttemptID && st.DAGRun() == in.Run && st.BackfillID == "" &&
 		st.Parent.Zero() && (st.Root.Zero() || st.Root == in.Run) && !st.Ephemeral && !st.RetryDisabled &&
 		!st.AwaitsAutoRetry() && !st.HasUnsettledFailure() && len(st.PendingStepRetries) == 0 &&
 		!dispatch.IsRemoteWorkerID(st.WorkerID) && st.BoundWorker == "" && st.BoundNode == "" &&
