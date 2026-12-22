@@ -2005,7 +2005,9 @@ const fallbackPortPoll = 200 * time.Millisecond
 // no browser answers at 127.0.0.1, the launch then ends that browser and
 // returns errPortTaken as soon as the browser on launch.UserDataDir answers
 // at ::1. A browser that answers at 127.0.0.1 lets the SDK go on, and
-// confirmLaunched tells whose it is.
+// confirmLaunched tells whose it is. When that browser exits while the SDK
+// still waits on it, the SDK would wait out its start timeout on a closed
+// connection, so the launch then returns errPortTaken too.
 func launchLocal(ctx context.Context, launch *stagehand.LocalBrowserLaunchOptions) (*stagehand.Browser, error) {
 	port := strconv.Itoa(launch.Port)
 	primary := "http://" + net.JoinHostPort("127.0.0.1", port)
@@ -2027,7 +2029,7 @@ func launchLocal(ctx context.Context, launch *stagehand.LocalBrowserLaunchOption
 
 // watchFallbackPort cancels ctx with errPortTaken once the browser on
 // profileDir answers at fallback while no browser answers at primary. It
-// stops once one answers at primary.
+// watches until ctx ends, as the browser answering at primary can exit later.
 func watchFallbackPort(ctx context.Context, cancel context.CancelCauseFunc, primary, fallback, profileDir string) {
 	ticker := time.NewTicker(fallbackPortPoll)
 	defer ticker.Stop()
@@ -2042,8 +2044,8 @@ func watchFallbackPort(ctx context.Context, cancel context.CancelCauseFunc, prim
 		}
 		if _, err := browserhost.BrowserID(ctx, primary); err != nil {
 			cancel(errPortTaken)
+			return
 		}
-		return
 	}
 }
 

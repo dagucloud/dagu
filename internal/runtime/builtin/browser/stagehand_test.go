@@ -21,6 +21,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -3105,6 +3106,49 @@ func TestMarkPortTaken(t *testing.T) {
 	inUse := fmt.Errorf("launch browser: %w", syscall.EADDRINUSE)
 	assert.Same(t, inUse, markPortTaken(inUse, port), "already retried as in use")
 	assert.NoError(t, markPortTaken(nil, port))
+}
+
+// The browser that took a launch's debugging port, while the launch's own
+// browser serves the port at ::1, can exit while the launch still waits on
+// it, as another run's browser does when its run ends. The launch then gives
+// up the port at once, instead of waiting out the start timeout on a closed
+// connection.
+func TestWatchFallbackPortSeesTakerExit(t *testing.T) {
+	t.Parallel()
+	own, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skip("the host has no IPv6 loopback for the browser to move to")
+	}
+	port := strconv.Itoa(own.Addr().(*net.TCPAddr).Port)
+	held, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", port))
+	if err != nil {
+		_ = own.Close()
+		t.Skip("another process holds the port at 127.0.0.1")
+	}
+	profile := t.TempDir()
+	serveProfileBrowser(t, own, profile)
+	taker, takerProbes := serveProfileBrowser(t, held, t.TempDir())
+
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		watchFallbackPort(ctx, cancel, taker.URL, "http://"+net.JoinHostPort("::1", port), profile)
+	}()
+
+	// While the taker answers, the launch may still finish on it, and
+	// confirmLaunched then tells it is not the launch's own. The watch asks
+	// the taker only once it has seen the launch's browser at ::1.
+	require.Eventually(t, func() bool { return takerProbes.Load() > 0 }, 30*time.Second, 10*time.Millisecond)
+	require.NoError(t, context.Cause(ctx))
+	taker.Close()
+	select {
+	case <-watched:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the watch never saw the taker exit")
+	}
+	assert.ErrorIs(t, context.Cause(ctx), errPortTaken)
 }
 
 // A browser another process starts on the launch's debugging port after the
