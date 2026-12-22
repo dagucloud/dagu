@@ -1213,6 +1213,58 @@ func TestBaseWatchSymlink(t *testing.T) {
 	}
 }
 
+// TestBaseWatchPollsMissedEvent covers a watcher that loses the event of a
+// base config change, as kqueue can when the target of a dangling base
+// symlink is created. The symlink poll still applies the change.
+func TestBaseWatchPollsMissedEvent(t *testing.T) {
+	for _, scope := range []string{"global", "workspace"} {
+		t.Run(scope, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			dir := filepath.Join(root, "dags")
+			require.NoError(t, os.MkdirAll(dir, 0750))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "scheduled.yaml"), []byte("labels: [workspace=ops]\nsteps:\n  - run: echo tick\n"), 0600))
+			base := filepath.Join(root, "config", "base.yaml")
+			global, workspaces := base, ""
+			if scope == "workspace" {
+				global, workspaces = "", filepath.Join(root, "workspaces")
+				base = filepath.Join(workspaces, "ops", "base.yaml")
+			}
+			require.NoError(t, os.MkdirAll(filepath.Dir(base), 0750))
+			target := filepath.Join(root, "shared", "base.yaml")
+			require.NoError(t, os.MkdirAll(filepath.Dir(target), 0750))
+			// Where symlinks are unavailable, the base file itself is created.
+			if err := os.Symlink(target, base); err != nil {
+				if runtime.GOOS != "windows" {
+					require.NoError(t, err)
+				}
+				target = base
+			}
+			repo := newRepository(dir, WithSkipExamples(true), WithBaseConfig(global), WithWorkspaceBaseConfigDir(workspaces))
+			reader := NewFileEntryReader(dir, repo, false, global, workspaces,
+				WithWatcher(newSilentWatcher), withResyncInterval(0), withSymlinkPollInterval(50*time.Millisecond))
+			require.NoError(t, reader.Init(t.Context()))
+			done := make(chan struct{})
+			go func() { defer close(done); reader.Start(t.Context()) }()
+			t.Cleanup(func() { reader.Stop(); <-done })
+			require.NoError(t, os.WriteFile(target, []byte("queue: recovered\n"), 0600))
+			timeout := time.NewTimer(3 * time.Second)
+			defer timeout.Stop()
+			for {
+				select {
+				case event := <-reader.Events():
+					// A poll can also see the file between its truncation and write.
+					if event.Type == persis.DAGChangeUpdated && event.DAG.ProcGroup() == "recovered" {
+						return
+					}
+				case <-timeout.C:
+					t.Fatal("base config change missed by the watcher was not observed")
+				}
+			}
+		})
+	}
+}
+
 // expectEvent waits for an event of the given type for the named DAG.
 func expectEvent(t *testing.T, events <-chan persis.DAGChangeEvent, kind persis.DAGChangeType, name string) {
 	t.Helper()
