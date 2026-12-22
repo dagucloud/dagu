@@ -12,6 +12,7 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
 )
 
 // WithWorkloadIdentity sets what publishes and rotates the server's identity
@@ -19,6 +20,14 @@ import (
 func WithWorkloadIdentity(publisher *identity.Publisher) APIOption {
 	return func(a *API) {
 		a.identity = publisher
+	}
+}
+
+// WithIdentityProber sets what tests identity connections. Without it, the API
+// refuses to test one.
+func WithIdentityProber(prober *probe.Prober) APIOption {
+	return func(a *API) {
+		a.identityProber = prober
 	}
 }
 

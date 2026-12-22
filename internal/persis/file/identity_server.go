@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
 	"github.com/dagucloud/dagu/v2/internal/license"
 )
 
@@ -23,8 +24,8 @@ func (s *ServerStores) IdentityServer() (identity.Server, error) {
 	return identity.Server{
 		ID:            id,
 		IssuerSetting: s.cfg.Identity.Issuer,
-		CloudURL:      s.cfg.License.CloudURL,
-		PublicURL:     s.cfg.Server.PublicURL,
+		CloudURL:      s.cfg.Identity.CloudURL,
+		PublicURL:     s.cfg.Identity.PublicURL,
 		Licensed:      s.checksIn,
 	}, nil
 }
@@ -37,6 +38,16 @@ func (s *ServerStores) IdentityMinter() (*identity.Minter, error) {
 		return nil, err
 	}
 	return identity.NewMinter(s.IdentityKeyStore(), server), nil
+}
+
+// IdentityProber returns what tests an identity with the tokens of
+// IdentityMinter.
+func (s *ServerStores) IdentityProber() (*probe.Prober, error) {
+	server, err := s.IdentityServer()
+	if err != nil {
+		return nil, err
+	}
+	return &probe.Prober{Keys: s.IdentityKeyStore(), Server: server}, nil
 }
 
 // checksIn reports whether the server's license checks in with Dagu Cloud.

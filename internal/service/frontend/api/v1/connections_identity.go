@@ -7,11 +7,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 )
 
 const (
@@ -133,6 +138,42 @@ func (a *API) updateIdentityConnection(ctx context.Context, conn *connection.Con
 	return a.connectionResponse(ctx, updated)
 }
 
+// testIdentityConnection trades a token with the provider of conn, an identity
+// connection.
+func (a *API) testIdentityConnection(ctx context.Context, conn *connection.Connection) (api.TestConnectionResponseObject, error) {
+	if !a.workloadIdentityEnabled() || a.identityProber == nil {
+		return nil, errIdentityProvider(conn.Provider)
+	}
+	// The provider of a connection gets a token that is as good as a run's.
+	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
+		return nil, err
+	}
+	namespace := conn.Workspace
+	if namespace == secretpkg.GlobalWorkspace {
+		// The DAGs without a workspace use it, whose tokens name the default
+		// namespace.
+		namespace = ""
+	}
+	result, err := a.identityProber.Test(ctx, probe.Request{Target: *conn.Identity, Name: conn.Name, Namespace: namespace})
+	switch {
+	case errors.Is(err, identity.ErrNoIssuer), errors.Is(err, identity.ErrIssuerMismatch):
+		return nil, &Error{Code: api.ErrorCodeConflict, Message: err.Error(), HTTPStatus: http.StatusConflict}
+	case err != nil:
+		return nil, fmt.Errorf("failed to test the identity connection: %w", err)
+	}
+	return api.TestConnection200JSONResponse{
+		Services: toConnectionProbes([]connection.Probe{{Error: result.Failure}}),
+		Identity: &api.ConnectionIdentityTest{
+			Issuer:    result.Issuer,
+			Subject:   result.Subject,
+			Audience:  result.Audience,
+			Trust:     result.Trust,
+			Principal: ptrOf(result.Principal),
+			Notes:     nonNil(result.Notes),
+		},
+	}, nil
+}
+
 // requireSignIn refuses an identity connection to the routes of a sign-in or
 // a token fetch, since it has no account and no token.
 func requireSignIn(conn *connection.Connection) error {
@@ -153,7 +194,7 @@ func identityTarget(provider connection.Provider, identity *api.ConnectionIdenti
 	if identity == nil {
 		return nil, badConnectionRequest("An identity connection needs identity, the settings of its target")
 	}
-	target := emptyIdentityTarget(provider)
+	target := ir.NewIdentityTarget(ir.IdentityProvider(provider))
 	target.Scope = ir.IdentityScope(valueOf(identity.Scope))
 	target.Audience = valueOf(identity.Audience)
 	for _, owner := range ir.IdentityProviders() {
@@ -191,23 +232,6 @@ func identityTargetError(provider ir.IdentityProvider, err error) error {
 	return badConnectionRequest(fmt.Sprintf("identity.%s %s", name, setting.Problem))
 }
 
-// emptyIdentityTarget returns a target of provider whose settings are unset.
-func emptyIdentityTarget(provider connection.Provider) *ir.IdentityTarget {
-	target := &ir.IdentityTarget{Provider: ir.IdentityProvider(provider)}
-	switch target.Provider {
-	case ir.IdentityProviderAWS:
-		target.AWS = &ir.AWSIdentity{}
-	case ir.IdentityProviderGCP:
-		target.GCP = &ir.GCPIdentity{}
-	case ir.IdentityProviderAzure:
-		target.Azure = &ir.AzureIdentity{}
-	case ir.IdentityProviderVault:
-		target.Vault = &ir.VaultIdentity{}
-	case ir.IdentityProviderOIDC:
-	}
-	return target
-}
-
 // toConnectionIdentity returns target as the API shows it, or nil for a nil
 // target. A setting that is not set is absent: its default is in force.
 func toConnectionIdentity(target *ir.IdentityTarget) *api.ConnectionIdentity {
@@ -228,7 +252,7 @@ func toConnectionIdentity(target *ir.IdentityTarget) *api.ConnectionIdentity {
 // identity provider, takes. A default that depends on a required setting
 // holds that setting's key in angle brackets.
 func toIdentityFields(provider connection.Provider) []api.ConnectionIdentityField {
-	target := emptyIdentityTarget(provider)
+	target := ir.NewIdentityTarget(ir.IdentityProvider(provider))
 	settings := identityFields[target.Provider]
 	for _, field := range settings {
 		if field.required {

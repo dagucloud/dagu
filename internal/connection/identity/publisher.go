@@ -7,9 +7,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
@@ -26,6 +29,12 @@ const (
 	// failedMaxAge is publishedMaxAge after a read that failed, as it does
 	// before the first token. A verifier asks for the keys right after it.
 	failedMaxAge = time.Second
+	// unconfirmedMaxAge is how long a Publisher goes on answering what it
+	// read last while it cannot read the store. The tokens signed by then
+	// have expired, and another process may have withdrawn a leaked key.
+	unconfirmedMaxAge = retiredKeyLifetime
+	// failureLogInterval is how often a read that keeps failing is logged.
+	failureLogInterval = time.Minute
 )
 
 // RotationStep is a change of the server's keys that an admin asks for.
@@ -63,19 +72,27 @@ func NewPublisher(minter *Minter) *Publisher {
 func (p *Publisher) JWKS(ctx context.Context) (JWKS, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	keys, err := p.keys.get(func() (KeySet, error) { return p.minter.store.Keys(ctx) })
+	keys, err := p.keys.get(ctx, "the identity key set", func() (KeySet, error) { return p.minter.store.Keys(ctx) })
 	if err != nil {
 		return JWKS{}, err
 	}
 	return keys.JWKS(time.Now()), nil
 }
 
-// Discovery returns the discovery document of the server's issuer. It fails as
-// Minter.Issuer does.
+// Discovery returns the discovery document of the pinned issuer or, while none
+// is pinned, of the one that the next token pins. It fails with ErrNoIssuer
+// when the settings give none. A setting that contradicts the pin does not
+// matter here: tokens that name the pinned issuer can still be valid.
 func (p *Publisher) Discovery(ctx context.Context) (Discovery, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	issuer, err := p.issuer.get(func() (string, error) { return p.minter.Issuer(ctx) })
+	issuer, err := p.issuer.get(ctx, "the identity issuer", func() (string, error) {
+		pinned, err := p.minter.store.Issuer(ctx)
+		if err != nil || pinned != "" {
+			return pinned, err
+		}
+		return p.minter.server.ChooseIssuer(ctx, "")
+	})
 	if err != nil {
 		return Discovery{}, err
 	}
@@ -171,27 +188,47 @@ func (p *Publisher) Status(ctx context.Context) Status {
 type remembered[T any] struct {
 	value T
 	err   error
-	// known reports that a read succeeded, which gave value.
-	known     bool
+	// readAt is when value was read. It is zero before a read succeeded.
+	readAt    time.Time
 	readAgain time.Time
+	loggedAt  time.Time
 }
 
-// get returns the last answer, from read when it is old. A read that fails
-// after one that succeeded changes nothing, so verifiers keep finding the keys
-// while the storage fails.
-func (r *remembered[T]) get(read func() (T, error)) (T, error) {
+// get returns the last answer, from read when it is old. While read fails, the
+// last value it gave stays the answer for unconfirmedMaxAge. The failure is
+// logged here, where it happens once for however many requests, and what names
+// the value in the log.
+func (r *remembered[T]) get(ctx context.Context, what string, read func() (T, error)) (T, error) {
 	now := time.Now()
 	if now.Before(r.readAgain) {
 		return r.value, r.err
 	}
 	value, err := read()
-	if err != nil {
-		r.readAgain = now.Add(failedMaxAge)
-		if !r.known {
-			r.err = err
-		}
-		return r.value, r.err
+	if err == nil {
+		*r = remembered[T]{value: value, readAt: now, readAgain: now.Add(publishedMaxAge)}
+		return value, nil
 	}
-	r.value, r.err, r.known, r.readAgain = value, nil, true, now.Add(publishedMaxAge)
-	return value, nil
+	r.readAgain = now.Add(failedMaxAge)
+	if now.Sub(r.readAt) >= unconfirmedMaxAge {
+		var none T
+		r.value, r.err = none, err
+	}
+	r.log(ctx, what, now, err)
+	return r.value, r.err
+}
+
+// log reports a failed read, at most once per failureLogInterval. A server
+// that has no keys or no issuer yet has not failed.
+func (r *remembered[T]) log(ctx context.Context, what string, now time.Time, err error) {
+	notYet := r.readAt.IsZero() && (errors.Is(err, ErrNoKeySet) || errors.Is(err, ErrNoIssuer))
+	if notYet || now.Sub(r.loggedAt) < failureLogInterval {
+		return
+	}
+	r.loggedAt = now
+	if r.err == nil {
+		logger.Error(ctx, "Failed to read "+what+" again; the last one read stays published for now",
+			tag.Error(err), slog.Time("last_read", r.readAt))
+		return
+	}
+	logger.Error(ctx, "Failed to read "+what+"; it is not published", tag.Error(err))
 }

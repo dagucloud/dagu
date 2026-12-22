@@ -68,14 +68,14 @@ var (
 func Identity() *cobra.Command {
 	cmd := identityGroup(&cobra.Command{
 		Use:    identityCommandName,
-		Short:  "Show, export, and rotate the server's workload identity",
+		Short:  "Show, export, test, and rotate the server's workload identity",
 		Hidden: true,
 		Long: `Work with the server's workload identity: the keys that sign the tokens that
 steps trade for cloud credentials, and the issuer that names the server in
 every trust policy.
 
 No command prints a token or a private key.`,
-	}, identityShowCommand(), identityExportCommand(), identityRotateCommand(),
+	}, identityShowCommand(), identityExportCommand(), identityTestCommand(), identityRotateCommand(),
 		identityGroup(&cobra.Command{Use: "issuer", Short: "Change the server's issuer"}, identityIssuerSetCommand()))
 	hideHelp(cmd, identityOn, unknownIdentityCommand)
 	return cmd
@@ -160,10 +160,15 @@ func printIdentity(ctx *Context, status *api.IdentityStatus, now time.Time) erro
 	if status.Error != nil {
 		_, _ = fmt.Fprintf(w, "Error:\t%s\n", *status.Error)
 	}
-	if len(status.Keys) == 0 {
-		_, _ = fmt.Fprint(w, "Keys:\tnone yet; the first token or export creates one\n")
-	} else {
+	switch {
+	case len(status.Keys) > 0:
 		_, _ = fmt.Fprint(w, "\nKEY\tSTATE\tAGE\n")
+	case status.Error != nil:
+		// The key set may exist and be unreadable, and must not be taken
+		// for one that a token can create.
+		_, _ = fmt.Fprint(w, "Keys:\tnone to show while the error lasts\n")
+	default:
+		_, _ = fmt.Fprint(w, "Keys:\tnone yet; the first token or export creates one\n")
 	}
 	for _, key := range status.Keys {
 		state := string(key.State)

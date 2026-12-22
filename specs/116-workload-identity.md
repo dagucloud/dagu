@@ -7,20 +7,23 @@ Not implemented.
 The behavior is behind the undocumented switch
 `experimental_workload_identity`, off by default. With the switch off, the
 key `identity` is an unknown field of a DAG and of a step, the REST API
-refuses [identity connections](#identity-connections), `dagu identity`
-answers as a command that does not exist, and the paths of
-[Serving](#serving) and the [Identity API](#identity-api) are not found.
-Implemented so far, with the switch on:
-
-- [Naming an Identity](#naming-an-identity). A step gets no credentials yet.
-- [Issuer](#issuer), its [documents](#documents), and
-  [Key Rotation](#key-rotation), without the upload to Dagu Cloud
-- [CLI](#cli) and [Identity API](#identity-api)
-- [Identity Connections](#identity-connections)
+refuses [identity connections](#identity-connections), `dagu identity` and
+the identity providers of `dagu connection add` answer as commands that do
+not exist, and the paths of [Serving](#serving) and the
+[Identity API](#identity-api) are not found.
 
 Behavior lands in parts, tracked in #5443. Each part that implements a
 section of this spec updates this status and adds conformance tests for what
 the binary shows.
+
+Implemented so far, with the switch on:
+
+- [Naming an Identity](#naming-an-identity). A step gets no credentials yet.
+- [Issuer](#issuer), its [documents](#documents), and
+  [Key Rotation](#key-rotation), without the upload to Dagu Cloud.
+- [CLI](#cli) and [Identity API](#identity-api).
+- [Identity Connections](#identity-connections).
+- [Testing an Identity](#testing-an-identity).
 
 ## Scope
 
@@ -33,6 +36,7 @@ This spec defines:
 - the public documents by which verifiers learn the keys
 - the commands and the API by which an admin sees and changes these
 - the connections that hold the target of an identity, and what may use them
+- the test of an identity, and how it trades a token with each provider
 - the files and the variables through which a step's process uses its identity
 - the documents that make a cloud or Vault trust the tokens of a server
 
@@ -348,14 +352,18 @@ The server serves both documents at `<base_path>/oidc`, which is its issuer
 when `public_url` holds the same base path.
 
 - They need no login, and a headless server serves them too.
-- The discovery document names the server's issuer, whoever publishes the
-  keys there. It is not found while the server has no issuer.
+- The discovery document names the pinned issuer, whoever publishes the keys
+  there, also while a setting contradicts the pin. While none is pinned, it
+  names the issuer that the next token pins, and is not found when there is
+  none.
 - The JWKS is not found before the first key exists. A request creates
   nothing.
 - Both are answered from memory. A key or an issuer that another process
   stored appears within one minute, and a rotation by the server at once.
-- When the key set cannot be read, the last keys that were read stay
-  published. The answer is 503 when there are none.
+- When the key set or the issuer cannot be read, the last answer stays
+  published for 20 minutes, since another process may have replaced a leaked
+  key. After that, and when there is no last answer, the answer is 503. The
+  server logs the failure at most once a minute.
 - A verifier may cache them for five minutes.
 
 ### Key Rotation
@@ -388,11 +396,13 @@ key only when the admin uploads it.
 | `dagu identity show` | Shows the state that [`GET /identity`](#identity-api) returns |
 | `dagu identity export [--issuer <url>] --out <dir>` | Writes the public documents |
 | `dagu identity issuer set <cloud\|server\|url>` | Changes the pinned issuer |
+| `dagu identity test <provider> <settings>` | [Tests](#testing-an-identity) a target that the flags describe |
 | `dagu identity rotate [--activate [--now]]` | [Rotates](#key-rotation) the keys |
 
 - No command prints a token or a private key.
 - `show` and `rotate` call the server of the CLI context, which must run.
-  `export` and `issuer set` work on the data directory, without a server.
+  `export`, `issuer set`, and `test` work on the data directory, without a
+  server.
 
 `export`:
 
@@ -510,6 +520,79 @@ accepts this server's tokens, and with which settings. It holds no secret.
   depends on another setting holds that setting's name in angle brackets.
 - The roles are those of Spec 107. Creating or changing an identity connection
   needs manager or above.
+
+#### Connection Commands
+
+- `dagu connection add <provider> [<name>]` creates one, with each setting as
+  a flag. The flag is the setting's name in lower case, with a hyphen between
+  its words, such as `--role-arn`. The `project` of `gcp` is `--gcp-project`,
+  since `--project` is the old name of `--namespace`.
+- It asks for a missing name or required setting on a terminal, and fails
+  without one. An error names a setting by its flag.
+- `show` and `list` print the settings, and `providers` the settings that each
+  provider takes.
+- `reconnect` and `rotate` refuse an identity connection and name
+  `dagu connection test`. `remove` says that the trust at the provider stays.
+- With the switch off, `dagu connection add <provider>` answers as a command
+  that does not exist.
+
+### Testing an Identity
+
+A test mints a token, trades it once with the provider, and says what the
+provider answered. No DAG has to run.
+
+| Test | Target | Where it runs |
+| --- | --- | --- |
+| `dagu identity test <provider>` | The settings that the flags give, named as those of [`dagu connection add`](#connection-commands) | The host of the command, on the data directory |
+| `dagu connection test <name>` and `POST /connections/{name}/test` | An identity connection | The server |
+
+- The token is as one of a run, and lasts as long. Its `dag_source` is `test`,
+  and its `dag` and `identity` are the connection's name, or the provider for
+  `dagu identity test`. It names no run and no step.
+- Its namespace is that of the connection. `dagu identity test` takes
+  `--namespace`, or `--workspace` while namespaces are off.
+- As with a run, the first token of a server creates the key and pins the
+  issuer. A test fails when no issuer applies or `identity.issuer` differs
+  from the pinned one. The endpoint then answers 409.
+
+The trade depends on the provider:
+
+| Provider | Trade | Accepted as |
+| --- | --- | --- |
+| `aws` | `AssumeRoleWithWebIdentity` at the STS endpoint of `region`, or, without one, of `us-east-1`, `cn-north-1`, or `us-gov-west-1` by the role's partition. Then `GetCallerIdentity` with the credentials | The ARN of the assumed role |
+| `gcp` | An exchange at Google's token service. With `serviceAccount`, also an access token of that account | The service account, or the pool provider without one |
+| `azure` | A client credentials request, for Microsoft Graph of that cloud, at the tenant's token endpoint under `authorityHost` | The client ID |
+| `vault` | A login, as in [Vault](#vault). The Vault token is revoked at once | The role and its policies |
+| `oidc` | None. Only the relying party can say whether it accepts the token | None |
+
+The result holds:
+
+- the token's `iss`, `sub`, and `aud`
+- what the provider must hold to accept them, in the provider's own terms. For
+  `aws`, it is the condition of the role's trust policy
+- who the provider took the token for, or the error of the trade, with the
+  provider's message
+- for scope `dag`, that the `sub` names the test. A trust of one DAG refuses
+  the test, and a test that passes does not show that a DAG would
+- for a refusal while the key that signs is less than an hour old, that a
+  verifier may not have the key yet, as after
+  `dagu identity rotate --activate --now`
+- that a Vault token could not be revoked. The test still passes
+
+Rules:
+
+- Neither the result nor an error holds the token or a credential that the
+  provider gave.
+- A command fails when the trade fails.
+- The endpoint answers 200 for a trade that fails. `services` has one result
+  with an empty `service`, and `identity` has `issuer`, `subject`, `audience`,
+  `trust`, `principal`, and `notes`.
+- Testing a connection needs developer or above, as in Spec 107, and a server
+  whose `run_dags` permission is on, since the token is as good as a run's.
+  The endpoint answers 403 otherwise.
+- The test sends the token to the `address` or the `authorityHost` of the
+  connection, which only a manager or above sets. No request names a target
+  of its own.
 
 ### Files and Variables
 
@@ -630,7 +713,7 @@ adds only what the new `sub` needs:
 | AWS | Reads the OIDC provider, and fails when it lacks the audience | Adds the audience to the OIDC provider |
 | AWS, [CloudFormation](#cloudformation) | | Adds the audience to the OIDC provider, then creates the stack. The quick-create link does not add it, so the provider must list it already |
 | Google Cloud | Reads the pool's provider, and fails when it has another issuer, attribute condition, or mapping of the `sub`, or lacks the audience | Replaces the provider's keys, attribute mapping, and attribute condition, and adds the audience to those it has |
-| Vault | Uses the mount as it is | Replaces the mount's configuration, and so its keys. Keeps a role that already trusts the `sub` and the audience, with the claims and policies that the admin added |
+| Vault | Uses the mount as it is | Replaces the mount's configuration, and so its keys. Keeps a role that already pins the issuer, the `sub`, and the audience, with the claims and policies that the admin added |
 
 Azure has no such registration. Each `sub` is a credential of its own.
 
@@ -639,9 +722,9 @@ existing role to another DAG. A script changes nothing when:
 
 - the Google Cloud provider or the Vault mount trusts another issuer. After
   the server's own issuer changes, the admin changes it there first.
-- the Vault role exists and trusts another `sub` or audience, or whether it
-  does cannot be read. Vault would keep the role's policies, and so give them
-  to the new `sub`.
+- the Vault role exists and pins another issuer, `sub`, or audience, or
+  whether it does cannot be read. Vault would keep the role's policies, and so
+  give them to the new `sub`.
 
 An AWS role that exists keeps its trust, and the script fails. Terraform cannot
 check a Vault role. It takes over one that exists, so the document tells the

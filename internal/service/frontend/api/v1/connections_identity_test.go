@@ -5,29 +5,89 @@ package api_test
 
 import (
 	"context"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	apigen "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/exchange"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/identitytest"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
+	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 )
 
 const (
 	identityRoleARN      = "arn:aws:iam::111122223333:role/dagu-backup"
 	identityPoolProvider = "projects/123456789/locations/global/workloadIdentityPools/dagu/providers/osaka"
 	identityClientID     = "11111111-2222-3333-4444-555555555555"
+	identityServerID     = "01900000-0000-7000-8000-000000000042"
+	identityIssuer       = "https://dagu.example.com/oidc"
+	identitySessionARN   = "arn:aws:sts::111122223333:assumed-role/dagu-backup/test"
 )
 
 // newIdentityFixture is newConnectionsFixture whose server has workload
 // identity on.
-func newIdentityFixture(t *testing.T) *connectionsFixture {
+func newIdentityFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFixture {
 	t.Helper()
-	f := newConnectionsFixture(t)
+	f := newConnectionsFixture(t, opts...)
 	f.cfg.WorkloadIdentityEnabled = true
 	return f
+}
+
+// fakeSTS is an AWS STS that assumes the role of any token, or refuses each
+// and echoes it.
+type fakeSTS struct {
+	refuse bool
+	token  string
+}
+
+func (f *fakeSTS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.FormValue("Action") == "GetCallerIdentity" {
+		_, _ = io.WriteString(w, "<R><GetCallerIdentityResult><Arn>"+identitySessionARN+"</Arn></GetCallerIdentityResult></R>")
+		return
+	}
+	f.token = r.FormValue("WebIdentityToken")
+	if f.refuse {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, "<R><Error><Code>AccessDenied</Code><Message>Not authorized: "+f.token+"</Message></Error></R>")
+		return
+	}
+	_, _ = io.WriteString(w, "<R><AssumeRoleWithWebIdentityResult><Credentials><AccessKeyId>ASIAEXAMPLE</AccessKeyId>"+
+		"<SecretAccessKey>secret-key</SecretAccessKey><SessionToken>session</SessionToken><Expiration>2036-01-01T00:00:00Z</Expiration>"+
+		"</Credentials></AssumeRoleWithWebIdentityResult></R>")
+}
+
+// newProbedFixture is newIdentityFixture whose tests of a connection trade with
+// sts, as the server that setting, an identity.issuer, configures.
+func newProbedFixture(t *testing.T, sts *fakeSTS, setting string) *connectionsFixture {
+	t.Helper()
+	server := httptest.NewServer(sts)
+	t.Cleanup(server.Close)
+	f := newIdentityFixture(t, apiv1.WithIdentityProber(&probe.Prober{
+		Keys:   &identitytest.KeyStore{},
+		Server: identity.Server{ID: identityServerID, IssuerSetting: setting},
+		Clouds: exchange.Client{Endpoints: exchange.Endpoints{AWSSTS: server.URL}},
+	}))
+	f.cfg.Server.Permissions = map[config.Permission]bool{config.PermissionRunDAGs: true}
+	return f
+}
+
+// test tests the connection target in the workspace ws.
+func (f *connectionsFixture) test(ctx context.Context, ws string) (apigen.TestConnection200JSONResponse, error) {
+	resp, err := f.api.TestConnection(ctx, apigen.TestConnectionRequestObject{Name: "target", Params: apigen.TestConnectionParams{Workspace: &ws}})
+	if err := expectResponse[apigen.TestConnection200JSONResponse](resp, err); err != nil {
+		return apigen.TestConnection200JSONResponse{}, err
+	}
+	return resp.(apigen.TestConnection200JSONResponse), nil
 }
 
 // createIn creates the connection that body describes in the workspace ops.
@@ -283,4 +343,106 @@ func TestIdentityProvidersSwitchedOff(t *testing.T) {
 	params := apigen.DeleteConnectionParams{Workspace: new("ops")}
 	resp, err := f.api.DeleteConnection(opsManager(), apigen.DeleteConnectionRequestObject{Name: "target", Params: params})
 	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](resp, err))
+}
+
+// A developer tests an identity connection as every other one. The response
+// holds what the provider took the token for, but neither the token nor a
+// credential.
+func TestTestIdentityConnection(t *testing.T) {
+	t.Parallel()
+	sts := &fakeSTS{}
+	f := newProbedFixture(t, sts, identityIssuer)
+	body := &apigen.CreateConnectionRequest{
+		Name: "target", Provider: new(apigen.CreateConnectionRequestProviderAws), Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN)},
+	}
+	_, err := f.createIn(opsManager(), body)
+	require.NoError(t, err)
+
+	_, err = f.test(viewerIn("ops"), "ops")
+	requireForbidden(t, err)
+	assert.Empty(t, sts.token)
+
+	developer := asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleDeveloper}}})
+	accepted, err := f.test(developer, "ops")
+	require.NoError(t, err)
+	subject := "server:" + identityServerID + ":namespace:ops"
+	assert.Equal(t, []apigen.ConnectionProbe{{Ok: true}}, accepted.Services)
+	require.NotNil(t, accepted.Identity)
+	assert.Equal(t, identityIssuer, accepted.Identity.Issuer)
+	assert.Equal(t, subject+":test:target", accepted.Identity.Subject)
+	assert.Equal(t, "sts.amazonaws.com", accepted.Identity.Audience)
+	assert.Equal(t, new(identitySessionARN), accepted.Identity.Principal)
+	assert.Contains(t, accepted.Identity.Trust, subject+":test:target")
+	assert.Contains(t, strings.Join(accepted.Identity.Notes, " "), subject+":dag:<path>")
+	require.NotEmpty(t, sts.token)
+	for _, secret := range []string{sts.token, "secret-key"} {
+		assert.NotContains(t, mustJSON(t, accepted), secret)
+	}
+
+	sts.refuse = true
+	refused, err := f.test(developer, "ops")
+	require.NoError(t, err)
+	require.Len(t, refused.Services, 1)
+	assert.False(t, refused.Services[0].Ok)
+	assert.Contains(t, valueOf(refused.Services[0].Error), "AccessDenied: Not authorized")
+	assert.Nil(t, refused.Identity.Principal)
+	assert.NotContains(t, mustJSON(t, refused), sts.token)
+	assert.Equal(t, []string{"connection_create"}, auditActions(f.audit))
+}
+
+// The DAGs without a workspace use the global connections, and their tokens
+// name the default namespace.
+func TestTestGlobalIdentityConnection(t *testing.T) {
+	t.Parallel()
+	f := newProbedFixture(t, &fakeSTS{}, identityIssuer)
+	resp, err := f.api.CreateConnection(f.admin(), apigen.CreateConnectionRequestObject{
+		Params: apigen.CreateConnectionParams{Workspace: new("global")},
+		Body: &apigen.CreateConnectionRequest{
+			Name: "target", Provider: new(apigen.CreateConnectionRequestProviderOidc),
+			Identity: &apigen.ConnectionIdentity{Audience: new("https://api.example"), Scope: new(apigen.ConnectionIdentityScopeNamespace)},
+		},
+	})
+	require.NoError(t, expectResponse[apigen.CreateConnection201JSONResponse](resp, err))
+	tested, err := f.test(f.admin(), "global")
+	require.NoError(t, err)
+	assert.Equal(t, []apigen.ConnectionProbe{{Ok: true}}, tested.Services)
+	assert.Equal(t, "server:"+identityServerID+":namespace:default", tested.Identity.Subject)
+	assert.Nil(t, tested.Identity.Principal)
+	assert.Len(t, tested.Identity.Notes, 1)
+	assert.Contains(t, tested.Identity.Notes[0], "only the relying party")
+}
+
+func TestTestIdentityConnectionRefused(t *testing.T) {
+	t.Parallel()
+	sts := &fakeSTS{}
+	f := newProbedFixture(t, sts, identity.IssuerServer)
+	_, err := f.createIn(opsManager(), &apigen.CreateConnectionRequest{
+		Name: "target", Provider: new(apigen.CreateConnectionRequestProviderAws), Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN)},
+	})
+	require.NoError(t, err)
+	_, err = f.test(opsManager(), "ops")
+	requireStatus(t, http.StatusConflict, err)
+	assert.ErrorContains(t, err, "public_url")
+
+	f.cfg.WorkloadIdentityEnabled = false
+	_, err = f.test(opsManager(), "ops")
+	requireStatus(t, http.StatusBadRequest, err)
+	assert.Empty(t, sts.token)
+}
+
+// A test mints a token as a run does, so a server that lets nobody run a DAG
+// refuses it. Otherwise whoever sets a connection's host would get a token
+// there that no run could give them.
+func TestTestIdentityConnectionNeedsRun(t *testing.T) {
+	t.Parallel()
+	sts := &fakeSTS{}
+	f := newProbedFixture(t, sts, identityIssuer)
+	f.cfg.Server.Permissions[config.PermissionRunDAGs] = false
+	_, err := f.createIn(opsManager(), &apigen.CreateConnectionRequest{
+		Name: "target", Provider: new(apigen.CreateConnectionRequestProviderAws), Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN)},
+	})
+	require.NoError(t, err)
+	_, err = f.test(opsManager(), "ops")
+	requireForbidden(t, err)
+	assert.Empty(t, sts.token)
 }
