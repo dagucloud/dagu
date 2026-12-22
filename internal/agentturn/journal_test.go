@@ -290,6 +290,36 @@ func TestSweepRunningCLI(t *testing.T) {
 	assert.Empty(t, entries(t, turn.DataDir))
 }
 
+// Two dead turns of one conversation can both have an entry. While the CLI of
+// one runs, the other does not remove the state that the two share.
+func TestSweepDeadTurnBesideRunningCLI(t *testing.T) {
+	t.Parallel()
+	cli, _, killCLI := startSelf(t, idleEnv+"=1")
+	config := t.TempDir()
+	running := claudeTurn(t, config)
+	running.CLI = cli.Process.Pid
+	running.start(t)()
+	state := filepath.Join(config, "file-history", session, "x")
+
+	ended := claudeTurn(t, config)
+	ended.DataDir = t.TempDir()
+	ended.Files.Dir = filepath.Join(config, "projects", "-elsewhere")
+	ended.start(t)()
+	for _, path := range entries(t, ended.DataDir) {
+		require.NoError(t, os.Rename(path, filepath.Join(filepath.Dir(entries(t, running.DataDir)[0]), filepath.Base(path))))
+	}
+	require.NoError(t, writeFile(state))
+	require.Len(t, entries(t, running.DataDir), 2)
+
+	sweep(t, running.DataDir)
+	assert.FileExists(t, state, "the CLI runs")
+
+	killCLI()
+	sweep(t, running.DataDir)
+	assert.NoFileExists(t, state)
+	assert.Empty(t, entries(t, running.DataDir))
+}
+
 // A free lock does not prove that a turn of another host died, since a
 // shared file system can keep locks on one host. A sweep leaves the files of
 // that turn, also when a dead turn of this host had the same conversation.

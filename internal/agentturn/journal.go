@@ -38,9 +38,9 @@ import (
 // operating system releases the lock when the process dies, so an entry of
 // this host whose lock is free belongs to a dead turn, whatever the process
 // ID or the restart. Some shared file systems keep a lock on one host, so a
-// free lock tells nothing about an entry of another host. Each change of the entries happens under the
-// lock of the journal, so no process takes an entry between its creation and
-// its lock, or between its release and its removal.
+// free lock tells nothing about an entry of another host. Each change of the
+// entries happens under the lock of the journal, so no process takes an entry
+// between its creation and its lock, or between its release and its removal.
 
 const (
 	journalDirName  = "agent-turns"
@@ -266,7 +266,7 @@ func (j Journal) sweep(ctx context.Context) error {
 		return err
 	}
 	var errs []error
-	live, dead := map[string]bool{}, map[string]*fileutil.FileLock{}
+	live, dead := map[string]bool{}, map[string]deadTurn{}
 	for _, name := range names {
 		key, rest, _ := strings.Cut(name, "-")
 		if !strings.HasPrefix(rest, shortHash(host)+"-") {
@@ -281,44 +281,57 @@ func (j Journal) sweep(ctx context.Context) error {
 		case err != nil:
 			errs = append(errs, err)
 		default:
-			dead[name] = lock
+			files, cliRuns, err := readEntry(lock)
+			if err != nil || cliRuns {
+				// An entry that cannot be read may name a CLI that runs.
+				live[key] = true
+				errs = append(errs, err, lock.Unlock())
+				continue
+			}
+			dead[name] = deadTurn{lock: lock, files: files}
 		}
 	}
-	for name, lock := range dead {
+	for name, turn := range dead {
 		// A live turn of the same conversation has files of the same names.
 		if key, _, _ := strings.Cut(name, "-"); live[key] {
-			errs = append(errs, lock.Unlock())
+			errs = append(errs, turn.lock.Unlock())
 			continue
 		}
-		ended, err := removeDead(lock)
-		if err != nil || !ended {
-			errs = append(errs, err, lock.Unlock())
-			continue
+		if turn.files != nil {
+			if err := turn.files.remove(); err != nil {
+				errs = append(errs, err, turn.lock.Unlock())
+				continue
+			}
 		}
-		errs = append(errs, drop(filepath.Join(j.dir, name), lock))
+		errs = append(errs, drop(filepath.Join(j.dir, name), turn.lock))
 	}
 	return errors.Join(errs...)
 }
 
-// removeDead removes the files of the dead turn whose entry lock holds, and
-// returns false while the CLI of the turn still runs.
-func removeDead(lock *fileutil.FileLock) (bool, error) {
+// deadTurn is a turn that ended with its process and whose CLI ended too.
+type deadTurn struct {
+	lock *fileutil.FileLock
+	// files is nil for a turn that placed none.
+	files *Files
+}
+
+// readEntry returns the files of the dead turn whose entry lock holds, nil
+// when it placed none, and whether the CLI of the turn still runs.
+func readEntry(lock *fileutil.FileLock) (files *Files, cliRuns bool, err error) {
 	data, err := lock.Contents()
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	var e entry
 	first, rest, _ := strings.Cut(string(data), "\n")
 	if json.Unmarshal([]byte(first), &e) != nil {
 		// The host stopped before the entry was on stable storage, and so
 		// before the turn placed a file.
-		return true, nil
+		return nil, false, nil
 	}
 	var cli cliProcess
-	if json.Unmarshal([]byte(rest), &cli) == nil && cli.alive() {
-		return false, nil
-	}
-	return true, e.Files.remove()
+	cliRuns = json.Unmarshal([]byte(rest), &cli) == nil && cli.alive()
+	return &e.Files, cliRuns, nil
 }
 
 // alive reports whether p still runs.
