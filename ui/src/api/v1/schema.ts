@@ -8613,11 +8613,13 @@ export interface components {
         NodeStatus: NodeStatus;
         UpdateStepStatusRequest: {
             status: components["schemas"]["NodeStatus"];
-            /** @description Values the step publishes when it is marked successful (status 4),
-             *     by output name: its output variable and each of its declared value
-             *     outputs, all required. A retry passes them to the steps that read
-             *     them. They are stored as given, so they must not contain secrets.
-             *     Not allowed for a step whose executor generates its outputs.
+            /** @description Outputs to record as published by the step when it is marked
+             *     successful (status 4), by name: its output variable, a declared
+             *     output, or, when the step declares none, any name read as
+             *     ${steps.<id>.outputs.<name>}. Each replaces the stored output of
+             *     the same name; other outputs are kept. A retry passes them to the
+             *     steps that read them. They are stored as given, so they must not
+             *     contain secrets.
              *      */
             outputs?: {
                 [key: string]: string;

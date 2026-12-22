@@ -5,24 +5,18 @@ package intake
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
 )
-
-// outputNamePattern is the name a step output reference can address.
-var outputNamePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 
 // OutputSource names the run that supplied outputs of a skipped step were
 // captured from. The run may no longer exist.
@@ -477,105 +471,11 @@ func setStepOutputs(dag *ir.DAG, nodes []runtime.NodeData, selected map[string]s
 			seen[key] = ref
 		}
 		index := slices.IndexFunc(nodes, func(node runtime.NodeData) bool { return node.Step.Name == name })
-		if err := setNodeOutputs(&nodes[index], outputs[ref]); err != nil {
+		if err := nodes[index].SupplyOutputs(outputs[ref]); err != nil {
 			return fmt.Errorf("step %q: %w", ref, err)
 		}
 	}
 	return nil
-}
-
-// setNodeOutputs records values as outputs node published. A name declared
-// by the step's outputs contract, or any name when the step has no contract,
-// is published for ${steps.<id>.outputs.<name>}; the name of the step's
-// string-form output variable is published as that variable.
-func setNodeOutputs(node *runtime.NodeData, values map[string]string) error {
-	step := node.Step
-	declared := make(map[string]ir.StepOutputDeclaration, len(step.Outputs))
-	for _, declaration := range step.Outputs {
-		declared[declaration.Name] = declaration
-	}
-	published := map[string]json.RawMessage{}
-	if raw := node.State.StepOutputsValue; raw != nil && *raw != "" {
-		if err := json.Unmarshal([]byte(*raw), &published); err != nil {
-			return fmt.Errorf("read carried outputs: %w", err)
-		}
-	}
-
-	for _, name := range slices.Sorted(maps.Keys(values)) {
-		value := values[name]
-		variable := step.Output != "" && name == step.Output
-		declaration, isDeclared := declared[name]
-		named := isDeclared || (len(declared) == 0 && !variable)
-		switch {
-		case !named && !variable:
-			return fmt.Errorf("output %q is not declared by the step", name)
-		case named && !outputNamePattern.MatchString(name):
-			return fmt.Errorf("invalid output name %q", name)
-		case named && !variable && step.ID == "":
-			return fmt.Errorf("output %q cannot be referenced because the step has no id", name)
-		case isDeclared && declaration.Type == ir.StepDeclaredOutputTypeJSON && !json.Valid([]byte(value)):
-			return fmt.Errorf("output %q must be valid JSON", name)
-		}
-
-		if named {
-			encoded, err := json.Marshal(value)
-			if err != nil {
-				return err
-			}
-			published[name] = encoded
-		}
-		if variable {
-			if node.State.OutputVariables == nil {
-				node.State.OutputVariables = &collections.SyncMap{}
-			}
-			node.State.OutputVariables.Store(name, name+"="+value)
-			// ${<id>.output} reads the captured output, which the value
-			// replaces too.
-			captured := value
-			node.State.OutputValue = &captured
-		}
-	}
-	node.State.MaskedOutputs = unmaskSuppliedOutputs(*node, published, values)
-
-	if len(published) == 0 {
-		return nil
-	}
-	encoded, err := json.Marshal(published)
-	if err != nil {
-		return err
-	}
-	value := string(encoded)
-	node.State.StepOutputsValue = &value
-	return nil
-}
-
-// unmaskSuppliedOutputs returns the masked record of a carried node without
-// the supplied outputs, whose values replace the stored ones. A record that
-// could not name the published outputs is narrowed to the ones still stored.
-func unmaskSuppliedOutputs(node runtime.NodeData, published map[string]json.RawMessage, supplied map[string]string) *ir.MaskedOutputs {
-	masked := node.State.MaskedOutputs.Clone()
-	if masked == nil {
-		return nil
-	}
-	if masked.AllPublished {
-		masked.Published = slices.Sorted(maps.Keys(published))
-		masked.AllPublished = false
-	}
-	isSupplied := func(name string) bool {
-		_, ok := supplied[name]
-		return ok
-	}
-	masked.Published = slices.DeleteFunc(masked.Published, isSupplied)
-	masked.Variables = slices.DeleteFunc(masked.Variables, isSupplied)
-	// The value of the output variable replaces the captured output, unless
-	// ${<id>.outputs} still reads a stored payload of its own.
-	if node.Step.Output != "" && isSupplied(node.Step.Output) && node.State.OutputsValue == nil {
-		masked.Captured = false
-	}
-	if len(masked.Published) == 0 && len(masked.Variables) == 0 && !masked.Captured {
-		return nil
-	}
-	return masked
 }
 
 // resolveStepName maps a step name or ID to the step's name. Names win over

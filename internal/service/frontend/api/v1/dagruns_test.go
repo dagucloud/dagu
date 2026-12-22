@@ -3351,14 +3351,18 @@ func TestUpdateDAGRunStepStatusOutputsReachRetry(t *testing.T) {
 	server := test.SetupServer(t)
 	const dagName = "manual_step_outputs"
 	spec := fmt.Sprintf(`steps:
-  - name: export
+  - id: export
     run: exit 1
     output: EXPORT_ID
+    outputs:
+      - name: receipt
   - name: notify
     depends: [export]
+    env:
+      RECEIPT: ${steps.export.outputs.receipt}
     run: %s
     output: NOTIFIED
-`, test.ForOS(`echo "$EXPORT_ID"`, `Write-Output $env:EXPORT_ID`))
+`, test.ForOS(`echo "$EXPORT_ID $RECEIPT"`, `Write-Output "$env:EXPORT_ID $env:RECEIPT"`))
 	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: dagName, Spec: &spec}).
 		ExpectStatus(http.StatusCreated).Send(t)
 	var started api.ExecuteDAG200JSONResponse
@@ -3367,7 +3371,7 @@ func TestUpdateDAGRunStepStatusOutputsReachRetry(t *testing.T) {
 	waitForStoredDAGRunStatus(t, server, dagName, started.DagRunId, 10*time.Second,
 		func(status *ir.DAGRunStatus) bool { return status.Status == ir.Failed })
 
-	outputs := map[string]string{"EXPORT_ID": "export-37"}
+	outputs := map[string]string{"EXPORT_ID": "export-37", "receipt": "r-1"}
 	server.Client().Patch(
 		fmt.Sprintf("/api/v1/dag-runs/%s/%s/steps/export/status", dagName, started.DagRunId),
 		api.UpdateDAGRunStepStatusJSONRequestBody{Status: api.NodeStatusSuccess, Outputs: &outputs},
@@ -3380,7 +3384,7 @@ func TestUpdateDAGRunStepStatusOutputsReachRetry(t *testing.T) {
 	status := waitForStoredDAGRunStatus(t, server, dagName, started.DagRunId, 10*time.Second,
 		func(status *ir.DAGRunStatus) bool { return status.Status == ir.Succeeded })
 	notified, _ := requireNodeByName(t, status, "notify").OutputVariables.Load("NOTIFIED")
-	require.Equal(t, "NOTIFIED=export-37", notified)
+	require.Equal(t, "NOTIFIED=export-37 r-1", notified)
 }
 
 func TestDeleteDAGRun(t *testing.T) {

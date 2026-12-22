@@ -1482,21 +1482,11 @@ func (a *API) UpdateDAGRunStepStatus(ctx context.Context, request api.UpdateDAGR
 	}
 
 	newStatus := nodeStatusMapping[request.Body.Status]
-	var dag *ir.DAG
-	if request.Body.Outputs != nil {
-		if newStatus != ir.NodeSucceeded {
-			return &api.UpdateDAGRunStepStatus400JSONResponse{
-				Code:    api.ErrorCodeBadRequest,
-				Message: errStepOutputsNeedSuccess,
-			}, nil
-		}
-		attempt, err := a.dagRunRepository.FindAttempt(ctx, ref)
-		if err != nil {
-			return nil, fmt.Errorf("error finding dag-run attempt: %w", err)
-		}
-		if dag, err = attempt.ReadDAG(ctx); err != nil {
-			return nil, fmt.Errorf("error reading dag-run definition: %w", err)
-		}
+	if request.Body.Outputs != nil && newStatus != ir.NodeSucceeded {
+		return &api.UpdateDAGRunStepStatus400JSONResponse{
+			Code:    api.ErrorCodeBadRequest,
+			Message: stepOutputsNeedSuccessMessage,
+		}, nil
 	}
 	_, swapped, err := a.compareAndSwapManualStatus(ctx, ref, dagStatus, func(latest *ir.DAGRunStatus) error {
 		latestStepIdx := findStepByName(latest.Nodes, request.StepName)
@@ -1506,7 +1496,7 @@ func (a *API) UpdateDAGRunStepStatus(ctx context.Context, request api.UpdateDAGR
 		if latest.Nodes[latestStepIdx].Step.HumanTask != nil {
 			return errManualStepHumanTask
 		}
-		if err := setManualStepStatus(ctx, dag, latest.Nodes[latestStepIdx], newStatus, request.Body.Outputs); err != nil {
+		if err := setManualStepStatus(latest.Nodes[latestStepIdx], newStatus, request.Body.Outputs); err != nil {
 			return err
 		}
 		latest.Status = deriveManualDAGRunStatus(latest.Nodes, latest.Status)
@@ -3227,21 +3217,11 @@ func (a *API) UpdateSubDAGRunStepStatus(ctx context.Context, request api.UpdateS
 	}
 
 	newStatus := nodeStatusMapping[request.Body.Status]
-	var dag *ir.DAG
-	if request.Body.Outputs != nil {
-		if newStatus != ir.NodeSucceeded {
-			return &api.UpdateSubDAGRunStepStatus400JSONResponse{
-				Code:    api.ErrorCodeBadRequest,
-				Message: errStepOutputsNeedSuccess,
-			}, nil
-		}
-		attempt, err := a.getReferencedAttempt(ctx, root, request.SubDAGRunId, "")
-		if err != nil {
-			return nil, fmt.Errorf("error finding sub dag-run attempt: %w", err)
-		}
-		if dag, err = attempt.ReadDAG(ctx); err != nil {
-			return nil, fmt.Errorf("error reading sub dag-run definition: %w", err)
-		}
+	if request.Body.Outputs != nil && newStatus != ir.NodeSucceeded {
+		return &api.UpdateSubDAGRunStepStatus400JSONResponse{
+			Code:    api.ErrorCodeBadRequest,
+			Message: stepOutputsNeedSuccessMessage,
+		}, nil
 	}
 	_, swapped, err := a.compareAndSwapManualStatus(ctx, mutationRef, dagStatus, func(latest *ir.DAGRunStatus) error {
 		latestStepIdx := findStepByName(latest.Nodes, request.StepName)
@@ -3251,7 +3231,7 @@ func (a *API) UpdateSubDAGRunStepStatus(ctx context.Context, request api.UpdateS
 		if latest.Nodes[latestStepIdx].Step.HumanTask != nil {
 			return errManualStepHumanTask
 		}
-		if err := setManualStepStatus(ctx, dag, latest.Nodes[latestStepIdx], newStatus, request.Body.Outputs); err != nil {
+		if err := setManualStepStatus(latest.Nodes[latestStepIdx], newStatus, request.Body.Outputs); err != nil {
 			return err
 		}
 		latest.Status = deriveManualDAGRunStatus(latest.Nodes, latest.Status)
@@ -3304,9 +3284,9 @@ var nodeStatusMapping = map[api.NodeStatus]ir.NodeStatus{
 	api.NodeStatusRetrying:       ir.NodeRetrying,
 }
 
-const errStepOutputsNeedSuccess = "outputs can be set only when a step is marked successful"
+const stepOutputsNeedSuccessMessage = "outputs can be set only when a step is marked successful"
 
-// stepOutputsError reports replacement outputs that a step cannot publish.
+// stepOutputsError reports supplied outputs that a step cannot publish.
 type stepOutputsError struct {
 	cause error
 }
@@ -3316,15 +3296,26 @@ func (e *stepOutputsError) Error() string {
 }
 
 // setManualStepStatus sets the status of a step and, when outputs are given,
-// the outputs it publishes, validated against dag.
-func setManualStepStatus(ctx context.Context, dag *ir.DAG, node *ir.Node, status ir.NodeStatus, outputs *map[string]string) error {
+// records them as outputs the step published.
+func setManualStepStatus(node *ir.Node, status ir.NodeStatus, outputs *map[string]string) error {
 	node.Status = status
 	if outputs == nil {
 		return nil
 	}
-	if err := runtime.ReplaceStepOutputs(ctx, dag, node, *outputs); err != nil {
+	data := runtime.NodeData{Step: node.Step, State: runtime.NodeState{
+		OutputVariables:  node.OutputVariables,
+		OutputValue:      node.OutputValue,
+		OutputsValue:     node.OutputsValue,
+		StepOutputsValue: node.StepOutputsValue,
+		MaskedOutputs:    node.MaskedOutputs,
+	}}
+	if err := data.SupplyOutputs(*outputs); err != nil {
 		return &stepOutputsError{cause: err}
 	}
+	node.OutputVariables = data.State.OutputVariables
+	node.OutputValue = data.State.OutputValue
+	node.StepOutputsValue = data.State.StepOutputsValue
+	node.MaskedOutputs = data.State.MaskedOutputs
 	return nil
 }
 
