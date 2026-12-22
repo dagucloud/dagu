@@ -2760,6 +2760,9 @@ export const baseFrench = {
   'Sibling Properties ({count})': 'Propriétés de même niveau ({count})',
   'Step id does not exist': 'L’ID d’étape n’existe pas',
   'Step property does not exist': 'La propriété d’étape n’existe pas',
+  'Param is not declared': 'Le paramètre n’est pas déclaré',
+  'Step does not depend on the referenced step':
+    'L’étape ne dépend pas de l’étape référencée',
   'Supporting files': 'Fichiers annexes',
   'A2A publishing file': 'fichier de publication A2A',
   'A2A publishing files': 'fichiers de publication A2A',

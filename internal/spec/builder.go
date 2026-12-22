@@ -58,6 +58,7 @@ type envScopeState struct {
 	params            cmnvalue.Values
 	paramsJSON        string
 	paramDeclarations cmnvalue.Values
+	acceptedParams    []string
 }
 
 type paramsState struct {

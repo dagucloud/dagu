@@ -40,7 +40,7 @@ type Provider struct {
 
 // New creates a new OpenAI provider.
 func New(cfg llm.Config) (llm.Provider, error) {
-	if cfg.APIKey == "" {
+	if cfg.APIKey == "" && cfg.MissingKey == nil {
 		return nil, llm.ErrNoAPIKey
 	}
 
@@ -241,6 +241,9 @@ func (p *Provider) doRequest(ctx context.Context, body []byte) (io.ReadCloser, e
 }
 
 func (p *Provider) authHeaders() map[string]string {
+	if p.config.APIKey == "" {
+		return nil
+	}
 	return map[string]string{
 		"Authorization": "Bearer " + p.config.APIKey,
 	}
