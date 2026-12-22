@@ -31,9 +31,6 @@ type Step struct {
 	Dir string `json:"dir,omitempty"`
 	// ExecutorConfig contains the configuration for the executor.
 	ExecutorConfig ExecutorConfig `json:"executorConfig,omitzero"`
-	// BuildWarnings contains non-fatal warnings detected while building the
-	// step.
-	BuildWarnings []string `json:"-"`
 	// ActionWith is the with object of a step written with action, as
 	// written, before any of its inputs move into other fields. Only a load
 	// that asks for it sets it, and it is never persisted.
@@ -111,6 +108,9 @@ type Step struct {
 	RetryPolicy RetryPolicy `json:"retryPolicy,omitzero"`
 	// RepeatPolicy contains the repeat policy for the step.
 	RepeatPolicy RepeatPolicy `json:"repeatPolicy,omitzero"`
+	// RepeatPolicyIgnored indicates the step was written with repeat policy
+	// settings that never repeat it.
+	RepeatPolicyIgnored bool `json:"-"`
 	// MailOnError is the flag to send mail on error.
 	MailOnError bool `json:"mailOnError,omitempty"`
 	// Preconditions contains the conditions to be met before running the step.

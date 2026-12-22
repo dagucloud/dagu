@@ -698,7 +698,9 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	errs = append(errs, checkHarnessConnections(ctx, result)...)
 
 	// Validate executor config against registered schema
-	if len(result.ExecutorConfig.Config) > 0 || emptyConfigFails(ctx, result) {
+	// Only validate when config has actual values (not just initialized as empty map).
+	// validateMissingConfigs checks an empty config once the DAG is complete.
+	if len(result.ExecutorConfig.Config) > 0 {
 		if err := registry.ValidateExecutorConfig(result.ExecutorConfig.Type, result.ExecutorConfig.Config); err != nil {
 			errs = append(errs, wrapTransformError(s.executorConfigFieldName(), err))
 		}
@@ -711,32 +713,13 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 
 	deriveCapturedStepOutputs(result)
 
-	if warning := repeatPolicyWarning(s.RepeatPolicy, result.RepeatPolicy); warning != "" {
-		result.BuildWarnings = append(result.BuildWarnings, warning)
-	}
+	result.RepeatPolicyIgnored = ignoresRepeatPolicy(s.RepeatPolicy, result.RepeatPolicy)
 
 	if len(errs) > 0 {
 		return nil, appendAgentRunNeeds(ctx, errs, agentRun)
 	}
 
 	return result, nil
-}
-
-// emptyConfigFails reports whether a step without executor config can only
-// fail, and only the config schema tells. Other executors take their settings
-// from elsewhere, as ssh does from the DAG, or validate the step themselves.
-func emptyConfigFails(ctx stepBuildContext, step *ir.Step) bool {
-	switch step.ExecutorConfig.Type {
-	case "postgres", "sqlite":
-		return true
-	case "docker", "container":
-		// The step runs in the container of the step or the DAG. A base
-		// config's handler can run in that of the DAG that inherits it.
-		return step.Container == nil && (ctx.dag == nil || ctx.dag.Container == nil) &&
-			!ctx.opts.Has(buildFlagBaseDefinition)
-	default:
-		return false
-	}
 }
 
 // validateStdoutStderr checks that stdout and stderr don't point to the same file.
@@ -1230,15 +1213,11 @@ func buildStepRepeatPolicy(_ stepBuildContext, s *step) (ir.RepeatPolicy, error)
 	return result, nil
 }
 
-// repeatPolicyWarning returns a warning when policy has settings but builds
-// into a policy that never repeats. repeat: false asks for that, and an empty
-// policy clears an inherited one.
-func repeatPolicyWarning(policy *repeatPolicy, built ir.RepeatPolicy) string {
-	if policy == nil || built.RepeatMode != "" || policy.Repeat.IsOff() || reflect.ValueOf(*policy).IsZero() {
-		return ""
-	}
-	return "repeat_policy has no repeat, condition, or exit_code, so the step does not repeat; " +
-		"set repeat to while or until"
+// ignoresRepeatPolicy reports whether policy has settings but builds into a
+// policy that never repeats. repeat: false asks for that, and an empty policy
+// clears an inherited one.
+func ignoresRepeatPolicy(policy *repeatPolicy, built ir.RepeatPolicy) bool {
+	return policy != nil && built.RepeatMode == "" && !policy.Repeat.IsOff() && !reflect.ValueOf(*policy).IsZero()
 }
 
 func buildStepSignalOnStop(_ stepBuildContext, s *step) (string, error) {

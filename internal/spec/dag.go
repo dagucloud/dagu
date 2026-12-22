@@ -1118,7 +1118,8 @@ func (s *dagBuildState) collectWarnings() {
 	s.result.BuildWarnings = append(s.result.BuildWarnings, s.datesWarnings...)
 	if !s.ctx.opts.Has(buildFlagOnlyMetadata) {
 		s.result.BuildWarnings = append(s.result.BuildWarnings, harnessWorkingDirWarnings(s.result)...)
-		s.result.BuildWarnings = append(s.result.BuildWarnings, stepWarnings(s.result)...)
+		s.result.BuildWarnings = append(s.result.BuildWarnings, repeatPolicyWarnings(s.result)...)
+		s.result.BuildWarnings = append(s.result.BuildWarnings, executorConfigWarnings(s.result)...)
 		s.result.BuildWarnings = append(s.result.BuildWarnings, modelOutputInRunWarnings(s.result)...)
 	}
 }
@@ -1217,12 +1218,54 @@ func harnessRunsRemotely(config map[string]any, defs ir.HarnessDefinitions) bool
 	return true
 }
 
-// stepWarnings returns the warnings detected while building each step and
-// those its executor reports about its configuration.
-func stepWarnings(dag *ir.DAG) []string {
+// repeatPolicyWarnings reports steps whose repeat policy never repeats them.
+// A handler can still get a repeat mode from the base config's handler.
+func repeatPolicyWarnings(dag *ir.DAG) []string {
 	var warnings []string
 	walkSteps(dag, func(step ir.Step, path string) {
-		for _, message := range slices.Concat(step.BuildWarnings, registry.StepConfigWarnings(step)) {
+		if step.RepeatPolicyIgnored && step.RepeatPolicy.RepeatMode == "" {
+			warnings = append(warnings, fmt.Sprintf(
+				"DAG %q: step %q: repeat_policy has no repeat, condition, or exit_code, so the step does not repeat; "+
+					"set repeat to while or until", dag.Name, path))
+		}
+	})
+	return warnings
+}
+
+// validateMissingConfigs checks the steps and handlers that the DAG keeps and
+// that have no executor config, which no other check reports: a SQL step has
+// no DSN, and a docker step has no container unless it or the DAG declares
+// one. It needs the complete DAG, since a base config can give a handler its
+// config and the DAG its container.
+func validateMissingConfigs(dag *ir.DAG) ir.ErrorList {
+	var errs ir.ErrorList
+	walkSteps(dag, func(step ir.Step, path string) {
+		config := step.ExecutorConfig
+		if len(config.Config) > 0 {
+			return
+		}
+		switch config.Type {
+		case "postgres", "sqlite":
+		case "docker", "container":
+			if step.Container != nil || dag.Container != nil {
+				return
+			}
+		default:
+			return
+		}
+		if err := registry.ValidateExecutorConfig(config.Type, config.Config); err != nil {
+			errs = append(errs, ir.NewValidationError(path+".with", nil, err))
+		}
+	})
+	return errs
+}
+
+// executorConfigWarnings returns the warnings each step's executor reports
+// about its configuration.
+func executorConfigWarnings(dag *ir.DAG) []string {
+	var warnings []string
+	walkSteps(dag, func(step ir.Step, path string) {
+		for _, message := range registry.StepConfigWarnings(step) {
 			warnings = append(warnings, fmt.Sprintf("DAG %q: step %q: %s", dag.Name, path, message))
 		}
 	})
@@ -1389,6 +1432,7 @@ func (s *dagBuildState) validateResult() {
 			if err := inferHarnessSkillTools(s.result); err != nil {
 				s.errs = append(s.errs, err)
 			}
+			s.errs = append(s.errs, validateMissingConfigs(s.result)...)
 			s.errs = append(s.errs, validateHarnessMCPServers(s.result)...)
 			s.errs = append(s.errs, validateChatSteps(s.result)...)
 			s.errs = append(s.errs, validateAgentRunConnections(s.result)...)

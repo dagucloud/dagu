@@ -79,8 +79,9 @@ Rules:
 - A policy with settings but no `repeat`, `condition`, or `exit_code` never
   repeats the step. `dagu validate` accepts it with a warning that names the
   step and the missing keys.
-- `repeat: false` turns repeating off on purpose, and an empty policy clears
-  the one of `defaults`, so neither gives this warning.
+- Such a policy with `repeat: false` gives no warning, since it asks for no
+  repetition. An empty policy gives none either, since it clears the one of
+  `defaults`.
 
 ### Repeat Condition Checking
 

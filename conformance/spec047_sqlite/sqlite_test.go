@@ -45,7 +45,7 @@ func TestSQLiteConfig(t *testing.T) {
 		{"missing_query.yaml", "with.query"},
 		{"missing_import.yaml", "with.import"},
 		{"unknown_field.yaml", `unexpected additional properties ["output_formats"]; did you mean "output_format" instead of "output_formats"?`},
-		{"missing_dsn.yaml", "dsn"},
+		{"missing_dsn.yaml", `["dsn"]`},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			t.Parallel()

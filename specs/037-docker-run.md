@@ -39,9 +39,7 @@ workloads against a daemon.
 ## Errors
 
 Missing target configuration fails validation. The diagnostic identifies the
-missing target. In a base config, a handler without a target loads, since it can
-run in the `container` of the DAG that inherits it, and fails when it runs
-without one.
+missing target.
 Exec options without a container name fail validation with a diagnostic naming
 `container_name`.
 

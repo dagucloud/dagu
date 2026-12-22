@@ -18,8 +18,8 @@ func TestDockerConfig(t *testing.T) {
 		wantError string
 	}{
 		{"create_basic.yaml", ""},
-		{"missing_target.yaml", "image"},
-		{"missing_target_bare.yaml", "image"},
+		{"missing_target.yaml", `["image"]`},
+		{"missing_target_bare.yaml", `["image"]`},
 		{"dag_container.yaml", ""},
 		{"exec_without_container_name.yaml", "container_name"},
 	} {
