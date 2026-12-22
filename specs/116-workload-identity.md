@@ -483,7 +483,10 @@ The first of these that is set applies. An option holds for its secret alone:
 - **Google Cloud.** Tokens go to `googleapis.com`, whatever
   `GOOGLE_CLOUD_UNIVERSE_DOMAIN` says.
 - **Azure.** Tokens go to the identity's `authority_host`, or else to the
-  public cloud, whatever `AZURE_AUTHORITY_HOST` says.
+  public cloud, whatever `AZURE_AUTHORITY_HOST` says. An
+  `AZURE_REGIONAL_AUTHORITY_NAME` of the Dagu process still selects the
+  regional host of Microsoft Entra ID, which the Azure SDK gives no way to
+  turn off.
 - **Vault.** Dagu logs in as for a [step](#vault), reads the secret, and ends
   the Vault token, also when the read fails. When Vault refuses to end it, the
   run's log has a warning. A leased secret, such as a database account that
