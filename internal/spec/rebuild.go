@@ -133,3 +133,21 @@ func declaredEnvKeys(yamlData []byte) map[string]struct{} {
 	}
 	return keys
 }
+
+// DefinedLabels returns the labels that the definition of dag, with its base
+// config, gives it. dag.Labels also holds those that were added as a run
+// started.
+func DefinedLabels(ctx context.Context, dag *ir.DAG) (ir.Labels, error) {
+	loadOpts := []LoadOption{OnlyMetadata(), WithoutEval(), SkipSchemaValidation(), SkipSkillRead(), DeferQueue()}
+	if dag.Name != "" {
+		loadOpts = append(loadOpts, WithName(dag.Name))
+	}
+	if len(dag.BaseConfigData) > 0 {
+		loadOpts = append(loadOpts, WithBaseConfigContent(dag.BaseConfigData))
+	}
+	defined, err := LoadYAML(ctx, dag.YamlData, loadOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return defined.Labels, nil
+}

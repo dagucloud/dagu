@@ -29,11 +29,7 @@ func (d *DAG) NamesIdentity() bool {
 	if d == nil {
 		return false
 	}
-	found := len(d.SecretIdentities()) > 0
-	d.walkSteps(func(step *Step) {
-		found = found || len(step.Identities) > 0
-	})
-	return found
+	return len(d.SecretIdentities()) > 0 || len(d.IdentitySteps()) > 0
 }
 
 // IdentitiesOf returns the identities whose credentials the process of step
@@ -58,6 +54,18 @@ func (d *DAG) SecretIdentities() []Identity {
 		}
 	}
 	return identities
+}
+
+// IdentitySteps returns the steps and the handlers that name an identity of
+// their own.
+func (d *DAG) IdentitySteps() []Step {
+	var steps []Step
+	d.walkSteps(func(step *Step) {
+		if len(step.Identities) > 0 {
+			steps = append(steps, *step)
+		}
+	})
+	return steps
 }
 
 // identityConsumer is the consumer by which the key identity names a
