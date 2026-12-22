@@ -18,7 +18,7 @@ if [ "${VAULT_ADDR%/}" != "$address" ]; then
   exit 1
 fi
 export VAULT_ADDR
-unset VAULT_AGENT_ADDR
+unset VAULT_AGENT_ADDR VAULT_FORMAT
 unset VAULT_NAMESPACE
 exists_with() {
   if found=$(vault read -field="$2" "$1" 2>&1); then
@@ -37,7 +37,14 @@ role_exists=
 exists_with auth/jwt/config bound_issuer 'https://dagu.osaka.example.com:8443/oidc' || :
 if exists_with "$role" bound_subject 'server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34'; then
   exists_with "$role" bound_audiences '[vault]'
-  role_exists=1
+  claims=$(vault read -field=bound_claims "$role")
+  case $claims in
+  *'iss:https://dagu.osaka.example.com:8443/oidc '* | *'iss:https://dagu.osaka.example.com:8443/oidc]'*) role_exists=1 ;;
+  *)
+    echo "$role exists with another issuer in its bound_claims: $claims" >&2
+    exit 1
+    ;;
+  esac
 fi
 vault write auth/jwt/config - <<'EOF'
 {

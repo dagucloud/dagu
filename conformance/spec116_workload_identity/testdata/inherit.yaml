@@ -1,0 +1,67 @@
+# The precondition keeps every step from running: the run records what each
+# step would get.
+preconditions:
+  - condition: "no"
+    expected: "yes"
+identity:
+  aws: arn:aws:iam::111122223333:role/dag
+harnesses:
+  local:
+    binary: "true"
+steps:
+  - id: command
+    run: ./load.sh
+  - id: container
+    container:
+      image: alpine
+    run: ./load.sh
+  - id: docker
+    action: docker.run
+    with:
+      image: alpine
+      command: ./load.sh
+  - id: upload
+    action: s3.upload
+    with:
+      bucket: example
+      key: today.csv
+      source: today.csv
+  - id: own
+    identity:
+      oidc: https://api.example.com
+    run: ./load.sh
+  - id: opted_out
+    identity: false
+    run: ./load.sh
+  - id: harness
+    action: harness.run
+    with:
+      provider: local
+      prompt: Summarize today.csv
+  - id: harness_own
+    identity:
+      oidc: https://api.example.com
+    action: harness.run
+    with:
+      provider: local
+      prompt: Summarize today.csv
+  - id: remote
+    action: ssh.run
+    with:
+      user: deploy
+      host: host.example.com
+      command: ./load.sh
+  - id: fetch
+    action: http.request
+    with:
+      method: GET
+      url: https://api.example.com
+  - id: each
+    foreach:
+      items: [a, b]
+      steps:
+        - id: body
+          run: ./load.sh
+handler_on:
+  success:
+    run: ./clean.sh

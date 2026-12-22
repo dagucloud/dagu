@@ -137,7 +137,11 @@ func SetupCoordinator(t *testing.T, opts ...HelperOption) *Coordinator {
 func (c *Coordinator) start(t *testing.T, listener net.Listener) {
 	t.Helper()
 
-	grpcServer := grpc.NewServer()
+	var serverOpts []grpc.ServerOption
+	if c.Config.WorkloadIdentityEnabled {
+		serverOpts = append(serverOpts, grpc.ChainUnaryInterceptor(coordinator.WorkloadIdentityUnaryInterceptor()))
+	}
+	grpcServer := grpc.NewServer(serverOpts...)
 	healthServer := health.NewServer()
 	grpc_health_v1.RegisterHealthServer(grpcServer, healthServer)
 
