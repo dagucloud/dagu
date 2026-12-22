@@ -1464,6 +1464,7 @@ scheduler:
 		Cache:              CacheModeNormal,
 		Sources:            cfg.Sources, // TestLoadSources covers it
 		ConnectionsEnabled: true,
+		Identity:           IdentityConfig{PublicURL: "https://dagu.example.com/workflows/"},
 	}
 
 	assert.Equal(t, expected, cfg)
@@ -1627,6 +1628,38 @@ func TestLoad_IdentityIssuer(t *testing.T) {
 		cfg := loadWithEnv(t, "identity:\n  issuer: server\n", map[string]string{"DAGU_IDENTITY_ISSUER": "cloud"})
 		assert.Equal(t, "cloud", cfg.Identity.Issuer)
 	})
+}
+
+// Every process of a server signs with one issuer, so each reads the settings
+// that give it.
+func TestLoad_IssuerURLsForEveryService(t *testing.T) {
+	configFile := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(configFile, []byte(`
+public_url: https://dagu.example.com/ops
+license:
+  cloud_url: https://console.example.com
+`), 0600))
+	for service := range serviceRequirements {
+		cfg := testLoad(t, WithConfigFile(configFile), WithService(service))
+		assert.Equal(t, "https://dagu.example.com/ops", cfg.Identity.PublicURL, "service %v", service)
+		assert.Equal(t, "https://console.example.com", cfg.Identity.CloudURL, "service %v", service)
+	}
+}
+
+// A service that serves no link and holds no license starts with URLs that it
+// does not use, also when no issuer can follow from them.
+func TestLoad_UnusedIssuerURLs(t *testing.T) {
+	for content, services := range map[string][]Service{
+		"public_url: dagu.example.com\n":                      {ServiceWorker, ServiceCoordinator, ServiceAgent},
+		"license:\n  cloud_url: http://console.example.com\n": {ServiceScheduler, ServiceWorker, ServiceCoordinator},
+	} {
+		configFile := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(configFile, []byte("experimental_workload_identity: true\n"+content), 0600))
+		for _, service := range services {
+			assert.NoError(t, testLoadWithError(t, WithConfigFile(configFile), WithService(service)), "service %v: %s", service, content)
+		}
+		assert.Error(t, testLoadWithError(t, WithConfigFile(configFile), WithService(ServiceServer)), content)
+	}
 }
 
 func TestLoad_ConnectionsSwitch(t *testing.T) {

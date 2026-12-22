@@ -723,8 +723,8 @@ func (h namespacesHome) runDagu(t *testing.T, commands []*cobra.Command, args ..
 func TestNamespaceCommandOff(t *testing.T) {
 	h := newNamespacesHome(t, false)
 	exitCode := 0
-	exitNamespaceHelp = func(code int) { exitCode = code }
-	t.Cleanup(func() { exitNamespaceHelp = os.Exit })
+	exitHiddenHelp = func(code int) { exitCode = code }
+	t.Cleanup(func() { exitHiddenHelp = os.Exit })
 
 	_, before, beforeErr := h.runDagu(t, []*cobra.Command{Version()}, "namespace", "list")
 	require.Error(t, beforeErr)

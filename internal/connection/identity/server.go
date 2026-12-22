@@ -23,6 +23,10 @@ const (
 	IssuerServer = "server"
 )
 
+// IssuerStatic is the source of an issuer at whose URL the admin publishes a
+// copy of the documents.
+const IssuerStatic = "static"
+
 const (
 	// ServerIssuerPath is the path of the server's own issuer below its
 	// public URL.
@@ -110,16 +114,62 @@ func (s Server) configuredIssuer(ctx context.Context, pinned string) (string, er
 		return issuer, nil
 	}
 	if s.IssuerSetting == IssuerCloud {
-		licensed, err := s.licensed(ctx)
-		if err != nil {
-			return "", err
-		}
-		if !licensed {
-			return "", fmt.Errorf("%w: identity.issuer is cloud, but the server has no license, so Dagu Cloud does not publish its keys",
-				ErrNoIssuer)
+		if err := s.requireLicense(ctx); err != nil {
+			return "", fmt.Errorf("identity.issuer: %w", err)
 		}
 	}
 	return issuer, nil
+}
+
+// IssuerToPin returns the issuer that value stands for, as IssuerURL does, for
+// an admin who pins it. It refuses one that no token could name: that of Dagu
+// Cloud on a server without a license, and one that identity.issuer
+// contradicts.
+func (s Server) IssuerToPin(ctx context.Context, value string) (string, error) {
+	issuer, err := s.IssuerURL(value)
+	if err != nil {
+		return "", err
+	}
+	if s.IssuerSource(issuer) == IssuerCloud {
+		if err := s.requireLicense(ctx); err != nil {
+			return "", err
+		}
+	}
+	if s.IssuerSetting != "" {
+		configured, err := s.IssuerURL(s.IssuerSetting)
+		if err != nil {
+			return "", fmt.Errorf("identity.issuer: %w", err)
+		}
+		if configured != issuer {
+			return "", fmt.Errorf("identity.issuer gives %s, so no token could name %s; change or remove identity.issuer first",
+				configured, issuer)
+		}
+	}
+	return issuer, nil
+}
+
+// IssuerSource returns who publishes the server's keys at issuer: IssuerCloud,
+// IssuerServer, or IssuerStatic for the admin.
+func (s Server) IssuerSource(issuer string) string {
+	for _, source := range []string{IssuerCloud, IssuerServer} {
+		if own, err := s.IssuerURL(source); err == nil && own == issuer {
+			return source
+		}
+	}
+	return IssuerStatic
+}
+
+// requireLicense fails with ErrNoIssuer when the server has no license, since
+// Dagu Cloud then publishes no keys of it.
+func (s Server) requireLicense(ctx context.Context) error {
+	licensed, err := s.licensed(ctx)
+	if err != nil {
+		return err
+	}
+	if !licensed {
+		return fmt.Errorf("%w: the server has no license, so Dagu Cloud does not publish its keys", ErrNoIssuer)
+	}
+	return nil
 }
 
 func (s Server) licensed(ctx context.Context) (bool, error) {
