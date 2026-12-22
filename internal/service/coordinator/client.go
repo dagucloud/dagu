@@ -1168,12 +1168,16 @@ func (cli *clientImpl) localAddress(address string) string {
 	return cli.config.LocalAddress(address)
 }
 
+// localDialTimeout bounds the dial of a local address, so that one that
+// never answers leaves time for the advertised address.
+const localDialTimeout = 5 * time.Second
+
 // localDialer returns a dialer that connects to local, and to the requested
 // address when local does not answer: a run outlives the coordinator on its
 // host, and another one may serve the advertised address.
 func localDialer(local string) func(context.Context, string) (net.Conn, error) {
+	dialer := net.Dialer{Timeout: localDialTimeout}
 	return func(ctx context.Context, address string) (net.Conn, error) {
-		var dialer net.Dialer
 		if conn, err := dialer.DialContext(ctx, "tcp", local); err == nil {
 			return conn, nil
 		}
