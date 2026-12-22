@@ -253,17 +253,31 @@ func listNames[T ~string](names []T) string {
 	return strings.Join(texts[:last], ", ") + " and " + texts[last]
 }
 
-// commandKeys are the keys by which a step says what it runs.
-var commandKeys = []string{"run", "action", "command", "exec", "script", "call", "foreach", "type", "llm", "messages"}
+// legacyCommandKeys are the keys in place of run and action by which a step
+// says what it runs.
+var legacyCommandKeys = []string{"command", "exec", "script", "call", "foreach", "type", "llm", "messages"}
 
 // settingCommandKeys are the settings of an action, under with or config, that
 // hold the command of a step that can have an identity.
 var settingCommandKeys = []string{"command", "args", "prompt", "prompt_files"}
 
 // bringsCommand reports whether raw, a step merged over another, says what it
-// runs. Without, it only changes the settings of the other's command.
+// runs. Without, it only changes the settings of the other's command. A step
+// has run and action only in lowercase, and the legacy keys in any letter case.
 func bringsCommand(raw map[string]any) bool {
-	return hasAnyKey(raw, commandKeys)
+	_, hasRun := raw["run"]
+	_, hasAction := raw["action"]
+	return hasRun || hasAction || hasAnyKey(raw, legacyCommandKeys)
+}
+
+// handlerBringsCommand reports whether d says what its handler name runs. The
+// build has the raw handler only under lowercase keys, and ignores run and
+// action without it.
+func (d *dag) handlerBringsCommand(name ir.HandlerType) bool {
+	if raw := d.rawHandler(name); raw != nil {
+		return bringsCommand(raw)
+	}
+	return hasAnyKey(rawMapAt(d.handlerOnAnyCase, handlerFieldName(name)), legacyCommandKeys)
 }
 
 // rawStepSection is a key of a raw DAG or base config that maps names to
@@ -291,18 +305,18 @@ var rawStepSections = []rawStepSection{
 func replaceMergedIdentities(merged, override map[string]any) {
 	replaceMergedIdentity(merged, override, false)
 	for _, section := range rawStepSections {
-		mergedEntries := asRawMap(merged[section.key])
-		for name, value := range asRawMap(override[section.key]) {
+		mergedEntries := rawMapAt(merged, section.key)
+		for name, value := range rawMapAt(override, section.key) {
 			entry, mergedStep := asRawMap(value), asRawMap(mergedEntries[name])
 			step := entry
 			if section.template {
-				step, mergedStep = asRawMap(entry["template"]), asRawMap(mergedStep["template"])
+				step, mergedStep = rawMapAt(entry, "template"), rawMapAt(mergedStep, "template")
 			}
 			// The type of a step_types entry, beside its template, says what
 			// the template runs.
 			replaces := bringsCommand(entry) || bringsCommand(step) ||
-				hasAnyKey(asRawMap(step["with"]), settingCommandKeys) ||
-				hasAnyKey(asRawMap(step["config"]), settingCommandKeys)
+				hasAnyKey(rawMapAt(step, "with"), settingCommandKeys) ||
+				hasAnyKey(rawMapAt(step, "config"), settingCommandKeys)
 			replaceMergedIdentity(mergedStep, step, replaces)
 		}
 	}
@@ -312,6 +326,17 @@ func replaceMergedIdentities(merged, override map[string]any) {
 func asRawMap(value any) map[string]any {
 	raw, _ := value.(map[string]any)
 	return raw
+}
+
+// rawMapAt returns the map that raw holds at key in any letter case, as the
+// decoder matches keys. The decoder refuses a key in two letter cases.
+func rawMapAt(raw map[string]any, key string) map[string]any {
+	for name, value := range raw {
+		if strings.EqualFold(name, key) {
+			return asRawMap(value)
+		}
+	}
+	return nil
 }
 
 // replaceMergedIdentity gives merged, a DAG or a step, the key identity of
