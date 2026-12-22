@@ -22,6 +22,7 @@ import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
+import { isIdentityProvider } from '@/features/identities/settings';
 import { isNotFoundQueryError } from '@/lib/queryErrors';
 import {
   KeyRound,
@@ -40,6 +41,7 @@ import {
 } from 'react-router-dom';
 import { ConnectDialog, ProbeResults, ScopeList } from './ConnectDialog';
 import { ConnectionTools } from './ConnectionTools';
+import { IdentitySettings } from './IdentitySettings';
 import { MCPSettings } from './MCPSettings';
 import {
   ModelSettings,
@@ -191,6 +193,7 @@ function ConnectionView({
   const fetchToken = useFetchToken();
   const isModel = connection.provider === ConnectionProviderName.model;
   const isStatic = connection.grant === ConnectionGrant.static;
+  const isIdentity = isIdentityProvider(connection.provider);
   // The presets tell whether a model connection has a models URL, which
   // Reload and Test read.
   const { data: providers } = useQuery(
@@ -249,8 +252,13 @@ function ConnectionView({
       }
       // A model connection's one result is its read of the models, which
       // also saved the catalog; a static connection's is its listing of
-      // the tools, which may change its status.
-      const unnamed = isModel ? ts('Models') : ts('MCP server');
+      // the tools, which may change its status; an identity connection's is
+      // its trade with the provider.
+      const unnamed = isModel
+        ? ts('Models')
+        : isIdentity
+          ? PROVIDER_LABELS[connection.provider]
+          : ts('MCP server');
       setProbes(
         data.services.map((probe) => ({
           ...probe,
@@ -407,11 +415,13 @@ function ConnectionView({
           <Detail label={ts('Provider')}>
             {PROVIDER_LABELS[connection.provider]}
           </Detail>
-          <Detail label={ts('Account')}>
-            {connection.account || (
-              <span className="text-muted-foreground">{ts('None')}</span>
-            )}
-          </Detail>
+          {!isIdentity && (
+            <Detail label={ts('Account')}>
+              {connection.account || (
+                <span className="text-muted-foreground">{ts('None')}</span>
+              )}
+            </Detail>
+          )}
           {namespacesEnabled ? (
             <Detail label={ts('Namespace')}>{namespaceLabel}</Detail>
           ) : (
@@ -448,6 +458,8 @@ function ConnectionView({
           connection={connection}
           onChanged={onChanged}
         />
+      ) : isIdentity ? (
+        <IdentitySettings connection={connection} />
       ) : isStatic ? (
         <StaticSettings connection={connection} />
       ) : connection.provider === ConnectionProviderName.mcp ? (
@@ -502,7 +514,7 @@ function ConnectionView({
         </section>
       )}
 
-      {canTest && connected && !isModel && (
+      {canTest && connected && !isModel && !isIdentity && (
         <section className="card-obsidian p-3">
           <h2 className="mb-2 text-sm font-semibold">{ts('Tools')}</h2>
           <ConnectionTools
@@ -575,6 +587,13 @@ function ConnectionView({
             <p>
               {ts(
                 'Remove {name}? Its key and model list are deleted, and DAGs that name it fail when they start.',
+                { name: connection.name }
+              )}
+            </p>
+          ) : isIdentity ? (
+            <p>
+              {ts(
+                'Remove {name}? DAGs that name it fail when they start. The provider keeps trusting this server until you remove the trust there.',
                 { name: connection.name }
               )}
             </p>
