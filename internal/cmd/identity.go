@@ -441,7 +441,7 @@ func printRotation(ctx *Context, status *api.IdentityStatus, activate, now bool)
 	if activate && !now {
 		return nil
 	}
-	todo := "Run 'dagu identity export', and give keys.pem or jwks.json to each verifier that holds uploaded keys."
+	todo := "Run 'dagu identity export --out <dir>', and give keys.pem or jwks.json to each verifier that holds uploaded keys."
 	if valueOrEmpty(status.IssuerSource) == api.IdentityIssuerSourceStatic {
 		todo += " Publish the documents at " + valueOrEmpty(status.Issuer) + "."
 	}

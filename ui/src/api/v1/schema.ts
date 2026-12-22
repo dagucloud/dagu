@@ -29538,14 +29538,12 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Workload identity is off */
+            /** @description Workload identity is off. The body is that of a path that does not exist */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
+                content?: never;
             };
             /** @description Unexpected error */
             default: {
@@ -29612,14 +29610,12 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Workload identity is off */
+            /** @description Workload identity is off. The body is that of a path that does not exist */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
+                content?: never;
             };
             /** @description The keys do not allow the change: there is no key yet, a next key exists already, or it is missing or was published for less than one hour */
             409: {

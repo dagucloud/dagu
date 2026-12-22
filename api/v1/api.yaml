@@ -12944,11 +12944,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: "Workload identity is off"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          description: "Workload identity is off. The body is that of a path that does not exist"
         default:
           description: "Unexpected error"
           content:
@@ -13000,11 +12996,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: "Workload identity is off"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          description: "Workload identity is off. The body is that of a path that does not exist"
         "409":
           description: "The keys do not allow the change: there is no key yet, a next key exists already, or it is missing or was published for less than one hour"
           content:

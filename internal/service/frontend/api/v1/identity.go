@@ -63,7 +63,7 @@ func (a *API) RotateIdentityKeys(ctx context.Context, request api.RotateIdentity
 	case now:
 		return nil, &Error{Code: api.ErrorCodeBadRequest, Message: "now needs activate", HTTPStatus: http.StatusBadRequest}
 	}
-	err := a.identity.Rotate(ctx, step)
+	keys, err := a.identity.Rotate(ctx, step)
 	switch {
 	case errors.Is(err, identity.ErrNoKeySet), errors.Is(err, identity.ErrRotationRefused):
 		return nil, &Error{Code: api.ErrorCodeConflict, Message: err.Error(), HTTPStatus: http.StatusConflict}
@@ -71,7 +71,10 @@ func (a *API) RotateIdentityKeys(ctx context.Context, request api.RotateIdentity
 		return nil, err
 	}
 
-	status := toIdentityStatus(a.identity.Status(ctx))
+	// Another rotation may have followed this one already.
+	current := a.identity.Status(ctx)
+	current.Keys = keys
+	status := toIdentityStatus(current)
 	a.logAudit(ctx, audit.CategorySystem, "identity_rotate", map[string]any{
 		"activate": activate,
 		"now":      now,
