@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
@@ -249,7 +250,7 @@ func (a *API) runProfileForDAG(ctx context.Context, dagName string, workspaceNam
 func (a *API) getDAGForSettings(ctx context.Context, fileName string) (*ir.DAG, error) {
 	dag, err := a.dagRepository.GetMetadata(ctx, fileName)
 	if err != nil {
-		if errors.Is(err, persis.ErrDAGNotFound) {
+		if errors.Is(err, persis.ErrDAGNotFound) || errors.Is(err, os.ErrNotExist) {
 			return nil, &Error{
 				HTTPStatus: http.StatusNotFound,
 				Code:       api.ErrorCodeNotFound,

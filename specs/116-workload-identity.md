@@ -9,7 +9,8 @@ The behavior is behind the undocumented switch
 key `identity` is an unknown field of a DAG and of a step, the REST API
 refuses [identity connections](#identity-connections), `dagu identity`
 answers as a command that does not exist, and the paths of
-[Serving](#serving) and the [Identity API](#identity-api) are not found.
+[Serving](#serving), the [Identity API](#identity-api), and the
+[Setup API](#setup-api) are not found.
 
 Behavior lands in parts, tracked in #5443. Each part that implements a
 section of this spec updates this status and adds conformance tests for what
@@ -24,6 +25,8 @@ Implemented so far, with the switch on:
 - [Identity Connections](#identity-connections).
 - [Secrets](#secrets). A secret with an identity fails until runs get a signer
   of tokens.
+- [Setup Documents](#setup-documents), by the [Setup API](#setup-api). No
+  template is published yet, so there is no quick-create link.
 
 ## Scope
 
@@ -518,6 +521,9 @@ accepts this server's tokens, and with which settings. It holds no secret.
 - `GET /connection-providers` lists, in `identityFields`, the settings of each
   provider, which of them are required, and their defaults. A default that
   depends on another setting holds that setting's name in angle brackets.
+- A response also has `issuer`, the `iss` of the connection's tokens, and
+  `subjectPrefix`, their `sub` with the scope `namespace`. `issuer` is absent
+  when there is none, and both are while the switch is off.
 - The roles are those of Spec 107. Creating or changing an identity connection
   needs manager or above.
 
@@ -786,6 +792,46 @@ forms.
   in the partition `aws`, and to the AWS CLI's region in the others.
 - The OIDC provider outlives the stack that made it, since roles of other
   stacks may use it.
+
+#### Setup API
+
+`POST /identity/setup` returns the setup of one identity. It needs viewer or
+above in the workspace or the namespace, as reading a connection does.
+
+| Request field | Value |
+| --- | --- |
+| `connection` | The name of an identity connection |
+| `provider`, `identity` | Instead of `connection`: a provider and its settings, as `POST /connections` takes them |
+| `dag` | The file name of the DAG that the provider must trust. Required for the scope `dag` |
+| `providerExists` | Whether the cloud already trusts this server: its OIDC provider, or the mount of Vault, [exists](#existing-providers) |
+| `poolExists` | Whether the pool of Google Cloud exists |
+| `managedIdentity` | The `resourceGroup` and `name` of the managed identity of Azure that the client ID belongs to. Absent, it belongs to an application |
+
+- With `dag`, the `sub` and the connection are those of that DAG's runs.
+  Without it, they are of the namespace that the request addresses, or, while
+  namespaces are off, of the query parameter `workspace`.
+- A `workspace` other than the DAG's answers 400, and a DAG or a connection
+  that does not exist, or that the caller may not see, answers 404.
+
+| Response field | Value |
+| --- | --- |
+| `provider`, `identity` | The target, with every default filled in |
+| `issuer`, `issuerSource`, `issuerPinned` | As in the [Identity API](#identity-api) |
+| `subject` | The `sub` |
+| `terraform`, `cli`, `cloudFormation` | The forms. `cloudFormation` also has the `account` of the role |
+| `error` | Why there is no form |
+| `trustBoundary` | The trust boundary, as a sentence |
+
+- Without an issuer, for a refused [value](#values), or for a DAG that gets no
+  token, the answer is 200 with `error` and the claims that are known.
+- `oidc` has no form and no `error`. Its relying party must require the
+  `issuer`, the `subject`, and the audience.
+- A setup for Google Cloud or Vault creates the server's first key. No setup
+  pins the issuer.
+- The details of a DAG list, in `identities`, each identity that the DAG, a
+  step, a handler, or a secret names, with the names of the steps that get it
+  and of the secrets read with it. A secret that gets a connection of the DAG
+  by its provider is not named there.
 
 #### Values
 

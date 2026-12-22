@@ -960,6 +960,7 @@ func toDAGDetails(dag *ir.DAG) *api.DAGDetails {
 		HandlerOn:         ptrOf(handlerOn),
 		HistRetentionDays: ptrOf(dag.HistRetentionDays),
 		HistRetentionRuns: ptrOf(dag.HistRetentionRuns),
+		Identities:        toDAGIdentities(dag),
 		LogDir:            ptrOf(dag.LogDir),
 		MaxActiveRuns:     ptrOf(dag.MaxActiveRuns),
 		MaxActiveSteps:    ptrOf(dag.MaxActiveSteps),
