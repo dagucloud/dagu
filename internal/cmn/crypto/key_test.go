@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -64,12 +65,13 @@ func TestResolveKeyConcurrent(t *testing.T) {
 	t.Setenv(keyEnvVariable, "")
 	for range 20 {
 		dataDir := t.TempDir()
-		keys := make([]string, 4)
+		keys, errs := make([]string, 4), make([]error, 4)
 		var wg sync.WaitGroup
 		for i := range keys {
-			wg.Go(func() { keys[i], _ = ResolveKey(dataDir) })
+			wg.Go(func() { keys[i], errs[i] = ResolveKey(dataDir) })
 		}
 		wg.Wait()
+		require.NoError(t, errors.Join(errs...))
 
 		stored, err := LookupKey(dataDir)
 		require.NoError(t, err)

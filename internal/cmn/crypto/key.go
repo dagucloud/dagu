@@ -42,9 +42,9 @@ var keyGenerationOff atomic.Bool
 // 3. Auto-generates and persists a new random key, unless
 // DisableKeyGeneration was called
 //
-// Processes that generate a key for one dataDir at once all get the key of
-// the first. It fails, without generating a key, when the key file exists but
-// cannot be read.
+// Processes that create the key file of one dataDir at once all get the key
+// of the first. ResolveKey fails, without generating a key, when the key file
+// exists but cannot be read.
 func ResolveKey(dataDir string) (string, error) {
 	key, err := LookupKey(dataDir)
 	if err != nil {

@@ -4,6 +4,7 @@
 package license
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -157,12 +158,13 @@ func TestGetOrCreateServerIDConcurrent(t *testing.T) {
 	t.Parallel()
 	for range 50 {
 		dir := t.TempDir()
-		ids := make([]string, 8)
+		ids, errs := make([]string, 8), make([]error, 8)
 		var wg sync.WaitGroup
 		for i := range ids {
-			wg.Go(func() { ids[i], _ = GetOrCreateServerID(dir) })
+			wg.Go(func() { ids[i], errs[i] = GetOrCreateServerID(dir) })
 		}
 		wg.Wait()
+		require.NoError(t, errors.Join(errs...))
 
 		stored, err := GetOrCreateServerID(dir)
 		require.NoError(t, err)
