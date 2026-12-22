@@ -105,6 +105,7 @@ func TestIdentityTestNamespace(t *testing.T) {
 		"Workspace":             {false, []string{"--workspace=ops"}, ":namespace:ops:test:oidc\n", ""},
 		"GlobalWorkspace":       {false, []string{"--workspace=global"}, ":namespace:default:test:oidc\n", ""},
 		"InvalidWorkspace":      {false, []string{"--workspace=ops:dag"}, "", "invalid workspace name"},
+		"UppercaseWorkspace":    {false, []string{"--workspace=Ops"}, "", `workspace "Ops" has uppercase letters`},
 		"Namespace":             {true, []string{"--namespace=weather"}, ":namespace:weather:test:oidc\n", ""},
 		"WorkspaceInNamespaces": {true, []string{"--workspace=ops"}, "", "--workspace is not used while namespaces are on"},
 		"ServerScope":           {false, []string{"--scope=server"}, "Subject:   server:", ""},
