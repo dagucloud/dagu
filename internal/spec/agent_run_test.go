@@ -1107,6 +1107,9 @@ func TestAgentRunFallback(t *testing.T) {
 			`with.fallback[0]': the provider "codex" has no built-in tool "read"`},
 		{"system: be brief\n      fallback: [{ provider: cursor }]",
 			`with.fallback[0]': the provider "cursor" lacks a system channel, which system needs`},
+		// An entry that is not a map keeps the index of each later entry.
+		{"system: be brief\n      fallback: [false, { provider: cursor }]",
+			`with.fallback[1]': the provider "cursor" lacks a system channel, which system needs`},
 		{"fallback: [{ provider: cursor, model: m }]",
 			`with.fallback[0].model': the provider "cursor" lacks a model adapter, which model needs`},
 		{"fallback: [{ provider: claude, effort: extreme }]", "with.fallback[0].effort"},

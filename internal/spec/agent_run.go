@@ -581,6 +581,8 @@ func readAgentRunFallback(ctx stepBuildContext, step agentRunSource, run *ir.Age
 		entryRaw, ok := item.(map[string]any)
 		if !ok {
 			add(ir.NewValidationError(at, nil, fmt.Errorf("a fallback entry must be a map with a provider")))
+			// An empty entry keeps the index of each later entry.
+			entries = append(entries, ir.AgentRunFallback{})
 			continue
 		}
 		src := agentRunSource{label: at, raw: entryRaw}
