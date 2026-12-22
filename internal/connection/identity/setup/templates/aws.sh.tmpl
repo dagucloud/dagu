@@ -1,0 +1,22 @@
+{{define "checkAccount" -}}
+account={{sh .Account}}
+signed_in=$(aws sts get-caller-identity --query=Account --output=text)
+if [ "$signed_in" != "$account" ]; then
+  echo "The role is in account $account, and the AWS CLI is signed in to $signed_in." >&2
+  exit 1
+fi
+{{- end -}}
+{{define "registerProvider" -}}
+aws iam {{if .ProviderExists}}add-client-id-to-open-id-connect-provider{{else}}create-open-id-connect-provider{{end}} \
+  --cli-input-json {{sh (jsonIndent .ProviderInput)}}
+{{- end -}}
+{{notes .LocalSteps "The role trusts one sub of one Dagu server. It gets no permission. Attach its policies separately." "AWS fetches the keys from the issuer, which must answer on the internet."}}
+(
+set -e
+{{template "checkAccount" .}}
+{{template "registerProvider" .}}
+aws iam create-role \
+  --role-name={{sh .RoleName}} \
+  --path={{sh .RolePath}} \
+  --assume-role-policy-document={{sh (jsonIndent .Policy)}}
+)
