@@ -38,3 +38,12 @@ func TestPostgresConfig(t *testing.T) {
 		})
 	}
 }
+
+// A step without a DSN only warns, since a DAG may never reach it.
+func TestPostgresMissingDSNWarning(t *testing.T) {
+	t.Parallel()
+
+	result := harness.NewRunner(t).Run("validate", "missing_dsn.yaml")
+	result.ExpectExitCode(0)
+	result.ExpectStderrContains("with has no dsn, so the step fails when it runs")
+}
