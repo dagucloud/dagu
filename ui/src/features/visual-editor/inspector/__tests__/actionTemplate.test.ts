@@ -56,15 +56,13 @@ describe('actionTemplate', () => {
     });
   });
 
-  // These steps fail when they run without an image or a dsn.
-  it.each([
-    ['container.run', 'image'],
-    ['docker.run', 'image'],
-    ['postgres.query', 'dsn'],
-    ['sqlite.query', 'dsn'],
-  ])('starts a %s step with its required %s', (action, field) => {
-    expect(actionTemplate(action, null).with?.[field]).toBeTruthy();
-  });
+  // These steps fail when they run without a dsn.
+  it.each(['postgres.query', 'sqlite.query'])(
+    'starts a %s step with a dsn',
+    (action) => {
+      expect(actionTemplate(action, null).with?.dsn).toBeTruthy();
+    }
+  );
 
   // The server rejects an extract step without a model; the user picks one.
   it.each(['browser.extract', 'computer.extract', 'xlsx.extract'])(

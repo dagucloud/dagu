@@ -90,7 +90,6 @@ const STARTER: Record<string, Record<string, unknown>> = {
     llm: LLM,
   },
   'computer.run': { do: [{ wait: '1s' }] },
-  'container.run': { image: 'alpine' },
   'dag.enqueue': { dag: 'child-workflow' },
   'dag.run': { dag: 'child-workflow' },
   'data.convert': { from: 'json', to: 'yaml', input: '{}' },
@@ -106,7 +105,6 @@ const STARTER: Record<string, Record<string, unknown>> = {
     state: 'TODO',
     questions: { ok: { type: 'noul', instructions: 'Is it fine?' } },
   },
-  'docker.run': { image: 'alpine' },
   exec: { command: 'echo', args: ['TODO'] },
   'a2a.get_task': {
     agent_url: 'https://agent.example.com',
