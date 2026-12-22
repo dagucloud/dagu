@@ -168,6 +168,44 @@ steps:
 		_, err = os.Stat(path)
 		require.ErrorIs(t, err, os.ErrNotExist, "the payload file outlives the run")
 	})
+
+	// A body that fits in WEBHOOK_PAYLOAD but not once JSON-escaped in
+	// DAG_PARAMS_JSON reaches steps only as a file too.
+	t.Run("EscapedLargeOnlyAsFile", func(t *testing.T) {
+		t.Parallel()
+		th := test.Setup(t)
+
+		dag := th.DAG(t, fmt.Sprintf(`
+name: webhook-escaped-large-payload
+
+params:
+  - WEBHOOK_PAYLOAD: '%s'
+
+steps:
+  - name: payload-sizes
+    run: echo "${#WEBHOOK_PAYLOAD} $(wc -c < "$WEBHOOK_PAYLOAD_FILE" | tr -d ' ')"
+    with:
+      shell: bash
+    output: PAYLOAD_SIZES
+  - name: params-json
+    run: echo "$DAG_PARAMS_JSON"
+    with:
+      shell: bash
+    output: PARAMS_JSON
+  - name: longest-env-entry
+    run: |
+      env | awk '{ if (length($0) > max) max = length($0) } END { print (max < 131072 ? "fits" : "too long") }'
+    with:
+      shell: bash
+    output: ENV_ENTRIES
+`, strings.Repeat(`"`, 70_000)))
+		dag.Agent().RunSuccess(t)
+		dag.AssertOutputs(t, map[string]any{
+			"PAYLOAD_SIZES": "0 70000",
+			"PARAMS_JSON":   "{}",
+			"ENV_ENTRIES":   "fits",
+		})
+	})
 }
 
 func TestWebhookHMACOnlyTriggerExecutesSignedRequest(t *testing.T) {

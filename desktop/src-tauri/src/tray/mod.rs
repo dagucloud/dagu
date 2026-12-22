@@ -355,21 +355,15 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
             t("tray.waitingForApproval"),
             SHOW_ALL_WAITING,
             &view.runs.waiting,
-            true,
         ),
-        (
-            t("tray.failedRuns"),
-            SHOW_ALL_FAILED,
-            &view.runs.failed,
-            false,
-        ),
+        (t("tray.failedRuns"), SHOW_ALL_FAILED, &view.runs.failed),
     ];
-    if runs.iter().any(|(_, _, runs, _)| !runs.is_empty()) {
+    if runs.iter().any(|(_, _, runs)| !runs.is_empty()) {
         separator()?;
     }
-    for (label, show_all, runs, approval) in runs {
+    for (label, show_all, runs) in runs {
         if !runs.is_empty() {
-            add(&runs_menu(app, label, show_all, runs, approval)?)?;
+            add(&runs_menu(app, label, show_all, runs)?)?;
         }
     }
     separator()?;
@@ -406,19 +400,17 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
 }
 
 /// Returns the submenu label of runs, with how many there are. Each item
-/// opens its run, at its approval with approval; show_all is the ID of the
-/// item that opens Dagu when more runs need the user than the submenu
-/// lists.
+/// opens its run; show_all is the ID of the item that opens Dagu when more
+/// runs need the user than the submenu lists.
 fn runs_menu(
     app: &AppHandle,
     label: &str,
     show_all: &str,
     runs: &[Run],
-    approval: bool,
 ) -> tauri::Result<Submenu<Wry>> {
     let submenu = Submenu::new(app, format!("{label} ({})", runs.len()), true)?;
     for run in runs.iter().take(MAX_LISTED_RUNS) {
-        let text = match &run.failed_step {
+        let text = match &run.step {
             Some(step) => format!("{} — {step}", run.name),
             None => run.name.clone(),
         };
@@ -426,7 +418,7 @@ fn runs_menu(
         let text = text.replace('&', "&&");
         submenu.append(&MenuItem::with_id(
             app,
-            run_item(run, approval),
+            run_item(run),
             text,
             true,
             None::<&str>,
@@ -445,13 +437,11 @@ fn runs_menu(
     Ok(submenu)
 }
 
-/// Returns the ID of the item that opens run, at its approval with
-/// approval.
-fn run_item(run: &Run, approval: bool) -> String {
+/// Returns the ID of the item that opens run.
+fn run_item(run: &Run) -> String {
     let target = Target::Run {
         name: run.name.clone(),
         dag_run_id: run.dag_run_id.clone(),
-        approval,
     };
     format!("{RUN_ITEM}{}", target.text())
 }
@@ -994,15 +984,14 @@ mod tests {
         let run = Run {
             name: "etl-daily".to_owned(),
             dag_run_id: "019b1f6e-8a2c-7d41".to_owned(),
-            failed_step: Some("load".to_owned()),
+            step: Some("load".to_owned()),
         };
 
         assert_eq!(
-            item_target(&run_item(&run, true)),
+            item_target(&run_item(&run)),
             Some(Target::Run {
                 name: "etl-daily".to_owned(),
                 dag_run_id: "019b1f6e-8a2c-7d41".to_owned(),
-                approval: true,
             })
         );
         assert_eq!(item_target(OPEN), None);

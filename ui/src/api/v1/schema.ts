@@ -3033,8 +3033,9 @@ export interface paths {
          *     bearer token only, bearer token plus HMAC, or HMAC only.
          *
          *     The request body is passed to the DAG as the WEBHOOK_PAYLOAD environment
-         *     variable, and as a file named by WEBHOOK_PAYLOAD_FILE. A body too large
-         *     for one environment variable is passed only as the file. If the DAG
+         *     variable, and as a file named by WEBHOOK_PAYLOAD_FILE. When the body, or
+         *     DAG_PARAMS_JSON carrying it, is too large for one environment variable,
+         *     the body is passed only as the file. If the DAG
          *     configures `webhook.forward_headers`, selected
          *     request headers are passed as the WEBHOOK_HEADERS environment variable.
          *     For safety, the `Authorization` header is never forwarded.
@@ -6708,6 +6709,8 @@ export interface components {
             failedStep?: string;
             /** @description Error of the failed step or the run, shortened; set on attention runs */
             error?: string;
+            /** @description First step that waits, on a waiting run; absent when no step does, as while a resume is pending */
+            waitingStep?: string;
             /** @description Queue the run runs or waits in; set on active runs */
             queue?: string;
         };

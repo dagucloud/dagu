@@ -129,15 +129,18 @@ dismisses the error.
 - While Dagu runs, the tray menu lists the runs that need the user, each
   list with its count in the tooltip: Waiting for Approval, and Failed Runs
   with the latest run of each DAG whose latest run in the last 24 hours
-  failed. Clicking a run opens its page in the window.
+  failed. A run is listed with the step that waits or failed, when known.
+  Clicking a run opens it in the window, as its notification does.
 - A notification tells of each run that fails, waits for an approval, is
   rejected, is aborted, partially succeeds or succeeds, and clicking it
-  opens the run. Settings → Notifications has a switch for each of these
-  statuses, all on at first. More than three new runs of one status share
-  one notification, which opens Dagu. The first notification, or Turn On
-  in the welcome panel or Settings → Notifications, asks the OS for
-  permission. Once the user answered, the same button opens the OS
-  settings of the app's notifications.
+  opens the run at what needs the user, as the run is then: the step that
+  waits with its actions, or the step that failed with its log. Settings →
+  Notifications has a switch for each of these statuses, all on at first.
+  More than three new runs of one status share one notification, which
+  opens Dagu. The first notification, or Turn On in the welcome panel or
+  Settings → Notifications, asks the OS for permission. Once the user
+  answered, the same button opens the OS settings of the app's
+  notifications.
 - The notification of a run has the buttons Mute Workflow and, when the
   run's DAG is in a workspace, Mute Workspace. A muted workflow or
   workspace tells of no run, nor counts in a shared notification; the tray

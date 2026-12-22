@@ -68,6 +68,7 @@
   "notice.openDagu": "打开 Dagu 查看。",
   "notice.waiting": "{name} 正在等待批准",
   "notice.waitingBody": "打开运行以批准或拒绝。",
+  "notice.stepWaiting": "步骤 {step} 正在等待您处理。",
   "notice.succeeded": "{name} 运行成功",
   "notice.partiallySucceeded": "{name} 部分成功",
   "notice.aborted": "{name} 已中止",
