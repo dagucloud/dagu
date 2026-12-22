@@ -463,6 +463,7 @@ export function WorkspaceCanvas({
   const restorable =
     url.ndv === null &&
     url.step === null &&
+    url.focus === null &&
     url.panel === null &&
     url.dock === null &&
     legacyTab === undefined &&

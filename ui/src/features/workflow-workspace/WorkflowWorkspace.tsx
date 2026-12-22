@@ -16,6 +16,7 @@ import { RightPanelProvider } from '@/contexts/RightPanelContext';
 import { startRequestBody } from '@/features/dags/components/dag-execution/startRequest';
 import { DAGContext } from '@/features/dags/contexts/DAGContext';
 import { useClient } from '@/hooks/api';
+import { useAttentionLink } from './attention/useAttentionLink';
 import { WorkflowBar } from './bar/WorkflowBar';
 import { RunStartProvider } from './bar/RunStartContext';
 import { useShowRun } from './bar/useShowRun';
@@ -138,6 +139,11 @@ function WorkspaceDAGContext({
   return <DAGContext.Provider value={value}>{children}</DAGContext.Provider>;
 }
 
+function AttentionLink() {
+  useAttentionLink();
+  return null;
+}
+
 function WorkspaceKeys() {
   useWorkspaceKeys();
   return null;
@@ -217,6 +223,7 @@ export const WorkflowWorkspace = memo(function WorkflowWorkspace({
                         />
                         <WorkflowCommands fileName={fileName} dag={dag} />
                         <WorkspaceKeys />
+                        <AttentionLink />
                         {legacyHistoryIdx !== null && <LegacyHistoryRedirect />}
                       </RunStartProvider>
                     </SettingsLeaveGuardProvider>

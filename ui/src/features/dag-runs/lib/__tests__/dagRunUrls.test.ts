@@ -131,6 +131,17 @@ describe('dagRunUrls', () => {
     ).toBe('/dags/daily?remoteNode=local&run=r1&namespace=ops+team');
   });
 
+  it('keeps the focus of a notification link', () => {
+    expect(
+      legacyRunPageRedirectURL(
+        'daily',
+        'r1',
+        new URLSearchParams('focus=attention'),
+        'local'
+      )
+    ).toBe('/dags/daily?remoteNode=local&run=r1&focus=attention');
+  });
+
   // A child task opens on the sub-run stack of its root run.
   it('builds the run URL of a worker task from its root run', () => {
     expect(

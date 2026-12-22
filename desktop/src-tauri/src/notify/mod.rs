@@ -32,6 +32,7 @@ use crate::{runs, service, startup, tray, update, window};
 
 // The pages that the text of a target names first.
 const RUN_PAGE: &str = "run";
+/// Names a run too, in the notifications that older versions posted.
 const APPROVAL_PAGE: &str = "approval";
 const DAGU_PAGE: &str = "dagu";
 const SETTINGS_PAGE: &str = "settings";
@@ -79,13 +80,8 @@ pub(crate) enum Action {
 /// What a click on a notice or a run of the tray opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
-    /// The page of the run dag_run_id of the DAG name, at its approval
-    /// with approval.
-    Run {
-        name: String,
-        dag_run_id: String,
-        approval: bool,
-    },
+    /// The page of the run dag_run_id of the DAG name.
+    Run { name: String, dag_run_id: String },
     /// The start page of Dagu.
     Dagu,
     /// The notifications in Settings.
@@ -233,14 +229,7 @@ impl Target {
     /// Returns the text that names the target, which read reads.
     pub(crate) fn text(&self) -> String {
         match self {
-            Target::Run {
-                name,
-                dag_run_id,
-                approval,
-            } => {
-                let page = if *approval { APPROVAL_PAGE } else { RUN_PAGE };
-                format!("{page}\n{name}\n{dag_run_id}")
-            }
+            Target::Run { name, dag_run_id } => format!("{RUN_PAGE}\n{name}\n{dag_run_id}"),
             Target::Dagu => DAGU_PAGE.to_owned(),
             Target::Settings => SETTINGS_PAGE.to_owned(),
             Target::Update => UPDATE_PAGE.to_owned(),
@@ -251,13 +240,10 @@ impl Target {
     pub(crate) fn read(text: &str) -> Option<Target> {
         let mut parts = text.splitn(3, '\n');
         match (parts.next()?, parts.next(), parts.next()) {
-            (page @ (RUN_PAGE | APPROVAL_PAGE), Some(name), Some(dag_run_id)) => {
-                Some(Target::Run {
-                    name: name.to_owned(),
-                    dag_run_id: dag_run_id.to_owned(),
-                    approval: page == APPROVAL_PAGE,
-                })
-            }
+            (RUN_PAGE | APPROVAL_PAGE, Some(name), Some(dag_run_id)) => Some(Target::Run {
+                name: name.to_owned(),
+                dag_run_id: dag_run_id.to_owned(),
+            }),
             (DAGU_PAGE, None, None) => Some(Target::Dagu),
             (SETTINGS_PAGE, None, None) => Some(Target::Settings),
             (UPDATE_PAGE, None, None) => Some(Target::Update),
@@ -432,11 +418,7 @@ fn muted_notice(profile: &str, source: &Source) -> Notice {
 /// Shows target in the window of Dagu, and waits until it does.
 pub(crate) fn show(app: &AppHandle, target: &Target) {
     match target {
-        Target::Run {
-            name,
-            dag_run_id,
-            approval,
-        } => window::show_run(app, name, dag_run_id, *approval),
+        Target::Run { name, dag_run_id } => window::show_run(app, name, dag_run_id),
         Target::Dagu => startup::open(app),
         Target::Settings => tray::settings::open_notifications(app),
         Target::Update => update::ask_to_restart(app),
@@ -449,18 +431,12 @@ mod tests {
 
     #[test]
     fn the_text_of_a_target_reads_back() {
-        let run = |approval| Target::Run {
+        let run = Target::Run {
             name: "etl".to_owned(),
             dag_run_id: "0193a".to_owned(),
-            approval,
         };
-        for target in [
-            run(false),
-            run(true),
-            Target::Dagu,
-            Target::Settings,
-            Target::Update,
-        ] {
+        assert_eq!(Target::read("approval\netl\n0193a"), Some(run.clone()));
+        for target in [run, Target::Dagu, Target::Settings, Target::Update] {
             assert_eq!(Target::read(&target.text()), Some(target));
         }
         assert_eq!(Target::read("open"), None);
