@@ -2064,7 +2064,7 @@ func newAgentResumeFixture(t *testing.T, child, queued bool) *agentResumeFixture
 		dagRunMgr: runtimepkg.NewManager(repository, nil, cfg), coordinatorCli: recorder,
 	}
 	require.NoError(t, computerhost.NewStore(filepath.Join(cfg.Paths.DataDir, computerhost.DataDirName)).Save(computerhost.Record{
-		DAGRunID: root.ID, StepName: "agent", Deadline: time.Now().Add(time.Hour),
+		DAGRunID: status.DAGRunID, StepName: "agent", Deadline: time.Now().Add(time.Hour),
 	}))
 	return &agentResumeFixture{api: a, root: root, subRunID: subRunID, status: status, queueStore: queueStore, recorder: recorder}
 }

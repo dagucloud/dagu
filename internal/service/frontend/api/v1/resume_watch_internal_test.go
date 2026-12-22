@@ -176,29 +176,14 @@ func newGateFixture(t *testing.T, sub bool) *gateFixture {
 		ResumeWatches: store.NewResumeWatchStore(file.NewCollection(t.TempDir())),
 	})
 	gate := &ir.Node{Step: ir.Step{Name: "gate", Approval: &ir.ApprovalConfig{}}, Status: ir.NodeWaiting}
-	write := func(ref, root ir.DAGRunRef, node *ir.Node) {
-		dag := &ir.DAG{Name: ref.Name, BaseConfigWorkspace: new(""), Steps: []ir.Step{node.Step}}
-		attempt, err := repository.CreateAttempt(t.Context(), dag, time.Now(), ref.ID, persis.DAGRunCreateAttemptOptions{RootDAGRun: root})
-		require.NoError(t, err)
-		status := ir.DAGRunStatus{
-			Name: ref.Name, DAGRunID: ref.ID, AttemptID: attempt.ID(), Root: ref, Status: ir.Waiting,
-			FinishedAt: time.Now().Format(time.RFC3339), Nodes: []*ir.Node{node},
-		}
-		if !root.Zero() {
-			status.Root, status.Parent = root, root
-		}
-		require.NoError(t, attempt.Open(t.Context()))
-		require.NoError(t, attempt.Write(t.Context(), status))
-		require.NoError(t, attempt.Close(t.Context()))
-	}
 	if sub {
-		write(gatedRoot, ir.DAGRunRef{}, &ir.Node{
+		writeWaitingRun(t, repository, gatedRoot, ir.DAGRunRef{}, &ir.Node{
 			Step: ir.Step{Name: "call", SubDAG: &ir.SubDAG{Name: gatedChild.Name}}, Status: ir.NodeWaiting,
 			SubRuns: []ir.SubDAGRun{{DAGRunID: gatedChild.ID, DAGName: gatedChild.Name}},
 		})
-		write(gatedChild, gatedRoot, gate)
+		writeWaitingRun(t, repository, gatedChild, gatedRoot, gate)
 	} else {
-		write(gatedRoot, ir.DAGRunRef{}, gate)
+		writeWaitingRun(t, repository, gatedRoot, ir.DAGRunRef{}, gate)
 	}
 	cfg := &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionRunDAGs: true}}}
 	return &gateFixture{api: &API{
@@ -206,6 +191,28 @@ func newGateFixture(t *testing.T, sub bool) *gateFixture {
 		dagRunMgr: runtimepkg.NewManager(repository, nil, cfg), queueStore: store.NewQueueStore(file.NewCollection(t.TempDir())),
 		defaultExecMode: config.ExecutionModeDistributed,
 	}}
+}
+
+// writeWaitingRun stores the waiting run ref with nodes, as a sub-run of root
+// unless root is zero.
+func writeWaitingRun(t *testing.T, repository *persis.DAGRunRepository, ref, root ir.DAGRunRef, nodes ...*ir.Node) {
+	t.Helper()
+	dag := &ir.DAG{Name: ref.Name, BaseConfigWorkspace: new("")}
+	for _, node := range nodes {
+		dag.Steps = append(dag.Steps, node.Step)
+	}
+	attempt, err := repository.CreateAttempt(t.Context(), dag, time.Now(), ref.ID, persis.DAGRunCreateAttemptOptions{RootDAGRun: root})
+	require.NoError(t, err)
+	status := ir.DAGRunStatus{
+		Name: ref.Name, DAGRunID: ref.ID, AttemptID: attempt.ID(), Root: ref, Status: ir.Waiting,
+		FinishedAt: time.Now().Format(time.RFC3339), Nodes: nodes,
+	}
+	if !root.Zero() {
+		status.Root, status.Parent = root, root
+	}
+	require.NoError(t, attempt.Open(t.Context()))
+	require.NoError(t, attempt.Write(t.Context(), status))
+	require.NoError(t, attempt.Close(t.Context()))
 }
 
 func (f *gateFixture) watches(t *testing.T) []dagrun.ResumeWatch {
