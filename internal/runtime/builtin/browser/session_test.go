@@ -16,6 +16,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v2/internal/browserhost"
 	"github.com/dagucloud/dagu/v2/internal/browserhost/certproxy"
@@ -339,6 +340,51 @@ func TestSessionReportsRefusedPage(t *testing.T) {
 	result, err = ts.do(opened.ID, `{"goto": "https://shop.example.com/cart"}`)
 	require.NoError(t, err)
 	assert.Nil(t, result.Refused)
+}
+
+// A raw accessibility tree is cut on a character boundary. Cutting by bytes
+// splits a multi-byte character and drops text that still fits the cap.
+func TestDescribeTreeCutsOnRuneBoundary(t *testing.T) {
+	t.Parallel()
+
+	// 語 is three bytes, so one past a whole number of them is over the byte
+	// cap and still under the character cap.
+	within := strings.Repeat("語", maxSessionTreeChars/3+1)
+	// The byte cap falls on the first byte of 語.
+	split := strings.Repeat("a", maxSessionTreeChars-1) + "語尾"
+	ascii := strings.Repeat("b", maxSessionTreeChars+1)
+
+	for _, tt := range []struct {
+		name   string
+		tree   string
+		cut    bool
+		suffix string
+	}{
+		{name: "WithinCharacterCap", tree: within, cut: false},
+		{name: "OnCharacterBoundary", tree: split, cut: true, suffix: "語"},
+		{name: "ASCII", tree: ascii, cut: true, suffix: "b"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ts := newTestSessions(t, pageModel(nil))
+			ts.engine.snapshot = pageSnapshot{Tree: tt.tree, Title: "Page"}
+			opened := ts.open(SessionOptions{URL: "https://portal.example.com/tree", Headless: true})
+			described, err := ts.sessions.Describe(ts.context(), DescribeRequest{ID: opened.ID, Tree: true})
+			require.NoError(t, err)
+			assert.True(t, utf8.ValidString(described.Tree))
+			assert.LessOrEqual(t, utf8.RuneCountInString(described.Tree), maxSessionTreeChars)
+			warning := fmt.Sprintf("the tree is cut at %d characters", maxSessionTreeChars)
+			if tt.cut {
+				assert.Equal(t, maxSessionTreeChars, utf8.RuneCountInString(described.Tree))
+				assert.Contains(t, described.Warnings, warning)
+				assert.True(t, strings.HasPrefix(tt.tree, described.Tree))
+				assert.True(t, strings.HasSuffix(described.Tree, tt.suffix))
+			} else {
+				assert.Equal(t, tt.tree, described.Tree)
+				assert.NotContains(t, described.Warnings, warning)
+			}
+		})
+	}
 }
 
 // An operation the browser stopped answering leaves the page unread: the
