@@ -1,0 +1,84 @@
+# Prototype of RFC 039. It lives on its own branch and is not for main.
+name: Prototype sandbox
+on:
+  push:
+    branches: [prototype-rfc039-sandbox]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+jobs:
+  firecracker:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    env:
+      BUILD: ${{ github.workspace }}/bin
+      KERNEL: ${{ github.workspace }}/bin/kernel
+      GOTOOLCHAIN: auto
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: The host as it is
+        run: |
+          id; uname -r; ls -l /dev/kvm
+          sysctl kernel.apparmor_restrict_unprivileged_userns kernel.unprivileged_userns_clone || true
+          echo "== a user namespace with a mount, before any setup"
+          unshare --user --map-root-user --mount sh -c 'mount -t tmpfs t /mnt && echo works' || echo blocked
+      - name: Files
+        run: |
+          mkdir -p "$BUILD"
+          cd "$BUILD"
+          curl -sSLf https://github.com/firecracker-microvm/firecracker/releases/download/v1.19.0/firecracker-v1.19.0-x86_64.tgz | tar xz --strip-components=1
+          mv firecracker-v1.19.0-x86_64 firecracker
+          curl -sSLf https://github.com/kata-containers/kata-containers/releases/download/4.5.0/kata-static-substrate-4.5.0-amd64.tar.zst | tar --zstd -x --wildcards './opt/kata/share/kata-containers/vmlinux-*'
+          mv opt/kata/share/kata-containers/vmlinux-* kernel
+          file kernel firecracker
+          cd ../prototype/sandbox
+          CGO_ENABLED=0 go build -ldflags='-s -w' -o "$BUILD/init" ./cmd/init
+          go run ./cmd/initrd "$BUILD/init" "$BUILD/initrd"
+          go build -o "$BUILD/supervisor" ./cmd/supervisor
+          go build -o "$BUILD/image" ./cmd/image
+          for i in alpine:3.22 node:22; do "$BUILD/image" "$i" amd64 "$BUILD/cache" "$BUILD/$(echo $i | tr : -).ext4"; done
+      - name: Access to KVM (what an administrator does once)
+        run: sudo chmod 666 /dev/kvm
+      - name: Run without root, no other setup
+        id: plain
+        continue-on-error: true
+        run: |
+          cd prototype/sandbox
+          ./run-linux.sh "$BUILD/alpine-3.22.ext4" -timeout 30s -env PATH=/bin:/sbin -- uname -a
+      - name: AppArmor profile (Ubuntu 24.04, once)
+        if: steps.plain.outcome == 'failure' && matrix.os == 'ubuntu-24.04'
+        run: |
+          sudo tee /etc/apparmor.d/dagu-sandbox >/dev/null <<'P'
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile dagu-sandbox /usr/bin/unshare flags=(unconfined) {
+            userns,
+          }
+          P
+          sudo apparmor_parser -r /etc/apparmor.d/dagu-sandbox
+      - name: Run without root
+        run: |
+          cd prototype/sandbox
+          ./run-linux.sh "$BUILD/alpine-3.22.ext4" -timeout 30s -env PATH=/bin:/sbin -- uname -a
+          ./run-linux.sh "$BUILD/node-22.ext4" -timeout 60s -env PATH=/usr/local/bin:/usr/bin:/bin:/sbin -env HOME=/root \
+            -allow registry.npmjs.org -allow deb.debian.org:80 -allow localtest.me:8080 -in net.sh -- bash net.sh
+      - name: How Firecracker is confined
+        run: |
+          cd prototype/sandbox
+          ./run-linux.sh "$BUILD/alpine-3.22.ext4" -timeout 40s -env PATH=/bin -- sleep 8 &
+          sleep 5
+          p=$(pgrep -x fc || pgrep -f '^/fc')
+          echo "pid $p, uid on the host: $(stat -c %u /proc/$p)"
+          grep -E 'Seccomp:|NoNewPrivs|CapEff' /proc/$p/status
+          for t in /proc/$p/task/*; do echo "$(cat $t/comm) $(grep Seccomp: $t/status)"; done
+          for n in user mnt pid net ipc; do echo "$n: $(readlink /proc/$p/ns/$n) host $(readlink /proc/self/ns/$n)"; done
+          sudo ls -l /proc/$p/root/ /proc/$p/root/dev
+          kill -9 $(pgrep -x supervisor); sleep 1; pgrep -f '^/fc' && echo "VM outlived the supervisor" || echo "VM ended with the supervisor"
