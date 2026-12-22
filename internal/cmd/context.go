@@ -621,6 +621,10 @@ func loadCommandConfig(cmd *cobra.Command, flags []commandLineFlag, opts ...conf
 	if err != nil {
 		return nil, nil, err
 	}
+	// Before the command creates any state.
+	if err := runAsServiceUser(cmd, cfg.Paths.DataDir); err != nil {
+		return nil, nil, err
+	}
 	return cfg, loader, nil
 }
 
