@@ -34,6 +34,7 @@ This spec defines:
 - the public documents by which verifiers learn the keys
 - the commands and the API by which an admin sees and changes these
 - the connections that hold the target of an identity, and what may use them
+- the files and the variables through which a step's process uses its identity
 
 This spec does not define:
 
@@ -46,7 +47,7 @@ This spec does not define:
 A step reaches a cloud with a token that lasts minutes, and the server keeps
 no long-lived cloud key. A trust policy can allow one server, one namespace,
 or one DAG, and it keeps working until an admin changes the server's issuer
-or keys.
+or keys. The cloud's own CLIs and SDKs work in the step without code for Dagu.
 
 ## Related Specs
 
@@ -113,6 +114,10 @@ provider of a connection is not known when a DAG loads.
   defaults to `dag`, and to `namespace` for `azure`.
 - Every setting is a string, and it and every connection name is literal. A
   value reference is an error.
+- The key spells in snake case what the REST API, and so
+  [Files and Variables](#files-and-variables), spell in camel case:
+  `authority_host` is `authorityHost`, `vault_namespace` is `vaultNamespace`,
+  `ca_cert` is `caCert`, and `service_account` is `serviceAccount`.
 - `pool_provider` holds the number of the project, not its ID.
 - `authority_host` and `address` are HTTPS URLs without a user name, a query,
   or a fragment. HTTP is refused, also to a loopback address.
@@ -151,21 +156,34 @@ An `identity` replaces the whole `identity` of the layer before it, and never
 merges with it. The layers are the base config of the server, that of the
 namespace or workspace, and the DAG.
 
-A handler that a later layer also sets keeps its `identity`, `false`
-included, as long as it keeps its command. A layer that writes another
-command for the handler names an `identity` with it, or the handler gets the
-DAG's:
+A step that a later layer changes keeps its `identity`, `false` included, as
+long as it keeps its command. A layer that writes another command for the
+step names an `identity` with it, or the step gets the DAG's, if it inherits
+one:
 
-| Before | A later layer sets | The handler |
+| Before | A later layer sets | The step |
 | --- | --- | --- |
 | `identity: false`, `run: ./notify.sh` | `timeout_sec: 5` | gets none |
 | `identity: backup`, `run: ./notify.sh` | `timeout_sec: 5` | gets `backup` |
 | `identity: backup`, `run: ./notify.sh` | `run: ./report.sh` | gets the DAG's |
 | `identity: backup`, `run: ./notify.sh` | `identity: warehouse` | gets `warehouse` |
 
-A handler's command is its `run` or `action`, or a legacy key in place of
-them such as `command`. Between two base configs it is also `with.command`,
-`with.args`, `with.prompt`, and `with.prompt_files`.
+This holds for every step that a later layer can change:
+
+| Layers | Steps |
+| --- | --- |
+| Two base configs | A handler, a step of a `steps` map, and the `template` of an entry of `actions` or `step_types` |
+| The base config and the DAG | A handler |
+
+A list of steps, and so a `foreach` body, is replaced whole.
+
+A step's command is its `run` or `action`, or a legacy key in place of them
+such as `command` or `type`, which an entry of `step_types` holds beside its
+`template`. Between two base configs it is also `command`, `args`, `prompt`,
+and `prompt_files` under `with` or `config`.
+
+A name is not followed: a step that keeps `action: deploy` keeps its
+`identity` when a later layer changes what `deploy` runs.
 
 #### Workers
 
@@ -492,3 +510,79 @@ accepts this server's tokens, and with which settings. It holds no secret.
   depends on another setting holds that setting's name in angle brackets.
 - The roles are those of Spec 107. Creating or changing an identity connection
   needs manager or above.
+
+### Files and Variables
+
+A step's process gets files and variables for each of its identities. The
+files are in a directory of the step attempt, with mode `0600`. The token
+file holds the identity's token alone.
+
+Dagu also removes variables that the process would inherit, when a tool would
+use them instead of the identity's credentials, or would send those
+credentials to a server that the identity does not name. [AWS](#aws) has
+two exceptions, `AWS_CONFIG_FILE` and the endpoint variables.
+
+| Provider | Variables set | Variables removed |
+| --- | --- | --- |
+| `aws` | `AWS_WEB_IDENTITY_TOKEN_FILE`, `AWS_ROLE_ARN`, `AWS_ROLE_SESSION_NAME`, `AWS_SHARED_CREDENTIALS_FILE`; `AWS_REGION` and `AWS_DEFAULT_REGION` with `region` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_PROFILE`, and the older names `AWS_ACCESS_KEY`, `AWS_SECRET_KEY`, `AWS_DEFAULT_PROFILE`; `AWS_BEARER_TOKEN_BEDROCK` |
+| `gcp` | `GOOGLE_APPLICATION_CREDENTIALS`, `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`; `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE` and `CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT`, both empty; `GOOGLE_CLOUD_PROJECT` and `CLOUDSDK_CORE_PROJECT` with `project` | `CLOUDSDK_AUTH_ACCESS_TOKEN` |
+| `azure` | `AZURE_FEDERATED_TOKEN_FILE`, `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_CONFIG_DIR`; `AZURE_AUTHORITY_HOST` with `authorityHost` | `AZURE_CLIENT_SECRET`, `AZURE_CLIENT_CERTIFICATE_PATH`, `AZURE_USERNAME`, `AZURE_PASSWORD`, `AZURE_TOKEN_CREDENTIALS`; `AZURE_AUTHORITY_HOST` without `authorityHost` |
+| `vault` | `VAULT_ADDR`, `VAULT_TOKEN`; `VAULT_NAMESPACE` with `vaultNamespace`, `VAULT_CACERT` with `caCert` | `VAULT_AGENT_ADDR`, `VAULT_SKIP_VERIFY`; `VAULT_NAMESPACE` without `vaultNamespace` |
+| `oidc` | `DAG_RUN_IDENTITY_TOKEN_FILE` | None |
+
+#### AWS
+
+- `AWS_SHARED_CREDENTIALS_FILE` names an empty file, so the keys in
+  `~/.aws/credentials` do not apply.
+- `AWS_CONFIG_FILE` stays as it is, since the file also holds settings such as
+  the region. Some SDKs prefer the credentials or the role of its `[default]`
+  profile to the identity.
+- `AWS_ENDPOINT_URL_STS` and `AWS_ENDPOINT_URL` stay as they are, and the
+  CLIs and SDKs send the token to the endpoint that they name. A private or
+  compatible endpoint needs them, and an identity has no setting for it.
+- `AWS_ROLE_SESSION_NAME` is `dagu-<dag>-<run-id>`, where `<dag>` is the DAG's
+  path, as in the [subject](#subject). AWS shows it in CloudTrail on each call.
+- The session name has at most 64 characters. The end of `<dag>` is cut
+  first. When no room is left for `<dag>`, the name is `dagu-<run-id>`, and
+  the start of the run ID is cut.
+- Each `/`, and each other character that AWS refuses in a session name,
+  becomes `.`.
+
+#### Google Cloud
+
+- Both credential variables name one external account credential file. It
+  names the pool provider, Google's token service, and the token file, and
+  holds no token.
+- With `serviceAccount`, the file also names the service account to
+  impersonate.
+- An empty variable overrides the same setting in the gcloud config of the
+  Dagu user. Otherwise a token file or an account to impersonate there would
+  replace the identity.
+
+#### Azure
+
+- `AZURE_TOKEN_CREDENTIALS` selects the credentials that Azure's default
+  credential tries, and can leave out the token file.
+- `AZURE_CONFIG_DIR` is in the attempt's directory, so a login of the Azure
+  CLI ends with the attempt.
+- The Azure CLI does not read the token file. A step logs in with
+  `az login --service-principal --federated-token`.
+
+#### Vault
+
+- Dagu logs in at `<address>/v1/auth/<mount>/login` with the role and the
+  token. The process gets the Vault token, not the identity's token.
+- Only the identity's settings decide the server, the namespace, and the
+  role of the login. Other Vault settings, such as a proxy or a client
+  certificate, come from the environment of the Dagu process.
+- The login always verifies the server's certificate, whatever
+  `VAULT_SKIP_VERIFY` says. A server with a private authority needs `caCert`,
+  or that authority among those that the Dagu process trusts. The
+  certificate must match the host of `address`, or the name in the Dagu
+  process's `VAULT_TLS_SERVER_NAME` when that is set.
+- The Vault server can redirect the login and the revocation once, as a
+  standby node does to the active one. Dagu then sends the token to the host
+  that the server names, but never from HTTPS to plain HTTP.
+- Dagu ends the Vault token with `auth/token/revoke-self`.
+- An error of the login or the revocation holds Vault's message, and never a
+  token.

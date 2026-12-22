@@ -277,7 +277,7 @@ steps:
 		{
 			name:       "with.provider names neither a built-in nor a defined custom harness",
 			file:       "invalid_unknown_provider.yaml",
-			wantStderr: `unknown provider "totally-bogus-provider"`,
+			wantStderr: `Step "unknown_provider" with: unknown provider "totally-bogus-provider"`,
 		},
 		{
 			name:       "with.binary is rejected in favor of a named harnesses entry",

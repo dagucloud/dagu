@@ -486,7 +486,8 @@ binary, unlike a remote action's schema. It checks:
   Supplying both sources, or an invalid or empty file list, is also a validation error.
 - `with.provider` missing, or naming neither a built-in provider nor a
   defined `harnesses:` entry: `config.provider is required` or `unknown
-  provider "<name>"`.
+  provider "<name>"`. The error names the step, and the provider that a
+  mistyped name may mean ([Spec 002](002-yaml-schema.md#command)).
 - `with.binary` or `with.prompt_args` present: both are rejected outright
   (`config.binary is not supported...` / `config.prompt_args is not
   supported...`) -- a custom CLI must be defined under `harnesses:` and
