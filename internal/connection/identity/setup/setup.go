@@ -55,15 +55,14 @@ type Setup struct {
 	CLI string
 }
 
-// urlAfterScheme takes the characters of a URI's host and path. It leaves out
-// what an iss or an address never holds: user info, a query, a fragment, and a
-// trailing slash. Shells read some of these characters as syntax, so only the
-// quoting keeps a URL data.
-const urlAfterScheme = `://(?:(?:[A-Za-z0-9._~!$&'()*+,;=-]|%[89A-Fa-f][0-9A-Fa-f])+|\[[0-9A-Fa-f:.]+\])(?::[0-9]*)?` +
-	`(?:/+(?:[A-Za-z0-9._~!$&'()*+,;=:@\[\]-]|%[0-9A-Fa-f]{2})+)*$`
-
 var (
-	issuerPattern = regexp.MustCompile(`^https` + urlAfterScheme)
+	// httpsURLPattern takes the characters of a URI's host and path. It leaves
+	// out what an iss or an address never holds: user info, a query, a
+	// fragment, and a trailing slash. Shells read some of these characters as
+	// syntax, so only the quoting keeps a URL data.
+	httpsURLPattern = regexp.MustCompile(
+		`^https://(?:(?:[A-Za-z0-9._~!$&'()*+,;=-]|%[89A-Fa-f][0-9A-Fa-f])+|\[[0-9A-Fa-f:.]+\])(?::[0-9]*)?` +
+			`(?:/+(?:[A-Za-z0-9._~!$&'()*+,;=:@\[\]-]|%[0-9A-Fa-f]{2})+)*$`)
 	// subjectPattern captures the subject's server part.
 	subjectPattern = regexp.MustCompile(
 		`^(server:[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})` +
@@ -76,7 +75,7 @@ var (
 
 func (t Trust) validate() error {
 	return checkSettings(
-		setting{"issuer", t.Issuer, issuerPattern, "an https URL without user, query, fragment, and trailing slash"},
+		setting{"issuer", t.Issuer, httpsURLPattern, "an https URL without user, query, fragment, and trailing slash"},
 		setting{"sub", t.Subject, subjectPattern, "server:<id>, optionally with :namespace:<name> and :<source>:<path>"},
 		setting{"audience", t.Audience, audiencePattern,
 			"letters, digits, and any of ._~:/@+-, starting with a letter or digit"},

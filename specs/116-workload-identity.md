@@ -289,10 +289,10 @@ command, an expression, or a claim.
 The setup fails with an error that names the setting, and writes no document,
 when:
 
-- the issuer is not an `https` URL, has user information, a query, a
-  fragment, or a trailing `/`, or holds a character that a URI does not take
-  unescaped in its host or path
-- the issuer has a port or a `*`, for AWS
+- the issuer or the address of Vault is not an `https` URL, has user
+  information, a query, or a fragment, or holds a character that a URI does
+  not take unescaped in its host or path
+- the issuer ends with `/`, or, for AWS, has a port or a `*`
 - the mount or the namespace of Vault has a segment of dots alone, which
   would lead to another path
 - the `sub` is not one that Dagu signs

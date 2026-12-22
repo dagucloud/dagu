@@ -10,7 +10,7 @@ import (
 
 // VaultTarget is the role of a Vault JWT auth mount that a DAG logs in with.
 type VaultTarget struct {
-	// Address is Vault's URL.
+	// Address is Vault's HTTPS URL.
 	Address string
 	// Mount is the path of the JWT auth mount. The mount serves this server
 	// alone, since a Vault mount has one list of keys.
@@ -30,7 +30,6 @@ const (
 )
 
 var (
-	addressPattern        = regexp.MustCompile(`^https?` + urlAfterScheme)
 	vaultPathPattern      = regexp.MustCompile(`^` + vaultPath + `$`)
 	vaultNamespacePattern = regexp.MustCompile(`^(?:` + vaultPath + `)?$`)
 	// vaultRolePattern is the pattern of Vault's own route.
@@ -81,7 +80,7 @@ func newVaultData(trust Trust, target VaultTarget, jwks []byte) (*vaultData, err
 		return nil, err
 	}
 	if err := checkSettings(
-		setting{"address", target.Address, addressPattern, "an http or https URL without a query"},
+		setting{"address", target.Address, httpsURLPattern, "an https URL without user, query, and fragment"},
 		setting{"mount", target.Mount, vaultPathPattern, "the path of an auth mount"},
 		setting{"role", target.Role, vaultRolePattern,
 			"letters, digits, and any of _.-, starting and ending with a letter, a digit, or _"},
