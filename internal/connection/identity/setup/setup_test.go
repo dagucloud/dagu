@@ -27,7 +27,6 @@ const (
 	serverID    = "0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34"
 	cloudIssuer = "https://console.dagu.sh/oidc/servers/" + serverID
 	ownIssuer   = "https://dagu.osaka.example.com:8443/oidc"
-	plainIssuer = "http://dagu.plant.internal:8080/oidc"
 
 	serverSubject    = "server:" + serverID
 	namespaceSubject = serverSubject + ":namespace:plant"
@@ -132,7 +131,7 @@ var documentCases = []documentCase{
 	},
 	{
 		name:  "vault",
-		trust: setup.Trust{Issuer: plainIssuer, Subject: dagSubject, Audience: vaultAudience, LocalSteps: true},
+		trust: setup.Trust{Issuer: ownIssuer, Subject: dagSubject, Audience: vaultAudience, LocalSteps: true},
 		generate: vault(setup.VaultTarget{
 			Address:   vaultAddress + "/",
 			Mount:     "dagu/osaka/",
@@ -259,13 +258,13 @@ func TestCLICalls(t *testing.T) {
 			PublicKeys  []string `json:"jwt_validation_pubkeys"`
 		}
 		require.NoError(t, json.Unmarshal([]byte(calls[1].stdin), &config))
-		assert.Equal(t, plainIssuer, config.BoundIssuer)
+		assert.Equal(t, ownIssuer, config.BoundIssuer)
 		assert.Equal(t, strings.TrimSpace(string(fixture(t, "keys.pem"))), strings.Join(config.PublicKeys, "\n"))
 		assert.JSONEq(t, `{
 			"role_type": "jwt",
 			"bound_audiences": ["vault"],
 			"bound_subject": "`+dagSubject+`",
-			"bound_claims": {"iss": "`+plainIssuer+`"},
+			"bound_claims": {"iss": "`+ownIssuer+`"},
 			"user_claim": "sub"
 		}`, calls[2].stdin)
 	})
@@ -428,10 +427,9 @@ func TestUnusableTrust(t *testing.T) {
 		{"NoIssuer", setup.Trust{Subject: dagSubject, Audience: awsAudience}, awsRole, "issuer"},
 		{"NoSubject", setup.Trust{Issuer: cloudIssuer, Audience: awsAudience}, awsRole, "sub"},
 		{"NoAudience", setup.Trust{Issuer: cloudIssuer, Subject: dagSubject}, awsRole, "audience"},
-		{"AWSPlainHTTP", setup.Trust{Issuer: plainIssuer, Subject: dagSubject, Audience: awsAudience}, awsRole, "https"},
+		{"HTTPIssuer", setup.Trust{Issuer: "http://dagu.example.com/oidc", Subject: dagSubject, Audience: awsAudience}, awsRole, "https"},
 		{"AWSIssuerPort", setup.Trust{Issuer: ownIssuer, Subject: dagSubject, Audience: awsAudience}, awsRole, "port"},
 		{"AWSFileAudience", setup.Trust{Issuer: cloudIssuer, Subject: dagSubject, Audience: "file:///etc/hosts"}, awsRole, "file"},
-		{"GCPPlainHTTP", setup.Trust{Issuer: plainIssuer, Subject: dagSubject, Audience: gcpAudience}, gcpProvider, "https"},
 		{
 			"GCPLongSubject",
 			setup.Trust{Issuer: ownIssuer, Subject: dagSubject + strings.Repeat("x", 127), Audience: gcpAudience},

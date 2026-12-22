@@ -18,7 +18,7 @@ vault write \
   -namespace=admin/plant \
   auth/dagu/osaka/config - <<'EOF'
 {
-  "bound_issuer": "http://dagu.plant.internal:8080/oidc",
+  "bound_issuer": "https://dagu.osaka.example.com:8443/oidc",
   "jwt_supported_algs": [
     "RS256"
   ],
@@ -39,7 +39,7 @@ vault write \
   ],
   "bound_subject": "server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:namespace:ops:dag:etl/nightly-backup",
   "bound_claims": {
-    "iss": "http://dagu.plant.internal:8080/oidc"
+    "iss": "https://dagu.osaka.example.com:8443/oidc"
   },
   "user_claim": "sub"
 }

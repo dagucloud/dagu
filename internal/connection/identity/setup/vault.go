@@ -22,6 +22,7 @@ type VaultTarget struct {
 }
 
 var (
+	addressPattern   = regexp.MustCompile(`^https?` + urlAfterScheme)
 	vaultPathPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$`)
 	// vaultRolePattern is the pattern of Vault's own route.
 	vaultRolePattern = regexp.MustCompile(`^\w(?:[\w.-]*\w)?$`)
@@ -79,7 +80,7 @@ func newVaultData(trust Trust, target VaultTarget, jwks []byte) (*vaultData, err
 	if err := trust.validate(); err != nil {
 		return nil, err
 	}
-	if err := checkSetting("address", target.Address, urlPattern, "an http or https URL without a query"); err != nil {
+	if err := checkSetting("address", target.Address, addressPattern, "an http or https URL without a query"); err != nil {
 		return nil, err
 	}
 	if err := checkSetting("mount", target.Mount, vaultPathPattern, "the path of an auth mount"); err != nil {

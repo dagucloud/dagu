@@ -84,9 +84,6 @@ func newAzureData(trust Trust, target AzureTarget) (*azureData, error) {
 	if err := trust.validate(); err != nil {
 		return nil, err
 	}
-	if err := trust.requireHTTPS("Azure"); err != nil {
-		return nil, err
-	}
 	if err := checkSetting("tenant_id", target.TenantID, tenantPattern, "a tenant's ID or domain"); err != nil {
 		return nil, err
 	}
