@@ -100,10 +100,11 @@ func (p *Publisher) Rotate(ctx context.Context, step RotationStep) error {
 		return err
 	}
 	// The next request reads the store, so of rotations at the same time the
-	// last one is published.
+	// last one is published. The keys from before are forgotten, since one of
+	// them may have leaked.
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.keys.readAgain = time.Time{}
+	p.keys = remembered[KeySet]{}
 	return nil
 }
 

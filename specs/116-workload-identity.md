@@ -2,8 +2,17 @@
 
 ## Status
 
-Not implemented. No command, API, or workflow key exposes workload identity
-yet.
+Not implemented.
+
+The behavior is behind the undocumented switch
+`experimental_workload_identity`, off by default. With the switch off,
+`dagu identity` answers as a command that does not exist, and the paths of
+[Serving](#serving) and the [REST API](#rest-api) are not found.
+Implemented so far, with the switch on:
+
+- [Issuer](#issuer), its [documents](#documents), and
+  [Key Rotation](#key-rotation), with the upload to [Dagu Cloud](#dagu-cloud)
+- [CLI](#cli) and [REST API](#rest-api). No step gets a token yet.
 
 Behavior lands in parts, tracked in #5443. Each part that implements a
 section of this spec updates this status and adds conformance tests for what
@@ -18,6 +27,7 @@ This spec defines:
 - the issuer, how it is chosen, and how it is pinned
 - the public documents by which verifiers learn the keys, and how Dagu Cloud
   gets them
+- the commands and the API by which an admin sees and changes these
 
 This spec does not define:
 
@@ -187,6 +197,22 @@ time, and never a private key.
 - The PEM form has one `PUBLIC KEY` block per key, for verifiers that take
   keys instead of a URL.
 
+#### Serving
+
+The server serves both documents at `<base_path>/oidc`, which is its issuer
+when `public_url` holds the same base path.
+
+- They need no login, and a headless server serves them too.
+- The discovery document names the server's issuer, whoever publishes the
+  keys there. It is not found while the server has no issuer.
+- The JWKS is not found before the first key exists. A request creates
+  nothing.
+- Both are answered from memory. A key or an issuer that another process
+  stored appears within one minute, and a rotation by the server at once.
+- When the key set cannot be read, the last keys that were read stay
+  published. The answer is 503 when there are none.
+- A verifier may cache them for five minutes.
+
 #### Dagu Cloud
 
 Dagu Cloud serves the documents of a server whose issuer it is. The server
@@ -203,12 +229,17 @@ sends it the published keys.
   - when it starts, unless Dagu Cloud last accepted the same keys for the same
     license
   - after a [rotation](#key-rotation) through the server
+  - when [`GET /identity`](#rest-api) finds keys that Dagu Cloud lacks and
+    that were not sent yet, as after the first token, which the process of a
+    run mints
   - when a `retired` key leaves the published keys, or at the next start when
     the server did not run then
 - The request holds the license ID, the server ID, and the public keys, and is
   authenticated by the license's credentials. It never holds a private key.
 - A failed request is repeated, with waits that grow to five minutes, until
   Dagu Cloud accepts it. Minting never waits for it.
+- A `next` key cannot be activated while Dagu Cloud lacks it: verifiers would
+  refuse every token that it signs. Replacing the keys at once stays possible.
 - Dagu Cloud keeps an issuer for the workspace that published keys under it
   first. When the server is connected to another workspace, Dagu Cloud refuses
   the keys. The server logs an error and does not repeat the request until the
@@ -227,7 +258,8 @@ key only when the admin uploads it.
   that has a `next` key refuses another.
 - **Activate.** The `next` key becomes `current`, and the old `current` key
   becomes `retired`. It is refused when the set has no `next` key, or when
-  that key has been published for less than the least publish time.
+  that key has been published for less than one hour, since a verifier that
+  caches the keys may not know it yet.
 - **Replace at once,** for a key that leaked. A new key becomes `current`,
   and every other key leaves the set, since whoever read one key could read
   them all. None of them is published again, so the tokens they signed stop
@@ -240,3 +272,75 @@ key only when the admin uploads it.
   which happens only when keys are rotated several times within 20 minutes.
 - A rotation counts for the next token of every process that shares the data
   directory.
+
+### CLI
+
+| Command | Effect |
+| --- | --- |
+| `dagu identity show` | Shows the state that [`GET /identity`](#rest-api) returns |
+| `dagu identity export [--issuer <url>] --out <dir>` | Writes the public documents |
+| `dagu identity issuer set <cloud\|server\|url>` | Changes the pinned issuer |
+| `dagu identity rotate [--activate [--now]]` | [Rotates](#key-rotation) the keys |
+
+- No command prints a token or a private key.
+- `show` and `rotate` call the server of the CLI context, which must run.
+  `export` and `issuer set` work on the data directory, without a server.
+
+`export`:
+
+- writes `.well-known/openid-configuration`, `jwks.json`, and `keys.pem`,
+  which holds the PEM form, and replaces those of an earlier export
+- creates the first key when there is none
+- with `--issuer`, pins that issuer when none is pinned, and fails when
+  another one is pinned
+- without `--issuer`, uses the pinned issuer, or the one that the next token
+  would pin. It pins nothing
+
+`issuer set`:
+
+- refuses an issuer that no token could name: `cloud` on a server that is not
+  [connected to Dagu Cloud](#dagu-cloud), `server` without a `public_url` that gives an issuer, and one that
+  `identity.issuer` contradicts
+- names, when another issuer is pinned, both issuers and the trusts that stop
+  working, and asks to confirm
+- takes effect with the next token
+- with `cloud`, sends the published keys to Dagu Cloud. When that fails, the
+  issuer is still changed, and the command says why Dagu Cloud lacks the keys
+
+`rotate`:
+
+- adds a `next` key without a flag, and activates it with `--activate`
+- with `--activate --now`, replaces every key at once. It first says that
+  tokens already signed stop verifying, and that a running step fails until
+  its token is replaced, and asks to confirm
+- refuses `--now` without `--activate`
+
+A command that asks to confirm changes nothing without a terminal, unless
+`--yes` is set.
+
+### REST API
+
+Both endpoints need the admin role, and return the same state:
+
+| Endpoint | Effect |
+| --- | --- |
+| `GET /identity` | Changes no key and no issuer |
+| `POST /identity/rotate` | [Rotates](#key-rotation) the keys, with `activate` and `now` as the flags of `dagu identity rotate`. It is recorded in the audit log |
+
+| Field | Value |
+| --- | --- |
+| `serverId` | The server ID |
+| `issuer` | The pinned issuer, or the one that the next token would pin. Absent when there is none |
+| `issuerSource` | Who publishes the keys at the issuer: `cloud`, `server`, or `static` for the admin |
+| `issuerPinned` | Whether the issuer is pinned |
+| `keys` | The published keys, each with `kid`, `state`, and `createdAt`. A `next` key has `activatableAt`, and a `retired` one `retiredAt` |
+| `cloudUpload` | How the published keys stand at [Dagu Cloud](#dagu-cloud): `acknowledgedAt`, when it accepted them, or `error`, why the last upload failed. With neither, the upload is under way. Absent unless the server is pinned to its Dagu Cloud issuer |
+| `error` | Why the server signs no token now, such as an `identity.issuer` that differs from the pinned issuer |
+| `trustBoundary` | The trust boundary, as a sentence |
+
+- A rotation that the key set does not allow answers 409, as does one before
+  the first key exists. `now` without `activate` answers 400.
+- The trust boundary: while steps run on the server's host, DAG authors can
+  mint a token with any `sub`. A condition on one DAG or one namespace binds
+  them only when every run goes to workers. It is always present, since a DAG
+  can choose the server's host for its steps.
