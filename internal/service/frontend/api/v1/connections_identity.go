@@ -7,11 +7,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 )
 
 const (
@@ -131,6 +135,38 @@ func (a *API) updateIdentityConnection(ctx context.Context, conn *connection.Con
 	}
 	a.logAudit(ctx, audit.CategoryConnection, "connection_update", connectionAuditDetails(updated))
 	return a.connectionResponse(ctx, updated)
+}
+
+// testIdentityConnection trades a token with the provider of conn, an identity
+// connection.
+func (a *API) testIdentityConnection(ctx context.Context, conn *connection.Connection) (api.TestConnectionResponseObject, error) {
+	if !a.workloadIdentityEnabled() || a.identityProber == nil {
+		return nil, errIdentityProvider(conn.Provider)
+	}
+	namespace := conn.Workspace
+	if namespace == secretpkg.GlobalWorkspace {
+		// The DAGs without a workspace use it, whose tokens name the default
+		// namespace.
+		namespace = ""
+	}
+	result, err := a.identityProber.Test(ctx, probe.Request{Target: *conn.Identity, Name: conn.Name, Namespace: namespace})
+	switch {
+	case errors.Is(err, identity.ErrNoIssuer), errors.Is(err, identity.ErrIssuerMismatch):
+		return nil, &Error{Code: api.ErrorCodeConflict, Message: err.Error(), HTTPStatus: http.StatusConflict}
+	case err != nil:
+		return nil, fmt.Errorf("failed to test the identity connection: %w", err)
+	}
+	return api.TestConnection200JSONResponse{
+		Services: toConnectionProbes([]connection.Probe{{Error: result.Failure}}),
+		Identity: &api.ConnectionIdentityTest{
+			Issuer:    result.Issuer,
+			Subject:   result.Subject,
+			Audience:  result.Audience,
+			Trust:     result.Trust,
+			Principal: ptrOf(result.Principal),
+			Notes:     nonNil(result.Notes),
+		},
+	}, nil
 }
 
 // requireSignIn refuses an identity connection to the routes of a sign-in or
