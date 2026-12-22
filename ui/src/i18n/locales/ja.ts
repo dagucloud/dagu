@@ -505,6 +505,7 @@ export const baseJapanese = {
   'Copy message': 'メッセージをコピー',
   'Copy URL': 'URL をコピー',
   'Copy value': '値をコピー',
+  'Copy value for {name}': '{name} の値をコピー',
   'Copy YAML': 'YAML をコピー',
   'Correlation ID': '相関 ID',
   'CPU Usage': 'CPU 使用率',
@@ -679,6 +680,7 @@ export const baseJapanese = {
   'Double-click: Navigate to sub dagRun': 'ダブルクリック：サブ dagRun に移動',
   Download: 'ダウンロード',
   'Download full log': '完全なログをダウンロード',
+  'Could not request download': 'ダウンロードを要求できませんでした',
   'Downstream steps keep their current status.':
     '下流のステップは現在のステータスを保持します。',
   'Due now': '現在期限切れ',

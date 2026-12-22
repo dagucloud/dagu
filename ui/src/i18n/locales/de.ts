@@ -511,6 +511,7 @@ export const baseGerman = {
   'Copy message': 'Nachricht kopieren',
   'Copy URL': 'URL kopieren',
   'Copy value': 'Wert kopieren',
+  'Copy value for {name}': 'Wert von {name} kopieren',
   'Copy YAML': 'YAML kopieren',
   'Correlation ID': 'Korrelations-ID',
   'CPU Usage': 'CPU-Auslastung',
@@ -686,6 +687,7 @@ export const baseGerman = {
   'Double-click: Navigate to sub dagRun': 'Doppelklick: zum Unterlauf',
   Download: 'Herunterladen',
   'Download full log': 'Ganzes Protokoll herunterladen',
+  'Could not request download': 'Der Download konnte nicht angefordert werden',
   'Downstream steps keep their current status.':
     'Nachfolgende Schritte behalten ihren Status.',
   'Due now': 'Jetzt fällig',

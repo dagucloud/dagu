@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import React from 'react';
-import { cleanup, render, screen } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useQuery } from '@/hooks/api';
@@ -46,6 +52,7 @@ function renderTable(
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('StepMessagesTable', () => {
@@ -138,5 +145,74 @@ describe('StepMessagesTable', () => {
 
     expect(screen.getByText('yo')).toBeInTheDocument();
     expect(container.textContent).toBe('USERhiASSTyo');
+  });
+
+  it('shows a failed read as an error and reads again on request', () => {
+    const mutate = vi.fn();
+    useQueryMock.mockImplementation((_path, init) => ({
+      error: init
+        ? { code: 'internal_error', message: 'permission denied' }
+        : undefined,
+      isLoading: false,
+      mutate,
+    }));
+
+    renderTable();
+
+    expect(screen.getByRole('alert')).toHaveTextContent('permission denied');
+    expect(screen.queryByText('No messages recorded')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(mutate).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the messages of an earlier read below the error', () => {
+    useQueryMock.mockImplementation((_path, init) => ({
+      data: init
+        ? { messages: [{ role: 'assistant', content: 'the reply' }] }
+        : undefined,
+      error: init ? { message: 'timeout' } : undefined,
+      isLoading: false,
+      mutate: vi.fn(),
+    }));
+
+    renderTable();
+
+    expect(screen.getByRole('alert')).toHaveTextContent('timeout');
+    expect(screen.getByText('the reply')).toBeInTheDocument();
+  });
+
+  it('shows messages that do not exist as empty', () => {
+    useQueryMock.mockImplementation((_path, init) => ({
+      error: init ? { code: 'not_found', message: 'not found' } : undefined,
+      isLoading: false,
+      mutate: vi.fn(),
+    }));
+
+    renderTable();
+
+    expect(screen.getByText('No messages recorded')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  // A page served over plain HTTP has no Clipboard API.
+  it('copies a message without the Clipboard API', async () => {
+    const execCommand = vi.fn(() => true);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: undefined });
+    document.execCommand = execCommand;
+    useQueryMock.mockImplementation((_path, init) => ({
+      data: init
+        ? { messages: [{ role: 'assistant', content: 'the reply' }] }
+        : undefined,
+      isLoading: false,
+      mutate: vi.fn(),
+    }));
+
+    renderTable();
+    fireEvent.click(screen.getByRole('button', { name: 'Copy message' }));
+
+    await waitFor(() => expect(execCommand).toHaveBeenCalledWith('copy'));
+    expect(
+      await screen.findByRole('button', { name: 'Copied' })
+    ).toBeInTheDocument();
   });
 });
