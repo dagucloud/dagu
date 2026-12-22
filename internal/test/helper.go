@@ -541,6 +541,10 @@ func writeHelperConfigFile(t *testing.T, cfg *config.Config, configPath string) 
 		// A subprocess must serve namespaces as its parent does.
 		configData["experimental_namespaces"] = true
 	}
+	if cfg.WorkloadIdentityEnabled {
+		// A subprocess must accept identities as its parent does.
+		configData["experimental_workload_identity"] = true
+	}
 
 	paths := map[string]any{
 		"dags_dir":             cfg.Paths.DAGsDir,

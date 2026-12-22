@@ -734,6 +734,9 @@ type dagBuildState struct {
 	// ownEnv counts the DAG's own env entries before base-config entries are
 	// composed in front of them.
 	ownEnv int
+	// ownHandlers holds the DAG's own handlers before those of the base config
+	// are composed under them.
+	ownHandlers ir.HandlerOn
 	// calendarWarnings reports calendars whose holidays run out soon.
 	calendarWarnings []string
 	// datesWarnings reports dates that no run of the DAG on its own can
@@ -1119,9 +1122,25 @@ func (s *dagBuildState) collectWarnings() {
 	s.result.BuildWarnings = append(s.result.BuildWarnings, s.datesWarnings...)
 	if !s.ctx.opts.Has(buildFlagOnlyMetadata) {
 		s.result.BuildWarnings = append(s.result.BuildWarnings, harnessWorkingDirWarnings(s.result)...)
-		s.result.BuildWarnings = append(s.result.BuildWarnings, executorConfigWarnings(s.result)...)
+		effective := s.effectiveDAG()
+		s.result.BuildWarnings = append(s.result.BuildWarnings, repeatPolicyWarnings(effective)...)
+		s.result.BuildWarnings = append(s.result.BuildWarnings, executorConfigWarnings(effective)...)
+		if s.ctx.opts.namesBaseConfig() {
+			s.result.BuildWarnings = append(s.result.BuildWarnings, missingConfigWarnings(effective)...)
+		}
 		s.result.BuildWarnings = append(s.result.BuildWarnings, modelOutputInRunWarnings(s.result)...)
 	}
+}
+
+// effectiveDAG returns the DAG as it runs. A local sub-DAG runs without the
+// handlers of the base config.
+func (s *dagBuildState) effectiveDAG() *ir.DAG {
+	if s.ctx.index == 0 {
+		return s.result
+	}
+	dag := *s.result
+	dag.HandlerOn = s.ownHandlers
+	return &dag
 }
 
 // harnessWorkingDirWarnings reports harness steps that leave the agent's
@@ -1216,6 +1235,48 @@ func harnessRunsRemotely(config map[string]any, defs ir.HarnessDefinitions) bool
 		}
 	}
 	return true
+}
+
+// repeatPolicyWarnings reports steps whose repeat policy never repeats them.
+// A handler can still get a repeat mode, or repeat: false, from the handler of
+// the base config.
+func repeatPolicyWarnings(dag *ir.DAG) []string {
+	var warnings []string
+	walkSteps(dag, func(step ir.Step, path string) {
+		if step.RepeatPolicyIgnored && !step.RepeatPolicyOff && step.RepeatPolicy.RepeatMode == "" {
+			warnings = append(warnings, fmt.Sprintf(
+				"DAG %q: step %q: repeat_policy has no repeat, condition, or exit_code, so the step does not repeat; "+
+					"set repeat to while or until", dag.Name, path))
+		}
+	})
+	return warnings
+}
+
+// missingConfigWarnings reports steps without the setting they cannot run
+// without: a SQL step has no DSN, or a docker step has no container and
+// neither it nor the DAG declares one.
+func missingConfigWarnings(dag *ir.DAG) []string {
+	var warnings []string
+	walkSteps(dag, func(step ir.Step, path string) {
+		if len(step.ExecutorConfig.Config) > 0 {
+			return // The config schema reports what is missing.
+		}
+		var missing string
+		switch step.ExecutorConfig.Type {
+		case "postgres", "sqlite":
+			missing = "with has no dsn"
+		case "docker", "container":
+			if step.Container != nil || dag.Container != nil {
+				return
+			}
+			missing = "with has no image or container_name, and neither the step nor the DAG has a container"
+		default:
+			return
+		}
+		warnings = append(warnings, fmt.Sprintf(
+			"DAG %q: step %q: %s, so the step fails when it runs", dag.Name, path, missing))
+	})
+	return warnings
 }
 
 // executorConfigWarnings returns the warnings each step's executor reports
@@ -1363,8 +1424,11 @@ func (s *dagBuildState) buildActionGraph() {
 // composes them with those inherited from base config.
 func (s *dagBuildState) buildHandlersAndSteps(defs *defaults) {
 	if handlerOn, err := buildHandlers(s.ctx, s.spec, s.result, defs); err != nil {
-		s.errs = append(s.errs, ir.NewValidationError("handlers", nil, err))
+		for _, e := range splitLocated(err) {
+			s.errs = append(s.errs, ir.NewValidationError("handlers", nil, e))
+		}
 	} else {
+		s.ownHandlers = handlerOn
 		composed, err := composeHandlerOn(s.result.HandlerOn, handlerOn)
 		if err != nil {
 			s.errs = append(s.errs, ir.NewValidationError("handlers", nil, err))
@@ -4140,7 +4204,8 @@ func validateHarnessProviderConfig(defs ir.HarnessDefinitions, cfg map[string]an
 	}
 	provider := agentcli.Resolve(providerName, defs)
 	if provider.Definition == nil && provider.CLI == nil {
-		return fmt.Errorf("harness: unknown provider %q", providerName)
+		known := append(agentcli.Names(), sortedKeys(defs)...)
+		return suggest(fmt.Errorf("unknown provider %q", providerName), providerName, known)
 	}
 	return provider.ArgsError(cfg)
 }
@@ -4252,12 +4317,13 @@ func buildHandlers(ctx buildContext, d *dag, result *ir.DAG, defs *defaults) (ir
 			return nil, nil
 		}
 		rawHandler := d.rawHandler(name)
+		location := builtStepLocation(rawHandler, 0, name.String())
 		if err := validateHarnessPromptCommand(buildCtx, rawHandler); err != nil {
-			return nil, err
+			return nil, locateStep(location, "handlers", rawHandler, err)
 		}
 		handler, err := buildStepFromSpec(buildCtx, 0, s, rawHandler, map[string]struct{}{}, defs, name.String())
 		if err != nil {
-			return nil, err
+			return nil, locateStep(location, "handlers", rawHandler, err)
 		}
 		if handler.HumanTask != nil {
 			return nil, fmt.Errorf("action human.task cannot be used in handler_on.%s", handlerFieldName(name))
@@ -4473,7 +4539,7 @@ func buildStepsFromArray(
 		for _, item := range group {
 			st, err := buildStepFromRaw(buildCtx, i, item, names, defs)
 			if err != nil {
-				return nil, err
+				return nil, locateStep(stepLocation(item, i), "steps", item, err)
 			}
 			if err := validateBuiltStepForDAG(result, st); err != nil {
 				return nil, err
@@ -4541,12 +4607,13 @@ func buildStepsFromMap(
 	var steps []ir.Step
 	for name, st := range stepsMap {
 		rawStep, _ := entries[name].(map[string]any)
+		location := builtStepLocation(rawStep, 0, name)
 		if err := validateHarnessPromptCommand(buildCtx, rawStep); err != nil {
-			return nil, err
+			return nil, locateStep(location, "steps", rawStep, err)
 		}
 		builtStep, err := buildStepFromSpec(buildCtx, 0, &st, rawStep, names, defs, name)
 		if err != nil {
-			return nil, err
+			return nil, locateStep(location, "steps", rawStep, err)
 		}
 		if err := validateBuiltStepForDAG(result, builtStep); err != nil {
 			return nil, err
@@ -4639,7 +4706,7 @@ func transformRouterSteps(steps []ir.Step) error {
 			for j, ref := range route.Targets {
 				target, ok := stepIndex[ref]
 				if !ok {
-					return ir.NewValidationError("routes", ref,
+					return unknownStepRef("routes", ref, steps, func(name string) bool { return name != routerName },
 						fmt.Errorf("router %q references non-existent step %q", routerName, ref))
 				}
 				route.Targets[j] = target.Name

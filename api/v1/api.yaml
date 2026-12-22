@@ -16558,7 +16558,7 @@ paths:
           $ref: "#/components/responses/ConnectionError"
     post:
       summary: "Create a connection"
-      description: "Creates a connection in pending status, without tokens, for the authorization code grant. A client_credentials connection fetches its token at once: it is connected when the fetch succeeds, and otherwise pending with the provider's error as its reason. A model connection, with provider model, is connected at once with its key, or with no key for the none grant, and calls no provider. The workspace must exist. Needs manager or above in the workspace, and admin to allow token export or to use client_credentials. A body over 1 MiB is refused with 413."
+      description: "Creates a connection in pending status, without tokens, for the authorization code grant. A client_credentials connection fetches its token at once: it is connected when the fetch succeeds, and otherwise pending with the provider's error as its reason. A model connection, with provider model, is connected at once with its key, or with no key for the none grant, and calls no provider. An identity connection, with provider aws, gcp, azure, vault, or oidc, is connected at once and calls no provider either. The workspace must exist. Needs manager or above in the workspace, and admin to allow token export or to use client_credentials. A body over 1 MiB is refused with 413."
       operationId: "createConnection"
       tags:
         - "connections"
@@ -16606,7 +16606,7 @@ paths:
           $ref: "#/components/responses/ConnectionError"
     patch:
       summary: "Change a connection's metadata"
-      description: "Changes the fields given and leaves the tokens as they are, so a service added later shows its missing scopes until a reconnect. New scopes of a client_credentials connection instead replace its token with one fetched for them; when that fetch fails, the change still succeeds, no token is left, and the next token request fetches again. The name, workspace, app, and resource never change. A model connection takes only protocols, modelsUrl, allowedModels, and key: a key rotates the stored one, and the key, base URLs, auth forms, and models URL change together. Needs manager or above in the workspace, and admin to change token export or to set the scopes or bound hosts of a client_credentials connection. A body over 1 MiB is refused with 413."
+      description: "Changes the fields given and leaves the tokens as they are, so a service added later shows its missing scopes until a reconnect. New scopes of a client_credentials connection instead replace its token with one fetched for them; when that fetch fails, the change still succeeds, no token is left, and the next token request fetches again. The name, workspace, app, and resource never change. A model connection takes only protocols, modelsUrl, allowedModels, and key: a key rotates the stored one, and the key, base URLs, auth forms, and models URL change together. An identity connection takes only identity. Needs manager or above in the workspace, and admin to change token export or to set the scopes or bound hosts of a client_credentials connection. A body over 1 MiB is refused with 413."
       operationId: "updateConnection"
       tags:
         - "connections"
@@ -28487,13 +28487,18 @@ components:
 
     ConnectionProviderName:
       type: string
-      description: "github is a GitHub account that Dagu Cloud holds; git sync adds it to a namespace."
+      description: "github is a GitHub account that Dagu Cloud holds; git sync adds it to a namespace. aws, gcp, azure, vault, and oidc are the providers of identity connections."
       enum:
         - google
         - oauth2
         - mcp
         - model
         - github
+        - aws
+        - gcp
+        - azure
+        - vault
+        - oidc
 
     OAuthClientType:
       type: string
@@ -28838,14 +28843,14 @@ components:
           $ref: "#/components/schemas/ConnectionProviderName"
         app:
           type: string
-          description: "The ID of the OAuth app, or of the shared key of a model connection. Empty for a model connection with its own key or none, and for a static mcp connection."
+          description: "The ID of the OAuth app, or of the shared key of a model connection. Empty for a model connection with its own key or none, for a static mcp connection, and for an identity connection."
         sharedKey:
           type: string
           description: "model only: the name of the shared key the connection uses. Such a connection holds no key; it takes its preset, protocols, and models URL from the key, and shows the key's keySet, keyUpdatedAt, and, while the key is invalid, the status needs_reconnect."
         grant:
           type: string
           x-go-type-skip-optional-pointer: true
-          description: "api_key and none are the grants of a model connection: its own key, or no key for a local model. static is an mcp connection with a fixed token or headers. Absent for a github connection, whose grant Dagu Cloud holds."
+          description: "api_key and none are the grants of a model connection: its own key, or no key for a local model. static is an mcp connection with a fixed token or headers. workload_identity is an identity connection. Absent for a github connection, whose grant Dagu Cloud holds."
           enum:
             - authorization_code
             - device_code
@@ -28853,6 +28858,9 @@ components:
             - api_key
             - none
             - static
+            - workload_identity
+        identity:
+          $ref: "#/components/schemas/ConnectionIdentity"
         host:
           type: string
           description: "static mcp only: the host of the MCP server's URL, with its port when not 443. The rest of the URL can hold a secret, so no response shows it."
@@ -28909,7 +28917,7 @@ components:
           type: boolean
         status:
           type: string
-          description: "broken when the connection's token state is missing or cannot be decoded or decrypted. Remove the connection and add it again."
+          description: "broken when the connection's token state is missing or cannot be decoded or decrypted. Remove the connection and add it again. An identity connection has no token state and is always connected."
           enum:
             - pending
             - connected
@@ -28941,6 +28949,76 @@ components:
         updatedAt:
           type: string
           format: date-time
+
+    ConnectionIdentity:
+      type: object
+      additionalProperties: false
+      description: "aws, gcp, azure, vault, and oidc only: the target that accepts this server's tokens. The provider's fields in GET /connection-providers name the settings it takes. Values are literal and none is a secret. A setting other than scope that is an empty string counts as absent."
+      properties:
+        roleArn:
+          type: string
+          description: "aws: the ARN of the IAM role to assume."
+        region:
+          type: string
+          description: "aws: the region that tools work in."
+        poolProvider:
+          type: string
+          description: "gcp: the resource name of the workload identity pool's provider, with the number of its project."
+        serviceAccount:
+          type: string
+          description: "gcp: the email of the service account to impersonate. Absent, the pool's principal is used."
+        project:
+          type: string
+          description: "gcp: the ID of the project that tools work in."
+        tenantId:
+          type: string
+          description: "azure: the ID or a domain name of the Microsoft Entra ID tenant."
+        clientId:
+          type: string
+          description: "azure: the client ID of the app registration or managed identity, a UUID."
+        authorityHost:
+          type: string
+          description: "azure: the HTTPS URL of a national cloud's sign-in endpoint, without a user name, query, or fragment."
+        address:
+          type: string
+          description: "vault: the HTTPS URL of the Vault server, without a user name, query, or fragment."
+        role:
+          type: string
+          description: "vault: the role of the JWT auth method."
+        mount:
+          type: string
+          description: "vault: the path of the JWT auth method, with no . or .. segment. Absent, it is jwt."
+        vaultNamespace:
+          type: string
+          description: "vault: the Vault namespace of the auth method."
+        caCert:
+          type: string
+          description: "vault: the path of the CA certificate file, on the host of the step, that signed the server's certificate."
+        scope:
+          type: string
+          description: "How much of this server the subject of a token names. Absent, it is the provider's default: namespace for azure, else dag."
+          enum:
+            - dag
+            - namespace
+            - server
+        audience:
+          type: string
+          description: "The audience of a token. Absent, it is the provider's default. Required for vault and oidc, which have none."
+
+    ConnectionIdentityField:
+      type: object
+      required:
+        - name
+        - required
+      properties:
+        name:
+          type: string
+          description: "The setting's key in identity."
+        required:
+          type: boolean
+        default:
+          type: string
+          description: "The value in force when the setting is absent, with another setting in it as its name in angle brackets, such as <poolProvider>."
 
     ConnectionCatalogSummary:
       type: object
@@ -29172,10 +29250,17 @@ components:
           description: "Up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit."
         provider:
           type: string
-          description: "model, which makes a model connection with no app, or mcp, only with the grant static. Other connections take the provider of their app."
+          description: "model, which makes a model connection with no app, mcp, only with the grant static, or aws, gcp, azure, vault, or oidc, which makes an identity connection of identity, with no app. Other connections take the provider of their app."
           enum:
             - model
             - mcp
+            - aws
+            - gcp
+            - azure
+            - vault
+            - oidc
+        identity:
+          $ref: "#/components/schemas/ConnectionIdentity"
         preset:
           type: string
           description: "model only, and required: a preset ID, such as anthropic or ollama, or custom. It never changes."
@@ -29219,7 +29304,7 @@ components:
             - dcr
         grant:
           type: string
-          description: "Defaults to authorization_code, or api_key for a model connection. device_code, for an oauth2 app with a public client and a device authorization URL, signs in with a code entered on another device. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin. none, for a model connection on a local-model preset, holds no key. static makes an mcp connection with resource and a fixed token, headers, or neither, and no app; the create lists its tools at once, which sets connected, or pending with the error."
+          description: "Defaults to authorization_code, api_key for a model connection, or workload_identity, the one grant of an identity connection. device_code, for an oauth2 app with a public client and a device authorization URL, signs in with a code entered on another device. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin. none, for a model connection on a local-model preset, holds no key. static makes an mcp connection with resource and a fixed token, headers, or neither, and no app; the create lists its tools at once, which sets connected, or pending with the error."
           enum:
             - authorization_code
             - device_code
@@ -29227,11 +29312,12 @@ components:
             - api_key
             - none
             - static
+            - workload_identity
         services:
           type: array
           x-go-type-skip-optional-pointer: true
           x-omitempty: false
-          description: "Presets of the provider. An oauth2 connection has none, and names its scopes and bound hosts instead. An mcp or model connection has none."
+          description: "Presets of the provider. An oauth2 connection has none, and names its scopes and bound hosts instead. An mcp, model, or identity connection has none."
           items:
             $ref: "#/components/schemas/ConnectionServiceRequest"
         scopes:
@@ -29297,6 +29383,10 @@ components:
       type: object
       additionalProperties: false
       properties:
+        identity:
+          description: "Identity connections only: the full settings from now on; a setting left out is removed."
+          allOf:
+            - $ref: "#/components/schemas/ConnectionIdentity"
         protocols:
           type: object
           description: "model only: the full set of protocols the connection serves from now on; a protocol left out is removed. Omitted, the stored protocols stay. An entry without baseUrl or auth takes the preset's default, not the stored value, so an auth-only change of a protocol with a custom base URL repeats that URL. An empty map resets the connection to every protocol of the preset, with the preset's defaults. A new or changed base URL of a connection that holds a key needs key in the same request."
@@ -29441,6 +29531,11 @@ components:
           description: "model only: the presets a create request's preset takes, in the order a client offers them, custom last."
           items:
             $ref: "#/components/schemas/ModelPreset"
+        identityFields:
+          type: array
+          description: "aws, gcp, azure, vault, and oidc only: the settings that identity takes, in the order a client asks for them. None is a secret."
+          items:
+            $ref: "#/components/schemas/ConnectionIdentityField"
 
     ModelPreset:
       type: object

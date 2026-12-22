@@ -23,6 +23,7 @@ import (
 	daguapi "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/schema"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
@@ -433,6 +434,79 @@ steps:
 	})
 	require.False(t, result.IsError)
 	require.NotContains(t, structuredMap(t, result), "warnings")
+}
+
+// A client that shows only the text of a result must see the warnings too.
+func TestChangeToolReturnsWarnings(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dagStore := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
+	cfg := &config.Config{}
+	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: true}
+	api := frontendapi.New(dagStore, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil)
+	session := connectTestClient(t, ctx, NewServer(api))
+
+	// ${env.UNSET} can have a value in a run, so it is no warning.
+	const dagSpec = `max_active_runs: 3
+steps:
+  - id: fetch
+    command: echo ${env.UNSET}
+  - id: report
+    run: echo ${steps.fetched.outputs.total}
+`
+	const (
+		dagWarning       = "max_active_runs=3 is deprecated for local queues and will be ignored. Use a global queue with 'queue:' field for concurrency control."
+		syntaxWarning    = `Step "fetch": command is deprecated. Use run.`
+		referenceWarning = "${steps.fetched.outputs.total} was left unchanged because the referenced step id does not exist when steps[1].run was evaluated."
+	)
+	for _, mode := range []string{changeModePreview, changeModeApply} {
+		result := callTool(t, ctx, session, toolChange, changeInput{Mode: mode, Name: "warned", Spec: dagSpec})
+		require.False(t, result.IsError)
+		output := structuredMap(t, result)
+		require.Equal(t, true, output["valid"])
+		require.Equal(t, mode == changeModeApply, output["applied"])
+		warnings, ok := output["warnings"].([]any)
+		require.True(t, ok)
+		require.ElementsMatch(t, []any{
+			map[string]any{"code": "warning", "message": dagWarning},
+			map[string]any{"code": "deprecated_syntax", "message": syntaxWarning},
+			map[string]any{"code": "unknown_step_id", "message": referenceWarning},
+		}, warnings)
+
+		text, ok := result.Content[0].(*mcpsdk.TextContent)
+		require.True(t, ok)
+		for _, warning := range []string{dagWarning, syntaxWarning, referenceWarning} {
+			require.Contains(t, text.Text, "\n- "+warning)
+		}
+	}
+}
+
+// The authoring reference is where a client learns which actions exist, so a
+// new builtin action needs a line in it.
+func TestAuthoringReferenceListsActions(t *testing.T) {
+	t.Parallel()
+
+	var dagSchema struct {
+		Definitions struct {
+			ActionName struct {
+				AnyOf []struct {
+					Enum []string `json:"enum"`
+				} `json:"anyOf"`
+			} `json:"actionName"`
+		} `json:"definitions"`
+	}
+	require.NoError(t, json.Unmarshal(schema.DAGSchemaJSON, &dagSchema))
+	require.NotEmpty(t, dagSchema.Definitions.ActionName.AnyOf)
+	actions := dagSchema.Definitions.ActionName.AnyOf[0].Enum
+	require.NotEmpty(t, actions)
+
+	authoring, ok := referenceByTopic("authoring")
+	require.True(t, ok)
+	missing := slices.DeleteFunc(slices.Clone(actions), func(action string) bool {
+		return strings.Contains(authoring.text, "\n- "+action+": ")
+	})
+	require.Empty(t, missing)
 }
 
 func TestRetryRequiresStepNameForIncludeDownstream(t *testing.T) {
