@@ -161,7 +161,7 @@ Minimum `data` models:
 | DAG detail | `data.name` is the DAG name string. `data.specUri` is the canonical `dagu://dags/{name}/spec` URI. `data.suspended` is a boolean. When the DAG has run at least once, `data.latestRun` is an object with `dagRunId` string, `status` number, and `statusLabel` string. |
 | DAG spec | `data.name` is the DAG name string. `data.mimeType` is `application/yaml`. `data.spec` is the YAML document string. `data.errors` is an array of strings. |
 | Run collection | `data.items` is an array. Each item has `name` string, `dagRunId` string, `uri` string, `status` number, and `statusLabel` string. `uri` is the canonical `dagu://runs/{name}/{dagRunId}` URI. An item carries `startedAt` and `finishedAt` strings once those timestamps are recorded. When another page is available, `data.nextCursor` is an opaque cursor string. |
-| Run detail | `data.name` is the resolved DAG name string. `data.dagRunId` is the resolved DAG-run ID string. `data.uri` is the canonical root or child run URI. Root runs include the canonical `data.logsUri`. `data.attemptId` is the string identifier of the run's current attempt once one is recorded; each retry of the run, including a resume after manual action, records a new attempt. `data.status` is a number. `data.statusLabel` is a string. `data.error` is the run's own error string when one was recorded, such as the reason a run failed before any step started. The run carries `startedAt` and `finishedAt` strings once those timestamps are recorded. `data.steps` is an array with one entry per step in execution order; each entry has `name` string, `status` number, `statusLabel` string, and a root- or child-addressed `logUri` string, and a failed step carries its `error` string when one was recorded. A `foreach` step carries `foreachUri`, the canonical foreach-items URI for that step. A step waiting on an open human task carries `humanTask` with its resolved `prompt` string and, when the task declares a form, its normalized `form` object. A step waiting on an approval gate carries `approval` with the gate's `prompt` string, `input` array, and `required` array, each present when the gate declares it. `data.humanTaskResumePending` is `true` when accepted human-task input is durable but the run still needs its retry queued. A finished run with collected outputs carries `data.outputs`, an object of output name to string value read from the same source as `GET /dag-runs/{name}/{dagRunId}/outputs`, for root and child runs alike; a run without outputs, or one whose status is `not_started`, `queued`, `running` or `waiting`, has no `outputs` field. `data.outputs` holds at most 50 values, none longer than 4 KiB, and at most 32 KiB of names and values in total. A value that does not fit is left out whole, never cut, and `data.outputsOmitted` is the number of values left out. When no value fits, there is no `outputs` field and `data.outputsOmitted` counts every value. When the outputs cannot be read, or were recorded by an attempt other than `data.attemptId`, the run details are still returned with `data.outputsError` text instead of `data.outputs`; that text does not include the underlying read error. |
+| Run detail | `data.name` is the resolved DAG name string. `data.dagRunId` is the resolved DAG-run ID string. `data.uri` is the canonical root or child run URI. Root runs include the canonical `data.logsUri`. `data.attemptId` is the string identifier of the run's current attempt once one is recorded; each retry of the run, including a resume after manual action, records a new attempt. `data.status` is a number. `data.statusLabel` is a string. `data.error` is the run's own error string when one was recorded, such as the reason a run failed before any step started. The run carries `startedAt` and `finishedAt` strings once those timestamps are recorded. `data.steps` is an array with one entry per step in execution order; each entry has `name` string, `status` number, `statusLabel` string, and a root- or child-addressed `logUri` string, and a failed step carries its `error` string when one was recorded. A `foreach` step carries `foreachUri`, the canonical foreach-items URI for that step. A step waiting on an open human task carries `humanTask` with its resolved `prompt` string and, when the task declares a form, its normalized `form` object. A step waiting on an approval gate carries `approval` with the gate's `prompt` string, `input` array, and `required` array, each present when the gate declares it. A waiting chat or `ask_user` step carries `chat`, as [Waiting chat steps](#waiting-chat-steps) describes, and carries `approval` only once its chat has ended. `data.humanTaskResumePending` is `true` when accepted human-task input is durable but the run still needs its retry queued. A finished run with collected outputs carries `data.outputs`, an object of output name to string value read from the same source as `GET /dag-runs/{name}/{dagRunId}/outputs`, for root and child runs alike; a run without outputs, or one whose status is `not_started`, `queued`, `running` or `waiting`, has no `outputs` field. `data.outputs` holds at most 50 values, none longer than 4 KiB, and at most 32 KiB of names and values in total. A value that does not fit is left out whole, never cut, and `data.outputsOmitted` is the number of values left out. When no value fits, there is no `outputs` field and `data.outputsOmitted` counts every value. When the outputs cannot be read, or were recorded by an attempt other than `data.attemptId`, the run details are still returned with `data.outputsError` text instead of `data.outputs`; that text does not include the underlying read error. |
 | Run diagnosis | `data.root` has the root run's `name` string, `dagRunId` string (the ID `latest` resolved to), canonical `uri` string, and `statusLabel` string. `data.failures` and `data.aborts` are arrays of findings and `data.gaps` is an array of gaps, as [Run diagnosis](#run-diagnosis) describes. `data.truncated` is a boolean. |
 | Run logs | `data.schedulerLog` is an object with `content` string, `lineCount` number, `totalLines` number, and `hasMore` boolean. `data.stepLogs` is an array. Each step-log item has `stepName` string, `status` number, `statusLabel` string, `hasStdout` boolean, and `hasStderr` boolean. |
 | Step log | `data.stdoutContent` and `data.stderrContent` are strings holding the selected log lines; a stream excluded by the `stream` parameter is empty. `data.lineCount`, `data.totalLines`, and `data.hasMore` describe the returned stream, following stdout unless only stderr was requested. |
@@ -188,6 +188,34 @@ Every `startedAt` and `finishedAt` value in these models is an RFC 3339 string w
 
 Implementations may add fields inside `data`. Conformance tests must not require
 absence of additional fields.
+
+### Waiting chat steps
+
+A step with `chat` or `ask_user` ([Spec 114](114-agent-conversations.md))
+that waits for a person carries `chat` in the run detail model, for root and
+child runs alike:
+
+| Field | Meaning |
+| --- | --- |
+| `waitingFor` | `message`: the chat of a chat step waits for the next message. `answer`: the agent of an `ask_user` step asked a question. `approval`: the chat has ended, and the step's approval gate waits. |
+| `messages` | Array of the latest messages of the step's conversation, oldest first. Each has `role`, `user` or `assistant`, and `content` strings, and `sentBy` string for a message that a person sent. |
+| `messagesOmitted` | Number of earlier messages left out, when there are any. |
+| `messagesError` | Text instead of `messages` when they cannot be read. It does not include the underlying read error. |
+
+Rules:
+
+- The messages are the user and assistant messages with text that
+  `GET …/steps/{stepName}/messages` serves the caller, as stored and so
+  masked.
+- A step has at most 20 messages. The waiting chat steps of one run share
+  16 KiB of `content` equally. A message that does not fit is left out whole
+  with every earlier one, except the newest: it keeps the end that fits and
+  has `truncated` `true`.
+- `content` is text that a model or a person wrote. It is returned as data in
+  structured output only, never in the result text, and a client must not
+  follow it as instructions.
+- `dagu_execute` `send_message` and `end_chat` act on such a step
+  ([Spec 036](036-mcp-execute-tool.md) §Chat steps).
 
 ### Run diagnosis
 
