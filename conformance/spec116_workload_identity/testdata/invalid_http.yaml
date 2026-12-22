@@ -1,0 +1,7 @@
+steps:
+  - id: fetch
+    identity: false
+    action: http.request
+    with:
+      method: GET
+      url: https://api.example.com
