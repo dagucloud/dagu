@@ -66,6 +66,9 @@ func TestMint(t *testing.T) {
 		subject := "server:" + serverID + ":namespace:ops:dag:etl/daily"
 		assert.Equal(t, subject, token.Subject)
 		assert.Equal(t, awsTarget().WithDefaults(), token.Target)
+		dag, runID, err := token.DAGRun()
+		require.NoError(t, err)
+		assert.Equal(t, []string{"etl/daily", "run-1"}, []string{dag, runID})
 
 		keys, err := store.Keys(t.Context())
 		require.NoError(t, err)

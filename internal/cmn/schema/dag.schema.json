@@ -1749,7 +1749,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Provider-specific configuration options. Values must be strings to support serialization."
+          "description": "Provider-specific configuration options. Values must be strings to support serialization. For aws, gcp, azure, and vault, identity names the identity connection that reads the secret, or is none for the credentials of the Dagu process. Without it, the DAG's identity of the same provider reads the secret."
         }
       },
       "description": "Reference to an external secret that Dagu resolves at runtime. The resolved value is injected as an environment variable and masked in logs/output."
