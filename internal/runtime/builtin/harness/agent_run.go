@@ -614,7 +614,12 @@ func (a *agentHarness) execute(ctx context.Context, at *agentAttempt) (exitCode 
 func (a *agentHarness) outcome(ctx context.Context, at *agentAttempt, exitCode int, waitErr error) (agentcli.Transcript, error) {
 	transcript, err := a.parseStream(at.spool, exitCode)
 	if err != nil {
-		return transcript, a.endAttempt(at.stepLog, executor.NewAgentError(ir.AgentKindError, 1, reasonStdout, err))
+		failure := a.endAttempt(at.stepLog, executor.NewAgentError(ir.AgentKindError, 1, reasonStdout, err))
+		if exitCode == 0 {
+			// The CLI ended its task, which a new attempt would repeat.
+			return transcript, noFallbackError{failure}
+		}
+		return transcript, failure
 	}
 	at.reply = transcript.Text
 	if usage := at.command.Usage; usage != nil {

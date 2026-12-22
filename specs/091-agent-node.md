@@ -330,7 +330,7 @@ did, such as the files that it wrote and the DAG runs of its tool calls, remains
 No entry runs after a stop or a timeout of the step, after another failure of an ACP agent that
 starts no fallback provider in [Spec 067](067-harness.md#session-continuation), or after an attempt
 whose agent ended its task with success, since a new attempt would repeat the task. A result that
-the step cannot check, type, save or write, such as a reply that does not match `output_schema`,
+the step cannot read, check, type, save or write, such as a reply that does not match `output_schema`,
 fails the step there.
 
 An attempt of a text or ACP agent publishes no `tool_calls`, so a later step can refer to the
@@ -600,20 +600,21 @@ A step with `output_schema` has a closed schema. Dagu checks these rules at load
 value only from the channel of the CLI for a structured result. Dagu then never reads JSON from the
 free text of the agent. The section of each provider names the channel.
 
-**Typed reply.** Any other provider, a driven provider with no schema input, a text agent or an
-ACP agent, gets the typed reply of [Spec 067](067-harness.md#typed-reply) on its final text: the
-prompt of the attempt ends with a `## Reply Format` section that holds the schema, before the
-stdin. A final text that is not one JSON value that matches the schema gets one correction: Dagu
-runs the provider of the attempt once more with a prompt that holds the rejected reply, the
-reason and the schema, and not the prompt or the stdin of the step. The correction only reformats
-the reply: it gets no built-in tool, no tool of the bridge, no `mcp_servers`, no skill and no
-system text, and it runs with the `args` of the attempt. A line in the stderr of the step says why
-the reply was rejected. When the correction fails or gives no match, the value is the JSON of the
-first reply, or its text, and the check below fails it with its reason. A reply above 1 MiB is not
-read as JSON, and an empty reply, one above 64 KiB or one that holds a secret value of the run gets
-no correction. A text agent whose `args` or prefix arguments hold an option that makes its CLI
-write JSON of its own form, as [Spec 067](067-harness.md#typed-reply) defines it, gets neither the
-section nor a correction, and the value is its final text as it is.
+**Typed reply.** Any other provider, a driven provider with no schema input, a text agent or an ACP
+agent, gets the typed reply of [Spec 067](067-harness.md#typed-reply) on its final text: the prompt
+of the attempt ends with a `## Reply Format` section that holds the schema, before the stdin. A
+final text that is not one JSON value that matches the schema gets one correction: Dagu runs the
+provider of the attempt once more with a prompt that holds the rejected reply, the reason and the
+schema, and not the prompt or the stdin of the step. The correction only reformats the reply: it
+gets no built-in tool, no tool of the bridge, no `mcp_servers` and no system text, Dagu gives it no
+skill, and it runs with the `args` of the attempt. A text or ACP agent runs it in the working
+directory of the step, where the skill copies of the attempt remain. A line in the stderr of the
+step says why the reply was rejected. When the correction fails or gives no match, the value is the
+JSON of the first reply, or its text, and the check below fails it with its reason. A reply above 1
+MiB is not read as JSON, and an empty reply, one above 64 KiB or one that holds a secret value of
+the run gets no correction. A text agent whose `args` or prefix arguments hold an option that makes
+its CLI write JSON of its own form, as [Spec 067](067-harness.md#typed-reply) defines it, gets
+neither the section nor a correction, and the value is its final text as it is.
 
 **Validation.** Dagu validates the value against the schema itself. An unknown field or a duplicate
 field is an error. The error names the key, the expected type and the value, cut at 80 bytes. Dagu checks

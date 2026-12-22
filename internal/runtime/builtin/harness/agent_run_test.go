@@ -754,6 +754,15 @@ func TestAgentRunFallback(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "--entry\nReview the notes.\n\nthe diff\n", stdout)
 	assert.Contains(t, stderr, "agent: attempt 1/2 with broken failed; trying fallback 2/2 with echoer\n")
+
+	// A CLI that exits with 0 ended its task, so a reply above the 64 MiB
+	// that Dagu reads starts no entry.
+	step = agentRunStepOf("flood", ir.AgentRun{Prompt: "Review the notes.", Fallback: []ir.AgentRunFallback{{Provider: "echoer"}}})
+	_, stderr, err = textAgentRun(t, step, map[string]string{"flood": "cat >/dev/null; head -c 67108865 /dev/zero", "echoer": echoArgs})
+	agentErr, ok := executor.AsAgentError(err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, reasonStdout, agentErr.Reason)
+	assert.NotContains(t, stderr, "trying fallback")
 }
 
 // typist records each prompt that it gets in the folder $1, and replies as
