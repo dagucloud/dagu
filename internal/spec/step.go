@@ -2872,7 +2872,7 @@ func parseForeachSteps(ctx stepBuildContext, value any, defs *defaults) ([]ir.St
 			parent, body := within(ctx.location)("foreach"), stepLocation(stepMap, idx)
 			return nil, mapErrors(err, func(e error) error {
 				location := parent
-				if !isLocated(e) {
+				if !strings.Contains(e.Error(), body) {
 					location += ": " + body
 				}
 				return atLocation(location, "foreach.steps", nil, e)

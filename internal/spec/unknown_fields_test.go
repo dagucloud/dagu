@@ -193,6 +193,11 @@ func TestMistypedNameErrors(t *testing.T) {
 			want: `Step "a": field 'parallel': parallel currently requires action: dag.run or dag.enqueue`,
 		},
 		{
+			name: "ToolEntryKey",
+			yaml: "steps:\n  - id: a\n    action: chat.completion\n    with: {provider: anthropic, model: m, prompt: hi, dags: [{nme: child}]}\n",
+			want: `Step "a": llm.dags[0]: unknown field "nme". Did you mean "name"?`,
+		},
+		{
 			name: "UnsupportedWithKey",
 			yaml: "steps:\n  - id: a\n    action: dag.run\n    with: {dag: child, parms: {token: s3cr3t}}\n",
 			want: `Step "a": dag.run does not support with.parms. Did you mean "params"?`,

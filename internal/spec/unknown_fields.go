@@ -198,12 +198,12 @@ func atLocation(location, field string, value any, err error) error {
 }
 
 // locateStep returns err with location, which names a step or handler, in
-// front of each of its errors that names no step yet. field is the field that
-// holds the step, and value finds the step in it: the step as written, its
-// name, or nil for none.
+// front of each of its errors that does not name it yet. field is the field
+// that holds the step, and value finds the step in it: the step as written,
+// its name, or nil for none.
 func locateStep(location, field string, value any, err error) error {
 	return mapErrors(err, func(e error) error {
-		if isLocated(e) {
+		if strings.Contains(e.Error(), location) {
 			return e
 		}
 		return atLocation(location, field, value, e)
