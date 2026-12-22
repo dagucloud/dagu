@@ -86,6 +86,11 @@ func (r *DAGRunRepository) CreateAttempt(
 	if !options.RootDAGRun.Zero() && options.RootDAGRun.ID == "" {
 		return nil, dagrun.ErrDAGRunIDEmpty
 	}
+	release, err := r.lockNewRoot(ctx, dag, options)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	store, ephemeral, err := r.createStore(ctx, dag, dagRunID, options)
 	if err != nil {
 		return nil, err
