@@ -68,7 +68,7 @@ var contractCases = []contractCase{
 		// apart.
 		name: "stdin",
 		with: []string{"stdin: contract-stdin-text"},
-		check: func(t *testing.T, p *project, _ *agentcli.CLI, _ string) {
+		check: func(_ *testing.T, p *project, _ *agentcli.CLI, _ string) {
 			p.dagu.ExpectTextFileContent("review.out", "contract answer\n")
 		},
 	},
