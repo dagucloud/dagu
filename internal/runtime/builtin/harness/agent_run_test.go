@@ -767,12 +767,15 @@ func TestAgentRunFallback(t *testing.T) {
 
 // typist records each prompt that it gets in the folder $1, and replies as
 // $2 says: in JSON to a correction for correct, in JSON at once for json,
-// with nothing for empty, and in prose otherwise.
+// with nothing for empty, and in prose otherwise. The script is an argument
+// of the CLI, which holds no secret of the run, so it spells its prose
+// reply, which the secret case of TestAgentRunTypedReply takes as a secret,
+// in two parts.
 const typist = `n=$(ls "$1" | wc -l | tr -d ' '); cat > "$1/prompt.$n"
 case "$2:$(cat "$1/prompt.$n")" in
   correct:*"was rejected"*|json:*) echo '{"verdict":"accept"}' ;;
   empty:*) ;;
-  *) echo 'The verdict is accept.' ;;
+  *) echo "The verdict $(printf is) accept." ;;
 esac`
 
 // A provider with no schema input gets the schema at the end of its prompt,
