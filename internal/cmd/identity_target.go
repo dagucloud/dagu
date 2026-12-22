@@ -83,7 +83,7 @@ var identityProviderTitles = map[ir.IdentityProvider]string{
 	ir.IdentityProviderGCP:   "Google Cloud",
 	ir.IdentityProviderAzure: "Azure",
 	ir.IdentityProviderVault: "HashiCorp Vault",
-	ir.IdentityProviderOIDC:  "any other OpenID Connect relying party",
+	ir.IdentityProviderOIDC:  "any other relying party",
 }
 
 var identityScopeFlag = commandLineFlag{
