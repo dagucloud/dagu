@@ -29,13 +29,13 @@ trades the token for its own short-lived credentials. Minting is local:
 no token needs Dagu Cloud.
 
 A step asks for an identity with the key `identity`, which names a
-connection of a new provider: `aws`, `gcp`, `vault`, or `oidc`. Dagu
-writes the token to a file and sets the variables that the cloud's own
-CLIs and SDKs read, so tools work unchanged.
+connection of a new provider: `aws`, `gcp`, `azure`, `vault`, or `oidc`.
+Dagu writes the token to a file and sets the variables that the cloud's
+own CLIs and SDKs read, so tools work unchanged.
 
 ```text
  server or coordinator (data dir)          step process            cloud
-   signing key (ES256), server ID            |                       |
+   signing key (RS256), server ID            |                       |
    |                                         |                       |
    |-- step starts: sign JWT --------------->| token file, env vars  |
    |   iss, sub = server:..:dag:..,          |-- AssumeRoleWith ---->| checks iss, aud,
@@ -71,8 +71,9 @@ CLIs and SDKs read, so tools work unchanged.
 1. A step gets cloud credentials without any long-lived cloud secret on
    the server or its workers.
 2. A trust policy can allow one server, one namespace, or one DAG.
-3. The AWS CLI and SDKs, `gcloud`, `bq`, Google's client libraries, and
-   the Vault CLI work in the step without Dagu-specific code.
+3. The AWS CLI and SDKs, `gcloud`, `bq`, Google's and Azure's client
+   libraries, and the Vault CLI work in the step without Dagu-specific
+   code.
 4. Minting needs no network call. A server without Dagu Cloud, or without
    internet access, can use Google Cloud and Vault.
 5. Cloud audit logs name the server, the DAG, and, on AWS, the run.
@@ -82,8 +83,6 @@ CLIs and SDKs read, so tools work unchanged.
 
 - **Inbound workload identity.** Another system's OIDC token accepted by
   Dagu's API stays a non-goal, as in [RFC 036](036-service-accounts.md).
-- **Azure.** Its federated credentials accept an external OIDC issuer and
-  can follow as another provider.
 - **Steps that run elsewhere.** `ssh` steps, `kubernetes.run`, and remote
   nodes run their command on another host, where Dagu writes no file. They
   refuse `identity`.
@@ -115,9 +114,10 @@ Not promised:
 
 ### Signing key
 
-- On first use, Dagu generates an ECDSA P-256 key and signs with ES256.
-  AWS STS, Google STS, and Vault accept ES256. EdDSA is not used: AWS and
-  Google do not accept it.
+- On first use, Dagu generates a 2048-bit RSA key and signs with RS256.
+  Microsoft Entra ID accepts only RS256 from an outside issuer, and AWS
+  STS, Google STS, and Vault accept it too, so one algorithm serves every
+  provider. Each published key has `"use": "sig"`, which Entra requires.
 - The key set is stored in `<data_dir>/identity/`, created with mode
   `0o700`, its files `0o600`. Private keys are encrypted with
   `internal/cmn/crypto`, with the key that encrypts connection secrets
@@ -209,12 +209,14 @@ works for them even when no verifier can reach the issuer URL.
 - **Documents.** The discovery document at
   `<issuer>/.well-known/openid-configuration` names `issuer`, `jwks_uri`
   (`<issuer>/jwks.json`), `id_token_signing_alg_values_supported:
-  ["ES256"]`, `response_types_supported: ["id_token"]`,
+  ["RS256"]`, `response_types_supported: ["id_token"]`,
   `subject_types_supported: ["public"]`, and `claims_supported`.
 - **The server serves both** at `/oidc/.well-known/openid-configuration`
   and `/oidc/jwks.json` under its base path, without authentication, from
   memory. They hold the issuer, the server ID, and public keys.
 - **AWS** requires a public HTTPS issuer: IAM fetches the documents itself.
+- **Azure** requires one too: Microsoft Entra ID fetches the documents
+  itself.
 - **Google** workload identity federation accepts an uploaded JWKS
   (`--jwk-json-path`), and then never fetches.
 - **Vault** JWT auth accepts PEM public keys (`jwt_validation_pubkeys`),
@@ -258,6 +260,7 @@ declare it, and admission checks it. It holds no secret.
 | --- | --- | --- |
 | `aws` | `role_arn`, optional `region` | `sts.amazonaws.com` unless set |
 | `gcp` | `pool_provider` (a workload identity pool provider's resource name), optional `service_account` and `project` | `https://iam.googleapis.com/` + `pool_provider` unless set |
+| `azure` | `tenant_id`, `client_id` (an app registration or a user-assigned managed identity), optional `authority_host` | `api://AzureADTokenExchange` unless set |
 | `vault` | `address`, `role`, `mount` (default `jwt`), optional `vault_namespace` and `ca_cert` | Required: the role's `bound_audiences` |
 | `oidc` | None | Required |
 
@@ -271,8 +274,9 @@ declare it, and admission checks it. It holds no secret.
   provider refuse an identity connection, and `identity` refuses any other.
 - `dagu connection test <name>` mints a token with `dag_source: test` and
   trades it at the provider: STS `GetCallerIdentity` for `aws`, an STS
-  exchange for `gcp`, and a login for `vault`. It reports the provider's
-  answer, so an admin checks a trust policy before any DAG runs.
+  exchange for `gcp`, a client credentials exchange at Microsoft Entra ID
+  for `azure`, and a login for `vault`. It reports the provider's answer,
+  so an admin checks a trust policy before any DAG runs.
 - The Connections page shows the issuer, the form of `sub` in the
   connection's namespace, and a trust policy snippet for the provider.
 
@@ -360,6 +364,32 @@ the same path.
   read the first, and `gcloud` and `bq` the second.
 - `project` sets `GOOGLE_CLOUD_PROJECT` and `CLOUDSDK_CORE_PROJECT`.
 
+**`azure`**
+
+| Variable | Value |
+| --- | --- |
+| `AZURE_FEDERATED_TOKEN_FILE` | The token file |
+| `AZURE_CLIENT_ID` | `client_id` |
+| `AZURE_TENANT_ID` | `tenant_id` |
+| `AZURE_AUTHORITY_HOST` | `authority_host`, when set |
+| `AZURE_CONFIG_DIR` | A directory in the step attempt's directory |
+
+- Azure's client libraries read these variables through
+  `WorkloadIdentityCredential`, which `DefaultAzureCredential` tries.
+- The Azure CLI does not read them. A step signs in with `az login
+  --service-principal -u "$AZURE_CLIENT_ID" -t "$AZURE_TENANT_ID"
+  --federated-token "$(cat "$AZURE_FEDERATED_TOKEN_FILE")"`. The login
+  stays in `AZURE_CONFIG_DIR`, which is deleted with the attempt, never in
+  the Dagu user's `~/.azure`.
+- `AZURE_CLIENT_SECRET`, `AZURE_CLIENT_CERTIFICATE_PATH`,
+  `AZURE_USERNAME`, and `AZURE_PASSWORD` are removed from the step's
+  environment. Otherwise `DefaultAzureCredential` would use a static
+  secret first.
+- Entra ID matches `sub` exactly, without wildcards, and one app or
+  managed identity holds at most 20 federated credentials. A trust names
+  one DAG, so a namespace with many DAGs that reach Azure needs more than
+  one app or managed identity.
+
 **`vault`**
 
 - Before the command starts, Dagu logs in at
@@ -410,8 +440,9 @@ new RPC, `MintIdentityToken`.
 - The worker writes the files, sets the variables, logs in to Vault, and
   refreshes through the same RPC. The coordinator never calls a cloud.
 - A worker reports the consumers `identity.aws`, `identity.gcp`,
-  `identity.vault`, and `identity.oidc`. A DAG with an identity step is
-  dispatched only to a worker that runs its consumers, as Spec 107 rules.
+  `identity.azure`, `identity.vault`, and `identity.oidc`. A DAG with an
+  identity step is dispatched only to a worker that runs its consumers, as
+  Spec 107 rules.
 
 ### Dagu Cloud
 
@@ -441,10 +472,11 @@ GET /oidc/servers/<server-id>/jwks.json
 - **Check.** The answer returns the JWKS that Dagu Cloud serves. When it
   differs from the server's own, the server logs an error and writes an
   audit entry.
-- **Rules.** Dagu Cloud accepts only P-256 public keys, at most three. It
-  serves a server's documents while the server belongs to a workspace, and
-  answers `404` once the server is removed or its license is revoked. That
-  is also the way to cut off a lost server.
+- **Rules.** Dagu Cloud accepts only 2048-bit RSA public keys marked
+  `"use": "sig"`, at most three. It serves a server's documents while the
+  server belongs to a workspace, and answers `404` once the server is
+  removed or its license is revoked. That is also the way to cut off a
+  lost server.
 
 ### CLI and API
 
@@ -453,7 +485,7 @@ GET /oidc/servers/<server-id>/jwks.json
 | `dagu identity show` | Issuer, server ID, keys with `kid`, state, and age, and the Dagu Cloud upload state |
 | `dagu identity export --out <dir>` | Writes `.well-known/openid-configuration`, `jwks.json`, and `keys.pem` for the configured issuer |
 | `dagu identity rotate [--activate] [--now]` | [Key rotation](#key-rotation) |
-| `dagu connection add aws\|gcp\|vault\|oidc <name>` | Adds an identity connection, with `--namespace` |
+| `dagu connection add aws\|gcp\|azure\|vault\|oidc <name>` | Adds an identity connection, with `--namespace` |
 
 The REST API gains `GET /identity` for admins and accepts the new providers
 in the connections API. Only admins rotate keys.
@@ -623,7 +655,7 @@ permissions, not the expiry, bound a leak.
 
 ## Performance
 
-- **Per step attempt.** One ES256 signature, tens of microseconds, and two
+- **Per step attempt.** One RS256 signature, about a millisecond, and two
   or three small file writes. A worker makes one RPC. Nothing happens for
   steps without `identity`.
 - **While a step runs.** One signature and one file write every 10
@@ -653,15 +685,10 @@ New and opt-in. A DAG without `identity` and a server without
 - Copying a data directory copies its server ID and keys: the copy is the
   same issuer.
 
-Phases:
-
-1. **Dagu.** The key set, minting, the `oidc`, `gcp`, and `vault`
-   providers, the worker RPC, `dagu identity`, and the discovery routes.
-   Works without Dagu Cloud.
-2. **Dagu Cloud.** Key upload and the per-server discovery endpoints, and
-   `identity.issuer: cloud` in Dagu.
-3. **`aws`.** It needs a public issuer, which phase 2 gives every server.
-   A static copy works from phase 1 for those who host it.
+Everything ships in one release: the key set, minting, all five
+providers, the worker RPC, `dagu identity`, the discovery routes, and
+`identity.issuer: cloud`. Dagu Cloud's key upload and discovery endpoints
+deploy before that release, so every issuer works from its first day.
 
 The behavior goes into a new spec, which Spec 107 links for identity
 connections.
@@ -737,6 +764,8 @@ connections.
     were.
 11. The upload check logs an error when Dagu Cloud serves a key the server
     does not have.
+12. An `azure` step reads a blob with Azure's client library through a
+    Dagu Cloud issuer, with no client secret on the host.
 
 ## Alternatives considered
 
@@ -775,4 +804,3 @@ connections.
    providers take an identity connection, which would remove
    `secrets.vault.token` and ambient keys from the server.
 6. **`foreach` bodies** and containers on remote Docker hosts.
-7. **RS256** for verifiers that lack ES256.
