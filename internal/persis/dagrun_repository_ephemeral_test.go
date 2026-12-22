@@ -468,3 +468,46 @@ func TestPruneArtifactsKeepsEphemeralRuns(t *testing.T) {
 	require.DirExists(t, live)
 	require.NoDirExists(t, gone)
 }
+
+// Two repositories on the same directories, as in two processes, create one
+// run ID at once, one in each store: only one of them succeeds.
+func TestConcurrentEphemeralAndHistoryRunID(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	var repos [2]*persis.DAGRunRepository
+	for i := range repos {
+		repos[i] = testutil.NewFileDAGRunRepositoryWithEphemeral(filepath.Join(root, "history"), filepath.Join(root, "temporary"), persis.DAGRunRepositoryOptions{})
+	}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for i, repo := range repos {
+		go func() {
+			<-start
+			_, err := repo.CreateAttempt(t.Context(), &ir.DAG{Name: "same"}, time.Now(), "same-run", persis.DAGRunCreateAttemptOptions{Ephemeral: i == 0})
+			results <- err
+		}()
+	}
+	close(start)
+	first, second := <-results, <-results
+	if first != nil {
+		first, second = second, first
+	}
+	require.NoError(t, first)
+	require.ErrorIs(t, second, dagrun.ErrDAGRunAlreadyExists)
+}
+
+// unavailablePeerStore fails every lookup of a run.
+type unavailablePeerStore struct{ persis.DAGRunStore }
+
+func (unavailablePeerStore) FindAttempt(context.Context, ir.DAGRunRef) (dagrun.Attempt, error) {
+	return nil, context.DeadlineExceeded
+}
+
+// A failed lookup in the peer store fails the creation instead of counting
+// as no run.
+func TestEphemeralPeerLookupFailure(t *testing.T) {
+	t.Parallel()
+	repo := persis.NewDAGRunRepository(filedagrun.NewStore(t.TempDir()), nil, persis.DAGRunRepositoryOptions{EphemeralStore: unavailablePeerStore{}})
+	_, err := repo.CreateAttempt(t.Context(), &ir.DAG{Name: "lookup"}, time.Now(), "run", persis.DAGRunCreateAttemptOptions{})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}

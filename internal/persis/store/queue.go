@@ -40,7 +40,10 @@ var (
 type QueueStore struct {
 	col     persis.Collection
 	indices map[string]*queueReadIndexCache
-	mu      sync.Mutex
+	// indexCheckedAt holds, by name of a queue with items, when the store
+	// last found the queue's index to list exactly the queue's items.
+	indexCheckedAt map[string]time.Time
+	mu             sync.Mutex
 	// namespaces is set in a store that keeps every namespace's items, whose
 	// indexes record each item's namespace.
 	namespaces bool
@@ -49,8 +52,9 @@ type QueueStore struct {
 // NewQueueStore creates a QueueStore backed by col.
 func NewQueueStore(col persis.Collection) *QueueStore {
 	return &QueueStore{
-		col:     col,
-		indices: make(map[string]*queueReadIndexCache),
+		col:            col,
+		indices:        make(map[string]*queueReadIndexCache),
+		indexCheckedAt: make(map[string]time.Time),
 	}
 }
 

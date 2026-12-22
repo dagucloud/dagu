@@ -323,7 +323,6 @@ fn notices_of(changes: &[&Change], muted: &Notifications, profile: &str) -> Vec<
                 target: Target::Run {
                     name: run.name.clone(),
                     dag_run_id: run.dag_run_id.clone(),
-                    approval: status == WAITING,
                 },
                 actions: Action::mutes(profile, &run.name, change.workspace.as_deref()),
             }
@@ -436,7 +435,6 @@ mod tests {
             Target::Run {
                 name: "deploy".to_owned(),
                 dag_run_id: "3".to_owned(),
-                approval: true,
             }
         );
         assert!(tracker.update(&later).is_empty());

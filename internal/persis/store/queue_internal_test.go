@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -234,4 +235,54 @@ func TestQueueIndexRefusesHeldItem(t *testing.T) {
 	assert.False(t, idx.append(queue.QueuePriorityLow, high, "", ir.NewDAGRunRef("etl", "run-1")))
 	assert.False(t, idx.appendUnattributed(queue.QueuePriorityLow, low+".json"))
 	assert.Equal(t, 2, idx.total())
+}
+
+// A store's first read of a queue finds, in its place in line, an item that a
+// writer stopped before indexing.
+func TestQueueCursorFindsUnindexedItem(t *testing.T) {
+	t.Parallel()
+	col := testutil.NewMemoryBackend().Collection("queue")
+	require.NoError(t, NewQueueStore(col).Enqueue(t.Context(), "main", queue.QueuePriorityLow, ir.NewDAGRunRef("etl", "first")))
+	enqueueUnindexed(t, col, "main", queue.QueuePriorityHigh, ir.NewDAGRunRef("etl", "second"))
+
+	assert.Equal(t, []string{"second", "first"}, queuedRunIDs(t, NewQueueStore(col), "main"))
+}
+
+// A store that read a queue before a writer stopped short of indexing an item
+// finds the item once the index check interval passes, without a restart.
+func TestQueueCursorFindsUnindexedItemLater(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		col := testutil.NewMemoryBackend().Collection("queue")
+		reader := NewQueueStore(col)
+		require.NoError(t, reader.Enqueue(t.Context(), "main", queue.QueuePriorityLow, ir.NewDAGRunRef("etl", "first")))
+		require.Equal(t, []string{"first"}, queuedRunIDs(t, reader, "main"))
+		enqueueUnindexed(t, col, "main", queue.QueuePriorityHigh, ir.NewDAGRunRef("etl", "second"))
+
+		time.Sleep(queueIndexCheckInterval)
+		assert.Equal(t, []string{"second", "first"}, queuedRunIDs(t, reader, "main"))
+	})
+}
+
+// enqueueUnindexed writes the item of the run as a writer that stops before
+// indexing it leaves it: the queue's index stays as it was.
+func enqueueUnindexed(t *testing.T, col persis.Collection, name string, priority queue.QueuePriority, dagRun ir.DAGRunRef) {
+	t.Helper()
+	_, err := NewQueueStore(col).createQueueItem(t.Context(), name, priority, dagRun, "", time.Now().UTC())
+	require.NoError(t, err)
+}
+
+// queuedRunIDs returns the IDs of the runs that the store lists in the named
+// queue, in line.
+func queuedRunIDs(t *testing.T, s *QueueStore, name string) []string {
+	t.Helper()
+	page, err := s.ListCursor(t.Context(), name, "", 10)
+	require.NoError(t, err)
+	ids := make([]string, 0, len(page.Items))
+	for _, item := range page.Items {
+		ref, err := item.Data()
+		require.NoError(t, err)
+		ids = append(ids, ref.ID)
+	}
+	return ids
 }
