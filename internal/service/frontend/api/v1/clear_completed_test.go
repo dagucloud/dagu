@@ -9,10 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"sync"
 	"testing"
 	"time"
 
+	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
@@ -116,6 +118,7 @@ func TestClearCompleted(t *testing.T) {
 				require.Equal(t, 1, fresh.Nodes[0].Step.RetryPolicy.Limit)
 				require.Equal(t, st.Nodes[1].ExecutionID, fresh.Nodes[1].ExecutionID)
 				require.Equal(t, att.ID(), fresh.Nodes[1].ExecutionAttemptID)
+				require.Equal(t, !downstream && status != ir.Failed, valueOf(toNode(fresh.Nodes[2]).StaleInputs))
 				if downstream || status == ir.Failed {
 					require.Equal(t, ir.NodeNotStarted, fresh.Nodes[2].Status)
 				} else {
@@ -234,10 +237,14 @@ func TestClearInheritedInputs(t *testing.T) {
 
 type clearProcLock struct {
 	manualStepProcRepository
-	mu sync.Mutex
+	mu         sync.Mutex
+	beforeLock func()
 }
 
 func (p *clearProcLock) WithLock(_ context.Context, _ string, fn func() error) error {
+	if p.beforeLock != nil {
+		p.beforeLock()
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return fn()
@@ -281,6 +288,56 @@ func TestClearStartupRecovery(t *testing.T) {
 	}
 }
 
+func TestClearSupersededRecovery(t *testing.T) {
+	for _, action := range []string{"details", "retry", "clear"} {
+		t.Run(action, func(t *testing.T) {
+			f := completedClearSource(t, ir.Succeeded)
+			ctx, repo := t.Context(), f.api.dagRunRepository
+			st, ok, err := repo.CompareAndSwapLatestAttemptStatus(ctx, f.input.Run, f.attempt.ID(), ir.Succeeded, func(st *ir.DAGRunStatus) error {
+				st.ClearSource, st.Status, st.PID = "original", ir.NotStarted, 0
+				st.StartedAt = stringutil.FormatTime(time.Now().Add(-time.Minute))
+				return nil
+			}, persis.DAGRunCompareAndSwapOptions{})
+			require.NoError(t, err)
+			require.True(t, ok)
+			var nextID string
+			f.api.dagRunMgr = runtime.NewManager(repo, nil, f.api.config)
+			f.api.procRepository = &clearProcLock{beforeLock: func() {
+				_, err := repo.RecoverClearStartup(ctx, st, &clearProcLock{})
+				require.NoError(t, err)
+				att, err := repo.CreateAttempt(ctx, f.dag, time.Now(), f.input.Run.ID, persis.DAGRunCreateAttemptOptions{Retry: true})
+				require.NoError(t, err)
+				nextID = att.ID()
+				next := ir.InitialStatus(f.dag)
+				next.DAGRunID, next.AttemptID, next.Status = f.input.Run.ID, nextID, ir.Succeeded
+				require.NoError(t, att.Open(ctx))
+				require.NoError(t, att.Write(ctx, next))
+				require.NoError(t, att.Close(ctx))
+			}}
+			if action == "details" {
+				att, status, err := f.api.loadRootDAGRunDetailsAttemptAndStatus(ctx, f.dag.Name, f.input.Run.ID)
+				require.NoError(t, err)
+				require.Equal(t, nextID, att.ID())
+				require.Equal(t, nextID, status.AttemptID)
+			} else {
+				if action == "retry" {
+					_, err = f.api.retryDAGRun(ctx, f.dag.Name, f.input.Run.ID, retryDAGRunOptions{})
+				} else {
+					f.api.config.Server.Permissions = map[config.Permission]bool{config.PermissionRunDAGs: true}
+					_, err = f.api.ClearStep(ctx, api.ClearStepRequestObject{
+						Name: f.dag.Name, DagRunId: f.input.Run.ID, AttemptId: f.attempt.ID(),
+						Body: &api.ClearStepJSONRequestBody{StepName: "a", ExecutionId: f.input.ExecutionID},
+					})
+				}
+				var conflict *Error
+				require.ErrorAs(t, err, &conflict)
+				require.Equal(t, 409, conflict.HTTPStatus)
+			}
+			require.NotEmpty(t, nextID)
+		})
+	}
+}
+
 func TestClearRetryStatuslessTimeout(t *testing.T) {
 	f := completedClearSource(t, ir.Failed)
 	ctx, repo := t.Context(), f.api.dagRunRepository
@@ -304,6 +361,9 @@ func TestClearRetryStatuslessTimeout(t *testing.T) {
 }
 
 func TestRetryDAGRunSlowStartupAudit(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("requires a POSIX executable script")
+	}
 	sleep, err := exec.LookPath("sleep")
 	if err != nil {
 		t.Skip("requires sleep")

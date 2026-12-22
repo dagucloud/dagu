@@ -295,6 +295,11 @@ func (g *clearGraph) handle(ctx context.Context, r *Runner, p *Plan, req clearRe
 		}
 		delete(g.finished, n)
 		g.reopened[n] = true
+		// A live Clear adds work to a narrowed step retry. A fresh upstream
+		// block must settle the run even if the retry did not select this node.
+		if p.retrySelection != nil {
+			p.retrySelection[n.id] = struct{}{}
+		}
 		n.resetForClear(g.declared[n])
 	}
 	current.AttemptID = req.input.AttemptID

@@ -17,6 +17,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
+import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useClient, useQuery } from '@/hooks/api';
@@ -325,6 +326,7 @@ function NodeStatusTableRow({
   const openSubRun = useOpenSubRun();
   const client = useClient();
   const config = useConfig();
+  const canExecute = useCanExecuteForWorkspace(dagRun.workspace);
   const dagContext = useContext(DAGContext);
   const dagRunContext = useContext(DAGRunContext);
   const remoteNode = useRemoteNode();
@@ -572,7 +574,7 @@ function NodeStatusTableRow({
     <StepExecutions
       run={dagRun}
       node={node}
-      canRun={showStepActions}
+      canRun={showStepActions && canExecute}
       refresh={dagContext.refresh}
     />
   );

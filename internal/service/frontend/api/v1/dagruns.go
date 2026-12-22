@@ -2518,7 +2518,7 @@ func (a *API) getDAGRunDetailsData(ctx context.Context, dagName, dagRunId string
 	}, nil
 }
 
-func (a *API) loadRootDAGRunDetailsAttemptAndStatus(
+func (a *API) readRootDAGRunSnapshot(
 	ctx context.Context,
 	dagName, dagRunId string,
 ) (dagrun.Attempt, *ir.DAGRunStatus, error) {
@@ -2542,7 +2542,22 @@ func (a *API) loadRootDAGRunDetailsAttemptAndStatus(
 	if err := a.requireDAGRunStatusVisible(ctx, saved); err != nil {
 		return nil, nil, err
 	}
+	return attempt, saved, nil
+}
+
+func (a *API) loadRootDAGRunDetailsAttemptAndStatus(
+	ctx context.Context,
+	dagName, dagRunId string,
+) (dagrun.Attempt, *ir.DAGRunStatus, error) {
+	attempt, saved, err := a.readRootDAGRunSnapshot(ctx, dagName, dagRunId)
+	if err != nil {
+		return nil, nil, err
+	}
 	saved, err = a.dagRunRepository.RecoverClearStartup(ctx, saved, a.procRepository)
+	if errors.Is(err, dagrun.ErrDAGRunActive) {
+		// Another request recovered the publication and started a successor.
+		attempt, saved, err = a.readRootDAGRunSnapshot(ctx, dagName, dagRunId)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -3484,6 +3499,9 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts re
 		return retryDAGRunResult{}, err
 	}
 	prevStatus, err = a.dagRunRepository.RecoverClearStartup(ctx, prevStatus, a.procRepository)
+	if errors.Is(err, dagrun.ErrDAGRunActive) {
+		return retryDAGRunResult{}, &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "The retry source changed. Refresh the run."}
+	}
 	if err != nil {
 		return retryDAGRunResult{}, err
 	}

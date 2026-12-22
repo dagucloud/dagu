@@ -48,6 +48,9 @@ vi.mock('@/hooks/useDAGRunSSE', () => ({ useDAGRunSSE: () => connectedSSE }));
 vi.mock('@/contexts/RemoteNodeContext', () => ({
   useRemoteNode: () => 'local',
 }));
+vi.mock('@/contexts/AuthContext', () => ({
+  useCanExecuteForWorkspace: () => true,
+}));
 vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ permissions: { runDags: true } }),
 }));

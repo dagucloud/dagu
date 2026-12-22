@@ -127,6 +127,33 @@ func TestClearRetainedInputs(t *testing.T) {
 	require.Equal(t, last.ExecutionID, c.State().ExecutionID)
 }
 
+func TestClearReblockedAfterRetry(t *testing.T) {
+	dir := t.TempDir()
+	a := recordedCommand(t, dir, "a")
+	side := NewNode(ir.Step{Name: "side"}, NodeState{Status: ir.NodeFailed})
+	b := NewNode(ir.Step{Name: "b", Depends: []string{"a", "side"}}, NodeState{Status: ir.NodeAborted, UpstreamBlock: ErrUpstreamFailed.Error()})
+	x := NewNode(ir.Step{Name: "x"}, NodeState{Status: ir.NodeFailed})
+	dag := &ir.DAG{Name: "demo", WorkingDir: dir, Steps: []ir.Step{a.Step(), side.Step(), b.Step(), x.Step()}}
+	dag.Steps[0].Commands = []ir.CommandEntry{{Command: "true"}}
+	dag.Steps[3].Commands = []ir.CommandEntry{{Command: "true"}}
+	p, err := CreateStepRetryPlan(dag, []*Node{a, side, b, x}, "x")
+	require.NoError(t, err)
+	require.NoError(t, upstreamBlock(p), "historical block")
+	g := newClearGraph(p.nodes, dir)
+	r := New(&Config{DAGRunID: "run", LogDir: dir, AttemptDir: dir, CheckClearStop: func(context.Context) (bool, error) { return false, nil }})
+	in := ClearInput{SourceStatus: ir.Running, AttemptID: "retry", StepName: "a", ExecutionID: a.State().ExecutionID}
+	r.historyDirectory = func(context.Context, string) string { return dir }
+	in.Confirmation = g.scope(p, in).Confirmation
+	require.NotEmpty(t, in.Confirmation)
+	require.Empty(t, g.handle(t.Context(), r, p, clearRequest{ctx: t.Context(), input: in}).Error)
+	ctx := NewContext(t.Context(), dag, "run", filepath.Join(dir, "run.log"), WithAttemptID("retry"))
+	require.ErrorIs(t, r.Run(ctx, p, nil), ErrUpstreamFailed)
+	require.Equal(t, ir.NodeSucceeded, a.Status())
+	require.Equal(t, ir.NodeSucceeded, x.Status())
+	require.Equal(t, ir.NodeAborted, b.Status())
+	require.Equal(t, ir.Failed, r.Status(ctx, p))
+}
+
 func TestClearIndependentFailure(t *testing.T) {
 	dir := t.TempDir()
 	a := recordedCommand(t, dir, "a")

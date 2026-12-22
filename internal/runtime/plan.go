@@ -35,8 +35,8 @@ type Plan struct {
 	nodeByName    map[string]*Node
 	inferredEdges map[[2]int]struct{}
 	stepRetry     *stepRetrySelection
-	// retrySelection holds the steps a step retry selected. It is nil for every
-	// other plan, which sets out to run all of its steps.
+	// A step retry selects a subset of steps, which a live Clear can extend.
+	// Other plans select every step and leave retrySelection nil.
 	retrySelection map[int]struct{}
 
 	// Adjacency lists (immutable after planning; exposed for unit tests)
@@ -574,6 +574,8 @@ func clearNodeForRetry(node *Node, step ir.Step) {
 
 // IsRetrySelected reports whether this plan set out to run node.
 func (p *Plan) IsRetrySelected(node *Node) bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
 	if p.retrySelection == nil {
 		return true
 	}

@@ -59,6 +59,15 @@ it.each([true, false])(
         hasHistory ? /previous/ : 'No recorded executions'
       )
     ).toBeVisible();
+    if (hasHistory) {
+      get.mockResolvedValueOnce({ data: { content: 'first', nextOffset: 5 } });
+      await user.click(screen.getByRole('button', { name: 'stdout' }));
+      get.mockResolvedValueOnce({ data: { content: 'last', nextOffset: 0 } });
+      await user.click(await screen.findByRole('button', { name: 'Next page' }));
+      const last = await screen.findByText('last');
+      expect(last.nextSibling).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Next page' })).toBeNull();
+    }
   }
 );
 

@@ -193,6 +193,12 @@ func runRetry(ctx *Context, args []string) error {
 		if err != nil {
 			return err
 		}
+		if status.ClearSource != "" && status.Status == ir.Running {
+			status = ctx.DAGRunMgr.ResolveRootStatus(ctx, attempt, status)
+			if status.AttemptID != attempt.ID() || !status.Status.IsTerminal() {
+				return queue.ErrRetryStaleLatest
+			}
+		}
 	}
 	if clearID != "" {
 		if workerID != "local" || queueDispatchRetry || !rootRun.Zero() || !status.Parent.Zero() || status.Status != ir.NotStarted || status.PID != 0 || status.AttemptID != clearID || attempt.ID() != clearID || status.ClearSource == "" {

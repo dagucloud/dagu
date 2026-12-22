@@ -23957,6 +23957,9 @@ components:
         executionId:
           type: string
           description: Identity of the current command invocation in this attempt.
+        staleInputs:
+          type: boolean
+          description: True when this result was retained after an upstream step was reopened.
         step:
           $ref: "#/components/schemas/Step"
         stdout:

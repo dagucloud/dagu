@@ -9598,6 +9598,8 @@ export interface components {
         Node: {
             /** @description Identity of the current command invocation in this attempt. */
             executionId?: string;
+            /** @description True when this result was retained after an upstream step was reopened. */
+            staleInputs?: boolean;
             step: components["schemas"]["Step"];
             /** @description Path to the standard output log file for this step */
             stdout: string;

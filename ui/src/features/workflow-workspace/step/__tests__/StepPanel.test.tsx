@@ -42,6 +42,9 @@ vi.mock('../../dock/tabs', () => {
   };
 });
 // The facts read the gates of the step actions, which the panel does not use.
+vi.mock('../../data/useWorkspacePermissions', () => ({
+  useWorkspacePermissions: () => ({ canRunDags: false }),
+}));
 vi.mock('../useStepRunActions', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useStepRunActions: () => ({

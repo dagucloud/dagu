@@ -40,6 +40,10 @@ vi.mock('@/hooks/api', () => ({
   useQuery: vi.fn(),
 }));
 
+vi.mock('@/contexts/AuthContext', () => ({
+  useCanExecuteForWorkspace: (workspace?: string) => workspace !== 'read-only',
+}));
+
 vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({
     permissions: {
@@ -154,6 +158,20 @@ describe('NodeStatusTableRow', () => {
   afterEach(() => {
     vi.useRealTimers();
   });
+
+  it.each(['desktop', 'mobile'] as const)(
+    'shows retained results and history but not Clear in a read-only workspace on %s',
+    (view) => {
+      renderRow(
+        { ...timedNode, executionId: 'previous', staleInputs: true },
+        view,
+        { dagRun: { ...dagRun, workspace: 'read-only', attemptId: 'next' } }
+      );
+      expect(screen.getByText('Result uses previous inputs')).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Executions' })).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull();
+    }
+  );
 
   it.each(['desktop', 'mobile'] as const)(
     'offers history without current logs on a blocked %s row',

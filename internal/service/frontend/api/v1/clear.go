@@ -58,6 +58,9 @@ func (a *API) ClearStep(ctx context.Context, request api.ClearStepRequestObject)
 		return nil, retryDisabledError(queue.ErrRetryDisabled)
 	}
 	st, err = a.dagRunRepository.RecoverClearStartup(ctx, st, a.procRepository)
+	if errors.Is(err, dagrun.ErrDAGRunActive) {
+		return nil, clearConflict()
+	}
 	if err != nil {
 		return nil, err
 	}

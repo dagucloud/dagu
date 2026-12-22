@@ -58,6 +58,11 @@ export function StepExecutions({ run, node, canRun, refresh }: Props) {
       className="inline-flex flex-wrap items-center gap-1"
       onClick={(e) => e.stopPropagation()}
     >
+      {node.staleInputs && (
+        <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
+          {ts('Result uses previous inputs')}
+        </span>
+      )}
       {canClear && (
         <Button
           type="button"
@@ -336,7 +341,7 @@ function History({ run, node }: Pick<Props, 'run' | 'node'>) {
               <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all bg-muted p-2">
                 {log.content || ts('Empty log')}
               </pre>
-              {log.next && (
+              {(log.next ?? 0) > 0 && (
                 <Button
                   size="xs"
                   disabled={busy}

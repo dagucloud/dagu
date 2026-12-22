@@ -123,6 +123,40 @@ steps:
 	}
 }
 
+func TestClearRunningRetry(t *testing.T) {
+	th := test.SetupCommand(t)
+	dag := th.DAG(t, `name: abandoned
+steps:
+  - name: a
+    run: echo recovered
+`)
+	ctx, repo := th.Context, th.DAGRunRepository
+	att, err := repo.CreateAttempt(ctx, dag.DAG, time.Now(), "run", persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	st := ir.InitialStatus(dag.DAG)
+	st.AttemptID, st.DAGRunID, st.ClearSource = att.ID(), "run", "previous"
+	st.Status, st.Nodes[0].Status = ir.Running, ir.NodeRunning
+	st.StartedAt = stringutil.FormatTime(time.Now().Add(-time.Hour))
+	st.Log = filepath.Join(th.Config.Paths.LogDir, "abandoned.log")
+	writeStatus(t, ctx, att, st)
+	owner, err := th.ProcRepository.Acquire(ctx, dag.ProcGroup(), proc.ProcMeta{Name: dag.Name, DAGRunID: "run", AttemptID: att.ID(), StartedAt: time.Now().Unix(), RootName: dag.Name, RootDAGRunID: "run"})
+	require.NoError(t, err)
+	args := test.CmdTest{Args: []string{"retry", "--run-id=run", dag.Location}}
+	err = th.RunCommandWithError(t, cmd.Retry(), args)
+	require.NoError(t, owner.Stop(ctx))
+	require.Error(t, err)
+	owned, err := att.ReadStatusUncached(ctx)
+	require.NoError(t, err)
+	require.Equal(t, ir.Running, owned.Status)
+	th.RunCommand(t, cmd.Retry(), args)
+	latest, err := repo.FindAttempt(ctx, st.DAGRun())
+	require.NoError(t, err)
+	require.NotEqual(t, att.ID(), latest.ID())
+	got, err := latest.ReadStatusUncached(ctx)
+	require.NoError(t, err)
+	require.Equal(t, ir.Succeeded, got.Status)
+}
+
 func TestRetryStatuslessAttempt(t *testing.T) {
 	th := test.SetupCommand(t)
 	dag := th.DAG(t, `name: orphan
