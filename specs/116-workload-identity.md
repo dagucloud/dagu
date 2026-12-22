@@ -23,7 +23,7 @@ Implemented so far, with the switch on:
   [Key Rotation](#key-rotation), without the upload to Dagu Cloud.
 - [CLI](#cli) and [Identity API](#identity-api).
 - [Identity Connections](#identity-connections).
-- [Testing an Identity](#testing-an-identity)
+- [Testing an Identity](#testing-an-identity).
 
 ## Scope
 
