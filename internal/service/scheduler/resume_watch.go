@@ -216,7 +216,7 @@ func (w *resumeWatcher) read(ctx context.Context, root, run ir.DAGRunRef) (dagru
 // launched.
 func (w *resumeWatcher) settleRoot(ctx context.Context, watch dagrun.ResumeWatch, attempt dagrun.Attempt, status *ir.DAGRunStatus) (bool, error) {
 	admitted := status.Status == ir.Queued && status.Resume
-	if !admitted && !(resumeOwed(status, watch) && humanStepsReady(status, watch)) {
+	if !admitted && (!resumeOwed(status, watch) || !humanStepsReady(status, watch)) {
 		return true, nil
 	}
 	dag, err := attempt.ReadDAG(ctx)
@@ -254,7 +254,7 @@ func (w *resumeWatcher) settleSubRun(ctx context.Context, watch dagrun.ResumeWat
 			return false, err
 		}
 	}
-	switch root.Status {
+	switch root.Status { //nolint:exhaustive // Every other status is an ended root.
 	case ir.Waiting:
 	case ir.Running, ir.Queued, ir.NotStarted:
 		// The root's own attempt may continue the sub-run. The watch stays
@@ -274,7 +274,7 @@ func (w *resumeWatcher) settleSubRun(ctx context.Context, watch dagrun.ResumeWat
 		}
 	}
 	rejected := status.Status == ir.Rejected && watch.WhenReady
-	if !rejected && !(resumeOwed(status, watch) && humanStepsReady(status, watch)) {
+	if !rejected && (!resumeOwed(status, watch) || !humanStepsReady(status, watch)) {
 		return true, nil
 	}
 	logger.Info(ctx, "Resuming a sub DAG run whose manual action was stored without a resume")
