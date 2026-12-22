@@ -141,6 +141,11 @@ func toDAGResources(resources *ir.Resources) *api.DAGResources {
 	}
 }
 
+type stepExecutorConfig = struct {
+	Config *map[string]any `json:"config,omitempty"`
+	Type   *string         `json:"type,omitempty"`
+}
+
 func toStep(obj ir.Step) api.Step {
 	conditions := make([]api.Condition, len(obj.Preconditions))
 	for i := range obj.Preconditions {
@@ -250,10 +255,7 @@ func toStep(obj ir.Step) api.Step {
 	}
 
 	if obj.ExecutorConfig.Type != "" || obj.ExecutorConfig.Config != nil {
-		step.ExecutorConfig = &struct {
-			Config *map[string]any `json:"config,omitempty"`
-			Type   *string         `json:"type,omitempty"`
-		}{
+		step.ExecutorConfig = &stepExecutorConfig{
 			Type:   ptrOf(obj.ExecutorConfig.Type),
 			Config: ptrOf(obj.ExecutorConfig.Config),
 		}
@@ -516,6 +518,11 @@ func toDAGRunDetails(s ir.DAGRunStatus, convertNode func(*ir.Node) api.Node) api
 	nodes := make([]api.Node, len(s.Nodes))
 	for i, n := range s.Nodes {
 		nodes[i] = convertNode(n)
+		// A selector can fail before there are node runs to count. Report the
+		// effective executor so Retry can distinguish it from a plain command.
+		if s.Parent.ID != "" && n != nil && n.Status == ir.NodeFailed && n.Step.Nodes != nil && nodes[i].NodeRuns == nil {
+			nodes[i].Step.ExecutorConfig = &stepExecutorConfig{Type: ptrOf(ir.ExecutorTypeNodes)}
+		}
 	}
 
 	var autoRetryLimit *int

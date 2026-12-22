@@ -25,7 +25,7 @@ import (
 )
 
 func TestParallelAttemptRetryScheduling(t *testing.T) {
-	for _, mode := range []string{"accepted first", "last sibling first", "automatic retry wins", "stop at acceptance", "stop at dispatch", "between results", "stale at dispatch", "contended stop", "slow admission", "due during dispatch"} {
+	for _, mode := range []string{"accepted first", "last sibling first", "automatic retry wins", "stop at acceptance", "stop at dispatch", "between results", "stale at dispatch", "contended stop", "slow admission", "due during dispatch", "preparation failed", "lost result"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
 			var attemptDir string
@@ -103,6 +103,38 @@ func TestParallelAttemptRetryScheduling(t *testing.T) {
 				synctest.Wait()
 				require.Equal(t, []string{target, sibling}, children.started)
 				switch mode {
+				case "preparation failed", "lost result":
+					// Leave the invocation open while the sibling backs off.
+					children.results <- ir.RunStatus{Status: ir.Queued, PendingStepRetries: []ir.PendingStepRetry{{StepName: "work", Interval: time.Second}}}
+					synctest.Wait()
+					if mode == "preparation failed" {
+						// A file in place of the temp directory prevents writing the local DAG.
+						blocked := filepath.Join(dir, "blocked")
+						require.NoError(t, os.WriteFile(blocked, nil, 0600))
+						for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+							t.Setenv(key, blocked)
+						}
+						require.NoError(t, retry("original"))
+						synctest.Wait()
+						require.Equal(t, []string{target, sibling}, children.started)
+						require.NoError(t, os.Remove(blocked))
+					} else {
+						children.loseResult = true
+					}
+					require.NoError(t, retry("original"))
+					synctest.Wait()
+					require.Equal(t, []string{target, sibling, target}, children.started)
+					if mode == "lost result" {
+						require.ErrorContains(t, retry("original"), "no matching failed attempt")
+						children.loseResult = false
+					} else {
+						children.results <- ir.RunStatus{Status: ir.Succeeded, AttemptID: "new"}
+					}
+					time.Sleep(2 * time.Second)
+					children.results <- ir.RunStatus{Status: ir.Succeeded}
+					require.NoError(t, <-done)
+					require.Equal(t, []string{target, sibling, target, sibling}, children.started)
+					return
 				case "slow admission", "due during dispatch":
 					if mode == "slow admission" {
 						go func() { reply <- retry("original") }()
@@ -195,10 +227,14 @@ type delayedChildResults struct {
 	active, peak int
 	request      executor.SubWorkflowRetryRequest
 	attempt      string
+	loseResult   bool
 }
 
 func (r *delayedChildResults) Run(ctx context.Context, req executor.SubWorkflowRequest) (*ir.RunStatus, error) {
 	r.started = append(r.started, req.RunID)
+	if r.loseResult {
+		return nil, syscall.EIO
+	}
 	r.active++
 	r.peak = max(r.peak, r.active)
 	defer func() { r.active-- }()

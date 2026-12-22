@@ -664,6 +664,22 @@ func TestToDAGRunDetailsIncludesLifecycleHandlers(t *testing.T) {
 	require.NotNil(t, details.OnExit)
 }
 
+func TestFailedChildNodeExecutor(t *testing.T) {
+	t.Parallel()
+	details := ToDAGRunDetails(ir.DAGRunStatus{
+		Parent: ir.NewDAGRunRef("parent", "root"),
+		Status: ir.Failed,
+		Nodes: []*ir.Node{
+			{Status: ir.NodeFailed, Step: ir.Step{Name: "deploy", Nodes: &ir.NodeTargets{Selector: "empty"}}},
+			{Status: ir.NodeFailed, Step: ir.Step{Name: "work"}},
+		},
+	})
+	require.Nil(t, details.Nodes[0].NodeRuns)
+	require.NotNil(t, details.Nodes[0].Step.ExecutorConfig)
+	require.Equal(t, ir.ExecutorTypeNodes, *details.Nodes[0].Step.ExecutorConfig.Type)
+	require.Nil(t, details.Nodes[1].Step.ExecutorConfig)
+}
+
 // A chat step's node tells that a message waits and who ended the chat,
 // never the text of the message, and an ask_user step's tells it asks.
 func TestToNodeChat(t *testing.T) {

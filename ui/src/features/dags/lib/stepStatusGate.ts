@@ -117,7 +117,9 @@ export function canRetryStep(
       (!run.workerId || run.workerId === 'local') &&
       (run.status === Status.Failed || run.status === Status.PartialSuccess) &&
       node.status === NodeStatus.Failed &&
-      node.step.executorConfig?.type !== 'agent'
+      node.step.executorConfig?.type !== 'agent' &&
+      node.step.executorConfig?.type !== 'nodes' &&
+      !node.nodeRuns
     ) {
       const parent = root.nodes.find(
         (n) =>

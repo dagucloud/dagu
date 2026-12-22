@@ -136,7 +136,7 @@ describe('canRetryStep', () => {
     }
   });
 
-  it('excludes agent executors from a running parallel invocation', () => {
+  it('excludes agents and node targets from a running parallel invocation', () => {
     const run = {
       dagRunId: 'child',
       attemptId: 'old',
@@ -162,8 +162,23 @@ describe('canRetryStep', () => {
     const p = { runDags: true, rootRunning: true, root };
     const failed = node(NodeStatus.Failed);
     expect(canRetryStep(run, failed, p).disabled).toBe(false);
-    failed.step.executorConfig = { type: 'agent' };
-    expect(canRetryStep(run, failed, p).disabled).toBe(true);
+    for (const type of ['agent', 'nodes']) {
+      failed.step.executorConfig = { type };
+      expect(canRetryStep(run, failed, p).disabled).toBe(true);
+    }
+    const targeted = node(NodeStatus.Failed);
+    targeted.nodeRuns = {
+      total: 1,
+      failed: 1,
+      running: 0,
+      notStarted: 0,
+      waiting: 0,
+      succeeded: 0,
+      aborted: 0,
+      disabled: 0,
+      removed: 0,
+    };
+    expect(canRetryStep(run, targeted, p).disabled).toBe(true);
   });
 
   it('requires a failed step, an attempt and a current offer for a running root', () => {

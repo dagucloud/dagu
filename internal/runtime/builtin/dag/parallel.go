@@ -252,7 +252,7 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 			e.noteNodeStart(attempt.runParams.RunID)
 
 			go func(a scheduledAttempt) {
-				res := attemptResult{}
+				res := attemptResult{attempt: a}
 				// The slot is provisional until the root authorizes dispatch.
 				// Automatic retries belong to the new child attempt.
 				if a.childRetry != nil && a.readyAt.IsZero() {
@@ -260,9 +260,8 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 					res.notDispatched = res.err != nil
 				}
 				if !res.notDispatched {
-					res.result, res.err = e.runAttempt(runCtx, &a)
+					res.result, res.err = e.runAttempt(runCtx, &res)
 				}
-				res.attempt = a
 				select {
 				case resultCh <- res:
 				case <-runCtx.Done():
@@ -690,13 +689,16 @@ func (e *parallelExecutor) DetermineNodeStatus() (ir.NodeStatus, error) {
 	return ir.NodeSucceeded, nil
 }
 
-func (e *parallelExecutor) runAttempt(ctx context.Context, attempt *scheduledAttempt) (*ir.RunStatus, error) {
+func (e *parallelExecutor) runAttempt(ctx context.Context, res *attemptResult) (*ir.RunStatus, error) {
+	attempt := &res.attempt
 	if e.cancelled() {
 		return nil, errParallelCancelled
 	}
 
 	child, runParams, err := e.newChildExecutor(ctx, attempt.runParams)
 	if err != nil {
+		// No child was started. A nil result after Retry, however, may be a lost reply.
+		res.notDispatched = attempt.childRetry != nil && attempt.readyAt.IsZero()
 		if e.cancelled() || errors.Is(ctx.Err(), context.Canceled) {
 			return nil, errParallelCancelled
 		}
