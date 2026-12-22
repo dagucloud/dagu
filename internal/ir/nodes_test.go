@@ -87,3 +87,28 @@ func TestNodeStepChild_Handler(t *testing.T) {
 	require.Nil(t, child.HandlerOn.Success)
 	require.NotNil(t, parent.HandlerOn.Success.Nodes, "the parent keeps its handler")
 }
+
+// The child keeps the DAG's own identity, and declares its connections alone,
+// without what other steps do with them.
+func TestNodeStepChild_Identity(t *testing.T) {
+	t.Parallel()
+
+	parent := &ir.DAG{
+		Name:       "deploy",
+		Identities: []ir.Identity{{Connection: "dag-aws"}},
+		Connections: []ir.ConnectionRef{
+			{Name: "tracker", Consumers: []string{"http.request"}},
+			{Name: "dag-aws", Consumers: []string{"http.request", "identity"}, Origins: []string{"https://api.example.com"}},
+			{Name: "step-gcp", Consumers: []string{"identity"}},
+		},
+		Steps: []ir.Step{
+			{Name: "build", Identities: []ir.Identity{{Connection: "step-gcp"}}},
+			{Name: "clean", Nodes: &ir.NodeTargets{Selector: "web", MaxConcurrent: 1}},
+		},
+	}
+	child, err := parent.NodeStepChild("clean")
+	require.NoError(t, err)
+	require.Equal(t, []ir.ConnectionRef{{Name: "dag-aws", Consumers: []string{"identity"}}}, child.Connections)
+	require.True(t, child.NamesIdentity())
+	require.Empty(t, child.IdentitiesOf(child.Steps[0]))
+}
