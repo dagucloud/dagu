@@ -114,6 +114,32 @@ func TestIdentityKeyStoreEmptyPin(t *testing.T) {
 	require.ErrorContains(t, err, "is empty")
 }
 
+// A dangling link takes the name of a file but gives nothing to read. Neither
+// the pin nor the key set counts as stored then.
+func TestIdentityKeyStoreDanglingLink(t *testing.T) {
+	t.Parallel()
+	for _, link := range []string{"identity", "identity/issuer", "identity/keys.json"} {
+		t.Run(link, func(t *testing.T) {
+			t.Parallel()
+			ctx, dataDir := t.Context(), t.TempDir()
+			path := filepath.Join(dataDir, filepath.FromSlash(link))
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+			if err := os.Symlink(filepath.Join(dataDir, "missing"), path); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			store := openIdentityKeys(dataDir)
+			if link != "identity/keys.json" {
+				_, err := store.PinIssuer(ctx, "https://dagu.example.com/oidc")
+				require.ErrorContains(t, err, "pin the identity issuer")
+			}
+			if link != "identity/issuer" {
+				_, err := identity.EnsureKeys(ctx, store, time.Now())
+				require.ErrorContains(t, err, "create the identity key set")
+			}
+		})
+	}
+}
+
 // identityFiles returns the contents of the files in the identity directory
 // of dataDir by name.
 func identityFiles(t *testing.T, dataDir string) map[string]string {

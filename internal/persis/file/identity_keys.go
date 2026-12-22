@@ -94,7 +94,9 @@ func (s *identityKeyStore) CreateKeys(ctx context.Context, set identity.KeySet) 
 	}
 	err = s.create(identityKeysFile, data)
 	if errors.Is(err, fs.ErrExist) {
-		return s.Keys(ctx)
+		if stored, readErr := s.Keys(ctx); !errors.Is(readErr, identity.ErrNoKeySet) {
+			return stored, readErr
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("create the identity key set: %w", err)
@@ -151,7 +153,9 @@ func (s *identityKeyStore) Issuer(context.Context) (string, error) {
 func (s *identityKeyStore) PinIssuer(ctx context.Context, issuer string) (string, error) {
 	err := s.create(identityIssuerFile, []byte(issuer+"\n"))
 	if errors.Is(err, fs.ErrExist) {
-		return s.Issuer(ctx)
+		if pinned, readErr := s.Issuer(ctx); pinned != "" || readErr != nil {
+			return pinned, readErr
+		}
 	}
 	if err != nil {
 		return "", fmt.Errorf("pin the identity issuer: %w", err)
@@ -175,7 +179,8 @@ func (s *identityKeyStore) path(name string) string {
 }
 
 // create writes the file name with data, and fails with an error satisfying
-// fs.ErrExist when it exists.
+// fs.ErrExist when it exists. So it does when the file or its directory is a
+// link to nothing, and then there is no file to read.
 func (s *identityKeyStore) create(name string, data []byte) error {
 	if err := s.ensureDir(); err != nil {
 		return err
