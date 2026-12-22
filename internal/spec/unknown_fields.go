@@ -174,9 +174,9 @@ func keyHint(key string, known []string) string {
 }
 
 // nameHint returns the sentence that suggests the known name that name may
-// mean, or "" when none is close.
+// mean, or "" when none is close or name is known itself.
 func nameHint(name string, known []string) string {
-	if match := closestKey(name, known); match != "" {
+	if match := closestKey(name, known); match != "" && match != name {
 		return fmt.Sprintf("Did you mean %q?", match)
 	}
 	return ""
@@ -197,13 +197,39 @@ func atLocation(location, field string, value any, err error) error {
 	return &ir.ValidationError{Field: field, Value: value, Err: fmt.Errorf("%s: %w", location, err), Located: true}
 }
 
-// unknownStepKey returns the error of key, which the field at path of the
-// step at location does not define. value is the step as written, or nil.
-func unknownStepKey(location, path, key string, value any, known []string) error {
+// locateStep returns err with location, which names a step or handler, in
+// front of each of its errors that names no step yet. field is the field that
+// holds the step, and value finds the step in it: the step as written, its
+// name, or nil for none.
+func locateStep(location, field string, value any, err error) error {
+	return mapErrors(err, func(e error) error {
+		if isLocated(e) {
+			return e
+		}
+		return atLocation(location, field, value, e)
+	})
+}
+
+// mapErrors returns fn of err, or of each error when err is a list.
+func mapErrors(err error, fn func(error) error) error {
+	list, ok := err.(ir.ErrorList)
+	if !ok {
+		return fn(err)
+	}
+	mapped := make(ir.ErrorList, 0, len(list))
+	for _, e := range list {
+		mapped = append(mapped, mapErrors(e, fn))
+	}
+	return mapped
+}
+
+// unknownStepKey returns the error of key, which the part of a step that
+// location names does not define. The error is one of field, with value.
+func unknownStepKey(location, field, key string, value any, known []string) error {
 	return &ir.ValidationError{
-		Field:   path + "." + key,
+		Field:   field,
 		Value:   value,
-		Err:     &unknownFieldError{location: within(location)(path), key: key, hint: nameHint(key, known)},
+		Err:     &unknownFieldError{location: location, key: key, hint: nameHint(key, known)},
 		Located: true,
 	}
 }
@@ -246,7 +272,7 @@ func locateWithKey(err error, location string, raw map[string]any) error {
 	with, _ := raw["with"].(map[string]any)
 	for _, key := range sortedKeys(with) {
 		if !slices.Contains(keyErr.known, key) && closestKey(key, keyErr.known) != "" {
-			return unknownStepKey(location, "with", key, raw, keyErr.known)
+			return unknownStepKey(within(location)("with"), "with."+key, key, raw, keyErr.known)
 		}
 	}
 	return err

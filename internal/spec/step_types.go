@@ -983,7 +983,7 @@ func buildCustomStepFromSpecWithStack(
 		return nil, fmt.Errorf("%s: failed to normalize expanded template: %w", customDefinitionErrorContext(customType), err)
 	}
 
-	expandedSpec, err := decodeStep(normalizedRaw, stepLocation(normalizedRaw, 0))
+	expandedSpec, err := decodeStep(normalizedRaw, ctx.location)
 	if err != nil {
 		return nil, fmt.Errorf("%s: failed to decode expanded template: %w", customDefinitionErrorContext(customType), err)
 	}

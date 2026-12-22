@@ -441,7 +441,7 @@ func validateHarnessPromptCommand(ctx stepBuildContext, raw map[string]any) erro
 }
 
 // decodeStep decodes the step written as raw. location names the step in
-// the error of a key that a step does not define.
+// the error of a key that does not decode.
 func decodeStep(raw map[string]any, location string) (*step, error) {
 	if err := validateStepConfigAliasRaw(raw); err != nil {
 		return nil, err
@@ -461,7 +461,7 @@ func decodeStep(raw map[string]any, location string) (*step, error) {
 		if errs := unknownFields(err, reflect.TypeFor[step](), within(location)); errs != nil {
 			return nil, locatedErrors("steps", raw, errs)
 		}
-		return nil, ir.NewValidationError("steps", raw, err)
+		return nil, atLocation(location, "steps", raw, err)
 	}
 	_, st.outputsSet = raw["outputs"]
 	_, st.inputsSet = raw["inputs"]

@@ -2390,7 +2390,7 @@ func buildStepExecutor(ctx stepBuildContext, s *step, result *ir.Step) error {
 	}
 	if result.ExecutorConfig.Type != "" && !isBuiltinStepTypeName(result.ExecutorConfig.Type) {
 		return atLocation(ctx.location, "type", result.ExecutorConfig.Type,
-			unknownAction(result.ExecutorConfig.Type, ctx.customStepTypes))
+			unknownType(result.ExecutorConfig.Type, ctx.customStepTypes))
 	}
 	if result.ExecutorConfig.Type == "harness" {
 		var defs ir.HarnessDefinitions
@@ -2672,7 +2672,7 @@ func buildStepParallel(ctx stepBuildContext, s *step, result *ir.Step) error {
 					return ir.NewValidationError("parallel.max_concurrent", val, fmt.Errorf("parallel.max_concurrent must be an integer, got %T", val))
 				}
 			default:
-				return unknownStepKey(ctx.location, "parallel", key, nil,
+				return unknownStepKey(within(ctx.location)("parallel"), "parallel", key, v,
 					[]string{"items", "separator", "max_concurrent"})
 			}
 		}
@@ -2786,7 +2786,7 @@ func parseForeachConfig(ctx stepBuildContext, raw any, defs *defaults) (*ir.Fore
 			}
 			cfg.Collect = collect
 		default:
-			return nil, unknownStepKey(ctx.location, "foreach", key, nil,
+			return nil, unknownStepKey(within(ctx.location)("foreach"), "foreach", key, obj,
 				[]string{"items", "as", "key", "max_concurrent", "steps", "collect"})
 		}
 	}
@@ -2869,10 +2869,14 @@ func parseForeachSteps(ctx stepBuildContext, value any, defs *defaults) ([]ir.St
 		}
 		builtStep, err := buildStepFromRaw(ctx, idx, stepMap, names, defs)
 		if err != nil {
-			if isLocated(err) {
-				return nil, atLocation(within(ctx.location)("foreach"), "foreach.steps", nil, err)
-			}
-			return nil, ir.NewValidationError("foreach.steps", rawStep, err)
+			parent, body := within(ctx.location)("foreach"), stepLocation(stepMap, idx)
+			return nil, mapErrors(err, func(e error) error {
+				location := parent
+				if !isLocated(e) {
+					location += ": " + body
+				}
+				return atLocation(location, "foreach.steps", nil, e)
+			})
 		}
 		steps = append(steps, *builtStep)
 	}

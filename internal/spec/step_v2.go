@@ -284,6 +284,16 @@ func unknownAction(action string, registry *customStepTypeRegistry) error {
 	return suggest(fmt.Errorf("unknown action %q", action), action, known)
 }
 
+// unknownType returns the error of typeName, which a step has as type and
+// which names no step type. It is often the name of an action.
+func unknownType(typeName string, registry *customStepTypeRegistry) error {
+	_, isAction := builtinActions[typeName]
+	if isAction || strings.HasPrefix(typeName, redisActionPrefix) {
+		return fmt.Errorf("unknown type %q. Use action: %s", typeName, typeName)
+	}
+	return unknownAction(typeName, registry)
+}
+
 func isRemoteActionReference(action string) bool {
 	return strings.HasPrefix(action, "source:") || isOfficialActionReference(action) || isGitHubActionReference(action)
 }

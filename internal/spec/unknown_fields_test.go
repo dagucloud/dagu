@@ -100,8 +100,8 @@ func TestUnknownFieldErrors(t *testing.T) {
 	}
 }
 
-// An error about a mistyped name says which step has it and suggests the
-// close name, and no error of a with prints its values.
+// An error about a step says which step has it, one about a mistyped name
+// suggests the close name, and no error of a with prints its values.
 func TestMistypedNameErrors(t *testing.T) {
 	t.Parallel()
 
@@ -126,6 +126,16 @@ func TestMistypedNameErrors(t *testing.T) {
 			name: "RedisAction",
 			yaml: "steps:\n  - id: a\n    action: reids.get\n",
 			want: `Step "a": unknown action "reids.get". Did you mean "redis.get"?`,
+		},
+		{
+			name: "ActionAsType",
+			yaml: "steps:\n  - id: a\n    type: http.request\n",
+			want: `Step "a": unknown type "http.request". Use action: http.request`,
+		},
+		{
+			name: "RedisActionAsType",
+			yaml: "steps:\n  - id: a\n    type: redis.get\n",
+			want: `Step "a": unknown type "redis.get". Use action: redis.get`,
 		},
 		{
 			name: "CustomAction",
@@ -166,7 +176,22 @@ func TestMistypedNameErrors(t *testing.T) {
 		{
 			name: "MissingWithKey",
 			yaml: "steps:\n  - id: a\n    action: http.request\n    with: {url: s3cr3t}\n",
-			want: `field 'steps': field 'with': with.method is required`,
+			want: `Step "a": field 'with': with.method is required`,
+		},
+		{
+			name: "HandlerMissingWithKey",
+			yaml: "steps:\n  - run: echo a\nhandler_on:\n  failure:\n    action: http.request\n    with: {url: s3cr3t}\n",
+			want: `handler_on.failure: field 'with': with.method is required`,
+		},
+		{
+			name: "ForeachMissingWithKey",
+			yaml: "steps:\n  - id: each\n    foreach:\n      items: [1]\n      steps:\n        - run: echo a\n        - action: http.request\n          with: {url: s3cr3t}\n",
+			want: `Step "each" foreach: Step "2": field 'with': with.method is required`,
+		},
+		{
+			name: "ParallelWithoutDAG",
+			yaml: "steps:\n  - id: a\n    run: echo a\n    parallel: {items: [{TOKEN: s3cr3t}]}\n",
+			want: `Step "a": field 'parallel': parallel currently requires action: dag.run or dag.enqueue`,
 		},
 		{
 			name: "UnsupportedWithKey",
@@ -216,6 +241,14 @@ func TestMistypedNameErrors(t *testing.T) {
 			name: "DependsNotItself",
 			yaml: "steps:\n  - id: a\n    run: echo a\n  - id: build\n    run: echo b\n    depends: [biuld]\n",
 			want: `field 'depends': step build depends on non-existent step biuld (value: biuld)`,
+		},
+		{
+			// A step that depends on this one is close, but it would close a
+			// cycle.
+			name: "DependsNotDownstream",
+			yaml: "steps:\n  - id: a\n    run: echo a\n    depends: [biuld]\n  - id: b\n    run: echo b\n    depends: [a]\n" +
+				"  - id: build\n    run: echo c\n    depends: [b]\n",
+			want: `field 'depends': step a depends on non-existent step biuld (value: biuld)`,
 		},
 		{
 			name: "ForeachDepends",
