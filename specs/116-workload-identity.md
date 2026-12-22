@@ -6,8 +6,10 @@ Not implemented.
 
 The behavior is behind the undocumented switch
 `experimental_workload_identity`, off by default. With the switch off, the
-key `identity` is an unknown field of a DAG and of a step, and the REST API
-refuses [identity connections](#identity-connections).
+key `identity` is an unknown field of a DAG and of a step, the REST API
+refuses [identity connections](#identity-connections), `dagu identity`
+answers as a command that does not exist, and the paths of
+[Serving](#serving) and the [Identity API](#identity-api) are not found.
 
 Behavior lands in parts, tracked in #5443. Each part that implements a
 section of this spec updates this status and adds conformance tests for what
@@ -18,6 +20,9 @@ Implemented so far, with the switch on:
 - [Naming an Identity](#naming-an-identity). A step gets no credentials yet.
 - [S3 Actions](#s3-actions). An `s3` step with an `aws` identity fails until
   steps get credentials.
+- [Issuer](#issuer), its [documents](#documents), and
+  [Key Rotation](#key-rotation), without the upload to Dagu Cloud.
+- [CLI](#cli) and [Identity API](#identity-api).
 - [Identity Connections](#identity-connections).
 - [Secrets](#secrets). A secret with an identity fails until runs get a signer
   of tokens.
@@ -32,6 +37,7 @@ This spec defines:
 - the claims of an identity token, and its subject
 - the issuer, how it is chosen, and how it is pinned
 - the public documents by which verifiers learn the keys
+- the commands and the API by which an admin sees and changes these
 - the connections that hold the target of an identity, and what may use them
 - which identity a secret is read with
 - the files and the variables through which a step's process uses its identity
@@ -376,6 +382,26 @@ time, and never a private key.
 - The PEM form has one `PUBLIC KEY` block per key, for verifiers that take
   keys instead of a URL.
 
+#### Serving
+
+The server serves both documents at `<base_path>/oidc`, which is its issuer
+when `public_url` holds the same base path.
+
+- They need no login, and a headless server serves them too.
+- The discovery document names the pinned issuer, whoever publishes the keys
+  there, also while a setting contradicts the pin. While none is pinned, it
+  names the issuer that the next token pins, and is not found when there is
+  none.
+- The JWKS is not found before the first key exists. A request creates
+  nothing.
+- Both are answered from memory. A key or an issuer that another process
+  stored appears within one minute, and a rotation by the server at once.
+- When the key set or the issuer cannot be read, the last answer stays
+  published for 20 minutes, since another process may have replaced a leaked
+  key. After that, and when there is no last answer, the answer is 503. The
+  server logs the failure at most once a minute.
+- A verifier may cache them for five minutes.
+
 ### Key Rotation
 
 Rotation is never automatic. A verifier that holds uploaded keys learns of a
@@ -385,7 +411,8 @@ key only when the admin uploads it.
   that has a `next` key refuses another.
 - **Activate.** The `next` key becomes `current`, and the old `current` key
   becomes `retired`. It is refused when the set has no `next` key, or when
-  that key has been published for less than the least publish time.
+  that key has been published for less than one hour, since a verifier that
+  caches the keys may not know it yet.
 - **Replace at once,** for a key that leaked. A new key becomes `current`,
   and every other key leaves the set, since whoever read one key could read
   them all. None of them is published again, so the tokens they signed stop
@@ -397,6 +424,75 @@ key only when the admin uploads it.
   which happens only when keys are rotated several times within 20 minutes.
 - A rotation counts for the next token of every process that shares the data
   directory.
+
+### CLI
+
+| Command | Effect |
+| --- | --- |
+| `dagu identity show` | Shows the state that [`GET /identity`](#identity-api) returns |
+| `dagu identity export [--issuer <url>] --out <dir>` | Writes the public documents |
+| `dagu identity issuer set <cloud\|server\|url>` | Changes the pinned issuer |
+| `dagu identity rotate [--activate [--now]]` | [Rotates](#key-rotation) the keys |
+
+- No command prints a token or a private key.
+- `show` and `rotate` call the server of the CLI context, which must run.
+  `export` and `issuer set` work on the data directory, without a server.
+
+`export`:
+
+- writes `.well-known/openid-configuration`, `jwks.json`, and `keys.pem`,
+  which holds the PEM form, and replaces those of an earlier export
+- creates the first key when there is none
+- with `--issuer`, pins that issuer when none is pinned, and fails when
+  another one is pinned
+- without `--issuer`, uses the pinned issuer, or the one that the next token
+  would pin. It pins nothing
+
+`issuer set`:
+
+- refuses an issuer that no token could name: `cloud` without a license,
+  `server` without a `public_url` that gives an issuer, and one that
+  `identity.issuer` contradicts
+- names, when another issuer is pinned, both issuers and the trusts that stop
+  working, and asks to confirm
+- takes effect with the next token
+
+`rotate`:
+
+- adds a `next` key without a flag, and activates it with `--activate`
+- with `--activate --now`, replaces every key at once. It first says that
+  tokens already signed stop verifying, and that a running step fails until
+  its token is replaced, and asks to confirm
+- refuses `--now` without `--activate`
+
+A command that asks to confirm changes nothing without a terminal, unless
+`--yes` is set.
+
+### Identity API
+
+Both endpoints need the admin role, and return the same state:
+
+| Endpoint | Effect |
+| --- | --- |
+| `GET /identity` | Changes nothing |
+| `POST /identity/rotate` | [Rotates](#key-rotation) the keys, with `activate` and `now` as the flags of `dagu identity rotate`. It is recorded in the audit log |
+
+| Field | Value |
+| --- | --- |
+| `serverId` | The server ID |
+| `issuer` | The pinned issuer, or the one that the next token would pin. Absent when there is none |
+| `issuerSource` | Who publishes the keys at the issuer: `cloud`, `server`, or `static` for the admin |
+| `issuerPinned` | Whether the issuer is pinned |
+| `keys` | The published keys, each with `kid`, `state`, and `createdAt`. A `next` key has `activatableAt`, and a `retired` one `retiredAt` |
+| `error` | Why the server signs no token now, such as an `identity.issuer` that differs from the pinned issuer |
+| `trustBoundary` | The trust boundary, as a sentence |
+
+- A rotation that the key set does not allow answers 409, as does one before
+  the first key exists. `now` without `activate` answers 400.
+- The trust boundary: while steps run on the server's host, DAG authors can
+  mint a token with any `sub`. A condition on one DAG or one namespace binds
+  them only when every run goes to workers. It is always present, since a DAG
+  can choose the server's host for its steps.
 
 ### Identity Connections
 

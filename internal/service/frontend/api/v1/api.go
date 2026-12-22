@@ -34,6 +34,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/dagpin"
@@ -128,6 +129,7 @@ type API struct {
 	secretStore          secretpkg.Store
 	connectionStore      connection.Store
 	cloud                *cloudconn.Client
+	identity             *identity.Publisher // nil while workload identity is off
 	storedConnections    func() (connection.Store, error)
 	connectEngine        *connect.Engine
 	toolCatalog          *toolcatalog.Reader
@@ -830,6 +832,9 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		r.Use(workerAccessAuthorization)
 		if !a.config.ConnectionsEnabled {
 			r.Use(hideConnectionRoutes(mountedAPIPath))
+		}
+		if a.identity == nil {
+			r.Use(hideIdentityRoutes(mountedAPIPath))
 		}
 		r.Use(humanTaskInputMiddleware(mountedAPIPath))
 		r.Use(inventoryBodyMiddleware(mountedAPIPath))
