@@ -32,20 +32,9 @@ func RestoreClearPlan(dag *ir.DAG, status *ir.DAGRunStatus) (*runtime.Plan, erro
 			step.RetryPolicy.Limit = previous.Step.RetryPolicy.Limit
 			step.RetryPolicy.LimitStr = previous.Step.RetryPolicy.LimitStr
 		}
-		n := ToNodeWithStep(previous, step)
-		if previous.UpstreamBlock != "" {
-			switch previous.UpstreamBlock {
-			case runtime.ErrUpstreamFailed.Error():
-				n.SetError(runtime.ErrUpstreamFailed)
-			case runtime.ErrUpstreamAborted.Error():
-				n.SetError(runtime.ErrUpstreamAborted)
-			case runtime.ErrUpstreamSkipped.Error():
-				n.SetError(runtime.ErrUpstreamSkipped)
-			default:
-				return nil, fmt.Errorf("unknown upstream block")
-			}
-		}
-		nodes = append(nodes, n)
+		// Keep historical blocks as metadata. Only dependency checks in
+		// this attempt may raise an upstream error for run settlement.
+		nodes = append(nodes, ToNodeWithStep(previous, step))
 	}
 	return runtime.NewClearPlan(nodes)
 }

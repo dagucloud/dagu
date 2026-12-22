@@ -2855,13 +2855,15 @@ func TestClearAfterOrdinaryRetry(t *testing.T) {
 		require.NoError(t, err)
 		return st
 	}
-	clearA := func(t *testing.T, st *ir.DAGRunStatus, downstream bool, recheck ...string) *ir.DAGRunStatus {
+	clearStep := func(t *testing.T, st *ir.DAGRunStatus, step string, downstream bool, recheck ...string) *ir.DAGRunStatus {
 		t.Helper()
 		path := fmt.Sprintf("/api/v1/dag-runs/%s/run/attempts/%s/clear", st.DAGRun().Name, st.AttemptID)
-		req := api.ClearStepJSONRequestBody{StepName: "a", ExecutionId: st.Nodes[0].ExecutionID, IncludeDownstream: downstream}
+		node, err := st.NodeByName(step)
+		require.NoError(t, err)
+		req := api.ClearStepJSONRequestBody{StepName: step, ExecutionId: node.ExecutionID, IncludeDownstream: downstream}
 		var preview, accepted api.ClearScope
 		server.Client().Post(path, req).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &preview)
-		require.Equal(t, []string{"a"}, preview.Clear)
+		require.Equal(t, []string{step}, preview.Clear)
 		require.ElementsMatch(t, recheck, preview.Recheck)
 		require.NotEmpty(t, preview.Confirmation)
 		req.Confirmation = &preview.Confirmation
@@ -2876,6 +2878,11 @@ func TestClearAfterOrdinaryRetry(t *testing.T) {
 		t.Run(fmt.Sprintf("blocked/downstream=%t", downstream), func(t *testing.T) {
 			dag := server.DAG(t, fmt.Sprintf(`name: blocked-%t
 type: graph
+retry_policy:
+  limit: 1
+handler_on:
+  failure:
+    run: echo failure
 steps:
   - name: a
     run: |
@@ -2883,6 +2890,8 @@ steps:
   - name: b
     depends: [a]
     run: echo reopened
+  - name: x
+    run: echo independent
 `, downstream, filepath.Join(t.TempDir(), "first")))
 			out, err := test.RunBuiltCLICommand(t, server.Helper, nil, "start", "--run-id=run", dag.Location)
 			require.Error(t, err, string(out))
@@ -2896,7 +2905,22 @@ steps:
 			require.Equal(t, ir.NodeAborted, retried.Nodes[1].Status)
 			require.Equal(t, first.Nodes[1].UpstreamBlock, retried.Nodes[1].UpstreamBlock)
 			require.Empty(t, retried.Nodes[1].ExecutionID)
-			got := clearA(t, retried, downstream, "b")
+
+			independent := clearStep(t, retried, "x", false)
+			require.Equal(t, ir.NodeSucceeded, independent.Nodes[2].Status)
+			require.NotEqual(t, retried.Nodes[2].ExecutionID, independent.Nodes[2].ExecutionID)
+			require.Equal(t, ir.Succeeded, independent.Status, independent.Error)
+			require.False(t, independent.AwaitsAutoRetry())
+			require.Equal(t, ir.NodeNotStarted, independent.OnFailure.Status)
+			require.Equal(t, ir.NodeAborted, independent.Nodes[1].Status)
+			require.Equal(t, first.Nodes[1].UpstreamBlock, independent.Nodes[1].UpstreamBlock)
+			require.Empty(t, independent.Nodes[1].ExecutionID)
+			require.Eventually(t, func() bool {
+				alive, err := server.ProcRepository.IsAttemptAlive(server.Context, dag.ProcGroup(), independent.DAGRun(), independent.AttemptID)
+				return err == nil && !alive
+			}, dagRunEventuallyTimeout(10*time.Second), 25*time.Millisecond)
+
+			got := clearStep(t, independent, "a", downstream, "b")
 			require.Equal(t, ir.Succeeded, got.Status)
 			require.Equal(t, ir.NodeSucceeded, got.Nodes[1].Status)
 			require.NotEmpty(t, got.Nodes[1].ExecutionID)
@@ -2943,7 +2967,7 @@ steps:
 			require.Equal(t, first.AttemptID, retried.Nodes[0].ExecutionAttemptID)
 			require.Equal(t, tc.limit, retried.Nodes[0].Step.RetryPolicy.Limit)
 			require.Equal(t, tc.used, retried.Nodes[0].RetryCount)
-			got := clearA(t, retried, false)
+			got := clearStep(t, retried, "a", false)
 			require.Equal(t, tc.want, got.Status, got.Error)
 			require.Equal(t, tc.used+tc.calls-1, got.Nodes[0].RetryCount)
 			require.Equal(t, tc.limit, got.Nodes[0].Step.RetryPolicy.Limit)
