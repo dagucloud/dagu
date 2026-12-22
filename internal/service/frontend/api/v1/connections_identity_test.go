@@ -110,6 +110,12 @@ func TestIdentityConnectionRefusals(t *testing.T) {
 		want string
 	}{
 		{"NoIdentity", apigen.CreateConnectionRequest{Provider: aws}, "needs identity"},
+		// Only an empty string counts as absent.
+		{
+			"Spaces",
+			apigen.CreateConnectionRequest{Provider: aws, Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN), Region: new(" ")}},
+			"identity.region must not start or end with a space",
+		},
 		// An error names a setting as the request does.
 		{"MissingSetting", apigen.CreateConnectionRequest{Provider: aws, Identity: &apigen.ConnectionIdentity{}}, "identity.roleArn is required"},
 		{
@@ -188,6 +194,34 @@ func TestUpdateIdentityConnection(t *testing.T) {
 	_, err = f.updateModel(f.admin(), "mail", &apigen.UpdateConnectionRequest{Identity: &identity})
 	requireStatus(t, http.StatusBadRequest, err)
 	assert.ErrorContains(t, err, "only for an identity connection")
+}
+
+// An identity connection has nothing to sign in to, so the routes of a sign-in
+// and of a token fetch say so.
+func TestIdentityConnectionSignIn(t *testing.T) {
+	t.Parallel()
+	f := newIdentityFixture(t)
+	manager := opsManager()
+	_, err := f.createIn(manager, &apigen.CreateConnectionRequest{
+		Name: "target", Provider: new(apigen.CreateConnectionRequestProviderAws),
+		Identity: &apigen.ConnectionIdentity{RoleArn: new(identityRoleARN), Region: new("")},
+	})
+	require.NoError(t, err)
+
+	_, fetch := f.api.FetchConnectionToken(manager, apigen.FetchConnectionTokenRequestObject{
+		Name: "target", Params: apigen.FetchConnectionTokenParams{Workspace: new("ops")},
+	})
+	_, confirm := f.api.ConfirmConnectionAuthorization(manager, apigen.ConfirmConnectionAuthorizationRequestObject{
+		Name: "target", Params: apigen.ConfirmConnectionAuthorizationParams{Workspace: new("ops")},
+		Body: &apigen.ConfirmConnectionAuthorizationRequest{Session: "session"},
+	})
+	_, cancel := f.api.CancelConnectionAuthorization(manager, apigen.CancelConnectionAuthorizationRequestObject{
+		Name: "target", Params: apigen.CancelConnectionAuthorizationParams{Workspace: new("ops"), Session: "session"},
+	})
+	for _, err := range []error{fetch, confirm, cancel} {
+		requireStatus(t, http.StatusBadRequest, err)
+		assert.ErrorContains(t, err, `Connection "target" is an identity connection, which has nothing to sign in to`)
+	}
 }
 
 // The provider list names each setting as identity takes it, marks exactly

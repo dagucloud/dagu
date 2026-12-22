@@ -133,6 +133,15 @@ func (a *API) updateIdentityConnection(ctx context.Context, conn *connection.Con
 	return a.connectionResponse(ctx, updated)
 }
 
+// requireSignIn refuses an identity connection to the routes of a sign-in or
+// a token fetch, since it has no account and no token.
+func requireSignIn(conn *connection.Connection) error {
+	if conn.Provider.WorkloadIdentity() {
+		return badConnectionRequest(fmt.Sprintf("Connection %q is an identity connection, which has nothing to sign in to", conn.Name))
+	}
+	return nil
+}
+
 func errIdentityProvider(provider connection.Provider) error {
 	return badConnectionRequest(fmt.Sprintf("The provider %s is not supported by this server", provider))
 }

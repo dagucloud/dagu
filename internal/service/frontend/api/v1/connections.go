@@ -509,6 +509,9 @@ func (a *API) FetchConnectionToken(ctx context.Context, request api.FetchConnect
 // fetchToken fetches a new token of the client_credentials connection conn
 // with the client's credentials.
 func (a *API) fetchToken(ctx context.Context, conn *connection.Connection) (api.Connection, error) {
+	if err := requireSignIn(conn); err != nil {
+		return api.Connection{}, err
+	}
 	if conn.Grant != connection.GrantClientCredentials {
 		return api.Connection{}, badConnectionRequest(fmt.Sprintf("Connection %q uses the %s grant, whose reconnect signs in through /authorization", conn.Name, conn.Grant))
 	}
