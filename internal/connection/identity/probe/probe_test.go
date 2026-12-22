@@ -156,26 +156,27 @@ func TestTestAccepted(t *testing.T) {
 		target    ir.IdentityTarget
 		subject   string
 		audience  string
+		host      string
 		principal string
 		requests  []string
 	}{
 		"AWS": {
-			awsTarget(), namespaceSubject + ":test:target", "sts.amazonaws.com", sessionARN,
+			awsTarget(), namespaceSubject + ":test:target", "sts.amazonaws.com", "sts.us-east-1.amazonaws.com", sessionARN,
 			[]string{"AssumeRoleWithWebIdentity", "GetCallerIdentity"},
 		},
 		"GCP": {
 			ir.IdentityTarget{Provider: ir.IdentityProviderGCP, GCP: &ir.GCPIdentity{PoolProvider: poolProvider}},
-			namespaceSubject + ":test:target", "https://iam.googleapis.com/" + poolProvider, poolProvider,
+			namespaceSubject + ":test:target", "https://iam.googleapis.com/" + poolProvider, "sts.googleapis.com", poolProvider,
 			[]string{"/v1/token"},
 		},
 		"Azure": {
 			ir.IdentityTarget{Provider: ir.IdentityProviderAzure, Azure: &ir.AzureIdentity{TenantID: "contoso.example", ClientID: clientID}},
-			namespaceSubject, "api://AzureADTokenExchange", clientID,
+			namespaceSubject, "api://AzureADTokenExchange", "login.microsoftonline.com", clientID,
 			[]string{"/contoso.example/oauth2/v2.0/token"},
 		},
 		"OIDC": {
 			ir.IdentityTarget{Provider: ir.IdentityProviderOIDC, Audience: "https://api.example", Scope: ir.IdentityScopeServer},
-			"server:" + serverID, "https://api.example", "", nil,
+			"server:" + serverID, "https://api.example", "", "", nil,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -185,6 +186,7 @@ func TestTestAccepted(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, result.Failure)
 			assert.Equal(t, tt.principal, result.Principal)
+			assert.Equal(t, tt.host, result.Host)
 			assert.Equal(t, []string{issuer, tt.subject, tt.audience}, []string{result.Issuer, result.Subject, result.Audience})
 			assert.Contains(t, result.Trust, tt.subject)
 			assert.Equal(t, tt.requests, fake.requests)
@@ -228,6 +230,7 @@ func TestTestVault(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, result.Failure)
 			assert.Equal(t, "the role etl with the policies default, etl", result.Principal)
+			assert.Equal(t, strings.TrimPrefix(vault.URL, "https://"), result.Host)
 			assert.Equal(t, "server:"+serverID+":namespace:default", result.Subject)
 			assert.Equal(t, []string{"/v1/auth/jwt/login", "/v1/auth/token/revoke-self"}, fake.requests)
 			notes := strings.Join(result.Notes, "\n")

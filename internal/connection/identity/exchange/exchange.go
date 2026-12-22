@@ -55,6 +55,15 @@ type Endpoints struct {
 	Entra string
 }
 
+// hostOf returns the host of address, with its port when it names one.
+func hostOf(address string) string {
+	parsed, err := url.Parse(address)
+	if err != nil {
+		return ""
+	}
+	return parsed.Host
+}
+
 // httpClient follows no redirect, so a token reaches only the endpoint it
 // is meant for.
 func (c Client) httpClient() *http.Client {

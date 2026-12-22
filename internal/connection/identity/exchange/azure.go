@@ -41,6 +41,10 @@ type AzureTarget struct {
 	AuthorityHost string
 }
 
+// Host returns the host that Azure sends the token to, or "" when
+// AuthorityHost is not a URL.
+func (t AzureTarget) Host() string { return hostOf(cmp.Or(t.AuthorityHost, entraEndpoint)) }
+
 // Azure trades token at Microsoft Entra ID for an access token of the
 // target's client. It returns the client ID, which the token is issued to,
 // since Entra ID's answer names no identity.

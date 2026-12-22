@@ -588,15 +588,19 @@ The result holds:
 
 Rules:
 
-- Neither the result nor an error holds the token or a credential that the
-  provider gave.
+- Neither the result nor an error holds the token, a credential that the
+  provider gave, or the answer of a server that is not the provider's.
 - A command fails when the trade fails.
 - The endpoint answers 200 for a trade that fails. `services` has one result
   with an empty `service`, and `identity` has `issuer`, `subject`, `audience`,
   `trust`, `principal`, and `notes`.
-- Testing a connection needs developer or above, as in Spec 107, and a server
-  whose `run_dags` permission is on, since the token is as good as a run's.
-  The endpoint answers 403 otherwise.
+- The token is as good as a run's, so the endpoint takes a test only from who
+  could write and run a DAG with the connection: developer or above in its
+  namespace, on a server whose `write_dags` and `run_dags` permissions are on
+  and whose DAGs git sync does not keep read-only. It answers 403 otherwise.
+- The audit log records each test of a connection that minted a token: the
+  connection, its provider, the host that the token goes to, the `sub`, and
+  the outcome.
 - The test sends the token to the `address` or the `authorityHost` of the
   connection, which only a manager or above sets. No request names a target
   of its own.

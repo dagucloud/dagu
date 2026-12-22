@@ -1897,6 +1897,8 @@ The audit log records:
 - app and connection changes;
 - connects, reconnects, imports, and removals;
 - status changes;
+- tests of identity connections, as in
+  [Spec 116](116-workload-identity.md#testing-an-identity);
 - tool calls from Try it.
 
 Token issuance is not audited. No audit entry holds a secret.

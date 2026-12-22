@@ -95,6 +95,20 @@ func (c Client) AWS(ctx context.Context, target AWSTarget, token string) (string
 	return *caller.Arn, nil
 }
 
+// Host returns the host that AWS sends the token to, or "" when the target has
+// no Region to call.
+func (t AWSTarget) Host() string {
+	region, err := t.region()
+	if err != nil {
+		return ""
+	}
+	endpoint, err := sts.NewDefaultEndpointResolverV2().ResolveEndpoint(context.Background(), sts.EndpointParameters{Region: aws.String(region)})
+	if err != nil {
+		return ""
+	}
+	return endpoint.URI.Host
+}
+
 func (t AWSTarget) region() (string, error) {
 	if t.Region != "" {
 		return t.Region, nil
