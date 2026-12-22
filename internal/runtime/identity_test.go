@@ -252,7 +252,7 @@ func TestIdentityEndsWithAttempt(t *testing.T) {
 		{name: "Success", status: ir.Succeeded, run: func(context.Context, io.Writer, io.Writer) error { return nil }},
 		{name: "Failure", status: ir.Failed, explain: true, run: func(context.Context, io.Writer, io.Writer) error { return errors.New("denied") }},
 		{name: "Timeout", status: ir.Failed, explain: true, run: block, opts: []stepOption{withStepTimeout(50 * time.Millisecond)}},
-		{name: "Cancel", status: ir.Aborted, cancel: true, run: func(ctx context.Context, _, _ io.Writer) error {
+		{name: "Cancel", status: ir.Aborted, cancel: true, run: func(context.Context, io.Writer, io.Writer) error {
 			time.Sleep(300 * time.Millisecond)
 			return errors.New("killed")
 		}},
