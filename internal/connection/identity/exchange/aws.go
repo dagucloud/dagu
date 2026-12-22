@@ -34,8 +34,9 @@ const (
 	awsUnknownError = "UnknownError"
 )
 
-// defaultRegions holds, by partition, a Region whose STS endpoint no
-// account can deactivate.
+// defaultRegions holds, by partition, the Region whose STS endpoint is
+// called for a target without one. STS cannot be deactivated in us-east-1
+// and cn-north-1.
 var defaultRegions = map[string]string{
 	"aws":        "us-east-1",
 	"aws-cn":     "cn-north-1",
