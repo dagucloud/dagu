@@ -1,6 +1,6 @@
 # RFC 043: Workload Identity
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
 - **Builds on:** [RFC 025](025-connections.md) (connections), Spec 103
   (step secrets), Spec 107 (connections), and Spec 102 (namespaces)
