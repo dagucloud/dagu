@@ -12225,7 +12225,7 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
-        /** @description aws, gcp, azure, vault, and oidc only: the target that accepts this server's tokens. The provider's fields in GET /connection-providers name the settings it takes. Values are literal and none is a secret. */
+        /** @description aws, gcp, azure, vault, and oidc only: the target that accepts this server's tokens. The provider's fields in GET /connection-providers name the settings it takes. Values are literal and none is a secret. A blank setting counts as absent. */
         ConnectionIdentity: {
             /** @description aws: the ARN of the IAM role to assume. */
             roleArn?: string;
@@ -12241,13 +12241,13 @@ export interface components {
             tenantId?: string;
             /** @description azure: the client ID of the app registration or managed identity, a UUID. */
             clientId?: string;
-            /** @description azure: the HTTPS URL of a national cloud's sign-in endpoint. */
+            /** @description azure: the HTTPS URL of a national cloud's sign-in endpoint, without a user name, query, or fragment. */
             authorityHost?: string;
-            /** @description vault: the URL of the Vault server. */
+            /** @description vault: the HTTPS URL of the Vault server, without a user name, query, or fragment. */
             address?: string;
             /** @description vault: the role of the JWT auth method. */
             role?: string;
-            /** @description vault: the path of the JWT auth method. Absent, it is jwt. */
+            /** @description vault: the path of the JWT auth method, with no . or .. segment. Absent, it is jwt. */
             mount?: string;
             /** @description vault: the Vault namespace of the auth method. */
             vaultNamespace?: string;
