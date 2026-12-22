@@ -3,15 +3,30 @@
 
 package stringutil
 
-import "slices"
+import (
+	"slices"
+	"unicode/utf8"
+)
+
+// maxClosestLen is the longest string that Closest matches, in bytes. It
+// bounds the work, since the strings can come from a workflow file.
+const maxClosestLen = 255
 
 // Closest returns the string of known that s may mean: the one at the least
 // Damerau-Levenshtein distance, at most 2 and at most a third of the length
 // of s, and the first in lexicographic order on a tie. It returns "" when none
-// is that close.
+// is that close, or s is longer than 255 bytes.
 func Closest(s string, known []string) string {
+	if len(s) > maxClosestLen {
+		return ""
+	}
 	best, bestDistance := "", 3
+	length := utf8.RuneCountInString(s)
 	for _, candidate := range slices.Sorted(slices.Values(known)) {
+		// The distance is at least the difference of the lengths.
+		if diff := utf8.RuneCountInString(candidate) - length; diff >= bestDistance || -diff >= bestDistance {
+			continue
+		}
 		d := editDistance(s, candidate)
 		if d < bestDistance && d*3 <= len(s) {
 			best, bestDistance = candidate, d

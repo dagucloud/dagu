@@ -27,6 +27,10 @@ type ExecutorCapabilities struct {
 	Stdin bool
 	// Container indicates whether the executor supports step-level container config.
 	Container bool
+	// Identity indicates whether Dagu starts the process of a step, on its
+	// host or in a container that it starts, and so can hand the process the
+	// credentials of the key identity. Other executors refuse the key.
+	Identity bool
 	// SubDAG indicates whether the executor can execute sub-DAGs.
 	SubDAG bool
 	// WorkerSelector indicates whether the executor supports worker selection.
