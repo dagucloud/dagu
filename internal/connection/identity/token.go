@@ -72,6 +72,17 @@ type Token struct {
 	Target ir.IdentityTarget
 }
 
+// DAGRun returns the DAG's path and the run ID that the token names, in its
+// claims dag and run_id. On a worker, no other record holds the path. It does
+// not verify the token, which comes from a Source.
+func (t *Token) DAGRun() (dag, runID string, err error) {
+	var payload claims
+	if _, _, err := jwt.NewParser().ParseUnverified(t.Value, &payload); err != nil {
+		return "", "", fmt.Errorf("read the claims of an identity token: %w", err)
+	}
+	return payload.DAG, payload.RunID, nil
+}
+
 // MintRequest is what a token says about a run. Its values come from the run's
 // records, never from what a step or a worker sends.
 type MintRequest struct {
