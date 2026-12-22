@@ -14,6 +14,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
 func TestGetOrCreateServerID(t *testing.T) {
@@ -150,6 +152,23 @@ func TestGetOrCreateServerID(t *testing.T) {
 		}
 		assert.Equal(t, os.FileMode(0600), info.Mode().Perm())
 	})
+}
+
+// A new server ID survives a power loss, and so does the directory made for
+// it. Not parallel: it replaces how the process syncs directories.
+func TestGetOrCreateServerIDDurable(t *testing.T) {
+	dataDir := t.TempDir()
+	var synced []string
+	fileutil.OnSyncDirForTest(t, func(path string) error {
+		synced = append(synced, path)
+		return nil
+	})
+
+	licenseDir := filepath.Join(dataDir, "license")
+	_, err := GetOrCreateServerID(licenseDir)
+	require.NoError(t, err)
+	assert.Contains(t, synced, dataDir)
+	assert.Contains(t, synced, licenseDir)
 }
 
 // Processes that share a new data directory and create its server ID at once

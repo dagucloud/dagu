@@ -20,7 +20,7 @@ import (
 // If the file does not exist, it generates a new UUID v7 and persists it.
 // Processes that create the file at once all get the ID of the first.
 func GetOrCreateServerID(licenseDir string) (string, error) {
-	if err := os.MkdirAll(licenseDir, 0700); err != nil {
+	if err := fileutil.MkdirAllDurable(licenseDir, 0700); err != nil {
 		return "", fmt.Errorf("failed to create license directory: %w", err)
 	}
 
