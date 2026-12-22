@@ -114,6 +114,10 @@ func TestIdentityRefused(t *testing.T) {
 		_, err := InitializeClient(t.Context(), &Config{DaemonHost: "tcp://127.0.0.1:1", Image: "etl", Identity: newIdentity(t)})
 		require.ErrorIs(t, err, errIdentityRemoteHost)
 	})
+	t.Run("WindowsHost", func(t *testing.T) {
+		require.ErrorIs(t, identityMountError("npipe:////./pipe/docker_engine", "windows"), errIdentityWindows)
+		require.NoError(t, identityMountError("unix:///var/run/docker.sock", "linux"))
+	})
 }
 
 // A command in a container that has the files gets the variables, whether the

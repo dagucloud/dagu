@@ -1397,7 +1397,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		// The files of the steps' identities are mounted when the container is
 		// created, and removed after it stops.
 		var identityDir *runtime.IdentityDir
-		if !isExecMode && a.dag.NamesIdentity() && ctCli.OnThisHost() {
+		if !isExecMode && runtime.DAGContainerNeedsIdentity(a.dag) && ctCli.CanMountIdentity() {
 			if identityDir, err = runtime.NewIdentityDir(); err != nil {
 				ctCli.Close(ctx)
 				initErr = err
