@@ -532,8 +532,9 @@ Rules:
 - A resume that fails, or whose retry exits before it claims the run, leaves
   the run `waiting` with the action stored. The scheduler tries again after
   30 seconds and doubles each further wait. After six failures it logs an
-  error and removes the watch. `dagu retry` then continues the run. A resume
-  under way is not started again.
+  error and removes the watch. A person can then continue the run with
+  `dagu retry`, and a sub DAG-run with `dagu retry --sub-run-id --step`,
+  which names the step to run. A resume under way is not started again.
 - The run's status alone decides, so an action resumes its run at most once,
   and a stale watch resumes nothing.
 - An approval whose resume fails stays stored, and its watch stays with it.
@@ -544,7 +545,7 @@ Rules:
   applies without one.
 - The recovery needs a running scheduler that knows resume watches; an older
   one ignores them. No scheduler settles watches of library DAGs, so their
-  runs have none. In both cases `dagu retry` continues the run.
+  runs have none. In both cases a person continues the run the same way.
 
 ### `dagu chat`
 

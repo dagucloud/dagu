@@ -152,7 +152,7 @@ func (w *resumeWatcher) settleSafely(ctx context.Context, watch dagrun.ResumeWat
 			break
 		}
 		settled = true
-		logger.Error(ctx, "Gave up resuming a DAG run after its manual action. The action stays stored; retry the DAG run to continue it",
+		logger.Error(ctx, "Gave up resuming a DAG run after its manual action. The action stays stored; retry the DAG run, or the next step of the sub DAG run, to continue it",
 			tag.Error(err), tag.Attempt(state.failures))
 	}
 	w.mu.Unlock()
