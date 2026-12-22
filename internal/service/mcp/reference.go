@@ -201,7 +201,7 @@ Targets:
 - runs lists DAG-runs.
 - run reads one DAG-run. With subRunId, it reads the child run under the identified root run. A finished run carries its step outputs under outputs (bounded; see outputsOmitted and outputsError), so read the run before digging through step logs for a result. A run that failed before any step started carries the reason under error.
 - diagnose reads a root run and the child runs under its failed, rejected, and aborted steps in one call. Use name and dagRunId (or latest). failures and aborts list where each branch ended, with the path of steps from the root, the recorded error, and a logUri to read with step_log or run_logs. gaps lists child runs that could not be read. When truncated is true, the lists can be incomplete.
-- sync reads the git sync state of the project: enabled, repository, branch, summary, counts, lastSyncAt, lastSyncCommit, lastError, and pendingPath, and one page of the items that are not synced, in ID order, each with id, kind, status, and revision. nextCursor continues the page. While git sync is off, data has enabled=false alone.
+- sync reads the git sync state of the namespace: enabled, repository, branch, summary, counts, lastSyncAt, lastSyncCommit, lastError, and pendingPath, and one page of the items that are not synced, in ID order, each with id, kind, status, and revision. nextCursor continues the page. While git sync is off, data has enabled=false alone.
 - sync_item reads one git sync item by ID: status, revision, local and remote text, base for a conflict (the version both sides started from, when the server can read it), remoteCommit, remoteAuthor, and remoteMessage. A binary item has localSize and remoteSize instead of text. Pass its revision to dagu_sync.
 - run_logs reads scheduler and step log metadata.
 - step_log reads stdout and stderr for one DAG-run step. With subRunId, it reads a child-run step. With item and bodyStepName, it reads one body step of a foreach item. Use the stream, tail, head, offset, and limit query parameters to bound the returned lines; without positioning parameters the last 1000 lines are returned.
@@ -407,7 +407,7 @@ Errors:
 - invalid_tool_input for malformed or unknown fields, a dagRunId of latest, library, or a waitTimeoutSeconds outside 1 to 300.
 - unsupported_read_target for a target other than run, dag, and dag_spec, and unsupported_resource for a URI other than that of a run, a child run, or a DAG spec.
 - resource_not_found and the other dagu_read errors when the read fails.
-- resource_unavailable when live updates cannot follow the target, as while the server shuts down or after the project became unavailable.`,
+- resource_unavailable when live updates cannot follow the target, as while the server shuts down or after the namespace became unavailable.`,
 		},
 		{
 			topic:       "sync-tool",
@@ -492,11 +492,15 @@ func promptNamespace(req *mcpsdk.GetPromptRequest, namespaces bool) (namespaceRe
 	if !namespaces {
 		return namespaceRef{}, ""
 	}
-	ref := namespaceRef{name: strings.TrimSpace(req.Params.Arguments[fieldNamespace])}
+	name := req.Params.Arguments[fieldNamespace]
+	if name == "" {
+		name = req.Params.Arguments[legacyFieldNamespace]
+	}
+	ref := namespaceRef{name: strings.TrimSpace(name)}
 	if ref.name == "" {
 		return ref, ""
 	}
-	return ref, ", project=" + ref.name
+	return ref, ", namespace=" + ref.name
 }
 
 func promptCreateDAG(req *mcpsdk.GetPromptRequest, namespaces bool) *mcpsdk.GetPromptResult {
@@ -612,7 +616,7 @@ Output:
 Errors:
 
 - invalid_tool_input for malformed or unknown fields, a missing message, duplicate items, and resolves where it does not apply.
-- sync_off while git sync is off for the project, and push_off for publish while push is off.
+- sync_off while git sync is off for the namespace, and push_off for publish while push is off.
 - pull_pending before the first pull, and while the configured sync path changed and no pull of it has finished.
 - stale_revision when a listed file changed since its revision was read. details.items lists the current status and revision of each.
 - conflict for an item in conflict without the right resolves. details carries remoteCommit, remoteAuthor, and remoteMessage.

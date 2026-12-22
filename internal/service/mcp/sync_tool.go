@@ -476,6 +476,11 @@ func parseSyncToolInput(raw json.RawMessage, namespaces bool) (syncInput, *syncT
 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
 		return syncInput{}, syncInputError("Tool input must be a JSON object.", "")
 	}
+	if namespaces {
+		if msg := aliasLegacyNamespace(fields); msg != "" {
+			return syncInput{}, syncInputError(msg, fieldNamespace)
+		}
+	}
 
 	input := syncInput{Mode: syncModePreview}
 	provided := map[string]bool{}
@@ -664,7 +669,7 @@ func classifySyncToolError(input syncInput, err error) *syncToolError {
 	}
 	switch {
 	case errors.Is(err, gitsync.ErrNotEnabled):
-		return set(syncErrorSyncOff, "Git sync is off for this project: an admin sets its repository and turns it on in the git sync settings.")
+		return set(syncErrorSyncOff, "Git sync is off for this namespace: an admin sets its repository and turns it on in the git sync settings.")
 	case errors.Is(err, gitsync.ErrPushDisabled):
 		return set(syncErrorPushOff, "Publishing is off: push is disabled in the git sync settings, which an admin changes.")
 	case errors.Is(err, gitsync.ErrPathPullPending):
@@ -853,7 +858,7 @@ func syncReadError(target string, err error) error {
 	code, message := "", err.Error()
 	switch {
 	case errors.Is(err, gitsync.ErrNotEnabled):
-		code, message = readErrorResourceUnavailable, "Git sync is off for this project: an admin sets its repository and turns it on in the git sync settings."
+		code, message = readErrorResourceUnavailable, "Git sync is off for this namespace: an admin sets its repository and turns it on in the git sync settings."
 	case gitsync.IsDAGNotFound(err):
 		code, message = readErrorResourceNotFound, message+". Read dagu_read target=sync for the pending items."
 	case gitsync.IsInvalidDAGID(err):

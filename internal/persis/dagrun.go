@@ -289,6 +289,11 @@ type DAGRunRepositoryOptions struct {
 	// EphemeralStore holds ephemeral runs apart from the history. Without it
 	// the repository cannot create an ephemeral run.
 	EphemeralStore DAGRunStore
+	// Conversations and EphemeralConversations keep the agent conversations
+	// of the root runs of the store and of the ephemeral store. Without
+	// them the repository keeps no conversation.
+	Conversations          dagrun.ConversationStore
+	EphemeralConversations dagrun.ConversationStore
 	// SlotIndex records the runs of each schedule slot. Without it no slot
 	// is recorded.
 	SlotIndex SlotIndex
@@ -321,6 +326,12 @@ type DAGRunCreateAttemptOptions struct {
 	// Ephemeral creates the run in the ephemeral store, where no listing,
 	// retention pass or event reaches it. It applies only to a new root run.
 	Ephemeral bool
+}
+
+// newRoot reports whether the options create a new root run, rather than a
+// retry or a child run, which follow a root that already exists.
+func (o DAGRunCreateAttemptOptions) newRoot() bool {
+	return !o.Retry && o.RootDAGRun.Zero()
 }
 
 // DAGRunLatestAttemptOptions configures a latest-attempt lookup.

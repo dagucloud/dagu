@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -31,6 +33,10 @@ type Conversation struct {
 	// folder of Placement.Dir after the first turn, holds. It is set when
 	// NewID is nil.
 	FindID func(fsys fs.FS) (string, error)
+	// IDOf returns the ID of the one conversation that names, the slash
+	// paths that Files returned for it, belong to. It is set when NewID is
+	// nil.
+	IDOf func(names []string) (string, error)
 	// Place returns where a turn keeps the conversation files when its CLI
 	// runs with the environment env in workDir, the working directory of
 	// the step.
@@ -38,6 +44,11 @@ type Conversation struct {
 	// Files returns the sorted slash paths of the regular files of
 	// conversation id in fsys, the folder of Placement.Dir.
 	Files func(fsys fs.FS, id string) ([]string, error)
+	// Discard returns the slash paths, in Placement.StateDir, of the
+	// folders of conversation id that hold state of one turn, which no turn
+	// keeps and every turn removes. It is nil for a CLI with no such
+	// folder.
+	Discard func(id string) []string
 	// Args returns the arguments of turn, which harness.run adds after its
 	// other arguments. It is nil for a CLI whose conversations only
 	// agent.run holds, which then builds the arguments from Input.Turn.
@@ -45,6 +56,37 @@ type Conversation struct {
 	// Refused are the options that select, fork, or turn off a session of
 	// the CLI, or move it to another working directory.
 	Refused Refusal
+	// Env names, in upper case, the variables of the environment that make
+	// the CLI select, fork, or move a session, which a turn never passes
+	// to the CLI.
+	Env []string
+}
+
+// RefusesEnv reports whether key, the name of a variable, is one of Env.
+// The name matches in any letter case, as Windows reads it.
+func (c *Conversation) RefusesEnv(key string) bool {
+	return slices.Contains(c.Env, strings.ToUpper(key))
+}
+
+// Conversation returns the conversation adapter of a chat step of p, of
+// agent.run when harness is false and of harness.run when it is true, or
+// the error of such a step when p holds no conversation there.
+func (p Provider) Conversation(harness bool) (*Conversation, error) {
+	if p.Definition == nil && p.CLI != nil && p.CLI.Conversation != nil &&
+		(!harness || p.CLI.Conversation.Args != nil) {
+		return p.CLI.Conversation, nil
+	}
+	var names []string
+	for _, cli := range All() {
+		if v := cli.Conversation; v != nil && (!harness || v.Args != nil) {
+			names = append(names, strconv.Quote(cli.Name))
+		}
+	}
+	action := "agent.run"
+	if harness {
+		action = "harness.run"
+	}
+	return nil, fmt.Errorf("the provider %q cannot hold a conversation in %s; use %s", p.Name, action, strings.Join(names, " or "))
 }
 
 // Placement is where a turn keeps the files of a conversation.
@@ -57,6 +99,9 @@ type Placement struct {
 	// working directory of the step, in the form from which the CLI names
 	// Dir. A CLI that runs elsewhere may keep its files in another folder.
 	WorkDir string
+	// StateDir is the folder of the paths that Conversation.Discard
+	// returns, or "" for a CLI with none.
+	StateDir string
 }
 
 // Turn is the turn of a conversation that an attempt runs.
@@ -67,6 +112,52 @@ type Turn struct {
 	// Resume reports that earlier turns started the conversation, whose
 	// files the attempt placed in Placement.Dir.
 	Resume bool
+}
+
+// OptionConflict is an option of a harness.run chat step that the
+// conversation adapter refuses.
+type OptionConflict struct {
+	// Key is the key of the option in the with of the step.
+	Key string
+	Err error
+}
+
+// OptionConflicts returns the options of config, the with of a harness.run
+// chat step whose CLI inv runs, that can select, fork, or turn off a
+// session of the CLI: a refused key, a value that starts with "-", which
+// the CLI can read as an option, and a refused option in args. It also
+// returns the option that makes the CLI ignore the prompt, which is the
+// message of each turn. The load checks the written values, and a turn
+// checks the values that references resolved to.
+func (c *Conversation) OptionConflicts(config map[string]any, inv Invocation) []OptionConflict {
+	var conflicts []OptionConflict
+	// A malformed args fails the load elsewhere.
+	args, _ := ir.HarnessArgs(config)
+	options := maps.Clone(config)
+	if args != nil {
+		options[ir.HarnessArgsKey] = args
+	}
+	if option := inv.PromptOf(Attempt{Options: options}).NotText; option != "" {
+		key := ir.HarnessArgsKey
+		for name := range config {
+			if optionKey(name) == optionKey(option) {
+				key = name
+			}
+		}
+		conflicts = append(conflicts, OptionConflict{Key: key, Err: fmt.Errorf(
+			"option_conflict: option %q makes the CLI read its stdin as other than the text of the prompt, which each turn of a conversation step takes", option)})
+	}
+	for _, key := range c.Refused.Keys(config) {
+		conflicts = append(conflicts, OptionConflict{Key: key, Err: ConversationOptionConflict(key)})
+	}
+	for _, key := range ir.HarnessMCPSwitchValues(config) {
+		conflicts = append(conflicts, OptionConflict{Key: key, Err: fmt.Errorf(
+			"option_conflict: a value of option %q starts with \"-\", which the CLI can read as an option that %s", key, conversationRefusedWhat)})
+	}
+	for _, option := range c.Refused.Args(args) {
+		conflicts = append(conflicts, OptionConflict{Key: ir.HarnessArgsKey, Err: ConversationArgConflict(option)})
+	}
+	return conflicts
 }
 
 // ConversationOptionConflict is the option_conflict error of key, a key that

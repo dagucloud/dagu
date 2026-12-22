@@ -137,7 +137,7 @@ CLI agent also has its own tools. The author selects them in the category
 - [Spec 093: Model Connections](093-model-connections.md)
 - [Spec 095: MCP Servers](095-mcp-servers.md)
 - [Spec 096: Skills](096-skills.md)
-- [Spec 102: Projects](102-projects.md)
+- [Spec 102: Namespaces](102-namespaces.md)
 
 ## Terms
 
@@ -171,9 +171,9 @@ This section defines the `skills` key of a step and the use of a skill by a
 
 ### Skill files
 
-A step reads its skills from the skills directory of its project, as
+A step reads its skills from the skills directory of its namespace, as
 [Spec 096](096-skills.md#terms) states: the directory `skills` at the top of
-the DAG directory of the project. A library DAG reads the skills of the project
+the DAG directory of the namespace. A library DAG reads the skills of the namespace
 that runs it. Dagu reads no other directory for skills: not a `skills`
 directory next to the DAG file or in a parent directory.
 
@@ -204,7 +204,7 @@ its hash, the version of [Spec 096](096-skills.md#the-hash). It holds no body
 and no file of a skill. A DAG with no `skills` key does not read the skills
 directory.
 
-A step reads each of its skills from the skills directory of the run's project
+A step reads each of its skills from the skills directory of the run's namespace
 when it starts, on any host, and uses the skill as it is then. An edit of a
 skill during a run applies to the steps that start after the edit. A step whose
 skill no longer exists, or breaks a rule of an error of Spec 096, fails when it

@@ -37,33 +37,33 @@ func TestNamespaceParam_SettingsStayInNamespace(t *testing.T) {
 	server, token := setupNamespaceDAGsServer(t)
 
 	spec := "env:\n  - REGION: eu\n"
-	server.Client().Put("/api/v1/settings/base-config?project=infra", api.UpdateBaseConfigJSONBody{Spec: spec}).
+	server.Client().Put("/api/v1/settings/base-config?namespace=infra", api.UpdateBaseConfigJSONBody{Spec: spec}).
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	infraPaths, err := server.Config.NamespacePaths("infra")
 	require.NoError(t, err)
 	written, err := os.ReadFile(filepath.Join(infraPaths.DAGsDir, "base.yaml"))
 	require.NoError(t, err)
 	assert.Equal(t, spec, string(written))
-	assert.Equal(t, spec, baseConfigSpec(t, server, token, "/api/v1/settings/base-config?project=Infra"))
+	assert.Equal(t, spec, baseConfigSpec(t, server, token, "/api/v1/settings/base-config?namespace=Infra"))
 	assert.NotEqual(t, spec, baseConfigSpec(t, server, token, "/api/v1/settings/base-config"))
-	assert.Empty(t, baseConfigSpec(t, server, token, "/api/v1/settings/base-config?project=payments"))
+	assert.Empty(t, baseConfigSpec(t, server, token, "/api/v1/settings/base-config?namespace=payments"))
 
 	value := "s3cret"
-	server.Client().Post("/api/v1/secrets?project=infra", api.CreateSecretJSONRequestBody{
+	server.Client().Post("/api/v1/secrets?namespace=infra", api.CreateSecretJSONRequestBody{
 		Ref:          "db-password",
 		ProviderType: api.CreateSecretRequestProviderTypeDaguManaged,
 		Value:        &value,
 	}).WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
-	assert.Equal(t, []string{"db-password"}, secretRefs(t, server, token, "/api/v1/secrets?project=infra"))
+	assert.Equal(t, []string{"db-password"}, secretRefs(t, server, token, "/api/v1/secrets?namespace=infra"))
 	assert.Empty(t, secretRefs(t, server, token, "/api/v1/secrets"))
 
-	server.Client().Put("/api/v1/notification-routes/global?project=infra", api.UpdateGlobalNotificationRoutesJSONRequestBody{
+	server.Client().Put("/api/v1/notification-routes/global?namespace=infra", api.UpdateGlobalNotificationRoutesJSONRequestBody{
 		Enabled: true,
 		Routes:  []api.NotificationRouteInput{},
 	}).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
-	assert.NotNil(t, savedRouteSetID(t, server, token, "/api/v1/notification-routes/global?project=infra"))
+	assert.NotNil(t, savedRouteSetID(t, server, token, "/api/v1/notification-routes/global?namespace=infra"))
 	assert.Nil(t, savedRouteSetID(t, server, token, "/api/v1/notification-routes/global"),
-		"the default project's routes stay unsaved")
+		"the default namespace's routes stay unsaved")
 }
 
 func baseConfigSpec(t *testing.T, server test.Server, token, path string) string {
@@ -99,13 +99,13 @@ func TestNamespaceParam_SettingsNeedNamespaceRole(t *testing.T) {
 	t.Parallel()
 	server, adminToken := setupNamespaceDAGsServer(t)
 	manager := createAPIKey(t, server, adminToken, newNamespaceAPIKeyRequest("infra-manager",
-		api.ProjectGrant{Project: "infra", Role: api.UserRoleManager}))
+		api.NamespaceGrant{Namespace: "infra", Role: api.UserRoleManager}))
 	developer := createAPIKey(t, server, adminToken, newNamespaceAPIKeyRequest("infra-developer",
-		api.ProjectGrant{Project: "infra", Role: api.UserRoleDeveloper}))
+		api.NamespaceGrant{Namespace: "infra", Role: api.UserRoleDeveloper}))
 
 	value := "v"
 	createSecret := func(token, namespace string) int {
-		return server.Client().Post("/api/v1/secrets?project="+namespace, api.CreateSecretJSONRequestBody{
+		return server.Client().Post("/api/v1/secrets?namespace="+namespace, api.CreateSecretJSONRequestBody{
 			Ref:          "token-" + namespace,
 			ProviderType: api.CreateSecretRequestProviderTypeDaguManaged,
 			Value:        &value,
@@ -116,12 +116,12 @@ func TestNamespaceParam_SettingsNeedNamespaceRole(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, createSecret(manager.Key, "default"))
 	assert.Equal(t, http.StatusForbidden, createSecret(developer.Key, "infra"))
 
-	assert.Equal(t, "", baseConfigSpec(t, server, developer.Key, "/api/v1/settings/base-config?project=infra"))
-	server.Client().Get("/api/v1/profiles/_global?project=infra").WithBearerToken(developer.Key).
+	assert.Equal(t, "", baseConfigSpec(t, server, developer.Key, "/api/v1/settings/base-config?namespace=infra"))
+	server.Client().Get("/api/v1/profiles/_global?namespace=infra").WithBearerToken(developer.Key).
 		ExpectStatus(http.StatusOK).Send(t)
-	server.Client().Get("/api/v1/profiles?project=infra").WithBearerToken(developer.Key).
+	server.Client().Get("/api/v1/profiles?namespace=infra").WithBearerToken(developer.Key).
 		ExpectStatus(http.StatusForbidden).Send(t)
-	server.Client().Get("/api/v1/profiles?project=infra").WithBearerToken(manager.Key).
+	server.Client().Get("/api/v1/profiles?namespace=infra").WithBearerToken(manager.Key).
 		ExpectStatus(http.StatusOK).Send(t)
 }
 
@@ -132,27 +132,27 @@ func TestNamespaceParam_ViewsInNamespace(t *testing.T) {
 	t.Parallel()
 	server, adminToken := setupNamespaceDAGsServer(t)
 	developer := createAPIKey(t, server, adminToken, newNamespaceAPIKeyRequest("infra-developer",
-		api.ProjectGrant{Project: "infra", Role: api.UserRoleDeveloper})).Key
+		api.NamespaceGrant{Namespace: "infra", Role: api.UserRoleDeveloper})).Key
 	operator := createAPIKey(t, server, adminToken, newNamespaceAPIKeyRequest("infra-operator",
-		api.ProjectGrant{Project: "infra", Role: api.UserRoleOperator})).Key
+		api.NamespaceGrant{Namespace: "infra", Role: api.UserRoleOperator})).Key
 
 	var created api.View
-	server.Client().Post("/api/v1/views?project=infra", api.ViewSpec{Name: "Nightly", IntervalDays: 1}).
+	server.Client().Post("/api/v1/views?namespace=infra", api.ViewSpec{Name: "Nightly", IntervalDays: 1}).
 		WithBearerToken(developer).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &created)
-	assert.Equal(t, []string{"Nightly"}, viewNames(t, server, developer, "/api/v1/views?project=infra"))
+	assert.Equal(t, []string{"Nightly"}, viewNames(t, server, developer, "/api/v1/views?namespace=infra"))
 	assert.Empty(t, viewNames(t, server, adminToken, "/api/v1/views"))
 
-	server.Client().Put("/api/v1/views/"+created.Id+"?project=infra", api.ViewSpec{Name: "Hourly", IntervalDays: 1}).
+	server.Client().Put("/api/v1/views/"+created.Id+"?namespace=infra", api.ViewSpec{Name: "Hourly", IntervalDays: 1}).
 		WithBearerToken(developer).ExpectStatus(http.StatusOK).Send(t)
-	assert.Equal(t, []string{"Hourly"}, viewNames(t, server, developer, "/api/v1/views?project=infra"))
-	server.Client().Post("/api/v1/views?project=infra", api.ViewSpec{Name: "Ops", IntervalDays: 1}).
+	assert.Equal(t, []string{"Hourly"}, viewNames(t, server, developer, "/api/v1/views?namespace=infra"))
+	server.Client().Post("/api/v1/views?namespace=infra", api.ViewSpec{Name: "Ops", IntervalDays: 1}).
 		WithBearerToken(operator).ExpectStatus(http.StatusForbidden).Send(t)
-	server.Client().Get("/api/v1/views?project=payments").
+	server.Client().Get("/api/v1/views?namespace=payments").
 		WithBearerToken(developer).ExpectStatus(http.StatusNotFound).Send(t)
 
-	server.Client().Delete("/api/v1/views/" + created.Id + "?project=infra").
+	server.Client().Delete("/api/v1/views/" + created.Id + "?namespace=infra").
 		WithBearerToken(developer).ExpectStatus(http.StatusNoContent).Send(t)
-	assert.Empty(t, viewNames(t, server, developer, "/api/v1/views?project=infra"))
+	assert.Empty(t, viewNames(t, server, developer, "/api/v1/views?namespace=infra"))
 }
 
 // A view saved for a workspace, which migration keeps in the default
@@ -172,10 +172,10 @@ func TestNamespaceParam_WorkspaceViewStaysScoped(t *testing.T) {
 	server.Client().Post("/api/v1/views", api.ViewSpec{Name: "All", IntervalDays: 1}).
 		WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 	fallback := createAPIKey(t, server, adminToken, newNamespaceAPIKeyRequest("default-viewer",
-		api.ProjectGrant{Project: "default", Role: api.UserRoleViewer})).Key
+		api.NamespaceGrant{Namespace: "default", Role: api.UserRoleViewer})).Key
 	request := newNamespaceAPIKeyRequest("ops-developer",
-		api.ProjectGrant{Project: "default", Role: api.UserRoleViewer},
-		api.ProjectGrant{Project: "infra", Role: api.UserRoleViewer})
+		api.NamespaceGrant{Namespace: "default", Role: api.UserRoleViewer},
+		api.NamespaceGrant{Namespace: "infra", Role: api.UserRoleViewer})
 	request.WorkspaceAccess.Grants = []api.WorkspaceGrant{{Workspace: "ops", Role: api.UserRoleDeveloper}}
 	developer := createAPIKey(t, server, adminToken, request).Key
 
@@ -183,7 +183,7 @@ func TestNamespaceParam_WorkspaceViewStaysScoped(t *testing.T) {
 	assert.ElementsMatch(t, []string{"Ops", "All"}, viewNames(t, server, developer, "/api/v1/views"))
 	server.Client().Put("/api/v1/views/"+scoped.Id, api.ViewSpec{Name: "Ops nightly", IntervalDays: 1, Workspace: &workspace}).
 		WithBearerToken(developer).ExpectStatus(http.StatusOK).Send(t)
-	server.Client().Post("/api/v1/views?project=infra", api.ViewSpec{Name: "Ops", IntervalDays: 1, Workspace: &workspace}).
+	server.Client().Post("/api/v1/views?namespace=infra", api.ViewSpec{Name: "Ops", IntervalDays: 1, Workspace: &workspace}).
 		WithBearerToken(developer).ExpectStatus(http.StatusForbidden).Send(t)
 }
 
@@ -203,22 +203,22 @@ func viewNames(t *testing.T, server test.Server, token, path string) []string {
 func TestNamespaceParam_WikiInNamespace(t *testing.T) {
 	t.Parallel()
 	server, adminToken := setupNamespaceDAGsServer(t)
-	server.Client().Post("/api/v1/wiki?project=infra", api.CreateWikiPageJSONRequestBody{Id: "runbook", Content: "# Runbook\n"}).
+	server.Client().Post("/api/v1/wiki?namespace=infra", api.CreateWikiPageJSONRequestBody{Id: "runbook", Content: "# Runbook\n"}).
 		WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 
 	infraPaths, err := server.Config.NamespacePaths("infra")
 	require.NoError(t, err)
 	assert.FileExists(t, filepath.Join(infraPaths.DAGsDir, "wiki", "runbook.md"))
-	server.Client().Get("/api/v1/wiki/page?project=infra&path=runbook").WithBearerToken(adminToken).
+	server.Client().Get("/api/v1/wiki/page?namespace=infra&path=runbook").WithBearerToken(adminToken).
 		ExpectStatus(http.StatusOK).Send(t)
 	server.Client().Get("/api/v1/wiki/page?path=runbook").WithBearerToken(adminToken).
 		ExpectStatus(http.StatusNotFound).Send(t)
 
 	viewer := createAPIKey(t, server, adminToken, newNamespaceAPIKeyRequest("payments-viewer",
-		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
-	resp := namespaceGet(t, server, viewer.Key, "/api/v1/wiki/page?project=infra&path=runbook")
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer}))
+	resp := namespaceGet(t, server, viewer.Key, "/api/v1/wiki/page?namespace=infra&path=runbook")
 	assert.Equal(t, http.StatusNotFound, resp.Response.StatusCode())
-	assert.Contains(t, errorMessage(t, resp), `project "infra" not found`)
+	assert.Contains(t, errorMessage(t, resp), `namespace "infra" not found`)
 }
 
 // Webhook management addresses the webhooks of the namespace a request
@@ -228,17 +228,17 @@ func TestNamespaceParam_WebhooksInNamespace(t *testing.T) {
 	server, token := setupNamespaceDAGsServerWith(t, func(cfg *config.Config) {
 		cfg.Server.Audit.Enabled = true
 	})
-	server.Client().Post("/api/v1/dags/etl/webhook?project=infra", nil).WithBearerToken(token).
+	server.Client().Post("/api/v1/dags/etl/webhook?namespace=infra", nil).WithBearerToken(token).
 		ExpectStatus(http.StatusCreated).Send(t)
 
 	_, err := namespaceWebhooks(t, server, "infra").GetByDAGName(server.Context, "etl")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"etl"}, webhookDAGNames(t, server, token, "/api/v1/webhooks?project=infra"))
+	assert.Equal(t, []string{"etl"}, webhookDAGNames(t, server, token, "/api/v1/webhooks?namespace=infra"))
 	assert.Empty(t, webhookDAGNames(t, server, token, "/api/v1/webhooks"))
-	assert.Empty(t, webhookDAGNames(t, server, token, "/api/v1/webhooks?project=payments"))
-	server.Client().Post("/api/v1/dags/etl/webhook/toggle?project=infra", api.ToggleDAGWebhookJSONRequestBody{Enabled: false}).
+	assert.Empty(t, webhookDAGNames(t, server, token, "/api/v1/webhooks?namespace=payments"))
+	server.Client().Post("/api/v1/dags/etl/webhook/toggle?namespace=infra", api.ToggleDAGWebhookJSONRequestBody{Enabled: false}).
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
-	server.Client().Get("/api/v1/dags/etl/webhook?project=payments").WithBearerToken(token).
+	server.Client().Get("/api/v1/dags/etl/webhook?namespace=payments").WithBearerToken(token).
 		ExpectStatus(http.StatusNotFound).Send(t)
 
 	audits, err := file.NewServerStores(server.Config).AuditStore(0)
@@ -269,7 +269,7 @@ func TestNamespaceParam_PublicWebhooksInNamespace(t *testing.T) {
 		test.WithServerOptions(frontend.WithLicenseManager(license.NewConnectedTestManager(license.FeatureRBAC, license.FeatureAudit))))
 	relay := store.NewPublicWebhookStore(file.NewBackend(server.Config.Paths).Collection(persis.CollectionPublicWebhooks))
 	path := func(suffix, namespace string) string {
-		return "/api/v1/dags/etl/webhook/public" + suffix + "?project=" + namespace
+		return "/api/v1/dags/etl/webhook/public" + suffix + "?namespace=" + namespace
 	}
 	webhook := func(namespace string) *auth.Webhook {
 		hook, err := namespaceWebhooks(t, server, namespace).GetByDAGName(server.Context, "etl")
@@ -277,7 +277,7 @@ func TestNamespaceParam_PublicWebhooksInNamespace(t *testing.T) {
 		return hook
 	}
 	for _, namespace := range []string{"payments", "infra"} {
-		server.Client().Post("/api/v1/dags/etl/webhook?project="+namespace, nil).WithBearerToken(token).
+		server.Client().Post("/api/v1/dags/etl/webhook?namespace="+namespace, nil).WithBearerToken(token).
 			ExpectStatus(http.StatusCreated).Send(t)
 	}
 
@@ -312,10 +312,10 @@ func TestNamespaceParam_PublicWebhooksInNamespace(t *testing.T) {
 	assert.Zero(t, log.Missed.Expired)
 
 	developer := createAPIKey(t, server, token, newNamespaceAPIKeyRequest("payments-developer",
-		api.ProjectGrant{Project: "payments", Role: api.UserRoleDeveloper}))
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleDeveloper}))
 	resp = server.Client().Get(path("", "infra")).WithBearerToken(developer.Key).Send(t)
 	require.Equal(t, http.StatusNotFound, resp.Response.StatusCode())
-	assert.Contains(t, errorMessage(t, resp), `project "infra" not found`)
+	assert.Contains(t, errorMessage(t, resp), `namespace "infra" not found`)
 
 	server.Client().Delete(path("", "infra")).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	assert.Nil(t, webhook("infra").Public)
@@ -347,23 +347,23 @@ func TestNamespaceParam_ChannelsUsedByNamespace(t *testing.T) {
 		Enabled: true,
 		Webhook: &api.NotificationWebhookTargetInput{Url: new("https://hooks.example.com/T000/secret")},
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &channel)
-	server.Client().Put("/api/v1/notification-routes/global?project=infra", api.UpdateGlobalNotificationRoutesJSONRequestBody{
+	server.Client().Put("/api/v1/notification-routes/global?namespace=infra", api.UpdateGlobalNotificationRoutesJSONRequestBody{
 		Enabled: true,
 		Routes:  []api.NotificationRouteInput{{ChannelId: channel.Id, Enabled: true}},
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
 
 	developer := createAPIKey(t, server, adminToken, newNamespaceAPIKeyRequest("infra-developer",
-		api.ProjectGrant{Project: "infra", Role: api.UserRoleDeveloper}))
-	listed := server.Client().Get("/api/v1/notification-channels?project=infra").
+		api.NamespaceGrant{Namespace: "infra", Role: api.UserRoleDeveloper}))
+	listed := server.Client().Get("/api/v1/notification-channels?namespace=infra").
 		WithBearerToken(developer.Key).ExpectStatus(http.StatusOK).Send(t)
 	assert.Contains(t, listed.Body, channel.Id)
 	assert.NotContains(t, listed.Body, "hooks.example.com")
-	server.Client().Get("/api/v1/notification-settings?project=infra").
+	server.Client().Get("/api/v1/notification-settings?namespace=infra").
 		WithBearerToken(developer.Key).ExpectStatus(http.StatusOK).Send(t)
 
 	resp := server.Client().Delete("/api/v1/notification-channels/" + channel.Id).WithBearerToken(adminToken).Send(t)
 	require.Equal(t, http.StatusConflict, resp.Response.StatusCode())
-	assert.Contains(t, errorMessage(t, resp), "project infra")
+	assert.Contains(t, errorMessage(t, resp), "namespace infra")
 }
 
 // A webhook is never made for a library DAG, which no webhook URL reaches,
@@ -376,11 +376,11 @@ func TestNamespaceParam_RefusesUnreachableSettings(t *testing.T) {
 		cfg.Paths.AltDAGsDir = library
 	})
 
-	server.Client().Post("/api/v1/dags/shared/webhook?project=infra", nil).WithBearerToken(token).
+	server.Client().Post("/api/v1/dags/shared/webhook?namespace=infra", nil).WithBearerToken(token).
 		ExpectStatus(http.StatusNotFound).Send(t)
 
 	value, workspace := "v", "ops"
-	server.Client().Post("/api/v1/secrets?project=infra", api.CreateSecretJSONRequestBody{
+	server.Client().Post("/api/v1/secrets?namespace=infra", api.CreateSecretJSONRequestBody{
 		Ref:          "scoped",
 		ProviderType: api.CreateSecretRequestProviderTypeDaguManaged,
 		Value:        &value,
@@ -399,11 +399,11 @@ func TestNamespaceParam_BaseConfigOfMissingNamespace(t *testing.T) {
 	require.NoError(t, err)
 	require.NoDirExists(t, paths.DAGsDir)
 
-	assert.Empty(t, baseConfigSpec(t, server, token, "/api/v1/settings/base-config?project=gone"))
-	resp := server.Client().Put("/api/v1/settings/base-config?project=gone", api.UpdateBaseConfigJSONBody{Spec: "env: []\n"}).
+	assert.Empty(t, baseConfigSpec(t, server, token, "/api/v1/settings/base-config?namespace=gone"))
+	resp := server.Client().Put("/api/v1/settings/base-config?namespace=gone", api.UpdateBaseConfigJSONBody{Spec: "env: []\n"}).
 		WithBearerToken(token).Send(t)
 	assert.Equal(t, http.StatusConflict, resp.Response.StatusCode())
-	assert.Contains(t, errorMessage(t, resp), "project gone is missing")
+	assert.Contains(t, errorMessage(t, resp), "namespace gone is missing")
 	assert.NoDirExists(t, paths.DAGsDir)
 }
 
@@ -419,7 +419,7 @@ func TestNamespaceParam_GitSyncSettings(t *testing.T) {
 		cfg.Server.Audit.Enabled = true
 	})
 	developer := createAPIKey(t, server, admin, newNamespaceAPIKeyRequest("infra-developer",
-		api.ProjectGrant{Project: "infra", Role: api.UserRoleDeveloper})).Key
+		api.NamespaceGrant{Namespace: "infra", Role: api.UserRoleDeveloper})).Key
 	const token = "s3cret-token"
 	settings := api.UpdateSyncConfigJSONRequestBody{
 		Enabled:    new(true),
@@ -429,17 +429,17 @@ func TestNamespaceParam_GitSyncSettings(t *testing.T) {
 		Auth:       &api.SyncAuthConfig{Type: api.SyncAuthConfigTypeToken, Token: new(token)},
 	}
 
-	resp := server.Client().Post("/api/v1/sync/pull?project=infra", nil).WithBearerToken(developer).Send(t)
+	resp := server.Client().Post("/api/v1/sync/pull?namespace=infra", nil).WithBearerToken(developer).Send(t)
 	assert.Equal(t, http.StatusServiceUnavailable, resp.Response.StatusCode())
-	assert.Contains(t, errorMessage(t, resp), "git sync is off for project infra")
-	server.Client().Put("/api/v1/sync/config?project=infra", settings).WithBearerToken(developer).
+	assert.Contains(t, errorMessage(t, resp), "git sync is off for namespace infra")
+	server.Client().Put("/api/v1/sync/config?namespace=infra", settings).WithBearerToken(developer).
 		ExpectStatus(http.StatusForbidden).Send(t)
-	resp = server.Client().Put("/api/v1/sync/config?project=infra", settings).WithBearerToken(admin).
+	resp = server.Client().Put("/api/v1/sync/config?namespace=infra", settings).WithBearerToken(admin).
 		ExpectStatus(http.StatusOK).Send(t)
 	assert.NotContains(t, resp.Body, token)
 
 	var saved api.SyncConfigResponse
-	resp = server.Client().Get("/api/v1/sync/config?project=infra").WithBearerToken(developer).
+	resp = server.Client().Get("/api/v1/sync/config?namespace=infra").WithBearerToken(developer).
 		ExpectStatus(http.StatusOK).Send(t)
 	resp.Unmarshal(t, &saved)
 	assert.NotContains(t, resp.Body, token)
@@ -447,31 +447,31 @@ func TestNamespaceParam_GitSyncSettings(t *testing.T) {
 	require.NotNil(t, saved.Auth)
 	assert.True(t, *saved.Auth.TokenSet)
 	assert.False(t, *saved.Auth.SshKeySet)
-	server.Client().Get("/api/v1/sync/config?project=payments").WithBearerToken(admin).
+	server.Client().Get("/api/v1/sync/config?namespace=payments").WithBearerToken(admin).
 		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &saved)
 	assert.False(t, saved.Enabled)
 
 	spec := "steps:\n  - run: echo hello\n"
 	createDAG := func(namespace, name string) int {
-		return server.Client().Post("/api/v1/dags?project="+namespace, api.CreateNewDAGJSONRequestBody{Name: name, Spec: &spec}).
+		return server.Client().Post("/api/v1/dags?namespace="+namespace, api.CreateNewDAGJSONRequestBody{Name: name, Spec: &spec}).
 			WithBearerToken(admin).Send(t).Response.StatusCode()
 	}
-	assert.Equal(t, http.StatusForbidden, createDAG("infra", "blocked"), "push is off, so the project is read-only")
+	assert.Equal(t, http.StatusForbidden, createDAG("infra", "blocked"), "push is off, so the namespace is read-only")
 	assert.Equal(t, http.StatusCreated, createDAG("payments", "allowed"))
-	server.Client().Put("/api/v1/sync/config?project=infra", api.UpdateSyncConfigJSONRequestBody{PushEnabled: new(true)}).
+	server.Client().Put("/api/v1/sync/config?namespace=infra", api.UpdateSyncConfigJSONRequestBody{PushEnabled: new(true)}).
 		WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
 	assert.Equal(t, http.StatusCreated, createDAG("infra", "allowed"))
 
 	overlap := settings
 	overlap.Repository = new("https://EXAMPLE.com/acme/dags")
 	overlap.Path = new("infra/payments")
-	resp = server.Client().Put("/api/v1/sync/config?project=payments", overlap).WithBearerToken(admin).
+	resp = server.Client().Put("/api/v1/sync/config?namespace=payments", overlap).WithBearerToken(admin).
 		ExpectStatus(http.StatusBadRequest).Send(t)
 	assert.Contains(t, errorMessage(t, resp), "that namespace infra syncs")
 	keyFile := settings
 	keyFile.Path = new("payments")
 	keyFile.Auth = &api.SyncAuthConfig{Type: api.SyncAuthConfigTypeSsh, SshKeyPath: new("/etc/dagu/id_ed25519")}
-	resp = server.Client().Put("/api/v1/sync/config?project=payments", keyFile).WithBearerToken(admin).
+	resp = server.Client().Put("/api/v1/sync/config?namespace=payments", keyFile).WithBearerToken(admin).
 		ExpectStatus(http.StatusBadRequest).Send(t)
 	assert.Contains(t, errorMessage(t, resp), "auth.sshKey")
 
@@ -516,9 +516,9 @@ func TestNamespaceParam_GitSyncReadOnlyPull(t *testing.T) {
 	t.Parallel()
 	server, admin := setupNamespaceDAGsServer(t)
 	developer := createAPIKey(t, server, admin, newNamespaceAPIKeyRequest("infra-developer",
-		api.ProjectGrant{Project: "infra", Role: api.UserRoleDeveloper})).Key
+		api.NamespaceGrant{Namespace: "infra", Role: api.UserRoleDeveloper})).Key
 	viewer := createAPIKey(t, server, admin, newNamespaceAPIKeyRequest("infra-viewer",
-		api.ProjectGrant{Project: "infra", Role: api.UserRoleViewer})).Key
+		api.NamespaceGrant{Namespace: "infra", Role: api.UserRoleViewer})).Key
 
 	remote := filepath.Join(t.TempDir(), "remote")
 	repo, err := git.PlainInit(remote, false)
@@ -536,7 +536,7 @@ func TestNamespaceParam_GitSyncReadOnlyPull(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	server.Client().Put("/api/v1/sync/config?project=infra", api.UpdateSyncConfigJSONRequestBody{
+	server.Client().Put("/api/v1/sync/config?namespace=infra", api.UpdateSyncConfigJSONRequestBody{
 		Enabled: new(true), Repository: new(remote), Branch: new("main"), Path: new("infra"),
 	}).WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
 	paths, err := server.Config.NamespacePaths("infra")
@@ -547,13 +547,13 @@ func TestNamespaceParam_GitSyncReadOnlyPull(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	server.Client().Post("/api/v1/sync/pull?project=infra", nil).WithBearerToken(viewer).
+	server.Client().Post("/api/v1/sync/pull?namespace=infra", nil).WithBearerToken(viewer).
 		ExpectStatus(http.StatusForbidden).Send(t)
-	server.Client().Post("/api/v1/sync/pull?project=infra", nil).WithBearerToken(developer).
+	server.Client().Post("/api/v1/sync/pull?namespace=infra", nil).WithBearerToken(developer).
 		ExpectStatus(http.StatusOK).Send(t)
 	assert.FileExists(t, filepath.Join(paths.DAGsDir, "imported.yaml"))
 
-	resp := server.Client().Post("/api/v1/sync/publish-all?project=infra", api.SyncPublishAllRequest{}).
+	resp := server.Client().Post("/api/v1/sync/publish-all?namespace=infra", api.SyncPublishAllRequest{}).
 		WithBearerToken(developer).ExpectStatus(http.StatusForbidden).Send(t)
 	assert.Contains(t, errorMessage(t, resp), "read-only mode")
 }
@@ -570,7 +570,7 @@ func TestNamespaceParam_ChannelDeleteNeedsReadableRoutes(t *testing.T) {
 		Enabled: true,
 		Webhook: &api.NotificationWebhookTargetInput{Url: new("https://hooks.example.com/T000/secret")},
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &channel)
-	server.Client().Put("/api/v1/notification-routes/global?project=infra", api.UpdateGlobalNotificationRoutesJSONRequestBody{
+	server.Client().Put("/api/v1/notification-routes/global?namespace=infra", api.UpdateGlobalNotificationRoutesJSONRequestBody{
 		Enabled: true,
 		Routes:  []api.NotificationRouteInput{},
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
@@ -583,7 +583,7 @@ func TestNamespaceParam_ChannelDeleteNeedsReadableRoutes(t *testing.T) {
 
 	resp := server.Client().Delete("/api/v1/notification-channels/" + channel.Id).WithBearerToken(adminToken).Send(t)
 	require.Equal(t, http.StatusServiceUnavailable, resp.Response.StatusCode())
-	assert.Contains(t, errorMessage(t, resp), "project infra")
+	assert.Contains(t, errorMessage(t, resp), "namespace infra")
 	server.Client().Get("/api/v1/notification-channels/" + channel.Id).WithBearerToken(adminToken).
 		ExpectStatus(http.StatusOK).Send(t)
 }

@@ -137,13 +137,13 @@ func TestBackfillTakesNamespace(t *testing.T) {
 	t.Parallel()
 
 	input, executeErr := parseExecuteToolInput(json.RawMessage(
-		`{"action":"backfill_cancel","name":"etl","backfillId":"b1","project":"infra"}`,
+		`{"action":"backfill_cancel","name":"etl","backfillId":"b1","namespace":"infra"}`,
 	), true)
 	require.Nil(t, executeErr)
 	require.Equal(t, "infra", input.Namespace)
 
 	_, executeErr = parseExecuteToolInput(json.RawMessage(
-		`{"action":"backfill","name":"etl","from":"2026-01-01","project":"infra","library":true}`,
+		`{"action":"backfill","name":"etl","from":"2026-01-01","namespace":"infra","library":true}`,
 	), true)
 	require.NotNil(t, executeErr)
 	require.Equal(t, fieldLibrary, executeErr.Field)

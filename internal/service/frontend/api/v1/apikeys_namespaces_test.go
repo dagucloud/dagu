@@ -57,10 +57,10 @@ func namespacesOn(t *testing.T, mutate func(*config.Config), namespaces ...strin
 
 // newNamespaceAPIKeyRequest returns a request for a key whose only roles are
 // grants on namespaces: viewer limited to no workspace, plus the grants.
-func newNamespaceAPIKeyRequest(name string, grants ...api.ProjectGrant) api.CreateAPIKeyRequest {
+func newNamespaceAPIKeyRequest(name string, grants ...api.NamespaceGrant) api.CreateAPIKeyRequest {
 	request := newCreateAPIKeyRequest(name, api.UserRoleViewer)
 	request.WorkspaceAccess = &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}}
-	request.ProjectGrants = &grants
+	request.NamespaceGrants = &grants
 	return request
 }
 
@@ -95,8 +95,8 @@ func listAPIKeyNames(t *testing.T, server test.Server, token string) []string {
 func createNamespaceManagerKey(t *testing.T, server test.Server, adminToken string) api.CreateAPIKeyResponse {
 	t.Helper()
 	return createAPIKey(t, server, adminToken, newNamespaceAPIKeyRequest("payments-manager",
-		api.ProjectGrant{Project: "payments", Role: api.UserRoleManager},
-		api.ProjectGrant{Project: "infra", Role: api.UserRoleViewer}))
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleManager},
+		api.NamespaceGrant{Namespace: "infra", Role: api.UserRoleViewer}))
 }
 
 // A manager of namespace X creates an API key limited to X, and cannot create
@@ -109,19 +109,19 @@ func TestAPIKeys_NamespaceManagerCreatesNamespaceKeys(t *testing.T) {
 	adminToken := getAdminToken(t, server)
 
 	manager := createNamespaceManagerKey(t, server, adminToken)
-	require.NotNil(t, manager.ApiKey.ProjectGrants)
-	assert.ElementsMatch(t, api.ProjectGrants{
-		{Project: "payments", Role: api.UserRoleManager},
-		{Project: "infra", Role: api.UserRoleViewer},
-	}, *manager.ApiKey.ProjectGrants)
+	require.NotNil(t, manager.ApiKey.NamespaceGrants)
+	assert.ElementsMatch(t, api.NamespaceGrants{
+		{Namespace: "payments", Role: api.UserRoleManager},
+		{Namespace: "infra", Role: api.UserRoleViewer},
+	}, *manager.ApiKey.NamespaceGrants)
 
 	created := createAPIKey(t, server, manager.Key,
-		newNamespaceAPIKeyRequest("payments-runner", api.ProjectGrant{Project: "Payments", Role: api.UserRoleOperator}))
-	require.NotNil(t, created.ApiKey.ProjectGrants)
-	assert.Equal(t, api.ProjectGrants{{Project: "payments", Role: api.UserRoleOperator}}, *created.ApiKey.ProjectGrants)
+		newNamespaceAPIKeyRequest("payments-runner", api.NamespaceGrant{Namespace: "Payments", Role: api.UserRoleOperator}))
+	require.NotNil(t, created.ApiKey.NamespaceGrants)
+	assert.Equal(t, api.NamespaceGrants{{Namespace: "payments", Role: api.UserRoleOperator}}, *created.ApiKey.NamespaceGrants)
 	// Grants go up to the manager role, which the caller already holds there.
 	createAPIKey(t, server, manager.Key,
-		newNamespaceAPIKeyRequest("payments-deputy", api.ProjectGrant{Project: "payments", Role: api.UserRoleManager}))
+		newNamespaceAPIKeyRequest("payments-deputy", api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleManager}))
 
 	refused := []struct {
 		name    string
@@ -129,16 +129,16 @@ func TestAPIKeys_NamespaceManagerCreatesNamespaceKeys(t *testing.T) {
 		status  int
 	}{
 		{"ServerWideRole", newCreateAPIKeyRequest("server-wide", api.UserRoleViewer), http.StatusForbidden},
-		{"GrantOnOtherProject", newNamespaceAPIKeyRequest("infra-runner",
-			api.ProjectGrant{Project: "infra", Role: api.UserRoleOperator}), http.StatusForbidden},
-		{"GrantOnBothProjects", newNamespaceAPIKeyRequest("both",
-			api.ProjectGrant{Project: "payments", Role: api.UserRoleOperator},
-			api.ProjectGrant{Project: "infra", Role: api.UserRoleViewer}), http.StatusForbidden},
-		{"MissingProject", newNamespaceAPIKeyRequest("missing",
-			api.ProjectGrant{Project: "missing", Role: api.UserRoleViewer}), http.StatusBadRequest},
+		{"GrantOnOtherNamespace", newNamespaceAPIKeyRequest("infra-runner",
+			api.NamespaceGrant{Namespace: "infra", Role: api.UserRoleOperator}), http.StatusForbidden},
+		{"GrantOnBothNamespaces", newNamespaceAPIKeyRequest("both",
+			api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleOperator},
+			api.NamespaceGrant{Namespace: "infra", Role: api.UserRoleViewer}), http.StatusForbidden},
+		{"MissingNamespace", newNamespaceAPIKeyRequest("missing",
+			api.NamespaceGrant{Namespace: "missing", Role: api.UserRoleViewer}), http.StatusBadRequest},
 		// A namespace the caller cannot see answers as a missing one.
-		{"HiddenProject", newNamespaceAPIKeyRequest("hidden",
-			api.ProjectGrant{Project: "hidden", Role: api.UserRoleViewer}), http.StatusBadRequest},
+		{"HiddenNamespace", newNamespaceAPIKeyRequest("hidden",
+			api.NamespaceGrant{Namespace: "hidden", Role: api.UserRoleViewer}), http.StatusBadRequest},
 	}
 	for _, tc := range refused {
 		t.Run(tc.name, func(t *testing.T) {
@@ -149,7 +149,7 @@ func TestAPIKeys_NamespaceManagerCreatesNamespaceKeys(t *testing.T) {
 		})
 	}
 
-	ownedByOther := newNamespaceAPIKeyRequest("owned", api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer})
+	ownedByOther := newNamespaceAPIKeyRequest("owned", api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer})
 	ownedByOther.AttributionClass = api.CreateAPIKeyRequestAttributionClassUserOwned
 	otherUser := "another-user"
 	ownedByOther.OwnerUserId = &otherUser
@@ -168,31 +168,31 @@ func TestAPIKeys_NamespaceManagerManagesOnlyItsKeys(t *testing.T) {
 
 	manager := createNamespaceManagerKey(t, server, adminToken)
 	runner := createAPIKey(t, server, adminToken,
-		newNamespaceAPIKeyRequest("payments-runner", api.ProjectGrant{Project: "payments", Role: api.UserRoleOperator}))
+		newNamespaceAPIKeyRequest("payments-runner", api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleOperator}))
 	serverWide := createAPIKey(t, server, adminToken, newCreateAPIKeyRequest("server-wide", api.UserRoleOperator))
 	createAPIKey(t, server, adminToken,
-		newNamespaceAPIKeyRequest("infra-runner", api.ProjectGrant{Project: "infra", Role: api.UserRoleOperator}))
+		newNamespaceAPIKeyRequest("infra-runner", api.NamespaceGrant{Namespace: "infra", Role: api.UserRoleOperator}))
 
 	// The manager key itself has a grant on infra, which it does not manage.
 	assert.Equal(t, []string{"payments-runner"}, listAPIKeyNames(t, server, manager.Key))
 	assert.Len(t, listAPIKeyNames(t, server, adminToken), 4)
 
 	runnerPath := "/api/v1/api-keys/" + runner.ApiKey.Id
-	developer := api.ProjectGrants{{Project: "payments", Role: api.UserRoleDeveloper}}
-	resp := server.Client().Patch(runnerPath, api.UpdateAPIKeyRequest{ProjectGrants: &developer}).
+	developer := api.NamespaceGrants{{Namespace: "payments", Role: api.UserRoleDeveloper}}
+	resp := server.Client().Patch(runnerPath, api.UpdateAPIKeyRequest{NamespaceGrants: &developer}).
 		WithBearerToken(manager.Key).
 		ExpectStatus(http.StatusOK).
 		Send(t)
 	var updated api.APIKeyResponse
 	resp.Unmarshal(t, &updated)
-	require.NotNil(t, updated.ApiKey.ProjectGrants)
-	assert.Equal(t, developer, *updated.ApiKey.ProjectGrants)
+	require.NotNil(t, updated.ApiKey.NamespaceGrants)
+	assert.Equal(t, developer, *updated.ApiKey.NamespaceGrants)
 
-	withInfra := api.ProjectGrants{
-		{Project: "payments", Role: api.UserRoleDeveloper},
-		{Project: "infra", Role: api.UserRoleViewer},
+	withInfra := api.NamespaceGrants{
+		{Namespace: "payments", Role: api.UserRoleDeveloper},
+		{Namespace: "infra", Role: api.UserRoleViewer},
 	}
-	server.Client().Patch(runnerPath, api.UpdateAPIKeyRequest{ProjectGrants: &withInfra}).
+	server.Client().Patch(runnerPath, api.UpdateAPIKeyRequest{NamespaceGrants: &withInfra}).
 		WithBearerToken(manager.Key).
 		ExpectStatus(http.StatusForbidden).
 		Send(t)
@@ -222,7 +222,7 @@ func TestAPIKeys_NamespaceManagerUsesAccountAccess(t *testing.T) {
 	adminToken := getAdminToken(t, server)
 	manager := createNamespaceManagerKey(t, server, adminToken)
 	runner := createAPIKey(t, server, adminToken,
-		newNamespaceAPIKeyRequest("payments-runner", api.ProjectGrant{Project: "payments", Role: api.UserRoleOperator}))
+		newNamespaceAPIKeyRequest("payments-runner", api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleOperator}))
 	assert.Equal(t, []string{"payments-runner"}, listAPIKeyNames(t, server, manager.Key))
 
 	accounts := persisfile.NewServerStores(server.Config).ServiceAccountStore()
@@ -255,7 +255,7 @@ func TestAPIKeys_NamespaceManagerCannotManageAnotherUsersKey(t *testing.T) {
 	resp.Unmarshal(t, &login)
 
 	manager := createNamespaceManagerKey(t, server, login.Token)
-	owned := newNamespaceAPIKeyRequest("admin-owned", api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer})
+	owned := newNamespaceAPIKeyRequest("admin-owned", api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer})
 	owned.AttributionClass = api.CreateAPIKeyRequestAttributionClassUserOwned
 	owned.OwnerUserId = &login.User.Id
 	created := createAPIKey(t, server, login.Token, owned)
@@ -263,8 +263,8 @@ func TestAPIKeys_NamespaceManagerCannotManageAnotherUsersKey(t *testing.T) {
 
 	assert.Empty(t, listAPIKeyNames(t, server, manager.Key))
 	server.Client().Get(path).WithBearerToken(manager.Key).ExpectStatus(http.StatusNotFound).Send(t)
-	raised := api.ProjectGrants{{Project: "payments", Role: api.UserRoleManager}}
-	server.Client().Patch(path, api.UpdateAPIKeyRequest{ProjectGrants: &raised}).
+	raised := api.NamespaceGrants{{Namespace: "payments", Role: api.UserRoleManager}}
+	server.Client().Patch(path, api.UpdateAPIKeyRequest{NamespaceGrants: &raised}).
 		WithBearerToken(manager.Key).
 		ExpectStatus(http.StatusNotFound).
 		Send(t)
@@ -278,13 +278,41 @@ func TestAPIKeys_NamespaceRolesBelowManagerNeedAdmin(t *testing.T) {
 	adminToken := getAdminToken(t, server)
 
 	developer := createAPIKey(t, server, adminToken,
-		newNamespaceAPIKeyRequest("payments-developer", api.ProjectGrant{Project: "payments", Role: api.UserRoleDeveloper}))
+		newNamespaceAPIKeyRequest("payments-developer", api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleDeveloper}))
 
 	server.Client().Get("/api/v1/api-keys").WithBearerToken(developer.Key).ExpectStatus(http.StatusForbidden).Send(t)
 	server.Client().Post("/api/v1/api-keys",
-		newNamespaceAPIKeyRequest("viewer", api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer})).
+		newNamespaceAPIKeyRequest("viewer", api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer})).
 		WithBearerToken(developer.Key).
 		ExpectStatus(http.StatusForbidden).
+		Send(t)
+}
+
+// Clients of releases with projects send grants as projectGrants. A key's
+// grants change by them, and a request that also gives namespaceGrants must
+// give the same grants.
+func TestAPIKeys_ProjectGrants(t *testing.T) {
+	t.Parallel()
+	server := setupNamespacesAuthServer(t, "payments", "infra")
+	adminToken := getAdminToken(t, server)
+	key := createAPIKey(t, server, adminToken,
+		newNamespaceAPIKeyRequest("runner", api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleOperator}))
+	path := "/api/v1/api-keys/" + key.ApiKey.Id
+
+	legacy := []api.LegacyNamespaceGrant{{Project: "infra", Role: api.UserRoleViewer}}
+	resp := server.Client().Patch(path, api.UpdateAPIKeyRequest{ProjectGrants: &legacy}).
+		WithBearerToken(adminToken).
+		ExpectStatus(http.StatusOK).
+		Send(t)
+	var updated api.APIKeyResponse
+	resp.Unmarshal(t, &updated)
+	require.NotNil(t, updated.ApiKey.NamespaceGrants)
+	assert.Equal(t, api.NamespaceGrants{{Namespace: "infra", Role: api.UserRoleViewer}}, *updated.ApiKey.NamespaceGrants)
+
+	payments := api.NamespaceGrants{{Namespace: "payments", Role: api.UserRoleViewer}}
+	server.Client().Patch(path, api.UpdateAPIKeyRequest{NamespaceGrants: &payments, ProjectGrants: &legacy}).
+		WithBearerToken(adminToken).
+		ExpectStatus(http.StatusBadRequest).
 		Send(t)
 }
 
@@ -295,9 +323,9 @@ func TestAPIKeys_NamespaceGrantsIgnoredWhileNamespacesOff(t *testing.T) {
 	adminToken := getAdminToken(t, server)
 
 	request := newCreateAPIKeyRequest("plain", api.UserRoleOperator)
-	request.ProjectGrants = &api.ProjectGrants{{Project: "payments", Role: api.UserRoleManager}}
+	request.NamespaceGrants = &api.NamespaceGrants{{Namespace: "payments", Role: api.UserRoleManager}}
 	created := createAPIKey(t, server, adminToken, request)
-	assert.Nil(t, created.ApiKey.ProjectGrants)
+	assert.Nil(t, created.ApiKey.NamespaceGrants)
 
 	resp := server.Client().Get("/api/v1/api-keys/" + created.ApiKey.Id).
 		WithBearerToken(adminToken).
@@ -305,7 +333,7 @@ func TestAPIKeys_NamespaceGrantsIgnoredWhileNamespacesOff(t *testing.T) {
 		Send(t)
 	var got api.APIKeyResponse
 	resp.Unmarshal(t, &got)
-	assert.Nil(t, got.ApiKey.ProjectGrants)
+	assert.Nil(t, got.ApiKey.NamespaceGrants)
 	assert.True(t, got.ApiKey.WorkspaceAccess.All)
 }
 
@@ -316,23 +344,23 @@ func TestAPIKeys_UserKeyEffectiveAccess(t *testing.T) {
 	t.Parallel()
 	server := setupNamespacesAuthServer(t, "payments", "infra")
 	adminToken := getAdminToken(t, server)
-	ownerGrants := api.ProjectGrants{
-		{Project: "payments", Role: api.UserRoleViewer},
-		{Project: "infra", Role: api.UserRoleManager},
+	ownerGrants := api.NamespaceGrants{
+		{Namespace: "payments", Role: api.UserRoleViewer},
+		{Namespace: "infra", Role: api.UserRoleManager},
 	}
 	resp := server.Client().Post("/api/v1/users", api.CreateUserRequest{
 		Username:        "alice",
 		Password:        "alicepass123",
 		Role:            api.UserRoleViewer,
 		WorkspaceAccess: &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}},
-		ProjectGrants:   &ownerGrants,
+		NamespaceGrants: &ownerGrants,
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 	var owner api.UserResponse
 	resp.Unmarshal(t, &owner)
 
 	request := newNamespaceAPIKeyRequest("alice-laptop",
-		api.ProjectGrant{Project: "payments", Role: api.UserRoleDeveloper},
-		api.ProjectGrant{Project: "infra", Role: api.UserRoleOperator})
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleDeveloper},
+		api.NamespaceGrant{Namespace: "infra", Role: api.UserRoleOperator})
 	request.AttributionClass = api.CreateAPIKeyRequestAttributionClassUserOwned
 	request.OwnerUserId = &owner.User.Id
 	created := createAPIKey(t, server, adminToken, request)
@@ -341,21 +369,21 @@ func TestAPIKeys_UserKeyEffectiveAccess(t *testing.T) {
 	server.Client().Get("/api/v1/api-keys/"+created.ApiKey.Id).
 		WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &got)
 	require.NotNil(t, got.ApiKey.EffectiveAccess)
-	require.NotNil(t, got.ApiKey.EffectiveAccess.ProjectGrants)
-	effective := *got.ApiKey.EffectiveAccess.ProjectGrants
-	assert.ElementsMatch(t, api.ProjectGrants{
-		{Project: "payments", Role: api.UserRoleViewer},
-		{Project: "infra", Role: api.UserRoleOperator},
+	require.NotNil(t, got.ApiKey.EffectiveAccess.NamespaceGrants)
+	effective := *got.ApiKey.EffectiveAccess.NamespaceGrants
+	assert.ElementsMatch(t, api.NamespaceGrants{
+		{Namespace: "payments", Role: api.UserRoleViewer},
+		{Namespace: "infra", Role: api.UserRoleOperator},
 	}, effective)
-	assert.ElementsMatch(t, *request.ProjectGrants, *got.ApiKey.ProjectGrants, "the key's own grants stay as set")
+	assert.ElementsMatch(t, *request.NamespaceGrants, *got.ApiKey.NamespaceGrants, "the key's own grants stay as set")
 	assert.Equal(t, created.ApiKey.EffectiveAccess, got.ApiKey.EffectiveAccess)
 
-	var namespaces api.ProjectListResponse
-	server.Client().Get("/api/v1/projects").
+	var namespaces api.NamespaceListResponse
+	server.Client().Get("/api/v1/namespaces").
 		WithBearerToken(created.Key).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &namespaces)
-	roles := make(api.ProjectGrants, 0, len(namespaces.Projects))
-	for _, namespace := range namespaces.Projects {
-		roles = append(roles, api.ProjectGrant{Project: namespace.Name, Role: namespace.Role})
+	roles := make(api.NamespaceGrants, 0, len(namespaces.Namespaces))
+	for _, namespace := range namespaces.Namespaces {
+		roles = append(roles, api.NamespaceGrant{Namespace: namespace.Name, Role: namespace.Role})
 	}
 	assert.ElementsMatch(t, effective, roles)
 }

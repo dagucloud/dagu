@@ -356,12 +356,12 @@ func connectionEventsOf(cfg *config.Config, server *eventstore.Service, owner st
 	}
 	paths, err := persisfile.NamespaceStorePaths(cfg, owner)
 	if err != nil {
-		slog.Default().Warn("Failed to find the event store of a connection's project", slog.String("project", owner), tag.Error(err))
+		slog.Default().Warn("Failed to find the event store of a connection's namespace", slog.String("namespace", owner), tag.Error(err))
 		return nil
 	}
 	store, err := fileeventstore.New(paths.EventStoreDir)
 	if err != nil {
-		slog.Default().Warn("Failed to open the event store of a connection's project", slog.String("project", owner), tag.Error(err))
+		slog.Default().Warn("Failed to open the event store of a connection's namespace", slog.String("namespace", owner), tag.Error(err))
 		return nil
 	}
 	return eventstore.New(store)

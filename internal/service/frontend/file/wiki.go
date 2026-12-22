@@ -125,7 +125,7 @@ func (w *namespaceWikis) ownStore(ctx context.Context, p namespace.Namespace, pa
 	}
 	if !exists {
 		return missingWiki{
-			err: fmt.Errorf("project %q has no DAG directory %s: %w", p.Name, paths.DAGsDir, os.ErrNotExist),
+			err: fmt.Errorf("namespace %q has no DAG directory %s: %w", p.Name, paths.DAGsDir, os.ErrNotExist),
 		}, nil
 	}
 	if store := w.cachedStore(p.ID); store != nil {
@@ -134,7 +134,7 @@ func (w *namespaceWikis) ownStore(ctx context.Context, p namespace.Namespace, pa
 	stateDir := filepath.Join(paths.OtherStateDir, namespaceWikiDirName)
 	store, err := filewiki.New(dir, filewiki.WithDataDir(stateDir), filewiki.WithMetadataDir(stateDir))
 	if err != nil {
-		return nil, fmt.Errorf("wiki store of project %q: %w", p.Name, err)
+		return nil, fmt.Errorf("wiki store of namespace %q: %w", p.Name, err)
 	}
 	if p.MigratedFrom != "" {
 		// The pages' history follows them out of the default wiki directory.
@@ -142,7 +142,7 @@ func (w *namespaceWikis) ownStore(ctx context.Context, p namespace.Namespace, pa
 		// fails is tried again on the next open.
 		inRoot := w.inPlaceDirs(p.MigratedFrom)
 		if err := w.shared.MoveHistory(ctx, inRoot, store); err != nil {
-			return nil, fmt.Errorf("move the wiki history of project %q: %w", p.Name, err)
+			return nil, fmt.Errorf("move the wiki history of namespace %q: %w", p.Name, err)
 		}
 		w.warnLeftPages(ctx, p, inRoot)
 	}
@@ -215,7 +215,7 @@ func (w *namespaceWikis) warnLeftPages(ctx context.Context, p namespace.Namespac
 			continue
 		}
 		if count > 0 {
-			logger.Warn(ctx, "Wiki pages left in the v2 directory show in no project's wiki; move them to the project's wiki directory",
+			logger.Warn(ctx, "Wiki pages left in the v2 directory show in no namespace's wiki; move them to the namespace's wiki directory",
 				tag.Name(p.Name), tag.Dir(path), tag.Count(count))
 		}
 	}
@@ -252,7 +252,7 @@ func (w *namespaceWikis) migratedRoots(ctx context.Context) ([]string, error) {
 	}
 	namespaces, err := w.registry.List(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("read the project registry: %w", err)
+		return nil, fmt.Errorf("read the namespace registry: %w", err)
 	}
 	var names []string
 	live := make(map[string]bool, len(namespaces))

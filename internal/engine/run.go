@@ -460,6 +460,10 @@ func (e *Engine) runLocal(ctx context.Context, dag *ir.DAG, runID string, opts R
 	if attempt != nil {
 		attemptID = attempt.ID()
 	}
+	var conversations dagrun.ConversationStore
+	if e.dagRunRepository != nil {
+		conversations = e.dagRunRepository.Conversations()
+	}
 	agentInstance := rtagent.New(
 		runID,
 		dag,
@@ -473,6 +477,7 @@ func (e *Engine) runLocal(ctx context.Context, dag *ir.DAG, runID string, opts R
 			AttemptID:                attemptID,
 			RunStateStore:            runStateStore,
 			StateStore:               e.stateStore,
+			Conversations:            conversations,
 			MaterializationStore:     stores.MaterializationStore,
 			NoReuse:                  opts.NoReuse,
 			SecretStore:              stores.SecretStore,

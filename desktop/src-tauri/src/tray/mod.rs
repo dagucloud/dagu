@@ -207,10 +207,10 @@ pub(crate) fn on_run_event(app: &AppHandle, event: RunEvent) {
         } if shown(app) => {
             api.prevent_exit();
             #[cfg(target_os = "macos")]
-            if let Err(err) = app.set_activation_policy(tauri::ActivationPolicy::Accessory) {
-                eprintln!("Dagu Desktop: cannot hide the Dock icon: {err}");
-            }
+            window::activation::accessory();
         }
+        #[cfg(target_os = "macos")]
+        RunEvent::MainEventsCleared => window::activation::keep(),
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => {
             let app = app.clone();

@@ -153,6 +153,11 @@ func RetireAbandoned(ctx context.Context, store *Store, id string, now time.Time
 	if record, err := store.Load(id); err != nil || !sessionAbandoned(record, now) {
 		return false, nil
 	}
+	// A command saves the session before its process exits, so a record
+	// judged abandoned because its command was gone may predate that save.
+	if record, err := store.Load(id); err != nil || !sessionAbandoned(record, now) {
+		return false, nil
+	}
 	lock := store.SessionLock(id)
 	if err := lock.TryLock(); err != nil {
 		return false, nil

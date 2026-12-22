@@ -54,7 +54,7 @@ func (a *API) apiKeyManager(ctx context.Context) (*apiKeyManager, error) {
 
 	visible, err := a.namespaceAccess.List(ctx, checkedUser)
 	if err != nil {
-		return nil, fmt.Errorf("list projects for API key access: %w", err)
+		return nil, fmt.Errorf("list namespaces for API key access: %w", err)
 	}
 	manager.namespaces = make(map[string]namespaceaccess.Access, len(visible))
 	managesNamespace := false
@@ -130,7 +130,7 @@ func (m *apiKeyManager) checkAccountChange(
 
 // namespaceGrants resolves the namespace names of grants. A namespace the caller
 // cannot see is reported as one that does not exist.
-func (m *apiKeyManager) namespaceGrants(grants []api.ProjectGrant) ([]auth.NamespaceGrant, error) {
+func (m *apiKeyManager) namespaceGrants(grants []api.NamespaceGrant) ([]auth.NamespaceGrant, error) {
 	idsByName := make(map[string]string, len(m.namespaces))
 	for id, access := range m.namespaces {
 		idsByName[strings.ToLower(access.Namespace.Name)] = id
@@ -139,15 +139,32 @@ func (m *apiKeyManager) namespaceGrants(grants []api.ProjectGrant) ([]auth.Names
 	for _, grant := range grants {
 		role, err := auth.ParseRole(string(grant.Role))
 		if err != nil {
-			return nil, badNamespaceGrantError(fmt.Sprintf("Invalid role for project %q", grant.Project))
+			return nil, badNamespaceGrantError(fmt.Sprintf("Invalid role for namespace %q", grant.Namespace))
 		}
-		id, ok := idsByName[strings.ToLower(grant.Project)]
+		id, ok := idsByName[strings.ToLower(grant.Namespace)]
 		if !ok {
-			return nil, badNamespaceGrantError(fmt.Sprintf("Project %q not found", grant.Project))
+			return nil, badNamespaceGrantError(fmt.Sprintf("Namespace %q not found", grant.Namespace))
 		}
 		resolved = append(resolved, auth.NamespaceGrant{NamespaceID: id, Role: role})
 	}
 	return resolved, nil
+}
+
+// readLegacyGrants reads the projectGrants of a client of a release with
+// projects into grants. A request that gives both must give the same grants.
+func readLegacyGrants(legacy *[]api.LegacyNamespaceGrant, grants **api.NamespaceGrants) error {
+	if legacy == nil {
+		return nil
+	}
+	converted := make(api.NamespaceGrants, len(*legacy))
+	for i, grant := range *legacy {
+		converted[i] = api.NamespaceGrant{Namespace: grant.Project, Role: grant.Role}
+	}
+	if *grants != nil && !slices.Equal(**grants, converted) {
+		return badNamespaceGrantError("Grants take namespaceGrants or its old name projectGrants, not two different lists")
+	}
+	*grants = &converted
+	return nil
 }
 
 // keepFallback marks each of grants that current holds unchanged as a
@@ -171,17 +188,17 @@ func (a *API) refuseGrantsOnDeleting(ctx context.Context, grants []auth.Namespac
 	}
 	registered, err := a.namespaceAccess.List(ctx, &auth.User{Role: auth.RoleAdmin})
 	if err != nil {
-		return fmt.Errorf("list projects for API key grants: %w", err)
+		return fmt.Errorf("list namespaces for API key grants: %w", err)
 	}
 	for _, grant := range grants {
 		i := slices.IndexFunc(registered, func(access namespaceaccess.Access) bool {
 			return access.Namespace.ID == grant.NamespaceID
 		})
 		if i < 0 {
-			return badNamespaceGrantError("Project not found")
+			return badNamespaceGrantError("Namespace not found")
 		}
 		if registered[i].Namespace.Deleting {
-			return badNamespaceGrantError(fmt.Sprintf("Project %q is being deleted", registered[i].Namespace.Name))
+			return badNamespaceGrantError(fmt.Sprintf("Namespace %q is being deleted", registered[i].Namespace.Name))
 		}
 	}
 	return nil
@@ -191,12 +208,12 @@ func (a *API) refuseGrantsOnDeleting(ctx context.Context, grants []auth.Namespac
 // can see. Grants are left out while namespaces are off.
 func (m *apiKeyManager) toAPIKey(key *auth.APIKey) api.APIKey {
 	apiKey := toAPIKey(key)
-	apiKey.ProjectGrants = m.namedGrants(key.NamespaceGrants)
+	apiKey.NamespaceGrants = m.namedGrants(key.NamespaceGrants)
 	if access := key.EffectiveAccess; access != nil {
 		apiKey.EffectiveAccess = &api.APIKeyAccess{
 			Role:            api.UserRole(access.Role),
 			WorkspaceAccess: toAPIWorkspaceAccess(access.WorkspaceAccess),
-			ProjectGrants:   m.namedGrants(access.NamespaceGrants),
+			NamespaceGrants: m.namedGrants(access.NamespaceGrants),
 		}
 	}
 	return apiKey
@@ -204,14 +221,14 @@ func (m *apiKeyManager) toAPIKey(key *auth.APIKey) api.APIKey {
 
 // namedGrants names the namespace of each of grants that the caller can see.
 // It returns nil while namespaces are off or when there are no grants.
-func (m *apiKeyManager) namedGrants(namespaceGrants []auth.NamespaceGrant) *api.ProjectGrants {
+func (m *apiKeyManager) namedGrants(namespaceGrants []auth.NamespaceGrant) *api.NamespaceGrants {
 	if m == nil || !m.namespacesOn || len(namespaceGrants) == 0 {
 		return nil
 	}
-	grants := make(api.ProjectGrants, 0, len(namespaceGrants))
+	grants := make(api.NamespaceGrants, 0, len(namespaceGrants))
 	for _, grant := range namespaceGrants {
 		if access, ok := m.namespaces[grant.NamespaceID]; ok {
-			grants = append(grants, api.ProjectGrant{Project: access.Namespace.Name, Role: api.UserRole(grant.Role)})
+			grants = append(grants, api.NamespaceGrant{Namespace: access.Namespace.Name, Role: api.UserRole(grant.Role)})
 		}
 	}
 	return &grants
@@ -252,6 +269,6 @@ func apiKeyNotFoundError() *Error {
 // admin may create or change.
 var errAPIKeyNeedsAdmin = &Error{
 	Code:       api.ErrorCodeForbidden,
-	Message:    "Only an admin can manage an API key with a server-wide role, a workspace grant, a grant on a project the caller does not manage, or another user as owner",
+	Message:    "Only an admin can manage an API key with a server-wide role, a workspace grant, a grant on a namespace the caller does not manage, or another user as owner",
 	HTTPStatus: http.StatusForbidden,
 }

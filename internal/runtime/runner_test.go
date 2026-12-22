@@ -5661,7 +5661,7 @@ func TestRunner_ChatMessagesHandler(t *testing.T) {
 
 // A turn of a chat step continues the step's stored messages and leaves the
 // step waiting. A turn that cannot read or save them fails the step and keeps
-// the message it answers, and a chat step does not run on a worker.
+// the message it answers.
 func TestRunner_ChatStep(t *testing.T) {
 	t.Parallel()
 
@@ -5683,7 +5683,6 @@ func TestRunner_ChatStep(t *testing.T) {
 		readFailures int
 		retries      int
 		writeErr     error
-		workerID     string
 		status       ir.NodeStatus
 		pending      bool
 		stored       []ir.LLMMessage
@@ -5696,7 +5695,6 @@ func TestRunner_ChatStep(t *testing.T) {
 		// A retry of the turn reads the earlier messages again.
 		{name: "read error retried", message: message, readFailures: 1, retries: 1, status: ir.NodeWaiting, stored: answered("Take plan B.")},
 		{name: "write error", message: message, writeErr: errors.New("write"), status: ir.NodeFailed, pending: true, stored: earlier},
-		{name: "on a worker", message: message, workerID: "worker-1", status: ir.NodeFailed, pending: true, stored: earlier},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -5709,9 +5707,6 @@ func TestRunner_ChatStep(t *testing.T) {
 			step := newStep("plan", withExecutorType(chat.MockExecutorType), withRetryPolicy(tc.retries, 0))
 			step.Chat = true
 			plan := r.newPlan(t, step, successStep("after", "plan"))
-			if tc.workerID != "" {
-				plan.contextOpts = append(plan.contextOpts, runtime.WithWorkerID(tc.workerID))
-			}
 			node := plan.GetNodeByName("plan")
 			node.SetChat(&ir.NodeChat{Message: tc.message})
 
@@ -5724,6 +5719,48 @@ func TestRunner_ChatStep(t *testing.T) {
 			result.assertNodeStatus(t, "after", after)
 			assert.Equal(t, tc.pending, node.State().Chat.PendingMessage() != nil)
 			assert.Equal(t, tc.stored, handler.messages["plan"])
+		})
+	}
+}
+
+// A turn of an ask_user step that asks leaves the step waiting for the
+// answer. A turn that asks nothing ends the conversation: the step succeeds,
+// or waits for its approval with its conversation ended.
+func TestRunner_AskUserStep(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		message  string
+		approval bool
+		run      ir.Status
+		status   ir.NodeStatus
+		after    ir.NodeStatus
+		ended    bool
+	}{
+		{name: "asks", message: chat.MockAskPrompt, run: ir.Waiting, status: ir.NodeWaiting, after: ir.NodeNotStarted},
+		{name: "no question", message: "Use plan B.", run: ir.Succeeded, status: ir.NodeSucceeded, after: ir.NodeSucceeded, ended: true},
+		{name: "no question with approval", message: "Use plan B.", approval: true, run: ir.Waiting, status: ir.NodeWaiting, after: ir.NodeNotStarted, ended: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			r := setupRunner(t, withMessagesHandler(newMockMessagesHandler()))
+			step := newStep("plan", withExecutorType(chat.MockExecutorType))
+			step.AskUser = true
+			if tc.approval {
+				step.Approval = &ir.ApprovalConfig{}
+			}
+			plan := r.newPlan(t, step, successStep("after", "plan"))
+			node := plan.GetNodeByName("plan")
+			node.SetChat(&ir.NodeChat{Message: &ir.ChatMessage{Content: tc.message}})
+
+			result := plan.assertRun(t, tc.run)
+			result.assertNodeStatus(t, "plan", tc.status)
+			result.assertNodeStatus(t, "after", tc.after)
+			state := node.State()
+			assert.Nil(t, state.Chat.PendingMessage(), "the turn answered the message")
+			assert.Equal(t, tc.ended, state.Chat.Ended())
 		})
 	}
 }

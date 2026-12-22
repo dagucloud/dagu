@@ -485,14 +485,14 @@ var externalOperations = map[string][]externalCheck{
 	"UpdateWorkspace": {{extauthz.ActionWorkspacesWrite, scopeServer}},
 	"DeleteWorkspace": {{extauthz.ActionWorkspacesWrite, scopeServer}},
 
-	"ListProjects":               {{extauthz.ActionNamespacesRead, scopeServer}},
-	"GetProjectsMigrationReport": {{extauthz.ActionNamespacesRead, scopeServer}},
+	"ListNamespaces":               {{extauthz.ActionNamespacesRead, scopeServer}},
+	"GetNamespacesMigrationReport": {{extauthz.ActionNamespacesRead, scopeServer}},
 
-	"CreateProject":             {{extauthz.ActionNamespacesWrite, scopeServer}},
-	"UpdateProject":             {{extauthz.ActionNamespacesWrite, scopeServer}},
-	"DeleteProject":             {{extauthz.ActionNamespacesWrite, scopeServer}},
-	"RestoreUnattachedProject":  {{extauthz.ActionNamespacesWrite, scopeServer}},
-	"DeleteUnattachedStateDirs": {{extauthz.ActionNamespacesWrite, scopeServer}},
+	"CreateNamespace":            {{extauthz.ActionNamespacesWrite, scopeServer}},
+	"UpdateNamespace":            {{extauthz.ActionNamespacesWrite, scopeServer}},
+	"DeleteNamespace":            {{extauthz.ActionNamespacesWrite, scopeServer}},
+	"RestoreUnattachedNamespace": {{extauthz.ActionNamespacesWrite, scopeServer}},
+	"DeleteUnattachedStateDirs":  {{extauthz.ActionNamespacesWrite, scopeServer}},
 
 	"GetLicenseStatus":       {{extauthz.ActionLicenseRead, scopeServer}},
 	"GetLicenseConnect":      {{extauthz.ActionLicenseRead, scopeServer}},

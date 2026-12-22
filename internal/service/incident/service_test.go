@@ -623,7 +623,7 @@ func TestIncidentRunLinksNamespace(t *testing.T) {
 		{
 			name:    "NamespacesOn",
 			opts:    []Option{WithNamespacesEnabled(true), WithNamespace("p-1", "ops team")},
-			wantURL: "https://dagu.example.com/dag-runs/daily/run-1?project=ops+team",
+			wantURL: "https://dagu.example.com/dag-runs/daily/run-1?namespace=ops+team",
 		},
 	}
 	for _, tt := range tests {

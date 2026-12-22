@@ -13,6 +13,7 @@ import {
   isDesktopSession,
   openEventSource,
 } from '@/lib/desktopSession';
+import { NAMESPACE_PARAM } from '@/lib/namespace';
 
 const MAX_RETRY_DELAY_MS = 16000;
 const CONNECT_TIMEOUT_MS = 15000;
@@ -52,8 +53,8 @@ interface ManagedConnection {
   key: string;
   apiURL: string;
   remoteNode: string;
-  /** The project of the stream, or '' for none. */
-  project: string;
+  /** The namespace of the stream, or '' for none. */
+  namespace: string;
   eventSource: EventSourceLike | null;
   sessionId: string | null;
   lastEventId: string;
@@ -111,13 +112,13 @@ type TopicMutationBody =
 
 let subscriberIdCounter = 0;
 
-// A stream reads the topics of one project, so each project gets its own.
+// A stream reads the topics of one namespace, so each namespace gets its own.
 function buildConnectionKey(
   apiURL: string,
   remoteNode: string,
-  project: string
+  namespace: string
 ): string {
-  return `${apiURL}|${remoteNode}|${project}`;
+  return `${apiURL}|${remoteNode}|${namespace}`;
 }
 
 function buildTopic(topicType: string, identifier: string = ''): string {
@@ -266,16 +267,16 @@ function topicForRemoteNode(topic: string, remoteNode: string): string {
   return topic;
 }
 
-function setProject(url: URL, project: string): void {
-  if (project) {
-    url.searchParams.set('project', project);
+function setNamespace(url: URL, namespace: string): void {
+  if (namespace) {
+    url.searchParams.set(NAMESPACE_PARAM, namespace);
   }
 }
 
 function buildStreamUrl(
   apiURL: string,
   remoteNode: string,
-  project: string,
+  namespace: string,
   topics: string[],
   lastEventId: string,
   streamEpoch: string
@@ -285,7 +286,7 @@ function buildStreamUrl(
     url.searchParams.append('topic', topic);
   }
   url.searchParams.set('remoteNode', remoteNode);
-  setProject(url, project);
+  setNamespace(url, namespace);
 
   if (lastEventId && streamEpoch) {
     url.searchParams.set('lastEventId', lastEventId);
@@ -298,11 +299,11 @@ function buildStreamUrl(
 function buildMutationUrl(
   apiURL: string,
   remoteNode: string,
-  project: string
+  namespace: string
 ): string {
   const url = new URL(`${apiURL}/events/stream/topics`, window.location.origin);
   url.searchParams.set('remoteNode', remoteNode);
-  setProject(url, project);
+  setNamespace(url, namespace);
   return url.toString();
 }
 
@@ -463,14 +464,14 @@ export class SSEManager {
     remoteNode: string,
     apiURL: string,
     callbacks: SubscriberCallbacks,
-    project: string = ''
+    namespace: string = ''
   ): () => void {
     return this.subscribeTopic(
       topicForRemoteNode(endpointToTopic(endpoint), remoteNode),
       remoteNode,
       apiURL,
       callbacks,
-      project
+      namespace
     );
   }
 
@@ -479,11 +480,11 @@ export class SSEManager {
     remoteNode: string,
     apiURL: string,
     callbacks: SubscriberCallbacks,
-    project: string = ''
+    namespace: string = ''
   ): () => void {
-    const key = buildConnectionKey(apiURL, remoteNode, project);
+    const key = buildConnectionKey(apiURL, remoteNode, namespace);
     const subscriberId = String(++subscriberIdCounter);
-    const conn = this.getOrCreateConnection(key, apiURL, remoteNode, project);
+    const conn = this.getOrCreateConnection(key, apiURL, remoteNode, namespace);
 
     if (conn.drainTimeout) {
       clearTimeout(conn.drainTimeout);
@@ -528,7 +529,7 @@ export class SSEManager {
     key: string,
     apiURL: string,
     remoteNode: string,
-    project: string
+    namespace: string
   ): ManagedConnection {
     const existing = this.connections.get(key);
     if (existing) {
@@ -539,7 +540,7 @@ export class SSEManager {
       key,
       apiURL,
       remoteNode,
-      project,
+      namespace,
       eventSource: null,
       sessionId: null,
       lastEventId: '',
@@ -683,7 +684,7 @@ export class SSEManager {
     const url = buildStreamUrl(
       conn.apiURL,
       conn.remoteNode,
-      conn.project,
+      conn.namespace,
       Array.from(conn.topics.keys()),
       conn.lastEventId,
       conn.streamEpoch
@@ -1022,7 +1023,7 @@ export class SSEManager {
     let retryDelay: number | null = null;
     try {
       const response = await fetch(
-        buildMutationUrl(conn.apiURL, conn.remoteNode, conn.project),
+        buildMutationUrl(conn.apiURL, conn.remoteNode, conn.namespace),
         {
           method: 'POST',
           headers: getAuthHeaders(),

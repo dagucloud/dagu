@@ -178,18 +178,20 @@ describe('CalendarPage', () => {
     );
   });
 
-  // While projects are on, a DAG of any project can use the calendar, and
-  // its link opens it in its project.
-  it('links a DAG in its project', () => {
+  // While namespaces are on, a DAG of any namespace can use the calendar, and
+  // its link opens it in its namespace.
+  it('links a DAG in its namespace', () => {
     renderPage(
       calendar({
-        usedBy: [{ fileName: 'payroll', name: 'payroll', project: 'finance' }],
+        usedBy: [
+          { fileName: 'payroll', name: 'payroll', namespace: 'finance' },
+        ],
       })
     );
 
     expect(screen.getByRole('link', { name: 'payroll' })).toHaveAttribute(
       'href',
-      '/dags/payroll?remoteNode=local&project=finance'
+      '/dags/payroll?remoteNode=local&namespace=finance'
     );
     expect(screen.getByText('· finance')).toBeInTheDocument();
   });

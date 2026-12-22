@@ -84,11 +84,43 @@ func (s *ConversationStore) Open(ctx context.Context, root ir.DAGRunRef, name st
 	if err != nil {
 		return nil, err
 	}
+	return runConversations{runDir: run.baseDir, maxSize: s.maxSize}.Open(ctx, name)
+}
+
+// Of implements dagrun.ConversationStore for the directory of an attempt
+// of a store of this package.
+func (s *ConversationStore) Of(dir string) (dagrun.RunConversations, error) {
+	if dir == "" {
+		return nil, errors.New("the attempt keeps no run directory that holds conversations")
+	}
+	// An attempt is a folder of its run. A child DAG-run is a folder of the
+	// sub-run folder of its root DAG-run, whatever its depth.
+	runDir := filepath.Dir(dir)
+	if parent := filepath.Dir(runDir); slices.Contains([]string{SubDAGRunsDir, LegacySubDAGRunsDir}, filepath.Base(parent)) {
+		runDir = filepath.Dir(parent)
+	}
+	if !strings.HasPrefix(filepath.Base(runDir), DAGRunDirPrefix) {
+		return nil, fmt.Errorf("the attempt directory %s is in no DAG-run directory", dir)
+	}
+	return runConversations{runDir: runDir, maxSize: s.maxSize}, nil
+}
+
+// runConversations are the conversations kept in the run directory runDir.
+type runConversations struct {
+	runDir  string
+	maxSize int64
+}
+
+// Open implements dagrun.RunConversations.
+func (r runConversations) Open(_ context.Context, name string) (dagrun.Conversation, error) {
+	if name == "" {
+		return nil, errors.New("a conversation needs a name")
+	}
 	return &conversation{
 		name:    name,
-		runDir:  run.baseDir,
-		dir:     filepath.Join(run.baseDir, conversationsDir, conversationKey(name)),
-		maxSize: s.maxSize,
+		runDir:  r.runDir,
+		dir:     filepath.Join(r.runDir, conversationsDir, conversationKey(name)),
+		maxSize: r.maxSize,
 	}, nil
 }
 
@@ -104,9 +136,11 @@ type conversation struct {
 type headRecord struct {
 	Turns int `json:"turns"`
 	// TurnsSize is the length of turns.jsonl that the kept turns fill.
-	TurnsSize int64              `json:"turnsSize"`
-	Active    *dagrun.ActiveTurn `json:"active,omitempty"`
-	Files     []fileRecord       `json:"files,omitempty"`
+	TurnsSize int64 `json:"turnsSize"`
+	// LastTurnID is the ID of the last kept turn.
+	LastTurnID string             `json:"lastTurnId,omitempty"`
+	Active     *dagrun.ActiveTurn `json:"active,omitempty"`
+	Files      []fileRecord       `json:"files,omitempty"`
 }
 
 // fileRecord is a file of the conversation at the head.
@@ -245,6 +279,9 @@ func (c *conversation) KeepTurn(ctx context.Context, req dagrun.KeepTurnRequest)
 		return dagrun.ConversationHead{}, err
 	}
 	if !head.isActive(req.TurnID) {
+		if req.TurnID != "" && head.LastTurnID == req.TurnID {
+			return head.public(), nil
+		}
 		return dagrun.ConversationHead{}, c.notActive(req.TurnID)
 	}
 
@@ -265,6 +302,7 @@ func (c *conversation) KeepTurn(ctx context.Context, req dagrun.KeepTurnRequest)
 
 	next := head
 	next.Turns = w.number
+	next.LastTurnID = head.Active.ID
 	next.Active = nil
 	next.Files, err = w.write(head.Files, req.Files)
 	if err == nil {
@@ -720,7 +758,7 @@ func (h headRecord) activeID() string {
 }
 
 func (h headRecord) public() dagrun.ConversationHead {
-	head := dagrun.ConversationHead{Turns: h.Turns, Active: h.Active}
+	head := dagrun.ConversationHead{Turns: h.Turns, LastTurnID: h.LastTurnID, Active: h.Active}
 	for _, rec := range h.Files {
 		head.Files = append(head.Files, rec.public())
 	}

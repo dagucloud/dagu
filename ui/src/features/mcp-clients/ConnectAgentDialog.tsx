@@ -236,7 +236,7 @@ export function ConnectAgentDialog({
           body: {
             name,
             description: `Connects ${client.name} to Dagu over MCP`,
-            // The role holds in every workspace and project.
+            // The role holds in every workspace and namespace.
             role,
             workspaceAccess: defaultWorkspaceAccess(),
             allowedSurfaces: [CreateAPIKeyRequestAllowedSurfaces.mcp],

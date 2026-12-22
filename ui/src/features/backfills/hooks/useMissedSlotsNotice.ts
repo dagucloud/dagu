@@ -5,7 +5,7 @@ import { useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useSWRConfig } from 'swr';
 import { useErrorModal } from '@/components/ui/error-modal';
-import { useRequestProject } from '@/contexts/ProjectContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import type { WorkspaceNotice } from '@/features/dags/components/dag-editor/hostTypes';
 import { useClient, useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -20,21 +20,22 @@ export const GAP_TO_PARAM = 'gapTo';
 
 /**
  * Whether an SWR key reads the missed slots of fileName on remoteNode, in
- * project ('' while projects are off).
+ * namespace ('' while namespaces are off).
  */
 const readsMissedSlotsOf =
-  (fileName: string, remoteNode: string, project: string) => (key: unknown) => {
+  (fileName: string, remoteNode: string, namespace: string) =>
+  (key: unknown) => {
     if (!Array.isArray(key) || key[1] !== MISSED_SLOTS_PATH) return false;
     const { params } = (key[2] ?? {}) as {
       params?: {
         path?: { fileName?: string };
-        query?: { remoteNode?: string; project?: string };
+        query?: { remoteNode?: string; namespace?: string };
       };
     };
     return (
       params?.path?.fileName === fileName &&
       params?.query?.remoteNode === remoteNode &&
-      (params?.query?.project ?? '') === project
+      (params?.query?.namespace ?? '') === namespace
     );
   };
 
@@ -48,7 +49,7 @@ export function useDismissMissedSlotsOnStart(
   remoteNode: string
 ): () => Promise<void> {
   const client = useClient();
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   const { mutate } = useSWRConfig();
   return async () => {
     try {
@@ -62,7 +63,7 @@ export function useDismissMissedSlotsOnStart(
       }
       // The server now answers none, so the slots read are dropped.
       void mutate(
-        readsMissedSlotsOf(fileName, remoteNode, project),
+        readsMissedSlotsOf(fileName, remoteNode, namespace),
         {},
         { revalidate: false }
       );

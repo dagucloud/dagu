@@ -112,8 +112,8 @@ type readInput struct {
 	Cursor       string `json:"cursor,omitempty" jsonschema:"Opaque cursor returned by wiki_search or dag_search."`
 	Limit        int    `json:"limit,omitempty" jsonschema:"Maximum search results to return, from 1 to 50."`
 	URI          string `json:"uri,omitempty" jsonschema:"Resource URI to read directly, for example dagu://reference/authoring."`
-	Namespace    string `json:"project,omitempty" jsonschema:"Project to read while projects are on. Defaults to default."`
-	Library      bool   `json:"library,omitempty" jsonschema:"Read the library DAGs that run in the project, and their runs there."`
+	Namespace    string `json:"namespace,omitempty" jsonschema:"Namespace to read while namespaces are on. Defaults to default."`
+	Library      bool   `json:"library,omitempty" jsonschema:"Read the library DAGs that run in the namespace, and their runs there."`
 	// space is the part of the wiki a Wiki target addresses.
 	space wikiSpace
 	// acrossNamespaces marks a search of every namespace the caller can see.
@@ -574,6 +574,11 @@ func parseReadToolInput(raw json.RawMessage, namespaces bool) (readInput, *readT
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return readInput{}, invalidToolInput("Tool input must be a JSON object.", "")
+	}
+	if namespaces {
+		if msg := aliasLegacyNamespace(fields); msg != "" {
+			return readInput{}, invalidToolInput(msg, fieldNamespace)
+		}
 	}
 
 	values := make(map[string]string, len(fields))
@@ -1088,8 +1093,8 @@ func validateReadNamespace(input *readInput) *readToolError {
 	switch {
 	case isWikiReadTarget(input.Target):
 		if input.Workspace != "" {
-			return refuse(readFieldWorkspace, "The workspace field does not apply to Wiki targets while projects are on: name the project with project, "+
-				"and give a page of a v2 workspace by its path in the default project's Wiki, such as ops/runbook.")
+			return refuse(readFieldWorkspace, "The workspace field does not apply to Wiki targets while namespaces are on: name the namespace with namespace, "+
+				"and give a page of a v2 workspace by its path in the default namespace's Wiki, such as ops/runbook.")
 		}
 		input.space = wikiSpace{name: input.ref().namespaceName(), namespace: true}
 		if input.Target == readTargetWikiSearch && input.Namespace == "" {
@@ -1097,13 +1102,13 @@ func validateReadNamespace(input *readInput) *readToolError {
 		}
 	case input.Target == readTargetDAGSearch:
 		if input.Workspace != "" {
-			return refuse(readFieldWorkspace, "The workspace field does not apply to dag_search while projects are on: name the project with project, "+
-				"or omit it to search every project you can see.")
+			return refuse(readFieldWorkspace, "The workspace field does not apply to dag_search while namespaces are on: name the namespace with namespace, "+
+				"or omit it to search every namespace you can see.")
 		}
 		input.acrossNamespaces = input.Namespace == "" && !input.Library
 	case input.Target == readTargetConnections || input.Target == readTargetConnection:
 		if input.Workspace != "" {
-			return refuse(readFieldWorkspace, "The workspace field does not apply to connections while projects are on: a project owns its connections, so name it with project.")
+			return refuse(readFieldWorkspace, "The workspace field does not apply to connections while namespaces are on: a namespace owns its connections, so name it with namespace.")
 		}
 	}
 	return nil

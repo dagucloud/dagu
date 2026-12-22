@@ -257,7 +257,7 @@ func (a *API) requireSyncAccess(ctx context.Context, check func(context.Context)
 	}
 	resource := extauthz.NamespaceResource(externalNamespaceName(ctx))
 	for _, action := range actions {
-		if err := a.externalAuthz.Check(ctx, subject, action, resource); err != nil {
+		if err := a.checkExternal(ctx, subject, action, resource); err != nil {
 			return externalCheckError(err)
 		}
 	}

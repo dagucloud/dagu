@@ -24,7 +24,7 @@ import (
 func init() {
 	define(CLI{
 		Name:       "claude",
-		Harness:    Invocation{Binary: "claude", Prompt: Prompt{Mode: ir.HarnessPromptModeFlag, Flag: "-p"}},
+		Harness:    claudeHarness,
 		SkillAgent: &SkillAgent{ID: "claude-code", Root: ".claude"},
 		Model: &ModelAdapter{
 			Protocols: []connection.Protocol{connection.ProtocolAnthropicMessages},
@@ -57,10 +57,11 @@ func init() {
 			ToolCalls:     streamCalls,
 		},
 		Conversation: &Conversation{
-			NewID: derivedConversationID,
-			Place: claudeConversationPlace,
-			Files: claudeConversationFiles,
-			Args:  claudeTurnArgs,
+			NewID:   derivedConversationID,
+			Place:   claudeConversationPlace,
+			Files:   claudeConversationFiles,
+			Discard: claudeSessionState,
+			Args:    claudeTurnArgs,
 			// --resume-session-at rewinds the session, --from-pr and
 			// --teleport resume another one, and --cloud,
 			// --environment, and --bg run one away from the files of the
@@ -69,11 +70,66 @@ func init() {
 				"resume", "resumesessionat", "continue", "sessionid", "forksession", "nosessionpersistence", "worktree",
 				"frompr", "teleport", "cloud", "environment", "bg", "background",
 			},
+			Env: claudeSessionEnv,
 		},
 	})
 }
 
+// claudeHarness is how harness.run runs claude. The prompt goes on stdin,
+// where claude -p reads it to its end, so a prompt is never read as an
+// option or a subcommand.
+var claudeHarness = Invocation{
+	Binary:   "claude",
+	Prompt:   claudeStdinPrompt,
+	promptOf: claudePrompt,
+}
+
+// claudeStdinPrompt is the prompt of claude on stdin, after -p.
+var claudeStdinPrompt = Prompt{Mode: ir.HarnessPromptModeStdin, Flag: "-p"}
+
+// claudePrompt is where claude, which inv runs, takes the prompt of
+// attempt a. With --input-format other than text among the flags of the
+// attempt, claude reads stdin as stream-json messages and ignores the
+// prompt, so the prompt follows -p and the script of the step is the stdin,
+// as the messages.
+func claudePrompt(inv Invocation, a Attempt) Prompt {
+	option := claudeInputOption(inv.Flags(a.Options))
+	if option == "" {
+		return claudeStdinPrompt
+	}
+	return Prompt{Mode: ir.HarnessPromptModeFlag, Flag: "-p", NotText: option}
+}
+
+// claudeInputOption returns the option among flags, the arguments of the
+// options of an attempt, whose last value sets --input-format to other than
+// text, or "".
+func claudeInputOption(flags []string) string {
+	var option, format string
+	for i, arg := range flags {
+		name, ok := argOption(arg)
+		if !ok || isShortOption(name) || optionKey(name) != claudeInputFormatOption {
+			continue
+		}
+		option, format = name, ""
+		if _, value, joined := strings.Cut(arg, "="); joined {
+			format = value
+		} else if i+1 < len(flags) {
+			format = flags[i+1]
+		}
+	}
+	if option == "" || format == claudeTextInput {
+		return ""
+	}
+	return option
+}
+
 const (
+	// claudeInputFormatOption is the option that sets the format of the
+	// stdin of claude -p, as optionKey names it.
+	claudeInputFormatOption = "inputformat"
+	// claudeTextInput is the input format in which claude reads its stdin
+	// as the text of the prompt.
+	claudeTextInput = "text"
 	// claudeConfigDirEnv names the config directory of Claude Code, which
 	// holds its settings, its login, and its state.
 	claudeConfigDirEnv = "CLAUDE_CONFIG_DIR"
@@ -258,11 +314,12 @@ const claudeSkillsDir = "skills"
 // absent when its key is absent, and no key of the step becomes a free
 // flag. The CLI gets only the built-in tools of the step, and loads only the
 // settings of the empty config directory of its attempt (Spec 093, "CLIs"),
-// or of the agent directory when a skill is mounted. It needs no stdin. An
-// attempt of a conversation keeps its session, with the arguments of its
-// turn in place of --no-session-persistence.
+// or of the agent directory when a skill is mounted. The prompt is the whole
+// stdin, so a prompt is never read as an option or a subcommand. An attempt
+// of a conversation keeps its session, with the arguments of its turn in
+// place of --no-session-persistence.
 func claudeCommand(in Input) (Command, error) {
-	args := []string{"-p", in.Prompt, "--output-format", "stream-json", "--verbose"}
+	args := []string{"-p", "--output-format", "stream-json", "--verbose"}
 	if in.Turn != nil {
 		args = append(args, claudeTurnArgs(*in.Turn)...)
 	} else {
@@ -286,7 +343,7 @@ func claudeCommand(in Input) (Command, error) {
 	if in.SchemaJSON != "" {
 		args = append(args, "--json-schema", in.SchemaJSON)
 	}
-	command := Command{Args: append(args, "--"+claudeSettingSourcesFlag, "user")}
+	command := Command{Args: append(args, "--"+claudeSettingSourcesFlag, "user"), Stdin: []byte(in.Prompt)}
 	if in.AgentDir != "" {
 		command.Env = []string{claudeConfigDirEnv + "=" + in.AgentDir}
 	}
@@ -357,6 +414,37 @@ const (
 	claudeMaxProjectFolder = 200
 )
 
+// claudeSessionEnv are the variables of Claude Code 2.1.353 that, by their
+// names, resume another session, its transcript, or its interrupted turn,
+// fork each message into a new session, keep the task list in a shared
+// list, run the session remotely, or move it to another working directory.
+// The list is best-effort: Claude Code does not document them.
+var claudeSessionEnv = []string{
+	"CLAUDE_CODE_RESUME_FROM_SESSION", "CLAUDE_CODE_RESUME_TRANSCRIPT_PATH", "CLAUDE_CODE_RESUME_INTERRUPTED_TURN",
+	"CLAUDE_CODE_FORK_EACH_MESSAGE", "CLAUDE_CODE_TASK_LIST_ID",
+	"CLAUDE_CODE_REMOTE", "CLAUDE_CODE_REMOTE_SESSION_ID", "CLAUDE_CODE_TELEPORT_MOVE",
+	"CLAUDE_CODE_HOST_WORKTREE", "CLAUDE_CODE_LAZY_WORKTREE",
+}
+
+// claudeSessionStateDirs are the folders of the config directory in which
+// Claude Code keeps state of a session outside its transcript, each in a
+// folder named by the session ID: the environment that hooks give the
+// session, the copies of files from before the agent edited them, and the
+// task list. A resumed session needs none of them: the transcript holds
+// every message, and the copies serve only an interactive rewind. They hold
+// content of the working directory, so no turn keeps them.
+var claudeSessionStateDirs = []string{"session-env", "file-history", "tasks"}
+
+// claudeSessionState returns the folders of the state of session id that
+// no turn keeps.
+func claudeSessionState(id string) []string {
+	dirs := make([]string, len(claudeSessionStateDirs))
+	for i, dir := range claudeSessionStateDirs {
+		dirs[i] = dir + "/" + id
+	}
+	return dirs
+}
+
 // claudeTurnArgs returns the arguments of turn: --session-id for the turn
 // that starts the conversation, and --resume for one that continues it.
 func claudeTurnArgs(turn Turn) []string {
@@ -388,7 +476,7 @@ func claudeConversationPlace(env []string, workDir string) (Placement, error) {
 	if !claudeProjectDirName(folder) {
 		folder = claudeProjectFolder(dir)
 	}
-	return Placement{Dir: filepath.Join(config, claudeProjectsDir, folder), WorkDir: dir}, nil
+	return Placement{Dir: filepath.Join(config, claudeProjectsDir, folder), WorkDir: dir, StateDir: config}, nil
 }
 
 // claudeProjectDirName reports whether claude takes name, the value of

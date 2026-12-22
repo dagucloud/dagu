@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/stretchr/testify/assert"
@@ -819,8 +820,8 @@ func TestStreamResponse_PromptBlocked(t *testing.T) {
 	assert.Equal(t, 12, got[0].Usage.PromptTokens)
 }
 
-// Integers beyond float64 precision, such as record IDs, must survive both
-// reading a tool call and sending it back in the history.
+// Integers beyond float64 precision, such as record IDs, must survive reading
+// a tool call and sending it and its result back in the history.
 func TestToolCallArguments_PreserveLargeIntegers(t *testing.T) {
 	t.Parallel()
 
@@ -847,13 +848,35 @@ func TestToolCallArguments_PreserveLargeIntegers(t *testing.T) {
 			ID: "call_0", Type: "function",
 			Function: llm.ToolCallFunction{Name: "get_order", Arguments: `{"order_id":9007199254740993}`},
 		}}},
-		llm.Message{Role: llm.RoleTool, ToolCallID: "call_0", Content: "shipped"},
+		llm.Message{Role: llm.RoleTool, ToolCallID: "call_0", Content: `{"parent_id":9007199254740995}`},
 	)
 	concrete, ok := provider.(*Provider)
 	require.True(t, ok)
 	body, err := concrete.buildRequestBody(req)
 	require.NoError(t, err)
 	assert.Contains(t, string(body), `"order_id":9007199254740993`)
+	assert.Contains(t, string(body), `"parent_id":9007199254740995`)
+}
+
+// A tool result object keeps its values as written, so its invalid UTF-8
+// must still be replaced for the request to stay valid JSON text.
+func TestBuildRequestBody_ToolResultInvalidUTF8(t *testing.T) {
+	t.Parallel()
+
+	provider := &Provider{config: llm.Config{APIKey: "test-key"}}
+	body, err := provider.buildRequestBody(&llm.ChatRequest{
+		Model: "gemini-2.5-flash",
+		Messages: []llm.Message{
+			{Role: llm.RoleUser, Content: "read the file"},
+			{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{
+				{ID: "call_0", Type: "function", Function: llm.ToolCallFunction{Name: "read_file", Arguments: `{}`}},
+			}},
+			{Role: llm.RoleTool, ToolCallID: "call_0", Content: "{\"name\":\"caf\xe9\"}"},
+		},
+	})
+	require.NoError(t, err)
+	assert.True(t, utf8.Valid(body))
+	assert.Contains(t, string(body), "\"name\":\"caf\uFFFD\"")
 }
 
 func TestToolCallsAndResponses_AvoidNullJSONObjects(t *testing.T) {

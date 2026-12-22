@@ -535,6 +535,11 @@ func parseChangeToolInput(raw json.RawMessage, namespaces bool) (changeInput, *c
 			Message: "Tool input must be a JSON object.",
 		}
 	}
+	if namespaces {
+		if msg := aliasLegacyNamespace(fields); msg != "" {
+			return changeInput{}, &changeToolError{Code: changeErrorInvalidToolInput, Message: msg}
+		}
+	}
 
 	var input changeInput
 	keys := make([]string, 0, len(fields))
@@ -675,8 +680,8 @@ func validateChangeInput(input changeInput, fields map[string]json.RawMessage, n
 		fieldNamespace:  namespaces,
 	}
 	if _, ok := fields[changeFieldWorkspace]; ok && namespaces && isWikiChangeType(input.Type) {
-		return changeInputError(input, "The workspace field does not apply to Wiki changes while projects are on: name the project with project, "+
-			"and give a page of a v2 workspace by its path in the default project's Wiki, such as ops/runbook.", changeFieldWorkspace)
+		return changeInputError(input, "The workspace field does not apply to Wiki changes while namespaces are on: name the namespace with namespace, "+
+			"and give a page of a v2 workspace by its path in the default namespace's Wiki, such as ops/runbook.", changeFieldWorkspace)
 	}
 	required := []string{}
 	changeType := canonicalChangeType(input.Type)

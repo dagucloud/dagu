@@ -40,12 +40,12 @@ func (in *instance) createKey(t *testing.T, body string) (secret, accountID stri
 // TestManageServiceAccounts proves Spec 112 "Management API" for accounts.
 // An admin creates and changes an account, and a taken name answers 409.
 // Disabling an account fails its key with 401, enabling restores it, and
-// deleting the account deletes the key. A project manager gets 404 for an
+// deleting the account deletes the key. A namespace manager gets 404 for an
 // account with a server-wide role.
 func TestManageServiceAccounts(t *testing.T) {
 	t.Parallel()
 	in := start(t, "DAGU_EXPERIMENTAL_NAMESPACES=true")
-	code, body := in.do(t, http.MethodPost, "/api/v1/projects", in.admin, `{"name":"payments"}`)
+	code, body := in.do(t, http.MethodPost, "/api/v1/namespaces", in.admin, `{"name":"payments"}`)
 	require.Equal(t, http.StatusCreated, code, body)
 
 	code, body = in.do(t, http.MethodPost, "/api/v1/service-accounts", in.admin, `{"name":"deploy-bot","role":"operator"}`)
@@ -87,7 +87,7 @@ func TestManageServiceAccounts(t *testing.T) {
 	requireStatus(http.StatusNotFound, http.MethodGet, ciPath, in.admin, "")
 
 	manager, _ := in.createKey(t, `{"name":"payments-manager","role":"viewer",`+
-		`"workspaceAccess":{"all":false,"grants":[]},"projectGrants":[{"project":"payments","role":"manager"}],`+
+		`"workspaceAccess":{"all":false,"grants":[]},"namespaceGrants":[{"namespace":"payments","role":"manager"}],`+
 		`"allowedSurfaces":["rest_api"],"attributionClass":"service_account"}`)
 	requireStatus(http.StatusNotFound, http.MethodGet, deployPath, manager, "")
 	requireStatus(http.StatusNotFound, http.MethodPatch, deployPath, manager, `{"disabled":true}`)

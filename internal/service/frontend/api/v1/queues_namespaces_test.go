@@ -31,7 +31,7 @@ const sharedQueueDAG = "queue: shared\n" + namespaceTestDAG
 // it reads as queued.
 func enqueueNamespaceRun(t *testing.T, server test.Server, token, namespaceName, dagName string) string {
 	t.Helper()
-	resp := server.Client().Post("/api/v1/dags/"+dagName+"/enqueue?project="+namespaceName, api.EnqueueDAGDAGRunJSONRequestBody{}).
+	resp := server.Client().Post("/api/v1/dags/"+dagName+"/enqueue?namespace="+namespaceName, api.EnqueueDAGDAGRunJSONRequestBody{}).
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	var queued api.EnqueueDAGDAGRun200JSONResponse
 	resp.Unmarshal(t, &queued)
@@ -50,7 +50,7 @@ func queuedPage(t *testing.T, server test.Server, token, path string) (api.ListQ
 func summaryRuns(summaries []api.DAGRunSummary) (ids, namespaces []string) {
 	for _, s := range summaries {
 		ids = append(ids, s.DagRunId)
-		namespaces = append(namespaces, valueOf(s.Project))
+		namespaces = append(namespaces, valueOf(s.Namespace))
 	}
 	return ids, namespaces
 }
@@ -74,16 +74,16 @@ func TestSharedQueue_ListsVisibleNamespaces(t *testing.T) {
 	defaultRun := enqueueNamespaceRun(t, server, token, "default", "cleanup")
 	second := enqueueNamespaceRun(t, server, token, "payments", "etl")
 	viewer := createAPIKey(t, server, token, newNamespaceAPIKeyRequest("payments-viewer",
-		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer})).Key
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer})).Key
 
-	page, body1 := queuedPage(t, server, viewer, "/api/v1/queues/shared/items?project=payments&limit=1")
+	page, body1 := queuedPage(t, server, viewer, "/api/v1/queues/shared/items?namespace=payments&limit=1")
 	ids, namespaces := summaryRuns(page.Items)
 	assert.Equal(t, []string{first}, ids)
 	assert.Equal(t, []string{"payments"}, namespaces)
 	assert.Equal(t, 2, valueOf(page.HiddenQueuedCount))
 	require.NotNil(t, page.NextCursor)
 	page, body2 := queuedPage(t, server, viewer,
-		"/api/v1/queues/shared/items?project=payments&limit=1&cursor="+url.QueryEscape(*page.NextCursor))
+		"/api/v1/queues/shared/items?namespace=payments&limit=1&cursor="+url.QueryEscape(*page.NextCursor))
 	ids, _ = summaryRuns(page.Items)
 	assert.Equal(t, []string{second}, ids)
 	assert.Equal(t, 2, valueOf(page.HiddenQueuedCount), "every page counts the whole queue")
@@ -91,7 +91,7 @@ func TestSharedQueue_ListsVisibleNamespaces(t *testing.T) {
 		assert.NotContains(t, body1+body2, hidden)
 	}
 
-	resp := server.Client().Get("/api/v1/queues?project=payments").WithBearerToken(viewer).ExpectStatus(http.StatusOK).Send(t)
+	resp := server.Client().Get("/api/v1/queues?namespace=payments").WithBearerToken(viewer).ExpectStatus(http.StatusOK).Send(t)
 	var list api.ListQueues200JSONResponse
 	resp.Unmarshal(t, &list)
 	require.Len(t, list.Queues, 1)
@@ -110,7 +110,7 @@ func TestSharedQueue_ListsVisibleNamespaces(t *testing.T) {
 	assert.Equal(t, 0, valueOf(page.HiddenQueuedCount))
 
 	admit(t, server, first, hiddenRun)
-	resp = server.Client().Get("/api/v1/queues/shared?project=payments").WithBearerToken(viewer).ExpectStatus(http.StatusOK).Send(t)
+	resp = server.Client().Get("/api/v1/queues/shared?namespace=payments").WithBearerToken(viewer).ExpectStatus(http.StatusOK).Send(t)
 	var shared api.GetQueue200JSONResponse
 	resp.Unmarshal(t, &shared)
 	ids, _ = summaryRuns(shared.Running)
@@ -120,7 +120,7 @@ func TestSharedQueue_ListsVisibleNamespaces(t *testing.T) {
 	assert.Equal(t, 1, shared.QueuedCount)
 	assert.Equal(t, 1, valueOf(shared.HiddenQueuedCount), "a starting run no longer waits")
 
-	resp = server.Client().Get("/api/v1/queues?project=payments").WithBearerToken(viewer).ExpectStatus(http.StatusOK).Send(t)
+	resp = server.Client().Get("/api/v1/queues?namespace=payments").WithBearerToken(viewer).ExpectStatus(http.StatusOK).Send(t)
 	resp.Unmarshal(t, &list)
 	assert.InDelta(t, 100, list.Summary.UtilizationPercentage, 0.01, "the hidden run holds a slot")
 
@@ -139,7 +139,7 @@ func TestSharedQueue_ListsVisibleNamespaces(t *testing.T) {
 		_, err := store.Admit(ctx, "shared", run)
 		require.NoError(t, err)
 	}
-	resp = server.Client().Get("/api/v1/queues?project=payments").WithBearerToken(viewer).ExpectStatus(http.StatusOK).Send(t)
+	resp = server.Client().Get("/api/v1/queues?namespace=payments").WithBearerToken(viewer).ExpectStatus(http.StatusOK).Send(t)
 	var unreadable api.ListQueues200JSONResponse
 	resp.Unmarshal(t, &unreadable)
 	require.Len(t, unreadable.Queues, 1)
@@ -161,13 +161,13 @@ func TestSharedQueue_ActivitySkipsServiceDAGsOfEachNamespace(t *testing.T) {
 	writeNamespaceSpec(t, server, "infra", "report", serviceDAG)
 	// A listing reads the DAG files that changed outside the store.
 	for _, name := range []string{"payments", "infra"} {
-		server.Client().Get("/api/v1/dags?project=" + name).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+		server.Client().Get("/api/v1/dags?namespace=" + name).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	}
 	enqueueNamespaceRun(t, server, token, "infra", "etl")
 	enqueueNamespaceRun(t, server, token, "infra", "etl")
 	enqueueNamespaceRun(t, server, token, "infra", "report")
 
-	resp := server.Client().Get("/api/v1/dag-run-activity?project=payments&excludeServiceDAGRuns=true").
+	resp := server.Client().Get("/api/v1/dag-run-activity?namespace=payments&excludeServiceDAGRuns=true").
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	var activity api.GetDAGRunActivity200JSONResponse
 	resp.Unmarshal(t, &activity)
@@ -193,8 +193,8 @@ func TestSharedQueue_StreamFollowsAccess(t *testing.T) {
 	running := enqueueNamespaceRun(t, server, token, "infra", "etl")
 	admit(t, server, running)
 	key := createAPIKey(t, server, token, newNamespaceAPIKeyRequest("viewer",
-		api.ProjectGrant{Project: "infra", Role: api.UserRoleViewer},
-		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
+		api.NamespaceGrant{Namespace: "infra", Role: api.UserRoleViewer},
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer}))
 	_, frames := openStream(t, server, key.Key, streamQuery("payments", "queues:"))
 	sharedQueueUpdate(t, frames, func(q api.Queue) bool { return len(q.Running) == 1 })
 
@@ -202,8 +202,8 @@ func TestSharedQueue_StreamFollowsAccess(t *testing.T) {
 	shared := sharedQueueUpdate(t, frames, func(q api.Queue) bool { return q.QueuedCount == 1 })
 	assert.Equal(t, 0, valueOf(shared.HiddenQueuedCount))
 
-	paymentsOnly := api.ProjectGrants{{Project: "payments", Role: api.UserRoleViewer}}
-	server.Client().Patch("/api/v1/api-keys/"+key.ApiKey.Id, api.UpdateAPIKeyRequest{ProjectGrants: &paymentsOnly}).
+	paymentsOnly := api.NamespaceGrants{{Namespace: "payments", Role: api.UserRoleViewer}}
+	server.Client().Patch("/api/v1/api-keys/"+key.ApiKey.Id, api.UpdateAPIKeyRequest{NamespaceGrants: &paymentsOnly}).
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 	enqueueNamespaceRun(t, server, token, "payments", "etl")
 	shared = sharedQueueUpdate(t, frames, func(q api.Queue) bool {

@@ -7,7 +7,7 @@ import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useInfinite } from '@/hooks/api';
-import { ProjectContext } from '@/contexts/ProjectContext';
+import { NamespaceContext } from '@/contexts/NamespaceContext';
 import { SearchStateProvider } from '@/contexts/SearchStateContext';
 import SearchPage from '../index';
 
@@ -116,7 +116,7 @@ describe('SearchPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('searches the selected project', () => {
+  it('searches the selected namespace', () => {
     mockUseInfinite.mockReturnValue({
       data: [],
       error: undefined,
@@ -127,14 +127,14 @@ describe('SearchPage', () => {
     } as never);
 
     render(
-      <ProjectContext.Provider
+      <NamespaceContext.Provider
         value={{
           enabled: true,
-          projects: [],
+          namespaces: [],
           loaded: true,
           error: null,
-          project: 'infra',
-          selectProject: () => undefined,
+          namespace: 'infra',
+          selectNamespace: () => undefined,
           refresh: () => undefined,
         }}
       >
@@ -143,7 +143,7 @@ describe('SearchPage', () => {
             <SearchPage />
           </SearchStateProvider>
         </MemoryRouter>
-      </ProjectContext.Provider>
+      </NamespaceContext.Provider>
     );
 
     const calls = (useInfinite as unknown as { mock: { calls: unknown[][] } })
@@ -151,8 +151,8 @@ describe('SearchPage', () => {
     const getKey = calls[calls.length - 1]![1] as (
       index: number,
       previous: null
-    ) => { params: { query: { project?: string } } };
-    expect(getKey(0, null).params.query.project).toBe('infra');
+    ) => { params: { query: { namespace?: string } } };
+    expect(getKey(0, null).params.query.namespace).toBe('infra');
   });
 
   it('treats the legacy docs scope as Wiki search', () => {

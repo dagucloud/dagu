@@ -106,6 +106,8 @@ type Agent struct {
 
 	// stateStore is the persistent state store shared across DAG runs.
 	stateStore dagrun.StateStore
+	// conversations keeps the agent conversations of the chat steps.
+	conversations dagrun.ConversationStore
 
 	// materializationStore coordinates build file materializations.
 	materializationStore build.MaterializationStore
@@ -195,6 +197,9 @@ type Agent struct {
 
 	// finished is true if the dag-run is finished.
 	finished atomic.Bool
+	// statusReported is true once the coordinator accepted a status of the
+	// run's attempt.
+	statusReported atomic.Bool
 	// stoppedByDeadline reports that the run's deadline, before any other
 	// stop, stopped the run.
 	stoppedByDeadline atomic.Bool
@@ -475,6 +480,8 @@ type Options struct {
 	RunStateStore runstate.Store
 	// StateStore is the persistent state store shared across DAG runs.
 	StateStore dagrun.StateStore
+	// Conversations keeps the agent conversations of the chat steps.
+	Conversations dagrun.ConversationStore
 	// MaterializationStore coordinates build file materializations.
 	MaterializationStore build.MaterializationStore
 	// SecretStore resolves local registry refs and runtime profile secrets.
@@ -635,6 +642,7 @@ func New(
 		dagLoader:                dagLoader,
 		runStateStore:            opts.RunStateStore,
 		stateStore:               opts.StateStore,
+		conversations:            opts.Conversations,
 		materializationStore:     opts.MaterializationStore,
 		secretStore:              opts.SecretStore,
 		secretReferenceResolver:  secretReferenceResolverForDAG(dag, opts),
@@ -1074,6 +1082,14 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	}
 	if a.stateStore != nil {
 		contextOpts = append(contextOpts, runtime.WithStateStore(a.stateStore))
+	}
+	if a.conversations != nil {
+		contextOpts = append(contextOpts, runtime.WithConversations(a.conversations, a.runConversations(ctx, attempt)))
+		// A run whose status goes to the coordinator has no store of
+		// statuses here: the coordinator judges its turns.
+		if a.statusPusher == nil {
+			contextOpts = append(contextOpts, runtime.WithAttemptLiveness(&a.dagRunMgr), runtime.WithRunStatuses(&a.dagRunMgr))
+		}
 	}
 	if a.materializationStore != nil {
 		contextOpts = append(contextOpts, runtime.WithMaterializationStore(a.materializationStore))
@@ -2372,7 +2388,14 @@ func appendDAGRunError(current string, err error) string {
 // Otherwise, it writes to local storage via the run-state attempt.
 func (a *Agent) writeStatus(ctx context.Context, attempt runstate.Attempt, status ir.DAGRunStatus) error {
 	if a.statusPusher != nil {
-		return a.pushStatus(ctx, status)
+		pushed, _ := attempt.(*pushedAttempt)
+		status, sent := pushed.withChatMessages(status)
+		if err := a.pushStatus(ctx, status); err != nil {
+			return err
+		}
+		pushed.markPushed(sent)
+		a.statusReported.Store(true)
+		return nil
 	}
 	return a.writeStatusLocally(ctx, attempt, status)
 }
@@ -2388,6 +2411,40 @@ func (a *Agent) recordCurrentStatus(ctx context.Context, attempt runstate.Attemp
 		return status, nil
 	}
 	return status, a.writeStatus(ctx, attempt, status)
+}
+
+// runConversations returns the conversations of the run of attempt, or nil
+// when it keeps none. A run whose status goes to the coordinator starts a
+// turn only once the coordinator holds a status of its attempt.
+func (a *Agent) runConversations(ctx context.Context, attempt runstate.Attempt) dagrun.RunConversations {
+	if attempt == nil {
+		return nil
+	}
+	conversations, err := a.conversations.Of(dagrun.AttemptDir(attempt))
+	if err != nil {
+		// A chat step of an agent CLI then fails its turn.
+		logger.Warn(ctx, "The run keeps no agent conversations", tag.Error(err))
+		return nil
+	}
+	if conversations != nil && a.statusPusher != nil {
+		conversations = reportedConversations{RunConversations: conversations, report: func(ctx context.Context) error {
+			return a.reportStatusOnce(ctx, attempt)
+		}}
+	}
+	return conversations
+}
+
+// reportStatusOnce pushes the current status of the run unless the
+// coordinator already accepted a status of its attempt. The status pushes
+// of a run go out after its steps move on, and a failed push leaves the
+// run going, so a step that needs the coordinator to know the attempt
+// calls it first.
+func (a *Agent) reportStatusOnce(ctx context.Context, attempt runstate.Attempt) error {
+	if a.statusReported.Load() {
+		return nil
+	}
+	_, err := a.recordCurrentStatus(ctx, attempt)
+	return err
 }
 
 func (a *Agent) pushStatus(ctx context.Context, status ir.DAGRunStatus) error {
@@ -3405,7 +3462,7 @@ func (a *Agent) setupAttempt(ctx context.Context) (runstate.Attempt, error) {
 		RootDAGRun: a.rootDAGRun,
 	}
 	if a.runStateStore == nil {
-		return runstate.NewNoopAttempt(req), nil
+		return newPushedAttempt(runstate.NewNoopAttempt(req), a.retryTarget), nil
 	}
 	attempt, err := a.runStateStore.BeginAttempt(ctx, req)
 	if err != nil {

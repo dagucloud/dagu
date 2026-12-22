@@ -15,8 +15,18 @@ type ManualActionState = {
   waitingHumanTaskNodes: DAGRunNode[];
   /** Steps that wait while a run that they called waits for a person. */
   waitingSubRunNodes: DAGRunNode[];
+  /** Chat steps that wait for a message, and ask_user steps for an answer. */
+  waitingChatNodes: DAGRunNode[];
   hasHumanTaskWork: boolean;
 };
+
+/**
+ * Whether the step talks with a person between its turns: a chat step, or a
+ * step whose agent asks with ask_user.
+ */
+export function talksWithPerson(step: DAGRunNode['step']): boolean {
+  return step.chat === true || step.askUser === true;
+}
 
 function hasNodeDetails(dagRun: DAGRun): dagRun is DAGRunDetails {
   return 'nodes' in dagRun && Array.isArray(dagRun.nodes);
@@ -30,13 +40,23 @@ export function getManualActionState(dagRun?: DAGRun): ManualActionState {
       waitingApprovalNodes: [],
       waitingHumanTaskNodes: [],
       waitingSubRunNodes: [],
+      waitingChatNodes: [],
       hasHumanTaskWork: false,
     };
   }
 
+  // A chat step's approval gate opens once its chat ends.
+  const waitingChatNodes = dagRun.nodes.filter(
+    (node) =>
+      node.status === NodeStatus.Waiting &&
+      talksWithPerson(node.step) &&
+      !node.chat?.endedAt
+  );
   const waitingApprovalNodes = dagRun.nodes.filter(
     (node) =>
-      node.status === NodeStatus.Waiting && node.step.approval !== undefined
+      node.status === NodeStatus.Waiting &&
+      node.step.approval !== undefined &&
+      !waitingChatNodes.includes(node)
   );
   const waitingHumanTaskNodes = dagRun.nodes.filter(
     (node) =>
@@ -47,6 +67,7 @@ export function getManualActionState(dagRun?: DAGRun): ManualActionState {
       node.status === NodeStatus.Waiting &&
       node.step.approval === undefined &&
       node.step.humanTask === undefined &&
+      !talksWithPerson(node.step) &&
       (node.subRuns?.length ?? 0) + (node.subRunsRepeated?.length ?? 0) > 0
   );
   // Open tasks stay listed while a resume executes the run so their drafts
@@ -62,6 +83,7 @@ export function getManualActionState(dagRun?: DAGRun): ManualActionState {
     waitingApprovalNodes,
     waitingHumanTaskNodes,
     waitingSubRunNodes,
+    waitingChatNodes,
     hasHumanTaskWork,
   };
 }

@@ -21,7 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 )
 
-// A2AProjects returns the namespaces whose agents A2A requests reach. While
+// A2ANamespaces returns the namespaces whose agents A2A requests reach. While
 // namespaces are off, it serves the API's own DAGs. While they are on, it
 // serves each namespace the caller can see through that namespace's API, with
 // the caller's role there.
@@ -80,7 +80,7 @@ func (p a2aNamespaces) List(ctx context.Context) ([]a2ainbound.Namespace, error)
 		agents, err := p.open(access)
 		if err != nil {
 			// A namespace whose stores are not open yet is listed once they are.
-			logger.Warn(ctx, "Left a project out of the A2A AI Catalog", tag.Name(access.Namespace.Name), tag.Error(err))
+			logger.Warn(ctx, "Left a namespace out of the A2A AI Catalog", tag.Name(access.Namespace.Name), tag.Error(err))
 			continue
 		}
 		namespaces = append(namespaces, agents)
@@ -93,7 +93,7 @@ func (p a2aNamespaces) List(ctx context.Context) ([]a2ainbound.Namespace, error)
 func (p a2aNamespaces) open(access namespaceaccess.Access) (a2ainbound.Namespace, error) {
 	target, ok := p.api.namespaceAPIs(access.Namespace)
 	if !ok {
-		return a2ainbound.Namespace{}, fmt.Errorf("project %s is not open yet", access.Namespace.Name)
+		return a2ainbound.Namespace{}, fmt.Errorf("namespace %s is not open yet", access.Namespace.Name)
 	}
 	return p.namespace(target, &access)
 }

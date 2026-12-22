@@ -53,14 +53,17 @@ func (a *API) CreateServiceAccount(ctx context.Context, request api.CreateServic
 	if request.Body == nil {
 		return nil, invalidRequestBodyError()
 	}
+	if err := readLegacyGrants(request.Body.ProjectGrants, &request.Body.NamespaceGrants); err != nil {
+		return nil, err
+	}
 
 	role, err := auth.ParseRole(string(request.Body.Role))
 	if err != nil {
 		return nil, invalidRoleError()
 	}
 	var namespaceGrants []auth.NamespaceGrant
-	if manager.namespacesOn && request.Body.ProjectGrants != nil {
-		if namespaceGrants, err = manager.namespaceGrants(*request.Body.ProjectGrants); err != nil {
+	if manager.namespacesOn && request.Body.NamespaceGrants != nil {
+		if namespaceGrants, err = manager.namespaceGrants(*request.Body.NamespaceGrants); err != nil {
 			return nil, err
 		}
 	}
@@ -148,6 +151,9 @@ func (a *API) UpdateServiceAccount(ctx context.Context, request api.UpdateServic
 	if request.Body == nil {
 		return nil, invalidRequestBodyError()
 	}
+	if err := readLegacyGrants(request.Body.ProjectGrants, &request.Body.NamespaceGrants); err != nil {
+		return nil, err
+	}
 	body := request.Body
 
 	// The lock keeps the account as read here until the update writes it.
@@ -176,8 +182,8 @@ func (a *API) UpdateServiceAccount(ctx context.Context, request api.UpdateServic
 		}
 		input.Role = &role
 	}
-	if manager.namespacesOn && body.ProjectGrants != nil {
-		namespaceGrants, err := manager.namespaceGrants(*body.ProjectGrants)
+	if manager.namespacesOn && body.NamespaceGrants != nil {
+		namespaceGrants, err := manager.namespaceGrants(*body.NamespaceGrants)
 		if err != nil {
 			return nil, err
 		}
@@ -432,7 +438,7 @@ func (a *API) logServiceAccountCreate(ctx context.Context, account *auth.Service
 	details := serviceAccountAuditDetails(account)
 	details["role"] = string(account.Role)
 	if len(account.NamespaceGrants) > 0 {
-		details["project_grants"] = account.NamespaceGrants
+		details["namespace_grants"] = account.NamespaceGrants
 	}
 	a.logAudit(ctx, audit.CategoryAPIKey, "service_account_create", details)
 }
@@ -457,7 +463,7 @@ func (a *API) logServiceAccountUpdate(ctx context.Context, before, after *auth.S
 		details["workspace_access"] = toAPIWorkspaceAccess(after.WorkspaceAccess)
 	}
 	if !auth.NamespaceGrantsEqual(before.NamespaceGrants, after.NamespaceGrants) {
-		details["project_grants"] = after.NamespaceGrants
+		details["namespace_grants"] = after.NamespaceGrants
 	}
 	if len(details) > unchanged {
 		a.logAudit(ctx, audit.CategoryAPIKey, "service_account_update", details)
@@ -499,7 +505,7 @@ func (m *apiKeyManager) toServiceAccount(account *authservice.ServiceAccountWith
 		Description:     ptrOf(account.Account.Description),
 		Role:            api.UserRole(account.Account.Role),
 		WorkspaceAccess: toAPIWorkspaceAccess(account.Account.WorkspaceAccess),
-		ProjectGrants:   m.namedGrants(account.Account.NamespaceGrants),
+		NamespaceGrants: m.namedGrants(account.Account.NamespaceGrants),
 		Disabled:        account.Account.Disabled,
 		ManagedBy:       ptrOf(api.ServiceAccountManager(account.Account.ManagedBy)),
 		KeyCount:        len(account.Keys),
@@ -581,6 +587,6 @@ func invalidRoleError() *Error {
 // that only an admin may create or change.
 var errServiceAccountNeedsAdmin = &Error{
 	Code:       api.ErrorCodeForbidden,
-	Message:    "Only an admin can manage a service account with a server-wide role, a workspace grant, or a grant on a project the caller does not manage",
+	Message:    "Only an admin can manage a service account with a server-wide role, a workspace grant, or a grant on a namespace the caller does not manage",
 	HTTPStatus: http.StatusForbidden,
 }

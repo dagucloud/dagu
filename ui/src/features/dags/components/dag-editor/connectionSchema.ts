@@ -37,7 +37,7 @@ export interface EditorConnectionHint extends Connection {
 }
 
 /**
- * The connections of the DAG's workspace, or of its project while projects
+ * The connections of the DAG's workspace, or of its namespace while namespaces
  * are on, as the editor reads them. `unavailable` while connections are
  * off, before the DAG is read, and for a DAG of a remote node, whose
  * connections this server does not serve. `workspace` is the workspace

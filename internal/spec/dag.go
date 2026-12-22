@@ -1173,7 +1173,9 @@ func validateHarnessMCPServers(dag *ir.DAG) ir.ErrorList {
 			if _, exists := attempt[ir.HarnessMCPServersKey]; exists {
 				add(prefix+ir.HarnessMCPServersKey, errors.New("declare mcp_servers on the harness.run step itself, not in harness defaults or a fallback entry"))
 			}
-			if step.HarnessMCPServers == nil {
+			// The CLI gets its MCP servers from Dagu for mcp_servers and
+			// for ask_user.
+			if step.HarnessMCPServers == nil && !step.AskUser {
 				continue
 			}
 			provider := harnessProviderName(attempt)
@@ -1388,6 +1390,7 @@ func (s *dagBuildState) validateResult() {
 				s.errs = append(s.errs, err)
 			}
 			s.errs = append(s.errs, validateHarnessMCPServers(s.result)...)
+			s.errs = append(s.errs, validateChatSteps(s.result)...)
 			s.errs = append(s.errs, validateAgentRunConnections(s.result)...)
 		}
 		if err := ValidateSteps(s.result); err != nil {
@@ -1400,9 +1403,6 @@ func (s *dagBuildState) validateResult() {
 				s.result.WorkerSelector,
 				fmt.Errorf("DAG with approval steps cannot be dispatched to workers"),
 			))
-		}
-		if len(s.result.WorkerSelector) > 0 && s.result.HasChatSteps() {
-			s.errs = append(s.errs, ir.NewValidationError("worker_selector", s.result.WorkerSelector, ir.ErrWorkerSelectorChat))
 		}
 
 		s.errs = append(s.errs, validateDAGOutputs(s.result)...)
@@ -3443,6 +3443,10 @@ func buildLLM(ctx buildContext, d *dag) (*ir.LLMConfig, error) {
 		return nil, ir.NewValidationError("llm.chat", *cfg.Chat,
 			fmt.Errorf("chat is not valid in a DAG-level llm block; set it on a chat.completion step, under with"))
 	}
+	if cfg.AskUser != nil {
+		return nil, ir.NewValidationError("llm.ask_user", *cfg.AskUser,
+			fmt.Errorf("ask_user is not valid in a DAG-level llm block; set it on a chat.completion step, under with"))
+	}
 	if cfg.Conversation != nil {
 		return nil, ir.NewValidationError("llm.conversation", nil, errChatCompletionConversation)
 	}
@@ -3807,6 +3811,15 @@ func buildHarness(ctx buildContext, d *dag) (*ir.HarnessConfig, error) {
 	if _, ok := config["skills"]; ok {
 		return nil, ir.NewValidationError("harness.skills", nil, fmt.Errorf("declare skills on each harness.run step with with.skills"))
 	}
+	if _, ok := config[ir.HarnessChatKey]; ok {
+		return nil, ir.NewValidationError("harness."+ir.HarnessChatKey, nil, fmt.Errorf("chat is not valid in DAG-level harness defaults; set it on each chat step"))
+	}
+	if _, ok := config[ir.HarnessAskUserKey]; ok {
+		return nil, ir.NewValidationError("harness."+ir.HarnessAskUserKey, nil, fmt.Errorf("ask_user is not valid in DAG-level harness defaults; set it on each step that asks"))
+	}
+	if _, ok := config[ir.HarnessConversationKey]; ok {
+		return nil, ir.NewValidationError("harness."+ir.HarnessConversationKey, nil, fmt.Errorf("conversation is not valid in DAG-level harness defaults; set it on each step that continues the conversation"))
+	}
 	// ACP config option IDs belong to one agent, so no DAG-wide value fits every step.
 	if _, ok := config["session_config"]; ok {
 		return nil, ir.NewValidationError("harness.session_config", nil, fmt.Errorf("declare session_config on each harness.run step with with.session_config"))
@@ -3817,6 +3830,14 @@ func buildHarness(ctx buildContext, d *dag) (*ir.HarnessConfig, error) {
 	fallbacks, err := extractHarnessFallback(config)
 	if err != nil {
 		return nil, ir.NewValidationError("harness", d.Harness, err)
+	}
+	for i, fallback := range fallbacks {
+		for _, key := range []string{ir.HarnessChatKey, ir.HarnessAskUserKey, ir.HarnessConversationKey} {
+			if _, ok := fallback[key]; ok {
+				return nil, ir.NewValidationError(fmt.Sprintf("harness.fallback[%d].%s", i, key), nil,
+					fmt.Errorf("declare %s on the step itself, not in harness defaults or a fallback entry", key))
+			}
+		}
 	}
 
 	if err := registry.ValidateExecutorConfig("harness", config); err != nil {
@@ -4206,15 +4227,6 @@ func buildStepDefaults(ctx buildContext, d *dag) (*defaults, error) {
 	return mergeDefaults(ctx.baseDefaults, localDefs, d.defaultsRaw), nil
 }
 
-// hasChatStep reports whether step, or a step of its foreach bodies, is a
-// chat step.
-func hasChatStep(step ir.Step) bool {
-	if step.Chat {
-		return true
-	}
-	return step.Foreach != nil && slices.ContainsFunc(step.Foreach.Steps, hasChatStep)
-}
-
 // buildHandlers builds the handler_on steps of d with defs applied.
 func buildHandlers(ctx buildContext, d *dag, result *ir.DAG, defs *defaults) (ir.HandlerOn, error) {
 	buildCtx := stepBuildContext{buildContext: ctx, dag: result}
@@ -4237,8 +4249,8 @@ func buildHandlers(ctx buildContext, d *dag, result *ir.DAG, defs *defaults) (ir
 		if handler.HumanTask != nil {
 			return nil, fmt.Errorf("action human.task cannot be used in handler_on.%s", handlerFieldName(name))
 		}
-		if hasChatStep(*handler) {
-			return nil, fmt.Errorf("chat steps cannot be used in handler_on.%s", handlerFieldName(name))
+		if found, ok := conversationStepIn(*handler); ok {
+			return nil, fmt.Errorf("%s cannot be used in handler_on.%s", conversationSteps(found), handlerFieldName(name))
 		}
 		return handler, nil
 	}

@@ -41,6 +41,9 @@ type Invocation struct {
 	Managed func(options map[string]any) (ManagedMode, error)
 	// ManagedKeys are the keys of an attempt that the managed server takes.
 	ManagedKeys []string
+	// promptOf, when set, returns where the CLI of an attempt takes its
+	// prompt, in place of Prompt, for a CLI whose options move it.
+	promptOf func(inv Invocation, a Attempt) Prompt
 	// flag returns the flag of a key. Nil spells a key --key, with each "_"
 	// as "-".
 	flag func(key string) string
@@ -49,7 +52,9 @@ type Invocation struct {
 // Prompt is where a CLI takes its prompt.
 type Prompt struct {
 	Mode ir.HarnessPromptMode
-	// Flag precedes the prompt in the mode flag.
+	// Flag precedes the prompt in the mode flag. In the mode stdin, it is
+	// passed alone where the prompt would go, for a CLI that needs it to
+	// read the prompt from stdin.
 	Flag string
 	// Position puts the prompt before or after the options. The default is
 	// before.
@@ -57,6 +62,10 @@ type Prompt struct {
 	// escape, when set, returns the argument that the CLI reads as the
 	// prompt, for a CLI that reads some prompt arguments as something else.
 	escape func(prompt string) string
+	// NotText, when set, is the option of the attempt that makes the CLI
+	// read its stdin as something other than the text of a prompt. The CLI
+	// then takes the prompt where Mode says but ignores it.
+	NotText string
 }
 
 // arg returns the argument of prompt.
@@ -101,31 +110,45 @@ func Custom(def *ir.HarnessDefinition) Invocation {
 // folds it after the prompt; a CLI that reads its prompt from stdin gets both
 // there. stdin is nil when the CLI gets nothing on it.
 func (inv Invocation) Args(a Attempt, prompt, script string) ([]string, []byte, error) {
-	if inv.FoldScript || inv.Prompt.Mode == ir.HarnessPromptModeStdin {
+	p := inv.PromptOf(a)
+	if inv.FoldScript || p.Mode == ir.HarnessPromptModeStdin {
 		prompt, script = FoldScript(prompt, script), ""
 	}
 	args := slices.Concat(inv.PrefixArgs, a.Args)
 	flags := inv.Flags(a.Options)
 	var promptArgs []string
-	switch inv.Prompt.Mode {
+	switch p.Mode {
 	case ir.HarnessPromptModeArg:
-		promptArgs = []string{inv.Prompt.arg(prompt)}
+		promptArgs = []string{p.arg(prompt)}
 	case ir.HarnessPromptModeFlag:
-		promptArgs = []string{inv.Prompt.Flag, inv.Prompt.arg(prompt)}
+		promptArgs = []string{p.Flag, p.arg(prompt)}
 	case ir.HarnessPromptModeStdin:
-		return append(args, flags...), []byte(prompt), nil
+		if p.Flag != "" {
+			promptArgs = []string{p.Flag}
+		}
 	default:
-		return nil, nil, fmt.Errorf("unsupported prompt_mode %q", inv.Prompt.Mode)
+		return nil, nil, fmt.Errorf("unsupported prompt_mode %q", p.Mode)
 	}
-	if inv.Prompt.Position == ir.HarnessPromptPositionAfterFlags {
+	if p.Position == ir.HarnessPromptPositionAfterFlags {
 		args = append(append(args, flags...), promptArgs...)
 	} else {
 		args = append(append(args, promptArgs...), flags...)
+	}
+	if p.Mode == ir.HarnessPromptModeStdin {
+		return args, []byte(prompt), nil
 	}
 	if script == "" {
 		return args, nil, nil
 	}
 	return args, []byte(script), nil
+}
+
+// PromptOf returns where the CLI of attempt a takes its prompt.
+func (inv Invocation) PromptOf(a Attempt) Prompt {
+	if inv.promptOf != nil {
+		return inv.promptOf(inv, a)
+	}
+	return inv.Prompt
 }
 
 // Flags returns the options as arguments of the CLI: those of LeadingKeys
@@ -239,12 +262,13 @@ func IsReservedKey(key string) bool {
 
 // harnessKeys are the keys of harness.run that are no option of the CLI:
 // the keys that Dagu reads itself, prompt_files, the keys of the model and
-// of an ACP session, and args. The inputs prompt and stdin are keys of the
-// with of a step, which the load takes out of it; in a fallback entry or
-// the defaults, they pass to the CLI as flags.
+// of an ACP session, chat, ask_user, conversation, and args. The inputs
+// prompt and stdin are keys of the with of a step, which the load takes out
+// of it; in a fallback entry or the defaults, they pass to the CLI as flags.
 var harnessKeys = slices.Concat(reservedKeys, []string{
 	"prompt_files", ir.HarnessMCPServersKey,
-	ir.HarnessConnectionKey, "model", "effort", "session", "session_config", ir.HarnessArgsKey,
+	ir.HarnessConnectionKey, "model", "effort", "session", "session_config", ir.HarnessChatKey, ir.HarnessAskUserKey,
+	ir.HarnessConversationKey, ir.HarnessArgsKey,
 })
 
 // FlagKeys returns the sorted keys of block, the with of a harness.run step,

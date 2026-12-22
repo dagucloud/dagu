@@ -33,14 +33,14 @@ type namespaceKey struct{}
 // lowercased names, the default namespace under the empty scope, and refuses
 // any other.
 func resolveTestNamespace(ctx context.Context, query url.Values) (string, context.Context, error) {
-	name := strings.ToLower(query.Get("project"))
+	name := strings.ToLower(query.Get("namespace"))
 	switch name {
 	case "":
 		return "", ctx, nil
 	case "a", "b":
 		return "id-" + name, context.WithValue(ctx, namespaceKey{}, name), nil
 	default:
-		return "", ctx, fmt.Errorf("project %q not found", name)
+		return "", ctx, fmt.Errorf("namespace %q not found", name)
 	}
 }
 
@@ -56,7 +56,7 @@ func newNamespaceMux(t *testing.T, cfg StreamConfig) (*Multiplexer, *sync.Map) {
 		namespace, _ := ctx.Value(namespaceKey{}).(string)
 		count, _ := fetches.LoadOrStore(namespace, new(atomic.Int64))
 		n := count.(*atomic.Int64).Add(1)
-		return map[string]any{"project": namespace, "dag": id, "fetch": n}, nil
+		return map[string]any{"namespace": namespace, "dag": id, "fetch": n}, nil
 	})
 	return mux, &fetches
 }
@@ -108,17 +108,17 @@ func TestStreamTopicsByNamespace(t *testing.T) {
 	server := newNamespaceServer(t, mux)
 
 	query := func(namespace string) url.Values {
-		return url.Values{"project": {namespace}, "topic": {"dag:etl"}}
+		return url.Values{"namespace": {namespace}, "topic": {"dag:etl"}}
 	}
 	controlA, readerA := openNamespaceStream(t, server, query("A"))
 	controlB, readerB := openNamespaceStream(t, server, query("b"))
 	assert.Equal(t, []string{"dag:etl"}, controlA.Subscribed)
 	assert.Equal(t, []string{"dag:etl"}, controlB.Subscribed)
-	assert.Contains(t, string(readTestMessage(t, readerA).data), `"topic":"dag:etl","payload":{"dag":"etl","fetch":1,"project":"a"}`)
-	assert.Contains(t, string(readTestMessage(t, readerB).data), `"project":"b"`)
+	assert.Contains(t, string(readTestMessage(t, readerA).data), `"topic":"dag:etl","payload":{"dag":"etl","fetch":1,"namespace":"a"}`)
+	assert.Contains(t, string(readTestMessage(t, readerB).data), `"namespace":"b"`)
 
 	mux.WakeTopic("id-a", TopicTypeDAG, "etl")
-	assert.Contains(t, string(readTestMessage(t, readerA).data), `"fetch":2,"project":"a"`)
+	assert.Contains(t, string(readTestMessage(t, readerA).data), `"fetch":2,"namespace":"a"`)
 	assert.Equal(t, int64(1), fetchCount(fetches, "b"))
 }
 
@@ -132,7 +132,7 @@ func TestWakeTopicTypeInEveryScope(t *testing.T) {
 	for _, namespace := range []string{"", "a", "b"} {
 		query := url.Values{"topic": {"dag:etl"}}
 		if namespace != "" {
-			query.Set("project", namespace)
+			query.Set("namespace", namespace)
 		}
 		_, reader := openNamespaceStream(t, server, query)
 		assert.Contains(t, string(readTestMessage(t, reader).data), `"fetch":1`)
@@ -153,14 +153,14 @@ func TestStreamRefusesUnservedNamespace(t *testing.T) {
 	server := newNamespaceServer(t, mux)
 
 	control, _ := openNamespaceStream(t, server, url.Values{
-		"project": {"nowhere"},
-		"topic":   {"dag:etl"},
+		"namespace": {"nowhere"},
+		"topic":     {"dag:etl"},
 	})
 	assert.Empty(t, control.Subscribed)
 	assert.Equal(t, []TopicMutationError{{
 		Topic:   "dag:etl",
-		Code:    "invalid_project",
-		Message: `project "nowhere" not found`,
+		Code:    "invalid_namespace",
+		Message: `namespace "nowhere" not found`,
 	}}, control.Errors)
 }
 
@@ -174,11 +174,11 @@ func TestConnectionAttentionInNamespace(t *testing.T) {
 	var fetches atomic.Int64
 	mux.RegisterFetcher(TopicTypeConnectionAttention, func(ctx context.Context, _ string) (any, error) {
 		namespace, _ := ctx.Value(namespaceKey{}).(string)
-		return map[string]any{"project": namespace, "fetch": fetches.Add(1)}, nil
+		return map[string]any{"namespace": namespace, "fetch": fetches.Add(1)}, nil
 	})
 	server := newNamespaceServer(t, mux)
-	_, reader := openNamespaceStream(t, server, url.Values{"project": {"a"}, "topic": {"connectionattention:all"}})
-	assert.Contains(t, string(readTestMessage(t, reader).data), `"project":"a"`)
+	_, reader := openNamespaceStream(t, server, url.Values{"namespace": {"a"}, "topic": {"connectionattention:all"}})
+	assert.Contains(t, string(readTestMessage(t, reader).data), `"namespace":"a"`)
 
 	source := eventstore.Source{Service: eventstore.SourceServiceServer, Instance: "test"}
 	change := eventstore.ConnectionChange{Connections: []eventstore.ConnectionName{{Workspace: "a", Name: "work"}}}
@@ -194,13 +194,13 @@ func TestTopicMutationKeepsStreamNamespace(t *testing.T) {
 	t.Parallel()
 	mux, _ := newNamespaceMux(t, StreamConfig{})
 	server := newNamespaceServer(t, mux)
-	control, reader := openNamespaceStream(t, server, url.Values{"project": {"a"}})
+	control, reader := openNamespaceStream(t, server, url.Values{"namespace": {"a"}})
 
 	// mutate adds dag:etl with namespace and returns the status and body.
 	mutate := func(namespace string) (int, []byte) {
 		body, err := json.Marshal(TopicMutationRequest{SessionID: control.SessionID, Add: []string{"dag:etl"}})
 		require.NoError(t, err)
-		resp, err := server.Client().Post(server.URL+"/stream/topics?project="+namespace, "application/json", bytes.NewReader(body))
+		resp, err := server.Client().Post(server.URL+"/stream/topics?namespace="+namespace, "application/json", bytes.NewReader(body))
 		require.NoError(t, err)
 		defer func() { _ = resp.Body.Close() }()
 		data, err := io.ReadAll(resp.Body)
@@ -211,11 +211,11 @@ func TestTopicMutationKeepsStreamNamespace(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, status)
 	var refusal map[string]string
 	require.NoError(t, json.Unmarshal(body, &refusal))
-	assert.Equal(t, `the stream of this session serves project "a"; open a stream with project=b to watch topics there`, refusal["message"])
+	assert.Equal(t, `the stream of this session serves namespace "a"; open a stream with namespace=b to watch topics there`, refusal["message"])
 
 	status, _ = mutate("A")
 	assert.Equal(t, http.StatusOK, status)
-	assert.Contains(t, string(readTestMessage(t, reader).data), `"project":"a"`)
+	assert.Contains(t, string(readTestMessage(t, reader).data), `"namespace":"a"`)
 }
 
 // scopeWatches records the watches that a multiplexer starts and stops.
@@ -257,7 +257,7 @@ func TestWatchScopeFollowsTopics(t *testing.T) {
 	t.Parallel()
 	watches := newScopeWatches()
 	mux, _ := newNamespaceMux(t, StreamConfig{WatchScope: watches.watch})
-	scope := streamScope{key: "id-a", query: url.Values{"project": {"a"}}}
+	scope := streamScope{key: "id-a", query: url.Values{"namespace": {"a"}}}
 	open := func() *streamSession {
 		result, err := mux.createScopedSession(t.Context(), httptest.NewRecorder(), nil, 0, scope)
 		require.NoError(t, err)
@@ -275,7 +275,7 @@ func TestWatchScopeFollowsTopics(t *testing.T) {
 
 	mux.removeSession(first)
 	active, _, _ = watches.state("id-a")
-	assert.Equal(t, 1, active, "the watch runs while a topic of the project remains")
+	assert.Equal(t, 1, active, "the watch runs while a topic of the namespace remains")
 	mux.removeSession(second)
 	active, _, _ = watches.state("id-a")
 	assert.Equal(t, 0, active)
@@ -309,14 +309,14 @@ func TestEndScopeClosesTopics(t *testing.T) {
 	watches := newScopeWatches()
 	mux, _ := newNamespaceMux(t, StreamConfig{WatchScope: watches.watch})
 	server := newNamespaceServer(t, mux)
-	_, reader := openNamespaceStream(t, server, url.Values{"project": {"a"}, "topic": {"dag:etl"}})
+	_, reader := openNamespaceStream(t, server, url.Values{"namespace": {"a"}, "topic": {"dag:etl"}})
 	readTestMessage(t, reader)
 
 	watches.mu.Lock()
 	end := watches.ends["id-a"]
 	watches.mu.Unlock()
 	require.NotNil(t, end)
-	end(errors.New(`project "a" not found`))
+	end(errors.New(`namespace "a" not found`))
 
 	var frame testStreamFrame
 	for frame.event != "topic_error" {
@@ -324,7 +324,7 @@ func TestEndScopeClosesTopics(t *testing.T) {
 	}
 	var topicErr TopicMutationError
 	require.NoError(t, json.Unmarshal(frame.data, &topicErr))
-	assert.Equal(t, TopicMutationError{Topic: "dag:etl", Code: "invalid_project", Message: `project "a" not found`}, topicErr)
+	assert.Equal(t, TopicMutationError{Topic: "dag:etl", Code: "invalid_namespace", Message: `namespace "a" not found`}, topicErr)
 	assert.Zero(t, frame.id, "a topic error moves no event ID")
 
 	active, _, _ := watches.state("id-a")
@@ -359,23 +359,23 @@ func TestRecheckEndsStream(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		if ctx.Value(namespaceKey{}) != "a" {
-			return errors.New("checked outside the stream's project")
+			return errors.New("checked outside the stream's namespace")
 		}
 		return verdict
 	}
 	mux, _ := newNamespaceMux(t, StreamConfig{HeartbeatInterval: 20 * time.Millisecond, RecheckStream: recheck})
 	server := newNamespaceServer(t, mux)
-	_, reader := openNamespaceStream(t, server, url.Values{"project": {"a"}, "topic": {"dag:etl"}})
+	_, reader := openNamespaceStream(t, server, url.Values{"namespace": {"a"}, "topic": {"dag:etl"}})
 	readTestMessage(t, reader)
 
-	setVerdict(errors.New("access to project \"a\" ended"))
+	setVerdict(errors.New("access to namespace \"a\" ended"))
 	var frame testStreamFrame
 	for frame.event != "topic_error" {
 		frame = readTestFrame(t, reader)
 	}
 	var topicErr TopicMutationError
 	require.NoError(t, json.Unmarshal(frame.data, &topicErr))
-	assert.Equal(t, TopicMutationError{Topic: "dag:etl", Code: "invalid_project", Message: `access to project "a" ended`}, topicErr)
+	assert.Equal(t, TopicMutationError{Topic: "dag:etl", Code: "invalid_namespace", Message: `access to namespace "a" ended`}, topicErr)
 	mux.mu.RLock()
 	for _, session := range mux.sessions {
 		assert.Empty(t, session.topicKeys())
@@ -399,7 +399,7 @@ func TestSlowSnapshotsAreRechecked(t *testing.T) {
 	var revoked atomic.Bool
 	recheck := func(context.Context) error {
 		if revoked.Load() {
-			return errors.New(`access to project "a" ended`)
+			return errors.New(`access to namespace "a" ended`)
 		}
 		return nil
 	}
@@ -416,7 +416,7 @@ func TestSlowSnapshotsAreRechecked(t *testing.T) {
 		return map[string]any{"spec": "steps: []"}, nil
 	})
 	server := newNamespaceServer(t, mux)
-	_, reader := openNamespaceStream(t, server, url.Values{"project": {"a"}, "topic": {"dag:etl"}})
+	_, reader := openNamespaceStream(t, server, url.Values{"namespace": {"a"}, "topic": {"dag:etl"}})
 
 	<-started
 	revoked.Store(true)
@@ -444,7 +444,7 @@ func TestEndedTopicsLeaveTogether(t *testing.T) {
 		}
 		return map[string]any{"dag": id}, nil
 	})
-	scope := streamScope{key: "id-a", query: url.Values{"project": {"a"}}}
+	scope := streamScope{key: "id-a", query: url.Values{"namespace": {"a"}}}
 	result, err := mux.createScopedSession(t.Context(), httptest.NewRecorder(), nil, 0, scope)
 	require.NoError(t, err)
 	session := result.session
@@ -457,7 +457,7 @@ func TestEndedTopicsLeaveTogether(t *testing.T) {
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		mux.endSessionTopics(session, errors.New(`access to project "a" ended`))
+		mux.endSessionTopics(session, errors.New(`access to namespace "a" ended`))
 	}()
 	select {
 	case <-ended:
@@ -488,7 +488,7 @@ func TestSlowWatchHoldsUpOnlyItsNamespace(t *testing.T) {
 	t.Cleanup(func() { close(release) })
 
 	go func() {
-		query := url.Values{"project": {"a"}, "topic": {"dag:etl"}}
+		query := url.Values{"namespace": {"a"}, "topic": {"dag:etl"}}
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/stream?"+query.Encode(), nil)
 		if err != nil {
 			return
@@ -500,10 +500,10 @@ func TestSlowWatchHoldsUpOnlyItsNamespace(t *testing.T) {
 	select {
 	case <-started:
 	case <-time.After(5 * time.Second):
-		require.FailNow(t, "the watch of project a did not start")
+		require.FailNow(t, "the watch of namespace a did not start")
 	}
 
-	control, _ := openNamespaceStream(t, server, url.Values{"project": {"b"}, "topic": {"dag:etl"}})
+	control, _ := openNamespaceStream(t, server, url.Values{"namespace": {"b"}, "topic": {"dag:etl"}})
 	assert.Equal(t, []string{"dag:etl"}, control.Subscribed)
 }
 
@@ -538,10 +538,10 @@ func TestTopicMutationReadsAsStreamCaller(t *testing.T) {
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 
-	control, reader := openNamespaceStream(t, server, url.Values{"project": {"a"}, "caller": {"opener"}})
+	control, reader := openNamespaceStream(t, server, url.Values{"namespace": {"a"}, "caller": {"opener"}})
 	body, err := json.Marshal(TopicMutationRequest{SessionID: control.SessionID, Add: []string{"dag:etl"}})
 	require.NoError(t, err)
-	resp, err := server.Client().Post(server.URL+"/stream/topics?project=a&caller=other", "application/json", bytes.NewReader(body))
+	resp, err := server.Client().Post(server.URL+"/stream/topics?namespace=a&caller=other", "application/json", bytes.NewReader(body))
 	require.NoError(t, err)
 	_ = resp.Body.Close()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -574,7 +574,7 @@ func TestEndOfStoppedWatchKeepsTopics(t *testing.T) {
 	watches := newScopeWatches()
 	mux, _ := newNamespaceMux(t, StreamConfig{WatchScope: watches.watch})
 	server := newNamespaceServer(t, mux)
-	query := url.Values{"project": {"a"}, "topic": {"dag:etl"}}
+	query := url.Values{"namespace": {"a"}, "topic": {"dag:etl"}}
 
 	ctx, cancel := context.WithCancel(t.Context())
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/stream?"+query.Encode(), nil)
@@ -594,7 +594,7 @@ func TestEndOfStoppedWatchKeepsTopics(t *testing.T) {
 
 	_, reader := openNamespaceStream(t, server, query)
 	readTestMessage(t, reader)
-	ended(errors.New(`project "a" not found`))
+	ended(errors.New(`namespace "a" not found`))
 
 	mux.WakeTopic("id-a", TopicTypeDAG, "etl")
 	frame := readTestFrame(t, reader)
@@ -631,7 +631,7 @@ func TestEndedWatchSparesLaterTopics(t *testing.T) {
 		}
 	}
 	mux, _ := newNamespaceMux(t, StreamConfig{WatchScope: watch})
-	scope := streamScope{key: "id-a", query: url.Values{"project": {"a"}}}
+	scope := streamScope{key: "id-a", query: url.Values{"namespace": {"a"}}}
 	open := func() *streamSession {
 		result, err := mux.createScopedSession(t.Context(), httptest.NewRecorder(), nil, 0, scope)
 		require.NoError(t, err)
@@ -660,7 +660,7 @@ func TestEndedWatchSparesLaterTopics(t *testing.T) {
 	}
 	end := ends[0]
 	mu.Unlock()
-	end(errors.New(`project "a" cannot be watched`))
+	end(errors.New(`namespace "a" cannot be watched`))
 
 	assert.Equal(t, []string{"dag:etl"}, second.topicKeys(), "the ended watch closed a later topic")
 	mu.Lock()

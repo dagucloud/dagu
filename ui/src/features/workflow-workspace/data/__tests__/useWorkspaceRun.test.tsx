@@ -787,6 +787,7 @@ describe('useWorkspaceRun, waiting', () => {
     expect(view.result.current.value.waiting).toEqual({
       approvals: 1,
       humanTasks: 1,
+      chats: 0,
       agent: 1,
       firstWaitingStep: 'agent',
     });

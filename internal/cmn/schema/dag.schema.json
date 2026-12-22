@@ -6049,7 +6049,7 @@
     "harnessKey": {
       "enum": [
         "prompt_files", "provider", "fallback", "skills", "mcp_servers", "managed", "acp_permission",
-        "connection", "model", "effort", "session", "session_config", "args"
+        "connection", "model", "effort", "session", "session_config", "chat", "ask_user", "conversation", "args"
       ],
       "description": "A key of harness.run that a config with args can hold. The inputs prompt and stdin are keys only of the with of a harness.run step; elsewhere they pass to the CLI as flags."
     },
@@ -7516,7 +7516,7 @@
         "connection": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
-          "description": "Name of a model connection of the project (Spec 093). The value is a name, not a reference. The step then needs a model."
+          "description": "Name of a model connection of the namespace (Spec 093). The value is a name, not a reference. The step then needs a model."
         },
         "model": { "type": "string", "minLength": 1, "description": "Model ID of the connection, or an alias that the CLI lists. The value can be a reference. Model names do not translate between providers." },
         "effort": {
@@ -7541,6 +7541,9 @@
         "max_tool_iterations": { "type": "integer", "minimum": 1, "description": "Limit of turns of the CLI. An attempt that reaches it before an answer fails. This differs from chat.completion, where reaching the limit does not fail the step." },
         "max_tool_calls": { "type": "integer", "minimum": 1, "default": 100, "description": "Limit of the calls of the tool bridge in one attempt." },
         "session": { "type": "string", "description": "ACP session to continue with session/load. Only an ACP agent takes it. Declare the output session_id to get the session ID." },
+        "chat": { "type": "boolean", "description": "Makes the step a chat step (RFC 040): it holds an agent conversation, which Dagu keeps with the root DAG-run, and each message sent to the waiting step runs a turn in it. The provider needs a conversation adapter (claude or codex). A chat step takes no session, fallback, or output_schema." },
+        "ask_user": { "type": "boolean", "description": "Gives the agent the tool ask_user (RFC 040): a turn that asks waits for the person's answer, which is the next turn's prompt in the same conversation, and a turn that asks nothing ends the step. It takes what a chat step takes. Not valid beside chat." },
+        "conversation": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$", "description": "Names a conversation of the root DAG-run that the step continues (RFC 040). Steps that name one conversation share it, also in child DAG-runs, use one provider, and are ordered by depends. The provider needs a conversation adapter (claude or codex). A step with a conversation takes no session or fallback." },
         "mcp_servers": {
           "$ref": "#/definitions/mcpServers",
           "description": "MCP servers that the CLI reaches through the MCP gateway of the step, each an mcp connection (Spec 095). The provider needs an MCP gateway (Spec 091 \"Capabilities\")."
@@ -8246,6 +8249,19 @@
             "stdin": {
               "type": "string",
               "description": "Optional stdin content passed to the harness command."
+            },
+            "chat": {
+              "type": "boolean",
+              "description": "Makes the step a chat step (RFC 040): it holds an agent conversation, which Dagu keeps with the root DAG-run, and each message sent to the waiting step runs a turn in it. It never passes to the CLI. The provider needs a conversation adapter that runs a turn from arguments (claude). A chat step takes no session, fallback, or output_schema, and no option that the adapter refuses."
+            },
+            "ask_user": {
+              "type": "boolean",
+              "description": "Gives the agent the tool ask_user (RFC 040): a turn that asks waits for the person's answer, which is the next turn's prompt in the same conversation, and a turn that asks nothing ends the step. It never passes to the CLI, and it takes what a chat step takes. Not valid beside chat."
+            },
+            "conversation": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+              "description": "Names a conversation of the root DAG-run that the step continues (RFC 040). It never passes to the CLI. Steps that name one conversation share it, also in child DAG-runs, use one provider, and are ordered by depends. The provider needs a conversation adapter that runs a turn from arguments (claude). A step with a conversation takes no session or fallback, and no option that the adapter refuses."
             }
           }
         }
@@ -9017,6 +9033,10 @@
           "type": "boolean",
           "description": "Makes the step a chat step: after each turn it waits for a person's message, and it succeeds with the outputs of its last turn when a person ends the chat. Not valid with output_schema or in a DAG-level llm block."
         },
+        "ask_user": {
+          "type": "boolean",
+          "description": "Gives the model the tool ask_user: a turn that asks waits for the person's answer, which is the next user message, and a turn that asks nothing ends the step. Not valid beside chat, with output_schema, or in a DAG-level llm block."
+        },
         "provider": {
           "$ref": "#/definitions/llmConfig/properties/provider"
         },
@@ -9036,7 +9056,7 @@
         "oneOf": [
           {
             "$ref": "#/definitions/connectionName",
-            "description": "The name of an mcp connection of the run's project."
+            "description": "The name of an mcp connection of the run's namespace."
           },
           {
             "type": "object",
@@ -9046,7 +9066,7 @@
               "connection": {
                 "type": "string",
                 "minLength": 1,
-                "description": "The name of an mcp connection of the run's project."
+                "description": "The name of an mcp connection of the run's namespace."
               },
               "tools": {
                 "type": "array",

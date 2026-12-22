@@ -17,8 +17,8 @@ Related specs: [020: MCP Server](020-mcp-server.md) defines the MCP endpoint
 and authentication. [021: MCP Read Tool](021-mcp-read-tool.md) defines the
 `sync` and `sync_item` targets that report item revisions.
 [022: MCP Change Tool](022-mcp-change-tool.md) defines the `git` field that a
-change returns. [102: Projects](102-projects.md) defines projects, each with
-its own git sync.
+change returns. [102: Namespaces](102-namespaces.md) defines namespaces, each
+with its own git sync.
 
 ## Goal
 
@@ -170,7 +170,7 @@ Rules:
   and discard: the right to write DAGs. `pull` needs the access to pull,
   which read-only mode does not take away.
 - With the external authorization hook on, each action, preview or apply,
-  also asks the policy for `sync.read` and `sync.write` on the project, and
+  also asks the policy for `sync.read` and `sync.write` on the namespace, and
   the git sync targets of `dagu_read` for `sync.read`, as the git sync REST
   operations do. An action asks for `sync.read` too because its results
   hold item content and revisions. The `mcp.use` that admits the request
@@ -202,20 +202,20 @@ Structured output:
 | `firstPull` | `pull` preview before a pull completed. | `true`. |
 | `inventoriesChange` | `pull` preview that would change the node inventories. | `true`. |
 | `synced`, `deleted`, `conflicts` | `pull` apply. | Arrays of item IDs. |
-| `project` | While projects are on and the call names one. | The project. |
+| `namespace` | While namespaces are on and the call names one. | The namespace. |
 
 Implementations may add fields. Conformance tests must not require absence of
 additional fields.
 
-## Projects
+## Namespaces
 
-While `experimental_projects` is on ([Spec 102](102-projects.md)), the input
-takes the optional string `project`, a project name matched without regard
-to case, defaulting to `default`. The call addresses that project's git sync
-with the caller's role in it. A project the caller cannot see fails with
-`resource_not_found`, as one that does not exist.
+While `experimental_namespaces` is on ([Spec 102](102-namespaces.md)), the
+input takes the optional string `namespace`, a namespace name matched without
+regard to case, defaulting to `default`. The call addresses that namespace's
+git sync with the caller's role in it. A namespace the caller cannot see
+fails with `resource_not_found`, as one that does not exist.
 
-While `experimental_projects` is off, `project` is an unknown field.
+While `experimental_namespaces` is off, `namespace` is an unknown field.
 
 ## Errors
 
@@ -227,7 +227,7 @@ and `details` when they apply. Clients must branch on `code`, not parse
 | Condition | Code |
 | --- | --- |
 | Input is malformed, has an unknown field, lacks a required field, lists an item twice, or puts `resolves` where it does not apply; `message` holds a server trailer; a `discard` lists an untracked item. | `invalid_tool_input` |
-| Git sync is off for the project. | `sync_off` |
+| Git sync is off for the namespace. | `sync_off` |
 | `publish` while push is off in the git sync settings. | `push_off` |
 | No pull has finished yet, or the configured sync path changed and no pull of it has finished. | `pull_pending` |
 | A listed item's file no longer has the listed revision. `details.items` holds each such item's `id`, `status`, and current `revision`. | `stale_revision` |

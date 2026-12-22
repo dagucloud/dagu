@@ -24,7 +24,8 @@ import { downloadFile } from '@/lib/download';
 import { useSimpleToast } from '@/components/ui/simple-toast';
 import { useConfig } from '../../../../contexts/ConfigContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
-import { useRequestProject } from '../../../../contexts/ProjectContext';
+import { useRequestNamespace } from '../../../../contexts/NamespaceContext';
+import { NAMESPACE_PARAM } from '@/lib/namespace';
 import { useUserPreferences } from '../../../../contexts/UserPreference';
 import { useQuery } from '../../../../hooks/api';
 import { whenEnabled } from '../../../../hooks/queryUtils';
@@ -105,7 +106,7 @@ function ExecutionLog({
 }: Props) {
   const { ts } = useI18n();
   const remoteNode = useRemoteNode();
-  const project = useRequestProject();
+  const namespace = useRequestNamespace();
   const config = useConfig();
   const { showToast } = useSimpleToast();
   const { preferences, updatePreference } = useUserPreferences();
@@ -408,14 +409,22 @@ function ExecutionLog({
 
     const url = new URL(endpoint, window.location.origin);
     url.searchParams.set('remoteNode', remoteNode);
-    if (project) url.searchParams.set('project', project);
+    if (namespace) url.searchParams.set(NAMESPACE_PARAM, namespace);
 
     try {
       await downloadFile(url.toString(), `${name}-${dagRunId}-scheduler.log`);
     } catch (err) {
       console.error('Download failed:', err);
     }
-  }, [config.apiURL, name, dagRunId, dagRun, isSubDAGRun, project, remoteNode]);
+  }, [
+    config.apiURL,
+    name,
+    dagRunId,
+    dagRun,
+    isSubDAGRun,
+    namespace,
+    remoteNode,
+  ]);
 
   const handleDownloadStepLogs = useCallback(
     async (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -427,7 +436,7 @@ function ExecutionLog({
           : `${config.apiURL}/dag-runs/${name}/${dagRunId}/steps/log/download`;
         const url = new URL(endpoint, window.location.origin);
         url.searchParams.set('remoteNode', remoteNode);
-        if (project) url.searchParams.set('project', project);
+        if (namespace) url.searchParams.set(NAMESPACE_PARAM, namespace);
         const outcome = await downloadFile(
           url.toString(),
           `${name}-${dagRunId}-steps.zip`,
@@ -454,7 +463,7 @@ function ExecutionLog({
       dagRunId,
       dagRun,
       isSubDAGRun,
-      project,
+      namespace,
       remoteNode,
       showToast,
     ]

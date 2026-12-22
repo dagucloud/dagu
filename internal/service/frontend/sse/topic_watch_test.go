@@ -160,10 +160,10 @@ func TestTopicWatchEndsWithNamespace(t *testing.T) {
 	watches.mu.Lock()
 	end := watches.ends["id-a"]
 	watches.mu.Unlock()
-	end(errors.New(`project "a" not found`))
+	end(errors.New(`namespace "a" not found`))
 
 	<-w.Done()
-	require.EqualError(t, w.Err(), `project "a" not found`)
+	require.EqualError(t, w.Err(), `namespace "a" not found`)
 	active, starts, _ := watches.state("id-a")
 	assert.Equal(t, 0, active)
 	assert.Equal(t, 1, starts)

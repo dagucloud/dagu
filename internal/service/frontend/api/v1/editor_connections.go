@@ -266,7 +266,7 @@ func (a *API) missingConnectionMessage(ref ir.ConnectionRef, ws string) string {
 	where := fmt.Sprintf("workspace %q", ws)
 	switch {
 	case ws == a.connectionNamespace():
-		where = fmt.Sprintf("project %q", ws)
+		where = fmt.Sprintf("namespace %q", ws)
 	case ws == secretpkg.GlobalWorkspace:
 		where = "the connections of DAGs without a workspace label"
 	}

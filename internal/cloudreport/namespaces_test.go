@@ -396,6 +396,11 @@ func (p *namespaceStores) closeStores(name string) {
 	p.change(name, func(ns *Namespace) { ns.Events, ns.Statuses = nil, nil })
 }
 
+// serve gives the namespace called name the service DAGs that services read.
+func (p *namespaceStores) serve(name string, services ServiceDAGs) {
+	p.change(name, func(ns *Namespace) { ns.Services = services })
+}
+
 // openStores lists the namespace called name with its stores again.
 func (p *namespaceStores) openStores(name string) {
 	dir := p.dirs[name]
@@ -429,6 +434,16 @@ func (p *namespaceStores) emit(name string, eventType eventstore.EventType, stat
 	dir := p.dirs[name]
 	dir.recorded = p.recorded
 	dir.emit(eventType, status)
+	p.recorded = dir.recorded
+}
+
+// emitService stores the event of a status change of a service DAG's run in
+// the namespace called name, as emit stores it.
+func (p *namespaceStores) emitService(name string, eventType eventstore.EventType, status *ir.DAGRunStatus) {
+	p.t.Helper()
+	dir := p.dirs[name]
+	dir.recorded = p.recorded
+	dir.emitService(eventType, status)
 	p.recorded = dir.recorded
 }
 

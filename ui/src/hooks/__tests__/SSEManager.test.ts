@@ -155,10 +155,10 @@ describe('SSEManager', () => {
     unsubscribe();
   });
 
-  // A stream reads the topics of one project: every subscriber of a project
-  // shares its stream, another project opens its own, and a stream closes
+  // A stream reads the topics of one namespace: every subscriber of a namespace
+  // shares its stream, another namespace opens its own, and a stream closes
   // once unused.
-  it('opens one stream per project', () => {
+  it('opens one stream per namespace', () => {
     const manager = new SSEManager();
     const callbacks = {
       onData: () => undefined,
@@ -188,7 +188,7 @@ describe('SSEManager', () => {
 
     expect(
       MockEventSource.instances.map((source) =>
-        new URL(source.url).searchParams.get('project')
+        new URL(source.url).searchParams.get('namespace')
       )
     ).toEqual(['ops', 'infra']);
 
@@ -1379,14 +1379,16 @@ describe('SSEManager', () => {
       source.emit('topic_error', {
         topic: 'dag:a.yaml',
         code: 'forbidden',
-        message: 'project access revoked',
+        message: 'namespace access revoked',
       });
 
       expect(lastState(statesA)).toMatchObject({
         isConnected: false,
         isConnecting: false,
       });
-      expect(lastState(statesA)?.error?.message).toBe('project access revoked');
+      expect(lastState(statesA)?.error?.message).toBe(
+        'namespace access revoked'
+      );
       expect(lastState(statesB)).toMatchObject({
         isConnected: true,
         isConnecting: false,
@@ -1790,7 +1792,7 @@ describe('SSEManager', () => {
       // the caller unsubscribes and resubscribes before the POST returns.
       source.emit('topic_error', {
         topic: 'dag:b.yaml',
-        code: 'invalid_project',
+        code: 'invalid_namespace',
         message: 'scope reset',
       });
       unsubB1();

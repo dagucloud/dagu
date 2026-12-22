@@ -148,38 +148,38 @@ func TestServiceAccounts_NamespaceManager(t *testing.T) {
 	server.Client().Delete(serverWidePath).WithBearerToken(manager.Key).ExpectStatus(http.StatusNotFound).Send(t)
 
 	noWorkspace := &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}}
-	namespaceAccount := func(name string, grants ...api.ProjectGrant) api.CreateServiceAccountRequest {
+	namespaceAccount := func(name string, grants ...api.NamespaceGrant) api.CreateServiceAccountRequest {
 		return api.CreateServiceAccountRequest{
-			Name: name, Role: api.UserRoleViewer, WorkspaceAccess: noWorkspace, ProjectGrants: &grants,
+			Name: name, Role: api.UserRoleViewer, WorkspaceAccess: noWorkspace, NamespaceGrants: &grants,
 		}
 	}
 	runner := createServiceAccount(t, server, manager.Key,
-		namespaceAccount("payments-runner", api.ProjectGrant{Project: "payments", Role: api.UserRoleOperator}))
+		namespaceAccount("payments-runner", api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleOperator}))
 	assert.Equal(t, []string{"payments-runner"}, serviceAccountNames(listServiceAccounts(t, server, manager.Key)))
 
 	server.Client().Post(serviceAccountsPath, api.CreateServiceAccountRequest{Name: "wide", Role: api.UserRoleViewer}).
 		WithBearerToken(manager.Key).ExpectStatus(http.StatusForbidden).Send(t)
 	server.Client().Post(serviceAccountsPath,
-		namespaceAccount("infra-runner", api.ProjectGrant{Project: "infra", Role: api.UserRoleOperator})).
+		namespaceAccount("infra-runner", api.NamespaceGrant{Namespace: "infra", Role: api.UserRoleOperator})).
 		WithBearerToken(manager.Key).ExpectStatus(http.StatusForbidden).Send(t)
 
 	runnerPath := serviceAccountsPath + "/" + runner.Id
-	withInfra := api.ProjectGrants{
-		{Project: "payments", Role: api.UserRoleOperator},
-		{Project: "infra", Role: api.UserRoleViewer},
+	withInfra := api.NamespaceGrants{
+		{Namespace: "payments", Role: api.UserRoleOperator},
+		{Namespace: "infra", Role: api.UserRoleViewer},
 	}
-	server.Client().Patch(runnerPath, api.UpdateServiceAccountRequest{ProjectGrants: &withInfra}).
+	server.Client().Patch(runnerPath, api.UpdateServiceAccountRequest{NamespaceGrants: &withInfra}).
 		WithBearerToken(manager.Key).ExpectStatus(http.StatusForbidden).Send(t)
-	raised := api.ProjectGrants{{Project: "payments", Role: api.UserRoleManager}}
+	raised := api.NamespaceGrants{{Namespace: "payments", Role: api.UserRoleManager}}
 	var updated api.ServiceAccountResponse
-	server.Client().Patch(runnerPath, api.UpdateServiceAccountRequest{ProjectGrants: &raised}).
+	server.Client().Patch(runnerPath, api.UpdateServiceAccountRequest{NamespaceGrants: &raised}).
 		WithBearerToken(manager.Key).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &updated)
-	assert.Equal(t, raised, *updated.ServiceAccount.ProjectGrants)
+	assert.Equal(t, raised, *updated.ServiceAccount.NamespaceGrants)
 
 	server.Client().Delete(runnerPath).WithBearerToken(manager.Key).ExpectStatus(http.StatusNoContent).Send(t)
 
 	developer := createAPIKey(t, server, admin,
-		newNamespaceAPIKeyRequest("payments-developer", api.ProjectGrant{Project: "payments", Role: api.UserRoleDeveloper}))
+		newNamespaceAPIKeyRequest("payments-developer", api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleDeveloper}))
 	server.Client().Get(serviceAccountsPath).WithBearerToken(developer.Key).ExpectStatus(http.StatusForbidden).Send(t)
 }
 
@@ -196,7 +196,7 @@ func TestServiceAccounts_HiddenWithoutKeyRead(t *testing.T) {
 	}
 	server := setupNamespacesAuthServer(t, "payments")
 	admin := getAdminToken(t, server)
-	createUser(t, server, admin, newNamespaceUserRequest("pm", api.ProjectGrant{Project: "payments", Role: api.UserRoleManager}))
+	createUser(t, server, admin, newNamespaceUserRequest("pm", api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleManager}))
 	var login api.LoginResponse
 	server.Client().Post("/api/v1/auth/login", api.LoginRequest{Username: "pm", Password: "testpass123"}).
 		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &login)
@@ -204,7 +204,7 @@ func TestServiceAccounts_HiddenWithoutKeyRead(t *testing.T) {
 	managed := createServiceAccount(t, server, login.Token, api.CreateServiceAccountRequest{
 		Name: "payments-runner", Role: api.UserRoleViewer,
 		WorkspaceAccess: &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}},
-		ProjectGrants:   &api.ProjectGrants{{Project: "payments", Role: api.UserRoleOperator}},
+		NamespaceGrants: &api.NamespaceGrants{{Namespace: "payments", Role: api.UserRoleOperator}},
 	})
 	createAccountKey(t, server, admin, "ci-1", "ci")
 
@@ -286,11 +286,11 @@ func TestServiceAccounts_NamespaceDeleteAudit(t *testing.T) {
 		Name:            "payments-bot",
 		Role:            api.UserRoleViewer,
 		WorkspaceAccess: &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}},
-		ProjectGrants:   &api.ProjectGrants{{Project: "payments", Role: api.UserRoleOperator}},
+		NamespaceGrants: &api.NamespaceGrants{{Namespace: "payments", Role: api.UserRoleOperator}},
 	})
 	key := createServiceAccountKey(t, server, admin, account.Id, "payments-bot-1")
 
-	server.Client().Delete("/api/v1/projects/payments").WithBearerToken(admin).
+	server.Client().Delete("/api/v1/namespaces/payments").WithBearerToken(admin).
 		ExpectStatus(http.StatusNoContent).Send(t)
 
 	resp := server.Client().Get("/api/v1/audit?category=api_key").WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t)
@@ -477,7 +477,7 @@ func TestServiceAccounts_KeysNamespaceManager(t *testing.T) {
 	runner := createServiceAccount(t, server, manager.Key, api.CreateServiceAccountRequest{
 		Name: "payments-runner", Role: api.UserRoleViewer,
 		WorkspaceAccess: &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}},
-		ProjectGrants:   &api.ProjectGrants{{Project: "payments", Role: api.UserRoleOperator}},
+		NamespaceGrants: &api.NamespaceGrants{{Namespace: "payments", Role: api.UserRoleOperator}},
 	})
 	serverWide := createServiceAccount(t, server, admin, api.CreateServiceAccountRequest{Name: "server-wide", Role: api.UserRoleOperator})
 	wideKey := createServiceAccountKey(t, server, admin, serverWide.Id, "wide-1")

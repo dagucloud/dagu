@@ -52,7 +52,7 @@ export function useWorkspaceNotices(): WorkspaceNotice[] {
     !!run.details?.approvalResumePending;
   const taskResumePending =
     status === Status.Waiting && !!run.details?.humanTaskResumePending;
-  const actionCount = waiting.approvals + waiting.humanTasks;
+  const actionCount = waiting.approvals + waiting.humanTasks + waiting.chats;
   const agentWaiting = waiting.agent > 0;
   // Scheduled runs happen unattended, which is when alerts matter.
   const runsOnSchedule = !!dagData.dag?.schedule?.length && !dagData.suspended;

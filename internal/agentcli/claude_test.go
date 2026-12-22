@@ -138,10 +138,33 @@ func TestClaudeArgsSystem(t *testing.T) {
 	assert.Equal(t, " Be brief.\n\n", command.Args[i+1])
 }
 
-// harness.run passes the prompt to claude with -p and the script on stdin.
+// harness.run gives claude -p and the prompt, then the script, on stdin.
+// With stream-json input, claude reads the messages of stdin and ignores
+// the prompt argument (Claude Code 2.1.353), so the prompt follows -p and
+// the script is the stdin.
 func TestClaudeHarnessRun(t *testing.T) {
 	t.Parallel()
-	requireHarnessRun(t, "claude", nil, "claude", []string{"-p", "hello"}, "context")
+	requireHarnessRun(t, "claude", nil, "claude", []string{"-p"}, "hello\n\ncontext")
+	requireHarnessRun(t, "claude", map[string]any{"input_format": "text"}, "claude",
+		[]string{"-p", "--input-format", "text"}, "hello\n\ncontext")
+	requireHarnessRun(t, "claude", map[string]any{"input_format": "stream-json"}, "claude",
+		[]string{"-p", "hello", "--input-format", "stream-json"}, "context")
+	requireHarnessRun(t, "claude", map[string]any{"args": []string{"--input-format=stream-json"}}, "claude",
+		[]string{"-p", "hello", "--input-format=stream-json"}, "context")
+}
+
+// agent.run gives claude the prompt as its whole stdin, so a prompt that
+// starts with "-" or names a subcommand stays a prompt. Claude Code 2.1.353
+// takes both as the prompt there, and reads "- x" as an unknown option
+// after -p.
+func TestClaudePromptStdin(t *testing.T) {
+	t.Parallel()
+	for _, prompt := range []string{"- Postgres", "mcp"} {
+		command, err := claudeCommand(Input{Prompt: prompt})
+		require.NoError(t, err)
+		assert.Equal(t, prompt, string(command.Stdin))
+		assert.NotContains(t, command.Args, prompt)
+	}
 }
 
 // An attempt of no conversation keeps no session. A conversation starts
@@ -197,6 +220,15 @@ func TestClaudeProjectFolder(t *testing.T) {
 	}
 }
 
+// Claude Code keeps state of a session outside its transcript, in folders
+// of the config directory named by the session ID, which no turn keeps.
+func TestClaudeSessionState(t *testing.T) {
+	t.Parallel()
+	const id = "6f1d3c2a-8b4e-5f60-9a7b-1c2d3e4f5a6b"
+	assert.Equal(t, []string{"session-env/" + id, "file-history/" + id, "tasks/" + id},
+		registry["claude"].Conversation.Discard(id))
+}
+
 // The sessions of a working directory are under projects/ of the config
 // directory that the environment of the CLI names, or of .claude in its
 // home directory, in the folder that CLAUDE_CODE_PROJECT_DIR_NAME names or
@@ -207,7 +239,7 @@ func TestClaudeConversationPlace(t *testing.T) {
 	conv := registry["claude"].Conversation
 	work, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
-	want := Placement{Dir: filepath.Join("/config", "projects", claudeProjectFolder(work)), WorkDir: work}
+	want := Placement{Dir: filepath.Join("/config", "projects", claudeProjectFolder(work)), WorkDir: work, StateDir: "/config"}
 
 	place, err := conv.Place([]string{"CLAUDE_CONFIG_DIR=/old", "CLAUDE_CONFIG_DIR=/config"}, work)
 	require.NoError(t, err)

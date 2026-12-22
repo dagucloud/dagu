@@ -39,6 +39,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
+	"github.com/dagucloud/dagu/v2/internal/pathresume"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -1805,13 +1806,13 @@ func (a *API) GetDAGRunStepMessages(ctx context.Context, request api.GetDAGRunSt
 		}, nil
 	}
 
-	messages, err := attempt.ReadStepMessages(ctx, request.StepName)
+	messages, err := a.stepChatMessages(ctx, dagStatus, node, attempt)
 	if err != nil {
-		return nil, fmt.Errorf("error reading messages: %w", err)
+		return nil, err
 	}
 
 	return api.GetDAGRunStepMessages200JSONResponse{
-		Messages:         toChatMessages(messages),
+		Messages:         messages,
 		ToolDefinitions:  toToolDefinitions(node.ToolDefinitions),
 		SkillDefinitions: toSkillDefinitions(node.SkillDefinitions),
 		StepStatus:       api.NodeStatus(node.Status),
@@ -1855,13 +1856,13 @@ func (a *API) GetSubDAGRunStepMessages(ctx context.Context, request api.GetSubDA
 		}, nil
 	}
 
-	messages, err := attempt.ReadStepMessages(ctx, request.StepName)
+	messages, err := a.stepChatMessages(ctx, dagStatus, node, attempt)
 	if err != nil {
-		return nil, fmt.Errorf("error reading messages: %w", err)
+		return nil, err
 	}
 
 	return api.GetSubDAGRunStepMessages200JSONResponse{
-		Messages:         toChatMessages(messages),
+		Messages:         messages,
 		ToolDefinitions:  toToolDefinitions(node.ToolDefinitions),
 		SkillDefinitions: toSkillDefinitions(node.SkillDefinitions),
 		StepStatus:       api.NodeStatus(node.Status),
@@ -4577,68 +4578,7 @@ func (a *API) waitForManualStepMutationReady(
 	attempt dagrun.Attempt,
 	status *ir.DAGRunStatus,
 ) (*ir.DAGRunStatus, error) {
-	if status == nil {
-		return nil, errors.New("manual step status is nil")
-	}
-	if status.Status != ir.Waiting || status.AttemptID == "" {
-		return status, nil
-	}
-	if attempt == nil {
-		return nil, errors.New("manual step attempt is nil")
-	}
-
-	deadline := time.NewTimer(manualStepSettleTimeout)
-	defer deadline.Stop()
-	poll := time.NewTicker(manualStepSettlePollInterval)
-	defer poll.Stop()
-
-	if !dispatch.IsRemoteWorkerID(status.WorkerID) {
-		if a.procRepository == nil {
-			return nil, errors.New("process store is unavailable")
-		}
-		dag, err := attempt.ReadDAG(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("read DAG for manual step mutation: %w", err)
-		}
-
-		for {
-			alive, err := a.procRepository.IsAttemptAlive(ctx, dag.ProcGroup(), status.DAGRun(), status.AttemptID)
-			if err != nil {
-				return nil, fmt.Errorf("check manual step attempt liveness: %w", err)
-			}
-			if !alive {
-				break
-			}
-
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-deadline.C:
-				return nil, fmt.Errorf("DAG-run attempt %s did not finish before the manual action timeout", status.AttemptID)
-			case <-poll.C:
-			}
-		}
-	}
-
-	for {
-		latest, err := attempt.ReadStatus(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("reload status for manual step mutation: %w", err)
-		}
-		if latest == nil {
-			return nil, errors.New("reloaded manual step status is nil")
-		}
-		if latest.Status != ir.Waiting || latest.AttemptID != status.AttemptID || latest.FinishedAt != "" {
-			return latest, nil
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-deadline.C:
-			return nil, fmt.Errorf("DAG-run attempt %s did not finish before the manual action timeout", status.AttemptID)
-		case <-poll.C:
-		}
-	}
+	return queue.Settle(ctx, a.procRepository, attempt, status, manualStepSettleTimeout, manualStepSettlePollInterval)
 }
 
 func applyApproval(ctx context.Context, node *ir.Node, body *api.ApproveStepRequest) {
@@ -4760,137 +4700,17 @@ func (a *API) resumeSubDAGRunAncestors(
 	ctx, cancel := context.WithTimeout(a.withEventContext(context.WithoutCancel(ctx)), manualResumeTimeout)
 	defer cancel()
 
-	resolved, subStatus, err := a.dagRunRepository.ResolveRetryPath(ctx, rootRef, subDAGRunID, stepName)
-	if errors.Is(err, dagrun.ErrInvalidRetryPath) || errors.Is(err, dagrun.ErrRepeatingStepTarget) {
-		return false, nil
+	resumer := pathresume.Resumer{
+		Repository: a.dagRunRepository,
+		Processes:  a.procRepository,
+		Settle:     a.waitForManualStepMutationReady,
 	}
-	if err != nil {
-		return false, fmt.Errorf("resolve sub DAG-run path: %w", err)
-	}
-	path := dagrun.RetryPath{Hops: resolved.Hops, Leaf: leaf}
-
-	rootAttempt, err := a.dagRunRepository.FindAttempt(ctx, rootRef)
-	if err != nil {
-		return false, fmt.Errorf("find root attempt: %w", err)
-	}
-	rootStatus, err := rootAttempt.ReadStatus(ctx)
-	if err != nil {
-		return false, fmt.Errorf("read root status: %w", err)
-	}
-	// The root's closing write would otherwise overwrite the admitted retry.
-	rootStatus, err = a.waitForManualStepMutationReady(ctx, rootAttempt, rootStatus)
-	if err != nil {
-		return false, fmt.Errorf("wait for root DAG-run to settle: %w", err)
-	}
-	waiting, err := a.waitsAlongRetryPath(ctx, rootRef, rootStatus, path)
-	if err != nil || !waiting {
-		return false, err
-	}
-	if humantask.ValidateRetry(rootStatus, path.RootStep()) != nil {
-		return false, nil
-	}
-	rootDAG, err := rootAttempt.ReadDAG(ctx)
-	if err != nil {
-		return false, fmt.Errorf("read root DAG: %w", err)
-	}
-
-	var admission pathResumeAdmission
-	if leaf == dagrun.RetryLeafResume {
-		admission.sub, err = a.admitSubDAGRunResume(ctx, rootRef, subStatus)
-		if err != nil || admission.sub == nil {
-			return false, err
-		}
-	}
-	rootOpts := queue.EnqueueRetryOptions{Processes: a.procRepository, Resume: true}
 	if actor := triggerActorFromContext(ctx); actor != "" {
-		rootOpts.TriggerActor = &actor
+		resumer.TriggerActor = &actor
 	}
-	admission.root, err = queue.PrepareRetry(ctx, a.dagRunRepository, rootDAG, rootStatus, rootOpts)
-	if err == nil && admission.root != nil {
-		// The admitted checkpoints drop the workers that ran them, which the
-		// owner rule compares, so it reads the statuses before admission.
-		var resumedSub *ir.DAGRunStatus
-		if admission.sub != nil {
-			resumedSub = subStatus
-		}
-		owner := ir.RetryPathAgentOwnerWorkerID(rootStatus, path.RootStep(), resumedSub, "", false)
-		err = a.resumeManagedAttempt(ctx, rootDAG, admission.root.Status, rootRef.ID, admission, path, owner)
-		if err == nil {
-			return true, nil
-		}
-	}
-	if rollbackErr := admission.Rollback(ctx); rollbackErr != nil && !errors.Is(rollbackErr, queue.ErrRetryStaleLatest) {
-		return false, errors.Join(err, rollbackErr)
-	}
-	if err == nil || errors.Is(err, queue.ErrRetryStaleLatest) {
-		// The root left its waiting checkpoint after it was read.
-		return false, nil
-	}
-	return false, err
-}
-
-// admitSubDAGRunResume admits status as a resume checkpoint, so the sub-run
-// keeps its completed partial work when its caller continues it, as a direct
-// resume of the sub-run does.
-func (a *API) admitSubDAGRunResume(ctx context.Context, rootRef ir.DAGRunRef, status *ir.DAGRunStatus) (*queue.RetryAdmission, error) {
-	attempt, err := a.dagRunRepository.FindSubAttempt(ctx, rootRef, status.DAGRunID)
-	if err != nil {
-		return nil, fmt.Errorf("find sub-attempt: %w", err)
-	}
-	dag, err := attempt.ReadDAG(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("read sub-DAG: %w", err)
-	}
-	return queue.PrepareRetry(ctx, a.dagRunRepository, dag, status, queue.EnqueueRetryOptions{
-		Processes: a.procRepository, Resume: true, RootDAGRun: rootRef,
+	return resumer.Resume(ctx, rootRef, subDAGRunID, stepName, leaf, func(ctx context.Context, plan *pathresume.Plan) error {
+		return a.resumeManagedAttempt(ctx, plan.RootDAG, plan.Status, rootRef.ID, plan, plan.Path, plan.Owner)
 	})
-}
-
-// waitsAlongRetryPath reports whether every run on path above its last child
-// run waits, each through the call step that path names.
-func (a *API) waitsAlongRetryPath(ctx context.Context, rootRef ir.DAGRunRef, rootStatus *ir.DAGRunStatus, path dagrun.RetryPath) (bool, error) {
-	parent := rootStatus
-	for i, hop := range path.Hops {
-		if parent == nil || parent.Status != ir.Waiting {
-			return false, nil
-		}
-		node, err := parent.NodeByName(hop.Step)
-		if err != nil || node.Status != ir.NodeWaiting {
-			return false, nil
-		}
-		if i == len(path.Hops)-1 {
-			break
-		}
-		attempt, err := a.dagRunRepository.FindSubAttempt(ctx, rootRef, hop.RunID)
-		if err != nil {
-			return false, fmt.Errorf("find sub DAG-run %s: %w", hop.RunID, err)
-		}
-		if parent, err = attempt.ReadStatus(ctx); err != nil {
-			return false, fmt.Errorf("read sub DAG-run %s: %w", hop.RunID, err)
-		}
-	}
-	return true, nil
-}
-
-// pathResumeAdmission holds the root checkpoint of a resume along a retry path
-// and the sub-run checkpoint that the root retry continues, if any.
-type pathResumeAdmission struct {
-	root *queue.RetryAdmission
-	sub  *queue.RetryAdmission
-}
-
-// Rollback restores the sub-run only after the root, since a root retry that
-// claimed its run owns the sub-run checkpoint.
-func (p pathResumeAdmission) Rollback(ctx context.Context) error {
-	if p.root != nil {
-		if err := p.root.Rollback(ctx); err != nil {
-			return err
-		}
-	}
-	if p.sub == nil {
-		return nil
-	}
-	return p.sub.Rollback(ctx)
 }
 
 // retryAdmission is an accepted checkpoint that a launched retry claims, and
@@ -4979,15 +4799,10 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 	}
 	retrySpec := a.subCmdBuilder.Retry(prepared, opts)
 	retrySpec.Env = append(retrySpec.Env, a.managedOpenCodeEnv(ctx, prepared)...)
-	started, err := launcher.StartProcess(ctx, retrySpec)
-	if err != nil {
-		return err
-	}
 	if admission != nil {
 		// A subprocess can fail before claiming the admitted checkpoint.
 		// Once it claims the run, rollback cannot change its newer state.
-		go func() {
-			exitErr := <-started.Done
+		retrySpec.OnExit = func(exitErr error) {
 			if err := admission.Rollback(ctx); err != nil {
 				if !errors.Is(err, queue.ErrRetryStaleLatest) {
 					logger.Error(ctx, "Failed to restore manual resume checkpoint", tag.Error(err))
@@ -4995,9 +4810,24 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 				return
 			}
 			logger.Error(ctx, "Manual resume process exited before claiming the run", tag.RunID(runID), tag.Error(exitErr))
-		}()
+			if undo, ok := ctx.Value(unclaimedRetryUndoKey{}).(func(context.Context) error); ok {
+				if err := undo(context.WithoutCancel(ctx)); err != nil {
+					logger.Error(ctx, "Failed to undo the action of an unclaimed resume", tag.Error(err))
+				}
+			}
+		}
 	}
-	return nil
+	_, err = launcher.StartProcess(ctx, retrySpec)
+	return err
+}
+
+// unclaimedRetryUndoKey carries a function that undoes the action behind a
+// resume when the retry that resumeManagedAttempt launches exits before it
+// claims the DAG-run.
+type unclaimedRetryUndoKey struct{}
+
+func withUnclaimedRetryUndo(ctx context.Context, undo func(context.Context) error) context.Context {
+	return context.WithValue(ctx, unclaimedRetryUndoKey{}, undo)
 }
 
 func (a *API) managedOpenCodeEnv(ctx context.Context, dag *ir.DAG) []string {
@@ -5016,30 +4846,9 @@ func (a *API) managedOpenCodeEnv(ctx context.Context, dag *ir.DAG) []string {
 }
 
 func (a *API) prepareRetryDAGForSubprocess(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus) (*ir.DAG, error) {
-	if dag == nil || status == nil {
-		return dag, nil
-	}
-
-	result, err := runtimeenvtransport.Resolve(ctx, dag, status.ParamsList, runtimeenvtransport.Options{
+	return runtimeenvtransport.PrepareRetry(ctx, dag, status, runtimeenvtransport.Options{
 		BaseConfig: a.config.Paths.BaseConfig,
 	})
-	if err != nil {
-		return nil, err
-	}
-	for _, warning := range result.Warnings {
-		logger.Warn(ctx, warning)
-	}
-
-	prepared := dag.Clone()
-	prepared.Env = result.Env
-	if status.ParallelItem != "" {
-		prepared.Env = append(prepared.Env,
-			ir.ParallelItemVariable+"="+status.ParallelItem,
-			runenv.EnvKeyParallelItem+"="+status.ParallelItem,
-		)
-	}
-	prepared.RuntimeResolved = true
-	return prepared, nil
 }
 
 func (a *API) logStepApproval(ctx context.Context, dagName, dagRunID, subDAGRunID, stepName string, resumed bool) {

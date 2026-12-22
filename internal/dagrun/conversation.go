@@ -33,6 +33,30 @@ type ConversationStore interface {
 	// The conversation need not hold a turn yet. Open fails with
 	// ErrDAGRunIDNotFound when the run does not exist.
 	Open(ctx context.Context, root ir.DAGRunRef, name string) (Conversation, error)
+	// Of returns the conversations of the root DAG-run of the attempt
+	// whose directory, as AttemptDir reports it, is attemptDir: an attempt
+	// of the root DAG-run or of one of its child DAG-runs. It finds the
+	// root DAG-run from the directory, without a lookup of the run.
+	Of(attemptDir string) (RunConversations, error)
+}
+
+// AttemptDir returns the local directory of attempt, which may wrap the
+// attempt of a store, or "" for an attempt that keeps none.
+func AttemptDir(attempt any) string {
+	switch a := attempt.(type) {
+	case interface{ Dir() string }:
+		return a.Dir()
+	case interface{ AttemptDir() string }:
+		return a.AttemptDir()
+	}
+	return ""
+}
+
+// RunConversations are the conversations of one root DAG-run.
+type RunConversations interface {
+	// Open returns the conversation called name. The conversation need not
+	// hold a turn yet.
+	Open(ctx context.Context, name string) (Conversation, error)
 }
 
 // Conversation is one conversation of a root DAG-run. Its head names the
@@ -46,7 +70,9 @@ type Conversation interface {
 	// StartTurn makes a new turn the active one and returns the head that
 	// names it. While another turn is active, it fails with
 	// ErrConversationBusy, unless req.Stale reports that the attempt of the
-	// active turn no longer runs, in which case the new turn replaces it.
+	// active turn no longer runs, in which case the new turn replaces it. A
+	// store that starts the turn on another host, as the store of a run on a
+	// worker does, ignores req.Stale: that host decides by StaleTurn.
 	StartTurn(ctx context.Context, req StartTurnRequest) (ConversationHead, error)
 	// ReadFiles calls fn with each file of the head, in the order of
 	// ConversationHead.Files, and a reader of the file's bytes at the head.
@@ -59,7 +85,10 @@ type Conversation interface {
 	// ErrConversationTooLarge when the files would pass the store's limit.
 	// A failed KeepTurn keeps nothing and leaves the turn active, except
 	// when the store fails both to write the head and to read it back: the
-	// turn is then kept if a record that Turns returns holds its ID.
+	// turn is then kept if a record that Turns returns holds its ID. A
+	// KeepTurn of the turn that the head names as LastTurnID returns the
+	// head and keeps nothing more, so a caller that lost the answer can
+	// repeat it.
 	KeepTurn(ctx context.Context, req KeepTurnRequest) (ConversationHead, error)
 	// ReleaseTurn ends the active turn turnID and keeps nothing of it. It
 	// fails with ErrTurnNotActive when the turn is not active.
@@ -78,8 +107,23 @@ type StartTurnRequest struct {
 	// Step is the step that runs the turn.
 	Step string
 	// Stale reports whether the attempt of the active turn no longer runs.
-	// A nil Stale treats every active turn as running.
+	// A nil Stale treats every active turn as running. A caller passes
+	// StaleTurn, the rule that a store on another host applies too.
 	Stale func(ctx context.Context, active ActiveTurn) (bool, error)
+}
+
+// AttemptLiveness tells whether an attempt of a DAG-run still runs, which
+// the Stale of a StartTurnRequest decides with.
+type AttemptLiveness interface {
+	// AttemptAlive reports whether the attempt attemptID of dagRun, the
+	// root DAG-run root or one of its child DAG-runs, still runs.
+	AttemptAlive(ctx context.Context, root, dagRun ir.DAGRunRef, attemptID string) (bool, error)
+}
+
+// RunStatuses reads the latest status of a DAG-run, from which a turn of a
+// child DAG-run learns the workspace of its root DAG-run.
+type RunStatuses interface {
+	GetSavedStatus(ctx context.Context, dagRun ir.DAGRunRef) (*ir.DAGRunStatus, error)
 }
 
 // KeepTurnRequest describes the turn to keep.
@@ -114,6 +158,9 @@ type ConversationFileUpdate struct {
 type ConversationHead struct {
 	// Turns is the number of kept turns.
 	Turns int
+	// LastTurnID is the ID of the last kept turn, or "" before the first
+	// one, or in a head that an older release wrote.
+	LastTurnID string
 	// Active is the active turn, or nil when no turn is active.
 	Active *ActiveTurn
 	// Files holds the conversation's files, ordered by name.
@@ -177,3 +224,21 @@ const (
 	// TurnPromptMessage is a message that a person sent.
 	TurnPromptMessage TurnPromptSource = "message"
 )
+
+// stepConversationPrefix starts the name of the conversation of a chat step
+// that names none. ir.ValidateConversationName refuses every name with a
+// slash, so no step names it.
+const stepConversationPrefix = "step/"
+
+// StepConversation returns the name of the conversation that step, a step
+// of the DAG-run dagRun, continues: the conversation that it names, which
+// every step of the root DAG-run that names it shares, or for a chat step
+// that names none, one of its own. No two steps of a root DAG-run share a
+// conversation of their own, and every turn and retry of the step
+// continues it.
+func StepConversation(dagRun ir.DAGRunRef, step ir.Step) string {
+	if step.Conversation != "" {
+		return step.Conversation
+	}
+	return stepConversationPrefix + dagRun.ID + "/" + step.Name
+}

@@ -25,7 +25,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { useProjects } from '@/contexts/ProjectContext';
+import { useNamespaces } from '@/contexts/NamespaceContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -38,9 +38,9 @@ import { GLOBAL_WORKSPACE, LOCAL_NODE } from './shared';
 type OAuthApp = components['schemas']['OAuthApp'];
 
 /**
- * Shares the shared key appId as target asks. Resolves to the projects
+ * Shares the shared key appId as target asks. Resolves to the namespaces
  * that got a connection, or rejects with why the server refused, such as
- * the projects that already hold a connection of the key's name.
+ * the namespaces that already hold a connection of the key's name.
  */
 export function useShareKey(): (
   appId: string,
@@ -59,56 +59,56 @@ export function useShareKey(): (
       if (error || !data) {
         throw new Error(error?.message || ts('Could not share the key.'));
       }
-      return data.projects;
+      return data.namespaces;
     },
     [client, ts]
   );
 }
 
 /**
- * Whether Share can name owner. While projects are off, the connections
+ * Whether Share can name owner. While namespaces are off, the connections
  * API takes no workspace with uppercase letters, since DAG workspace
- * labels are lowercased; a project name has no such rule.
+ * labels are lowercased; a namespace name has no such rule.
  */
-export function shareable(owner: string, projectsEnabled: boolean): boolean {
-  return projectsEnabled || owner === owner.toLowerCase();
+export function shareable(owner: string, namespacesEnabled: boolean): boolean {
+  return namespacesEnabled || owner === owner.toLowerCase();
 }
 
 /**
  * target without what the owners in shared make invalid: those owners,
- * which hold a connection already, and all projects, which they refuse.
+ * which hold a connection already, and all namespaces, which they refuse.
  */
 function validTarget(target: ShareTarget, shared: string[]): ShareTarget {
   return {
     all: target.all && shared.length === 0,
-    projects: target.projects.filter((owner) => !shared.includes(owner)),
+    namespaces: target.namespaces.filter((owner) => !shared.includes(owner)),
   };
 }
 
 /**
  * Names an owner of connections as the picker and the share list show it:
- * a project by its display name and its unique name, a workspace by its
+ * a namespace by its display name and its unique name, a workspace by its
  * name.
  */
 function useOwnerLabel(): (name: string) => string {
   const { ts } = useI18n();
-  const { enabled: projectsEnabled, projects } = useProjects();
+  const { enabled: namespacesEnabled, namespaces } = useNamespaces();
   return (name) => {
-    if (!projectsEnabled)
+    if (!namespacesEnabled)
       return name === GLOBAL_WORKSPACE ? ts('Global') : name;
-    const display = projects.find(
-      (project) => project.name === name
+    const display = namespaces.find(
+      (namespace) => namespace.name === name
     )?.displayName;
-    // Two projects may share a display name, never a name.
+    // Two namespaces may share a display name, never a name.
     return display && display !== name ? `${display} (${name})` : name;
   };
 }
 
 /**
- * Picks where Share attaches a shared key: projects, or all of them, or
- * workspaces while projects are off. The owners in shared already have a
+ * Picks where Share attaches a shared key: namespaces, or all of them, or
+ * workspaces while namespaces are off. The owners in shared already have a
  * connection on the key, so they show picked and cannot change, and all
- * projects, which would conflict with them, cannot be picked.
+ * namespaces, which would conflict with them, cannot be picked.
  */
 export function SharePicker({
   target,
@@ -123,29 +123,29 @@ export function SharePicker({
   disabled?: boolean;
 }): React.ReactElement {
   const { ts } = useI18n();
-  const { enabled: projectsEnabled, projects } = useProjects();
+  const { enabled: namespacesEnabled, namespaces } = useNamespaces();
   const appBarContext = useContext(AppBarContext);
   const label = useOwnerLabel();
-  const owners = projectsEnabled
-    ? projects.map((project) => project.name)
+  const owners = namespacesEnabled
+    ? namespaces.map((namespace) => namespace.name)
     : [
         GLOBAL_WORKSPACE,
         ...(appBarContext.workspaces ?? []).map((workspace) => workspace.name),
       ];
   const unshareable = owners.some(
-    (owner) => !shareable(owner, projectsEnabled)
+    (owner) => !shareable(owner, namespacesEnabled)
   );
 
   function toggle(owner: string, picked: boolean) {
-    const rest = target.projects.filter((name) => name !== owner);
-    onTarget({ ...target, projects: picked ? [...rest, owner] : rest });
+    const rest = target.namespaces.filter((name) => name !== owner);
+    onTarget({ ...target, namespaces: picked ? [...rest, owner] : rest });
   }
 
   return (
     <fieldset className="space-y-1.5" disabled={disabled}>
       <legend className="mb-1 font-medium">{ts('Share with')}</legend>
-      {/* All projects includes those created later, which workspaces lack. */}
-      {projectsEnabled && (
+      {/* All namespaces includes those created later, which workspaces lack. */}
+      {namespacesEnabled && (
         <div className="space-y-0.5">
           <div className="flex items-center gap-2">
             <Checkbox
@@ -157,13 +157,13 @@ export function SharePicker({
               }
             />
             <Label htmlFor="share-all">
-              {ts('All projects, and each project created later')}
+              {ts('All namespaces, and each namespace created later')}
             </Label>
           </div>
           {shared.length > 0 && (
             <p className="text-xs text-muted-foreground">
               {ts(
-                'A project already has a connection on this key, so Share picks projects one by one.'
+                'A namespace already has a connection on this key, so Share picks namespaces one by one.'
               )}
             </p>
           )}
@@ -172,20 +172,20 @@ export function SharePicker({
       <div className="grid gap-1 sm:grid-cols-2">
         {owners.map((owner) => {
           const already = shared.includes(owner);
-          // Apart from share-all, since a project may be named all.
+          // Apart from share-all, since a namespace may be named all.
           const id = `share-owner-${owner}`;
           return (
             <div key={owner} className="flex items-center gap-2">
               <Checkbox
                 id={id}
                 checked={
-                  already || target.all || target.projects.includes(owner)
+                  already || target.all || target.namespaces.includes(owner)
                 }
                 disabled={
                   disabled ||
                   already ||
                   target.all ||
-                  !shareable(owner, projectsEnabled)
+                  !shareable(owner, namespacesEnabled)
                 }
                 onCheckedChange={(checked) => toggle(owner, checked === true)}
               />
@@ -204,9 +204,9 @@ export function SharePicker({
         </p>
       )}
       <p className="text-xs text-muted-foreground">
-        {projectsEnabled
+        {namespacesEnabled
           ? ts(
-              'Each project gets a connection of the key’s name. A project that has a connection of that name refuses the share.'
+              'Each namespace gets a connection of the key’s name. A namespace that has a connection of that name refuses the share.'
             )
           : ts(
               'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.'
@@ -337,7 +337,7 @@ function SharedKeyDialog({
   const { ts } = useI18n();
   const shareKey = useShareKey();
   const label = useOwnerLabel();
-  const { enabled: projectsEnabled } = useProjects();
+  const { enabled: namespacesEnabled } = useNamespaces();
   const params = { path: { appId: app.id }, query: { remoteNode: LOCAL_NODE } };
   const {
     data: shares,
@@ -346,7 +346,8 @@ function SharedKeyDialog({
   } = useQuery('/oauth-apps/{appId}/shares', { params });
   const [picked, setTarget] = useState<ShareTarget | null>(null);
   // A refresh of the shares may make part of the pick invalid.
-  const target = picked && shares ? validTarget(picked, shares.projects) : null;
+  const target =
+    picked && shares ? validTarget(picked, shares.namespaces) : null;
   const [busy, setBusy] = useState(false);
   const [rotating, setRotating] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -360,13 +361,15 @@ function SharedKeyDialog({
       const created = await shareKey(app.id, target);
       // The answer names the new recipients before the refresh does, so
       // Share never offers a pick that they make invalid.
-      const known = shares?.projects ?? [];
+      const known = shares?.namespaces ?? [];
+      const namespaces = [
+        ...known,
+        ...created.filter((owner) => !known.includes(owner)),
+      ].sort();
       void reloadShares({
         all: (shares?.all ?? false) || target.all,
-        projects: [
-          ...known,
-          ...created.filter((owner) => !known.includes(owner)),
-        ].sort(),
+        namespaces,
+        projects: namespaces,
       });
       setTarget(null);
       onChanged();
@@ -478,10 +481,10 @@ function SharedKeyDialog({
                 </span>
               ) : (
                 <>
-                  {shares.projects.length > 0 ? (
+                  {shares.namespaces.length > 0 ? (
                     // One item each, since a display name may hold a comma.
                     <ul className="space-y-0.5">
-                      {shares.projects.map((owner) => (
+                      {shares.namespaces.map((owner) => (
                         <li key={owner}>{label(owner)}</li>
                       ))}
                     </ul>
@@ -490,9 +493,9 @@ function SharedKeyDialog({
                       {ts('Not shared yet.')}
                     </p>
                   )}
-                  {/* The removed connection of a project stays removed, so
+                  {/* The removed connection of a namespace stays removed, so
                       the list above, not this flag, names the recipients. */}
-                  {shares.all && <p>{ts('Each project created later')}</p>}
+                  {shares.all && <p>{ts('Each namespace created later')}</p>}
                 </>
               )}
             </dd>
@@ -501,7 +504,7 @@ function SharedKeyDialog({
             <SharePicker
               target={target}
               onTarget={setTarget}
-              shared={shares.projects}
+              shared={shares.namespaces}
               disabled={busy}
             />
           )}
@@ -535,13 +538,13 @@ function SharedKeyDialog({
               {ts('Share')}
             </Button>
           ) : (
-            // A key shared with all projects still shares again with a
-            // project whose connection was removed.
+            // A key shared with all namespaces still shares again with a
+            // namespace whose connection was removed.
             <Button
               type="button"
               variant="primary"
               disabled={busy || !shares}
-              onClick={() => setTarget({ all: false, projects: [] })}
+              onClick={() => setTarget({ all: false, namespaces: [] })}
             >
               <Share2 className="h-4 w-4" />
               {ts('Share')}
@@ -564,9 +567,9 @@ function SharedKeyDialog({
         initialFocus="cancel"
       >
         <p className="text-sm text-muted-foreground">
-          {projectsEnabled
+          {namespacesEnabled
             ? ts(
-                'Delete {name}? Dagu refuses while a project has a connection on it; remove those connections first.',
+                'Delete {name}? Dagu refuses while a namespace has a connection on it; remove those connections first.',
                 { name: app.name }
               )
             : ts(

@@ -193,7 +193,7 @@ func TestClosedNamespaceEndsTopicsApart(t *testing.T) {
 	}
 	assert.True(t, halted.Load(), "the watch stops before the change returns")
 	close(release)
-	assert.EqualError(t, <-ended, `project "infra" not found`)
+	assert.EqualError(t, <-ended, `namespace "infra" not found`)
 }
 
 // A namespace's file changes keep waking its topics after a burst that the
@@ -284,7 +284,7 @@ func TestAppEventBridgeResetWakesSharedQueues(t *testing.T) {
 		return "id-infra", ctx, nil
 	}
 	handler := sse.NewMultiplexHandler(mux, nil, inInfra)
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/events/stream?project=infra&topic=queues%3A", nil).WithContext(ctx)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/events/stream?namespace=infra&topic=queues%3A", nil).WithContext(ctx)
 	go handler.HandleStream(httptest.NewRecorder(), req)
 	require.Eventually(t, func() bool { return fetches.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
 
@@ -301,5 +301,5 @@ func TestAppEventBridgeResetWakesSharedQueues(t *testing.T) {
 	srv.namespaceStreams.mu.Unlock()
 
 	require.Eventually(t, func() bool { return fetches.Load() == 2 }, 5*time.Second, 10*time.Millisecond,
-		"the project's queue topic did not read again after the burst")
+		"the namespace's queue topic did not read again after the burst")
 }

@@ -516,7 +516,7 @@ handler_on:
 steps:
   - run: "true"
 `,
-			want: "chat steps cannot be used in handler_on.success",
+			want: "chat and ask_user steps cannot be used in handler_on.success",
 		},
 		{
 			name: "handler foreach",
@@ -536,7 +536,7 @@ handler_on:
 steps:
   - run: "true"
 `,
-			want: "chat steps cannot be used in handler_on.exit",
+			want: "chat and ask_user steps cannot be used in handler_on.exit",
 		},
 		{
 			name: "foreach",
@@ -554,7 +554,7 @@ steps:
             prompt: Hello.
             chat: true
 `,
-			want: "chat steps cannot be used inside foreach.steps",
+			want: "chat and ask_user steps cannot be used inside foreach.steps",
 		},
 		{
 			name: "conversation",
@@ -585,21 +585,6 @@ steps:
         answer: {type: string}
 `,
 			want: "output_schema is not valid in a chat step",
-		},
-		{
-			name: "worker_selector",
-			yaml: `
-worker_selector:
-  gpu: "true"
-steps:
-  - action: chat.completion
-    with:
-      provider: openai
-      model: gpt-4o
-      prompt: Hello.
-      chat: true
-`,
-			want: "DAG with chat steps cannot be dispatched to workers",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -599,6 +599,26 @@ func (m *Manager) FindSubDAGRunStatus(ctx context.Context, rootDAGRun ir.DAGRunR
 	return m.resolveRunningStatus(ctx, dag, attempt, status, false), nil
 }
 
+// AttemptAlive implements dagrun.AttemptLiveness: the attempt runs while it
+// is the latest attempt of its DAG-run and the run's status, with a stale
+// local run repaired, is running.
+func (m *Manager) AttemptAlive(ctx context.Context, root, dagRun ir.DAGRunRef, attemptID string) (bool, error) {
+	if m.dagRunRepository == nil {
+		return false, dagrun.ErrNoStatusData
+	}
+	var status *ir.DAGRunStatus
+	var err error
+	if dagRun == root {
+		status, err = m.GetSavedStatus(ctx, dagRun)
+	} else {
+		status, err = m.FindSubDAGRunStatus(ctx, root, dagRun.ID)
+	}
+	if err != nil {
+		return false, err
+	}
+	return status.AttemptID == attemptID && status.Status == ir.Running, nil
+}
+
 // currentStatus retrieves the current status of a running DAG by querying its
 // socket. The caller holds a stored Running status of this install, so an
 // address of an earlier version reaches a run that such a version started.

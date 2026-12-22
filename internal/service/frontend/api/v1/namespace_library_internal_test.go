@@ -17,7 +17,7 @@ import (
 // holds it, so a namespace directory inside the library keeps its own files.
 func TestInLibraryDirInnermostRoot(t *testing.T) {
 	library := t.TempDir()
-	namespaces := filepath.Join(library, "projects")
+	namespaces := filepath.Join(library, "namespaces")
 	write := func(path string) string {
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
 		require.NoError(t, os.WriteFile(path, []byte("steps: []\n"), 0o600))

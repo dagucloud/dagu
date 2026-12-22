@@ -183,7 +183,7 @@ func resumeNamespaceSearch(visible []namespaceaccess.Access, scope, raw string) 
 		return 0, "", &Error{
 			HTTPStatus: http.StatusBadRequest,
 			Code:       api.ErrorCodeBadRequest,
-			Message: fmt.Sprintf("this cursor continues a search of project %s alone: send project=%s, or start the search again without cursor",
+			Message: fmt.Sprintf("this cursor continues a search of namespace %s alone: send namespace=%s, or start the search again without cursor",
 				cursor.Namespace, cursor.Namespace),
 		}
 	}
@@ -197,7 +197,7 @@ func resumeNamespaceSearch(visible []namespaceaccess.Access, scope, raw string) 
 	return 0, "", &Error{
 		HTTPStatus: http.StatusBadRequest,
 		Code:       api.ErrorCodeBadRequest,
-		Message: fmt.Sprintf("this cursor continues the search in project %s, which is gone or hidden from you: "+
+		Message: fmt.Sprintf("this cursor continues the search in namespace %s, which is gone or hidden from you: "+
 			"start the search again without cursor", cursor.Namespace),
 	}
 }
@@ -250,7 +250,7 @@ func (a *API) namespaceSearchCursor(ctx context.Context, scope, raw string) (str
 		return "", nil, &Error{
 			HTTPStatus: http.StatusBadRequest,
 			Code:       api.ErrorCodeBadRequest,
-			Message:    "this cursor continues a search of every project you can see: send the request without project, or start the search again without cursor",
+			Message:    "this cursor continues a search of every namespace you can see: send the request without namespace, or start the search again without cursor",
 		}
 	}
 	if err := cursorNamespaceMismatch(cursor, access, "a search"); err != nil {
@@ -268,14 +268,14 @@ func cursorNamespaceMismatch(cursor namespaceSearchCursor, access namespaceacces
 		return &Error{
 			HTTPStatus: http.StatusBadRequest,
 			Code:       api.ErrorCodeBadRequest,
-			Message: fmt.Sprintf("this cursor continues %s of project %s: send project=%s, or start again without cursor",
+			Message: fmt.Sprintf("this cursor continues %s of namespace %s: send namespace=%s, or start again without cursor",
 				what, cursor.Namespace, cursor.Namespace),
 		}
 	case cursor.NamespaceID != access.Namespace.ID:
 		return &Error{
 			HTTPStatus: http.StatusBadRequest,
 			Code:       api.ErrorCodeBadRequest,
-			Message: fmt.Sprintf("project %s was created again since this cursor was made: start again without cursor",
+			Message: fmt.Sprintf("namespace %s was created again since this cursor was made: start again without cursor",
 				cursor.Namespace),
 		}
 	default:
@@ -337,11 +337,11 @@ func searchNamespace[T any](
 	case errors.As(err, &apiErr) && apiErr.HTTPStatus == http.StatusBadRequest:
 		return namespaceSearchPage[T]{}, err
 	default:
-		logger.Warn(ctx, "Failed to search a project", tag.Name(p.Name), tag.Error(err))
+		logger.Warn(ctx, "Failed to search a namespace", tag.Name(p.Name), tag.Error(err))
 		return namespaceSearchPage[T]{}, &Error{
 			HTTPStatus: http.StatusServiceUnavailable,
 			Code:       api.ErrorCodeInternalError,
-			Message:    fmt.Sprintf("project %s cannot be searched: its DAGs or wiki could not be read (see the server log); retry, or search other projects with project=<name>", p.Name),
+			Message:    fmt.Sprintf("namespace %s cannot be searched: its DAGs or wiki could not be read (see the server log); retry, or search other namespaces with namespace=<name>", p.Name),
 		}
 	}
 }

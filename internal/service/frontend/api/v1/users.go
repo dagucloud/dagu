@@ -61,7 +61,7 @@ func (a *API) userGrants(ctx context.Context) (*apiKeyManager, error) {
 // left out while namespaces are off.
 func (m *apiKeyManager) toAPIUser(user *auth.User) api.User {
 	apiUser := toAPIUser(user)
-	apiUser.ProjectGrants = m.namedGrants(user.NamespaceGrants)
+	apiUser.NamespaceGrants = m.namedGrants(user.NamespaceGrants)
 	return apiUser
 }
 
@@ -124,7 +124,7 @@ func (a *API) oidcSyncEnabled(mapping config.OIDCRoleMapping) bool {
 // requireLicensedAccess checks that, without an RBAC license, a user request
 // either leaves access as it is or makes the user an admin of every
 // workspace. A nil field leaves that part of access as it is.
-func (a *API) requireLicensedAccess(role *api.UserRole, access *api.WorkspaceAccess, grants *api.ProjectGrants) error {
+func (a *API) requireLicensedAccess(role *api.UserRole, access *api.WorkspaceAccess, grants *api.NamespaceGrants) error {
 	if a.licenseManager != nil && a.licenseManager.Checker().IsFeatureEnabled(license.FeatureRBAC) {
 		return nil
 	}
@@ -166,7 +166,10 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 			HTTPStatus: http.StatusBadRequest,
 		}
 	}
-	if err := a.requireLicensedAccess(&request.Body.Role, request.Body.WorkspaceAccess, request.Body.ProjectGrants); err != nil {
+	if err := readLegacyGrants(request.Body.ProjectGrants, &request.Body.NamespaceGrants); err != nil {
+		return nil, err
+	}
+	if err := a.requireLicensedAccess(&request.Body.Role, request.Body.WorkspaceAccess, request.Body.NamespaceGrants); err != nil {
 		return nil, err
 	}
 
@@ -183,8 +186,8 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 		return nil, err
 	}
 	var namespaceGrants []auth.NamespaceGrant
-	if grants != nil && request.Body.ProjectGrants != nil {
-		if namespaceGrants, err = grants.namespaceGrants(*request.Body.ProjectGrants); err != nil {
+	if grants != nil && request.Body.NamespaceGrants != nil {
+		if namespaceGrants, err = grants.namespaceGrants(*request.Body.NamespaceGrants); err != nil {
 			return nil, err
 		}
 	}
@@ -245,7 +248,7 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 		"role":            string(user.Role),
 	}
 	if named := grants.namedGrants(user.NamespaceGrants); named != nil {
-		createDetails["project_grants"] = named
+		createDetails["namespace_grants"] = named
 	}
 	a.logAudit(ctx, audit.CategoryUser, "user_create", createDetails)
 
@@ -300,7 +303,10 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 			HTTPStatus: http.StatusBadRequest,
 		}
 	}
-	if err := a.requireLicensedAccess(request.Body.Role, request.Body.WorkspaceAccess, request.Body.ProjectGrants); err != nil {
+	if err := readLegacyGrants(request.Body.ProjectGrants, &request.Body.NamespaceGrants); err != nil {
+		return nil, err
+	}
+	if err := a.requireLicensedAccess(request.Body.Role, request.Body.WorkspaceAccess, request.Body.NamespaceGrants); err != nil {
 		return nil, err
 	}
 
@@ -347,11 +353,11 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 		currentUser = user
 		return nil
 	}
-	if grants != nil && request.Body.ProjectGrants != nil {
+	if grants != nil && request.Body.NamespaceGrants != nil {
 		if err := loadCurrent(); err != nil {
 			return nil, err
 		}
-		namespaceGrants, err := grants.namespaceGrants(*request.Body.ProjectGrants)
+		namespaceGrants, err := grants.namespaceGrants(*request.Body.NamespaceGrants)
 		if err != nil {
 			return nil, err
 		}
@@ -449,7 +455,7 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 		changes["workspace_access"] = toAPIWorkspaceAccess(input.WorkspaceAccess)
 	}
 	if input.NamespaceGrants != nil {
-		changes["project_grants"] = grants.namedGrants(*input.NamespaceGrants)
+		changes["namespace_grants"] = grants.namedGrants(*input.NamespaceGrants)
 	}
 	if input.IsDisabled != nil {
 		changes["is_disabled"] = *input.IsDisabled

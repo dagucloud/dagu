@@ -91,6 +91,12 @@ process's stdin as a separate script body. A built-in CLI provider that does not
 beside its prompt gets `with.stdin` after the prompt and a blank line instead. `with.provider` selects either
 a built-in CLI provider name or a name defined under the DAG's top-level
 `harnesses:` block; an unknown name fails with `unknown provider`.
+`with.chat: true` makes the step a chat step of
+[Spec 114](114-agent-conversations.md); it passes to the CLI as no flag, and
+a turn that answers a message gets neither the prompt nor `with.stdin` of
+the step. `with.conversation` names a conversation of the root DAG-run that
+the step continues ([Spec 114](114-agent-conversations.md#conversations-across-steps));
+it passes to the CLI as no flag either.
 
 The file form accepts one or more literal paths relative to the authored DAG
 directory (not the agent's working directory). Files are read as UTF-8 text
@@ -161,8 +167,12 @@ steps:
       args: ["--max-turns", "5", "--verbose"]
 ```
 
-runs `claude -p "Summarize the open issues." --model sonnet --max-turns 5
---verbose`. `deepseek` reads its launcher options, such as `--patch`, only
+runs `claude -p --model sonnet --max-turns 5 --verbose` with
+`Summarize the open issues.` on stdin. `claude` reads its prompt from stdin,
+then `with.stdin` after a blank line, so a prompt is never read as an
+option or a subcommand. With `--input-format` other than `text`, as a key
+or in `args`, claude reads `with.stdin` as messages and ignores the
+prompt; the prompt then follows `-p`, and `with.stdin` alone is the stdin. `deepseek` reads its launcher options, such as `--patch`, only
 before its other options, so for it the arguments come right after the
 flags of its launcher options, before the other flags.
 
@@ -170,8 +180,9 @@ A config with `args`, which is the step's `with`, a `fallback` entry, or
 the DAG-level `harness:` defaults, holds no option of the CLI beside it.
 Its other keys are keys of `harness.run`: `prompt_files`, `provider`,
 `fallback`, `skills`, `mcp_servers`, `managed`, `acp_permission`,
-`connection`, `model`, `effort`, `session`, and `session_config`, and in
-the step's `with` its inputs `prompt` and `stdin`. In a `fallback` entry or
+`connection`, `model`, `effort`, `session`, `session_config`, `chat`, and
+`conversation`,
+and in the step's `with` its inputs `prompt` and `stdin`. In a `fallback` entry or
 the defaults, `prompt` and `stdin` pass to the CLI as flags, so a config
 with `args` there cannot hold them. The rule applies to each config as
 written: a step without `args` of its own that takes `args` from the
@@ -404,8 +415,8 @@ The step fails before its first attempt starts when:
   as `-c`, of a CLI that refuses any name, since it cannot tell which
   setting a short option names. The error asks for the long form.
 - a string value of an option of an attempt other than `args`, or a string
-  in its list, starts with `-`, or the prompt does, since the CLI can read
-  it as an option of its own
+  in its list, starts with `-`, or the prompt does for a CLI that takes it
+  as an argument, since the CLI can read it as an option of its own
 
 `dagu validate` checks the option values as written, and the step checks
 them again, with the prompt, after references resolve.

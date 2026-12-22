@@ -56,22 +56,22 @@ func TestDeleteNamespaceAuditsAccountsOfFailedDelete(t *testing.T) {
 			{accounts: []auth.ServiceAccount{second}},
 		}},
 	}
-	request := api.DeleteProjectRequestObject{ProjectName: "payments"}
+	request := api.DeleteNamespaceRequestObject{NamespaceName: "payments"}
 	ctx := context.Background()
 
-	_, err := a.DeleteProject(ctx, request)
+	_, err := a.DeleteNamespace(ctx, request)
 	require.Error(t, err)
 	require.Len(t, store.entries, 1)
 	assert.Equal(t, "service_account_delete", store.entries[0].Action)
 	assert.Contains(t, store.entries[0].Details, first.ID)
 
-	_, err = a.DeleteProject(ctx, request)
+	_, err = a.DeleteNamespace(ctx, request)
 	require.NoError(t, err)
 	var actions, details []string
 	for _, entry := range store.entries {
 		actions = append(actions, entry.Action)
 		details = append(details, entry.Details)
 	}
-	assert.Equal(t, []string{"service_account_delete", "service_account_delete", "project_delete"}, actions)
+	assert.Equal(t, []string{"service_account_delete", "service_account_delete", "namespace_delete"}, actions)
 	assert.Contains(t, details[1], second.ID)
 }

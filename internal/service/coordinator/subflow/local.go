@@ -671,6 +671,8 @@ func (r *Local) newAgent(
 		}
 	}
 	opts.MaterializationStore = rCtx.MaterializationStore
+	// A child run keeps its chat steps' conversations in the root's run.
+	opts.Conversations = rCtx.Conversations
 	opts.NoReuse = rCtx.NoReuse
 	opts.SecretStore = r.secretStore
 	if r.secretResolver != nil {

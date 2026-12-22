@@ -106,6 +106,11 @@ func (e *ToolExecutor) ExecuteToolCalls(ctx context.Context, toolCalls []llmpkg.
 	results := make([]ToolCallResult, 0, len(toolCalls))
 
 	for _, tc := range toolCalls {
+		if info := e.registry.tools[tc.Function.Name]; info != nil && info.Question != nil {
+			result := executeAskUser(tc, info.Question)
+			results = append(results, ToolCallResult{Result: result, Failed: result.Error != ""})
+			continue
+		}
 		if info := e.registry.tools[tc.Function.Name]; info != nil && info.MCP != nil {
 			result := e.executeMCPCall(ctx, tc, info.MCP)
 			results = append(results, ToolCallResult{Result: result, Failed: result.Error != "", Logged: true})

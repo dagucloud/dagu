@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
@@ -246,7 +247,7 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 	isSubDAG := rootRef.ID != dagRun.ID || rootRef.Name != dagRun.Name
 
 	root := store.dataRoot(rootRef.Name)
-	lockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	lockCtx, cancel := context.WithTimeout(ctx, lockTimeout)
 	defer cancel()
 
 	if err := root.Lock(lockCtx); err != nil {
@@ -339,6 +340,27 @@ func formatUnixToRFC3339(unix int64) string {
 	return time.Unix(unix, 0).UTC().Format(time.RFC3339)
 }
 
+// rootCreationLockDirName is the directory of the lock of the creation of
+// the new root runs of a DAG, beside its dag-runs directory.
+const rootCreationLockDirName = ".root-creation.lock"
+
+// LockRootCreation takes the lock that serializes, across processes, the
+// creation of the new root runs of the DAG called dagName, and returns the
+// function that releases it. It is taken before any other lock of a store.
+func (store *Store) LockRootCreation(ctx context.Context, dagName string) (func() error, error) {
+	dir := filepath.Join(store.baseDir, existingDAGDirName(store.baseDir, dagName), rootCreationLockDirName)
+	lock := dirlock.New(dir, &dirlock.LockOptions{
+		StaleThreshold: LockStaleThreshold,
+		RetryInterval:  lockRetryInterval,
+	})
+	lockCtx, cancel := context.WithTimeout(ctx, lockTimeout)
+	defer cancel()
+	if err := lock.Lock(lockCtx); err != nil {
+		return nil, fmt.Errorf("failed to acquire root creation lock for DAG %s: %w", dagName, err)
+	}
+	return lock.Unlock, nil
+}
+
 // CreateAttempt creates an attempt within a root or child DAG run.
 func (store *Store) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAttemptRequest) (dagrun.Attempt, error) {
 	if !req.RootDAGRun.Zero() {
@@ -348,7 +370,7 @@ func (store *Store) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAt
 	dataRoot := store.dataRoot(req.DAG.Name)
 	ts := persis.NewUTC(req.Timestamp)
 
-	lockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	lockCtx, cancel := context.WithTimeout(ctx, lockTimeout)
 	defer cancel()
 
 	if err := dataRoot.Lock(lockCtx); err != nil {
@@ -399,7 +421,7 @@ func (store *Store) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAt
 
 func (store *Store) newChildAttempt(ctx context.Context, req persis.DAGRunCreateAttemptRequest) (dagrun.Attempt, error) {
 	dataRoot := store.dataRoot(req.RootDAGRun.Name)
-	lockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	lockCtx, cancel := context.WithTimeout(ctx, lockTimeout)
 	defer cancel()
 	if err := dataRoot.Lock(lockCtx); err != nil {
 		return nil, fmt.Errorf("failed to acquire lock for sub dag-run %s: %w", req.DAGRunID, err)

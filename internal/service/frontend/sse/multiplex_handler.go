@@ -42,7 +42,7 @@ var localOnlyTopicTypes = map[TopicType]bool{
 const maxTopicMutationBytes = 1 << 20
 
 // namespaceQueryParams are the stream parameters that name its namespace.
-var namespaceQueryParams = []string{"project", "library"}
+var namespaceQueryParams = []string{"namespace", "library"}
 
 // MultiplexHandler serves the multiplexed SSE stream and topic mutation API.
 type MultiplexHandler struct {
@@ -268,7 +268,7 @@ func (h *MultiplexHandler) checkMutationNamespace(query url.Values, session *str
 			continue
 		}
 		stream := session.scope.query[param]
-		if param == "project" {
+		if param == "namespace" {
 			// No namespace names the default one.
 			values, stream = namedNamespace(values), namedNamespace(stream)
 		}
@@ -291,11 +291,11 @@ func namedNamespace(values []string) []string {
 
 // describeNamespace names the namespace that the stream parameters query name.
 func describeNamespace(query url.Values) string {
-	name := query.Get("project")
+	name := query.Get("namespace")
 	if name == "" {
 		name = namespace.DefaultName
 	}
-	desc := fmt.Sprintf("project %q", name)
+	desc := fmt.Sprintf("namespace %q", name)
 	if library := query.Get("library"); library != "" {
 		desc += " with library=" + library
 	}
@@ -506,6 +506,11 @@ func cleanRemoteEventQuery(query url.Values) url.Values {
 	}
 	cloned.Del("remoteNode")
 	cloned.Del("token")
+	if names, ok := cloned["namespace"]; ok {
+		// A remote node of a release with projects reads the namespace as
+		// project.
+		cloned["project"] = slices.Clone(names)
+	}
 	return cloned
 }
 
