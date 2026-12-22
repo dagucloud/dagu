@@ -205,14 +205,18 @@ The server serves both documents at `<base_path>/oidc`, which is its issuer
 when `public_url` holds the same base path.
 
 - They need no login, and a headless server serves them too.
-- The discovery document names the server's issuer, whoever publishes the
-  keys there. It is not found while the server has no issuer.
+- The discovery document names the pinned issuer, whoever publishes the keys
+  there, also while a setting contradicts the pin. While none is pinned, it
+  names the issuer that the next token pins, and is not found when there is
+  none.
 - The JWKS is not found before the first key exists. A request creates
   nothing.
 - Both are answered from memory. A key or an issuer that another process
   stored appears within one minute, and a rotation by the server at once.
-- When the key set cannot be read, the last keys that were read stay
-  published. The answer is 503 when there are none.
+- When the key set or the issuer cannot be read, the last answer stays
+  published for 20 minutes, since another process may have replaced a leaked
+  key. After that, and when there is no last answer, the answer is 503. The
+  server logs the failure at most once a minute.
 - A verifier may cache them for five minutes.
 
 ### Key Rotation
