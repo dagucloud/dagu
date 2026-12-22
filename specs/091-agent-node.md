@@ -180,8 +180,8 @@ also names the expected type. No error prints a value of the `with`, since a mis
 hold a secret.
 
 A validation error has the form `field '<path>': <message>`. `dagu validate` prints it after the
-name of the block of the step, as in `field 'steps': field 'with.provider': <message>`. The
-examples of this spec show the inner part.
+step, as in `Step "review": field 'with.provider': <message>`. The examples of this spec show the
+inner part.
 
 | Key | Type | Rule |
 | --- | --- | --- |
