@@ -119,8 +119,9 @@ steps:
 		assert.Equal(t, "dag:"+status.Name, claims["root_dag"])
 	}
 
+	require.NotEmpty(t, f.workerDataDirs)
 	files := 0
-	for _, dir := range []string{filepath.Dir(f.coord.Config.Paths.DataDir), f.logDir()} {
+	for _, dir := range append([]string{filepath.Dir(f.coord.Config.Paths.DataDir), f.logDir()}, f.workerDataDirs...) {
 		require.NoError(t, filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 			if err != nil || !entry.Type().IsRegular() {
 				return err
