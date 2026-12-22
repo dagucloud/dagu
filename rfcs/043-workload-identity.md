@@ -266,9 +266,11 @@ is never automatic: a verifier with uploaded keys learns of a key only when
 the admin uploads it.
 
 For a leaked key, `dagu identity rotate --activate --now` adds and
-activates a key and retires the old one at once. The admin then removes the
-old key from each verifier; Dagu Cloud drops it on the upload that the
-rotation sends.
+activates a key and deletes every other one, without the 20 minutes of a
+retired key: a JWKS exported or uploaded in that time would keep the leaked
+key trusted. Tokens that the old keys signed stop verifying. The admin then
+uploads the new JWKS or PEM file to each verifier that holds uploaded keys;
+Dagu Cloud drops the old keys on the upload that the rotation sends.
 
 ### Naming an identity
 

@@ -143,6 +143,9 @@ A server has one issuer, which every trust policy names.
 | The server | `<public_url>/oidc` |
 | A static copy of the documents | Any other URL |
 
+- Every issuer is an HTTPS URL without user, query, and fragment: clouds
+  refuse another scheme, and every token shows its issuer. A setting that
+  gives another URL is refused.
 - `identity.issuer` is `cloud`, `server`, or a URL. A trailing `/` of a URL
   is dropped.
 - The first mint chooses the issuer and pins it, in `identity/issuer` of the
@@ -193,12 +196,13 @@ key only when the admin uploads it.
   becomes `retired`. It is refused when the set has no `next` key, or when
   that key has been published for less than the least publish time.
 - **Replace at once,** for a key that leaked. A new key becomes `current`,
-  and the old one `retired`. A `next` key is dropped, since whoever read the
-  `current` key could read it too.
+  and every other key leaves the set, since whoever read one key could read
+  them all. None of them is published again, so the tokens they signed stop
+  verifying.
 - A `retired` key leaves the published keys 20 minutes after it retired: the
   15 minutes of the longest token, and five minutes for clocks that differ.
   No timer does this. The private key is deleted when the set next changes.
 - A set holds at most three keys. A fourth drops the key that retired first,
-  which happens only when keys are replaced several times within 20 minutes.
+  which happens only when keys are rotated several times within 20 minutes.
 - A rotation counts for the next token of every process that shares the data
   directory.

@@ -121,17 +121,11 @@ func (s KeySet) ActivateNext(now time.Time, minPublished time.Duration) (KeySet,
 	return set, nil
 }
 
-// ReplaceCurrent returns the published keys with the current key retired and
-// a new key current at once, for a current key that leaked. It drops a next
-// key, which signed nothing and may have leaked with the current one.
-func (s KeySet) ReplaceCurrent(now time.Time) (KeySet, error) {
-	key, err := generateKey(KeyCurrent, now)
-	if err != nil {
-		return nil, err
-	}
-	set := slices.DeleteFunc(s.Published(now), func(k Key) bool { return k.State == KeyNext })
-	set.retireCurrent(now)
-	return append(set, key).capped(), nil
+// ReplaceCurrent returns a set with one new key, for a current key that
+// leaked. No other key stays published: whoever read the leaked key could read
+// the others too. So the tokens that the old keys signed stop verifying.
+func (KeySet) ReplaceCurrent(now time.Time) (KeySet, error) {
+	return NewKeySet(now)
 }
 
 // current returns the key that signs.
@@ -151,7 +145,7 @@ func (s KeySet) retireCurrent(now time.Time) {
 }
 
 // capped drops the keys that retired first until the set fits in maxKeys. A
-// set gets there only when keys are replaced several times within
+// set outgrows it only when keys are rotated several times within
 // retiredKeyLifetime. A verifier that Dagu Cloud serves would otherwise never
 // learn of the newest key.
 func (s KeySet) capped() KeySet {

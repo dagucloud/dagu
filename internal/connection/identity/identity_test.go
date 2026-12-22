@@ -390,30 +390,52 @@ func TestRotation(t *testing.T) {
 	assert.Equal(t, second, pruned[0].ID)
 }
 
-// A leaked key is replaced at once, with a next key that may have leaked too.
-// The set never outgrows the three keys that Dagu Cloud accepts.
+// A set never outgrows the three keys that Dagu Cloud accepts, however often
+// it is rotated within the 20 minutes of a retired key.
+func TestRotationKeepsThreeKeys(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, time.December, 22, 9, 0, 0, 0, time.UTC)
+	set, err := identity.NewKeySet(now)
+	require.NoError(t, err)
+	first := set[0].ID
+	for range 2 {
+		now = now.Add(time.Minute)
+		set, err = set.AddNext(now)
+		require.NoError(t, err)
+		set, err = set.ActivateNext(now, 0)
+		require.NoError(t, err)
+	}
+	require.Contains(t, publishedIDs(set, now), first)
+
+	set, err = set.AddNext(now)
+	require.NoError(t, err)
+	assert.Equal(t, []identity.KeyState{identity.KeyRetired, identity.KeyCurrent, identity.KeyNext}, states(set))
+	assert.NotContains(t, publishedIDs(set, now), first)
+}
+
+// After a leak, only the new key is published: an upload that held the leaked
+// key would keep a verifier trusting it. The next and the retired key may have
+// leaked with it.
 func TestReplaceCurrent(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, time.December, 22, 9, 0, 0, 0, time.UTC)
 	set, err := identity.NewKeySet(now)
 	require.NoError(t, err)
-	set, err = set.AddNext(now)
-	require.NoError(t, err)
-	leaked, next := set[0].ID, set[1].ID
+	for _, change := range []func() (identity.KeySet, error){
+		func() (identity.KeySet, error) { return set.AddNext(now) },
+		func() (identity.KeySet, error) { return set.ActivateNext(now, 0) },
+		func() (identity.KeySet, error) { return set.AddNext(now) },
+	} {
+		set, err = change()
+		require.NoError(t, err)
+	}
+	old := publishedIDs(set, now)
+	require.Len(t, old, 3)
 
 	set, err = set.ReplaceCurrent(now)
 	require.NoError(t, err)
-	assert.Equal(t, []identity.KeyState{identity.KeyRetired, identity.KeyCurrent}, states(set))
-	assert.Equal(t, leaked, set[0].ID)
-	assert.NotContains(t, publishedIDs(set, now), next)
-
-	for range 2 {
-		now = now.Add(time.Minute)
-		set, err = set.ReplaceCurrent(now)
-		require.NoError(t, err)
-	}
-	assert.Equal(t, []identity.KeyState{identity.KeyRetired, identity.KeyRetired, identity.KeyCurrent}, states(set))
-	assert.NotContains(t, publishedIDs(set, now), leaked)
+	assert.Equal(t, []identity.KeyState{identity.KeyCurrent}, states(set))
+	assert.NotContains(t, old, set[0].ID)
 }
 
 // A token stays valid through a rotation, and the next one names the new key.
@@ -421,11 +443,15 @@ func TestMintAfterRotation(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	store := &identitytest.KeyStore{}
-	minter := identity.NewMinter(store, identity.Server{ID: serverID, PublicURL: publicURL})
+	minter := identity.NewMinter(store, identity.Server{ID: serverID, PublicURL: publicURL, Licensed: licensed(false)})
 	before, err := minter.Mint(ctx, stepRequest())
 	require.NoError(t, err)
+	_, err = store.UpdateKeys(ctx, func(set identity.KeySet) (identity.KeySet, error) {
+		return set.AddNext(time.Now())
+	})
+	require.NoError(t, err)
 	keys, err := store.UpdateKeys(ctx, func(set identity.KeySet) (identity.KeySet, error) {
-		return set.ReplaceCurrent(time.Now())
+		return set.ActivateNext(time.Now(), 0)
 	})
 	require.NoError(t, err)
 	after, err := minter.Mint(ctx, stepRequest())
