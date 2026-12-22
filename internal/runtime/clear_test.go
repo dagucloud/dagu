@@ -16,6 +16,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestClearManualFailure(t *testing.T) {
+	if windowsShellTest() {
+		t.Skip("POSIX shell")
+	}
+	dir := t.TempDir()
+	h := setupRunner(t, func(c *runtime.Config) {
+		c.AttemptDir = dir
+		c.CheckClearStop = func(context.Context) (bool, error) { return false, nil }
+	}, withOnFailure(newStep("failure", withScript("touch failed"))), withOnSuccess(newStep("success", withScript("touch succeeded"))))
+	p, err := runtime.NewClearPlan([]*runtime.Node{
+		runtime.NewNode(newStep("a", withCommand("echo done")), runtime.NodeState{}),
+		runtime.NewNode(newStep("b", withCommand("echo retained")), runtime.NodeState{Status: ir.NodeFailed}),
+	})
+	require.NoError(t, err)
+	ph := planHelper{testHelper: h, Plan: p, workDir: dir}
+	ph.assertRun(t, ir.Failed)
+	require.Equal(t, ir.NodeSucceeded, p.GetNodeByName("a").Status())
+	require.FileExists(t, filepath.Join(dir, "failed"))
+	require.NoFileExists(t, filepath.Join(dir, "succeeded"))
+}
+
 func TestClearGenerationLogs(t *testing.T) {
 	if windowsShellTest() {
 		t.Skip("POSIX shell")
@@ -34,7 +55,7 @@ exit 2`))
 	ph.contextOpts = []runtime.ContextOption{runtime.WithAttemptID("attempt"), runtime.WithSecrets([]string{"TOKEN=private-value"})}
 	ph.assertRun(t, ir.PartiallySucceeded)
 	require.Equal(t, ir.NodeSucceeded, ph.GetNodeByName("consumer").Status())
-	records, err := execution.List(dir, "producer")
+	records, err := execution.History{}.List(dir, "producer")
 	require.NoError(t, err)
 	require.Len(t, records, 2)
 	first, _, err := records[1].Stdout.Page(0)
@@ -93,7 +114,7 @@ echo recovered`, 300 * time.Millisecond, 0, 0},
 				return preview.Confirmation != ""
 			}, 5*time.Second, 5*time.Millisecond)
 			require.Equal(t, []string{"child"}, preview.Recheck)
-			before, err := execution.List(dir, "task")
+			before, err := execution.History{}.List(dir, "task")
 			require.NoError(t, err)
 			require.Len(t, before, tc.limit+1)
 			if tc.limit == 1 {
@@ -116,7 +137,7 @@ echo recovered`, 300 * time.Millisecond, 0, 0},
 			require.Equal(t, ir.NodeSucceeded, ph.GetNodeByName("child").Status())
 			require.Equal(t, tc.limit, task.GetRetryCount())
 			require.NotEqual(t, in.ExecutionID, task.State().ExecutionID)
-			after, err := execution.List(dir, "task")
+			after, err := execution.History{}.List(dir, "task")
 			require.NoError(t, err)
 			require.Len(t, after, tc.limit+2)
 			require.NotEqual(t, before[0].Stdout.Path, after[0].Stdout.Path)

@@ -13,6 +13,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dagrun/execution"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -108,6 +109,10 @@ func (a *eventingAttempt) Dir() string {
 		return p.Dir()
 	}
 	return ""
+}
+
+func (a *eventingAttempt) ExecutionHistory() execution.History {
+	return execution.For(a.Attempt)
 }
 
 func (a *eventingAttempt) SetDAG(dag *ir.DAG) {

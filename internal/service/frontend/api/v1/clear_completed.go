@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dagrun/execution"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
@@ -103,7 +104,7 @@ func (a *API) clearCompleted(ctx context.Context, dag *ir.DAG, attempt dagrun.At
 		if err != nil {
 			return nil, clearConflict()
 		}
-		result = plan.PrepareClear(in, dirs)
+		result = plan.PrepareClear(in, dirs, execution.For(source))
 		return plan, nil
 	}
 	if err := released(); err != nil {
@@ -146,6 +147,7 @@ func (a *API) clearCompleted(ctx context.Context, dag *ir.DAG, attempt dagrun.At
 		initial := ir.InitialStatus(dag)
 		fresh.OnInit, fresh.OnExit, fresh.OnSuccess, fresh.OnFailure, fresh.OnAbort, fresh.OnWait = initial.OnInit, initial.OnExit, initial.OnSuccess, initial.OnFailure, initial.OnAbort, initial.OnWait
 		fresh.ClearSource, fresh.AttemptID = in.AttemptID, id
+		fresh.ProcGroup = dag.ProcGroup()
 		fresh.AttemptKey = ir.GenerateAttemptKey(in.Run.Name, in.Run.ID, in.Run.Name, in.Run.ID, id)
 		fresh.Status, fresh.PID, fresh.PIDStartedAt = ir.NotStarted, 0, 0
 		fresh.TriggerActor = actor
@@ -180,23 +182,24 @@ func (a *API) clearCompleted(ctx context.Context, dag *ir.DAG, attempt dagrun.At
 			return result, err
 		}
 	}
-	spec.OnExit = func(_ error) { a.settleClearStartup(detached, in.Run, id) }
+	spec.OnExit = func(_ error) { a.settleClearStartup(detached, in.Run, id, dag.ProcGroup()) }
 	if _, err = launcher.StartProcess(detached, spec); err != nil {
-		a.settleClearStartup(detached, in.Run, id)
+		a.settleClearStartup(detached, in.Run, id, dag.ProcGroup())
 		return result, err
 	}
 	result.AttemptID = id
 	return result, nil
 }
 
-func (a *API) settleClearStartup(ctx context.Context, ref ir.DAGRunRef, id string) {
-	_, _, err := a.dagRunRepository.CompareAndSwapLatestAttemptStatus(ctx, ref, id, ir.NotStarted, func(st *ir.DAGRunStatus) error {
-		st.Status = ir.Failed
-		st.Error = "Clear process exited before completing the attempt"
-		st.FinishedAt = stringutil.FormatTime(time.Now())
-		st.AutoRetryLimit = st.AutoRetryCount
-		return nil
-	}, persis.DAGRunCompareAndSwapOptions{})
+func (a *API) settleClearStartup(ctx context.Context, ref ir.DAGRunRef, id, group string) {
+	err := a.procRepository.WithLock(ctx, group, func() error {
+		alive, err := a.procRepository.IsAttemptAlive(ctx, group, ref, id)
+		if err != nil || alive {
+			return err
+		}
+		_, err = a.dagRunRepository.FailClearStartup(ctx, ref, id, "Clear process exited before completing the attempt")
+		return err
+	})
 	if err != nil {
 		logger.Error(ctx, "Failed to settle Clear attempt", tag.RunID(ref.ID), tag.Error(err))
 	}

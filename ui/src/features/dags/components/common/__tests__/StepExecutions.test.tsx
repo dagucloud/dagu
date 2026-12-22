@@ -9,7 +9,8 @@ import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
 import { StepExecutions } from '../StepExecutions';
 
 const post = vi.hoisted(() => vi.fn());
-vi.mock('@/hooks/api', () => ({ useClient: () => ({ POST: post }) }));
+const get = vi.hoisted(() => vi.fn());
+vi.mock('@/hooks/api', () => ({ useClient: () => ({ POST: post, GET: get }) }));
 
 function controls(status: Status, stepStatus = NodeStatus.Success) {
   const run = {
@@ -29,6 +30,37 @@ function controls(status: Status, stepStatus = NodeStatus.Success) {
     </RemoteNodeProvider>
   );
 }
+
+it.each([true, false])(
+  'loads older executions by name for a blocked step (history=%s)',
+  async (hasHistory) => {
+    const user = userEvent.setup();
+    get.mockResolvedValueOnce({
+      data: {
+        executions: hasHistory
+          ? [
+              {
+                executionId: 'previous',
+                attemptId: 'old',
+                startedAt: '2026-01-01T00:00:00Z',
+                exitCode: 0,
+              },
+            ]
+          : [],
+      },
+    });
+    render(controls(Status.Failed, NodeStatus.Aborted));
+    expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Executions' }));
+    await user.click(screen.getByRole('button', { name: 'Load executions' }));
+    expect(get.mock.lastCall?.[1].params.path.stepName).toBe('publish');
+    expect(
+      await screen.findByText(
+        hasHistory ? /previous/ : 'No recorded executions'
+      )
+    ).toBeVisible();
+  }
+);
 
 it('never offers Clear on a running command', () => {
   render(controls(Status.Running, NodeStatus.Running));

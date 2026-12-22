@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v2/internal/dagrun/execution"
 
 	"syscall"
 
@@ -47,6 +48,7 @@ type Node struct {
 	Data
 	outputs       OutputCoordinator
 	historyDir    string
+	history       execution.History
 	historyFailed bool
 	generation    string
 

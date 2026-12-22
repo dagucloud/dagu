@@ -97,7 +97,7 @@ func (n *Node) beginExecution(attemptID string) func(context.Context, error) {
 		record := execution.Record{ID: id, Step: n.Name(), StartedAt: started, ExitCode: s.ExitCode, Failed: err != nil,
 			Stdout: execution.Log{Path: s.Stdout, Start: s.StdoutStart, End: out},
 			Stderr: execution.Log{Path: s.Stderr, Start: s.StderrStart, End: stderrEnd}}
-		if err := execution.Save(n.historyDir, record); err != nil {
+		if err := n.history.Save(n.historyDir, record); err != nil {
 			n.historyFailed = true
 			logger.Error(ctx, "Failed to record command execution", tag.Error(err))
 		}
@@ -136,7 +136,7 @@ func (g *clearGraph) scope(p *Plan, in ClearInput) clearSelection {
 			return rejected
 		}
 		name := n.Name()
-		_, _ = fmt.Fprintf(h, "%q %d %q %q %d %v\n", name, s.Status, s.ExecutionID, s.ExecutionAttemptID, s.RetryCount, s.Error)
+		_, _ = fmt.Fprintf(h, "%q %d %q %q %d %v %t\n", name, s.Status, s.ExecutionID, s.ExecutionAttemptID, s.RetryCount, s.Error, s.StaleInputs)
 		switch s.Status {
 		case ir.NodeSucceeded, ir.NodeFailed:
 			if !g.finished[n] || s.ExecutionID == "" || n.historyFailed {
@@ -171,8 +171,45 @@ func (g *clearGraph) scope(p *Plan, in ClearInput) clearSelection {
 			}
 		}
 	}
+	// A later Clear may start below a retained result. Bind every external
+	// input the runner can read, including ancestors beyond direct parents.
+	seen := make(map[int]bool)
+	for _, n := range selection.reset {
+		seen[n.id] = true
+	}
+	queue := slices.Clone(selection.reset)
+	for len(queue) > 0 {
+		n := queue[0]
+		queue = queue[1:]
+		for _, id := range p.DependencyMap[n.id] {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			parent := p.nodeByID[id]
+			s := parent.State()
+			if s.StaleInputs {
+				selection.Error = fmt.Sprintf("Inputs to %q changed. Clear it or an upstream step with Include downstream.", parent.Name())
+				return selection
+			}
+			if g.active[parent] || s.Unsettled || (s.Status != ir.NodeSucceeded && s.Status != ir.NodeFailed && s.Status != ir.NodeSkipped && s.Status != ir.NodeAborted) {
+				return rejected
+			}
+			_, _ = fmt.Fprintf(h, "input %q %d %q %q\n", parent.Name(), s.Status, s.ExecutionID, s.ExecutionAttemptID)
+			queue = append(queue, parent)
+		}
+	}
 	selection.Confirmation = fmt.Sprintf("%x", h.Sum(nil))
 	return selection
+}
+
+func (p *Plan) markRetained(sel clearSelection) {
+	for _, name := range sel.Keep {
+		n := p.nodeByName[name]
+		n.Data.mu.Lock()
+		n.inner.State.StaleInputs = true
+		n.Data.mu.Unlock()
+	}
 }
 
 func (g *clearGraph) handle(ctx context.Context, r *Runner, p *Plan, req clearRequest) ClearResult {
@@ -201,7 +238,7 @@ func (g *clearGraph) handle(ctx context.Context, r *Runner, p *Plan, req clearRe
 				return rejected
 			}
 		}
-		record, err := execution.Read(dir, n.Name(), s.ExecutionID)
+		record, err := r.history.Read(dir, n.Name(), s.ExecutionID)
 		if err != nil || record.Stdout.Path != s.Stdout || record.Stderr.Path != s.Stderr || record.Verify() != nil {
 			return ClearResult{Error: "Execution history unavailable. No steps were cleared."}
 		}
@@ -220,6 +257,7 @@ func (g *clearGraph) handle(ctx context.Context, r *Runner, p *Plan, req clearRe
 	if current.Confirmation != sel.Confirmation {
 		return rejected
 	}
+	p.markRetained(current)
 	for _, n := range current.reset {
 		if g.finished[n] && n.State().ExecutionID != "" {
 			if n.State().ExecutionAttemptID == req.input.AttemptID {
@@ -304,7 +342,7 @@ func NewClearPlan(nodes []*Node) (*Plan, error) {
 
 // PrepareClear operates on a detached plan restored from the source attempt.
 // A missing log or incomplete checkpoint invalidates the whole selection.
-func (p *Plan) PrepareClear(in ClearInput, dirs map[string]string) ClearResult {
+func (p *Plan) PrepareClear(in ClearInput, dirs map[string]string, history execution.History) ClearResult {
 	g := newClearGraph(p.nodes, "")
 	sel := g.scope(p, in)
 	if sel.Error != "" {
@@ -325,7 +363,7 @@ func (p *Plan) PrepareClear(in ClearInput, dirs map[string]string) ClearResult {
 			if _, ok := g.declared[n]; !ok || s.ExecutionID == "" || dirs[s.ExecutionAttemptID] == "" {
 				return rejected
 			}
-			record, err := execution.Read(dirs[s.ExecutionAttemptID], n.Name(), s.ExecutionID)
+			record, err := history.Read(dirs[s.ExecutionAttemptID], n.Name(), s.ExecutionID)
 			if err != nil || record.Stdout.Path != s.Stdout || record.Stderr.Path != s.Stderr || record.Verify() != nil {
 				return ClearResult{Error: "Execution history unavailable. No steps were cleared."}
 			}
@@ -344,6 +382,7 @@ func (p *Plan) PrepareClear(in ClearInput, dirs map[string]string) ClearResult {
 		}
 	}
 	if in.Confirmation != "" {
+		p.markRetained(sel)
 		for _, n := range sel.reset {
 			n.resetForClear(g.declared[n])
 		}

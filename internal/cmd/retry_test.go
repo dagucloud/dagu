@@ -36,6 +36,76 @@ import (
 // as the scheduler launches it.
 var queueDispatchRetryEnv = []string{runenv.EnvKeyQueueDispatchRetry + "=1"}
 
+func TestClearStartupClaim(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		t.Run(fmt.Sprintf("late=%t", late), func(t *testing.T) {
+			th := test.SetupCommand(t, test.WithBuiltExecutable())
+			dag := th.DAG(t, `name: startup
+steps:
+  - name: a
+    run: echo clear
+`)
+			att, err := th.DAGRunRepository.CreateAttempt(th.Context, dag.DAG, time.Now(), "run", persis.DAGRunCreateAttemptOptions{})
+			require.NoError(t, err)
+			st := ir.InitialStatus(dag.DAG)
+			st.AttemptID, st.DAGRunID, st.ClearSource = att.ID(), "run", "previous"
+			st.Log = filepath.Join(th.Config.Paths.LogDir, "startup.log")
+			published := time.Now()
+			if late {
+				published = published.Add(-time.Minute)
+			}
+			st.StartedAt = stringutil.FormatTime(published)
+			writeStatus(t, th.Context, att, st)
+			out, runErr := test.RunBuiltCLICommand(t, th.Helper, []string{runenv.EnvKeyClearAttempt + "=" + att.ID()}, "retry", "--run-id=run", dag.Location)
+			got, err := att.ReadStatusUncached(th.Context)
+			require.NoError(t, err)
+			if late {
+				require.Error(t, runErr, string(out))
+				require.Equal(t, ir.Failed, got.Status, string(out))
+				require.Empty(t, got.Nodes[0].ExecutionID)
+				require.Contains(t, got.Error, "timed out")
+			} else {
+				require.NoError(t, runErr, string(out))
+				require.Equal(t, ir.Succeeded, got.Status, string(out))
+				require.NotEmpty(t, got.Nodes[0].ExecutionID)
+			}
+		})
+	}
+}
+
+func TestRetryStatuslessAttempt(t *testing.T) {
+	th := test.SetupCommand(t)
+	dag := th.DAG(t, `name: orphan
+steps:
+  - name: a
+    run: echo recovered
+`)
+	ctx, repo := th.Context, th.DAGRunRepository
+	att, err := repo.CreateAttempt(ctx, dag.DAG, time.Now(), "run", persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	st := ir.InitialStatus(dag.DAG)
+	st.AttemptID, st.DAGRunID, st.Status = att.ID(), "run", ir.Failed
+	st.Log = filepath.Join(th.Config.Paths.LogDir, "orphan.log")
+	st.Nodes[0].Status = ir.NodeFailed
+	writeStatus(t, ctx, att, st)
+	orphan, err := repo.CreateAttempt(ctx, dag.DAG, time.Now().Add(time.Second), "run", persis.DAGRunCreateAttemptOptions{Retry: true})
+	require.NoError(t, err)
+	owner, err := th.ProcRepository.Acquire(ctx, dag.ProcGroup(), proc.ProcMeta{Name: dag.Name, DAGRunID: "run", AttemptID: orphan.ID(), StartedAt: time.Now().Unix(), RootName: dag.Name, RootDAGRunID: "run"})
+	require.NoError(t, err)
+	args := test.CmdTest{Args: []string{"retry", "--run-id=run", dag.Location}}
+	err = th.RunCommandWithError(t, cmd.Retry(), args)
+	require.NoError(t, owner.Stop(ctx))
+	require.Error(t, err)
+	th.RunCommand(t, cmd.Retry(), args)
+	attempts, err := repo.ListAttempts(ctx, st.DAGRun())
+	require.NoError(t, err)
+	require.Len(t, attempts, 3)
+	got, err := attempts[0].ReadStatusUncached(ctx)
+	require.NoError(t, err)
+	require.Equal(t, ir.Succeeded, got.Status)
+	require.Equal(t, orphan.ID(), attempts[1].ID())
+}
+
 func TestRetryCommand(t *testing.T) {
 	t.Parallel()
 

@@ -37,7 +37,26 @@ func dir(attemptDir, step string) string {
 	return filepath.Join(attemptDir, "executions", fileutil.SafeKey(step))
 }
 
-func Save(attemptDir string, r Record) error {
+// History uses the same namespace mapping as the attempt's status.
+type History struct {
+	Paths interface {
+		StoreLog(string) string
+		ResolveLog(string) string
+	}
+}
+
+func For(attempt any) History {
+	if provider, ok := attempt.(interface{ ExecutionHistory() History }); ok {
+		return provider.ExecutionHistory()
+	}
+	return History{}
+}
+
+func (h History) Save(attemptDir string, r Record) error {
+	if h.Paths != nil {
+		r.Stdout.Path = h.Paths.StoreLog(r.Stdout.Path)
+		r.Stderr.Path = h.Paths.StoreLog(r.Stderr.Path)
+	}
 	d := dir(attemptDir, r.Step)
 	if err := os.MkdirAll(d, 0700); err != nil {
 		return err
@@ -45,7 +64,7 @@ func Save(attemptDir string, r Record) error {
 	return fileutil.WriteJSONAtomic(filepath.Join(d, r.ID+".json"), r, 0600)
 }
 
-func Read(attemptDir, step, id string) (Record, error) {
+func (h History) Read(attemptDir, step, id string) (Record, error) {
 	if uuid.Validate(id) != nil || len(id) != 36 {
 		return Record{}, os.ErrNotExist
 	}
@@ -60,10 +79,14 @@ func Read(attemptDir, step, id string) (Record, error) {
 	if r.Step != step || r.ID != id {
 		return Record{}, os.ErrNotExist
 	}
+	if h.Paths != nil {
+		r.Stdout.Path = h.Paths.ResolveLog(r.Stdout.Path)
+		r.Stderr.Path = h.Paths.ResolveLog(r.Stderr.Path)
+	}
 	return r, nil
 }
 
-func List(attemptDir, step string) ([]Record, error) {
+func (h History) List(attemptDir, step string) ([]Record, error) {
 	entries, err := fileutil.ReadDir(dir(attemptDir, step))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -77,7 +100,7 @@ func List(attemptDir, step string) ([]Record, error) {
 		if !ok {
 			continue
 		}
-		r, err := Read(attemptDir, step, id)
+		r, err := h.Read(attemptDir, step, id)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}

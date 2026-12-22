@@ -188,6 +188,12 @@ func runRetry(ctx *Context, args []string) error {
 	if source := ctx.launch.retrySource; source != "" && source != attempt.ID() {
 		return queue.ErrRetryStaleLatest
 	}
+	if clearID == "" && workerID == "local" && !queueDispatchRetry && rootRun.Zero() {
+		status, err = ctx.Persistence.DAGRunRepository.RecoverClearStartup(ctx, status, ctx.Persistence.ProcRepository)
+		if err != nil {
+			return err
+		}
+	}
 	if clearID != "" {
 		if workerID != "local" || queueDispatchRetry || !rootRun.Zero() || !status.Parent.Zero() || status.Status != ir.NotStarted || status.PID != 0 || status.AttemptID != clearID || attempt.ID() != clearID || status.ClearSource == "" {
 			return queue.ErrRetryStaleLatest
@@ -348,6 +354,12 @@ func runRetry(ctx *Context, args []string) error {
 					if alive {
 						return nil, queue.ErrRetryStaleLatest
 					}
+					if persis.ClearStartupExpired(now, time.Now()) {
+						if _, err := ctx.Persistence.DAGRunRepository.FailClearStartup(execCtx, ref, clearID, "Clear startup timed out"); err != nil {
+							return nil, err
+						}
+						return nil, queue.ErrRetryStaleLatest
+					}
 					return attempt, nil
 				}
 				if queueDispatchRetry {
@@ -364,6 +376,15 @@ func runRetry(ctx *Context, args []string) error {
 					opts.RootDAGRun = rootRun
 				} else {
 					opts.Source = &persis.AttemptSource{ID: attempt.ID(), Status: status.Status}
+					if !queueDispatchRetry {
+						opts.Source.CheckOrphan = func() error {
+							alive, err := ctx.Persistence.ProcRepository.IsRunAlive(execCtx, dag.ProcGroup(), ref)
+							if alive {
+								return dagrun.ErrDAGRunActive
+							}
+							return err
+						}
+					}
 				}
 				return ctx.Persistence.DAGRunRepository.CreateAttempt(execCtx, dag, time.Now(), dagRunID, opts)
 			},

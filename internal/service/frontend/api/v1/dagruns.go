@@ -2542,6 +2542,10 @@ func (a *API) loadRootDAGRunDetailsAttemptAndStatus(
 	if err := a.requireDAGRunStatusVisible(ctx, saved); err != nil {
 		return nil, nil, err
 	}
+	saved, err = a.dagRunRepository.RecoverClearStartup(ctx, saved, a.procRepository)
+	if err != nil {
+		return nil, nil, err
+	}
 	status := a.dagRunMgr.ResolveRootStatus(ctx, attempt, saved)
 	status = a.repairStaleRunOnRead(ctx, status, attempt.ID())
 	// A live socket or a concurrent repair can already describe a later retry.
@@ -3479,6 +3483,10 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts re
 	if err := rejectEphemeralRun(prevStatus, "retried"); err != nil {
 		return retryDAGRunResult{}, err
 	}
+	prevStatus, err = a.dagRunRepository.RecoverClearStartup(ctx, prevStatus, a.procRepository)
+	if err != nil {
+		return retryDAGRunResult{}, err
+	}
 	if prevStatus.ClearSource != "" && prevStatus.Status == ir.NotStarted {
 		return retryDAGRunResult{}, clearConflict()
 	}
@@ -3723,8 +3731,7 @@ func (a *API) logRetryAudit(ctx context.Context, dagName, dagRunID, stepName str
 }
 
 // waitForRetryStarted polls briefly to confirm the retry subprocess has started.
-// This is best-effort: if the timeout elapses we still return 200 since the
-// subprocess was spawned successfully by launcher.Start.
+// A statusless successor alone is not evidence of a successful retry.
 func (a *API) waitForRetryStarted(ctx context.Context, dag *ir.DAG, dagRunID, sourceID string) error {
 	const (
 		timeout      = 3 * time.Second
@@ -3746,6 +3753,19 @@ func (a *API) waitForRetryStarted(ctx context.Context, dag *ir.DAG, dagRunID, so
 				return nil
 			}
 			time.Sleep(pollInterval)
+		}
+	}
+	if sourceID != "" {
+		ref := ir.NewDAGRunRef(dag.Name, dagRunID)
+		attempt, err := a.dagRunRepository.FindAttempt(ctx, ref)
+		if err == nil && attempt.ID() == sourceID {
+			attempts, err := a.dagRunRepository.ListAttempts(ctx, ref)
+			if err != nil {
+				return err
+			}
+			if len(attempts) > 0 && attempts[0].ID() != sourceID {
+				return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "Retry has not published a new attempt status. Refresh the run."}
+			}
 		}
 	}
 	return nil

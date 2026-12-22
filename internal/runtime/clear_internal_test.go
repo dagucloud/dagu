@@ -21,7 +21,7 @@ func recordedCommand(t *testing.T, dir, name string, depends ...string) *Node {
 	require.NoError(t, os.WriteFile(path, []byte(name), 0600))
 	log := execution.Log{Path: path, End: int64(len(name))}
 	id := uuid.NewString()
-	require.NoError(t, execution.Save(dir, execution.Record{ID: id, Step: name, Stdout: log, Stderr: log}))
+	require.NoError(t, execution.History{}.Save(dir, execution.Record{ID: id, Step: name, Stdout: log, Stderr: log}))
 	step := ir.Step{Name: name, Depends: depends}
 	step.RetryPolicy.Limit = 2
 	return NewNode(step, NodeState{Status: ir.NodeSucceeded, ExecutionID: id, ExecutionAttemptID: "source", Stdout: path, Stderr: path, RetryCount: 2})
@@ -58,21 +58,21 @@ func TestClearScope(t *testing.T) {
 	b.SetStatus(ir.NodeSucceeded)
 	dirs := map[string]string{"source": dir}
 	in.SourceStatus = ir.Succeeded
-	require.NotEmpty(t, p.PrepareClear(in, dirs).Error, "mode changed")
+	require.NotEmpty(t, p.PrepareClear(in, dirs, execution.History{}).Error, "mode changed")
 	in.SourceStatus = ir.Running
 	require.NoError(t, os.Remove(b.State().Stdout))
-	require.NotEmpty(t, p.PrepareClear(in, dirs).Error)
+	require.NotEmpty(t, p.PrepareClear(in, dirs, execution.History{}).Error)
 	require.Equal(t, in.ExecutionID, a.State().ExecutionID)
 	require.Equal(t, ir.NodeSucceeded, b.Status())
 	require.NoError(t, os.WriteFile(b.State().Stdout, []byte("b"), 0600))
-	require.Empty(t, p.PrepareClear(in, dirs).Error)
+	require.Empty(t, p.PrepareClear(in, dirs, execution.History{}).Error)
 	require.Equal(t, ir.NodeNotStarted, c.Status())
 	require.NoError(t, c.Error())
 	require.Equal(t, 2, a.GetRetryCount())
 	require.Equal(t, 2, a.Step().RetryPolicy.Limit)
 	require.Equal(t, ir.NodeSucceeded, side.Status())
 	require.NotEmpty(t, side.State().ExecutionID)
-	require.NotEmpty(t, p.PrepareClear(in, dirs).Error, "no replay")
+	require.NotEmpty(t, p.PrepareClear(in, dirs, execution.History{}).Error, "no replay")
 }
 
 func TestClearHistoryFailure(t *testing.T) {
@@ -91,6 +91,40 @@ func TestClearHistoryFailure(t *testing.T) {
 	g := newClearGraph(p.nodes, dir)
 	require.NotEmpty(t, g.scope(p, ClearInput{StepName: "write", ExecutionID: id}).Error)
 	require.Equal(t, ir.NodeSucceeded, n.Status())
+}
+
+func TestClearRetainedInputs(t *testing.T) {
+	dir := t.TempDir()
+	a := recordedCommand(t, dir, "a")
+	b := recordedCommand(t, dir, "b", "a")
+	c := recordedCommand(t, dir, "c", "b")
+	hold := NewNode(ir.Step{Name: "hold"}, NodeState{Status: ir.NodeRunning})
+	p, err := NewPlanFromNodes(a, b, c, hold)
+	require.NoError(t, err)
+	g := newClearGraph(p.nodes, dir)
+	r := New(&Config{AttemptDir: dir, CheckClearStop: func(context.Context) (bool, error) { return false, nil }})
+	last := ClearInput{SourceStatus: ir.Running, AttemptID: "source", StepName: "c", ExecutionID: c.State().ExecutionID}
+	last.Confirmation = g.scope(p, last).Confirmation
+	require.NotEmpty(t, last.Confirmation)
+	first := ClearInput{SourceStatus: ir.Running, AttemptID: "source", StepName: "a", ExecutionID: a.State().ExecutionID}
+	first.Confirmation = g.scope(p, first).Confirmation
+	require.Empty(t, g.handle(t.Context(), r, p, clearRequest{ctx: t.Context(), input: first}).Error)
+	a.SetStatus(ir.NodeRunning)
+	for _, status := range []ir.NodeStatus{ir.NodeRunning, ir.NodeSucceeded} {
+		a.SetStatus(status)
+		if status == ir.NodeSucceeded {
+			a.inner.State.ExecutionID = uuid.NewString()
+			g.finished[a] = true
+		}
+		require.Contains(t, g.scope(p, last).Error, "Include downstream")
+		require.Contains(t, g.handle(t.Context(), r, p, clearRequest{ctx: t.Context(), input: last}).Error, `"b"`)
+	}
+	middle := ClearInput{SourceStatus: ir.Running, AttemptID: "source", StepName: "b", ExecutionID: b.State().ExecutionID, IncludeDownstream: true}
+	middle.Confirmation = g.scope(p, middle).Confirmation
+	require.NotEmpty(t, middle.Confirmation)
+	a.inner.State.ExecutionID = uuid.NewString()
+	require.NotEmpty(t, g.handle(t.Context(), r, p, clearRequest{ctx: t.Context(), input: middle}).Error)
+	require.Equal(t, last.ExecutionID, c.State().ExecutionID)
 }
 
 func TestClearIndependentFailure(t *testing.T) {
@@ -154,15 +188,15 @@ func TestClearStopBeforeDispatch(t *testing.T) {
 	require.NoError(t, err)
 	in := ClearInput{AttemptID: "source", SourceStatus: ir.Succeeded, StepName: "a", ExecutionID: a.State().ExecutionID, IncludeDownstream: true}
 	dirs := map[string]string{"source": dir}
-	in.Confirmation = p.PrepareClear(in, dirs).Confirmation
+	in.Confirmation = p.PrepareClear(in, dirs, execution.History{}).Confirmation
 	require.NotEmpty(t, in.Confirmation)
-	require.Empty(t, p.PrepareClear(in, dirs).Error)
+	require.Empty(t, p.PrepareClear(in, dirs, execution.History{}).Error)
 	r := New(&Config{AttemptDir: dir, CheckClearStop: func(context.Context) (bool, error) { return true, nil }})
 	r.runGraphLoop(t.Context(), p, p.nodes, nil)
 	for _, n := range p.nodes {
 		require.Equal(t, ir.NodeAborted, n.Status())
 		require.Empty(t, n.State().ExecutionID)
-		records, err := execution.List(dir, n.Name())
+		records, err := execution.History{}.List(dir, n.Name())
 		require.NoError(t, err)
 		require.Len(t, records, 1)
 	}

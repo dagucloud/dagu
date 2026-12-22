@@ -62,6 +62,7 @@ type LocalRequest struct {
 	// DAGRunRepository tells whether the run of a live process has ended.
 	// Without it, every live process holds a DAG that sets restart_policy.
 	DAGRunRepository *persis.DAGRunRepository
+	ClearAttemptID   string
 }
 
 // LocalPreparation is the successfully prepared local execution ownership.
@@ -188,6 +189,10 @@ func recordPreparedAttemptFailure(
 	attempt dagrun.Attempt,
 	runErr error,
 ) error {
+	if req.ClearAttemptID != "" && req.ClearAttemptID == attempt.ID() {
+		_, err := req.DAGRunRepository.FailClearStartup(ctx, req.Root, attempt.ID(), runErr.Error())
+		return err
+	}
 	logFile, logErr := logpath.Generate(ctx, req.LogBaseDir, req.DAG.LogDir, req.DAG.Name, req.DAGRunID)
 	if logErr != nil {
 		logger.Warn(ctx, "Failed to generate log file path for prepared local execution failure",

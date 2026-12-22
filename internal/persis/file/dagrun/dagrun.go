@@ -314,9 +314,8 @@ func (dr DAGRun) ensureAttemptIDFree(req persis.DAGRunCreateAttemptRequest) erro
 	return nil
 }
 
-// newestAttemptID returns the ID of the newest visible attempt, including an
-// attempt that has no status file yet.
-func (dr DAGRun) newestAttemptID() (string, error) {
+// newestAttemptDir includes attempts that have not written a first status.
+func (dr DAGRun) newestAttemptDir() (string, error) {
 	attDirs, err := dr.listAttemptDirs()
 	if err != nil {
 		return "", err
@@ -325,8 +324,8 @@ func (dr DAGRun) newestAttemptID() (string, error) {
 		if strings.HasPrefix(attDir, ".") {
 			continue
 		}
-		if id, ok := attemptIDFromDir(attDir); ok {
-			return id, nil
+		if _, ok := attemptIDFromDir(attDir); ok {
+			return attDir, nil
 		}
 	}
 	return "", nil
@@ -588,6 +587,13 @@ func (dr DAGRun) listLogFiles(ctx context.Context) ([]string, []string, error) {
 				continue
 			}
 			nodeLogs = append(nodeLogs, n.Stdout, n.Stderr)
+			records, err := attempt.ExecutionHistory().List(attempt.Dir(), n.Step.Name)
+			if err != nil {
+				logger.Error(ctx, "Failed to list execution logs", tag.AttemptID(attempt.ID()), tag.Error(err))
+			}
+			for _, record := range records {
+				nodeLogs = append(nodeLogs, record.Stdout.Path, record.Stderr.Path)
+			}
 			if n.Stdout != "" {
 				// The stream file of an agent.run step, when it has one.
 				nodeLogs = append(nodeLogs, n.Stdout+logpath.AgentStreamSuffix)

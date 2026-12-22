@@ -52,7 +52,6 @@ export function StepExecutions({ run, node, canRun, refresh }: Props) {
     !!node.executionId &&
     !node.build &&
     [NodeStatus.Success, NodeStatus.Failed].includes(node.status);
-  if (!node.executionId && !node.stdout && !node.stderr) return null;
   const close = () => setDialog(null);
   return (
     <div

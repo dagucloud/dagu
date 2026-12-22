@@ -57,6 +57,10 @@ func (a *API) ClearStep(ctx context.Context, request api.ClearStepRequestObject)
 	if st.RetryDisabled {
 		return nil, retryDisabledError(queue.ErrRetryDisabled)
 	}
+	st, err = a.dagRunRepository.RecoverClearStartup(ctx, st, a.procRepository)
+	if err != nil {
+		return nil, err
+	}
 	ref := ir.NewDAGRunRef(request.Name, request.DagRunId)
 	input := runtime.ClearInput{Run: ref, SourceStatus: st.Status, AttemptID: request.AttemptId, StepName: body.StepName, ExecutionID: body.ExecutionId, IncludeDownstream: body.IncludeDownstream, Confirmation: valueOf(body.Confirmation)}
 	outcome := "rejected"
@@ -141,7 +145,7 @@ func (a *API) GetStepExecutions(ctx context.Context, request api.GetStepExecutio
 			continue
 		}
 		if p.ExecutionId != nil {
-			record, err := execution.Read(provider.Dir(), request.StepName, *p.ExecutionId)
+			record, err := execution.For(attempt).Read(provider.Dir(), request.StepName, *p.ExecutionId)
 			if err != nil {
 				return nil, missing
 			}
@@ -155,7 +159,7 @@ func (a *API) GetStepExecutions(ctx context.Context, request api.GetStepExecutio
 			}
 			return api.GetStepExecutions200JSONResponse{Content: &content, NextOffset: ptrOf(next)}, nil
 		}
-		records, err := execution.List(provider.Dir(), request.StepName)
+		records, err := execution.For(attempt).List(provider.Dir(), request.StepName)
 		if err != nil {
 			return nil, err
 		}

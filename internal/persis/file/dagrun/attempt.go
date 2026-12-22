@@ -29,6 +29,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dagrun/execution"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/artifact"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/dagrun/statusfile"
@@ -142,6 +143,10 @@ func NewAttempt(file string, cache *fileutil.Cache[*ir.DAGRunStatus], opts ...At
 // Dir returns the directory of the attempt.
 func (att *Attempt) Dir() string {
 	return filepath.Dir(att.file)
+}
+
+func (att *Attempt) ExecutionHistory() execution.History {
+	return execution.History{Paths: att.paths}
 }
 
 // Exists reports whether the attempt has a status. A status counts once its line

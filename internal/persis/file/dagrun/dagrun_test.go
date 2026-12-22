@@ -15,8 +15,11 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logpath"
+	"github.com/dagucloud/dagu/v2/internal/dagrun/execution"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -307,6 +310,49 @@ func TestUniquePaths(t *testing.T) {
 	paths := uniquePaths([]string{"", "first", "second", "first", "second"})
 
 	assert.Equal(t, map[string]struct{}{"first": {}, "second": {}}, paths)
+}
+
+func TestClearLogMigrationAndRemoval(t *testing.T) {
+	for _, relative := range []bool{true, false} {
+		t.Run(fmt.Sprintf("relative=%t", relative), func(t *testing.T) {
+			root := setupTestDataRoot(t)
+			run := root.CreateTestDAGRun(t, "run", persis.NewUTC(time.Now()))
+			dir := t.TempDir()
+			old, next, outside := filepath.Join(dir, "old"), filepath.Join(dir, "next"), filepath.Join(dir, "unrelated")
+			require.NoError(t, os.Mkdir(old, 0700))
+			run.paths = runpath.New(runpath.Dirs{Log: old}, runpath.Dirs{}, relative)
+			att, err := run.CreateAttempt(run.Context, persis.NewUTC(time.Now()), nil, "")
+			require.NoError(t, err)
+			st := ir.InitialStatus(&ir.DAG{Name: "test", Steps: []ir.Step{{Name: "a"}}})
+			st.Log, st.DAGRunID, st.Nodes[0].Stdout = filepath.Join(old, "run.log"), "run", filepath.Join(old, "new.log")
+			for _, path := range []string{st.Log, st.Nodes[0].Stdout, filepath.Join(old, "first.log"), outside} {
+				require.NoError(t, os.WriteFile(path, []byte("one-two"), 0600))
+			}
+			require.NoError(t, att.Open(run.Context))
+			require.NoError(t, att.Write(run.Context, st))
+			require.NoError(t, att.Close(run.Context))
+			rec := execution.Record{ID: uuid.NewString(), Step: "a", Stdout: execution.Log{Path: filepath.Join(old, "first.log"), Start: 4, End: 7}, Stderr: execution.Log{Path: outside, End: 3}}
+			require.NoError(t, execution.For(att).Save(att.Dir(), rec))
+			require.NoError(t, os.Rename(old, next))
+			legacy := runpath.Dirs{}
+			if !relative {
+				legacy.Log = old
+			}
+			run.paths = runpath.New(runpath.Dirs{Log: next}, legacy, true)
+			moved, err := run.LatestAttempt(run.Context, nil)
+			require.NoError(t, err)
+			got, err := execution.For(moved).Read(moved.Dir(), "a", rec.ID)
+			require.NoError(t, err)
+			require.NoError(t, got.Verify())
+			text, _, err := got.Stdout.Page(0)
+			require.NoError(t, err)
+			require.Equal(t, "two", text)
+			require.NoError(t, run.removeLogFiles(run.Context))
+			require.NoFileExists(t, filepath.Join(next, "first.log"))
+			require.NoFileExists(t, filepath.Join(next, "new.log"))
+			require.FileExists(t, outside)
+		})
+	}
 }
 
 func TestRemoveLogFiles(t *testing.T) {

@@ -155,6 +155,27 @@ describe('NodeStatusTableRow', () => {
     vi.useRealTimers();
   });
 
+  it.each(['desktop', 'mobile'] as const)(
+    'offers history without current logs on a blocked %s row',
+    async (view) => {
+      const user = userEvent.setup();
+      renderRow(
+        {
+          ...timedNode,
+          status: NodeStatus.Aborted,
+          statusLabel: NodeStatusLabel.aborted,
+        },
+        view,
+        { dagRun: { ...dagRun, attemptId: 'next', status: Status.Failed } }
+      );
+      expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull();
+      await user.click(screen.getByRole('button', { name: 'Executions' }));
+      expect(
+        screen.getByRole('button', { name: 'Load executions' })
+      ).toBeVisible();
+    }
+  );
+
   it('keeps the selected remote node in producer run links', async () => {
     const user = userEvent.setup();
     const node = {

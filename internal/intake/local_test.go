@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -80,6 +81,35 @@ func TestPrepareLocalExecutionRecordsFailedStatusWhenProcAcquireFails(t *testing
 	assert.Contains(t, attempt.status.Error, "already running")
 	assert.True(t, attempt.closed)
 	assert.True(t, procRepository.unlocked)
+}
+
+func TestPrepareLocalExecutionClearAcquireFailure(t *testing.T) {
+	ctx := t.Context()
+	repo := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+	dag := newLocalDAG()
+	dag.Steps = []ir.Step{{Name: "retained"}, {Name: "reset"}}
+	att, err := repo.CreateAttempt(ctx, dag, time.Now(), "run", persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	st := ir.InitialStatus(dag)
+	st.DAGRunID, st.AttemptID, st.ClearSource = "run", att.ID(), "source"
+	st.AutoRetryLimit = 3
+	st.Nodes[0].Status, st.Nodes[0].ExecutionID = ir.NodeSucceeded, "original"
+	st.Nodes[1].RetryCount = 2
+	require.NoError(t, att.Open(ctx))
+	require.NoError(t, att.Write(ctx, st))
+	require.NoError(t, att.Close(ctx))
+	_, err = PrepareLocalExecution(ctx, LocalRequest{DAG: dag, DAGRunID: "run", DAGRunRepository: repo, ClearAttemptID: att.ID(),
+		ProcRepository: &localProcRepository{acquireErr: errors.New("acquire failed")},
+		BuildAttempt:   func(context.Context) (dagrun.Attempt, error) { return att, nil }})
+	require.ErrorIs(t, err, ErrProcAcquisitionFailed)
+	got, err := att.ReadStatusUncached(ctx)
+	require.NoError(t, err)
+	require.Equal(t, ir.Failed, got.Status)
+	require.Contains(t, got.Error, "acquire failed")
+	require.Equal(t, "source", got.ClearSource)
+	require.Equal(t, "original", got.Nodes[0].ExecutionID)
+	require.Equal(t, 2, got.Nodes[1].RetryCount)
+	require.False(t, got.AwaitsAutoRetry())
 }
 
 func TestPrepareLocalExecutionReturnsFailureRecordingErrorWhenRecordFails(t *testing.T) {

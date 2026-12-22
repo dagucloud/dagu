@@ -103,6 +103,7 @@ type Node struct {
 	RetriedAt           string            `json:"retriedAt,omitempty"`
 	ExecutionID         string            `json:"executionId,omitempty"`
 	ExecutionAttemptID  string            `json:"executionAttemptId,omitempty"`
+	StaleInputs         bool              `json:"staleInputs,omitempty"`
 	UpstreamBlock       string            `json:"upstreamBlock,omitempty"`
 	ContinueDecision    *bool             `json:"continueDecision,omitempty"`
 	RetryCount          int               `json:"retryCount,omitempty"`

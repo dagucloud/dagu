@@ -38,6 +38,7 @@ type NodeData struct {
 type NodeState struct {
 	ExecutionID        string
 	ExecutionAttemptID string
+	StaleInputs        bool
 	ContinueDecision   *bool
 	// Status represents the state of the node.
 	Status ir.NodeStatus

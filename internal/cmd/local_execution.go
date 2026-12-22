@@ -122,6 +122,7 @@ func withPreparedLocalExecution(
 	prepared, err := intake.PrepareLocalExecution(ctx.Context, intake.LocalRequest{
 		ProcRepository:   ctx.Persistence.ProcRepository,
 		DAGRunRepository: ctx.Persistence.DAGRunRepository,
+		ClearAttemptID:   ctx.launch.clearAttempt,
 		DAG:              dag,
 		DAGRunID:         dagRunID,
 		DefinitionID:     opts.definitionID,

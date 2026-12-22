@@ -320,6 +320,9 @@ type AttemptSource struct {
 	ID      string
 	Status  ir.Status
 	Prepare func(dagrun.Attempt, *ir.DAGRunStatus) (*ir.DAGRunStatus, error)
+	// Only local Retry may skip statusless attempts after checking ownership
+	// under the process group lock. Clear always requires the newest directory.
+	CheckOrphan func() error
 }
 
 // DAGRunCreateAttemptOptions configures creation of a run attempt.

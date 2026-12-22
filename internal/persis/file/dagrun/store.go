@@ -387,12 +387,18 @@ func (store *Store) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAt
 
 	var initial *ir.DAGRunStatus
 	if source := req.Source; source != nil {
-		newest, err := run.newestAttemptID()
+		newestDir, err := run.newestAttemptDir()
 		if err != nil {
 			return nil, err
 		}
+		newest, _ := attemptIDFromDir(newestDir)
 		if newest != source.ID {
-			return nil, dagrun.ErrDAGRunActive
+			if source.CheckOrphan == nil || source.Prepare != nil {
+				return nil, dagrun.ErrDAGRunActive
+			}
+			if err := source.CheckOrphan(); err != nil {
+				return nil, err
+			}
 		}
 		previous, err := run.LatestAttempt(ctx, store.cache)
 		if err != nil {
@@ -403,7 +409,7 @@ func (store *Store) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAt
 		}
 		// Attempt directories sort by millisecond, then random ID. A successor
 		// created in the same tick must sort after its source regardless of ID.
-		if parts := reAttemptDir.FindStringSubmatch(filepath.Base(previous.Dir())); len(parts) == 3 && formatAttemptTimestamp(ts) <= parts[1] {
+		if parts := reAttemptDir.FindStringSubmatch(newestDir); len(parts) == 3 && formatAttemptTimestamp(ts) <= parts[1] {
 			prev, parseErr := time.Parse("20060102_150405.000Z", parts[1][:15]+"."+parts[1][16:])
 			if parseErr != nil {
 				return nil, parseErr
@@ -664,10 +670,11 @@ func (store *Store) RemoveDAGRun(ctx context.Context, req persis.DAGRunRemoveReq
 	}
 
 	if req.ExpectedAttemptID != "" {
-		newest, err := run.newestAttemptID()
+		newestDir, err := run.newestAttemptDir()
 		if err != nil {
 			return fmt.Errorf("failed to list attempts of dag-run %s: %w", dagRun.ID, err)
 		}
+		newest, _ := attemptIDFromDir(newestDir)
 		if newest != req.ExpectedAttemptID {
 			return fmt.Errorf("%w: attempt %s is not the newest", dagrun.ErrDAGRunActive, req.ExpectedAttemptID)
 		}

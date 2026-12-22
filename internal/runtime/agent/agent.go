@@ -43,6 +43,7 @@ import (
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dagrun/execution"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/output"
@@ -2758,6 +2759,7 @@ func (a *Agent) newRunner(attempt runstate.Attempt) *runtime.Runner {
 		a.dagRunAttemptID != "" && runtime.ClearableDAG(a.dag) &&
 		a.statusPusher == nil && a.executorOverride == nil &&
 		(a.retryTarget == nil || (!a.retryTarget.RetryDisabled && !a.retryTarget.Ephemeral)) {
+		cfg.History = execution.For(attempt)
 		cfg.HistoryDirectory = func(ctx context.Context, id string) string {
 			return a.dagRunMgr.ExecutionDirectory(ctx, ir.NewDAGRunRef(a.dag.Name, a.dagRunID), id)
 		}

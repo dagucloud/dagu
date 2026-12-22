@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v2/internal/dagrun/execution"
 
 	"github.com/dagucloud/dagu/v2/internal/build"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
@@ -106,6 +107,7 @@ type Runner struct {
 	clearRequests    chan clearRequest
 	checkClearStop   func(context.Context) (bool, error)
 	historyDirectory func(context.Context, string) string
+	history          execution.History
 	preconditions    []ir.ConditionResult
 	// preconditionCancel interrupts the running DAG-level precondition check.
 	preconditionCancel context.CancelFunc
@@ -144,6 +146,7 @@ func New(cfg *Config) *Runner {
 		attemptDir:           cfg.AttemptDir,
 		checkClearStop:       cfg.CheckClearStop,
 		historyDirectory:     cfg.HistoryDirectory,
+		history:              cfg.History,
 		maxActiveRuns:        cfg.MaxActiveSteps,
 		timeout:              cfg.Timeout,
 		delay:                cfg.Delay,
@@ -181,6 +184,7 @@ type Config struct {
 	// before a Clear commits and before each reopened step starts.
 	CheckClearStop       func(context.Context) (bool, error)
 	HistoryDirectory     func(context.Context, string) string
+	History              execution.History
 	MaxActiveSteps       int
 	Timeout              time.Duration
 	Delay                time.Duration
@@ -506,11 +510,17 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	var requests chan clearRequest
 	if r.checkClearStop != nil && r.attemptDir != "" {
 		graph = newClearGraph(nodes, r.attemptDir)
+		for n := range graph.declared {
+			n.history = r.history
+		}
 		if plan.cleared {
 			for _, n := range nodes {
 				if n.Status() == ir.NodeNotStarted {
 					graph.reopened[n] = true
 				} else if n.Status() == ir.NodeFailed {
+					if n.Error() == nil {
+						n.SetError(fmt.Errorf("step %q failed", n.Name()))
+					}
 					r.recordStepFailure(n, n.Error())
 				}
 			}
