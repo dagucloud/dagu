@@ -40,71 +40,45 @@ type Props = {
  * StatusUpdateModal allows manually setting a step's status to success or failure
  */
 function StatusUpdateModal({ visible, dismissModal, step, onSubmit }: Props) {
+  const successButtonRef = React.useRef<HTMLButtonElement>(null);
+  const failedButtonRef = React.useRef<HTMLButtonElement>(null);
+  const [submitting, setSubmitting] = React.useState(false);
+
   // Don't render if no step is provided
   if (!step) {
     return null;
   }
 
-  // Create refs for the buttons
-  const successButtonRef = React.useRef<HTMLButtonElement>(null);
-  const failedButtonRef = React.useRef<HTMLButtonElement>(null);
+  const submitStatus = async (status: NodeStatus) => {
+    // The buttons still take clicks while the dialog fades out.
+    if (submitting || !visible) return;
+    setSubmitting(true);
+    try {
+      await onSubmit(step, status);
+    } catch {
+      // Submit handlers are expected to surface their own user-facing errors.
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
-  // Track which button is selected (0 = success, 1 = failed)
-  const [selectedButton, setSelectedButton] = React.useState(0);
-  const submitStatus = React.useCallback(
-    (status: NodeStatus) => {
-      void (async () => {
-        try {
-          await onSubmit(step, status);
-        } catch {
-          // Submit handlers are expected to surface their own user-facing errors.
-        }
-      })();
-    },
-    [onSubmit, step]
-  );
-
-  // Handle keyboard events
-  React.useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      // Only handle events when modal is visible
-      if (!visible || !step) return;
-
-      switch (e.key) {
-        case 'ArrowLeft':
-        case 'ArrowRight':
-          e.preventDefault();
-          setSelectedButton(selectedButton === 0 ? 1 : 0);
-          break;
-
-        case 'Enter':
-          e.preventDefault();
-          if (selectedButton === 0) {
-            submitStatus(NodeStatus.Success);
-          } else {
-            submitStatus(NodeStatus.Failed);
-          }
-          break;
-
-        case 'Escape':
-          e.preventDefault();
-          dismissModal();
-          break;
-      }
-    };
-
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [visible, step, submitStatus, dismissModal, selectedButton]);
+  // Enter needs no handler: it clicks the focused button.
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      successButtonRef.current?.focus();
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      failedButtonRef.current?.focus();
+    }
+  };
 
   // We're not using the position prop anymore as we want the modal to be centered
   // The Dialog component from shadcn/ui will center the modal by default
 
   return (
     <Dialog open={visible} onOpenChange={(open) => !open && dismissModal()}>
-      <DialogContent className="sm:max-w-[400px]">
+      <DialogContent className="sm:max-w-[400px]" onKeyDown={handleKeyDown}>
         <DialogHeader>
           <DialogTitle className="text-base font-mono">
             <I18nText text={"Update status"} />
@@ -118,16 +92,10 @@ function StatusUpdateModal({ visible, dismissModal, step, onSubmit }: Props) {
           <div className="grid grid-cols-2 gap-3">
             <button
               ref={successButtonRef}
-              className={`
-                group relative overflow-hidden rounded-lg border p-4 transition-colors duration-200 focus:outline-none
-                ${
-                  selectedButton === 0
-                    ? 'border-success bg-success-muted'
-                    : 'border-border hover:border-success hover:bg-success-muted'
-                }
-              `}
-              onClick={() => submitStatus(NodeStatus.Success)}
-              onMouseEnter={() => setSelectedButton(0)}
+              type="button"
+              aria-disabled={submitting}
+              className="group relative overflow-hidden rounded-lg border border-border p-4 transition-colors duration-200 hover:border-success hover:bg-success-muted focus:border-success focus:bg-success-muted focus:outline-none focus:ring-2 focus:ring-ring aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+              onClick={() => void submitStatus(NodeStatus.Success)}
             >
               <div className="flex flex-col items-center gap-2">
                 <CheckCircle2 className="h-8 w-8 text-success" />
@@ -137,16 +105,10 @@ function StatusUpdateModal({ visible, dismissModal, step, onSubmit }: Props) {
 
             <button
               ref={failedButtonRef}
-              className={`
-                group relative overflow-hidden rounded-lg border p-4 transition-colors duration-200 focus:outline-none
-                ${
-                  selectedButton === 1
-                    ? 'border-error bg-error-muted'
-                    : 'border-border hover:border-error hover:bg-error-muted'
-                }
-              `}
-              onClick={() => submitStatus(NodeStatus.Failed)}
-              onMouseEnter={() => setSelectedButton(1)}
+              type="button"
+              aria-disabled={submitting}
+              className="group relative overflow-hidden rounded-lg border border-border p-4 transition-colors duration-200 hover:border-error hover:bg-error-muted focus:border-error focus:bg-error-muted focus:outline-none focus:ring-2 focus:ring-ring aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+              onClick={() => void submitStatus(NodeStatus.Failed)}
             >
               <div className="flex flex-col items-center gap-2">
                 <XCircle className="h-8 w-8 text-error" />
