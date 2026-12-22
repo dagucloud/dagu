@@ -73,6 +73,12 @@ func (a *Agent) resolveStartup(ctx context.Context) (startupResolution, error) {
 		if ctx.Err() != nil {
 			return
 		}
+		result.profileName = snapshot.profileName
+		// Identities are checked first: a profile may hold secrets, and a
+		// secret may be read with a checked identity.
+		if result.connectionErr = snapshot.admitIdentities(ctx); result.connectionErr != nil || ctx.Err() != nil {
+			return
+		}
 		result.profileValues, result.profileErr = snapshot.resolveProfile(ctx)
 		result.profileName = snapshot.profileName
 		result.profileResolvedAt = snapshot.profileResolvedAt
@@ -83,12 +89,8 @@ func (a *Agent) resolveStartup(ctx context.Context) (startupResolution, error) {
 			return
 		}
 		// Connections are checked first, since a connection secret takes
-		// its token from a checked connection, and a secret may be read with
-		// a checked identity.
+		// its token from a checked connection.
 		result.connectionErr = snapshot.checkConnections(ctx)
-		if result.connectionErr == nil {
-			result.connectionErr = snapshot.admitIdentities(ctx)
-		}
 		if result.connectionErr != nil || ctx.Err() != nil {
 			return
 		}
