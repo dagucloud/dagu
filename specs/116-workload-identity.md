@@ -103,8 +103,8 @@ provider of a connection is not known when a DAG loads.
 - Every setting is a string, and it and every connection name is literal. A
   value reference is an error.
 - `pool_provider` holds the number of the project, not its ID.
-- `authority_host` is an HTTPS URL, and `address` an HTTPS or HTTP URL.
-  Neither holds a user name, a query, or a fragment.
+- `authority_host` and `address` are HTTPS URLs without a user name, a query,
+  or a fragment. HTTP is refused, also to a loopback address.
 
 #### Which steps get it
 

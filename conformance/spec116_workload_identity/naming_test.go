@@ -36,6 +36,7 @@ func TestNamingErrors(t *testing.T) {
 		{"invalid_scope.yaml", []string{"field 'identity.oidc'", `scope "step"`}},
 		{"invalid_short_form.yaml", []string{"field 'identity.azure'", "must be a map of the settings tenant_id"}},
 		{"invalid_vault_audience.yaml", []string{"field 'identity.vault'", "audience is required"}},
+		{"invalid_vault_http.yaml", []string{"field 'identity.vault'", "address must be an absolute https URL"}},
 		{"invalid_connection_name.yaml", []string{"field 'identity'", `the connection name "Backup_S3"`}},
 		{"invalid_duplicate_provider.yaml", []string{"field 'identity[1]'", "the provider oidc occurs two times"}},
 		{"invalid_duplicate_connection.yaml", []string{"field 'identity[1]'", `the connection "backup-s3" occurs two times`}},

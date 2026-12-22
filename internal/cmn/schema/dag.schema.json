@@ -1669,7 +1669,7 @@
           "additionalProperties": false,
           "required": ["address", "role", "audience"],
           "properties": {
-            "address": { "type": "string", "minLength": 1, "description": "URL of the Vault server." },
+            "address": { "type": "string", "minLength": 1, "description": "HTTPS URL of the Vault server." },
             "role": { "type": "string", "minLength": 1, "description": "Role of the JWT auth method." },
             "mount": { "type": "string", "description": "Path of the JWT auth method. Defaults to jwt." },
             "vault_namespace": { "type": "string", "description": "Vault namespace of the auth method." },
