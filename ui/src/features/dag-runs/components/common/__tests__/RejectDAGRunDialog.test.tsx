@@ -7,6 +7,7 @@ import { RejectDAGRunDialog } from '../RejectDAGRunDialog';
 
 const mocks = vi.hoisted(() => ({
   post: vi.fn(),
+  showError: vi.fn(),
   showToast: vi.fn(),
 }));
 
@@ -18,6 +19,10 @@ vi.mock('@/contexts/RemoteNodeContext', () => ({
   useRemoteNode: () => 'worker-a',
 }));
 
+vi.mock('@/components/ui/error-modal', () => ({
+  useErrorModal: () => ({ showError: mocks.showError }),
+}));
+
 vi.mock('@/components/ui/simple-toast', () => ({
   useSimpleToast: () => ({ showToast: mocks.showToast }),
 }));
@@ -25,7 +30,7 @@ vi.mock('@/components/ui/simple-toast', () => ({
 function renderDialog() {
   const onOpenChange = vi.fn();
   const onSettled = vi.fn();
-  render(
+  const { unmount } = render(
     <RejectDAGRunDialog
       open
       onOpenChange={onOpenChange}
@@ -35,7 +40,7 @@ function renderDialog() {
       onSettled={onSettled}
     />
   );
-  return { onOpenChange, onSettled };
+  return { onOpenChange, onSettled, unmount };
 }
 
 describe('RejectDAGRunDialog', () => {
@@ -91,6 +96,7 @@ describe('RejectDAGRunDialog', () => {
     expect(reason).toHaveValue('Needs revision');
     expect(onOpenChange).not.toHaveBeenCalled();
     expect(mocks.showToast).not.toHaveBeenCalled();
+    expect(mocks.showError).not.toHaveBeenCalled();
 
     // The run may have moved on: the page reads it again once the dialog
     // closes. A refresh before that could take the dialog and its error away.
@@ -117,5 +123,28 @@ describe('RejectDAGRunDialog', () => {
 
     answer();
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+
+  // Another person decides the approval while the request runs: the host
+  // takes the dialog away, and the person still learns that it failed.
+  it('reports a failure in the error modal once the dialog is gone', async () => {
+    let refuse = () => {};
+    mocks.post.mockReturnValueOnce(
+      new Promise((resolve) => {
+        refuse = () => resolve({ error: { message: 'Step is not waiting' } });
+      })
+    );
+    const { unmount } = renderDialog();
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+
+    unmount();
+    refuse();
+
+    await waitFor(() =>
+      expect(mocks.showError).toHaveBeenCalledExactlyOnceWith(
+        'Failed to reject the run',
+        'Step is not waiting'
+      )
+    );
   });
 });

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Ban, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { useErrorModal } from '@/components/ui/error-modal';
 import { useSimpleToast } from '@/components/ui/simple-toast';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useClient } from '@/hooks/api';
@@ -45,11 +46,20 @@ export function RejectDAGRunDialog({
 }: Props) {
   const client = useClient();
   const remoteNode = useRemoteNode();
+  const { showError } = useErrorModal();
   const { showToast } = useSimpleToast();
   const { ts } = useI18n();
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const close = () => {
     setReason('');
@@ -97,9 +107,14 @@ export function RejectDAGRunDialog({
       close();
       onSettled();
     } catch (e) {
-      setError(
-        (e instanceof Error && e.message) || ts('Failed to reject the run')
-      );
+      const failure = ts('Failed to reject the run');
+      const detail = e instanceof Error ? e.message : '';
+      if (mounted.current) {
+        setError(detail || failure);
+      } else {
+        // The host takes the dialog away once no step waits for approval.
+        showError(failure, detail);
+      }
     } finally {
       setSubmitting(false);
     }

@@ -94,7 +94,7 @@ function StatusUpdateModal({ visible, dismissModal, step, onSubmit }: Props) {
               ref={successButtonRef}
               type="button"
               aria-disabled={submitting}
-              className="group relative overflow-hidden rounded-lg border border-border p-4 transition-colors duration-200 hover:border-success hover:bg-success-muted focus:border-success focus:bg-success-muted focus:outline-none focus:ring-2 focus:ring-ring aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+              className="group relative overflow-hidden rounded-lg border border-border p-4 transition-colors duration-200 hover:bg-muted focus:border-success focus:bg-success-muted focus:outline-none focus:ring-2 focus:ring-ring aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
               onClick={() => void submitStatus(NodeStatus.Success)}
             >
               <div className="flex flex-col items-center gap-2">
@@ -107,7 +107,7 @@ function StatusUpdateModal({ visible, dismissModal, step, onSubmit }: Props) {
               ref={failedButtonRef}
               type="button"
               aria-disabled={submitting}
-              className="group relative overflow-hidden rounded-lg border border-border p-4 transition-colors duration-200 hover:border-error hover:bg-error-muted focus:border-error focus:bg-error-muted focus:outline-none focus:ring-2 focus:ring-ring aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+              className="group relative overflow-hidden rounded-lg border border-border p-4 transition-colors duration-200 hover:bg-muted focus:border-error focus:bg-error-muted focus:outline-none focus:ring-2 focus:ring-ring aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
               onClick={() => void submitStatus(NodeStatus.Failed)}
             >
               <div className="flex flex-col items-center gap-2">
