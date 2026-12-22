@@ -31,13 +31,13 @@ func TestMain(m *testing.M) {
 	// Command executors: support command, multiple commands, script, shell, stdin
 	for _, t := range []string{"", "shell", "command"} {
 		registry.RegisterExecutorCapabilities(t, registry.ExecutorCapabilities{
-			Command: true, MultipleCommands: true, Script: true, Shell: true, Stdin: true,
+			Command: true, MultipleCommands: true, Script: true, Shell: true, Stdin: true, Identity: true,
 		})
 	}
 	// Docker: supports command, multiple commands, and container
 	for _, t := range []string{"docker", "container"} {
 		registry.RegisterExecutorCapabilities(t, registry.ExecutorCapabilities{
-			Command: true, MultipleCommands: true, Container: true,
+			Command: true, MultipleCommands: true, Container: true, Identity: true,
 		})
 	}
 	// SSH: supports command, multiple commands, and shell
@@ -80,6 +80,10 @@ func TestMain(m *testing.M) {
 	registry.RegisterExecutorCapabilities("mail", registry.ExecutorCapabilities{Command: true})
 	// log: no command support
 	registry.RegisterExecutorCapabilities("log", registry.ExecutorCapabilities{})
+	// template: supports script and takes a path input
+	registry.RegisterExecutorCapabilities("template", registry.ExecutorCapabilities{
+		Script: true, PathInputs: []string{"output"},
+	})
 	// outputs: supports write command
 	registry.RegisterExecutorCapabilities("outputs", registry.ExecutorCapabilities{Command: true})
 	// state: supports operation commands only
