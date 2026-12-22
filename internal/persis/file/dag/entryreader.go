@@ -792,7 +792,7 @@ func (er *entryReaderImpl) initListed(ctx context.Context) error {
 	er.symlinkTargets = er.observeSymlinkTargets()
 	er.lock.Unlock()
 
-	state, err := er.loadRegistry(ctx, scan, scannedAt)
+	state, err := er.loadRegistry(ctx, scan, scannedAt, er.baseConfigState)
 	if err != nil {
 		return fmt.Errorf("failed to initialize DAGs: %w", err)
 	}
@@ -835,9 +835,9 @@ func (er *entryReaderImpl) refreshRegistry(ctx context.Context) error {
 		return err
 	}
 	scannedAt := time.Now()
-	// Observed before the scan, so a link changed during the refresh no longer
-	// matches, and kept only once the refresh succeeds, so a failed one is
-	// retried by the next symlink poll.
+	// Observed before the scan, so an input or link changed during the refresh
+	// no longer matches, and kept only once the refresh succeeds, so a failed
+	// one is retried by the next symlink poll.
 	baseState := er.describeInputState()
 	symlinkTargets := er.observeSymlinkTargets()
 	if err := ctx.Err(); err != nil {
@@ -855,7 +855,7 @@ func (er *entryReaderImpl) refreshRegistry(ctx context.Context) error {
 		return err
 	}
 
-	state, err := er.loadRegistry(ctx, scan, scannedAt)
+	state, err := er.loadRegistry(ctx, scan, scannedAt, baseState)
 	if err != nil {
 		return err
 	}
@@ -988,11 +988,9 @@ func (er *entryReaderImpl) syncWatches(ctx context.Context, dirs []string) {
 
 // loadRegistry loads every listed DAG, keeping registry entries that loading
 // again would not change. scan is the target directory as seen at scannedAt,
-// before the listing.
-func (er *entryReaderImpl) loadRegistry(ctx context.Context, scan DiscoveryResult, scannedAt time.Time) (registryState, error) {
-	// Described before loading, so a base config change during the load makes
-	// the next refresh load again.
-	baseState := er.describeInputState()
+// before the listing. baseState describes the base configs as seen before the
+// load, so a change to them during the load makes the next refresh load again.
+func (er *entryReaderImpl) loadRegistry(ctx context.Context, scan DiscoveryResult, scannedAt time.Time, baseState string) (registryState, error) {
 	scanned := make(map[string]DiscoveredFile, len(scan.Files))
 	for _, file := range scan.Files {
 		scanned[file.RelPath] = file
