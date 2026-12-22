@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 
@@ -26,7 +27,12 @@ func main() {
 		fmt.Println("init:", err)
 	}
 	unix.Sync()
-	_ = unix.Reboot(unix.LINUX_REBOOT_CMD_POWER_OFF)
+	// Firecracker on x86-64 has no power switch. It ends on a reset.
+	how := unix.LINUX_REBOOT_CMD_POWER_OFF
+	if runtime.GOARCH == "amd64" {
+		how = unix.LINUX_REBOOT_CMD_RESTART
+	}
+	_ = unix.Reboot(how)
 }
 
 func run() error {
