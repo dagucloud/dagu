@@ -48,7 +48,7 @@ type Provider struct {
 
 // New creates a new Anthropic provider.
 func New(cfg llm.Config) (llm.Provider, error) {
-	if cfg.APIKey == "" {
+	if cfg.APIKey == "" && cfg.MissingKey == nil {
 		return nil, llm.ErrNoAPIKey
 	}
 
@@ -456,10 +456,11 @@ func (p *Provider) doRequest(ctx context.Context, body []byte) (io.ReadCloser, e
 }
 
 func (p *Provider) authHeaders() map[string]string {
-	return map[string]string{
-		"x-api-key":         p.config.APIKey,
-		"anthropic-version": anthropicAPIVersion,
+	headers := map[string]string{"anthropic-version": anthropicAPIVersion}
+	if p.config.APIKey != "" {
+		headers["x-api-key"] = p.config.APIKey
 	}
+	return headers
 }
 
 func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, events chan<- llm.StreamEvent) {
