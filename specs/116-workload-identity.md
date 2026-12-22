@@ -588,8 +588,9 @@ The result holds:
 
 Rules:
 
-- Neither the result nor an error holds the token, a credential that the
-  provider gave, or the answer of a server that is not the provider's.
+- Neither the result nor an error holds the token or a credential that the
+  provider gave. Of an answer that is not in the provider's format, such as a
+  web page, they hold the status alone.
 - A command fails when the trade fails.
 - The endpoint answers 200 for a trade that fails. `services` has one result
   with an empty `service`, and `identity` has `issuer`, `subject`, `audience`,
