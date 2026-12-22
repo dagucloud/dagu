@@ -105,9 +105,9 @@ func TestSendAtGate(t *testing.T) {
 	assert.False(t, node.Chat.Ended())
 }
 
-// A message to a chat step of a sub DAG-run resumes the sub DAG-run, and
-// ending its chat resumes it with the runs that wait on it. Both are audited
-// as actions on a sub DAG-run.
+// A message to a chat step of a sub DAG-run and the end of its chat resume
+// the sub DAG-run as one of its root, and are audited as actions on a sub
+// DAG-run.
 func TestSubDAGRun(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -125,13 +125,62 @@ func TestSubDAGRun(t *testing.T) {
 	assert.Equal(t, ir.NodeSucceeded, f.node(t, childRef, rootRef).Status)
 
 	assert.Equal(t, []string{
-		"sub " + rootRef.String() + " child-1",
-		"resolved " + rootRef.String() + " " + rootRef.String() + " child-1 plan",
+		"sub " + rootRef.String() + " " + rootRef.String() + " child-1 plan",
+		"sub " + rootRef.String() + " " + rootRef.String() + " child-1 plan",
 	}, f.resumer.calls)
 	require.Len(t, f.audits, 2)
 	assert.Equal(t, "sub_"+chatstep.AuditMessage, f.audits[0].action)
 	assert.Equal(t, "child-1", f.audits[0].details["sub_dag_run_id"])
 	assert.Equal(t, "sub_"+chatstep.AuditEnd, f.audits[1].action)
+}
+
+// The root runs the turn of a sub DAG-run and starts to wait a moment after
+// it. A message sent in between waits for the root, and one sent while the
+// root is busy with something else is refused at once. So is one to a sub
+// DAG-run on a worker, which the root follows without ever waiting.
+func TestSubDAGRunBeforeRootWaits(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		ago      time.Duration
+		workerID string
+		refusal  string
+	}{
+		"turn just ended":   {},
+		"turn ended before": {ago: time.Hour, refusal: "Another step of this run is still working. Try again when it finishes."},
+		"on a worker":       {ago: time.Hour, workerID: "worker-1", refusal: "A chat in a sub DAG-run on a worker cannot go on, because its root DAG-run does not wait for it."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			root := f.writeRun(t, rootRef, ir.DAGRunRef{}, []*ir.Node{{Step: ir.Step{Name: "call"}, Status: ir.NodeWaiting}})
+			root.Status = ir.Running
+			f.write(t, rootRef, ir.DAGRunRef{}, root)
+			child := f.writeRun(t, childRef, rootRef, chatNodes(nil))
+			child.FinishedAt = time.Now().Add(-tc.ago).UTC().Format(time.RFC3339Nano)
+			child.WorkerID = tc.workerID
+			f.write(t, childRef, rootRef, child)
+			// The service first reads the root while it runs.
+			reads := 0
+			f.service.Authorize = func(context.Context, *ir.DAGRunStatus) error {
+				if reads++; reads == 2 && tc.refusal == "" {
+					root.Status = ir.Waiting
+					f.write(t, rootRef, ir.DAGRunRef{}, root)
+				}
+				return nil
+			}
+
+			_, err := f.service.Send(t.Context(), chatstep.Target{Root: rootRef, SubDAGRunID: childRef.ID, Step: planStep}, "Take plan B.", alice)
+
+			if tc.refusal != "" {
+				require.ErrorIs(t, err, chatstep.ErrConflict)
+				assert.EqualError(t, err, tc.refusal)
+				assert.Empty(t, f.resumer.calls)
+				return
+			}
+			require.NoError(t, err)
+			assert.Len(t, f.resumer.calls, 1)
+		})
+	}
 }
 
 // dag.enqueue stores its child as a DAG-run of its own, which a step of the
@@ -156,7 +205,7 @@ func TestEnqueuedSubDAGRun(t *testing.T) {
 	assert.True(t, result.Resumed)
 	assert.Equal(t, ir.NodeSucceeded, f.node(t, childRef, ir.DAGRunRef{}).Status)
 	assert.Equal(t, []string{
-		"resolved " + rootRef.String() + " " + childRef.String() + " child-1 plan",
+		"sub " + rootRef.String() + " " + childRef.String() + " child-1 plan",
 	}, f.resumer.calls)
 	conversation, err := f.service.Conversation(t.Context(), target)
 	require.NoError(t, err)
@@ -492,14 +541,8 @@ func (r *fakeResumer) ResumeRun(_ context.Context, ref ir.DAGRunRef, _ *ir.DAGRu
 	return r.err
 }
 
-func (r *fakeResumer) ResumeSubRun(_ context.Context, root, _ ir.DAGRunRef, subDAGRunID string, action chatstep.TakenAction) error {
-	r.calls = append(r.calls, "sub "+root.String()+" "+subDAGRunID)
-	r.undo = action.Undo
-	return r.err
-}
-
-func (r *fakeResumer) ResumeResolvedSubRun(_ context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string, action chatstep.TakenAction) error {
-	r.calls = append(r.calls, "resolved "+root.String()+" "+storageRoot.String()+" "+subDAGRunID+" "+stepName)
+func (r *fakeResumer) ResumeSubRun(_ context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string, action chatstep.TakenAction) error {
+	r.calls = append(r.calls, "sub "+root.String()+" "+storageRoot.String()+" "+subDAGRunID+" "+stepName)
 	r.undo = action.Undo
 	return r.err
 }

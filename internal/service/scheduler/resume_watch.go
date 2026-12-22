@@ -239,8 +239,8 @@ func (w *resumeWatcher) settleRoot(ctx context.Context, watch dagrun.ResumeWatch
 	return err == nil && (queued || admitted), ignoreStale(err)
 }
 
-// settleSubRun continues a sub-run while its root waits, with the ancestors
-// that wait on it when watch asks for them.
+// settleSubRun continues a sub-run, with the ancestors that wait on it, while
+// its root waits.
 func (w *resumeWatcher) settleSubRun(ctx context.Context, watch dagrun.ResumeWatch, attempt dagrun.Attempt, status *ir.DAGRunStatus) (bool, error) {
 	_, root, err := w.read(ctx, ir.DAGRunRef{}, watch.Root)
 	if err != nil {
@@ -278,15 +278,16 @@ func (w *resumeWatcher) settleSubRun(ctx context.Context, watch dagrun.ResumeWat
 		return true, nil
 	}
 	logger.Info(ctx, "Resuming a sub DAG run whose manual action was stored without a resume")
-	if watch.WhenReady {
-		leaf := dagrun.RetryLeafResume
-		if rejected {
-			leaf = dagrun.RetryLeafReuse
-		}
-		resumed, err := w.resumeAlongPath(ctx, watch, status, leaf)
-		if err != nil || resumed || rejected {
-			return err == nil, err
-		}
+	leaf := dagrun.RetryLeafResume
+	if rejected {
+		leaf = dagrun.RetryLeafReuse
+	}
+	resumed, err := w.resumeAlongPath(ctx, watch, status, leaf)
+	if err != nil {
+		return false, ignoreStale(err)
+	}
+	if resumed || rejected {
+		return true, nil
 	}
 
 	dag, err := attempt.ReadDAG(ctx)

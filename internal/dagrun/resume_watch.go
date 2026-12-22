@@ -38,9 +38,8 @@ type ResumeWatch struct {
 	AttemptID string `json:"attemptId"`
 	// Step names the step that the action takes out of waiting.
 	Step string `json:"step"`
-	// WhenReady resumes the DAG-run only when the action lets it go on, and a
-	// sub DAG-run with the ancestors that wait on it. Otherwise the action
-	// always resumes the DAG-run, and alone.
+	// WhenReady resumes the DAG-run only when the action lets it go on.
+	// Otherwise the action always resumes the DAG-run.
 	WhenReady bool `json:"whenReady,omitempty"`
 	// Due is when a scheduler settles the watch.
 	Due time.Time `json:"due"`

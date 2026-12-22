@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/humantask"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
+	"github.com/dagucloud/dagu/v2/internal/pathresume"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 )
@@ -424,7 +426,7 @@ func (a *API) respondAgentInteraction(ctx context.Context, root ir.DAGRunRef, su
 		if subDAGRunID == "" {
 			err = a.resumeWaitingDAGRun(ctx, root, updated)
 		} else {
-			err = a.resumeResolvedSubDAGRun(ctx, root, mutationRef, subDAGRunID, stepName)
+			err = a.resumeAgentSubDAGRun(ctx, root, mutationRef, applied, stepName)
 		}
 		if err != nil {
 			if rollbackErr := a.rollbackPushBack(ctx, mutationRef, applied, original); rollbackErr != nil {
@@ -484,7 +486,7 @@ func (a *API) restartAgentSession(ctx context.Context, root ir.DAGRunRef, subDAG
 	if subDAGRunID == "" {
 		err = a.resumeWaitingDAGRun(ctx, root, updated)
 	} else {
-		err = a.resumeResolvedSubDAGRun(ctx, root, mutationRef, subDAGRunID, stepName)
+		err = a.resumeAgentSubDAGRun(ctx, root, mutationRef, applied, stepName)
 	}
 	if err != nil {
 		_ = a.rollbackPushBack(ctx, mutationRef, applied, original)
@@ -501,6 +503,28 @@ func (a *API) restartAgentSession(ctx context.Context, root ir.DAGRunRef, subDAG
 		DagRunId: responseDAGRunID(root.ID, subDAGRunID), StepName: stepName, Generation: node.AgentSession.Generation,
 		Resumed: true, SubDAGRunId: optionalAgentSubRunID(subDAGRunID),
 	}, nil
+}
+
+// resumeAgentSubDAGRun resumes the sub-run of status as resumeSubDAGRun does.
+// While its root does not wait, the sub-run resumes alone if it was dispatched
+// to a worker, since the root still follows it, or if the root has ended. Any
+// other sub-run is refused: the root would never take its outcome.
+func (a *API) resumeAgentSubDAGRun(ctx context.Context, rootRef, mutationRef ir.DAGRunRef, status *ir.DAGRunStatus, stepName string) error {
+	err := a.resumeSubDAGRun(ctx, rootRef, mutationRef, status.DAGRunID, stepName)
+	if !errors.Is(err, pathresume.ErrRootNotWaiting) {
+		return err
+	}
+	if !dispatch.IsDispatched(status) {
+		root, err := a.dagRunMgr.GetSavedStatus(ctx, rootRef)
+		if err != nil {
+			return fmt.Errorf("read root DAG-run status: %w", err)
+		}
+		if !root.Status.IsTerminal() {
+			return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict,
+				Message: "Another step of this run is still working. Try again when it finishes."}
+		}
+	}
+	return a.resumeSubDAGRunAlone(ctx, rootRef, status.DAGRunID)
 }
 
 func agentSessionNode(status *ir.DAGRunStatus, stepName string) (*ir.Node, error) {
