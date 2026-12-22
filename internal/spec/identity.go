@@ -14,6 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 )
 
 // Spec 116, "Naming an identity". The key identity of a DAG or a step. The
@@ -31,11 +32,22 @@ var identityShortForms = map[ir.IdentityProvider]string{
 	ir.IdentityProviderOIDC: "audience",
 }
 
+// secretIdentityProviders are the secret providers that can read a secret with
+// an identity. Each takes the identity provider of the same name.
+var secretIdentityProviders = []ir.IdentityProvider{
+	ir.IdentityProviderAWS, ir.IdentityProviderGCP, ir.IdentityProviderAzure, ir.IdentityProviderVault,
+}
+
+// identityEnabled reports whether the configuration turns workload identity on.
+func identityEnabled(ctx buildContext) bool {
+	return ctx.ctx != nil && config.GetConfig(ctx.ctx).WorkloadIdentityEnabled
+}
+
 // checkIdentityEnabled returns an error for the key identity of the DAG or
 // step that location names when the configuration leaves workload identity
 // off. The key then reads as one that does not exist.
 func checkIdentityEnabled(ctx buildContext, location string) error {
-	if ctx.ctx != nil && config.GetConfig(ctx.ctx).WorkloadIdentityEnabled {
+	if identityEnabled(ctx) {
 		return nil
 	}
 	return &ir.ValidationError{Field: identityKey, Err: fmt.Errorf("%s: unknown field %q", location, identityKey), Located: true}
@@ -75,6 +87,26 @@ func buildStepIdentity(ctx stepBuildContext, s *step, result *ir.Step) error {
 	identities, err := parseIdentities(s.Identity)
 	result.Identities = identities
 	return err
+}
+
+// parseSecretIdentity returns the identity that the options of the secret def
+// name, or "", and the options that are left for its provider. While the
+// configuration leaves workload identity off, the provider gets every option.
+func parseSecretIdentity(ctx buildContext, def secretRef) (identity string, options map[string]string, err error) {
+	identity, ok := def.Options[identityKey]
+	if !ok || !identityEnabled(ctx) {
+		return "", def.Options, nil
+	}
+	if !slices.Contains(secretIdentityProviders, ir.IdentityProvider(def.Provider)) {
+		return "", nil, fmt.Errorf("a secret of %s cannot be read with an identity; the providers that can are %s",
+			def.Provider, listNames(secretIdentityProviders))
+	}
+	if err := validateLiteralName(identity); err != nil {
+		return "", nil, fmt.Errorf("the connection name %w; %q reads the secret without an identity", err, secretref.IdentityNone)
+	}
+	options = maps.Clone(def.Options)
+	delete(options, identityKey)
+	return identity, options, nil
 }
 
 // parseIdentities reads value, a value of the key identity that names at
