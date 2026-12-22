@@ -1520,7 +1520,7 @@ func TestValidateCommandStepMissingCommandErrorMessage(t *testing.T) {
 
 	err := spec.ValidateSteps(dag)
 	require.Error(t, err)
-	assert.Equal(t, "field 'command': step command is required", err.Error())
+	assert.Equal(t, `Step "missing": field 'command': step command is required`, err.Error())
 	assert.NotContains(t, err.Error(), "executor_config")
 	assert.NotContains(t, err.Error(), "value:")
 	assert.ErrorIs(t, err, ir.ErrStepCommandIsRequired)
@@ -1532,7 +1532,7 @@ steps:
   - name: missing
 `))
 	require.Error(t, err)
-	assert.Equal(t, "failed to build DAG: field 'command': step command is required", err.Error())
+	assert.Equal(t, `failed to build DAG: Step "missing": field 'command': step command is required`, err.Error())
 	assert.NotContains(t, err.Error(), "executor_config")
 	assert.NotContains(t, err.Error(), "value:")
 	assert.ErrorIs(t, err, ir.ErrStepCommandIsRequired)
