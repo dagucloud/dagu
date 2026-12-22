@@ -46,10 +46,11 @@ slash is accepted. Query and fragment delimiters, including empty trailing
 `?` and `#`, are rejected. The URL must use HTTPS, except HTTP is allowed for
 localhost and loopback IP addresses. `with.api_key_name` optionally names another
 environment variable; it is not the key's value.
-The key is resolved from the workflow environment, including declared secrets.
-An absent or empty key, or one that is a `${NAME}` reference that nothing
-resolved, fails before sending a request, with the error of
-[Spec 059](059-chat-completion.md#errors).
+The key is resolved from the workflow environment, including declared secrets
+and the variables that `env_passthrough` of the server configuration forwards.
+An absent or empty key, or one whose whole value is a reference, `${NAME}` or
+`$NAME`, that nothing resolved, fails before sending a request, with the error
+of [Spec 059](059-chat-completion.md#errors).
 
 Requests use JSON HTTP POST with bearer authentication. The body contains only
 `model`, `state`, and `questions`. All questions share one request. Requests

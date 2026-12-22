@@ -5,10 +5,10 @@ package runtime
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -41,11 +41,12 @@ func NewLLMProvider(ctx context.Context, cfg *ir.LLMConfig) (llmpkg.Provider, er
 	var apiKey string
 	var missingKey error
 	if name := apiKeyName(cfg, providerType); name != "" {
-		apiKey, err = ResolveAPIKey(ctx, name)
-		if errors.Is(err, llmpkg.ErrNoAPIKey) {
-			missingKey = err
-		} else if err != nil {
-			return nil, err
+		apiKey, err = ResolveString(ctx, NormalizeEnvVarExpr(name), cmnvalue.WorkflowField("api_key"))
+		if err != nil {
+			return nil, fmt.Errorf("failed to evaluate API key: %w", err)
+		}
+		if missingKey = CheckAPIKey(ctx, name, apiKey); missingKey != nil {
+			apiKey = ""
 		}
 	}
 
@@ -61,9 +62,17 @@ func NewLLMProvider(ctx context.Context, cfg *ir.LLMConfig) (llmpkg.Provider, er
 		baseURL = defaultBaseURL
 	}
 
+	// Any local server, and one that is not the provider's own, may need no
+	// key. Naming the variable of a key says that the latter needs one.
+	local := providerType == llmpkg.ProviderLocal
+	otherServer := !local && !sameHost(baseURL, defaultBaseURL)
+	if missingKey != nil && otherServer && cfg.APIKeyName != "" {
+		missingKey = fmt.Errorf("%w; if the server needs no key, remove api_key_name", missingKey)
+	}
+
 	clientCfg := llmClientConfig(apiKey, baseURL)
 	clientCfg.MissingKey = missingKey
-	clientCfg.KeyOptional = providerType == llmpkg.ProviderLocal || (cfg.APIKeyName == "" && !sameHost(baseURL, defaultBaseURL))
+	clientCfg.KeyOptional = local || (otherServer && cfg.APIKeyName == "")
 	clientCfg.ProviderOrder = cfg.ProviderOrder
 	provider, err := llmpkg.NewProvider(providerType, clientCfg)
 	if err != nil {
@@ -131,46 +140,56 @@ func sameHost(a, b string) bool {
 	return err == nil && strings.EqualFold(first.Hostname(), second.Hostname())
 }
 
-// ResolveAPIKey returns the model API key in the variable that ref names, as
-// NAME, $NAME, or ${NAME}, read from the current runtime env. When the variable
-// has no key, the error wraps llm.ErrNoAPIKey, names the variable, and says how
-// to give it to the step.
-func ResolveAPIKey(ctx context.Context, ref string) (string, error) {
-	expr := NormalizeEnvVarExpr(ref)
-	key, err := ResolveString(ctx, expr, cmnvalue.WorkflowField("api_key"))
-	if err != nil {
-		return "", fmt.Errorf("failed to evaluate API key: %w", err)
+// CheckAPIKey returns an error when value, which the variable that ref names
+// holds for the step, is not a model API key: it is empty, or a reference that
+// nothing resolved. ref is an api_key_name: NAME, $NAME, or ${NAME}. The error
+// wraps llm.ErrNoAPIKey and says how to give the key to the step.
+func CheckAPIKey(ctx context.Context, ref, value string) error {
+	if value != "" && !isBareReference(value) {
+		return nil
 	}
-	// A reference to an unset variable stays as written, here or in the env
-	// entry that the variable comes from.
-	unresolved := strings.HasPrefix(key, "${") && strings.HasSuffix(key, "}")
-	if key == "" || unresolved {
-		return "", missingKeyError(GetEnv(ctx), expr)
-	}
-	return key, nil
-}
-
-// missingKeyError says that the variable of expr, a ${NAME} reference, has no
-// key in env, and how to give it one.
-func missingKeyError(env Env, expr string) error {
-	name := strings.TrimSuffix(strings.TrimPrefix(expr, "${"), "}")
+	name := strings.TrimSuffix(strings.TrimPrefix(NormalizeEnvVarExpr(ref), "${"), "}")
 	name = strings.TrimPrefix(name, "env.")
 	if !cmnvalue.ValidEnvName(name) {
-		// The text can be a key written in place of the name, so it is not shown.
 		return fmt.Errorf("%w: api_key_name must be the name of an environment variable, not a key", llmpkg.ErrNoAPIKey)
+	}
+
+	env := GetEnv(ctx)
+	declared := env.DAG != nil && slices.ContainsFunc(env.DAG.Secrets, func(secret secretref.Ref) bool { return secret.Name == name })
+	if declared && !holdsOwnEntry(env.Scope, name) {
+		return fmt.Errorf("%w: this step does not get the secret %s; add it to the secrets of the step", llmpkg.ErrNoAPIKey, name)
+	}
+	// A key pasted in place of the name can be a valid name too, so only a
+	// name that no key looks like is shown.
+	variable := "the variable named by api_key_name"
+	if declared || conventionalName.MatchString(name) {
+		variable = "the variable " + name
 	}
 	// An interactive browser session has no DAG and reads the process's own
 	// variables.
-	if env.DAG == nil {
-		return fmt.Errorf("%w: the variable %s is unset or empty", llmpkg.ErrNoAPIKey, name)
+	if declared || env.DAG == nil {
+		return fmt.Errorf("%w: %s is unset or empty", llmpkg.ErrNoAPIKey, variable)
 	}
-	declared := slices.ContainsFunc(env.DAG.Secrets, func(secret secretref.Ref) bool { return secret.Name == name })
-	if declared && !env.DAG.SecretScopeOf(env.Step).Allows(name) {
-		return fmt.Errorf("%w: this step does not get the secret %s; add it to the secrets of the step", llmpkg.ErrNoAPIKey, name)
-	}
-	return fmt.Errorf("%w: the variable %s is unset or empty for this step; "+
-		"a variable exported for the Dagu process does not reach a step by itself, so declare it under secrets in the DAG",
-		llmpkg.ErrNoAPIKey, name)
+	return fmt.Errorf("%w: %s is unset or empty for this step; declare it under secrets in the DAG, "+
+		"since exporting it for the Dagu process is not enough", llmpkg.ErrNoAPIKey, variable)
+}
+
+// conventionalName matches a variable name in capitals, with digits only
+// beside an underscore, such as OPENAI_API_KEY.
+var conventionalName = regexp.MustCompile(`^([A-Z]+|[A-Z0-9]*_[A-Z0-9_]*)$`)
+
+// isBareReference reports whether the whole of value is one ${...} or $NAME.
+// Resolution keeps a reference to an unset variable as written.
+func isBareReference(value string) bool {
+	name, ok := strings.CutPrefix(value, "$")
+	return ok && (cmnvalue.ValidEnvName(name) || (strings.HasPrefix(name, "{") && strings.HasSuffix(name, "}")))
+}
+
+// holdsOwnEntry reports whether scope holds name from a source other than the
+// environment of the Dagu process.
+func holdsOwnEntry(scope *cmnvalue.EnvScope, name string) bool {
+	entry, ok := scope.GetEntry(name)
+	return ok && entry.Source != cmnvalue.EnvSourceOS
 }
 
 // ResolveModels evaluates variable substitution in the provider and model name of

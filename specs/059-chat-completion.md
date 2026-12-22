@@ -43,8 +43,8 @@ single model does not activate fallback.
 
 The key of a model is in the variable that `api_key_name` names, or else in
 the default variable of the provider, read from the step's environment. A
-variable has no key when it is unset or empty, or when it holds a `${NAME}`
-reference that nothing resolved. Dagu never sends such a reference as a key,
+variable has no key when it is unset or empty, or when its whole value is a
+reference, `${NAME}` or `$NAME`, that nothing resolved. Dagu never sends such a reference as a key,
 and never takes the key from the environment of the Dagu process in its
 place. A model whose variable has no key fails before any request, and the
 next `with.model` entry is tried.
@@ -214,11 +214,17 @@ With `output_schema`, `dagu validate` also rejects a schema without
 A model whose variable has no key fails with `no API key provided`. The error
 names the variable and says to declare it under `secrets` in the DAG, or, when
 the step does not get a declared secret ([Spec 103](103-step-secrets.md)), to
-add it to the secrets of the step. When a server that got a request without a
+add it to the secrets of the step. When `api_key_name` is set and `base_url` is
+on another host than the provider's own, the error also says to remove
+`api_key_name` if the server needs no key. When a server that got a request without a
 key answers 401, the step's error has the same text after the server's
-answer. The error never holds the value of a variable, nor an `api_key_name`
-that is not a variable name, since that can be a key written in the wrong
-place.
+answer.
+
+The error never holds the value of a variable. An `api_key_name` can be a key
+written in the wrong place, also one that is a valid variable name, so the
+error shows the name only when the DAG declares a secret of that name, or when
+it is in capitals, with digits only beside an underscore. For another name it
+says `the variable named by api_key_name`.
 
 When no model gives a usable structured answer, the step fails with an
 error naming the last model and stating that no answer matched

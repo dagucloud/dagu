@@ -44,11 +44,11 @@ func newExecutor(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decision endpoint: %w", err)
 	}
-	key, err := runtime.ResolveAPIKey(ctx, keyName)
-	if err != nil {
+	env := runtime.GetEnv(ctx)
+	key, _ := env.Scope.Get(keyName)
+	if err := runtime.CheckAPIKey(ctx, keyName, key); err != nil {
 		return nil, fmt.Errorf("decision: %w", err)
 	}
-	env := runtime.GetEnv(ctx)
 	secrets := []string{keyName + "=" + key}
 	for name, secret := range env.Scope.AllSecrets() {
 		secrets = append(secrets, name+"="+secret)

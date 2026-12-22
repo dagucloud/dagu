@@ -160,6 +160,11 @@ func TestLLMProviderMissingKey(t *testing.T) {
 		Steps:   []ir.Step{unlisted.Step, {Name: "push", Secrets: []string{"GATEWAY_KEY"}}},
 	}
 
+	// The secret reaches the step, but its value is empty.
+	emptySecret := envOf("")
+	emptySecret.DAG = &ir.DAG{Secrets: []secretref.Ref{{Name: "GATEWAY_KEY", Ref: "gateway-key"}}}
+	hexKey := "d41d8cd98f00b204e9800998ecf8427e"
+
 	for name, tc := range map[string]struct {
 		provider string
 		keyName  string
@@ -177,16 +182,22 @@ func TestLLMProviderMissingKey(t *testing.T) {
 		"Empty":      {"openai", "GATEWAY_KEY", envOf(""), "the variable GATEWAY_KEY is unset or empty"},
 		// env: GATEWAY_KEY: ${GATEWAY_KEY} keeps the reference when the
 		// Dagu process has no such variable.
-		"Unresolved": {"openai", "GATEWAY_KEY", envOf("${GATEWAY_KEY}"), "the variable GATEWAY_KEY is unset or empty"},
-		"InDAG":      {"openai", "GATEWAY_KEY", inDAG, "declare it under secrets in the DAG"},
-		"Unlisted":   {"openai", "GATEWAY_KEY", unlisted, "this step does not get the secret GATEWAY_KEY"},
-		"KeyAsName":  {"openai", "sk-pasted-key", unset, "api_key_name must be the name of an environment variable"},
+		"Unresolved":    {"openai", "GATEWAY_KEY", envOf("${GATEWAY_KEY}"), "the variable GATEWAY_KEY is unset or empty"},
+		"BareReference": {"openai", "GATEWAY_KEY", envOf("$GATEWAY_KEY"), "the variable GATEWAY_KEY is unset or empty"},
+		"InDAG":         {"openai", "GATEWAY_KEY", inDAG, "declare it under secrets in the DAG"},
+		"EmptySecret":   {"openai", "GATEWAY_KEY", emptySecret, "the variable GATEWAY_KEY is unset or empty; if the server"},
+		"KeylessHint":   {"openai", "GATEWAY_KEY", unset, "if the server needs no key, remove api_key_name"},
+		"Unlisted":      {"openai", "GATEWAY_KEY", unlisted, "this step does not get the secret GATEWAY_KEY"},
+		"KeyAsName":     {"openai", "sk-pasted-key", unset, "api_key_name must be the name of an environment variable"},
+		// This key is a valid variable name.
+		"HexKeyAsName": {"openai", hexKey, inDAG, "the variable named by api_key_name is unset or empty"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			requests, err := askWithoutKey(t, &ir.LLMConfig{Provider: tc.provider, APIKeyName: tc.keyName}, tc.env)
 			require.ErrorIs(t, err, llmpkg.ErrNoAPIKey)
 			require.ErrorContains(t, err, tc.want)
 			assert.NotContains(t, err.Error(), "sk-")
+			assert.NotContains(t, err.Error(), hexKey)
 			assert.Empty(t, requests)
 		})
 	}
