@@ -200,7 +200,7 @@ steps:
         input: /data/file.csv
 ```
 
-Pass the values a child needs in `with.params`. A child without a `worker_selector` runs in the parent's process and also sees the parent run's env, secrets included. A child on a worker gets only its params and what the step's `pass_env` passes.
+Pass the values a child needs in `with.params`. With `default_execution_mode: local`, the default, a child without a `worker_selector` runs in the parent's process and also sees the parent run's env, secrets included. A child on a worker gets only its params and what the step's `pass_env` passes.
 
 ## Approval Gates
 
