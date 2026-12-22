@@ -613,8 +613,8 @@ func readLinesRange(filePath string, offset, limit int, totalLines int, decoder 
 	}
 
 	// totalLines may be an underestimate, so look for a line after a full
-	// page. One that cannot be read is still there.
-	if lineNum >= offset && len(lines) == limit && (scanner.Scan() || scanner.Err() != nil) {
+	// page. One that is too long to read is still there.
+	if lineNum >= offset && len(lines) == limit && (scanner.Scan() || errors.Is(scanner.Err(), bufio.ErrTooLong)) {
 		return &LogResult{
 			Lines:      lines,
 			LineCount:  len(lines),

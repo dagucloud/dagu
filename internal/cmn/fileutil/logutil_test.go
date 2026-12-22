@@ -4,6 +4,8 @@
 package fileutil
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +17,7 @@ import (
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/japanese"
 	"golang.org/x/text/encoding/unicode"
+	"golang.org/x/text/transform"
 )
 
 func TestReadLogLines(t *testing.T) {
@@ -697,6 +700,33 @@ func TestReadLogLinesRangeBeforeTooLongLine(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"a", "b"}, result.Lines)
 	require.True(t, result.HasMore)
+}
+
+// failingTransformer copies its input up to a '!' and fails there.
+type failingTransformer struct {
+	transform.NopResetter
+	err error
+}
+
+func (f failingTransformer) Transform(dst, src []byte, _ bool) (int, int, error) {
+	if i := bytes.IndexByte(src, '!'); i >= 0 {
+		n := copy(dst, src[:i])
+		return n, n, f.err
+	}
+	n := copy(dst, src)
+	return n, n, nil
+}
+
+// A read error after a full page does not show that another line exists.
+func TestReadLinesRangeReadErrorAfterPage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "broken.log")
+	require.NoError(t, os.WriteFile(path, []byte("a\nb\n!"), 0o600))
+	wantErr := errors.New("read failed")
+	decoder := lineDecoder{stream: &encoding.Decoder{Transformer: failingTransformer{err: wantErr}}}
+
+	_, err := readLinesRange(path, 1, 2, 3, decoder)
+
+	require.ErrorIs(t, err, wantErr)
 }
 
 func TestReadLogLinesTailLineEndings(t *testing.T) {
