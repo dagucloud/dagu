@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -148,4 +149,25 @@ func TestGetOrCreateServerID(t *testing.T) {
 		}
 		assert.Equal(t, os.FileMode(0600), info.Mode().Perm())
 	})
+}
+
+// Processes that share a new data directory and create its server ID at once
+// agree on one ID.
+func TestGetOrCreateServerIDConcurrent(t *testing.T) {
+	t.Parallel()
+	for range 50 {
+		dir := t.TempDir()
+		ids := make([]string, 8)
+		var wg sync.WaitGroup
+		for i := range ids {
+			wg.Go(func() { ids[i], _ = GetOrCreateServerID(dir) })
+		}
+		wg.Wait()
+
+		stored, err := GetOrCreateServerID(dir)
+		require.NoError(t, err)
+		for _, id := range ids {
+			require.Equal(t, stored, id)
+		}
+	}
 }
