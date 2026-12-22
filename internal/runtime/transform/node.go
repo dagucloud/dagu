@@ -71,6 +71,8 @@ func ToNodeWithStep(n *ir.Node, step ir.Step) *runtime.Node {
 		Status:                 n.Status,
 		ExecutionID:            n.ExecutionID,
 		ExecutionAttemptID:     n.ExecutionAttemptID,
+		ExecutionRetryLimit:    n.Step.RetryPolicy.Limit,
+		UpstreamBlock:          n.UpstreamBlock,
 		StaleInputs:            n.StaleInputs,
 		ContinueDecision:       n.ContinueDecision,
 		Stdout:                 n.Stdout,
@@ -129,16 +131,13 @@ func ToNodeWithStep(n *ir.Node, step ir.Step) *runtime.Node {
 	})
 }
 
-func upstreamBlock(err error) string {
-	switch err {
-	case runtime.ErrUpstreamFailed, runtime.ErrUpstreamAborted, runtime.ErrUpstreamSkipped:
-		return err.Error()
-	}
-	return ""
-}
-
 // newNode converts a single runtime NodeData to a persistence Node
 func newNode(node runtime.NodeData) *ir.Node {
+	// Retry rebinds declarations even for commands it does not run.
+	// The recorded execution owns its evaluated limit, including zero.
+	if node.State.ExecutionID != "" {
+		node.Step.RetryPolicy.Limit = node.State.ExecutionRetryLimit
+	}
 	children := make([]ir.SubDAGRun, len(node.State.SubRuns))
 	for i, child := range node.State.SubRuns {
 		children[i] = ir.SubDAGRun(child)
@@ -167,7 +166,7 @@ func newNode(node runtime.NodeData) *ir.Node {
 		ExecutionAttemptID:     node.State.ExecutionAttemptID,
 		StaleInputs:            node.State.StaleInputs,
 		ContinueDecision:       node.State.ContinueDecision,
-		UpstreamBlock:          upstreamBlock(node.State.Error),
+		UpstreamBlock:          node.State.BlockReason(),
 		RetryCount:             node.State.RetryCount,
 		DoneCount:              node.State.DoneCount,
 		Repeated:               node.State.Repeated,

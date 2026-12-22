@@ -17,6 +17,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestRetryBlockProvenance(t *testing.T) {
+	for _, cause := range []error{runtime.ErrUpstreamFailed, runtime.ErrUpstreamSkipped, runtime.ErrUpstreamAborted} {
+		status := ir.NodeAborted
+		if cause == runtime.ErrUpstreamSkipped {
+			status = ir.NodeSkipped
+		}
+		for _, block := range []string{"", cause.Error()} {
+			st := ir.DAGRunStatus{}
+			n := transform.ToNode(&ir.Node{Status: status, Error: cause.Error(), UpstreamBlock: block})
+			require.NotErrorIs(t, n.Error(), cause)
+			transform.WithNodes([]runtime.NodeData{n.NodeData()})(&st)
+			require.Equal(t, block, st.Nodes[0].UpstreamBlock)
+			n.ResetError()
+			transform.WithNodes([]runtime.NodeData{n.NodeData()})(&st)
+			require.Empty(t, st.Nodes[0].UpstreamBlock)
+		}
+	}
+}
+
 func TestNodeFieldsRoundTrip(t *testing.T) {
 	outputVars := &collections.SyncMap{}
 	outputVars.Store("KEY", "KEY=value")

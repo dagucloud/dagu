@@ -2839,6 +2839,122 @@ func TestRejectSubDAGRunStepHandlesTopLevelDagEnqueueRun(t *testing.T) {
 	require.Equal(t, reason, status.Nodes[0].RejectionReason)
 }
 
+// Use the CLI for the source and ordinary Retry so both owners have released
+// the run before Clear reads the persisted attempt through the API.
+func TestClearAfterOrdinaryRetry(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell")
+	}
+	t.Parallel()
+	server := test.SetupServer(t)
+	read := func(t *testing.T, dag test.DAG) *ir.DAGRunStatus {
+		t.Helper()
+		att, err := server.DAGRunRepository.FindAttempt(server.Context, ir.NewDAGRunRef(dag.Name, "run"))
+		require.NoError(t, err)
+		st, err := att.ReadStatusUncached(server.Context)
+		require.NoError(t, err)
+		return st
+	}
+	clearA := func(t *testing.T, st *ir.DAGRunStatus, downstream bool, recheck ...string) *ir.DAGRunStatus {
+		t.Helper()
+		path := fmt.Sprintf("/api/v1/dag-runs/%s/run/attempts/%s/clear", st.DAGRun().Name, st.AttemptID)
+		req := api.ClearStepJSONRequestBody{StepName: "a", ExecutionId: st.Nodes[0].ExecutionID, IncludeDownstream: downstream}
+		var preview, accepted api.ClearScope
+		server.Client().Post(path, req).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &preview)
+		require.Equal(t, []string{"a"}, preview.Clear)
+		require.ElementsMatch(t, recheck, preview.Recheck)
+		require.NotEmpty(t, preview.Confirmation)
+		req.Confirmation = &preview.Confirmation
+		server.Client().Post(path, req).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &accepted)
+		require.NotNil(t, accepted.AttemptId)
+		return waitForStoredDAGRunStatus(t, server, st.DAGRun().Name, "run", 10*time.Second, func(got *ir.DAGRunStatus) bool {
+			return got.AttemptID == *accepted.AttemptId && got.Status.IsTerminal()
+		})
+	}
+
+	for _, downstream := range []bool{false, true} {
+		t.Run(fmt.Sprintf("blocked/downstream=%t", downstream), func(t *testing.T) {
+			dag := server.DAG(t, fmt.Sprintf(`name: blocked-%t
+type: graph
+steps:
+  - name: a
+    run: |
+      if [ ! -f "%[2]s" ]; then touch "%[2]s"; exit 1; fi
+  - name: b
+    depends: [a]
+    run: echo reopened
+`, downstream, filepath.Join(t.TempDir(), "first")))
+			out, err := test.RunBuiltCLICommand(t, server.Helper, nil, "start", "--run-id=run", dag.Location)
+			require.Error(t, err, string(out))
+			first := read(t, dag)
+			require.Equal(t, ir.Failed, first.Status)
+			require.NotEmpty(t, first.Nodes[1].UpstreamBlock)
+			test.RunBuiltCLI(t, server.Helper, nil, "retry", "--run-id=run", "--step=a", dag.Location)
+			retried := read(t, dag)
+			require.Equal(t, ir.Succeeded, retried.Status)
+			require.NotEqual(t, first.Nodes[0].ExecutionID, retried.Nodes[0].ExecutionID)
+			require.Equal(t, ir.NodeAborted, retried.Nodes[1].Status)
+			require.Equal(t, first.Nodes[1].UpstreamBlock, retried.Nodes[1].UpstreamBlock)
+			require.Empty(t, retried.Nodes[1].ExecutionID)
+			got := clearA(t, retried, downstream, "b")
+			require.Equal(t, ir.Succeeded, got.Status)
+			require.Equal(t, ir.NodeSucceeded, got.Nodes[1].Status)
+			require.NotEmpty(t, got.Nodes[1].ExecutionID)
+			require.Empty(t, got.Nodes[1].UpstreamBlock)
+		})
+	}
+
+	for _, tc := range []struct {
+		limit, used, calls int
+		want               ir.Status
+	}{
+		{0, 0, 1, ir.Failed},
+		{2, 0, 2, ir.Succeeded},
+		{2, 1, 2, ir.Succeeded},
+		{2, 2, 1, ir.Failed},
+	} {
+		t.Run(fmt.Sprintf("limit=%d/used=%d", tc.limit, tc.used), func(t *testing.T) {
+			counter := filepath.Join(t.TempDir(), "calls")
+			dag := server.DAG(t, fmt.Sprintf(`name: budget-%d-%d
+type: graph
+env:
+  RETRY_LIMIT: "%[1]d"
+steps:
+  - name: a
+    retry_policy:
+      limit: ${RETRY_LIMIT}
+      interval_sec: 0
+    run: |
+      echo call >> "%[3]s"
+      count=$(wc -l < "%[3]s")
+      if [ "$count" -le %[2]d ] || [ "$count" -eq %[4]d ]; then exit 1; fi
+  - name: x
+    run: echo unrelated
+`, tc.limit, tc.used, counter, tc.used+2))
+			test.RunBuiltCLI(t, server.Helper, nil, "start", "--run-id=run", dag.Location)
+			first := read(t, dag)
+			require.Equal(t, tc.used, first.Nodes[0].RetryCount)
+			require.Equal(t, tc.limit, first.Nodes[0].Step.RetryPolicy.Limit)
+			require.NotEmpty(t, first.Nodes[0].Step.RetryPolicy.LimitStr)
+			test.RunBuiltCLI(t, server.Helper, nil, "retry", "--run-id=run", "--step=x", dag.Location)
+			retried := read(t, dag)
+			require.NotEqual(t, first.Nodes[1].ExecutionID, retried.Nodes[1].ExecutionID)
+			require.Equal(t, first.Nodes[0].ExecutionID, retried.Nodes[0].ExecutionID)
+			require.Equal(t, first.AttemptID, retried.Nodes[0].ExecutionAttemptID)
+			require.Equal(t, tc.limit, retried.Nodes[0].Step.RetryPolicy.Limit)
+			require.Equal(t, tc.used, retried.Nodes[0].RetryCount)
+			got := clearA(t, retried, false)
+			require.Equal(t, tc.want, got.Status, got.Error)
+			require.Equal(t, tc.used+tc.calls-1, got.Nodes[0].RetryCount)
+			require.Equal(t, tc.limit, got.Nodes[0].Step.RetryPolicy.Limit)
+			require.NotEqual(t, retried.Nodes[0].ExecutionID, got.Nodes[0].ExecutionID)
+			data, err := os.ReadFile(counter)
+			require.NoError(t, err)
+			require.Equal(t, tc.calls, strings.Count(string(data), "call\n")-(tc.used+1))
+		})
+	}
+}
+
 func TestRetryDAGRunStartsLocalRetrySubprocess(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t)

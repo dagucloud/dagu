@@ -36,10 +36,14 @@ type NodeData struct {
 }
 
 type NodeState struct {
-	ExecutionID        string
-	ExecutionAttemptID string
-	StaleInputs        bool
-	ContinueDecision   *bool
+	ExecutionID         string
+	ExecutionAttemptID  string
+	ExecutionRetryLimit int
+	// Keep the recorded cause separate from Error: ordinary Retry only
+	// counts upstream errors raised by the current attempt.
+	UpstreamBlock    string
+	StaleInputs      bool
+	ContinueDecision *bool
 	// Status represents the state of the node.
 	Status ir.NodeStatus
 	// Stdout is the log file path from the node.
@@ -234,6 +238,22 @@ type SubDAGRun struct {
 	DAGName string
 }
 
+// BlockReason returns only a scheduler-reported dependency block.
+func (s *NodeState) BlockReason() string {
+	if s.Status != ir.NodeAborted && s.Status != ir.NodeSkipped {
+		return ""
+	}
+	switch s.Error {
+	case ErrUpstreamFailed, ErrUpstreamAborted, ErrUpstreamSkipped:
+		return s.Error.Error()
+	}
+	switch s.UpstreamBlock {
+	case ErrUpstreamFailed.Error(), ErrUpstreamAborted.Error(), ErrUpstreamSkipped.Error():
+		return s.UpstreamBlock
+	}
+	return ""
+}
+
 func newSafeData(data NodeData) Data {
 	return Data{inner: data}
 }
@@ -243,6 +263,7 @@ func (d *Data) ResetError() {
 	defer d.mu.Unlock()
 
 	d.inner.State.Error = nil
+	d.inner.State.UpstreamBlock = ""
 	d.inner.State.Unsettled = false
 	d.inner.State.ExitCode = 0
 }
@@ -684,6 +705,7 @@ func (d *Data) SetError(err error) {
 	defer d.mu.Unlock()
 
 	d.inner.State.Error = err
+	d.inner.State.UpstreamBlock = ""
 	if err == nil {
 		d.inner.State.Unsettled = false
 	} else if executor.IsUnsettled(err) {
@@ -989,6 +1011,7 @@ func (d *Data) MarkError(err error) {
 	defer d.mu.Unlock()
 
 	d.inner.State.Error = err
+	d.inner.State.UpstreamBlock = ""
 	if err == nil {
 		d.inner.State.Unsettled = false
 	} else if executor.IsUnsettled(err) {

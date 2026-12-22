@@ -24,7 +24,7 @@ func recordedCommand(t *testing.T, dir, name string, depends ...string) *Node {
 	require.NoError(t, execution.History{}.Save(dir, execution.Record{ID: id, Step: name, Stdout: log, Stderr: log}))
 	step := ir.Step{Name: name, Depends: depends}
 	step.RetryPolicy.Limit = 2
-	return NewNode(step, NodeState{Status: ir.NodeSucceeded, ExecutionID: id, ExecutionAttemptID: "source", Stdout: path, Stderr: path, RetryCount: 2})
+	return NewNode(step, NodeState{Status: ir.NodeSucceeded, ExecutionID: id, ExecutionAttemptID: "source", ExecutionRetryLimit: step.RetryPolicy.Limit, Stdout: path, Stderr: path, RetryCount: 2})
 }
 
 func TestClearScope(t *testing.T) {

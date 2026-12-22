@@ -76,7 +76,6 @@ func newClearGraph(nodes []*Node, dir string) *clearGraph {
 			g.declared[n] = s
 			n.historyDir = dir
 			if n.State().ExecutionID != "" {
-				n.retryPolicy.Limit = s.RetryPolicy.Limit
 				g.finished[n] = true
 			}
 		}
@@ -89,6 +88,7 @@ func (n *Node) beginExecution(attemptID string) func(context.Context, error) {
 	n.Data.mu.Lock()
 	n.inner.State.ExecutionID = id
 	n.inner.State.ExecutionAttemptID = attemptID
+	n.inner.State.ExecutionRetryLimit = n.retryPolicy.Limit
 	n.Data.mu.Unlock()
 	started := time.Now()
 	return func(ctx context.Context, err error) {
@@ -136,7 +136,7 @@ func (g *clearGraph) scope(p *Plan, in ClearInput) clearSelection {
 			return rejected
 		}
 		name := n.Name()
-		_, _ = fmt.Fprintf(h, "%q %d %q %q %d %v %t\n", name, s.Status, s.ExecutionID, s.ExecutionAttemptID, s.RetryCount, s.Error, s.StaleInputs)
+		_, _ = fmt.Fprintf(h, "%q %d %q %q %d %d %v %t\n", name, s.Status, s.ExecutionID, s.ExecutionAttemptID, s.RetryCount, s.ExecutionRetryLimit, s.Error, s.StaleInputs)
 		switch s.Status {
 		case ir.NodeSucceeded, ir.NodeFailed:
 			if !g.finished[n] || s.ExecutionID == "" || n.historyFailed {
@@ -150,7 +150,7 @@ func (g *clearGraph) scope(p *Plan, in ClearInput) clearSelection {
 			}
 			selection.Clear = append(selection.Clear, name)
 		case ir.NodeAborted, ir.NodeSkipped, ir.NodeNotStarted:
-			if n == target || s.ExecutionID != "" || (s.Status != ir.NodeNotStarted && s.Error != ErrUpstreamFailed && s.Error != ErrUpstreamSkipped && s.Error != ErrUpstreamAborted) {
+			if n == target || s.ExecutionID != "" || (s.Status != ir.NodeNotStarted && s.BlockReason() == "") {
 				return rejected
 			}
 			selection.Recheck = append(selection.Recheck, name)
@@ -307,7 +307,7 @@ func (n *Node) resetForClear(step ir.Step) {
 	old := n.State()
 	if old.ExecutionID != "" {
 		n.generation = old.ExecutionID
-		step.RetryPolicy.Limit = n.retryPolicy.Limit
+		step.RetryPolicy.Limit = old.ExecutionRetryLimit
 		step.RetryPolicy.LimitStr = ""
 	}
 	n.clearStateForRetry(step)
