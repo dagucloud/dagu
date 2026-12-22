@@ -97,6 +97,7 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 	srv, err := NewServer(ServerConfig{Context: ctx, Config: cfg}, WithListener(listener),
 		WithLicenseManager(license.NewTestManager(license.FeatureSSO, license.FeatureRBAC)))
 	require.NoError(t, err)
+	parseSharedSpec(t, srv)
 	serveDone := make(chan error, 1)
 	go func() {
 		serveDone <- srv.Serve(ctx)
