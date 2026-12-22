@@ -66,6 +66,7 @@ type AzureIdentity struct {
 
 // VaultIdentity is a role of a Vault JWT auth method.
 type VaultIdentity struct {
+	// Address is the server's HTTPS URL.
 	Address string `json:"address"`
 	Role    string `json:"role"`
 	// Mount is the path of the auth method. Empty means
@@ -111,15 +112,23 @@ const (
 	gcpIdentityAudiencePrefix = "https://iam.googleapis.com/"
 )
 
+// tenantSegment and mountSegment are patterns of one segment of a URL path.
+// Not every character is a dot, so no segment is ".." and leads to another
+// path.
+const (
+	tenantSegment = `[A-Za-z0-9.-]*[A-Za-z0-9-][A-Za-z0-9.-]*`
+	mountSegment  = `[A-Za-z0-9._-]*[A-Za-z0-9_-][A-Za-z0-9._-]*`
+)
+
 var (
 	awsRoleARNPattern        = regexp.MustCompile(`^arn:aws[a-z0-9-]*:iam::[0-9]{12}:role/[!-~]+$`)
 	awsRegionPattern         = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)+$`)
 	gcpPoolProviderPattern   = regexp.MustCompile(`^projects/[0-9]+/locations/global/workloadIdentityPools/[a-z0-9-]+/providers/[a-z0-9-]+$`)
 	gcpServiceAccountPattern = regexp.MustCompile(`^[a-z0-9.-]+@[a-z0-9.-]+\.gserviceaccount\.com$`)
 	gcpProjectPattern        = regexp.MustCompile(`^([a-z0-9.-]+:)?[a-z0-9-]+$`)
-	azureTenantPattern       = regexp.MustCompile(`^[A-Za-z0-9.-]+$`)
+	azureTenantPattern       = regexp.MustCompile(`^` + tenantSegment + `$`)
 	azureClientPattern       = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
-	vaultMountPattern        = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`)
+	vaultMountPattern        = regexp.MustCompile(`^` + mountSegment + `(/` + mountSegment + `)*$`)
 )
 
 // IdentityProviders returns the providers of workload identities, in the
@@ -245,13 +254,13 @@ func (t IdentityTarget) settings() []identitySetting {
 		return []identitySetting{
 			{"tenant_id", t.Azure.TenantID, true, matches(azureTenantPattern, "the ID or a domain name of a tenant")},
 			{"client_id", t.Azure.ClientID, true, matches(azureClientPattern, "the ID of an application or managed identity, a UUID")},
-			{"authority_host", t.Azure.AuthorityHost, false, checkBaseURL("https")},
+			{"authority_host", t.Azure.AuthorityHost, false, checkBaseURL},
 			audience,
 		}
 	case IdentityProviderVault:
 		audience.required = true
 		return []identitySetting{
-			{"address", t.Vault.Address, true, checkBaseURL("https", "http")},
+			{"address", t.Vault.Address, true, checkBaseURL},
 			{"role", t.Vault.Role, true, nil},
 			{"mount", t.Vault.Mount, false, matches(vaultMountPattern, "the path of a JWT auth method, such as jwt")},
 			{"vault_namespace", t.Vault.Namespace, false, nil},
@@ -294,18 +303,17 @@ func matches(pattern *regexp.Regexp, want string) func(string) error {
 	}
 }
 
-// checkBaseURL returns a check that a value is a URL of one of schemes that
-// other paths can be appended to. A URL with a user name is refused without
-// showing it, since a target is shown to everyone who can read the DAG.
-func checkBaseURL(schemes ...string) func(string) error {
-	return func(value string) error {
-		u, err := url.Parse(value)
-		if err == nil && u.User != nil {
-			return errors.New("must not hold a user name or password")
-		}
-		if err != nil || !slices.Contains(schemes, u.Scheme) || u.Hostname() == "" || strings.ContainsAny(value, "?#") {
-			return fmt.Errorf("must be an absolute %s URL without a query or fragment", strings.Join(schemes, " or "))
-		}
-		return nil
+// checkBaseURL reports whether value is an HTTPS URL that other paths can be
+// appended to. The requests to it carry tokens, so plain HTTP is refused, also
+// to a loopback address. A URL with a user name is refused without showing
+// it, since a target is shown to everyone who can read the DAG.
+func checkBaseURL(value string) error {
+	u, err := url.Parse(value)
+	if err == nil && u.User != nil {
+		return errors.New("must not hold a user name or password")
 	}
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || strings.ContainsAny(value, "?#") {
+		return errors.New("must be an absolute https URL without a query or fragment")
+	}
+	return nil
 }
