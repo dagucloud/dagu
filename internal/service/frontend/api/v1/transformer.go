@@ -685,6 +685,7 @@ func toNode(node *ir.Node) api.Node {
 		FinishedAt:             node.FinishedAt,
 		Stdout:                 node.Stdout,
 		Stderr:                 node.Stderr,
+		ExecutionId:            ptrOf(node.ExecutionID),
 		RetryCount:             node.RetryCount,
 		StartedAt:              node.StartedAt,
 		Status:                 api.NodeStatus(node.Status),

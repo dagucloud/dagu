@@ -68,6 +68,7 @@ import NodeStatusChip from '../common/NodeStatusChip';
 import { useOpenSubRun } from '../common/SubRunStackModal';
 import { InlineLogViewer } from '../common/InlineLogViewer';
 import { StepRetryDialog } from '../common/StepRetryDialog';
+import { StepExecutions } from '../common/StepExecutions';
 import { canChangeStepStatus, canRetryStep } from '../../lib/stepStatusGate';
 import StatusUpdateModal from '../dag-execution/StatusUpdateModal';
 import HarnessStepSummary from './HarnessStepSummary';
@@ -567,6 +568,14 @@ function NodeStatusTableRow({
   const currentStream: components['schemas']['Stream'] =
     activeLogTab === 'stderr' && hasStderr ? Stream.stderr : Stream.stdout;
 
+  const executions = (
+    <StepExecutions
+      run={dagRun}
+      node={node}
+      canRun={showStepActions}
+      refresh={dagContext.refresh}
+    />
+  );
   const retryDialog = (
     <StepRetryDialog
       open={showDialog}
@@ -878,6 +887,7 @@ function NodeStatusTableRow({
               </I18nProps>
               <BuildDecisionBadge build={node.build} remoteNode={remoteNode} />
               <RetryCountBadge count={node.retryCount} />
+              {executions}
             </div>
           </TableCell>
 
@@ -1243,6 +1253,7 @@ function NodeStatusTableRow({
             </div>
           )}
           <RetryCountBadge count={node.retryCount} />
+          {executions}
           <ManualActionDetails node={node} />
         </div>
       </div>

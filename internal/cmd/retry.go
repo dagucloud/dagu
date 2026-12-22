@@ -184,6 +184,17 @@ func runRetry(ctx *Context, args []string) error {
 		}
 		return fmt.Errorf("failed to read status: status data is nil")
 	}
+	clearID := ctx.launch.clearAttempt
+	if source := ctx.launch.retrySource; source != "" && source != attempt.ID() {
+		return queue.ErrRetryStaleLatest
+	}
+	if clearID != "" {
+		if workerID != "local" || queueDispatchRetry || !rootRun.Zero() || !status.Parent.Zero() || status.Status != ir.NotStarted || status.PID != 0 || status.AttemptID != clearID || attempt.ID() != clearID || status.ClearSource == "" {
+			return queue.ErrRetryStaleLatest
+		}
+	} else if status.ClearSource != "" && (status.Status == ir.NotStarted || status.Status == ir.Running) {
+		return queue.ErrRetryStaleLatest
+	}
 	if err := queue.CheckRetryable(status); err != nil {
 		return err
 	}
@@ -261,7 +272,7 @@ func runRetry(ctx *Context, args []string) error {
 	// invoked by the queue processor to run the item—execute directly.
 	// Step retry is not supported via queue (queue processor does not pass step name).
 	queueConfig := ctx.Config.FindQueueConfig(dag.ProcGroup())
-	if stepName == "" && queueConfig != nil && status.Status != ir.Queued {
+	if clearID == "" && stepName == "" && queueConfig != nil && status.Status != ir.Queued {
 		return enqueueRetry(ctx, dag, status, triggerActor)
 	}
 
@@ -296,6 +307,9 @@ func runRetry(ctx *Context, args []string) error {
 			return err
 		}
 		if placement.dispatched() {
+			if clearID != "" {
+				return queue.ErrRetryStaleLatest
+			}
 			run.boundWorker = placement.worker
 			run.retried = status
 			run.retriedSubRun = targetStatus
@@ -312,6 +326,30 @@ func runRetry(ctx *Context, args []string) error {
 			dagRunID,
 			run,
 			func(execCtx context.Context) (dagrun.Attempt, error) {
+				if clearID != "" {
+					attempts, err := ctx.Persistence.DAGRunRepository.ListAttempts(execCtx, ref)
+					if err != nil {
+						return nil, err
+					}
+					if len(attempts) == 0 || attempts[0].ID() != clearID {
+						return nil, queue.ErrRetryStaleLatest
+					}
+					now, err := attempt.ReadStatusUncached(execCtx)
+					if err != nil {
+						return nil, err
+					}
+					if now.Status != ir.NotStarted || now.PID != 0 || now.AttemptID != clearID || now.ClearSource != status.ClearSource {
+						return nil, queue.ErrRetryStaleLatest
+					}
+					alive, err := ctx.Persistence.ProcRepository.IsRunAlive(execCtx, dag.ProcGroup(), ref)
+					if err != nil {
+						return nil, err
+					}
+					if alive {
+						return nil, queue.ErrRetryStaleLatest
+					}
+					return attempt, nil
+				}
 				if queueDispatchRetry {
 					queuedAttempt, queuedStatus, err := queueDispatchRetryTarget(execCtx, ctx.Persistence.DAGRunRepository, ref, rootRun, attempt.ID())
 					if err != nil {
@@ -324,6 +362,8 @@ func runRetry(ctx *Context, args []string) error {
 				opts := persis.DAGRunCreateAttemptOptions{Retry: true}
 				if !rootRun.Zero() && rootRun.ID != dagRunID {
 					opts.RootDAGRun = rootRun
+				} else {
+					opts.Source = &persis.AttemptSource{ID: attempt.ID(), Status: status.Status}
 				}
 				return ctx.Persistence.DAGRunRepository.CreateAttempt(execCtx, dag, time.Now(), dagRunID, opts)
 			},
@@ -778,6 +818,7 @@ func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts run
 		dr,
 		opts.withTestOptions(agent.Options{
 			RetryTarget:              status,
+			Clear:                    ctx.launch.clearAttempt != "",
 			ParentDAGRun:             status.Parent,
 			ProgressDisplay:          shouldEnableProgress(ctx),
 			ExtraEnvs:                extraEnvs,

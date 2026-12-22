@@ -1760,6 +1760,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dag-runs/{name}/{dagRunId}/attempts/{attemptId}/clear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview or clear a command in a running local attempt */
+        post: operations["clearStep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dag-runs/{name}/{dagRunId}/steps/{stepName}/executions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List command executions or read a page of one execution's log */
+        get: operations["getStepExecutions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dag-runs/{name}/{dagRunId}/retry": {
         parameters: {
             query?: never;
@@ -9544,8 +9578,26 @@ export interface components {
             producerRun?: components["schemas"]["BuildProducer"];
             producerAttemptId?: string;
         };
+        ClearScope: {
+            attemptId?: string;
+            lifecycle?: string[];
+            clear: string[];
+            recheck: string[];
+            keep: string[];
+            confirmation: string;
+        };
+        StepExecution: {
+            attemptId: string;
+            executionId: string;
+            startedAt: string;
+            exitCode: number;
+            merged: boolean;
+            failed: boolean;
+        };
         /** @description Status of an individual step within a DAG-run */
         Node: {
+            /** @description Identity of the current command invocation in this attempt. */
+            executionId?: string;
             step: components["schemas"]["Step"];
             /** @description Path to the standard output log file for this step */
             stdout: string;
@@ -19248,6 +19300,110 @@ export interface operations {
                 };
             };
             /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    clearStep: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the namespace, apart from the namespace's own DAGs and their runs. Read only while namespaces are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while namespaces are off. */
+                library?: components["parameters"]["LibrarySelector"];
+            };
+            header?: never;
+            path: {
+                /** @description name of the DAG */
+                name: components["parameters"]["DAGName"];
+                /** @description ID of the DAG-run or 'latest' to get the most recent DAG-run */
+                dagRunId: components["parameters"]["DAGRunId"];
+                attemptId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    stepName: string;
+                    executionId: string;
+                    includeDownstream: boolean;
+                    /** @description Omit to preview. Submit the returned confirmation to clear exactly that scope. */
+                    confirmation?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Preview or accepted scope */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClearScope"];
+                };
+            };
+            /** @description Clear rejected */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getStepExecutions: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the namespace, apart from the namespace's own DAGs and their runs. Read only while namespaces are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while namespaces are off. */
+                library?: components["parameters"]["LibrarySelector"];
+                attemptId?: string;
+                executionId?: string;
+                stderr?: boolean;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                /** @description name of the DAG */
+                name: components["parameters"]["DAGName"];
+                /** @description ID of the DAG-run or 'latest' to get the most recent DAG-run */
+                dagRunId: components["parameters"]["DAGRunId"];
+                /** @description name of the step */
+                stepName: components["parameters"]["StepName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Execution list or log page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        executions?: components["schemas"]["StepExecution"][];
+                        content?: string;
+                        /** Format: int64 */
+                        nextOffset?: number;
+                    };
+                };
+            };
+            /** @description Execution unavailable */
             default: {
                 headers: {
                     [name: string]: unknown;

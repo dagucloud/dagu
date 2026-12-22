@@ -3,7 +3,7 @@
 
 //go:build !windows
 
-package desktop
+package fileutil
 
 import (
 	"fmt"
@@ -12,15 +12,15 @@ import (
 	"syscall"
 )
 
-// checkPrivate fails unless dir is a folder, not a link to one, that the
+// CheckPrivate fails unless dir is a folder, not a link to one, that the
 // user owns and that group and others have no permission on.
-func checkPrivate(dir string) error {
+func CheckPrivate(dir string) error {
 	return checkOwnedFolder(dir, 0o077)
 }
 
-// checkOnlyOwnerWrites fails unless dir is a folder, not a link to one, that
+// CheckOnlyOwnerWrites fails unless dir is a folder, not a link to one, that
 // the user owns and that group and others cannot write.
-func checkOnlyOwnerWrites(dir string) error {
+func CheckOnlyOwnerWrites(dir string) error {
 	return checkOwnedFolder(dir, 0o022)
 }
 

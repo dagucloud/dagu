@@ -36,6 +36,9 @@ type NodeData struct {
 }
 
 type NodeState struct {
+	ExecutionID        string
+	ExecutionAttemptID string
+	ContinueDecision   *bool
 	// Status represents the state of the node.
 	Status ir.NodeStatus
 	// Stdout is the log file path from the node.

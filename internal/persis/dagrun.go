@@ -95,6 +95,7 @@ type DAGRunStatusPage struct {
 // DAGRunCreateAttemptRequest identifies the run and attempt to create.
 // A zero RootDAGRun creates a root run; a nonzero value creates its child.
 type DAGRunCreateAttemptRequest struct {
+	Source     *AttemptSource
 	DAG        *ir.DAG
 	RootDAGRun ir.DAGRunRef
 	Timestamp  time.Time
@@ -312,8 +313,18 @@ type DAGRunRemovalEnqueuer interface {
 	EnqueueDAGRunRemoval(ctx context.Context, root ir.DAGRunRef, resources []ir.AgentSessionResource) error
 }
 
+// AttemptSource binds a replacement to the newest visible attempt, including
+// one that has not yet published its first status. Prepare runs under the
+// storage lock and may supply a first status to publish before unlocking.
+type AttemptSource struct {
+	ID      string
+	Status  ir.Status
+	Prepare func(dagrun.Attempt, *ir.DAGRunStatus) (*ir.DAGRunStatus, error)
+}
+
 // DAGRunCreateAttemptOptions configures creation of a run attempt.
 type DAGRunCreateAttemptOptions struct {
+	Source *AttemptSource
 	// RootDAGRun identifies the root when creating a child attempt.
 	RootDAGRun ir.DAGRunRef
 	// Retry indicates that the attempt retries an existing DAG run.

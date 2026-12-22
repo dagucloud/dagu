@@ -91,6 +91,7 @@ func (r *DAGRunRepository) CreateAttempt(
 		return nil, err
 	}
 	attempt, err := store.CreateAttempt(ctx, DAGRunCreateAttemptRequest{
+		Source:     options.Source,
 		DAG:        dag,
 		RootDAGRun: options.RootDAGRun,
 		Timestamp:  timestamp,

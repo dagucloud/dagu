@@ -23,6 +23,8 @@ type launchEnv struct {
 	// queueDispatchRetry is set when a retry consumes a run that is
 	// already queued.
 	queueDispatchRetry bool
+	clearAttempt       string
+	retrySource        string
 }
 
 // claimLaunchEnv reads launchEnv and removes its variables from the
@@ -33,6 +35,8 @@ func claimLaunchEnv() launchEnv {
 		runPlaced:          claimEnv(runenv.EnvKeyRunPlaced) != "",
 		definitionID:       claimEnv(runenv.EnvKeyDAGDefinitionID),
 		queueDispatchRetry: claimEnv(runenv.EnvKeyQueueDispatchRetry) != "",
+		clearAttempt:       claimEnv(runenv.EnvKeyClearAttempt),
+		retrySource:        claimEnv(runenv.EnvKeyRetrySource),
 	}
 }
 

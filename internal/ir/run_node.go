@@ -101,6 +101,10 @@ type Node struct {
 	FinishedAt          string            `json:"finishedAt"`
 	Status              NodeStatus        `json:"status"`
 	RetriedAt           string            `json:"retriedAt,omitempty"`
+	ExecutionID         string            `json:"executionId,omitempty"`
+	ExecutionAttemptID  string            `json:"executionAttemptId,omitempty"`
+	UpstreamBlock       string            `json:"upstreamBlock,omitempty"`
+	ContinueDecision    *bool             `json:"continueDecision,omitempty"`
 	RetryCount          int               `json:"retryCount,omitempty"`
 	DoneCount           int               `json:"doneCount,omitempty"`
 	Repeated            bool              `json:"repeated,omitempty"`   // indicates if the node has been repeated

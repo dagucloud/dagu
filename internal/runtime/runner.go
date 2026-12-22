@@ -98,11 +98,15 @@ type Runner struct {
 	dagRunIsRoot         bool
 	checkNodeList        bool
 
-	canceled      int32
-	failed        int32
-	mu            sync.RWMutex
-	lastError     error
-	preconditions []ir.ConditionResult
+	canceled         int32
+	failed           int32
+	mu               sync.RWMutex
+	lastError        error
+	failures         []stepFailure
+	clearRequests    chan clearRequest
+	checkClearStop   func(context.Context) (bool, error)
+	historyDirectory func(context.Context, string) string
+	preconditions    []ir.ConditionResult
 	// preconditionCancel interrupts the running DAG-level precondition check.
 	preconditionCancel context.CancelFunc
 	forceCancel        context.CancelFunc
@@ -138,6 +142,8 @@ func New(cfg *Config) *Runner {
 	return &Runner{
 		logDir:               cfg.LogDir,
 		attemptDir:           cfg.AttemptDir,
+		checkClearStop:       cfg.CheckClearStop,
+		historyDirectory:     cfg.HistoryDirectory,
 		maxActiveRuns:        cfg.MaxActiveSteps,
 		timeout:              cfg.Timeout,
 		delay:                cfg.Delay,
@@ -170,7 +176,11 @@ type Config struct {
 	LogDir string
 	// AttemptDir is the directory of the attempt that the run writes to. A
 	// continuous step stores its samples under it. Empty records no samples.
-	AttemptDir           string
+	AttemptDir string
+	// CheckClearStop enables local command history and checks durable cancellation
+	// before a Clear commits and before each reopened step starts.
+	CheckClearStop       func(context.Context) (bool, error)
+	HistoryDirectory     func(context.Context, string) string
 	MaxActiveSteps       int
 	Timeout              time.Duration
 	Delay                time.Duration
@@ -260,6 +270,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 		r.mu.Lock()
 		r.forceCancel = nil
 		r.stepsDone = nil
+		r.clearRequests = nil
 		r.mu.Unlock()
 	}()
 
@@ -491,13 +502,38 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	readyCh := make(chan *Node, len(nodes))
 	doneCh := make(chan *Node, len(nodes))
 
+	var graph *clearGraph
+	var requests chan clearRequest
+	if r.checkClearStop != nil && r.attemptDir != "" {
+		graph = newClearGraph(nodes, r.attemptDir)
+		if plan.cleared {
+			for _, n := range nodes {
+				if n.Status() == ir.NodeNotStarted {
+					graph.reopened[n] = true
+				} else if n.Status() == ir.NodeFailed {
+					r.recordStepFailure(n, n.Error())
+				}
+			}
+		}
+		requests = make(chan clearRequest)
+		r.mu.Lock()
+		r.clearRequests = requests
+		r.mu.Unlock()
+	}
+	queued := make(map[*Node]bool)
+	enqueue := func(n *Node) {
+		if !queued[n] {
+			queued[n] = true
+			readyCh <- n
+		}
+	}
 	settleBlockedNodes(ctx, plan, nodes)
 
 	// Find initial ready nodes
 	for _, node := range nodes {
 		if node.State().Status == ir.NodeNotStarted && isReady(ctx, plan, node) {
 			logger.Debug(ctx, "Initial node ready", tag.Step(node.Name()))
-			readyCh <- node
+			enqueue(node)
 		}
 	}
 
@@ -542,14 +578,23 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 		select {
 		case node := <-activeReadyCh:
 			logger.Debug(ctx, "Processing ready node", tag.Step(node.Name()))
+			delete(queued, node)
 			// Double check status - must be NotStarted to proceed
 			if node.State().Status != ir.NodeNotStarted {
 				continue
 			}
 
-			// Immediately mark as running to prevent duplicate execution
-			// when multiple parents complete simultaneously
-			node.SetStatus(ir.NodeRunning)
+			if graph != nil && graph.reopened[node] {
+				if !r.dispatchCleared(ctx, plan, node) {
+					continue
+				}
+				delete(graph.reopened, node)
+			} else {
+				node.SetStatus(ir.NodeRunning)
+			}
+			if graph != nil {
+				graph.active[node] = true
+			}
 
 			running++
 			wg.Add(1)
@@ -622,7 +667,32 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 		case node := <-doneCh:
 			logger.Debug(ctx, "Node execution finished", tag.Step(node.Name()))
 			running--
-			r.processCompletedNode(ctx, plan, node, readyCh)
+			if graph != nil {
+				delete(graph.active, node)
+				graph.finished[node] = true
+			}
+			r.processCompletedNode(ctx, plan, node, enqueue)
+
+		case req := <-requests:
+			result := graph.handle(ctx, r, plan, req)
+			if result.Error == "" && req.input.Confirmation != "" {
+				// Withdraw stale readiness, including joins queued by a different parent.
+				for range len(readyCh) {
+					n := <-readyCh
+					if graph.reopened[n] {
+						delete(queued, n)
+					} else {
+						readyCh <- n
+					}
+				}
+				settleBlockedNodes(ctx, plan, nodes)
+				for _, n := range nodes {
+					if graph.reopened[n] && n.Status() == ir.NodeNotStarted && isReady(ctx, plan, n) {
+						enqueue(n)
+					}
+				}
+			}
+			req.reply <- result
 
 		case <-ctxDoneCh:
 			r.recordDeadline(ctx)
@@ -631,6 +701,13 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	}
 
 	wg.Wait()
+	if graph != nil && (r.isCanceled() || ctx.Err() != nil) {
+		for n := range graph.reopened {
+			if n.Status() == ir.NodeNotStarted {
+				n.SetStatus(ir.NodeAborted)
+			}
+		}
+	}
 	// When the deadline and the end of the last node are ready together, the
 	// select above may take the node and end the loop without the deadline.
 	// Only a run the deadline could have stopped records it: one that
@@ -716,7 +793,7 @@ func isUnsettledFailureState(state NodeState) bool {
 		(state.Unsettled || executor.IsUnsettled(state.Error))
 }
 
-func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Node, readyCh chan *Node) {
+func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Node, enqueue func(*Node)) {
 	if r.isCanceled() {
 		return
 	}
@@ -736,7 +813,7 @@ func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Nod
 						tag.Step(child.Name()),
 						tag.Parent(curr.Name()),
 					)
-					readyCh <- child
+					enqueue(child)
 				} else if child.State().Status != ir.NodeNotStarted {
 					// Child was marked as Aborted/Skipped/Failed by isReady
 					// Add to queue to propagate to its children
@@ -1112,6 +1189,7 @@ func (r *Runner) setLastError(err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	r.failures = nil
 	r.lastError = err
 }
 
@@ -2121,6 +2199,8 @@ func (r *Runner) resetRunState(plan *Plan) {
 	}
 	r.failed = 0
 	r.lastError = nil
+	r.failures = nil
+	r.clearRequests = nil
 	r.preconditions = nil
 }
 
@@ -2525,7 +2605,7 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 			logger.Info(ctx, "Step deadline exceeded", tag.Error(execErr))
 			node.SetStatus(ir.NodeAborted)
 		}
-		r.setLastError(execErr)
+		r.recordStepFailure(node, execErr)
 
 	case r.runDeadlineEnded(ctx):
 		// The run's deadline passed (non-context error case), so the step
@@ -2575,7 +2655,7 @@ func (r *Runner) finalizeFailedNode(ctx context.Context, node *Node, execErr err
 		return
 	}
 	node.MarkError(execErr)
-	r.setLastError(execErr)
+	r.recordStepFailure(node, execErr)
 }
 
 // shouldRepeatNode determines if a node should be repeated based on its repeat policy
@@ -2770,9 +2850,9 @@ func (r *Runner) prepareNodeForRepeat(ctx context.Context, node *Node, progressC
 	}
 
 	node.SetStatus(ir.NodeRunning) // reset status to running for the repeat
-	if r.lastError == node.Error() {
-		r.setLastError(nil) // clear last error if we are repeating
-	}
+	r.mu.Lock()
+	r.forgetStepFailure(node)
+	r.mu.Unlock()
 	logRepeat(ctx, "Step will be repeated",
 		slog.Duration("interval", step.RepeatPolicy.Interval),
 	)

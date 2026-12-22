@@ -33,6 +33,8 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { buildDAGRunPageURL } from '@/features/dag-runs/lib/dagRunUrls';
 import { ManualActionSubject } from '@/features/dags/components/common/ManualActionSubject';
+import { StepExecutions } from '@/features/dags/components/common/StepExecutions';
+import { useWorkspacePermissions } from '../data/useWorkspacePermissions';
 import PushBackHistory from '@/features/dags/components/common/PushBackHistory';
 import HarnessStepSummary from '@/features/dags/components/dag-details/HarnessStepSummary';
 import { LogStepMessage } from '@/features/dags/components/dag-details/LogStepMessage';
@@ -682,12 +684,13 @@ export function StepFacts({
   variant = 'full',
 }: StepFactsProps) {
   const { ts } = useI18n();
-  const { fileName } = useWorkspaceData('StepFacts');
+  const { fileName, run } = useWorkspaceData('StepFacts');
   const dock = useDockCommands();
   const openNodes =
     onOpenNodes ??
     (target.subRun ? undefined : () => dock.setTab('nodes', { user: true }));
   const remoteNode = useRemoteNode();
+  const { canRunDags } = useWorkspacePermissions();
   const actions = useStepRunActions(
     target.subRun ? { holder, onChanged: onRunChanged } : undefined
   );
@@ -768,6 +771,14 @@ export function StepFacts({
       <TimingFacts node={node} />
       {full && <RepeatPolicy node={node} />}
       <ManualAudit node={node} />
+      {!target.subRun && (
+        <StepExecutions
+          run={holder}
+          node={node}
+          canRun={canRunDags}
+          refresh={run.refresh}
+        />
+      )}
 
       {full && (node.stdout || node.stderr) && (
         <div className="flex flex-wrap gap-2">

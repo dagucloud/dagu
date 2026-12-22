@@ -97,6 +97,7 @@ type Agent struct {
 	// retryTarget is the target status to retry the DAG.
 	// It is nil if it's not a retry execution.
 	retryTarget *ir.DAGRunStatus
+	clear       bool
 
 	// dagLoader resolves DAG definitions for runtime lookups.
 	dagLoader dagDetailsLoader
@@ -446,6 +447,8 @@ type Options struct {
 	WorkspaceSeed *runtimeexec.WorkspaceSeed
 	// StepRetry is the name of the step to retry, if specified.
 	StepRetry string
+	// Clear runs the already selected steps of a prepared local attempt.
+	Clear bool
 	// IncludeDownstream resets the selected step and every reachable descendant.
 	IncludeDownstream bool
 	// BypassPreconditions skips step precondition evaluation for the steps
@@ -631,6 +634,7 @@ func New(
 		dry:                      opts.Dry,
 		noReuse:                  opts.NoReuse,
 		retryTarget:              opts.RetryTarget,
+		clear:                    opts.Clear,
 		logDir:                   logDir,
 		logFile:                  logFile,
 		artifactDir:              opts.ArtifactDir,
@@ -1492,6 +1496,10 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		defer close(progressDone)
 		for update := range progressCh {
 			node := update.Node
+			if node.State().ExecutionID != "" {
+				// Clear can replace the live node as soon as this update is acknowledged.
+				node = runtime.NodeWithData(node.NodeData())
+			}
 			if ackBeforeWrite {
 				update.Ack(nil)
 			}
@@ -2118,6 +2126,9 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 			a.plan.StartAt(),
 			opts...,
 		)
+	if a.clear {
+		status.ClearSource = a.retryTarget.ClearSource
+	}
 	a.maskStatusSecrets(&status)
 	return status
 }
@@ -2589,6 +2600,23 @@ func (a *Agent) HandleHTTP(ctx context.Context) sock.HTTPHandlerFunc {
 			// read the socket, so no field of the response holds a secret of
 			// the run (Spec 103).
 			_, _ = w.Write([]byte(a.maskSecrets(string(statusJSON))))
+		case r.Method == http.MethodPost && r.URL.Path == "/clear":
+			token, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+			if err != nil {
+				http.Error(w, "Invalid request", http.StatusBadRequest)
+				return
+			}
+			input, ok := a.dagRunMgr.ConsumeClearGrant(token, ir.NewDAGRunRef(a.dag.Name, a.dagRunID))
+			a.lock.RLock()
+			runner := a.runner
+			ok = ok && runner != nil && a.stopRequest == nil && input.AttemptID == a.dagRunAttemptID
+			a.lock.RUnlock()
+			if !ok {
+				http.Error(w, "Clear unavailable", http.StatusConflict)
+				return
+			}
+			result := runner.Clear(r.Context(), input)
+			_ = json.NewEncoder(w).Encode(result)
 		case r.Method == http.MethodPost && stopRe.MatchString(r.URL.Path):
 			// Handle Stop request for the dag-run. The stop is recorded
 			// before the reply, so a run still starting up when the caller
@@ -2725,6 +2753,23 @@ func (a *Agent) newRunner(attempt runstate.Attempt) *runtime.Runner {
 		ConditionOverride:    a.conditionOverride,
 		SkipWaits:            a.skipWaits,
 		KeepWaits:            a.keepWaits,
+	}
+	if attemptDir != "" && a.parentDAGRun.Zero() && !dispatch.IsRemoteWorkerID(a.workerID) &&
+		a.dagRunAttemptID != "" && runtime.ClearableDAG(a.dag) &&
+		a.statusPusher == nil && a.executorOverride == nil &&
+		(a.retryTarget == nil || (!a.retryTarget.RetryDisabled && !a.retryTarget.Ephemeral)) {
+		cfg.HistoryDirectory = func(ctx context.Context, id string) string {
+			return a.dagRunMgr.ExecutionDirectory(ctx, ir.NewDAGRunRef(a.dag.Name, a.dagRunID), id)
+		}
+		cfg.CheckClearStop = func(ctx context.Context) (bool, error) {
+			stopped, err := attempt.CancelRequested(ctx)
+			if stopped {
+				a.requestStop(ctx, syscall.SIGTERM, true)
+			}
+			a.lock.RLock()
+			defer a.lock.RUnlock()
+			return stopped || a.stopRequest != nil, err
+		}
 	}
 	return runtime.New(cfg)
 }
@@ -3385,6 +3430,9 @@ func (a *Agent) requestStop(ctx context.Context, sig os.Signal, allowOverride bo
 // setupPlan setups the DAG plan. If is retry execution, it loads nodes
 // from the retry node so that it runs the same DAG as the previous run.
 func (a *Agent) setupPlan(ctx context.Context) (*runtime.Plan, error) {
+	if a.clear {
+		return transform.RestoreClearPlan(a.dag, a.retryTarget)
+	}
 	if a.retryTarget != nil {
 		return a.setupRetryPlan(ctx)
 	}

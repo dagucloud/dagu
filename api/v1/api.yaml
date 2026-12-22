@@ -5054,6 +5054,94 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /dag-runs/{name}/{dagRunId}/attempts/{attemptId}/clear:
+    post:
+      summary: Preview or clear a command in a running local attempt
+      operationId: clearStep
+      tags: [dag-runs]
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
+        - $ref: "#/components/parameters/DAGName"
+        - $ref: "#/components/parameters/DAGRunId"
+        - name: attemptId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [stepName, executionId, includeDownstream]
+              properties:
+                stepName: { type: string }
+                executionId: { type: string }
+                includeDownstream: { type: boolean }
+                confirmation:
+                  type: string
+                  description: Omit to preview. Submit the returned confirmation to clear exactly that scope.
+      responses:
+        "200":
+          description: Preview or accepted scope
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClearScope"
+        default:
+          description: Clear rejected
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /dag-runs/{name}/{dagRunId}/steps/{stepName}/executions:
+    get:
+      summary: List command executions or read a page of one execution's log
+      operationId: getStepExecutions
+      tags: [dag-runs]
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
+        - $ref: "#/components/parameters/DAGName"
+        - $ref: "#/components/parameters/DAGRunId"
+        - $ref: "#/components/parameters/StepName"
+        - name: attemptId
+          in: query
+          schema: { type: string }
+        - name: executionId
+          in: query
+          schema: { type: string }
+        - name: stderr
+          in: query
+          schema: { type: boolean }
+        - name: offset
+          in: query
+          schema: { type: integer, format: int64, minimum: 0 }
+      responses:
+        "200":
+          description: Execution list or log page
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  executions:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/StepExecution"
+                  content: { type: string }
+                  nextOffset: { type: integer, format: int64 }
+        default:
+          description: Execution unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /dag-runs/{name}/{dagRunId}/retry:
     post:
       summary: "Retry DAG-run execution"
@@ -23840,10 +23928,35 @@ components:
         - phase
         - reason
 
+    ClearScope:
+      type: object
+      required: [clear, recheck, keep, confirmation]
+      properties:
+        attemptId: { type: string }
+        lifecycle: { type: array, items: { type: string } }
+        clear: { type: array, items: { type: string } }
+        recheck: { type: array, items: { type: string } }
+        keep: { type: array, items: { type: string } }
+        confirmation: { type: string }
+
+    StepExecution:
+      type: object
+      required: [attemptId, executionId, startedAt, exitCode, merged, failed]
+      properties:
+        attemptId: { type: string }
+        executionId: { type: string }
+        startedAt: { type: string }
+        exitCode: { type: integer }
+        merged: { type: boolean }
+        failed: { type: boolean }
+
     Node:
       type: object
       description: "Status of an individual step within a DAG-run"
       properties:
+        executionId:
+          type: string
+          description: Identity of the current command invocation in this attempt.
         step:
           $ref: "#/components/schemas/Step"
         stdout:

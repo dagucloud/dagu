@@ -69,6 +69,9 @@ func ToNodeWithStep(n *ir.Node, step ir.Step) *runtime.Node {
 	}
 	return runtime.NewNode(step, runtime.NodeState{
 		Status:                 n.Status,
+		ExecutionID:            n.ExecutionID,
+		ExecutionAttemptID:     n.ExecutionAttemptID,
+		ContinueDecision:       n.ContinueDecision,
 		Stdout:                 n.Stdout,
 		Stderr:                 n.Stderr,
 		WorkingDir:             n.WorkingDir,
@@ -125,6 +128,14 @@ func ToNodeWithStep(n *ir.Node, step ir.Step) *runtime.Node {
 	})
 }
 
+func upstreamBlock(err error) string {
+	switch err {
+	case runtime.ErrUpstreamFailed, runtime.ErrUpstreamAborted, runtime.ErrUpstreamSkipped:
+		return err.Error()
+	}
+	return ""
+}
+
 // newNode converts a single runtime NodeData to a persistence Node
 func newNode(node runtime.NodeData) *ir.Node {
 	children := make([]ir.SubDAGRun, len(node.State.SubRuns))
@@ -151,6 +162,10 @@ func newNode(node runtime.NodeData) *ir.Node {
 		FinishedAt:             stringutil.FormatTime(node.State.FinishedAt),
 		Status:                 node.State.Status,
 		RetriedAt:              stringutil.FormatTime(node.State.RetriedAt),
+		ExecutionID:            node.State.ExecutionID,
+		ExecutionAttemptID:     node.State.ExecutionAttemptID,
+		ContinueDecision:       node.State.ContinueDecision,
+		UpstreamBlock:          upstreamBlock(node.State.Error),
 		RetryCount:             node.State.RetryCount,
 		DoneCount:              node.State.DoneCount,
 		Repeated:               node.State.Repeated,

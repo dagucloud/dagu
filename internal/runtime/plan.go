@@ -27,6 +27,7 @@ type Plan struct {
 	startedAt       time.Time
 	finishedAt      time.Time
 	cancelRequested bool
+	cleared         bool
 
 	// Graph structure (immutable after planning)
 	nodes         []*Node

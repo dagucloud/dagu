@@ -31,7 +31,10 @@ vi.mock('@/features/visual-editor/api/useStepOutputs', () => ({
   useStepOutputs: useStepOutputsMock,
 }));
 vi.mock('../../data/context', () => ({
-  useWorkspaceData: () => ({ fileName: 'demo.yaml' }),
+  useWorkspaceData: () => ({
+    fileName: 'demo.yaml',
+    run: { refresh: vi.fn() },
+  }),
 }));
 const gates = vi.hoisted(() => ({ retry: false, setStatus: false }));
 const settings = { connectionsEnabled: true };
@@ -47,6 +50,9 @@ vi.mock('@/pages/connections/shared', async (importOriginal) => ({
 }));
 // The sub-run list reads the run of the workspace, which these tests leave out.
 vi.mock('../StepSubRuns', () => ({ StepSubRuns: () => null }));
+vi.mock('../../data/useWorkspacePermissions', () => ({
+  useWorkspacePermissions: () => ({ canRunDags: true }),
+}));
 vi.mock('../useStepRunActions', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useStepRunActions: () => ({

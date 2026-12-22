@@ -71,7 +71,7 @@ func openRuntime(create bool) (*RuntimeFolder, error) {
 		if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
 			// A Desktop folder that others could change fails here too, as
 			// it would once a runtime folder appears in it.
-			if checkExisting(folder, checkOnlyOwnerWrites) != nil {
+			if checkExisting(folder, fileutil.CheckOnlyOwnerWrites) != nil {
 				return nil, notPrivate
 			}
 			return nil, nil
@@ -85,7 +85,7 @@ func openRuntime(create bool) (*RuntimeFolder, error) {
 		}
 	}
 	// Nothing is created in a Desktop folder that others could change.
-	if checkOnlyOwnerWrites(folder) != nil {
+	if fileutil.CheckOnlyOwnerWrites(folder) != nil {
 		return nil, notPrivate
 	}
 	if create {
@@ -93,7 +93,7 @@ func openRuntime(create bool) (*RuntimeFolder, error) {
 			return nil, err
 		}
 	}
-	if checkPrivate(path) != nil {
+	if fileutil.CheckPrivate(path) != nil {
 		return nil, notPrivate
 	}
 	remote, err := fileutil.OnNetworkFileSystem(path)
@@ -118,10 +118,10 @@ func CheckRuntimeFolder(id ProfileID) error {
 		return err
 	}
 	path := filepath.Join(folder, runtimeFolderName)
-	if err := checkExisting(folder, checkOnlyOwnerWrites); err != nil {
+	if err := checkExisting(folder, fileutil.CheckOnlyOwnerWrites); err != nil {
 		return &UnusableRuntimeFolderError{Path: path, Err: err}
 	}
-	if err := checkExisting(path, checkPrivate); err != nil {
+	if err := checkExisting(path, fileutil.CheckPrivate); err != nil {
 		return &UnusableRuntimeFolderError{Path: path, Err: err}
 	}
 	remote, err := fileutil.OnNetworkFileSystem(path)

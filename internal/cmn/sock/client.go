@@ -83,12 +83,17 @@ func normalizePath(path string) string {
 // Request sends a request to the frontend and returns the response body.
 // Non-successful HTTP responses are returned as errors.
 func (cl *Client) Request(method, path string) (string, error) {
+	return cl.RequestContext(context.Background(), method, path, nil)
+}
+
+// RequestContext sends a request with a body to the local owner.
+func (cl *Client) RequestContext(ctx context.Context, method, path string, payload io.Reader) (string, error) {
 	requestURL := &url.URL{
 		Scheme: "http",
 		Host:   "unix",
 		Path:   normalizePath(path),
 	}
-	request, err := http.NewRequest(method, requestURL.String(), nil)
+	request, err := http.NewRequestWithContext(ctx, method, requestURL.String(), payload)
 	if err != nil {
 		return "", fmt.Errorf("build request: %w", err)
 	}

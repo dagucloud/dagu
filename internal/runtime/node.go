@@ -45,7 +45,10 @@ import (
 // Node is a node in a DAG. It executes a command.
 type Node struct {
 	Data
-	outputs OutputCoordinator
+	outputs       OutputCoordinator
+	historyDir    string
+	historyFailed bool
+	generation    string
 
 	id           int
 	mu           sync.RWMutex
@@ -255,6 +258,11 @@ func (n *Node) failOnError(cmd executor.Executor, exitCode int) error {
 // it. The caller holds mu.
 func (n *Node) cacheContinueOnDecision(decision bool) bool {
 	n.continueOnDecision = &decision
+	if n.State().ExecutionID != "" && (len(n.ContinueOn().Output) > 0 || len(n.ContinueOn().ExitCode) > 0) {
+		n.Data.mu.Lock()
+		n.inner.State.ContinueDecision = &decision
+		n.Data.mu.Unlock()
+	}
 	return decision
 }
 
@@ -960,6 +968,13 @@ func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (co
 
 	// A new attempt decides again.
 	n.continueOnDecision = nil
+	if n.historyDir != "" {
+		n.Data.mu.Lock()
+		n.inner.State.ContinueDecision = nil
+		n.inner.State.ExecutionID = ""
+		n.inner.State.ExecutionAttemptID = ""
+		n.Data.mu.Unlock()
+	}
 	// Its command has not run yet, so a forced stop stops it.
 	n.cmdReturned = false
 
@@ -1496,6 +1511,9 @@ func (n *Node) Prepare(ctx context.Context, logDir string, dagRunID string) erro
 	timestamp := startedAt.Format("20060102.150405.000")
 	postfix := stringutil.TruncString(dagRunID, 8)
 	logFilename := fmt.Sprintf("%s.%s.%s", safeName, timestamp, postfix)
+	if n.generation != "" {
+		logFilename += "." + n.generation
+	}
 	if !fileutil.FileExists(logDir) {
 		if err := os.MkdirAll(logDir, 0750); err != nil {
 			return fmt.Errorf("failed to create log directory %q: %w", logDir, err)

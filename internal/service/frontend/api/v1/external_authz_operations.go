@@ -204,6 +204,8 @@ var externalOperations = map[string][]externalCheck{
 	"CancelBackfill": {{extauthz.ActionRunsStop, scopeNamespace}},
 
 	"RetryDAGRun":           {{extauthz.ActionRunsRetry, scopeRun}},
+	"ClearStep":             {{extauthz.ActionRunsRetry, scopeRun}},
+	"GetStepExecutions":     {{extauthz.ActionLogsRead, scopeRun}},
 	"ResumeDAGRun":          {{extauthz.ActionRunsRetry, scopeRun}},
 	"ResumeHumanTaskDAGRun": {{extauthz.ActionRunsRetry, scopeRun}},
 

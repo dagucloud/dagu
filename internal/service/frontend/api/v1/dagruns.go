@@ -3479,6 +3479,9 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts re
 	if err := rejectEphemeralRun(prevStatus, "retried"); err != nil {
 		return retryDAGRunResult{}, err
 	}
+	if prevStatus.ClearSource != "" && prevStatus.Status == ir.NotStarted {
+		return retryDAGRunResult{}, clearConflict()
+	}
 	if prevStatus.Status.IsActive() {
 		message := fmt.Sprintf("DAG-run %s is active and cannot be retried", prevStatus.DAGRun())
 		if prevStatus.Status == ir.Waiting {
@@ -3645,6 +3648,7 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts re
 	if err := a.libraryRetryTarget(ctx, &spec, prepared); err != nil {
 		return retryDAGRunResult{}, err
 	}
+	spec.Env = append(spec.Env, runenv.EnvKeyRetrySource+"="+attempt.ID())
 	spec.Env = append(spec.Env, a.managedOpenCodeEnv(ctx, prepared)...)
 	if err := launcher.Start(ctx, spec); err != nil {
 		return retryDAGRunResult{}, fmt.Errorf("error retrying DAG: %w", err)
@@ -3652,7 +3656,9 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts re
 
 	// Wait briefly for the retry process to start, matching the pattern used
 	// by the start endpoint to confirm the subprocess launched successfully.
-	a.waitForRetryStarted(ctx, dag, retryDagRunID)
+	if err := a.waitForRetryStarted(ctx, dag, retryDagRunID, attempt.ID()); err != nil {
+		return retryDAGRunResult{}, err
+	}
 
 	a.logRetryAudit(ctx, dagName, sourceDagRunID, auditStepName, includeDownstream, bypassPreconditions, false)
 	return retryDAGRunResult{runID: retryDagRunID}, nil
@@ -3719,7 +3725,7 @@ func (a *API) logRetryAudit(ctx context.Context, dagName, dagRunID, stepName str
 // waitForRetryStarted polls briefly to confirm the retry subprocess has started.
 // This is best-effort: if the timeout elapses we still return 200 since the
 // subprocess was spawned successfully by launcher.Start.
-func (a *API) waitForRetryStarted(ctx context.Context, dag *ir.DAG, dagRunID string) {
+func (a *API) waitForRetryStarted(ctx context.Context, dag *ir.DAG, dagRunID, sourceID string) error {
 	const (
 		timeout      = 3 * time.Second
 		pollInterval = 100 * time.Millisecond
@@ -3728,15 +3734,21 @@ func (a *API) waitForRetryStarted(ctx context.Context, dag *ir.DAG, dagRunID str
 	for time.Now().Before(deadline) {
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		default:
 			status, _ := a.dagRunMgr.GetCurrentStatus(ctx, dag, dagRunID)
+			// A competing Clear can publish its successor before the retry
+			// subprocess claims the source. Its start is not a retry receipt.
+			if status != nil && sourceID != "" && status.ClearSource == sourceID {
+				return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "Clear already started a new attempt of this run."}
+			}
 			if status != nil && (status.Status == ir.Running || status.Status == ir.Queued) {
-				return
+				return nil
 			}
 			time.Sleep(pollInterval)
 		}
 	}
+	return nil
 }
 
 func failedAutoRetryCancelError(status *ir.DAGRunStatus) *Error {

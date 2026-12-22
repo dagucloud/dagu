@@ -171,6 +171,10 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		node.stopOutputFlusher(flusher)
 	}()
 
+	if node.historyDir != "" {
+		finish := node.beginExecution(GetDAGContext(ctx).AttemptID)
+		defer func() { finish(ctx, retErr) }()
+	}
 	exitCode, err := node.runCommand(ctx, cmd, stepTimeout)
 	var failOnErr error
 	if err == nil {

@@ -89,6 +89,10 @@ const (
 	// launched command removes it from its environment as it starts.
 	EnvKeyQueueDispatchRetry = "DAGU_QUEUE_DISPATCH_RETRY"
 
+	// These launch bindings are consumed before constructing the step environment.
+	EnvKeyClearAttempt = "DAGU_CLEAR_ATTEMPT"
+	EnvKeyRetrySource  = "DAGU_RETRY_SOURCE"
+
 	// EnvKeyRunPlaced marks a start or retry that a Dagu process launched for
 	// a run it placed on its own host. The launched command removes it from
 	// its environment as it starts, so the run's steps do not inherit it.
@@ -149,6 +153,8 @@ var reservedRunEnvNames = []string{
 	EnvKeyDAGPushBackPreviousStdoutFile,
 	EnvKeyExternalStepRetry,
 	EnvKeyQueueDispatchRetry,
+	EnvKeyClearAttempt,
+	EnvKeyRetrySource,
 }
 
 // ReservedRunEnvNames returns the run-managed environment variable names.

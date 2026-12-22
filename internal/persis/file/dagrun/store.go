@@ -385,6 +385,48 @@ func (store *Store) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAt
 		run = r
 	}
 
+	var initial *ir.DAGRunStatus
+	if source := req.Source; source != nil {
+		newest, err := run.newestAttemptID()
+		if err != nil {
+			return nil, err
+		}
+		if newest != source.ID {
+			return nil, dagrun.ErrDAGRunActive
+		}
+		previous, err := run.LatestAttempt(ctx, store.cache)
+		if err != nil {
+			return nil, err
+		}
+		if previous.ID() != source.ID {
+			return nil, dagrun.ErrDAGRunActive
+		}
+		// Attempt directories sort by millisecond, then random ID. A successor
+		// created in the same tick must sort after its source regardless of ID.
+		if parts := reAttemptDir.FindStringSubmatch(filepath.Base(previous.Dir())); len(parts) == 3 && formatAttemptTimestamp(ts) <= parts[1] {
+			prev, parseErr := time.Parse("20060102_150405.000Z", parts[1][:15]+"."+parts[1][16:])
+			if parseErr != nil {
+				return nil, parseErr
+			}
+			ts = persis.NewUTC(prev.Add(time.Millisecond))
+		}
+		st, err := previous.ReadStatusUncached(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if st.Status != source.Status || (st.AttemptID != "" && st.AttemptID != source.ID) {
+			return nil, dagrun.ErrDAGRunActive
+		}
+		if source.Prepare != nil {
+			initial, err = source.Prepare(previous, st)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if err := dataRoot.Heartbeat(ctx); err != nil {
+			return nil, err
+		}
+	}
 	if err := run.ensureAttemptIDFree(req); err != nil {
 		return nil, err
 	}
@@ -393,6 +435,17 @@ func (store *Store) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAt
 		return nil, fmt.Errorf("failed to create attempt: %w", err)
 	}
 	attempt.SetDAG(req.DAG)
+	if initial != nil {
+		if err = attempt.Open(ctx); err == nil {
+			err = errors.Join(attempt.Write(ctx, *initial), attempt.Close(ctx))
+		}
+		if err != nil {
+			if !attempt.Exists() {
+				err = errors.Join(err, attempt.Hide(ctx))
+			}
+			return nil, err
+		}
+	}
 
 	return attempt, nil
 }

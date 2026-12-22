@@ -276,6 +276,7 @@ type DAGRunStatus struct {
 	Name         string            `json:"name"`
 	DAGRunID     string            `json:"dagRunId"`
 	AttemptID    string            `json:"attemptId"`
+	ClearSource  string            `json:"clearSource,omitempty"`
 	AttemptKey   string            `json:"attemptKey,omitempty"` // Globally unique attempt identifier
 	ClaimKey     string            `json:"claimKey,omitempty"`   // Worker claim that executes this attempt
 	Status       Status            `json:"status"`
