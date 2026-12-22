@@ -1,0 +1,182 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package api
+
+import (
+	"context"
+	"errors"
+	"os/exec"
+	"testing"
+	"time"
+
+	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/launcher"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v2/internal/queue"
+	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/testutil"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+var (
+	gatedRoot  = ir.NewDAGRunRef("deploy", "run-1")
+	gatedChild = ir.NewDAGRunRef("child", "child-1")
+)
+
+// Every action on a gate has a watch in the queue when the server resumes the
+// run, so the scheduler continues a run whose server dies there. The watch
+// goes once the coordinator holds the run. It stays when the resume fails and
+// the action remains stored, and goes when the action is rolled back.
+func TestGateActionWatch(t *testing.T) {
+	t.Parallel()
+	approve := func(ctx context.Context, a *API) error {
+		_, err := a.ApproveDAGRunStep(ctx, openapiv1.ApproveDAGRunStepRequestObject{Name: gatedRoot.Name, DagRunId: gatedRoot.ID, StepName: "gate"})
+		return err
+	}
+	pushBack := func(ctx context.Context, a *API) error {
+		_, err := a.PushBackDAGRunStep(ctx, openapiv1.PushBackDAGRunStepRequestObject{Name: gatedRoot.Name, DagRunId: gatedRoot.ID, StepName: "gate"})
+		return err
+	}
+	approveSub := func(ctx context.Context, a *API) error {
+		_, err := a.ApproveSubDAGRunStep(ctx, openapiv1.ApproveSubDAGRunStepRequestObject{Name: gatedRoot.Name, DagRunId: gatedRoot.ID, SubDAGRunId: gatedChild.ID, StepName: "gate"})
+		return err
+	}
+	pushBackSub := func(ctx context.Context, a *API) error {
+		_, err := a.PushBackSubDAGRunStep(ctx, openapiv1.PushBackSubDAGRunStepRequestObject{Name: gatedRoot.Name, DagRunId: gatedRoot.ID, SubDAGRunId: gatedChild.ID, StepName: "gate"})
+		return err
+	}
+	rejectSub := func(ctx context.Context, a *API) error {
+		_, err := a.RejectSubDAGRunStep(ctx, openapiv1.RejectSubDAGRunStepRequestObject{Name: gatedRoot.Name, DagRunId: gatedRoot.ID, SubDAGRunId: gatedChild.ID, StepName: "gate"})
+		return err
+	}
+	for _, tc := range []struct {
+		name      string
+		act       func(context.Context, *API) error
+		sub       bool
+		whenReady bool
+		undone    bool
+	}{
+		{name: "Approve", act: approve, whenReady: true},
+		{name: "PushBack", act: pushBack, undone: true},
+		{name: "ApproveSub", act: approveSub, sub: true, whenReady: true},
+		{name: "PushBackSub", act: pushBackSub, sub: true, undone: true},
+		{name: "RejectSub", act: rejectSub, sub: true, whenReady: true},
+	} {
+		for _, dispatchErr := range []error{nil, errors.New("coordinator unavailable")} {
+			name := tc.name + "Resumed"
+			if dispatchErr != nil {
+				name = tc.name + "Failed"
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				f := newGateFixture(t, tc.sub)
+				acted, root := gatedRoot, ir.DAGRunRef{}
+				if tc.sub {
+					acted, root = gatedChild, gatedRoot
+				}
+				var during []queue.QueuedItemData
+				f.api.coordinatorCli = &retryCoordinatorRecorder{dispatchErr: dispatchErr, onDispatch: func() { during = f.items(t, acted.Name) }}
+
+				err := tc.act(t.Context(), f.api)
+				if dispatchErr != nil && tc.undone {
+					require.ErrorIs(t, err, dispatchErr)
+				} else {
+					require.NoError(t, err)
+				}
+
+				require.Len(t, during, 1)
+				watch := queue.ResumeWatchOf(during[0])
+				require.NotNil(t, watch)
+				assert.Equal(t, "gate", watch.Step)
+				assert.Equal(t, root, watch.Root)
+				assert.Equal(t, tc.whenReady, watch.WhenReady)
+				assert.NotEmpty(t, watch.AttemptID)
+				if dispatchErr != nil && !tc.undone {
+					assert.Len(t, f.items(t, acted.Name), 1)
+				} else {
+					assert.Empty(t, f.items(t, acted.Name))
+				}
+			})
+		}
+	}
+}
+
+// An approval stays stored when the retry on this host exits before it claims
+// the run, so its watch stays for the scheduler.
+func TestApprovalRetryExitsEarly(t *testing.T) {
+	t.Parallel()
+	goExecutable, err := exec.LookPath("go")
+	require.NoError(t, err)
+	f := newGateFixture(t, false)
+	// The Go executable rejects "retry" before a Dagu attempt can start.
+	f.api.subCmdBuilder = launcher.NewSubCmdBuilder(&config.Config{Paths: config.PathsConfig{Executable: goExecutable}})
+	f.api.defaultExecMode = config.ExecutionModeLocal
+	processes := launcher.NewProcessRegistry()
+
+	response, err := f.api.ApproveDAGRunStep(launcher.ContextWithProcessRegistry(t.Context(), processes),
+		openapiv1.ApproveDAGRunStepRequestObject{Name: gatedRoot.Name, DagRunId: gatedRoot.ID, StepName: "gate"})
+	require.NoError(t, err)
+	require.IsType(t, &openapiv1.ApproveDAGRunStep200JSONResponse{}, response)
+	<-processes.Idle()
+
+	items := f.items(t, gatedRoot.Name)
+	require.Len(t, items, 1)
+	assert.NotNil(t, queue.ResumeWatchOf(items[0]))
+}
+
+type gateFixture struct {
+	api   *API
+	queue queue.QueueStore
+}
+
+// newGateFixture stores a root run that waits on the approval step gate, or,
+// with sub, on a sub-run that waits on it.
+func newGateFixture(t *testing.T, sub bool) *gateFixture {
+	t.Helper()
+	repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+	gate := &ir.Node{Step: ir.Step{Name: "gate", Approval: &ir.ApprovalConfig{}}, Status: ir.NodeWaiting}
+	write := func(ref, root ir.DAGRunRef, node *ir.Node) {
+		dag := &ir.DAG{Name: ref.Name, BaseConfigWorkspace: new(""), Steps: []ir.Step{node.Step}}
+		attempt, err := repository.CreateAttempt(t.Context(), dag, time.Now(), ref.ID, persis.DAGRunCreateAttemptOptions{RootDAGRun: root})
+		require.NoError(t, err)
+		status := ir.DAGRunStatus{
+			Name: ref.Name, DAGRunID: ref.ID, AttemptID: attempt.ID(), Root: ref, Status: ir.Waiting,
+			FinishedAt: time.Now().Format(time.RFC3339), Nodes: []*ir.Node{node},
+		}
+		if !root.Zero() {
+			status.Root, status.Parent = root, root
+		}
+		require.NoError(t, attempt.Open(t.Context()))
+		require.NoError(t, attempt.Write(t.Context(), status))
+		require.NoError(t, attempt.Close(t.Context()))
+	}
+	if sub {
+		write(gatedRoot, ir.DAGRunRef{}, &ir.Node{
+			Step: ir.Step{Name: "call", SubDAG: &ir.SubDAG{Name: gatedChild.Name}}, Status: ir.NodeWaiting,
+			SubRuns: []ir.SubDAGRun{{DAGRunID: gatedChild.ID, DAGName: gatedChild.Name}},
+		})
+		write(gatedChild, gatedRoot, gate)
+	} else {
+		write(gatedRoot, ir.DAGRunRef{}, gate)
+	}
+	cfg := &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionRunDAGs: true}}}
+	queueStore := store.NewQueueStore(file.NewCollection(t.TempDir()))
+	return &gateFixture{queue: queueStore, api: &API{
+		config: cfg, dagRunRepository: repository, procRepository: &manualStepProcRepository{},
+		dagRunMgr: runtimepkg.NewManager(repository, nil, cfg), queueStore: queueStore,
+		defaultExecMode: config.ExecutionModeDistributed,
+	}}
+}
+
+func (f *gateFixture) items(t *testing.T, name string) []queue.QueuedItemData {
+	t.Helper()
+	items, err := f.queue.List(t.Context(), name)
+	require.NoError(t, err)
+	return items
+}

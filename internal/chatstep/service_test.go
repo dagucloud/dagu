@@ -466,21 +466,21 @@ type fakeResumer struct {
 	undo chatstep.Undo
 }
 
-func (r *fakeResumer) ResumeRun(_ context.Context, ref ir.DAGRunRef, _ *ir.DAGRunStatus, undo chatstep.Undo) error {
+func (r *fakeResumer) ResumeRun(_ context.Context, ref ir.DAGRunRef, _ *ir.DAGRunStatus, action chatstep.TakenAction) error {
 	r.calls = append(r.calls, "run "+ref.String())
-	r.undo = undo
+	r.undo = action.Undo
 	return r.err
 }
 
-func (r *fakeResumer) ResumeSubRun(_ context.Context, root, _ ir.DAGRunRef, subDAGRunID string, undo chatstep.Undo) error {
+func (r *fakeResumer) ResumeSubRun(_ context.Context, root, _ ir.DAGRunRef, subDAGRunID string, action chatstep.TakenAction) error {
 	r.calls = append(r.calls, "sub "+root.String()+" "+subDAGRunID)
-	r.undo = undo
+	r.undo = action.Undo
 	return r.err
 }
 
-func (r *fakeResumer) ResumeResolvedSubRun(_ context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string, undo chatstep.Undo) error {
+func (r *fakeResumer) ResumeResolvedSubRun(_ context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string, action chatstep.TakenAction) error {
 	r.calls = append(r.calls, "resolved "+root.String()+" "+storageRoot.String()+" "+subDAGRunID+" "+stepName)
-	r.undo = undo
+	r.undo = action.Undo
 	return r.err
 }
 

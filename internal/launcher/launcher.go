@@ -193,6 +193,7 @@ func filterExecutionEnv(env []string) []string {
 	filtered := env[:0]
 	for _, entry := range env {
 		if strings.HasPrefix(entry, runenv.EnvKeyQueueDispatchRetry+"=") ||
+			strings.HasPrefix(entry, runenv.EnvKeyResumeWatch+"=") ||
 			strings.HasPrefix(entry, runenv.EnvKeyRunPlaced+"=") ||
 			strings.HasPrefix(entry, runenv.EnvKeyDAGDefinitionID+"=") ||
 			strings.HasPrefix(entry, runenv.EnvKeyParallelItem+"=") {
@@ -413,6 +414,9 @@ func (b *SubCmdBuilder) Retry(dag *ir.DAG, opts RetryOptions) CmdSpec {
 	if opts.QueueDispatch {
 		spec.Env = append(spec.Env, runenv.EnvKeyQueueDispatchRetry+"=1")
 	}
+	if opts.ResumeWatch != "" {
+		spec.Env = append(spec.Env, runenv.EnvKeyResumeWatch+"="+opts.ResumeWatch)
+	}
 	return spec
 }
 
@@ -520,6 +524,9 @@ type RetryOptions struct {
 	RetryPath           dagrun.RetryPath
 	TriggerActor        string
 	QueueDispatch       bool
+	// ResumeWatch identifies the resume watch that the retry removes once it
+	// claims the run, or is empty.
+	ResumeWatch string
 	// Target names the DAG in place of its name, such as the file of a
 	// library DAG, whose runs are found through the file.
 	Target string

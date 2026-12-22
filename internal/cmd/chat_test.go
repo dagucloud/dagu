@@ -12,12 +12,15 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	fileproc "github.com/dagucloud/dagu/v2/internal/persis/file/proc"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -48,7 +51,16 @@ func TestChatSend(t *testing.T) {
 	f := newChatFixture(t)
 	f.writeRun(t, chatTestRoot, ir.DAGRunRef{}, chatTestNodes())
 	f.writeMessages(t, chatTestRoot, ir.DAGRunRef{}, "reply 1")
-	f.onRun = func(launcher.CmdSpec) {
+	ctx := f.context(t, chatSendCommand(), "")
+	queueStore := store.NewQueueStore(file.NewCollection(t.TempDir()))
+	ctx.Persistence.QueueStore = queueStore
+	f.onRun = func(spec launcher.CmdSpec) {
+		// The retry removes the watch that guards the message.
+		items, err := queueStore.All(t.Context())
+		require.NoError(t, err)
+		require.Len(t, items, 1)
+		assert.NotNil(t, queue.ResumeWatchOf(items[0]))
+		assert.Contains(t, spec.Env, runenv.EnvKeyResumeWatch+"="+chatTestRoot.Name+"/"+items[0].ID())
 		node := f.node(t, chatTestRoot, ir.DAGRunRef{})
 		require.NotNil(t, node.Chat.PendingMessage())
 		assert.Equal(t, "Take plan B.", node.Chat.PendingMessage().Content)
@@ -56,7 +68,7 @@ func TestChatSend(t *testing.T) {
 		f.runTurn(t, chatTestRoot, ir.DAGRunRef{}, "Take plan B.", "reply 2")
 	}
 
-	require.NoError(t, runChatSend(f.context(t, chatSendCommand(), ""), []string{"deploy", "Take plan B."}, f.deps()))
+	require.NoError(t, runChatSend(ctx, []string{"deploy", "Take plan B."}, f.deps()))
 
 	require.Len(t, f.specs, 1)
 	assert.Contains(t, f.specs[0].Args, "--run-id=run-1")
@@ -207,8 +219,10 @@ func TestChatSendRetryFails(t *testing.T) {
 	f := newChatFixture(t)
 	f.writeRun(t, chatTestRoot, ir.DAGRunRef{}, chatTestNodes())
 	f.runErr = errors.New("exec failed")
+	ctx := f.context(t, chatSendCommand(), "")
+	ctx.Persistence.QueueStore = store.NewQueueStore(file.NewCollection(t.TempDir()))
 
-	err := runChatSend(f.context(t, chatSendCommand(), ""), []string{"deploy", "Take plan B."}, f.deps())
+	err := runChatSend(ctx, []string{"deploy", "Take plan B."}, f.deps())
 	require.ErrorIs(t, err, f.runErr)
 
 	node := f.node(t, chatTestRoot, ir.DAGRunRef{})
@@ -217,6 +231,9 @@ func TestChatSendRetryFails(t *testing.T) {
 	status, err := f.attempt(t, chatTestRoot, ir.DAGRunRef{}).ReadStatus(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, ir.Waiting, status.Status)
+	items, err := ctx.Persistence.QueueStore.All(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, items, "no resume is owed for an undone message")
 }
 
 // A turn that claims the run and fails is not undone: send and end print the

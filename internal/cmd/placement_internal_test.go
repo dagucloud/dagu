@@ -122,12 +122,13 @@ func TestPlaceRunOtherNamespace(t *testing.T) {
 // The launch values leave the environment of the command they are for, so a
 // step of the run that starts dagu inherits none of them.
 func TestClaimLaunchEnv(t *testing.T) {
-	keys := []string{runenv.EnvKeyRunPlaced, runenv.EnvKeyDAGDefinitionID, runenv.EnvKeyQueueDispatchRetry}
+	keys := []string{runenv.EnvKeyRunPlaced, runenv.EnvKeyDAGDefinitionID, runenv.EnvKeyQueueDispatchRetry, runenv.EnvKeyResumeWatch}
 	t.Setenv(runenv.EnvKeyRunPlaced, "1")
 	t.Setenv(runenv.EnvKeyDAGDefinitionID, "definition-1")
 	t.Setenv(runenv.EnvKeyQueueDispatchRetry, "1")
+	t.Setenv(runenv.EnvKeyResumeWatch, "chat/item-1")
 
-	assert.Equal(t, launchEnv{runPlaced: true, definitionID: "definition-1", queueDispatchRetry: true}, claimLaunchEnv())
+	assert.Equal(t, launchEnv{runPlaced: true, definitionID: "definition-1", queueDispatchRetry: true, resumeWatch: "chat/item-1"}, claimLaunchEnv())
 	for _, key := range keys {
 		_, inherited := os.LookupEnv(key)
 		assert.False(t, inherited, "%s is removed", key)

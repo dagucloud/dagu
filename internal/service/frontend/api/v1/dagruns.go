@@ -25,6 +25,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v2/internal/chatstep"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -1579,6 +1580,8 @@ func (a *API) ApproveDAGRunStep(ctx context.Context, request api.ApproveDAGRunSt
 		}, nil
 	}
 
+	ctx, watch := a.watchManualResume(ctx, ref, dagStatus, request.StepName, true)
+	defer watch.Done(ctx)
 	updated, swapped, err := a.compareAndSwapManualStatus(ctx, ref, dagStatus, func(latest *ir.DAGRunStatus) error {
 		latestStepIdx := findStepByName(latest.Nodes, request.StepName)
 		if latestStepIdx < 0 {
@@ -1619,6 +1622,7 @@ func (a *API) ApproveDAGRunStep(ctx context.Context, request api.ApproveDAGRunSt
 	if shouldResume {
 		if resumeErr := a.resumeWaitingDAGRun(ctx, ref, updated); resumeErr != nil {
 			logger.Error(ctx, "Failed to resume DAG", tag.Error(resumeErr))
+			watch.Keep()
 			a.logStepApproval(ctx, request.Name, request.DagRunId, "", request.StepName, false)
 			if errors.Is(resumeErr, queue.ErrRetryStaleLatest) {
 				return nil, staleManualResumeError()
@@ -1714,6 +1718,8 @@ func (a *API) ApproveSubDAGRunStep(ctx context.Context, request api.ApproveSubDA
 		}, nil
 	}
 
+	ctx, watch := a.watchManualResume(ctx, mutationRef, dagStatus, request.StepName, true)
+	defer watch.Done(ctx)
 	updated, swapped, err := a.compareAndSwapManualStatus(ctx, mutationRef, dagStatus, func(latest *ir.DAGRunStatus) error {
 		latestStepIdx := findStepByName(latest.Nodes, request.StepName)
 		if latestStepIdx < 0 {
@@ -1753,6 +1759,7 @@ func (a *API) ApproveSubDAGRunStep(ctx context.Context, request api.ApproveSubDA
 	if shouldResume {
 		if err := a.resumeResolvedSubDAGRun(ctx, rootRef, mutationRef, request.SubDAGRunId, request.StepName); err != nil {
 			logger.Error(ctx, "Failed to resume sub DAG", tag.Error(err))
+			watch.Keep()
 			shouldResume = false
 		} else {
 			logger.Info(ctx, "Sub DAG resumed after approval",
@@ -2045,6 +2052,8 @@ func (a *API) RejectSubDAGRunStep(ctx context.Context, request api.RejectSubDAGR
 	if request.Body != nil {
 		reason = request.Body.Reason
 	}
+	ctx, watch := a.watchManualResume(ctx, mutationRef, dagStatus, request.StepName, true)
+	defer watch.Done(ctx)
 	_, swapped, err := a.compareAndSwapManualStatus(ctx, mutationRef, dagStatus, func(latest *ir.DAGRunStatus) error {
 		latestStepIdx := findStepByName(latest.Nodes, request.StepName)
 		if latestStepIdx < 0 {
@@ -2085,6 +2094,7 @@ func (a *API) RejectSubDAGRunStep(ctx context.Context, request api.RejectSubDAGR
 	if mutationRef == rootRef {
 		if _, err := a.resumeSubDAGRunAncestors(ctx, rootRef, request.SubDAGRunId, request.StepName, dagrun.RetryLeafReuse); err != nil {
 			logger.Error(ctx, "Failed to resume ancestors of rejected sub DAG", tag.Error(err))
+			watch.Keep()
 		}
 	}
 
@@ -2161,6 +2171,9 @@ func (a *API) PushBackDAGRunStep(ctx context.Context, request api.PushBackDAGRun
 		}, nil
 	}
 
+	ctx, watch := a.watchManualResume(ctx, ref, dagStatus, request.StepName, false)
+	defer watch.Done(ctx)
+
 	var original *ir.DAGRunStatus
 	updated, swapped, err := a.compareAndSwapManualStatus(ctx, ref, dagStatus, func(latest *ir.DAGRunStatus) error {
 		latestStepIdx := findStepByName(latest.Nodes, request.StepName)
@@ -2211,6 +2224,7 @@ func (a *API) PushBackDAGRunStep(ctx context.Context, request api.PushBackDAGRun
 	if err := a.resumeWaitingDAGRun(ctx, ref, updated); err != nil {
 		logger.Error(ctx, "Failed to resume DAG after push-back, rolling back", tag.Error(err))
 		if rollbackErr := a.rollbackPushBack(ctx, ref, applied, original); rollbackErr != nil {
+			watch.Keep()
 			logger.Error(ctx, "Failed to rollback push-back state", tag.Error(rollbackErr))
 		}
 		return nil, fmt.Errorf("failed to resume DAG after push-back: %w", err)
@@ -2309,6 +2323,9 @@ func (a *API) PushBackSubDAGRunStep(ctx context.Context, request api.PushBackSub
 		}, nil
 	}
 
+	ctx, watch := a.watchManualResume(ctx, mutationRef, dagStatus, request.StepName, false)
+	defer watch.Done(ctx)
+
 	var original *ir.DAGRunStatus
 	updated, swapped, err := a.compareAndSwapManualStatus(ctx, mutationRef, dagStatus, func(latest *ir.DAGRunStatus) error {
 		latestStepIdx := findStepByName(latest.Nodes, request.StepName)
@@ -2359,6 +2376,7 @@ func (a *API) PushBackSubDAGRunStep(ctx context.Context, request api.PushBackSub
 	if err := a.resumeSubDAGRun(ctx, rootRef, request.SubDAGRunId); err != nil {
 		logger.Error(ctx, "Failed to resume sub DAG after push-back, rolling back", tag.Error(err))
 		if rollbackErr := a.rollbackPushBack(ctx, mutationRef, applied, original); rollbackErr != nil {
+			watch.Keep()
 			logger.Error(ctx, "Failed to rollback push-back state", tag.Error(rollbackErr))
 		}
 		return nil, fmt.Errorf("failed to resume sub DAG after push-back: %w", err)
@@ -4790,9 +4808,11 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 	if err != nil {
 		return fmt.Errorf("prepare DAG retry env: %w", err)
 	}
+	action, _ := ctx.Value(takenActionKey{}).(chatstep.TakenAction)
 	opts := launcher.RetryOptions{
 		DAGRunID: runID, Step: step, RetryPath: path,
 		TriggerActor: status.TriggerActor, QueueDispatch: admission != nil,
+		ResumeWatch: action.Watch.Ref(),
 	}
 	if !status.Root.Zero() && status.Root.ID != runID {
 		opts.Root = status.Root
@@ -4810,24 +4830,46 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 				return
 			}
 			logger.Error(ctx, "Manual resume process exited before claiming the run", tag.RunID(runID), tag.Error(exitErr))
-			if undo, ok := ctx.Value(unclaimedRetryUndoKey{}).(func(context.Context) error); ok {
-				if err := undo(context.WithoutCancel(ctx)); err != nil {
+			if action.Undo != nil {
+				if err := action.Undo(context.WithoutCancel(ctx)); err != nil {
 					logger.Error(ctx, "Failed to undo the action of an unclaimed resume", tag.Error(err))
 				}
 			}
 		}
 	}
-	_, err = launcher.StartProcess(ctx, retrySpec)
+	// The retry removes the watch once it claims the run.
+	if _, err = launcher.StartProcess(ctx, retrySpec); err == nil {
+		action.Watch.Keep()
+	}
 	return err
 }
 
-// unclaimedRetryUndoKey carries a function that undoes the action behind a
-// resume when the retry that resumeManagedAttempt launches exits before it
-// claims the DAG-run.
-type unclaimedRetryUndoKey struct{}
+// takenActionKey carries the stored action behind a resume to the retry that
+// resumeManagedAttempt launches, which takes the action over.
+type takenActionKey struct{}
 
-func withUnclaimedRetryUndo(ctx context.Context, undo func(context.Context) error) context.Context {
-	return context.WithValue(ctx, unclaimedRetryUndoKey{}, undo)
+func withTakenAction(ctx context.Context, action chatstep.TakenAction) context.Context {
+	return context.WithValue(ctx, takenActionKey{}, action)
+}
+
+// resumeWatchStore returns the store that holds resume watches, or nil for a
+// library run: no scheduler reads the queues of a library.
+func (a *API) resumeWatchStore(ctx context.Context) queue.QueueStore {
+	if inLibraryScope(ctx) {
+		return nil
+	}
+	return a.queueStore
+}
+
+// watchManualResume watches the resume of an action on step of the waiting
+// run of status, which root's storage holds, and returns the context that
+// hands the watch to the retry. The caller ends the watch with Done.
+func (a *API) watchManualResume(ctx context.Context, root ir.DAGRunRef, status *ir.DAGRunStatus, step string, whenReady bool) (context.Context, *queue.WatchedResume) {
+	if root == status.DAGRun() {
+		root = ir.DAGRunRef{}
+	}
+	watch := queue.WatchResume(ctx, a.resumeWatchStore(ctx), status, queue.ResumeWatch{Step: step, Root: root, WhenReady: whenReady})
+	return withTakenAction(ctx, chatstep.TakenAction{Watch: watch}), watch
 }
 
 func (a *API) managedOpenCodeEnv(ctx context.Context, dag *ir.DAG) []string {

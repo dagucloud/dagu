@@ -13,6 +13,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 	"github.com/stretchr/testify/require"
 )
@@ -33,12 +35,13 @@ func TestChatMessageRetryExitsEarly(t *testing.T) {
 	require.NoError(t, attempt.Open(t.Context()))
 	require.NoError(t, attempt.Write(t.Context(), status))
 	require.NoError(t, attempt.Close(t.Context()))
+	queueStore := store.NewQueueStore(file.NewCollection(t.TempDir()))
 	// The Go executable rejects "retry" before a Dagu attempt can start.
 	cfg := &config.Config{
 		Paths:  config.PathsConfig{Executable: goExecutable},
 		Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionRunDAGs: true}},
 	}
-	a := &API{config: cfg, dagRunRepository: repository, procRepository: &manualStepProcRepository{}, subCmdBuilder: launcher.NewSubCmdBuilder(cfg)}
+	a := &API{config: cfg, dagRunRepository: repository, procRepository: &manualStepProcRepository{}, subCmdBuilder: launcher.NewSubCmdBuilder(cfg), queueStore: queueStore}
 	processes := launcher.NewProcessRegistry()
 	ctx := launcher.ContextWithProcessRegistry(t.Context(), processes)
 
@@ -58,4 +61,7 @@ func TestChatMessageRetryExitsEarly(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, ir.NodeWaiting, node.Status)
 	require.Nil(t, node.Chat.PendingMessage())
+	items, err := queueStore.All(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, items, "no resume is owed for an undone message")
 }
