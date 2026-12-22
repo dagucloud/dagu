@@ -4,12 +4,16 @@
 package cmd
 
 import (
+	"bytes"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	api "github.com/dagucloud/dagu/v2/api/v1"
 )
 
 // While workload identity is off, dagu identity answers as a command that does
@@ -71,4 +75,21 @@ func TestConnectionAddIdentityOff(t *testing.T) {
 	assert.Equal(t, 1, exitCode)
 	assert.Contains(t, stderr, unknown)
 	assert.Empty(t, stdout)
+}
+
+// An admin who takes unreadable keys for missing ones could delete them, which
+// breaks every trust.
+func TestIdentityShowWithoutKeys(t *testing.T) {
+	t.Parallel()
+	show := func(status api.IdentityStatus) string {
+		var out bytes.Buffer
+		cmd := &cobra.Command{}
+		cmd.SetOut(&out)
+		require.NoError(t, printIdentity(&Context{Command: cmd}, &status, time.Now()))
+		return out.String()
+	}
+	assert.Contains(t, show(api.IdentityStatus{}), "none yet")
+	unreadable := show(api.IdentityStatus{Error: new("the key set cannot be decrypted")})
+	assert.Contains(t, unreadable, "the key set cannot be decrypted")
+	assert.NotContains(t, unreadable, "none yet")
 }

@@ -24,8 +24,8 @@ func (s *ServerStores) IdentityServer() (identity.Server, error) {
 	return identity.Server{
 		ID:            id,
 		IssuerSetting: s.cfg.Identity.Issuer,
-		CloudURL:      s.cfg.License.CloudURL,
-		PublicURL:     s.cfg.Server.PublicURL,
+		CloudURL:      s.cfg.Identity.CloudURL,
+		PublicURL:     s.cfg.Identity.PublicURL,
 		Licensed:      s.checksIn,
 	}, nil
 }

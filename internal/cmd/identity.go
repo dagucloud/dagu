@@ -160,10 +160,15 @@ func printIdentity(ctx *Context, status *api.IdentityStatus, now time.Time) erro
 	if status.Error != nil {
 		_, _ = fmt.Fprintf(w, "Error:\t%s\n", *status.Error)
 	}
-	if len(status.Keys) == 0 {
-		_, _ = fmt.Fprint(w, "Keys:\tnone yet; the first token or export creates one\n")
-	} else {
+	switch {
+	case len(status.Keys) > 0:
 		_, _ = fmt.Fprint(w, "\nKEY\tSTATE\tAGE\n")
+	case status.Error != nil:
+		// The key set may exist and be unreadable, and must not be taken
+		// for one that a token can create.
+		_, _ = fmt.Fprint(w, "Keys:\tnone to show while the error lasts\n")
+	default:
+		_, _ = fmt.Fprint(w, "Keys:\tnone yet; the first token or export creates one\n")
 	}
 	for _, key := range status.Keys {
 		state := string(key.State)
