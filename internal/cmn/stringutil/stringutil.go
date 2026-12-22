@@ -470,7 +470,6 @@ func parseDelimited(s, delimiter string) []string {
 	return result
 }
 
-// parseQuotedStrings handles strings with quoted values like "item one" "item two"
 // isSpaceByte reports whether c is an ASCII whitespace byte. UTF-8
 // continuation bytes may coincide with Unicode whitespace code points when
 // interpreted as runes, so splitting on unicode.IsSpace(rune(b)) corrupts them.
@@ -488,6 +487,9 @@ func isQuotedTokenSeparator(c byte) bool {
 	return isSpaceByte(c) || c == ',' || c == ';' || c == '|'
 }
 
+// parseQuotedStrings splits s into tokens. A double-quoted group is one token
+// with its content kept verbatim; outside quotes, whitespace, ',', ';', and
+// '|' separate tokens.
 func parseQuotedStrings(s string) []string {
 	var result []string
 	var current strings.Builder
