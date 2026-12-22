@@ -1596,6 +1596,21 @@ func TestLoad_NamespacesSwitch(t *testing.T) {
 	})
 }
 
+func TestLoad_WorkloadIdentitySwitch(t *testing.T) {
+	t.Run("OffByDefault", func(t *testing.T) {
+		assert.False(t, loadFromYAML(t, "# empty").WorkloadIdentityEnabled)
+	})
+
+	t.Run("Config", func(t *testing.T) {
+		assert.True(t, loadFromYAML(t, "experimental_workload_identity: true\n").WorkloadIdentityEnabled)
+	})
+
+	t.Run("Environment", func(t *testing.T) {
+		cfg := loadWithEnv(t, "# empty", map[string]string{"DAGU_EXPERIMENTAL_WORKLOAD_IDENTITY": "true"})
+		assert.True(t, cfg.WorkloadIdentityEnabled)
+	})
+}
+
 func TestLoad_ConnectionsSwitch(t *testing.T) {
 	t.Run("OnByDefault", func(t *testing.T) {
 		assert.True(t, loadFromYAML(t, "# empty").ConnectionsEnabled)

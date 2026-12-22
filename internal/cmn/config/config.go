@@ -64,6 +64,9 @@ type Config struct {
 	// ConnectionsEnabled turns connections on. It comes from the
 	// experimental_connections key and is on by default.
 	ConnectionsEnabled bool
+	// WorkloadIdentityEnabled turns workload identity on. It comes from the
+	// undocumented experimental_workload_identity key and is off by default.
+	WorkloadIdentityEnabled bool
 	// Desktop is what a process in desktop mode reads from the Dagu Desktop
 	// settings, or nil outside desktop mode (Spec 110).
 	Desktop *DesktopMode
