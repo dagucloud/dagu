@@ -58,10 +58,7 @@ func Login(ctx context.Context, target Target, token string) (*Session, error) {
 		return nil, fmt.Errorf("vault login: %w", err)
 	}
 
-	// The client drops the status of some answers, such as a page that is not
-	// Vault's, so it is recorded for the error.
-	var status int
-	recording := client.WithResponseCallbacks(func(response *api.Response) { status = response.StatusCode })
+	recording, status := recordStatus(client)
 	path := "auth/" + strings.Trim(target.Mount, "/") + "/login"
 	secret, err := recording.Logical().WriteWithContext(ctx, path, map[string]any{
 		"role": target.Role,
@@ -71,7 +68,7 @@ func Login(ctx context.Context, target Target, token string) (*Session, error) {
 		err = errors.New("the server returned no token")
 	}
 	if err != nil {
-		return nil, fmt.Errorf("vault login to role %q at %s: %w", target.Role, path, serverError(err, status, token))
+		return nil, fmt.Errorf("vault login to role %q at %s: %w", target.Role, path, serverError(err, *status, token))
 	}
 
 	client.SetToken(secret.Auth.ClientToken)
@@ -88,6 +85,28 @@ func (s *Session) Policies() []string {
 	return slices.Clone(s.policies)
 }
 
+// Read returns the data of the secret at path, or nil when Vault has none
+// there. It refuses a secret with a lease, such as a database account that
+// Vault makes for the read: Revoke would end it. The text of an error holds
+// Vault's message and never a token.
+func (s *Session) Read(ctx context.Context, path string) (map[string]any, error) {
+	recording, status := recordStatus(s.client)
+	secret, err := recording.Logical().ReadWithContext(ctx, path)
+	if err == nil && *status != http.StatusNotFound {
+		err = redirectError(*status)
+	}
+	if err == nil && secret != nil && secret.LeaseID != "" {
+		err = errors.New("the secret is leased and ends with the token that read it; read it in a step that has the identity")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("vault read of %s: %w", path, serverError(err, *status, s.Token()))
+	}
+	if secret == nil {
+		return nil, nil
+	}
+	return secret.Data, nil
+}
+
 // Revoke ends the session and every lease made with its token. It fails when
 // the token has already ended, and for a batch token, which Vault cannot
 // revoke. The text of an error holds Vault's message and never a token.
@@ -98,14 +117,30 @@ func (s *Session) Revoke(ctx context.Context) error {
 		defer func() { _ = response.Body.Close() }()
 		status = response.StatusCode
 	}
-	// The client reports no error for a redirect that it does not follow.
-	if err == nil && status >= http.StatusMultipleChoices {
-		err = errors.New(http.StatusText(status))
+	if err == nil {
+		err = redirectError(status)
 	}
 	if err != nil {
 		return fmt.Errorf("vault token revocation: %w", serverError(err, status, s.Token()))
 	}
 	return nil
+}
+
+// redirectError returns an error when status is not a success. The client
+// reports none for a redirect that it does not follow.
+func redirectError(status int) error {
+	if status < http.StatusMultipleChoices {
+		return nil
+	}
+	return errors.New(http.StatusText(status))
+}
+
+// recordStatus returns a copy of client, and the status of the last answer
+// that the copy got. The client drops the status of some answers, such as a
+// page that is not Vault's, which an error should name.
+func recordStatus(client *api.Client) (*api.Client, *int) {
+	status := new(int)
+	return client.WithResponseCallbacks(func(response *api.Response) { *status = response.StatusCode }), status
 }
 
 // newClient returns a client for target that holds no token. Settings that
@@ -120,8 +155,8 @@ func newClient(target Target) (*api.Client, error) {
 	if !ok {
 		return nil, fmt.Errorf("unsupported HTTP transport %T", cfg.HttpClient.Transport)
 	}
-	// A session makes one request at its start and one at its end, so no
-	// connection stays open between them.
+	// A session makes a few requests, some at its start and one at its end, so
+	// no connection stays open between them.
 	transport.DisableKeepAlives = true
 	// VAULT_SKIP_VERIFY would send the token to a server that nothing proves
 	// to be target's.
@@ -168,8 +203,8 @@ func serverError(err error, status int, token string) error {
 	}
 }
 
-// maskedError is an error of a login or a revocation. It shows message in
-// place of err's text, which can hold a token.
+// maskedError is an error of a login, a read, or a revocation. It shows
+// message in place of err's text, which can hold a token.
 type maskedError struct {
 	message string
 	err     error
